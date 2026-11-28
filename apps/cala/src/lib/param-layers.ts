@@ -1,6 +1,6 @@
 /**
- * The params a user asks for before a run: a loaded config file under the edits made in the
- * pre-run sheet, with the source of each value. The request persists across recordings and is
+ * The params a user asks for before a run: a microscope preset and a loaded config file under
+ * the edits made on the setup page, with the source of each value. The request persists across recordings and is
  * the base layer of every Discover start (single, multi-session and live).
  *
  * Some fields have a setting elsewhere in the app that the run reads directly (look-back, the
@@ -8,10 +8,14 @@
  * file write through to that setting (`Bindings`), so there is one value, and the layers only keep
  * where it came from.
  *
- * The cell diameter: `scales.cell_diameter_px` (default 10) overrides the diameter derived from
- * `scales.expected_cell_diameter_um` through the optics. When a user asks for a µm diameter and
- * nothing they set asks for a pixel diameter, the run's layer clears the pixel default so the µm
- * diameter is used (`runLayer`); without the optics the engine then refuses the run.
+ * The footprint diameter (`diameterPlan`, the mirror of `cell_diameter` in
+ * `crates/cala/src/params/resolve.rs`): `scales.cell_diameter_px` when set; else the cell body
+ * diameter × the footprint spread through the optics when they are known; else the schema's
+ * fallback (`x-fallback`, `DEFAULT_FOOTPRINT_PX` in Rust).
+ *
+ * A microscope preset (`params/presets.ts`) is a layer of its own, tagged `preset:<id>`, between
+ * the project's layers and a loaded file. The last action wins: picking a preset drops the file's
+ * values and the edits of the fields it sets; a file loaded after it, or an edit, wins over it.
  */
 import { createSignal } from 'solid-js';
 import {
@@ -27,6 +31,7 @@ import type { CalaParams } from '../params/cala-params.d.ts';
 import { schemaDefaults } from '../params/schema.ts';
 import { PARAMS_SCHEMA, configText, type LoadedConfig, type RequestSource } from './config-file.ts';
 import type { ParamsLayer } from './run-params.ts';
+import type { ScopePreset } from '../params/presets.ts';
 
 /** A setting the app keeps elsewhere, read and written through for one params field. */
 export interface BoundSetting {
@@ -52,8 +57,7 @@ export interface BaseLayer {
   layer: ParamsLayer;
 }
 
-const DIAMETER_PX = '/scales/cell_diameter_px';
-const DIAMETER_UM = '/scales/expected_cell_diameter_um';
+const BODY_UM = '/scales/cell_body_diameter_um';
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -75,72 +79,78 @@ export function umPerPx(optics: CalaParams['optics'], frameWidth: number): numbe
   return (pixel * binning) / mag;
 }
 
-/** How the run's cell diameter in pixels is found from a requested layer. */
+/** The footprint diameter a run uses when nothing sets it and the optics are unknown, px. */
+export function defaultFootprintPx(): number {
+  const f = PARAMS_SCHEMA.$defs?.Scales?.properties?.cell_diameter_px;
+  const v = f?.['x-fallback'];
+  if (typeof v !== 'number') throw new Error('the params schema has no footprint fallback');
+  return v;
+}
+
+/** How the run's footprint diameter in pixels is found from a requested layer. */
 export interface DiameterPlan {
-  /** `optics`: the µm diameter through the optics; `px`: the pixel diameter (set or default). */
-  source: 'optics' | 'px';
-  /** The diameter, px (null when it cannot be found). */
-  px: number | null;
+  /**
+   * `px`: `scales.cell_diameter_px`, set; `optics`: the cell body × the spread through the
+   * optics; `default`: the default footprint, the optics being unknown.
+   */
+  source: 'px' | 'optics' | 'default';
+  /** The footprint diameter, px. */
+  px: number;
   /** µm per frame pixel when the optics give it. */
   umPerPx: number | null;
-  /** The pixel diameter is set and a µm diameter is also asked for: the pixels win. */
-  overridesUm: boolean;
-  /** Why the diameter cannot be found, or is out of range (empty: fine). */
+  /** The footprint diameter at the sample, µm, when the optics give it. */
+  um: number | null;
+  /** The binning follows the frame width, which is not known yet. */
+  binningPending: boolean;
+  /** The footprint is out of the engine's range (empty: fine). */
   issues: ParamIssue[];
 }
 
-/** The cell diameter a requested layer gives on frames `frameWidth` px wide. */
+/** The footprint diameter a requested layer gives on frames `frameWidth` px wide (0: unknown). */
 export function diameterPlan(requested: ParamsLayer, frameWidth: number): DiameterPlan {
   const p = mergeLayer(
     schemaDefaults() as unknown as Record<string, unknown>,
     requested,
   ) as unknown as CalaParams;
   const per = umPerPx(p.optics, frameWidth);
-  const um = p.scales.expected_cell_diameter_um ?? null;
-  const pxAsked = getAt(requested, DIAMETER_PX);
+  const binningPending =
+    per !== null &&
+    p.optics.binning == null &&
+    p.optics.sensor_width_px != null &&
+    !(frameWidth > 0);
   const issues: ParamIssue[] = [];
-  if (typeof pxAsked === 'number' || (pxAsked === undefined && um === null)) {
+  const set = p.scales.cell_diameter_px;
+  if (set != null)
     return {
       source: 'px',
-      px: p.scales.cell_diameter_px ?? null,
+      px: set,
       umPerPx: per,
-      overridesUm: um !== null,
+      um: per !== null ? set * per : null,
+      binningPending,
       issues,
     };
-  }
-  if (um === null) {
-    issues.push({ pointer: DIAMETER_UM, message: 'Set the cell diameter in µm or in pixels.' });
-    return { source: 'optics', px: null, umPerPx: per, overridesUm: false, issues };
-  }
-  if (per === null) {
-    issues.push({
-      pointer: DIAMETER_UM,
-      message: 'Needs the sensor pixel size and the magnification to turn µm into pixels.',
-    });
-    return { source: 'optics', px: null, umPerPx: null, overridesUm: false, issues };
-  }
-  const px = um / per;
+  if (per === null)
+    return {
+      source: 'default',
+      px: defaultFootprintPx(),
+      umPerPx: null,
+      um: null,
+      binningPending,
+      issues,
+    };
+  const um = p.scales.cell_body_diameter_um * p.scales.footprint_spread;
+  // Snapped to 1e-6 px as `cell_diameter` does.
+  const px = Math.round((um / per) * 1e6) / 1e6;
   const f = PARAMS_SCHEMA.$defs?.Scales?.properties?.cell_diameter_px;
   const min = f?.minimum ?? 0;
   const max = f?.maximum ?? Infinity;
   if (px < min || px > max) {
     issues.push({
-      pointer: DIAMETER_UM,
-      message: `That is ${px.toFixed(1)} px; the diameter must be ${min}–${max} px.`,
+      pointer: BODY_UM,
+      message: `The footprint is ${px.toFixed(1)} px; it must be ${min}–${max} px.`,
     });
   }
-  return { source: 'optics', px, umPerPx: per, overridesUm: false, issues };
-}
-
-/**
- * `requested` as the run resolves it: the pixel default cleared when a µm diameter is asked for
- * and no pixel diameter is. A µm diameter is never silently replaced by the default pixels: with
- * the optics missing, `resolve` refuses the layer.
- */
-export function runLayer(requested: ParamsLayer): ParamsLayer {
-  const um = getAt(requested, DIAMETER_UM);
-  if (typeof um !== 'number' || getAt(requested, DIAMETER_PX) !== undefined) return requested;
-  return setAt(requested as Record<string, unknown>, DIAMETER_PX, null) as ParamsLayer;
+  return { source: 'optics', px, umPerPx: per, um, binningPending, issues };
 }
 
 /**
@@ -151,6 +161,7 @@ export function createParamLayers(bindings: Bindings = {}) {
   const [file, setFile] = createSignal<LoadedConfig | null>(null);
   const [ui, setUi] = createSignal<ParamsLayer>({});
   const [base, setBaseSig] = createSignal<readonly BaseLayer[]>([]);
+  const [preset, setPresetSig] = createSignal<ScopePreset | null>(null);
   const defaults = schemaDefaults();
   const defaultAt = (ptr: string): unknown => getAt(defaults, ptr);
 
@@ -185,6 +196,9 @@ export function createParamLayers(bindings: Bindings = {}) {
     const f = file();
     const fv = f ? getAt(f.layer, ptr) : undefined;
     if (f && fv !== undefined) return { value: fv, tag: `file:${f.name}` };
+    const pr = preset();
+    const pv = pr ? getAt(pr.layer, ptr) : undefined;
+    if (pr && pv !== undefined) return { value: pv, tag: `preset:${pr.id}` };
     return baseAt(ptr);
   };
 
@@ -212,8 +226,8 @@ export function createParamLayers(bindings: Bindings = {}) {
   }
 
   /**
-   * Back to the default: the edit and the file's value go. When a project layer sets the field
-   * to something else, the default is set here, over it (an explicit pin for this run).
+   * Back to the default: the edit and the file's value go. When the preset or a project layer
+   * sets the field to something else, the default is set here, over it (an explicit pin).
    */
   function reset(ptr: string): void {
     setUi((u) => deleteAt(u as Record<string, unknown>, ptr) as ParamsLayer);
@@ -221,7 +235,9 @@ export function createParamLayers(bindings: Bindings = {}) {
     if (f && getAt(f.layer, ptr) !== undefined) {
       setFile({ ...f, layer: deleteAt(f.layer as Record<string, unknown>, ptr) as ParamsLayer });
     }
-    const b = baseAt(ptr);
+    const pr = preset();
+    const pv = pr ? getAt(pr.layer, ptr) : undefined;
+    const b = pv !== undefined ? { value: pv } : baseAt(ptr);
     if (b && !same(b.value, defaultAt(ptr))) {
       set(ptr, defaultAt(ptr));
       return;
@@ -249,8 +265,29 @@ export function createParamLayers(bindings: Bindings = {}) {
     setFile(cfg);
   }
 
-  /** Back to the project's values (the defaults when it sets none): no file, no edits. */
+  /**
+   * Use a microscope preset (null: none). Its values replace the loaded file's and the edits of
+   * the same fields: the last action wins.
+   */
+  function pickPreset(next: ScopePreset | null): void {
+    if (next) {
+      let u = ui() as Record<string, unknown>;
+      const f = file();
+      let fl = (f?.layer ?? {}) as Record<string, unknown>;
+      for (const [ptr, v] of layerEntries(PARAMS_SCHEMA, next.layer)) {
+        u = deleteAt(u, ptr);
+        fl = deleteAt(fl, ptr);
+        bindings[ptr]?.set(v);
+      }
+      setUi(u as ParamsLayer);
+      if (f) setFile({ ...f, layer: fl as ParamsLayer });
+    }
+    setPresetSig(next);
+  }
+
+  /** Back to the project's values (the defaults when it sets none): no preset, file or edits. */
   function clear(): void {
+    setPresetSig(null);
     setFile(null);
     setUi({});
     for (const [ptr, b] of Object.entries(bindings)) b.set(fallback(ptr));
@@ -271,31 +308,33 @@ export function createParamLayers(bindings: Bindings = {}) {
   }
 
   /**
-   * The file's and the edits' values (with the bound settings changed from the project's
-   * values), for Save as project defaults.
+   * The preset's, the file's and the edits' values (with the bound settings changed from the
+   * project's values), for Save as project defaults.
    */
   function edits(): ParamsLayer {
     let out: Record<string, unknown> = {};
     for (const [ptr, v] of layerEntries(PARAMS_SCHEMA, requested())) {
       const s = source(ptr);
-      if (s === 'ui' || s.startsWith('file:')) out = setAt(out, ptr, v);
+      if (s === 'ui' || s.startsWith('file:') || s.startsWith('preset:')) out = setAt(out, ptr, v);
     }
     return out as ParamsLayer;
   }
 
   /**
-   * Forget the file and the edits, keeping every bound setting as it is: called after they were
-   * saved into a project layer, which now gives the same values.
+   * Forget the preset, the file and the edits, keeping every bound setting as it is: called after
+   * they were saved into a project layer, which now gives the same values.
    */
   function dropEdits(): void {
+    setPresetSig(null);
     setFile(null);
     setUi({});
   }
 
-  /** Every value asked for (project layers, file, then edits), with the bound settings that differ from default. */
+  /** Every value asked for (project layers, preset, file, then edits), with the bound settings that differ from default. */
   function requested(): ParamsLayer {
     let out: Record<string, unknown> = {};
     for (const l of base()) out = mergeLayer(out, l.layer as Record<string, unknown>);
+    out = mergeLayer(out, (preset()?.layer ?? {}) as Record<string, unknown>);
     out = mergeLayer(out, (file()?.layer ?? {}) as Record<string, unknown>);
     out = mergeLayer(out, ui() as Record<string, unknown>);
     for (const [ptr, b] of Object.entries(bindings)) {
@@ -320,7 +359,7 @@ export function createParamLayers(bindings: Bindings = {}) {
    */
   function overridden(sent: ParamsLayer): Record<string, { asked: unknown; used: unknown }> {
     const out: Record<string, { asked: unknown; used: unknown }> = {};
-    for (const [ptr, asked] of layerEntries(PARAMS_SCHEMA, runLayer(requested()))) {
+    for (const [ptr, asked] of layerEntries(PARAMS_SCHEMA, requested())) {
       const used = getAt(sent, ptr);
       if (!same(asked, used))
         out[ptr] = { asked, used: used === undefined ? defaultAt(ptr) : used };
@@ -330,6 +369,9 @@ export function createParamLayers(bindings: Bindings = {}) {
 
   return {
     file,
+    /** The microscope preset in use (null: none). */
+    preset,
+    pickPreset,
     /** The project's layers in force (lowest first). */
     base,
     setBase,
@@ -344,9 +386,7 @@ export function createParamLayers(bindings: Bindings = {}) {
     clear,
     requested,
     sources,
-    /** The layer a run resolves (`runLayer` of `requested`). */
-    runLayer: () => runLayer(requested()),
-    /** The cell diameter the request gives on frames `frameWidth` px wide. */
+    /** The footprint diameter the request gives on frames `frameWidth` px wide. */
     diameter: (frameWidth: number) => diameterPlan(requested(), frameWidth),
     /** Keys of the loaded file that are not params fields. */
     unknown: (): UnknownParam[] => file()?.unknown ?? [],

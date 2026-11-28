@@ -214,27 +214,39 @@ them, and **Run** (one session) or the **Run plan** (several; see
 [Projects](#projects-one-recording-an-animals-sessions-a-live-stream)). **Run** opens the run
 page, which starts at once. The settings are grouped:
 
-- **Cell size**: **Expected cell diameter** in µm at the sample, the largest cells you
-  expect. Under it the page shows the diameter in pixels it gives ("= 16 px at 2.00 µm per
-  pixel"). Left empty, the run uses 10 px.
+- **Microscope preset** (above the fields): **Miniscope V4** or **Miniscope V3** fills the
+  optics and the cell body diameter (each stays editable; the field shows **preset**). The V4
+  is a Python480 sensor (4.8 µm pixels, 608 px wide) at 3×: 1.6 µm per pixel, or 3.2 µm when
+  its frames are 2 × 2 subsampled to 304 px (the binning follows the frame width). The V3 is an
+  MT9V032 (6 µm pixels, 752 px wide) at about 6×: 1.0 µm per pixel. The run file records the
+  preset as the source of those values (`preset:miniscope-v4`). Presets are files in
+  `crates/cala/presets/`; another microscope is one more file.
+- **Cell size**: **Cell body diameter** in µm at the sample (default 10 µm), what you would
+  measure, and **Footprint spread**, how much larger a cell's footprint looks than its body
+  (mostly scattering: deeper or blurrier imaging spreads more). The engine works on the
+  footprint, and the page shows it live under them ("Footprint ≈ 16 px (26 µm) at 1.60 µm per
+  pixel"). Without the microscope's optics the run uses the default footprint (10 px). The
+  default spread is chosen so the Miniscope V4 with 10 µm bodies gives exactly that default.
+  When unsure, err large: a footprint set too small loses far more cells than one too large.
 - **Microscope**: **Sensor pixel size** (µm), **Magnification**, **Binning** and **Sensor
   width** (px). One frame pixel is sensor pixel size × binning ÷ magnification at the
   sample; with the sensor width and no binning given, the binning is the sensor width over
-  the frame width. The µm diameter needs at least the sensor pixel size and the
-  magnification; until they are set, Run stays off and the field says why.
+  the frame width. The cell body sizes the footprint once the sensor pixel size and the
+  magnification are set; a footprint out of range (4–64 px) holds the run and the readout
+  says why.
 - **Look-back**, **Final settle** (Thorough, Standard, Quick), and under **Stages**,
   **Find new cells** (on by default; off, Discover keeps tracking the cells it has but finds
   no new ones; this one applies at once, also during a run) and **Extract after Discover**
   (on by default; off, the run is **Discover only**: it writes the footprints with the traces
   Discover solved as it read, and skips Extract, for when you only want the footprints).
-- **Advanced** (folded): the diameter in pixels set directly (it then overrides the µm
-  diameter, and the run record says so), motion correction (largest shift, the template
+- **Advanced** (folded): **Footprint diameter in pixels** set directly (it then overrides the
+  cell body, the spread and the optics, and the run record says so), motion correction (largest shift, the template
   time constant), preprocessing, the cell finder's thresholds and memory, the look-back
   horizon and the QC pass rule. Each field's **?** explains it and gives its range; a value
   outside the range is refused with a message under the field.
 
-A setting that is not its default shows where it came from (**set** here, **file**, or
-**project**, **step** or **stream** for a value the project gives: see below) and a ↺ to
+A setting that is not its default shows where it came from (**set** here, **file**,
+**preset**, or **project**, **step** or **stream** for a value the project gives: see below) and a ↺ to
 return it to its default. Settings set elsewhere in the app (the Background settle
 cap, the flat field, the QC pass/fail export filter) are not repeated on the setup page.
 
@@ -255,8 +267,10 @@ a setting's range and names it; a key that is not a setting is listed (with the 
 probably meant) and kept in the file, but not used. **Clear** returns every setting to its
 default. An example is in `apps/cala/docs/example-config.json`; every setting, its unit and
 its range are in `crates/cala/schema/cala-params.schema.json`. The export's run record
-holds what was asked for, where each value came from, and the cell diameter in pixels the
-run used.
+holds what was asked for, where each value came from, and the footprint diameter in pixels
+the run used. Config files of the older layout (params version 1, an **Expected cell
+diameter** in µm) still load: that diameter becomes the cell body with a spread of 1, so it
+gives the same pixels.
 
 **Load config…** also takes a run's `calab-run.json` or a past export (`.npz`): it loads
 what that run **asked for**, not what its data set, so the new run measures the frame
@@ -269,7 +283,8 @@ file's) into the project: every run of the project starts from them, in this and
 visits. Tick **This session only** first to save them for this session alone (**Save for
 this session**). A run's settings are, from lowest to highest: the defaults, the project's
 defaults, the plan step's settings, the session's own, a loaded config file, then what you
-set on the setup page. With several sessions the setup page starts from the project's
+set on the setup page (a microscope preset sits between the session's own values and a loaded
+file; picking one replaces a file's or your values of the same fields). With several sessions the setup page starts from the project's
 defaults; a session with values of its own is marked **(own settings)** in the table, and a
 value you set on the page wins over them in every run. They are kept in `calab-project.json` (`defaults`, each stream's
 `overrides`, each step's `params`; it can be edited by hand) and the run file names the
@@ -280,7 +295,7 @@ Discover or stop the live run, and the tab shows, in the order you use them:
 
 - **Settings used**: one line of chips with the settings the run started with (for example
   "Look-back on · Final settle Thorough · Extract after Discover"), and one chip per further
-  value the run asked for ("Expected cell diameter 32 µm"). Click it for each value asked
+  value the run asked for ("Cell body diameter 12 µm"). Click it for each value asked
   for and its source, **Find new cells**, and **Change settings and run again**.
 - **Progress**: one row per step, **Discover**, **Final settle** and **Extract**. The
   running step is a panel with its header (name, state, percent, frames per second, time

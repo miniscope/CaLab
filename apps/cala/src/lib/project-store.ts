@@ -44,6 +44,7 @@ import {
   type ScannedStream,
 } from '@calab/project';
 import { CALA_PARAMS_VERSION } from '../params/schema.ts';
+import { migrateParams } from '../params/migrate.ts';
 import { PARAMS_SCHEMA } from './config-file.ts';
 import type { BaseLayer } from './param-layers.ts';
 import type { ParamsLayer } from './run-params.ts';
@@ -136,11 +137,26 @@ function knownLayer(v: unknown): ParamsLayer | null {
   return c.errors.length > 0 ? null : (c.known as ParamsLayer);
 }
 
+/**
+ * The project's cala defaults at this build's params version (an older version migrated); null
+ * when it sets none, or they are newer than this cala or cannot be migrated.
+ */
+function currentDefaults(p: ProjectFile): Record<string, unknown> | null {
+  const d = p.defaults[CALA_APP];
+  if (!d) return null;
+  if (d.params_version === CALA_PARAMS_VERSION) return d.params as Record<string, unknown>;
+  if (d.params_version > CALA_PARAMS_VERSION) return null;
+  try {
+    return migrateParams(d.params, d.params_version);
+  } catch {
+    return null;
+  }
+}
+
 /** The project's cala defaults (empty when it sets none, or they cannot be used). */
 function calaDefaults(p: ProjectFile): ParamsLayer {
-  const d = p.defaults[CALA_APP];
-  if (!d || d.params_version !== CALA_PARAMS_VERSION) return {};
-  return knownLayer(d.params) ?? {};
+  const d = currentDefaults(p);
+  return d ? (knownLayer(d) ?? {}) : {};
 }
 
 /** The stream `ref` of the project file (undefined: not in it). */
@@ -186,11 +202,12 @@ export function layerWarnings(p: ProjectFile): string[] {
     for (const u of c.unknown) out.push(`${where}: ${u.pointer} is not a cala setting; not used.`);
   };
   const d = p.defaults[CALA_APP];
-  if (d && d.params_version !== CALA_PARAMS_VERSION)
+  const current = currentDefaults(p);
+  if (d && current === null)
     out.push(
       `The project's cala defaults are params version ${d.params_version}; this cala reads ${CALA_PARAMS_VERSION}, so they are not used.`,
     );
-  else if (d) check(d.params, 'Project defaults');
+  else if (d) check(current, 'Project defaults');
   for (const s of p.plan.steps) check(s.params, `Plan step ${s.id}`);
   for (const s of p.sessions)
     for (const x of s.streams) check(x.overrides?.[CALA_APP], `${streamRef(s.id, x.id)} overrides`);
@@ -861,11 +878,8 @@ export function createProjectStore(deps: ProjectDeps) {
     // Defaults this cala cannot read (another params version, a value out of range) are never
     // written over.
     const d = writer.project.defaults[CALA_APP];
-    if (
-      scope === 'project' &&
-      d &&
-      (d.params_version !== CALA_PARAMS_VERSION || knownLayer(d.params) === null)
-    ) {
+    const current = currentDefaults(writer.project);
+    if (scope === 'project' && d && (current === null || knownLayer(current) === null)) {
       setError("The project's cala defaults cannot be read here, so they are not changed.");
       return false;
     }
@@ -892,7 +906,8 @@ export function createProjectStore(deps: ProjectDeps) {
     });
     await edit((p) => {
       if (scope === 'stream') return withOverride(p, (o) => mergeLayer(o, layer));
-      const merged = mergeLayer(p.defaults[CALA_APP]?.params ?? {}, layer);
+      // Older defaults are written back migrated, at this build's version.
+      const merged = mergeLayer(currentDefaults(p) ?? {}, layer);
       const next: ProjectFile = {
         ...p,
         defaults: {

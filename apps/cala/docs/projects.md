@@ -175,10 +175,17 @@ rebuild:
 partial cala params (any subset of `crates/cala/schema/cala-params.schema.json`).
 A run's params resolve, lowest first: schema defaults → project `defaults` →
 step `params` → the stream's `overrides` (only when the run has that one
-stream: a Separate run, not a Joint one) → a loaded config file → the setup
-page's edits. The run file's `config.sources` names the layer of each requested
-value (`project`, `step`, `stream`, `file:<name>`, `ui`). On the setup page,
-**Save as project defaults** merges the edits and a loaded file's values into
+stream: a Separate run, not a Joint one) → a microscope preset
+(`crates/cala/presets/<id>.json`) → a loaded config file → the setup page's
+edits. Picking a preset drops a loaded file's values and the edits of the
+fields it sets (the last action wins). The run file's `config.sources` names
+the layer of each requested value (`project`, `step`, `stream`, `preset:<id>`,
+`file:<name>`, `ui`). Project files store params at their `params_version`;
+older defaults are migrated when read (params version 1's
+`scales.expected_cell_diameter_um` becomes `scales.cell_body_diameter_um` with
+`scales.footprint_spread` 1) and written back at the current version. On the
+setup page, **Save as project defaults** merges the edits, the preset's and a
+loaded file's values into
 `defaults` (and, in a one-session project, drops those keys from its session's
 override); with **This session only** (one-session projects) they go into the
 stream's `overrides` instead. With several sessions the setup page shows the
@@ -197,16 +204,16 @@ session is a run of its own. It is written **before the run's first frame**
 (`running`), and when the run ends (`finished`, or `stopped` with the reason,
 also when the run is left or fails).
 
-| Key       | What                                                                                                                                                                                                                                    |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run`     | `id` (`<local time>_cala`, its folder name), `app`, `app_version`, `engine_version`, `git_commit`, `project`, `plan` (`{id, step, kind}`), `status`, `stopped`, `created`, `updated`                                                    |
-| `inputs`  | one per stream read: `role` (`video`, `live`), `stream`, `recording_start`, `frames`, `files`, `width`, `height`, `bit_depth`, `fps` (`{value, source}`), `start_frame` on the run's frame axis                                         |
-| `links`   | other runs this one reads (empty for cala today)                                                                                                                                                                                        |
-| `config`  | `schema` (`cala-params`), `params_version`, `requested` (what the setup page or a config file asked for), `sources` (pointer → `ui`, `file:<name>`), `ignored` (unknown keys of a config file), `resolved` (every param), `fingerprint` |
-| `derived` | values read from the data (`/time/fps`)                                                                                                                                                                                                 |
-| `stages`  | the stage log (Discover, Extract) with outcomes and times; a Discover-only run ends it with Extract `skipped`                                                                                                                           |
-| `results` | one per stream: `status` (`pending`, `written`, `skipped`, `failed`), `note`, `path` (below the run folder), `id_space`, `cells`, `library_version`, `frame_range`, `boundary`, `created`                                               |
-| `record`  | the rest of the run record ([run-record.md](run-record.md))                                                                                                                                                                             |
+| Key       | What                                                                                                                                                                                                                                                                                |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run`     | `id` (`<local time>_cala`, its folder name), `app`, `app_version`, `engine_version`, `git_commit`, `project`, `plan` (`{id, step, kind}`), `status`, `stopped`, `created`, `updated`                                                                                                |
+| `inputs`  | one per stream read: `role` (`video`, `live`), `stream`, `recording_start`, `frames`, `files`, `width`, `height`, `bit_depth`, `fps` (`{value, source}`), `start_frame` on the run's frame axis                                                                                     |
+| `links`   | other runs this one reads (empty for cala today)                                                                                                                                                                                                                                    |
+| `config`  | `schema` (`cala-params`), `params_version`, `requested` (what the setup page or a config file asked for), `sources` (pointer → `ui`, `file:<name>`, `preset:<id>`, `project`, `step`, `stream`), `ignored` (unknown keys of a config file), `resolved` (every param), `fingerprint` |
+| `derived` | values read from the data (`/time/fps`)                                                                                                                                                                                                                                             |
+| `stages`  | the stage log (Discover, Extract) with outcomes and times; a Discover-only run ends it with Extract `skipped`                                                                                                                                                                       |
+| `results` | one per stream: `status` (`pending`, `written`, `skipped`, `failed`), `note`, `path` (below the run folder), `id_space`, `cells`, `library_version`, `frame_range`, `boundary`, `created`                                                                                           |
+| `record`  | the rest of the run record ([run-record.md](run-record.md))                                                                                                                                                                                                                         |
 
 Every `cala-export.npz` carries the run file as it was when the export was
 written, as `meta_json.run`, so a lone export still says how it was made.

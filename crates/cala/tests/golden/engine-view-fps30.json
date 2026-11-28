@@ -4,7 +4,7 @@
   "frame": [600, 600],
   "cell_diameter": {
     "px": 10.0,
-    "source": "px",
+    "source": "default",
     "um_per_px": null
   },
   "preprocess": {

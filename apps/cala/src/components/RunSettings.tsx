@@ -18,6 +18,7 @@ import {
 } from '../lib/config-file.ts';
 import type { ParamsLayer } from '../lib/run-params.ts';
 import { SET_AT_START, sheetShows } from '../lib/sheet-fields.ts';
+import { SCOPE_PRESETS, scopePreset } from '../params/presets.ts';
 
 export interface RunSettingsProps {
   pipeline: PipelineStore;
@@ -43,9 +44,10 @@ export interface ProjectParams {
 const GROUP_TITLES = { scales: 'Cell size', optics: 'Microscope', stages: 'Stages' };
 const GROUP_ORDER = ['scales', 'optics', 'lookback', 'settle', 'stages'];
 const DIAMETER_PX = '/scales/cell_diameter_px';
-const DIAMETER_UM = '/scales/expected_cell_diameter_um';
+const SPREAD = '/scales/footprint_spread';
 
 const px1 = (v: number): string => (Math.round(v * 10) / 10).toString();
+const whole = (v: number): string => Math.round(v).toString();
 
 /** The setting fields of the setup page. */
 export function RunSettingsFields(props: RunSettingsProps): JSX.Element {
@@ -64,26 +66,27 @@ export function RunSettingsFields(props: RunSettingsProps): JSX.Element {
 
   const value = (ptr: string): unknown => {
     if (ptr === '/lookback/enabled') return lookbackOn();
-    // The pixel field is empty while the µm diameter gives the pixels.
-    if (ptr === DIAMETER_PX && plan().source === 'optics') return null;
     return params().value(ptr);
   };
 
-  const diameterNote = (): JSX.Element => {
+  /** The footprint the run uses, shown under the cell body and spread (`diameterPlan`). */
+  const footprintNote = (): JSX.Element => {
     const d = plan();
     const issue = d.issues[0];
-    if (issue) return <span class="cala-sheet__issue">{issue.message}</span>;
-    if (d.source === 'optics' && d.px !== null)
-      return (
-        <span data-testid="derived-diameter">
-          = <b>{px1(d.px)} px</b> at {d.umPerPx!.toPrecision(3)} µm per pixel
-        </span>
-      );
-    if (d.overridesUm)
-      return <span>The diameter in pixels (Advanced) is set and is used instead.</span>;
     return (
-      <span data-testid="derived-diameter">
-        Not set: the run uses {px1(d.px ?? 0)} px. Give the microscope below to set it in µm.
+      <span data-testid="footprint-readout" data-source={d.source}>
+        <Show when={issue} fallback={<>Footprint ≈ </>}>
+          <span class="cala-sheet__issue">{issue?.message}</span>{' '}
+        </Show>
+        <b>{px1(d.px)} px</b>
+        <Show when={d.um !== null}> ({whole(d.um!)} µm)</Show>
+        {d.source === 'px'
+          ? ', set in pixels (Advanced): the cell body and spread are not used.'
+          : d.source === 'default'
+            ? ': the default, as the microscope is not set. Pick a preset or give the optics to size it from the cell body.'
+            : ` at ${d.umPerPx!.toPrecision(3)} µm per pixel${
+                d.binningPending ? ' (binning 1 until a recording gives the frame width)' : ''
+              }.`}
       </span>
     );
   };
@@ -135,16 +138,21 @@ export function RunSettingsFields(props: RunSettingsProps): JSX.Element {
           testid: 'run-more-settings',
           disabled: props.extractRunning === true ? 'Extract is running.' : null,
         };
-      case DIAMETER_UM:
-        return { testid: 'expected-cell-diameter', note: diameterNote() };
+      case SPREAD:
+        return { testid: 'footprint-spread', note: footprintNote() };
+      case '/scales/cell_body_diameter_um':
+        return { testid: 'cell-body-diameter' };
       case DIAMETER_PX: {
         const d = plan();
         return {
           testid: 'cell-diameter-px',
           note:
-            d.source === 'optics' && d.px !== null ? (
-              <span>Empty: {px1(d.px)} px from the µm diameter.</span>
-            ) : undefined,
+            d.source === 'px' ? undefined : (
+              <span>
+                Empty: {px1(d.px)} px
+                {d.source === 'optics' ? ' from the cell body and spread.' : ', the default.'}
+              </span>
+            ),
         };
       }
       default:
@@ -175,6 +183,43 @@ export function RunSettingsFields(props: RunSettingsProps): JSX.Element {
         <summary>Advanced</summary>
         {form('advanced', 'params-advanced-form')}
       </details>
+    </div>
+  );
+}
+
+/** The label of preset `id` (the id itself when no preset has it). */
+function presetLabel(id: string): string {
+  return scopePreset(id)?.label ?? id;
+}
+
+/**
+ * The microscope preset: picking one fills the optics and the cell body diameter (each stays
+ * editable); the run file records those values' source as `preset:<id>`.
+ */
+export function ScopePresetPicker(props: { pipeline: PipelineStore }): JSX.Element {
+  const params = () => props.pipeline.params;
+  const current = () => params().preset();
+  return (
+    <div class="cala-sheet__preset" data-testid="scope-preset-row">
+      <label class="cala-sheet__preset-label">
+        <span>Microscope</span>
+        <select
+          class="param-form__select"
+          data-testid="scope-preset"
+          value={current()?.id ?? ''}
+          onChange={(e) => params().pickPreset(scopePreset(e.currentTarget.value) ?? null)}
+        >
+          <option value="">None: give the optics below</option>
+          <For each={SCOPE_PRESETS}>{(p) => <option value={p.id}>{p.label}</option>}</For>
+        </select>
+      </label>
+      <Show when={current()}>
+        {(p) => (
+          <p class="cala-sheet__preset-note" data-testid="scope-preset-note">
+            {p().description} Every value stays editable.
+          </p>
+        )}
+      </Show>
     </div>
   );
 }
@@ -407,6 +452,7 @@ export function SheetSlot(props: {
 /** Where a requested value came from, for a chip's tooltip. */
 export function sourceText(src: string): string {
   if (src.startsWith('file:')) return `From ${src.slice(5)}`;
+  if (src.startsWith('preset:')) return `From the microscope preset ${presetLabel(src.slice(7))}`;
   if (src === 'project') return "From the project's defaults";
   if (src === 'step') return 'From the plan step';
   if (src === 'stream') return "This session's own value";

@@ -51,8 +51,11 @@ const input = (over: Partial<CalaRunInput> = {}): CalaRunInput => ({
     params: {
       fingerprint: 'sha256:f00',
       values: { scales: { cell_diameter_px: 12 } },
-      requested: { scales: { expected_cell_diameter_um: 12 } },
-      sources: { '/scales/expected_cell_diameter_um': 'file:cala-d12.json' },
+      requested: { scales: { cell_body_diameter_um: 12 }, optics: { magnification: 3 } },
+      sources: {
+        '/scales/cell_body_diameter_um': 'file:cala-d12.json',
+        '/optics/magnification': 'preset:miniscope-v4',
+      },
       ignored: ['/discover/acept_z', 3],
       context: { fps: 30 },
     },
@@ -83,8 +86,11 @@ describe('calaRunFile', () => {
     expect(doc.config).toEqual({
       schema: 'cala-params',
       params_version: CALA_PARAMS_VERSION,
-      requested: { scales: { expected_cell_diameter_um: 12 } },
-      sources: { '/scales/expected_cell_diameter_um': 'file:cala-d12.json' },
+      requested: { scales: { cell_body_diameter_um: 12 }, optics: { magnification: 3 } },
+      sources: {
+        '/scales/cell_body_diameter_um': 'file:cala-d12.json',
+        '/optics/magnification': 'preset:miniscope-v4',
+      },
       ignored: ['/discover/acept_z'],
       resolved: { scales: { cell_diameter_px: 12 } },
       fingerprint: 'sha256:f00',

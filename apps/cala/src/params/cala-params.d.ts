@@ -2,7 +2,7 @@
 // Do not edit: change the Rust structs in crates/cala/src/params and regenerate.
 
 /** The params layout version this file describes. */
-export type CalaParamsVersion = 1;
+export type CalaParamsVersion = 2;
 
 /**
  * All run parameters of cala.
@@ -13,7 +13,7 @@ export interface CalaParams {
    */
   optics: Optics;
   /**
-   * Spatial scales: the expected cell diameter and the sizes that follow it.
+   * Spatial scales: the footprint diameter and the sizes that follow it.
    */
   scales: Scales;
   /**
@@ -105,16 +105,21 @@ export interface Optics {
 }
 
 /**
- * Spatial scales. Every cell-scale pixel size in the engine follows the expected cell diameter.
+ * Spatial scales. Every cell-scale pixel size in the engine follows the footprint diameter: the cell body diameter × the footprint spread, in pixels.
  */
 export interface Scales {
   /**
-   * The diameter of the largest cells you expect, at the sample. With the optics known it gives the diameter in pixels; it is used when `cell_diameter_px` is `null`. `null`: not given.
+   * The diameter of the cells' bodies at the sample: what you would measure under a microscope. With the optics known, the footprint diameter in pixels is this × `footprint_spread` ÷ µm per pixel.
    * Unit: um.
    */
-  expected_cell_diameter_um: number | null;
+  cell_body_diameter_um: number;
   /**
-   * The expected cell diameter in pixels, set directly. When set it overrides the diameter derived from `expected_cell_diameter_um` and the optics. Flattening, detection and every cell-scale radius follow the resolved diameter. `null`: derived from the physical diameter.
+   * How much larger a cell's footprint appears than its body, mostly from scattering: deeper or blurrier imaging spreads more. The engine works on the footprint. The default makes the reference microscope (Miniscope V4, 10 µm bodies) give the default footprint diameter. When unsure, err large: a footprint set too small costs far more cells than one set too large.
+   * Unit: ratio.
+   */
+  footprint_spread: number;
+  /**
+   * The footprint diameter in pixels, set directly. When set it overrides the diameter from the cell body, the spread and the optics. Flattening, detection and every cell-scale radius follow the resolved diameter. `null`: the cell body diameter × the spread ÷ µm per pixel when the optics are known, else the default footprint diameter (`x-fallback`).
    * Unit: px.
    */
   cell_diameter_px: number | null;

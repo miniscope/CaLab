@@ -28,6 +28,8 @@ export interface ParamSchemaNode {
   'x-widget'?: string;
   'x-derived'?: string;
   'x-refined-by'?: string;
+  /** The value used when the field is `null` and its `x-derived` rule cannot apply. */
+  'x-fallback'?: number;
   'x-enum-labels'?: string[];
 }
 

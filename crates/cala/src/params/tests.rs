@@ -333,42 +333,155 @@ fn frames_rounds_and_keeps_zero() {
 }
 
 #[test]
-fn the_default_diameter_is_ten_pixels_set_directly() {
+fn without_optics_the_footprint_is_the_default_pixels() {
     let d = view(20.0).cell_diameter;
-    assert_eq!(d.px, 10.0);
-    assert_eq!(d.source, DiameterSource::Px);
+    assert_eq!(d.px, DEFAULT_FOOTPRINT_PX);
+    assert_eq!(d.source, DiameterSource::Default);
     assert_eq!(d.um_per_px, None);
 }
 
 #[test]
-fn the_diameter_follows_the_optics_when_pixels_are_not_set() {
-    let mut p = CalaParams::default();
-    p.scales.cell_diameter_px = None;
-    p.scales.expected_cell_diameter_um = Some(15.0);
-    p.optics.sensor_pixel_um = Some(2.2);
-    p.optics.magnification = Some(2.2);
-    p.optics.sensor_width_px = Some(1200);
+fn the_default_engine_equals_the_old_ten_pixels_set_directly() {
+    // Version 1 shipped `cell_diameter_px: 10`; with no optics the engine
+    // built from the new defaults must be the same, field for field.
     let ctx = Context {
-        fps: 20.0,
-        frame: [600, 600],
+        fps: 30.0,
+        frame: [608, 608],
+    };
+    let mut pinned = CalaParams::default();
+    pinned.scales.cell_diameter_px = Some(DEFAULT_FOOTPRINT_PX);
+    let mut a = engine::Engine::build(&CalaParams::default(), ctx).unwrap();
+    let mut b = engine::Engine::build(&pinned, ctx).unwrap();
+    assert_eq!(a.view.cell_diameter.source, DiameterSource::Default);
+    // The params' fingerprint (a hash of their JSON, checked between
+    // workers) and the tag of where the diameter came from differ; every
+    // engine value is the same.
+    for e in [&mut a, &mut b] {
+        e.fingerprint = [0; 32];
+        e.slow_loop.fingerprint = 0;
+        e.view.cell_diameter.source = DiameterSource::Px;
+    }
+    assert_eq!(format!("{a:?}"), format!("{b:?}"));
+}
+
+/// The params of preset `id` (`crates/cala/presets/<id>.json`).
+fn preset(id: &str) -> CalaParams {
+    let file = parsed(&format!("presets/{id}.json"));
+    assert_eq!(file["preset"]["id"], json!(id), "preset id = file name");
+    assert_eq!(file["params_version"], json!(PARAMS_VERSION));
+    layer::params_from_layer(&file["params"]).unwrap()
+}
+
+fn footprint(p: &CalaParams, width: u32) -> resolve::CellDiameter {
+    resolve::cell_diameter(p, [width, width])
+}
+
+#[test]
+fn the_default_spread_is_derived_from_the_default_footprint() {
+    let v4 = 4.8 / 3.0;
+    let want = (DEFAULT_FOOTPRINT_PX * v4 / 10.0 * 1e4).round() / 1e4;
+    assert_eq!(default_footprint_spread(), want);
+    assert_eq!(CalaParams::default().scales.footprint_spread, want);
+    assert_eq!(CalaParams::default().scales.cell_body_diameter_um, 10.0);
+    assert_eq!(CalaParams::default().scales.cell_diameter_px, None);
+}
+
+#[test]
+fn miniscope_v4_resolves_to_exactly_the_default_footprint() {
+    let p = preset("miniscope-v4");
+    let d = footprint(&p, 608);
+    assert_eq!(d.source, DiameterSource::Optics);
+    assert_eq!(d.um_per_px, Some(4.8 / 3.0));
+    assert_eq!(d.px, DEFAULT_FOOTPRINT_PX);
+    // 2 × 2 subsampled frames: binning 2 from the sensor width, 3.2 µm/px.
+    let d = footprint(&p, 304);
+    assert_eq!(d.um_per_px, Some(4.8 * 2.0 / 3.0));
+    assert_eq!(d.px, DEFAULT_FOOTPRINT_PX / 2.0);
+}
+
+#[test]
+fn miniscope_v3_is_one_micrometre_per_pixel() {
+    let p = preset("miniscope-v3");
+    let d = footprint(&p, 752);
+    assert_eq!(d.source, DiameterSource::Optics);
+    assert_eq!(d.um_per_px, Some(1.0));
+    assert_eq!(d.px, 10.0 * default_footprint_spread());
+}
+
+#[test]
+fn the_snap_makes_the_reference_exact_at_other_defaults() {
+    // What `default_footprint_spread` gives at a default of `dpx`, then the
+    // V4 round trip through `cell_diameter`, for the defaults under eval.
+    for dpx in [10.0, 12.0, 16.0, 20.0] {
+        let mut p = preset("miniscope-v4");
+        p.scales.footprint_spread = (dpx * (4.8 / 3.0) / 10.0 * 1e4_f64).round() / 1e4;
+        assert_eq!(footprint(&p, 608).px, dpx, "default {dpx}");
+        assert_eq!(footprint(&p, 304).px, dpx / 2.0, "default {dpx}, 304 px");
+    }
+}
+
+#[test]
+fn the_pixel_override_wins_and_unknown_optics_fall_back() {
+    let mut p = preset("miniscope-v4");
+    p.scales.cell_diameter_px = Some(12.0);
+    let d = footprint(&p, 608);
+    assert_eq!((d.px, d.source), (12.0, DiameterSource::Px));
+    assert_eq!(d.um_per_px, Some(4.8 / 3.0));
+    assert_eq!(
+        resolve(
+            &p,
+            Context {
+                fps: 20.0,
+                frame: [608, 608]
+            }
+        )
+        .unwrap()
+        .slow_loop
+        .cell_diameter_px,
+        12.0
+    );
+
+    // Body and spread follow the optics.
+    p.scales.cell_diameter_px = None;
+    p.scales.cell_body_diameter_um = 15.0;
+    p.scales.footprint_spread = 2.0;
+    p.optics = Optics {
+        sensor_pixel_um: Some(2.2),
+        magnification: Some(2.2),
+        binning: None,
+        sensor_width_px: Some(1200),
     };
     // Binning 2 from the sensor and frame widths: 2 µm per frame pixel.
-    let d = resolve::cell_diameter(&p, ctx.frame).unwrap();
-    assert_eq!(d.source, DiameterSource::Optics);
-    assert_eq!(d.um_per_px, Some(2.0));
-    assert_eq!(d.px, 7.5);
-    assert_eq!(resolve(&p, ctx).unwrap().slow_loop.cell_diameter_px, 7.5);
+    let d = footprint(&p, 600);
+    assert_eq!((d.px, d.um_per_px), (15.0, Some(2.0)));
 
-    // Pixels set directly override the physical diameter.
-    p.scales.cell_diameter_px = Some(12.0);
-    let d = resolve::cell_diameter(&p, ctx.frame).unwrap();
-    assert_eq!((d.px, d.source), (12.0, DiameterSource::Px));
-
-    // Neither usable: an error at the physical field.
-    p.scales.cell_diameter_px = None;
+    // No magnification: the optics are unknown, the default is used.
     p.optics.magnification = None;
-    let e = resolve(&p, ctx).unwrap_err();
-    assert_eq!(e.pointer, "/scales/expected_cell_diameter_um");
+    let d = footprint(&p, 600);
+    assert_eq!(
+        (d.px, d.source, d.um_per_px),
+        (DEFAULT_FOOTPRINT_PX, DiameterSource::Default, None)
+    );
+}
+
+#[test]
+fn version_1_micrometres_keep_their_pixels() {
+    let v1 = json!({
+        "optics": { "sensor_pixel_um": 2.2, "magnification": 2.2, "sensor_width_px": 1200 },
+        "scales": { "expected_cell_diameter_um": 15.0, "cell_diameter_px": null }
+    });
+    let v2 = migrate(v1, 1).unwrap();
+    assert_eq!(
+        v2["scales"],
+        json!({ "cell_diameter_px": null, "cell_body_diameter_um": 15.0, "footprint_spread": 1.0 })
+    );
+    let p = layer::params_from_layer(&v2).unwrap();
+    // As version 1 resolved it: 15 µm at 2 µm per pixel.
+    assert_eq!(footprint(&p, 600).px, 7.5);
+    // Nothing to rename: unchanged.
+    let plain = json!({ "scales": { "cell_diameter_px": 16.0 }, "discover": {} });
+    assert_eq!(migrate(plain.clone(), 1).unwrap(), plain);
+    assert_eq!(migrate(json!({}), 1).unwrap(), json!({}));
 }
 
 #[test]

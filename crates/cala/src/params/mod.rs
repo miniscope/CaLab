@@ -45,7 +45,39 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the [`CalaParams`] layout. A file whose `params_version`
 /// is older is migrated by [`migrate::migrate`]; a newer one is refused.
-pub const PARAMS_VERSION: u32 = 1;
+pub const PARAMS_VERSION: u32 = 2;
+
+/// The footprint diameter, px, a run uses when nothing sets it: no
+/// `scales.cell_diameter_px` and no optics to turn the cell body diameter
+/// into pixels. The default footprint spread follows it (see
+/// [`default_footprint_spread`]), so the reference microscope resolves to
+/// exactly this many pixels.
+pub const DEFAULT_FOOTPRINT_PX: f64 = 10.0;
+
+/// The reference microscope preset (Miniscope V4): the default footprint
+/// spread is chosen so that its optics and cell body give
+/// [`DEFAULT_FOOTPRINT_PX`]. Presets are config files in
+/// `crates/cala/presets/`; the app lists all of them.
+pub const REFERENCE_PRESET: &str = include_str!("../../presets/miniscope-v4.json");
+
+/// The default footprint spread: [`DEFAULT_FOOTPRINT_PX`] × the reference
+/// preset's µm per frame pixel ÷ its cell body diameter, rounded to four
+/// decimals. Read from [`REFERENCE_PRESET`] once; its frames are the full
+/// sensor, so its binning is its own or 1.
+pub fn default_footprint_spread() -> f64 {
+    static SPREAD: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *SPREAD.get_or_init(|| {
+        let v: serde_json::Value =
+            serde_json::from_str(REFERENCE_PRESET).expect("the reference preset is JSON");
+        let num = |ptr: &str| v.pointer(ptr).and_then(serde_json::Value::as_f64);
+        let pixel = num("/params/optics/sensor_pixel_um").expect("reference sensor pixel");
+        let mag = num("/params/optics/magnification").expect("reference magnification");
+        let binning = num("/params/optics/binning").unwrap_or(1.0);
+        let body = num("/params/scales/cell_body_diameter_um").expect("reference cell body");
+        let um_per_px = pixel * binning / mag;
+        (DEFAULT_FOOTPRINT_PX * um_per_px / body * 1e4).round() / 1e4
+    })
+}
 
 /// All run parameters of cala.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -55,7 +87,7 @@ pub struct CalaParams {
     /// The microscope's optics: they turn sizes at the sample into pixels.
     #[schemars(title = "Optics")]
     pub optics: Optics,
-    /// Spatial scales: the expected cell diameter and the sizes that follow it.
+    /// Spatial scales: the footprint diameter and the sizes that follow it.
     #[schemars(title = "Scales")]
     pub scales: Scales,
     /// The recording's frame rate.
@@ -151,31 +183,47 @@ pub struct Optics {
 // ---- scales ----
 
 /// Spatial scales. Every cell-scale pixel size in the engine follows the
-/// expected cell diameter.
+/// footprint diameter: the cell body diameter × the footprint spread, in
+/// pixels.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Scales {
-    /// The diameter of the largest cells you expect, at the sample. With the
-    /// optics known it gives the diameter in pixels; it is used when
-    /// `cell_diameter_px` is `null`. `null`: not given.
+    /// The diameter of the cells' bodies at the sample: what you would
+    /// measure under a microscope. With the optics known, the footprint
+    /// diameter in pixels is this × `footprint_spread` ÷ µm per pixel.
     #[schemars(
-        title = "Expected cell diameter",
+        title = "Cell body diameter",
         range(min = 1.0, max = 200.0),
         extend("x-unit" = "um", "x-level" = "main")
     )]
-    pub expected_cell_diameter_um: Option<f64>,
-    /// The expected cell diameter in pixels, set directly. When set it
-    /// overrides the diameter derived from `expected_cell_diameter_um` and
-    /// the optics. Flattening, detection and every cell-scale radius follow
-    /// the resolved diameter. `null`: derived from the physical diameter.
+    pub cell_body_diameter_um: f64,
+    /// How much larger a cell's footprint appears than its body, mostly
+    /// from scattering: deeper or blurrier imaging spreads more. The engine
+    /// works on the footprint. The default makes the reference microscope
+    /// (Miniscope V4, 10 µm bodies) give the default footprint diameter.
+    /// When unsure, err large: a footprint set too small costs far more
+    /// cells than one set too large.
     #[schemars(
-        title = "Expected cell diameter in pixels",
+        title = "Footprint spread",
+        range(min = 1.0, max = 6.0),
+        extend("x-unit" = "ratio", "x-level" = "main")
+    )]
+    pub footprint_spread: f64,
+    /// The footprint diameter in pixels, set directly. When set it
+    /// overrides the diameter from the cell body, the spread and the
+    /// optics. Flattening, detection and every cell-scale radius follow
+    /// the resolved diameter. `null`: the cell body diameter × the spread
+    /// ÷ µm per pixel when the optics are known, else the default
+    /// footprint diameter (`x-fallback`).
+    #[schemars(
+        title = "Footprint diameter in pixels",
         range(min = 4.0, max = 64.0),
         extend(
             "x-unit" = "px",
             "x-level" = "advanced",
             "x-refined-by" = "data",
-            "x-derived" = "scales.expected_cell_diameter_um ÷ optics µm per pixel"
+            "x-derived" = "scales.cell_body_diameter_um × scales.footprint_spread ÷ optics µm per pixel",
+            "x-fallback" = DEFAULT_FOOTPRINT_PX
         )
     )]
     pub cell_diameter_px: Option<f64>,
@@ -218,8 +266,9 @@ pub struct Scales {
 impl Default for Scales {
     fn default() -> Scales {
         Scales {
-            expected_cell_diameter_um: None,
-            cell_diameter_px: Some(10.0),
+            cell_body_diameter_um: 10.0,
+            footprint_spread: default_footprint_spread(),
+            cell_diameter_px: None,
             adapt: ScaleAdapt::Off,
             psf_sigma_px: 1.5,
             flatten_sigma_per_d: 2.0,

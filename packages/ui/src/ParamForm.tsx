@@ -11,7 +11,7 @@ import { HelpTip } from './HelpTip.tsx';
 import { SegmentedControl } from './SegmentedControl.tsx';
 
 /**
- * Where a field's value comes from: `default`, `ui` (edited here), `file:<name>`, or a layer of
+ * Where a field's value comes from: `default`, `ui` (edited here), `file:<name>`, `preset:<id>`, or a layer of
  * the app's own (`project`, `step`, `stream`).
  */
 export type ParamSourceTag = string;
@@ -98,9 +98,10 @@ function rangeText(f: ParamField): string {
   return '';
 }
 
-/** A short label of a source tag: `file`, `set`. */
+/** A short label of a source tag: `file`, `preset`, `set`. */
 function sourceLabel(tag: ParamSourceTag): string {
   if (tag.startsWith('file:')) return 'file';
+  if (tag.startsWith('preset:')) return 'preset';
   if (tag === 'ui') return 'set';
   return tag;
 }
@@ -115,6 +116,7 @@ const SOURCE_TITLES: Record<string, string> = {
 
 function sourceTitle(tag: ParamSourceTag): string {
   if (tag.startsWith('file:')) return `From the config file ${tag.slice(5)}`;
+  if (tag.startsWith('preset:')) return `From the microscope preset ${tag.slice(7)}`;
   return SOURCE_TITLES[tag] ?? tag;
 }
 

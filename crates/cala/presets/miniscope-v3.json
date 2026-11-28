@@ -1,0 +1,24 @@
+{
+  "format": "calab-config",
+  "version": 1,
+  "app": "cala",
+  "params_version": 2,
+  "preset": {
+    "id": "miniscope-v3",
+    "order": 2,
+    "label": "Miniscope V3",
+    "sensor": "Aptina MT9V032",
+    "description": "UCLA Miniscope V3: Aptina MT9V032 sensor (752 × 480 px of 6 µm), about 6× magnification: 1.0 µm per pixel."
+  },
+  "note": "Microscope preset. Cell bodies of 10 µm (assumed, as for the V4); the footprint spread is left at its default.",
+  "params": {
+    "optics": {
+      "sensor_pixel_um": 6,
+      "magnification": 6,
+      "sensor_width_px": 752
+    },
+    "scales": {
+      "cell_body_diameter_um": 10
+    }
+  }
+}

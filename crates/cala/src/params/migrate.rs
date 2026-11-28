@@ -20,9 +20,33 @@ pub struct Migration {
     pub step: fn(Value) -> Result<Value, String>,
 }
 
-/// The migration steps of this build, by ascending `from`. Empty while
-/// [`PARAMS_VERSION`] is 1: there is no older layout.
-pub const MIGRATIONS: &[Migration] = &[];
+/// The migration steps of this build, by ascending `from`.
+pub const MIGRATIONS: &[Migration] = &[Migration {
+    from: 1,
+    step: v1_to_v2,
+}];
+
+/// Version 2 split the physical cell diameter into the cell body and the
+/// footprint spread. A version 1 `scales.expected_cell_diameter_um` was the
+/// footprint's diameter in µm: it becomes `scales.cell_body_diameter_um`
+/// with `scales.footprint_spread` 1, so it gives the same pixels. (Version
+/// 1 also defaulted `scales.cell_diameter_px` to 10, which the app cleared
+/// whenever a µm diameter was asked for; a layer that does not set it keeps
+/// meaning "derive it".)
+pub fn v1_to_v2(mut v: Value) -> Result<Value, String> {
+    let obj = v.as_object_mut().ok_or("params must be an object")?;
+    let Some(scales) = obj.get_mut("scales") else {
+        return Ok(v);
+    };
+    let scales = scales.as_object_mut().ok_or("scales must be an object")?;
+    if let Some(um) = scales.remove("expected_cell_diameter_um") {
+        if !um.is_null() {
+            scales.insert("cell_body_diameter_um".into(), um);
+            scales.insert("footprint_spread".into(), Value::from(1.0));
+        }
+    }
+    Ok(v)
+}
 
 /// Why stored params could not be migrated.
 #[derive(Debug, Clone, PartialEq, Eq)]

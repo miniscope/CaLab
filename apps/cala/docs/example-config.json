@@ -5,13 +5,13 @@
   "format": "calab-config",
   "version": 1,
   "app": "cala",
-  "params_version": 1,
+  "params_version": 2,
   "note": "Example optics, not a specific microscope: use your sensor and lens.",
   "params": {
     // 4 µm sensor pixels, 2x magnification, no binning: 2 µm per frame pixel.
     "optics": { "sensor_pixel_um": 4.0, "magnification": 2.0, "binning": 1 },
-    // The largest cells you expect, at the sample: 32 µm = 16 px here.
-    "scales": { "expected_cell_diameter_um": 32 },
+    // Cell bodies of 16 µm whose footprints look twice as wide (scattering): 32 µm = 16 px here.
+    "scales": { "cell_body_diameter_um": 16, "footprint_spread": 2 },
     // An Advanced setting: the registration template's running average, seconds.
     "motion": { "template_tau_s": 30 }
   }

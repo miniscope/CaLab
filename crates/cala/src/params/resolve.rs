@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     BackgroundModel, CalaParams, ClusterAdmit, ClusterSign, ClusterUpdate, FactorsMode,
-    FinalSettleLevel, Flicker, Lines, MergeRule, RefineGate,
+    FinalSettleLevel, Flicker, Lines, MergeRule, RefineGate, DEFAULT_FOOTPRINT_PX,
 };
 
 /// What [`resolve`] needs to know of the recording.
@@ -47,18 +47,22 @@ impl std::fmt::Display for ResolveError {
 
 impl std::error::Error for ResolveError {}
 
-/// How the cell diameter in pixels was found. Tags are open: a later
-/// source (a per-device optics table, an online estimate) adds a variant.
+/// How the footprint diameter in pixels was found. Tags are open: a later
+/// source (an online estimate) adds a variant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiameterSource {
     /// `scales.cell_diameter_px`, set directly.
     Px,
-    /// `scales.expected_cell_diameter_um` through the optics.
+    /// `scales.cell_body_diameter_um` × `scales.footprint_spread` through
+    /// the optics.
     Optics,
+    /// [`DEFAULT_FOOTPRINT_PX`]: no pixel diameter set and the optics
+    /// unknown.
+    Default,
 }
 
-/// The resolved cell diameter.
+/// The resolved footprint diameter.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CellDiameter {
     /// Diameter, px of the frame.
@@ -256,33 +260,27 @@ pub fn frames_f32(seconds: f64, fps: f64) -> u64 {
     }
 }
 
-/// The cell diameter in pixels: `scales.cell_diameter_px` when set, else
-/// `scales.expected_cell_diameter_um` over the optics' µm per frame pixel.
-pub fn cell_diameter(p: &CalaParams, frame: [u32; 2]) -> Result<CellDiameter, ResolveError> {
+/// The footprint diameter in pixels, the first of: `scales.cell_diameter_px`
+/// when set; `scales.cell_body_diameter_um` × `scales.footprint_spread` ÷
+/// the optics' µm per frame pixel when the optics are known; else
+/// [`DEFAULT_FOOTPRINT_PX`]. The optics' value is snapped to a 1e-6 px
+/// grid, so float rounding never moves a size derived from it (the default
+/// spread makes the reference microscope give exactly the default).
+pub fn cell_diameter(p: &CalaParams, frame: [u32; 2]) -> CellDiameter {
     let um_per_px = um_per_px(p, frame);
-    if let Some(px) = p.scales.cell_diameter_px {
-        return Ok(CellDiameter {
-            px,
-            source: DiameterSource::Px,
-            um_per_px,
-        });
-    }
-    let err = |message: &str| ResolveError {
-        pointer: "/scales/expected_cell_diameter_um".into(),
-        message: message.into(),
+    let (px, source) = match (p.scales.cell_diameter_px, um_per_px) {
+        (Some(px), _) => (px, DiameterSource::Px),
+        (None, Some(per)) => {
+            let raw = p.scales.cell_body_diameter_um * p.scales.footprint_spread / per;
+            ((raw * 1e6).round() / 1e6, DiameterSource::Optics)
+        }
+        (None, None) => (DEFAULT_FOOTPRINT_PX, DiameterSource::Default),
     };
-    let um = p
-        .scales
-        .expected_cell_diameter_um
-        .ok_or_else(|| err("set the cell diameter in µm or in pixels"))?;
-    let per = um_per_px.ok_or_else(|| {
-        err("the optics (sensor pixel size, magnification) are needed to convert µm to pixels")
-    })?;
-    Ok(CellDiameter {
-        px: um / per,
-        source: DiameterSource::Optics,
-        um_per_px: Some(per),
-    })
+    CellDiameter {
+        px,
+        source,
+        um_per_px,
+    }
 }
 
 /// µm per frame pixel at the sample, when the sensor pixel size and the
@@ -310,7 +308,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
     let legacy = p.time.legacy_frame_fps.unwrap_or(fps);
     let lf = |s: f64| frames(s, legacy);
     let rf = |s: f64| frames_f32(s, fps);
-    let d = cell_diameter(p, ctx.frame)?;
+    let d = cell_diameter(p, ctx.frame);
     let dpx = d.px;
     let s = &p.scales;
     let pre = &p.preprocess;

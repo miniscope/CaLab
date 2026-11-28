@@ -16,7 +16,16 @@ import {
   runConfigText,
   type LoadedConfig,
 } from '../lib/config-file.ts';
-import { createParamLayers, diameterPlan, runLayer, umPerPx } from '../lib/param-layers.ts';
+import {
+  createParamLayers,
+  defaultFootprintPx,
+  diameterPlan,
+  umPerPx,
+} from '../lib/param-layers.ts';
+import { migrateParams } from '../params/migrate.ts';
+import { SCOPE_PRESETS, readPreset, scopePreset } from '../params/presets.ts';
+import { schemaDefaults } from '../params/schema.ts';
+import { migrateParams as wasmMigrateParams } from '../lib/cala-wasm.ts';
 import { resolveRunParams } from '../lib/params-handle.ts';
 import { runParams, runParamsLayer, type ParamsLayer } from '../lib/run-params.ts';
 import { extractAfterDiscover, setExtractAfterDiscover } from '../lib/run-stages.ts';
@@ -96,8 +105,8 @@ describe('readConfig', () => {
     expect(msg('{"format": "cala-run"}')).toMatch(/not a config file/);
     expect(msg('{"format": "calab-config", "app": "cadecon"}')).toMatch(/cadecon/);
     expect(msg('{"format": "calab-config", "version": 2}')).toMatch(/newer/);
-    expect(msg('{"format": "calab-config", "params_version": 2, "params": {}}')).toMatch(
-      /version 2/,
+    expect(msg('{"format": "calab-config", "params_version": 3, "params": {}}')).toMatch(
+      /version 3/,
     );
     expect(msg('{"hello": 1}')).toMatch(/No cala settings/);
     expect(msg('not json')).toMatch(/Not JSON/);
@@ -120,14 +129,14 @@ describe('readConfig', () => {
   it("the docs' example loads and resolves to its 16 px through the optics", () => {
     const c = loaded(readFileSync(EXAMPLE, 'utf8'), 'example-config.json');
     expect(c.unknown).toEqual([]);
-    const e = engineOf(runLayer(c.layer)).engine;
+    const e = engineOf(c.layer).engine;
     expect(e.cell_diameter).toEqual({ px: 16, source: 'optics', um_per_px: 2 });
     expect(e.preprocess.flatten_cell_diameter_px).toBe(16);
   });
 });
 
-describe('the cell diameter', () => {
-  it('matches the engine: µm through the optics, binning given or from the sensor width', () => {
+describe('the footprint diameter', () => {
+  it('matches the engine: body × spread through the optics, binning given or from the sensor width', () => {
     const cases: [ParamsLayer, number][] = [
       [{ optics: { sensor_pixel_um: 2.2, magnification: 3.1 } }, 600],
       [{ optics: { sensor_pixel_um: 4.8, magnification: 2.4, binning: 2 } }, 600],
@@ -136,42 +145,188 @@ describe('the cell diameter', () => {
       [{ optics: { sensor_pixel_um: 1.1, magnification: 0.7, sensor_width_px: 500 } }, 600],
     ];
     for (const [optics, width] of cases) {
-      const layer = runLayer({ ...optics, scales: { expected_cell_diameter_um: 13.7 } });
-      const e = engineOf(layer, width).engine.cell_diameter;
-      const plan = diameterPlan(layer, width);
-      expect(plan.source).toBe('optics');
-      expect(plan.px).toBe(e.px);
-      expect(plan.umPerPx).toBe(e.um_per_px);
-      expect(umPerPx(engineOf(layer, width).params.optics, width)).toBe(e.um_per_px);
+      for (const scales of [{ cell_body_diameter_um: 13.7 }, { footprint_spread: 2.3 }, {}]) {
+        const layer: ParamsLayer = { ...optics, scales };
+        const e = engineOf(layer, width).engine.cell_diameter;
+        const plan = diameterPlan(layer, width);
+        expect(plan.source).toBe('optics');
+        expect(plan.px).toBe(e.px);
+        expect(plan.umPerPx).toBe(e.um_per_px);
+        expect(umPerPx(engineOf(layer, width).params.optics, width)).toBe(e.um_per_px);
+      }
     }
   });
 
-  it('defaults to 10 px, and a pixel diameter overrides the µm one', () => {
-    expect(runLayer({})).toEqual({});
-    expect(diameterPlan({}, 600)).toMatchObject({ source: 'px', px: 10, issues: [] });
+  it('without the optics: the default footprint; a pixel diameter overrides the rest', () => {
+    const fallback = defaultFootprintPx();
+    expect(schemaDefaults().scales.cell_diameter_px).toBeNull();
+    expect(diameterPlan({}, 600)).toMatchObject({ source: 'default', px: fallback, issues: [] });
+    expect(engineOf({}).engine.cell_diameter).toEqual({
+      px: fallback,
+      source: 'default',
+      um_per_px: null,
+    });
+    // Body and spread without the optics change nothing.
+    const noOptics: ParamsLayer = { scales: { cell_body_diameter_um: 30, footprint_spread: 2 } };
+    expect(diameterPlan(noOptics, 600)).toMatchObject({ source: 'default', px: fallback });
+    expect(engineOf(noOptics).engine.cell_diameter.px).toBe(fallback);
     const both: ParamsLayer = {
       optics: { sensor_pixel_um: 2, magnification: 1 },
-      scales: { expected_cell_diameter_um: 30, cell_diameter_px: 12 },
+      scales: { cell_body_diameter_um: 30, cell_diameter_px: 12 },
     };
-    expect(runLayer(both)).toEqual(both);
-    expect(diameterPlan(both, 600)).toMatchObject({ source: 'px', px: 12, overridesUm: true });
+    expect(diameterPlan(both, 600)).toMatchObject({ source: 'px', px: 12, um: 24 });
     expect(engineOf(both).engine.cell_diameter.px).toBe(12);
   });
 
-  it('a µm diameter without the optics, or out of range in pixels, is an issue', () => {
-    const noOptics: ParamsLayer = { scales: { expected_cell_diameter_um: 30 } };
-    expect(runLayer(noOptics)).toEqual({
-      scales: { expected_cell_diameter_um: 30, cell_diameter_px: null },
-    });
-    expect(() => engineOf(runLayer(noOptics))).toThrow();
-    expect(diameterPlan(noOptics, 600).issues[0].message).toMatch(/sensor pixel size/);
+  it('a footprint out of range in pixels is an issue', () => {
     const big: ParamsLayer = {
       optics: { sensor_pixel_um: 1, magnification: 1 },
-      scales: { expected_cell_diameter_um: 100 },
+      scales: { cell_body_diameter_um: 100, footprint_spread: 1 },
     };
     expect(diameterPlan(big, 600).issues[0].message).toMatch(/100\.0 px/);
-    const nothing: ParamsLayer = { scales: { cell_diameter_px: null } };
-    expect(diameterPlan(nothing, 600).issues[0].message).toMatch(/µm or in pixels/);
+  });
+
+  it('the binning waits for the frame width when it follows the sensor width', () => {
+    const v4 = scopePreset('miniscope-v4')!.layer;
+    expect(diameterPlan(v4, 0)).toMatchObject({ binningPending: true, umPerPx: 4.8 / 3 });
+    expect(diameterPlan(v4, 608).binningPending).toBe(false);
+  });
+});
+
+describe('microscope presets', () => {
+  it('lists V4 then V3, each a valid layer', () => {
+    expect(SCOPE_PRESETS.map((p) => [p.id, p.label])).toEqual([
+      ['miniscope-v4', 'Miniscope V4'],
+      ['miniscope-v3', 'Miniscope V3'],
+    ]);
+    expect(scopePreset('miniscope-v4')!.layer).toEqual({
+      optics: { sensor_pixel_um: 4.8, magnification: 3, sensor_width_px: 608 },
+      scales: { cell_body_diameter_um: 10 },
+    });
+  });
+
+  it('V4 gives exactly the default footprint at 608 px and half of it 2 × 2 subsampled; V3 1 µm/px', () => {
+    const v4 = scopePreset('miniscope-v4')!.layer;
+    const fallback = defaultFootprintPx();
+    for (const [width, um, px] of [
+      [608, 4.8 / 3, fallback],
+      [304, (4.8 * 2) / 3, fallback / 2],
+    ]) {
+      const e = engineOf(v4, width).engine.cell_diameter;
+      expect(e).toEqual({ px, source: 'optics', um_per_px: um });
+      expect(diameterPlan(v4, width)).toMatchObject({ source: 'optics', px, umPerPx: um });
+    }
+    const v3 = scopePreset('miniscope-v3')!.layer;
+    const spread = schemaDefaults().scales.footprint_spread;
+    const e = engineOf(v3, 752).engine.cell_diameter;
+    expect(e).toEqual({ px: 10 * spread, source: 'optics', um_per_px: 1 });
+    expect(diameterPlan(v3, 752)).toMatchObject({ px: 10 * spread, um: 10 * spread });
+  });
+
+  it('refuses a preset whose id is not its file name, or with a value out of range', () => {
+    const file = JSON.parse(
+      readFileSync(
+        resolve(import.meta.dirname, '../../../../crates/cala/presets/miniscope-v4.json'),
+        'utf8',
+      ),
+    );
+    expect(() => readPreset(file, 'x/other.json')).toThrow(/preset.id/);
+    const bad = { ...file, params: { optics: { magnification: 0 } } };
+    expect(() => readPreset(bad, 'x/miniscope-v4.json')).toThrow(/outside/);
+  });
+
+  it('is a layer of its own: tagged preset:<id>, last action wins against a file', () => {
+    createRoot((dispose) => {
+      const p = createParamLayers();
+      const mag = '/optics/magnification';
+      const v4 = scopePreset('miniscope-v4')!;
+      // A file, then the preset: the preset's values win.
+      p.load(
+        loaded(
+          '{"params": {"optics": {"magnification": 5}, "motion": {"template_tau_s": 30}}}',
+          'f.json',
+        ),
+      );
+      p.set('/optics/sensor_pixel_um', 2);
+      p.pickPreset(v4);
+      expect(p.preset()?.id).toBe('miniscope-v4');
+      expect([p.value(mag), p.source(mag)]).toEqual([3, 'preset:miniscope-v4']);
+      expect(p.source('/optics/sensor_pixel_um')).toBe('preset:miniscope-v4');
+      expect(p.source('/motion/template_tau_s')).toBe('file:f.json');
+      // An edit, or a file loaded after it, wins over the preset.
+      p.set(mag, 4);
+      expect(p.source(mag)).toBe('ui');
+      p.load(loaded('{"params": {"optics": {"magnification": 6}}}', 'g.json'));
+      expect([p.value(mag), p.source(mag)]).toEqual([6, 'file:g.json']);
+      expect(p.source('/scales/cell_body_diameter_um')).toBe('preset:miniscope-v4');
+      // None: its values go.
+      p.pickPreset(null);
+      expect(p.source('/optics/sensor_pixel_um')).toBe('default');
+      expect(p.value('/optics/sensor_pixel_um')).toBeNull();
+      dispose();
+    });
+  });
+
+  it('round-trips through Save config and Load config, and into Save as project defaults', () => {
+    createRoot((dispose) => {
+      const p = createParamLayers();
+      p.pickPreset(scopePreset('miniscope-v4')!);
+      p.set('/scales/footprint_spread', 2);
+      const saved = JSON.parse(p.saveText());
+      expect(saved.params).toEqual({
+        optics: { sensor_pixel_um: 4.8, magnification: 3, sensor_width_px: 608 },
+        scales: { cell_body_diameter_um: 10, footprint_spread: 2 },
+      });
+      expect(saved.sources).toEqual({
+        '/optics/sensor_pixel_um': 'preset:miniscope-v4',
+        '/optics/magnification': 'preset:miniscope-v4',
+        '/optics/sensor_width_px': 'preset:miniscope-v4',
+        '/scales/cell_body_diameter_um': 'preset:miniscope-v4',
+        '/scales/footprint_spread': 'ui',
+      });
+      expect(p.edits()).toEqual(saved.params);
+      const again = createParamLayers();
+      again.load(loaded(p.saveText(), 'v4-config.json'));
+      expect(again.requested()).toEqual(p.requested());
+      expect(engineOf(again.requested(), 608).engine.cell_diameter.px).toBe(12.5);
+      // Saved into the project: the preset goes with the edits.
+      p.dropEdits();
+      expect(p.preset()).toBeNull();
+      dispose();
+    });
+  });
+});
+
+describe('params migration', () => {
+  it('reads a version 1 config: the µm diameter becomes the cell body with no spread', () => {
+    const c = loaded(
+      JSON.stringify({
+        format: 'calab-config',
+        params_version: 1,
+        params: {
+          optics: { sensor_pixel_um: 4, magnification: 2, binning: 1 },
+          scales: { expected_cell_diameter_um: 24 },
+        },
+      }),
+    );
+    expect(c.layer.scales).toEqual({ cell_body_diameter_um: 24, footprint_spread: 1 });
+    expect(c.unknown).toEqual([]);
+    expect(engineOf(c.layer).engine.cell_diameter.px).toBe(12);
+  });
+
+  it('the TS steps give what the wasm gives', () => {
+    const cases: unknown[] = [
+      {},
+      { discover: { accept_z: 5 } },
+      { scales: { cell_diameter_px: 16 } },
+      { scales: { expected_cell_diameter_um: 24 }, optics: { magnification: 2 } },
+      { scales: { expected_cell_diameter_um: null, psf_sigma_px: 2 } },
+    ];
+    for (const c of cases)
+      expect(migrateParams(c, 1)).toEqual(JSON.parse(wasmMigrateParams(JSON.stringify(c), 1)));
+    expect(() => migrateParams({}, 3)).toThrow(/newer/);
+    expect(() => wasmMigrateParams('{}', 3)).toThrow(/newer/);
+    expect(() => migrateParams({ scales: 3 }, 1)).toThrow(/scales/);
   });
 });
 
@@ -181,7 +336,7 @@ describe('createParamLayers', () => {
       const p = createParamLayers();
       expect(p.requested()).toEqual({});
       expect(p.source('/scales/cell_diameter_px')).toBe('default');
-      expect(p.value('/scales/cell_diameter_px')).toBe(10);
+      expect(p.value('/scales/cell_diameter_px')).toBeNull();
       p.load(
         loaded(
           JSON.stringify({
@@ -202,7 +357,7 @@ describe('createParamLayers', () => {
         format: 'calab-config',
         version: 1,
         app: 'cala',
-        params_version: 1,
+        params_version: 2,
         params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 40 }, x: 1 },
         sources: { '/scales/cell_diameter_px': 'file:v4.json', '/motion/template_tau_s': 'ui' },
       });
@@ -211,7 +366,7 @@ describe('createParamLayers', () => {
       again.load(loaded(p.saveText(), 'again.json'));
       expect(again.requested()).toEqual(p.requested());
       p.reset('/scales/cell_diameter_px');
-      expect(p.value('/scales/cell_diameter_px')).toBe(10);
+      expect(p.value('/scales/cell_diameter_px')).toBeNull();
       expect(p.source('/scales/cell_diameter_px')).toBe('default');
       p.clear();
       expect(p.requested()).toEqual({});
@@ -286,7 +441,7 @@ describe('createParamLayers', () => {
       });
       // Reset of a field the project sets: the default, pinned over it.
       p.reset('/scales/cell_diameter_px');
-      expect(p.value('/scales/cell_diameter_px')).toBe(10);
+      expect(p.value('/scales/cell_diameter_px')).toBeNull();
       expect(p.source('/scales/cell_diameter_px')).toBe('ui');
       // Clear: back to the layers, not the defaults.
       p.clear();
@@ -323,7 +478,7 @@ describe('layer order', () => {
         { tag: 'stream', layer: { scales: { cell_diameter_px: 14 } } },
       ]);
       expect([p.value(d), p.source(d)]).toEqual([14, 'stream']);
-      expect(engineOf(p.runLayer()).engine.cell_diameter.px).toBe(14);
+      expect(engineOf(p.requested()).engine.cell_diameter.px).toBe(14);
       p.setBase([
         { tag: 'project', layer: { scales: { cell_diameter_px: 16 } } },
         { tag: 'step', layer: { scales: { cell_diameter_px: 15 } } },
@@ -372,7 +527,7 @@ describe('a config from a past run', () => {
     });
     expect(pinned.pinned).toEqual(['/time/fps_override', '/scales/cell_diameter_px']);
     // The pinned layer resolves: the frame rate is the run's, not the recording's.
-    expect(engineOf(runLayer(pinned.layer)).params.time.fps_override).toBe(30.02);
+    expect(engineOf(pinned.layer).params.time.fps_override).toBe(30.02);
   });
 
   it('refuses a run file of another params version (read from its config)', () => {
@@ -434,7 +589,7 @@ describe('Extract after Discover (a Discover-only run)', () => {
         visitMode: 'fixed',
         flatField: true,
         extract: extractAfterDiscover(),
-        base: again.runLayer(),
+        base: again.requested(),
       });
       expect(again.overridden(layer)).toEqual({});
       expect(SET_AT_START['/stages/extract']).toBeUndefined();
