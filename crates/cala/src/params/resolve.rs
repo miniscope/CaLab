@@ -211,6 +211,8 @@ pub struct SettleView {
     pub background_cap: f64,
     pub final_level: FinalSettleLevel,
     pub final_max_frames: u64,
+    /// The Final settle's `EditScope` name (`SlowLoop.setEditScope`).
+    pub final_scope: String,
     pub on_factors_joint_update: ClusterUpdate,
     pub on_factors_merge_guard_min_sep: Option<f64>,
 }
@@ -411,6 +413,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
             background_cap: p.settle.background.cap,
             final_level: p.settle.final_.level,
             final_max_frames: lf(p.settle.final_.max_s.unwrap_or(3.0 * dis.stats_half_life_s)),
+            final_scope: p.settle.final_.scope.edit_scope().name().to_string(),
             on_factors_joint_update: p.settle.on_factors.cluster_update,
             on_factors_merge_guard_min_sep: p.settle.on_factors.guard_min_sep_d,
         },

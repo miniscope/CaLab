@@ -1378,6 +1378,13 @@ pub struct FinalSettle {
         )
     )]
     pub max_s: Option<f64>,
+    /// Which structural edits the Final settle may make besides refining
+    /// footprints (`tools/cala-eval/results/2026-11-28-split-soma-merge.md`).
+    #[schemars(
+        title = "Final settle edits",
+        extend("x-unit" = "none", "x-level" = "internal")
+    )]
+    pub scope: FinalSettleScope,
 }
 
 impl Default for FinalSettle {
@@ -1385,6 +1392,38 @@ impl Default for FinalSettle {
         FinalSettle {
             level: FinalSettleLevel::Thorough,
             max_s: None,
+            scope: FinalSettleScope::Refine,
+        }
+    }
+}
+
+/// Which structural edits the Final settle may make.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FinalSettleScope {
+    /// Refinements only: the cell set is frozen.
+    #[schemars(title = "Refine")]
+    Refine,
+    /// Refinements and merges.
+    #[schemars(title = "Refine and merge")]
+    RefineMerge,
+    /// Refinements, keep tests and deletions.
+    #[schemars(title = "Refine and prune")]
+    RefinePrune,
+    /// Every edit, as in Discover.
+    #[schemars(title = "All")]
+    All,
+}
+
+impl FinalSettleScope {
+    /// The slow loop's edit scope.
+    pub fn edit_scope(self) -> crate::discover::EditScope {
+        use crate::discover::EditScope;
+        match self {
+            FinalSettleScope::Refine => EditScope::Refine,
+            FinalSettleScope::RefineMerge => EditScope::RefineMerge,
+            FinalSettleScope::RefinePrune => EditScope::RefinePrune,
+            FinalSettleScope::All => EditScope::All,
         }
     }
 }

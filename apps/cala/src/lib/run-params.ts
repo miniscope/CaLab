@@ -181,7 +181,7 @@ export interface EngineView {
   };
   visit: { auto: boolean; target: number };
   lookback: { enabled: boolean; rate: number; max_frames: number };
-  settle: { final_max_frames: number };
+  settle: { final_max_frames: number; final_scope: string };
   qc: { enabled: boolean; min_snr: number; pair_r: number; motion_r2_flag: number };
   factors: { window_frames: number };
 }

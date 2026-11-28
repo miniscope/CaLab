@@ -72,6 +72,7 @@ pub const PARAM_FLAGS: &[(&str, &[&str])] = &[
     ("--motion", &["/motion/nonrigid/enabled"]),
     ("--lookback", &["/lookback/enabled", "/lookback/rate"]),
     ("--lookback-frames", &["/lookback/horizon_s"]),
+    ("--final-settle-scope", &["/settle/final/scope"]),
 ];
 
 /// Flags in [`PARAM_FLAGS`] that take no value.
@@ -321,6 +322,20 @@ fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str)
         "--ff-first" => set(v, "/flat_field/first_map_s", f32_value(flag, raw)),
         "--ff-refine" => set(v, "/flat_field/refine_every_s", f32_value(flag, raw)),
         "--motion" => set(v, "/motion/nonrigid/enabled", json!(true)),
+        "--final-settle-scope" => set(
+            v,
+            "/settle/final/scope",
+            choice(
+                flag,
+                raw,
+                &[
+                    ("refine", "refine"),
+                    ("refine-merge", "refine_merge"),
+                    ("refine-prune", "refine_prune"),
+                    ("all", "all"),
+                ],
+            ),
+        ),
         "--lookback" => {
             let r = f64_value(flag, raw);
             let on = r.as_f64().unwrap() > 0.0;

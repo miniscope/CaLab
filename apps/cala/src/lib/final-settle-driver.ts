@@ -262,16 +262,19 @@ export class FinalSettleDriver {
   /** Discover's last frame with look-back on: settle (see `settlePump`). */
   startFinalSettle(recording = this.r.consumed): void {
     const loop = this.r.loop!;
-    loop.setEditScope('refine');
-    this.r.scope = 'refine';
+    const init = this.r.init;
+    const settle = init ? runParams(init.params).engine.settle : null;
+    // `settle.final.scope`: refine only by default; merges too when set.
+    const scope = (settle?.final_scope ?? 'refine') as EditScopeName;
+    loop.setEditScope(scope);
+    this.r.scope = scope;
     // Review candidates would wait for every visit out; Discover is over.
     this.r.reviewed = [];
     this.r.bgSettleStop();
     // Requests of Discover's look-back still out are dropped (their late answers are ignored).
     this.r.cancelRequests();
     // The frames Discover forwarded: the recording (stream index = file frame).
-    const init = this.r.init;
-    const cap = init ? runParams(init.params).engine.settle.final_max_frames : 0;
+    const cap = settle?.final_max_frames ?? 0;
     const feed = new SettleFeed(
       truncatePlan(settlePlan(recording, cap), init?.settleFraction ?? 1),
     );

@@ -1151,8 +1151,9 @@ export class SlowRunner {
           this.observed++;
           this.frame = msg.start + i + 1;
           if (this.parallel) {
-            // The Final settle only (scope `refine`): Discover keeps its timing (it drops batches instead).
-            if (this.scope !== 'all' && i + 1 < msg.count && this.busy.some((b) => b)) {
+            // The Final settle only (whatever its scope): Discover keeps its timing (it drops batches instead).
+            const settling = this.scope !== 'all' || this.finalSettle.state !== null;
+            if (settling && i + 1 < msg.count && this.busy.some((b) => b)) {
               endLive();
               yield;
               // A visit result failed meanwhile and dropped the loop (its clock was reset).

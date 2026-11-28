@@ -791,6 +791,9 @@ struct SettleCfg {
     min_frames: usize,
     /// Keep the checkpoint libraries (`footprints_settle{k}.bin`).
     libs: bool,
+    /// The structural edits the settle may make (params
+    /// `settle.final.scope`, `--final-settle-scope`).
+    scope: EditScope,
 }
 
 impl Default for SettleCfg {
@@ -809,6 +812,7 @@ impl Default for SettleCfg {
             stop_checks: 1,
             min_frames: 0,
             libs: false,
+            scope: EditScope::Refine,
         }
     }
 }
@@ -837,6 +841,11 @@ impl SettleCfg {
             stop_checks: num("--settle-stop-checks").map_or(d.stop_checks, |v| (v as usize).max(1)),
             min_frames: num("--settle-min-frames").map_or(d.min_frames, |v| v as usize),
             libs: args.iter().any(|a| a == "--settle-libs"),
+            scope: eval_params::eval_params(args, 20.0)
+                .settle
+                .final_
+                .scope
+                .edit_scope(),
         };
         assert!(c.steps_per_frame >= 0.0, "--settle-steps must be >= 0");
         c
@@ -1537,7 +1546,7 @@ impl LookBack {
         let t0 = Instant::now();
         // The frames Discover read (`--frames` may stop short of the file).
         let t_len = t_len.min(rec.total as usize);
-        sl.set_edit_scope(EditScope::Refine);
+        sl.set_edit_scope(cfg.scope);
         engine.set_library(sl.finalize().unwrap()).unwrap();
         self.full_observe = cfg.observe != SettleObserve::Stats;
         sl.set_reservoir_frozen(cfg.observe == SettleObserve::Frozen);
@@ -4850,6 +4859,7 @@ const TAIL_FLAGS: &[&str] = &[
     "--settle-stop-checks",
     "--settle-min-frames",
     "--settle-libs",
+    "--final-settle-scope",
 ];
 const DRAIN_FLAGS: &[&str] = &[
     "--lookback-drain",
