@@ -286,7 +286,14 @@ export function ResultView(props: { result: LoadedResult; origin: ResultOrigin }
   const expanded = () => ui.expanded() && !layout().narrow;
   const qcState = createQcTableState();
   const fov = () => (
-    <FovPanel source={source} cells={cells} width={result.width} height={result.height} fps={fps} />
+    <FovPanel
+      source={source}
+      cells={cells}
+      width={result.width}
+      height={result.height}
+      fps={fps}
+      onsets={false}
+    />
   );
   const missing = () => [...result.missing].map((p) => PART_LABEL[p]);
   const loading = () => loaded() < result.frames && !loadError();
