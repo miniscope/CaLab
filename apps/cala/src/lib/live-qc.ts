@@ -13,11 +13,14 @@
  * Until a cell has a window's worth of frames in the session (a new cell, the
  * first minute of a Joint session), the monitor's own value stands.
  *
- * Cost is bounded per snapshot: each snapshot recomputes `ceil(n / every)`
- * cells round-robin and reuses the rest, so every cell is refreshed once per
- * `every` snapshots (seconds of stream time). `settle` recomputes every cell,
- * so the values at the end of Discover do not depend on how the refreshes
- * fell. The engine's own uses of its window SNR (duplicate tie-break,
+ * Cost is bounded per snapshot: each snapshot recomputes up to
+ * `ceil(n / every)` cells round-robin, stopping once it has read
+ * `LIVE_QC_SAMPLES` trace samples (at least one cell), and reuses the rest.
+ * Short sessions refresh every cell about once per `every` snapshots (seconds
+ * of stream time); long ones less often, as their values move slowly. The
+ * budget counts samples, not milliseconds, so the refreshes follow the data,
+ * not the machine. `settle` recomputes every cell, so the values at the end
+ * of Discover do not depend on how the refreshes fell. The engine's own uses of its window SNR (duplicate tie-break,
  * footprint error) are unchanged.
  */
 import { MIN_SPAN_S, rowWithSpanStats, snapshotWithRows } from './extract-qc.ts';
@@ -25,8 +28,11 @@ import type { SpanStats, SpanStatsBackend } from './extract-qc.ts';
 import type { CellQcRow, QcSnapshot } from './qc.ts';
 import type { TraceHistory } from './trace-history.ts';
 
-/** Snapshots per full round of refreshes (about seconds of stream time). */
+/** Snapshots per full round of refreshes while the budget allows (about seconds of stream time). */
 export const LIVE_QC_EVERY = 15;
+
+/** Trace samples a snapshot reads at most; its first cell is read whatever its length. */
+export const LIVE_QC_SAMPLES = 250_000;
 
 /** The statistics function and where sessions start. */
 export interface LiveQcContext {
@@ -51,7 +57,10 @@ export class LiveSpanQc {
   private cache = new Map<number, Entry>();
   private cursor = 0;
 
-  constructor(readonly every = LIVE_QC_EVERY) {}
+  constructor(
+    readonly every = LIVE_QC_EVERY,
+    readonly samples = LIVE_QC_SAMPLES,
+  ) {}
 
   reset(): void {
     this.cache.clear();
@@ -60,8 +69,8 @@ export class LiveSpanQc {
 
   /**
    * `snap` with every cell measured in the current session so far replacing
-   * the monitor's window statistics. Recomputes `ceil(n / every)` cells first
-   * (every cell with `all`). Cells not yet measured in this session keep the
+   * the monitor's window statistics. Recomputes up to `ceil(n / every)` cells
+   * within the sample budget first (every cell with `all`). Cells not yet measured in this session keep the
    * monitor's values, as do cells with less span than the monitor's window
    * (60 s), which would read lower still.
    */
@@ -74,9 +83,15 @@ export class LiveSpanQc {
     for (const r of rows) live.add(r.id);
     for (const id of this.cache.keys()) if (!live.has(id)) this.cache.delete(id);
     const k = all ? n : Math.min(n, Math.ceil(n / Math.max(1, this.every)));
+    let read = 0;
     for (let i = 0; i < k; i++) {
       if (this.cursor >= n) this.cursor = 0;
-      this.measure(rows[this.cursor].id, history, ctx, session, fps);
+      const id = rows[this.cursor].id;
+      const held = history.span(id);
+      const next = held ? held.end - Math.max(session, held.first) : 0;
+      if (!all && i > 0 && read + next > this.samples) break;
+      this.measure(id, history, ctx, session, fps);
+      read += Math.max(0, next);
       this.cursor++;
     }
     const minFrames = Math.round(MIN_SPAN_S * fps);

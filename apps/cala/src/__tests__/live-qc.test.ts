@@ -145,6 +145,20 @@ describe('live span QC', () => {
     expect(spanned(last)).toBe(30);
   });
 
+  it('stops a snapshot at the sample budget, but always reads one cell', () => {
+    const ids = Array.from({ length: 30 }, (_, i) => i + 1);
+    const h = historyOf(
+      ids,
+      ids.map((id) => trace(2000, 90, 0, 2000, id)),
+    );
+    const rows = ids.map((id, s) => row(id, s));
+    const spanned = (snap: QcSnapshot) => snap.rows.filter((r) => r.snrSpan).length;
+    // 2 cells would be due, 2000 samples each: a budget of 3000 reads one.
+    expect(spanned(new LiveSpanQc(15, 3000).apply(snapshot(2000, rows), h, ctx()))).toBe(1);
+    expect(spanned(new LiveSpanQc(15, 10).apply(snapshot(2000, rows), h, ctx()))).toBe(1);
+    expect(spanned(new LiveSpanQc(15, 10).apply(snapshot(2000, rows), h, ctx(), true))).toBe(30);
+  });
+
   it('starts over at a Joint session boundary', () => {
     // Session 0 = frames 0..3000 (cell active), session 1 = 3000..6000 (quiet).
     const x = trace(6000, 90, 0, 3000, 4);
@@ -219,5 +233,39 @@ describe('TraceHistory.samples', () => {
     expect(Array.from(h.samples(4, 12, 19))).toEqual([3, 4, 5, 8]);
     expect(h.samples(4, 30, 40).length).toBe(0);
     expect(h.samples(9, 0, 10).length).toBe(0);
+  });
+
+  it('matches the per-frame read through ring wrap, gaps and a shrink', () => {
+    const h = new TraceHistory(2500);
+    h.push(
+      10,
+      1200,
+      [4],
+      Float32Array.from({ length: 1200 }, (_, i) => i),
+    );
+    h.push(
+      1215,
+      1500,
+      [4],
+      Float32Array.from({ length: 1500 }, (_, i) => 2000 + i),
+    );
+    const finite = (a: Float64Array) => Array.from(a).filter(Number.isFinite);
+    for (const [a, b] of [
+      [0, 3000],
+      [1198, 1218],
+      [215, 2715],
+      [2000, 2700],
+    ])
+      expect(Array.from(h.samples(4, a, b))).toEqual(finite(h.range(4, a, b)));
+    // A second cell in a small budget halves the share and cuts the ring back.
+    const s = new TraceHistory(4096, 10, 4 * 3000);
+    s.push(
+      0,
+      2500,
+      [1],
+      Float32Array.from({ length: 2500 }, (_, i) => i),
+    );
+    s.push(2500, 100, [1, 2], new Float32Array(200).fill(7));
+    expect(Array.from(s.samples(1, 0, 3000))).toEqual(finite(s.range(1, 0, 3000)));
   });
 });

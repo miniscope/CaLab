@@ -59,11 +59,15 @@ recording. The whole session ranked cells better against ground truth and Minian
 - **What it measures.** `QcMonitor.spanStats` runs over each cell's Discover trace from the start of the
   current session, or the first frame the trace view holds, up to now. It reads the main-thread
   `TraceHistory`, and the result goes in through the same row update as Extract's QC.
-- **Joint runs.** At a session start the previous session's values are dropped. The monitor's row
-  stands until the cell has 5 s in the new session.
-- **Refresh.** Each snapshot (1 s of stream time) recomputes `ceil(n / 15)` cells round-robin. When
-  Discover ends, every cell is recomputed, so the final values do not depend on the round-robin's
-  position.
+- **Short spans.** Until a cell has the monitor's window (60 s) of frames in the session, the
+  monitor's row stands, because a shorter span would read even lower. This covers a new cell and,
+  in a Joint run, the first minute after a session start. Before that point the previous session's
+  values are dropped.
+- **Refresh.** Each snapshot (1 s of stream time) recomputes up to `ceil(n / 15)` cells
+  round-robin. It stops once it has read 250,000 trace samples, always reading at least one cell.
+  The budget counts samples, not milliseconds, so the refreshes do not depend on machine speed.
+  When Discover ends, every cell is recomputed, so the final values do not depend on the
+  round-robin's position.
 - **Labelling.** The Cell tab's SNR tooltip names the span: "Measured on the session so far, frames
   X–Y (Discover traces); it settles when Extract finishes."
 - **Unchanged.** The engine's own uses of the window SNR stay as they were: the duplicate tie-break

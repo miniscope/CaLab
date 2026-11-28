@@ -331,13 +331,23 @@ export class TraceHistory {
     const to = Math.min(Math.floor(end), b.end);
     if (to <= from) return new Float32Array(0);
     const out = new Float32Array(to - from);
-    let n = 0;
-    for (let f = from; f < to; f++) {
-      let index = (f - b.origin) % b.size;
-      if (index < 0) index += b.size;
-      const v = this.at(b, index);
-      if (Number.isFinite(v)) out[n++] = v;
+    // Copy whole runs of a block at a time (a run ends at a block or ring end).
+    let index = (from - b.origin) % b.size;
+    if (index < 0) index += b.size;
+    for (let k = 0; k < out.length;) {
+      const i = this.blockIndex(b, index);
+      const within = index - b.starts[i];
+      const take = Math.min(out.length - k, b.values[i].length - within, b.size - index);
+      if (!(take > 0)) {
+        out.fill(NaN, k);
+        break;
+      }
+      out.set(b.values[i].subarray(within, within + take), k);
+      k += take;
+      index = (index + take) % b.size;
     }
+    let n = 0;
+    for (let k = 0; k < out.length; k++) if (Number.isFinite(out[k])) out[n++] = out[k];
     return n === out.length ? out : out.slice(0, n);
   }
 

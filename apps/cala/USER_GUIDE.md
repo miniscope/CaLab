@@ -681,9 +681,9 @@ per minute, age, still moving, slow-loop status). Figures are right-aligned. A c
 **not measured yet** until it has about a minute of trace history. The pass/fail rule is: peak SNR of
 at least 5, and not the weaker of two overlapping cells whose traces correlate above
 0.8. During Discover the peak SNR is read on each cell's trace over the current session so
-far, from the session's start (or the first frame the trace view still holds) to now. A
-cell's value is refreshed about every 15 s of recording, and every cell's value when
-Discover ends. Until a cell has a minute of trace in the session (a new cell, or the first
+far, from the session's start (or the first frame the trace view still holds) to now. Values
+are refreshed a few cells at a time (in a 10-minute session of 400 cells, each about every
+30 s of recording; less often in long sessions), and all of them when Discover ends. Until a cell has a minute of trace in the session (a new cell, or the first
 minute of a session in a Joint run), it is read on its last minute. After Extract, it is
 recomputed on the extracted traces over the whole recording, or over each session in that
 session's export. The Cell tab's SNR tooltip names the frames the value was measured on. A
