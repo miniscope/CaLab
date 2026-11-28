@@ -396,6 +396,8 @@ describe('ResultView', () => {
         /Not in this export: field-of-view images/,
       );
       expect(root.querySelector('.cala-fov__empty')?.textContent).toMatch(/Not in this export/);
+      // No playback to read: the Onsets strip is left out.
+      expect(root.querySelector('[data-testid="activity-ribbon"]')).toBeNull();
       expect(root.querySelector('[data-testid="view-select"]')?.textContent).toMatch(/No image/);
       expect(root.querySelector('[data-testid="trace-mode"]')).toBeNull();
     } finally {
