@@ -33,6 +33,11 @@ Design: sections 3.2 to 3.5 of the cala overhaul plan (not in the repo).
   before `qc_eval`'s flags were `CalaParams` overrides. With no flags `qc_eval` runs the app's default params (run-control flags keep their own defaults); pass
   `--params tools/cala-eval/presets/qc-eval-legacy.json` to reproduce an older note's no-flag arm.
   `--dump-params` prints what a command line resolves to.
+- `qc_eval --motion` registers rigidly, as the app does (the params' `/motion`, non-rigid off), since
+  28 Nov 2026. Before that, `--motion` also turned on non-rigid (patch) refinement, so every motion-arm
+  number in a qc_eval results note up to then (motion, halo, oof, fpn, v3/size motion arms and
+  `real --motion`) is non-rigid. `--motion nonrigid` reproduces those runs byte for byte
+  (`results/2026-11-28-qc-eval-rigid-motion.md`); `--motion rigid` forces rigid over a params file.
 - `gen_sims.py`: generates `<sims>/<arm>_s<seed>` (600 px, 480 s, 9600 frames).
   Existing recordings whose `spec.json` is byte-identical to what the generator
   would write are symlinked (`--reuse <dir>`) instead of regenerated. At most 2

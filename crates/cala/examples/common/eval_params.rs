@@ -5,11 +5,15 @@
 //! run-control flags (visit schedule, budget, settle model, ...) are not
 //! params and keep `qc_eval`'s own defaults. `tools/cala-eval/presets/qc-eval-legacy.json`
 //! is the engine's own configuration (cluster replay, merge guard and
-//! look-back off, non-rigid motion), the no-flag arm of older results notes.
+//! look-back off, non-rigid motion), the no-flag arm of older results notes
+//! (with `--motion`, it still runs non-rigid).
 //!
 //! Each config flag maps to the params fields in [`PARAM_FLAGS`]; a flag
-//! keeps the meaning it had as a direct engine setting (`--motion` turns
-//! on non-rigid motion correction). A params file is
+//! keeps the meaning it had as a direct engine setting, except `--motion`:
+//! bare, it runs the motion corrector with the params' motion settings
+//! (rigid, as the app) and sets no field; `--motion nonrigid` turns on the
+//! non-rigid refinement (what bare `--motion` meant before 28 Nov 2026) and
+//! `--motion rigid` turns it off over a params file. A params file is
 //! a partial params object (any subset of keys, at any depth, with an
 //! optional `params_version`); a key that is not a params field is an
 //! error, since an ignored key in an eval arm is a wrong measurement.
@@ -75,9 +79,23 @@ pub const PARAM_FLAGS: &[(&str, &[&str])] = &[
 ];
 
 /// Flags in [`PARAM_FLAGS`] that take no value.
-const SWITCHES: &[&str] = &["--joint-carry", "--joint", "--motion"];
+const SWITCHES: &[&str] = &["--joint-carry", "--joint"];
+
+/// Flags in [`PARAM_FLAGS`] whose value is optional (the next argument,
+/// unless it is a flag); without one the raw value is `""`.
+const OPTIONAL_VALUE: &[&str] = &["--motion"];
 
 /// The value after `flag` in `args`.
+/// The value after `flag` in `args`, `""` when `flag` is last or followed
+/// by another flag.
+fn optional_value_of<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    let i = args.iter().position(|a| a == flag)?;
+    Some(match args.get(i + 1) {
+        Some(v) if !v.starts_with("--") => v,
+        _ => "",
+    })
+}
+
 fn value_of<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     let i = args.iter().position(|a| a == flag)?;
     Some(
@@ -104,6 +122,8 @@ pub fn eval_params(args: &[String], fps: f64) -> CalaParams {
     for (flag, _) in PARAM_FLAGS {
         let raw = if SWITCHES.contains(flag) {
             args.iter().any(|a| a == flag).then_some("")
+        } else if OPTIONAL_VALUE.contains(flag) {
+            optional_value_of(args, flag)
         } else {
             value_of(args, flag)
         };
@@ -320,7 +340,14 @@ fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str)
         "--ff-offset-half-life" => set(v, "/flat_field/offset_half_life_s", f32_value(flag, raw)),
         "--ff-first" => set(v, "/flat_field/first_map_s", f32_value(flag, raw)),
         "--ff-refine" => set(v, "/flat_field/refine_every_s", f32_value(flag, raw)),
-        "--motion" => set(v, "/motion/nonrigid/enabled", json!(true)),
+        // Bare: the corrector runs with the params' motion settings (the
+        // app's: rigid), so qc_eval and the app share one source of truth.
+        "--motion" => match raw {
+            "" => {}
+            "rigid" => set(v, "/motion/nonrigid/enabled", json!(false)),
+            "nonrigid" => set(v, "/motion/nonrigid/enabled", json!(true)),
+            _ => panic!("--motion {raw}: rigid | nonrigid (or no value)"),
+        },
         "--lookback" => {
             let r = f64_value(flag, raw);
             let on = r.as_f64().unwrap() > 0.0;
@@ -355,6 +382,7 @@ mod tests {
             "--merge-guard-max-ovl" | "--merge-refit-max-ovl" | "--cluster-rho-min" => "0.3",
             "--support-alpha" => "0.1",
             "--lookback" => "1.5",
+            "--motion" => "nonrigid",
             _ => "48",
         }
     }
@@ -464,6 +492,30 @@ mod tests {
         });
         assert!(r.is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Bare `--motion` keeps the params' motion settings (the app's rigid
+    /// registration); `nonrigid` / `rigid` set the refinement explicitly.
+    #[test]
+    fn motion_is_rigid_unless_asked() {
+        let rigid = |line: &str| !eval_params(&args(line), 20.0).motion.nonrigid.enabled;
+        assert!(rigid("q --motion"));
+        assert!(rigid("q --motion --frames 100"));
+        assert!(rigid("q --motion rigid"));
+        assert!(!rigid("q --motion nonrigid"));
+        assert!(!rigid("q --motion nonrigid --frames 100"));
+        assert_eq!(
+            serde_json::to_value(eval_params(&args("q --motion"), 20.0)).unwrap(),
+            serde_json::to_value(CalaParams::default()).unwrap()
+        );
+        let f = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tools/cala-eval/presets/qc-eval-legacy.json"
+        );
+        assert!(!rigid(&format!("q --params {f} --motion")));
+        assert!(rigid(&format!("q --params {f} --motion rigid")));
+        let r = std::panic::catch_unwind(|| eval_params(&args("q --motion patch"), 20.0));
+        assert!(r.is_err());
     }
 
     /// The legacy preset is a valid params file.
