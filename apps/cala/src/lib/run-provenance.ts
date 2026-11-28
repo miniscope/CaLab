@@ -537,7 +537,8 @@ export interface RealisedWork {
 export interface RepeatableLoss {
   /**
    * `max`: the target was Max at some point (results apply as they arrive); `auto`: Auto picks
-   * targets from the machine's speed; `barrier`: the fast loop dropped a batch, so the slow
+   * targets from the machine's speed (conservative: it starts by measuring at Max; a change
+   * between two target speeds is not a cause, the barriers are frame-indexed); `barrier`: the fast loop dropped a batch, so the slow
    * worker's apply barrier ended; `late-libraries`: the fast loop adopted libraries after their
    * stamped frame; `flat-field`: the flat-field estimator stopped answering, so its maps applied
    * as they arrived.
