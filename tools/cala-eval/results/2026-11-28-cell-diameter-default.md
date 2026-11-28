@@ -107,3 +107,91 @@ Per seed (P8 / R8 / cells):
 - size6_static d6: s5 0.945/0.913/676; s6 0.952/0.930/689; s7 0.952/0.927/689; s8 0.955/0.924/689; s9 0.952/0.934/688
 - size16_static fixed16: s5 0.941/0.881/723; s6 0.938/0.895/773; s7 0.946/0.881/744; s8 0.943/0.869/733; s9 0.942/0.895/758
 - size16_static d16: s5 0.939/0.873/718; s6 0.918/0.895/790; s7 0.926/0.879/758; s8 0.937/0.865/734; s9 0.953/0.892/747
+
+### PR 9: default 16 px (static sims, seeds 5–9)
+
+Δ = second arm − first arm. `d16` = d 16 with flatten σ 32 (2 d), ring 19.2 / 32, margin 39; `d16s20` = the same with
+flatten σ pinned at 20.
+
+| sim           | ref → arm    | seeds     | P8 ref / arm  | ΔP8            | R8 ref / arm  | ΔR8            | cells ref / arm | Δcells       | visits ref / arm | wall s ref / arm | RSS GB ref / arm |
+| ------------- | ------------ | --------- | ------------- | -------------- | ------------- | -------------- | --------------- | ------------ | ---------------- | ---------------- | ---------------- |
+| size6_static  | d10 → d16    | 5,6,7,8,9 | 0.973 / 0.984 | +0.010 ± 0.011 | 0.936 / 0.897 | -0.039 ± 0.012 | 678.0 / 642.8   | -35.2 ± 14.1 | 1432 / 1432      | 374 / 470        | 1.08 / 1.44      |
+| v3_static     | d10 → d16    | 5,6,7,8,9 | 0.990 / 0.992 | +0.002 ± 0.004 | 0.931 / 0.914 | -0.018 ± 0.004 | 727.8 / 712.4   | -15.4 ± 5.3  | 1432 / 1432      | 399 / 504        | 1.11 / 1.47      |
+| size16_static | d10 → d16    | 5,6,7,8,9 | 0.937 / 0.935 | -0.003 ± 0.009 | 0.888 / 0.881 | -0.008 ± 0.010 | 753.4 / 749.4   | -4.0 ± 13.8  | 1432 / 1432      | 425 / 622        | 1.27 / 1.72      |
+| size6_static  | d16s20 → d16 | 5,6,7,8,9 | 0.983 / 0.984 | +0.000 ± 0.006 | 0.896 / 0.897 | +0.001 ± 0.013 | 642.4 / 642.8   | +0.4 ± 7.0   | 1432 / 1432      | 414 / 470        | 1.28 / 1.44      |
+| v3_static     | d16s20 → d16 | 5,6,7,8,9 | 0.986 / 0.992 | +0.006 ± 0.007 | 0.915 / 0.914 | -0.002 ± 0.008 | 718.4 / 712.4   | -6.0 ± 9.3   | 1432 / 1432      | 448 / 504        | 1.46 / 1.47      |
+| size16_static | d16s20 → d16 | 5,6,7,8,9 | 0.873 / 0.935 | +0.061 ± 0.011 | 0.882 / 0.881 | -0.001 ± 0.003 | 803.4 / 749.4   | -54.0 ± 11.9 | 1432 / 1432      | 531 / 622        | 1.70 / 1.72      |
+| size6_static  | d10 → d16s20 | 5,6,7,8,9 | 0.973 / 0.983 | +0.010 ± 0.008 | 0.936 / 0.896 | -0.040 ± 0.015 | 678.0 / 642.4   | -35.6 ± 13.3 | 1432 / 1432      | 374 / 414        | 1.08 / 1.28      |
+| v3_static     | d10 → d16s20 | 5,6,7,8,9 | 0.990 / 0.986 | -0.004 ± 0.006 | 0.931 / 0.915 | -0.016 ± 0.011 | 727.8 / 718.4   | -9.4 ± 11.6  | 1432 / 1432      | 399 / 448        | 1.11 / 1.46      |
+| size16_static | d10 → d16s20 | 5,6,7,8,9 | 0.937 / 0.873 | -0.064 ± 0.014 | 0.888 / 0.882 | -0.006 ± 0.011 | 753.4 / 803.4   | +50.0 ± 18.6 | 1432 / 1432      | 425 / 531        | 1.27 / 1.70      |
+
+### PR 9: workshop recording (18,000 frames, seeds 1 and 2)
+
+Minian is a reference with missing and wrong cells: agreement, not recall. The anchor holds (d10: 569 and 563 at
+r ≥ .5, inside the 510–590 of earlier notes). Every arm registered the recording the same way: d10 and d16 motion
+estimates differ by a median of 0.01 px. So the 1 px offsets in the last column come from footprint shape, not
+registration.
+
+| run       | cells | Minian units | matched r ≥ .5 | matched r ≥ .7 | median r (≥ .5) | summed-footprint shift vs Minian, px |
+| --------- | ----- | ------------ | -------------- | -------------- | --------------- | ------------------------------------ |
+| d10_s1    | 780   | 708          | 569            | 521            | 0.946           | (0, 0)                               |
+| d10_s2    | 778   | 708          | 563            | 524            | 0.944           | (0, -1)                              |
+| d16_s1    | 742   | 708          | 537            | 485            | 0.899           | (1, 0)                               |
+| d16_s2    | 756   | 708          | 559            | 495            | 0.905           | (0, 1)                               |
+| d16s20_s1 | 779   | 708          | 556            | 499            | 0.922           | (1, 0)                               |
+| d16s20_s2 | 832   | 708          | 572            | 518            | 0.923           | (0, 0)                               |
+
+| arm    | mean matched r ≥ .5 | mean matched r ≥ .7 | Δ vs d10 (.5 / .7)    | wall s, mean | peak RSS GB, mean |
+| ------ | ------------------- | ------------------- | --------------------- | ------------ | ----------------- |
+| d10    | 566.0               | 522.5               | — (seed spread 6 / 3) | 1,588        | 1.48              |
+| d16    | 548.0               | 490.0               | −18.0 / −32.5         | 2,223        | 2.21              |
+| d16s20 | 564.0               | 508.5               | −2.0 / −14.0          | 1,867        | 1.99              |
+
+### PR 9: verdict against the pre-declared rule
+
+| rule                                | measured                                                                                     | holds?             |
+| ----------------------------------- | -------------------------------------------------------------------------------------------- | ------------------ |
+| 1. v3: no drop beyond noise         | ΔR8 −0.018 ± 0.004 (CI −0.022 to −0.014); ΔP8 +0.002 ± 0.004                                 | **no**             |
+| 2. size16: ΔR8 > 0, CI excluding 0  | ΔR8 −0.008 ± 0.010                                                                           | **no**             |
+| 3. size6: ΔR8, ΔP8 ≥ −0.04          | ΔR8 −0.039 ± 0.012, ΔP8 +0.010                                                               | yes (at the edge)  |
+| 4. workshop: drop ≤ d10 seed spread | −18 / −32.5 against 6 / 3                                                                    | **no**             |
+| 5. σ 32 not worse than σ 20         | sims: yes on all three (size16 ΔP8 **+0.061** for σ 32); workshop: −16 / −18.5 against 6 / 3 | **no** (real data) |
+
+**Verdict: fail. PR 9 is not opened; the default stays 10 px** (`DEFAULT_FOOTPRINT_PX`, #589).
+
+Reading:
+
+- **The premise has moved since M0.** M0 measured d16 on size16 at +0.040 R8 over d10 (then 0.831 → 0.872). On
+  today's engine (look-back, cluster replay, merge guard, the fixed visit schedule) d10 already reaches R8 0.888 on
+  16 px cells, and d16 adds nothing (−0.008). The undersizing cost that motivated "err large" is gone at 1.6×
+  undersizing. It may well remain at larger ratios (M0: −0.47 at 2.7×; not re-measured here).
+- **Oversizing still costs recall**: −0.018 on 10 px cells and −0.039 on 6 px cells. In each case d16 finds 15–35
+  fewer cells at the same precision. The loss comes from the detection-side scales, not the flattener: d16 with σ 20
+  loses the same R8 (−0.016, −0.040).
+- **On real data σ 32 is the larger cost.** d = 16 with σ 20 keeps the r ≥ .5 agreement (−2, within the seed spread)
+  and loses 14 at r ≥ .7. With σ 32 it loses 18 / 32.5, and the median matched r falls from 0.945 to 0.90. The sims
+  disagree (σ 32 is better on 16 px cells, +0.061 P8), as M0 found for σ 80: the real recording has glow structure
+  between 20 and 80 px that the sims lack. So the open question of DESIGN §5.7.3 has an answer: σ = 2 d at d = 16
+  already hurts real data.
+- **Speed**: d16 costs 26–46 % more wall time on the sims and 40 % on the workshop, and 0.35–0.75 GB more peak
+  memory.
+- **What this suggests (for the PI, not decided here).** A 16 px seed is not free on V4-like data at this engine.
+  If a large seed is still wanted for robustness (tilt, defocus, larger cells), decouple the flattener from it:
+  keep σ near 20 (σ = 2 × a typical d, not 2 × the seed). That is the `d_flat` / `d_det` split of DESIGN §5.2.
+  Then a seed of 16 costs about −0.016 R8 on 10 px cells and nothing measurable on real r ≥ .5 agreement.
+  Alternatively keep 10 and rely on the online estimate (PR 13) to grow d where cells are larger.
+
+### PR 9: motion sims
+
+Running; added when done (reported only: the static rules above already decide).
+
+## Reproduce
+
+```
+# ~/Projects/cala-data/runs/params-audit/pr8-9/scripts/
+build.sh / gate2.sh        # binaries and the identity gates (gate.sh, compare.sh)
+batch.sh ARMS LABEL...     # run_arms.py, app arm, seeds 5-9 (labels: d10 d16 d16s20 d6 fixed6 fixed16)
+real.sh LABEL:SEED ...     # workshop, 18000 frames
+$MINISIM_PY tools/cala-eval/cell_diameter_eval.py sims --runs RUNS --pair d10:d16:v3_static ...
+$MINISIM_PY tools/cala-eval/cell_diameter_eval.py real --minian .../prerecorded/minian_out --run d10_s1=DIR ...
+```
