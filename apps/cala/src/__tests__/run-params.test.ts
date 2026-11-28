@@ -21,7 +21,7 @@ import { paramsHandle, resolveRunParams } from '../lib/params-handle.ts';
 import type { PipelineOptions } from '../lib/pipeline-plan.ts';
 import { createPipelineStore, type PipelineStore } from '../lib/pipeline-store.ts';
 import { fastLoopOptions } from '../lib/run-cells.ts';
-import { runParams, runParamsLayer, type ParamsLayer } from '../lib/run-params.ts';
+import { repeatableAsked, runParams, runParamsLayer, type ParamsLayer } from '../lib/run-params.ts';
 import { buildSlowLoop } from '../lib/slow-runner.ts';
 import { StageChain } from '../lib/stage-chain.ts';
 import type { FastToSlow, SlowInit } from '../workers/slow-types.ts';
@@ -88,6 +88,97 @@ async function startOptions(
   const sent = startPipeline.mock.calls[0] as unknown as [PipelineOptions];
   return sent[0];
 }
+
+/** The cells settings and options a Discover start sends, after `prepare`. */
+async function startSent(
+  prepare?: (store: PipelineStore) => void,
+  options: PipelineOptions = {},
+): Promise<{
+  options: PipelineOptions;
+  cells: { repeatable?: boolean; repeatableFlat?: boolean };
+}> {
+  const startPipeline = vi.fn(async () => testPlan(100));
+  const client: PipelineClient = {
+    startPipeline,
+    stepPipeline: () => new Promise(() => {}),
+    stopPipeline: async () => {},
+    subscribeFlatField: () => () => {},
+  };
+  const store = createPipelineStore(
+    client,
+    options,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {},
+    undefined,
+    undefined,
+    lookbackFeed(),
+  );
+  prepare?.(store);
+  await store.start();
+  const [o, cells] = startPipeline.mock.calls[0] as unknown as [
+    PipelineOptions,
+    { repeatable?: boolean; repeatableFlat?: boolean },
+  ];
+  return { options: o, cells };
+}
+
+describe('Repeatable follows compute.repeatable (one source of truth)', () => {
+  const resolved = (o: PipelineOptions) =>
+    runParams(resolveRunParams(o.paramsLayer ?? {}, { fps: 20, width: 600, height: 600 }));
+
+  it('off by default: the schema default, and the run is not repeatable', async () => {
+    expect(repeatableAsked({})).toBe(false);
+    const { options, cells } = await startSent();
+    expect(resolved(options).params.compute.repeatable).toBe(false);
+    expect(cells.repeatable).toBeUndefined();
+  });
+
+  it('on from the setup page, a config file or the project: the run is repeatable', async () => {
+    const asked: [string, (s: PipelineStore) => void][] = [
+      ['ui', (s) => s.params.set('/compute/repeatable', true)],
+      [
+        'file',
+        (s) =>
+          s.params.load({
+            name: 'c.json',
+            layer: { compute: { repeatable: true } },
+            unknown: [],
+            ignored: {},
+            kind: 'config',
+          }),
+      ],
+      [
+        'project',
+        (s) => s.params.setBase([{ tag: 'project', layer: { compute: { repeatable: true } } }]),
+      ],
+    ];
+    for (const [tag, prepare] of asked) {
+      const { options, cells } = await startSent(prepare);
+      expect(resolved(options).params.compute.repeatable, tag).toBe(true);
+      expect(cells.repeatable, tag).toBe(true);
+    }
+    // The caller's layer (a plan step) counts as well.
+    const step = await startSent(undefined, { paramsLayer: { compute: { repeatable: true } } });
+    expect(step.cells.repeatable).toBe(true);
+  });
+
+  it('the debug override wins over the params', async () => {
+    expect(repeatableAsked({ compute: { repeatable: true } }, false)).toBe(false);
+    expect(repeatableAsked({}, true)).toBe(true);
+    const off = await startSent((s) => {
+      s.params.set('/compute/repeatable', true);
+      s.setRepeatableDebug(false);
+    });
+    expect(off.cells.repeatable).toBeUndefined();
+    expect(resolved(off.options).params.compute.repeatable).toBe(false);
+    const on = await startSent((s) => s.setRepeatableDebug(true));
+    expect(on.cells.repeatable).toBe(true);
+    expect(resolved(on.options).params.compute.repeatable).toBe(true);
+  });
+});
 
 describe('the params layer of a Discover start', () => {
   it('look-back on: the defaults, with the settings written out', () => {

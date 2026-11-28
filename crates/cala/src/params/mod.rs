@@ -1601,8 +1601,10 @@ impl Default for Export {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Compute {
-    /// The run does the same work at any speed and on any machine, so the
-    /// same input and settings give the same result.
+    /// Identical results run to run at a target speed: results apply at
+    /// fixed points in the frames, and the run waits there for a late one.
+    /// The Final settle can be noticeably slower on long recordings. No
+    /// effect at Max or on a live stream.
     #[schemars(
         title = "Repeatable",
         extend("x-unit" = "none", "x-level" = "main", "x-affects" = "results")

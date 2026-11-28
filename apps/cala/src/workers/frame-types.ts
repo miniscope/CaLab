@@ -153,4 +153,9 @@ export type FrameResponse =
   | { type: 'ok'; id: number }
   /** Unsolicited (`id` -1): the pace gate's readouts, about once a second while paced. */
   | { type: 'pace-stats'; id: number; stats: PaceStats }
+  /**
+   * Unsolicited (`id` -1): a repeatable run lost its guarantee in the frame worker (the flat-field
+   * schedule, `FrontStage.flatLostAt`) at stream frame `frame`, in run `session`.
+   */
+  | { type: 'repeatable-lost'; id: number; session: number; cause: 'flat-field'; frame: number }
   | { type: 'error'; id: number; message: string };

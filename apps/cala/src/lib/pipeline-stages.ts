@@ -262,6 +262,11 @@ export class FrontStage {
   private flatWaiter: (() => void) | null = null;
   /** Repeatable: the estimator stopped answering; maps apply as they arrive from then on. */
   private flatLost = false;
+  /**
+   * Repeatable: the first frame of the batch where the flat-field schedule was lost (null: kept).
+   * The run is not repeatable from there; the frame worker reports it once (`repeatable-lost`).
+   */
+  flatLostAt: number | null = null;
   /** Repeatable: batches that waited for the estimator, and the wait, ms. */
   flatWaits = 0;
   flatWaitMs = 0;
@@ -545,7 +550,7 @@ export class FrontStage {
             resolve(true);
           };
         });
-        if (!answered) this.loseFlatSchedule();
+        if (!answered) this.loseFlatSchedule(start);
       }
       this.flatWaitMs += now() - t0;
       if (this.flatLost) return;
@@ -565,8 +570,9 @@ export class FrontStage {
   }
 
   /** The estimator stopped answering: maps from now on apply as they arrive (the newest kept). */
-  private loseFlatSchedule(): void {
+  private loseFlatSchedule(start: number): void {
     this.flatLost = true;
+    this.flatLostAt = start;
     const newest = Math.max(0, ...this.flatMaps.keys());
     if (newest > this.flatSeq) this.offered = { seq: newest, map: this.flatMaps.get(newest)! };
     this.flatMaps.clear();

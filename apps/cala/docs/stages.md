@@ -100,8 +100,10 @@ runs the same schedule (with the cap at the target, as a held Max run sits, unle
 
 ## Repeatable runs
 
-A recording's Discover at a target speed is repeatable in its timing (`RunCells.repeatable`,
-on for recordings, off for live streams; `?debug&repeatable=0` turns it off). The slow
+With **Repeatable** on (`compute.repeatable`, off by default; the setup page's field under
+Speed, a config file or a project layer), a recording's Discover at a target speed is
+repeatable in its timing (`RunCells.repeatable`; never for a live stream;
+`?debug&repeatable=0|1` overrides the params for measurement). The slow
 worker hands out tile visits and look-back requests (need-driven and Background settle)
 only at batch ends, and applies what comes back two batches (16 frames) later, in the order
 it went out (`ApplyBarrier`, `src/lib/apply-barrier.ts`); it waits there for anything late.
@@ -117,7 +119,10 @@ solved with a newer library that came meanwhile. At Max (no target) results appl
 they arrive, and so they do from the first batch the fast loop drops (a target the machine
 cannot hold: the run is no longer repeatable, and waiting would only drop more; lockstep at
 the source is the planned answer). The slow worker's status reports the batch ends that waited and the libraries
-the fast loop adopted late (`SlowStatus.repeatable`).
+the fast loop adopted late (`SlowStatus.repeatable`). The run record says whether a run that
+started repeatable kept its guarantee (`settings.repeatable_result`): a Max stretch, Auto, a lost
+barrier, late libraries, or a lost flat-field schedule (`FrontStage.flatLostAt`, reported once by
+the frame worker as `repeatable-lost`) each make it `false`, with the frame.
 
 The Final settle of a repeatable run whose Discover kept its barrier to the end is
 repeatable too (`FinalSettleDriver`). Its answers are observed in request order: a

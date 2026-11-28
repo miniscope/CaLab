@@ -126,6 +126,15 @@ export function runParamsLayer(s: RunParamsSettings): ParamsLayer {
   return mergeLayers(s.base ?? {}, settings);
 }
 
+/**
+ * Whether a start asks for a repeatable run: `compute.repeatable` of the layers under its
+ * settings, else the schema default (off). A debug override (non-null) wins.
+ */
+export function repeatableAsked(base: ParamsLayer, debug: boolean | null = null): boolean {
+  if (debug !== null) return debug;
+  return (base.compute?.repeatable ?? schemaDefaults().compute.repeatable) === true;
+}
+
 /** What `resolveParams` needs of the recording. */
 export interface ParamsContext {
   /** Frames per second: the recording's, or `ASSUMED_FPS` when it has none. */

@@ -589,10 +589,11 @@ export function visitRateText(
 /**
  * The Speed block's note at Max (null: not at Max). With 12 or more cores the Final settle runs a
  * second look-back worker (the settle pool), whose answers can arrive in a different order, so two
- * runs at Max can differ slightly; a target fps makes the run repeatable.
+ * runs at Max can differ slightly. A target fps with Repeatable on (`compute.repeatable`, under
+ * the Speed block) gives identical runs.
  */
 export function maxRepeatText(userFps: number): string | null {
   return userFps > 0
     ? null
-    : 'Results can differ slightly between runs at Max; set a target fps for repeatable runs.';
+    : 'Results can differ slightly between runs at Max; for identical runs, set a target fps and turn on Repeatable.';
 }

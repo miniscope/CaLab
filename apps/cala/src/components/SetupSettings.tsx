@@ -1,7 +1,7 @@
 /**
  * The setup page's settings (`ProjectView`): what every run started from this page reads when
  * its Discover starts. Config files, the microscope preset, the params' main fields and an Advanced section rendered
- * from the schema, the Speed control, and the slots for further pre-run choices. The Run button
+ * from the schema, the Speed control with Repeatable under it, and the slots for further pre-run choices. The Run button
  * is the page's own (one session: Run; several: the plan's).
  */
 import { type JSX } from 'solid-js';
@@ -9,6 +9,7 @@ import type { CellStore } from '../lib/cell-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import {
   ConfigBar,
+  RepeatableField,
   RunSettingsFields,
   ScopePresetPicker,
   SheetSlot,
@@ -63,7 +64,7 @@ export function SetupSettings(props: SetupSettingsProps): JSX.Element {
           setup={true}
         />
       </section>
-      <SheetSlot id="repeatable" title="Repeatable runs" />
+      <RepeatableField pipeline={props.pipeline} live={props.live} />
       <SheetSlot id="seed" title="Start from footprints of a past run" />
       <SheetSlot id="crop" title="Crop region" />
     </section>
