@@ -891,7 +891,7 @@ mod tests {
         let params = ResolvedParams::new(
             crate::params::CalaParams::default(),
             crate::params::resolve::Context {
-                fps: 20.0,
+                fps: Some(20.0),
                 frame: [8, 8],
             },
         )

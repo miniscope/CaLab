@@ -1068,6 +1068,7 @@ describe('pipeline store: the Discover visit hold', () => {
         onError: () => {},
         reset: () => {},
         fps: () => 20,
+        setFps: () => {},
       };
       const store = createPipelineStore(
         { ...client, setPace },
@@ -1144,6 +1145,7 @@ describe('pipeline store: the Discover visit hold', () => {
         onError: () => {},
         reset: () => {},
         fps: () => 20,
+        setFps: () => {},
       };
       const store = createPipelineStore(
         { ...client, setPace: vi.fn(async () => {}) },
@@ -1191,6 +1193,7 @@ describe('pipeline store: the Discover visit hold', () => {
           onError: () => {},
           reset: () => {},
           fps: () => 20,
+          setFps: () => {},
         };
         const store = createPipelineStore(
           { ...client, setPace: vi.fn(async () => {}) },
