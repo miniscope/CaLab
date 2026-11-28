@@ -2537,6 +2537,28 @@
   color: var(--status-critical);
 }
 
+.cala-sheet__preset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.cala-sheet__preset-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--ink-2);
+}
+
+.cala-sheet__preset-note {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--ink-3);
+}
+
 /* The key to a QC bar's markers: dashed tick = threshold, triangle = median of the measured cells. */
 .cala-bar-key {
   display: flex;

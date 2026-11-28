@@ -19,8 +19,8 @@ describe('cala params drift', () => {
     expect(checkedIn, 'stale: run `npm run gen:params`').toBe(fresh);
   });
 
-  it('the schema is params version 1', () => {
-    expect(CALA_PARAMS_VERSION).toBe(1);
+  it('the schema is params version 2', () => {
+    expect(CALA_PARAMS_VERSION).toBe(2);
   });
 
   it('the schema defaults are the values the app ships', () => {
@@ -42,9 +42,10 @@ describe('cala params drift', () => {
     expect(p.compute.speed.auto_budget).toBe(SPEED_DEFAULTS.autoBudget);
     // Durations counted in fixed frames convert at the app's fallback rate.
     expect(p.time.legacy_frame_fps).toBe(ASSUMED_FPS);
-    // The cell diameter: 10 px set directly, no optics.
-    expect(p.scales.cell_diameter_px).toBe(10);
-    expect(p.scales.expected_cell_diameter_um).toBeNull();
+    // The footprint: not set in pixels, no optics (the run uses the schema's fallback); 10 µm
+    // cell bodies.
+    expect(p.scales.cell_diameter_px).toBeNull();
+    expect(p.scales.cell_body_diameter_um).toBe(10);
   });
 
   it('no TS copy of an engine value comes back', () => {

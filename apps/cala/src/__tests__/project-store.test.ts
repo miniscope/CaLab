@@ -681,7 +681,7 @@ describe('settings layers', () => {
     expect(await store.saveParams('stream', { motion: { template_tau_s: 40 } })).toBe(true);
     const saved = savedProject(root);
     expect(saved.defaults.cala).toEqual({
-      params_version: 1,
+      params_version: 2,
       params: { scales: { cell_diameter_px: 16 } },
     });
     expect(saved.sessions[0].streams[0].overrides).toEqual({
@@ -727,6 +727,17 @@ describe('settings layers', () => {
       defaults: { cala: { params_version: 1, params: { zz: 1 } } },
     };
     expect(layerWarnings(unknown)[0]).toContain('/zz is not a cala setting');
+    // Version 1 defaults are migrated as they are read: the µm diameter becomes the cell body.
+    const v1: ProjectFile = {
+      ...proj,
+      defaults: {
+        cala: { params_version: 1, params: { scales: { expected_cell_diameter_um: 24 } } },
+      },
+    };
+    expect(baseLayers(v1, null, [])).toEqual([
+      { tag: 'project', layer: { scales: { cell_body_diameter_um: 24, footprint_spread: 1 } } },
+    ]);
+    expect(layerWarnings(v1)).toEqual([]);
   });
 
   it('without a folder the draft project file is kept in browser storage and comes back', async () => {

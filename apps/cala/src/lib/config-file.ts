@@ -20,6 +20,7 @@ import {
   type UnknownParam,
 } from '@calab/core';
 import { CALA_PARAMS_SCHEMA, CALA_PARAMS_VERSION } from '../params/schema.ts';
+import { migrateParams } from '../params/migrate.ts';
 import type { ParamsLayer } from './run-params.ts';
 import { exportRunFile } from './result-file.ts';
 import { errMsg } from './errors.ts';
@@ -34,9 +35,10 @@ export const PARAMS_SCHEMA = CALA_PARAMS_SCHEMA as unknown as ParamSchema;
 
 /**
  * A source tag of a requested value (`docs/projects.md`, "Settings layers"): the project's defaults, the plan step, the
- * stream's overrides, a loaded file, or set in the sheet.
+ * stream's overrides, a microscope preset (`preset:<id>`), a loaded file, or set in the sheet.
  */
-export type RequestSource = 'project' | 'step' | 'stream' | 'ui' | `file:${string}`;
+export type RequestSource =
+  'project' | 'step' | 'stream' | 'ui' | `file:${string}` | `preset:${string}`;
 
 /** A config file as read. */
 export interface LoadedConfig {
@@ -166,9 +168,16 @@ export function readConfigJson(
   const got = paramsOf(json);
   if ('message' in got) return got;
   if (got.version !== undefined && got.version !== CALA_PARAMS_VERSION) {
-    return refuse(
-      `Params version ${String(got.version)}; this cala reads version ${CALA_PARAMS_VERSION}.`,
-    );
+    if (typeof got.version !== 'number' || got.version > CALA_PARAMS_VERSION)
+      return refuse(
+        `Params version ${String(got.version)}; this cala reads version ${CALA_PARAMS_VERSION}.`,
+      );
+    // An older layout: brought up to date as it is read.
+    try {
+      got.params = migrateParams(got.params, got.version);
+    } catch (e) {
+      return refuse(`Params version ${got.version}: ${errMsg(e)}`);
+    }
   }
   if (!isObject(got.params)) return refuse('Its params are not an object.');
   const derived = got.kind === 'run' ? derivedSettings(json) : {};

@@ -625,9 +625,9 @@ export function createPipelineStore(
         qc,
         repeatable: rep,
         ...(isBackgroundCap(settleCap()) ? { settleCap: settleCap() as BackgroundCap } : {}),
-        base: mergeLayers(options.paramsLayer ?? {}, params.runLayer()),
+        base: mergeLayers(options.paramsLayer ?? {}, params.requested()),
       });
-      // A µm diameter the optics cannot turn into pixels, or that gives pixels out of range,
+      // A cell body and spread that give a footprint out of range through the optics
       // refuses the run (the sheet holds Run; other starts land here).
       const diameterIssue = params.diameter(flat.identity?.()?.width ?? 0).issues[0];
       if (diameterIssue) throw new Error(diameterIssue.message);

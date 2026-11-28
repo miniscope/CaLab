@@ -29,7 +29,6 @@ import { blobMovie } from './blob-movie.ts';
 import { testPlan } from './params-fixtures.ts';
 import { initTestWasm } from './wasm-test.ts';
 import { getAt, schemaFields, setAt, type ParamField } from '@calab/core';
-import { runLayer } from '../lib/param-layers.ts';
 import { PARAMS_SCHEMA } from '../lib/config-file.ts';
 import { LOOKBACK_OFF_SETS, SET_AT_START, sheetShows } from '../lib/sheet-fields.ts';
 
@@ -329,6 +328,13 @@ describe('a params field set in the app reaches the engine', () => {
 });
 
 /** A valid value of `f` other than its default. */
+/** A value of `f` for the tests; the cell body and spread give a footprint in range at 2 µm/px. */
+function sizeValue(f: ParamField): unknown {
+  if (f.pointer === '/scales/cell_body_diameter_um') return 30;
+  if (f.pointer === '/scales/footprint_spread') return 2.5;
+  return nonDefault(f);
+}
+
 function nonDefault(f: ParamField): unknown {
   if (f.kind === 'boolean') return f.default !== true;
   if (f.kind === 'enum') return f.choices!.find((c) => c.value !== f.default)!.value;
@@ -349,13 +355,16 @@ describe('every field the pre-run sheet renders reaches the run', () => {
         sheetShows(f, true) &&
         !SET_AT_START[f.pointer],
     );
-    expect(fields).toHaveLength(31);
+    expect(fields).toHaveLength(32);
     expect(fields.some((f) => f.pointer === '/stages/extract')).toBe(true);
+    const sized = (ptr: string) =>
+      ptr === '/scales/cell_body_diameter_um' || ptr === '/scales/footprint_spread';
     for (const f of fields) {
-      // A µm diameter needs the optics; 30 µm at 2 µm per pixel is 15 px.
-      const v = f.pointer === '/scales/expected_cell_diameter_um' ? 30 : nonDefault(f);
+      // The cell body and spread size the footprint through the optics: 2 µm per pixel here
+      // (a 30 µm body: 24 px).
+      const v = sizeValue(f);
       const options = await startOptions({}, (store) => {
-        if (f.pointer === '/scales/expected_cell_diameter_um') {
+        if (sized(f.pointer)) {
           store.params.set('/optics/sensor_pixel_um', 2);
           store.params.set('/optics/magnification', 1);
         }
@@ -365,8 +374,14 @@ describe('every field the pre-run sheet renders reaches the run', () => {
         resolveRunParams(options.paramsLayer ?? {}, { fps: 20, width: 600, height: 600 }),
       );
       expect(getAt(run.params, f.pointer), f.pointer).toEqual(v);
-      if (f.pointer === '/scales/expected_cell_diameter_um')
-        expect(run.engine.cell_diameter).toEqual({ px: 15, source: 'optics', um_per_px: 2 });
+      if (sized(f.pointer)) {
+        const { cell_body_diameter_um: body, footprint_spread: spread } = run.params.scales;
+        expect(run.engine.cell_diameter).toEqual({
+          px: Math.round(((body * spread) / 2) * 1e6) / 1e6,
+          source: 'optics',
+          um_per_px: 2,
+        });
+      }
     }
     // The bound setting is module state: back to its default for the tests after this one.
     setExtractAfterDiscover(true);
@@ -379,13 +394,16 @@ describe('every field a config file sets reaches the run or is reported as repla
       (f) => f.level !== 'internal' && f.kind !== 'other' && !f.widget,
     );
     for (const f of fields) {
-      const v = f.pointer === '/scales/expected_cell_diameter_um' ? 30 : nonDefault(f);
+      const v = sizeValue(f);
       let store: PipelineStore | undefined;
       const options = await startOptions({}, (s) => {
         store = s;
         const layer: Record<string, unknown> = {};
         let l = setAt(layer, f.pointer, v);
-        if (f.pointer === '/scales/expected_cell_diameter_um')
+        if (
+          f.pointer === '/scales/cell_body_diameter_um' ||
+          f.pointer === '/scales/footprint_spread'
+        )
           l = setAt(setAt(l, '/optics/sensor_pixel_um', 2), '/optics/magnification', 1);
         s.params.load({
           name: 'c.json',
@@ -417,8 +435,8 @@ describe('every field a config file sets reaches the run or is reported as repla
   });
 });
 
-describe('a µm cell diameter is never replaced by the default pixels', () => {
-  it('without the optics the start refuses, and no run starts', async () => {
+describe('a footprint out of range refuses the start', () => {
+  it('a cell body too large for the optics: the start refuses, and no run starts', async () => {
     const startPipeline = vi.fn(async () => testPlan(100));
     const store = createPipelineStore(
       {
@@ -437,15 +455,13 @@ describe('a µm cell diameter is never replaced by the default pixels', () => {
       undefined,
       lookbackFeed(),
     );
-    store.params.set('/scales/expected_cell_diameter_um', 30);
+    store.params.set('/optics/sensor_pixel_um', 1);
+    store.params.set('/optics/magnification', 1);
+    store.params.set('/scales/cell_body_diameter_um', 200);
     await store.start();
     expect(startPipeline).not.toHaveBeenCalled();
     expect(store.status()).toBe('error');
-    expect(store.error()).toMatch(/sensor pixel size/);
-    expect(runLayer(store.params.requested()).scales).toEqual({
-      expected_cell_diameter_um: 30,
-      cell_diameter_px: null,
-    });
+    expect(store.error()).toMatch(/footprint is/);
   });
 });
 

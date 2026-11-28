@@ -1,13 +1,19 @@
 /**
  * The setup page's settings (`ProjectView`): what every run started from this page reads when
- * its Discover starts. Config files, the params' main fields and an Advanced section rendered
+ * its Discover starts. Config files, the microscope preset, the params' main fields and an Advanced section rendered
  * from the schema, the Speed control, and the slots for further pre-run choices. The Run button
  * is the page's own (one session: Run; several: the plan's).
  */
 import { type JSX } from 'solid-js';
 import type { CellStore } from '../lib/cell-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
-import { ConfigBar, RunSettingsFields, SheetSlot, type ProjectParams } from './RunSettings.tsx';
+import {
+  ConfigBar,
+  RunSettingsFields,
+  ScopePresetPicker,
+  SheetSlot,
+  type ProjectParams,
+} from './RunSettings.tsx';
 import { SpeedControl } from './SpeedControl.tsx';
 
 export interface SetupSettingsProps {
@@ -41,6 +47,7 @@ export function SetupSettings(props: SetupSettingsProps): JSX.Element {
           : 'The run reads them when its Discover starts.'}
       </p>
       <ConfigBar pipeline={props.pipeline} projectParams={props.projectParams} />
+      <ScopePresetPicker pipeline={props.pipeline} />
       <RunSettingsFields
         pipeline={props.pipeline}
         context="setup"

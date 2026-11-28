@@ -480,7 +480,7 @@ test("Cala: project defaults and a session's own value reach the run file; its e
   const tree = join(out, 'calab-project');
   const project = json(join(tree, 'calab-project.json'));
   expect(project.defaults.cala).toEqual({
-    params_version: 1,
+    params_version: 2,
     params: { scales: { cell_diameter_px: 12 }, motion: { template_tau_s: 30 } },
   });
   expect(project.sessions[0].streams[0].overrides).toEqual({

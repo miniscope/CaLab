@@ -15,10 +15,11 @@
     "scales": {
       "$ref": "#/$defs/Scales",
       "title": "Scales",
-      "description": "Spatial scales: the expected cell diameter and the sizes that follow it.",
+      "description": "Spatial scales: the footprint diameter and the sizes that follow it.",
       "default": {
-        "expected_cell_diameter_um": null,
-        "cell_diameter_px": 10.0,
+        "cell_body_diameter_um": 10.0,
+        "footprint_spread": 1.6,
+        "cell_diameter_px": null,
         "adapt": "off",
         "psf_sigma_px": 1.5,
         "flatten_sigma_per_d": 2.0,
@@ -323,15 +324,28 @@
     "Scales": {
       "type": "object",
       "properties": {
-        "expected_cell_diameter_um": {
-          "type": ["number", "null"],
+        "cell_body_diameter_um": {
+          "type": "number",
           "format": "double",
-          "title": "Expected cell diameter",
-          "description": "The diameter of the largest cells you expect, at the sample. With the optics known it gives the diameter in pixels; it is used when `cell_diameter_px` is `null`. `null`: not given.",
+          "title": "Cell body diameter",
+          "description": "The diameter of the cells' bodies at the sample: what you would measure under a microscope. With the optics known, the footprint diameter in pixels is this × `footprint_spread` ÷ µm per pixel.",
           "minimum": 1.0,
           "maximum": 200.0,
-          "default": null,
+          "default": 10.0,
           "x-unit": "um",
+          "x-level": "main",
+          "x-scope": "run",
+          "x-affects": "results"
+        },
+        "footprint_spread": {
+          "type": "number",
+          "format": "double",
+          "title": "Footprint spread",
+          "description": "How much larger a cell's footprint appears than its body, mostly from scattering: deeper or blurrier imaging spreads more. The engine works on the footprint. The default makes the reference microscope (Miniscope V4, 10 µm bodies) give the default footprint diameter. When unsure, err large: a footprint set too small costs far more cells than one set too large.",
+          "minimum": 1.0,
+          "maximum": 6.0,
+          "default": 1.6,
+          "x-unit": "ratio",
           "x-level": "main",
           "x-scope": "run",
           "x-affects": "results"
@@ -339,15 +353,16 @@
         "cell_diameter_px": {
           "type": ["number", "null"],
           "format": "double",
-          "title": "Expected cell diameter in pixels",
-          "description": "The expected cell diameter in pixels, set directly. When set it overrides the diameter derived from `expected_cell_diameter_um` and the optics. Flattening, detection and every cell-scale radius follow the resolved diameter. `null`: derived from the physical diameter.",
+          "title": "Footprint diameter in pixels",
+          "description": "The footprint diameter in pixels, set directly. When set it overrides the diameter from the cell body, the spread and the optics. Flattening, detection and every cell-scale radius follow the resolved diameter. `null`: the cell body diameter × the spread ÷ µm per pixel when the optics are known, else the default footprint diameter (`x-fallback`).",
           "minimum": 4.0,
           "maximum": 64.0,
-          "default": 10.0,
+          "default": null,
           "x-unit": "px",
           "x-level": "advanced",
           "x-refined-by": "data",
-          "x-derived": "scales.expected_cell_diameter_um ÷ optics µm per pixel",
+          "x-derived": "scales.cell_body_diameter_um × scales.footprint_spread ÷ optics µm per pixel",
+          "x-fallback": 10.0,
           "x-scope": "run",
           "x-affects": "results"
         },
@@ -402,7 +417,7 @@
           "x-affects": "results"
         }
       },
-      "description": "Spatial scales. Every cell-scale pixel size in the engine follows the expected cell diameter."
+      "description": "Spatial scales. Every cell-scale pixel size in the engine follows the footprint diameter: the cell body diameter × the footprint spread, in pixels."
     },
     "ScaleAdapt": {
       "oneOf": [
@@ -2298,5 +2313,5 @@
       "description": "The preset curves of Curve mode."
     }
   },
-  "x-params-version": 1
+  "x-params-version": 2
 }

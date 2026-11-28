@@ -274,7 +274,12 @@ describe('App', () => {
     expect(fake.startPipeline).not.toHaveBeenCalled();
     // The settings come from the params schema: the main fields, and Advanced folded.
     const main = root.querySelector('[data-testid="params-main"]');
-    expect(main?.querySelector('[data-testid="expected-cell-diameter"]')).not.toBeNull();
+    expect(main?.querySelector('[data-testid="cell-body-diameter"]')).not.toBeNull();
+    expect(main?.querySelector('[data-testid="footprint-spread"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="footprint-readout"]')?.textContent).toMatch(
+      /Footprint ≈ \d+ px: the default/,
+    );
+    expect(root.querySelector('[data-testid="scope-preset"]')).not.toBeNull();
     expect(main?.querySelector('[data-testid="lookback-toggle"]')).not.toBeNull();
     expect(main?.querySelector('[data-testid="extract-after-discover"]')).not.toBeNull();
     expect(main?.querySelector('[data-testid="cell-diameter-px"]')).toBeNull();
