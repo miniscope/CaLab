@@ -263,14 +263,20 @@ pub struct LibraryConfig {
     /// Seed support radius as a multiple of the footprint's half-width at
     /// half maximum (from the area above half the peak).
     pub support_per_hwhm: f32,
-    /// Smallest seed support radius, px.
+    /// Smallest seed support radius, px: a noise floor set by the optics
+    /// ([`MIN_SUPPORT_PER_PSF_SIGMA`] × the point-spread σ), not by the
+    /// cell size, so it never caps a footprint.
     pub min_support_px: f32,
 }
+
+/// [`LibraryConfig::min_support_px`] in point-spread σ.
+pub const MIN_SUPPORT_PER_PSF_SIGMA: f32 = 4.0;
 
 impl Default for LibraryConfig {
     fn default() -> LibraryConfig {
         LibraryConfig {
             support_per_hwhm: 2.5,
+            // MIN_SUPPORT_PER_PSF_SIGMA × the default σ of 1.5 px.
             min_support_px: 6.0,
         }
     }

@@ -29,8 +29,9 @@ use crate::preprocess::flatten::{FlattenConfig, SIGMA_PER_DIAMETER};
 use crate::preprocess::flicker::FlickerMode;
 use crate::preprocess::lines::LineMode;
 use crate::preprocess::PreprocessConfig;
+use crate::qc::heldout::HeldOutConfig;
 use crate::qc::QcConfig;
-use crate::trace::{BackgroundModel as EBackground, SolverConfig};
+use crate::trace::{BackgroundModel as EBackground, SolverConfig, MIN_SUPPORT_PER_PSF_SIGMA};
 
 /// Every engine config of a run, built from one set of params.
 #[derive(Clone, Debug)]
@@ -51,6 +52,9 @@ pub struct Engine {
     pub solver: SolverConfig,
     /// The QC at the recording's frame rate.
     pub qc: QcConfig,
+    /// The held-out score (evaluation only): its placebo step is the cell
+    /// diameter. The caller sets its seed.
+    pub heldout: HeldOutConfig,
 }
 
 impl Engine {
@@ -77,6 +81,10 @@ impl Engine {
                 ..SolverConfig::default()
             },
             qc: qc(&view, fps),
+            heldout: HeldOutConfig {
+                cell_diameter_px: view.slow_loop.cell_diameter_px as f32,
+                ..HeldOutConfig::default()
+            },
             fingerprint,
             view,
         })
@@ -226,6 +234,7 @@ fn slow_loop(v: &EngineView, fp: &[u8; 32]) -> SlowLoopConfig {
         fingerprint: u64::from_le_bytes(fp[..8].try_into().expect("8 bytes")),
         ..SlowLoopConfig::default()
     };
+    c.library.min_support_px = MIN_SUPPORT_PER_PSF_SIGMA * c.psf_sigma_px;
     c.churn.readd_window_frames = s.churn_readd_window_frames;
     c.churn.churn_frames = s.churn_frames;
     c

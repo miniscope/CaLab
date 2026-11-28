@@ -296,6 +296,48 @@ fn um_per_px(p: &CalaParams, frame: [u32; 2]) -> Option<f64> {
     Some(pixel * binning / mag)
 }
 
+/// The slow loop's background ring (inner, outer radius, px) and tile
+/// margin (px) at cell diameter `dpx`: the ring is `ring.*_per_d × d`, the
+/// margin `discover.margin_px` or, unset, `max(24, ceil(2.4 d))`.
+///
+/// The margin must cover the ring: a cell centred on a tile core's edge
+/// has its ring reach `outer` px into the margin. (The per-cell clamp in
+/// the library can still widen a large cell's ring past it; that cell's
+/// pixels outside the patch are left to the running statistics, as for a
+/// support that reaches past it.)
+fn ring_and_margin(dis: &super::Discover, dpx: f64) -> Result<([f64; 2], u32), ResolveError> {
+    let ring = [dis.ring.inner_per_d * dpx, dis.ring.outer_per_d * dpx];
+    let margin = dis
+        .margin_px
+        .unwrap_or_else(|| (2.4 * dpx).ceil().max(24.0) as u32);
+    if dis.background == super::BackgroundModel::Ring {
+        if !(ring[1] > ring[0]) {
+            return Err(ResolveError {
+                pointer: "/discover/ring/outer_per_d".into(),
+                message: format!(
+                    "the background ring's outer radius ({:.1} px) must exceed its inner radius ({:.1} px)",
+                    ring[1], ring[0]
+                ),
+            });
+        }
+        if f64::from(margin) < ring[1].ceil() {
+            let pointer = if dis.margin_px.is_some() {
+                "/discover/margin_px"
+            } else {
+                "/discover/ring/outer_per_d"
+            };
+            return Err(ResolveError {
+                pointer: pointer.into(),
+                message: format!(
+                    "the tile margin ({margin} px) must cover the background ring's outer radius ({:.1} px)",
+                    ring[1]
+                ),
+            });
+        }
+    }
+    Ok((ring, margin))
+}
+
 /// `p` in the engine's units for a recording described by `ctx`.
 pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError> {
     let fps = p.time.fps_override.unwrap_or(ctx.fps);
@@ -315,6 +357,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
     let m = &p.motion;
     let ff = &p.flat_field;
     let dis = &p.discover;
+    let (ring_px, margin_px) = ring_and_margin(dis, dpx)?;
     Ok(EngineView {
         fps,
         legacy_frame_fps: legacy,
@@ -356,9 +399,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
             cell_diameter_px: dpx,
             psf_sigma_px: s.psf_sigma_px,
             tile_px: dis.tile_px,
-            margin_px: dis
-                .margin_px
-                .unwrap_or_else(|| (2.4 * dpx).ceil().max(24.0) as u32),
+            margin_px,
             frames_per_tile: dis.frames_per_tile,
             reservoir_max_bytes: u64::from(dis.reservoir_max_mb) << 20,
             event_half_life_frames: lf(dis.event_half_life_s),
@@ -394,7 +435,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
             churn_readd_window_frames: lf(dis.churn.readd_window_s),
             churn_frames: lf(dis.churn.churn_s),
             background: dis.background,
-            ring_px: [dis.ring.inner_per_d * dpx, dis.ring.outer_per_d * dpx],
+            ring_px,
             seed: dis.seed,
             budget: dis.budget,
         },
