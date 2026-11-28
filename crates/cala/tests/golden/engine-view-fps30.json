@@ -22,9 +22,9 @@
   },
   "motion": {
     "max_shift": 15.0,
-    "template_tau": 600.0,
-    "template_refresh": 30,
-    "warmup_frames": 300,
+    "template_tau": 400.0,
+    "template_refresh": 20,
+    "warmup_frames": 200,
     "stats_rate": 0.013333333656191826,
     "weight_rate": 0.0006666666595265269,
     "nonrigid": null,

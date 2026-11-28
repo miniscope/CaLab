@@ -576,6 +576,27 @@ fn the_pixel_override_wins_and_unknown_optics_assume_a_v4() {
 }
 
 #[test]
+fn version_2_motion_seconds_become_the_frames_they_ran_at() {
+    let v2 = json!({
+        "preprocess": { "warmup_s": 10.0 },
+        "motion": { "template_tau_s": 30.0, "template_refresh_s": 0.01, "warmup_s": 0.0, "max_shift_px": 9.0 }
+    });
+    let v3 = migrate(v2, 2).unwrap();
+    assert_eq!(
+        v3,
+        json!({
+            "preprocess": { "warmup_s": 10.0 },
+            "motion": { "template_tau_frames": 600, "template_refresh_frames": 1, "warmup_frames": 0, "max_shift_px": 9.0 }
+        })
+    );
+    // The defaults of version 2 are this version's defaults.
+    let d2 = json!({ "motion": { "template_tau_s": 20.0, "template_refresh_s": 1.0, "warmup_s": 10.0 } });
+    let p = layer::params_from_layer(&migrate(d2, 2).unwrap()).unwrap();
+    assert_eq!(p.motion, CalaParams::default().motion);
+    assert!(migrate(json!({ "motion": { "warmup_s": "x" } }), 2).is_err());
+}
+
+#[test]
 fn version_1_micrometres_keep_their_pixels() {
     let v1 = json!({
         "optics": { "sensor_pixel_um": 2.2, "magnification": 2.2, "sensor_width_px": 1200 },
@@ -627,8 +648,9 @@ fn a_missing_frame_rate_is_an_error_until_overridden() {
     assert_eq!(resolve(&p, file).unwrap().fps, 30.0);
 }
 
-/// Every duration converts at the recording's frame rate, and every
-/// per-frame rate follows its time constant.
+/// Every duration converts at the recording's frame rate (the motion
+/// template's frame counts excepted), and every per-frame rate follows its
+/// time constant.
 #[test]
 fn durations_and_rates_follow_the_frame_rate() {
     for fps in [10.0, 20.0, 30.0, 60.0] {
@@ -637,9 +659,10 @@ fn durations_and_rates_follow_the_frame_rate() {
         let at = |frames20: f64| (frames20 * k).round() as u64;
         assert_eq!(v.preprocess.warmup_frames, at(200.0), "{fps}");
         assert_eq!(v.preprocess.background_boxcar, at(5.0), "{fps}");
-        assert_eq!(v.motion.template_tau, at(400.0) as f64, "{fps}");
-        assert_eq!(v.motion.template_refresh, at(20.0), "{fps}");
-        assert_eq!(v.motion.warmup_frames, at(200.0), "{fps}");
+        // The motion template's counts are frames at every rate.
+        assert_eq!(v.motion.template_tau, 400.0, "{fps}");
+        assert_eq!(v.motion.template_refresh, 20, "{fps}");
+        assert_eq!(v.motion.warmup_frames, 200, "{fps}");
         let s = &v.slow_loop;
         assert_eq!(s.event_half_life_frames, at(2000.0), "{fps}");
         assert_eq!(s.reject_cooldown_frames, at(400.0), "{fps}");

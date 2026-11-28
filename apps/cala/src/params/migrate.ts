@@ -84,8 +84,36 @@ function v3ToV4(params: Params): Params {
   return { ...next, discover: { ...discover, ring: out } };
 }
 
+/** `max(1, round(s × 20))` frames, 0 stays 0: `resolve::frames(s, 20)`. */
+const framesAt20 = (s: number): number => (s === 0 ? 0 : Math.max(1, Math.round(s * 20)));
+
+/**
+ * Version 5 counts the motion template's time constant, refresh and warm-up in frames. Version 4
+ * stored them in seconds but converted them at a fixed 20 fps whatever the recording's rate, so
+ * `round(s × 20)` frames is what a version 4 run used.
+ */
+function v4ToV5(params: Params): Params {
+  const motion = params.motion;
+  if (motion === undefined) return params;
+  if (!isObject(motion)) throw new Error('motion must be an object');
+  const next: Params = { ...motion };
+  for (const [old, now] of [
+    ['template_tau_s', 'template_tau_frames'],
+    ['template_refresh_s', 'template_refresh_frames'],
+    ['warmup_s', 'warmup_frames'],
+  ] as const) {
+    if (!(old in next)) continue;
+    const s = next[old];
+    delete next[old];
+    if (s === null) continue;
+    if (typeof s !== 'number') throw new Error(`motion.${old} must be a number`);
+    next[now] = framesAt20(s);
+  }
+  return { ...params, motion: next };
+}
+
 /** Steps by the version they read. */
-const STEPS: Record<number, (p: Params) => Params> = { 1: v1ToV2, 2: v2ToV3, 3: v3ToV4 };
+const STEPS: Record<number, (p: Params) => Params> = { 1: v1ToV2, 2: v2ToV3, 3: v3ToV4, 4: v4ToV5 };
 
 /** `params`, stored at layout version `from`, at this build's version; throws when it cannot. */
 export function migrateParams(params: unknown, from: number): Params {

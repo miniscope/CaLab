@@ -2,7 +2,7 @@
 // Do not edit: change the Rust structs in crates/cala/src/params and regenerate.
 
 /** The params layout version this file describes. */
-export type CalaParamsVersion = 4;
+export type CalaParamsVersion = 5;
 
 /**
  * All run parameters of cala.
@@ -336,20 +336,20 @@ export interface Motion {
    */
   max_shift_px: number;
   /**
-   * Time constant of the registration template's running average. 0 keeps the warm-up template.
-   * Unit: s.
+   * Time constant of the registration template's running average, in frames. 0 keeps the warm-up template.
+   * Unit: frames.
    */
-  template_tau_s: number;
+  template_tau_frames: number;
   /**
-   * Time between updates of the registration template.
-   * Unit: s.
+   * Frames between updates of the registration template.
+   * Unit: frames.
    */
-  template_refresh_s: number;
+  template_refresh_frames: number;
   /**
-   * Time averaged into the first registration template.
-   * Unit: s.
+   * Frames averaged into the first registration template.
+   * Unit: frames.
    */
-  warmup_s: number;
+  warmup_frames: number;
   /**
    * Piecewise-rigid registration on a grid of patches.
    */

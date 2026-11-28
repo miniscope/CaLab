@@ -489,9 +489,10 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
         },
         motion: MotionView {
             max_shift: m.max_shift_px,
-            template_tau: lf(m.template_tau_s) as f64,
-            template_refresh: lf(m.template_refresh_s),
-            warmup_frames: lf(m.warmup_s),
+            // Frame counts, not durations: see `Motion::template_tau_frames`.
+            template_tau: f64::from(m.template_tau_frames),
+            template_refresh: u64::from(m.template_refresh_frames),
+            warmup_frames: u64::from(m.warmup_frames),
             stats_rate: rate(crate::motion::corrector::STATS_TAU_S),
             weight_rate: rate(crate::motion::corrector::WEIGHT_TAU_S),
             nonrigid: m.nonrigid.enabled.then_some(NonRigidView {

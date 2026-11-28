@@ -88,9 +88,9 @@
       "description": "Motion correction.",
       "default": {
         "max_shift_px": 15.0,
-        "template_tau_s": 20.0,
-        "template_refresh_s": 1.0,
-        "warmup_s": 10.0,
+        "template_tau_frames": 400,
+        "template_refresh_frames": 20,
+        "warmup_frames": 200,
         "nonrigid": {
           "enabled": false,
           "grid": 4,
@@ -841,41 +841,41 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "template_tau_s": {
-          "type": "number",
-          "format": "double",
+        "template_tau_frames": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
           "title": "Template time constant",
-          "description": "Time constant of the registration template's running average. 0 keeps the warm-up template.",
-          "minimum": 0.0,
-          "maximum": 3600.0,
-          "default": 20.0,
-          "x-unit": "s",
+          "description": "Time constant of the registration template's running average, in frames. 0 keeps the warm-up template.",
+          "maximum": 72000,
+          "default": 400,
+          "x-unit": "frames",
           "x-level": "advanced",
           "x-scope": "run",
           "x-affects": "results"
         },
-        "template_refresh_s": {
-          "type": "number",
-          "format": "double",
+        "template_refresh_frames": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
           "title": "Template refresh",
-          "description": "Time between updates of the registration template.",
-          "minimum": 0.05,
-          "maximum": 600.0,
-          "default": 1.0,
-          "x-unit": "s",
+          "description": "Frames between updates of the registration template.",
+          "maximum": 12000,
+          "default": 20,
+          "x-unit": "frames",
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
         },
-        "warmup_s": {
-          "type": "number",
-          "format": "double",
+        "warmup_frames": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 10,
           "title": "Template warm-up",
-          "description": "Time averaged into the first registration template.",
-          "minimum": 0.5,
-          "maximum": 600.0,
-          "default": 10.0,
-          "x-unit": "s",
+          "description": "Frames averaged into the first registration template.",
+          "maximum": 12000,
+          "default": 200,
+          "x-unit": "frames",
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
@@ -2242,5 +2242,5 @@
       "description": "The preset curves of Curve mode."
     }
   },
-  "x-params-version": 4
+  "x-params-version": 5
 }

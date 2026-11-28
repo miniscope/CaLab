@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the [`CalaParams`] layout. A file whose `params_version`
 /// is older is migrated by [`migrate::migrate`]; a newer one is refused.
-pub const PARAMS_VERSION: u32 = 4;
+pub const PARAMS_VERSION: u32 = 5;
 
 /// The default footprint spread: a footprint appears about 1.6 × as wide
 /// as the cell body (scattering and the optics' blur). A plain physical
@@ -638,28 +638,35 @@ pub struct Motion {
         extend("x-unit" = "px", "x-level" = "advanced")
     )]
     pub max_shift_px: f64,
-    /// Time constant of the registration template's running average. 0
-    /// keeps the warm-up template.
+    // The template's time constant, refresh and warm-up are counted in
+    // frames, not seconds: the one group of durations that does not follow
+    // the recording's frame rate. At 30 fps, converting them at the real rate
+    // (600, 30 and 300 frames) cost the motion sims precision; holding them at
+    // the frame counts they always had (400, 20, 200) recovered part of it
+    // (tools/cala-eval/results/2026-11-28-durations-follow-fps.md). The cause
+    // is not pinned down; whether they should be seconds is open.
+    /// Time constant of the registration template's running average, in
+    /// frames. 0 keeps the warm-up template.
     #[schemars(
         title = "Template time constant",
-        range(min = 0.0, max = 3600.0),
-        extend("x-unit" = "s", "x-level" = "advanced")
+        range(min = 0, max = 72000),
+        extend("x-unit" = "frames", "x-level" = "advanced")
     )]
-    pub template_tau_s: f64,
-    /// Time between updates of the registration template.
+    pub template_tau_frames: u32,
+    /// Frames between updates of the registration template.
     #[schemars(
         title = "Template refresh",
-        range(min = 0.05, max = 600.0),
-        extend("x-unit" = "s", "x-level" = "internal")
+        range(min = 1, max = 12000),
+        extend("x-unit" = "frames", "x-level" = "internal")
     )]
-    pub template_refresh_s: f64,
-    /// Time averaged into the first registration template.
+    pub template_refresh_frames: u32,
+    /// Frames averaged into the first registration template.
     #[schemars(
         title = "Template warm-up",
-        range(min = 0.5, max = 600.0),
-        extend("x-unit" = "s", "x-level" = "internal")
+        range(min = 10, max = 12000),
+        extend("x-unit" = "frames", "x-level" = "internal")
     )]
-    pub warmup_s: f64,
+    pub warmup_frames: u32,
     /// Piecewise-rigid registration on a grid of patches.
     #[schemars(title = "Non-rigid")]
     pub nonrigid: NonRigid,
@@ -676,9 +683,9 @@ impl Default for Motion {
     fn default() -> Motion {
         Motion {
             max_shift_px: 15.0,
-            template_tau_s: 20.0,
-            template_refresh_s: 1.0,
-            warmup_s: 10.0,
+            template_tau_frames: 400,
+            template_refresh_frames: 20,
+            warmup_frames: 200,
             nonrigid: NonRigid::default(),
             session_fix: true,
         }

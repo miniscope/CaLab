@@ -56,10 +56,37 @@ lower bound −0.0136 and the motion arm's mean −0.0144 are below −0.01. Sta
 **Where the motion precision goes.** The extra false positives are established cells (≥ 3 transients after birth),
 not cells still on probation: unmatched established cells per motion recording rise by 1, 22, 14, 10 and 18; unmatched
 probation cells do not rise. So the longer probation in frames (240 s = 7200 frames, main 4800) is not the cause.
-ABLATION
+
+### Ablation: the motion template held at main's frame counts
+
+The branch with `motion.template_tau_s`, `template_refresh_s` and `warmup_s` set back to main's 30 fps frame counts
+(400, 20 and 200 frames: 13.33 s, 0.667 s, 6.67 s at 30 fps; `pr10/abl-motion-frames.json`), on the five motion
+recordings, scored as above (`pr10/scripts/score_abl.py`). Its motion trace follows main's (frame 0 offset
+(0.637, −1.600) px, main (0.645, −1.608), branch (0.556, −1.775)), so the file was applied. Motion arm, n = 5:
+
+|                   | recall                         | precision                  | cells                |
+| ----------------- | ------------------------------ | -------------------------- | -------------------- |
+| ablation − main   | **+0.0109** [+0.0065, +0.0153] | −0.0099 [−0.0126, −0.0071] | +17.8 [+11.3, +24.3] |
+| ablation − branch | −0.0000 [−0.0041, +0.0041]     | +0.0045 [−0.0073, +0.0163] | −3.8 [−13.2, +5.6]   |
+
+With the static arm unchanged (no motion correction runs there), the rule as written on all 10 (branch static +
+ablation motion − main): recall **+0.0120** [+0.0093, +0.0146], precision −0.0030 [−0.0087, +0.0027], cells +12.5
+[+7.5, +17.5]; motion arm mean precision −0.00988. Both lower bounds are ≥ −0.01 and no arm's mean is below −0.01:
+**pass**, and recall is still better on both arms.
+
+Read with care. The pass is at the edge: the motion arm's mean clears −0.01 by 0.0001, and its precision is still
+below main's on all 5 recordings. The three durations account for about a third of the drop (−0.0144 → −0.0099), and
+the ablation-vs-branch difference is not significant on its own. The rest of the motion precision loss is not
+attributed; the motion-specific rate conversions (statistics and static-fraction rates, non-rigid smoothing and
+shrinkage) were not ablated.
+
+VERIFY
 
 ## What the PR does about it
 
-Per the rule the PR is opened as a draft. The 20 fps identity holds, so nothing changes for 20 fps recordings; at
-30 fps the change gives every duration its tuned length in seconds, gains recall on both arms and costs precision on
-motion recordings. Whether that trade is accepted, or the motion part is held back, is the PI's call.
+The motion template's time constant, refresh and warm-up are held at the frame counts they always had: params
+version 3 renames them `motion.template_tau_frames` (400), `template_refresh_frames` (20) and `warmup_frames` (200),
+and a version 2 file's seconds migrate to `max(1, round(s × 20))` frames, which is what version 2 ran. Every other
+duration follows the recording's frame rate. This is a fix for the measured result, not a claim that frames are the
+right unit for the template: the cause is only partly pinned down, and whether these go back to seconds (with
+whatever else on the motion side is costing precision found and fixed) is for the PI.

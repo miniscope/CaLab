@@ -456,11 +456,11 @@ test("Cala: project defaults and a session's own value reach the run file; its e
   await expect(page.getByTestId('setup-settings')).toBeVisible();
   // Two values saved as the project's defaults; then this session's own diameter over one.
   await setField(page, '/scales/cell_diameter_px', '12');
-  await setField(page, '/motion/template_tau_s', '30');
+  await setField(page, '/motion/template_tau_frames', '30');
   await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('set');
   await page.getByTestId('config-save-defaults').click();
   await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('project');
-  await expect(badge(page, '/motion/template_tau_s')).toHaveText('project');
+  await expect(badge(page, '/motion/template_tau_frames')).toHaveText('project');
   await setField(page, '/scales/cell_diameter_px', '14');
   await page.getByTestId('config-session-only').check();
   await expect(page.getByTestId('config-save-defaults')).toHaveText('Save for this session');
@@ -475,7 +475,7 @@ test("Cala: project defaults and a session's own value reach the run file; its e
   await expect(page.getByTestId('setup-settings')).toBeVisible();
   await page.getByTestId('params-advanced').locator('summary').click();
   await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('stream');
-  await expect(badge(page, '/motion/template_tau_s')).toHaveText('project');
+  await expect(badge(page, '/motion/template_tau_frames')).toHaveText('project');
 
   await page.getByTestId('run-start').click();
   await expect.poll(() => downloads.length, { timeout: 360_000, intervals: [2000] }).toBe(1);
@@ -484,8 +484,8 @@ test("Cala: project defaults and a session's own value reach the run file; its e
   const tree = join(out, 'calab-project');
   const project = json(join(tree, 'calab-project.json'));
   expect(project.defaults.cala).toEqual({
-    params_version: 4,
-    params: { scales: { cell_diameter_px: 12 }, motion: { template_tau_s: 30 } },
+    params_version: 5,
+    params: { scales: { cell_diameter_px: 12 }, motion: { template_tau_frames: 30 } },
   });
   expect(project.sessions[0].streams[0].overrides).toEqual({
     cala: { scales: { cell_diameter_px: 14 } },
@@ -493,14 +493,14 @@ test("Cala: project defaults and a session's own value reach the run file; its e
   const { folder: runFolder, run } = onlyRun(tree);
   expect(run.config.requested).toMatchObject({
     scales: { cell_diameter_px: 14 },
-    motion: { template_tau_s: 30 },
+    motion: { template_tau_frames: 30 },
   });
   expect(run.config.sources).toMatchObject({
     '/scales/cell_diameter_px': 'stream',
-    '/motion/template_tau_s': 'project',
+    '/motion/template_tau_frames': 'project',
   });
   expect(run.config.resolved.scales.cell_diameter_px).toBe(14);
-  expect(run.config.resolved.motion.template_tau_s).toBe(30);
+  expect(run.config.resolved.motion.template_tau_frames).toBe(30);
 
   // A new recording takes that run's settings from its export: what it asked for and the speed
   // it ran at (Max). Its data set only the frame rate, which belongs to the recording: nothing
@@ -516,7 +516,7 @@ test("Cala: project defaults and a session's own value reach the run file; its e
   await expect(page.getByTestId('config-file')).toContainText('cala-export.npz');
   await page.getByTestId('params-advanced').locator('summary').click();
   await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('file');
-  await expect(badge(page, '/motion/template_tau_s')).toHaveText('file');
+  await expect(badge(page, '/motion/template_tau_frames')).toHaveText('file');
   await expect(page.getByTestId('config-count')).toHaveText('3 set');
   await expect(page.getByTestId('config-pin-derived')).toHaveCount(0);
   await page.getByTestId('run-start').click();
@@ -526,7 +526,7 @@ test("Cala: project defaults and a session's own value reach the run file; its e
   const second = onlyRun(join(out2, 'calab-project')).run;
   expect(second.config.sources).toEqual({
     '/scales/cell_diameter_px': 'file:cala-export.npz',
-    '/motion/template_tau_s': 'file:cala-export.npz',
+    '/motion/template_tau_frames': 'file:cala-export.npz',
     '/compute/speed/mode': 'file:cala-export.npz',
   });
 
