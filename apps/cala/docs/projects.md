@@ -8,17 +8,24 @@ over any mix of sessions, and every result kept together in `calab-project/`.
 There is one way in. Whatever is opened becomes a project through the same
 code path and writes the same files:
 
-| Opened                                            | Project                                                                                        | First screen                          |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------- |
-| An animal folder of sessions                      | one session per recording folder                                                               | the session table                     |
-| One recording folder (or files picked one by one) | one session, id `.`; its plan is one Separate step                                             | the recording, with its pre-run sheet |
-| A live stream                                     | one session, id `.`, whose stream has the role `live` and no files; no folder (zip at the end) | the recording, running                |
+| Opened                                            | Project                                                                                        | First screen                            |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------- |
+| An animal folder of sessions                      | one session per recording folder                                                               | the setup page: table, settings, plan   |
+| One recording folder (or files picked one by one) | one session, id `.`; its plan is one Separate step                                             | the setup page: one row, settings, Run  |
+| A live stream                                     | one session, id `.`, whose stream has the role `live` and no files; no folder (zip at the end) | the setup page (`?live=<url>`: running) |
 
-A one-session project never shows its table unless asked (**Project** in the
-header). **Run** on its pre-run sheet starts that step: permission to write is
+Every project opens on the **setup page** (`ProjectView`): its sessions, the
+settings every run started there reads (`SetupSettings`), and **Run** (one
+session) or the run plan with **Run plan** (several). Nothing is opened or run
+before that click. **Run** starts the one-session step: permission to write is
 asked, the project file and the run file (`planned`) are written before the
-first frame, and the run's results go into its run folder like any other
-run's. **Restart** after a run ended starts a new run of the same step.
+first frame, the recording is opened and the run page shows it running; its
+results go into its run folder like any other run's. The run page shows the
+settings used read-only (with their sources); **Restart** after a run ended
+starts a new run of the same step with the same settings, and **Back to setup**
+or **Change settings and run again** return to the setup page with the settings
+kept. When the recording or stream cannot be opened, the setup page says why
+and no run is left going.
 
 The project files are app-neutral: `@calab/project` (`packages/project`) owns
 their schemas, reading, refusal, the index and the plan, so a later CaDecon,
@@ -162,6 +169,25 @@ rebuild:
 }
 ```
 
+#### Settings layers
+
+`defaults.cala.params`, a step's `params` and a stream's `overrides.cala` are
+partial cala params (any subset of `crates/cala/schema/cala-params.schema.json`).
+A run's params resolve, lowest first: schema defaults → project `defaults` →
+step `params` → the stream's `overrides` (only when the run has that one
+stream: a Separate run, not a Joint one) → a loaded config file → the setup
+page's edits. The run file's `config.sources` names the layer of each requested
+value (`project`, `step`, `stream`, `file:<name>`, `ui`). On the setup page,
+**Save as project defaults** merges the edits and a loaded file's values into
+`defaults` (and, in a one-session project, drops those keys from its session's
+override); with **This session only** (one-session projects) they go into the
+stream's `overrides` instead. With several sessions the setup page shows the
+project's defaults as its base; a session with values of its own is marked
+"(own settings)" in the table, and an edit made on the page still wins over
+them in every run (the edits are the top layer). A block that
+breaks the schema, or `defaults` of another params version, is named in a
+warning and not used.
+
 ### `calab-run.json`: one run
 
 The truth of one run, never edited by hand. One run is one config and one
@@ -171,16 +197,16 @@ session is a run of its own. It is written **before the run's first frame**
 (`running`), and when the run ends (`finished`, or `stopped` with the reason,
 also when the run is left or fails).
 
-| Key       | What                                                                                                                                                                                                                               |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run`     | `id` (`<local time>_cala`, its folder name), `app`, `app_version`, `engine_version`, `git_commit`, `project`, `plan` (`{id, step, kind}`), `status`, `stopped`, `created`, `updated`                                               |
-| `inputs`  | one per stream read: `role` (`video`, `live`), `stream`, `recording_start`, `frames`, `files`, `width`, `height`, `bit_depth`, `fps` (`{value, source}`), `start_frame` on the run's frame axis                                    |
-| `links`   | other runs this one reads (empty for cala today)                                                                                                                                                                                   |
-| `config`  | `schema` (`cala-params`), `params_version`, `requested` (what the sheet or a config file asked for), `sources` (pointer → `ui`, `file:<name>`), `ignored` (unknown keys of a config file), `resolved` (every param), `fingerprint` |
-| `derived` | values read from the data (`/time/fps`)                                                                                                                                                                                            |
-| `stages`  | the stage log (Discover, Extract) with outcomes and times                                                                                                                                                                          |
-| `results` | one per stream: `status` (`pending`, `written`, `skipped`, `failed`), `note`, `path` (below the run folder), `id_space`, `cells`, `library_version`, `frame_range`, `boundary`, `created`                                          |
-| `record`  | the rest of the run record ([run-record.md](run-record.md))                                                                                                                                                                        |
+| Key       | What                                                                                                                                                                                                                                    |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run`     | `id` (`<local time>_cala`, its folder name), `app`, `app_version`, `engine_version`, `git_commit`, `project`, `plan` (`{id, step, kind}`), `status`, `stopped`, `created`, `updated`                                                    |
+| `inputs`  | one per stream read: `role` (`video`, `live`), `stream`, `recording_start`, `frames`, `files`, `width`, `height`, `bit_depth`, `fps` (`{value, source}`), `start_frame` on the run's frame axis                                         |
+| `links`   | other runs this one reads (empty for cala today)                                                                                                                                                                                        |
+| `config`  | `schema` (`cala-params`), `params_version`, `requested` (what the setup page or a config file asked for), `sources` (pointer → `ui`, `file:<name>`), `ignored` (unknown keys of a config file), `resolved` (every param), `fingerprint` |
+| `derived` | values read from the data (`/time/fps`)                                                                                                                                                                                                 |
+| `stages`  | the stage log (Discover, Extract) with outcomes and times; a Discover-only run ends it with Extract `skipped`                                                                                                                           |
+| `results` | one per stream: `status` (`pending`, `written`, `skipped`, `failed`), `note`, `path` (below the run folder), `id_space`, `cells`, `library_version`, `frame_range`, `boundary`, `created`                                               |
+| `record`  | the rest of the run record ([run-record.md](run-record.md))                                                                                                                                                                             |
 
 Every `cala-export.npz` carries the run file as it was when the export was
 written, as `meta_json.run`, so a lone export still says how it was made.
@@ -219,7 +245,7 @@ edges; `own` marks a session with ids of its own.
   current** in a row's results writes the pick to `calab-project.json`.
 - **Plan on disk.** Each plan edit (add, move, remove, clear, re-plan) is
   written to `calab-project.json` at once when the browser already allows
-  writing; else it is kept in memory and written at **Start plan**, which asks
+  writing; else it is kept in memory and written at **Run plan**, which asks
   for permission and writes the plan (with its id) before the first step runs.
   A step starts with its run (`running`, its run id in `runs`), leaves the plan
   when the run finishes (its run file keeps a copy), and stays, `stopped`, when
@@ -245,7 +271,7 @@ edges; `own` marks a session with ids of its own.
 ## The session table
 
 Columns: the session, its date (`recordingStartTime`), its length (frames and
-duration), then **Discover** and **Extract**, from the current result's run (else the latest run with that
+duration), then **Discover** and **Extract** ("skipped (Discover only)" for a Discover-only run), from the current result's run (else the latest run with that
 session, with a note when it was skipped or failed), **Cell IDs**, **Library**
 (a placeholder until saved libraries), and the **current result** (run and
 cell count). **Results** opens a row's results: each run, when it was made, its
@@ -259,7 +285,7 @@ normal viewer, read-only, looking as the app did right after a run on that
 session: the field of view with the footprints and contours, the QC table and
 colours, the selected cell's footprint and trace, the History plots and event
 log, the stages that ran, and the flat field. There are no Discover or
-Extract controls (a new run starts from the table); **Back to project** returns
+Extract controls (a new run starts from the table); **Back to setup** returns
 to it.
 
 Code: `src/lib/result-file.ts` (reading an export), `src/components/ResultView.tsx`
@@ -308,12 +334,12 @@ Selected rows go into the **plan** as steps:
 
 A session is in one pending step at most (adding it again moves it), and a
 Joint step of one session is a Separate step. Steps can be reordered and
-removed. **Start plan** asks for permission to write, writes the plan, then
+removed. **Run plan** asks for permission to write, writes the plan, then
 runs the steps one after another; each step is one run (its run file's
 `run.plan` names the plan and step), and each session's current result updates
 as its results are written. If a stage fails or is cancelled the plan stops:
 results already written stay, and the steps not finished stay in the plan to
-start again. **Back to project** in the viewer's header returns to the table
+start again. **Back to setup** in the viewer's header returns to the table
 (stopping a running plan).
 
 ## Live streams
@@ -335,8 +361,19 @@ start screen reopens one with a click (the browser asks for permission again).
 Other browsers pick the folder again; each run downloads as
 `calab-project_<run id>.zip`, the run's folder with the project file and the
 index as they were when it ended, to unpack into the animal folder; the next
-open reads it. A plan edited there lives in the project file of the next run's
-zip only.
+open reads it.
+
+Until the project file is written to the folder (no permission yet, or no File
+System Access API), its draft is kept in IndexedDB (`calab-drafts`, keyed by
+the folder name and each stream with its first video's size and date). The
+next open of the same folder uses the draft when the folder has no project
+file, or when the draft is newer than the folder's file of the same project; a
+warning says so. The draft is removed once the file is written to the folder.
+
+A run that goes into a zip keeps its `calab-run.json` in OPFS
+(`calab-saved-runs/`) until it ends. If the tab closes or crashes first, the
+next open of the project offers **Download run file**, and a step left
+`running` is marked `stopped` so it can start again.
 
 ## Session boundaries in Joint runs
 
@@ -359,10 +396,12 @@ the flag of the result's session.
 
 ## Not yet (later PRs)
 
-- `defaults`, per-stream `overrides` and step `params` in `calab-project.json`
-  are kept and written back, but not yet applied as layers to a run's params.
-- Without write permission the draft project is not mirrored in IndexedDB, and
-  without the File System Access API there is no OPFS copy of the run file.
+- A Joint run takes no stream `overrides`.
+- The plan view has no editor for a step's `params` (hand-edit the file).
+- Safari before `createWritable` in OPFS keeps no copy of the run file (the draft
+  project file is kept).
+- "When defaults have moved": a loaded run file is not compared against today's
+  defaults.
 - A live stream's results folder cannot be picked before it starts: its run is
   always a zip.
 - Saved library files, **Apply**, extending a Joint run from its library, the

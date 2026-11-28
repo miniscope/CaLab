@@ -69,6 +69,11 @@ export interface MultiRunPlan {
   openRun: (index: number) => Promise<OpenedRun>;
   /** The plan step run `index` was made for (null: none). */
   planRef?: (index: number) => RunPlanRef | null;
+  /**
+   * Called before a session's Discover starts (Joint: once, with 0; Separate: with each
+   * session's index), so the project's settings layers of that run are in place.
+   */
+  beforeSession?: (index: number) => void;
   /** For the panel: where results go. */
   locationLabel: string;
   /**
@@ -114,8 +119,14 @@ export interface MultiRunDeps {
   boundaryFlags?(): readonly BoundaryFlag[];
   /** The run record (`run-provenance.ts`) of the run so far; folded into the run file. */
   runRecord?(kind: LibraryMode, sessionIndex?: number): Record<string, unknown>;
-  /** A live stream's traces at the end of its Discover (null: a recording). */
+  /**
+   * Discover's traces at its end: a live stream's, or a Discover-only run's (null: neither).
+   */
   liveResult?(): LiveResultState | null;
+  /** Why Discover's traces could not be gathered (null: no error). */
+  liveError?(): string | null;
+  /** The current run is Discover only (`stages.extract` off; absent: never). */
+  discoverOnly?(): boolean;
   version: string;
   now?: () => Date;
 }
@@ -355,6 +366,7 @@ export function createMultiRun(deps: MultiRunDeps) {
       setCurrent(next);
       setExported(false);
     });
+    p.beforeSession?.(next);
     await deps.openOne(p.sessions[next], next);
     setSessionOpen(true);
   }
@@ -383,9 +395,12 @@ export function createMultiRun(deps: MultiRunDeps) {
     // (An Extract refused before it starts goes to `error` without a log entry: that one stays.)
     const extract =
       st.extract === 'done' && !st.runs.some((r) => r.stage === 'extract') ? 'idle' : st.extract;
+    const discoverOnly = deps.discoverOnly?.() === true;
     const input = {
       mode: p.kind,
-      live: p.sessions[current()]?.live ? (deps.liveResult?.() ?? 'waiting') : null,
+      live: p.sessions[current()]?.live || discoverOnly ? (deps.liveResult?.() ?? 'waiting') : null,
+      discoverOnly,
+      liveError: deps.liveError?.() ?? null,
       discover: st.discover,
       extract,
       availability: st.availability,
@@ -462,6 +477,7 @@ export function createMultiRun(deps: MultiRunDeps) {
       setError(errMsg(err));
       return;
     }
+    p.beforeSession?.(0);
     if (p.kind === 'joint') await deps.openJoint(p.sessions);
     else await deps.openOne(p.sessions[0], 0);
     setSessionOpen(true);

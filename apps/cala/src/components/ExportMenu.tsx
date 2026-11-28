@@ -13,10 +13,13 @@ import { markResultExported } from '../lib/export-state.ts';
 import { reportResultsExported } from '../lib/analytics-integration.ts';
 import { fileFactorNotes } from '../lib/factor-run.ts';
 import { errMsg } from '../lib/errors.ts';
+import { runConfigText } from '../lib/config-file.ts';
 import {
   cadeconCells,
   cadeconIsClassic,
   calaExportBytes,
+  downloadBlob,
+  DISCOVER_ONLY_EXPORT_NOTE,
   FACTORS_EXPORT_NOTE,
   EXPORT_FORMAT_VERSION,
   factorTailNote,
@@ -41,6 +44,8 @@ export interface ExportMenuProps {
   liveResult: () => Pass2Result | null;
   /** Why a live run's traces could not be gathered (null: no error). */
   liveError?: () => string | null;
+  /** A Discover-only run of a recording: the export takes Discover's traces (`liveResult`). */
+  discoverOnly?: boolean;
   label: string;
   width: number;
   height: number;
@@ -58,7 +63,8 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
   const [passOnly, setPassOnly] = createSignal(true);
   const [exporting, setExporting] = createSignal<string | null>(null);
   const [exportError, setExportError] = createSignal<string | null>(null);
-  const exportResult = () => props.pass2.result() ?? props.liveResult();
+  const exportResult = () =>
+    props.discoverOnly ? props.liveResult() : (props.pass2.result() ?? props.liveResult());
   const failure = () => exportError() ?? props.liveError?.() ?? null;
 
   /** Stream one export to disk (see `saveExport`), with progress and errors beside the button. */
@@ -92,6 +98,7 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
   const factorExport = (
     r: Pass2Result,
   ): Pick<ExportInput, 'liveTraces' | 'notes' | 'frameRange'> | null => {
+    if (props.discoverOnly) return { notes: [DISCOVER_ONLY_EXPORT_NOTE] };
     if (!props.live) {
       // A recording's factor run (GPU or `?factors=file`): notes on what the settle and Extract read.
       const notes = fileFactorNotes(props.stages.runs());
@@ -157,7 +164,7 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
               data-testid="export-npz"
               disabled={!exportResult() || exporting() !== null}
               title={
-                props.live
+                props.live || props.discoverOnly
                   ? 'Footprints, the live traces, motion, flicker, cell metadata and the run file (NumPy .npz).'
                   : "Footprints, Extract's traces, motion, flicker, the stages run, cell metadata and the run file (NumPy .npz)."
               }
@@ -192,6 +199,24 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
               }}
             >
               Export for CaDecon{exportResult() ? ` (${keptForCaDecon()} cells)` : ''}
+            </button>
+            <button
+              type="button"
+              class="btn-secondary btn-small"
+              data-testid="export-config"
+              disabled={!props.runFile?.()}
+              title="The settings this run asked for, as a config file (Load config takes it, or this run's .npz, in another recording)."
+              onClick={() => {
+                const run = props.runFile?.();
+                const text = run ? runConfigText(run, `Settings of run ${run.run.id}`) : null;
+                if (!text) return;
+                downloadBlob(
+                  `${fileStem(props.label)}_cala-config.json`,
+                  new Blob([text], { type: 'application/json' }),
+                );
+              }}
+            >
+              Config (.json)
             </button>
             <label class="cala-check">
               <input
