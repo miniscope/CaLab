@@ -72,13 +72,20 @@ The rules below were written and committed before any scored run.
   that field; the optics have no defaults, so a µm default could not resolve). `engine_params()` and
   `presets/qc-eval-legacy.json` pin 10 so older notes still reproduce.
 
+### Addendum (28 Nov, after the rules were fixed; the rules are unchanged)
+
+#589 (microscope presets) landed during the runs. The default footprint is now `DEFAULT_FOOTPRINT_PX` (10 px), and
+`scales.cell_diameter_px` defaults to `null`. Had the rule passed, PR 9 would have changed `DEFAULT_FOOTPRINT_PX`
+(the default footprint spread derives from it), not `scales.cell_diameter_px` and `engine_params()` as written
+above. The eval arms set `cell_diameter_px` explicitly, so they are unaffected.
+
 ## Results
 
 ### Binaries and identity
 
 - `qc_eval` from main and from the branch, `--release`. The sim and workshop runs used the branch before its rebase
-  onto #589 (presets; `bin/qc_eval-p8`). After the rebase, on `v3_static_s5`, it is byte-identical to the rebased
-  branch (`0b6c4d2e`) at d = 10, so the runs stand for the code in the PR.
+  onto #589 (presets; `bin/qc_eval-p8`). It is byte-identical to the rebased branch (`0b6c4d2e`) at d = 10
+  (`v3_static_s5`), 6 (`size6_static_s5`) and 16 (`size16_static_s5`), so the runs stand for the code in the PR.
 - **Identity gate, main vs branch** (4,800 frames, the app arm with held-out scoring on, `--slow-seed 1`; every file
   identical after masking wall-time fields, 93 libraries each), run before and again after the rebase (main
   `089f3803`, then `0b613d76`):
@@ -161,25 +168,46 @@ registration.
 
 Reading:
 
-- **The premise has moved since M0.** M0 measured d16 on size16 at +0.040 R8 over d10 (then 0.831 → 0.872). On
-  today's engine (look-back, cluster replay, merge guard, the fixed visit schedule) d10 already reaches R8 0.888 on
-  16 px cells, and d16 adds nothing (−0.008). The undersizing cost that motivated "err large" is gone at 1.6×
-  undersizing. It may well remain at larger ratios (M0: −0.47 at 2.7×; not re-measured here).
+- **The premise has moved since M0.** M0 measured d16 on size16 at +0.040 R8 over d10 (then 0.831 → 0.872, under
+  M0's legacy configuration and work-budget schedule). Under the shipped app arm used here, d10 already reaches R8
+  0.888 on 16 px cells, and d16 adds nothing (−0.008). Which change since M0 closed the gap was not measured. The
+  footprints d10 finds on 16 px cells are not truncated: matched footprint r is 0.993 at d10 and 0.989 at d16
+  (`r_fp`, Δ −0.0035 ± 0.0004); trace r is equal (0.978). d16 does leave fewer duplicate and adjacent false cells
+  on size16 (−2.4 ± 1.1 and −5.6 ± 4.9 per run, out of about 750 cells), which is the direction of the PI's
+  leftover-light concern, but it does not move P8. At 1.6× undersizing, the cost that motivated "err large" is not
+  measurable here. At larger ratios it may remain (M0: −0.47 at 2.7×; not re-measured).
 - **Oversizing still costs recall**: −0.018 on 10 px cells and −0.039 on 6 px cells. In each case d16 finds 15–35
   fewer cells at the same precision. The loss comes from the detection-side scales, not the flattener: d16 with σ 20
   loses the same R8 (−0.016, −0.040).
-- **On real data σ 32 is the larger cost.** d = 16 with σ 20 keeps the r ≥ .5 agreement (−2, within the seed spread)
-  and loses 14 at r ≥ .7. With σ 32 it loses 18 / 32.5, and the median matched r falls from 0.945 to 0.90. The sims
-  disagree (σ 32 is better on 16 px cells, +0.061 P8), as M0 found for σ 80: the real recording has glow structure
-  between 20 and 80 px that the sims lack. So the open question of DESIGN §5.7.3 has an answer: σ = 2 d at d = 16
-  already hurts real data.
+- **On real data σ 32 looks like the larger cost.** d = 16 with σ 20 keeps the r ≥ .5 agreement (−2, within the
+  d10 seed spread) and loses 14 at r ≥ .7. With σ 32 it loses 18 / 32.5, and the median matched r falls from 0.945
+  to 0.90. With n = 2 this is not settled: σ 32 − σ 20 is −16 / −18.5, while the d16 and d16s20 arms' own seed
+  spreads are 22 / 10 and 16 / 19. Only d16 against d10 at r ≥ .7 (−32.5) lies outside every spread. Rules 4 and 5
+  fail as declared (against the d10 spread). The σ effect is consistent with M0 (σ 80 lost about 30 Minian matches;
+  the real recording has glow structure between 20 and 80 px that the sims lack), and the sims point the other way
+  (σ 32 is better on 16 px cells, +0.061 P8). DESIGN §5.7.3 gets evidence, not an answer.
+- **cala against cala on the workshop** (Hungarian on footprint r, as for Minian): d10 seed 1 against seed 2 agree
+  on 698 / 678 cells (r ≥ .5 / .7), median r 0.980. d10 against d16 at the same seed agree on 649–666 / 624–646,
+  median r 0.946. So d16 changes both the cell set and the footprints' shape beyond run-to-run noise. d16s20 sits
+  between them (672–708 / 652–685, median r 0.964).
+
+  | A      | B         | cells A | cells B | matched r ≥ .5 | matched r ≥ .7 | median r |
+  | ------ | --------- | ------- | ------- | -------------- | -------------- | -------- |
+  | d10_s1 | d10_s2    | 780     | 778     | 698            | 678            | 0.980    |
+  | d16_s1 | d16_s2    | 742     | 756     | 674            | 645            | 0.965    |
+  | d10_s1 | d16_s1    | 780     | 742     | 649            | 624            | 0.946    |
+  | d10_s2 | d16_s2    | 778     | 756     | 666            | 646            | 0.947    |
+  | d10_s1 | d16s20_s1 | 780     | 779     | 672            | 652            | 0.964    |
+  | d10_s2 | d16s20_s2 | 778     | 832     | 708            | 685            | 0.965    |
+
 - **Speed**: d16 costs 26–46 % more wall time on the sims and 40 % on the workshop, and 0.35–0.75 GB more peak
   memory.
-- **What this suggests (for the PI, not decided here).** A 16 px seed is not free on V4-like data at this engine.
-  If a large seed is still wanted for robustness (tilt, defocus, larger cells), decouple the flattener from it:
-  keep σ near 20 (σ = 2 × a typical d, not 2 × the seed). That is the `d_flat` / `d_det` split of DESIGN §5.2.
-  Then a seed of 16 costs about −0.016 R8 on 10 px cells and nothing measurable on real r ≥ .5 agreement.
-  Alternatively keep 10 and rely on the online estimate (PR 13) to grow d where cells are larger.
+- **What this suggests (for the PI, not decided here).** On all three sims d10 matches or beats every d = 16 arm.
+  A 16 px seed is not free on V4-like data with this engine. Decoupling the flattener from the seed (σ near 20 with
+  a seed of 16: the `d_flat` / `d_det` split of DESIGN §5.2) recovers most of the real-data agreement. It is not a
+  free option either: on size16 it costs **ΔP8 −0.064 ± 0.014** against d10 (the worst arm there), and −0.016 /
+  −0.040 R8 on 10 / 6 px cells. The cheaper route looks like keeping 10 as the default footprint and letting the
+  online estimate (PR 13) grow d where cells are larger.
 
 ### PR 9: motion sims
 
