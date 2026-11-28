@@ -10,6 +10,7 @@
 import { createSignal } from 'solid-js';
 import type { CellShape } from './cell-overlay.ts';
 import { countOnsets, type ActivityTick } from './activity.ts';
+import { FALLBACK_PLAYBACK_FPS } from './viewer-store.ts';
 
 // ---- Activity ribbon: onsets binned by recording time ----
 
@@ -22,9 +23,12 @@ export const RIBBON_MAX_SHARE = 0.25;
 /** A column at or above this share reads as a synchronous event (often motion, or a real burst). */
 export const SYNC_SHARE = 0.15;
 
-/** Frames per ribbon column at a frame rate (at least 1). */
+/**
+ * Frames per ribbon column at a frame rate (at least 1). Display only: before the run's rate is
+ * known the columns use the viewer's playback fallback; no analysis reads them.
+ */
 export const binFrames = (fps: number): number =>
-  Math.max(1, Math.round((fps > 0 ? fps : 20) * RIBBON_BIN_S));
+  Math.max(1, Math.round((fps > 0 ? fps : FALLBACK_PLAYBACK_FPS) * RIBBON_BIN_S));
 
 /**
  * Onsets per column of recording time. Columns are fixed blocks of `bin` stream frames; each
@@ -371,7 +375,7 @@ export function createSoul() {
   const [moment, setMoment] = createSignal<Moment | null>(null);
   const [portrait, setPortrait] = createSignal<{ seq: number; runMs: number | null } | null>(null);
   const [stage, setStage] = createSignal<string | null>(null);
-  let ribbon = new OnsetRibbon(binFrames(20));
+  let ribbon = new OnsetRibbon(binFrames(FALLBACK_PLAYBACK_FPS));
   let seq = 0;
   return {
     /** The stage running or paused now (discover, settle, extract), null when none. */
