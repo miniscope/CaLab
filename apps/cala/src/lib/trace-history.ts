@@ -320,6 +320,27 @@ export class TraceHistory {
     return out;
   }
 
+  /**
+   * The finite samples of `id` on stream frames [first, end), oldest first, as
+   * f32 (frames it does not hold and NaN gaps are left out).
+   */
+  samples(id: number, first: number, end: number): Float32Array {
+    const b = this.bufs.get(id);
+    if (!b) return new Float32Array(0);
+    const from = Math.max(Math.floor(first), b.end - b.len);
+    const to = Math.min(Math.floor(end), b.end);
+    if (to <= from) return new Float32Array(0);
+    const out = new Float32Array(to - from);
+    let n = 0;
+    for (let f = from; f < to; f++) {
+      let index = (f - b.origin) % b.size;
+      if (index < 0) index += b.size;
+      const v = this.at(b, index);
+      if (Number.isFinite(v)) out[n++] = v;
+    }
+    return n === out.length ? out : out.slice(0, n);
+  }
+
   /** The stored history of `id`, oldest first (empty when unknown). */
   get(id: number): CellTrace {
     const b = this.bufs.get(id);

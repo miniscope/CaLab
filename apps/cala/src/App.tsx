@@ -432,9 +432,36 @@ const App: Component = () => {
         ...(cs.waitS !== undefined ? { waitS: cs.waitS, waits: cs.waits ?? 0 } : {}),
       };
     }
+    // Every cell's live SNR on the final snapshot, independent of the round-robin.
+    cells.settleLiveQc();
     stageLog.end('discover', 'done', data);
     logStage('discover', `Discover done: ${data.cells} cells`);
   });
+  // Live QC: peak SNR on the current session so far, the Extract definition on
+  // Discover's traces (live-qc.ts), once the run's statistics function is loaded.
+  createEffect(
+    on(
+      () => pipeline.runParams(),
+      (run) => {
+        cells.setLiveQc(null);
+        if (!run) return;
+        void loadSpanStats(run.json)
+          .then((backend) => {
+            if (pipeline.runParams() !== run) return;
+            cells.setLiveQc({
+              backend,
+              sessionAt: (frame) => {
+                const info = store.info();
+                const span = info?.sessions?.[sessionOfFrame(info, frame)];
+                const fps = span?.fps ?? info?.fps ?? run.engine.fps;
+                return { start: span?.startFrame ?? 0, fps: fps > 0 ? fps : run.engine.fps };
+              },
+            });
+          })
+          .catch((err: unknown) => console.warn('Live QC unavailable:', err));
+      },
+    ),
+  );
   // Extract's QC: the trace statistics recomputed on the extracted traces
   // (extract-qc.ts). Discover's last snapshot supplies the other metrics.
   let qcBase: QcSnapshot | null = null;

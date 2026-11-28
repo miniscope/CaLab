@@ -84,6 +84,21 @@ export function topBySnr(rows: readonly CellQcRow[], n: number): CellQcRow[] {
     .slice(0, Math.max(0, n));
 }
 
+/**
+ * Which frames a row's peak SNR (and low-SNR flag) was measured on, for its
+ * tooltip; empty for an unmeasured row.
+ */
+export function snrSpanText(row: CellQcRow | undefined): string {
+  if (!row || row.flags & FLAG_UNMEASURED) return '';
+  const s = row.snrSpan;
+  const frames = (a: number, b: number) =>
+    `frames ${a.toLocaleString('en-US')}–${(b - 1).toLocaleString('en-US')}`;
+  if (s?.scope === 'live')
+    return `Measured on the session so far, ${frames(s.start, s.end)} (Discover traces); it settles when Extract finishes.`;
+  if (s?.scope === 'session') return `Measured on ${frames(s.start, s.end)} (Extract traces).`;
+  return "Measured on the QC monitor's last 60 s of Discover traces.";
+}
+
 /** Peak SNR bar range: log scale, 1 to 100 noise units. */
 export const SNR_BAR = { min: 1, max: 100, scale: 'log' } as const;
 
