@@ -12,6 +12,7 @@ import {
   machineContext,
   resetRunRecordContext,
   curveFromChanges,
+  repeatableResult,
   RunTrace,
   settingsFromRecord,
   sliderSchedule,
@@ -321,6 +322,69 @@ describe('gatherRunRecord', () => {
       pipeline: { ...gatherSources().pipeline, lookbackRun: () => true },
     } as never) as Rec;
     expect(ran.settings).toMatchObject({ lookback: true, lookback_ran: true });
+  });
+
+  it('a repeatable run records whether it stayed repeatable, and why not', () => {
+    const run = (pipe: object, slow: object | null) =>
+      gatherRunRecord({
+        ...gatherSources(),
+        pipeline: { ...gatherSources().pipeline, repeatableRun: () => true, ...pipe },
+        slowStatus: () => slow,
+      } as never) as Rec;
+    // Kept: paced throughout, no barrier lost, no flat-field loss.
+    const kept = run({ paceFps: () => 30 }, { repeatable: { lateLibraries: 0, lostAt: null } });
+    expect(kept.settings).toMatchObject({
+      repeatable: true,
+      repeatable_result: { repeatable: true, lost: [] },
+    });
+    // At Max the setting asks, but the run cannot keep it.
+    const max = run({}, null);
+    expect(max.settings).toMatchObject({
+      repeatable: true,
+      repeatable_result: { repeatable: false, lost: [{ cause: 'max', frame: 0 }] },
+    });
+    // A lost barrier and a lost flat-field schedule, each with its frame.
+    const lost = run(
+      { paceFps: () => 30, repeatableLost: () => [{ cause: 'flat-field', frame: 2984 }] },
+      { repeatable: { lateLibraries: 0, lostAt: 1200 } },
+    );
+    expect(lost.settings.repeatable_result).toEqual({
+      repeatable: false,
+      lost: [
+        { cause: 'barrier', frame: 1200 },
+        { cause: 'flat-field', frame: 2984 },
+      ],
+    });
+    // Not a repeatable run: no result.
+    const off = gatherRunRecord({
+      ...gatherSources(),
+      pipeline: { ...gatherSources().pipeline, repeatableRun: () => false },
+    } as never) as Rec;
+    expect(off.settings.repeatable).toBe(false);
+    expect(off.settings.repeatable_result).toBeUndefined();
+  });
+
+  it('repeatableResult: Auto, a Max stretch and late libraries', () => {
+    expect(
+      repeatableResult({ speedMode: 'auto', targetSpeed: [], slow: null, frameWorker: [] }),
+    ).toEqual({ repeatable: false, lost: [{ cause: 'auto', frame: null }] });
+    expect(
+      repeatableResult({
+        speedMode: 'fixed',
+        targetSpeed: [
+          { frame: 0, fps: 30 },
+          { frame: 500, fps: 0 },
+        ],
+        slow: { lateLibraries: 2, lostAt: null },
+        frameWorker: [],
+      }),
+    ).toEqual({
+      repeatable: false,
+      lost: [
+        { cause: 'max', frame: 500 },
+        { cause: 'late-libraries', frame: null, count: 2 },
+      ],
+    });
   });
 
   it('records every setting (defaults too), the input and the work shape', () => {

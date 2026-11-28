@@ -38,7 +38,8 @@ test('Cala: a config file sets the cell diameter, and the run carries it', async
   "params": {
     "optics": { "sensor_pixel_um": 4, "magnification": 2 },
     "scales": { "expected_cell_diameter_um": 24 },
-    "discover": { "acept_z": 4 }
+    "discover": { "acept_z": 4 },
+    "compute": { "repeatable": true }
   }
 }`,
   );
@@ -51,8 +52,15 @@ test('Cala: a config file sets the cell diameter, and the run carries it', async
   // The settings are on the setup page, before Run.
   const sheet = page.getByTestId('setup-settings');
   await expect(sheet.getByTestId('footprint-readout')).toContainText('the default');
+  // Repeatable sits under Speed, off by default (the schema's default), with its cost.
+  const repeatable = sheet.getByTestId('repeatable-toggle');
+  await expect(repeatable).not.toBeChecked();
+  await expect(sheet.getByTestId('repeatable-note')).toContainText('noticeably slower');
 
   await sheet.getByTestId('config-load-input').setInputFiles(config);
+  // The file turns it on, and says so.
+  await expect(repeatable).toBeChecked();
+  await expect(sheet.getByTestId('param-source-compute-repeatable')).toHaveText('file');
   await expect(sheet.getByTestId('config-file')).toContainText('cala-d12.json');
   await expect(sheet.getByTestId('footprint-readout')).toContainText('Footprint ≈ 12 px (24 µm)');
   await expect(sheet.getByTestId('cell-body-diameter')).toHaveValue('24');
@@ -76,6 +84,12 @@ test('Cala: a config file sets the cell diameter, and the run carries it', async
   expect(run.format).toBe('calab-run');
   expect(run.config.ignored).toEqual(['/discover/acept_z']);
   expect(meta.split('acept_z')).toHaveLength(2);
+  // Repeatable came from the file, the run started repeatable, and the record says whether it
+  // kept the guarantee.
+  expect(run.config.sources['/compute/repeatable']).toBe('file:cala-d12.json');
+  expect(run.config.resolved.compute.repeatable).toBe(true);
+  expect(run.record.settings.repeatable).toBe(true);
+  expect(typeof run.record.settings.repeatable_result.repeatable).toBe('boolean');
 });
 
 /**

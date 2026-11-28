@@ -436,7 +436,7 @@ describe('VisitRateGovernor with whole visits at low paced rates', () => {
 describe('maxRepeatText', () => {
   it('notes run-to-run differences only at Max (user fps 0)', () => {
     expect(maxRepeatText(0)).toBe(
-      'Results can differ slightly between runs at Max; set a target fps for repeatable runs.',
+      'Results can differ slightly between runs at Max; for identical runs, set a target fps and turn on Repeatable.',
     );
     expect(maxRepeatText(30)).toBeNull();
   });

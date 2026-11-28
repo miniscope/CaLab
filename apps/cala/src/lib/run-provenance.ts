@@ -533,6 +533,46 @@ export interface RealisedWork {
 }
 
 /** The Speed block's mode for a run: `stream` for a live source, else what was set. */
+/** Why a run that started repeatable is not (`settings.repeatable_result.lost`). */
+export interface RepeatableLoss {
+  /**
+   * `max`: the target was Max at some point (results apply as they arrive); `auto`: Auto picks
+   * targets from the machine's speed (conservative: it starts by measuring at Max; a change
+   * between two target speeds is not a cause, the barriers are frame-indexed); `barrier`: the fast loop dropped a batch, so the slow
+   * worker's apply barrier ended; `late-libraries`: the fast loop adopted libraries after their
+   * stamped frame; `flat-field`: the flat-field estimator stopped answering, so its maps applied
+   * as they arrived.
+   */
+  cause: 'max' | 'auto' | 'barrier' | 'late-libraries' | 'flat-field';
+  /** Stream frame from which it applies (null: the whole run, or not known). */
+  frame: number | null;
+  /** How many (`late-libraries`). */
+  count?: number;
+}
+
+/**
+ * A repeatable run's outcome: `repeatable` false with the causes when it lost its guarantee.
+ * The ask stays in `settings.repeatable` and `params.requested` (a replay asks again).
+ */
+export function repeatableResult(o: {
+  speedMode: string;
+  targetSpeed: readonly { frame: number; fps: number }[];
+  slow: { lateLibraries: number; lostAt: number | null } | null;
+  frameWorker: readonly { cause: 'flat-field'; frame: number }[];
+}): { repeatable: boolean; lost: RepeatableLoss[] } {
+  const lost: RepeatableLoss[] = [];
+  if (o.speedMode === 'auto') lost.push({ cause: 'auto', frame: null });
+  else {
+    const atMax = o.targetSpeed.find((c) => !(c.fps > 0));
+    if (atMax) lost.push({ cause: 'max', frame: atMax.frame });
+  }
+  if (o.slow?.lostAt != null) lost.push({ cause: 'barrier', frame: o.slow.lostAt });
+  if ((o.slow?.lateLibraries ?? 0) > 0)
+    lost.push({ cause: 'late-libraries', frame: null, count: o.slow!.lateLibraries });
+  for (const e of o.frameWorker) lost.push({ cause: e.cause, frame: e.frame });
+  return { repeatable: lost.length === 0, lost };
+}
+
 export function speedModeOf(o: {
   live: boolean;
   targetSpeed: readonly TargetSpeedChange[];
@@ -746,6 +786,8 @@ export interface RunRecordSources {
     lookbackRun?(): boolean;
     /** The current run is repeatable (`RunCells.repeatable`). */
     repeatableRun?(): boolean;
+    /** Where the current repeatable run lost its guarantee in the frame worker. */
+    repeatableLost?(): readonly { cause: 'flat-field'; frame: number }[];
     csettle(): boolean;
     csettleCeiling(): number;
     csettleYield(): number;
@@ -757,6 +799,8 @@ export interface RunRecordSources {
     flatField(): { reused: boolean; keySource: string | null };
   };
   slowStatus(): {
+    /** A repeatable run's barrier counters (`SlowStatus.repeatable`). */
+    repeatable?: { lateLibraries: number; lostAt: number | null };
     lookback?: {
       settle?: {
         fed: number;
@@ -924,6 +968,19 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       settle_yield_frames: p.csettleYield(),
       need_first: p.csettleNeedFirst(),
       ...(p.repeatableRun ? { repeatable: p.repeatableRun() } : {}),
+      // Whether a run that started repeatable kept its guarantee to the end, and if not, why.
+      ...(p.repeatableRun?.()
+        ? {
+            repeatable_result: repeatableResult({
+              speedMode,
+              targetSpeed: src.trace.targetSpeedChanges().length
+                ? src.trace.targetSpeedChanges()
+                : [{ frame: 0, fps: startFps }],
+              slow: st?.repeatable ?? null,
+              frameWorker: p.repeatableLost?.() ?? [],
+            }),
+          }
+        : {}),
       // The pool actually started (a run that stayed at Max: started_S 0, started_at_frame null).
       lookback_pool: {
         planned_S: src.lookbackPoolSize(),

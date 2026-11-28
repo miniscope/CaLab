@@ -244,6 +244,18 @@ page, which starts at once. The settings are grouped:
   time constant), preprocessing, the cell finder's thresholds and memory, the look-back
   horizon and the QC pass rule. Each field's **?** explains it and gives its range; a value
   outside the range is refused with a message under the field.
+- **Repeatable runs** (under **Speed**; off by default): **Repeatable** on makes two runs of
+  the same recording with the same settings at a target speed give identical results. The
+  run applies its results at fixed points in the frames and waits there for a late one, so
+  the Final settle can be noticeably slower on long recordings (about +40 % on a 10-file
+  30 fps recording). It has no effect at **Max** or on a live stream (the field is greyed
+  out for a stream). It is saved and loaded with config files and project defaults, and the
+  run file records it with where it came from (`config.sources`). If a repeatable run could
+  not keep its guarantee (it was at Max for a while, the fast loop dropped a batch, the
+  flat-field estimator stopped answering), the run record says so in
+  `settings.repeatable_result` with the cause and the frame. A second run of the same
+  recording starts from the flat-field map the first one stored, so it can still differ from
+  the first.
 
 A setting that is not its default shows where it came from (**set** here, **file**,
 **preset**, or **project**, **step** or **stream** for a value the project gives: see below) and a ↺ to

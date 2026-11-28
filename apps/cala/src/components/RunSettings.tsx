@@ -187,6 +187,45 @@ export function RunSettingsFields(props: RunSettingsProps): JSX.Element {
   );
 }
 
+const REPEATABLE = '/compute/repeatable';
+
+/**
+ * Repeatable (`compute.repeatable`, off by default), rendered from the schema under the Speed
+ * block: saved and loaded with config files and project defaults like every other field.
+ */
+export function RepeatableField(props: { pipeline: PipelineStore; live?: boolean }): JSX.Element {
+  const params = () => props.pipeline.params;
+  return (
+    <section class="cala-sheet__slot" aria-label="Repeatable runs" data-slot="repeatable">
+      <ParamForm
+        schema={PARAMS_SCHEMA}
+        level="main"
+        value={(ptr) => params().value(ptr)}
+        source={(ptr) => params().source(ptr)}
+        onChange={(ptr, v) => params().set(ptr, v)}
+        onReset={(ptr) => params().reset(ptr)}
+        include={(f) => f.pointer === REPEATABLE}
+        groupTitles={{ compute: 'Repeatable runs' }}
+        extras={(f) =>
+          f.pointer === REPEATABLE
+            ? {
+                testid: 'repeatable-toggle',
+                disabled: props.live ? 'A live stream is never repeatable.' : null,
+                note: (
+                  <span data-testid="repeatable-note">
+                    Identical results run to run at a target speed. The Final settle can be
+                    noticeably slower on long recordings. No effect at Max or on a live stream.
+                  </span>
+                ),
+              }
+            : undefined
+        }
+        testid="params-repeatable"
+      />
+    </section>
+  );
+}
+
 /** The label of preset `id` (the id itself when no preset has it). */
 function presetLabel(id: string): string {
   return scopePreset(id)?.label ?? id;

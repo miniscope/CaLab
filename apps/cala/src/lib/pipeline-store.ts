@@ -14,6 +14,7 @@ import {
   isBackgroundCap,
   runParams as parseRunParams,
   mergeLayers,
+  repeatableAsked,
   runParamsLayer,
   type BackgroundCap,
 } from './run-params.ts';
@@ -24,7 +25,7 @@ import { FACTORS_FILE_JOINT, factorRunPlan } from './factor-run.ts';
 import { poolForRun, type PoolWidth } from './compress-pool.ts';
 import type { FlatFieldMap } from './flat-field.ts';
 import { createFlatFieldStore, type FlatFieldStoreOptions } from './flat-field-store.ts';
-import type { PipelineClient } from './frame-client.ts';
+import type { PipelineClient, RepeatableLost } from './frame-client.ts';
 import { errMsg } from './errors.ts';
 import { normalizeRunCells } from './run-cells.ts';
 import type {
@@ -178,13 +179,22 @@ export function createPipelineStore(
   const [lookback, setLookback] = createSignal(true);
   const [lookbackRun, setLookbackRun] = createSignal(false);
   /**
-   * Repeatable runs (recordings; `?debug&repeatable=0` turns it off for the next start): at a
-   * target speed, the slow worker applies results at batch barriers and the fast loop adopts
-   * libraries at stamped frames (`RunCells.repeatable`). A live stream never is.
+   * Repeatable runs come from the run's params (`compute.repeatable`, off by default; the setup
+   * page's Repeatable field, a config file or a project layer): at a target speed, the slow worker
+   * applies results at batch barriers and the fast loop adopts libraries at stamped frames
+   * (`RunCells.repeatable`). A live stream never is. `?debug&repeatable=0|1` overrides the params
+   * for every start (measurement; null: no override).
    */
-  const [repeatable, setRepeatable] = createSignal(true);
-  /** The current run is repeatable (a recording with `repeatable` on at its start). */
+  let repeatableDebug: boolean | null = null;
+  /** The current run is repeatable (a recording with `compute.repeatable` on at its start). */
   const [repeatableRun, setRepeatableRun] = createSignal(false);
+  /** The current run (its `session`); a frame worker's `repeatable-lost` of another run is ignored. */
+  let runSession = -1;
+  /** Where the current repeatable run lost its guarantee in the frame worker (the run record). */
+  const [repeatableLost, setRepeatableLost] = createSignal<readonly RepeatableLost[]>([]);
+  client.subscribeRepeatableLost?.((e) => {
+    if (e.session === runSession) setRepeatableLost((l) => [...l, e]);
+  });
   const [factors, setFactors] = createSignal(false);
   const [factorRun, setFactorRun] = createSignal(false);
   const [factorsFile, setFactorsFile] = createSignal(false);
@@ -539,6 +549,7 @@ export function createPipelineStore(
     lookbackSession = 0;
     setLookbackRun(false);
     setRepeatableRun(false);
+    setRepeatableLost([]);
     setFactorRun(false);
     setFactorFileRun(false);
     setGpuFactorRun(false);
@@ -572,6 +583,7 @@ export function createPipelineStore(
     // A curve's first step is the run's first target (the run record's "run start" row).
     speed.armCurve(0);
     const session = nextSession++;
+    runSession = session;
     speed.beginRun(session);
     cells?.reset(session);
     compress?.reset(session);
@@ -588,7 +600,9 @@ export function createPipelineStore(
       // Look-back (on by default for recordings): from this start on, if the recording allows it.
       const lb = lookback() && discover() && lookbackFeed?.begin(session) === true;
       const live = flat.identity?.()?.live === true;
-      const rep = repeatable() && !live;
+      // The layers under this start's settings: the caller's, then the project's, preset, file, edits.
+      const baseLayer = mergeLayers(options.paramsLayer ?? {}, params.requested());
+      const rep = repeatableAsked(baseLayer, repeatableDebug) && !live;
       setRepeatableRun(rep);
       const runPlan = factorRunPlan({
         live,
@@ -625,7 +639,7 @@ export function createPipelineStore(
         qc,
         repeatable: rep,
         ...(isBackgroundCap(settleCap()) ? { settleCap: settleCap() as BackgroundCap } : {}),
-        base: mergeLayers(options.paramsLayer ?? {}, params.requested()),
+        base: baseLayer,
       });
       // A cell body and spread that give a footprint out of range through the optics
       // refuses the run (the sheet holds Run; other starts land here).
@@ -866,9 +880,13 @@ export function createPipelineStore(
     lookbackBlocked: () =>
       lookbackFeed ? lookbackFeed.blocked() : 'Look-back is not available here.',
     lookbackRun,
-    repeatable,
-    setRepeatable,
+    /** `?debug&repeatable=0|1` (measurement): every start is (not) repeatable; null: the params decide. */
+    setRepeatableDebug(on: boolean | null): void {
+      repeatableDebug = on;
+    },
     repeatableRun,
+    /** Where the current repeatable run lost its guarantee in the frame worker (empty: nowhere). */
+    repeatableLost,
     /** How much of the final settle pass is read (Thorough, Standard, Quick); the setting for the next Discover start. */
     finalSettleLevel: finalSettleLevelSig,
     /** The level the current run started with (the selection before any run); what the run record names. */

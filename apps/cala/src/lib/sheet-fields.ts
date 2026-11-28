@@ -10,7 +10,7 @@ import type { ParamField } from '@calab/core';
  */
 export const SHEET_OMITS: Record<string, string> = {
   '/settle/background/cap': 'set by the Speed block (Compute)',
-  '/compute/': 'the Speed block; Repeatable has its own slot',
+  '/compute/': 'the Speed block; Repeatable is rendered under it (`RepeatableField`)',
   '/export/pass_qc_only': 'chosen in the Export menu',
   '/input/crop': 'its slot (crop region)',
   '/seed/': 'its slot (footprints of a past run)',
@@ -45,7 +45,6 @@ export const SET_AT_START: Record<string, string> = {
   '/flat_field/enabled': 'the flat-field store decides it per device',
   '/discover/visit/mode': "the Speed block's visit-rate setting",
   '/qc/enabled': "the page's QC switch",
-  '/compute/repeatable': 'the Repeatable setting',
   '/settle/background/cap': 'the Speed block',
 };
 

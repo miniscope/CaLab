@@ -30,6 +30,8 @@ const gate = new PaceGate();
 /** The port to the motion worker (stage B), from `link`. */
 let down: MessagePort | null = null;
 let front: FrontStage | null = null;
+/** The stage whose lost flat-field schedule was already reported (`repeatable-lost`). */
+let flatLostSaid: FrontStage | null = null;
 /** The view previewed for every frame (smooth playback); cleared at every run start. */
 const framePreview = new FramePreviewSetting();
 let frontPool: StagePool | null = null;
@@ -242,6 +244,17 @@ async function handle(req: FrameRequest): Promise<void> {
         // from the trace worker, with this request's id.
         if (!front || !down) throw new Error('The pipeline is not running.');
         const job = await front.next();
+        // A repeatable run that lost its flat-field schedule: said once, for the run record.
+        if (front.flatLostAt !== null && flatLostSaid !== front) {
+          flatLostSaid = front;
+          post({
+            type: 'repeatable-lost',
+            id: -1,
+            session: flatSession,
+            cause: 'flat-field',
+            frame: front.flatLostAt,
+          });
+        }
         if (!job) {
           flushPaceStats();
           // The flat-field estimator gets no more batches: it says when its last map is out.

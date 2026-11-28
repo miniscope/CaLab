@@ -286,10 +286,16 @@ describe('App', () => {
     expect(
       root.querySelector('[data-testid="params-advanced"] [data-testid="cell-diameter-px"]'),
     ).not.toBeNull();
-    for (const slot of ['repeatable', 'seed', 'crop'])
+    for (const slot of ['seed', 'crop'])
       expect(root.querySelector<HTMLElement>(`[data-testid="prerun-slot-${slot}"]`)?.hidden).toBe(
         true,
       );
+    // Repeatable sits under Speed, off by default (the schema's default), with its note.
+    const repeatable = root.querySelector<HTMLInputElement>('[data-testid="repeatable-toggle"]');
+    expect(repeatable?.checked).toBe(false);
+    expect(root.querySelector('[data-testid="repeatable-note"]')?.textContent).toContain(
+      'No effect at Max',
+    );
     // Run opens the run page, which starts at once.
     run(root);
     await vi.waitFor(() => expect(fake.startPipeline).toHaveBeenCalledTimes(1));
