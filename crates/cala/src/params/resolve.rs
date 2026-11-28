@@ -311,7 +311,7 @@ fn ring_and_margin(dis: &super::Discover, dpx: f64) -> Result<([f64; 2], u32), R
         .margin_px
         .unwrap_or_else(|| (2.4 * dpx).ceil().max(24.0) as u32);
     if dis.background == super::BackgroundModel::Ring {
-        if !(ring[1] > ring[0]) {
+        if ring[1].partial_cmp(&ring[0]) != Some(std::cmp::Ordering::Greater) {
             return Err(ResolveError {
                 pointer: "/discover/ring/outer_per_d".into(),
                 message: format!(
