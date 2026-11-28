@@ -1,6 +1,6 @@
 # Durations follow the recording's frame rate
 
-28 Nov 2026. Branch `feat/cala-durations-fps` (on main `e7484b5f`). Design: params-audit `DESIGN.md` §4.3 and §8
+28 Nov 2026. Branch `feat/cala-durations-fps` (measured on main `e7484b5f`, rebased onto `0b613d76`). Design: params-audit `DESIGN.md` §4.3 and §8
 row 10. Raw data, scripts and logs: `~/Projects/cala-data/runs/params-audit/pr10/`.
 
 ## Question
@@ -80,7 +80,12 @@ the ablation-vs-branch difference is not significant on its own. The rest of the
 attributed; the motion-specific rate conversions (statistics and static-fraction rates, non-rigid smoothing and
 shrinkage) were not ablated.
 
-VERIFY
+**The shipped code reproduces the ablation.** After the change below (and the rebase onto main `0b613d76`), `qc_eval`
+with no `--params` on `v3fps30_motion_s5` gives output byte-identical to the ablation run there (wall-time fields
+removed, `compare.sh`'s rule; 19 files), so the ablation's scores are this PR's motion scores. The other four motion
+recordings were not re-run. The 20 fps identity gate was re-run on the rebased branch against main `0b613d76`: 14 and
+19 files, none differ. The 30 fps main baseline is still main `e7484b5f`'s; it was not re-run after the rebase (the
+branch side's byte-identity across the rebase suggests the merged PRs did not move these runs).
 
 ## What the PR does about it
 
