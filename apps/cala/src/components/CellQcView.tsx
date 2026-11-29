@@ -18,7 +18,10 @@ import {
   QC_METRICS,
   qcMedian,
   qcStatus,
+  snrSpanText,
   thresholdTitle,
+  DISCOVER_NOTE,
+  PROVISIONAL_NOTE,
   type QcMedian,
   type QcMetricKey,
 } from '../lib/qc-view.ts';
@@ -36,19 +39,35 @@ const num = (v: number | undefined, d = 2) =>
  */
 export function CellQcSummary(props: { cells: CellStore; id: number }): JSX.Element {
   const row = () => props.cells.qc()?.byId.get(props.id);
-  const v = () => verdict(row());
+  const basis = () => props.cells.qcBasis();
+  const v = () => verdict(row(), basis() === 'provisional');
   const est = () => props.cells.established().get(props.id);
   return (
     <div class="cala-cellqc" data-testid="cell-qc">
       <div class="cala-cellqc__verdict">
-        <span class={`cala-qc-badge cala-qc-badge--${v().kind}`} data-testid="cell-qc-verdict">
-          <QcDot status={qcStatus(row())} />
+        <span
+          class={`cala-qc-badge cala-qc-badge--${v().provisional ? 'provisional' : v().kind}`}
+          data-testid="cell-qc-verdict"
+          data-provisional={v().provisional ? 'true' : undefined}
+          title={v().provisional ? PROVISIONAL_NOTE : undefined}
+        >
+          <QcDot status={qcStatus(row())} provisional={v().provisional} />
           {v().label}
         </span>
         <Show when={est() !== undefined}>
           <span class="cala-muted">slow loop: {est() ? 'established' : 'on probation'}</span>
         </Show>
       </div>
+      <Show when={v().provisional}>
+        <p class="cala-muted cala-cellqc__note" data-testid="cell-qc-provisional">
+          {PROVISIONAL_NOTE}
+        </p>
+      </Show>
+      <Show when={basis() === 'discover' && v().kind !== 'pending'}>
+        <p class="cala-muted cala-cellqc__note" data-testid="cell-qc-discover">
+          {DISCOVER_NOTE}
+        </p>
+      </Show>
       <For each={v().notes}>{(n) => <p class="cala-muted cala-cellqc__note">{n}</p>}</For>
     </div>
   );
@@ -72,7 +91,11 @@ export function CellMetricBars(props: { cells: CellStore; id: number }): JSX.Ele
     <div class="cala-cellqc__bars" data-testid="cell-metrics">
       <For each={QC_METRICS}>
         {(m) => (
-          <div class="cala-cellqc__bar" title={m.help} data-metric={m.key}>
+          <div
+            class="cala-cellqc__bar"
+            title={m.key === 'peakSnr' ? `${m.help} ${snrSpanText(row())}`.trim() : m.help}
+            data-metric={m.key}
+          >
             <Show
               when={m.range}
               fallback={

@@ -324,7 +324,11 @@ function TopCells(props: { cells: CellStore }): JSX.Element {
                   data-testid="cell-top-row"
                 >
                   <span class="cala-top-cells__id num">
-                    <QcDot status={qcStatus(r)} />#{r.id}
+                    <QcDot
+                      status={qcStatus(r)}
+                      provisional={props.cells.qcBasis() === 'provisional'}
+                    />
+                    #{r.id}
                   </span>
                   <Meter
                     value={r.peakSnr}

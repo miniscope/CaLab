@@ -5931,9 +5931,8 @@ fn main() {
                     }
                     if heldout_on {
                         let hcfg = HeldOutConfig {
-                            cell_diameter_px: scfg.cell_diameter_px,
                             seed: scfg.seed ^ 0x5eed,
-                            ..HeldOutConfig::default()
+                            ..ecfg.heldout.clone()
                         };
                         ho = Some(
                             HeldOutScore::new(dims, fov.clone(), noise.clone(), hcfg).unwrap(),

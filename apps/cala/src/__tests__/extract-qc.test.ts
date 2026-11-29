@@ -166,6 +166,8 @@ describe('extract QC', () => {
     expect(all.byId.get(5)!.pass).toBe(true);
     expect(all.byId.get(5)!.frames).toBe(4000);
     expect(all.byId.get(5)!.peakSnr).toBeGreaterThan(10);
+    expect(all.byId.get(5)!.snrSpan).toEqual({ scope: 'session', start: 0, end: 4000 });
+    expect(win.byId.get(5)!.snrSpan).toEqual({ scope: 'session', start: 2800, end: 4000 });
   });
 
   it('each session span gets its own QC', async () => {

@@ -952,3 +952,90 @@ fn resolved_params_round_trip_through_json() {
     assert_eq!(v["engine"]["cell_diameter"]["px"], 16.0);
     assert_eq!(v["fingerprint"].as_str().unwrap().len(), 64);
 }
+
+/// The ring and the margin follow the diameter (DESIGN §4.4): exactly
+/// 12 / 20 / 24 px at d = 10, and the margin covers the ring at every
+/// diameter the schema allows.
+#[test]
+fn the_ring_and_the_margin_follow_the_diameter() {
+    use crate::trace::BackgroundModel as EBg;
+    let ring_at = |d: f64| {
+        let mut p = CalaParams::default();
+        p.scales.cell_diameter_px = Some(d);
+        let s = engine_at(&p, 20.0).slow_loop;
+        let EBg::Ring { inner_px, outer_px } = s.background else {
+            panic!("ring");
+        };
+        (inner_px, outer_px, s.margin_px)
+    };
+    assert_eq!(ring_at(10.0), (12.0, 20.0, 24));
+    assert_eq!(ring_at(16.0), (19.2, 32.0, 39));
+    assert_eq!(ring_at(6.0), (7.2, 12.0, 24));
+    for k in 0..=600 {
+        let d = 4.0 + f64::from(k) * 0.1;
+        let (inner, outer, margin) = ring_at(d);
+        assert!(outer > inner, "{d}");
+        assert!(margin as f32 >= outer.ceil(), "{d}");
+    }
+}
+
+/// A margin that does not cover the ring, or a ring whose outer radius is
+/// not past its inner one, is refused at the field that causes it.
+#[test]
+fn a_margin_that_misses_the_ring_is_an_error() {
+    let ctx = Context {
+        fps: 20.0,
+        frame: [600, 600],
+    };
+    let mut p = CalaParams::default();
+    p.discover.margin_px = Some(19);
+    assert_eq!(resolve(&p, ctx).unwrap_err().pointer, "/discover/margin_px");
+    p.discover.margin_px = Some(20);
+    assert!(resolve(&p, ctx).is_ok());
+    p.discover.margin_px = None;
+    p.discover.ring.outer_per_d = 3.0;
+    assert_eq!(
+        resolve(&p, ctx).unwrap_err().pointer,
+        "/discover/ring/outer_per_d"
+    );
+    p.discover.ring.outer_per_d = 1.0;
+    assert_eq!(
+        resolve(&p, ctx).unwrap_err().pointer,
+        "/discover/ring/outer_per_d"
+    );
+    // Without a ring there is nothing to cover.
+    p.discover.background = super::BackgroundModel::None;
+    p.discover.margin_px = Some(0);
+    assert!(resolve(&p, ctx).is_ok());
+}
+
+/// The smallest seed support follows the point-spread σ, not the
+/// diameter: 6 px at the default σ of 1.5 px, at any diameter.
+#[test]
+fn the_support_floor_follows_the_psf() {
+    use crate::trace::{LibraryConfig, MIN_SUPPORT_PER_PSF_SIGMA};
+    let floor = |d: f64, psf: f64| {
+        let mut p = CalaParams::default();
+        p.scales.cell_diameter_px = Some(d);
+        p.scales.psf_sigma_px = psf;
+        engine_at(&p, 20.0).slow_loop.library.min_support_px
+    };
+    assert_eq!(
+        LibraryConfig::default().min_support_px,
+        MIN_SUPPORT_PER_PSF_SIGMA * crate::discover::PSF_SIGMA_PX
+    );
+    for d in [4.0, 6.0, 10.0, 16.0, 40.0] {
+        assert_eq!(floor(d, 1.5), 6.0, "{d}");
+    }
+    assert_eq!(floor(10.0, 0.75), 3.0);
+    assert_eq!(floor(10.0, 3.0), 12.0);
+}
+
+/// The held-out score's placebo step is the run's diameter.
+#[test]
+fn the_held_out_diameter_is_the_runs() {
+    let mut p = CalaParams::default();
+    assert_eq!(engine_at(&p, 20.0).heldout.cell_diameter_px, 10.0);
+    p.scales.cell_diameter_px = Some(16.0);
+    assert_eq!(engine_at(&p, 20.0).heldout.cell_diameter_px, 16.0);
+}

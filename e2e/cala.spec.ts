@@ -308,3 +308,97 @@ test('Cala: long-session cell overview stays compact and navigates beyond retain
   await expect(page.getByTestId('cell-trace-range')).not.toContainText('live');
   await expect(viewer.locator('.uplot canvas')).toBeVisible();
 });
+
+test('Cala: live peak SNR reads the session so far and says so', async ({ page }) => {
+  await page.goto('Cala/?debug');
+  const folder = mkdtempSync(join(tmpdir(), 'cala-live-snr-e2e-'));
+  writeFileSync(join(folder, '0.avi'), buildAvi({ width: 24, height: 16, frames: 6 }));
+  writeFileSync(join(folder, 'metaData.json'), '{"frameRate":"20FPS"}');
+  await page.getByTestId('folder-input').setInputFiles(folder);
+  await startRun(page);
+  await expect(page.getByTestId('pipeline-status')).toHaveText(/^(Discover done|Done)$/);
+  // Seed the display stores: a clean cell that fired in the first half of 4000 frames and is
+  // quiet in the last minute, with a monitor row that says low SNR (its 60 s window).
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const c = (
+          window as unknown as {
+            __cala: { cells: import('../apps/cala/src/lib/cell-store.ts').CellStore };
+          }
+        ).__cala.cells;
+        c.reset(1000);
+        const n = 4000;
+        const x = new Float32Array(n);
+        let v = 0;
+        let s = 1;
+        for (let t = 0; t < n; t++) {
+          s = (s * 1103515245 + 12345) % 2147483648;
+          v *= Math.exp(-1 / 12);
+          if (t < 2000 && t % 90 === 7) v += 12;
+          x[t] = Math.max(0, v + 1.2 * (s / 2147483648 - 0.5));
+        }
+        c.history().push(0, n, [7], x);
+        const row = {
+          id: 7,
+          slot: 0,
+          ageFrames: n,
+          frames: 1200,
+          peakSnr: 3,
+          eventRate: 0,
+          projR: 0.9,
+          vif: 1,
+          maxOverlap: 0,
+          maxNeighbourR: NaN,
+          maxNeighbourId: -1,
+          fpError: 0,
+          motionR2: NaN,
+          nNeighbours: 0,
+          fpLastR: NaN,
+          slowFrac: 0,
+          zeroFrac: 0,
+          diffSkew: 0,
+          fpRadiusPx: 4,
+          flags: 1,
+          pass: false,
+        };
+        c.replaceQc({
+          frame: n,
+          version: 1,
+          rows: [row],
+          byId: new Map([[7, row]]),
+          neighbours: new Map([[7, []]]),
+          global: {
+            frames: n,
+            cells: 1,
+            cellsMeasured: 1,
+            explained: NaN,
+            residualExcess: NaN,
+            addsPerMin: NaN,
+            removesPerMin: NaN,
+            footprintChangesPerMin: NaN,
+            snrMedian: 3,
+            passFrac: 0,
+            pairFrac: NaN,
+            stableCells: NaN,
+            fpStability: NaN,
+            traceSigmaChange: NaN,
+            stableFrac: NaN,
+          },
+          residual: { blocksWide: 0, blocksHigh: 0, blockPx: 1, values: new Float32Array(0) },
+          buildMs: 0,
+        });
+        // The app loads the live statistics with the run's params; settle measures every cell.
+        c.settleLiveQc();
+        c.select(7);
+        return c.qc()?.byId.get(7)?.snrSpan?.scope ?? null;
+      }),
+    )
+    .toBe('live');
+  await page.getByRole('tab', { name: 'Cell', exact: true }).click();
+  await expect(page.getByTestId('cell-qc-verdict')).toContainText('passes');
+  await expect(page.locator('[data-metric="peakSnr"]')).toHaveAttribute(
+    'title',
+    /session so far, frames 0–3,999 \(Discover traces\); it settles when Extract finishes/,
+  );
+});

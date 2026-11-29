@@ -42,6 +42,7 @@ import {
   COLOR_MODES,
   ESTABLISHED_RGB,
   FAIL_RGB,
+  FAIL_PROVISIONAL_RGB,
   heatCss,
   modeScale,
   PASS_RGB,
@@ -211,12 +212,14 @@ const swatch = (t: number) => `rgb(${viridisRGB(t).join(',')})`;
 const fmtScale = (v: number) => (Math.abs(v) >= 10 ? v.toFixed(0) : v.toFixed(2));
 
 /** The chip's key: the colour-by mode's own marks, small (dots, or the ramp of a continuous mode). */
-function LegendKey(props: { mode: Scheme }): JSX.Element {
+function LegendKey(props: { mode: Scheme; provisional?: boolean }): JSX.Element {
   const dots = (): string[] | null => {
     if (isFunMode(props.mode)) return props.mode === 'activity' ? null : funKey(props.mode);
     switch (props.mode) {
       case 'pass':
-        return [PASS_RGB, FAIL_RGB, UNKNOWN_RGB].map(rgbCss);
+        return [PASS_RGB, props.provisional ? FAIL_PROVISIONAL_RGB : FAIL_RGB, UNKNOWN_RGB].map(
+          rgbCss,
+        );
       case 'status':
         return [ESTABLISHED_RGB, PROBATION_RGB, UNKNOWN_RGB].map(rgbCss);
       case 'found':
@@ -253,6 +256,7 @@ function LegendKey(props: { mode: Scheme }): JSX.Element {
 
 /** The colour-by legend, on a fixed scale per mode. */
 function ColorLegend(props: { cells: CellStore; mode: Scheme; residual: boolean }): JSX.Element {
+  const provisional = () => props.cells.qcBasis() === 'provisional';
   const qcMode = (): ColorMode => (isFunMode(props.mode) ? 'pass' : props.mode);
   const scale = createMemo(() => modeScale(qcMode(), props.cells.qc()?.rows ?? []));
   const residualTop = createMemo(() => {
@@ -275,8 +279,11 @@ function ColorLegend(props: { cells: CellStore; mode: Scheme; residual: boolean 
       <Show when={props.mode === 'pass'}>
         <span class="cala-legend__swatch" style={{ background: rgbCss(PASS_RGB) }} />
         passes
-        <span class="cala-legend__swatch" style={{ background: rgbCss(FAIL_RGB) }} />
-        fails
+        <span
+          class="cala-legend__swatch"
+          style={{ background: rgbCss(provisional() ? FAIL_PROVISIONAL_RGB : FAIL_RGB) }}
+        />
+        {provisional() ? 'fails (provisional, final after Extract)' : 'fails'}
         <span class="cala-legend__swatch" style={{ background: rgbCss(UNKNOWN_RGB) }} />
         not measured
       </Show>
@@ -561,6 +568,7 @@ export function FovPanel(props: {
     }
     const m = sc;
     const qc = m === 'found' ? null : props.cells.qc();
+    const prov = props.cells.qcBasis() === 'provisional';
     const est = m === 'status' ? props.cells.established() : null;
     const mov = m === 'stillMoving' ? props.cells.stillMoving() : null;
     const scale = m === 'found' ? { lo: 0, hi: 1 } : modeScale(m, qc?.rows ?? []);
@@ -568,7 +576,7 @@ export function FovPanel(props: {
       glow: synthwave,
       color: (id) => {
         if (m !== 'found')
-          return qcColor(m, qc?.byId.get(id), est?.get(id), scale, viridisRGB, mov?.get(id));
+          return qcColor(m, qc?.byId.get(id), est?.get(id), scale, viridisRGB, mov?.get(id), prov);
         return props.cells.age(id) < NEW_CELL_FRAMES
           ? NEW_COLOR
           : foundColor(props.cells.firstSeen(id), untrack(props.cells.frame));
@@ -1001,7 +1009,7 @@ export function FovPanel(props: {
               onClick={() => setCard((v) => !v)}
               data-testid="fov-legend-chip"
             >
-              <LegendKey mode={mode()} />
+              <LegendKey mode={mode()} provisional={props.cells.qcBasis() === 'provisional'} />
               <span class="cala-fov__chip-label">{schemeInfo(mode()).label}</span>
               <span class="cala-fov__chip-caret" aria-hidden="true">
                 {card() ? '▴' : '▾'}
