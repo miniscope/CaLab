@@ -125,6 +125,12 @@ export interface FastLoopOptions extends RunCells {
   params: string;
   /** Run cell discovery (forward frames to the slow worker). */
   discover?: boolean;
+  /**
+   * A seeded run: the first forwarded batch carries the mean of the registered frames before the
+   * back half from the run's first frame to its end (`FastToSlow` `seedMoving`). Needs the
+   * registered path (`process`'s `registered`).
+   */
+  seedMoving?: boolean;
   /** Slow-loop work units per observed frame (default the params' `discover.budget`). */
   budget?: number;
   /** First frame the slow loop sees (the noise map needs a few frames). */
@@ -158,6 +164,7 @@ export const FAST_LOOP_DEFAULTS = {
   qcEveryS: 1,
   residual: false,
   signed: false,
+  seedMoving: false,
 } as const;
 
 /** The fast loop's output for one batch. */
@@ -234,6 +241,13 @@ export class FastLoop {
   /** Stamped libraries that came after their adoption frame had been solved. */
   private lateLibraries = 0;
   private initSent = false;
+  /**
+   * `seedMoving`: the sum of every frame before the back half (non-finite as 0) and their
+   * count, from the run's first frame until a batch is forwarded.
+   */
+  private seedSum: Float64Array | null = null;
+  private seedCount = 0;
+  private seedSent = false;
   private lastNoise = 0;
   private slowFrame = 0;
   /** Discovery was turned back on: frames skipped while it was off are not lag. */
@@ -360,6 +374,7 @@ export class FastLoop {
       this.ids.length &&
       this.backend.backAndTrace
     );
+    if (this.o.seedMoving && !this.seedSent && registered) this.addSeedFrames(batch, count);
     if (registered && shifts && !fused)
       registered.backFramesRegistered(batch, count, shifts.dy, shifts.dx);
     let traces: Float32Array = new Float32Array(0);
@@ -551,6 +566,33 @@ export class FastLoop {
    */
   pins: LookbackPins | null = null;
 
+  private addSeedFrames(batch: Float32Array, count: number): void {
+    const px = this.px;
+    const sum = (this.seedSum ??= new Float64Array(px));
+    for (let f = 0; f < count; f++) {
+      const o = f * px;
+      for (let i = 0; i < px; i++) {
+        const v = batch[o + i];
+        if (Number.isFinite(v)) sum[i] += v;
+      }
+    }
+    this.seedCount += count;
+  }
+
+  /**
+   * The seed's moving image, once (the first forwarded batch of a seeded run): the mean of the
+   * frames before the back half so far, as `motion::session::frames_mean` takes it.
+   */
+  private seedMean(): Float32Array | null {
+    if (!this.seedSum || this.seedSent) return null;
+    const k = 1 / this.seedCount;
+    const mean = new Float32Array(this.px);
+    for (let i = 0; i < this.px; i++) mean[i] = this.seedSum[i] * k;
+    this.seedSum = null;
+    this.seedSent = true;
+    return mean;
+  }
+
   private forward(
     batch: Float32Array,
     start: number,
@@ -598,6 +640,8 @@ export class FastLoop {
       transfer.push(noise.buffer as ArrayBuffer);
       this.lastNoise = start;
     }
+    const seedMoving = this.seedMean();
+    if (seedMoving) transfer.push(seedMoving.buffer as ArrayBuffer);
     port.postMessage(
       {
         type: 'frames',
@@ -610,6 +654,7 @@ export class FastLoop {
         traces: tr,
         ...(background ? { background } : {}),
         ...(noise ? { noise } : {}),
+        ...(seedMoving ? { seedMoving } : {}),
         sentAt: performance.timeOrigin + performance.now(),
         ...(this.lateLibraries > 0 ? { lateLibraries: this.lateLibraries } : {}),
         ...(this.pins ? { pins: { ...this.pins } } : {}),

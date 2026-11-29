@@ -1019,10 +1019,12 @@ export class SlowRunner {
     let out: Float64Array | number[];
     try {
       const px = this.init!.width * this.init!.height;
+      // Aligned by the mean of the frames before the background floor, the domain of the
+      // source's `fov_mean` (the batch itself is past the floor: a fallback when none came).
       out = loop.seedFrom(
         src,
         w.keep,
-        msg.frames.subarray(0, msg.count * px),
+        msg.seedMoving ?? msg.frames.subarray(0, msg.count * px),
         w.origin[0],
         w.origin[1],
       );

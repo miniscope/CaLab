@@ -728,6 +728,7 @@ export function createPipelineStore(
         {
           session,
           discover: discover() || seedPlan !== null,
+          ...(seedPlan ? { seeded: true } : {}),
           ...normalizeRunCells({
             lookback: lb,
             // Background settle may run whenever look-back does (below Max, `SlowRunner`).

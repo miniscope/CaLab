@@ -279,7 +279,10 @@ describe('links and the match file', () => {
 });
 
 describe('SlowRunner seeding', () => {
-  function frames(start: number): Extract<FastToSlow, { type: 'frames' }> {
+  function frames(
+    start: number,
+    seedMoving?: Float32Array,
+  ): Extract<FastToSlow, { type: 'frames' }> {
     return {
       type: 'frames',
       session: 1,
@@ -289,10 +292,11 @@ describe('SlowRunner seeding', () => {
       cells: 0,
       frames: Float32Array.of(1, 2, 3, 4),
       traces: new Float32Array(0),
+      ...(seedMoving ? { seedMoving } : {}),
     };
   }
 
-  function run(apply: boolean, seedSession = 1, frozenSet = false) {
+  function run(apply: boolean, seedSession = 1, frozenSet = false, seedMoving?: Float32Array) {
     const toMain: SlowToMain[] = [];
     const free = vi.fn();
     const loop = stubSlowLoop({
@@ -314,7 +318,7 @@ describe('SlowRunner seeding', () => {
     };
     runner.setSeed(seedSession, wire);
     runner.handle(INIT);
-    runner.handle(frames(50));
+    runner.handle(frames(50, seedMoving));
     runner.handle(frames(52));
     runner.handleReviewed({ type: 'reviewed', session: 1, candidates: new Float32Array(3) });
     runner.handle({ type: 'end', session: 1 });
@@ -336,6 +340,12 @@ describe('SlowRunner seeding', () => {
     expect(loop.step).toHaveBeenCalled();
     expect(loop.touch).not.toHaveBeenCalled();
     expect(toMain.some((m) => m.type === 'library')).toBe(true);
+  });
+
+  it('aligns by the frames before the background floor when the fast loop sends them', () => {
+    const { loop } = run(false, 1, false, Float32Array.of(5, 6, 7, 8));
+    const [, , moving] = (loop.seedFrom as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect([...moving]).toEqual([5, 6, 7, 8]);
   });
 
   it('an Apply run freezes the cell set, makes no visits and rebuilds its last library', () => {

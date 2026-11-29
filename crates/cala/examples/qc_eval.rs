@@ -1878,6 +1878,10 @@ struct Pipeline {
     /// `--seed-out`: the sum of the registered frames before the back half
     /// (the export's `fov_mean`, before the background floor) and their count.
     fov_acc: Option<(Vec<f64>, u64)>,
+    /// `--seed-from`: the mean of the registered frames before the back half
+    /// from the run's first frame, the seed's moving image (the domain of the
+    /// source's `fov_mean`), until the first slow-loop batch places it.
+    seed_pre: Option<calab_cala::motion::session::ReferenceMean>,
     /// Frames already through front + motion whose back half waits (a
     /// boundary's first frames, see `prefetch_session`):
     /// (registered frame, validity, record, front record).
@@ -1999,6 +2003,7 @@ impl Pipeline {
             session_warps: Vec::new(),
             reference: calab_cala::motion::session::ReferenceMean::new(),
             fov_acc: None,
+            seed_pre: None,
             prepared: std::collections::VecDeque::new(),
             collect_reference: false,
             null_on: false,
@@ -2223,6 +2228,9 @@ impl Pipeline {
                 *a += f64::from(v);
             }
             *n += 1;
+        }
+        if let Some(m) = self.seed_pre.as_mut() {
+            m.push(out, out.len());
         }
     }
 }
@@ -5596,10 +5604,15 @@ fn main() {
         "--seed-from runs without --offered-fps"
     );
     assert!(!seed_apply || !drop_step, "--seed-apply and --drop-step");
+    if seed_due.is_some() {
+        pipe.seed_pre = Some(calab_cala::motion::session::ReferenceMean::new());
+    }
     // Seeded runs: the alignment the seed would get from other moving images
-    // (`seed_diag.tsv`; placement is unchanged): the post-floor mean the slow
-    // loop sees and the pre-floor mean (the reference's kind), over the first
-    // batch, 64 and 512 frames.
+    // (`seed_diag.tsv`, a measurement; the placement uses the mean before the
+    // floor up to the first batch): the means after the background floor (the
+    // frames the slow loop observes, from the first batch) and before it (the
+    // reference's domain, from the run's first frame), at the first batch, 64
+    // and 512 frames.
     let mut seed_diag: Option<(Vec<f32>, Vec<f64>, u64, String)> = seed_due.as_ref().map(|f| {
         (
             f.mean.clone(),
@@ -6332,8 +6345,9 @@ fn main() {
                     if pending.len() >= batch_n || last {
                         n_batches += 1;
                         if let Some(src) = seed_due.take() {
-                            let moving: Vec<f32> =
-                                pending.iter().flat_map(|p| p.0.iter().copied()).collect();
+                            // The mean before the back half up to this batch, as the app's
+                            // fast loop sends it (`seedMoving`).
+                            let moving = pipe.seed_pre.take().unwrap().mean().unwrap();
                             let (report, ids) = place_seed(sl, &src, &moving, seed_apply, t);
                             print!("seed: {report}");
                             std::fs::write(out_dir.join("seed.tsv"), report).unwrap();
@@ -7542,10 +7556,10 @@ fn apply_self_check(
     std::fs::write(out_dir.join("apply_self_check.txt"), msg).unwrap();
 }
 
-/// `--seed-from`: place the seed file's cells with the run's first batch
-/// (`moving`, the whole frames the slow loop is about to observe), as the
-/// app's slow worker does (`SlowLoop.seedFrom`): the batch mean registered
-/// onto the file's mean image, the cells moved and added. An Apply run
+/// `--seed-from`: place the seed file's cells with the run's first batch, as
+/// the app's slow worker does (`SlowLoop.seedFrom`): `moving` (whole frames;
+/// the mean of the registered frames before the back half up to that batch)
+/// registered onto the file's mean image, the cells moved and added. An Apply run
 /// freezes the cell set. Returns `seed.tsv` and the kept ids, one per line.
 fn place_seed(
     sl: &mut SlowLoop,

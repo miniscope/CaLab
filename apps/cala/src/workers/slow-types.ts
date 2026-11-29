@@ -65,6 +65,13 @@ export type FastToSlow =
       /** A newer noise map, sent every few hundred frames. */
       noise?: Float32Array;
       /**
+       * A seeded run's first batch: the mean of the run's registered frames before the background
+       * floor (the domain of the source's `fov_mean`), from its first frame to this batch's end,
+       * `width * height`. The seed is aligned by it. Transferred. Absent: not seeded, or not the
+       * first batch.
+       */
+      seedMoving?: Float32Array;
+      /**
        * When the batch was sent, ms on the epoch clock (`performance.timeOrigin + performance.now()`,
        * comparable across workers): the slow worker's batch wait is the time from here to the start
        * of its processing. Absent: unknown.
