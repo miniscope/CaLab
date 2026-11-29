@@ -48,9 +48,9 @@ Script: `tools/cala-eval/live_snr_span.py RUN_DIR`.
   snapshot is the end of the last session.
 - **fps.** QC durations are seconds × fps already. The only effect is through the window's length.
 
-The Discover trace itself is not at fault. On 13 Nov, the last 60 s of Discover and of Extract traces
-gave equivalent statistics: medians 33.1 vs 32.8 and 32.1 vs 32.6 on sims, 13.9 vs 14.4 on the workshop
-recording. The whole session ranked cells better against ground truth and Minian.
+Over the same last 60 s, Discover and Extract traces gave equivalent statistics on 13 Nov: medians 33.1 vs 32.8 and 32.1 vs 32.6 on sims, 13.9 vs 14.4 on the workshop
+recording. The whole session ranked cells better against ground truth and Minian. Over the
+whole session, Discover's trace does read lower than Extract's: see the sim section below.
 
 ## Fix (app only, no engine bits)
 
@@ -68,6 +68,9 @@ recording. The whole session ranked cells better against ground truth and Minian
   The budget counts samples, not milliseconds, so the refreshes do not depend on machine speed.
   When Discover ends, every cell is recomputed, so the final values do not depend on the
   round-robin's position.
+- **Global metrics.** The snapshot's measured count, SNR median and pass fraction are recomputed
+  only when a row is replaced, with the monitor's definitions: measured means a finite SNR, and
+  the pass fraction is over measured cells.
 - **Labelling.** The Cell tab's SNR tooltip names the span: "Measured on the session so far, frames
   X–Y (Discover traces); it settles when Extract finishes."
 - **Unchanged.** The engine's own uses of the window SNR stay as they were: the duplicate tie-break
@@ -98,11 +101,15 @@ Raw output: `cala-data/runs/snr-fix/fps/`.
 - The branch removes the long low tail (p10 ratio .15 → .44) and ranks cells far closer to Extract
   (Spearman .65 → .88).
 - The live value still reads lower than Extract's, at about two thirds. This is Discover trace
-  against Extract trace: a cell's Discover trace starts at its birth with a young footprint.
+  against Extract trace; the cause is not isolated. Birth time explains part of it, since a cell's
+  Discover trace starts at its birth with a young footprint.
   - The ratio falls with birth time. Cells whose span starts before frame 500 read 0.73, frames
     500–3,000 read 0.67, and later cells 0.57 (branch, run 1).
-  - The 6 cells still below 5 are late-born (spans starting at frames 3,376–8,176) or under a minute
-    old (the monitor's row).
+  - Even cells born before frame 500 read 0.73, so youth is not the whole cause.
+  - The 6 cells still below 5 are late-born (spans starting at frames 3,376–8,176), or under a
+    minute old and still on the monitor's row. One of the late-born cells has a 311 s span and
+    reads 4.6 against Extract's 24.4, so the window floor does not cover them. A red low-SNR verdict
+    before Extract can still be wrong: about 1 % of cells here, against about 4 % on `main`.
   - This is the "settles at Extract" the tooltip names.
 
 **Discover fps, wall time:**

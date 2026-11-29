@@ -1,7 +1,13 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { spanStatsWasm } from '../lib/extract-qc-wasm.ts';
 import { LiveSpanQc, type LiveQcContext } from '../lib/live-qc.ts';
-import { FLAG_LIKELY_DUPLICATE, FLAG_LOW_SNR, type CellQcRow, type QcSnapshot } from '../lib/qc.ts';
+import {
+  FLAG_LIKELY_DUPLICATE,
+  FLAG_LOW_SNR,
+  FLAG_UNMEASURED,
+  type CellQcRow,
+  type QcSnapshot,
+} from '../lib/qc.ts';
 import { snrSpanText } from '../lib/qc-view.ts';
 import { TraceHistory } from '../lib/trace-history.ts';
 import { lcg } from './blob-movie.ts';
@@ -130,6 +136,20 @@ describe('live span QC', () => {
     expect(snap.global.snrMedian).toBeGreaterThan(10);
     expect(snap.global.explained).toBe(0.8);
     expect(snap.buildMs).toBe(7);
+  });
+
+  it('leaves the snapshot as it is when no row is replaced; globals as the monitor counts them', () => {
+    const young = row(2, 1, { peakSnr: NaN, flags: FLAG_UNMEASURED, frames: 50 });
+    const before = snapshot(4000, [row(1, 0), young]);
+    const empty = new LiveSpanQc().apply(before, new TraceHistory(), ctx(), true);
+    expect(empty).toBe(before);
+    // One cell measured on its session, one unmeasured: the pass fraction is over measured cells.
+    const x = trace(4000, 90, 0, 4000, 9);
+    const snap = new LiveSpanQc().apply(before, historyOf([1], [x]), ctx(), true);
+    expect(snap.global.cellsMeasured).toBe(1);
+    expect(snap.global.passFrac).toBe(1);
+    expect(snap.global.snrMedian).toBe(snap.byId.get(1)!.peakSnr);
+    expect(snap.byId.get(2)).toBe(young);
   });
 
   it('refreshes ceil(n / every) cells per snapshot, round-robin', () => {

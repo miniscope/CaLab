@@ -23,9 +23,9 @@
  * of Discover do not depend on how the refreshes fell. The engine's own uses of its window SNR (duplicate tie-break,
  * footprint error) are unchanged.
  */
-import { MIN_SPAN_S, rowWithSpanStats, snapshotWithRows } from './extract-qc.ts';
+import { MIN_SPAN_S, rowWithSpanStats } from './extract-qc.ts';
 import type { SpanStats, SpanStatsBackend } from './extract-qc.ts';
-import type { CellQcRow, QcSnapshot } from './qc.ts';
+import type { CellQcRow, GlobalQcRow, QcSnapshot } from './qc.ts';
 import type { TraceHistory } from './trace-history.ts';
 
 /** Snapshots per full round of refreshes while the budget allows (about seconds of stream time). */
@@ -97,17 +97,25 @@ export class LiveSpanQc {
     const minFrames = Math.round(MIN_SPAN_S * fps);
     // A span shorter than the monitor's window would read lower than the window does.
     const minSpan = Math.max(minFrames, ctx.backend.windowFrames(fps));
+    let changed = false;
     const out: CellQcRow[] = rows.map((r) => {
       const e = this.cache.get(r.id);
       // Under a window of span yet (a new cell, a new session): the monitor's window stands.
       if (!e || e.session !== session || e.frames < minSpan) return r;
+      changed = true;
       return rowWithSpanStats(r, e.stats, e.frames, minFrames, {
         scope: 'live',
         start: e.start,
         end: e.end,
       });
     });
-    return snapshotWithRows(snap, out);
+    if (!changed) return snap;
+    return {
+      ...snap,
+      rows: out,
+      byId: new Map(out.map((r) => [r.id, r])),
+      global: { ...snap.global, ...monitorGlobals(out) },
+    };
   }
 
   private measure(
@@ -132,4 +140,21 @@ export class LiveSpanQc {
       session,
     });
   }
+}
+
+/**
+ * The row-derived global metrics with the QC monitor's definitions (Rust
+ * `QcMonitor` snapshot): measured = a finite peak SNR; the median is the
+ * sorted value at round((n - 1) / 2); the pass fraction is over measured cells.
+ */
+function monitorGlobals(
+  rows: readonly CellQcRow[],
+): Pick<GlobalQcRow, 'cellsMeasured' | 'snrMedian' | 'passFrac'> {
+  const measured = rows.filter((r) => Number.isFinite(r.peakSnr));
+  const v = measured.map((r) => r.peakSnr).sort((a, b) => a - b);
+  return {
+    cellsMeasured: measured.length,
+    snrMedian: v.length ? v[Math.round((v.length - 1) * 0.5)] : NaN,
+    passFrac: v.length ? measured.filter((r) => r.pass).length / measured.length : NaN,
+  };
 }
