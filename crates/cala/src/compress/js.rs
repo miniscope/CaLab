@@ -729,14 +729,19 @@ pub struct JsHistoryReview {
 
 #[wasm_bindgen(js_class = HistoryReview)]
 impl JsHistoryReview {
+    /// The review's distances follow the cell diameter of `params`.
     #[wasm_bindgen(constructor)]
-    pub fn new(width: u32, height: u32) -> Result<JsHistoryReview, JsError> {
+    pub fn new(
+        width: u32,
+        height: u32,
+        params: &ResolvedParams,
+    ) -> Result<JsHistoryReview, JsError> {
         console_error_panic_hook::set_once();
         let dims =
             Dims::new(width as usize, height as usize).map_err(|e| js_err("HistoryReview", e))?;
         Ok(JsHistoryReview {
             dims,
-            cfg: ReviewConfig::default(),
+            cfg: params.engine().review.clone(),
             windows: Vec::new(),
             run: None,
         })
@@ -883,7 +888,16 @@ mod tests {
     #[test]
     fn factor_bytes_counts_every_array_a_window_holds() {
         let w = window(Tiling::Plain);
-        let mut review = JsHistoryReview::new(8, 8).unwrap();
+        let params = ResolvedParams::new(
+            crate::params::CalaParams::default(),
+            crate::params::resolve::Context {
+                fps: 20.0,
+                frame: [8, 8],
+            },
+        )
+        .unwrap();
+        let mut review = JsHistoryReview::new(8, 8, &params).unwrap();
+        assert_eq!(review.cfg, ReviewConfig::default());
         review.add_window(&w.to_bytes()).unwrap();
         review.add_window(&w.to_bytes()).unwrap();
         let per_window: usize = w

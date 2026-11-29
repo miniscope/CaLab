@@ -1080,7 +1080,7 @@ timings.tsv: zero-based recording frame; ms for preprocessing+motion, spatial di
         arg_value(&args, "--history-review").map_or(0, |s| s.parse().unwrap());
     let review_cfg = ReviewConfig {
         threads: compress_threads,
-        ..ReviewConfig::default()
+        ..ReviewConfig::for_cell_diameter(f64::from(scfg.cell_diameter_px))
     };
     let mut review_log = String::from("frame\twindows\tcells\tcandidates\tadded\tseconds\n");
     let mut factors = (factors_out.is_some() || review_every > 0).then(|| {
