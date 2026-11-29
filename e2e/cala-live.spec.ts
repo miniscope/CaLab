@@ -48,8 +48,14 @@ test('Cala: a live source streams through the pipeline to the end, as a one-sess
   page,
 }) => {
   const folder = mkdtempSync(join(tmpdir(), 'cala-live-e2e-'));
-  // 450 frames: past the two 200-frame warm-ups, so frames are processed live.
-  writeFileSync(join(folder, '0.avi'), buildAvi({ width: 32, height: 24, frames: 450 }));
+  // 450 frames: past the two 200-frame warm-ups, so frames are processed live. One real cell
+  // (`cellMovie`'s at (12, 12)): the run's export needs a cell, and a plain noise movie gave one
+  // only through false positives, which a run at the recording's 20 fps does not make.
+  const movie = cellMovie(32, 24, 450);
+  writeFileSync(
+    join(folder, '0.avi'),
+    buildAvi({ width: 32, height: 24, frames: 450, payload: (f) => movie.payload(f) }),
+  );
   writeFileSync(join(folder, 'metaData.json'), '{"frameRate":"20FPS"}');
   // Frame 7 is never sent: the stream stays contiguous, the gap is counted.
   await startSim(folder, ['--drop', '7']);

@@ -741,6 +741,7 @@ export function createProjectStore(deps: ProjectDeps) {
                 candidate,
                 info: r && 'info' in r ? r.info : null,
                 error: r && 'error' in r ? r.error : null,
+                thumb: r && 'info' in r ? (r.thumb ?? null) : null,
                 startMs: starts[i],
                 // A run folder holds each stream's results at its stream ref.
                 resultsPath: stream,

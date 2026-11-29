@@ -433,3 +433,62 @@ describe('MetricTile', () => {
     expect(bare.querySelector('svg')).toBeNull();
   });
 });
+
+describe('setup-page pieces', () => {
+  it('ProvenanceBadge names the kind of source and keeps the short label', async () => {
+    const { ProvenanceBadge, provenanceKind } = await import('../ProvenanceBadge.tsx');
+    expect(provenanceKind('preset:v4')).toBe('preset');
+    expect(provenanceKind('detected:miniscope-v3')).toBe('detected');
+    expect(provenanceKind('assumed:miniscope-v4')).toBe('assumed');
+    expect(provenanceKind('stream')).toBe('session');
+    expect(provenanceKind('ui')).toBe('edited');
+    const host = document.createElement('div');
+    const stop = render(() => <ProvenanceBadge source="file:a.json" testid="src" />, host);
+    const el = host.querySelector('[data-testid="src"]')!;
+    expect(el.textContent).toBe('file');
+    expect(el.getAttribute('title')).toBe('From the config file a.json');
+    stop();
+  });
+
+  it('SettingsSection folds as a details with one summary, and counts changed values', async () => {
+    const { SettingsSection } = await import('../SettingsSection.tsx');
+    const host = document.createElement('div');
+    const stop = render(
+      () => (
+        <SettingsSection title="Advanced" changed={2} collapsible testid="adv">
+          <p>body</p>
+        </SettingsSection>
+      ),
+      host,
+    );
+    const d = host.querySelector('details[data-testid="adv"]')!;
+    expect(d.querySelectorAll('summary')).toHaveLength(1);
+    expect(d.querySelector('.settings-section__changed')?.textContent).toBe('2 set');
+    stop();
+  });
+
+  it('ActionBar shows the held reason beside the primary action; FactTile dashes an unknown', async () => {
+    const { ActionBar } = await import('../ActionBar.tsx');
+    const { FactTile } = await import('../FactTile.tsx');
+    const host = document.createElement('div');
+    const stop = render(
+      () => (
+        <>
+          <ActionBar
+            label="Run"
+            status={<span id="why">Too small</span>}
+            primary={<button aria-describedby="why">Run</button>}
+          />
+          <FactTile label="Frame rate" note="assumed" tone="warning" />
+        </>
+      ),
+      host,
+    );
+    expect(host.querySelector('[role="region"][aria-label="Run"] #why')?.textContent).toBe(
+      'Too small',
+    );
+    expect(host.querySelector('.fact-tile__value')?.textContent).toBe('—');
+    expect(host.querySelector('.fact-tile__note--warning svg')).not.toBeNull();
+    stop();
+  });
+});

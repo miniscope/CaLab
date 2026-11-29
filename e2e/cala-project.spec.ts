@@ -124,6 +124,10 @@ test('Cala: the setup page, as screenshots', async ({ page }) => {
       await page.getByTestId('plan-chain').click();
       await expect(page.getByTestId('plan-group')).toHaveCount(1);
       await shot(`setup-multi-${scheme}-${width}`);
+      // The sessions table scrolls inside its own container: the page never scrolls sideways.
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
     }
   }
   // A live stream's setup page (connecting opens it; nothing connects before Run).

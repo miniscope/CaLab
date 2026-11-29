@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show, type JSX } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Show, type JSX } from 'solid-js';
 import { ThemeMenu } from './ThemeMenu.tsx';
 import type { ProjectStore } from '../lib/project-store.ts';
 import { type IdGroup, type SessionStatus, type StageState } from '../lib/project-index.ts';
@@ -15,6 +15,11 @@ import type { ProjectParams } from './RunSettings.tsx';
 import { SetupSettings } from './SetupSettings.tsx';
 import { errMsg } from '../lib/errors.ts';
 import { cluesOf, sharedScope } from '../lib/scope-detect.ts';
+import { runHold, runScope, type StagePlan } from '../lib/setup-view.ts';
+import { PARAMS_SCHEMA } from '../lib/config-file.ts';
+import { schemaFields } from '@calab/core';
+import { SetupData } from './SetupData.tsx';
+import { SetupRunBar } from './SetupRunBar.tsx';
 
 interface ProjectViewProps {
   project: ProjectStore;
@@ -92,12 +97,18 @@ export function stageText(st: SessionStatus, stage: 'discover' | 'extract'): str
   return STATE_TEXT[st[stage]];
 }
 
+/** Titles of the params fields, by pointer, for the reason Run is held. */
+const FIELD_TITLES = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f.title]));
+
 /**
  * The setup page (`docs/projects.md`): every project opens here, a single recording or a live
- * stream as a project of one session. The sessions with their cala status and results, the
- * settings every run reads, and Run (one session) or the run plan (several). Run opens the run
- * page, which starts at once.
+ * stream as a project of one session. The data as a picture and facts, the sessions with their
+ * cala status and results, the settings every run reads, the run plan (several sessions), and
+ * the action bar with Run or Run plan, which stays on screen. Run is held, with the reason
+ * beside it, while the setup cannot start (`runHold`). Run opens the run page, which starts at
+ * once.
  */
+
 export function ProjectView(props: ProjectViewProps): JSX.Element {
   const p = () => props.project;
   /** A project of one session (a single recording or a live stream): Run, no plan to build. */
@@ -118,6 +129,38 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
           .map((r) => cluesOf(r.planned.info)),
       ),
     ),
+  );
+  const live = () => p().opened()?.live !== undefined;
+  const setupRows = () =>
+    p()
+      .rows()
+      .map((r) => ({ stream: r.planned.stream, info: r.planned.info, error: r.planned.error }));
+  const planSteps = () => (single() ? null : p().plan());
+  const scope = createMemo(() => runScope(setupRows(), planSteps()));
+  const stages = (): StagePlan => ({
+    finalSettle: props.pipeline.lookback(),
+    extract: props.pipeline.params.value('/stages/extract') === true,
+    live: live(),
+  });
+  /** Fields holding text that is not a valid value: pointer to `Title: message`. */
+  const [invalid, setInvalid] = createSignal<Record<string, string>>({});
+  const onInvalid = (pointer: string, message: string | null) =>
+    setInvalid((m) => {
+      const { [pointer]: _gone, ...rest } = m;
+      return message === null
+        ? rest
+        : { ...rest, [pointer]: `${FIELD_TITLES.get(pointer) ?? pointer}: ${message}` };
+    });
+  const hold = createMemo(() =>
+    runHold({
+      loading: p().loading(),
+      starting: props.starting,
+      rows: setupRows(),
+      plan: planSteps(),
+      planErrors: p().planErrors(),
+      footprintIssue: (w) => props.pipeline.params.diameter(w).issues[0]?.message ?? null,
+      invalid: invalid(),
+    }),
   );
   const [details, setDetails] = createSignal<string | null>(null);
   const [startError, setStartError] = createSignal<string | null>(null);
@@ -157,6 +200,15 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
           Project <strong data-testid="project-name">{p().opened()?.rootName}</strong>
         </p>
       </div>
+
+      <SetupData
+        sessions={p()
+          .rows()
+          .map((r) => r.planned)}
+        loading={p().loading()}
+        live={live()}
+        pipeline={props.pipeline}
+      />
 
       <section class="cala-sessions__card cala-project__card" aria-labelledby="project-sessions">
         <h2 id="project-sessions" class="cala-sessions__title">
@@ -448,41 +500,11 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
         projectParams={props.projectParams}
         frameWidth={format().width}
         fps={format().fps}
-        live={p().opened()?.live !== undefined}
+        live={live()}
         sessions={p().rows().length}
+        stages={stages()}
+        onInvalid={onInvalid}
       />
-
-      <Show when={single()}>
-        <section class="cala-sessions__card cala-project__card" aria-label="Run">
-          <Show when={props.runError}>
-            {(m) => (
-              <div class="error-card" role="alert" data-testid="run-refused">
-                <span>{m()}</span>
-              </div>
-            )}
-          </Show>
-          <div class="cala-project__run">
-            <button
-              type="button"
-              class="btn-primary"
-              data-testid="run-start"
-              disabled={props.starting || p().loading() || p().planErrors().length > 0}
-              title={p().planErrors()[0] ?? 'Run Discover and Extract with these settings'}
-              onClick={() => props.onRun()}
-            >
-              {props.starting ? 'Opening...' : 'Run'}
-            </button>
-            <button
-              type="button"
-              class="btn-secondary"
-              data-testid="project-close"
-              onClick={() => props.onClose()}
-            >
-              Close project
-            </button>
-          </div>
-        </section>
-      </Show>
 
       <Show when={!single()}>
         <section class="cala-sessions__card cala-project__card" aria-labelledby="project-plan">
@@ -558,44 +580,23 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
             as each session finishes; that session's newest result becomes its current one. Data
             folders are only read.
           </p>
-          <Show when={startError() ?? props.runError}>
-            {(m) => (
-              <div class="error-card" role="alert" data-testid="run-refused">
-                <span>{m()}</span>
-              </div>
-            )}
-          </Show>
-          <p class="cala-sessions__row">
-            <button
-              type="button"
-              class="btn-primary"
-              data-testid="plan-start"
-              disabled={
-                props.starting ||
-                p().plan().length === 0 ||
-                p().planErrors().length > 0 ||
-                p().loading()
-              }
-              onClick={() => void start()}
-            >
-              {props.starting ? 'Opening...' : 'Run plan'}
-            </button>{' '}
-            <Show when={p().plan().length > 0}>
-              <button type="button" class="btn-secondary" onClick={() => p().clearPlan()}>
-                Clear plan
-              </button>{' '}
-            </Show>
-            <button
-              type="button"
-              class="btn-secondary"
-              data-testid="project-close"
-              onClick={() => props.onClose()}
-            >
-              Close project
-            </button>
-          </p>
         </section>
       </Show>
+
+      <SetupRunBar
+        pipeline={props.pipeline}
+        single={single()}
+        scope={scope()}
+        stages={stages()}
+        frameWidth={format().width}
+        hold={hold()}
+        runError={startError() ?? props.runError}
+        starting={props.starting}
+        hasPlan={p().plan().length > 0}
+        onRun={() => (single() ? props.onRun() : void start())}
+        onClearPlan={() => p().clearPlan()}
+        onClose={() => props.onClose()}
+      />
     </div>
   );
 }

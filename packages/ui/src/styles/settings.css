@@ -1,0 +1,302 @@
+/* Setup-page pieces shared by the apps: the settings grid and its section cards, the provenance
+   badge, the fact tile and the sticky action bar. Colours and spacing come from tokens only. */
+
+/* ---- ProvenanceBadge: where a value that is not a default comes from ---- */
+.provenance {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  color: var(--ink-2);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: default;
+}
+
+/* A ring: the value was carried in (preset, file, project, step, session). */
+.provenance__mark {
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--mark-neutral);
+  border-radius: 50%;
+}
+
+/* A filled dot: the value was set on this page. */
+.provenance[data-kind='edited'] {
+  color: var(--ink-1);
+}
+
+.provenance[data-kind='edited'] .provenance__mark {
+  background: var(--ink-1);
+  border-color: var(--ink-1);
+}
+
+/* ---- SettingsSection: one group of settings as a card ---- */
+.settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+@media (min-width: 900px) {
+  .settings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .settings-section--wide {
+    grid-column: 1 / -1;
+  }
+}
+
+/* A column of sections inside one cell of the grid. */
+.settings-grid__stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.settings-section__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.settings-section__title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-semibold);
+  color: var(--ink-1);
+}
+
+.settings-section__title svg {
+  color: var(--ink-2);
+}
+
+.settings-section__changed {
+  padding: 0 6px;
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  color: var(--ink-1);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-section__summary {
+  flex: 1 1 12em;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+}
+
+.settings-section__aside {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.settings-section__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.settings-section--collapsible > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.settings-section--collapsible > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* The disclosure mark: a chevron drawn from two borders, turned when open. */
+.settings-section--collapsible > summary::before {
+  content: '';
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  margin-right: var(--space-1);
+  border-right: 1.5px solid var(--ink-2);
+  border-bottom: 1.5px solid var(--ink-2);
+  transform: rotate(-45deg);
+}
+
+.settings-section--collapsible[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.settings-section--collapsible:not([open]) > summary {
+  border-bottom: 0;
+}
+
+.settings-section--collapsible > summary:hover {
+  background: var(--inset);
+}
+
+.settings-section--collapsible > summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* ---- FactTile: a static fact with its source ---- */
+.fact-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: var(--space-3) var(--space-4);
+  min-width: 0;
+}
+
+.fact-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fact-tile__label {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.fact-tile__value {
+  font-size: var(--font-size-figure);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+.fact-tile__value small {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-normal);
+  color: var(--ink-2);
+}
+
+.fact-tile__value--unknown {
+  color: var(--mark-neutral);
+}
+
+.fact-tile__note {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+}
+
+.fact-tile__note--warning {
+  color: var(--status-warning);
+}
+
+.fact-tile__note--critical {
+  color: var(--status-critical);
+}
+
+.fact-tile__note--ok {
+  color: var(--status-ok);
+}
+
+/* ---- ActionBar: the page's primary action, always on screen ---- */
+.action-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-control);
+  border-bottom: 0;
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  background: var(--surface);
+  box-shadow: 0 -6px 18px var(--chart-dim);
+  overflow: hidden;
+}
+
+.action-bar__inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+}
+
+.action-bar__summary {
+  flex: 1 1 16em;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  font-size: var(--font-size-md);
+  color: var(--ink-1);
+}
+
+.action-bar__end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2) var(--space-3);
+  margin-left: auto;
+  min-width: 0;
+}
+
+.action-bar__status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 44em;
+  font-size: var(--font-size-md);
+}
+
+.action-bar__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+@media (max-width: 560px) {
+  .action-bar__inner {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .action-bar__end,
+  .action-bar__actions {
+    flex: 1 1 100%;
+  }
+
+  .action-bar__actions .btn-primary {
+    flex: 1 1 auto;
+  }
+}

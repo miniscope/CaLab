@@ -1,11 +1,12 @@
 /**
- * The run's settings. The setup page (`SetupSettings`) edits them before Run: the params' main
- * fields and an Advanced section rendered from the schema, and config files. The Run tab shows
+ * The run's settings. The setup page (`SetupSettings`) edits them before Run: one schema-rendered
+ * form per section (`SettingsForm`), the footprint the cell size gives (`FootprintGauge`), the
+ * microscope preset and config files. The Run tab shows
  * what the run started with, read-only (`SettingsSummary`): one line of chips that opens to each
  * value asked for and where it came from.
  */
 import { createSignal, For, Show, type JSX } from 'solid-js';
-import { Badge, formatParam, Icon, ParamForm, type ParamFieldExtras } from '@calab/ui';
+import { Badge, formatParam, Icon, ParamForm, RangeBar, type ParamFieldExtras } from '@calab/ui';
 import { getAt, layerEntries, schemaFields, type ParamField } from '@calab/core';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import { FINAL_SETTLE_LEVELS, type FinalSettleLevel } from '../lib/settle.ts';
@@ -18,6 +19,7 @@ import {
 } from '../lib/config-file.ts';
 import type { ParamsLayer } from '../lib/run-params.ts';
 import { SET_AT_START, sheetShows } from '../lib/sheet-fields.ts';
+import { sectionOfBlock, type SetupSection } from '../lib/setup-view.ts';
 import { assumedPreset, SCOPE_PRESETS, scopePreset } from '../params/presets.ts';
 import { assumedScopeLabel, pixelScale } from '../lib/param-layers.ts';
 import type { CalaParams } from '../params/cala-params.d.ts';
@@ -40,6 +42,14 @@ export interface RunSettingsProps {
   projectParams?: ProjectParams;
 }
 
+export interface SettingsFormProps extends RunSettingsProps {
+  /** The fields rendered: a section of the main level (`sectionOfBlock`), or the advanced level. */
+  section: SetupSection | 'advanced';
+  /** A field starts or stops holding text that is not a valid value (`ParamForm.onInvalid`). */
+  onInvalid?: (pointer: string, message: string | null) => void;
+  testid: string;
+}
+
 /** Saving the sheet's values into the project file (`docs/projects.md`, "Settings layers"). */
 export interface ProjectParams {
   /** The values can be saved (a project is open and can be changed). */
@@ -58,8 +68,13 @@ const SPREAD = '/scales/footprint_spread';
 const px1 = (v: number): string => (Math.round(v * 10) / 10).toString();
 const whole = (v: number): string => Math.round(v).toString();
 
-/** The setting fields of the setup page. */
-export function RunSettingsFields(props: RunSettingsProps): JSX.Element {
+const FIELDS = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f]));
+
+/**
+ * The fields of one section of the setup page, rendered from the schema. Every field the sheet
+ * shows (`sheetShows`) is in exactly one section.
+ */
+export function SettingsForm(props: SettingsFormProps): JSX.Element {
   const s = () => props.pipeline;
   const params = () => s().params;
   const blocked = () => (props.context === 'setup' ? null : s().lookbackBlocked());
@@ -173,29 +188,107 @@ export function RunSettingsFields(props: RunSettingsProps): JSX.Element {
     }
   };
 
-  const form = (level: 'main' | 'advanced', testid: string) => (
-    <ParamForm
-      schema={PARAMS_SCHEMA}
-      level={level}
-      value={value}
-      source={(ptr) => params().source(ptr)}
-      onChange={(ptr, v) => params().set(ptr, v)}
-      onReset={(ptr) => params().reset(ptr)}
-      include={(f) => sheetShows(f, lookbackOn())}
-      groupTitles={GROUP_TITLES}
-      groupOrder={GROUP_ORDER}
-      extras={extras}
-      testid={testid}
-    />
-  );
+  /** The badge's tooltip: the source, and the preset's value when an edit sits over one. */
+  const sourceTitle = (ptr: string, tag: string): string => {
+    const pr = tag === 'ui' ? params().preset() : null;
+    const pv = pr ? getAt(pr.layer, ptr) : undefined;
+    const f = FIELDS.get(ptr);
+    return pr && pv !== undefined && f
+      ? `Set here, over the ${pr.label} preset's ${formatParam(f, pv)}`
+      : sourceText(tag);
+  };
 
   return (
-    <div class="cala-sheet__fields">
-      {form('main', 'params-main')}
-      <details class="cala-sheet__advanced" data-testid="params-advanced">
-        <summary>Advanced</summary>
-        {form('advanced', 'params-advanced-form')}
-      </details>
+    <ParamForm
+      schema={PARAMS_SCHEMA}
+      level={props.section === 'advanced' ? 'advanced' : 'main'}
+      value={value}
+      source={(ptr) => params().source(ptr)}
+      sourceTitle={sourceTitle}
+      onChange={(ptr, v) => params().set(ptr, v)}
+      onReset={(ptr) => params().reset(ptr)}
+      onInvalid={(ptr, m) => props.onInvalid?.(ptr, m)}
+      include={(f) =>
+        sheetShows(f, lookbackOn()) &&
+        (props.section === 'advanced' || sectionOfBlock(f.block) === props.section)
+      }
+      groupTitles={GROUP_TITLES}
+      groupOrder={GROUP_ORDER}
+      flat={props.section === 'run'}
+      extras={extras}
+      testid={props.testid}
+    />
+  );
+}
+
+const PX_FIELD = FIELDS.get(DIAMETER_PX);
+/** The footprint diameter's declared range, px (the schema's). */
+const PX_RANGE = { min: PX_FIELD?.minimum ?? 4, max: PX_FIELD?.maximum ?? 64 };
+
+/**
+ * The footprint diameter the run will use, as a figure on the schema's range, with how it is
+ * found: the cell body × the spread through the optics, a value set in pixels, or the default
+ * when the microscope is not set (said so, never shown as measured).
+ */
+export function FootprintGauge(props: {
+  pipeline: PipelineStore;
+  frameWidth: number;
+}): JSX.Element {
+  const params = () => props.pipeline.params;
+  const d = () => params().diameter(props.frameWidth);
+  const num = (ptr: string) => Number(params().value(ptr));
+  return (
+    <div
+      class="cala-fpgauge"
+      classList={{ 'cala-fpgauge--bad': d().issues.length > 0 }}
+      data-testid="footprint-gauge"
+      data-source={d().source}
+    >
+      <div class="cala-fpgauge__figure">
+        <span class="cala-fpgauge__label">Footprint</span>
+        <span class="cala-fpgauge__value">
+          {px1(d().px)} <small>px</small>
+        </span>
+        <Show when={d().um !== null}>
+          <span class="cala-fpgauge__um">{whole(d().um!)} µm at the sample</span>
+        </Show>
+      </div>
+      <div class="cala-fpgauge__scale">
+        <RangeBar
+          lo={d().px}
+          hi={d().px}
+          mark={d().px}
+          min={PX_RANGE.min}
+          max={PX_RANGE.max}
+          tone={d().issues.length > 0 ? 'critical' : 'neutral'}
+          label="Footprint diameter"
+          format={(v) => `${px1(v)} px`}
+        />
+        <div class="cala-fpgauge__ends" aria-hidden="true">
+          <span>{PX_RANGE.min} px</span>
+          <span>{PX_RANGE.max} px</span>
+        </div>
+      </div>
+      <div class="cala-fpgauge__how">
+        {d().source === 'px' ? (
+          'Set in pixels (Advanced)'
+        ) : (
+          <>
+            <b>{num('/scales/cell_body_diameter_um')} µm</b> body × <b>{num(SPREAD)}</b> spread ÷{' '}
+            <b>{d().umPerPx!.toPrecision(3)} µm/px</b>
+            {d().binningPending ? ' (binning 1 until a recording gives the frame width)' : ''}
+            <Show when={d().source === 'assumed'}>
+              {' '}
+              <Badge
+                tone="warning"
+                title="No microscope is named by the recording or set here: this one sizes the footprint."
+              >
+                Assumed: {assumedScopeLabel()}
+              </Badge>
+            </Show>
+          </>
+        )}
+      </div>
     </div>
   );
 }

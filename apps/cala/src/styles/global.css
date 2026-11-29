@@ -977,26 +977,20 @@
 .cala-project .cala-project__card {
   max-width: 76rem;
 }
-.cala-project__card.cala-sheet {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-.cala-project__card.cala-sheet .cala-sessions__title {
-  margin: 0;
-}
-.cala-project__run {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
 .cala-project__where code {
   overflow-wrap: anywhere;
 }
 .cala-project__scroll {
   overflow-x: auto;
   margin: 0.5rem 0;
+  max-width: 100%;
+}
+@media (max-width: 600px) {
+  /* The session id wraps inside the viewport; the other columns scroll beside it. */
+  .cala-project__table td.cala-project__session {
+    min-width: 8rem;
+    max-width: 12rem;
+  }
 }
 .cala-project__table {
   width: 100%;
@@ -1019,7 +1013,7 @@
   min-width: 12rem;
   font-family: var(--font-mono, monospace);
   white-space: normal;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 .cala-project__row--missing td {
   color: var(--text-secondary);

@@ -12,6 +12,7 @@ import type { PaceStats } from '../lib/frame-pacer.ts';
 import type { ReplayInput } from '../lib/pipeline-stages.ts';
 import type { RunCells } from '../lib/run-cells.ts';
 import type { CompressTiling } from './compress-types.ts';
+import type { ProbeThumb } from '../lib/probe-thumb.ts';
 
 /**
  * Fast-loop settings of a pipeline run, with the slow loop's run options (`RunCells`; the trace
@@ -56,8 +57,11 @@ export interface CellsSettings extends Omit<RunCells, 'sessionStarts'> {
   projection?: boolean;
 }
 
-/** A probed session: its info, or the error opening it. */
-export type SessionProbeResult = { info: FrameSourceInfo } | { error: string };
+/**
+ * A probed session: its info and, when its first frame could be read, a thumbnail of it for the
+ * setup page; or the error opening it.
+ */
+export type SessionProbeResult = { info: FrameSourceInfo; thumb?: ProbeThumb } | { error: string };
 
 /**
  * Main thread -> pipeline workers. `id` pairs a request with its response. The frame worker takes
@@ -136,7 +140,7 @@ export type FrameRequestBody = FrameRequest extends infer R
 /** Frame worker -> main thread. */
 export type FrameResponse =
   | { type: 'opened'; id: number; info: FrameSourceInfo }
-  /** One entry per probed session: its info, or why it could not be opened. */
+  /** One entry per probed session: its info, or why it could not be opened. Thumbnails are transferred. */
   | { type: 'probed'; id: number; results: SessionProbeResult[] }
   | {
       type: 'frames';
