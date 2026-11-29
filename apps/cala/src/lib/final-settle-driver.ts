@@ -1,7 +1,8 @@
 /**
  * The Final settle: after Discover's last frame with look-back on, the slow
  * loop re-reads the recording (or its factors) through the look-back
- * workers with the cell set frozen, then makes a last round of visits and
+ * workers (cell set frozen unless `settle.final.scope` allows merges or more),
+ * then makes a last round of visits and
  * publishes the final library. `SlowRunner` owns the ports, the requests
  * out and the publishing; this driver owns the settle's state and pacing.
  *

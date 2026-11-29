@@ -175,7 +175,8 @@ fn cell_json(sl: &SlowLoop, c: &Cell, gt: Option<&Gt>) -> String {
     }
     arr(&mut s, "pix", c.pix.iter());
     arr(&mut s, "filt", f32s(&c.filt));
-    if let Some(st) = sl.fpstats.get(&c.id) {
+    // Mean-field statistics are read materialised (`SlowLoop::stats_of`).
+    if let Some(st) = sl.stats_of(c.id) {
         let _ = write!(
             s,
             ",\"st_k\":{},\"st_se\":{},\"st_version\":{}",

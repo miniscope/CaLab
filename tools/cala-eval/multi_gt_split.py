@@ -18,7 +18,9 @@ CD = Path.home() / "Projects/cala-data"
 
 
 def simdir(s):
-    return (CD / "demix-bench/measure/pairsim_v2191" / s) if s.startswith("pairs") else (CD / "sims-gt110" / s)
+    if s.startswith("pairs"):
+        return CD / "demix-bench/measure/pairsim_v2191" / s
+    return CD / ("sims-v3" if s.startswith(("v3_", "size")) else "sims-gt110") / s
 
 
 root = Path(sys.argv[1])

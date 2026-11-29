@@ -28,7 +28,7 @@
  * solves them; its answer goes into the footprint statistics only
  * (`observeLookback`). The fast loop never waits for any of it. After the
  * last frame the run settles instead of ending at once, as part of Discover,
- * with the cell set frozen (`refine` scope): the settle pass (`settle.ts`,
+ * with the params' `settle.final.scope` (`refine` by default: the cell set frozen): the settle pass (`settle.ts`,
  * qc_eval's `--settle-frames N --settle-batch 16`) has the look-back worker
  * re-read the recording once (at most the params' `settle.final.max_s`) and feeds
  * every frame to the ordinary `observe`, as a Refine pass does, with the

@@ -52,7 +52,7 @@ function fakeLoop(due: number, log: string[]) {
     finalize: () => fakeLib(++version),
     publishedLibrary: () => fakeLib(version),
     setEditScope: (s) => {
-      if (s === 'refine') pass.settling = true;
+      if (s !== 'all') pass.settling = true;
     },
     takeJob: () => {
       let best = -1;
