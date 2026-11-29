@@ -124,7 +124,12 @@ export function seedOriginOf(
   };
 }
 
-/** The run file's link for a seed or Apply run, once the slow worker placed the cells. */
+/**
+ * The run file's link for a seed or Apply run, once the slow worker placed the cells.
+ * `alignment` is the session transform (`dy`, `dx` px, `rot_deg`) registering the new session onto
+ * the source (`crates/cala/src/motion/session.rs`): without rotation the cells move by
+ * `(-dy, -dx)`, so tissue that moved down 7 and left 11 px reads `dy -7, dx 11`.
+ */
 export function seedLink(
   origin: SeedOrigin,
   select: SeedSelect,
