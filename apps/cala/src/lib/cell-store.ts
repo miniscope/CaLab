@@ -16,6 +16,7 @@ import type { CellsBatch } from './fast-loop.ts';
 import type { StageTimings } from './pipeline-types.ts';
 import { FootprintHistory } from './footprint-history.ts';
 import { stillMovingMap } from './settle.ts';
+import { LiveSpanQc, type LiveQcContext } from './live-qc.ts';
 import { TraceHistory } from './trace-history.ts';
 import type { RunHistory } from './run-history.ts';
 import {
@@ -205,6 +206,9 @@ export function createCellStore(
   /** Slow loop per received batch: wall time, and its longest single step, ms. */
   let slowBatchMs: number[] = [];
   let slowStepMs: number[] = [];
+  /** Live span QC (`live-qc.ts`): set by the app once the run's statistics function is loaded. */
+  const liveQc = new LiveSpanQc();
+  let liveCtx: LiveQcContext | null = null;
 
   function reset(next: number): void {
     session = next;
@@ -217,6 +221,7 @@ export function createCellStore(
     timing = emptyTiming();
     convHistory = new ConvergenceHistory();
     editRates = new EditRates();
+    liveQc.reset();
     setQc(null);
     setEstablished(new Map());
     setStillMoving(new Map());
@@ -314,7 +319,8 @@ export function createCellStore(
   }
 
   /** A QC snapshot from the fast worker. */
-  function onQc(snap: QcSnapshot): void {
+  function onQc(raw: QcSnapshot): void {
+    const snap = liveCtx ? liveQc.apply(raw, history, liveCtx) : raw;
     const g = snap.global;
     convHistory.push({
       minutes: snap.frame / fps() / 60,
@@ -467,6 +473,22 @@ export function createCellStore(
      * no monitor, so without it the last minute of Discover would stay on show.
      */
     replaceQc: (snap: QcSnapshot) => setQc(snap),
+    /**
+     * Measure live peak SNR on the current session so far (`live-qc.ts`) from now on; null
+     * goes back to the QC monitor's window.
+     */
+    setLiveQc: (ctx: LiveQcContext | null) => {
+      liveCtx = ctx;
+      liveQc.reset();
+    },
+    /**
+     * Recompute the live span QC of every cell on the current snapshot (end of Discover), so
+     * the shown values do not depend on where the round-robin stood. No-op without one.
+     */
+    settleLiveQc: () => {
+      const snap = qc();
+      if (liveCtx && snap && !saved()) setQc(liveQc.apply(snap, history, liveCtx, true));
+    },
     /** Probation/established by cell id (from the slow loop). */
     established,
     /**

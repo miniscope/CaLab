@@ -102,6 +102,21 @@ export interface CellQcRow {
   fpRadiusPx: number;
   flags: number;
   pass: boolean;
+  /**
+   * Frames `[start, end)` the peak SNR, event rate, zero fraction and low-SNR
+   * flag were measured on, when not the QC monitor's window: `'live'` is the
+   * current session so far on Discover's traces (`live-qc.ts`, it settles at
+   * Extract), `'session'` the whole session on Extract's traces
+   * (`extract-qc.ts`). Absent: the monitor's last `window_frames` (60 s).
+   */
+  snrSpan?: SnrSpan;
+}
+
+/** See `CellQcRow.snrSpan`. */
+export interface SnrSpan {
+  scope: 'live' | 'session';
+  start: number;
+  end: number;
 }
 
 export interface Neighbour {

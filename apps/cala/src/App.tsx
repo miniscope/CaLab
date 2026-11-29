@@ -21,6 +21,7 @@ import { createPipelineStore } from './lib/pipeline-store.ts';
 import { createCellStore } from './lib/cell-store.ts';
 import { extractQc, QC_SCOPE_DEFAULT } from './lib/extract-qc.ts';
 import { loadSpanStats } from './lib/extract-qc-wasm.ts';
+import type { RunParams } from './lib/run-params.ts';
 import type { QcSnapshot } from './lib/qc.ts';
 import { createCompressClient } from './lib/compress-client.ts';
 import { helpersFor } from './lib/compress-pool.ts';
@@ -432,9 +433,40 @@ const App: Component = () => {
         ...(cs.waitS !== undefined ? { waitS: cs.waitS, waits: cs.waits ?? 0 } : {}),
       };
     }
+    // Every cell's live SNR on the final snapshot, independent of the round-robin.
+    cells.settleLiveQc();
     stageLog.end('discover', 'done', data);
     logStage('discover', `Discover done: ${data.cells} cells`);
   });
+  // Live QC: peak SNR on the current session so far, the Extract definition on
+  // Discover's traces (live-qc.ts). The statistics function (and with it the
+  // main thread's wasm module) is loaded at the run's first QC snapshot, not
+  // before: a run without QC never loads it.
+  let liveQcFor: RunParams | null = null;
+  createEffect(
+    on([() => pipeline.runParams(), () => cells.qc() !== null], ([run, hasQc]) => {
+      if (run !== liveQcFor) {
+        cells.setLiveQc(null);
+        liveQcFor = null;
+      }
+      if (!run || !hasQc || liveQcFor === run) return;
+      liveQcFor = run;
+      void loadSpanStats(run.json)
+        .then((backend) => {
+          if (pipeline.runParams() !== run) return;
+          cells.setLiveQc({
+            backend,
+            sessionAt: (frame) => {
+              const info = store.info();
+              const span = info?.sessions?.[sessionOfFrame(info, frame)];
+              const fps = span?.fps ?? info?.fps ?? run.engine.fps;
+              return { start: span?.startFrame ?? 0, fps: fps > 0 ? fps : run.engine.fps };
+            },
+          });
+        })
+        .catch((err: unknown) => console.warn('Live QC unavailable:', err));
+    }),
+  );
   // Extract's QC: the trace statistics recomputed on the extracted traces
   // (extract-qc.ts). Discover's last snapshot supplies the other metrics.
   let qcBase: QcSnapshot | null = null;

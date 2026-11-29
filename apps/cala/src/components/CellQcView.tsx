@@ -18,6 +18,7 @@ import {
   QC_METRICS,
   qcMedian,
   qcStatus,
+  snrSpanText,
   thresholdTitle,
   type QcMedian,
   type QcMetricKey,
@@ -72,7 +73,11 @@ export function CellMetricBars(props: { cells: CellStore; id: number }): JSX.Ele
     <div class="cala-cellqc__bars" data-testid="cell-metrics">
       <For each={QC_METRICS}>
         {(m) => (
-          <div class="cala-cellqc__bar" title={m.help} data-metric={m.key}>
+          <div
+            class="cala-cellqc__bar"
+            title={m.key === 'peakSnr' ? `${m.help} ${snrSpanText(row())}`.trim() : m.help}
+            data-metric={m.key}
+          >
             <Show
               when={m.range}
               fallback={
