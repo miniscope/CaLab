@@ -30,7 +30,62 @@ pub const MIGRATIONS: &[Migration] = &[
         from: 2,
         step: v2_to_v3,
     },
+    Migration {
+        from: 3,
+        step: v3_to_v4,
+    },
 ];
+
+/// Version 4 made the flattener σ and the background ring lengths in µm of
+/// their own instead of multiples of the footprint diameter:
+/// `scales.flatten_sigma_per_d` becomes `scales.flatten_sigma_um` and
+/// `discover.ring.{inner,outer}_per_d` become `{inner,outer}_um`, each the
+/// multiple × the layer's footprint diameter in µm (its
+/// `scales.cell_body_diameter_um` × `scales.footprint_spread`, the defaults
+/// where it sets neither). A layer that sets `scales.cell_diameter_px`
+/// converts at that µm diameter too: a pixel diameter is not a length.
+pub fn v3_to_v4(mut v: Value) -> Result<Value, String> {
+    let obj = v.as_object_mut().ok_or("params must be an object")?;
+    let scales = match obj.get("scales") {
+        None => None,
+        Some(s) => Some(s.as_object().ok_or("scales must be an object")?.clone()),
+    };
+    let num = |key: &str, default: f64| -> Result<f64, String> {
+        match scales.as_ref().and_then(|s| s.get(key)) {
+            None | Some(Value::Null) => Ok(default),
+            Some(x) => x.as_f64().ok_or(format!("scales.{key} must be a number")),
+        }
+    };
+    let d_um = num("cell_body_diameter_um", super::DEFAULT_CELL_BODY_UM)?
+        * num("footprint_spread", super::DEFAULT_FOOTPRINT_SPREAD)?;
+    let to_um = |x: Value, key: &str| -> Result<Value, String> {
+        let k = x.as_f64().ok_or(format!("{key} must be a number"))?;
+        Ok(Value::from(k * d_um))
+    };
+    if let Some(s) = obj.get_mut("scales").and_then(Value::as_object_mut) {
+        if let Some(k) = s.remove("flatten_sigma_per_d") {
+            s.insert(
+                "flatten_sigma_um".into(),
+                to_um(k, "scales.flatten_sigma_per_d")?,
+            );
+        }
+    }
+    if let Some(dis) = obj.get_mut("discover") {
+        let dis = dis.as_object_mut().ok_or("discover must be an object")?;
+        if let Some(ring) = dis.get_mut("ring") {
+            let ring = ring
+                .as_object_mut()
+                .ok_or("discover.ring must be an object")?;
+            for side in ["inner", "outer"] {
+                if let Some(k) = ring.remove(&format!("{side}_per_d")) {
+                    let key = format!("discover.ring.{side}_per_d");
+                    ring.insert(format!("{side}_um"), to_um(k, &key)?);
+                }
+            }
+        }
+    }
+    Ok(v)
+}
 
 /// Version 3 made `seed.from` an object (`{run, stream, file}`): a version
 /// 2 string named the past run, so it becomes `{"run": <it>}`.

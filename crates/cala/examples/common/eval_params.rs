@@ -38,8 +38,8 @@ pub const PARAM_FLAGS: &[(&str, &[&str])] = &[
         "--cell-diameter",
         &[
             "/scales/cell_diameter_px",
-            "/discover/ring/inner_per_d",
-            "/discover/ring/outer_per_d",
+            "/discover/ring/inner_um",
+            "/discover/ring/outer_um",
             "/discover/margin_px",
         ],
     ),
@@ -271,11 +271,13 @@ fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str)
         "--cell-diameter" => {
             let d = f32_value(flag, raw).as_f64().unwrap();
             let mut p: CalaParams = serde_json::from_value(v.clone()).unwrap();
-            set_diameter_fixed_ring(&mut p, d);
+            // The frame is not known here: the pixel scale takes the
+            // binning from the params, else 1 (full-frame recordings).
+            set_diameter_fixed_ring(&mut p, d, [0, 0]);
             for ptr in [
                 "/scales/cell_diameter_px",
-                "/discover/ring/inner_per_d",
-                "/discover/ring/outer_per_d",
+                "/discover/ring/inner_um",
+                "/discover/ring/outer_um",
                 "/discover/margin_px",
             ] {
                 let x = serde_json::to_value(&p)

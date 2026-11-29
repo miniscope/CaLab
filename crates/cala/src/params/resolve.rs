@@ -150,6 +150,8 @@ pub struct FlatFieldView {
 pub struct SlowLoopView {
     pub cell_diameter_px: f64,
     pub psf_sigma_px: f64,
+    /// Footprint smoothing σ, px.
+    pub smooth_sigma_px: f64,
     pub tile_px: u32,
     pub margin_px: u32,
     pub frames_per_tile: u32,
@@ -357,23 +359,29 @@ fn optics_um_per_px(p: &CalaParams, frame: [u32; 2]) -> Option<f64> {
 }
 
 /// The slow loop's background ring (inner, outer radius, px) and tile
-/// margin (px) at cell diameter `dpx`: the ring is `ring.*_per_d × d`, the
-/// margin `discover.margin_px` or, unset, `max(24, ceil(2.4 d))`.
+/// margin (px) at pixel scale `scale`: the ring is `ring.*_um` through the
+/// scale, the margin `discover.margin_px` or, unset,
+/// `max(24, ceil(1.2 × outer))`.
 ///
 /// The margin must cover the ring: a cell centred on a tile core's edge
 /// has its ring reach `outer` px into the margin. (The per-cell clamp in
 /// the library can still widen a large cell's ring past it; that cell's
 /// pixels outside the patch are left to the running statistics, as for a
 /// support that reaches past it.)
-fn ring_and_margin(dis: &super::Discover, dpx: f64) -> Result<([f64; 2], u32), ResolveError> {
-    let ring = [dis.ring.inner_per_d * dpx, dis.ring.outer_per_d * dpx];
+fn ring_and_margin(
+    dis: &super::Discover,
+    scale: PixelScale,
+) -> Result<([f64; 2], u32), ResolveError> {
+    let ring = [scale.px(dis.ring.inner_um), scale.px(dis.ring.outer_um)];
+    // Snapped before the ceiling, so 1.2 × 20 px is 24, not 25.
+    let slack = (1.2 * ring[1] * 1e6).round() / 1e6;
     let margin = dis
         .margin_px
-        .unwrap_or_else(|| (2.4 * dpx).ceil().max(24.0) as u32);
+        .unwrap_or_else(|| slack.ceil().max(24.0) as u32);
     if dis.background == super::BackgroundModel::Ring {
         if ring[1].partial_cmp(&ring[0]) != Some(std::cmp::Ordering::Greater) {
             return Err(ResolveError {
-                pointer: "/discover/ring/outer_per_d".into(),
+                pointer: "/discover/ring/outer_um".into(),
                 message: format!(
                     "the background ring's outer radius ({:.1} px) must exceed its inner radius ({:.1} px)",
                     ring[1], ring[0]
@@ -381,13 +389,8 @@ fn ring_and_margin(dis: &super::Discover, dpx: f64) -> Result<([f64; 2], u32), R
             });
         }
         if f64::from(margin) < ring[1].ceil() {
-            let pointer = if dis.margin_px.is_some() {
-                "/discover/margin_px"
-            } else {
-                "/discover/ring/outer_per_d"
-            };
             return Err(ResolveError {
-                pointer: pointer.into(),
+                pointer: "/discover/margin_px".into(),
                 message: format!(
                     "the tile margin ({margin} px) must cover the background ring's outer radius ({:.1} px)",
                     ring[1]
@@ -416,12 +419,13 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
     let d = cell_diameter(p, ctx.frame);
     check_footprint(&d)?;
     let dpx = d.px;
+    let scale = pixel_scale(p, ctx.frame);
     let s = &p.scales;
     let pre = &p.preprocess;
     let m = &p.motion;
     let ff = &p.flat_field;
     let dis = &p.discover;
-    let (ring_px, margin_px) = ring_and_margin(dis, dpx)?;
+    let (ring_px, margin_px) = ring_and_margin(dis, scale)?;
     Ok(EngineView {
         fps,
         legacy_frame_fps: legacy,
@@ -438,7 +442,9 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
             background_boxcar: lf(pre.background.boxcar_s),
             background_relax_frames: f64::from(pre.background.relax_s as f32 * fps as f32),
             flatten_cell_diameter_px: dpx,
-            flatten_sigma_px: s.flatten_sigma_px.unwrap_or(s.flatten_sigma_per_d * dpx),
+            flatten_sigma_px: s
+                .flatten_sigma_px
+                .unwrap_or_else(|| scale.px(s.flatten_sigma_um)),
         },
         motion: MotionView {
             max_shift: m.max_shift_px,
@@ -462,6 +468,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
         slow_loop: SlowLoopView {
             cell_diameter_px: dpx,
             psf_sigma_px: s.psf_sigma_px,
+            smooth_sigma_px: scale.px(s.smooth_sigma_um),
             tile_px: dis.tile_px,
             margin_px,
             frames_per_tile: dis.frames_per_tile,

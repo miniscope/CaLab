@@ -36,8 +36,56 @@ function v2ToV3(params: Params): Params {
   return { ...params, seed: { ...seed, from: { run: seed.from } } };
 }
 
+/** Default cell body (µm) and footprint spread: `DEFAULT_CELL_BODY_UM`, `DEFAULT_FOOTPRINT_SPREAD`. */
+const V3_DEFAULT_BODY_UM = 10;
+const V3_DEFAULT_SPREAD = 1.6;
+
+/**
+ * Version 4 made the flattener σ and the background ring lengths in µm of their own:
+ * `scales.flatten_sigma_per_d` becomes `scales.flatten_sigma_um` and `discover.ring.{inner,outer}_per_d`
+ * become `{inner,outer}_um`, each the multiple × the layer's footprint diameter in µm (its cell body ×
+ * footprint spread, the defaults where it sets neither; a pixel diameter is not a length).
+ */
+function v3ToV4(params: Params): Params {
+  const scales = params.scales;
+  if (scales !== undefined && !isObject(scales)) throw new Error('scales must be an object');
+  const num = (key: string, dflt: number): number => {
+    const x = scales?.[key];
+    if (x === undefined || x === null) return dflt;
+    if (typeof x !== 'number') throw new Error(`scales.${key} must be a number`);
+    return x;
+  };
+  const dUm =
+    num('cell_body_diameter_um', V3_DEFAULT_BODY_UM) * num('footprint_spread', V3_DEFAULT_SPREAD);
+  const toUm = (x: unknown, key: string): number => {
+    if (typeof x !== 'number') throw new Error(`${key} must be a number`);
+    return x * dUm;
+  };
+  let next = params;
+  if (scales !== undefined && 'flatten_sigma_per_d' in scales) {
+    const { flatten_sigma_per_d: k, ...rest } = scales;
+    next = {
+      ...next,
+      scales: { ...rest, flatten_sigma_um: toUm(k, 'scales.flatten_sigma_per_d') },
+    };
+  }
+  const discover = params.discover;
+  if (discover === undefined) return next;
+  if (!isObject(discover)) throw new Error('discover must be an object');
+  const ring = discover.ring;
+  if (ring === undefined) return next;
+  if (!isObject(ring)) throw new Error('discover.ring must be an object');
+  const out: Params = {};
+  for (const [key, value] of Object.entries(ring)) {
+    const side = key === 'inner_per_d' ? 'inner' : key === 'outer_per_d' ? 'outer' : null;
+    if (side === null) out[key] = value;
+    else out[`${side}_um`] = toUm(value, `discover.ring.${key}`);
+  }
+  return { ...next, discover: { ...discover, ring: out } };
+}
+
 /** Steps by the version they read. */
-const STEPS: Record<number, (p: Params) => Params> = { 1: v1ToV2, 2: v2ToV3 };
+const STEPS: Record<number, (p: Params) => Params> = { 1: v1ToV2, 2: v2ToV3, 3: v3ToV4 };
 
 /** `params`, stored at layout version `from`, at this build's version; throws when it cannot. */
 export function migrateParams(params: unknown, from: number): Params {

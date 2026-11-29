@@ -681,7 +681,7 @@ describe('settings layers', () => {
     expect(await store.saveParams('stream', { motion: { template_tau_s: 40 } })).toBe(true);
     const saved = savedProject(root);
     expect(saved.defaults.cala).toEqual({
-      params_version: 3,
+      params_version: 4,
       params: { scales: { cell_diameter_px: 16 } },
     });
     expect(saved.sessions[0].streams[0].overrides).toEqual({

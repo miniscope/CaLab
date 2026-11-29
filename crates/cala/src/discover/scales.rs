@@ -44,11 +44,11 @@ pub(super) fn detect_sigma_px(d: f32) -> f32 {
     (d / 4.0).max(MIN_BLUR_SIGMA_PX)
 }
 
-/// Smoothing blur σ of a footprint estimated from few frames, px: a tenth
-/// of a diameter, the scale of the optics, so the blur removes pixel noise
-/// and keeps the footprint's shape.
-pub(super) fn smooth_sigma_px(d: f32) -> f32 {
-    (d / 10.0).max(MIN_BLUR_SIGMA_PX)
+/// Smoothing blur σ of a footprint estimated from few frames, px: the
+/// configured σ (`SlowLoopConfig::smooth_sigma_px`, a length tied to the
+/// optics, not to d), at least the filters' minimum.
+pub(super) fn smooth_sigma_px(sigma: f32) -> f32 {
+    sigma.max(MIN_BLUR_SIGMA_PX)
 }
 
 /// σ of the whitened residual's blur on the coarse grid, in coarse px (the

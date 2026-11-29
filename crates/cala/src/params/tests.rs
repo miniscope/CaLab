@@ -324,6 +324,35 @@ fn v2_seed_from_string_becomes_an_object() {
 }
 
 #[test]
+fn v3_background_multiples_become_micrometres() {
+    // Defaults: 10 µm × 1.6 = a 16 µm footprint.
+    let p = json!({
+        "scales": { "flatten_sigma_per_d": 2.0, "cell_diameter_px": 10.0 },
+        "discover": { "ring": { "inner_per_d": 1.2, "outer_per_d": 2.0 }, "tile_px": 64 }
+    });
+    assert_eq!(
+        migrate::v3_to_v4(p).unwrap(),
+        json!({
+            "scales": { "flatten_sigma_um": 32.0, "cell_diameter_px": 10.0 },
+            "discover": { "ring": { "inner_um": 19.2, "outer_um": 32.0 }, "tile_px": 64 }
+        })
+    );
+    // The layer's own body and spread: a 20 µm footprint.
+    let p = json!({
+        "scales": { "cell_body_diameter_um": 12.5, "footprint_spread": 1.6, "flatten_sigma_per_d": 3.0 },
+        "discover": { "ring": { "outer_per_d": 2.5 } }
+    });
+    let v4 = migrate::v3_to_v4(p).unwrap();
+    assert_eq!(v4["scales"]["flatten_sigma_um"], json!(60.0));
+    assert_eq!(v4["discover"]["ring"], json!({ "outer_um": 50.0 }));
+    assert!(layer::params_from_layer(&v4).is_ok());
+    // Nothing to convert: unchanged.
+    let plain = json!({ "scales": { "cell_diameter_px": 16.0 }, "discover": {} });
+    assert_eq!(migrate::v3_to_v4(plain.clone()).unwrap(), plain);
+    assert_eq!(migrate::v3_to_v4(json!({})).unwrap(), json!({}));
+}
+
+#[test]
 fn every_migration_step_is_below_the_current_version() {
     for (i, m) in migrate::MIGRATIONS.iter().enumerate() {
         assert_eq!(
@@ -644,11 +673,9 @@ fn defaults_resolve_to_the_engines_values() {
             pv.flatten_cell_diameter_px as f32,
             pre.flatten.cell_diameter_px
         );
-        assert_eq!(pre.flatten.sigma_px, None);
-        assert_eq!(
-            pv.flatten_sigma_px as f32,
-            crate::preprocess::flatten::SIGMA_PER_DIAMETER * pre.flatten.cell_diameter_px
-        );
+        // At the default diameter the flattener's own default σ (2 d) and
+        // the default length in µm give the same pixels.
+        assert_eq!(pv.flatten_sigma_px as f32, pre.flatten.sigma());
 
         // Motion (the app's motion warm-up equals the calibration's).
         let mo = MotionConfig::default();
@@ -768,6 +795,14 @@ fn defaults_resolve_to_the_engines_values() {
 /// one where the two groups of durations differ.
 const BUILD_FPS: [f32; 6] = [19.98, 20.0, 23.976, 29.97, 30.0, 60.0];
 
+/// The engine's preprocessing config at `fps` with its flattener σ given
+/// explicitly, as params give it (the same pixels as its derived 2 d).
+fn engine_preprocess(fps: f32) -> crate::preprocess::PreprocessConfig {
+    let mut c = crate::preprocess::PreprocessConfig::for_fps(fps);
+    c.flatten.sigma_px = Some(c.flatten.sigma());
+    c
+}
+
 fn engine_at(p: &CalaParams, fps: f32) -> super::engine::Engine {
     super::engine::Engine::build(
         p,
@@ -793,7 +828,7 @@ fn engine_params_build_the_engines_configs() {
 
     for fps in BUILD_FPS {
         let e = engine_at(&engine_params(), fps);
-        assert_eq!(e.preprocess, PreprocessConfig::for_fps(fps), "{fps}");
+        assert_eq!(e.preprocess, engine_preprocess(fps), "{fps}");
         assert_eq!(e.flat_field, OnlineFlatFieldConfig::for_fps(fps), "{fps}");
         assert_eq!(e.qc, QcConfig::for_fps(fps), "{fps}");
         assert_eq!(e.qc_at(20.0), QcConfig::default());
@@ -853,7 +888,7 @@ fn default_params_are_the_engine_params_plus_the_apps_look_back() {
 }
 
 /// The loose-argument entry points keep the ring and the margin at their
-/// pixel sizes at any diameter in range, exactly.
+/// pixel sizes at any diameter in range and any pixel scale, exactly.
 #[test]
 fn a_fixed_ring_is_exact_at_any_diameter() {
     use super::loose::{engine_params, set_diameter_fixed_ring};
@@ -862,9 +897,14 @@ fn a_fixed_ring_is_exact_at_any_diameter() {
     let mut ds: Vec<f64> = (4..=64).map(f64::from).collect();
     ds.extend([4.5, 6.4, 7.3, 9.99, 10.5, 12.7, 14.5, 15.9, 33.3]);
     ds.extend((1..190).map(|k| 4.0 + f64::from(k) * 0.317));
-    for d in ds {
+    for (k, d) in ds.into_iter().enumerate() {
         let mut p = engine_params();
-        set_diameter_fixed_ring(&mut p, f64::from(d as f32));
+        if k % 2 == 1 {
+            // A Miniscope V3's optics (1.0 µm/px) instead of the assumed V4.
+            p.optics.sensor_pixel_um = Some(6.0);
+            p.optics.magnification = Some(6.0 + 0.01 * (k % 7) as f64);
+        }
+        set_diameter_fixed_ring(&mut p, f64::from(d as f32), [0, 0]);
         let s = engine_at(&p, 20.0).slow_loop;
         assert_eq!(s.cell_diameter_px, d as f32);
         assert_eq!(s.margin_px, 24, "{d}");
@@ -879,17 +919,59 @@ fn a_fixed_ring_is_exact_at_any_diameter() {
     }
 }
 
-/// A flattening σ is passed explicitly only when it is not the default
-/// multiple of the diameter, as the engine's own configs do.
+/// The flattener σ, the ring and the footprint smoothing are lengths in µm
+/// through the optics: the cell diameter does not move them, a pixel σ
+/// overrides the flattener's.
 #[test]
-fn the_flattening_sigma_stays_derived_by_default() {
+fn background_lengths_do_not_follow_the_diameter() {
+    let lengths = |p: &CalaParams| {
+        let e = engine_at(p, 20.0);
+        (
+            e.preprocess.flatten.sigma_px,
+            e.slow_loop.background,
+            e.slow_loop.smooth_sigma_px,
+            e.slow_loop.margin_px,
+        )
+    };
     let mut p = CalaParams::default();
-    assert_eq!(engine_at(&p, 20.0).preprocess.flatten.sigma_px, None);
-    p.scales.flatten_sigma_px = Some(20.0);
-    assert_eq!(engine_at(&p, 20.0).preprocess.flatten.sigma_px, Some(20.0));
-    p.scales.flatten_sigma_px = None;
-    p.scales.flatten_sigma_per_d = 3.0;
-    assert_eq!(engine_at(&p, 20.0).preprocess.flatten.sigma_px, Some(30.0));
+    let at_default = lengths(&p);
+    assert_eq!(
+        at_default,
+        (
+            Some(20.0),
+            crate::trace::BackgroundModel::Ring {
+                inner_px: 12.0,
+                outer_px: 20.0
+            },
+            1.0,
+            24
+        )
+    );
+    for d in [6.0, 13.0, 16.0, 20.0, 40.0] {
+        p.scales.cell_diameter_px = Some(d);
+        assert_eq!(lengths(&p), at_default, "{d}");
+    }
+    p.scales.flatten_sigma_um = 48.0;
+    assert_eq!(lengths(&p).0, Some(30.0));
+    p.scales.flatten_sigma_px = Some(25.0);
+    assert_eq!(lengths(&p).0, Some(25.0));
+    // A Miniscope V3 (1.0 µm/px): the same µm, more pixels; the margin
+    // covers the 32 px ring with the same slack.
+    let mut v3 = CalaParams::default();
+    v3.optics.sensor_pixel_um = Some(6.0);
+    v3.optics.magnification = Some(6.0);
+    assert_eq!(
+        lengths(&v3),
+        (
+            Some(32.0),
+            crate::trace::BackgroundModel::Ring {
+                inner_px: 19.2,
+                outer_px: 32.0
+            },
+            1.6,
+            39
+        )
+    );
 }
 
 /// The fingerprint covers what changes results and nothing else.
@@ -971,7 +1053,7 @@ fn the_apps_slow_loop_shapes_build_the_engines_configs() {
                 e.preprocess.flatten,
                 FlattenConfig {
                     cell_diameter_px: 10.0,
-                    sigma_px: None,
+                    sigma_px: Some(20.0),
                     ..FlattenConfig::default()
                 }
             );
@@ -991,7 +1073,7 @@ fn the_apps_other_configs_are_the_engines() {
     use crate::trace::SolverConfig;
     for fps in BUILD_FPS {
         let e = engine_at(&app_params(APP_LOOKBACK_ON), fps);
-        assert_eq!(e.preprocess, PreprocessConfig::for_fps(fps), "{fps}");
+        assert_eq!(e.preprocess, engine_preprocess(fps), "{fps}");
         assert_eq!(e.flat_field, OnlineFlatFieldConfig::for_fps(fps), "{fps}");
         assert_eq!(e.qc, QcConfig::for_fps(fps), "{fps}");
         assert_eq!(e.solver, SolverConfig::default());
@@ -1109,29 +1191,36 @@ fn resolved_params_round_trip_through_json() {
     assert_eq!(v["fingerprint"].as_str().unwrap().len(), 64);
 }
 
-/// The ring and the margin follow the diameter (DESIGN §4.4): exactly
-/// 12 / 20 / 24 px at d = 10, and the margin covers the ring at every
-/// diameter the schema allows.
+/// The default margin covers the ring at every outer radius, with the
+/// same slack: exactly 24 px for the default ring at the assumed V4 and
+/// 39 px at a V3's 1.0 µm/px, as when both followed the default diameter.
 #[test]
-fn the_ring_and_the_margin_follow_the_diameter() {
+fn the_default_margin_covers_the_ring() {
     use crate::trace::BackgroundModel as EBg;
-    let ring_at = |d: f64| {
+    let at = |outer_um: f64, v3: bool| {
         let mut p = CalaParams::default();
-        p.scales.cell_diameter_px = Some(d);
+        p.discover.ring.inner_um = 0.6 * outer_um;
+        p.discover.ring.outer_um = outer_um;
+        if v3 {
+            p.optics.sensor_pixel_um = Some(6.0);
+            p.optics.magnification = Some(6.0);
+        }
         let s = engine_at(&p, 20.0).slow_loop;
         let EBg::Ring { inner_px, outer_px } = s.background else {
             panic!("ring");
         };
         (inner_px, outer_px, s.margin_px)
     };
-    assert_eq!(ring_at(10.0), (12.0, 20.0, 24));
-    assert_eq!(ring_at(16.0), (19.2, 32.0, 39));
-    assert_eq!(ring_at(6.0), (7.2, 12.0, 24));
+    assert_eq!(at(32.0, false), (12.0, 20.0, 24));
+    assert_eq!(at(32.0, true), (19.2, 32.0, 39));
+    assert_eq!(at(50.0, true), (30.0, 50.0, 60));
     for k in 0..=600 {
-        let d = 4.0 + f64::from(k) * 0.1;
-        let (inner, outer, margin) = ring_at(d);
-        assert!(outer > inner, "{d}");
-        assert!(margin as f32 >= outer.ceil(), "{d}");
+        for v3 in [false, true] {
+            let outer_um = 4.0 + f64::from(k) * 0.33;
+            let (inner, outer, margin) = at(outer_um, v3);
+            assert!(outer > inner, "{outer_um}");
+            assert!(margin as f32 >= outer.ceil(), "{outer_um}");
+        }
     }
 }
 
@@ -1149,15 +1238,18 @@ fn a_margin_that_misses_the_ring_is_an_error() {
     p.discover.margin_px = Some(20);
     assert!(resolve(&p, ctx).is_ok());
     p.discover.margin_px = None;
-    p.discover.ring.outer_per_d = 3.0;
-    assert_eq!(
-        resolve(&p, ctx).unwrap_err().pointer,
-        "/discover/ring/outer_per_d"
+    p.discover.ring.outer_um = 48.0;
+    assert!(
+        resolve(&p, ctx).is_ok(),
+        "the default margin follows the ring"
     );
-    p.discover.ring.outer_per_d = 1.0;
+    p.discover.margin_px = Some(24);
+    assert_eq!(resolve(&p, ctx).unwrap_err().pointer, "/discover/margin_px");
+    p.discover.margin_px = None;
+    p.discover.ring.outer_um = 16.0;
     assert_eq!(
         resolve(&p, ctx).unwrap_err().pointer,
-        "/discover/ring/outer_per_d"
+        "/discover/ring/outer_um"
     );
     // Without a ring there is nothing to cover.
     p.discover.background = super::BackgroundModel::None;

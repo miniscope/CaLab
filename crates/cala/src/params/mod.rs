@@ -13,7 +13,8 @@
 //!   Counts of frames are sample sizes or schedules (`_frames`), never
 //!   durations.
 //! * Cell-scale pixel sizes are multiples of the cell diameter (`_d`,
-//!   `_per_d`); absolute pixel sizes end in `_px`.
+//!   `_per_d`); tissue lengths that do not follow the cell are µm (`_um`),
+//!   resolved through the optics; absolute pixel sizes end in `_px`.
 //! * `null` means "derived" or "off", as the field's description says.
 //!   The one number that means off is `settle.background.cap: 0`, a
 //!   labelled choice of its enum.
@@ -46,7 +47,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the [`CalaParams`] layout. A file whose `params_version`
 /// is older is migrated by [`migrate::migrate`]; a newer one is refused.
-pub const PARAMS_VERSION: u32 = 3;
+pub const PARAMS_VERSION: u32 = 4;
 
 /// The default footprint spread: a footprint appears about 1.6 × as wide
 /// as the cell body (scattering and the optics' blur). A plain physical
@@ -56,6 +57,19 @@ pub const DEFAULT_FOOTPRINT_SPREAD: f64 = 1.6;
 
 /// The default cell body diameter, µm.
 pub const DEFAULT_CELL_BODY_UM: f64 = 10.0;
+
+/// The default flattener σ, µm: twice the default footprint diameter
+/// (10 µm × 1.6), so it removes about 1.5 % of an isolated cell's peak
+/// (`preprocess::flatten`, "Choosing σ").
+pub const DEFAULT_FLATTEN_SIGMA_UM: f64 = 32.0;
+
+/// The default background ring (inner, outer radius), µm: 1.2 and 2.0
+/// default footprint diameters.
+pub const DEFAULT_RING_UM: [f64; 2] = [19.2, 32.0];
+
+/// The default footprint smoothing σ, µm: a tenth of the default footprint
+/// diameter, about the optics' blur.
+pub const DEFAULT_SMOOTH_SIGMA_UM: f64 = 1.6;
 
 /// The microscope presets, `(id, config file)`: one file each in
 /// `crates/cala/presets/` (README there). The app reads the same files.
@@ -116,7 +130,8 @@ pub struct CalaParams {
     /// The microscope's optics: they turn sizes at the sample into pixels.
     #[schemars(title = "Optics")]
     pub optics: Optics,
-    /// Spatial scales: the footprint diameter and the sizes that follow it.
+    /// Spatial scales: the footprint diameter, which sets the detection
+    /// scales, and the background and smoothing lengths, which do not follow it.
     #[schemars(title = "Scales")]
     pub scales: Scales,
     /// The recording's frame rate.
@@ -214,9 +229,12 @@ pub struct Optics {
 
 // ---- scales ----
 
-/// Spatial scales. Every cell-scale pixel size in the engine follows the
-/// footprint diameter: the cell body diameter × the footprint spread, in
-/// pixels.
+/// Spatial scales. The detection scales of the engine (detection blur,
+/// seed disk, same-spot radius, zone guard) follow the footprint diameter:
+/// the cell body diameter × the footprint spread, in pixels. The lengths
+/// that set a footprint's zero level and shape (the flattener σ, the
+/// background ring, the footprint smoothing) are lengths at the sample of
+/// their own, resolved through the same optics.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Scales {
@@ -241,8 +259,8 @@ pub struct Scales {
     pub footprint_spread: f64,
     /// The footprint diameter in pixels, set directly. When set it
     /// overrides the diameter from the cell body, the spread and the
-    /// optics. Flattening, detection and every cell-scale radius follow
-    /// the resolved diameter. `null`: the cell body diameter × the spread
+    /// optics. Detection and every cell-scale radius follow the resolved
+    /// diameter. `null`: the cell body diameter × the spread
     /// ÷ µm per pixel, of the optics when they are known, else of the
     /// assumed microscope (Miniscope V4, `x-assumed-preset`).
     #[schemars(
@@ -264,25 +282,36 @@ pub struct Scales {
         extend("x-unit" = "px", "x-level" = "internal")
     )]
     pub psf_sigma_px: f64,
-    /// σ of the flattening low-pass, in cell diameters.
-    #[schemars(
-        title = "Flatten σ per diameter",
-        range(min = 0.5, max = 8.0),
-        extend("x-unit" = "d", "x-level" = "internal")
-    )]
-    pub flatten_sigma_per_d: f64,
-    /// σ of the flattening low-pass in pixels; overrides the rule above.
-    /// `null`: `flatten_sigma_per_d` × the cell diameter.
+    /// σ of the flattening low-pass at the sample: the length beyond which
+    /// light counts as background. It does not follow the cell diameter.
     #[schemars(
         title = "Flatten σ",
+        range(min = 1.0, max = 500.0),
+        extend("x-unit" = "um", "x-level" = "advanced")
+    )]
+    pub flatten_sigma_um: f64,
+    /// σ of the flattening low-pass in pixels; overrides the length above.
+    /// `null`: `flatten_sigma_um` through the optics.
+    #[schemars(
+        title = "Flatten σ in pixels",
         range(min = 1.0, max = 256.0),
         extend(
             "x-unit" = "px",
             "x-level" = "internal",
-            "x-derived" = "scales.flatten_sigma_per_d × scales.cell_diameter_px"
+            "x-derived" = "scales.flatten_sigma_um ÷ optics µm per pixel"
         )
     )]
     pub flatten_sigma_px: Option<f64>,
+    /// σ of the blur a footprint estimated from few frames gets before it is
+    /// published, at the sample: the scale of the optics, so the blur removes
+    /// pixel noise and keeps the footprint's shape. It does not follow the
+    /// cell diameter.
+    #[schemars(
+        title = "Footprint smoothing σ",
+        range(min = 0.1, max = 20.0),
+        extend("x-unit" = "um", "x-level" = "internal")
+    )]
+    pub smooth_sigma_um: f64,
 }
 
 impl Default for Scales {
@@ -292,8 +321,9 @@ impl Default for Scales {
             footprint_spread: DEFAULT_FOOTPRINT_SPREAD,
             cell_diameter_px: None,
             psf_sigma_px: 1.5,
-            flatten_sigma_per_d: 2.0,
+            flatten_sigma_um: DEFAULT_FLATTEN_SIGMA_UM,
             flatten_sigma_px: None,
+            smooth_sigma_um: DEFAULT_SMOOTH_SIGMA_UM,
         }
     }
 }
@@ -855,15 +885,15 @@ pub struct Discover {
         extend("x-unit" = "px", "x-level" = "internal")
     )]
     pub tile_px: u32,
-    /// Margin stored around each tile. `null`: derived from the cell
-    /// diameter.
+    /// Margin stored around each tile; it must cover the background ring's
+    /// outer radius. `null`: derived from that radius.
     #[schemars(
         title = "Tile margin",
         range(min = 0, max = 512),
         extend(
             "x-unit" = "px",
             "x-level" = "internal",
-            "x-derived" = "max(24, ceil(2.4 × cell diameter in px))"
+            "x-derived" = "max(24, ceil(1.2 × ring outer radius in px))"
         )
     )]
     pub margin_px: Option<u32>,
@@ -1125,31 +1155,34 @@ pub enum ClusterSign {
     All,
 }
 
-/// The local background ring of each footprint.
+/// The local background ring of each footprint: its light is the level a
+/// footprint is measured above. The radii are lengths at the sample and do
+/// not follow the cell diameter.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Ring {
-    /// Inner radius of the ring, in cell diameters.
+    /// Inner radius of the ring. A footprint whose support reaches past it
+    /// gets its ring just outside the support.
     #[schemars(
         title = "Ring inner radius",
-        range(min = 0.1, max = 10.0),
-        extend("x-unit" = "d", "x-level" = "internal")
+        range(min = 1.0, max = 500.0),
+        extend("x-unit" = "um", "x-level" = "advanced")
     )]
-    pub inner_per_d: f64,
-    /// Outer radius of the ring, in cell diameters.
+    pub inner_um: f64,
+    /// Outer radius of the ring.
     #[schemars(
         title = "Ring outer radius",
-        range(min = 0.2, max = 20.0),
-        extend("x-unit" = "d", "x-level" = "internal")
+        range(min = 2.0, max = 1000.0),
+        extend("x-unit" = "um", "x-level" = "advanced")
     )]
-    pub outer_per_d: f64,
+    pub outer_um: f64,
 }
 
 impl Default for Ring {
     fn default() -> Ring {
         Ring {
-            inner_per_d: 1.2,
-            outer_per_d: 2.0,
+            inner_um: DEFAULT_RING_UM[0],
+            outer_um: DEFAULT_RING_UM[1],
         }
     }
 }
