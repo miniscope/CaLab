@@ -822,7 +822,6 @@ fn engine_params_build_the_engines_configs() {
     use crate::discover::{LookbackConfig, SlowLoopConfig, VisitSchedule};
     use crate::motion::{MotionConfig, NonRigidConfig};
     use crate::preprocess::flatfield::OnlineFlatFieldConfig;
-    use crate::preprocess::PreprocessConfig;
     use crate::qc::QcConfig;
     use crate::trace::SolverConfig;
 
@@ -1068,7 +1067,6 @@ fn the_apps_other_configs_are_the_engines() {
     use crate::discover::VisitSchedule;
     use crate::motion::MotionConfig;
     use crate::preprocess::flatfield::OnlineFlatFieldConfig;
-    use crate::preprocess::PreprocessConfig;
     use crate::qc::QcConfig;
     use crate::trace::SolverConfig;
     for fps in BUILD_FPS {

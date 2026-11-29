@@ -355,7 +355,8 @@ describe('a params field set in the app reaches the engine', () => {
     };
     expect(engine.cell_diameter.px).toBe(16);
     expect(engine.preprocess.flatten_cell_diameter_px).toBe(16);
-    expect(engine.preprocess.flatten_sigma_px).toBe(32);
+    // The flattener σ is a length of its own (32 µm at the assumed 1.6 µm/px), not 2 d.
+    expect(engine.preprocess.flatten_sigma_px).toBe(20);
     expect(engine.slow_loop.cell_diameter_px).toBe(16);
 
     // The WASM objects of those workers build from it.
@@ -368,14 +369,19 @@ describe('a params field set in the app reaches the engine', () => {
   });
 });
 
-/** A valid value of `f` other than its default. */
-/** A value of `f` for the tests; the cell body and spread give a footprint in range at 2 µm/px. */
+/**
+ * A value of `f` for the tests; the cell body and spread give a footprint in range at 2 µm/px,
+ * and each ring radius stays on its side of the other's default.
+ */
 function sizeValue(f: ParamField): unknown {
   if (f.pointer === '/scales/cell_body_diameter_um') return 30;
   if (f.pointer === '/scales/footprint_spread') return 2.5;
+  if (f.pointer === '/discover/ring/inner_um') return 12;
+  if (f.pointer === '/discover/ring/outer_um') return 48;
   return nonDefault(f);
 }
 
+/** A valid value of `f` other than its default. */
 function nonDefault(f: ParamField): unknown {
   if (f.kind === 'boolean') return f.default !== true;
   if (f.kind === 'enum') return f.choices!.find((c) => c.value !== f.default)!.value;
@@ -396,7 +402,7 @@ describe('every field the pre-run sheet renders reaches the run', () => {
         sheetShows(f, true) &&
         !SET_AT_START[f.pointer],
     );
-    expect(fields).toHaveLength(32);
+    expect(fields).toHaveLength(35);
     expect(fields.some((f) => f.pointer === '/stages/extract')).toBe(true);
     const sized = (ptr: string) =>
       ptr === '/scales/cell_body_diameter_um' || ptr === '/scales/footprint_spread';
