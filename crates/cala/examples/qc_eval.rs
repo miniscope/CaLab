@@ -5576,7 +5576,7 @@ fn main() {
 
     let mut pipe = Pipeline::new(&mut rec, pre0.clone(), &cal, motion_setup.as_ref());
     pipe.session_align = ecfg.session_align.clone();
-    if arg_value(&args, "--seed-out").is_some() {
+    if arg_value(&args, "--seed-out").is_some() || params.seed.from.is_some() {
         pipe.fov_acc = Some((vec![0.0; n_px], 0));
     }
     // `--seed-from FILE` (params `seed.from.file`) and `--seed-apply`.
@@ -5596,6 +5596,18 @@ fn main() {
         "--seed-from runs without --offered-fps"
     );
     assert!(!seed_apply || !drop_step, "--seed-apply and --drop-step");
+    // Seeded runs: the alignment the seed would get from other moving images
+    // (`seed_diag.tsv`; placement is unchanged): the post-floor mean the slow
+    // loop sees and the pre-floor mean (the reference's kind), over the first
+    // batch, 64 and 512 frames.
+    let mut seed_diag: Option<(Vec<f32>, Vec<f64>, u64, String)> = seed_due.as_ref().map(|f| {
+        (
+            f.mean.clone(),
+            vec![0.0; n_px],
+            0,
+            String::from("frames\timage\tdy\tdx\trot_deg\tfit_dy\tfit_dx\tncc\tchance_ncc\tmethod\n"),
+        )
+    });
     // `--lookback R` / `--catchup X` (concurrent Refine, pass 1 only).
     let lb_rate: f64 = ecfg.lookback.as_ref().map_or(0.0, |l| l.rate);
     let lb_catchup: usize = arg_value(&args, "--catchup").map_or(0, |s| s.parse().unwrap());
@@ -6274,6 +6286,43 @@ fn main() {
                         fwd_tr.background.clear();
                     }
                     pending.push((y.clone(), fwd_tr, lib.clone(), t));
+                    if let Some((reference, post, n, log)) = seed_diag.as_mut() {
+                        for (a, &v) in post.iter_mut().zip(y.iter()) {
+                            *a += f64::from(v);
+                        }
+                        *n += 1;
+                        let first = seed_due.is_some() && (pending.len() >= batch_n || last);
+                        if !reference.is_empty() && (first || *n == 64 || *n == 512) {
+                            let (sum, m) = pipe.fov_acc.as_ref().unwrap();
+                            let pre: Vec<f32> =
+                                sum.iter().map(|v| (v / (*m).max(1) as f64) as f32).collect();
+                            let mean: Vec<f32> =
+                                post.iter().map(|v| (v / *n as f64) as f32).collect();
+                            for (name, img, k) in [("post_floor", &mean, *n), ("pre_floor", &pre, *m)] {
+                                let a = calab_cala::discover::seed::align(
+                                    reference,
+                                    img,
+                                    dims.height,
+                                    dims.width,
+                                    sl.fov_mask(),
+                                )
+                                .unwrap();
+                                let _ = writeln!(
+                                    log,
+                                    "{k}\t{name}\t{:.3}\t{:.3}\t{:.4}\t{:.3}\t{:.3}\t{:.4}\t{:.4}\t{}",
+                                    a.transform.dy,
+                                    a.transform.dx,
+                                    a.transform.rotation_deg,
+                                    a.fitted.dy,
+                                    a.fitted.dx,
+                                    a.ncc,
+                                    a.chance_ncc,
+                                    a.method.name()
+                                );
+                            }
+                            std::fs::write(out_dir.join("seed_diag.tsv"), &*log).unwrap();
+                        }
+                    }
                     if pending.len() >= batch_n || last {
                         n_batches += 1;
                         if let Some(src) = seed_due.take() {
@@ -7445,11 +7494,15 @@ fn apply_self_check(
         .count();
     let line = |name: &str, c: &RebuildCheck, same: bool| {
         format!(
-            "{name}_passes {}\n{name}_max_relative {:.3e} (slot {})\n{name}_bit_identical {same}\n\
-             {name}_first_failure {}\n",
+            "{name}_passes {}\n{name}_max_relative {:.3e} (slot {})\n\
+             {name}_max_filtered {:.3e}\n{name}_max_moat {:.3e}\n{name}_max_trace_noise {:.3e}\n\
+             {name}_bit_identical {same}\n{name}_first_failure {}\n",
             c.passes(),
             c.max_relative,
             c.max_slot,
+            c.max_by_part[0],
+            c.max_by_part[1],
+            c.max_by_part[2],
             c.first_failure.as_deref().unwrap_or("none"),
         )
     };

@@ -664,6 +664,9 @@ pub struct RebuildCheck {
     pub max_relative: f32,
     /// The slot where `max_relative` occurs.
     pub max_slot: usize,
+    /// The largest relative difference per part: filtered column, moat,
+    /// trace noise.
+    pub max_by_part: [f32; 3],
 }
 
 impl RebuildCheck {
@@ -685,6 +688,7 @@ pub fn check_rebuild(source: &Library, rebuilt: &Library) -> RebuildCheck {
         first_failure: None,
         max_relative: 0.0,
         max_slot: 0,
+        max_by_part: [0.0; 3],
     };
     let fail = |what: String, out: &mut RebuildCheck| {
         if out.first_failure.is_none() {
@@ -743,7 +747,10 @@ pub fn check_rebuild(source: &Library, rebuilt: &Library) -> RebuildCheck {
                     / if tn > 0.0 { tn } else { 1.0 },
             ),
         ];
-        for (part, rel) in parts {
+        for (k, (part, rel)) in parts.into_iter().enumerate() {
+            if !(rel <= out.max_by_part[k]) {
+                out.max_by_part[k] = rel;
+            }
             // NaN fails too.
             if !(rel <= REBUILD_TOLERANCE) {
                 fail(
