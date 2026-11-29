@@ -1,15 +1,21 @@
 /**
  * Cell activity around the shown frame, for the "Live activity" colour scheme and the choir.
  * Read at most twice a second: per cell, the largest trace value over the frames shown since
- * the last tick (`TraceHistory.range` on that window only, never the whole history), placed
- * between the cell's baseline and its running peak; within a few noise sigmas of the baseline
- * it is noise and stays dark (baseline and noise come from the cell's last `SEED_FRAMES`
- * frames, re-read now and then). A cell that fires glows at once and fades over the next
- * ticks. Display only: it reads the traces, never changes them.
+ * the last tick (`TraceHistory.range` on that window only, never the whole history).
+ *
+ * - The display amplitude (`amp`) is that value itself, in trace units, held and decayed by
+ *   `GLOW_DECAY` per tick: no per-cell scale, so the overlay can map it through the image's
+ *   fixed display range (`activityPeakLevel` in `fun-colors.ts`) and a cell whose transients
+ *   shrink is drawn dimmer.
+ * - Firing (the choir's notes) is the trace's height over the cell's baseline against its
+ *   running peak, gated by a few noise sigmas (baseline and noise come from the cell's last
+ *   `SEED_FRAMES` frames, re-read now and then); it is never drawn.
+ *
+ * Display only: it reads the traces, never changes them.
  */
 import { createEffect, createSignal, onCleanup } from 'solid-js';
 
-/** Glow kept per tick (2 Hz): about 1.5 s to fade to a tenth. */
+/** Share of the display amplitude kept per tick (2 Hz): about 1.5 s to fade to a tenth. */
 export const GLOW_DECAY = 0.45;
 /** A cell "fires" (an onset, one choir note) when its level crosses this share of its range. */
 export const ONSET = 0.5;
@@ -19,7 +25,7 @@ export const NOISE_K = 5;
 export const SEED_FRAMES = 1000;
 /** A cell's baseline and noise are re-read every this many ticks (staggered by id). */
 export const RESEED_TICKS = 20;
-/** The running peak relaxes this much per tick, so a cell that dims is not dark forever. */
+/** The running peak relaxes this much per tick, so a cell that dims still fires (the choir). */
 const PEAK_RELAX = 0.99;
 
 /** A cell's recent baseline (median), noise (sigma from the median absolute first difference) and peak. */
@@ -51,10 +57,13 @@ export function seedOf(v: ArrayLike<number>): ActivitySeed | null {
 }
 
 export interface CellActivity extends ActivitySeed {
-  /** Level 0..1 at the last tick. */
+  /** Firing level 0..1 at the last tick (against the running peak; the choir only). */
   level: number;
-  /** Display glow 0..1. */
-  glow: number;
+  /**
+   * Display amplitude in trace units, >= 0: the largest trace value of the last tick's window,
+   * or the previous amplitude times `GLOW_DECAY`, whichever is larger.
+   */
+  amp: number;
   ticks: number;
   /** Frame-level onset latch: a new onset needs the trace to fall under `REARM_K` sigmas first. */
   armed?: boolean;
@@ -72,7 +81,7 @@ export const RESEED_FRAMES = 1500;
 /**
  * Per-frame onsets (the ribbon, the portrait) are gated by noise alone: a rise to `ONSET_K`
  * noise sigmas over the baseline, re-armed once the trace is back under `REARM_K`. Unlike the
- * glow's level, no running peak: the threshold must not depend on how much of a cell's history
+ * firing level, no running peak: the threshold must not depend on how much of a cell's history
  * was read (which differs with the speed), nor on how big its events are.
  */
 export const ONSET_K = 8;
@@ -178,9 +187,11 @@ export function finiteMax(v: ArrayLike<number>): number {
 /**
  * One tick: `windowMax(id)` is the cell's largest trace value over the frames read since the
  * last tick (NaN: no samples); `seed(id)` reads its recent baseline and noise (on first sight,
- * every `RESEED_TICKS`, and with `frames` every `RESEED_FRAMES`). A value within `NOISE_K` sigmas of the baseline is level 0; above
- * it the level is the height over the baseline against the cell's running peak. Updates `st`
- * (dropping cells not in `ids`) and returns the ids that fired, i.e. crossed `ONSET` from below.
+ * every `RESEED_TICKS`, and with `frames` every `RESEED_FRAMES`). The display amplitude takes
+ * the window maximum as it is (`CellActivity.amp`). The firing level is 0 within `NOISE_K`
+ * sigmas of the baseline, above it the height over the baseline against the cell's running
+ * peak. Updates `st` (dropping cells not in `ids`) and returns the ids that fired, i.e. crossed
+ * `ONSET` from below.
  */
 export function stepActivity(
   st: ActivityState,
@@ -204,7 +215,7 @@ export function stepActivity(
     const v = windowMax(id);
     let c = st.get(id);
     if (!Number.isFinite(v)) {
-      if (c) c.glow *= GLOW_DECAY;
+      if (c) c.amp *= GLOW_DECAY;
       continue;
     }
     const end = frames?.end;
@@ -216,7 +227,7 @@ export function stepActivity(
       const sd = seed(id);
       if (!c) {
         if (!sd) continue;
-        c = { ...sd, level: 0, glow: 0, ticks: 0 };
+        c = { ...sd, level: 0, amp: 0, ticks: 0 };
         st.set(id, c);
       } else if (sd) {
         c.base = sd.base;
@@ -237,7 +248,7 @@ export function stepActivity(
     }
     if (lvl >= ONSET && c.level < ONSET) fired.push(id);
     c.level = lvl;
-    c.glow = Math.max(c.glow * GLOW_DECAY, lvl);
+    c.amp = Math.max(c.amp * GLOW_DECAY, v, 0);
   }
   return fired;
 }
@@ -266,7 +277,7 @@ export interface ActivitySource {
 /**
  * The 2 Hz activity sampler. While `active()`, every `ACTIVITY_MS` it reads each cell's window
  * since the last tick and bumps `version()`; `onFire` gets the cells that fired. A paused or
- * stopped stream (no new frame) only lets the glow fade. Call inside a component.
+ * stopped stream (no new frame) only lets the display amplitude fade. Call inside a component.
  */
 /** One sampler tick, for the population figures (`soul.ts`): what was read and what fired. */
 export interface ActivityTick {
@@ -364,9 +375,9 @@ export function createActivity(
   onCleanup(() => clearInterval(timer));
   return {
     version,
-    /** Display glow 0..1 of `id` (0 when unknown). */
-    glow: (id: number): number => st.get(id)?.glow ?? 0,
-    /** Level 0..1 of `id` at the last tick. */
+    /** Display amplitude of `id` in trace units, >= 0 (0 when unknown). */
+    amplitude: (id: number): number => st.get(id)?.amp ?? 0,
+    /** Firing level 0..1 of `id` at the last tick (the choir's note strength). */
     level: (id: number): number => st.get(id)?.level ?? 0,
   };
 }

@@ -17,6 +17,7 @@ import {
   renderOverlay,
   type CellGeometry,
   type OverlayMode,
+  type PixelFill,
   type Rgb,
 } from '../lib/cell-overlay.ts';
 import { NEW_CELL_FRAMES, type CellStore } from '../lib/cell-store.ts';
@@ -72,8 +73,9 @@ import { pageChoir } from '../lib/choir.ts';
 import { delight } from '../lib/delight.ts';
 import { NeuronSketch } from './NeuronSketch.tsx';
 import {
+  activityAlpha,
   activityColor,
-  activityFill,
+  activityPeakLevel,
   candyColor,
   FUN_MODES,
   funKey,
@@ -310,12 +312,14 @@ function ColorLegend(props: { cells: CellStore; mode: Scheme; residual: boolean 
         unknown
       </Show>
       <Show when={props.mode === 'activity'}>
-        quiet
+        <span title="What each cell adds to a pixel (trace × footprint), on the image's display range: 0 adds nothing, the right end adds the range's full black-to-white span.">
+          light the cell adds: 0
+        </span>
         <span
           class="cala-legend__ramp"
           style={{ background: `linear-gradient(90deg, ${funKey('activity').join(',')})` }}
         />
-        firing
+        image's full range
       </Show>
       <Show when={props.mode === 'rainbow' || props.mode === 'neon' || props.mode === 'candy'}>
         <For each={funKey(props.mode as FunMode)}>
@@ -560,6 +564,7 @@ export function FovPanel(props: {
   const schemeStyle = (): {
     color: (id: number) => Rgb;
     fill: (id: number) => number;
+    pixelFill?: PixelFill;
     glow: boolean;
   } => {
     // A snapshot of the scheme for one drawing (callers re-read it when it changes).
@@ -567,19 +572,27 @@ export function FovPanel(props: {
     const sc = mode();
     themeVersion();
     const synthwave = document.documentElement.getAttribute('data-theme') === 'synthwave';
+    if (sc === 'activity') {
+      activity.version();
+      // The shown view's held range: Refit, a typed range or a view switch redraws the cells.
+      const range = held[view()]?.range() ?? null;
+      const g = props.cells.geometry();
+      const slots = slotOf();
+      const level = (id: number) =>
+        activityPeakLevel(activity.amplitude(id), g?.shapes[slots.get(id) ?? -1]?.peak ?? 0, range);
+      return {
+        glow: synthwave,
+        color: (id) => activityColor(level(id)),
+        fill: () => 0,
+        pixelFill: { level, color: activityColor, alpha: activityAlpha },
+      };
+    }
     if (isFunMode(sc)) {
-      if (sc === 'activity') activity.version();
       return {
         glow: sc === 'neon' || synthwave,
         color: (id) =>
-          sc === 'activity'
-            ? activityColor(activity.glow(id))
-            : sc === 'neon'
-              ? neonColor(id)
-              : sc === 'candy'
-                ? candyColor(id)
-                : rainbowColor(id),
-        fill: (id) => (sc === 'activity' ? activityFill(activity.glow(id)) : 0),
+          sc === 'neon' ? neonColor(id) : sc === 'candy' ? candyColor(id) : rainbowColor(id),
+        fill: () => 0,
       };
     }
     const m = sc;

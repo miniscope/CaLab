@@ -186,9 +186,11 @@ inside Discover.
   opacity = value over its own peak, no threshold) or **Both**. **Colour by** picks
   the colouring (when found, slow-loop status, QC pass/fail, peak SNR, trace fidelity,
   crosstalk, footprint error). The legend shows the scale, which is fixed per mode.
-  Under **Display**: **Live activity** lights each footprint up as its cell fires while
-  the run plays (the largest trace value since the last update, against that cell's own
-  running range), then lets it fade; it updates twice a second. Until you pick a colouring
+  Under **Display**: **Live activity** lights each footprint up by the light its cell
+  adds to the image while the run plays: each pixel by the cell's largest trace value
+  since the last update times the footprint's value there, on the display range of the
+  image shown (the same fixed range as the video, so a dim cell looks dim, a bright one
+  bright, and a cell whose transients shrink gets dimmer). It then fades and updates twice a second. Until you pick a colouring
   yourself, Live activity is the colouring while Discover runs and QC pass/fail otherwise;
   your pick is remembered in this browser. **Rainbow by ID**,
   **Neon** (glowing outlines) and **Candy** give every cell its own colour; these three
