@@ -270,21 +270,23 @@ export function FootprintGauge(props: {
         </div>
       </div>
       <div class="cala-fpgauge__how">
-        {d().source === 'optics' ? (
+        {d().source === 'px' ? (
+          'Set in pixels (Advanced)'
+        ) : (
           <>
             <b>{num('/scales/cell_body_diameter_um')} µm</b> body × <b>{num(SPREAD)}</b> spread ÷{' '}
             <b>{d().umPerPx!.toPrecision(3)} µm/px</b>
             {d().binningPending ? ' (binning 1 until a recording gives the frame width)' : ''}
+            <Show when={d().source === 'assumed'}>
+              {' '}
+              <Badge
+                tone="warning"
+                title="No microscope is named by the recording or set here: this one sizes the footprint."
+              >
+                Assumed: {assumedScopeLabel()}
+              </Badge>
+            </Show>
           </>
-        ) : d().source === 'px' ? (
-          'Set in pixels (Advanced)'
-        ) : (
-          <Badge
-            tone="warning"
-            title="Pick a microscope preset or give the optics to size the footprint from the cell body."
-          >
-            Default: microscope not set
-          </Badge>
         )}
       </div>
     </div>

@@ -438,6 +438,8 @@ describe('setup-page pieces', () => {
   it('ProvenanceBadge names the kind of source and keeps the short label', async () => {
     const { ProvenanceBadge, provenanceKind } = await import('../ProvenanceBadge.tsx');
     expect(provenanceKind('preset:v4')).toBe('preset');
+    expect(provenanceKind('detected:miniscope-v3')).toBe('detected');
+    expect(provenanceKind('assumed:miniscope-v4')).toBe('assumed');
     expect(provenanceKind('stream')).toBe('session');
     expect(provenanceKind('ui')).toBe('edited');
     const host = document.createElement('div');

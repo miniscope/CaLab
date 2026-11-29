@@ -101,7 +101,6 @@ export function SetupData(props: SetupDataProps): JSX.Element {
         d.umPerPx === null ? null : { umPerPx: d.umPerPx, assumed: d.source === 'assumed' },
       ),
       footprint: d.issues.length > 0 ? null : d.px / s.info.width,
-      assumed: d.source === 'assumed',
     };
   };
 
@@ -148,7 +147,7 @@ export function SetupData(props: SetupDataProps): JSX.Element {
                         {(f) => (
                           <span class="cala-setup__fpmark">
                             <i style={{ width: `${f() * 100}%` }} />
-                            footprint{m().assumed ? ` (assumed ${assumedShort()})` : ''}
+                            footprint
                           </span>
                         )}
                       </Show>
@@ -237,7 +236,7 @@ export function SetupData(props: SetupDataProps): JSX.Element {
             note={
               scope() ? (
                 <>
-                  {plan().umPerPx !== null ? `${plan().umPerPx!.toPrecision(3)} µm per pixel` : ''}
+                  {plan().umPerPx !== null ? `${plan().umPerPx!.toPrecision(3)} µm/px` : ''}
                   <ProvenanceBadge
                     source={scope()!.source}
                     title={scopeTitle(scope()!.source)}
