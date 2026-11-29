@@ -343,7 +343,7 @@ fn without_optics_a_miniscope_v4_is_assumed() {
         json!(format!("assumed:{ASSUMED_PRESET}"))
     );
     // Binning 1 whatever the frame width: a small or cropped frame is not
-    // taken as binned (main gave 10 px at every width).
+    // taken as binned.
     for w in [64, 128, 304, 600, 608, 752, 1200] {
         let d = footprint(&CalaParams::default(), w);
         assert_eq!(

@@ -18,7 +18,8 @@
  * values and the edits of the fields it sets; a file loaded after it, or an edit, wins over it.
  *
  * The microscope the open recording names (`scope-detect.ts`) is the lowest layer, tagged
- * `detected:<id>`: its preset's values, used only while no other layer sets an optics field. It
+ * `detected:<id>`: its preset's values at binning 1, used only while no other layer sets an
+ * optics field. It
  * belongs to the recording, not to the request: it is never saved (Save config, project
  * defaults) and is replaced whenever a recording opens or a session starts.
  */
@@ -242,7 +243,7 @@ export function createParamLayers(bindings: Bindings = {}) {
     const b = baseAt(ptr);
     if (b) return b;
     const d = detectedInForce();
-    const dv = d ? getAt(d.preset.layer, ptr) : undefined;
+    const dv = d ? getAt(d.layer, ptr) : undefined;
     if (d && dv !== undefined) return { value: dv, tag: `detected:${d.preset.id}` };
     return null;
   };
@@ -303,7 +304,7 @@ export function createParamLayers(bindings: Bindings = {}) {
     const pr = preset();
     const pv = pr ? getAt(pr.layer, ptr) : undefined;
     const d = detectedInForce();
-    const dv = d ? getAt(d.preset.layer, ptr) : undefined;
+    const dv = d ? getAt(d.layer, ptr) : undefined;
     const b =
       pv !== undefined ? { value: pv } : (baseAt(ptr) ?? (dv !== undefined ? { value: dv } : null));
     if (b && !same(b.value, defaultAt(ptr))) {
@@ -405,7 +406,7 @@ export function createParamLayers(bindings: Bindings = {}) {
    */
   function requested(withDetected = true): ParamsLayer {
     const d = withDetected ? detectedInForce() : null;
-    let out = mergeLayer((d?.preset.layer ?? {}) as Record<string, unknown>, own());
+    let out = mergeLayer((d?.layer ?? {}) as Record<string, unknown>, own());
     for (const [ptr, b] of Object.entries(bindings)) {
       out = source(ptr) === 'default' ? deleteAt(out, ptr) : setAt(out, ptr, b.get());
     }

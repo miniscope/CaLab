@@ -6,15 +6,20 @@
  * `MT9V032`). `deviceName` defaults to "Miniscope" and says nothing; the frame size is not used
  * (a cropped ROI is any size).
  *
- * A detected microscope fills the optics as its preset does, below every layer that sets the
- * optics (`createParamLayers`); with none, Miniscope V4 is assumed (`assumedPreset`).
+ * A detected microscope fills its preset's values at binning 1 (a frame narrower than the sensor
+ * is taken as a crop, as for the assumed microscope), below every layer that sets the optics
+ * (`createParamLayers`); with none, Miniscope V4 is assumed (`assumedPreset`). Picking the preset
+ * by hand gives its binning rule (the sensor width over the frame width) instead.
  */
 import { scopePreset, type ScopePreset } from '../params/presets.ts';
 import type { DeviceIdentity } from './flat-field.ts';
+import type { ParamsLayer } from './run-params.ts';
 
 /** A microscope named by the recording. */
 export interface ScopeDetection {
   preset: ScopePreset;
+  /** The values it sets: the preset's, at binning 1. */
+  layer: ParamsLayer;
   /** What named it, for the setup page: `deviceType "Miniscope_V4_BNO" in metaData.json`. */
   evidence: string;
 }
@@ -54,7 +59,12 @@ export function detectScope(clues: ScopeClues | null | undefined): ScopeDetectio
     if (!value) continue;
     const id = scopeIdFromText(value);
     const preset = id ? scopePreset(id) : undefined;
-    if (preset) return { preset, evidence: `${key} "${value}" in ${where}` };
+    if (preset)
+      return {
+        preset,
+        layer: { ...preset.layer, optics: { ...preset.layer.optics, binning: 1 } },
+        evidence: `${key} "${value}" in ${where}`,
+      };
   }
   return null;
 }

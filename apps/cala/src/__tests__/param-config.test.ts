@@ -172,7 +172,7 @@ describe('the footprint diameter', () => {
     expect(schemaDefaults().scales.cell_diameter_px).toBeNull();
     expect(schemaDefaults().scales.cell_body_diameter_um).toBe(10);
     expect(schemaDefaults().scales.footprint_spread).toBe(1.6);
-    // Binning 1 at every width: the footprint is 10 px wherever main gave its 10 px default.
+    // Binning 1 at every width: 10 µm × 1.6 is 10 px whatever the frame width.
     for (const width of [0, 128, 304, 600, 608, 752]) {
       expect(diameterPlan({}, width)).toMatchObject({
         source: 'assumed',
@@ -388,6 +388,7 @@ describe('the microscope the recording names', () => {
         sensor_pixel_um: 6,
         magnification: 6,
         sensor_width_px: 752,
+        binning: 1,
       });
       // Detected V3 at 752 px: 1 µm/px, the V3 preset's footprint.
       expect(p.diameter(752)).toMatchObject({ source: 'optics', umPerPx: 1, px: 16 });
@@ -418,17 +419,52 @@ describe('the microscope the recording names', () => {
     });
   });
 
+  it("a run file's detected values load only when the data's values are pinned", () => {
+    const run = JSON.stringify({
+      format: 'calab-run',
+      config: {
+        requested: {
+          optics: { sensor_pixel_um: 6, magnification: 6, sensor_width_px: 752, binning: 1 },
+          scales: { cell_body_diameter_um: 12 },
+        },
+        sources: {
+          '/optics/sensor_pixel_um': 'detected:miniscope-v3',
+          '/optics/magnification': 'detected:miniscope-v3',
+          '/optics/sensor_width_px': 'detected:miniscope-v3',
+          '/optics/binning': 'detected:miniscope-v3',
+          '/scales/cell_body_diameter_um': 'ui',
+        },
+      },
+    });
+    const plain = loaded(run, 'calab-run.json');
+    expect(plain.layer).toEqual({ scales: { cell_body_diameter_um: 12 } });
+    expect(plain.derived).toMatchObject({ '/optics/sensor_pixel_um': 6, '/optics/binning': 1 });
+    const r = readConfig(run, 'calab-run.json', { pinDerived: true });
+    if (isRefusal(r)) throw new Error(r.message);
+    expect(r.layer.optics).toEqual({
+      sensor_pixel_um: 6,
+      magnification: 6,
+      sensor_width_px: 752,
+      binning: 1,
+    });
+    // Export -> Config (.json) writes what the run asked for, without them.
+    expect(JSON.parse(runConfigText(JSON.parse(run))!).params).toEqual({
+      scales: { cell_body_diameter_um: 12 },
+    });
+  });
+
   it('a detected V4 resolves as the assumed one at full frame, and a pixel override still wins', () => {
     createRoot((dispose) => {
       const p = createParamLayers();
       p.setDetected(detectScope({ device: { deviceType: 'Miniscope_V4_BNO' } }));
-      for (const w of [600, 608]) {
+      // Binning 1 at every width, as for the assumed V4: a narrower frame is a crop.
+      for (const w of [96, 200, 304, 600, 608]) {
         const e = engineOf(p.requested(), w).engine;
         const a = engineOf({}, w).engine;
         expect(e.cell_diameter).toEqual({ px: 10, source: 'optics', um_per_px: 4.8 / 3 });
         expect({ ...e, cell_diameter: null }).toEqual({ ...a, cell_diameter: null });
       }
-      // A config file written with a pixel diameter resolves as before.
+      // A config file with a pixel diameter resolves to it.
       p.load(loaded('{"params": {"scales": {"cell_diameter_px": 14}}}', 'px.json'));
       expect(engineOf(p.requested(), 608).engine.cell_diameter.px).toBe(14);
       dispose();

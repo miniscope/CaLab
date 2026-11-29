@@ -202,7 +202,7 @@ function writeScopeRecording(
 /**
  * The microscope comes from the recording: a `deviceType` naming a Miniscope picks its preset
  * (`detected:<id>`); a recording that names none assumes a Miniscope V4 and the page says so. A
- * V4 recording sizes the footprint at 10 px, as before; a 752 × 480 V3 one at 16 px (10 µm ×
+ * V4 recording sizes the footprint at 10 px; a 752 × 480 V3 one at 16 px (10 µm ×
  * 1.6 at 1 µm per pixel), and assumed as a V4 when its metadata names nothing.
  */
 test('Cala: the setup page takes the microscope from the recording, else assumes a V4', async ({
