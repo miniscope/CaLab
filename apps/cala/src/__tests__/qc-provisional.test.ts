@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { FLAG_LOW_SNR, FLAG_UNMEASURED, verdict } from '../lib/qc.ts';
 import { FAIL_PROVISIONAL_RGB, FAIL_RGB, PASS_RGB, qcColor } from '../lib/qc-colors.ts';
-import { extractQcLanded, qcBasis } from '../lib/qc-view.ts';
+import {
+  exportQcGate,
+  extractQcError,
+  extractQcLanded,
+  provisionalNote,
+  PROVISIONAL_NOTE,
+  QC_FAILED_NOTE,
+  qcBasis,
+  type ExtractQcRun,
+} from '../lib/qc-view.ts';
 import { qcRow } from './qc-fixtures.ts';
 
 const low = qcRow({ id: 2, flags: FLAG_LOW_SNR, pass: false, peakSnr: 3 });
@@ -26,12 +35,55 @@ describe('QC basis (provisional until Extract)', () => {
   it('a Joint session boundary starts provisional again', () => {
     const first = {};
     const second = {};
-    expect(extractQcLanded(first, first)).toBe(true);
+    const landed: ExtractQcRun = { of: first, state: 'landed' };
+    expect(extractQcLanded(landed, first)).toBe(true);
     // The second session's Extract result is a new object: the first's QC no longer counts.
-    expect(extractQcLanded(first, second)).toBe(false);
+    expect(extractQcLanded(landed, second)).toBe(false);
     // No result yet (cleared at a new run): nothing has landed.
-    expect(extractQcLanded(first, null)).toBe(false);
+    expect(extractQcLanded(landed, null)).toBe(false);
     expect(extractQcLanded(null, null)).toBe(false);
+  });
+
+  it('only a landed QC counts: pending, failed and none leave the verdicts provisional', () => {
+    const r = {};
+    for (const state of ['pending', 'failed', 'none'] as const)
+      expect(extractQcLanded({ of: r, state }, r)).toBe(false);
+  });
+
+  it("names a failure of the current result's QC only", () => {
+    const r = {};
+    const failed: ExtractQcRun = { of: r, state: 'failed', error: 'out of memory' };
+    expect(extractQcError(failed, r)).toBe('out of memory');
+    expect(extractQcError(failed, {})).toBeNull();
+    expect(extractQcError({ of: r, state: 'landed' }, r)).toBeNull();
+    expect(provisionalNote('out of memory')).toBe(QC_FAILED_NOTE);
+    expect(provisionalNote(null)).toBe(PROVISIONAL_NOTE);
+  });
+});
+
+describe('export QC gate', () => {
+  const result = {};
+  it("waits while Extract's QC of the exported result is computing", () => {
+    expect(exportQcGate({ of: result, state: 'pending' }, result)).toEqual({ kind: 'wait' });
+  });
+
+  it('lets the export through once the QC has landed or finished without a snapshot', () => {
+    expect(exportQcGate({ of: result, state: 'landed' }, result)).toEqual({ kind: 'ready' });
+    expect(exportQcGate({ of: result, state: 'none' }, result)).toEqual({ kind: 'ready' });
+  });
+
+  it('lets the export through after a failure, and says why', () => {
+    expect(exportQcGate({ of: result, state: 'failed', error: 'boom' }, result)).toEqual({
+      kind: 'failed',
+      error: 'boom',
+    });
+  });
+
+  it('never holds a result with no Extract QC of its own (live, Discover-only, none started)', () => {
+    const live = {};
+    expect(exportQcGate({ of: result, state: 'pending' }, live)).toEqual({ kind: 'ready' });
+    expect(exportQcGate(null, live)).toEqual({ kind: 'ready' });
+    expect(exportQcGate({ of: result, state: 'pending' }, null)).toEqual({ kind: 'ready' });
   });
 });
 

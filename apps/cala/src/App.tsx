@@ -59,7 +59,7 @@ import { OpenFolder } from './components/OpenFolder.tsx';
 import { RunPanel } from './components/RunPanel.tsx';
 import { ExportMenu } from './components/ExportMenu.tsx';
 import { createLiveResult } from './lib/live-export.ts';
-import { extractQcLanded, qcBasis } from './lib/qc-view.ts';
+import { extractQcError, extractQcLanded, qcBasis, type ExtractQcRun } from './lib/qc-view.ts';
 import type { LiveResultState } from './lib/session-run.ts';
 import { RunRail, type RailSession } from './components/RunRail.tsx';
 import { createFovLayout } from './lib/fov-layout.ts';
@@ -523,15 +523,14 @@ const App: Component = () => {
   // Extract's QC: the trace statistics recomputed on the extracted traces
   // (extract-qc.ts). Discover's last snapshot supplies the other metrics.
   let qcBase: QcSnapshot | null = null;
-  // The Extract result whose QC has replaced the live snapshot: until then the verdicts are provisional
-  // (qc-view.ts `qcBasis`). Keyed by the result object, so a new session's result starts provisional again.
-  const [qcLandedFor, setQcLandedFor] = createSignal<object | null>(null);
+  // Extract's QC of the latest Extract result: until it lands the verdicts are provisional (qc-view.ts
+  // `qcBasis`) and the manual export waits (`exportQcGate`). Keyed by the result object, so a new
+  // session's result starts provisional again.
+  const [extractQcRun, setExtractQcRun] = createSignal<ExtractQcRun | null>(null);
   async function extractQcFor(
     range: { start: number; end: number },
     fps: number,
   ): Promise<QcSnapshot | null> {
-    // A Discover-only run has no Extract: its export carries Discover's online QC.
-    if (discoverOnly()) return cells.qc();
     const r = pass2.result();
     const run = pipeline.runParams();
     if (!r || !run) return null;
@@ -568,15 +567,24 @@ const App: Component = () => {
           });
           logStage('extract', 'Extract done');
           const result = r;
-          if (result)
+          if (result) {
+            setExtractQcRun({ of: result, state: 'pending' });
             void extractQcFor({ start: 0, end: result.frames }, store.info()?.fps ?? 0)
               .then((snap) => {
-                if (snap && pass2.result() === result) {
-                  cells.replaceQc(snap);
-                  setQcLandedFor(result);
-                }
+                if (pass2.result() !== result) return;
+                if (snap) cells.replaceQc(snap);
+                setExtractQcRun({ of: result, state: snap ? 'landed' : 'none' });
               })
-              .catch((err: unknown) => console.warn('Extract QC failed:', err));
+              .catch((err: unknown) => {
+                if (pass2.result() !== result) return;
+                setExtractQcRun({ of: result, state: 'failed', error: errMsg(err) });
+                runHistory.log({
+                  frame: result.frames,
+                  kind: 'warning',
+                  detail: `Extract's QC failed: ${errMsg(err)}`,
+                });
+              });
+          }
         } else if (st === 'error' || st === 'cancelled') {
           stageLog.end('extract', st, { frames: pass2.processed() });
           logStage('extract', `Extract ${st === 'error' ? 'stopped by an error' : 'cancelled'}`);
@@ -918,18 +926,19 @@ const App: Component = () => {
     const ended = pipeline.status() === 'done' && (cells.status()?.final ?? true);
     return ended && (cells.library()?.ids.length ?? 0) === 0 ? 'empty' : 'waiting';
   };
-  // Which QC the verdicts are: provisional until Extract's QC lands; a run with no Extract (Discover-only,
-  // live) is final at its end, from Discover's traces. Display only.
+  // Which QC the verdicts are: provisional until Extract's QC lands (and for good if it fails); a run
+  // with no Extract (Discover-only, live) is final at its end, from Discover's traces. Exports write it.
   createEffect(() => {
     const noExtract = store.info()?.live !== undefined || discoverOnly();
     const ended = pipeline.status() === 'done' && (cells.status()?.final ?? true);
     cells.setQcBasis(
       qcBasis({
-        extractQcLanded: extractQcLanded(qcLandedFor(), pass2.result()),
+        extractQcLanded: extractQcLanded(extractQcRun(), pass2.result()),
         extractExpected: !noExtract,
         ended,
       }),
     );
+    cells.setQcError(extractQcError(extractQcRun(), pass2.result()));
   });
   const multiRun = createMultiRun({
     // A seeded or Apply run links to its source; an Apply run's results keep the source's ids.
@@ -946,7 +955,8 @@ const App: Component = () => {
         kept: report && !report.apply ? report.keptIds : null,
       };
     },
-    runRecord: (kind) => runRecord({ mode: kind, extractAfterDiscover: !discoverOnly() }),
+    runRecord: (kind, _session, qcBasis) =>
+      runRecord({ mode: kind, extractAfterDiscover: !discoverOnly(), qcBasis }),
     liveResult: liveState,
     liveError: () => liveResult.error(),
     discoverOnly,
@@ -986,7 +996,11 @@ const App: Component = () => {
       runs: stageLog.runs(),
     }),
     runExtract: () => void pass2.run(),
-    sessionQc: (range, fps) => extractQcFor(range, fps),
+    sessionQc: async (range, fps) => {
+      // A Discover-only run has no Extract: its export carries Discover's QC at its end.
+      const qc = discoverOnly() ? cells.qc() : await extractQcFor(range, fps);
+      return qc ? { qc, basis: discoverOnly() ? 'discover' : 'extract' } : null;
+    },
     boundaryFlags: () => pipeline.boundaryFlags(),
     exportInput: (): ExportInput | null => {
       const i = store.info();
@@ -1008,6 +1022,7 @@ const App: Component = () => {
         bitDepth: i.bitDepth,
         stages: stageLog.runs(),
         qc: cells.qc(),
+        qcBasis: cells.qcBasis(),
         firstSeen: cells.firstSeen,
         history: {
           bins: runHistory.history().toExport(),
@@ -1635,6 +1650,7 @@ const App: Component = () => {
                 fps={lp.info.fps ?? 0}
                 bitDepth={lp.info.bitDepth}
                 runFile={exportRunFile}
+                extractQc={extractQcRun}
               />
             }
           />

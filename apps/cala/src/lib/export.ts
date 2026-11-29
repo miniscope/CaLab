@@ -96,9 +96,13 @@
  * `meta_json.flat_field.map` names the gain array, with `gain_sd` (SD of the
  * log gain inside the FOV) and its `display_range`.
  *
- * QC comes from the last online snapshot of Discover (cells added after it are
- * "not measured"); first-seen is the frame count when the library that first
- * held the cell arrived.
+ * QC (`qc_*`) is the snapshot named by `meta_json.qc_basis`: `extract` (Extract's
+ * QC, recomputed on the export's own traces over all its frames), `discover` (a
+ * run with no Extract: Discover's QC at its end) or `provisional` (the live QC of
+ * Discover, written when Extract's QC failed); null when the file has no QC. In the
+ * live QC, cells added after its last snapshot are "not measured". A file without
+ * the key does not say which QC it holds. First-seen is the frame count when the
+ * library that first held the cell arrived.
  *
  * ZIP64. Entries of 4 GiB or more (the trace matrix of a long recording:
  * 4000 cells x 270k frames) get ZIP64 records, which Python's `zipfile`,
@@ -172,6 +176,7 @@ import {
   type NpyWritable,
 } from '@calab/io';
 import { verdict, type QcSnapshot } from './qc.ts';
+import type { QcBasis } from './qc-view.ts';
 import type { Pass2Result } from './pass2-store.ts';
 import type { TraceFile } from './trace-file.ts';
 import { opfsUsable, OpfsWriterClient } from './opfs-writer.ts';
@@ -237,8 +242,10 @@ export interface ExportInput {
   bitDepth?: number;
   /** The runs of the stages since Discover started (omit: none recorded). */
   stages?: readonly StageRun[];
-  /** The last QC snapshot, if any. */
+  /** The QC snapshot the export writes (`qc_*` columns), if any. */
   qc: QcSnapshot | null;
+  /** Where `qc` comes from (`qc-view.ts` `QcBasis`), written as `meta_json.qc_basis`; null without `qc`. */
+  qcBasis: QcBasis | null;
   /** Frame at which a cell was first seen. */
   firstSeen: (id: number) => number | undefined;
   /** The run's history and event log (omit: none written). */
@@ -523,6 +530,7 @@ export async function writeCalaExport(
     footprints: 'sparse CSR over flat pixel index row * width + column, unfiltered weights',
     extract_seconds: result.seconds,
     stages: (input.stages ?? []).map(stageMeta),
+    qc_basis: input.qc ? input.qcBasis : null,
     ...(input.runFile ? { run: input.runFile } : {}),
     ...(input.flatField && input.flatField.length > 0
       ? {

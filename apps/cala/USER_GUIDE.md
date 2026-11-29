@@ -571,7 +571,11 @@ A run has two named stages: **Discover** and **Extract** (see
    and `traces_signed`, the same traces without that clip, so a quiet cell's noise
    is centred on 0 and can go negative. **Export for CaDecon (N cells)** writes just
    the signed traces of the cells that pass QC (untick **QC-passing cells only** to include
-   every cell), for CaDecon, which needs the zero baseline. Python:
+   every cell), for CaDecon, which needs the zero baseline. Both wait ("QC finishing…") for
+   Extract's QC of the whole recording, which follows Extract by a moment; if that QC
+   fails, the run rail says so and the export carries the provisional live QC. The
+   `.npz` names its QC in `meta_json.qc_basis` (`extract`, `discover` for a run with no
+   Extract, or `provisional`). Python:
    `np.load("<folder>_cala.npz")["traces"]` (or `["traces_signed"]`). A live run has no
    Extract and no signed traces. The `.npz` also holds a mean and a max
    image of the field of view (`fov_mean`, `fov_max`), the flat-field gain map
@@ -718,7 +722,8 @@ per minute, age, still moving, slow-loop status). Figures are right-aligned. A c
 **not measured yet** until it has about a minute of trace history. While a run is
 under way, and until Extract's QC lands, a fail is **provisional**: it is drawn muted
 and outlined ("low SNR · provisional"), not red, because the live numbers read lower
-than Extract's and a few late-found cells fail that pass later. A run with no Extract
+than Extract's and a few late-found cells fail that pass later. If Extract's QC fails,
+the verdicts stay provisional and the note says so. A run with no Extract
 (Discover only, or a live stream) is final at its end, from Discover's traces. The pass/fail rule is: peak SNR of
 at least 5, and not the weaker of two overlapping cells whose traces correlate above
 0.8. During Discover the peak SNR is read on each cell's trace over the current session so

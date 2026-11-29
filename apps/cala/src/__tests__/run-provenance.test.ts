@@ -411,6 +411,11 @@ describe('gatherRunRecord', () => {
     });
   });
 
+  it("records which QC the run's exports carry, null for none", () => {
+    expect((gatherRunRecord(sources(), { qcBasis: 'extract' }) as Rec).qc_basis).toBe('extract');
+    expect((gatherRunRecord(sources(), { qcBasis: null }) as Rec).qc_basis).toBeNull();
+  });
+
   it('records every setting (defaults too), the input and the work shape', () => {
     const r = gatherRunRecord(sources(), {
       mode: 'joint',
@@ -428,6 +433,7 @@ describe('gatherRunRecord', () => {
       library_mode: 'joint',
       export_pass_qc_only: true,
     });
+    expect(r.qc_basis).toBeUndefined();
     expect(r.input.files).toEqual([]);
     expect(r.input.sessions[0]).toMatchObject({ name: 's0', frames: 100, files: [] });
     expect(r.final_settle).toMatchObject({ frames_fed: 10, stopped_early_by_user: false });

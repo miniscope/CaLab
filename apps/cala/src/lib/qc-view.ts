@@ -31,9 +31,10 @@ export function qcStatus(row: CellQcRow | undefined): QcStatus {
 
 /**
  * Where the QC verdicts come from. `provisional`: the live/Discover statistics of the session so far, while
- * Extract's QC has yet to land (they read low and a few late-born cells fail that pass later). `extract`:
- * Extract's QC of the whole recording. `discover`: a run with no Extract (a Discover-only recording, a live
- * stream) that has ended; Discover's traces are all it will have, so its QC is final.
+ * Extract's QC has yet to land or after it failed (they read low and a few late-born cells fail that pass
+ * later). `extract`: Extract's QC of the whole recording. `discover`: a run with no Extract (a Discover-only
+ * recording, a live stream) that has ended; Discover's traces are all it will have, so its QC is final.
+ * Persisted: an export writes it as `meta_json.qc_basis` and the run record as `qc_basis`.
  */
 export type QcBasis = 'provisional' | 'extract' | 'discover';
 
@@ -46,19 +47,60 @@ export interface QcBasisInput {
   ended: boolean;
 }
 
-/** Basis of the QC on show; display only, the data never changes. */
+/** Basis of the QC snapshot the cell store holds (`cells.qc()`). */
 export function qcBasis(s: QcBasisInput): QcBasis {
   if (s.extractQcLanded) return 'extract';
   if (!s.extractExpected && s.ended) return 'discover';
   return 'provisional';
 }
 
-/** True while `landedFor` (the Extract result whose QC landed) is the session's current Extract result. */
-export function extractQcLanded(landedFor: object | null, current: object | null): boolean {
-  return current !== null && landedFor === current;
+/**
+ * Extract's QC of one Extract result. `pending`: computing. `landed`: it replaced the live snapshot.
+ * `failed`: it threw (`error`). `none`: it finished without a snapshot, so the live one stays.
+ */
+export interface ExtractQcRun {
+  /** The Extract result (`Pass2Result`) this QC is of; compared by identity. */
+  of: object;
+  state: 'pending' | 'landed' | 'failed' | 'none';
+  /** Why it failed (`failed` only). */
+  error?: string;
+}
+
+/** True while Extract's QC of `current` (the session's Extract result) has landed. */
+export function extractQcLanded(run: ExtractQcRun | null, current: object | null): boolean {
+  return current !== null && run !== null && run.of === current && run.state === 'landed';
+}
+
+/** Why Extract's QC of `current` failed (null: it did not, or it is of another result). */
+export function extractQcError(run: ExtractQcRun | null, current: object | null): string | null {
+  return current !== null && run?.of === current && run.state === 'failed'
+    ? (run.error ?? 'unknown error')
+    : null;
+}
+
+/**
+ * What the manual export does about QC for the result it would write. `wait`: Extract's QC of that
+ * result is computing, so the export is held (it would write the provisional verdicts). `failed`: it
+ * failed, so the export writes the provisional verdicts and says so. `ready`: anything else (a result
+ * whose QC landed or that has no Extract QC, such as a live or Discover-only result).
+ */
+export type ExportQcGate = { kind: 'ready' } | { kind: 'wait' } | { kind: 'failed'; error: string };
+
+/** The export's QC gate (see `ExportQcGate`) for `exported`, the result the export would write. */
+export function exportQcGate(run: ExtractQcRun | null, exported: object | null): ExportQcGate {
+  if (exported === null || run === null || run.of !== exported) return { kind: 'ready' };
+  if (run.state === 'pending') return { kind: 'wait' };
+  if (run.state === 'failed') return { kind: 'failed', error: run.error ?? 'unknown error' };
+  return { kind: 'ready' };
 }
 
 export const PROVISIONAL_NOTE = 'Live estimate from the session so far; final after Extract.';
+/** The provisional note after Extract's QC failed: the live estimates stay. */
+export const QC_FAILED_NOTE = "Extract's QC failed; these are the live estimates of the session.";
+/** The provisional note: `QC_FAILED_NOTE` after a failure (`error` non-null), else `PROVISIONAL_NOTE`. */
+export function provisionalNote(error: string | null): string {
+  return error === null ? PROVISIONAL_NOTE : QC_FAILED_NOTE;
+}
 export const PROVISIONAL_TITLE = 'provisional';
 export const DISCOVER_NOTE = 'From Discover traces; this run has no Extract.';
 

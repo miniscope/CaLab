@@ -95,6 +95,7 @@ async function input() {
     result: await result(),
     run: rec.snapshot(),
     qc: qc(),
+    qcBasis: 'extract' as const,
     firstSeen: (id: number) => (id === 11 ? undefined : id * 10),
     version: 'test',
     createdAt: '2026-11-09T00:00:00.000Z',
@@ -487,6 +488,13 @@ describe('export of a ?factors=file recording', () => {
         parseNpz(await buildCalaExport(inp)).arrays.meta_json.data as Uint8Array,
       ),
     );
+
+  it('names the QC basis of its qc_* columns, and null without QC', async () => {
+    const inp = await input();
+    expect((await metaOf(inp)).qc_basis).toBe('extract');
+    expect((await metaOf({ ...inp, qcBasis: 'provisional' })).qc_basis).toBe('provisional');
+    expect((await metaOf({ ...inp, qc: null, qcBasis: 'discover' })).qc_basis).toBeNull();
+  });
 
   it('records each stage source and reason, notes what each read, and is format 9', async () => {
     const stages: StageRun[] = [

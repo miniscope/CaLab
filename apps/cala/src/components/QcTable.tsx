@@ -6,7 +6,7 @@ import {
   filterRows,
   metricText,
   DISCOVER_NOTE,
-  PROVISIONAL_NOTE,
+  provisionalNote,
   QC_STATUS_LABEL,
   qcCounts,
   qcMedian,
@@ -306,7 +306,7 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
           />
           <Show when={provisional()}>
             <span class="cala-muted" data-testid="qc-provisional-note">
-              Provisional: {PROVISIONAL_NOTE}
+              Provisional: {provisionalNote(props.cells.qcError())}
             </span>
           </Show>
           <Show when={props.cells.qcBasis() === 'discover'}>
