@@ -9,7 +9,7 @@
  */
 import { createSignal } from 'solid-js';
 import type { CellShape } from './cell-overlay.ts';
-import type { ActivityTick } from './activity.ts';
+import { countOnsets, type ActivityTick } from './activity.ts';
 
 // ---- Activity ribbon: onsets binned by recording time ----
 
@@ -296,17 +296,58 @@ export function clock(s: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
-/** The portrait's stat lines, label and value. */
-export function portraitLines(st: PortraitStats): { label: string; value: string }[] {
-  const out = [{ label: 'Cells', value: st.cells.toLocaleString('en-US') }];
+/**
+ * The portrait's stat lines, label and value. The onset count is a display heuristic on the live
+ * traces, so it is only in the lines of the on-screen card (`file` false); the saved PNG carries
+ * only the run's own figures.
+ */
+export function portraitLines(st: PortraitStats, file = false): { label: string; value: string }[] {
+  const out = [{ label: 'Cells found', value: st.cells.toLocaleString('en-US') }];
   if (st.recordingS !== null) out.push({ label: 'Recording', value: clock(st.recordingS) });
   if (st.runMs !== null) out.push({ label: 'Run time', value: clock(st.runMs / 1000) });
-  if (st.mostActive)
+  if (st.mostActive && !file)
     out.push({
-      label: 'Most active',
+      label: 'Most active (estimate)',
       value: `cell ${st.mostActive.id} · ${st.mostActive.onsets} onsets`,
     });
   return out;
+}
+
+/**
+ * Onsets per id over `read(id)`, a slice of ids per task (`budgetMs` of work, then a yield to the
+ * event loop) so a large library does not hold the page. Null when `cancelled()` turns true.
+ */
+export async function countOnsetsChunked(
+  ids: readonly number[],
+  read: (id: number) => ArrayLike<number>,
+  cancelled: () => boolean,
+  budgetMs = 12,
+): Promise<Map<number, number> | null> {
+  const counts = new Map<number, number>();
+  let i = 0;
+  while (i < ids.length) {
+    if (cancelled()) return null;
+    const until = performance.now() + budgetMs;
+    do {
+      counts.set(ids[i], countOnsets(read(ids[i])));
+      i++;
+    } while (i < ids.length && performance.now() < until);
+    if (i < ids.length) await new Promise<void>((r) => setTimeout(r, 0));
+  }
+  return cancelled() ? null : counts;
+}
+
+/**
+ * Whether the portrait said by `p` is shown by a panel that has already handled `seenSeq`: never
+ * on a saved result (it would carry the last run's figures), never one said before the panel
+ * mounted or already shown.
+ */
+export function portraitDue(
+  p: { seq: number } | null,
+  seenSeq: number,
+  saved: boolean,
+): p is { seq: number } {
+  return p !== null && !saved && p.seq > seenSeq;
 }
 
 /** The id with the most onsets (ties: the lower id); null when none has any. */

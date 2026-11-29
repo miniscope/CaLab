@@ -65,10 +65,10 @@ export function SessionPortrait(props: {
   });
 
   const save = () => {
-    const lines = portraitLines(props.stats);
+    const lines = portraitLines(props.stats, true);
     const scale = PNG_W / art.width;
     const imgH = Math.round(art.height * scale);
-    const foot = 132;
+    const foot = 160;
     const c = document.createElement('canvas');
     c.width = PNG_W;
     c.height = imgH + foot;
@@ -103,6 +103,13 @@ export function SessionPortrait(props: {
       ctx.fillText(l.value, vx, imgH + 108);
       x = vx + ctx.measureText(l.value).width + 28;
     }
+    ctx.fillStyle = '#9aa0a8';
+    ctx.font = `italic 400 14px ${font}`;
+    ctx.fillText(
+      'Display figures: cells found includes cells that fail QC; colours are onset estimates from live traces, not QC results.',
+      32,
+      imgH + 142,
+    );
     const file = `${props.name.replace(/[^\w.-]+/g, '_') || 'cala'}-portrait.png`;
     c.toBlob((blob) => {
       if (!blob) return;

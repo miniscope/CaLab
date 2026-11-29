@@ -157,7 +157,7 @@ export interface OverlayStyle {
   /** Default `contours`. */
   mode?: OverlayMode;
   /**
-   * A soft halo around each outline (the Neon scheme and the synthwave theme): pixels within
+   * A soft halo around each outline (the Neon scheme only; the theme never changes the overlay): pixels within
    * `GLOW_RADIUS` of an outline, outside its cell, in the outline colour at a falling opacity.
    * Overlay only, drawn under the outlines.
    */

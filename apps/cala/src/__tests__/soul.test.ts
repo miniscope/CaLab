@@ -7,6 +7,8 @@ import {
   createSoul,
   MAX_BIRTH_QUEUE,
   mostActive,
+  countOnsetsChunked,
+  portraitDue,
   newIds,
   OnsetRibbon,
   portraitLines,
@@ -22,6 +24,7 @@ import { nextSpikeS, NEAR_ISI_S, REST_ISI_S } from '../components/NeuronSketch.t
 import type { CellShape } from '../lib/cell-overlay.ts';
 import type { StageSegment } from '@calab/ui';
 import { createRoot } from 'solid-js';
+import { schemeGlows } from '../lib/fun-colors.ts';
 
 /** A noisy-free trace: baseline 0, transients of height 10 at the given frames (3 frames each). */
 function trace(n: number, at: number[]): Float32Array {
@@ -251,11 +254,18 @@ describe('heartbeat, births, portrait', () => {
         mostActive: { id: 7, onsets: 31 },
       }),
     ).toEqual([
-      { label: 'Cells', value: '1,234' },
+      { label: 'Cells found', value: '1,234' },
       { label: 'Recording', value: '10:00' },
       { label: 'Run time', value: '0:42' },
-      { label: 'Most active', value: 'cell 7 · 31 onsets' },
+      { label: 'Most active (estimate)', value: 'cell 7 · 31 onsets' },
     ]);
+    // The saved PNG never carries the onset heuristic.
+    expect(
+      portraitLines(
+        { cells: 1234, runMs: 42_000, recordingS: 600, mostActive: { id: 7, onsets: 31 } },
+        true,
+      ).map((l) => l.label),
+    ).toEqual(['Cells found', 'Recording', 'Run time']);
     expect(
       portraitLines({ cells: 0, runMs: null, recordingS: null, mostActive: null }),
     ).toHaveLength(1);
@@ -284,6 +294,43 @@ describe('heartbeat, births, portrait', () => {
       expect(s.ribbon().end).toBe(-1);
       dispose();
     });
+  });
+});
+
+describe('portrait onsets in chunks', () => {
+  const trace = (n: number) =>
+    Float32Array.from({ length: 400 }, (_, i) => (i % 100 === 50 ? n : 0));
+  it('counts every id, yielding between slices, and stops when cancelled', async () => {
+    const ids = [1, 2, 3, 4];
+    const whole = await countOnsetsChunked(
+      ids,
+      () => trace(9),
+      () => false,
+      0,
+    );
+    expect([...whole!.keys()]).toEqual(ids);
+    let calls = 0;
+    const stopped = await countOnsetsChunked(
+      ids,
+      () => trace(9),
+      () => calls++ > 0,
+      0,
+    );
+    expect(stopped).toBeNull();
+  });
+});
+
+describe('portrait guard', () => {
+  it('is due only for a new portrait on a live panel', () => {
+    expect(portraitDue({ seq: 3 }, 2, false)).toBe(true);
+    expect(portraitDue({ seq: 3 }, 3, false)).toBe(false);
+    expect(portraitDue({ seq: 3 }, 0, true)).toBe(false);
+    expect(portraitDue(null, 0, false)).toBe(false);
+  });
+  it('the Neon scheme alone draws a halo', () => {
+    expect(schemeGlows('neon')).toBe(true);
+    for (const m of ['pass', 'found', 'activity', 'candy', 'rainbow'])
+      expect(schemeGlows(m)).toBe(false);
   });
 });
 

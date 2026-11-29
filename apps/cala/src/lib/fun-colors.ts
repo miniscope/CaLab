@@ -129,3 +129,6 @@ export function funKey(mode: FunMode): string[] {
       return [0, 0.6, 1].map((g) => css(activityColor(g)));
   }
 }
+
+/** Whether the overlay draws a halo round the outlines: the Neon scheme only, never a theme. */
+export const schemeGlows = (scheme: string): boolean => scheme === 'neon';
