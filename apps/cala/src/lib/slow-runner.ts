@@ -502,6 +502,8 @@ export class SlowRunner {
    * any more, and waiting at the barrier would only drop more).
    */
   private barrierLostAt: number | null = null;
+  /** A repeatable run's look-back and settle work that was dropped (`SlowStatus.repeatable.drops`). */
+  private drops: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[] = [];
   private readonly defer: (fn: () => void) => void;
   private readonly timer: (fn: () => void, ms: number) => () => void;
 
@@ -1547,6 +1549,7 @@ export class SlowRunner {
   /** `failed` got no answer in time (its late answer is ignored). */
   private timedOut(failed: LookbackReq): void {
     const why = `no answer within ${LOOKBACK.timeoutMs / 1000} s`;
+    this.recordDrop('lookback-timeout', failed);
     // The settle's own request only turns the settle off; look-back and the Final settle go on.
     if (failed.kind === 'csettle') this.bgSettle.bgSettleFailed(failed, why);
     else if (failed.kind === 'end' && failed.port > 0)
@@ -1579,6 +1582,18 @@ export class SlowRunner {
     if (flat.length === 0) return false;
     this.sendRequest(0, 'need', flat, lookbackItems(flat));
     return true;
+  }
+
+  /**
+   * A look-back or settle request of `failed` was given up (timeout) or answered with an error:
+   * a repeatable run notes it at the current stream frame, since the work it carried is lost
+   * (look-back or one settle worker is off) or moved to another worker. A second failure of the
+   * look-back that is already off adds nothing.
+   */
+  private recordDrop(cause: 'lookback-timeout' | 'worker-failed', failed: LookbackReq): void {
+    const own = failed.kind === 'csettle' || (failed.kind === 'end' && failed.port > 0);
+    if (!own && this.lbError !== undefined) return;
+    this.drops.push({ cause, frame: this.batchEnd });
   }
 
   /** Look-back is off for the rest of this run; Discover and settling go on. */
@@ -1672,6 +1687,7 @@ export class SlowRunner {
     const settle = req.kind === 'end' ? this.finalSettle.state : null;
     try {
       if (msg.type === 'error') {
+        this.recordDrop('worker-failed', req);
         if (req.kind === 'csettle') this.bgSettle.bgSettleFailed(req, msg.message);
         else if (req.kind === 'end' && req.port > 0)
           this.finalSettle.finalSettlePortFailed(req, msg.message);
@@ -2081,6 +2097,7 @@ export class SlowRunner {
               barrierWaitMs: this.barrierWaitMs,
               lateLibraries: this.lateLibraries,
               lostAt: this.barrierLostAt,
+              drops: [...this.drops],
             },
           }
         : {}),
@@ -2185,5 +2202,6 @@ export class SlowRunner {
     this.barrierWaitMs = 0;
     this.lateLibraries = 0;
     this.barrierLostAt = null;
+    this.drops = [];
   }
 }

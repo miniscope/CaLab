@@ -219,7 +219,9 @@ export interface SlowStatus {
    * A repeatable run (`SlowInit.repeatable`): batch ends that waited at the apply barrier for a
    * late visit or answer and the time waited (ms), and the libraries the fast loop adopted after
    * their stamped frame (any above 0: this run was not repeatable), and the stream frame where a
-   * dropped batch ended the barrier (null: none; results apply as they arrive from there).
+   * dropped batch ended the barrier (null: none; results apply as they arrive from there), and
+   * the look-back or settle requests given up after `LOOKBACK.timeoutMs` (`lookback-timeout`) or
+   * answered with an error (`worker-failed`), each with the stream frame the run had reached.
    * Absent: not a repeatable run.
    */
   repeatable?: {
@@ -227,6 +229,7 @@ export interface SlowStatus {
     barrierWaitMs: number;
     lateLibraries: number;
     lostAt: number | null;
+    drops: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
   };
   /** Stream index after the last observed frame. */
   frame: number;

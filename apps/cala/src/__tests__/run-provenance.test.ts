@@ -387,6 +387,30 @@ describe('gatherRunRecord', () => {
     });
   });
 
+  it('repeatableResult: dropped look-back and settle work, each with its frame', () => {
+    expect(
+      repeatableResult({
+        speedMode: 'fixed',
+        targetSpeed: [{ frame: 0, fps: 30 }],
+        slow: {
+          lateLibraries: 0,
+          lostAt: null,
+          drops: [
+            { cause: 'lookback-timeout', frame: 640 },
+            { cause: 'worker-failed', frame: 904 },
+          ],
+        },
+        frameWorker: [],
+      }),
+    ).toEqual({
+      repeatable: false,
+      lost: [
+        { cause: 'lookback-timeout', frame: 640 },
+        { cause: 'worker-failed', frame: 904 },
+      ],
+    });
+  });
+
   it('records every setting (defaults too), the input and the work shape', () => {
     const r = gatherRunRecord(sources(), {
       mode: 'joint',

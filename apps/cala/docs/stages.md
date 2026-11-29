@@ -121,8 +121,9 @@ cannot hold: the run is no longer repeatable, and waiting would only drop more; 
 the source is the planned answer). The slow worker's status reports the batch ends that waited and the libraries
 the fast loop adopted late (`SlowStatus.repeatable`). The run record says whether a run that
 started repeatable kept its guarantee (`settings.repeatable_result`): a Max stretch, Auto, a lost
-barrier, late libraries, or a lost flat-field schedule (`FrontStage.flatLostAt`, reported once by
-the frame worker as `repeatable-lost`) each make it `false`, with the frame.
+barrier, late libraries, a look-back or settle request given up after its timeout or answered
+with an error (`SlowStatus.repeatable.drops`), or a lost flat-field schedule (`FrontStage.flatLostAt`,
+reported once by the frame worker as `repeatable-lost`) each make it `false`, with the frame.
 
 The Final settle of a repeatable run whose Discover kept its barrier to the end is
 repeatable too (`FinalSettleDriver`). Its answers are observed in request order: a
