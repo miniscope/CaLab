@@ -110,7 +110,8 @@ impl SessionTransform {
     }
 }
 
-/// Settings for [`estimate`].
+/// Settings for [`estimate`]. The `Default` lengths are the engine's at the
+/// Miniscope V4's 1.6 µm/px; a run gets them from `params::engine`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionAlignConfig {
     /// Largest translation searched, px (default 40).
@@ -125,7 +126,8 @@ pub struct SessionAlignConfig {
     /// applied (default 0.1).
     pub min_rotation_gain: f32,
     /// Without a rotation, a translation within this (px, either axis) is
-    /// left to the per-frame corrector (default 10, inside its ±15 search).
+    /// left to the per-frame corrector (default 10; the engine sets two
+    /// thirds of the corrector's rigid search, `params::engine`).
     pub min_translation_px: f32,
     /// Side cap of the correlation square (default 384, as the corrector).
     pub roi_max_side: usize,

@@ -485,7 +485,8 @@ export class LookbackReader {
     // A state does not carry the source mask: the FOV as this session's warp moved it (stage C).
     const t = this.transforms[session];
     if (!isIdentity(t)) {
-      const a = new SessionAligner(this.source.info.width, this.source.info.height);
+      const { width, height } = this.source.info;
+      const a = new SessionAligner(width, height, paramsHandle(this.runParams()));
       try {
         a.setTransform(t![0], t![1], t![2]);
         pre.setSourceMask(a.sourceMask(pre.fovMask()));
@@ -502,7 +503,7 @@ export class LookbackReader {
     const t = this.transforms[session];
     if (isIdentity(t)) return null;
     const { width, height } = this.source.info;
-    const a = (this.aligner ??= new SessionAligner(width, height));
+    const a = (this.aligner ??= new SessionAligner(width, height, paramsHandle(this.runParams())));
     if (this.alignerSession !== session) {
       a.setTransform(t![0], t![1], t![2]);
       this.alignerSession = session;

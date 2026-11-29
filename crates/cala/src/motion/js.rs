@@ -284,16 +284,23 @@ pub struct JsSessionAligner {
     null_block: super::session::ReferenceMean,
     warp: Option<super::SessionWarp>,
     scratch: Vec<f32>,
+    cfg: super::SessionAlignConfig,
 }
 
 #[wasm_bindgen(js_class = SessionAligner)]
 impl JsSessionAligner {
+    /// The search settings come from `params` (`session_align`).
     #[wasm_bindgen(constructor)]
-    pub fn new(width: u32, height: u32) -> Result<JsSessionAligner, JsError> {
+    pub fn new(
+        width: u32,
+        height: u32,
+        params: &ResolvedParams,
+    ) -> Result<JsSessionAligner, JsError> {
         if width == 0 || height == 0 {
             return Err(JsError::new("SessionAligner: empty frame"));
         }
         Ok(JsSessionAligner {
+            cfg: params.engine().session_align.clone(),
             h: height as usize,
             w: width as usize,
             reference: super::session::ReferenceMean::new(),
@@ -345,15 +352,8 @@ impl JsSessionAligner {
         };
         self.null_block.clear();
         let moving = super::session::frames_mean(frames, px);
-        let v = super::session::block_ncc(
-            &r,
-            &moving,
-            self.h,
-            self.w,
-            fov,
-            &super::SessionAlignConfig::default(),
-        )
-        .map_err(|e| js_err("SessionAligner.nullSample", e))?;
+        let v = super::session::block_ncc(&r, &moving, self.h, self.w, fov, &self.cfg)
+            .map_err(|e| js_err("SessionAligner.nullSample", e))?;
         Ok(v.unwrap_or(f32::NAN))
     }
 
@@ -373,15 +373,8 @@ impl JsSessionAligner {
         let moving = super::session::frames_mean(frames, px);
         let est = match self.reference.mean() {
             Some(r) => Some(
-                super::session::estimate(
-                    &r,
-                    &moving,
-                    self.h,
-                    self.w,
-                    fov,
-                    &super::SessionAlignConfig::default(),
-                )
-                .map_err(|e| js_err("SessionAligner.beginSession", e))?,
+                super::session::estimate(&r, &moving, self.h, self.w, fov, &self.cfg)
+                    .map_err(|e| js_err("SessionAligner.beginSession", e))?,
             ),
             None => None,
         };
