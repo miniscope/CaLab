@@ -3,7 +3,7 @@
 //! [`Engine::build`] resolves [`CalaParams`] for a recording and builds
 //! every config the engine reads: preprocessing (with its flattening),
 //! motion, the online flat field, the slow loop and its visit schedule,
-//! look-back, the trace solver and the QC. Engine code keeps reading those
+//! look-back, the trace solver, the QC and the history review. Engine code keeps reading those
 //! structs; only their construction lives here.
 //!
 //! Values the params do not set (the engine's internal constants) come
@@ -19,6 +19,7 @@ use super::{
     BackgroundModel, CalaParams, ClusterAdmit, ClusterSign, ClusterUpdate, Flicker, Lines,
     MergeRule, RefineGate,
 };
+use crate::compress::review::ReviewConfig;
 use crate::discover::{
     JointAdmit, JointSign, JointUpdate, LookbackConfig, MergeRule as EMergeRule,
     RefineGate as ERefineGate, SlowLoopConfig, VisitSchedule,
@@ -55,6 +56,8 @@ pub struct Engine {
     /// The held-out score (evaluation only): its placebo step is the cell
     /// diameter. The caller sets its seed.
     pub heldout: HeldOutConfig,
+    /// The history review: its distances follow the cell diameter.
+    pub review: ReviewConfig,
 }
 
 impl Engine {
@@ -85,6 +88,7 @@ impl Engine {
                 cell_diameter_px: view.slow_loop.cell_diameter_px as f32,
                 ..HeldOutConfig::default()
             },
+            review: ReviewConfig::for_cell_diameter(view.slow_loop.cell_diameter_px),
             fingerprint,
             view,
         })
