@@ -1030,8 +1030,11 @@ export class SlowRunner {
       src.free();
     }
     // An Apply run keeps its cells as they are, and a seeded run without Find new cells keeps
-    // its cell set: nothing may prune, merge or add.
-    if (w.apply || w.frozenSet) loop.setEditScope('refine');
+    // its cell set: nothing may prune, merge or add (the Final settle's scope).
+    if (w.apply || w.frozenSet) {
+      loop.setEditScope('refine');
+      this.scope = 'refine';
+    }
     this.deps.toMain.postMessage({
       type: 'seeded',
       session: this.session,
@@ -1047,7 +1050,9 @@ export class SlowRunner {
       !this.loop ||
       this.ending ||
       this.final ||
-      this.finalSettle.state
+      this.finalSettle.state ||
+      // A frozen cell set (Apply, or a seeded run without Find new cells) takes no new cells.
+      this.scope !== 'all'
     )
       return;
     try {

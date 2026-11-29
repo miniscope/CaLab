@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use super::seed::{
-    align, library_of, place, AlignMethod, ExportBuffers, ExportFootprints, Placement,
+    align, check_rebuild, library_of, place, AlignMethod, ExportBuffers, ExportFootprints,
+    Placement, REBUILD_TOLERANCE,
 };
 use super::*;
 use crate::motion::session::SessionTransform;
@@ -182,6 +183,8 @@ fn export_arrays_rebuild_the_final_library_bit_for_bit() {
         .version(lib.version());
     let apply = library_of(&placed.cells, builder, &mut flattener()).unwrap();
     assert_eq!(apply.to_bytes(), lib.to_bytes());
+    let check = check_rebuild(&lib, &apply);
+    assert!(check.passes() && check.max_relative == 0.0, "{check:?}");
     // A seeded run: the slow loop's cells, published.
     let mut slow =
         SlowLoop::new(dims(), fov, lib.noise_map().to_vec(), flattener(), config()).unwrap();
@@ -191,6 +194,48 @@ fn export_arrays_rebuild_the_final_library_bit_for_bit() {
     assert_eq!(bytes_sans_version(&seeded), bytes_sans_version(&lib));
     let (a, b) = (traces_of(lib.clone(), &m, 200), traces_of(seeded, &m, 200));
     assert!(a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()));
+}
+
+/// The rebuild check catches a placement off by one pixel: the exact part
+/// (support) fails, and the filtered columns differ by far more than the
+/// packing tolerance.
+#[test]
+fn a_rebuild_one_pixel_off_fails_the_check() {
+    let t = 900;
+    let m = movie(&cells(), t, 7);
+    let lib = discover(&m, t);
+    let mut buf = ExportBuffers::default();
+    let src = ExportFootprints::of_library(&lib, &mut buf);
+    let fov = lib.fov_mask().to_vec();
+    for (dy, dx) in [(-1.0, 0.0), (0.0, 1.0)] {
+        let at = Placement {
+            transform: SessionTransform {
+                rotation_deg: 0.0,
+                dy,
+                dx,
+            },
+            ..Placement::identity(dims())
+        };
+        let placed = place(&src, |_| true, &at, dims(), &fov, lib.block_px()).unwrap();
+        assert!(placed.dropped.is_empty());
+        let builder = LibraryBuilder::new(dims())
+            .fov(fov.clone())
+            .noise(lib.noise_map().to_vec())
+            .background(config().background.clone())
+            .version(lib.version());
+        let moved = library_of(&placed.cells, builder, &mut flattener()).unwrap();
+        let check = check_rebuild(&lib, &moved);
+        assert!(!check.passes(), "{check:?}");
+        assert!(
+            check.first_failure.as_deref().unwrap().contains("support"),
+            "{check:?}"
+        );
+        assert!(
+            check.max_relative > 1e4 * REBUILD_TOLERANCE,
+            "{} vs tolerance {REBUILD_TOLERANCE}",
+            check.max_relative
+        );
+    }
 }
 
 /// Without the skirts (an export from before format version 8) the rebuild

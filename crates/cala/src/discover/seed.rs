@@ -629,3 +629,167 @@ impl SlowLoop {
         self.pending = true;
     }
 }
+
+/// Relative tolerance of a rebuilt library's filtered terms (filtered
+/// columns, moat block means, trace noise): `16 ε` of f32, against each
+/// cell's column scale (the largest magnitude of its unfiltered or filtered
+/// values).
+///
+/// The library builder filters many footprints per full-frame canvas
+/// ([`LibraryBuilder::build`]), and Discover's incremental publishes pack
+/// the canvases differently from a rebuild of every cell at once. The
+/// recursive low-pass keeps its state in f64 and rounds each output to f32,
+/// so a neighbour on the same canvas (beyond the filter's 6 σ reach, where
+/// its weight is below 1.5e-8 of the peak) can move a low-pass value by at
+/// most its last bit; the filtered value (`raw − L`), the moat block means
+/// and the skirt terms each add a rounding or two on top. A few ulps of the
+/// column scale bound the packing effect; `16 ε` leaves a factor of four.
+/// A footprint that moved by a pixel differs by its own magnitude, about
+/// `1 / (16 ε)` ≈ 5e5 times the tolerance.
+pub const REBUILD_TOLERANCE: f32 = 16.0 * f32::EPSILON;
+
+/// What [`check_rebuild`] found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RebuildCheck {
+    /// The first difference that fails the check (`None`: it passes): the
+    /// cell slot and part, or `ids` / `calibration`.
+    pub first_failure: Option<String>,
+    /// The largest difference of a filtered term, relative to its cell's
+    /// column scale (dense over the union of both columns' pixels, so a
+    /// misplaced column counts in full).
+    pub max_relative: f32,
+    /// The slot where `max_relative` occurs.
+    pub max_slot: usize,
+}
+
+impl RebuildCheck {
+    /// Whether the rebuild matches.
+    pub fn passes(&self) -> bool {
+        self.first_failure.is_none()
+    }
+}
+
+/// Compare a library rebuilt from an export (`rebuilt`) with the run's own
+/// (`source`). What the canvas packing cannot touch must be bit-identical:
+/// ids, support disks, unfiltered values, skirts, the filtered and moat
+/// pixel sets, the FOV mask and the noise map. The filtered terms must
+/// agree within [`REBUILD_TOLERANCE`] of each cell's column scale. The
+/// solver's Gram and background terms are functions of those columns and
+/// are not compared separately.
+pub fn check_rebuild(source: &Library, rebuilt: &Library) -> RebuildCheck {
+    let mut out = RebuildCheck {
+        first_failure: None,
+        max_relative: 0.0,
+        max_slot: 0,
+    };
+    let fail = |what: String, out: &mut RebuildCheck| {
+        if out.first_failure.is_none() {
+            out.first_failure = Some(what);
+        }
+    };
+    if source.ids() != rebuilt.ids() {
+        fail("ids".into(), &mut out);
+        return out;
+    }
+    let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
+    if source.fov_mask() != rebuilt.fov_mask()
+        || bits(source.noise_map()) != bits(rebuilt.noise_map())
+    {
+        fail("calibration".into(), &mut out);
+    }
+    for s in 0..source.len() {
+        let (a_un, b_un) = (source.unfiltered(s), rebuilt.unfiltered(s));
+        let (a_f, b_f) = (source.filtered(s), rebuilt.filtered(s));
+        let (a_l, b_l) = (source.lowpass(s), rebuilt.lowpass(s));
+        let (a_k, b_k) = (source.skirt(s), rebuilt.skirt(s));
+        let (sa, sb) = (source.support(s), rebuilt.support(s));
+        let exact = [
+            (
+                "support",
+                [sa.0 .0, sa.0 .1, sa.1].map(f32::to_bits)
+                    == [sb.0 .0, sb.0 .1, sb.1].map(f32::to_bits),
+            ),
+            (
+                "unfiltered",
+                a_un.0 == b_un.0 && bits(a_un.1) == bits(b_un.1),
+            ),
+            ("skirt", a_k.0 == b_k.0 && bits(a_k.1) == bits(b_k.1)),
+            ("filtered pixels", a_f.0 == b_f.0),
+            ("moat blocks", a_l.0 == b_l.0),
+        ];
+        if let Some((part, _)) = exact.iter().find(|p| !p.1) {
+            fail(format!("slot {s} (id {}): {part}", source.ids()[s]), &mut out);
+        }
+        let scale = a_un
+            .1
+            .iter()
+            .chain(a_f.1)
+            .fold(0.0f32, |m, v| m.max(v.abs()));
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        let tn = source.trace_noise()[s].abs();
+        let parts = [
+            ("filtered", dense_max_diff(a_f, b_f) / scale),
+            ("moat", dense_max_diff(a_l, b_l) / scale),
+            (
+                "trace noise",
+                (source.trace_noise()[s] - rebuilt.trace_noise()[s]).abs()
+                    / if tn > 0.0 { tn } else { 1.0 },
+            ),
+        ];
+        for (part, rel) in parts {
+            // NaN fails too.
+            if !(rel <= REBUILD_TOLERANCE) {
+                fail(
+                    format!(
+                        "slot {s} (id {}): {part} differs by {rel:.3e} of its scale",
+                        source.ids()[s]
+                    ),
+                    &mut out,
+                );
+            }
+            if !(rel <= out.max_relative) {
+                out.max_relative = rel;
+                out.max_slot = s;
+            }
+        }
+    }
+    out
+}
+
+/// The largest `|a − b|` of two sparse columns, a missing index reading 0.
+fn dense_max_diff(a: (&[u32], &[f32]), b: (&[u32], &[f32])) -> f32 {
+    let sorted = |c: (&[u32], &[f32])| {
+        let mut v: Vec<(u32, f32)> = c.0.iter().copied().zip(c.1.iter().copied()).collect();
+        v.sort_by_key(|p| p.0);
+        v.into_iter().unzip::<u32, f32, Vec<u32>, Vec<f32>>()
+    };
+    let (a, b) = (sorted(a), sorted(b));
+    let (a, b) = ((&a.0[..], &a.1[..]), (&b.0[..], &b.1[..]));
+    let (mut i, mut j, mut m) = (0, 0, 0.0f32);
+    while i < a.0.len() || j < b.0.len() {
+        let d = match (a.0.get(i), b.0.get(j)) {
+            (Some(&p), Some(&q)) if p == q => {
+                i += 1;
+                j += 1;
+                a.1[i - 1] - b.1[j - 1]
+            }
+            (Some(&p), Some(&q)) if p < q => {
+                i += 1;
+                a.1[i - 1]
+            }
+            (Some(_), None) => {
+                i += 1;
+                a.1[i - 1]
+            }
+            _ => {
+                j += 1;
+                b.1[j - 1]
+            }
+        };
+        let d = d.abs();
+        if !(d <= m) {
+            m = d;
+        }
+    }
+    m
+}

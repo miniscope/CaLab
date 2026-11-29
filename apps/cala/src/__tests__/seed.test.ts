@@ -292,7 +292,7 @@ describe('SlowRunner seeding', () => {
     };
   }
 
-  function run(apply: boolean, seedSession = 1) {
+  function run(apply: boolean, seedSession = 1, frozenSet = false) {
     const toMain: SlowToMain[] = [];
     const free = vi.fn();
     const loop = stubSlowLoop({
@@ -308,11 +308,15 @@ describe('SlowRunner seeding', () => {
       now: () => 0,
       timer: () => () => {},
     });
-    const wire = seedWire(result(), Uint32Array.of(3, 9), apply, [0, 0]) as SeedWire;
+    const wire = {
+      ...(seedWire(result(), Uint32Array.of(3, 9), apply, [0, 0]) as SeedWire),
+      frozenSet,
+    };
     runner.setSeed(seedSession, wire);
     runner.handle(INIT);
     runner.handle(frames(50));
     runner.handle(frames(52));
+    runner.handleReviewed({ type: 'reviewed', session: 1, candidates: new Float32Array(3) });
     runner.handle({ type: 'end', session: 1 });
     return { loop, toMain, free };
   }
@@ -328,6 +332,7 @@ describe('SlowRunner seeding', () => {
     const seeded = toMain.find((m) => m.type === 'seeded');
     expect(seeded && seeded.type === 'seeded' && seeded.report.kept).toBe(2);
     expect(loop.setEditScope).not.toHaveBeenCalled();
+    expect(loop.addReviewed).toHaveBeenCalledTimes(1);
     expect(loop.step).toHaveBeenCalled();
     expect(loop.touch).not.toHaveBeenCalled();
     expect(toMain.some((m) => m.type === 'library')).toBe(true);
@@ -336,8 +341,18 @@ describe('SlowRunner seeding', () => {
   it('an Apply run freezes the cell set, makes no visits and rebuilds its last library', () => {
     const { loop } = run(true);
     expect(loop.setEditScope).toHaveBeenCalledWith('refine');
+    expect(loop.addReviewed).not.toHaveBeenCalled();
     expect(loop.step).not.toHaveBeenCalled();
     expect(loop.touch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a seeded run without Find new cells freezes its cell set but keeps its visits', () => {
+    const { loop } = run(false, 1, true);
+    expect(loop.setEditScope).toHaveBeenCalledWith('refine');
+    expect(loop.setEditScope).not.toHaveBeenCalledWith('all');
+    expect(loop.addReviewed).not.toHaveBeenCalled();
+    expect(loop.step).toHaveBeenCalled();
+    expect(loop.touch).not.toHaveBeenCalled();
   });
 
   it("another session's seed is not placed", () => {

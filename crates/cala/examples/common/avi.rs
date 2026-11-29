@@ -65,6 +65,9 @@ pub struct Recording {
     /// Frames are binned `bin` × `bin` (1 = as recorded); `dims` is binned.
     pub bin: usize,
     pub raw_dims: Dims,
+    /// Frames skipped at the start ([`Recording::skip`]): frame 0 of
+    /// [`Recording::read`] is file frame `offset`.
+    pub offset: u32,
 }
 
 impl Recording {
@@ -96,7 +99,16 @@ impl Recording {
             total,
             bin,
             raw_dims,
+            offset: 0,
         }
+    }
+
+    /// Start the recording `n` frames later: every later read and `total`
+    /// count from file frame `offset + n` (a session cut from a longer file).
+    pub fn skip(&mut self, n: u32) {
+        assert!(n < self.total, "cannot skip {n} of {} frames", self.total);
+        self.offset += n;
+        self.total -= n;
     }
 
     /// Panic unless the video is 8-bit (for programs that read it as such).
@@ -107,6 +119,7 @@ impl Recording {
 
     /// Frames `start..start + count` as one buffer (binned by `bin`).
     pub fn read(&mut self, start: u32, count: u32) -> Vec<u8> {
+        let start = start + self.offset;
         let mut out = Vec::with_capacity(count as usize * self.raw_dims.pixels());
         let mut s = start;
         while s < start + count {
