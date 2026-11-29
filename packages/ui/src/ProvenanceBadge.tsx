@@ -2,11 +2,22 @@ import type { JSX } from 'solid-js';
 
 /** The kind of place a value comes from, read off its source tag. */
 export type ProvenanceKind =
-  'default' | 'preset' | 'detected' | 'project' | 'step' | 'session' | 'file' | 'url' | 'edited' | 'other';
+  | 'default'
+  | 'preset'
+  | 'detected'
+  | 'assumed'
+  | 'project'
+  | 'step'
+  | 'session'
+  | 'file'
+  | 'url'
+  | 'edited'
+  | 'other';
 
 /**
  * The kind of a source tag: `default`, `ui` (edited here), `file:<name>`, `preset:<id>`,
  * `detected:<id>` (read from the data),
+ * `assumed:<id>` (no value given: a stand-in),
  * `project`, `step`, `stream` (a session's own value), `url`; any other tag is `other`.
  */
 export function provenanceKind(tag: string): ProvenanceKind {
@@ -15,6 +26,7 @@ export function provenanceKind(tag: string): ProvenanceKind {
   if (tag.startsWith('file:')) return 'file';
   if (tag.startsWith('preset:')) return 'preset';
   if (tag.startsWith('detected:')) return 'detected';
+  if (tag.startsWith('assumed:')) return 'assumed';
   if (tag === 'stream') return 'session';
   if (tag === 'project' || tag === 'step' || tag === 'url') return tag;
   return 'other';
@@ -25,6 +37,7 @@ export function provenanceLabel(tag: string): string {
   if (tag.startsWith('file:')) return 'file';
   if (tag.startsWith('preset:')) return 'preset';
   if (tag.startsWith('detected:')) return 'detected';
+  if (tag.startsWith('assumed:')) return 'assumed';
   if (tag === 'ui') return 'set';
   return tag;
 }
@@ -42,6 +55,7 @@ export function provenanceTitle(tag: string): string {
   if (tag.startsWith('file:')) return `From the config file ${tag.slice(5)}`;
   if (tag.startsWith('preset:')) return `From the preset ${tag.slice(7)}`;
   if (tag.startsWith('detected:')) return `From what the data names (${tag.slice(9)})`;
+  if (tag.startsWith('assumed:')) return `Assumed (${tag.slice(8)}): nothing names it`;
   return TITLES[tag] ?? tag;
 }
 

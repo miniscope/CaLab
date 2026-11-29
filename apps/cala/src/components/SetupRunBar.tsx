@@ -6,6 +6,7 @@
 import { For, Show, type JSX } from 'solid-js';
 import { ActionBar, Badge, Icon, StatusNote } from '@calab/ui';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
+import { assumedShort } from '../lib/scale-bar.ts';
 import {
   fmtClock,
   stagePreview,
@@ -121,7 +122,7 @@ export function SetupRunBar(props: SetupRunBarProps): JSX.Element {
             hidden={props.scope.widths.length > 1}
           >
             Footprint <b>{Math.round(footprint().px * 10) / 10} px</b>
-            {footprint().source === 'default' ? ' (default)' : ''}
+            {footprint().source === 'assumed' ? ` (assumed ${assumedShort()})` : ''}
           </span>
         </>
       }

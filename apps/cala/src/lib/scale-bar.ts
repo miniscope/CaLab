@@ -64,8 +64,8 @@ export function scaleOfCellDiameter(cd: unknown): BarScale | null {
   return { umPerPx: um, assumed: typeof source === 'string' && source.startsWith('assumed:') };
 }
 
-/** The assumed microscope's short name for the label: "V4" of "Miniscope V4". */
-function assumedShort(): string {
+/** The assumed microscope's short name for labels: "V4" of "Miniscope V4". */
+export function assumedShort(): string {
   return assumedPreset().label.replace(/^Miniscope\s+/, '');
 }
 

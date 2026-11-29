@@ -5,12 +5,14 @@
  * source, field of view and microscope. A value that is assumed or not set is labelled so.
  */
 import { createEffect, createMemo, Show, type JSX } from 'solid-js';
-import { FactTile, SegmentedBar } from '@calab/ui';
+import { FactTile, ProvenanceBadge, SegmentedBar } from '@calab/ui';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
 import { ASSUMED_FPS } from '../lib/miniscope-meta.ts';
 import type { PlannedSession } from '../lib/multi-run.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
-import { scaleBar } from '../lib/scale-bar.ts';
+import { assumedScopeLabel } from '../lib/param-layers.ts';
+import { assumedPreset } from '../params/presets.ts';
+import { assumedShort, scaleBar } from '../lib/scale-bar.ts';
 import { fmtClock } from '../lib/setup-view.ts';
 import { NeuronSketch } from './NeuronSketch.tsx';
 
@@ -30,6 +32,13 @@ const FPS_SOURCE: Record<FrameSourceInfo['fpsSource'], string> = {
   none: '',
   live: 'from the live source',
 };
+
+/** The badge's tooltip for a microscope source (`preset:`, `detected:`, `assumed:`, else edited). */
+function scopeTitle(source: string): string {
+  if (source.startsWith('assumed:')) return 'Not identified from the recording: assumed';
+  if (source.startsWith('detected:')) return 'Read from the recording';
+  return source.startsWith('preset:') ? 'Picked as a microscope preset' : 'Set on this page';
+}
 
 /** The one value all of `xs` share, or null when they differ or there are none. */
 function shared<T>(xs: T[]): T | null {
@@ -52,6 +61,17 @@ export function SetupData(props: SetupDataProps): JSX.Element {
   const allRead = () => infos().length === props.sessions.length && infos().length > 0;
   const plan = () => props.pipeline.params.diameter(width());
   const preset = () => props.pipeline.params.preset();
+  const detected = () => props.pipeline.params.detectedInForce();
+  const assumed = () => plan().source === 'assumed';
+  /** The microscope's name and where it comes from: a picked preset, the recording's, or the assumed one. */
+  const scope = (): { name: string; source: string } | null => {
+    const pr = preset();
+    if (pr) return { name: pr.label, source: `preset:${pr.id}` };
+    const d = detected();
+    if (d) return { name: d.preset.label, source: `detected:${d.preset.id}` };
+    if (assumed()) return { name: assumedScopeLabel(), source: `assumed:${assumedPreset().id}` };
+    return plan().umPerPx !== null ? { name: 'Custom optics', source: 'ui' } : null;
+  };
   const device = () => shared(infos().map((i) => i.device?.deviceType ?? ''));
   const failed = () => props.sessions.filter((s) => s.error);
 
@@ -76,9 +96,12 @@ export function SetupData(props: SetupDataProps): JSX.Element {
     if (!s?.info) return null;
     const d = props.pipeline.params.diameter(s.info.width);
     return {
-      bar: scaleBar(s.info.width, d.umPerPx),
+      bar: scaleBar(
+        s.info.width,
+        d.umPerPx === null ? null : { umPerPx: d.umPerPx, assumed: d.source === 'assumed' },
+      ),
       footprint: d.issues.length > 0 ? null : d.px / s.info.width,
-      isDefault: d.source === 'default',
+      assumed: d.source === 'assumed',
     };
   };
 
@@ -125,7 +148,7 @@ export function SetupData(props: SetupDataProps): JSX.Element {
                         {(f) => (
                           <span class="cala-setup__fpmark">
                             <i style={{ width: `${f() * 100}%` }} />
-                            footprint{m().isDefault ? ' (default)' : ''}
+                            footprint{m().assumed ? ` (assumed ${assumedShort()})` : ''}
                           </span>
                         )}
                       </Show>
@@ -203,28 +226,31 @@ export function SetupData(props: SetupDataProps): JSX.Element {
                   ? 'differs between sessions'
                   : undefined
                 : plan().umPerPx !== null
-                  ? `${Math.round(infos()[0].width * plan().umPerPx!)} × ${Math.round(infos()[0].height * plan().umPerPx!)} µm`
+                  ? `${Math.round(infos()[0].width * plan().umPerPx!)} × ${Math.round(infos()[0].height * plan().umPerPx!)} µm${assumed() ? ` (assumed ${assumedShort()})` : ''}`
                   : 'µm per pixel not set'
             }
             testid="fact-fov"
           />
           <FactTile
             label="Microscope"
-            value={
-              preset() ? (
-                <span class="cala-setup__scope">{preset()!.label}</span>
-              ) : plan().umPerPx !== null ? (
-                <span class="cala-setup__scope">Custom optics</span>
-              ) : undefined
-            }
+            value={scope() ? <span class="cala-setup__scope">{scope()!.name}</span> : undefined}
             note={
-              plan().umPerPx !== null
-                ? `${plan().umPerPx!.toPrecision(3)} µm per pixel${preset() ? ' (preset)' : ''}`
-                : device()
-                  ? `not set; the files name ${device()}`
-                  : 'not set'
+              scope() ? (
+                <>
+                  {plan().umPerPx !== null ? `${plan().umPerPx!.toPrecision(3)} µm per pixel` : ''}
+                  <ProvenanceBadge
+                    source={scope()!.source}
+                    title={scopeTitle(scope()!.source)}
+                    testid="fact-scope-source"
+                  />
+                </>
+              ) : device() ? (
+                `not set; the files name ${device()}`
+              ) : (
+                'not set'
+              )
             }
-            tone={plan().umPerPx === null ? 'warning' : undefined}
+            tone={!scope() || assumed() ? 'warning' : undefined}
             testid="fact-scope"
           />
         </div>
