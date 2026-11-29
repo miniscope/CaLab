@@ -183,7 +183,7 @@ fn export_arrays_rebuild_the_final_library_bit_for_bit() {
         .version(lib.version());
     let apply = library_of(&placed.cells, builder, &mut flattener()).unwrap();
     assert_eq!(apply.to_bytes(), lib.to_bytes());
-    let check = check_rebuild(&lib, &apply, &mut flattener()).unwrap();
+    let check = check_rebuild(&lib, &apply).unwrap();
     assert!(check.passes() && check.max_relative == 0.0, "{check:?}");
     // A seeded run: the slow loop's cells, published.
     let mut slow =
@@ -198,7 +198,7 @@ fn export_arrays_rebuild_the_final_library_bit_for_bit() {
 
 /// The rebuild check catches a placement off by one pixel: the exact part
 /// (support) fails, and the filtered columns differ by far more than the
-/// packing tolerance.
+/// rebuild tolerance.
 #[test]
 fn a_rebuild_one_pixel_off_fails_the_check() {
     let t = 900;
@@ -224,7 +224,7 @@ fn a_rebuild_one_pixel_off_fails_the_check() {
             .background(config().background.clone())
             .version(lib.version());
         let moved = library_of(&placed.cells, builder, &mut flattener()).unwrap();
-        let check = check_rebuild(&lib, &moved, &mut flattener()).unwrap();
+        let check = check_rebuild(&lib, &moved).unwrap();
         assert!(!check.passes(), "{check:?}");
         assert!(
             check.first_failure.as_deref().unwrap().contains("support"),
@@ -529,10 +529,12 @@ fn align_finds_the_shift_and_the_identity() {
     assert_eq!(at.whole_shift(), Some((3, 5)));
 }
 
-/// Two cells that share a filter canvas change each other's moat block means
-/// by the low-pass tail, and `packing_bound` covers the change.
+/// A cell far along a row (beyond six low-pass σ, where the recursive
+/// low-pass still has weight) does not change a cell's moat: the builder
+/// filters every footprint alone, so the rebuild check sees no difference
+/// between a full build and one that reuses the first cell.
 #[test]
-fn packing_bound_covers_a_canvas_mate() {
+fn a_far_cell_does_not_change_a_moat() {
     let d = Dims::new(240, 80).unwrap();
     let cfg = FlattenConfig {
         cell_diameter_px: 10.0,
@@ -549,26 +551,12 @@ fn packing_bound_covers_a_canvas_mate() {
         }
         b.build(&mut flat.clone()).unwrap()
     };
-    // Centres 160 px apart: beyond the packing distance (6 σ + both disks).
     let both = lib_of(&[40.0, 200.0], None);
     let alone = lib_of(&[40.0], None);
-    let (blk, mate) = both.lowpass(0);
-    let (blk_alone, solo) = alone.lowpass(0);
-    assert_eq!(blk, blk_alone);
-    let diff = mate
-        .iter()
-        .zip(solo)
-        .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
-    let mut f = flat.clone();
-    let tail = super::seed::LowpassTail::of(&mut f, &vec![1u8; d.pixels()]).unwrap();
-    let bound = super::seed::packing_bound(&both, 0, f.sigma(), 6.0 * f.sigma(), &tail)[1];
-    assert!(diff > 0.0, "the mate reaches the moat");
-    assert!(diff <= bound, "{diff} > {bound}");
-    assert!(bound < 1e3 * diff, "{bound} vs {diff}");
-    // The rebuild check accepts the other packing.
-    // ... and a library that filtered the two cells on their own canvases
-    // (the first kept from `alone`, as Discover's publishes do).
+    let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
+    assert_eq!(both.lowpass(0).0, alone.lowpass(0).0);
+    assert_eq!(bits(both.lowpass(0).1), bits(alone.lowpass(0).1));
     let apart = lib_of(&[40.0, 200.0], Some(Arc::new(alone)));
-    let check = check_rebuild(&both, &apart, &mut flat.clone()).unwrap();
-    assert!(check.passes() && check.max_by_part[1] > 0.0, "{check:?}");
+    let check = check_rebuild(&both, &apart).unwrap();
+    assert!(check.passes() && check.max_relative == 0.0, "{check:?}");
 }

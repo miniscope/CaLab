@@ -7447,8 +7447,8 @@ fn main() {
 
 /// `--apply-self-check`: the final library's export arrays (as `export.ts`
 /// writes them), placed at the identity and rebuilt against the same
-/// calibration, match the library within `seed::REBUILD_TOLERANCE` (plus
-/// `seed::packing_bound` for filtered columns and moats; `seed::check_rebuild`), by the builder (an Apply run) and through a
+/// calibration, match the library within `seed::REBUILD_TOLERANCE`
+/// (`seed::check_rebuild`), by the builder (an Apply run) and through a
 /// fresh slow loop (a seeded run); and without the skirts (exports before
 /// format version 9), whether they still would. Also says whether each
 /// rebuild is bit-identical. Written to `apply_self_check.txt`.
@@ -7528,24 +7528,23 @@ fn apply_self_check(
     };
     let msg = format!(
         "apply self-check: cells {} (with skirt {skirted}), kept {}, dropped {}\n\
-         tolerance {REBUILD_TOLERANCE:.3e} (relative to each cell's column scale; filtered \
-         columns and moats also seed::packing_bound)\n{}{}{}",
+         tolerance {REBUILD_TOLERANCE:.3e} (relative to each cell's column scale)\n{}{}{}",
         lib.len(),
         kept.len(),
         placed.dropped.len(),
         line(
             "apply",
-            &check_rebuild(lib, &apply, &mut flat.clone()).unwrap(),
+            &check_rebuild(lib, &apply).unwrap(),
             apply.to_bytes() == lib.to_bytes()
         ),
         line(
             "seeded",
-            &check_rebuild(lib, &seeded, &mut flat.clone()).unwrap(),
+            &check_rebuild(lib, &seeded).unwrap(),
             sans_version(seeded.to_bytes()) == sans_version(lib.to_bytes())
         ),
         line(
             "without_skirts",
-            &check_rebuild(lib, &plain, &mut flat.clone()).unwrap(),
+            &check_rebuild(lib, &plain).unwrap(),
             plain.to_bytes() == lib.to_bytes()
         ),
     );

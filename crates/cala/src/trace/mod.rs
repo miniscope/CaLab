@@ -74,7 +74,7 @@ pub(crate) use library::{
 };
 pub use library::{
     moat_geometry, Footprint, IdentityFilter, Library, LibraryBuilder, LibraryConfig, LinearFilter,
-    MIN_SUPPORT_PER_PSF_SIGMA,
+    Window, MIN_SUPPORT_PER_PSF_SIGMA,
 };
 pub use solver::{FrameTraces, SolverConfig, TraceEngine, TraceState};
 
