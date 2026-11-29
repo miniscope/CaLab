@@ -108,3 +108,23 @@ eval.sh                                  # the paired runs (run1.sh LABEL SIM SE
 $MINISIM_PY tools/cala-eval/cell_diameter_eval.py sims --runs ~/Projects/cala-data/runs/um-prs/runs \
   --pair fixed10:scaled10:v3_static --pair fixed16:scaled16:size16_static --pair fixed5:scaled5:size6_static --per-seed
 ```
+
+## Ablation at d = 16: which margin causes the recall loss
+
+Arm: the refinement disk keeps its fixed +2 px growth; the cluster-store reach
+(`⌈0.2 d⌉` = 4 px) and the zone guard (`2⌈0.2 d⌉` = 8 px) follow d. Same
+protocol as above: size16_static seeds 5-9, 9600 frames, shipped app arm, same
+`--params`. Paired differences, mean ± 95 % CI over 5 seeds.
+
+| arm vs ref              | ΔP8            | ΔR8            | Δcells       |
+| ----------------------- | -------------- | -------------- | ------------ |
+| ablation vs fixed       | +0.000 ± 0.000 | +0.000 ± 0.000 | +0.0 ± 0.0   |
+| ablation vs scaled (PR) | -0.004 ± 0.009 | +0.009 ± 0.008 | +11.2 ± 12.5 |
+| scaled (PR) vs fixed    | +0.004 ± 0.009 | -0.009 ± 0.008 | -11.2 ± 12.5 |
+
+Ablation absolute: P8 0.935, R8 0.881, 749.4 cells.
+
+The ablation is bit-identical to the fixed arm on every seed (per-seed
+R8/cells match), so at d = 16 the guard and reach changes have no effect on
+the result. The whole recall loss comes from the refinement disk radius
+(+0.2 d = 3.2 px instead of +2 px).
