@@ -124,11 +124,27 @@ export function seedOriginOf(
   };
 }
 
+const unsigned = (v: number): number => (v === 0 ? 0 : v);
+
+/**
+ * How the tissue moved between the source and the new session, as the run page shows it: the
+ * negated session transform (`SeedReport.transform` = `[rot_deg, dy, dx]`, the correction that
+ * registers the new session onto the source). Tissue that moved down 7 and left 11 px reads
+ * `shift 7, -11 px`; a rotation shows as the negated angle, only when it is not zero. The stored
+ * values (the run file's `alignment`, the engine) are the transform itself.
+ */
+export function shiftLabel(transform: readonly [number, number, number]): string {
+  const [rot, dy, dx] = transform;
+  const turn = rot !== 0 ? ` · ${unsigned(-rot).toFixed(2)}°` : '';
+  return `shift ${unsigned(-dy)}, ${unsigned(-dx)} px${turn}`;
+}
+
 /**
  * The run file's link for a seed or Apply run, once the slow worker placed the cells.
  * `alignment` is the session transform (`dy`, `dx` px, `rot_deg`) registering the new session onto
- * the source (`crates/cala/src/motion/session.rs`): without rotation the cells move by
- * `(-dy, -dx)`, so tissue that moved down 7 and left 11 px reads `dy -7, dx 11`.
+ * the source (`crates/cala/src/motion/session.rs`): a correction, not the tissue's movement.
+ * Without rotation the cells move by `(-dy, -dx)`, so tissue that moved down 7 and left 11 px
+ * is stored as `dy -7, dx 11`; the run page shows the movement (`shiftLabel`).
  */
 export function seedLink(
   origin: SeedOrigin,

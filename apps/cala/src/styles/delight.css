@@ -388,13 +388,6 @@
   }
 }
 
-/* A phone-wide header has no room for the sparkle: the choice made on a wider window holds. */
-@media (max-width: 480px) {
-  .compact-header .cala-fun-toggle {
-    display: none;
-  }
-}
-
 /* Fire colours of the rail's juice and the ribbon's synchronous columns: fixed, like a flame
    (the theme's warm accent is near-black in the light theme). */
 :root {

@@ -10,7 +10,7 @@
  */
 import { createResource, createSignal, For, Show, type JSX } from 'solid-js';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
-import { parseIds, type SeedRequest, type SeedSelect } from '../lib/seed.ts';
+import { parseIds, shiftLabel, type SeedRequest, type SeedSelect } from '../lib/seed.ts';
 import type { SeedReport } from '../workers/slow-types.ts';
 
 /** A result a run can start from. */
@@ -308,7 +308,7 @@ export function SeedRunLine(props: {
                     ? 'not aligned'
                     : r().method === 'failed'
                       ? 'alignment failed'
-                      : `shift ${r().transform[1]}, ${r().transform[2]} px${r().transform[0] !== 0 ? ` · ${r().transform[0].toFixed(2)}°` : ''}`}
+                      : shiftLabel(r().transform)}
                 </span>
               </>
             )}

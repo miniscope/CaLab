@@ -880,3 +880,45 @@ describe('Extract after Discover (a Discover-only run)', () => {
     });
   });
 });
+
+describe('layerIssue', () => {
+  const refused = (p: ReturnType<typeof createParamLayers>): string[] => {
+    try {
+      resolveRunParams(p.requested() as ParamsLayer, { fps: 30, width: 608, height: 608 });
+      return [];
+    } catch (e) {
+      return (JSON.parse(errMsg(e)) as { pointer: string }[]).map((x) => x.pointer);
+    }
+  };
+
+  it('holds half-entered optics at a field to change, and lets a full set through', () => {
+    createRoot((dispose) => {
+      const p = createParamLayers();
+      expect(p.layerIssue(608)).toBeNull();
+      p.set('/optics/sensor_pixel_um', 2);
+      expect(p.layerIssue(608)).toMatchObject({ pointer: '/optics/magnification' });
+      p.set('/optics/magnification', 4);
+      expect(p.layerIssue(608)).toBeNull();
+      dispose();
+    });
+  });
+
+  it('holds a background ring the engine refuses, at the pointer the engine names', () => {
+    createRoot((dispose) => {
+      const p = createParamLayers();
+      p.set('/discover/ring/outer_per_d', 0.5);
+      const issue = p.layerIssue(608);
+      expect(issue?.pointer).toBe('/discover/ring/outer_per_d');
+      expect(refused(p)).toContain(issue?.pointer);
+      p.reset('/discover/ring/outer_per_d');
+      p.set('/discover/margin_px', 4);
+      const margin = p.layerIssue(608);
+      expect(margin?.pointer).toBe('/discover/margin_px');
+      expect(refused(p)).toContain(margin?.pointer);
+      p.reset('/discover/margin_px');
+      expect(p.layerIssue(608)).toBeNull();
+      expect(refused(p)).toEqual([]);
+      dispose();
+    });
+  });
+});
