@@ -496,11 +496,15 @@ describe('params migration', () => {
       { scales: { cell_diameter_px: 16 } },
       { scales: { expected_cell_diameter_um: 24 }, optics: { magnification: 2 } },
       { scales: { expected_cell_diameter_um: null, psf_sigma_px: 2 } },
+      { seed: { from: 'r1', select: 'qc_pass' } },
+      { seed: { from: null } },
     ];
     for (const c of cases)
-      expect(migrateParams(c, 1)).toEqual(JSON.parse(wasmMigrateParams(JSON.stringify(c), 1)));
-    expect(() => migrateParams({}, 3)).toThrow(/newer/);
-    expect(() => wasmMigrateParams('{}', 3)).toThrow(/newer/);
+      for (const v of [1, 2])
+        expect(migrateParams(c, v)).toEqual(JSON.parse(wasmMigrateParams(JSON.stringify(c), v)));
+    expect(migrateParams({ seed: { from: 'r1' } }, 2)).toEqual({ seed: { from: { run: 'r1' } } });
+    expect(() => migrateParams({}, 4)).toThrow(/newer/);
+    expect(() => wasmMigrateParams('{}', 4)).toThrow(/newer/);
     expect(() => migrateParams({ scales: 3 }, 1)).toThrow(/scales/);
   });
 });

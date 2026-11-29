@@ -94,6 +94,11 @@ export interface MultiRunPlan {
 export interface RunProgress {
   /** The run file as just written. */
   run: RunFile;
+  /**
+   * A seeded run, once its results are written: the seed ids it kept and the cell ids of its
+   * results, for the lineage match file (`lib/seed.ts` `seedMatch`).
+   */
+  lineage?: { kept: Uint32Array; final: Uint32Array };
   /** Its folder relative to the project folder. */
   folder: string;
   sink: ResultsSink;
@@ -133,6 +138,8 @@ export interface MultiRunDeps {
   liveError?(): string | null;
   /** The current run is Discover only (`stages.extract` off; absent: never). */
   discoverOnly?(): boolean;
+  /** The current run's links (a seed or Apply run's source) and its results' id space if not its own. */
+  links?(): { links: RunFile['links']; idSpace: string | null; kept: Uint32Array | null };
   version: string;
   now?: () => Date;
 }
@@ -164,6 +171,8 @@ export function createMultiRun(deps: MultiRunDeps) {
         /** The planned run file is on disk (before the first frame). */
         planned: boolean;
         written: Map<number, NonNullable<RunFileSession['written']>>;
+        /** Cell ids of the results written last. */
+        cellIds: Uint32Array | null;
       })
     | null = null;
   /** The last record gathered for the run (reused by later writes of its file). */
@@ -202,7 +211,14 @@ export function createMultiRun(deps: MultiRunDeps) {
   async function openRun(index: number): Promise<void> {
     const p = plan()!;
     const opened = await p.openRun(index);
-    run = { ...opened, index, created: now().toISOString(), planned: false, written: new Map() };
+    run = {
+      ...opened,
+      index,
+      created: now().toISOString(),
+      planned: false,
+      written: new Map(),
+      cellIds: null,
+    };
     lastRecord = null;
     setRoot(opened.sink.root);
   }
@@ -212,7 +228,10 @@ export function createMultiRun(deps: MultiRunDeps) {
     const p = plan()!;
     const r = run!;
     const mine = joint() ? records() : records().filter((x) => x.index === r.index);
+    const linked = deps.links?.();
     return calaRunFile({
+      ...(linked ? { links: linked.links } : {}),
+      ...(linked?.idSpace ? { idSpace: linked.idSpace } : {}),
       id: r.id,
       project: r.project,
       plan: p.planRef?.(r.index) ?? null,
@@ -243,8 +262,14 @@ export function createMultiRun(deps: MultiRunDeps) {
     const doc = runDoc(status, reason);
     await r.sink.writeText(RUN_FILE, fileText('run', doc));
     if (pl?.onProgress) {
+      const kept = deps.links?.().kept ?? null;
       try {
-        await pl.onProgress({ run: doc, folder: r.folder, sink: r.sink });
+        await pl.onProgress({
+          run: doc,
+          folder: r.folder,
+          sink: r.sink,
+          ...(kept && r.cellIds ? { lineage: { kept, final: r.cellIds } } : {}),
+        });
       } catch (err) {
         setProgressError(errMsg(err));
       }
@@ -296,6 +321,7 @@ export function createMultiRun(deps: MultiRunDeps) {
         ? { start: rec.startFrame, end: rec.startFrame + rec.frames }
         : { start: 0, end: base.result.frames };
       const qc = deps.sessionQc ? await deps.sessionQc(range, fps) : base.qc;
+      r.cellIds = base.result.ids.slice();
       // The copy in the export shows its own result as written.
       r.written.set(rec.index, {
         cells: base.result.ids.length,

@@ -312,6 +312,18 @@ fn migration_refuses_newer_and_unknown_versions() {
 }
 
 #[test]
+fn v2_seed_from_string_becomes_an_object() {
+    let p = json!({ "seed": { "from": "2026-11-28_09-14-03_cala", "select": "qc_pass" } });
+    assert_eq!(
+        migrate::v2_to_v3(p).unwrap(),
+        json!({ "seed": { "from": { "run": "2026-11-28_09-14-03_cala" }, "select": "qc_pass" } })
+    );
+    let none = json!({ "seed": { "from": null } });
+    assert_eq!(migrate::v2_to_v3(none.clone()).unwrap(), none);
+    assert_eq!(migrate::v2_to_v3(json!({})).unwrap(), json!({}));
+}
+
+#[test]
 fn every_migration_step_is_below_the_current_version() {
     for (i, m) in migrate::MIGRATIONS.iter().enumerate() {
         assert_eq!(

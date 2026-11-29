@@ -7,6 +7,7 @@ import { LIBRARY_MODE_LABEL } from '../lib/session-run.ts';
 import { isPickerAbort, showPicker, supportsDirectoryPicker } from '../lib/directory-picker.ts';
 import type { ReadDirLike } from '../lib/project-io.ts';
 import type { ProjectResult } from '../lib/project-index.ts';
+import type { SeedPickerSource } from './SeedPicker.tsx';
 import { SavedRuns } from './SavedRuns.tsx';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import type { CellStore } from '../lib/cell-store.ts';
@@ -32,6 +33,8 @@ interface ProjectViewProps {
   onClose: () => void;
   /** Open a saved result in the read-only viewer (View results). */
   onView?: (result: ProjectResult) => void;
+  /** Past results a run can start from (the setup page's seed picker). */
+  seeds?: SeedPickerSource;
   /** Run a one-session project (inside the click: write permission is asked for first). */
   onRun: () => void;
   /** Start the plan of a project of several sessions (inside the click). Resolves false when writing was refused. */
@@ -504,6 +507,7 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
         sessions={p().rows().length}
         stages={stages()}
         onInvalid={onInvalid}
+        seeds={props.seeds}
       />
 
       <Show when={!single()}>

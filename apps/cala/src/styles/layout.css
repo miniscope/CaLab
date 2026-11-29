@@ -2914,3 +2914,77 @@
   border-right: 4px solid transparent;
   border-bottom: 5px solid var(--accent);
 }
+
+/* "Start from footprints of…" (SeedPicker) */
+.cala-seed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+.cala-seed__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: var(--font-size-sm);
+}
+.cala-seed__label {
+  min-width: 5.5em;
+  color: var(--ink-2);
+}
+.cala-seed__row select,
+.cala-seed__row input[type='text'] {
+  flex: 1 1 14em;
+  min-width: 0;
+}
+.cala-seed__seg {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-primary);
+  color: var(--ink-2);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+.cala-seed__seg--on {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: var(--font-weight-semibold);
+}
+.cala-seed__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  font-size: var(--font-size-xs);
+  color: var(--ink-2);
+}
+.cala-seed__bar {
+  flex: 1 1 8em;
+  height: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+.cala-seed__fill {
+  height: 100%;
+  background: var(--stage-discover);
+}
+.cala-seed__count {
+  font-family: var(--font-mono);
+}
+.cala-seed__chip {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+}
+.cala-seed__chip--off {
+  border-color: var(--border-default);
+  color: var(--ink-3);
+}
+.cala-seed__error {
+  margin: 0;
+  color: var(--status-critical);
+  font-size: var(--font-size-sm);
+}

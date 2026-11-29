@@ -18,6 +18,10 @@ export function fakeLib(version: number): PublishedLibrary {
     supportStarts: () => Uint32Array.of(0, 1),
     supportPixels: () => Uint32Array.of(0),
     footprintValues: () => Float32Array.of(1),
+    skirtStarts: () => Uint32Array.of(0, 0),
+    skirtBlocks: () => new Uint32Array(0),
+    skirtValues: () => new Float32Array(0),
+    blockPx: 8,
     toBytes: () => Uint8Array.of(version),
     free: vi.fn(),
   };
@@ -78,6 +82,8 @@ export function stubSlowLoop(over: Partial<SlowLoopLike> = {}): SlowLoopLike {
     observeSettle: vi.fn(() => true),
     settleSkipped: vi.fn(),
     settleStats: vi.fn(() => new Float64Array(0)),
+    seedFrom: vi.fn(() => new Float64Array(12)),
+    touch: vi.fn(),
     free: vi.fn(),
     ...over,
   };

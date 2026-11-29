@@ -250,6 +250,7 @@ mod prune;
 mod refine;
 mod reservoir;
 mod scales;
+pub mod seed;
 mod shard;
 mod solve;
 mod visit;
@@ -1104,5 +1105,7 @@ impl SlowLoop {
     }
 }
 
+#[cfg(test)]
+mod seed_tests;
 #[cfg(test)]
 mod tests;

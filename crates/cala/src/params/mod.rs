@@ -45,7 +45,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the [`CalaParams`] layout. A file whose `params_version`
 /// is older is migrated by [`migrate::migrate`]; a newer one is refused.
-pub const PARAMS_VERSION: u32 = 2;
+pub const PARAMS_VERSION: u32 = 3;
 
 /// The default footprint spread: a footprint appears about 1.6 × as wide
 /// as the cell body (scattering and the optics' blur). A plain physical
@@ -389,14 +389,14 @@ pub struct CropRect {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Seed {
-    /// The past run whose footprints the run starts from. `null`: start from
-    /// an empty library.
+    /// The past result whose footprints the run starts from. `null`: start
+    /// from an empty library.
     #[schemars(
-        title = "Start from run",
+        title = "Start from footprints of",
         extend("x-unit" = "none", "x-level" = "main", "x-widget" = "seed-picker")
     )]
-    pub from: Option<String>,
-    /// Which of that run's cells are taken.
+    pub from: Option<SeedFrom>,
+    /// Which of that result's cells are taken.
     #[schemars(
         title = "Cells taken",
         extend("x-unit" = "none", "x-level" = "main")
@@ -408,6 +408,28 @@ pub struct Seed {
         extend("x-unit" = "none", "x-level" = "main")
     )]
     pub ids: Vec<u32>,
+    /// Apply: trace those cells unchanged through the recording (no
+    /// Discover edits, the source's cell ids). Off: a seeded run, which
+    /// refines them and finds new cells.
+    #[schemars(
+        title = "Apply (cells unchanged)",
+        extend("x-unit" = "none", "x-level" = "main")
+    )]
+    pub apply: bool,
+}
+
+/// Where seed footprints come from: a run of the project and its stream, or
+/// an export file outside it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct SeedFrom {
+    /// The past run's id (`calab-run.json` `run.id`).
+    pub run: Option<String>,
+    /// The stream ref of that run's result.
+    pub stream: Option<String>,
+    /// An export file's name, when the footprints come from a file picked
+    /// outside the project.
+    pub file: Option<String>,
 }
 
 /// Which cells of a seed run are taken.

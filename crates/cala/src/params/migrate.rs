@@ -21,10 +21,30 @@ pub struct Migration {
 }
 
 /// The migration steps of this build, by ascending `from`.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    from: 1,
-    step: v1_to_v2,
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        from: 1,
+        step: v1_to_v2,
+    },
+    Migration {
+        from: 2,
+        step: v2_to_v3,
+    },
+];
+
+/// Version 3 made `seed.from` an object (`{run, stream, file}`): a version
+/// 2 string named the past run, so it becomes `{"run": <it>}`.
+pub fn v2_to_v3(mut v: Value) -> Result<Value, String> {
+    let obj = v.as_object_mut().ok_or("params must be an object")?;
+    let Some(seed) = obj.get_mut("seed") else {
+        return Ok(v);
+    };
+    let seed = seed.as_object_mut().ok_or("seed must be an object")?;
+    if let Some(Value::String(run)) = seed.get("from").cloned() {
+        seed.insert("from".into(), serde_json::json!({ "run": run }));
+    }
+    Ok(v)
+}
 
 /// Version 2 split the physical cell diameter into the cell body and the
 /// footprint spread. A version 1 `scales.expected_cell_diameter_um` was the

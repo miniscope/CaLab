@@ -414,6 +414,33 @@ downloads as `calab-project_<run id>.zip` when it ends (each file is built in me
 with the project file and the index as they were then. A manual Extract after the run writes
 nothing automatically; use Export.
 
+## Seeded runs and Apply
+
+A run can start from the cells of a past run's export instead of an empty library (the params'
+`seed` block; the setup page's **Start from footprints of a past run**):
+
+- **Seeded** (`seed.apply` off): Discover starts with the chosen cells and works as usual: it
+  refines them, may prune or merge them, and finds new cells, whose ids are above the largest
+  seed id. A merge keeps the lower id, so a seed id still in the result is the same cell; those
+  pairs are the lineage match file `identity/m-NNNN.json`.
+- **Apply** (`seed.apply` on, or a plan step of kind `apply`): the cells are traced unchanged
+  (the slow worker makes no visits and the cell set is frozen), with the source's ids, and the
+  run's results share the source's id space. Look-back is off. At the end the library is rebuilt
+  against the run's newest noise map; Extract then solves with it.
+
+The slow worker places the cells with the run's first batch (`SlowLoop.seedFrom`,
+`crates/cala/src/discover/seed.rs`): the batch's mean is registered onto the source's `fov_mean`
+by the session aligner (Joint boundaries), with every translation kept and rounded to whole
+pixels, and a rotation applied only when the data ask for one (then footprints are resampled and
+their skirts dropped). A fit no better than the chance level places the cells without a
+transform and says so. The cells are moved, not the frames, so the run keeps its own
+coordinates. A cell whose centre leaves the frame or the FOV is dropped and counted
+(`cells_offered` vs `cells_kept` in the run file's link).
+
+An export rebuilds its run's final library bit for bit against the same calibration (it carries
+the footprints' skirts from format version 9; `qc_eval --apply-self-check`), so Apply on the
+run's own session gives that run's Extract traces when the front half repeats (Repeatable on).
+
 ## Deferred
 
 - **Repeated Discover** ("Discover again") is not offered. It would replay the

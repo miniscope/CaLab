@@ -47,6 +47,10 @@ export interface CalaRunInput {
   joint: boolean;
   /** The run record gathered now (null: none yet). */
   record: Record<string, unknown> | null;
+  /** What the run links to (a seed or Apply run's source; absent: nothing). */
+  links?: RunFile['links'];
+  /** The cell id space of its results (absent: the run's own; an Apply run: its source's). */
+  idSpace?: string;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -100,7 +104,7 @@ export function calaRunFile(i: CalaRunInput): RunFile {
       fps: { value: s.record.fps, source: fpsSource(s) },
       start_frame: i.joint ? s.record.startFrame : 0,
     })),
-    links: [],
+    links: i.links ? [...i.links] : [],
     config: {
       schema: CALA_PARAMS_SCHEMA_NAME,
       params_version: CALA_PARAMS_VERSION,
@@ -134,7 +138,7 @@ export function calaRunFile(i: CalaRunInput): RunFile {
           r.status === 'written'
             ? `${r.resultsPath === '.' || r.resultsPath === '' ? '' : `${r.resultsPath}/`}${CALA_EXPORT_FILE}`
             : null,
-        id_space: idSpaceOf(CALA_APP, i.id),
+        id_space: i.idSpace ?? idSpaceOf(CALA_APP, i.id),
         cells: s.written?.cells ?? null,
         library_version: s.written?.libraryVersion ?? null,
         frame_range: [start, start + r.frames],

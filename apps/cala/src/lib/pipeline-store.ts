@@ -17,6 +17,7 @@ import {
   repeatableAsked,
   runParamsLayer,
   type BackgroundCap,
+  type ParamsLayer,
 } from './run-params.ts';
 import { createMemo, createSignal, untrack } from 'solid-js';
 import type { CellStore } from './cell-store.ts';
@@ -39,6 +40,7 @@ import { createPlaybackController } from './playback-controller.ts';
 import { RunRecord } from './run-record.ts';
 import { createParamLayers } from './param-layers.ts';
 import { detectScope } from './scope-detect.ts';
+import { seedRequest, type PreparedSeed, type SeedProvider } from './seed.ts';
 import { deleteAt } from '@calab/core';
 import type { RequestSource } from './config-file.ts';
 import { extractAfterDiscover, setExtractAfterDiscover } from './run-stages.ts';
@@ -143,6 +145,8 @@ export function createPipelineStore(
    * use for them; resolves when they are wired (absent: they are never ended).
    */
   workersReady?: () => Promise<void>,
+  /** Seeded and Apply runs: reads the seed's source and sends it to the slow worker. */
+  seeds?: SeedProvider,
 ) {
   const [status, setStatus] = createSignal<PipelineStatus>('idle');
   const [plan, setPlan] = createSignal<PipelinePlan | null>(null);
@@ -171,6 +175,8 @@ export function createPipelineStore(
   const [error, setError] = createSignal<string | null>(null);
   /** Cell discovery (the slow loop) on or off. */
   const [discover, setDiscoverSignal] = createSignal(true);
+  /** The current run's seed (null: it starts from an empty library). */
+  const [seedRun, setSeedRun] = createSignal<PreparedSeed | null>(null);
   const [residual, setResidualSignal] = createSignal(false);
   /**
    * Look-back (and its Final settle) on for the next Discover start (the setting), and on in the
@@ -598,8 +604,6 @@ export function createPipelineStore(
       const rec = read ? await read : null;
       if (gen !== generation) return;
       const seed = flatStore.seed(rec);
-      // Look-back (on by default for recordings): from this start on, if the recording allows it.
-      const lb = lookback() && discover() && lookbackFeed?.begin(session) === true;
       const live = flat.identity?.()?.live === true;
       // The microscope this session's recording names (the lowest settings layer, `detected:<id>`).
       const id = flat.identity?.();
@@ -615,7 +619,25 @@ export function createPipelineStore(
         ),
       );
       // The layers under this start's settings: the caller's, then the project's, preset, file, edits.
-      const baseLayer = mergeLayers(options.paramsLayer ?? {}, params.requested());
+      let baseLayer = mergeLayers(options.paramsLayer ?? {}, params.requested());
+      // A seeded or Apply run (`seed.from`): its source is read now, before anything starts.
+      const seedAsk = live ? null : seedRequest(baseLayer as Record<string, unknown>);
+      let seedPlan: PreparedSeed | null = null;
+      if (seedAsk) {
+        if (!seeds) throw new Error('Seed footprints cannot be read here.');
+        seedPlan = await seeds.prepare(seedAsk);
+        if (gen !== generation) return;
+        // The seed's expected cell diameter, unless one was asked for.
+        const sc = (baseLayer as { scales?: Record<string, unknown> }).scales ?? {};
+        const d = seedPlan.origin.cellDiameterPx;
+        if (d !== null && sc.cell_diameter_px == null && sc.cell_body_diameter_um == null)
+          baseLayer = mergeLayers(baseLayer, { scales: { cell_diameter_px: d } } as ParamsLayer);
+      }
+      setSeedRun(seedPlan);
+      const applyRun = seedPlan?.request.apply === true;
+      // Look-back (on by default for recordings): from this start on, if the recording allows it.
+      // An Apply run changes no cell, so it has none.
+      const lb = lookback() && discover() && !applyRun && lookbackFeed?.begin(session) === true;
       const rep = repeatableAsked(baseLayer, repeatableDebug) && !live;
       setRepeatableRun(rep);
       const runPlan = factorRunPlan({
@@ -685,11 +707,13 @@ export function createPipelineStore(
         lookbackFeed!.cap?.(settleCap());
         tellSettlePace();
       }
+      // The slow worker places the seed with the run's first batch (it reads the frames then).
+      if (seedPlan) seeds!.send(session, seedPlan.wire);
       const p = await client.startPipeline(
         { ...options, paramsLayer, flatField: useFlat },
         {
           session,
-          discover: discover(),
+          discover: discover() || seedPlan !== null,
           ...normalizeRunCells({
             lookback: lb,
             // Background settle may run whenever look-back does (below Max, `SlowRunner`).
@@ -837,6 +861,8 @@ export function createPipelineStore(
   }
 
   return {
+    /** The current run's seed: its source and what was asked (null: none). */
+    seedRun,
     status,
     discover,
     setDiscover,

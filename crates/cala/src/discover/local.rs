@@ -301,6 +301,34 @@ impl Cell {
         })
     }
 
+    /// Slot `slot` of a built library as a working-set cell: its exact
+    /// support, unfiltered and filtered columns, moat and skirt.
+    pub fn from_library(lib: &crate::trace::Library, slot: usize, dims: Dims, born: u64) -> Cell {
+        let (center, radius) = lib.support(slot);
+        let (pix, raw) = lib.unfiltered(slot);
+        let (_, filt) = lib.filtered(slot);
+        let (low_blk, low) = lib.lowpass(slot);
+        let (skirt_blk, skirt) = lib.skirt(slot);
+        let bbox = Rect::around(center.0, center.1, radius, dims);
+        debug_assert!(pix.iter().all(|&g| bbox
+            .local(g as usize / dims.width, g as usize % dims.width)
+            .is_some()));
+        Cell {
+            id: lib.ids()[slot],
+            center,
+            radius,
+            bbox,
+            pix: pix.to_vec(),
+            raw: raw.to_vec(),
+            filt: filt.to_vec(),
+            low_blk: low_blk.to_vec(),
+            low: low.to_vec(),
+            skirt_blk: skirt_blk.to_vec(),
+            skirt: skirt.to_vec(),
+            born,
+        }
+    }
+
     /// The cell's filtered column at the global pixel `g`: `filt` on the
     /// support, `−low` of its block off it (0 beyond the moat).
     pub fn column_at(&self, g: u32, width: usize, block: usize) -> f32 {

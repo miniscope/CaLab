@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use wasm_bindgen::prelude::*;
 
+use super::seed::{align, place, AlignMethod, ExportFootprints, Placement};
 use super::{
     EditScope, HeldOutRecord, LookBack, LookbackNext, LookbackOutcome, SettleSched, SlowLoop,
     VisitJob, VisitResult, VisitRunner, VisitSchedule, VISIT_HOLD_FLOOR_RATIO,
@@ -85,6 +86,141 @@ struct LbCounts {
     /// The look-back floor (`setLookbackFloor`), for a settle enabled later.
     floor: usize,
 }
+
+/// The footprints of a past run's export, for `SlowLoop.seedFrom` (see the
+/// Rust `discover::seed` module): the export's arrays, its skirts (format
+/// version 9; absent in older exports) and its `fov_mean`, the reference the
+/// new session is registered onto.
+#[wasm_bindgen(js_name = SeedSource)]
+pub struct JsSeedSource {
+    width: usize,
+    height: usize,
+    ids: Vec<u32>,
+    starts: Vec<u32>,
+    pixels: Vec<u32>,
+    values: Vec<f32>,
+    centers: Vec<f32>,
+    radii: Vec<f32>,
+    skirt_starts: Vec<u32>,
+    skirt_blocks: Vec<u32>,
+    skirt_values: Vec<f32>,
+    skirt_block_px: usize,
+    reference: Vec<f32>,
+    /// Crop origin `(y, x)` of the past run.
+    origin: (f32, f32),
+}
+
+#[wasm_bindgen(js_class = SeedSource)]
+impl JsSeedSource {
+    /// The export's `fov_shape` (as width, height), `cell_ids`, CSR
+    /// footprints (`footprint_starts`, `_pixels`, `_values`),
+    /// `centroids_yx` and `radii_px`.
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        width: u32,
+        height: u32,
+        ids: Vec<u32>,
+        starts: Vec<u32>,
+        pixels: Vec<u32>,
+        values: Vec<f32>,
+        centers: Vec<f32>,
+        radii: Vec<f32>,
+    ) -> Result<JsSeedSource, JsError> {
+        init_panic_hook();
+        let s = JsSeedSource {
+            width: width as usize,
+            height: height as usize,
+            ids,
+            starts,
+            pixels,
+            values,
+            centers,
+            radii,
+            skirt_starts: Vec::new(),
+            skirt_blocks: Vec::new(),
+            skirt_values: Vec::new(),
+            skirt_block_px: 0,
+            reference: Vec::new(),
+            origin: (0.0, 0.0),
+        };
+        s.arrays().validate().map_err(|e| js_err("SeedSource", e))?;
+        Ok(s)
+    }
+
+    /// The export's skirts (`footprint_skirt_starts`, `_blocks`, `_values`,
+    /// `_block_px`).
+    #[wasm_bindgen(js_name = setSkirts)]
+    pub fn set_skirts(
+        &mut self,
+        starts: Vec<u32>,
+        blocks: Vec<u32>,
+        values: Vec<f32>,
+        block_px: u32,
+    ) -> Result<(), JsError> {
+        let old = (
+            std::mem::replace(&mut self.skirt_starts, starts),
+            std::mem::replace(&mut self.skirt_blocks, blocks),
+            std::mem::replace(&mut self.skirt_values, values),
+            std::mem::replace(&mut self.skirt_block_px, block_px as usize),
+        );
+        if let Err(e) = self.arrays().validate() {
+            (
+                self.skirt_starts,
+                self.skirt_blocks,
+                self.skirt_values,
+                self.skirt_block_px,
+            ) = old;
+            return Err(js_err("SeedSource.setSkirts", e));
+        }
+        Ok(())
+    }
+
+    /// The image the new session is registered onto (the export's
+    /// `fov_mean`, `height x width`; NaN where it had no data).
+    #[wasm_bindgen(js_name = setReference)]
+    pub fn set_reference(&mut self, image: Vec<f32>) -> Result<(), JsError> {
+        if image.len() != self.width * self.height {
+            return Err(JsError::new("SeedSource.setReference: image size"));
+        }
+        self.reference = image;
+        Ok(())
+    }
+
+    /// The past run's crop origin `(y, x)` in its uncropped frame.
+    #[wasm_bindgen(js_name = setOrigin)]
+    pub fn set_origin(&mut self, y: f32, x: f32) {
+        self.origin = (y, x);
+    }
+
+    /// Cells in the source.
+    #[wasm_bindgen(getter, js_name = cellCount)]
+    pub fn cell_count(&self) -> u32 {
+        self.ids.len() as u32
+    }
+}
+
+impl JsSeedSource {
+    fn arrays(&self) -> ExportFootprints<'_> {
+        ExportFootprints {
+            width: self.width,
+            height: self.height,
+            ids: &self.ids,
+            starts: &self.starts,
+            pixels: &self.pixels,
+            values: &self.values,
+            centers: &self.centers,
+            radii: &self.radii,
+            skirt_starts: &self.skirt_starts,
+            skirt_blocks: &self.skirt_blocks,
+            skirt_values: &self.skirt_values,
+            skirt_block_px: self.skirt_block_px,
+        }
+    }
+}
+
+/// Values before the kept ids in `SlowLoop.seedFrom`'s answer.
+const SEED_REPORT_HEAD: usize = 12;
 
 #[wasm_bindgen(js_class = SlowLoop)]
 impl JsSlowLoop {
@@ -623,6 +759,116 @@ impl JsSlowLoop {
             .add_reviewed(&fps)
             .map_err(|e| js_err("addReviewed", e))?;
         Ok(added as u32)
+    }
+
+    /// Start from the cells of a past run (`source`): those listed in `keep`
+    /// (empty: every cell), moved into this run's frame and added as they
+    /// are, ids kept (new cells get ids above them). `moving` holds this
+    /// run's first preprocessed frames (whole frames): their mean is
+    /// registered onto the source's reference (none, or no frames: no
+    /// transform). `origin` is this run's crop origin `(y, x)`. Call it
+    /// before the first `observe`; the cells are published with the next
+    /// commit. Returns `[method (0 shift, 1 rotation, 2 failed, 3 none),
+    /// applied rotation°, dy, dx, fitted rotation°, dy, dx, ncc, chance ncc,
+    /// cells offered, cells kept, cells dropped, kept id...]`.
+    #[wasm_bindgen(js_name = seedFrom)]
+    pub fn seed_from(
+        &mut self,
+        source: &JsSeedSource,
+        keep: &[u32],
+        moving: &[f32],
+        origin_y: f32,
+        origin_x: f32,
+    ) -> Result<Vec<f64>, JsError> {
+        let dims = self.inner.dims();
+        let (h, w) = (dims.height, dims.width);
+        let px = h * w;
+        let src = source.arrays();
+        let aligned = if source.reference.is_empty() || moving.is_empty() {
+            None
+        } else {
+            if source.width != w || source.height != h {
+                return Err(JsError::new(
+                    "seedFrom: the source frame differs from this run's; a crop is needed",
+                ));
+            }
+            if !moving.len().is_multiple_of(px) {
+                return Err(JsError::new("seedFrom: frame sizes"));
+            }
+            let mean = crate::motion::session::frames_mean(moving, px);
+            Some(
+                align(&source.reference, &mean, h, w, self.inner.fov_mask())
+                    .map_err(|e| js_err("seedFrom", e))?,
+            )
+        };
+        let mut at = Placement::identity(dims);
+        at.source_origin = source.origin;
+        at.origin = (origin_y, origin_x);
+        if let Some(a) = aligned {
+            at.transform = a.transform;
+        }
+        let keep_set: std::collections::HashSet<u32> = keep.iter().copied().collect();
+        let offered = if keep.is_empty() {
+            src.len()
+        } else {
+            src.ids.iter().filter(|i| keep_set.contains(i)).count()
+        };
+        let placed = place(
+            &src,
+            |id| keep.is_empty() || keep_set.contains(&id),
+            &at,
+            dims,
+            self.inner.fov_mask(),
+            self.inner.moat_block_px(),
+        )
+        .map_err(|e| js_err("seedFrom", e))?;
+        let kept = self
+            .inner
+            .seed_placed(&placed.cells)
+            .map_err(|e| js_err("seedFrom", e))?;
+        let (method, t, f, ncc, chance) = match aligned {
+            Some(a) => (
+                f64::from(a.method.code()),
+                a.transform,
+                a.fitted,
+                a.ncc,
+                a.chance_ncc,
+            ),
+            None => (
+                3.0,
+                crate::motion::SessionTransform::IDENTITY,
+                crate::motion::SessionTransform::IDENTITY,
+                f32::NAN,
+                f32::NAN,
+            ),
+        };
+        debug_assert!(AlignMethod::Failed.code() == 2);
+        let mut out = Vec::with_capacity(SEED_REPORT_HEAD + kept.len());
+        out.push(method);
+        out.extend(
+            [
+                t.rotation_deg,
+                t.dy,
+                t.dx,
+                f.rotation_deg,
+                f.dy,
+                f.dx,
+                ncc,
+                chance,
+            ]
+            .map(f64::from),
+        );
+        out.extend([offered, kept.len(), placed.dropped.len()].map(|v| v as f64));
+        out.extend(kept.iter().map(|&id| id as f64));
+        debug_assert_eq!(out.len(), SEED_REPORT_HEAD + kept.len());
+        Ok(out)
+    }
+
+    /// Publish the cells again at the next commit, edited or not (an Apply
+    /// run, before `finalize`: its library is rebuilt against the newest
+    /// noise map).
+    pub fn touch(&mut self) {
+        self.inner.touch();
     }
 
     /// Counters: visits, proposals, adds, rejects, merges, merge tests,

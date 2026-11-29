@@ -22,6 +22,7 @@ import {
   type ProjectParams,
 } from './RunSettings.tsx';
 import { SpeedControl } from './SpeedControl.tsx';
+import { SeedPicker, type SeedPickerSource } from './SeedPicker.tsx';
 
 export interface SetupSettingsProps {
   pipeline: PipelineStore;
@@ -40,6 +41,8 @@ export interface SetupSettingsProps {
   stages: StagePlan;
   /** A field starts or stops holding text that is not a valid value. */
   onInvalid?: (pointer: string, message: string | null) => void;
+  /** Past results a run can start from (absent: no seed picker). */
+  seeds?: SeedPickerSource;
 }
 
 const FIELDS = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f]));
@@ -132,7 +135,11 @@ export function SetupSettings(props: SetupSettingsProps): JSX.Element {
       >
         {form('advanced', 'params-advanced-form')}
       </SettingsSection>
-      <SheetSlot id="seed" title="Start from footprints of a past run" />
+      <SheetSlot id="seed" title="Start from footprints of a past run">
+        {props.seeds && !props.live ? (
+          <SeedPicker pipeline={props.pipeline} source={props.seeds} />
+        ) : undefined}
+      </SheetSlot>
       <SheetSlot id="crop" title="Crop region" />
     </section>
   );

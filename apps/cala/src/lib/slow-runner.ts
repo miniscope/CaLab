@@ -83,11 +83,12 @@ import type {
   SlowInit,
   SlowReviewed,
   SlowStatus,
+  SeedWire,
   SlowToFast,
   SlowToMain,
   VisitToOwner,
 } from '../workers/slow-types.ts';
-import { libraryViewTransferables, visitRateCounters } from '../workers/slow-types.ts';
+import { libraryViewTransferables, seedReport, visitRateCounters } from '../workers/slow-types.ts';
 import { APPLY_LAG_BATCHES, ApplyBarrier } from './apply-barrier.ts';
 import { DetLog, fnvBytes } from './detlog.ts';
 import { errMsg } from './errors.ts';
@@ -129,6 +130,10 @@ export interface PublishedLibrary {
   supportStarts(): Uint32Array;
   supportPixels(): Uint32Array;
   footprintValues(): Float32Array;
+  skirtStarts(): Uint32Array;
+  skirtBlocks(): Uint32Array;
+  skirtValues(): Float32Array;
+  readonly blockPx: number;
   toBytes(): Uint8Array;
   free(): void;
 }
@@ -217,6 +222,24 @@ export interface SlowLoopLike {
   settleSkipped(frames: number): void;
   /** `[taken, fit, heldOut, dropped]`. */
   settleStats(): Float64Array;
+  /**
+   * Start from a past run's cells (`SeedSource`): `keep` (empty: all), aligned with the mean of
+   * `moving` (this run's first frames), this run's crop origin; `seedReport` reads the answer.
+   */
+  seedFrom(
+    source: SeedSourceLike,
+    keep: Uint32Array,
+    moving: Float32Array,
+    originY: number,
+    originX: number,
+  ): Float64Array | number[];
+  /** Publish the cells again at the next commit, edited or not (an Apply run's last library). */
+  touch(): void;
+  free(): void;
+}
+
+/** The WASM `SeedSource` as the runner holds it (built by `SlowRunnerDeps.seedSource`). */
+export interface SeedSourceLike {
   free(): void;
 }
 
@@ -259,6 +282,8 @@ export function buildSlowLoop<T>(ctor: SlowLoopCtor<T>, init: SlowInit): T {
 /** What a `SlowRunner` needs from its environment (workers, clocks, timers). */
 export interface SlowRunnerDeps {
   create(init: SlowInit): SlowLoopLike;
+  /** The seed's arrays as a `SeedSource` (absent: a seeded run fails). */
+  seedSource?(seed: SeedWire): SeedSourceLike;
   toFast: PortLike<SlowToFast>;
   toMain: PortLike<SlowToMain>;
   /** Ports to the visit workers (none: visit tiles here). */
@@ -336,6 +361,12 @@ export class SlowRunner {
   private session = -1;
   private loop: SlowLoopLike | null = null;
   private init: SlowInit | null = null;
+  /** The seed of a run (`setSeed`), until that run's first batch places it. */
+  private seed: { session: number; wire: SeedWire } | null = null;
+  /** This run places `seed` with its first batch. */
+  private seedDue = false;
+  /** An Apply run: the seeded cells are traced unchanged (no visits, no edits). */
+  private applyRun = false;
   private frame = 0;
   private consumed = 0;
   private observed = 0;
@@ -905,6 +936,8 @@ export class SlowRunner {
       this.flushDetlog();
       this.session = msg.session;
       this.takeSeq = 0;
+      this.seedDue = false;
+      this.applyRun = false;
       // (An init replaces a visit worker's state too.)
       if (msg.type === 'reset')
         for (const v of this.visits) v.postMessage({ type: 'reset', session: msg.session });
@@ -929,6 +962,9 @@ export class SlowRunner {
           ...(run.repeatable ? { repeatable: true } : {}),
         };
         this.loop = this.clock.span('setup', () => this.deps.create(this.init!));
+        this.seedDue = this.seed?.session === msg.session;
+        this.applyRun = this.seedDue && this.seed!.wire.apply;
+        if (this.seed && this.seed.session < msg.session) this.seed = null;
         // The Discover visit rate's schedule (`fixed` or `auto`; `discover/visitrate.rs`) sets
         // the cap on ordinary visits in Discover's edit scope (the Final settle and Refine runs
         // are not held); without one, no cap.
@@ -959,6 +995,48 @@ export class SlowRunner {
     } catch (err) {
       this.fail(err);
     }
+  }
+
+  /**
+   * The seed of `session`'s run, from the main thread (before its init): placed with the run's
+   * first batch (`SlowLoop.seedFrom`), reported to the main thread (`seeded`).
+   */
+  setSeed(session: number, wire: SeedWire): void {
+    if (session < this.session) return;
+    this.seed = { session, wire };
+  }
+
+  /** Place the run's seed with its first batch, before that batch is observed. */
+  private placeSeed(loop: SlowLoopLike, msg: Extract<FastToSlow, { type: 'frames' }>): void {
+    this.seedDue = false;
+    const seed = this.seed;
+    this.seed = null;
+    if (!seed || seed.session !== msg.session) return;
+    const make = this.deps.seedSource;
+    if (!make) throw new Error('This worker cannot read seed footprints.');
+    const w = seed.wire;
+    const src = make(w);
+    let out: Float64Array | number[];
+    try {
+      const px = this.init!.width * this.init!.height;
+      out = loop.seedFrom(
+        src,
+        w.keep,
+        msg.frames.subarray(0, msg.count * px),
+        w.origin[0],
+        w.origin[1],
+      );
+    } finally {
+      src.free();
+    }
+    // An Apply run keeps its cells as they are: nothing may prune, merge or add.
+    if (w.apply) loop.setEditScope('refine');
+    this.deps.toMain.postMessage({
+      type: 'seeded',
+      session: this.session,
+      report: seedReport(out, w.apply, msg.start),
+    });
+    this.publish(loop.finalize());
   }
 
   /** What a history review found, from the main thread. */
@@ -1110,6 +1188,7 @@ export class SlowRunner {
     };
     beginLive();
     try {
+      if (loop && init && this.seedDue) this.placeSeed(loop, msg);
       if (loop && init) {
         this.det?.row(
           'batch',
@@ -1150,6 +1229,8 @@ export class SlowRunner {
           observed++;
           this.observed++;
           this.frame = msg.start + i + 1;
+          // An Apply run makes no visits.
+          if (this.applyRun) continue;
           if (this.parallel) {
             // The Final settle only (scope `refine`): Discover keeps its timing (it drops batches instead).
             if (this.scope !== 'all' && i + 1 < msg.count && this.busy.some((b) => b)) {
@@ -1182,7 +1263,7 @@ export class SlowRunner {
           }
           this.applyDue(loop, until);
         }
-        if (this.parallel) {
+        if (this.parallel && !this.applyRun) {
           const s = this.now();
           this.housekeep();
           maxStep = this.now() - s;
@@ -1819,6 +1900,8 @@ export class SlowRunner {
     const loop = this.loop;
     if (!loop || this.final) return;
     this.final = true;
+    // An Apply run's cells never changed: its last library is rebuilt against the newest noise map.
+    if (this.applyRun) loop.touch();
     this.clock.span('publish', () => this.publish(loop.finalize()));
     this.det?.row('final', this.detAt);
     this.status(0, 0);
@@ -1877,6 +1960,12 @@ export class SlowRunner {
           starts: lib.supportStarts(),
           pixels: lib.supportPixels(),
           values: lib.footprintValues(),
+          skirt: {
+            starts: lib.skirtStarts(),
+            blocks: lib.skirtBlocks(),
+            values: lib.skirtValues(),
+            blockPx: lib.blockPx,
+          },
         };
         this.deps.toMain.postMessage(
           { type: 'library', session: this.session, library, bytes: mainBytes },

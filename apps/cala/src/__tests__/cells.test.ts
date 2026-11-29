@@ -600,6 +600,10 @@ function fakeLib(version: number, ids: number[]): PublishedLibrary & { freed: bo
     supportStarts: () => Uint32Array.from(ids.map((_, i) => i).concat(ids.length)),
     supportPixels: () => Uint32Array.from(ids.map((_, i) => i)),
     footprintValues: () => new Float32Array(ids.length).fill(1),
+    skirtStarts: () => new Uint32Array(ids.length + 1),
+    skirtBlocks: () => new Uint32Array(0),
+    skirtValues: () => new Float32Array(0),
+    blockPx: 8,
     toBytes: () => Uint8Array.of(version),
     free() {
       lib.freed = true;

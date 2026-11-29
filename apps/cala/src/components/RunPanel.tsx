@@ -1,4 +1,5 @@
 import { createEffect, createSignal, on, Show, type JSX } from 'solid-js';
+import { SeedRunLine } from './SeedPicker.tsx';
 import { Icon } from '@calab/ui';
 import { formatClock, formatElapsed } from '@calab/ui/chart';
 import type { CellStore } from '../lib/cell-store.ts';
@@ -327,6 +328,7 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
         live={props.live}
         onChangeSettings={props.onChangeSettings}
       />
+      <SeedRunLine pipeline={s()} report={() => c().seedReport()} />
 
       {/* ---- 2. Progress: the steps, the convergence, speed and workers ---- */}
       <section class="cala-run__section" aria-labelledby="run-progress" data-testid="run-progress">
