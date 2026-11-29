@@ -1,8 +1,8 @@
 /**
  * Display colour schemes of the cell overlay besides the QC modes (`qc-colors.ts`): every cell
  * its own colour by ID (Rainbow, Neon, Candy), and Live activity, where each footprint pixel
- * lights up by what its cell adds to that pixel, on the image's own fixed display range, then
- * fades (`activity.ts`). Overlay colours only: the image under it, its display range and every
+ * lights up by what its cell adds to that pixel, on the Bg-removed image's fixed display range,
+ * then fades (`activity.ts`). Overlay colours only: the image under it, its display range and every
  * result stay as they are. Pure, unit-tested.
  */
 import type { Rgb } from './cell-overlay.ts';
@@ -20,7 +20,7 @@ export interface FunModeInfo {
 export const FUN_MODES: Record<FunMode, FunModeInfo> = {
   activity: {
     label: 'Live activity',
-    note: 'each footprint lights up by what its cell adds to the image, on the image’s display range, then fades; updates twice a second',
+    note: 'each footprint lights up by what its cell adds to the image, on the Bg-removed view’s display range in every view, then fades; updates twice a second',
     playful: false,
   },
   rainbow: { label: 'Rainbow by ID', note: 'every cell its own hue', playful: true },
@@ -88,9 +88,21 @@ export const ACTIVITY_ALPHA = 0.8;
 export const activityAlpha = (t: number): number => ACTIVITY_ALPHA * Math.min(1, Math.max(0, t));
 
 /**
+ * The view whose held display range sets Live activity's scale, whatever view is shown: the
+ * Bg-removed image, which is in the forward model's units, so a flash looks the same in every
+ * view.
+ */
+export const ACTIVITY_RANGE_VIEW = 'output';
+
+/** Live activity's display range: `rangeOf(ACTIVITY_RANGE_VIEW)`, never the shown view's. */
+export const activityRange = (
+  rangeOf: (view: string) => DisplayRange | null,
+): DisplayRange | null => rangeOf(ACTIVITY_RANGE_VIEW);
+
+/**
  * Live activity level of a cell at its footprint's peak pixel: what the cell adds there (trace
- * value × footprint peak, the forward model's image units) over the span of the image's
- * display range, i.e. the share of black-to-white that the cell's light moves that pixel. 0
+ * value × footprint peak, the forward model's image units) over the span of the Bg-removed
+ * view's display range (`activityRange`), i.e. the share of black-to-white that the cell's light moves that pixel. 0
  * for a negative amplitude or no range. Not clamped: a pixel's level is this times its share
  * of the peak, clamped to 1 where it is drawn.
  */

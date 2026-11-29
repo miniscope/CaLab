@@ -73,9 +73,11 @@ import { pageChoir } from '../lib/choir.ts';
 import { delight } from '../lib/delight.ts';
 import { NeuronSketch } from './NeuronSketch.tsx';
 import {
+  ACTIVITY_RANGE_VIEW,
   activityAlpha,
   activityColor,
   activityPeakLevel,
+  activityRange,
   candyColor,
   FUN_MODES,
   funKey,
@@ -313,14 +315,14 @@ function ColorLegend(props: { cells: CellStore; mode: Scheme; residual: boolean 
         unknown
       </Show>
       <Show when={props.mode === 'activity'}>
-        <span title="What each cell adds to a pixel (trace × footprint), on the image's display range: 0 adds nothing, the right end adds the range's full black-to-white span.">
-          light the cell adds: 0
+        <span title="What each cell adds to a pixel (trace × footprint), on the Bg-removed view's display range whatever view is shown: 0 adds nothing, the right end adds that range's full black-to-white span.">
+          added light: 0
         </span>
         <span
           class="cala-legend__ramp"
           style={{ background: `linear-gradient(90deg, ${funKey('activity').join(',')})` }}
         />
-        image's full range
+        Bg-removed range
       </Show>
       <Show when={props.mode === 'rainbow' || props.mode === 'neon' || props.mode === 'candy'}>
         <For each={funKey(props.mode as FunMode)}>
@@ -520,6 +522,18 @@ export function FovPanel(props: {
     if (zoomed()) drawMinimap();
   });
 
+  // Live activity's scale is the Bg-removed range: fit it from that view's batch images while
+  // another view is shown too (an observation of a held range only feeds Refit's recent window).
+  let fittedActivity: PreviewImage | null = null;
+  createEffect(() => {
+    const h = held[ACTIVITY_RANGE_VIEW];
+    if (!h || view() === ACTIVITY_RANGE_VIEW) return;
+    const fit = src.fitImage?.(ACTIVITY_RANGE_VIEW) ?? src.image(ACTIVITY_RANGE_VIEW);
+    if (!fit || fit === fittedActivity) return;
+    fittedActivity = fit;
+    h.observe(fit.data);
+  });
+
   function drawMinimap(): void {
     const ctx = minimap?.getContext('2d');
     if (!ctx || video.width === 0) return;
@@ -575,8 +589,8 @@ export function FovPanel(props: {
     const synthwave = document.documentElement.getAttribute('data-theme') === 'synthwave';
     if (sc === 'activity') {
       activity.version();
-      // The shown view's held range: Refit, a typed range or a view switch redraws the cells.
-      const range = held[view()]?.range() ?? null;
+      // The Bg-removed view's held range in every view: its Refit or a typed range redraws the cells.
+      const range = activityRange((v) => held[v]?.range() ?? null);
       const g = props.cells.geometry();
       const slots = slotOf();
       const level = (id: number) =>

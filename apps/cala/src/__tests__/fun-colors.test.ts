@@ -4,6 +4,7 @@ import {
   activityAlpha,
   activityColor,
   activityPeakLevel,
+  activityRange,
   candyColor,
   FUN_MODES,
   hsl,
@@ -122,6 +123,34 @@ describe('overlay glow', () => {
     const rgba = renderOverlay(g, { ...style, selected: 3, glow: true });
     expect(rgba[(3 * 9 + 3) * 4]).toBe(255);
     expect(rgba[(4 * 9 + 1) * 4 + 3]).toBe(0);
+  });
+});
+
+describe('live activity scale', () => {
+  it('switching views does not change the level: the Bg-removed range sets it', () => {
+    const ranges: Record<string, { lo: number; hi: number } | null> = {
+      raw: { lo: 400, hi: 2400 },
+      corrected: { lo: 300, hi: 2000 },
+      residual: { lo: -3, hi: 3 },
+      output: { lo: 0, hi: 26 },
+    };
+    const asked: string[] = [];
+    const rangeOf = (v: string) => {
+      asked.push(v);
+      return ranges[v] ?? null;
+    };
+    const levels = Object.keys(ranges).map(() => activityPeakLevel(13, 1, activityRange(rangeOf)));
+    expect(new Set(levels).size).toBe(1);
+    expect(levels[0]).toBeCloseTo(0.5);
+    expect(new Set(asked)).toEqual(new Set(['output']));
+    // Not fitted yet: nothing lit.
+    expect(
+      activityPeakLevel(
+        13,
+        1,
+        activityRange(() => null),
+      ),
+    ).toBe(0);
   });
 });
 
