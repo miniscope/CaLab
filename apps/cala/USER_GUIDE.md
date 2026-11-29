@@ -208,9 +208,10 @@ inside Discover.
   in the top right shows where you are; click it to jump. Click a cell to select it.
 - **Scale bar**: a bar of a round length (for example 100 µm) over the image, above the zoom
   bar, in every view (video, footprints, contours); it spans about 10 to 20% of the width in
-  view and follows the zoom. The µm per pixel comes from the **Microscope** settings (a preset
-  or your own optics); with none set, the bar is in pixels and says "µm per pixel not set"
-  rather than guessing. It is drawn over the image and does not change it.
+  view and follows the zoom. The µm per pixel comes from the **Microscope** settings (a preset,
+  the microscope the recording names, or your own optics); when none of them gives it, the
+  Miniscope V4 is assumed and the bar says so ("100 µm (assumed V4)"). Only a footprint set in
+  pixels without optics leaves the bar in pixels, saying "µm per pixel not set". It is drawn over the image and does not change it.
 
 **Setup page.** Opening a folder (one recording or an animal's sessions) or connecting
 to a live stream does not start a run. It shows the **setup page**: the sessions (one or

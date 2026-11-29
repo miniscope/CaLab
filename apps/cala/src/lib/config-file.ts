@@ -151,9 +151,12 @@ function paramsOf(
     case 'calab-run': {
       // What the run asked for, without the values its recording named (pinnable as derived).
       const config = isObject(file.config) ? file.config : {};
-      let params = config.requested ?? {};
-      if (isObject(params))
-        for (const ptr of detectedPointers(file)) params = deleteAt(params, ptr);
+      let params: unknown = config.requested ?? {};
+      if (isObject(params)) {
+        let kept: Record<string, unknown> = params;
+        for (const ptr of detectedPointers(file)) kept = deleteAt(kept, ptr);
+        params = kept;
+      }
       return { params, kind: 'run', version: config.params_version };
     }
     case undefined: {
