@@ -40,6 +40,7 @@ import type { PipelineOptions, PipelinePhase, PipelinePlan } from './pipeline-pl
 import { createPlaybackController } from './playback-controller.ts';
 import { RunRecord } from './run-record.ts';
 import { createParamLayers } from './param-layers.ts';
+import { schemaDefaults } from '../params/schema.ts';
 import { detectScope } from './scope-detect.ts';
 import { seedRequest, type PreparedSeed, type SeedProvider } from './seed.ts';
 import { deleteAt } from '@calab/core';
@@ -56,7 +57,7 @@ import {
   SETTLE,
 } from './settle.ts';
 import { createBgSettleControl } from './bg-settle-store.ts';
-import { createSpeedControl } from './speed-control-store.ts';
+import { createSpeedControl, SPEED_PARAM_KEYS, type SpeedParams } from './speed-control-store.ts';
 import { createWorkReadout } from './work-readout-store.ts';
 import { visitRateCap, visitRateMode } from './visit-rate.ts';
 
@@ -233,18 +234,28 @@ export function createPipelineStore(
    * The params the user asked for in the pre-run sheet or a config file. The fields with a
    * setting of their own here write through to it.
    */
-  const params = createParamLayers({
-    '/lookback/enabled': { get: () => lookback(), set: (v) => setLookback(v === true) },
-    '/settle/final/level': {
-      get: () => finalSettleLevelSig(),
-      set: (v) => setFinalSettleLevelSig(finalSettleLevel(v)),
+  const params = createParamLayers(
+    {
+      '/lookback/enabled': { get: () => lookback(), set: (v) => setLookback(v === true) },
+      '/settle/final/level': {
+        get: () => finalSettleLevelSig(),
+        set: (v) => setFinalSettleLevelSig(finalSettleLevel(v)),
+      },
+      '/stages/find_new_cells': { get: () => discover(), set: (v) => setDiscover(v === true) },
+      '/stages/extract': {
+        get: () => extractAfterDiscover(),
+        set: (v) => setExtractAfterDiscover(v === true),
+      },
+      // The Speed block (`speed`, created below; the bindings are read only after the store is).
+      ...Object.fromEntries(
+        SPEED_PARAM_KEYS.map((k) => [
+          `/compute/speed/${k}`,
+          { get: () => speed.speedParams()[k], set: (v: unknown) => speed.setSpeedParam(k, v) },
+        ]),
+      ),
     },
-    '/stages/find_new_cells': { get: () => discover(), set: (v) => setDiscover(v === true) },
-    '/stages/extract': {
-      get: () => extractAfterDiscover(),
-      set: (v) => setExtractAfterDiscover(v === true),
-    },
-  });
+    { groups: ['/compute/speed/'] },
+  );
   /** What the current run asked for (null: no run yet): the requested values and their sources. */
   const [runRequest, setRunRequest] = createSignal<{
     requested: Record<string, unknown>;
@@ -506,6 +517,14 @@ export function createPipelineStore(
     floor: () => workReadout.floor(),
     runMaxFps: () => workReadout.runMaxFps(),
   });
+  /**
+   * The Speed block as a start paces it (`compute.speed` of the run's params): the Speed block's,
+   * or Max on a live stream, whose input rate paces it (`paceRun`).
+   */
+  function ranSpeed(live: boolean): SpeedParams {
+    const asked = untrack(speed.speedParams);
+    return live ? { ...schemaDefaults().compute.speed } : asked;
+  }
   const workReadout = createWorkReadout({
     clock,
     status,
@@ -684,6 +703,7 @@ export function createPipelineStore(
         qc,
         repeatable: rep,
         ...(isBackgroundCap(settleCap()) ? { settleCap: settleCap() as BackgroundCap } : {}),
+        speed: ranSpeed(live),
         base: baseLayer,
       });
       // A cell body and spread that give a footprint out of range through the optics
@@ -1012,6 +1032,17 @@ export function createPipelineStore(
      * the frame it is chosen at mid-run. Replaces a curve.
      */
     setAutoBudget: speed.setAutoBudget,
+    /** The Speed block's mode now (`max`, `fixed`, `curve`, `auto`); a signal. */
+    speedMode: speed.speedMode,
+    /** The value each Speed mode reads, remembered across modes; a signal. */
+    speedChoice: speed.speedChoice,
+    /** The Speed block as params (`compute.speed`); a signal. */
+    speedParams: speed.speedParams,
+    /**
+     * Set one field of the Speed block as a params value (`source` names who set it in the run
+     * record); the target changes only when the mode, or the value it reads, changes.
+     */
+    setSpeedParam: speed.setSpeedParam,
     /** What this run's Auto decided so far (null: not an Auto run), for the run record. */
     autoNow: speed.autoNow,
     /** The Auto time budget and how much of it Discover has used, s (null: not an Auto run, or not known yet). */

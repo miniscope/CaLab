@@ -72,14 +72,12 @@ export interface LoadedConfig {
   pinned?: string[];
 }
 
-/** How a run file's `derived` pointer is pinned as a setting (others: the same pointer). */
-const DERIVED_SETTING: Record<string, string> = { '/time/fps': '/time/fps_override' };
-
 /**
  * The settings a run file's `derived` values can be pinned as: pointer of the setting → value.
- * A derived value whose pointer is not a setting, or that is not a plain value, is left out. The
- * values its recording named (`detected:<id>` in `config.sources`, the microscope) are among
- * them: they belong to that recording.
+ * A derived value whose pointer is not a setting, or that is not a plain value, is left out: the
+ * frame rate (`/time/fps`) among them, as it belongs to the recording and the app's clocks read
+ * the open recording's. The values its recording named (`detected:<id>` in `config.sources`,
+ * the microscope) are among them: they belong to that recording.
  */
 export function derivedSettings(run: Record<string, unknown>): Record<string, unknown> {
   const derived = isObject(run.derived) ? run.derived : {};
@@ -87,9 +85,8 @@ export function derivedSettings(run: Record<string, unknown>): Record<string, un
   const out: Record<string, unknown> = {};
   for (const [ptr, d] of Object.entries(derived)) {
     const value = isObject(d) ? d.value : undefined;
-    const target = DERIVED_SETTING[ptr] ?? ptr;
-    if (fields.has(target) && (typeof value === 'number' || typeof value === 'boolean'))
-      out[target] = value;
+    if (fields.has(ptr) && (typeof value === 'number' || typeof value === 'boolean'))
+      out[ptr] = value;
   }
   const config = isObject(run.config) ? run.config : {};
   const requested = isObject(config.requested) ? config.requested : {};
@@ -133,6 +130,25 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+/** The Speed block's pointer. */
+const SPEED = '/compute/speed';
+
+/** The field each Speed mode reads (Max reads none). */
+const SPEED_MODE_FIELD: Record<string, string | undefined> = {
+  fixed: 'fps',
+  curve: 'curve',
+  auto: 'auto_budget',
+};
+
+/** A run's resolved Speed block as asked: its mode and the one field that mode reads. */
+function speedAsRun(speed: Record<string, unknown>): Record<string, unknown> {
+  const field = typeof speed.mode === 'string' ? SPEED_MODE_FIELD[speed.mode] : undefined;
+  return {
+    ...(speed.mode !== undefined ? { mode: speed.mode } : {}),
+    ...(field !== undefined && speed[field] !== undefined ? { [field]: speed[field] } : {}),
+  };
+}
+
 const refuse = (message: string, errors: ParamIssue[] = []): ConfigRefusal => ({
   message,
   errors,
@@ -150,12 +166,16 @@ function paramsOf(
         return refuse(`Config version ${file.version} is newer than this cala reads.`);
       return { params: file.params ?? {}, kind: 'config', version: file.params_version };
     case 'calab-run': {
-      // What the run asked for, without the values its recording named (pinnable as derived).
+      // What the run asked for, without the values its recording named (pinnable as derived),
+      // and the Speed block it ran at: a run at Max asked for nothing there, and the target
+      // speed changes results.
       const config = isObject(file.config) ? file.config : {};
       let params: unknown = config.requested ?? {};
       if (isObject(params)) {
         let kept: Record<string, unknown> = params;
         for (const ptr of detectedPointers(file)) kept = deleteAt(kept, ptr);
+        const speed = isObject(config.resolved) ? getAt(config.resolved, SPEED) : undefined;
+        if (isObject(speed)) kept = setAt(kept, SPEED, speedAsRun(speed));
         params = kept;
       }
       return { params, kind: 'run', version: config.params_version };

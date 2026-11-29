@@ -6,7 +6,8 @@ import type { ParamField } from '@calab/core';
 
 /**
  * Fields the sheet does not render, and why: another control of the app sets them, or the app
- * does not apply them yet. A pointer ending in `/` covers its whole block.
+ * does not apply them (`NOT_APPLIED` in `run-params.ts`). A pointer ending in `/` covers its
+ * whole block.
  */
 export const SHEET_OMITS: Record<string, string> = {
   '/settle/background/cap': 'set by the Speed block (Compute)',
@@ -16,7 +17,7 @@ export const SHEET_OMITS: Record<string, string> = {
   '/seed/': 'its slot (footprints of a past run)',
   '/flat_field/enabled': 'decided per device by the flat-field store',
   '/discover/visit/':
-    "the Speed block's visit-rate setting; the app's visit floor and cap follow the default target",
+    "the Speed block's visit-rate setting; the governor's floor and cap follow the target the engine reports",
   '/qc/enabled': "the page's QC switch",
   '/factors/mode': 'the factor run plan (`?factors`)',
   '/discover/merge/guard_min_sep_d': 'follows Look-back',
@@ -37,8 +38,9 @@ export function sheetShows(f: ParamField, lookbackOn: boolean): boolean {
 
 /**
  * Fields the app's own settings set at every Discover start (`runParamsLayer`), whatever a
- * config file asks; with look-back off, `LOOKBACK_OFF_SETS` too. A loaded file's value for one
- * of these is named in the sheet as not used, and the run record lists it under `overridden`.
+ * config file asks; with look-back off, `LOOKBACK_OFF_SETS` too, and the fields the app does not
+ * apply (`NOT_APPLIED`) always. A loaded file's value for one of these is named in the sheet as
+ * not used, and the run record lists it under `overridden`.
  */
 export const SET_AT_START: Record<string, string> = {
   '/flat_field/enabled': 'the flat-field store decides it per device',

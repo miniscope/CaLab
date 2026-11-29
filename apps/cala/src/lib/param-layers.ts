@@ -49,6 +49,17 @@ export interface BoundSetting {
 /** JSON pointer → the app setting that holds that field. */
 export type Bindings = Record<string, BoundSetting>;
 
+/** How `createParamLayers` treats its bound settings. */
+export interface ParamLayersOptions {
+  /**
+   * Blocks of bound fields that act as one setting (pointer prefixes ending in `/`, e.g. the
+   * Speed block). A loaded file that sets any field of a block sets the block's other bound
+   * fields to their fallback (the project's value, else the default), as a file's missing keys
+   * take their defaults; a file that sets none leaves the block as it is.
+   */
+  groups?: readonly string[];
+}
+
 /** Where a value comes from, as the form shows it. */
 export type ParamSource = 'default' | RequestSource;
 
@@ -197,7 +208,7 @@ export function assumedScopeLabel(): string {
  * The sheet's params: the project's layers (`setBase`), a loaded file over them, the edits over
  * that, and where each value comes from.
  */
-export function createParamLayers(bindings: Bindings = {}) {
+export function createParamLayers(bindings: Bindings = {}, opts: ParamLayersOptions = {}) {
   const [file, setFile] = createSignal<LoadedConfig | null>(null);
   const [ui, setUi] = createSignal<ParamsLayer>({});
   const [base, setBaseSig] = createSignal<readonly BaseLayer[]>([]);
@@ -325,6 +336,18 @@ export function createParamLayers(bindings: Bindings = {}) {
           bindings[ptr].set(fallback(ptr));
       }
     }
+    const set = [...layerEntries(PARAMS_SCHEMA, cfg.layer).keys()];
+    for (const g of opts.groups ?? []) {
+      if (!set.some((ptr) => ptr.startsWith(g))) continue;
+      for (const [ptr, b] of Object.entries(bindings)) {
+        if (
+          ptr.startsWith(g) &&
+          getAt(cfg.layer, ptr) === undefined &&
+          getAt(ui(), ptr) === undefined
+        )
+          b.set(fallback(ptr));
+      }
+    }
     let u = ui() as Record<string, unknown>;
     for (const [ptr, v] of layerEntries(PARAMS_SCHEMA, cfg.layer)) {
       u = deleteAt(u, ptr);
@@ -371,7 +394,9 @@ export function createParamLayers(bindings: Bindings = {}) {
     for (const [ptr, b] of Object.entries(bindings)) {
       if (edited(ptr) !== undefined) continue;
       const was = fallback(ptr, before);
-      if (same(b.get(), was)) b.set(fallback(ptr, layers));
+      const now = fallback(ptr, layers);
+      // Unchanged layers leave the setting alone (a remembered value it does not show stays).
+      if (!same(was, now) && same(b.get(), was)) b.set(now);
     }
     setBaseSig(layers);
   }

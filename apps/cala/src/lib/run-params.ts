@@ -15,6 +15,7 @@ import type {
   VisitMode,
 } from '../params/cala-params.d.ts';
 import { schemaDefaults } from '../params/schema.ts';
+import { deleteAt } from '@calab/core';
 import { ASSUMED_FPS } from './miniscope-meta.ts';
 
 /** Any subset of `T`'s keys, at any depth. */
@@ -32,6 +33,21 @@ export function isBackgroundCap(v: number): v is BackgroundCap {
 
 /** A partial params object: the keys it leaves out keep their default. */
 export type ParamsLayer = DeepPartial<CalaParams>;
+
+/**
+ * Params fields the app does not apply, pointer → why. A Discover start sends their defaults
+ * whatever a layer asks (`runParamsLayer`), so a run's params never name a value that did not
+ * run; a loaded file's value for one is named in the sheet as not used, and the run record lists
+ * it under `overridden`.
+ */
+export const NOT_APPLIED: Record<string, string> = {
+  '/compute/visit_workers': 'the visit workers are counted from the machine when the page loads',
+  '/compute/settle_pool': 'the settle pool is sized from the machine when the page loads',
+  '/export/pass_qc_only': 'chosen in the Export menu',
+  '/input/crop': 'no crop is applied',
+  '/motion/nonrigid': "the app's motion correction is rigid",
+  '/factors/mode': 'the factor run plan (`?factors`) decides it',
+};
 
 /** What a Discover start's settings say about the params. */
 export interface RunParamsSettings {
@@ -67,6 +83,8 @@ export interface RunParamsSettings {
   settleCap?: BackgroundCap;
   /** Global flicker correction (`preprocess.flicker`; absent: the default). */
   flicker?: Flicker;
+  /** The Speed block as the start paces it (`compute.speed`; absent: the default). */
+  speed?: CalaParams['compute']['speed'];
   /** A layer under the settings (absent: none): its keys apply unless a setting sets them. */
   base?: ParamsLayer;
 }
@@ -86,7 +104,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** The params layer of a Discover start: the settings over `s.base`. */
+/** The params layer of a Discover start: the settings over `s.base`, without `NOT_APPLIED`. */
 export function runParamsLayer(s: RunParamsSettings): ParamsLayer {
   const onFactors = schemaDefaults().settle.on_factors;
   const replay: { update: ClusterUpdate; guard: number | null } | null = s.lookback
@@ -120,10 +138,19 @@ export function runParamsLayer(s: RunParamsSettings): ParamsLayer {
         }
       : {}),
     ...(s.qc !== undefined ? { qc: { enabled: s.qc } } : {}),
-    ...(s.repeatable !== undefined ? { compute: { repeatable: s.repeatable } } : {}),
+    ...(s.repeatable !== undefined || s.speed
+      ? {
+          compute: {
+            ...(s.repeatable !== undefined ? { repeatable: s.repeatable } : {}),
+            ...(s.speed ? { speed: { ...s.speed } } : {}),
+          },
+        }
+      : {}),
     ...(s.flicker ? { preprocess: { flicker: s.flicker } } : {}),
   };
-  return mergeLayers(s.base ?? {}, settings);
+  let base = (s.base ?? {}) as Record<string, unknown>;
+  for (const ptr of Object.keys(NOT_APPLIED)) base = deleteAt(base, ptr);
+  return mergeLayers(base as ParamsLayer, settings);
 }
 
 /**

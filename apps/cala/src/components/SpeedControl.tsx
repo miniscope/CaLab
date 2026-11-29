@@ -4,7 +4,7 @@ import { Icon, MeterRow, SegmentedBar, SegmentedControl } from '@calab/ui';
 import { placeAxisLabels } from '@calab/ui/chart';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import type { CellStore } from '../lib/cell-store.ts';
-import { curveWords, CURVE_PRESETS, planLine, presetCurve } from '../lib/speed-schedule.ts';
+import { curveWords, CURVE_PRESETS, planLine } from '../lib/speed-schedule.ts';
 import { AUTO_BUDGETS, budgetLabel } from '../lib/speed-auto.ts';
 import { RAIL_VISIT_RANGE, VISIT_BAND } from '../lib/rail-view.ts';
 import { createSampled } from '../lib/sampled.ts';
@@ -94,15 +94,17 @@ export function SpeedControl(props: {
 }): JSX.Element {
   const s = () => props.pipeline;
   // What the user set in this block, as saved. Not read back from the store: a URL override
-  // (`?debug&pacefps`, `?csrate`) must never leak into the saved settings.
+  // (`?debug&pacefps`, `?csrate`) or a loaded config must never leak into the saved settings.
   let saved: SpeedSettings = loadSpeedSettings();
   const save = (patch: Partial<SpeedSettings>) => {
     saved = { ...saved, ...patch };
     saveSpeedSettings(saved);
   };
-  const [fixedFps, setFixedFps] = createSignal(saved.fixedFps);
-  const [preset, setPreset] = createSignal<CurvePresetId>(saved.preset);
-  const [budget, setBudget] = createSignal<number>(saved.autoBudget);
+  // The value each mode reads lives in the store (`speedChoice`), so a config file's Speed block
+  // and this control show one value.
+  const fixedFps = () => s().speedChoice().fixedFps;
+  const preset = (): CurvePresetId => s().speedChoice().preset;
+  const budget = (): number => s().speedChoice().autoBudget;
   /** The thumb while a change is in progress (not yet committed). */
   const [draft, setDraft] = createSignal<number | null>(null);
   let dragging = false;
@@ -199,27 +201,20 @@ export function SpeedControl(props: {
 
   function commit(fps: number): void {
     const f = snapFps(fps, marks());
-    setFixedFps(f);
     s().setPaceFps(f, 'setting');
     save({ mode: 'fixed', fixedFps: f });
   }
   function setMode(m: SpeedMode): void {
-    if (m === 'curve') {
-      s().setSpeedCurve(presetCurve(preset()), { preset: preset() });
-      // Before the run the target stays where it was; the curve sets it when Discover starts.
-    } else if (m === 'auto') s().setAutoBudget(budget());
-    else if (m === 'max') s().setPaceFps(0, 'setting');
-    else s().setPaceFps(fixedFps(), 'setting');
+    // Curve: before the run the target stays where it was; the curve sets it when Discover starts.
+    s().setSpeedParam('mode', m, 'setting');
     save({ mode: m, fixedFps: fixedFps(), preset: preset(), autoBudget: budget() });
   }
   function choosePreset(id: CurvePresetId): void {
-    setPreset(id);
-    if (mode() === 'curve') s().setSpeedCurve(presetCurve(id), { preset: id });
+    s().setSpeedParam('curve', id, 'setting');
     save({ preset: id });
   }
   function chooseBudget(share: number): void {
-    setBudget(share);
-    if (mode() === 'auto') s().setAutoBudget(share);
+    s().setSpeedParam('auto_budget', share, 'setting');
     save({ autoBudget: share });
   }
   function commitDraft(): void {

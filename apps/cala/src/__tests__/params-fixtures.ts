@@ -9,6 +9,9 @@ import { schemaDefaults } from '../params/schema.ts';
 import { makePlan, type PipelineOptions, type PipelinePlan } from '../lib/pipeline-plan.ts';
 import { resolveRunParams } from '../lib/params-handle.ts';
 import { runParams, type ParamsLayer, type RunParams } from '../lib/run-params.ts';
+import { vi } from 'vitest';
+import type { LookbackFeed } from '../lib/lookback-client.ts';
+import { createPipelineStore, type PipelineStore } from '../lib/pipeline-store.ts';
 
 const GOLDEN_20 = resolve(
   import.meta.dirname,
@@ -58,4 +61,49 @@ export function testPlan(
   boundaries: readonly number[] = [],
 ): PipelinePlan {
   return makePlan(frameCount, DEFAULT_RUN, options, boundaries);
+}
+
+/** A look-back feed that accepts every run (a recording on disk). */
+export function acceptingLookbackFeed(): LookbackFeed {
+  return {
+    blocked: () => null,
+    begin: () => true,
+    rows: () => {},
+    backState: () => {},
+    flatField: () => {},
+    params: vi.fn(),
+    reset: () => {},
+  };
+}
+
+/**
+ * A pipeline store with look-back whose client plans 100 frames at each Discover start and never
+ * delivers a frame: `startPipeline`'s calls hold what each start sent (options, cells settings).
+ */
+export function paramsStore(options: PipelineOptions = {}): {
+  store: PipelineStore;
+  startPipeline: ReturnType<typeof vi.fn<() => Promise<PipelinePlan>>>;
+  stepPipeline: ReturnType<typeof vi.fn<() => Promise<never>>>;
+} {
+  const startPipeline = vi.fn(async () => testPlan(100));
+  const stepPipeline = vi.fn(() => new Promise<never>(() => {}));
+  const store = createPipelineStore(
+    {
+      startPipeline,
+      stepPipeline,
+      stopPipeline: async () => {},
+      // The app's client has the flat-field estimator worker.
+      subscribeFlatField: () => () => {},
+    },
+    options,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {},
+    undefined,
+    undefined,
+    acceptingLookbackFeed(),
+  );
+  return { store, startPipeline, stepPipeline };
 }
