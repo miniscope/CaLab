@@ -262,8 +262,7 @@ pub use crate::timing;
 
 pub use churn::{AddClass, AddRecord, ChurnConfig, ChurnCounts, RemovalKind, RemovalRecord};
 pub use config::{
-    EditScope, JointAdmit, JointSign, JointUpdate, MergeRule, RefineGate, SlowLoopConfig,
-    PSF_SIGMA_PX,
+    EditScope, JointSign, JointUpdate, MergeRule, RefineGate, SlowLoopConfig, PSF_SIGMA_PX,
 };
 #[cfg(feature = "diagnostics")]
 pub use counters::VisitRecord;

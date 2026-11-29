@@ -85,24 +85,6 @@ impl SlowLoop {
         ha: &[f32],
         hb: &[f32],
     ) -> f64 {
-        self.excess_over(cell, pix, h, Some((ha, hb)), 0.0)
-    }
-
-    /// [`Self::half_excess`] with the split-half term replaced by its
-    /// expectation for a per-pixel fit whose halves have standard errors
-    /// (per unit pixel noise) with `var_ab = s_A² + s_B²`: `½ n var_ab / a²`.
-    pub(super) fn noise_excess(&self, cell: &Cell, pix: &[u32], h: &[f32], var_ab: f64) -> f64 {
-        self.excess_over(cell, pix, h, None, var_ab)
-    }
-
-    fn excess_over(
-        &self,
-        cell: &Cell,
-        pix: &[u32],
-        h: &[f32],
-        halves: Option<(&[f32], &[f32])>,
-        var_ab: f64,
-    ) -> f64 {
         let block = self.filter.moat().map_or(0, |m| m.0);
         let w = self.dims.width;
         let cur: Vec<f64> = pix
@@ -113,7 +95,7 @@ impl SlowLoop {
             .iter()
             .map(|&p| f64::from(self.inv_sigma[p as usize]))
             .collect();
-        split_excess(h, &cur, &is, halves, var_ab)
+        split_excess(h, &cur, &is, ha, hb)
     }
 
     /// The split-half merge statistic of a pair (see [`MergeRule::SplitHalf`]):
@@ -239,17 +221,9 @@ impl SlowLoop {
 }
 
 /// `Î = D² − ½‖h_A − h_B‖²` of an estimate `h` against the current column
-/// `cur` (whitening `is` per pixel; see [`SlowLoop::half_excess`]), with
-/// the split-half term from `halves` or, without them, its expectation
-/// `½ n var_ab / a²` for halves of per-pixel standard error
-/// `var_ab = s_A² + s_B²`.
-pub(crate) fn split_excess(
-    h: &[f32],
-    cur: &[f64],
-    is: &[f64],
-    halves: Option<(&[f32], &[f32])>,
-    var_ab: f64,
-) -> f64 {
+/// `cur` with split halves `ha`, `hb` (whitening `is` per pixel; see
+/// [`SlowLoop::half_excess`]).
+pub(crate) fn split_excess(h: &[f32], cur: &[f64], is: &[f64], ha: &[f32], hb: &[f32]) -> f64 {
     let (mut hc, mut cc) = (0.0f64, 0.0f64);
     for k in 0..h.len() {
         hc += f64::from(h[k]) * cur[k] * is[k] * is[k];
@@ -263,13 +237,8 @@ pub(crate) fn split_excess(
     for k in 0..h.len() {
         let d = (f64::from(h[k]) / a - cur[k]) * is[k];
         d2 += d * d;
-        half += match halves {
-            Some((ha, hb)) => {
-                let e = f64::from(ha[k] - hb[k]) / a * is[k];
-                0.5 * e * e
-            }
-            None => 0.5 * var_ab / (a * a),
-        };
+        let e = f64::from(ha[k] - hb[k]) / a * is[k];
+        half += 0.5 * e * e;
     }
     d2 - half
 }

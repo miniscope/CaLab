@@ -57,10 +57,7 @@ pub const PARAM_FLAGS: &[(&str, &[&str])] = &[
     ("--cluster-max", &["/discover/cluster/max"]),
     ("--joint-sign", &["/discover/cluster/sign"]),
     ("--bg", &["/discover/background"]),
-    ("--joint-admit", &["/discover/cluster/admit"]),
-    ("--joint-carry", &["/discover/cluster/carry"]),
     ("--joint-l1", &["/discover/cluster/l1"]),
-    ("--joint-iters", &["/discover/cluster/iters"]),
     ("--joint", &["/discover/cluster/neighbours"]),
     ("--merge-rule", &["/discover/merge/rule"]),
     (
@@ -90,7 +87,7 @@ pub const PARAM_FLAGS: &[(&str, &[&str])] = &[
 ];
 
 /// Flags in [`PARAM_FLAGS`] that take no value.
-const SWITCHES: &[&str] = &["--joint-carry", "--joint", "--seed-apply"];
+const SWITCHES: &[&str] = &["--joint", "--seed-apply"];
 
 /// Flags in [`PARAM_FLAGS`] whose value is optional (the next argument,
 /// unless it is a flag); without one the raw value is `""`.
@@ -312,19 +309,13 @@ fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str)
         "--joint-sign" => set(
             v,
             "/discover/cluster/sign",
-            choice(flag, raw, &[("off", "off"), ("own", "own"), ("all", "all")]),
+            choice(flag, raw, &[("off", "off"), ("all", "all")]),
         ),
         "--bg" => set(
             v,
             "/discover/background",
             choice(flag, raw, &[("none", "none"), ("ring", "ring")]),
         ),
-        "--joint-admit" => set(
-            v,
-            "/discover/cluster/admit",
-            choice(flag, raw, &[("cluster", "cluster"), ("member", "member")]),
-        ),
-        "--joint-carry" => set(v, "/discover/cluster/carry", json!(true)),
         "--seed-from" => set(
             v,
             "/seed/from",
@@ -332,7 +323,6 @@ fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str)
         ),
         "--seed-apply" => set(v, "/seed/apply", json!(true)),
         "--joint-l1" => set(v, "/discover/cluster/l1", f32_value(flag, raw)),
-        "--joint-iters" => set(v, "/discover/cluster/iters", int_value(flag, raw)),
         "--joint" => set(v, "/discover/cluster/neighbours", json!(true)),
         "--merge-rule" => set(v, "/discover/merge/rule", choice(flag, raw, rule)),
         "--merge-guard-max-ovl" => {
@@ -409,11 +399,10 @@ mod tests {
         match flag {
             "--refine-gate" | "--merge-rule" => "legacy",
             "--joint-update" => "refine",
-            "--joint-sign" => "own",
+            "--joint-sign" => "off",
             "--bg" => "none",
-            "--joint-admit" => "member",
             "--warm-start" => "off",
-            "--cluster-max" | "--joint-iters" => "3",
+            "--cluster-max" => "3",
             "--merge-guard-max-ovl" | "--merge-refit-max-ovl" | "--cluster-rho-min" => "0.3",
             "--support-alpha" => "0.1",
             "--lookback" => "1.5",

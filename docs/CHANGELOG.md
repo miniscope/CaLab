@@ -47,6 +47,7 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Removed
 
+- Cala (developers): **concluded cluster-replay switches and an unread setting.** The params fields `discover.cluster.admit`, `discover.cluster.carry`, `discover.cluster.iters` and `scales.adapt`, the `own` value of `discover.cluster.sign`, and their `qc_eval` flags (`--joint-admit`, `--joint-carry`, `--joint-iters`, `--joint-sign own`) are gone; each was measured and not adopted (`tools/cala-eval/results/2026-11-17-cluster-replay.md`, `2026-11-18-replay-stage2.md`, `2026-11-18-joint-l1.md`), and no estimator ever read `scales.adapt`. Results at every remaining setting are unchanged. A config file that still sets one of the removed fields loads with that key listed as ignored; one that sets `discover.cluster.sign` to `own` is refused.
 - Cala: **the session setup screen and the plain folder open.** The **Multi-session run** and **Open animal project** buttons, the session list and its own results layout are gone; every folder opens through one path as a project (see Changed).
 - Cala: the single-worker pipeline (`?pipeline=0`) is gone; every run uses the frame, motion and trace workers. That path had no flat field, look-back, Final settle, Extract or factors. A `?pipeline=` in the URL is ignored and the run record lists it under `url_flags.other_flags`; older records that list `pipeline` under `url_flags.flags` still open.
 
