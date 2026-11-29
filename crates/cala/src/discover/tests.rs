@@ -4078,3 +4078,19 @@ fn runs_dot_matches_the_serial_sum() {
         }
     }
 }
+
+/// The cluster reach and zone guard follow d while the refinement disk stays
+/// a fixed number of px; the guard strictly exceeds both at every d.
+#[test]
+fn zone_margins_follow_the_diameter() {
+    use super::scales::{cluster_reach_px, zone_guard_px, REFINE_DISK_GROWTH_PX};
+    for (d, reach, guard) in [(2.0f32, 1, 4), (5.0, 1, 4), (10.0, 2, 4), (16.0, 4, 8)] {
+        assert_eq!(cluster_reach_px(d), reach, "reach at d = {d}");
+        assert_eq!(zone_guard_px(d), guard, "guard at d = {d}");
+    }
+    for i in 0..=980 {
+        let d = 2.0 + 0.1 * i as f32;
+        assert!(zone_guard_px(d) as f32 > REFINE_DISK_GROWTH_PX, "d = {d}");
+        assert!(zone_guard_px(d) > cluster_reach_px(d), "d = {d}");
+    }
+}

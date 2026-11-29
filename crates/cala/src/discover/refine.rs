@@ -4,7 +4,7 @@
 use super::diagnostics;
 use super::local::{rank1, rank2_split, Rect};
 use super::math::{clip, corr, paired_z};
-use super::scales::SPLIT_MIN_SEP_PER_D;
+use super::scales::{REFINE_DISK_GROWTH_PX, SPLIT_MIN_SEP_PER_D};
 use super::shard::Op;
 use super::solve::{Frames, Solved};
 use super::{EditKind, SlowLoop};
@@ -290,7 +290,7 @@ impl SlowLoop {
                 if active.len() < 3 {
                     continue;
                 }
-                let r = cell.radius + 2.0;
+                let r = cell.radius + REFINE_DISK_GROWTH_PX;
                 // A footprint the patch cannot hold whole is left to its
                 // running statistics (which see all of it).
                 let whole = Rect::around(cell.center.0, cell.center.1, r, self.dims);

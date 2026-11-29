@@ -20,8 +20,9 @@
 //! owner hands out a tile only when its zone overlaps no zone in flight, so
 //! two concurrent visits never read or edit the same cell, and every cell a
 //! visit creates lies inside its zone (adds and splits inside the patch,
-//! merges inside the union of two copied cells, refinements 2 px beyond a
-//! copied support; the zone has a 4 px guard). This is checkerboard
+//! merges inside the union of two copied cells, refinements
+//! `scales::REFINE_DISK_GROWTH_PX` beyond a copied support; the zone's guard,
+//! `scales::zone_guard_px`, exceeds that and the cluster reach). This is checkerboard
 //! scheduling decided at run time: neighbouring tiles never run together,
 //! tiles about three apart can. The owner's own edits while a visit is out
 //! are the trimming decisions of `prune`; a cell copied into a job in
@@ -52,6 +53,7 @@ use super::ledger::TestEvent;
 use super::ledger::{EditCounts, EditEvent, EditKind, Evidence};
 use super::local::{Cell, Rect};
 use super::reservoir::{SharedFrames, Tile};
+use super::scales::zone_guard_px;
 use super::wire::{Reader, Writer, MAGIC};
 use super::{EditScope, ReplayStats, SlowLoop, SlowStats};
 use crate::trace::{Library, TraceError};
@@ -562,10 +564,6 @@ pub(super) fn grow(r: Rect, by: usize, dims: crate::preprocess::Dims) -> Rect {
     }
 }
 
-/// Extra pixels around a job's copied cells (refinement grows a support by
-/// 2 px; the rest is a guard).
-const ZONE_GUARD_PX: usize = 4;
-
 impl SlowLoop {
     /// Pixels around a tile's patch whose cells a job copies.
     fn reach_px(&self) -> usize {
@@ -583,7 +581,10 @@ impl SlowLoop {
                 idx.push(i);
             }
         }
-        (idx, grow(zone, ZONE_GUARD_PX, self.dims))
+        (
+            idx,
+            grow(zone, zone_guard_px(self.cfg.cell_diameter_px), self.dims),
+        )
     }
 
     /// Visits handed out and not yet applied.
