@@ -35,6 +35,7 @@ pub mod layer;
 pub mod loose;
 pub mod meta;
 pub mod migrate;
+pub mod ranges;
 pub mod resolve;
 
 #[cfg(test)]
@@ -1591,7 +1592,7 @@ impl Default for Export {
 // ---- compute ----
 
 /// How much compute the run uses.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Compute {
     /// Identical results run to run at a target speed: results apply at
@@ -1621,25 +1622,6 @@ pub struct Compute {
         extend("x-unit" = "count", "x-level" = "internal", "x-affects" = "compute")
     )]
     pub settle_pool: Option<u32>,
-    /// Frames per processing batch.
-    #[schemars(
-        title = "Batch size",
-        range(min = 1, max = 256),
-        extend("x-unit" = "frames", "x-level" = "internal", "x-affects" = "compute")
-    )]
-    pub batch_frames: u32,
-}
-
-impl Default for Compute {
-    fn default() -> Compute {
-        Compute {
-            repeatable: false,
-            speed: Speed::default(),
-            visit_workers: None,
-            settle_pool: None,
-            batch_frames: 8,
-        }
-    }
 }
 
 /// The target processing speed.

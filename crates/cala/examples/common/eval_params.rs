@@ -450,7 +450,9 @@ mod tests {
         }
     }
 
-    /// Frame-counted flags come back as the same frame counts.
+    /// Frame-counted flags come back as the same frame counts (counts whose
+    /// durations are in the fields' ranges: 30 frames is the shortest
+    /// statistics half-life, 1 s).
     #[test]
     fn frame_counts_round_trip() {
         use calab_cala::params::resolve::{resolve, Context};
@@ -458,7 +460,7 @@ mod tests {
             fps: 30.0,
             frame: [64, 64],
         };
-        for n in [1u64, 3, 400, 2400, 2999, 3000, 4800, 6000, 9601, 123_457] {
+        for n in [30u64, 31, 400, 2400, 2999, 3000, 4800, 6000, 9601, 123_457] {
             let p = eval_params(
                 &args(&format!(
                     "q --stats-half-life {n} --readd-window {n} --churn-frames {n} --lookback-frames {n}"

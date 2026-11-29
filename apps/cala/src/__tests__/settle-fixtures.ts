@@ -8,7 +8,7 @@
  * changes its state is logged in order (`SettleRun.log`).
  */
 import { expect } from 'vitest';
-import { PACE_BATCH } from '../lib/frame-pacer.ts';
+import { PACE_BATCH } from '../lib/pipeline-plan.ts';
 import { SETTLE } from '../lib/settle.ts';
 import { SlowRunner } from '../lib/slow-runner.ts';
 import type { LookbackToSlow, SettleStatus, SlowToLookback } from '../workers/lookback-types.ts';

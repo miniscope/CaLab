@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FramePacer, PaceGate, PacedQueue, PACE_BATCH } from '../lib/frame-pacer.ts';
+import { FramePacer, PaceGate, PacedQueue } from '../lib/frame-pacer.ts';
+import { PACE_BATCH } from '../lib/pipeline-plan.ts';
 import { lcgClassic } from './blob-movie.ts';
 
 /**

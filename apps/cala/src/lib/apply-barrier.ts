@@ -8,7 +8,7 @@
  * owns the waiting and the applying. The frame clock is the caller's: stream frames in Discover,
  * settle frames fed in the Final settle (`FinalSettleDriver`, with its own lag).
  */
-import { PACE_BATCH } from './frame-pacer.ts';
+import { PACE_BATCH } from './pipeline-plan.ts';
 
 /**
  * Batches between hand-out and apply. One visit slot then makes at most one visit per this many

@@ -17,6 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::ranges::{check_ranges, field_range};
 use super::{
     BackgroundModel, CalaParams, ClusterSign, ClusterUpdate, FactorsMode, FinalSettleLevel,
     Flicker, Lines, MergeRule, RefineGate,
@@ -323,6 +324,25 @@ pub fn cell_diameter(p: &CalaParams, frame: [u32; 2]) -> CellDiameter {
     }
 }
 
+/// The footprint diameter `d` within the range of
+/// `scales.cell_diameter_px`, whatever it was derived from (the app's form
+/// checks the same, `diameterPlan` in `apps/cala/src/lib/param-layers.ts`).
+fn check_footprint(d: &CellDiameter) -> Result<(), ResolveError> {
+    let (min, max) = field_range("/scales/cell_diameter_px");
+    let (min, max) = (min.unwrap_or(0.0), max.unwrap_or(f64::INFINITY));
+    if d.px >= min && d.px <= max {
+        return Ok(());
+    }
+    let pointer = match d.source {
+        DiameterSource::Px => "/scales/cell_diameter_px",
+        _ => "/scales/cell_body_diameter_um",
+    };
+    Err(ResolveError {
+        pointer: pointer.into(),
+        message: format!("the footprint is {:.1} px; it must be {min}–{max} px", d.px),
+    })
+}
+
 /// µm per frame pixel at the sample, when the sensor pixel size and the
 /// magnification are known.
 fn optics_um_per_px(p: &CalaParams, frame: [u32; 2]) -> Option<f64> {
@@ -379,7 +399,10 @@ fn ring_and_margin(dis: &super::Discover, dpx: f64) -> Result<([f64; 2], u32), R
 }
 
 /// `p` in the engine's units for a recording described by `ctx`.
+/// Fails on a field outside its schema range ([`check_ranges`]) or a
+/// footprint diameter outside the range of `scales.cell_diameter_px`.
 pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError> {
+    check_ranges(p)?;
     let fps = p.time.fps_override.unwrap_or(ctx.fps);
     if !(fps.is_finite() && fps > 0.0) {
         return Err(ResolveError {
@@ -391,6 +414,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
     let lf = |s: f64| frames(s, legacy);
     let rf = |s: f64| frames_f32(s, fps);
     let d = cell_diameter(p, ctx.frame);
+    check_footprint(&d)?;
     let dpx = d.px;
     let s = &p.scales;
     let pre = &p.preprocess;

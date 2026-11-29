@@ -250,8 +250,7 @@
           "auto_budget": 1.0
         },
         "visit_workers": null,
-        "settle_pool": null,
-        "batch_frames": 8
+        "settle_pool": null
       }
     }
   },
@@ -2133,19 +2132,6 @@
           "maximum": 4,
           "default": null,
           "x-unit": "count",
-          "x-level": "internal",
-          "x-affects": "compute",
-          "x-scope": "run"
-        },
-        "batch_frames": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "title": "Batch size",
-          "description": "Frames per processing batch.",
-          "maximum": 256,
-          "default": 8,
-          "x-unit": "frames",
           "x-level": "internal",
           "x-affects": "compute",
           "x-scope": "run"

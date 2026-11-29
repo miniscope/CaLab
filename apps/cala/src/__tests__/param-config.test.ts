@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRoot } from 'solid-js';
 import {
+  PARAMS_SCHEMA,
   derivedSettings,
   isRefusal,
   readConfig,
@@ -34,12 +35,14 @@ import {
 import { schemaDefaults } from '../params/schema.ts';
 import { migrateParams as wasmMigrateParams } from '../lib/cala-wasm.ts';
 import { resolveRunParams } from '../lib/params-handle.ts';
+import { errMsg } from '../lib/errors.ts';
 import { runParams, runParamsLayer, type ParamsLayer } from '../lib/run-params.ts';
 import { extractAfterDiscover, setExtractAfterDiscover } from '../lib/run-stages.ts';
 import { SET_AT_START } from '../lib/sheet-fields.ts';
 import { initTestWasm } from './wasm-test.ts';
 import { cluesOf, detectScope, sharedScope, type ScopeClues } from '../lib/scope-detect.ts';
 import { writeNpy, zipFiles } from '@calab/io';
+import { checkLayer } from '@calab/core';
 
 /** A minimal export: `meta_json.npy` holding `meta` (uint8 JSON bytes), stored in a zip. */
 async function npzWithMeta(meta: unknown): Promise<File> {
@@ -533,6 +536,77 @@ describe('params migration', () => {
     expect(() => migrateParams({}, 4)).toThrow(/newer/);
     expect(() => wasmMigrateParams('{}', 4)).toThrow(/newer/);
     expect(() => migrateParams({ scales: 3 }, 1)).toThrow(/scales/);
+  });
+});
+
+describe('params ranges', () => {
+  /** The wasm resolve's refusal of `layer`, as `[pointer, message]` (null: resolved). */
+  const wasmRefusal = (layer: ParamsLayer): [string, string] | null => {
+    try {
+      resolveRunParams(layer, { fps: 20, width: 600, height: 600 });
+      return null;
+    } catch (e) {
+      const [first] = JSON.parse(errMsg(e)) as { pointer: string; message: string }[];
+      return [first.pointer, first.message];
+    }
+  };
+
+  it('the engine refuses what the schema check refuses, naming the same field', () => {
+    const cases = [
+      { scales: { cell_body_diameter_um: 0 } },
+      { scales: { cell_diameter_px: 65 } },
+      { discover: { tile_px: 4 } },
+      { discover: { accept_z: -1 } },
+      { compute: { visit_workers: 65 } },
+      { motion: { max_shift_px: -1 } },
+      { settle: { background: { cap: 0.667 } } },
+    ];
+    for (const layer of cases) {
+      const ts = checkLayer(PARAMS_SCHEMA, layer).errors;
+      expect(ts).toHaveLength(1);
+      expect(wasmRefusal(layer as ParamsLayer)).toEqual([ts[0].pointer, ts[0].message]);
+    }
+    expect(wasmRefusal({ compute: { visit_workers: null } } as ParamsLayer)).toBeNull();
+  });
+
+  it('every layer the app writes at a Discover start is in range, at every setting', () => {
+    for (const lookback of [false, true])
+      for (const factorSettle of [false, true])
+        for (const visitMode of ['fixed', 'auto'] as const)
+          for (const finalSettleLevel of ['thorough', 'standard', 'quick'] as const)
+            for (const settleCap of [0, 0.5, 1, 2] as const)
+              for (const repeatable of [false, true]) {
+                const layer = runParamsLayer({
+                  lookback,
+                  factorSettle,
+                  visitMode,
+                  flatField: true,
+                  finalSettleLevel,
+                  settleCap,
+                  repeatable,
+                  findNewCells: true,
+                  extract: !repeatable,
+                  qc: true,
+                });
+                expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
+                expect(wasmRefusal(layer)).toBeNull();
+              }
+  });
+
+  it('the engine refuses a derived footprint out of range, as the form does', () => {
+    for (const layer of [
+      { scales: { cell_body_diameter_um: 2 } },
+      {
+        optics: { sensor_pixel_um: 1, magnification: 1 },
+        scales: { cell_body_diameter_um: 100, footprint_spread: 1 },
+      },
+    ] as ParamsLayer[]) {
+      const form = diameterPlan(layer, 600).issues;
+      expect(form).toHaveLength(1);
+      const r = wasmRefusal(layer);
+      expect(r?.[0]).toBe(form[0].pointer);
+      expect(r?.[1]).toMatch(/it must be 4–64 px/);
+    }
   });
 });
 
