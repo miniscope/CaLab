@@ -183,7 +183,7 @@ describe('live activity', () => {
     expect(seedOf([1, 2, NaN])).toBeNull();
   });
 
-  it('a noisy baseline never fires and stays dark', () => {
+  it('a noisy baseline never fires (firing level 0)', () => {
     const st = emptyActivity();
     const seed = () => seedOf(history(1000));
     for (let t = 0; t < 60; t++) {

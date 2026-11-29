@@ -183,7 +183,8 @@ inside Discover.
 - **Overlay legend** (a chip in the image's top left: the colour mode's marks and
   name). Click it to open the card: **Off**, **Contours** (the outline at 35% of each
   cell's peak, the default), **Footprints** (each footprint over its full extent,
-  opacity = value over its own peak, no threshold) or **Both**. **Colour by** picks
+  opacity = value over its own peak, no threshold; with Live activity, lit by the light
+  its cell adds, so a quiet cell is not drawn) or **Both**. **Colour by** picks
   the colouring (when found, slow-loop status, QC pass/fail, peak SNR, trace fidelity,
   crosstalk, footprint error). The legend shows the scale, which is fixed per mode.
   Under **Display**: **Live activity** lights each footprint up by the light its cell

@@ -208,7 +208,8 @@ const OVERLAYS: { value: OverlayMode; label: string; title: string }[] = [
   {
     value: 'footprints',
     label: 'Footprints',
-    title: 'Each footprint over its full extent, opacity = value over its own peak (no threshold).',
+    title:
+      'Each footprint over its full extent, opacity = value over its own peak (no threshold); with Live activity, lit by the light its cell adds, so a quiet cell is not drawn.',
   },
   { value: 'both', label: 'Both', title: 'Filled footprints with their outlines.' },
 ];
