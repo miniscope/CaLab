@@ -1435,7 +1435,7 @@ const App: Component = () => {
     const qcState = createQcTableState();
     const fov = () => (
       <FovPanel
-        source={pipelineFovSource(pipeline)}
+        source={pipelineFovSource(pipeline, lp.info.width)}
         cells={cells}
         width={lp.info.width}
         height={lp.info.height}

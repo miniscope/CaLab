@@ -33,6 +33,7 @@ import {
   zoomAt,
   type FovView,
 } from '../lib/fov-view.ts';
+import { scaleBar } from '../lib/scale-bar.ts';
 import type { BatchPreviews } from '../lib/pipeline-types.ts';
 import type { FrameView } from '../lib/preview.ts';
 import type { PreviewImage } from '../lib/preview.ts';
@@ -162,11 +163,19 @@ export interface FovSource {
   setPlayView?(view: FrameView | null): void;
   /** Text over a view without an image. */
   emptyText?(view: string): string | null;
+  /**
+   * µm per recording pixel at the sample, from the microscope's optics (reactive; null or absent:
+   * not known, so the scale bar is in pixels).
+   */
+  umPerPx?(): number | null;
 }
 
-/** The live pipeline's previews as an FOV source. */
-export function pipelineFovSource(store: PipelineStore): FovSource {
+/** The live pipeline's previews as an FOV source; `frameWidth` (px) settles a binning that follows it. */
+export function pipelineFovSource(store: PipelineStore, frameWidth = 0): FovSource {
   return {
+    umPerPx: () =>
+      store.runParams()?.engine.cell_diameter.um_per_px ??
+      store.params.diameter(frameWidth).umPerPx,
     views: VIEWS,
     initial: 'output',
     image: (v) => store.previews()?.[v as FovViewName] ?? null,
@@ -462,6 +471,8 @@ export function FovPanel(props: {
 
   const image = () => src.image(view());
   const zoomed = () => fov().zoom > 1.0001;
+  /** The scale bar for the part of the recording in view. */
+  const bar = createMemo(() => scaleBar(props.width / fov().zoom, src.umPerPx?.() ?? null));
 
   // Video layer: the picked view, with its own held range.
   let fitted: PreviewImage | null = null;
@@ -1094,6 +1105,19 @@ export function FovPanel(props: {
             </Show>
             <Show when={minutes()}>{(m) => <> &middot; {m().toFixed(1)} min</>}</Show>
           </div>
+          <Show when={bar()}>
+            {(b) => (
+              <div class="cala-fov__scale" data-testid="fov-scale-bar" aria-label="Scale bar">
+                <span class="cala-fov__scale-label" data-testid="fov-scale-label">
+                  {b().label}
+                </span>
+                <span
+                  class="cala-fov__scale-bar"
+                  style={{ width: `${(b().fraction * 100).toFixed(3)}cqw` }}
+                />
+              </div>
+            )}
+          </Show>
           <div
             class="cala-fov__zoom"
             onPointerDown={(e) => e.stopPropagation()}
