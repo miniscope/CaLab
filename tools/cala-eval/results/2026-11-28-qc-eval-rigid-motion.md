@@ -14,8 +14,8 @@ rigid over a params file, and `presets/qc-eval-legacy.json` still sets non-rigid
 
 On the v3 motion sims, with the shipped-app arm, **rigid registration lowers P8 by .022 ± .011 (5/5 seeds; .954 →
 .932). R8 does not move (−.004 ± .007).** The loss is extra duplicate (+9.8 ± 5.7) and adjacent (+7.2 ± 6.0)
-false cells: the sims' non-rigid field (4 × 4 grid, up to 6 µm) is not corrected, so some cells get a second
-footprint or a neighbour. The runs are **22 % faster** (wall ratio .777 ± .049). Runs without `--motion` are byte
+false cells. That is consistent with the sims' non-rigid field (4 × 4 grid, up to 6 µm) being left uncorrected,
+so that some cells get a second footprint or a neighbour; it was not tested directly. The runs are **22 % faster** (wall ratio .777 ± .049). Runs without `--motion` are byte
 for byte unchanged.
 
 ## Gates
@@ -62,8 +62,9 @@ runs). d = new − base, mean ± 95 % t-CI, n = 5.
 
 v3_static s5–9 (no `--motion`): every metric d = 0 on 5/5 seeds; wall 413 s both (ratio .999 ± .001).
 
-Wall times: four runs at once on the lab Mac, and each seed's base and new ran side by side, so the ratio is paired.
-The non-rigid step (per-patch registration and the spline warp) is the time saved.
+Wall times: four runs at once on the lab Mac, from a queue of three labels (main, branch and the `--motion nonrigid`
+identity arm), so a seed's base and new mostly but not always ran at the same time; the ratio is per seed, not
+strictly load-matched. The saving is the non-rigid step (per-patch registration and the spline warp).
 
 ## Workshop recording
 
@@ -93,7 +94,9 @@ descriptive only (n = 1, no CI).
   v3_motion, size6/size16_motion and `qc_eval real --motion` on the workshop recording, in notes from
   `2026-11-baseline.md` through `2026-11-28-*`: qc_eval hard-coded non-rigid until #573, and `--motion` set it
   after. The v3_motion P8 levels quoted there (about .95 with the app arm) are about .02 above what the app's
-  rigid registration gets, and duplicate and adjacent false cells are about 1.6x the app's.
+  rigid registration gets, and the app's duplicate and adjacent false cells are about 1.6x what those notes show.
+  This size is measured on v3_motion with the app arm only; the other motion arms and the budget-bound
+  `--batch 8 --budget 3e7` arm were non-rigid too, but the size of the effect there is not measured.
 - **Paired deltas** in those notes (both arms non-rigid) still hold as comparisons. They may not carry over
   exactly to rigid where a change interacts with registration (e.g. dedup, merge or footprint-shape rules, which
   touch the false-cell classes rigid registration inflates).
