@@ -161,7 +161,9 @@ Extract's file, no transpose): `np.load` still returns the (cells, frames) array
   `motion_shift_yx`, `motion_flags`, `flicker_offset`, `flicker_gain`, per-cell
   `first_seen_frame`, `qc_peak_snr`, `qc_pass` (1 / 0 / -1 not measured),
   `qc_flags` (trace statistics recomputed on the extracted traces over all of the
-  file's own frames, the whole session; `src/lib/extract-qc.ts`),
+  file's own frames, the whole session; `src/lib/extract-qc.ts`; `meta_json.qc_basis`
+  says which QC the file holds: `extract`, `discover` for a run with no Extract, or
+  `provisional`, the live QC, when Extract's QC failed),
   `sampling_rate_hz`, `meta_json` (UTF-8 JSON: provenance and the
   cell table), the run's History bins and event log, and (format 5) `fov_mean` /
   `fov_max` (mean and max projections over Extract's frames, `src/lib/fov-projection.ts`)

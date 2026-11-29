@@ -29,6 +29,7 @@ import type { SettleVisits } from '../workers/lookback-types.ts';
 import { FINAL_SETTLE_LEVELS, type FinalSettleLevel } from './settle.ts';
 import type { GovernorStatus } from './settle-governor.ts';
 import type { StageRun } from './run-stages.ts';
+import type { QcBasis } from './qc-view.ts';
 import { stageMeta } from './export.ts';
 import { urlFlags } from './page-flags.ts';
 import { FLOOR_LADDER, type FloorInputs } from './speed-floor.ts';
@@ -917,6 +918,11 @@ export interface RunRecordExtras {
   /** Export only cells that pass QC (the Run tab's single export only; automatic runs export every session's QC-flagged cells). */
   passQcOnly?: boolean;
   slots?: Partial<Record<WorkSliderSlot, unknown>>;
+  /**
+   * Which QC the exports written with this record carry (`qc-view.ts` `QcBasis`; null: no QC),
+   * written as `qc_basis`; omitted when not known (no export yet, or files of mixed bases).
+   */
+  qcBasis?: QcBasis | null;
 }
 
 /**
@@ -1108,7 +1114,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       ...extras.slots,
     },
   });
-  return record;
+  return extras.qcBasis !== undefined ? { ...record, qc_basis: extras.qcBasis } : record;
 }
 
 // ---- Reproducing from a record ----

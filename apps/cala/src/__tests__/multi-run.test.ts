@@ -1,6 +1,8 @@
 import { createRoot, createSignal } from 'solid-js';
 import { describe, expect, it, vi } from 'vitest';
-import { createMultiRun, type PlannedSession } from '../lib/multi-run.ts';
+import { createMultiRun, type MultiRunDeps, type PlannedSession } from '../lib/multi-run.ts';
+import type { QcSnapshot } from '../lib/qc.ts';
+import type { QcBasis } from '../lib/qc-view.ts';
 import type { StageActivity, StageName, StageRun } from '../lib/run-stages.ts';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
 import type { ResultsSink } from '../lib/session-export.ts';
@@ -41,7 +43,13 @@ function harness(
   n = 3,
   opts: {
     sink?: (run: number) => ResultsSink;
-    runRecord?: (kind: string, sessionIndex?: number) => Record<string, unknown>;
+    runRecord?: (
+      kind: string,
+      sessionIndex?: number,
+      qcBasis?: QcBasis | null,
+    ) => Record<string, unknown>;
+    /** The app's per-session QC (omit: the export's own). */
+    sessionQc?: MultiRunDeps['sessionQc'];
     /**
      * As the app does: a new Discover leaves the Extract store as it was (its last outcome
      * stays until Extract runs again), and a session takes a while to open.
@@ -115,9 +123,11 @@ function harness(
           result: { frames: 100, ids: new Uint32Array(3), version: 1 },
           fps: 20,
           qc: null,
+          qcBasis: null,
         }) as unknown as ExportInput,
       info: () => INFO,
       ...(opts.runRecord ? { runRecord: opts.runRecord } : {}),
+      ...(opts.sessionQc ? { sessionQc: opts.sessionQc } : {}),
       version: 'test',
     });
     return d;
@@ -298,6 +308,41 @@ describe('run files', () => {
     await h.done();
     expect(got).toHaveLength(2);
     expect(got[0]).toMatchObject({ format: 'calab-run', run: { status: 'running' } });
+    writeSpy.mockRestore();
+    h.dispose();
+  });
+
+  it("writes each session's own QC with its basis, and the record says which QC the files carry", async () => {
+    const got: ExportInput[] = [];
+    const s = sinkWith({
+      writeFile: async (
+        _p: string,
+        write: (b: { write: (c: Uint8Array) => Promise<void> }) => Promise<void>,
+      ) => {
+        await write({ write: async () => {} });
+      },
+    });
+    const writeSpy = vi
+      .spyOn(await import('../lib/export.ts'), 'writeCalaExport')
+      .mockImplementation(async (input) => {
+        got.push(input);
+      });
+    const snap = { byId: new Map() } as unknown as QcSnapshot;
+    const h = harness('joint', 2, {
+      sink: () => s,
+      runRecord: (kind, index, qcBasis) => ({
+        ...record(kind, index),
+        ...(qcBasis !== undefined ? { qc_basis: qcBasis } : {}),
+      }),
+      sessionQc: async () => ({ qc: snap, basis: 'extract' }),
+    });
+    await h.start();
+    await h.done();
+    expect(got.map((i) => [i.qc, i.qcBasis])).toEqual([
+      [snap, 'extract'],
+      [snap, 'extract'],
+    ]);
+    expect(got[0].runFile?.record).toMatchObject({ qc_basis: 'extract' });
     writeSpy.mockRestore();
     h.dispose();
   });

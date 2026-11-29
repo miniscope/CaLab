@@ -23,11 +23,12 @@ function snapshot(): QcSnapshot {
   return { rows, byId: new Map(rows.map((r) => [r.id, r])) } as unknown as QcSnapshot;
 }
 
-function mount(qc: QcSnapshot | null, basis: QcBasis = 'extract') {
+function mount(qc: QcSnapshot | null, basis: QcBasis = 'extract', qcError: string | null = null) {
   const [selected, select] = createSignal<number | null>(null);
   const cells = {
     qc: () => qc,
     qcBasis: () => basis,
+    qcError: () => qcError,
     selected,
     select,
     established: () => new Map<number, boolean>(),

@@ -184,8 +184,9 @@ export function createCellStore(
   const [tick, setTick] = createSignal(0);
   const [error, setError] = createSignal<string | null>(null);
   const [qc, setQc] = createSignal<QcSnapshot | null>(null);
-  // Where the QC verdicts come from (set by the app; display only).
+  // Where the QC verdicts come from, and why Extract's QC failed (both set by the app).
   const [qcBasis, setQcBasis] = createSignal<QcBasis>('provisional');
+  const [qcError, setQcError] = createSignal<string | null>(null);
   /** Established (true) or on probation (false), by cell id. */
   const [established, setEstablished] = createSignal<Map<number, boolean>>(new Map());
   /** "Still moving" hint by cell id, in multiples of the cell's split-half noise (information only). */
@@ -480,6 +481,9 @@ export function createCellStore(
     /** Provisional (live, before Extract's QC), from Extract, or Discover's own final QC. */
     qcBasis,
     setQcBasis,
+    /** Why Extract's QC of the current result failed (null: it did not); the verdicts stay provisional. */
+    qcError,
+    setQcError,
     /**
      * Replace the QC snapshot with the QC of the traces of Extract (`extract-qc.ts`, whole recording): Extract runs
      * no monitor, so without it the last minute of Discover would stay on show.

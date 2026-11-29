@@ -21,7 +21,7 @@ import {
   snrSpanText,
   thresholdTitle,
   DISCOVER_NOTE,
-  PROVISIONAL_NOTE,
+  provisionalNote,
   type QcMedian,
   type QcMetricKey,
 } from '../lib/qc-view.ts';
@@ -49,7 +49,7 @@ export function CellQcSummary(props: { cells: CellStore; id: number }): JSX.Elem
           class={`cala-qc-badge cala-qc-badge--${v().provisional ? 'provisional' : v().kind}`}
           data-testid="cell-qc-verdict"
           data-provisional={v().provisional ? 'true' : undefined}
-          title={v().provisional ? PROVISIONAL_NOTE : undefined}
+          title={v().provisional ? provisionalNote(props.cells.qcError()) : undefined}
         >
           <QcDot status={qcStatus(row())} provisional={v().provisional} />
           {v().label}
@@ -60,7 +60,7 @@ export function CellQcSummary(props: { cells: CellStore; id: number }): JSX.Elem
       </div>
       <Show when={v().provisional}>
         <p class="cala-muted cala-cellqc__note" data-testid="cell-qc-provisional">
-          {PROVISIONAL_NOTE}
+          {provisionalNote(props.cells.qcError())}
         </p>
       </Show>
       <Show when={basis() === 'discover' && v().kind !== 'pending'}>

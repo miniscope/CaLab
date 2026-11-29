@@ -1,9 +1,12 @@
 /**
  * The run's export, the run rail's one primary button once there is a result: the .npz (with
  * the run record) and the CaDecon file, streamed to disk with progress and errors beside it.
+ * While Extract's QC of the result is computing the data exports wait for it; after it fails
+ * they write the provisional live QC and say so. The .npz names its QC basis (`qc_basis`).
  */
-import { createSignal, Show, type JSX } from 'solid-js';
+import { createSignal, Match, Show, Switch, type JSX } from 'solid-js';
 import type { ByteSink } from '@calab/io';
+import { Icon } from '@calab/ui';
 import type { CellStore } from '../lib/cell-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import type { Pass2Result, Pass2Store } from '../lib/pass2-store.ts';
@@ -29,6 +32,7 @@ import {
   writeCalaExport,
   type ExportInput,
 } from '../lib/export.ts';
+import { exportQcGate, type ExtractQcRun } from '../lib/qc-view.ts';
 import type { HistoryUi } from './HistoryPanel.tsx';
 
 export interface ExportMenuProps {
@@ -55,6 +59,8 @@ export interface ExportMenuProps {
   bitDepth?: number;
   /** The run file of the result being exported: its run's, as it is now (null: no run). */
   runFile?: () => RunFile | null;
+  /** Extract's QC of the latest Extract result (null: none started); gates the data exports. */
+  extractQc?: () => ExtractQcRun | null;
 }
 
 /** The export (see the module comment); renders nothing before there is a result. */
@@ -66,6 +72,13 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
   const exportResult = () =>
     props.discoverOnly ? props.liveResult() : (props.pass2.result() ?? props.liveResult());
   const failure = () => exportError() ?? props.liveError?.() ?? null;
+  const qcGate = () => exportQcGate(props.extractQc?.() ?? null, exportResult());
+  const qcWait = () => qcGate().kind === 'wait';
+  const qcFailure = () => {
+    const g = qcGate();
+    return g.kind === 'failed' ? g.error : null;
+  };
+  const blocked = () => !exportResult() || exporting() !== null || qcWait();
 
   /** Stream one export to disk (see `saveExport`), with progress and errors beside the button. */
   async function runExport(
@@ -123,6 +136,9 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
   const exportInput = (withRecord = false): ExportInput | null => {
     const r = exportResult();
     if (!r) return null;
+    const qc = props.cells.qc();
+    const qcBasis = qc ? props.cells.qcBasis() : null;
+    const runFile = withRecord ? props.runFile?.() : null;
     return {
       ...factorExport(r),
       label: props.label,
@@ -135,13 +151,17 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
       flatFieldMap: s().flatFieldMap(),
       ...(props.bitDepth ? { bitDepth: props.bitDepth } : {}),
       stages: props.stages.runs(),
-      qc: props.cells.qc(),
+      qc,
+      qcBasis,
       firstSeen: props.cells.firstSeen,
       history: {
         bins: props.ui.run.history().toExport(),
         eventsJson: props.ui.run.events().toJSON(),
       },
-      ...(withRecord && props.runFile?.() ? { runFile: props.runFile()! } : {}),
+      // The run file is the run's as last written; its record says which QC this file holds.
+      ...(runFile
+        ? { runFile: { ...runFile, record: { ...runFile.record, qc_basis: qcBasis } } }
+        : {}),
       version: import.meta.env.VITE_APP_VERSION || 'dev',
     };
   };
@@ -162,7 +182,7 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
               type="button"
               class="btn-secondary btn-small"
               data-testid="export-npz"
-              disabled={!exportResult() || exporting() !== null}
+              disabled={blocked()}
               title={
                 props.live || props.discoverOnly
                   ? 'Footprints, the live traces, motion, flicker, cell metadata and the run file (NumPy .npz).'
@@ -185,7 +205,7 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
               type="button"
               class="btn-secondary btn-small"
               data-testid="export-cadecon"
-              disabled={!exportResult() || exporting() !== null}
+              disabled={blocked()}
               title={`Traces for CaDecon (open the file there, sampling rate ${props.fps > 0 ? `${props.fps} Hz` : 'of your recording'}).`}
               onClick={() => {
                 const input = exportInput(true);
@@ -248,7 +268,32 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
             fallback={
               <Show
                 when={failure()}
-                fallback={<span data-testid="export-record-note">Includes the run record</span>}
+                fallback={
+                  <Switch
+                    fallback={<span data-testid="export-record-note">Includes the run record</span>}
+                  >
+                    <Match when={qcWait()}>
+                      <span
+                        class="cala-num"
+                        data-testid="export-qc-wait"
+                        title="Export waits for Extract's QC of the whole recording, so the file holds the final verdicts."
+                      >
+                        QC finishing…
+                      </span>
+                    </Match>
+                    <Match when={qcFailure()}>
+                      <span
+                        class="cala-status"
+                        data-testid="export-qc-failed"
+                        data-state="warning"
+                        title={`Extract's QC failed: ${qcFailure()}`}
+                      >
+                        <Icon name="warning" size={12} /> Extract's QC failed: exports carry the
+                        provisional live QC
+                      </span>
+                    </Match>
+                  </Switch>
+                }
               >
                 <span class="cala-status" data-testid="export-error" data-state="error">
                   Export failed: {failure()}

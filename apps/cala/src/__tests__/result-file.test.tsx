@@ -140,6 +140,7 @@ async function input(range?: { start: number; end: number }): Promise<ExportInpu
     },
     stages: STAGES,
     qc: { rows, byId: new Map(rows.map((r) => [r.id, r])) } as unknown as QcSnapshot,
+    qcBasis: 'extract',
     firstSeen: (id) => (id === 4 ? 2 : undefined),
     history: { bins: h.toExport(), eventsJson: ev.toJSON() },
     version: 'test',

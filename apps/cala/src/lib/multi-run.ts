@@ -19,6 +19,7 @@ import { writeCalaExport } from './export.ts';
 import type { FrameSourceInfo } from './frame-source.ts';
 import type { ProbeThumb } from './probe-thumb.ts';
 import type { QcSnapshot } from './qc.ts';
+import type { QcBasis } from './qc-view.ts';
 import { fileText, RUN_FILE, type RunFile, type RunPlanRef } from '@calab/project';
 import { calaRunFile, CALA_EXPORT_FILE, type RunFileSession } from './run-file.ts';
 import type { StageActivity, StageName, StageRun } from './run-stages.ts';
@@ -119,17 +120,28 @@ export interface MultiRunDeps {
   /** The export of the current result, all frames (null: no result). */
   exportInput(): ExportInput | null;
   /**
-   * The trace QC of the extracted traces over frames `range` at `fps`
-   * (`extract-qc.ts`), so each session's export carries its own QC rather
-   * than the last snapshot of the run (omit: the export's `qc` as is).
+   * The QC of each session's export over frames `range` at `fps` and its basis: Extract's trace
+   * QC of that span (`extract-qc.ts`), or Discover's final QC for a run with no Extract, so each
+   * session's export carries its own QC rather than the last snapshot of the run (null: the export
+   * has no QC; omitted: the export's `qc` and `qcBasis` as they are).
    */
-  sessionQc?(range: { start: number; end: number }, fps: number): Promise<QcSnapshot | null>;
+  sessionQc?(
+    range: { start: number; end: number },
+    fps: number,
+  ): Promise<{ qc: QcSnapshot; basis: QcBasis } | null>;
   /** The open recording. */
   info(): FrameSourceInfo | null;
   /** Joint: Discover's session-boundary flags (`boundary-flags.ts`), written with each session's results. */
   boundaryFlags?(): readonly BoundaryFlag[];
-  /** The run record (`run-provenance.ts`) of the run so far; folded into the run file. */
-  runRecord?(kind: LibraryMode, sessionIndex?: number): Record<string, unknown>;
+  /**
+   * The run record (`run-provenance.ts`) of the run so far; folded into the run file. `qcBasis`:
+   * which QC the exports written with it carry (undefined: not known).
+   */
+  runRecord?(
+    kind: LibraryMode,
+    sessionIndex?: number,
+    qcBasis?: QcBasis | null,
+  ): Record<string, unknown>;
   /**
    * Discover's traces at its end: a live stream's, or a Discover-only run's (null: neither).
    */
@@ -312,15 +324,28 @@ export function createMultiRun(deps: MultiRunDeps) {
     if (p.sessions[current()]?.live)
       patchRecord(current(), { frames: base.result.frames, fps: info?.fps ?? null });
     const which = isJoint ? records() : records().filter((x) => x.index === current());
-    // Gathered here, at write time, once for the files written now.
-    lastRecord = deps.runRecord?.(p.kind, isJoint ? undefined : r.index) ?? lastRecord;
-    const created = now().toISOString();
+    // Each file's QC first, so the run record can say which QC the files carry.
+    const qcs: { qc: QcSnapshot | null; basis: QcBasis | null }[] = [];
     for (const rec of which) {
       const fps = rec.fps ?? base.fps;
       const range = isJoint
         ? { start: rec.startFrame, end: rec.startFrame + rec.frames }
         : { start: 0, end: base.result.frames };
-      const qc = deps.sessionQc ? await deps.sessionQc(range, fps) : base.qc;
+      if (deps.sessionQc) qcs.push((await deps.sessionQc(range, fps)) ?? { qc: null, basis: null });
+      else qcs.push({ qc: base.qc, basis: base.qc ? base.qcBasis : null });
+    }
+    const bases = new Set(qcs.map((q) => q.basis));
+    // Gathered here, at write time, once for the files written now.
+    lastRecord =
+      deps.runRecord?.(
+        p.kind,
+        isJoint ? undefined : r.index,
+        bases.size === 1 ? [...bases][0] : undefined,
+      ) ?? lastRecord;
+    const created = now().toISOString();
+    for (const [k, rec] of which.entries()) {
+      const fps = rec.fps ?? base.fps;
+      const { qc, basis } = qcs[k];
       r.cellIds = base.result.ids.slice();
       // The copy in the export shows its own result as written.
       r.written.set(rec.index, {
@@ -334,6 +359,7 @@ export function createMultiRun(deps: MultiRunDeps) {
         label: rec.name,
         fps,
         qc,
+        qcBasis: basis,
         ...(isJoint
           ? { frameRange: { start: rec.startFrame, end: rec.startFrame + rec.frames } }
           : {}),
