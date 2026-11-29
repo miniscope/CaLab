@@ -173,14 +173,18 @@ rebuild:
 
 `defaults.cala.params`, a step's `params` and a stream's `overrides.cala` are
 partial cala params (any subset of `crates/cala/schema/cala-params.schema.json`).
-A run's params resolve, lowest first: schema defaults → project `defaults` →
+A run's params resolve, lowest first: schema defaults → the microscope the
+recording names (its preset's values at binning 1, `detected:<id>`; only while no
+other layer sets an optics field, and never saved into the project or a config
+file) → project `defaults` →
 step `params` → the stream's `overrides` (only when the run has that one
 stream: a Separate run, not a Joint one) → a microscope preset
 (`crates/cala/presets/<id>.json`) → a loaded config file → the setup page's
 edits. Picking a preset drops a loaded file's values and the edits of the
 fields it sets (the last action wins). The run file's `config.sources` names
-the layer of each requested value (`project`, `step`, `stream`, `preset:<id>`,
-`file:<name>`, `ui`). Project files store params at their `params_version`;
+the layer of each requested value (`detected:<id>`, `project`, `step`, `stream`,
+`preset:<id>`, `file:<name>`, `ui`). With no optics from any layer, a Miniscope V4
+is assumed (1.6 µm per pixel). Project files store params at their `params_version`;
 older defaults are migrated when read (params version 1's
 `scales.expected_cell_diameter_um` becomes `scales.cell_body_diameter_um` with
 `scales.footprint_spread` 1) and written back at the current version. On the

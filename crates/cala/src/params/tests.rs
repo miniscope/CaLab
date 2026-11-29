@@ -333,26 +333,41 @@ fn frames_rounds_and_keeps_zero() {
 }
 
 #[test]
-fn without_optics_the_footprint_is_the_default_pixels() {
+fn without_optics_a_miniscope_v4_is_assumed() {
     let d = view(20.0).cell_diameter;
-    assert_eq!(d.px, DEFAULT_FOOTPRINT_PX);
-    assert_eq!(d.source, DiameterSource::Default);
-    assert_eq!(d.um_per_px, None);
+    assert_eq!(d.px, 10.0);
+    assert_eq!(d.source, DiameterSource::Assumed);
+    assert_eq!(d.um_per_px, Some(4.8 / 3.0));
+    assert_eq!(
+        serde_json::to_value(d.source).unwrap(),
+        json!(format!("assumed:{ASSUMED_PRESET}"))
+    );
+    // Binning 1 whatever the frame width: a small or cropped frame is not
+    // taken as binned.
+    for w in [64, 128, 304, 600, 608, 752, 1200] {
+        let d = footprint(&CalaParams::default(), w);
+        assert_eq!(
+            (d.px, d.source),
+            (10.0, DiameterSource::Assumed),
+            "width {w}"
+        );
+    }
 }
 
 #[test]
 fn the_default_engine_equals_the_old_ten_pixels_set_directly() {
     // Version 1 shipped `cell_diameter_px: 10`; with no optics the engine
-    // built from the new defaults must be the same, field for field.
+    // built from the defaults (an assumed Miniscope V4) must be the same,
+    // field for field.
     let ctx = Context {
         fps: 30.0,
         frame: [608, 608],
     };
     let mut pinned = CalaParams::default();
-    pinned.scales.cell_diameter_px = Some(DEFAULT_FOOTPRINT_PX);
+    pinned.scales.cell_diameter_px = Some(10.0);
     let mut a = engine::Engine::build(&CalaParams::default(), ctx).unwrap();
     let mut b = engine::Engine::build(&pinned, ctx).unwrap();
-    assert_eq!(a.view.cell_diameter.source, DiameterSource::Default);
+    assert_eq!(a.view.cell_diameter.source, DiameterSource::Assumed);
     // The params' fingerprint (a hash of their JSON, checked between
     // workers) and the tag of where the diameter came from differ; every
     // engine value is the same.
@@ -360,6 +375,7 @@ fn the_default_engine_equals_the_old_ten_pixels_set_directly() {
         e.fingerprint = [0; 32];
         e.slow_loop.fingerprint = 0;
         e.view.cell_diameter.source = DiameterSource::Px;
+        e.view.cell_diameter.um_per_px = None;
     }
     assert_eq!(format!("{a:?}"), format!("{b:?}"));
 }
@@ -377,26 +393,66 @@ fn footprint(p: &CalaParams, width: u32) -> resolve::CellDiameter {
 }
 
 #[test]
-fn the_default_spread_is_derived_from_the_default_footprint() {
-    let v4 = 4.8 / 3.0;
-    let want = (DEFAULT_FOOTPRINT_PX * v4 / 10.0 * 1e4).round() / 1e4;
-    assert_eq!(default_footprint_spread(), want);
-    assert_eq!(CalaParams::default().scales.footprint_spread, want);
-    assert_eq!(CalaParams::default().scales.cell_body_diameter_um, 10.0);
-    assert_eq!(CalaParams::default().scales.cell_diameter_px, None);
+fn the_defaults_are_physical() {
+    let d = CalaParams::default();
+    assert_eq!(d.scales.cell_body_diameter_um, 10.0);
+    assert_eq!(d.scales.footprint_spread, 1.6);
+    assert_eq!(d.scales.cell_diameter_px, None);
+    assert_eq!(d.optics, Optics::default());
 }
 
 #[test]
-fn miniscope_v4_resolves_to_exactly_the_default_footprint() {
+fn every_preset_file_is_listed_and_the_assumed_one_exists() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("presets");
+    let mut on_disk: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| {
+            let n = e.unwrap().file_name().into_string().unwrap();
+            n.strip_suffix(".json").map(str::to_owned)
+        })
+        .collect();
+    on_disk.sort();
+    let listed: Vec<String> = PRESETS.iter().map(|(id, _)| id.to_string()).collect();
+    assert_eq!(
+        listed, on_disk,
+        "PRESETS lists every file in presets/, sorted"
+    );
+    for (id, text) in PRESETS {
+        assert_eq!(*text, crate_file(&format!("presets/{id}.json")));
+        assert!(preset_optics(id).unwrap().sensor_pixel_um.is_some(), "{id}");
+    }
+    assert!(preset_file(ASSUMED_PRESET).is_some());
+    assert_eq!(assumed_um_per_px(), 4.8 / 3.0);
+    assert_eq!(
+        params_schema()["$defs"]["Optics"]["x-assumed-preset"],
+        json!(ASSUMED_PRESET)
+    );
+}
+
+#[test]
+fn pixel_scale_turns_any_physical_length_into_pixels() {
+    let s = resolve::pixel_scale(&CalaParams::default(), [600, 600]);
+    assert_eq!((s.um_per_px, s.assumed), (4.8 / 3.0, true));
+    assert_eq!((s.px(16.0), s.px(8.0), s.px(32.0)), (10.0, 5.0, 20.0));
+    let s = resolve::pixel_scale(&preset("miniscope-v3"), [752, 480]);
+    assert_eq!((s.um_per_px, s.assumed), (1.0, false));
+    assert_eq!(s.px(16.0), 16.0);
+    // V4 frames 2 × 2 subsampled: the binning follows the sensor width.
+    let s = resolve::pixel_scale(&preset("miniscope-v4"), [304, 304]);
+    assert_eq!((s.px(16.0), s.assumed), (5.0, false));
+}
+
+#[test]
+fn miniscope_v4_resolves_like_the_assumed_microscope() {
     let p = preset("miniscope-v4");
     let d = footprint(&p, 608);
     assert_eq!(d.source, DiameterSource::Optics);
     assert_eq!(d.um_per_px, Some(4.8 / 3.0));
-    assert_eq!(d.px, DEFAULT_FOOTPRINT_PX);
+    assert_eq!(d.px, 10.0);
     // 2 × 2 subsampled frames: binning 2 from the sensor width, 3.2 µm/px.
     let d = footprint(&p, 304);
     assert_eq!(d.um_per_px, Some(4.8 * 2.0 / 3.0));
-    assert_eq!(d.px, DEFAULT_FOOTPRINT_PX / 2.0);
+    assert_eq!(d.px, 5.0);
 }
 
 #[test]
@@ -405,23 +461,27 @@ fn miniscope_v3_is_one_micrometre_per_pixel() {
     let d = footprint(&p, 752);
     assert_eq!(d.source, DiameterSource::Optics);
     assert_eq!(d.um_per_px, Some(1.0));
-    assert_eq!(d.px, 10.0 * default_footprint_spread());
+    assert_eq!(d.px, 10.0 * DEFAULT_FOOTPRINT_SPREAD);
 }
 
 #[test]
-fn the_snap_makes_the_reference_exact_at_other_defaults() {
-    // What `default_footprint_spread` gives at a default of `dpx`, then the
-    // V4 round trip through `cell_diameter`, for the defaults under eval.
+fn the_snap_makes_v4_exact_at_other_spreads() {
+    // The V4 round trip through `cell_diameter` at the spreads that give
+    // 10, 12, 16 and 20 px, preset and assumed.
     for dpx in [10.0, 12.0, 16.0, 20.0] {
+        let spread = (dpx * (4.8 / 3.0) / 10.0 * 1e4_f64).round() / 1e4;
         let mut p = preset("miniscope-v4");
-        p.scales.footprint_spread = (dpx * (4.8 / 3.0) / 10.0 * 1e4_f64).round() / 1e4;
+        p.scales.footprint_spread = spread;
         assert_eq!(footprint(&p, 608).px, dpx, "default {dpx}");
         assert_eq!(footprint(&p, 304).px, dpx / 2.0, "default {dpx}, 304 px");
+        let mut q = CalaParams::default();
+        q.scales.footprint_spread = spread;
+        assert_eq!(footprint(&q, 600).px, dpx, "assumed, default {dpx}");
     }
 }
 
 #[test]
-fn the_pixel_override_wins_and_unknown_optics_fall_back() {
+fn the_pixel_override_wins_and_unknown_optics_assume_a_v4() {
     let mut p = preset("miniscope-v4");
     p.scales.cell_diameter_px = Some(12.0);
     let d = footprint(&p, 608);
@@ -440,6 +500,14 @@ fn the_pixel_override_wins_and_unknown_optics_fall_back() {
         .cell_diameter_px,
         12.0
     );
+    // The override without the optics: as set, no µm per pixel assumed.
+    let mut q = CalaParams::default();
+    q.scales.cell_diameter_px = Some(12.0);
+    let d = footprint(&q, 752);
+    assert_eq!(
+        (d.px, d.source, d.um_per_px),
+        (12.0, DiameterSource::Px, None)
+    );
 
     // Body and spread follow the optics.
     p.scales.cell_diameter_px = None;
@@ -455,12 +523,14 @@ fn the_pixel_override_wins_and_unknown_optics_fall_back() {
     let d = footprint(&p, 600);
     assert_eq!((d.px, d.um_per_px), (15.0, Some(2.0)));
 
-    // No magnification: the optics are unknown, the default is used.
+    // No magnification: the optics are not known, a Miniscope V4 at full
+    // frame is assumed (the partial optics are not used), and the body and
+    // spread still apply: 30 µm ÷ 1.6.
     p.optics.magnification = None;
     let d = footprint(&p, 600);
     assert_eq!(
         (d.px, d.source, d.um_per_px),
-        (DEFAULT_FOOTPRINT_PX, DiameterSource::Default, None)
+        (18.75, DiameterSource::Assumed, Some(4.8 / 3.0))
     );
 }
 

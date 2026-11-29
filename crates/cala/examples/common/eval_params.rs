@@ -20,11 +20,20 @@
 
 use calab_cala::params::loose::{legacy_seconds, set_diameter_fixed_ring};
 use calab_cala::params::migrate::migrate;
-use calab_cala::params::{CalaParams, PARAMS_VERSION};
+use calab_cala::params::{preset_optics, CalaParams, PARAMS_VERSION};
 use serde_json::{json, Value};
 
 /// Every config flag and the params fields (JSON pointers) it sets.
 pub const PARAM_FLAGS: &[(&str, &[&str])] = &[
+    (
+        "--scope",
+        &[
+            "/optics/sensor_pixel_um",
+            "/optics/magnification",
+            "/optics/binning",
+            "/optics/sensor_width_px",
+        ],
+    ),
     (
         "--cell-diameter",
         &[
@@ -242,6 +251,24 @@ fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str)
     let secs = |frames: Value| json!(legacy_seconds(base, fps, frames.as_f64().unwrap()));
     let rule = &[("legacy", "legacy"), ("split-half", "split_half")];
     match flag {
+        // `--scope ID`: the optics of microscope preset ID
+        // (`crates/cala/presets/ID.json`), so the footprint is sized from
+        // the cell body in µm; without it (and without optics in
+        // `--params`) a Miniscope V4 at full frame is assumed.
+        "--scope" => {
+            let o = preset_optics(raw).unwrap_or_else(|| {
+                panic!("--scope {raw}: no such microscope preset (crates/cala/presets/)")
+            });
+            let o = serde_json::to_value(o).unwrap();
+            for k in [
+                "sensor_pixel_um",
+                "magnification",
+                "binning",
+                "sensor_width_px",
+            ] {
+                set(v, &format!("/optics/{k}"), o[k].clone());
+            }
+        }
         "--cell-diameter" => {
             let d = f32_value(flag, raw).as_f64().unwrap();
             let mut p: CalaParams = serde_json::from_value(v.clone()).unwrap();
@@ -383,6 +410,7 @@ mod tests {
             "--support-alpha" => "0.1",
             "--lookback" => "1.5",
             "--motion" => "nonrigid",
+            "--scope" => "miniscope-v4",
             _ => "48",
         }
     }

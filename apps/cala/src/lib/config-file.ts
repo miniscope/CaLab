@@ -10,6 +10,7 @@
  */
 import {
   checkLayer,
+  deleteAt,
   getAt,
   layerEntries,
   parseJsonWithComments,
@@ -35,10 +36,17 @@ export const PARAMS_SCHEMA = CALA_PARAMS_SCHEMA as unknown as ParamSchema;
 
 /**
  * A source tag of a requested value (`docs/projects.md`, "Settings layers"): the project's defaults, the plan step, the
- * stream's overrides, a microscope preset (`preset:<id>`), a loaded file, or set in the sheet.
+ * stream's overrides, a microscope preset (`preset:<id>`), a loaded file, set in the sheet, or the
+ * microscope the recording names (`detected:<id>`, the lowest layer).
  */
 export type RequestSource =
-  'project' | 'step' | 'stream' | 'ui' | `file:${string}` | `preset:${string}`;
+  | 'project'
+  | 'step'
+  | 'stream'
+  | 'ui'
+  | `file:${string}`
+  | `preset:${string}`
+  | `detected:${string}`;
 
 /** A config file as read. */
 export interface LoadedConfig {
@@ -68,7 +76,9 @@ const DERIVED_SETTING: Record<string, string> = { '/time/fps': '/time/fps_overri
 
 /**
  * The settings a run file's `derived` values can be pinned as: pointer of the setting → value.
- * A derived value whose pointer is not a setting, or that is not a plain value, is left out.
+ * A derived value whose pointer is not a setting, or that is not a plain value, is left out. The
+ * values its recording named (`detected:<id>` in `config.sources`, the microscope) are among
+ * them: they belong to that recording.
  */
 export function derivedSettings(run: Record<string, unknown>): Record<string, unknown> {
   const derived = isObject(run.derived) ? run.derived : {};
@@ -80,7 +90,22 @@ export function derivedSettings(run: Record<string, unknown>): Record<string, un
     if (fields.has(target) && (typeof value === 'number' || typeof value === 'boolean'))
       out[target] = value;
   }
+  const config = isObject(run.config) ? run.config : {};
+  const requested = isObject(config.requested) ? config.requested : {};
+  for (const ptr of detectedPointers(run)) {
+    const value = getAt(requested, ptr);
+    if (fields.has(ptr) && value !== undefined) out[ptr] = value;
+  }
   return out;
+}
+
+/** The pointers of a run file's request that its recording named (`detected:<id>` sources). */
+function detectedPointers(run: Record<string, unknown>): string[] {
+  const config = isObject(run.config) ? run.config : {};
+  const sources = isObject(config.sources) ? config.sources : {};
+  return Object.entries(sources)
+    .filter(([, tag]) => typeof tag === 'string' && tag.startsWith('detected:'))
+    .map(([ptr]) => ptr);
 }
 
 /** Why a file could not be loaded. */
@@ -124,8 +149,15 @@ function paramsOf(
         return refuse(`Config version ${file.version} is newer than this cala reads.`);
       return { params: file.params ?? {}, kind: 'config', version: file.params_version };
     case 'calab-run': {
+      // What the run asked for, without the values its recording named (pinnable as derived).
       const config = isObject(file.config) ? file.config : {};
-      return { params: config.requested ?? {}, kind: 'run', version: config.params_version };
+      let params: unknown = config.requested ?? {};
+      if (isObject(params)) {
+        let kept: Record<string, unknown> = params;
+        for (const ptr of detectedPointers(file)) kept = deleteAt(kept, ptr);
+        params = kept;
+      }
+      return { params, kind: 'run', version: config.params_version };
     }
     case undefined: {
       // A config written by hand without its envelope keys.

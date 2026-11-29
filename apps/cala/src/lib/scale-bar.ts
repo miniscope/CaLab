@@ -2,6 +2,7 @@
  * The scale bar over the field of view: a bar of a round length that spans about 10-20 % of the
  * visible image width. Pure; the panel draws it as an overlay and never touches the image pixels.
  */
+import { assumedPreset } from '../params/presets.ts';
 
 /** Share of the visible image width the bar aims for (it lands within a 1-2-5 step of it). */
 export const SCALE_BAR_TARGET_FRACTION = 0.15;
@@ -43,6 +44,31 @@ export function roundLength(unitsAcross: number): number {
   );
 }
 
+/**
+ * µm per recording pixel at the sample and whether it is the assumed microscope's (the optics
+ * not given and the recording naming none: `assumed:<id>` in `cell_diameter.source`).
+ */
+export interface BarScale {
+  umPerPx: number;
+  assumed: boolean;
+}
+
+/**
+ * The scale of a resolved `cell_diameter` (`{ px, source, um_per_px }`: the engine's, or a saved
+ * run's `meta_json.run.params.cell_diameter`); null when it gives no µm per pixel.
+ */
+export function scaleOfCellDiameter(cd: unknown): BarScale | null {
+  if (typeof cd !== 'object' || cd === null) return null;
+  const { um_per_px: um, source } = cd as { um_per_px?: unknown; source?: unknown };
+  if (typeof um !== 'number' || !(um > 0) || !Number.isFinite(um)) return null;
+  return { umPerPx: um, assumed: typeof source === 'string' && source.startsWith('assumed:') };
+}
+
+/** The assumed microscope's short name for the label: "V4" of "Miniscope V4". */
+function assumedShort(): string {
+  return assumedPreset().label.replace(/^Miniscope\s+/, '');
+}
+
 function lengthText(length: number, unit: 'um' | 'px'): string {
   if (unit === 'px') return `${length} px`;
   return length >= 1000 ? `${length / 1000} mm` : `${length} µm`;
@@ -50,19 +76,20 @@ function lengthText(length: number, unit: 'um' | 'px'): string {
 
 /**
  * The scale bar for a view that shows `visiblePx` recording pixels across.
- * `umPerPx` is the recording's µm per pixel from the microscope's optics; null (not known) gives a
- * bar in pixels, labelled so, rather than a guess presented as µm. Null when nothing can be drawn
- * (no visible width).
+ * `scale` is the recording's µm per pixel; null (not known) gives a bar in pixels, labelled so,
+ * rather than a guess presented as µm. A scale of the assumed microscope says so in the label
+ * ("100 µm (assumed V4)"). Null when nothing can be drawn (no visible width).
  */
-export function scaleBar(visiblePx: number, umPerPx: number | null): ScaleBar | null {
+export function scaleBar(visiblePx: number, scale: BarScale | null): ScaleBar | null {
   if (!(visiblePx > 0) || !Number.isFinite(visiblePx)) return null;
-  const known = umPerPx !== null && Number.isFinite(umPerPx) && umPerPx > 0;
+  const umPerPx = scale?.umPerPx ?? NaN;
+  const known = Number.isFinite(umPerPx) && umPerPx > 0;
   const unit = known ? 'um' : 'px';
   const across = known ? visiblePx * umPerPx : visiblePx;
   const length = roundLength(across);
   const fraction = Math.min(1, length / across);
   const label = known
-    ? lengthText(length, 'um')
+    ? `${lengthText(length, 'um')}${scale?.assumed ? ` (assumed ${assumedShort()})` : ''}`
     : `${lengthText(length, 'px')} · µm per pixel not set`;
   return { length, unit, fraction, label };
 }

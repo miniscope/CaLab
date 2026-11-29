@@ -1,4 +1,4 @@
-import { createSignal, For, Show, type JSX } from 'solid-js';
+import { createEffect, createSignal, For, Show, type JSX } from 'solid-js';
 import { ThemeMenu } from './ThemeMenu.tsx';
 import type { ProjectStore } from '../lib/project-store.ts';
 import { type IdGroup, type SessionStatus, type StageState } from '../lib/project-index.ts';
@@ -14,6 +14,7 @@ import { BoundaryBadge } from './BoundaryBadge.tsx';
 import type { ProjectParams } from './RunSettings.tsx';
 import { SetupSettings } from './SetupSettings.tsx';
 import { errMsg } from '../lib/errors.ts';
+import { cluesOf, sharedScope } from '../lib/scope-detect.ts';
 
 interface ProjectViewProps {
   project: ProjectStore;
@@ -107,6 +108,17 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
         .rows()
         .map((r) => r.planned.info),
     );
+  // The microscope the project's recordings name (all the same one), for the setup page; each
+  // session's start sets its own recording's.
+  createEffect(() =>
+    props.pipeline.params.setDetected(
+      sharedScope(
+        p()
+          .rows()
+          .map((r) => cluesOf(r.planned.info)),
+      ),
+    ),
+  );
   const [details, setDetails] = createSignal<string | null>(null);
   const [startError, setStartError] = createSignal<string | null>(null);
   const rows = () => p().tableRows();

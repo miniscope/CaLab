@@ -79,7 +79,7 @@ export interface CalaParams {
 }
 
 /**
- * The microscope's optics. The size of one frame pixel at the sample is `sensor_pixel_um × binning ÷ magnification`.
+ * The microscope's optics. The size of one frame pixel at the sample is `sensor_pixel_um × binning ÷ magnification`. Without the sensor pixel size and the magnification, the microscope named by `x-assumed-preset` (Miniscope V4) is assumed, at binning 1.
  */
 export interface Optics {
   /**
@@ -114,12 +114,12 @@ export interface Scales {
    */
   cell_body_diameter_um: number;
   /**
-   * How much larger a cell's footprint appears than its body, mostly from scattering: deeper or blurrier imaging spreads more. The engine works on the footprint. The default makes the reference microscope (Miniscope V4, 10 µm bodies) give the default footprint diameter. When unsure, err large: a footprint set too small costs far more cells than one set too large.
+   * How much larger a cell's footprint appears than its body, mostly from scattering: deeper or blurrier imaging spreads more. The engine works on the footprint. When unsure, err large: a footprint set too small costs far more cells than one set too large.
    * Unit: ratio.
    */
   footprint_spread: number;
   /**
-   * The footprint diameter in pixels, set directly. When set it overrides the diameter from the cell body, the spread and the optics. Flattening, detection and every cell-scale radius follow the resolved diameter. `null`: the cell body diameter × the spread ÷ µm per pixel when the optics are known, else the default footprint diameter (`x-fallback`).
+   * The footprint diameter in pixels, set directly. When set it overrides the diameter from the cell body, the spread and the optics. Flattening, detection and every cell-scale radius follow the resolved diameter. `null`: the cell body diameter × the spread ÷ µm per pixel, of the optics when they are known, else of the assumed microscope (Miniscope V4, `x-assumed-preset`).
    * Unit: px.
    */
   cell_diameter_px: number | null;

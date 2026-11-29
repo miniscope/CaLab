@@ -263,7 +263,8 @@ pipeline runs on an unbounded stream.
 
 **Transport.** The app takes frames pushed over a WebSocket by whatever is
 acquiring (`src/lib/live-source.ts`): a text `hello` with the geometry and
-frame rate, then one binary message per frame (16-byte header with the
+frame rate (and optionally `name`, `serial` and `deviceType`, the model as a Miniscope
+`metaData.json` names it, which picks the microscope preset), then one binary message per frame (16-byte header with the
 acquisition-side frame index and a timestamp, then the raw pixels), then
 `end`. Server push over a socket is the shape of the real target (a board
 streaming into the browser; a Miniscope DAQ writing AVIs could be tailed, but

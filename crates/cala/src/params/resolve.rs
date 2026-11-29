@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     BackgroundModel, CalaParams, ClusterAdmit, ClusterSign, ClusterUpdate, FactorsMode,
-    FinalSettleLevel, Flicker, Lines, MergeRule, RefineGate, DEFAULT_FOOTPRINT_PX,
+    FinalSettleLevel, Flicker, Lines, MergeRule, RefineGate,
 };
 
 /// What [`resolve`] needs to know of the recording.
@@ -57,9 +57,11 @@ pub enum DiameterSource {
     /// `scales.cell_body_diameter_um` × `scales.footprint_spread` through
     /// the optics.
     Optics,
-    /// [`DEFAULT_FOOTPRINT_PX`]: no pixel diameter set and the optics
-    /// unknown.
-    Default,
+    /// The cell body × the spread through the assumed microscope's optics
+    /// ([`super::ASSUMED_PRESET`], Miniscope V4 at binning 1): no pixel
+    /// diameter set and the params do not give the optics.
+    #[serde(rename = "assumed:miniscope-v4")]
+    Assumed,
 }
 
 /// The resolved footprint diameter.
@@ -69,7 +71,9 @@ pub struct CellDiameter {
     pub px: f64,
     /// Where `px` came from.
     pub source: DiameterSource,
-    /// Size of one frame pixel at the sample, µm, when the optics give it.
+    /// Size of one frame pixel at the sample, µm: the optics', or the
+    /// assumed microscope's when `source` is `Assumed`. None: a pixel
+    /// diameter set without the optics.
     pub um_per_px: Option<f64>,
 }
 
@@ -260,32 +264,71 @@ pub fn frames_f32(seconds: f64, fps: f64) -> u64 {
     }
 }
 
-/// The footprint diameter in pixels, the first of: `scales.cell_diameter_px`
-/// when set; `scales.cell_body_diameter_um` × `scales.footprint_spread` ÷
-/// the optics' µm per frame pixel when the optics are known; else
-/// [`DEFAULT_FOOTPRINT_PX`]. The optics' value is snapped to a 1e-6 px
-/// grid, so float rounding never moves a size derived from it (the default
-/// spread makes the reference microscope give exactly the default).
+/// The size of one frame pixel at the sample, and where it came from: the
+/// one place a physical length becomes pixels. Every spatial param given in
+/// µm resolves through [`PixelScale::px`]; [`pixel_scale`] builds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PixelScale {
+    /// µm per frame pixel at the sample.
+    pub um_per_px: f64,
+    /// The optics are the assumed microscope's ([`super::ASSUMED_PRESET`]),
+    /// the params not giving the sensor pixel size and the magnification.
+    pub assumed: bool,
+}
+
+impl PixelScale {
+    /// `um` at the sample in frame pixels, snapped to a 1e-6 px grid, so
+    /// float rounding never moves a size derived from it (10 µm × 1.6 on a
+    /// Miniscope V4 is exactly 10 px).
+    pub fn px(self, um: f64) -> f64 {
+        (um / self.um_per_px * 1e6).round() / 1e6
+    }
+}
+
+/// The pixel scale of frames `frame` px: the optics' µm per frame pixel
+/// when the sensor pixel size and the magnification are both set (binning
+/// given, else the sensor width over the frame width, else 1); else the
+/// assumed microscope's at full frame ([`super::assumed_um_per_px`],
+/// binning 1 whatever the frame width).
+pub fn pixel_scale(p: &CalaParams, frame: [u32; 2]) -> PixelScale {
+    match optics_um_per_px(p, frame) {
+        Some(um_per_px) => PixelScale {
+            um_per_px,
+            assumed: false,
+        },
+        None => PixelScale {
+            um_per_px: super::assumed_um_per_px(),
+            assumed: true,
+        },
+    }
+}
+
+/// The footprint diameter in pixels: `scales.cell_diameter_px` when set,
+/// else `scales.cell_body_diameter_um` × `scales.footprint_spread` through
+/// [`pixel_scale`].
 pub fn cell_diameter(p: &CalaParams, frame: [u32; 2]) -> CellDiameter {
-    let um_per_px = um_per_px(p, frame);
-    let (px, source) = match (p.scales.cell_diameter_px, um_per_px) {
-        (Some(px), _) => (px, DiameterSource::Px),
-        (None, Some(per)) => {
-            let raw = p.scales.cell_body_diameter_um * p.scales.footprint_spread / per;
-            ((raw * 1e6).round() / 1e6, DiameterSource::Optics)
-        }
-        (None, None) => (DEFAULT_FOOTPRINT_PX, DiameterSource::Default),
-    };
-    CellDiameter {
-        px,
-        source,
-        um_per_px,
+    let scale = pixel_scale(p, frame);
+    match p.scales.cell_diameter_px {
+        Some(px) => CellDiameter {
+            px,
+            source: DiameterSource::Px,
+            um_per_px: (!scale.assumed).then_some(scale.um_per_px),
+        },
+        None => CellDiameter {
+            px: scale.px(p.scales.cell_body_diameter_um * p.scales.footprint_spread),
+            source: if scale.assumed {
+                DiameterSource::Assumed
+            } else {
+                DiameterSource::Optics
+            },
+            um_per_px: Some(scale.um_per_px),
+        },
     }
 }
 
 /// µm per frame pixel at the sample, when the sensor pixel size and the
 /// magnification are known.
-fn um_per_px(p: &CalaParams, frame: [u32; 2]) -> Option<f64> {
+fn optics_um_per_px(p: &CalaParams, frame: [u32; 2]) -> Option<f64> {
     let o = &p.optics;
     let (pixel, mag) = (o.sensor_pixel_um?, o.magnification?);
     let binning = match (o.binning, o.sensor_width_px) {

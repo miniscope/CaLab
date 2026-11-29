@@ -277,7 +277,10 @@ describe('App', () => {
     expect(main?.querySelector('[data-testid="cell-body-diameter"]')).not.toBeNull();
     expect(main?.querySelector('[data-testid="footprint-spread"]')).not.toBeNull();
     expect(root.querySelector('[data-testid="footprint-readout"]')?.textContent).toMatch(
-      /Footprint ≈ \d+ px: the default/,
+      /Footprint ≈ 10 px \(16 µm\) at 1\.60 µm per pixel, assuming a Miniscope V4/,
+    );
+    expect(root.querySelector('[data-testid="scope-assumed-note"]')?.textContent).toBe(
+      'Microscope not identified — assuming Miniscope V4. Change it if this is wrong.',
     );
     expect(root.querySelector('[data-testid="scope-preset"]')).not.toBeNull();
     expect(main?.querySelector('[data-testid="lookback-toggle"]')).not.toBeNull();

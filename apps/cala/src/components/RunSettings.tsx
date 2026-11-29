@@ -18,7 +18,16 @@ import {
 } from '../lib/config-file.ts';
 import type { ParamsLayer } from '../lib/run-params.ts';
 import { SET_AT_START, sheetShows } from '../lib/sheet-fields.ts';
-import { SCOPE_PRESETS, scopePreset } from '../params/presets.ts';
+import { assumedPreset, SCOPE_PRESETS, scopePreset } from '../params/presets.ts';
+import { assumedScopeLabel, pixelScale } from '../lib/param-layers.ts';
+import type { CalaParams } from '../params/cala-params.d.ts';
+
+const EMPTY_OPTICS = {
+  sensor_pixel_um: null,
+  magnification: null,
+  binning: null,
+  sensor_width_px: null,
+};
 
 export interface RunSettingsProps {
   pipeline: PipelineStore;
@@ -82,8 +91,12 @@ export function RunSettingsFields(props: RunSettingsProps): JSX.Element {
         <Show when={d.um !== null}> ({whole(d.um!)} µm)</Show>
         {d.source === 'px'
           ? ', set in pixels (Advanced): the cell body and spread are not used.'
-          : d.source === 'default'
-            ? ': the default, as the microscope is not set. Pick a preset or give the optics to size it from the cell body.'
+          : d.source === 'assumed'
+            ? ` at ${d.umPerPx!.toPrecision(3)} µm per pixel, assuming a ${assumedScopeLabel()}${
+                d.partialOptics
+                  ? ' (the optics need both the sensor pixel size and the magnification)'
+                  : ''
+              }.`
             : ` at ${d.umPerPx!.toPrecision(3)} µm per pixel${
                 d.binningPending ? ' (binning 1 until a recording gives the frame width)' : ''
               }.`}
@@ -149,8 +162,8 @@ export function RunSettingsFields(props: RunSettingsProps): JSX.Element {
           note:
             d.source === 'px' ? undefined : (
               <span>
-                Empty: {px1(d.px)} px
-                {d.source === 'optics' ? ' from the cell body and spread.' : ', the default.'}
+                Empty: {px1(d.px)} px from the cell body and spread
+                {d.source === 'assumed' ? ` (assuming a ${assumedScopeLabel()}).` : '.'}
               </span>
             ),
         };
@@ -233,11 +246,26 @@ function presetLabel(id: string): string {
 
 /**
  * The microscope preset: picking one fills the optics and the cell body diameter (each stays
- * editable); the run file records those values' source as `preset:<id>`.
+ * editable); the run file records those values' source as `preset:<id>`. With none picked, the
+ * microscope the recording names fills them (`detected:<id>`), unless the optics are set some
+ * other way; with neither, Miniscope V4 is assumed, and the page says so.
  */
 export function ScopePresetPicker(props: { pipeline: PipelineStore }): JSX.Element {
   const params = () => props.pipeline.params;
   const current = () => params().preset();
+  const detected = () => params().detectedInForce();
+  /** No preset, no detection and no optics from any layer: the assumed microscope sizes cells. */
+  const assumed = () => {
+    if (current() !== null || detected() !== null) return false;
+    const o = params().requested().optics ?? {};
+    return pixelScale({ ...EMPTY_OPTICS, ...o } as CalaParams['optics'], 0).assumed;
+  };
+  const noneLabel = () => {
+    const d = detected();
+    if (d) return `Detected: ${d.preset.label}`;
+    if (assumed()) return `Not identified: assuming ${assumedScopeLabel()}`;
+    return 'None: give the optics below';
+  };
   return (
     <div class="cala-sheet__preset" data-testid="scope-preset-row">
       <label class="cala-sheet__preset-label">
@@ -248,7 +276,7 @@ export function ScopePresetPicker(props: { pipeline: PipelineStore }): JSX.Eleme
           value={current()?.id ?? ''}
           onChange={(e) => params().pickPreset(scopePreset(e.currentTarget.value) ?? null)}
         >
-          <option value="">None: give the optics below</option>
+          <option value="">{noneLabel()}</option>
           <For each={SCOPE_PRESETS}>{(p) => <option value={p.id}>{p.label}</option>}</For>
         </select>
       </label>
@@ -258,6 +286,27 @@ export function ScopePresetPicker(props: { pipeline: PipelineStore }): JSX.Eleme
             {p().description} Every value stays editable.
           </p>
         )}
+      </Show>
+      <Show when={current() === null ? detected() : null}>
+        {(d) => (
+          <p
+            class="cala-sheet__preset-note"
+            data-testid="scope-detected-note"
+            data-scope={d().preset.id}
+          >
+            Detected {d().preset.label} from the recording ({d().evidence}). Change it if this is
+            wrong.
+          </p>
+        )}
+      </Show>
+      <Show when={assumed()}>
+        <p
+          class="cala-sheet__preset-note cala-sheet__preset-note--assumed"
+          data-testid="scope-assumed-note"
+          data-scope={assumedPreset().id}
+        >
+          Microscope not identified — assuming {assumedScopeLabel()}. Change it if this is wrong.
+        </p>
       </Show>
     </div>
   );
@@ -492,6 +541,8 @@ export function SheetSlot(props: {
 export function sourceText(src: string): string {
   if (src.startsWith('file:')) return `From ${src.slice(5)}`;
   if (src.startsWith('preset:')) return `From the microscope preset ${presetLabel(src.slice(7))}`;
+  if (src.startsWith('detected:'))
+    return `From the microscope the recording names: ${presetLabel(src.slice(9))}`;
   if (src === 'project') return "From the project's defaults";
   if (src === 'step') return 'From the plan step';
   if (src === 'stream') return "This session's own value";

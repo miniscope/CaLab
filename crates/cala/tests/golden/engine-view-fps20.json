@@ -4,8 +4,8 @@
   "frame": [600, 600],
   "cell_diameter": {
     "px": 10.0,
-    "source": "default",
-    "um_per_px": null
+    "source": "assumed:miniscope-v4",
+    "um_per_px": 1.5999999999999999
   },
   "preprocess": {
     "warmup_frames": 200,

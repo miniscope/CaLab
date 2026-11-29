@@ -26,6 +26,7 @@ import { SelectedCellPanel } from './CellsPanel.tsx';
 import { BoundaryBadge } from './BoundaryBadge.tsx';
 import { SidePanel } from './SidePanel.tsx';
 import { errMsg } from '../lib/errors.ts';
+import { scaleOfCellDiameter, type BarScale } from '../lib/scale-bar.ts';
 
 /** Where the result came from (the project index), for the readout. */
 export interface ResultOrigin {
@@ -48,11 +49,10 @@ export const PART_LABEL: Record<ResultPart, string> = {
 
 const NOT_IN_EXPORT = 'Not in this export';
 
-/** µm per pixel the run used (`meta_json.run.params.cell_diameter`), null when absent. */
-function savedUmPerPx(meta: Record<string, unknown>): number | null {
-  const run = meta.run as { params?: { cell_diameter?: { um_per_px?: unknown } } } | undefined;
-  const v = run?.params?.cell_diameter?.um_per_px;
-  return typeof v === 'number' && v > 0 ? v : null;
+/** The pixel scale the run used (`meta_json.run.params.cell_diameter`), null when absent. */
+function savedScale(meta: Record<string, unknown>): BarScale | null {
+  const run = meta.run as { params?: { cell_diameter?: unknown } } | undefined;
+  return scaleOfCellDiameter(run?.params?.cell_diameter);
 }
 
 /** The FOV source of a result: its mean and max images, each with its stored fixed range. */
@@ -80,7 +80,7 @@ export function resultFovSource(r: LoadedResult): FovSource {
     initial: views.at(-1)?.value ?? 'none',
     image: (v) => r.images.find((im) => im.key === v) ?? null,
     frame: () => null,
-    umPerPx: () => savedUmPerPx(r.meta),
+    pixelScale: () => savedScale(r.meta),
     fixedRange: (v) => r.images.find((im) => im.key === v)?.range ?? null,
     emptyText: () =>
       r.images.length === 0

@@ -38,6 +38,7 @@ import type { PipelineOptions, PipelinePhase, PipelinePlan } from './pipeline-pl
 import { createPlaybackController } from './playback-controller.ts';
 import { RunRecord } from './run-record.ts';
 import { createParamLayers } from './param-layers.ts';
+import { detectScope } from './scope-detect.ts';
 import { deleteAt } from '@calab/core';
 import type { RequestSource } from './config-file.ts';
 import { extractAfterDiscover, setExtractAfterDiscover } from './run-stages.ts';
@@ -600,6 +601,19 @@ export function createPipelineStore(
       // Look-back (on by default for recordings): from this start on, if the recording allows it.
       const lb = lookback() && discover() && lookbackFeed?.begin(session) === true;
       const live = flat.identity?.()?.live === true;
+      // The microscope this session's recording names (the lowest settings layer, `detected:<id>`).
+      const id = flat.identity?.();
+      params.setDetected(
+        detectScope(
+          id
+            ? {
+                ...(id.device ? { device: id.device } : {}),
+                ...(id.liveName ? { liveName: id.liveName } : {}),
+                ...(id.live ? { live: true } : {}),
+              }
+            : null,
+        ),
+      );
       // The layers under this start's settings: the caller's, then the project's, preset, file, edits.
       const baseLayer = mergeLayers(options.paramsLayer ?? {}, params.requested());
       const rep = repeatableAsked(baseLayer, repeatableDebug) && !live;
