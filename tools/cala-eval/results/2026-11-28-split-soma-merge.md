@@ -18,25 +18,27 @@ were not scored as defaults.
 
 ## Where the duplicates are (main 5eb74ae3, end of Final settle, Extract traces)
 
-`split_soma_pairs.py` on the 10 v3 runs: pairs whose supports touch and whose centres are < 2 D apart
-(D = configured 10 px; GT half-max diameter 10.1 px), labelled by each cell's best GT unit (r >= 0.5).
+`split_soma_pairs.py` on the `refine` branches of the scope arms (identical to main 088adf06): 10 v3 sims plus
+pairs s5-s6 (`--all-det`). Pairs = supports touch and centres < 2 D apart (D = configured 10 px; GT half-max diameter
+10.1 px). Each pair is labelled by each cell's best GT unit (r >= 0.5).
 
-| rule over pairs                                  | same unit (207) | two units < 1 D (2,155) |
+| rule over pairs                                  | same unit (198) | two units < 1 D (2,166) |
 | ------------------------------------------------ | --------------: | ----------------------: |
-| Extract r > 0.6                                  |              29 |                       5 |
-| Extract r > 0.8                                  |               6 |                       0 |
-| r > 0.6 and single-peaked union (saddle >= 0.95) |              29 |                       5 |
-| r > 0.6 and centres < 0.5 D                      |              23 |                       3 |
-| single-peaked union and centres < 0.5 D          |             166 |                     293 |
-| filtered overlap >= 0.5                          |             138 |                     375 |
+| Extract r > 0.6                                  |              27 |                       8 |
+| Extract r > 0.8                                  |               4 |                       0 |
+| r > 0.6 and single-peaked union (saddle >= 0.95) |              24 |                       8 |
+| r > 0.6 and centres < 0.5 D                      |              22 |                       4 |
+| r > 0.4 and centres < 0.5 D                      |              69 |                      15 |
+| single-peaked union and centres < 0.5 D          |             160 |                     294 |
+| filtered overlap >= 0.5                          |             136 |                     396 |
 
-- Surviving duplicates and fragments are almost all on the motion sims (39 per sim vs 2 static); 157 of 207 are a
-  matched cell plus a partial copy of it.
-- Their Extract traces mostly do not correlate highly (median r 0.33): the joint solve splits one cell's signal
+- Surviving duplicates and fragments are almost all on the motion sims: 188 motion, 9 static, 1 pairs. 150 of the
+  198 are a matched cell plus a partial copy of it.
+- Their Extract traces mostly do not correlate highly (median r 0.34): the joint solve splits one cell's signal
   between two overlapping columns.
-- The union of two footprints is single-peaked for 98.5 % of real close pairs under 1 D as well, as
+- The union of two footprints is single-peaked for 98.2 % of real close pairs under 1 D as well, as
   `2026-11-19-merge-close-pairs.md` found: a saddle test adds nothing to "r is high".
-- 138 of 207 same-unit pairs overlap >= 0.5 with centres < 0.6 D, where the shape gate does not apply at all.
+- 133 of the 198 same-unit pairs overlap >= 0.5 with centres < 0.6 D, where the shape gate does not apply at all.
 
 ## Real data: Samara, three sessions, Joint (export 2026-11-27_08-42-25, v2.23.1, Max speed, Quick settle)
 
@@ -50,10 +52,11 @@ were not scored as defaults.
 | 7/432   | 0.67 | 0.67    | 5.8 px  | 36,253                 | 432 has events 7 lacks |
 
 All four have a partner born late in Discover. Three of them are outside the shape gate by configuration
-(overlap >= 0.5, centres < 6 px), so the gate is not what kept them apart. No Minian reference exists for these
-sessions, so no Minian agreement is reported.
+(overlap >= 0.5, centres < 6 px), so the gate is not what kept them apart. Minian agreement is not reported: the defaults
+are unchanged, so real-data output is unchanged. The diameter of the Samara run is assumed to be the default 10 px
+(the run record does not store it).
 
-## Final settle scope arms (14 sims)
+## Final settle scope arms (10 v3 sims; pairs s5-s6)
 
 Paired d = arm - refine over the 10 v3 sims (static and motion s5-s9), mean [95 % CI]; the refine means are
 in the header. Settle time is qc_eval's native Final settle wall time (refine 120.8 s); the settle runs on a fixed
@@ -67,8 +70,8 @@ work budget, so its work moves little.
 
 Against the rule:
 
-- `refine-merge` fails rule 1: matched -3.4 %, about 25 cells per sim. It removes duplicates (-9.5) but merges more
-  real close pairs into blends (+13.3).
+- `refine-merge` fails rule 1: matched -3.4 %, i.e. 25 matched cells lost per sim. It removes duplicates (-9.5),
+  and blends rise (+13.3).
 - `refine-prune` passes rules 1 and 3. Its effect on duplicates is nil (-0.1), so under the rule it stays off by
   default.
 - `all` (adds and splits too) gains matched cells (+0.5 %) and blends fall, but false cells rise (+4.1), so rule 2
@@ -93,8 +96,9 @@ The diagnostics build's merge log read the mean-field footprint statistics unmat
   accept by noise. In Discover a wrongly merged cell can be added again; in the settle it cannot.
 - All 16 settle accepts with z < -2 come from the `one` shortcut (overlap >= 0.5, held-out r >= 0.6), down to
   z = -377.
-- Fix (b) needs the shape gate to be what keeps split halves apart. Gate vetoes: Discover 0 same-unit / 30
-  two-unit, settle 6 / 51. Relaxing the gate would merge about 8 real pairs per duplicate it removes.
+- Fix (b) needs the shape gate to be what keeps split halves apart. Gate vetoes, counted as distinct pairs (tests:
+  Discover 0 / 30, settle 6 / 51): Discover 0 same-unit / 27 two-unit, settle 3 / 39. Relaxing the gate would let
+  through about 13 real pairs per duplicate.
 - No logged statistic separates same-unit from two-unit accepted merges: z, overlap, held-out r (0.33 vs 0.22
   median), the shape statistic and the union saddle all fail. Centre distance separates partly:
 
@@ -112,7 +116,7 @@ The diagnostics build's merge log read the mean-field footprint statistics unmat
 - `settle.final.scope` (params, `x-level` internal; qc_eval `--final-settle-scope`, also a branch tail flag).
   Values `refine` (default), `refine_merge`, `refine_prune`, `all`. The app's Final settle reads it, and qc_eval's
   `--settle-frames` settle does too.
-- Default off. Byte-identical: main 088adf06 unbranched, the branch unbranched and the branch's `refine` branch give
+- Default off. Byte-identical (checked at 8b2bfa64, on v3_static_s5 only): main 088adf06 unbranched, the branch unbranched and the branch's `refine` branch give
   identical result files on v3_static_s5 (adds, cells, final, footprints, removals, dumps, traces_gt). Only
   wall-clock fields differ.
 - The merge-log fix. `split_soma_pairs.py` and `split_soma_summary.py`. `multi_gt_split.py` finds the v3 sims.
@@ -125,5 +129,11 @@ The diagnostics build's merge log read the mean-field footprint statistics unmat
   that, re-run `refine-merge`.
 - The 0.6 D guard separation was read off the v2 sims. On v3, harmful merges sit at 3.5-5.6 px, under it. Re-tune it
   on v3 (the 19 Nov note's own follow-up).
-- The Samara candidates have late-born partners at Max speed: check whether Discover visit time for late cells
-  (the visit-rate work) closes them before touching the merge rule.
+- All four Samara candidates have a partner born late in a Max-speed run. That suggests checking whether Discover
+  visit time for late-born cells closes such pairs; four birth frames are a hint, not a measurement.
+
+## How the switch is decided and removed
+
+`settle.final.scope` stays `refine` until a merge test fit for irreversible merges passes this rule with
+`refine_merge`, or `all` passes once its false cells are explained. If neither does, the field and the qc_eval flag
+are removed in their own PR.
