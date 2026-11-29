@@ -26,6 +26,7 @@ import type { ProjectOpen } from '../lib/project-store.ts';
 import type { ReadDirLike } from '../lib/project-io.ts';
 import type { RecentProject } from '../lib/recent-projects.ts';
 import { ensurePermission } from '../lib/fs-handles.ts';
+import { errMsg } from '../lib/errors.ts';
 
 /** The files of one top-level subfolder, re-rooted so that subfolder is the picked folder. */
 export function subfolderEntries(entries: FolderEntry[], root: string, sub: string): FolderEntry[] {
@@ -132,9 +133,7 @@ export function OpenFolder(props: OpenFolderProps): JSX.Element {
       const handle = r.handle as DirHandleLike;
       await submitProject(await entriesFromDirectoryHandle(handle), handle);
     } catch (err) {
-      setPickError(
-        `Could not open ${r.name} (moved or deleted?): ${err instanceof Error ? err.message : err}`,
-      );
+      setPickError(`Could not open ${r.name} (moved or deleted?): ${errMsg(err)}`);
     }
   }
 
@@ -153,7 +152,12 @@ export function OpenFolder(props: OpenFolderProps): JSX.Element {
   const submitProject = async (entries: FolderEntry[], handle: DirHandleLike | null = null) => {
     setSplit(null);
     setPending(null);
-    if (entries.length === 0) return;
+    if (entries.length === 0) {
+      setPickError(
+        'No readable files in what was picked. Links (aliases) to files are not followed.',
+      );
+      return;
+    }
     const { chosen, candidates } = chooseKind(await discoverKinds(entries));
     if (chosen) {
       openKind(entries, handle, chosen);
@@ -218,7 +222,7 @@ export function OpenFolder(props: OpenFolderProps): JSX.Element {
         props.onAnimals?.(others);
       }
     } catch (err) {
-      setPickError(`Could not open ${sub}: ${err instanceof Error ? err.message : err}`);
+      setPickError(`Could not open ${sub}: ${errMsg(err)}`);
       return;
     }
     const { chosen, candidates } = chooseKind(await discoverKinds(entries));
@@ -242,7 +246,7 @@ export function OpenFolder(props: OpenFolderProps): JSX.Element {
     pickDirectoryWithHandle()
       .then((picked) => (picked ? submitProject(picked.entries, picked.handle) : undefined))
       .catch((err: unknown) => {
-        setPickError(`Could not open the folder: ${err instanceof Error ? err.message : err}`);
+        setPickError(`Could not open the folder: ${errMsg(err)}`);
       });
   };
 
@@ -282,9 +286,7 @@ export function OpenFolder(props: OpenFolderProps): JSX.Element {
               void filesFromDrop(e.dataTransfer)
                 .then((files) => submitProject(files))
                 .catch((err: unknown) => {
-                  setPickError(
-                    `Could not open the files: ${err instanceof Error ? err.message : err}`,
-                  );
+                  setPickError(`Could not open the files: ${errMsg(err)}`);
                 });
             }
           }}
@@ -309,7 +311,9 @@ export function OpenFolder(props: OpenFolderProps): JSX.Element {
           webkitdirectory=""
           multiple
           onChange={(e) => {
-            void submitProject(entriesFromFiles(Array.from(e.currentTarget.files ?? [])));
+            submitProject(entriesFromFiles(Array.from(e.currentTarget.files ?? []))).catch(
+              (err: unknown) => setPickError(`Could not open what was picked: ${errMsg(err)}`),
+            );
             e.currentTarget.value = '';
           }}
         />
@@ -321,7 +325,9 @@ export function OpenFolder(props: OpenFolderProps): JSX.Element {
           multiple
           accept=".avi,.json,.csv"
           onChange={(e) => {
-            void submitProject(entriesFromFiles(Array.from(e.currentTarget.files ?? [])));
+            submitProject(entriesFromFiles(Array.from(e.currentTarget.files ?? []))).catch(
+              (err: unknown) => setPickError(`Could not open what was picked: ${errMsg(err)}`),
+            );
             e.currentTarget.value = '';
           }}
         />
