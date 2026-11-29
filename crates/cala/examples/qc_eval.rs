@@ -75,7 +75,7 @@
 //!   --seed-apply       with --seed-from: Apply (params `seed.apply`): the cell
 //!                      set is frozen, no batch reaches the slow loop, and the
 //!                      last library is rebuilt against the newest noise map
-////!   --dump             re-extract with the final library and write per-cell
+//!   --dump             re-extract with the final library and write per-cell
 //!                      trace, ring background and the footprint projection of
 //!                      the frame before and after the background floor; also
 //!                      the signed (unclipped) traces (`dump_signed.f32`) and,
@@ -187,6 +187,17 @@
 //!                      rebuilt from the --factors-out windows (no raw read)
 //!   --factors-tiling T plain (default) | offset: how --factors-out cuts the
 //!                      frame (the dump is complete when Discover ends)
+//!   --extract-factors DIR  Extract on factors, as the app runs it on a
+//!                      recording's factors: the final library's traces from
+//!                      the factor windows in DIR (this run's --factors-out,
+//!                      or those of a run with the same Discover), each window
+//!                      solved cold from its factors without rebuilding a
+//!                      frame, or on rebuilt frames when a pixel without data
+//!                      lies under the library. No raw frame is read. Writes
+//!                      `dump_trace_factors.f32`, `dump_signed_factors.f32`
+//!                      (unless --no-signed) and, with GT,
+//!                      `traces_signed_gt_factors.tsv`; `--dump` (Extract on
+//!                      the recording) is independent of it
 //!   --core-test off / --support-rule basin-skirt   accepted (the only
 //!                      values); any other value, and --basin-trim, panics
 //!   --support-alpha A  family-wise error rate of a basin support (0.05)
@@ -444,6 +455,8 @@
 //! tells a distant unit's light from signal no GT unit made), and, with
 //! `--dump`, `dump_{trace,ring,pre,post}.f32` (frames x cells, final library
 //! order) and `cells_pass2.tsv` (QC of the re-extracted traces).
+//! `--extract-factors` writes `dump_{trace,signed}_factors.f32` in the same
+//! layout.
 //!
 //! `--churn-log` (attribution of footprint changes) adds `edits.tsv` (every
 //! structural edit of the slow loop: add, merge, split, delete, refine,
@@ -494,6 +507,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use calab_cala::compress::blend::{BlendLayout, Tiling};
+use calab_cala::compress::project::{never_valid_under, FactorExtractor, WindowProjector};
 use calab_cala::compress::WindowFactors;
 use calab_cala::discover::{
     EditScope, JointUpdate, LookBack as LbSched, LookbackConfig, LookbackNext, LookbackOrder,
@@ -512,7 +526,8 @@ use calab_cala::preprocess::{Calibration, Dims, Preprocessor};
 use calab_cala::qc::heldout::{HeldOutConfig, HeldOutScore, HeldOutWindow};
 use calab_cala::qc::{CellQc, GlobalQc, QcMonitor};
 use calab_cala::trace::{
-    BackgroundModel, Footprint, FrameTraces, Library, LibraryBuilder, TraceEngine,
+    BackgroundModel, Footprint, FrameTraces, Library, LibraryBuilder, SolverConfig, TraceEngine,
+    TraceState,
 };
 use std::fmt::Write as _;
 
@@ -4697,6 +4712,97 @@ impl FactorFrames {
     }
 }
 
+/// What `extract_on_factors` solved: frame-major clipped and signed traces
+/// (`frames x cells`; `signed` is empty unless asked for) and the route of
+/// each window.
+struct FactorExtract {
+    frames: usize,
+    clipped: Vec<f32>,
+    signed: Vec<f32>,
+    /// Windows solved from their factors, and on rebuilt frames.
+    projected: usize,
+    rebuilt: usize,
+}
+
+/// `--extract-factors`: the traces of `lib` on the factor windows of `dir`
+/// (`w<start>.fac`, read from frame 0 until a window is missing), as the
+/// app's Extract on factors solves them (`solveWindow` in
+/// `apps/cala/src/lib/factor-solve.ts`). Every window starts the solver cold.
+/// A window is solved from its factors without rebuilding a frame; one with a
+/// pixel without data under the library ([`never_valid_under`]) is solved on
+/// frames rebuilt from the factors, that pixel missing (NaN), by the same
+/// engine.
+fn extract_on_factors(
+    dir: &Path,
+    lib: &Arc<Library>,
+    solver: SolverConfig,
+    signed: bool,
+) -> Result<FactorExtract, String> {
+    let err = |e: calab_cala::trace::TraceError| format!("{e:?}");
+    let mut ex = FactorExtractor::new(lib.clone(), solver).map_err(err)?;
+    ex.engine_mut().set_signed(signed);
+    let mut out = FactorExtract {
+        frames: 0,
+        clipped: Vec::new(),
+        signed: Vec::new(),
+        projected: 0,
+        rebuilt: 0,
+    };
+    let mut frame = vec![0.0f32; lib.dims().pixels()];
+    let mut tr = FrameTraces::default();
+    loop {
+        let path = dir.join(format!("w{:07}.fac", out.frames));
+        let Ok(bytes) = std::fs::read(&path) else {
+            break;
+        };
+        let wf = WindowFactors::from_bytes(&bytes)
+            .ok_or_else(|| format!("{}: not a factor file", path.display()))?;
+        if wf.start as usize != out.frames || wf.frames == 0 {
+            return Err(format!(
+                "{}: window of {} frames at {}",
+                path.display(),
+                wf.frames,
+                wf.start
+            ));
+        }
+        ex.engine_mut()
+            .restore(&TraceState::default())
+            .map_err(err)?;
+        if never_valid_under(lib, &wf) {
+            let layout = (wf.tiling != Tiling::Plain).then(|| wf.layout());
+            let never = wf.never_valid();
+            for t in 0..wf.frames {
+                match &layout {
+                    Some(l) => l.reconstruct(&wf, t, &mut frame),
+                    None => wf.reconstruct(t, &mut frame),
+                }
+                for (v, &nv) in frame.iter_mut().zip(&never) {
+                    if nv {
+                        *v = f32::NAN;
+                    }
+                }
+                ex.engine_mut().process_into(&frame, &mut tr).map_err(err)?;
+                out.clipped.extend_from_slice(&tr.traces);
+                out.signed.extend_from_slice(&tr.signed);
+            }
+            out.rebuilt += 1;
+        } else {
+            let proj = WindowProjector::new(lib, &wf).map_err(err)?;
+            ex.solve(&wf, &proj, 0, wf.frames, |tr| {
+                out.clipped.extend_from_slice(&tr.traces);
+                out.signed.extend_from_slice(&tr.signed);
+            })
+            .map_err(err)?;
+            out.projected += 1;
+        }
+        out.frames += wf.frames;
+    }
+    if out.frames == 0 {
+        return Err(format!("no factor window in {}", dir.display()));
+    }
+    Ok(out)
+}
+
 /// DIAG (`CALA_DIVERGE_DIR`): per-frame solver log (sweeps, largest
 /// |trace|) and, at the first frames that hit the sweep cap or go
 /// non-finite, the library bytes, the frame and the warm start.
@@ -4772,8 +4878,8 @@ impl DivergeProbe {
 /// traces' correlation with that unit, over all frames and over the unit's
 /// active frames (GT above 5% of its range over its minimum); and on its
 /// quiet frames (GT within 1% of its range of its minimum) each trace's mean in units of the signed trace's
-/// sd there: the baseline bias clipping adds (`traces_signed_gt.tsv`,
-/// summary printed).
+/// sd there: the baseline bias clipping adds. Written to `path`
+/// (`traces_signed_gt.tsv`), summary printed.
 fn signed_vs_gt(
     lib: &Library,
     clipped: &[f32],
@@ -4781,7 +4887,7 @@ fn signed_vs_gt(
     t_len: usize,
     g: &Gt,
     o: &Oracle,
-    out_dir: &Path,
+    path: &Path,
 ) {
     let n = lib.len();
     let t = t_len.min(g.t_gt);
@@ -4848,7 +4954,7 @@ fn signed_vs_gt(
             qs.push(bq_s);
         }
     }
-    std::fs::write(out_dir.join("traces_signed_gt.tsv"), out).unwrap();
+    std::fs::write(path, out).unwrap();
     let med = |v: &[f64]| {
         let mut v = v.to_vec();
         v.sort_by(f64::total_cmp);
@@ -7325,6 +7431,43 @@ fn main() {
         seed_file::write(Path::new(&path), &lib, &mean);
         println!("seed out: {} cells to {path}", lib.len());
     }
+    if let Some(dir) = arg_value(&args, "--extract-factors") {
+        let t0 = Instant::now();
+        let fx = extract_on_factors(Path::new(&dir), &lib, ecfg.solver, dump_signed)
+            .unwrap_or_else(|m| panic!("--extract-factors: {m}"));
+        assert_eq!(
+            fx.frames, t_len,
+            "--extract-factors: the windows of {dir} hold {} frames, the run {t_len}",
+            fx.frames
+        );
+        let write = |name: &str, v: &[f32]| {
+            let mut f = BufWriter::new(File::create(out_dir.join(name)).unwrap());
+            write_f32s(&mut f, v);
+        };
+        write("dump_trace_factors.f32", &fx.clipped);
+        if dump_signed {
+            write("dump_signed_factors.f32", &fx.signed);
+        }
+        println!(
+            "extract on factors: {} cells x {} frames in {:.3} s, windows projected {} / rebuilt {}, raw frames read 0",
+            lib.len(),
+            fx.frames,
+            t0.elapsed().as_secs_f64(),
+            fx.projected,
+            fx.rebuilt
+        );
+        if let (true, Some(g), Some(o)) = (dump_signed, &gt, &oracle) {
+            signed_vs_gt(
+                &lib,
+                &fx.clipped,
+                &fx.signed,
+                t_len,
+                g,
+                o,
+                &out_dir.join("traces_signed_gt_factors.tsv"),
+            );
+        }
+    }
     if !dump {
         return;
     }
@@ -7412,7 +7555,15 @@ fn main() {
         if dump_signed { "on" } else { "off" }
     );
     if let (true, Some(g), Some(o)) = (dump_signed, &gt, &oracle) {
-        signed_vs_gt(&lib, &all_clipped, &all_signed, t_len, g, o, &out_dir);
+        signed_vs_gt(
+            &lib,
+            &all_clipped,
+            &all_signed,
+            t_len,
+            g,
+            o,
+            &out_dir.join("traces_signed_gt.tsv"),
+        );
     }
     let mut out = qc_header();
     if let (Some(g), Some(o)) = (&gt, &oracle) {
@@ -7802,6 +7953,60 @@ mod tests {
             .frame(1300, &mut got)
             .unwrap_err()
             .contains("w0001200.fac"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Extract on factors against the frame engine on frames rebuilt from the
+    /// same windows (cold at each window): a window read whole takes the
+    /// projected route, one with a never-valid pixel under a cell the rebuilt
+    /// route, and both give the frame engine's traces.
+    #[test]
+    fn extract_on_factors_matches_the_rebuilt_frames_on_both_routes() {
+        let dims = Dims::new(96, 80).unwrap();
+        let mut b = LibraryBuilder::new(dims);
+        b.push(blob(1, 30.0, 30.0, 2.0, dims));
+        b.push(blob(2, 50.0, 60.0, 2.0, dims));
+        let lib = Arc::new(
+            b.build(&mut calab_cala::trace::IdentityFilter(dims))
+                .unwrap(),
+        );
+        // Pixel (30, 30) has no data in the second window.
+        let hole = 30 * dims.width + 30;
+        let dir = scratch_dir("extract");
+        let mut fd = FactorDump::new(&dir, dims, Tiling::Offset);
+        for (t, mut fr) in pattern_frames(dims, 650).into_iter().enumerate() {
+            if t >= 600 {
+                fr[hole] = f32::NAN;
+            }
+            fd.push(&fr);
+        }
+        fd.finish();
+        let solver = SolverConfig::default();
+        let fx = extract_on_factors(&dir, &lib, solver, true).unwrap();
+        assert_eq!((fx.frames, fx.projected, fx.rebuilt), (650, 1, 1));
+        assert_eq!(fx.clipped.len(), 650 * 2);
+        assert_eq!(fx.signed.len(), 650 * 2);
+
+        let mut ff = FactorFrames::new(&dir, FACTOR_WINDOW);
+        let mut eng = TraceEngine::new(lib.clone(), solver).unwrap();
+        let mut y = vec![0.0f32; dims.pixels()];
+        let mut tr = FrameTraces::default();
+        let mut worst = 0.0f32;
+        for t in 0..650 {
+            if t % FACTOR_WINDOW == 0 {
+                eng.restore(&TraceState::default()).unwrap();
+            }
+            ff.frame(t, &mut y).unwrap();
+            eng.process_into(&y, &mut tr).unwrap();
+            for (a, b) in tr.traces.iter().zip(&fx.clipped[t * 2..t * 2 + 2]) {
+                worst = worst.max((a - b).abs() / (1.0 + a.abs()));
+            }
+        }
+        assert!(worst < 1e-3, "largest relative gap {worst}");
+
+        std::fs::remove_file(dir.join("w0000000.fac")).unwrap();
+        let e = extract_on_factors(&dir, &lib, solver, false).err().unwrap();
+        assert!(e.contains("no factor window"), "{e}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
