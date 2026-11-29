@@ -474,7 +474,9 @@ describe('every field a config file sets reaches the run or is reported as repla
         const lookbackOff = run.params.lookback.enabled === false;
         expect(
           f.pointer in SET_AT_START ||
-            f.pointer in NOT_APPLIED ||
+            Object.keys(NOT_APPLIED).some(
+              (p) => f.pointer === p || f.pointer.startsWith(`${p}/`),
+            ) ||
             (lookbackOff && LOOKBACK_OFF_SETS.includes(f.pointer)),
           f.pointer,
         ).toBe(true);

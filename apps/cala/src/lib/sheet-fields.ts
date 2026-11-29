@@ -17,7 +17,7 @@ export const SHEET_OMITS: Record<string, string> = {
   '/seed/': 'its slot (footprints of a past run)',
   '/flat_field/enabled': 'decided per device by the flat-field store',
   '/discover/visit/':
-    "the Speed block's visit-rate setting; the app's visit floor and cap follow the default target",
+    "the Speed block's visit-rate setting; the governor's floor and cap follow the target the engine reports",
   '/qc/enabled': "the page's QC switch",
   '/factors/mode': 'the factor run plan (`?factors`)',
   '/discover/merge/guard_min_sep_d': 'follows Look-back',

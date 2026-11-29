@@ -45,7 +45,7 @@ export const NOT_APPLIED: Record<string, string> = {
   '/compute/settle_pool': 'the settle pool is sized from the machine when the page loads',
   '/export/pass_qc_only': 'chosen in the Export menu',
   '/input/crop': 'no crop is applied',
-  '/scales/adapt': 'no diameter estimator runs',
+  '/motion/nonrigid': "the app's motion correction is rigid",
   '/factors/mode': 'the factor run plan (`?factors`) decides it',
 };
 
