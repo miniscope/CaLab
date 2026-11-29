@@ -113,13 +113,57 @@ motion arm alone it is no longer significant. No wall time is more than 25 % lon
 
 Under rigid registration the motion precision loss is larger than under non-rigid (−0.0144), so the two non-rigid
 conversions (temporal smoothing and patch-shift shrinkage) are not its cause: they do not run on the rigid path.
-Holding the template at frame counts buys nothing measurable here (held − real rate, −0.0027, CI spans 0). What is
-left on the rigid path are the motion statistics and static-fraction rates, which were not ablated.
+Holding the template at frame counts buys nothing measurable here (held − real rate, −0.0027, CI spans 0). The
+ablation below locates the loss.
 
 After the rebase onto main `6102f22f`, `qc_eval` at the branch HEAD with no `--params` on `v3fps30_motion_s5` (rigid)
 gives output byte-identical to the `688f18e0` held arm there (wall-time fields removed; 18 files), so these scores
 are the rebased branch's; the other four were not re-run. The 30 fps main baseline is `0393c191`'s, not re-run on
 `6102f22f`. The 20 fps identity gate was re-run against main `6102f22f`: 14 and 19 files, none differ.
+
+### Ablation of the rigid motion loss: the event-slot half-life carries it
+
+One `qc_eval` build of the branch (`2523a0dd`) with a switch that holds chosen groups of converted durations at
+main's frame counts (20 fps), everything else as the branch; patch and scripts in `pr10/abl2/`
+(`ablation.patch`, `run.sh`, `score.sh`). `--dump-params` checks each arm: with nothing held the engine view is
+the branch's, with everything held it is main's. Motion arm only (rigid, app arm, `--fps 30`, seeds 5–9, the
+whole recording); each arm is paired against the existing main (`0393c191`) and branch runs. Mean [95 % CI] of
+motion precision:
+
+| durations held at main's frame counts                                              | arm − main                 | arm − branch                   |
+| ---------------------------------------------------------------------------------- | -------------------------- | ------------------------------ |
+| everything (control, s5 only)                                                      | byte-identical to main     |                                |
+| motion statistics / static-fraction rates (`STATS_TAU_S`, `WEIGHT_TAU_S`; s5 only) |                            | byte-identical to the branch   |
+| preprocessing: warm-up, background boxcar, noise tracker η                         | −0.0108 [−0.0287, +0.0071] | +0.0131 [+0.0022, +0.0240]     |
+| slow loop, look-back, settle, factors, QC                                          | +0.0038 [−0.0079, +0.0155] | **+0.0277** [+0.0117, +0.0436] |
+| discover durations only                                                            | −0.0005 [−0.0112, +0.0102] | **+0.0234** [+0.0036, +0.0432] |
+| event timescales (`event_half_life_s`, `event_s`, `stats_half_life_s`)             | −0.0043 [−0.0142, +0.0055] | **+0.0195** [+0.0133, +0.0258] |
+| cell life cycle (cooldown, probation, probe gap, reservoir refine, churn)          | −0.0113 [−0.0232, +0.0007] | +0.0126 [+0.0008, +0.0245]     |
+| `event_s` only                                                                     | −0.0174 [−0.0355, +0.0007] | +0.0065 [−0.0034, +0.0164]     |
+| `stats_half_life_s` only                                                           | −0.0191 [−0.0418, +0.0037] | +0.0048 [−0.0065, +0.0162]     |
+| **`event_half_life_s` only** (2000 frames, branch 3000)                            | −0.0039 [−0.0090, +0.0012] | **+0.0200** [+0.0130, +0.0269] |
+| preprocessing warm-up only (200 frames, branch 300)                                | −0.0257 [−0.0433, −0.0082] | −0.0019 [−0.0192, +0.0154]     |
+| noise tracker η only (0.002 per frame, branch 0.00133)                             | −0.0206 [−0.0352, −0.0060] | +0.0033 [−0.0065, +0.0131]     |
+| background boxcar only (5 frames, branch 8)                                        | −0.0107 [−0.0201, −0.0012] | +0.0132 [+0.0056, +0.0208]     |
+
+- The motion statistics and static-fraction rates change nothing: on the rigid path the statistics only feed the
+  anomaly flags, which do not fire here, and the static-fraction weights are not used by the app arm.
+- Holding the event-slot half-life alone at 2000 frames recovers main's motion precision (precision above the
+  branch on all 5 recordings). The recoveries of the groups over-sum (the effects interact), so only this single
+  duration is named as the cause: its arm − branch interval excludes 0 and its arm − main interval includes 0.
+- Of the preprocessing durations, only the background boxcar recovers part of the loss on its own (about half; its
+  interval against main still excludes 0); the warm-up and the noise tracker step recover none.
+- The loss is not in registration: the warm-up alone restores main's motion shifts and flat field byte for byte
+  (`motion.tsv`, `flat_field*.f32` on s5 and s6) and keeps the whole loss, while the slow-loop hold keeps the
+  branch's shifts and recovers it.
+- **Against the rule, the event-slot hold passes.** With the static arm re-run under the same hold (static runs
+  pass no `--motion`, but the half-life acts there too), the hold − main pooled over 10 recordings: recall
+  **+0.0054** [+0.0034, +0.0074], precision −0.0007 [−0.0041, +0.0026]; static recall **+0.0069**
+  [+0.0047, +0.0091], precision +0.0025 [−0.0007, +0.0056]; motion recall **+0.0039** [+0.0001, +0.0077], precision
+  −0.0039 [−0.0090, +0.0012]. Every lower bound is ≥ −0.01 and no arm mean is below −0.01; recall is better overall
+  and in both arms, though the static recall gain is about half the branch's (+0.0130). Scores:
+  `pr10/abl2/score-all-motion.txt`, `score-ehl-pooled-vs-main.txt`.
+- Arm wall times are not comparable: the arms ran while other evaluations loaded the machine.
 
 ## What the PR does about it
 
@@ -128,6 +172,7 @@ params version 3 renames them `motion.template_tau_frames` (400), `template_refr
 (200), and a version 2 file's seconds migrate to `max(1, round(s × 20))` frames, which is what version 2 ran. Every
 other duration follows the recording's frame rate. The rigid re-run fails the rule with or without that hold, so the
 PR stays a draft. The options, for the PI: go back to seconds for the template (the hold's only evidence was the
-non-rigid ablation); ablate the motion statistics and static-fraction rates to find the rigid precision loss; ship
-only the parts the static arm supports and leave the motion durations at frames tuned at 20 fps; or accept recall up
-and motion precision about 2 points down, which would amend a rule declared before scoring.
+non-rigid ablation); hold `discover.event_half_life_s` at its 2000 frames as the template is held, the one change the
+ablation shows passes the rule (measured on the ablation build, not yet on a shipped config); ship only the parts the
+static arm supports and leave the motion durations at frames tuned at 20 fps; or accept recall up and motion precision
+about 2 points down, which would amend a rule declared before scoring.
