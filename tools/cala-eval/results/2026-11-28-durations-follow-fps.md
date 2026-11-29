@@ -1,6 +1,6 @@
 # Durations follow the recording's frame rate
 
-28 Nov 2026. Branch `feat/cala-durations-fps` (measured on main `e7484b5f`, rebased onto `0b613d76`). Design: params-audit `DESIGN.md` §4.3 and §8
+28 Nov 2026. Branch `feat/cala-durations-fps` (non-rigid motion arm measured on main `e7484b5f`; rigid motion arm on main `0393c191` against the branch at `688f18e0`; rebased onto `6102f22f`). Design: params-audit `DESIGN.md` §4.3 and §8
 row 10. Raw data, scripts and logs: `~/Projects/cala-data/runs/params-audit/pr10/`.
 
 ## Question
@@ -35,7 +35,7 @@ branch: 14 and 19 output files compared, **none differ** (wall-time fields remov
 fps-20 golden engine view differs from main only by the removed `legacy_frame_fps` and the added per-frame rates,
 each bit-equal to the constant it replaced (`rates_at_20_fps_are_the_engines_constants`).
 
-### Paired at 30 fps: fails the precision clause
+### Paired at 30 fps (non-rigid motion arm): fails the precision clause
 
 New sims `v3fps30_static` / `v3fps30_motion`, seeds 5–9 (the v3 spec with `fps` 30, 480 s, 14400 frames; minisim's
 burst gate steps per frame, so its bouts are 2/3 as long in seconds as at 20 fps). App arm, `--fps 30`, both
@@ -57,7 +57,7 @@ lower bound −0.0136 and the motion arm's mean −0.0144 are below −0.01. Sta
 not cells still on probation: unmatched established cells per motion recording rise by 1, 22, 14, 10 and 18; unmatched
 probation cells do not rise. So the longer probation in frames (240 s = 7200 frames, main 4800) is not the cause.
 
-### Ablation: the motion template held at main's frame counts
+### Ablation (non-rigid motion arm): the motion template held at main's frame counts
 
 The branch with `motion.template_tau_s`, `template_refresh_s` and `warmup_s` set back to main's 30 fps frame counts
 (400, 20 and 200 frames: 13.33 s, 0.667 s, 6.67 s at 30 fps; `pr10/abl-motion-frames.json`), on the five motion
@@ -82,25 +82,52 @@ shrinkage) were not ablated.
 
 **The shipped code reproduces the ablation.** After the change below (and the rebase onto main `0b613d76`), `qc_eval`
 with no `--params` on `v3fps30_motion_s5` gives output byte-identical to the ablation run there (wall-time fields
-removed, `compare.sh`'s rule; 19 files), so the ablation's scores are this PR's motion scores. The other four motion
+removed, `compare.sh`'s rule; 19 files), so the ablation's scores were this PR's non-rigid motion scores. The other four motion
 recordings were not re-run. The 20 fps identity gate was re-run on the rebased branch against main `0b613d76`: 14 and
 19 files, none differ. The 30 fps main baseline is still main `e7484b5f`'s; it was not re-run after the rebase (the
 branch side's byte-identity across the rebase suggests the merged PRs did not move these runs).
 
-**Not yet measured as the app runs.** Every motion-arm run in this note (main, the branch, the ablation) used
-`qc_eval --motion` as it was before main `0393c191`, which also turned on non-rigid patch registration; the app
-registers rigidly (`tools/cala-eval/results/2026-11-28-qc-eval-rigid-motion.md`). Two of the branch's motion
-conversions (non-rigid temporal smoothing and patch-shift shrinkage) act only on the non-rigid path, so part of the
-unattributed motion precision loss may not reach the app at all, and the rigid numbers are unknown. The motion arm
-needs re-running with rigid registration (bare `--motion` from `0393c191` on), main against the branch, before the
-paired verdict covers the app. The 20 fps identity gate is unaffected: it compares main and the branch with the same
-`qc_eval` behaviour.
+### Motion arm with rigid registration, as the app runs: fails the precision clause
+
+Every motion-arm run above used `qc_eval --motion` as it was before main `0393c191`, which also turned on non-rigid
+patch registration; the app registers rigidly (`tools/cala-eval/results/2026-11-28-qc-eval-rigid-motion.md`). The
+motion arm was re-run with bare `--motion` (rigid; `--dump-params` gives `nonrigid: null` for all three arms), app
+arm, `--fps 30`, the whole recording, seeds 5–9, three arms: main `0393c191`; the branch `688f18e0` with no
+`--params` (template held at 400, 20 and 200 frames); and the branch with `pr10/rigid/realrate-v3.json` (template at
+600, 30 and 300 frames, the same 20 s, 1 s and 10 s as main's seconds at the recording's 30 fps). The static arm is
+pooled from the runs above: `v3fps30_static_s5` gives byte-identical output with the `0393c191`-era binaries (main
+and branch), since no motion correction runs there. Scores: `pr10/rigid/score-*.txt`.
+
+|                                  | recall                         | precision                      | cells                |
+| -------------------------------- | ------------------------------ | ------------------------------ | -------------------- |
+| held − main, all (n = 10)        | **+0.0088** [+0.0040, +0.0137] | −0.0100 [−0.0215, +0.0016]     | +17.0 [+6.9, +27.1]  |
+| held − main, motion (n = 5)      | +0.0046 [−0.0037, +0.0130]     | **−0.0239** [−0.0354, −0.0124] | +26.8 [+9.6, +44.0]  |
+| real rate − main, all (n = 10)   | **+0.0082** [+0.0032, +0.0133] | −0.0086 [−0.0195, +0.0022]     | +14.9 [+8.4, +21.4]  |
+| real rate − main, motion (n = 5) | +0.0034 [−0.0045, +0.0114]     | **−0.0212** [−0.0337, −0.0086] | +22.6 [+16.4, +28.8] |
+| held − real rate, motion (n = 5) | +0.0012 [−0.0107, +0.0131]     | −0.0027 [−0.0109, +0.0055]     | +4.2 [−13.9, +22.3]  |
+
+Against the rule, **both arms fail**: the overall precision lower bound (−0.0215 held, −0.0195 real rate) and the
+motion arm's mean precision difference (−0.0239, −0.0212) are below −0.01. Precision falls on all 5 motion recordings
+in both arms. Recall is still better overall (lower bounds +0.0040 and +0.0032), carried by the static arm; on the
+motion arm alone it is no longer significant. No wall time is more than 25 % longer.
+
+Under rigid registration the motion precision loss is larger than under non-rigid (−0.0144), so the two non-rigid
+conversions (temporal smoothing and patch-shift shrinkage) are not its cause: they do not run on the rigid path.
+Holding the template at frame counts buys nothing measurable here (held − real rate, −0.0027, CI spans 0). What is
+left on the rigid path are the motion statistics and static-fraction rates, which were not ablated.
+
+After the rebase onto main `6102f22f`, `qc_eval` at the branch HEAD with no `--params` on `v3fps30_motion_s5` (rigid)
+gives output byte-identical to the `688f18e0` held arm there (wall-time fields removed; 18 files), so these scores
+are the rebased branch's; the other four were not re-run. The 30 fps main baseline is `0393c191`'s, not re-run on
+`6102f22f`. The 20 fps identity gate was re-run against main `6102f22f`: 14 and 19 files, none differ.
 
 ## What the PR does about it
 
-The motion template's time constant, refresh and warm-up are held at the frame counts they always had: params
-version 3 renames them `motion.template_tau_frames` (400), `template_refresh_frames` (20) and `warmup_frames` (200),
-and a version 2 file's seconds migrate to `max(1, round(s × 20))` frames, which is what version 2 ran. Every other
-duration follows the recording's frame rate. This is a fix for the measured result, not a claim that frames are the
-right unit for the template: the cause is only partly pinned down, and whether these go back to seconds (with
-whatever else on the motion side is costing precision found and fixed) is for the PI.
+As it stands the motion template's time constant, refresh and warm-up are held at the frame counts they always had:
+params version 3 renames them `motion.template_tau_frames` (400), `template_refresh_frames` (20) and `warmup_frames`
+(200), and a version 2 file's seconds migrate to `max(1, round(s × 20))` frames, which is what version 2 ran. Every
+other duration follows the recording's frame rate. The rigid re-run fails the rule with or without that hold, so the
+PR stays a draft. The options, for the PI: go back to seconds for the template (the hold's only evidence was the
+non-rigid ablation); ablate the motion statistics and static-fraction rates to find the rigid precision loss; ship
+only the parts the static arm supports and leave the motion durations at frames tuned at 20 fps; or accept recall up
+and motion precision about 2 points down, which would amend a rule declared before scoring.
