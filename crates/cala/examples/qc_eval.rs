@@ -5,12 +5,16 @@
 //! cargo run --release --example qc_eval -- oracle <sim dir> <out dir> [options]
 //! cargo run --release --example qc_eval -- real   <avi dir> <out dir> [options]
 //!   --frames N         first N frames (default all)
-//!   --motion           run the motion corrector upstream
+//!   --motion [M]       run the motion corrector upstream with the run's
+//!                      params (`/motion`; by default the app's rigid
+//!                      registration). `nonrigid` adds the patch refinement
+//!                      (what bare `--motion` ran before 28 Nov 2026; the
+//!                      legacy preset sets it too), `rigid` forces it off
 //!   --rescore RUN      `sim` only, standalone: score an earlier run's
 //!                      checkpoint footprints (`RUN/fp_history.bin`, from
 //!                      `--churn-log`) against the GT in the tissue frame and
 //!                      in cala's frame (`rescore.tsv`: P, R, median matched r
-//!                      per checkpoint). Pass the run's `--motion` and scale
+//!                      per checkpoint). Pass the run's `--motion [M]` and scale
 //!                      flags; the loops do not run
 //!   --gt-offset M      motion runs with GT: `auto` (default) moves the GT
 //!                      into cala's registered frame (see "GT frame");
