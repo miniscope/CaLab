@@ -44,3 +44,10 @@ all`, 6,000 frames (session re-registration and its null);
 
 ## Results
 
+**Identity holds.** On all three `qc_eval` runs every result file is byte-identical between base and branch
+(`footprints.bin`, `cells.tsv`, `final.tsv`, `motion.tsv`, `session_boundaries.tsv` and the rest); the files that
+differ (`cost.txt`, `csettle.txt`, `lookback.tsv`, `passes.tsv`, `settle_checks.tsv`, `slow_cost.tsv`,
+`flat_field_updates.tsv`) differ only in wall-time fields. `motion_eval minisim` cannot run on the v3 sims (no
+`nonrigid_field.npy`); `motion_eval synthetic` on `v3_motion_s5`'s video gives identical output in both builds.
+
+Off V4 (V3, binned) the lengths change as in the table above; that was not measured here.
