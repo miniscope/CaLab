@@ -60,9 +60,21 @@ pub trait LinearFilter {
 /// use this one representation, so the solve is an exact least-squares fit
 /// of it.
 pub fn moat_geometry(sigma: f32) -> Option<(usize, f32)> {
-    (sigma.is_finite() && sigma > 0.0)
-        .then(|| (((sigma / 2.5).round() as usize).max(1), 2.0 * sigma))
+    (sigma.is_finite() && sigma > 0.0).then(|| {
+        (
+            ((sigma / SIGMAS_PER_MOAT_BLOCK).round() as usize).max(1),
+            MOAT_REACH_SIGMAS * sigma,
+        )
+    })
 }
+
+/// Low-pass σ per side of a moat block (the block side is `σ / 2.5`, at
+/// least 1 px). See [`moat_geometry`] for why this resolution suffices.
+const SIGMAS_PER_MOAT_BLOCK: f32 = 2.5;
+
+/// How far the moat reaches beyond the support, in low-pass σ: at 2σ the
+/// moat's energy density has fallen to e⁻⁴ of its peak.
+const MOAT_REACH_SIGMAS: f32 = 2.0;
 
 /// The moat blocks of a support disk: global indices (`by * gw + bx` on
 /// the grid of side `b` over `dims`), ascending, of the blocks whose centre
@@ -216,14 +228,18 @@ pub(crate) fn apply_skirt(
     }
 }
 
+/// Reach of the flattener's Gaussian low-pass, in σ: the Gaussian weight at
+/// 6σ is 1.5e-8 of its peak.
+const FLATTEN_REACH_SIGMAS: f32 = 6.0;
+
 impl LinearFilter for GlowFlattener {
     fn dims(&self) -> Dims {
         GlowFlattener::dims(self)
     }
 
-    /// 6 σ: the Gaussian weight there is 1.5e-8 of its peak.
+    /// [`FLATTEN_REACH_SIGMAS`] σ.
     fn reach_px(&self) -> f32 {
-        6.0 * self.sigma()
+        FLATTEN_REACH_SIGMAS * self.sigma()
     }
 
     fn lowpass_sigma_px(&self) -> f32 {

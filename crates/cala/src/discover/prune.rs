@@ -3,6 +3,7 @@
 #[cfg(feature = "diagnostics")]
 use super::diagnostics;
 use super::local::BgBasis;
+use super::scales::SAME_SPOT_RADIUS_PER_D;
 use super::shard::Op;
 use super::solve::Frames;
 use super::{reservoir, DeleteReason, DeletedCell, EditKind, SlowLoop};
@@ -97,11 +98,9 @@ impl SlowLoop {
         let d = self.cfg.cell_diameter_px;
         if let Some(ti) = self.tile_of(cy, cx) {
             let t = &mut self.tiles[ti];
-            match t
-                .tombs
-                .iter_mut()
-                .find(|r| (r.0 - cy).powi(2) + (r.1 - cx).powi(2) <= (0.5 * d).powi(2))
-            {
+            match t.tombs.iter_mut().find(|r| {
+                (r.0 - cy).powi(2) + (r.1 - cx).powi(2) <= (SAME_SPOT_RADIUS_PER_D * d).powi(2)
+            }) {
                 Some(r) => {
                     *r = (cy, cx, now, r.3 + 1);
                 }
@@ -123,7 +122,7 @@ impl SlowLoop {
         self.tiles[ti]
             .tombs
             .iter()
-            .find(|r| (r.0 - y).powi(2) + (r.1 - x).powi(2) <= (0.5 * d).powi(2))
+            .find(|r| (r.0 - y).powi(2) + (r.1 - x).powi(2) <= (SAME_SPOT_RADIUS_PER_D * d).powi(2))
             .map(|r| (r.2, r.3))
     }
 

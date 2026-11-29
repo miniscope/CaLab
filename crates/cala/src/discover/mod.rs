@@ -249,6 +249,7 @@ mod observe;
 mod prune;
 mod refine;
 mod reservoir;
+mod scales;
 mod shard;
 mod solve;
 mod visit;
@@ -585,7 +586,7 @@ impl SlowLoop {
                 coarse_fov[(y / 2) * coarse_dims.width + x / 2] = true;
             }
         }
-        let coarse_sigma = (cfg.cell_diameter_px / 8.0).max(0.6);
+        let coarse_sigma = scales::coarse_sigma_px(cfg.cell_diameter_px);
         let coarse_gauss = RecursiveGaussian::new(coarse_dims, coarse_sigma)
             .map_err(|e| TraceError::InvalidConfig(e.to_string()))?;
         let n_tiles = tiles.len();
@@ -596,8 +597,8 @@ impl SlowLoop {
             inv_sigma: Vec::new(),
             flattener,
             filter: LocalFilter::new(sigma),
-            detect: LocalFilter::new((cfg.cell_diameter_px / 4.0).max(0.6)),
-            smooth: LocalFilter::new((cfg.cell_diameter_px / 10.0).max(0.6)),
+            detect: LocalFilter::new(scales::detect_sigma_px(cfg.cell_diameter_px)),
+            smooth: LocalFilter::new(scales::smooth_sigma_px(cfg.cell_diameter_px)),
             psf: LocalFilter::new(cfg.psf_sigma_px),
             basin_diag: (0, 0),
             support_tmp: None,
@@ -1069,7 +1070,9 @@ impl SlowLoop {
                 continue;
             };
             let (cy, cx) = cell.center;
-            let close = |y: f32, x: f32| (y - cy).powi(2) + (x - cx).powi(2) <= (0.5 * d).powi(2);
+            let close = |y: f32, x: f32| {
+                (y - cy).powi(2) + (x - cx).powi(2) <= (scales::SAME_SPOT_RADIUS_PER_D * d).powi(2)
+            };
             let taken = self.cells.iter().any(|c| close(c.center.0, c.center.1));
             let entombed = self.tile_of(cy, cx).is_some_and(|ti| {
                 self.tiles[ti]
