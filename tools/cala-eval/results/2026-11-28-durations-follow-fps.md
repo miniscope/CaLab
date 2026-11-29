@@ -87,6 +87,15 @@ recordings were not re-run. The 20 fps identity gate was re-run on the rebased b
 19 files, none differ. The 30 fps main baseline is still main `e7484b5f`'s; it was not re-run after the rebase (the
 branch side's byte-identity across the rebase suggests the merged PRs did not move these runs).
 
+**Not yet measured as the app runs.** Every motion-arm run in this note (main, the branch, the ablation) used
+`qc_eval --motion` as it was before main `0393c191`, which also turned on non-rigid patch registration; the app
+registers rigidly (`tools/cala-eval/results/2026-11-28-qc-eval-rigid-motion.md`). Two of the branch's motion
+conversions (non-rigid temporal smoothing and patch-shift shrinkage) act only on the non-rigid path, so part of the
+unattributed motion precision loss may not reach the app at all, and the rigid numbers are unknown. The motion arm
+needs re-running with rigid registration (bare `--motion` from `0393c191` on), main against the branch, before the
+paired verdict covers the app. The 20 fps identity gate is unaffected: it compares main and the branch with the same
+`qc_eval` behaviour.
+
 ## What the PR does about it
 
 The motion template's time constant, refresh and warm-up are held at the frame counts they always had: params
