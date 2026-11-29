@@ -43,6 +43,7 @@ The rules below were written and committed before any d = 16 run.
   `fixed` finds fewer; its 10 px background radius takes spots on the edge of library cells as background.
 
 ## Results
+
 ### d = 10 gate
 
 **Identity holds.** Every `qc_eval` result file is byte-identical between base and branch (`footprints.bin`
@@ -56,12 +57,12 @@ only in wall-time fields. `history_review` on the run's factors and library give
 final libraries miss 137–174 detectable units at 4,800 frames):
 
 | seed | fixed find / dup / faint / false | scaled find / dup / faint / false |
-| --- | --- | --- |
-| 5 | 4 / 2 / 0 / 0 | 10 / 0 / 0 / 0 |
-| 6 | 2 / 0 / 0 / 0 | 11 / 0 / 0 / 0 |
-| 7 | 6 / 2 / 0 / 0 | 10 / 0 / 0 / 0 |
-| 8 | 7 / 2 / 0 / 0 | 14 / 1 / 0 / 0 |
-| 9 | 3 / 2 / 0 / 0 | 16 / 0 / 0 / 0 |
+| ---- | -------------------------------- | --------------------------------- |
+| 5    | 4 / 2 / 0 / 0                    | 10 / 0 / 0 / 0                    |
+| 6    | 2 / 0 / 0 / 0                    | 11 / 0 / 0 / 0                    |
+| 7    | 6 / 2 / 0 / 0                    | 10 / 0 / 0 / 0                    |
+| 8    | 7 / 2 / 0 / 0                    | 14 / 1 / 0 / 0                    |
+| 9    | 3 / 2 / 0 / 0                    | 16 / 0 / 0 / 0                    |
 
 Paired Δ (scaled − fixed): `find` +7.8 ± 4.3, `dup` −1.4 ± 1.1, `faint` 0, `false` 0.
 
