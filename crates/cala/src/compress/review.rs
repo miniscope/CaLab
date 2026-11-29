@@ -54,19 +54,21 @@ const POWER_ITERATIONS: usize = 60;
 /// Values before a candidate's footprint in the wire format.
 const WIRE_HEADER: usize = 6;
 
-/// Settings of the review. Pixel sizes suit somata of about 10 px.
+/// Settings of the review. Every distance but `stride` follows the footprint
+/// diameter d ([`ReviewConfig::for_cell_diameter`]); [`Default`] is d = 10 px.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReviewConfig {
-    /// Half the patch edge, px (patch: `2 * patch_half + 1`).
+    /// Half the patch edge, px (patch: `2 * patch_half + 1`): 1.4 d.
     pub patch_half: usize,
-    /// The pattern is looked for within this radius of the spot, px.
+    /// The pattern is looked for within this radius of the spot, px: 0.7 d.
     pub disk_px: f32,
-    /// Grid step of the scan, px.
+    /// Grid step of the scan, px (a cost setting; not scaled with d).
     pub stride: usize,
     /// Spots stay within this share of the frame's short side from its
     /// centre.
     pub fov_share: f32,
-    /// Shape: the halves' patterns agree and look like one cell at the spot.
+    /// Shape: the halves' patterns agree and look like one cell at the spot:
+    /// Gaussian width at most 0.33 d, peak within 0.3 d of the spot (px).
     pub min_cos: f32,
     pub max_width_px: f32,
     pub max_shift_px: f32,
@@ -74,18 +76,53 @@ pub struct ReviewConfig {
     pub min_gain_z: f32,
     pub min_events_z: f32,
     /// A candidate's time course does not follow a library cell's; within
-    /// `on_cell_px` of a library cell the stricter bound applies.
+    /// `on_cell_px` (0.4 d) of a library cell the stricter bound applies.
     pub max_neighbour_corr: f32,
     pub max_neighbour_corr_on_cell: f32,
     pub on_cell_px: f32,
-    /// Background spots are at least this far from every library cell, px.
+    /// Background spots are at least this far from every library cell, px: 1.0 d.
     pub background_px: f32,
-    /// Candidates closer than this are one, px.
+    /// Candidates closer than this are one, px: 0.6 d.
     pub cluster_px: f32,
     /// Fewest windows for a review (each half needs two).
     pub min_windows: usize,
     /// Threads sharing the scan (1 on wasm).
     pub threads: usize,
+}
+
+/// The review's distances per footprint diameter d.
+const PATCH_HALF_PER_D: f64 = 1.4;
+const DISK_PER_D: f64 = 0.7;
+const MAX_WIDTH_PER_D: f64 = 0.33;
+const MAX_SHIFT_PER_D: f64 = 0.3;
+const ON_CELL_PER_D: f64 = 0.4;
+const BACKGROUND_PER_D: f64 = 1.0;
+const CLUSTER_PER_D: f64 = 0.6;
+
+/// `per_d × d` in px, computed in f64 and snapped to a 1e-6 px grid, so the
+/// product at d = 10 is the decimal it reads as (0.33 × 10 is 3.3, not the
+/// f32 product 3.3000002).
+fn d_multiple(per_d: f64, d: f64) -> f64 {
+    (per_d * d * 1e6).round() / 1e6
+}
+
+impl ReviewConfig {
+    /// The settings for footprints of diameter `d` px: the distances follow d
+    /// (field docs), `patch_half` rounded to the nearest pixel, and every
+    /// other field is the [`Default`]. `for_cell_diameter(10.0)` equals
+    /// `ReviewConfig::default()`.
+    pub fn for_cell_diameter(d: f64) -> ReviewConfig {
+        ReviewConfig {
+            patch_half: d_multiple(PATCH_HALF_PER_D, d).round().max(1.0) as usize,
+            disk_px: d_multiple(DISK_PER_D, d) as f32,
+            max_width_px: d_multiple(MAX_WIDTH_PER_D, d) as f32,
+            max_shift_px: d_multiple(MAX_SHIFT_PER_D, d) as f32,
+            on_cell_px: d_multiple(ON_CELL_PER_D, d) as f32,
+            background_px: d_multiple(BACKGROUND_PER_D, d) as f32,
+            cluster_px: d_multiple(CLUSTER_PER_D, d) as f32,
+            ..ReviewConfig::default()
+        }
+    }
 }
 
 impl Default for ReviewConfig {
@@ -1052,6 +1089,39 @@ impl<'a> Context<'a> {
 mod tests {
     use super::*;
     use crate::compress::{CompressConfig, WindowCompressor};
+
+    #[test]
+    fn distances_at_d_10_are_the_defaults() {
+        assert_eq!(
+            ReviewConfig::for_cell_diameter(10.0),
+            ReviewConfig::default()
+        );
+        let d = ReviewConfig::default();
+        assert_eq!(
+            (d.patch_half, d.disk_px, d.max_width_px, d.max_shift_px),
+            (14, 7.0, 3.3, 3.0)
+        );
+        assert_eq!(
+            (d.on_cell_px, d.background_px, d.cluster_px),
+            (4.0, 10.0, 6.0)
+        );
+    }
+
+    #[test]
+    fn distances_follow_d() {
+        let c = ReviewConfig::for_cell_diameter(16.0);
+        assert_eq!(c.patch_half, 22);
+        assert_eq!(
+            (c.disk_px, c.max_width_px, c.max_shift_px),
+            (11.2, 5.28, 4.8)
+        );
+        assert_eq!(
+            (c.on_cell_px, c.background_px, c.cluster_px),
+            (6.4, 16.0, 9.6)
+        );
+        assert_eq!(c.stride, ReviewConfig::default().stride);
+        assert_eq!(ReviewConfig::for_cell_diameter(5.0).patch_half, 7);
+    }
 
     struct Lcg(u64);
     impl Lcg {

@@ -1109,3 +1109,50 @@ fn the_held_out_diameter_is_the_runs() {
     p.scales.cell_diameter_px = Some(16.0);
     assert_eq!(engine_at(&p, 20.0).heldout.cell_diameter_px, 16.0);
 }
+
+/// The engine's internal tissue lengths are µm: at the assumed Miniscope V4
+/// they are exactly the configs' `Default`s, on a V3 (1.0 µm/px) they are
+/// 1.6 times as many pixels. The session step leaves to the corrector two
+/// thirds of the corrector's own rigid search.
+#[test]
+fn internal_lengths_follow_the_pixel_size() {
+    use crate::motion::{MotionConfig, NonRigidConfig, SessionAlignConfig};
+    use crate::qc::heldout::HeldOutConfig;
+    let mut v4 = CalaParams::default();
+    v4.motion.nonrigid.enabled = true;
+    let e = engine_at(&v4, 20.0);
+    let (m, nr) = (MotionConfig::default(), NonRigidConfig::default());
+    assert_eq!(
+        (e.motion.dog_sigma_large, e.motion.drift_search),
+        (m.dog_sigma_large, m.drift_search)
+    );
+    assert_eq!(e.motion.nonrigid.unwrap().outlier_px, nr.outlier_px);
+    assert_eq!(e.session_align, SessionAlignConfig::default());
+    assert_eq!(e.session_align.min_translation_px, 10.0);
+    assert_eq!(e.heldout.tile_px, HeldOutConfig::default().tile_px);
+
+    let mut v3 = preset("miniscope-v3");
+    v3.motion.nonrigid.enabled = true;
+    let e = super::engine::Engine::build(
+        &v3,
+        Context {
+            fps: 20.0,
+            frame: [752, 480],
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        (e.motion.dog_sigma_large, e.motion.drift_search),
+        (24.0, 6.4)
+    );
+    assert_eq!(e.motion.nonrigid.unwrap().outlier_px, 1.6);
+    assert_eq!(
+        (
+            e.session_align.max_shift,
+            e.session_align.dog_sigma_large,
+            e.session_align.min_translation_px
+        ),
+        (64.0, 24.0, 10.0)
+    );
+    assert_eq!(e.heldout.tile_px, 205);
+}

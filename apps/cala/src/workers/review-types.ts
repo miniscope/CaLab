@@ -10,7 +10,8 @@
 
 /** Compress worker -> review worker. */
 export type CompressToReview =
-  | { type: 'init'; session: number; width: number; height: number }
+  /** A run starts. `params`: its resolved params (`run-params.ts`), whose cell diameter the review's distances follow. */
+  | { type: 'init'; session: number; width: number; height: number; params: string }
   /** The factor file of the next compressed window, in stream order. Transferred. */
   | { type: 'window'; session: number; bytes: Uint8Array }
   /**

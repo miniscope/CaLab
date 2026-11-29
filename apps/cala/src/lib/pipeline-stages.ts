@@ -1019,7 +1019,7 @@ export class MotionStage {
     const plan = this.setup.plan;
     this.aligner =
       plan.sessionFix && plan.boundaries.length > 0
-        ? new SessionAligner(this.setup.width, this.setup.height)
+        ? new SessionAligner(this.setup.width, this.setup.height, paramsHandle(this.setup.params))
         : null;
     // A copy: the job's `calib.fovMask` is transferred on to stage C with the job.
     this.fovMask = fovMask.slice();
@@ -1207,7 +1207,11 @@ export class BackStage {
   private beginSession(pre: Preprocessor, job: StageJob, corrected: Float32Array): SessionStart {
     const t = job.sessionTransform ?? [0, 0, 0];
     if (job.sessionTransform) {
-      const a = new SessionAligner(this.setup.width, this.setup.height);
+      const a = new SessionAligner(
+        this.setup.width,
+        this.setup.height,
+        paramsHandle(this.setup.params),
+      );
       try {
         a.setTransform(t[0], t[1], t[2]);
         pre.setSourceMask(a.sourceMask(this.fovMask!));

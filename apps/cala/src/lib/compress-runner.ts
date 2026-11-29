@@ -402,6 +402,7 @@ export class CompressRunner {
         session: msg.session,
         width: msg.width,
         height: msg.height,
+        params: msg.params,
       });
       if (msg.gpu) await this.openGpuRun(msg);
       return;

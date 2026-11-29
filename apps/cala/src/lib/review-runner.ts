@@ -30,7 +30,8 @@ export interface HistoryReviewLike {
 }
 
 export interface ReviewRunnerDeps {
-  create(width: number, height: number): HistoryReviewLike;
+  /** A review of `width` x `height` frames with the run's resolved params (`ResolvedParams.toJson`). */
+  create(width: number, height: number, params: string): HistoryReviewLike;
   toMain: PortLike<ReviewToMain>;
   /** Bytes of the WASM heap, for the status (default: unknown, 0). */
   heapBytes?: () => number;
@@ -90,7 +91,7 @@ export class ReviewRunner {
     if (msg.type === 'init') {
       this.drop();
       this.session = msg.session;
-      this.review = this.deps.create(msg.width, msg.height);
+      this.review = this.deps.create(msg.width, msg.height, msg.params);
       return;
     }
     if (msg.session !== this.session || !this.review) return;

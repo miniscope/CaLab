@@ -114,7 +114,7 @@ describe('ReviewRunner (fake review)', () => {
     });
     const statuses = (): ReviewStatus[] =>
       toMain.flatMap((m) => (m.type === 'status' ? [m.status] : []));
-    r.handle({ type: 'init', session: 3, width: 40, height: 24 });
+    r.handle({ type: 'init', session: 3, width: 40, height: 24, params: DEFAULT_PARAMS });
     return { r, toMain, calls, step, window, due, statuses };
   }
 
@@ -237,7 +237,7 @@ describe('ReviewRunner (fake review)', () => {
       toMain: { postMessage: (m) => toMain.push(m) },
       yieldNow: () => Promise.resolve(),
     });
-    r.handle({ type: 'init', session: 1, width: 4, height: 4 });
+    r.handle({ type: 'init', session: 1, width: 4, height: 4, params: DEFAULT_PARAMS });
     r.handle({ type: 'review', session: 1, version: 1, library: null });
     await r.idle();
     expect(toMain.at(-1)).toEqual({ type: 'error', session: 1, message: 'boom' });
@@ -309,7 +309,13 @@ describe('CompressRunner feeding the review worker', () => {
       'review',
       'window',
     ]);
-    expect(t.toReview[0]).toEqual({ type: 'init', session: 7, width: W, height: H });
+    expect(t.toReview[0]).toEqual({
+      type: 'init',
+      session: 7,
+      width: W,
+      height: H,
+      params: DEFAULT_PARAMS,
+    });
     // A window message is the factor file.
     const windows = t.toReview.flatMap((m) => (m.type === 'window' ? [m.bytes] : []));
     windows.forEach((bytes, k) => expect(bytes).toEqual(t.store.files.get(`f${k}.bin`)));
@@ -347,7 +353,7 @@ describe('CompressRunner feeding the review worker', () => {
     t.feed.push(batch(0, 10), 0, 10);
     for (const m of t.sent) await t.r.handle(m);
     await t.r.idle();
-    const review = new HistoryReview(W, H);
+    const review = new HistoryReview(W, H, paramsHandle(DEFAULT_PARAMS));
     try {
       expect(() => review.addWindow(t.store.files.get('f0.bin')!)).toThrow(/plain/);
       expect(review.windows).toBe(0);
@@ -668,7 +674,7 @@ describe('history review on real factors (WASM)', () => {
     // Compress worker -> review worker -> slow loop, as in the app.
     const toMain: ReviewToMain[] = [];
     const review = new ReviewRunner({
-      create: (w, h) => new HistoryReview(w, h),
+      create: (w, h, params) => new HistoryReview(w, h, paramsHandle(params)),
       toMain: { postMessage: (m) => toMain.push(m) },
       yieldNow: () => Promise.resolve(),
     });

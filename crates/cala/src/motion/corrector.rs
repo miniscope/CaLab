@@ -33,8 +33,6 @@ const STATS_RATE: f32 = 0.02;
 const WEIGHT_SIGMA: f32 = 2.0;
 /// Rate of the running moments behind the static-fraction weights.
 const WEIGHT_RATE: f32 = 1.0 / 1000.0;
-/// Largest drift of the running template searched against the warm-up one.
-const DRIFT_SEARCH_PX: f32 = 4.0;
 /// Rate of the running per-patch noise and power estimates (per frame).
 const SHRINK_RATE: f32 = 0.05;
 
@@ -130,6 +128,9 @@ pub struct MotionConfig {
     /// DoG low-cut sigma, px (default 15; clamped to region side / 16, so a
     /// small region keeps a sharp correlation peak).
     pub dog_sigma_large: f32,
+    /// Largest drift of the running template searched against its pinning
+    /// reference, px (default 4).
+    pub drift_search: f32,
     /// Tukey window taper fraction (default 0.3).
     pub window_alpha: f32,
     /// Upsampling factor of the sub-pixel DFT (default 10); `<= 1` uses the
@@ -173,6 +174,7 @@ impl Default for MotionConfig {
             median_prefilter: true,
             dog_sigma_small: 1.5,
             dog_sigma_large: 15.0,
+            drift_search: 4.0,
             window_alpha: 0.3,
             upsample: 10,
             warmup_iterations: 2,
@@ -196,6 +198,9 @@ impl MotionConfig {
         }
         if !(self.dog_sigma_small >= 0.0 && self.dog_sigma_large > self.dog_sigma_small) {
             return bad("need 0 <= dog_sigma_small < dog_sigma_large");
+        }
+        if !(self.drift_search.is_finite() && self.drift_search > 0.0) {
+            return bad("drift_search must be positive");
         }
         if !(0.0..=1.0).contains(&self.window_alpha) {
             return bad("window_alpha must be in [0, 1]");
@@ -712,6 +717,8 @@ struct Engine {
     ref_spec: Vec<Complex32>,
     /// Shift registering the running template onto its reference.
     drift: (f32, f32),
+    /// [`MotionConfig::drift_search`].
+    drift_search: f32,
     upsample: u32,
     strategy: TemplateStrategy,
     /// Cumulative mean of corrected crops (in output coordinates) and its count.
@@ -893,7 +900,7 @@ impl Engine {
             e_ref,
             &self.t_spec,
             self.t_energy,
-            DRIFT_SEARCH_PX,
+            self.drift_search,
             self.upsample,
         )?;
         if d.ncc > 0.0 {
@@ -1525,6 +1532,7 @@ impl MotionCorrector {
             t0: Vec::new(),
             ref_spec: ref_spec_init,
             drift: (0.0, 0.0),
+            drift_search: self.cfg.drift_search,
             upsample: self.cfg.upsample,
             strategy: if self.cfg.template_tau == 0.0 {
                 TemplateStrategy::Frozen

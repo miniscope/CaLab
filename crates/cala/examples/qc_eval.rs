@@ -1873,6 +1873,8 @@ struct Pipeline {
     null_moving: calab_cala::motion::session::ReferenceMean,
     /// The sample the last frame completed (taken by the caller).
     null_last: Option<f32>,
+    /// The session re-registration's settings (the run's `Engine::session_align`).
+    session_align: calab_cala::motion::SessionAlignConfig,
 }
 
 /// A frame through front + motion whose back half waits: registered frame,
@@ -1982,6 +1984,7 @@ impl Pipeline {
             null_block: calab_cala::motion::session::ReferenceMean::new(),
             null_moving: calab_cala::motion::session::ReferenceMean::new(),
             null_last: None,
+            session_align: calab_cala::motion::SessionAlignConfig::default(),
         }
     }
 
@@ -2049,7 +2052,7 @@ impl Pipeline {
             d.height,
             d.width,
             &self.fov_mask,
-            &calab_cala::motion::SessionAlignConfig::default(),
+            &self.session_align,
         )
         .unwrap();
         self.null_block.clear();
@@ -5439,6 +5442,7 @@ fn main() {
             let t0 = Instant::now();
             let mut est = DitherFlatField::new(dims, &fov, FlatFieldConfig::default()).unwrap();
             let mut pipe = Pipeline::new(&mut rec, pre0.clone(), &cal, motion_setup.as_ref());
+            pipe.session_align = ecfg.session_align.clone();
             let mut out = vec![0.0f32; n_px];
             let mut s = 0u32;
             while s < k {
@@ -5516,6 +5520,7 @@ fn main() {
     );
 
     let mut pipe = Pipeline::new(&mut rec, pre0.clone(), &cal, motion_setup.as_ref());
+    pipe.session_align = ecfg.session_align.clone();
     // `--lookback R` / `--catchup X` (concurrent Refine, pass 1 only).
     let lb_rate: f64 = ecfg.lookback.as_ref().map_or(0.0, |l| l.rate);
     let lb_catchup: usize = arg_value(&args, "--catchup").map_or(0, |s| s.parse().unwrap());
@@ -5772,7 +5777,7 @@ fn main() {
                                     dims.height,
                                     dims.width,
                                     &pipe.fov_mask,
-                                    &calab_cala::motion::SessionAlignConfig::default(),
+                                    &ecfg.session_align,
                                 )
                                 .unwrap()
                             });
@@ -7156,6 +7161,7 @@ fn main() {
         ff.apply(&mut pre2).unwrap();
     }
     let mut pipe = Pipeline::new(&mut rec, pre2, &cal, motion_setup.as_ref());
+    pipe.session_align = ecfg.session_align.clone();
     let mut eng = TraceEngine::new(lib.clone(), ecfg.solver).unwrap();
     eng.set_signed(dump_signed);
     eng.set_consolidated_ring_gradient(true);
