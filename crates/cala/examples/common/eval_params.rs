@@ -370,6 +370,7 @@ mod tests {
             "--merge-guard-max-ovl" | "--merge-refit-max-ovl" | "--cluster-rho-min" => "0.3",
             "--support-alpha" => "0.1",
             "--lookback" => "1.5",
+            "--final-settle-scope" => "refine-merge",
             _ => "48",
         }
     }

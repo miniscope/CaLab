@@ -193,7 +193,8 @@
         },
         "final": {
           "level": "thorough",
-          "max_s": null
+          "max_s": null,
+          "scope": "refine"
         },
         "on_factors": {
           "cluster_update": "refine",
@@ -1843,7 +1844,8 @@
           "description": "The Final settle at the end of Discover.",
           "default": {
             "level": "thorough",
-            "max_s": null
+            "max_s": null,
+            "scope": "refine"
           }
         },
         "on_factors": {
@@ -1904,6 +1906,16 @@
           "x-derived": "3 × discover.stats_half_life_s",
           "x-scope": "run",
           "x-affects": "results"
+        },
+        "scope": {
+          "$ref": "#/$defs/FinalSettleScope",
+          "title": "Final settle edits",
+          "description": "Which structural edits the Final settle may make besides refining footprints (`tools/cala-eval/results/2026-11-28-split-soma-merge.md`).",
+          "default": "refine",
+          "x-unit": "none",
+          "x-level": "internal",
+          "x-scope": "run",
+          "x-affects": "results"
         }
       },
       "description": "The Final settle at the end of Discover."
@@ -1930,6 +1942,35 @@
         }
       ],
       "description": "How much of the final settle pass is read."
+    },
+    "FinalSettleScope": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "refine",
+          "title": "Refine",
+          "description": "Refinements only: the cell set is frozen."
+        },
+        {
+          "type": "string",
+          "const": "refine_merge",
+          "title": "Refine and merge",
+          "description": "Refinements and merges."
+        },
+        {
+          "type": "string",
+          "const": "refine_prune",
+          "title": "Refine and prune",
+          "description": "Refinements, keep tests and deletions."
+        },
+        {
+          "type": "string",
+          "const": "all",
+          "title": "All",
+          "description": "Every edit, as in Discover."
+        }
+      ],
+      "description": "Which structural edits the Final settle may make."
     },
     "OnFactors": {
       "type": "object",

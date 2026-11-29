@@ -72,6 +72,11 @@ Design: sections 3.2 to 3.5 of the cala overhaul plan (not in the repo).
 - `tile_visits.py RUN...  [--md]`: share of Discover visits, visit time and work on tiles whose core (and 8-tile
   ring) never hosts a cell, overall and per tenth of the recording, from `qc_eval --tile-visits` runs (diagnostics
   build; `results/2026-11-28-discover-visits-on-empty-tiles.md`).
+- `split_soma_pairs.py RUN [SIM] [--out TSV]`: close, correlated cell pairs of a finished run (qc_eval `--dump` or an
+  app export's `cala-export.npz` files): Extract-trace r, overlap, centre separation, union saddle and, on sims, the
+  GT label (same unit = duplicate/fragment, two units = real pair). `split_soma_summary.py ROOT BASE ARM...`: paired
+  matched / false / duplicate / blend counts and Final settle cost of branched arms (`--final-settle-scope`;
+  `results/2026-11-28-split-soma-merge.md`).
 - `test_summarize.py`: `python -m unittest discover tools/cala-eval`.
 
 ## Run

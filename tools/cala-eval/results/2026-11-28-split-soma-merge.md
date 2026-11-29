@@ -1,0 +1,108 @@
+# Split somas and duplicates: merges in the Final settle (28 Nov 2026)
+
+Branch `feat/cala-split-soma-merge`. PI report: after Extract on a Joint run of the first three Samara sessions,
+neighbouring footprints with nearly the same dynamics remained, one possibly a soma split in two; merging should
+perhaps also happen in the Final settle. Evidence: `~/Projects/cala-data/runs/split-soma/` (MEASURE.md, runs/,
+png/, scripts/).
+
+## Decision rule (written before any arm was scored)
+
+Arms: the shipped-app qc_eval arm (the gate-3 flags of `2026-11-28-mean-field-clusters.md`), forked after Discover
+(`--branch-after discover`) into one branch per Final settle scope: `refine` (today), `refine-merge`,
+`refine-prune`, `all`. Sims: v3 static s5-s9, v3 motion s5-s9, pairs s5-s8; paired per sim, mean d and 95 % t-CI
+(`split_soma_summary.py`). A scope becomes the default only if (1) matched cells (Hungarian, r >= 0.7): CI lower
+bound of the relative change >= -1 %, pooled and on motion alone; (2) duplicates of a matched unit fall (mean d < 0)
+and false cells do not rise; (3) blends (cells at r >= 0.5 to 2+ units that are not a resolved close pair) do not
+rise significantly; (4) Final settle wall time and work reported. Rules read off the s5 merge log are a screen and
+were not scored as defaults.
+
+## Where the duplicates are (main 5eb74ae3, end of Final settle, Extract traces)
+
+`split_soma_pairs.py` on the 10 v3 runs: pairs whose supports touch and whose centres are < 2 D apart
+(D = configured 10 px; GT half-max diameter 10.1 px), labelled by each cell's best GT unit (r >= 0.5).
+
+| rule over pairs | same unit (207) | two units < 1 D (2,155) |
+| --- | ---: | ---: |
+| Extract r > 0.6 | 29 | 5 |
+| Extract r > 0.8 | 6 | 0 |
+| r > 0.6 and single-peaked union (saddle >= 0.95) | 29 | 5 |
+| r > 0.6 and centres < 0.5 D | 23 | 3 |
+| single-peaked union and centres < 0.5 D | 166 | 293 |
+| filtered overlap >= 0.5 | 138 | 375 |
+
+- Surviving duplicates and fragments are almost all on the motion sims (39 per sim vs 2 static); 157 of 207 are a
+  matched cell plus a partial copy of it.
+- Their Extract traces mostly do not correlate highly (median r 0.33): the joint solve splits one cell's signal
+  between two overlapping columns.
+- The union of two footprints is single-peaked for 98.5 % of real close pairs under 1 D as well, as
+  `2026-11-19-merge-close-pairs.md` found: a saddle test adds nothing to "r is high".
+- 138 of 207 same-unit pairs overlap >= 0.5 with centres < 0.6 D, where the shape gate does not apply at all.
+
+## Real data: Samara, three sessions, Joint (export 2026-11-27_08-42-25, v2.23.1, Max speed, Quick settle)
+
+708 candidate pairs; Extract r > 0.6: 6, > 0.8: 0. PNGs in `runs/split-soma/png/samara3/`.
+
+| pair | r | overlap | centres | late partner born | read |
+| --- | --- | --- | --- | --- | --- |
+| 18/423 | 0.69 | 0.94 | 2.2 px | frame 31,902 of 53,632 | duplicate |
+| 105/453 | 0.68 | 0.73 | 5.2 px | 45,261 | likely split soma |
+| 167/446 | 0.68 | 0.49 | 6.2 px | 39,237 | fragment at one end |
+| 7/432 | 0.67 | 0.67 | 5.8 px | 36,253 | 432 has events 7 lacks |
+
+All four have a partner born late in Discover. Three of them are outside the shape gate by configuration
+(overlap >= 0.5, centres < 6 px), so the gate is not what kept them apart. No Minian reference exists for these
+sessions, so no Minian agreement is reported.
+
+## Final settle scope arms (14 sims)
+
+FULL_TABLE
+
+## Why merges in the Final settle hurt (merge log, refine-merge, v3 static_s5 + motion_s5)
+
+The diagnostics build's merge log read the mean-field footprint statistics unmaterialised and panicked; fixed here
+(diagnostics only). Accepted merge tests, labelled at test time:
+
+| phase | same unit | two units |
+| --- | ---: | ---: |
+| Discover | 27 | 40 |
+| Final settle | 18 | 42 |
+
+- 24 of the 42 two-unit merges in the settle had been tested and rejected in Discover; 18 had never been tested.
+  Test frames are alike in both phases (median 39 vs 40 held-out frames). Each new test is one more chance to
+  accept by noise. In Discover a wrongly merged cell can be added again; in the settle it cannot.
+- All 16 settle accepts with z < -2 come from the `one` shortcut (overlap >= 0.5, held-out r >= 0.6), down to
+  z = -377.
+- Fix (b) needs the shape gate to be what keeps split halves apart. Gate vetoes: Discover 0 same-unit / 30
+  two-unit, settle 6 / 51. Relaxing the gate would merge about 8 real pairs per duplicate it removes.
+- No logged statistic separates same-unit from two-unit accepted merges: z, overlap, held-out r (0.33 vs 0.22
+  median), the shape statistic and the union saddle all fail. Centre distance separates partly:
+
+  | S (D) | Discover same / two kept | settle same / two kept |
+  | --- | --- | --- |
+  | 0.6 (today) | 27/27, 40/40 | 18/18, 42/42 |
+  | 0.4 | 16/27, 11/40 | 16/18, 17/42 |
+  | 0.35 | 8/27, 5/40 | 11/18, 8/42 |
+  | 0.3 | 5/27, 2/40 | 5/18, 3/42 |
+
+  "Kept" here means accepted and (centres < S D or shape <= 0). Two sims make this a screen, not a rule.
+
+## What ships
+
+- `settle.final.scope` (params, `x-level` internal; qc_eval `--final-settle-scope`, also a branch tail flag).
+  Values `refine` (default), `refine_merge`, `refine_prune`, `all`. The app's Final settle reads it, and qc_eval's
+  `--settle-frames` settle does too.
+- Default off. Byte-identical: main 088adf06 unbranched, the branch unbranched and the branch's `refine` branch give
+  identical result files on v3_static_s5 (adds, cells, final, footprints, removals, dumps, traces_gt). Only
+  wall-clock fields differ.
+- The merge-log fix. `split_soma_pairs.py` and `split_soma_summary.py`. `multi_gt_split.py` finds the v3 sims.
+
+## Follow-ups
+
+- The merge test itself: repeated held-out tests on the same pair accept by chance, and the `one` shortcut overrides
+  large held-out losses. Merges that cannot be undone (Final settle, Extract) need a stricter test first. Options:
+  a pair-level evidence ledger (accumulated z over tests instead of one test), or the shortcut bounded by z. After
+  that, re-run `refine-merge`.
+- The 0.6 D guard separation was read off the v2 sims. On v3, harmful merges sit at 3.5-5.6 px, under it. Re-tune it
+  on v3 (the 19 Nov note's own follow-up).
+- The Samara candidates have late-born partners at Max speed: check whether Discover visit time for late cells
+  (the visit-rate work) closes them before touching the merge rule.

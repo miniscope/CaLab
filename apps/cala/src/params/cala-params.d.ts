@@ -764,12 +764,21 @@ export interface FinalSettle {
    * Unit: s.
    */
   max_s: number | null;
+  /**
+   * Which structural edits the Final settle may make besides refining footprints (`tools/cala-eval/results/2026-11-28-split-soma-merge.md`).
+   */
+  scope: FinalSettleScope;
 }
 
 /**
  * How much of the final settle pass is read.
  */
 export type FinalSettleLevel = 'thorough' | 'standard' | 'quick';
+
+/**
+ * Which structural edits the Final settle may make.
+ */
+export type FinalSettleScope = 'refine' | 'refine_merge' | 'refine_prune' | 'all';
 
 /**
  * The slow-loop options of a Final settle on factors.
