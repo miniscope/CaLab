@@ -75,10 +75,12 @@
  * `extract` / `discover_maps`.
  *
  * Field-of-view images (format version 5; optional to readers, absent when the
- * run kept none). Both are projections over Extract's frames (every frame of
- * the export's span, with the final flat field and Discover's motion; see
- * `fov-projection.ts`), at full resolution in preprocessed grey levels, NaN
- * where a pixel never had data:
+ * run kept none). Both are projections over every frame of the export's span
+ * (`fov-projection.ts`), at full resolution in preprocessed grey levels, NaN
+ * where a pixel never had data. Their frames are Extract's (the final flat
+ * field and Discover's motion) when Extract replayed the recording, and
+ * Discover's (the flat field in force at each frame) when Extract read the
+ * factors; `fov_images.pass` names which:
  *
  *   fov_mean            float32 [H, W]   mean of the registered, preprocessed frames, before the
  *                                        background floor is removed (anatomy; the glow is
@@ -544,6 +546,7 @@ export async function writeCalaExport(
     ...(fovImages
       ? {
           fov_images: {
+            pass: result.projection?.pass ?? 'extract',
             full_scale: ranges.fullScale,
             images: [
               {

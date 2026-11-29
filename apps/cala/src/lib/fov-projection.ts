@@ -37,6 +37,11 @@ export interface FovProjections {
   width: number;
   height: number;
   spans: FovProjectionSpan[];
+  /**
+   * Which pass fed the images: 'extract' (absent too) every frame once with the final flat field,
+   * 'discover' every frame Discover read with the flat field in force at that frame.
+   */
+  pass?: 'extract' | 'discover';
 }
 
 interface Acc {

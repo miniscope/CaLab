@@ -10,6 +10,7 @@
  * Speed control (`speed-control-store.ts`), Background settle (`bg-settle-store.ts`) and the work
  * readout (`work-readout-store.ts`). This store owns the run's lifecycle and wires them.
  */
+import type { FovProjections } from './fov-projection.ts';
 import {
   isBackgroundCap,
   runParams as parseRunParams,
@@ -177,6 +178,8 @@ export function createPipelineStore(
   const [discover, setDiscoverSignal] = createSignal(true);
   /** The current run's seed (null: it starts from an empty library). */
   const [seedRun, setSeedRun] = createSignal<PreparedSeed | null>(null);
+  /** Mean and max projections of the last Discover's frames (null: none kept, or a run is under way). */
+  const [discoverProjection, setDiscoverProjection] = createSignal<FovProjections | null>(null);
   const [residual, setResidualSignal] = createSignal(false);
   /**
    * Look-back (and its Final settle) on for the next Discover start (the setting), and on in the
@@ -457,6 +460,7 @@ export function createPipelineStore(
         return;
       }
       case 'done':
+        if (step.projection) setDiscoverProjection({ ...step.projection, pass: 'discover' });
         if (lookbackSession && step.backState)
           lookbackFeed?.backState(lookbackSession, step.backState);
         noteFinalInputs({ back: true });
@@ -587,6 +591,7 @@ export function createPipelineStore(
     reset();
     const gen = generation;
     setStatus('starting');
+    setDiscoverProjection(null);
     // A curve's first step is the run's first target (the run record's "run start" row).
     speed.armCurve(0);
     const session = nextSession++;
@@ -752,6 +757,8 @@ export function createPipelineStore(
           }),
           qc,
           residual: residual(),
+          // Extract on factors replays no frames, so the export's FOV images come from Discover's.
+          ...(runPlan.compress ? { projection: true } : {}),
           ...(forwardBuffers ? { forwardBuffers } : {}),
           ...(runPlan.compress
             ? {
@@ -881,6 +888,8 @@ export function createPipelineStore(
   return {
     /** The current run's seed: its source and what was asked (null: none). */
     seedRun,
+    /** Mean and max projections of the last finished Discover's frames, when it kept them (a run whose Extract may read factors). */
+    discoverProjection,
     status,
     discover,
     setDiscover,

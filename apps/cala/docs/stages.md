@@ -437,7 +437,10 @@ pixels, and a rotation applied only when the data ask for one (then footprints a
 their skirts dropped). A fit less than 0.1 above the chance level (`ALIGN_MARGIN`) places
 the cells without a transform and says so (`alignment.method` `session-align:failed`). The cells are moved, not the frames, so the run keeps its own
 coordinates. A cell whose centre leaves the frame or the FOV is dropped and counted
-(`cells_offered` vs `cells_kept` in the run file's link).
+(`cells_offered` vs `cells_kept` in the run file's link). A source without `fov_mean` places the
+cells without a transform (`alignment.method` `none`). An Extract that reads the factors (the
+default on a GPU) replays no frames, so its export's `fov_mean` and `fov_max` are taken over
+Discover's frames (`fov_images.pass` `discover`, the flat field in force at each frame).
 
 An export carries the footprints' skirts from format version 9. A rebuild from the footprints
 gives back the supports, values and skirts exactly; the filtered columns and moats agree within

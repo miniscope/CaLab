@@ -384,6 +384,7 @@ export function createPass2Store(
     const library = cells.library()!;
     const bytes = cells.libraryBytes()!;
     const n = library.ids.length;
+    const projection = pipeline.discoverProjection();
     setTotal(info.frames);
     let traces: TraceFile;
     let signed: TraceFile | null;
@@ -440,6 +441,8 @@ export function createPass2Store(
         seconds: (clock() - t0) / 1000,
         source: 'factors',
         factors: info,
+        // The factors hold no frames before the background floor: the images are Discover's.
+        ...(projection ? { projection } : {}),
         ...(ended.projected !== undefined && ended.rebuilt !== undefined
           ? {
               extractor: {
