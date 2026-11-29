@@ -105,4 +105,49 @@ within 16 px; demo 11 % and 35 %).
 
 R4 is therefore not reported. The trial specs are not committed.
 
-(R1–R3 below.)
+### R1, size does not follow the guess: pass
+
+Demo (2,000 frames, `--fps 6 --motion`, branch binary, `miniscope-v3` optics), paired median half-max diameter d50
+over the reference cells matched in every arm (reference = the d16 arm of the same ratio and seed), in px, as
+published (`common.py`) and at a common 2.0 px resolution (`common_eq.py`, in brackets):
+
+| ratio | seed | cells in all arms | d10 − d16     | d13 − d16     | d20 − d16     | d16 − d10 (published) |
+| ----- | ---- | ----------------- | ------------- | ------------- | ------------- | --------------------- |
+| 4     | 1    | 122               | -0.18 (-0.07) | +0.04 (+0.05) | -0.04 (-0.02) | +0.18                 |
+| 4     | 2    | 122               | -0.16 (-0.20) | +0.00 (-0.16) | -0.08 (-0.08) | +0.16                 |
+| 8     | 1    | 144               | +0.09 (+0.09) | +0.07 (+0.02) | -0.04 (-0.14) | -0.09                 |
+| 8     | 2    | 144               | +0.14 (+0.14) | +0.11 (-0.04) | +0.09 (+0.25) | -0.14                 |
+
+Every published arm lies within 0.18 px of its d16 arm (rule: 0.3). (d16 − d10) at ratio 8 minus the same at ratio 4:
+-0.27 (seed 1) and -0.30 (seed 2), both below the 0.2 limit. At the common resolution every arm is within 0.25 px.
+Cell counts at ratio 4, seed 1: d10 144, d13 254, d16 309, d20 357 (the count still follows d; not gated).
+
+### R2, defaults unchanged: pass
+
+`footprints.bin` and `final.tsv` of the branch are byte-identical (`cmp`) to main's on `v3_static_s5` (no params),
+`msv3_static_s5` (`miniscope-v3` preset) and the demo (preset, ratio 4, seed 1).
+
+### R3, no harm off the default: pass
+
+Seeds 5-9, ratio 1, slow seed 1; paired Δ = branch − main, mean ± 95 % t-CI (n = 5). "Worse beyond noise" would be
+a mean Δ below -0.01 with the CI excluding 0.
+
+| arm         | d   | P8 main | P8 branch | ΔP8            | R8 main | R8 branch | ΔR8            | cells main → branch |
+| ----------- | --- | ------- | --------- | -------------- | ------- | --------- | -------------- | ------------------- |
+| msv3_static | 10  | 0.914   | 0.979     | +0.065 ± 0.024 | 0.926   | 0.923     | -0.003 ± 0.012 | 283.6 → 263.8       |
+| msv3_static | 13  | 0.947   | 0.968     | +0.021 ± 0.020 | 0.942   | 0.939     | -0.003 ± 0.019 | 278.2 → 271.2       |
+| msv3_static | 20  | 0.957   | 0.935     | -0.022 ± 0.026 | 0.920   | 0.931     | +0.011 ± 0.026 | 268.8 → 278.4       |
+| v3_static   | 13  | 0.992   | 0.985     | -0.007 ± 0.008 | 0.926   | 0.929     | +0.003 ± 0.003 | 722.2 → 729.8       |
+| v3_static   | 16  | 0.992   | 0.983     | -0.008 ± 0.007 | 0.914   | 0.919     | +0.006 ± 0.007 | 712.4 → 723.2       |
+| v3_static   | 20  | 0.986   | 0.985     | -0.001 ± 0.004 | 0.890   | 0.906     | +0.017 ± 0.008 | 697.6 → 711.6       |
+
+No arm is worse beyond noise. Two arms need a reading: `v3_static` d16 ΔP8 = -0.008 has a CI that excludes 0
+(5 of 5 seeds negative) but its mean is above -0.01, so it is not "beyond noise" by the rule (main's P8 there is
+0.992, the branch's 0.983); `msv3_static` d20 ΔP8 = -0.022 has a CI covering 0 (4 of 5 seeds negative).
+At d10 on a V3 the branch removes false positives (`fp_noise` 16.2 → 2.4) and about 20 cells; R8 is unchanged.
+
+### Rebase
+
+The branch was rebased on main after #616 (library build filters each footprint alone) and the runs above
+were made with binaries built before it. The rebase touched neither `preprocess/` nor `trace/`, so the flattener σ
+path of the scored binaries is the merged one.

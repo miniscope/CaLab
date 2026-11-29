@@ -920,11 +920,11 @@ describe('layerIssue', () => {
   it('holds a background ring the engine refuses, at the pointer the engine names', () => {
     createRoot((dispose) => {
       const p = createParamLayers();
-      p.set('/discover/ring/outer_per_d', 0.5);
+      p.set('/discover/ring/outer_um', 10);
       const issue = p.layerIssue(608);
-      expect(issue?.pointer).toBe('/discover/ring/outer_per_d');
+      expect(issue?.pointer).toBe('/discover/ring/outer_um');
       expect(refused(p)).toContain(issue?.pointer);
-      p.reset('/discover/ring/outer_per_d');
+      p.reset('/discover/ring/outer_um');
       p.set('/discover/margin_px', 4);
       const margin = p.layerIssue(608);
       expect(margin?.pointer).toBe('/discover/margin_px');
