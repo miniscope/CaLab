@@ -1,10 +1,12 @@
 /**
  * Display colour schemes of the cell overlay besides the QC modes (`qc-colors.ts`): every cell
- * its own colour by ID (Rainbow, Neon, Candy), and Live activity, where a footprint lights up
- * as its cell fires and then fades (`activity.ts`). Overlay colours only: the image under it,
- * its display range and every result stay as they are. Pure, unit-tested.
+ * its own colour by ID (Rainbow, Neon, Candy), and Live activity, where each footprint pixel
+ * lights up by what its cell adds to that pixel, on the Bg-removed image's fixed display range,
+ * then fades (`activity.ts`). Overlay colours only: the image under it, its display range and every
+ * result stay as they are. Pure, unit-tested.
  */
 import type { Rgb } from './cell-overlay.ts';
+import type { DisplayRange } from './frame-display.ts';
 
 export type FunMode = 'rainbow' | 'neon' | 'candy' | 'activity';
 
@@ -18,7 +20,7 @@ export interface FunModeInfo {
 export const FUN_MODES: Record<FunMode, FunModeInfo> = {
   activity: {
     label: 'Live activity',
-    note: 'lights up as each cell fires during playback, then fades; updates twice a second',
+    note: 'each footprint lights up by what its cell adds to the image, on the Bg-removed view’s display range in every view, then fades; updates twice a second',
     playful: false,
   },
   rainbow: { label: 'Rainbow by ID', note: 'every cell its own hue', playful: true },
@@ -70,15 +72,48 @@ const mix = (a: Rgb, b: Rgb, t: number): Rgb => [
   Math.round(a[2] + (b[2] - a[2]) * t),
 ];
 
-/** Colour of a cell with display glow `g` (0 quiet .. 1 firing). */
-export function activityColor(g: number): Rgb {
-  const t = Math.min(1, Math.max(0, g));
-  return t < 0.6 ? mix(QUIET, WARM, t / 0.6) : mix(WARM, HOT, (t - 0.6) / 0.4);
+/** Colour at Live activity level `t` (0 quiet .. 1 the display range's full span; clamped). */
+export function activityColor(t: number): Rgb {
+  const u = Math.min(1, Math.max(0, t));
+  return u < 0.6 ? mix(QUIET, WARM, u / 0.6) : mix(WARM, HOT, (u - 0.6) / 0.4);
 }
 
-/** Fill opacity of a cell with glow `g`: none when quiet, up to a soft fill when firing. */
-export const activityFill = (g: number): number =>
-  g < 0.15 ? 0 : 0.45 * Math.min(1, Math.max(0, g));
+/** Fill opacity at the full span (level 1). */
+export const ACTIVITY_ALPHA = 0.8;
+
+/**
+ * Fill opacity at Live activity level `t` (clamped to 0..1): linear, no threshold, so a dim
+ * contribution is a faint fill and the opacity keeps the true relative size of a flash.
+ */
+export const activityAlpha = (t: number): number => ACTIVITY_ALPHA * Math.min(1, Math.max(0, t));
+
+/**
+ * The view whose held display range sets Live activity's scale, whatever view is shown: the
+ * Bg-removed image, which is in the forward model's units, so a flash looks the same in every
+ * view.
+ */
+export const ACTIVITY_RANGE_VIEW = 'output';
+
+/** Live activity's display range: `rangeOf(ACTIVITY_RANGE_VIEW)`, never the shown view's. */
+export const activityRange = (
+  rangeOf: (view: string) => DisplayRange | null,
+): DisplayRange | null => rangeOf(ACTIVITY_RANGE_VIEW);
+
+/**
+ * Live activity level of a cell at its footprint's peak pixel: what the cell adds there (trace
+ * value × footprint peak, the forward model's image units) over the span of the Bg-removed
+ * view's display range (`activityRange`), i.e. the share of black-to-white that the cell's light moves that pixel. 0
+ * for a negative amplitude or no range. Not clamped: a pixel's level is this times its share
+ * of the peak, clamped to 1 where it is drawn.
+ */
+export function activityPeakLevel(
+  amplitude: number,
+  footprintPeak: number,
+  range: DisplayRange | null,
+): number {
+  if (!range || !(range.hi > range.lo) || !(amplitude > 0) || !(footprintPeak > 0)) return 0;
+  return (amplitude * footprintPeak) / (range.hi - range.lo);
+}
 
 /** The legend's keys of a scheme (CSS colours). */
 export function funKey(mode: FunMode): string[] {

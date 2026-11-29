@@ -23,7 +23,7 @@ const HEIGHT = 26;
  * Redrawn at the sampler's 2 Hz only.
  */
 export function ActivityRibbon(props: {
-  /** Live activity is the overlay scheme now (the button then reads as on). */
+  /** Live activity is the overlay scheme in use (the button then reads as on). */
   activityOn: boolean;
   onActivity: () => void;
 }): JSX.Element {
@@ -100,7 +100,7 @@ export function ActivityRibbon(props: {
           <button
             type="button"
             class="cala-ribbon__btn"
-            title="Colour the cells by Live activity: each lights up as it fires."
+            title="Colour the cells by Live activity: each footprint lights up by the light its cell adds, on the Bg-removed view's display range."
             data-testid="activity-ribbon-show"
             onClick={() => props.onActivity()}
           >

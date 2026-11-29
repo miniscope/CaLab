@@ -17,6 +17,7 @@ import {
   renderOverlay,
   type CellGeometry,
   type OverlayMode,
+  type PixelFill,
   type Rgb,
 } from '../lib/cell-overlay.ts';
 import { NEW_CELL_FRAMES, type CellStore } from '../lib/cell-store.ts';
@@ -72,8 +73,11 @@ import { pageChoir } from '../lib/choir.ts';
 import { delight } from '../lib/delight.ts';
 import { NeuronSketch } from './NeuronSketch.tsx';
 import {
+  ACTIVITY_RANGE_VIEW,
+  activityAlpha,
   activityColor,
-  activityFill,
+  activityPeakLevel,
+  activityRange,
   candyColor,
   FUN_MODES,
   funKey,
@@ -206,7 +210,8 @@ const OVERLAYS: { value: OverlayMode; label: string; title: string }[] = [
   {
     value: 'footprints',
     label: 'Footprints',
-    title: 'Each footprint over its full extent, opacity = value over its own peak (no threshold).',
+    title:
+      'Each footprint over its full extent, opacity = value over its own peak (no threshold); with Live activity, lit by the light its cell adds, so a quiet cell is not drawn.',
   },
   { value: 'both', label: 'Both', title: 'Filled footprints with their outlines.' },
 ];
@@ -310,12 +315,14 @@ function ColorLegend(props: { cells: CellStore; mode: Scheme; residual: boolean 
         unknown
       </Show>
       <Show when={props.mode === 'activity'}>
-        quiet
+        <span title="What each cell adds to a pixel (trace × footprint), on the Bg-removed view's display range whatever view is shown: 0 adds nothing, the right end adds that range's full black-to-white span.">
+          added light: 0
+        </span>
         <span
           class="cala-legend__ramp"
           style={{ background: `linear-gradient(90deg, ${funKey('activity').join(',')})` }}
         />
-        firing
+        Bg-removed range
       </Show>
       <Show when={props.mode === 'rainbow' || props.mode === 'neon' || props.mode === 'candy'}>
         <For each={funKey(props.mode as FunMode)}>
@@ -515,6 +522,18 @@ export function FovPanel(props: {
     if (zoomed()) drawMinimap();
   });
 
+  // Live activity's scale is the Bg-removed range: fit it from that view's batch images while
+  // another view is shown too (an observation of a held range only feeds Refit's recent window).
+  let fittedActivity: PreviewImage | null = null;
+  createEffect(() => {
+    const h = held[ACTIVITY_RANGE_VIEW];
+    if (!h || view() === ACTIVITY_RANGE_VIEW) return;
+    const fit = src.fitImage?.(ACTIVITY_RANGE_VIEW) ?? src.image(ACTIVITY_RANGE_VIEW);
+    if (!fit || fit === fittedActivity) return;
+    fittedActivity = fit;
+    h.observe(fit.data);
+  });
+
   function drawMinimap(): void {
     const ctx = minimap?.getContext('2d');
     if (!ctx || video.width === 0) return;
@@ -560,6 +579,7 @@ export function FovPanel(props: {
   const schemeStyle = (): {
     color: (id: number) => Rgb;
     fill: (id: number) => number;
+    pixelFill?: PixelFill;
     glow: boolean;
   } => {
     // A snapshot of the scheme for one drawing (callers re-read it when it changes).
@@ -567,19 +587,27 @@ export function FovPanel(props: {
     const sc = mode();
     themeVersion();
     const synthwave = document.documentElement.getAttribute('data-theme') === 'synthwave';
+    if (sc === 'activity') {
+      activity.version();
+      // The Bg-removed view's held range in every view: its Refit or a typed range redraws the cells.
+      const range = activityRange((v) => held[v]?.range() ?? null);
+      const g = props.cells.geometry();
+      const slots = slotOf();
+      const level = (id: number) =>
+        activityPeakLevel(activity.amplitude(id), g?.shapes[slots.get(id) ?? -1]?.peak ?? 0, range);
+      return {
+        glow: synthwave,
+        color: (id) => activityColor(level(id)),
+        fill: () => 0,
+        pixelFill: { level, color: activityColor, alpha: activityAlpha },
+      };
+    }
     if (isFunMode(sc)) {
-      if (sc === 'activity') activity.version();
       return {
         glow: sc === 'neon' || synthwave,
         color: (id) =>
-          sc === 'activity'
-            ? activityColor(activity.glow(id))
-            : sc === 'neon'
-              ? neonColor(id)
-              : sc === 'candy'
-                ? candyColor(id)
-                : rainbowColor(id),
-        fill: (id) => (sc === 'activity' ? activityFill(activity.glow(id)) : 0),
+          sc === 'neon' ? neonColor(id) : sc === 'candy' ? candyColor(id) : rainbowColor(id),
+        fill: () => 0,
       };
     }
     const m = sc;

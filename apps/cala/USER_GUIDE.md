@@ -183,12 +183,16 @@ inside Discover.
 - **Overlay legend** (a chip in the image's top left: the colour mode's marks and
   name). Click it to open the card: **Off**, **Contours** (the outline at 35% of each
   cell's peak, the default), **Footprints** (each footprint over its full extent,
-  opacity = value over its own peak, no threshold) or **Both**. **Colour by** picks
+  opacity = value over its own peak, no threshold; with Live activity, lit by the light
+  its cell adds, so a quiet cell is not drawn) or **Both**. **Colour by** picks
   the colouring (when found, slow-loop status, QC pass/fail, peak SNR, trace fidelity,
   crosstalk, footprint error). The legend shows the scale, which is fixed per mode.
-  Under **Display**: **Live activity** lights each footprint up as its cell fires while
-  the run plays (the largest trace value since the last update, against that cell's own
-  running range), then lets it fade; it updates twice a second. Until you pick a colouring
+  Under **Display**: **Live activity** lights each footprint up by the light its cell
+  adds to the image while the run plays: each pixel by the cell's largest trace value
+  since the last update times the footprint's value there, on the fixed display range of
+  the **Bg removed** view, whatever view is shown (so a flash looks the same in every view,
+  a dim cell looks dim, a bright one bright, and a cell whose transients shrink gets dimmer;
+  Refit or a typed range on Bg removed changes it). It then fades and updates twice a second. Until you pick a colouring
   yourself, Live activity is the colouring while Discover runs and QC pass/fail otherwise;
   your pick is remembered in this browser. **Rainbow by ID**,
   **Neon** (glowing outlines) and **Candy** give every cell its own colour; these three

@@ -13,7 +13,7 @@ import {
   readUnlocked,
   UNLOCKED_KEY,
 } from '../lib/delight.ts';
-import { emptyActivity, finiteMax, seedOf, stepActivity } from '../lib/activity.ts';
+import { emptyActivity, finiteMax, GLOW_DECAY, seedOf, stepActivity } from '../lib/activity.ts';
 import { panOf, pitchHz } from '../lib/choir.ts';
 import { easeOut, tweenAt, TWEEN_MS } from '../lib/tween.ts';
 
@@ -183,7 +183,7 @@ describe('live activity', () => {
     expect(seedOf([1, 2, NaN])).toBeNull();
   });
 
-  it('a noisy baseline never fires and stays dark', () => {
+  it('a noisy baseline never fires (firing level 0)', () => {
     const st = emptyActivity();
     const seed = () => seedOf(history(1000));
     for (let t = 0; t < 60; t++) {
@@ -191,21 +191,43 @@ describe('live activity', () => {
       const w = finiteMax(Array.from({ length: 150 }, (_, i) => jitter(t * 150 + i)));
       expect(stepActivity(st, [7], () => w, seed)).toEqual([]);
     }
-    expect(st.get(7)!.glow).toBe(0);
+    expect(st.get(7)!.level).toBe(0);
   });
 
-  it('a transient fires once, glows fully, then fades', () => {
+  it('a transient fires once; its display amplitude is the trace value, then fades', () => {
     const st = emptyActivity();
     const seed = () => seedOf(history(1000));
     stepActivity(st, [7], () => 12, seed);
     expect(stepActivity(st, [7], () => 40, seed)).toEqual([7]);
-    expect(st.get(7)!.glow).toBe(1);
+    expect(st.get(7)!.amp).toBe(40);
     expect(stepActivity(st, [7], () => 40, seed)).toEqual([]);
     stepActivity(st, [7], () => 12, seed);
-    const g1 = st.get(7)!.glow;
+    expect(st.get(7)!.amp).toBeCloseTo(40 * GLOW_DECAY);
     stepActivity(st, [7], () => 12, seed);
-    expect(st.get(7)!.glow).toBeLessThan(g1);
-    expect(g1).toBeLessThan(1);
+    // Faded down to the trace value, never below it.
+    expect(st.get(7)!.amp).toBe(12);
+  });
+
+  it('keeps the true relative size of flashes: a shrinking transient shows smaller', () => {
+    const st = emptyActivity();
+    const seed = () => seedOf(history(1000));
+    const shown: number[] = [];
+    for (const peak of [80, 40, 20]) {
+      stepActivity(st, [7], () => peak, seed);
+      shown.push(st.get(7)!.amp);
+      // Long quiet stretch between the events: the display falls back to the baseline.
+      for (let t = 0; t < 12; t++) stepActivity(st, [7], () => 10, seed);
+    }
+    expect(shown).toEqual([80, 40, 20]);
+    // A negative trace value shows as nothing.
+    const neg = emptyActivity();
+    stepActivity(
+      neg,
+      [1],
+      () => -5,
+      () => ({ base: 0, noise: 1, peak: 1 }),
+    );
+    expect(neg.get(1)!.amp).toBe(0);
   });
 
   it('skips a cell without history and drops cells that left the library', () => {

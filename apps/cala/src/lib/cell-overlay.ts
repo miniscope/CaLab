@@ -128,11 +128,31 @@ export type Rgb = [number, number, number];
  */
 export type OverlayMode = 'off' | 'contours' | 'footprints' | 'both';
 
+/**
+ * A fill that varies per pixel (Live activity). Every footprint is filled over its full
+ * support, a pixel at level `min(1, level(id) * rel)` with `rel` its value over the cell's
+ * peak; levels under 1/255 are not drawn. It replaces `OverlayStyle.fill` and the footprint
+ * fill of the `footprints` and `both` modes; outlines are drawn as the mode says.
+ */
+export interface PixelFill {
+  /** The cell's level at its footprint's peak, >= 0 (unclamped). */
+  level(id: number): number;
+  /** Colour of a pixel at level `t` in [0, 1]. */
+  color(t: number): Rgb;
+  /** Opacity 0..1 of a pixel at level `t` in [0, 1]. */
+  alpha(t: number): number;
+}
+
+/** Levels per `PixelFill` lookup table (colour and opacity are read from it, not per pixel). */
+const PIXEL_FILL_STEPS = 256;
+
 export interface OverlayStyle {
   /** Outline colour of a cell. */
   color(id: number): Rgb;
   /** Fill opacity 0..1 of a cell (0 = outline only), e.g. new cells. */
   fill(id: number): number;
+  /** A per-pixel fill instead of `fill` and the footprint fill (Live activity). */
+  pixelFill?: PixelFill;
   selected: number | null;
   /** Default `contours`. */
   mode?: OverlayMode;
@@ -169,7 +189,9 @@ export function renderOverlay(g: CellGeometry, style: OverlayStyle, out?: Uint8C
   const mode = style.mode ?? 'contours';
   const outlines = mode === 'contours' || mode === 'both';
   let sel: CellShape | null = null;
-  if (mode === 'footprints' || mode === 'both') {
+  const pf = style.pixelFill;
+  if (pf && mode !== 'off') drawPixelFill(g, pf, style.selected, rgba);
+  else if (mode === 'footprints' || mode === 'both') {
     // Full extent: where footprints overlap, the one brighter there (relative
     // to its own peak) shows.
     for (const shape of g.shapes) {
@@ -196,7 +218,7 @@ export function renderOverlay(g: CellGeometry, style: OverlayStyle, out?: Uint8C
     }
     if (!outlines) continue;
     const c = style.color(shape.id);
-    const f = style.fill(shape.id);
+    const f = pf ? 0 : style.fill(shape.id);
     if (f > 0) for (const p of shape.inside) put(p, c, f);
     for (const p of shape.contour) put(p, c, 0.95);
   }
@@ -217,6 +239,39 @@ export function renderOverlay(g: CellGeometry, style: OverlayStyle, out?: Uint8C
     }
   }
   return rgba;
+}
+
+/** `OverlayStyle.pixelFill` over every footprint's support; where two meet, the more opaque pixel shows. */
+function drawPixelFill(
+  g: CellGeometry,
+  pf: PixelFill,
+  selected: number | null,
+  rgba: Uint8ClampedArray,
+): void {
+  const top = PIXEL_FILL_STEPS - 1;
+  const lutRgb = new Uint8Array(PIXEL_FILL_STEPS * 3);
+  const lutA = new Uint8Array(PIXEL_FILL_STEPS);
+  for (let i = 0; i < PIXEL_FILL_STEPS; i++) {
+    const c = pf.color(i / top);
+    lutRgb.set(c, i * 3);
+    lutA[i] = Math.round(255 * Math.min(1, Math.max(0, pf.alpha(i / top))));
+  }
+  for (const shape of g.shapes) {
+    if (shape.id === selected) continue;
+    const lv = pf.level(shape.id);
+    if (!(lv * top >= 0.5)) continue;
+    const { support, rel } = shape;
+    for (let k = 0; k < support.length; k++) {
+      const i = Math.min(top, Math.round(lv * rel[k] * top));
+      const a = lutA[i];
+      const o = support[k] * 4;
+      if (i === 0 || a <= rgba[o + 3]) continue;
+      rgba[o] = lutRgb[i * 3];
+      rgba[o + 1] = lutRgb[i * 3 + 1];
+      rgba[o + 2] = lutRgb[i * 3 + 2];
+      rgba[o + 3] = a;
+    }
+  }
 }
 
 /** The halo of `OverlayStyle.glow`: keeps the strongest halo where two meet, never overwrites a fill. */
