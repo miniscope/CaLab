@@ -427,6 +427,8 @@ export type SlowFactors = { type: 'factors'; session: number } & (
  */
 export interface SeedWire {
   apply: boolean;
+  /** Find new cells is off: the seed's cell set is frozen (refined only), as for Apply. */
+  frozenSet?: boolean;
   width: number;
   height: number;
   ids: Uint32Array;

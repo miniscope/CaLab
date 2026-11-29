@@ -868,7 +868,7 @@ impl JsSlowLoop {
     /// run, before `finalize`: its library is rebuilt against the newest
     /// noise map).
     pub fn touch(&mut self) {
-        self.inner.touch();
+        self.inner.republish();
     }
 
     /// Counters: visits, proposals, adds, rejects, merges, merge tests,

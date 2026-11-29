@@ -31,7 +31,7 @@ export interface SeedOrigin {
   /** The past run's config fingerprint, when known. */
   fingerprint: string | null;
   /** The past run's expected cell diameter, px (its derived value, else its resolved one). */
-  cellDiameterPx: number | null;
+  sourceDiameterPx: number | null;
 }
 
 /** The ids `select` takes from `result` (in export order). */
@@ -120,7 +120,7 @@ export function seedOriginOf(
     artifact: fallback.artifact,
     idSpace: typeof mine?.id_space === 'string' ? mine.id_space : `cala:${id ?? fallback.artifact}`,
     fingerprint: typeof config?.fingerprint === 'string' ? config.fingerprint : null,
-    cellDiameterPx: typeof d === 'number' && d > 0 ? d : null,
+    sourceDiameterPx: typeof d === 'number' && d > 0 ? d : null,
   };
 }
 
@@ -149,7 +149,7 @@ export function seedLink(
       method: report.method === 'none' ? 'none' : `session-align:${report.method}`,
     },
     source_fingerprint: origin.fingerprint,
-    source_scales: { cell_diameter_px: origin.cellDiameterPx },
+    source_scales: { cell_diameter_px: origin.sourceDiameterPx },
   };
 }
 
@@ -283,7 +283,7 @@ export function plannedSeedLink(
     cells_kept: null,
     alignment: null,
     source_fingerprint: origin.fingerprint,
-    source_scales: { cell_diameter_px: origin.cellDiameterPx },
+    source_scales: { cell_diameter_px: origin.sourceDiameterPx },
   };
 }
 

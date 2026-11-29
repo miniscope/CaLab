@@ -225,7 +225,7 @@ fn a_rebuild_without_skirts_differs_only_where_skirts_were_measured() {
     assert_eq!(plain.to_bytes() == lib.to_bytes(), !measured);
 }
 
-fn one_cell_export(lib: &Library, buf: &mut ExportBuffers) -> ExportFootprints<'_> {
+fn one_cell_export<'a>(lib: &Library, buf: &'a mut ExportBuffers) -> ExportFootprints<'a> {
     ExportFootprints::of_library(lib, buf)
 }
 

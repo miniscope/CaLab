@@ -623,15 +623,19 @@ export function createPipelineStore(
       // A seeded or Apply run (`seed.from`): its source is read now, before anything starts.
       const seedAsk = live ? null : seedRequest(baseLayer as Record<string, unknown>);
       let seedPlan: PreparedSeed | null = null;
+      /** The source's cell diameter, taken because none was asked for (null: not taken). */
+      let seedDiameter: number | null = null;
       if (seedAsk) {
         if (!seeds) throw new Error('Seed footprints cannot be read here.');
         seedPlan = await seeds.prepare(seedAsk);
         if (gen !== generation) return;
         // The seed's expected cell diameter, unless one was asked for.
         const sc = (baseLayer as { scales?: Record<string, unknown> }).scales ?? {};
-        const d = seedPlan.origin.cellDiameterPx;
-        if (d !== null && sc.cell_diameter_px == null && sc.cell_body_diameter_um == null)
+        const d = seedPlan.origin.sourceDiameterPx;
+        if (d !== null && sc.cell_diameter_px == null && sc.cell_body_diameter_um == null) {
           baseLayer = mergeLayers(baseLayer, { scales: { cell_diameter_px: d } } as ParamsLayer);
+          seedDiameter = d;
+        }
       }
       setSeedRun(seedPlan);
       const applyRun = seedPlan?.request.apply === true;
@@ -684,7 +688,16 @@ export function createPipelineStore(
       // What was asked for and is used; a value the app's own settings replaced is listed apart.
       const overridden = params.overridden(paramsLayer);
       let requested = params.requested() as Record<string, unknown>;
-      const sources = { ...params.sources() };
+      const sources: Record<string, RequestSource> = { ...params.sources() };
+      if (seedDiameter !== null) {
+        requested = mergeLayers(
+          requested as ParamsLayer,
+          {
+            scales: { cell_diameter_px: seedDiameter },
+          } as ParamsLayer,
+        ) as Record<string, unknown>;
+        sources['/scales/cell_diameter_px'] = 'seed';
+      }
       for (const ptr of Object.keys(overridden)) {
         requested = deleteAt(requested, ptr);
         delete sources[ptr];
@@ -708,7 +721,8 @@ export function createPipelineStore(
         tellSettlePace();
       }
       // The slow worker places the seed with the run's first batch (it reads the frames then).
-      if (seedPlan) seeds!.send(session, seedPlan.wire);
+      // Without Find new cells the seed's cell set is frozen (only refined), as for Apply.
+      if (seedPlan) seeds!.send(session, { ...seedPlan.wire, frozenSet: !discover() });
       const p = await client.startPipeline(
         { ...options, paramsLayer, flatField: useFlat },
         {
@@ -725,11 +739,13 @@ export function createPipelineStore(
             settleFraction: FINAL_SETTLE_LEVELS[finalSettleLevelSig()].fraction,
             // The Discover visit rate's schedule sets the cap and the target (recordings and live
             // streams alike); `?debug&visitrate=off` sends none.
-            ...(discover() && visitRateCap(visitRateMode(untrack(speed.visitRateOff), false)) > 0
+            ...(discover() &&
+            !applyRun &&
+            visitRateCap(visitRateMode(untrack(speed.visitRateOff), false)) > 0
               ? { visitSchedule: untrack(speed.visitRateSetting) === 'auto' ? 'auto' : 'fixed' }
               : {}),
             // The Final settle's visit rate (a recording's or a stream's settle; with visit workers).
-            ...(discover() ? { settleVisitRate: settleVisits } : {}),
+            ...(discover() && !applyRun ? { settleVisitRate: settleVisits } : {}),
             repeatable: rep,
             repeatableFlat: rep && speed.paceFps() > 0,
           }),
@@ -779,7 +795,8 @@ export function createPipelineStore(
       workReadout.start();
       setStatus('running');
       syncFramePreview(0);
-      speed.startRun(discover(), flat.identity?.()?.live === true);
+      // An Apply run makes no visits: the speed control treats it as a run without Discover.
+      speed.startRun(discover() && !applyRun, flat.identity?.()?.live === true);
       pump();
     } catch (err) {
       if (gen !== generation) return;

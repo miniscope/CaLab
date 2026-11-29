@@ -1029,8 +1029,9 @@ export class SlowRunner {
     } finally {
       src.free();
     }
-    // An Apply run keeps its cells as they are: nothing may prune, merge or add.
-    if (w.apply) loop.setEditScope('refine');
+    // An Apply run keeps its cells as they are, and a seeded run without Find new cells keeps
+    // its cell set: nothing may prune, merge or add.
+    if (w.apply || w.frozenSet) loop.setEditScope('refine');
     this.deps.toMain.postMessage({
       type: 'seeded',
       session: this.session,

@@ -113,8 +113,8 @@ describe('readConfig', () => {
     expect(msg('{"format": "cala-run"}')).toMatch(/not a config file/);
     expect(msg('{"format": "calab-config", "app": "cadecon"}')).toMatch(/cadecon/);
     expect(msg('{"format": "calab-config", "version": 2}')).toMatch(/newer/);
-    expect(msg('{"format": "calab-config", "params_version": 3, "params": {}}')).toMatch(
-      /version 3/,
+    expect(msg('{"format": "calab-config", "params_version": 4, "params": {}}')).toMatch(
+      /version 4/,
     );
     expect(msg('{"hello": 1}')).toMatch(/No cala settings/);
     expect(msg('not json')).toMatch(/Not JSON/);
@@ -536,7 +536,7 @@ describe('createParamLayers', () => {
         format: 'calab-config',
         version: 1,
         app: 'cala',
-        params_version: 2,
+        params_version: 3,
         params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 40 }, x: 1 },
         sources: { '/scales/cell_diameter_px': 'file:v4.json', '/motion/template_tau_s': 'ui' },
       });

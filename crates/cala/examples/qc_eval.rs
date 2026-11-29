@@ -7277,6 +7277,80 @@ fn main() {
     println!("pass 2 dump: {n} cells x {t_len} frames");
 }
 
+/// `--apply-self-check`: the final library's export arrays (as `export.ts`
+/// writes them), placed at the identity and rebuilt against the same
+/// calibration, give back the library bit for bit, by the builder (an Apply
+/// run) and through a fresh slow loop (a seeded run); and without the skirts
+/// (exports before format version 9), whether it still would. Written to
+/// `apply_self_check.txt`.
+fn apply_self_check(
+    out_dir: &std::path::Path,
+    lib: &calab_cala::trace::Library,
+    flat: GlowFlattener,
+    cfg: calab_cala::discover::SlowLoopConfig,
+) {
+    use calab_cala::discover::seed::{
+        library_of, place, ExportBuffers, ExportFootprints, Placement,
+    };
+    use calab_cala::discover::SlowLoop;
+    use calab_cala::trace::LibraryBuilder;
+    let dims = lib.dims();
+    let fov = lib.fov_mask().to_vec();
+    let noise = lib.noise_map().to_vec();
+    let sans_version = |b: Vec<u8>| -> Vec<u8> {
+        let mut b = b;
+        b[8..16].fill(0);
+        b
+    };
+    let mut buf = ExportBuffers::default();
+    let full = ExportFootprints::of_library(lib, &mut buf);
+    let rebuild = |src: &ExportFootprints| {
+        let placed = place(
+            src,
+            |_| true,
+            &Placement::identity(dims),
+            dims,
+            &fov,
+            lib.block_px(),
+        )
+        .unwrap();
+        let b = LibraryBuilder::new(dims)
+            .fov(fov.clone())
+            .noise(noise.clone())
+            .background(cfg.background.clone())
+            .version(lib.version());
+        (
+            library_of(&placed.cells, b, &mut flat.clone()).unwrap(),
+            placed,
+        )
+    };
+    let (apply, placed) = rebuild(&full);
+    let apply_same = apply.to_bytes() == lib.to_bytes();
+    let mut slow =
+        SlowLoop::new(dims, fov.clone(), noise.clone(), flat.clone(), cfg.clone()).unwrap();
+    let kept = slow.seed_placed(&placed.cells).unwrap();
+    let seeded = slow.finalize().unwrap();
+    let seeded_same = sans_version(seeded.to_bytes()) == sans_version(lib.to_bytes());
+    let mut bare = full;
+    bare.skirt_starts = &[];
+    bare.skirt_blocks = &[];
+    bare.skirt_values = &[];
+    let plain_same = rebuild(&bare).0.to_bytes() == lib.to_bytes();
+    let skirted = (0..lib.len())
+        .filter(|&s| !lib.skirt(s).0.is_empty())
+        .count();
+    let msg = format!(
+        "apply self-check: cells {} (with skirt {skirted}), kept {}, dropped {}\n\
+         apply_library_identical {apply_same}\nseeded_library_identical {seeded_same}\n\
+         without_skirts_identical {plain_same}\n",
+        lib.len(),
+        kept.len(),
+        placed.dropped.len(),
+    );
+    print!("{msg}");
+    std::fs::write(out_dir.join("apply_self_check.txt"), msg).unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7613,78 +7687,4 @@ mod tests {
         a.push("x:--lookback-drain 5".into());
         Branching::parse(&a);
     }
-}
-
-/// `--apply-self-check`: the final library's export arrays (as `export.ts`
-/// writes them), placed at the identity and rebuilt against the same
-/// calibration, give back the library bit for bit, by the builder (an Apply
-/// run) and through a fresh slow loop (a seeded run); and without the skirts
-/// (exports before format version 9), whether it still would. Written to
-/// `apply_self_check.txt`.
-fn apply_self_check(
-    out_dir: &std::path::Path,
-    lib: &calab_cala::trace::Library,
-    flat: GlowFlattener,
-    cfg: calab_cala::discover::SlowLoopConfig,
-) {
-    use calab_cala::discover::seed::{
-        library_of, place, ExportBuffers, ExportFootprints, Placement,
-    };
-    use calab_cala::discover::SlowLoop;
-    use calab_cala::trace::LibraryBuilder;
-    let dims = lib.dims();
-    let fov = lib.fov_mask().to_vec();
-    let noise = lib.noise_map().to_vec();
-    let sans_version = |b: Vec<u8>| -> Vec<u8> {
-        let mut b = b;
-        b[8..16].fill(0);
-        b
-    };
-    let mut buf = ExportBuffers::default();
-    let full = ExportFootprints::of_library(lib, &mut buf);
-    let rebuild = |src: &ExportFootprints| {
-        let placed = place(
-            src,
-            |_| true,
-            &Placement::identity(dims),
-            dims,
-            &fov,
-            lib.block_px(),
-        )
-        .unwrap();
-        let b = LibraryBuilder::new(dims)
-            .fov(fov.clone())
-            .noise(noise.clone())
-            .background(cfg.background.clone())
-            .version(lib.version());
-        (
-            library_of(&placed.cells, b, &mut flat.clone()).unwrap(),
-            placed,
-        )
-    };
-    let (apply, placed) = rebuild(&full);
-    let apply_same = apply.to_bytes() == lib.to_bytes();
-    let mut slow =
-        SlowLoop::new(dims, fov.clone(), noise.clone(), flat.clone(), cfg.clone()).unwrap();
-    let kept = slow.seed_placed(&placed.cells).unwrap();
-    let seeded = slow.finalize().unwrap();
-    let seeded_same = sans_version(seeded.to_bytes()) == sans_version(lib.to_bytes());
-    let mut bare = full;
-    bare.skirt_starts = &[];
-    bare.skirt_blocks = &[];
-    bare.skirt_values = &[];
-    let plain_same = rebuild(&bare).0.to_bytes() == lib.to_bytes();
-    let skirted = (0..lib.len())
-        .filter(|&s| !lib.skirt(s).0.is_empty())
-        .count();
-    let msg = format!(
-        "apply self-check: cells {} (with skirt {skirted}), kept {}, dropped {}\n\
-         apply_library_identical {apply_same}\nseeded_library_identical {seeded_same}\n\
-         without_skirts_identical {plain_same}\n",
-        lib.len(),
-        kept.len(),
-        placed.dropped.len(),
-    );
-    print!("{msg}");
-    std::fs::write(out_dir.join("apply_self_check.txt"), msg).unwrap();
 }

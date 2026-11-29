@@ -310,7 +310,7 @@ describe('export', () => {
     expect('pass2_seconds' in meta).toBe(false);
   });
 
-  it("a ?factors stream keeps the live traces beside Extract's and names its sources (format 8)", async () => {
+  it("a ?factors stream keeps the live traces beside Extract's and names its sources (format 9)", async () => {
     const inp = await input();
     const live = new Float32Array(T * 3);
     for (let f = 0; f < T; f++) for (let c = 0; c < 3; c++) live[f * 3 + c] = 7 + 100 * c + f;
@@ -357,7 +357,7 @@ describe('export', () => {
       100, 101, 102, 103, 104, 105, 106,
     ]);
     const meta = JSON.parse(new TextDecoder().decode(a.meta_json.data as Uint8Array));
-    expect(meta.format_version).toBe(8);
+    expect(meta.format_version).toBe(9);
     expect(meta.notes).toEqual([FACTORS_EXPORT_NOTE, factorTailNote(T - 1, T)]);
     expect(meta.traces_live).toBeTypeOf('string');
     expect(meta.stages[0].settle_source).toBe('factors');
@@ -369,11 +369,11 @@ describe('export', () => {
     });
   });
 
-  it('an export without the factor fields is format 8 with the same entries', async () => {
+  it('an export without the factor fields is format 9 with the same entries', async () => {
     const inp = await input();
     const z = parseNpz(await buildCalaExport(inp));
     const meta = JSON.parse(new TextDecoder().decode(z.arrays.meta_json.data as Uint8Array));
-    expect(meta.format_version).toBe(8);
+    expect(meta.format_version).toBe(9);
     expect('notes' in meta).toBe(false);
     expect('traces_live' in z.arrays).toBe(false);
     expect(Object.keys(z.arrays).sort()).toEqual(
@@ -488,7 +488,7 @@ describe('export of a ?factors=file recording', () => {
       ),
     );
 
-  it('records each stage source and reason, notes what each read, and is format 8', async () => {
+  it('records each stage source and reason, notes what each read, and is format 9', async () => {
     const stages: StageRun[] = [
       {
         ...stage('discover'),
@@ -508,7 +508,7 @@ describe('export of a ?factors=file recording', () => {
       },
     ];
     const meta = await metaOf({ ...(await input()), stages, notes: fileFactorNotes(stages) });
-    expect(meta.format_version).toBe(8);
+    expect(meta.format_version).toBe(9);
     expect(meta.stages[0]).toMatchObject({
       settle_source: 'file',
       settle_source_reason: expect.stringContaining('4,210'),
@@ -536,7 +536,7 @@ describe('export of a ?factors=file recording', () => {
       stage('extract'),
     ];
     const meta = await metaOf({ ...(await input()), stages, notes: fileFactorNotes(stages) });
-    expect(meta.format_version).toBe(8);
+    expect(meta.format_version).toBe(9);
     expect(meta.stages[0]).toMatchObject({
       compress_workers: 1,
       compress_workers_after: 3,
@@ -598,7 +598,7 @@ describe('export of a ?factors=file recording', () => {
       },
     ];
     const meta = await metaOf({ ...(await input()), stages, notes: fileFactorNotes(stages) });
-    expect(meta.format_version).toBe(8);
+    expect(meta.format_version).toBe(9);
     expect(meta.stages[1]).toMatchObject({
       extract_engine: 'factors',
       factor_windows_projected: 118,
@@ -623,11 +623,11 @@ describe('export of a ?factors=file recording', () => {
     expect(meta.notes).toHaveLength(1);
   });
 
-  it('an export without stage sources is format 8 and has no notes', async () => {
+  it('an export without stage sources is format 9 and has no notes', async () => {
     const stages = [stage('discover'), stage('extract')];
     expect(fileFactorNotes(stages)).toEqual([]);
     const meta = await metaOf({ ...(await input()), stages });
-    expect(meta.format_version).toBe(8);
+    expect(meta.format_version).toBe(9);
     expect(meta.notes).toBeUndefined();
   });
 });

@@ -36,14 +36,15 @@ export const PARAMS_SCHEMA = CALA_PARAMS_SCHEMA as unknown as ParamSchema;
 
 /**
  * A source tag of a requested value (`docs/projects.md`, "Settings layers"): the project's defaults, the plan step, the
- * stream's overrides, a microscope preset (`preset:<id>`), a loaded file, set in the sheet, or the
- * microscope the recording names (`detected:<id>`, the lowest layer).
+ * stream's overrides, a microscope preset (`preset:<id>`), a loaded file, set in the sheet, the
+ * seed's source run (`seed`: its cell diameter), or the microscope the recording names (`detected:<id>`, the lowest layer).
  */
 export type RequestSource =
   | 'project'
   | 'step'
   | 'stream'
   | 'ui'
+  | 'seed'
   | `file:${string}`
   | `preset:${string}`
   | `detected:${string}`;

@@ -2,7 +2,7 @@
 // Do not edit: change the Rust structs in crates/cala/src/params and regenerate.
 
 /** The params layout version this file describes. */
-export type CalaParamsVersion = 2;
+export type CalaParamsVersion = 3;
 
 /**
  * All run parameters of cala.
@@ -203,17 +203,39 @@ export interface CropRect {
  */
 export interface Seed {
   /**
-   * The past run whose footprints the run starts from. `null`: start from an empty library.
+   * The past result whose footprints the run starts from. `null`: start from an empty library.
    */
-  from: string | null;
+  from: SeedFrom | null;
   /**
-   * Which of that run's cells are taken.
+   * Which of that result's cells are taken.
    */
   select: SeedSelect;
   /**
    * The cell ids taken when `select` is `ids`.
    */
   ids: number[];
+  /**
+   * Apply: trace those cells unchanged through the recording (no Discover edits, the source's cell ids). Off: a seeded run, which refines them and finds new cells.
+   */
+  apply: boolean;
+}
+
+/**
+ * Where seed footprints come from: a run of the project and its stream, or an export file outside it.
+ */
+export interface SeedFrom {
+  /**
+   * The past run's id (`calab-run.json` `run.id`).
+   */
+  run: string | null;
+  /**
+   * The stream ref of that run's result.
+   */
+  stream: string | null;
+  /**
+   * An export file's name, when the footprints come from a file picked outside the project.
+   */
+  file: string | null;
 }
 
 /**

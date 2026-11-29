@@ -133,10 +133,13 @@ impl ExportFootprints<'_> {
         );
         (&self.skirt_blocks[a..b], &self.skirt_values[a..b])
     }
+}
 
-    /// The arrays of `lib` as an export writes them (slot order).
-    pub fn of_library(lib: &Library, buf: &mut ExportBuffers) -> Self {
+impl<'a> ExportFootprints<'a> {
+    /// The arrays of `lib` as an export writes them (slot order), held in `buf`.
+    pub fn of_library(lib: &Library, buf: &'a mut ExportBuffers) -> ExportFootprints<'a> {
         buf.fill(lib);
+        let buf: &'a ExportBuffers = buf;
         let dims = lib.dims();
         ExportFootprints {
             width: dims.width,
@@ -609,7 +612,7 @@ impl SlowLoop {
     /// Publish the working set again with the next commit even without an
     /// edit: an Apply run, whose cells never change, rebuilds its library
     /// against the newest noise map at the end.
-    pub fn touch(&mut self) {
+    pub fn republish(&mut self) {
         self.pending = true;
     }
 }

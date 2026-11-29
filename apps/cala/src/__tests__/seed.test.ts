@@ -19,7 +19,10 @@ import {
   type SeedOrigin,
 } from '../lib/seed.ts';
 import { SlowRunner } from '../lib/slow-runner.ts';
-import { stepLinkLayer } from '../lib/project-store.ts';
+import { baseLayers, stepLinkLayer } from '../lib/project-store.ts';
+import { configText, isRefusal, readConfig } from '../lib/config-file.ts';
+import type { ParamsLayer } from '../lib/run-params.ts';
+import { emptyProject, fileText, readText } from '@calab/project';
 import { calaRunFile } from '../lib/run-file.ts';
 import type { LoadedResult } from '../lib/result-file.ts';
 import type { QcSnapshot } from '../lib/qc.ts';
@@ -101,7 +104,7 @@ const ORIGIN: SeedOrigin = {
   artifact: 'cala-export.npz',
   idSpace: 'cala:r-src',
   fingerprint: 'sha256:ab',
-  cellDiameterPx: 12.5,
+  sourceDiameterPx: 12.5,
 };
 
 describe('seedRequest', () => {
@@ -341,5 +344,37 @@ describe('SlowRunner seeding', () => {
     const { loop, toMain } = run(false, 7);
     expect(loop.seedFrom).not.toHaveBeenCalled();
     expect(toMain.some((m) => m.type === 'seeded')).toBe(false);
+  });
+});
+
+describe('the seed block round-trips', () => {
+  const seedLayer = {
+    seed: {
+      from: { run: 'r1', stream: 's1', file: null },
+      select: 'qc_pass',
+      ids: [],
+      apply: true,
+    },
+  };
+
+  it('through a config file', () => {
+    const text = configText(seedLayer as ParamsLayer, { '/seed/from': 'ui' });
+    const back = readConfig(text, 'x.json');
+    expect(isRefusal(back)).toBe(false);
+    if (!isRefusal(back)) expect(back.layer).toMatchObject(seedLayer);
+  });
+
+  it('as a plan step layer (a schema error would drop the whole layer)', () => {
+    const p = emptyProject('m', new Date(0));
+    const layers = baseLayers(p, { params: seedLayer }, ['s1']);
+    expect(layers.find((l) => l.tag === 'step')?.layer).toMatchObject(seedLayer);
+    const apply = baseLayers(p, { kind: 'apply', links: [{ role: 'library', run: 'r9' }] }, []);
+    expect(apply[0].layer).toEqual({ seed: { from: { run: 'r9', stream: null }, apply: true } });
+  });
+
+  it("the project file's identity list survives writing and reading", () => {
+    const p = { ...emptyProject('m', new Date(0)), identity: ['identity/m-0001.json'] };
+    const back = readText('project', fileText('project', p));
+    expect(back.ok && back.value.identity).toEqual(['identity/m-0001.json']);
   });
 });

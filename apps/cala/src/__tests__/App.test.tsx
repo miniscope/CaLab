@@ -289,10 +289,10 @@ describe('App', () => {
     expect(
       root.querySelector('[data-testid="params-advanced"] [data-testid="cell-diameter-px"]'),
     ).not.toBeNull();
-    for (const slot of ['seed', 'crop'])
-      expect(root.querySelector<HTMLElement>(`[data-testid="prerun-slot-${slot}"]`)?.hidden).toBe(
-        true,
-      );
+    // The seed slot holds the seed picker; the crop slot is still empty.
+    expect(root.querySelector<HTMLElement>('[data-testid="prerun-slot-seed"]')?.hidden).toBe(false);
+    expect(root.querySelector('[data-testid="seed-picker"]')).not.toBeNull();
+    expect(root.querySelector<HTMLElement>('[data-testid="prerun-slot-crop"]')?.hidden).toBe(true);
     // Repeatable sits under Speed, off by default (the schema's default), with its note.
     const repeatable = root.querySelector<HTMLInputElement>('[data-testid="repeatable-toggle"]');
     expect(repeatable?.checked).toBe(false);

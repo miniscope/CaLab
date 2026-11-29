@@ -637,6 +637,7 @@ export function sourceText(src: string): string {
   if (src.startsWith('detected:'))
     return `From the microscope the recording names: ${presetLabel(src.slice(9))}`;
   if (src === 'project') return "From the project's defaults";
+  if (src === 'seed') return "The seed run's cell diameter";
   if (src === 'step') return 'From the plan step';
   if (src === 'stream') return "This session's own value";
   return 'Set on the setup page';
