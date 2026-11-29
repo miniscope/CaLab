@@ -541,9 +541,18 @@ export interface RepeatableLoss {
    * between two target speeds is not a cause, the barriers are frame-indexed); `barrier`: the fast loop dropped a batch, so the slow
    * worker's apply barrier ended; `late-libraries`: the fast loop adopted libraries after their
    * stamped frame; `flat-field`: the flat-field estimator stopped answering, so its maps applied
-   * as they arrived.
+   * as they arrived; `lookback-timeout`: a look-back or settle request got no answer within
+   * `LOOKBACK.timeoutMs` and was given up; `worker-failed`: a look-back or settle worker answered
+   * with an error (look-back or that settle worker is off for the rest of the run).
    */
-  cause: 'max' | 'auto' | 'barrier' | 'late-libraries' | 'flat-field';
+  cause:
+    | 'max'
+    | 'auto'
+    | 'barrier'
+    | 'late-libraries'
+    | 'flat-field'
+    | 'lookback-timeout'
+    | 'worker-failed';
   /** Stream frame from which it applies (null: the whole run, or not known). */
   frame: number | null;
   /** How many (`late-libraries`). */
@@ -557,7 +566,11 @@ export interface RepeatableLoss {
 export function repeatableResult(o: {
   speedMode: string;
   targetSpeed: readonly { frame: number; fps: number }[];
-  slow: { lateLibraries: number; lostAt: number | null } | null;
+  slow: {
+    lateLibraries: number;
+    lostAt: number | null;
+    drops?: readonly { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
+  } | null;
   frameWorker: readonly { cause: 'flat-field'; frame: number }[];
 }): { repeatable: boolean; lost: RepeatableLoss[] } {
   const lost: RepeatableLoss[] = [];
@@ -569,6 +582,7 @@ export function repeatableResult(o: {
   if (o.slow?.lostAt != null) lost.push({ cause: 'barrier', frame: o.slow.lostAt });
   if ((o.slow?.lateLibraries ?? 0) > 0)
     lost.push({ cause: 'late-libraries', frame: null, count: o.slow!.lateLibraries });
+  for (const d of o.slow?.drops ?? []) lost.push({ cause: d.cause, frame: d.frame });
   for (const e of o.frameWorker) lost.push({ cause: e.cause, frame: e.frame });
   return { repeatable: lost.length === 0, lost };
 }
@@ -800,7 +814,11 @@ export interface RunRecordSources {
   };
   slowStatus(): {
     /** A repeatable run's barrier counters (`SlowStatus.repeatable`). */
-    repeatable?: { lateLibraries: number; lostAt: number | null };
+    repeatable?: {
+      lateLibraries: number;
+      lostAt: number | null;
+      drops?: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
+    };
     lookback?: {
       settle?: {
         fed: number;

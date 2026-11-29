@@ -415,6 +415,37 @@ describe('SlowRunner look-back (fake loop)', () => {
     expect(statuses(t).at(-1)!.lookback?.error).toBe('no file');
   });
 
+  it('a repeatable run records a look-back error and a look-back timeout as dropped work', () => {
+    const errored = setup(50);
+    errored.r.handle({ ...INIT, lookback: true, repeatable: true });
+    errored.r.handle(frames(0, 1));
+    const req = errored.toLb.find((m) => m.type === 'request')!;
+    const id = req.type === 'request' ? req.id : 0;
+    errored.r.handleLookback({ type: 'error', session: 1, id, message: 'no file' });
+    errored.r.handle(frames(1, 1));
+    expect(statuses(errored).at(-1)!.repeatable?.drops).toEqual([
+      { cause: 'worker-failed', frame: 1 },
+    ]);
+
+    const fns: (() => void)[] = [];
+    const slow = setup(50, { timer: (fn) => (fns.push(fn), () => {}) });
+    slow.r.handle({ ...INIT, lookback: true, repeatable: true });
+    slow.r.handle(frames(0, 1));
+    expect(fns.length).toBeGreaterThan(0);
+    // The request goes unanswered for the timeout: the last timer armed is its.
+    fns.at(-1)!();
+    slow.r.handle(frames(1, 1));
+    expect(statuses(slow).at(-1)!.repeatable?.drops).toEqual([
+      { cause: 'lookback-timeout', frame: 1 },
+    ]);
+
+    // Not a repeatable run: no repeatable block.
+    const plain = setup(50);
+    plain.r.handle({ ...INIT, lookback: true });
+    plain.r.handle(frames(0, 1));
+    expect(statuses(plain).every((s) => s.repeatable === undefined)).toBe(true);
+  });
+
   it('without a look-back worker the run still settles and ends', () => {
     const t = setup(50, { lookback: false });
     t.r.handle({ ...INIT, lookback: true });
