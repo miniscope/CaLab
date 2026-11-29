@@ -33,9 +33,11 @@
 //! builder takes the same support disks, values and skirts in the same order
 //! ([`SlowLoop::seed_placed`] builds its cells from that library). Supports,
 //! unfiltered values and skirts come back bit for bit; the filtered columns
-//! and moats agree within [`REBUILD_TOLERANCE`], because the builder packs
-//! several footprints per filter canvas and a rebuild packs them differently
-//! from Discover's incremental publishes ([`check_rebuild`]).
+//! and moats agree within [`REBUILD_TOLERANCE`] plus [`packing_bound`],
+//! because the builder packs several footprints per filter canvas, the
+//! low-pass tail of a canvas-mate is small but not zero, and a rebuild packs
+//! them differently from Discover's incremental publishes
+//! ([`check_rebuild`]).
 //! `qc_eval --apply-self-check` checks this on a whole run.
 
 use super::local::{Cell, Rect};
@@ -634,23 +636,142 @@ impl SlowLoop {
     }
 }
 
-/// Relative tolerance of a rebuilt library's filtered terms (filtered
-/// columns, moat block means, trace noise): `16 ε` of f32, against each
-/// cell's column scale (the largest magnitude of its unfiltered or filtered
-/// values).
-///
-/// The library builder filters many footprints per full-frame canvas
-/// ([`LibraryBuilder::build`]), and Discover's incremental publishes pack
-/// the canvases differently from a rebuild of every cell at once. The
-/// recursive low-pass keeps its state in f64 and rounds each output to f32,
-/// so a neighbour on the same canvas (beyond the filter's 6 σ reach, where
-/// its weight is below 1.5e-8 of the peak) can move a low-pass value by at
-/// most its last bit; the filtered value (`raw − L`), the moat block means
-/// and the skirt terms each add a rounding or two on top. A few ulps of the
-/// column scale bound the packing effect; `16 ε` leaves a factor of four.
-/// A footprint that moved by a pixel differs by its own magnitude, about
-/// `1 / (16 ε)` ≈ 5e5 times the tolerance.
+/// Relative rounding tolerance of a rebuilt library's filtered terms
+/// (filtered columns, moat block means): `16 ε` of f32, against
+/// each cell's column scale (the largest magnitude of its unfiltered or
+/// filtered values). The filtered value (`raw − L`), the block means and the
+/// skirt terms each add a rounding or two; `16 ε` leaves a margin. The
+/// filtered columns and moats also get their [`packing_bound`]. A footprint
+/// that moved by a pixel differs by its own magnitude.
 pub const REBUILD_TOLERANCE: f32 = 16.0 * f32::EPSILON;
+
+/// The envelope of the flattener's low-pass impulse response by distance:
+/// `at(d)` is the largest `|L δ|` (per unit of light) found at `d` px or
+/// more from an impulse.
+///
+/// The flattener's Gaussian is recursive, and its tail beyond a few σ lies
+/// far above the Gaussian's (oscillating, about `1e-3` of the peak density
+/// at 6 σ), so a bound from the Gaussian formula would not hold. The
+/// envelope is measured from the filter itself: impulses at the FOV's centre
+/// and at its edge along both axes (where the FOV normalization raises the
+/// response), the maximum over all of them.
+#[derive(Debug, Clone)]
+pub struct LowpassTail {
+    /// `env[k]`: the largest response at distance `k` px or more.
+    env: Vec<f32>,
+}
+
+impl LowpassTail {
+    /// Measure the envelope of `filter` on the FOV mask `fov`
+    /// (`filter.dims()`).
+    pub fn of(
+        filter: &mut dyn crate::trace::LinearFilter,
+        fov: &[u8],
+    ) -> Result<LowpassTail, TraceError> {
+        let dims = filter.dims();
+        let (h, w) = (dims.height, dims.width);
+        crate::trace::check_len("FOV mask", dims.pixels(), fov.len())?;
+        let inside = |y: usize, x: usize| fov[y * w + x] != 0;
+        let (cy, cx) = (h / 2, w / 2);
+        let mut probes = vec![(cy, cx)];
+        let row: Vec<usize> = (0..w).filter(|&x| inside(cy, x)).collect();
+        let col: Vec<usize> = (0..h).filter(|&y| inside(y, cx)).collect();
+        if let (Some(&a), Some(&b)) = (row.first(), row.last()) {
+            probes.extend([(cy, a), (cy, b)]);
+        }
+        if let (Some(&a), Some(&b)) = (col.first(), col.last()) {
+            probes.extend([(a, cx), (b, cx)]);
+        }
+        let n = ((h * h + w * w) as f32).sqrt().ceil() as usize + 1;
+        let mut env = vec![0.0f32; n];
+        let mut img = vec![0.0f32; dims.pixels()];
+        for (py, px) in probes {
+            img.fill(0.0);
+            img[py * w + px] = 1.0;
+            filter
+                .apply(&mut img)
+                .map_err(|e| TraceError::InvalidFootprint(format!("low-pass tail: {e}")))?;
+            for y in 0..h {
+                for x in 0..w {
+                    let q = y * w + x;
+                    let src = if (y, x) == (py, px) { 1.0 } else { 0.0 };
+                    let low = (src - img[q]).abs();
+                    let (dy, dx) = (y as f32 - py as f32, x as f32 - px as f32);
+                    let k = (dy * dy + dx * dx).sqrt().floor() as usize;
+                    if low > env[k] {
+                        env[k] = low;
+                    }
+                }
+            }
+        }
+        for k in (0..n - 1).rev() {
+            env[k] = env[k].max(env[k + 1]);
+        }
+        Ok(LowpassTail { env })
+    }
+
+    /// The largest response at `d` px or more (`d` clamped at 0).
+    pub fn at(&self, d: f32) -> f32 {
+        let k = (d.max(0.0).floor() as usize).min(self.env.len() - 1);
+        self.env[k]
+    }
+}
+
+/// The largest change the canvas packing can make to the cell in `slot`'s
+/// filtered column (`[0]`) and moat block means (`[1]`), in grey levels:
+/// the low-pass, on its support and at its moat blocks, of every cell far
+/// enough away to share its filter canvas.
+///
+/// Two cells share a canvas only when their centres lie at least
+/// `reach + e_i + e_j + 2` apart (`e`: the support disk grown to hold the
+/// skirt, [`LibraryBuilder::build`]). A mate `j` lies at least
+/// `|c_i − c_j| − e_j − e_i` from `i`'s support and that less `2σ + b√2`
+/// (the moat's reach and a block diagonal) from its moat blocks, where the
+/// low-pass weighs a unit of light by at most `tail.at(d)`. Each bound sums
+/// that, times the mate's light (absolute unfiltered values plus its skirt
+/// field), over every possible mate: whichever of them shared the canvas in
+/// the run and in the rebuild, the terms differ by less.
+pub fn packing_bound(
+    lib: &Library,
+    slot: usize,
+    sigma: f32,
+    reach: f32,
+    tail: &LowpassTail,
+) -> [f32; 2] {
+    let b = lib.block_px();
+    if !(sigma > 0.0) || b == 0 {
+        return [0.0; 2];
+    }
+    let dims = lib.dims();
+    let extent = |s: usize| {
+        let ((cy, cx), r) = lib.support(s);
+        let (kb, kv) = lib.skirt(s);
+        let skirt: Vec<(u32, f32)> = kb.iter().copied().zip(kv.iter().copied()).collect();
+        crate::trace::skirt_radius((cy, cx), r, &skirt, b, dims)
+    };
+    let mass = |s: usize| {
+        let un: f32 = lib.unfiltered(s).1.iter().map(|v| v.abs()).sum();
+        let sk: f32 = lib.skirt(s).1.iter().map(|v| v.abs()).sum();
+        un + sk * (b * b) as f32
+    };
+    let ((iy, ix), _) = lib.support(slot);
+    let e_i = extent(slot);
+    let moat = 2.0 * sigma + std::f32::consts::SQRT_2 * b as f32;
+    let mut sum = [0.0f64; 2];
+    for j in (0..lib.len()).filter(|&j| j != slot) {
+        let ((cy, cx), _) = lib.support(j);
+        let dist = ((cy - iy).powi(2) + (cx - ix).powi(2)).sqrt();
+        let e_j = extent(j);
+        if dist < reach + e_i + e_j + 2.0 {
+            continue;
+        }
+        let gap = dist - e_j - e_i;
+        let m = f64::from(mass(j));
+        sum[0] += m * f64::from(tail.at(gap));
+        sum[1] += m * f64::from(tail.at(gap - moat));
+    }
+    sum.map(|v| v as f32)
+}
 
 /// What [`check_rebuild`] found.
 #[derive(Debug, Clone, PartialEq)]
@@ -667,6 +788,10 @@ pub struct RebuildCheck {
     /// The largest relative difference per part: filtered column, moat,
     /// trace noise.
     pub max_by_part: [f32; 3],
+    /// The largest difference of the filtered column and of the moat as a
+    /// share of its allowance ([`REBUILD_TOLERANCE`] plus [`packing_bound`],
+    /// relative to the column scale): at most 1 when the check passes.
+    pub max_share: [f32; 2],
 }
 
 impl RebuildCheck {
@@ -677,18 +802,30 @@ impl RebuildCheck {
 }
 
 /// Compare a library rebuilt from an export (`rebuilt`) with the run's own
-/// (`source`). What the canvas packing cannot touch must be bit-identical:
-/// ids, support disks, unfiltered values, skirts, the filtered and moat
-/// pixel sets, the FOV mask and the noise map. The filtered terms must
-/// agree within [`REBUILD_TOLERANCE`] of each cell's column scale. The
-/// solver's Gram and background terms are functions of those columns and
-/// are not compared separately.
-pub fn check_rebuild(source: &Library, rebuilt: &Library) -> RebuildCheck {
+/// (`source`), both filtered by `filter`. What the canvas packing cannot
+/// touch must be bit-identical: ids, support disks, unfiltered values,
+/// skirts, the filtered and moat pixel sets, the FOV mask and the noise
+/// map. The filtered columns and moat block means must agree within
+/// [`REBUILD_TOLERANCE`] plus their [`packing_bound`], relative to the
+/// cell's column scale. The trace noise, the Gram and the background terms
+/// are functions of those columns (the trace noise divides by the column's
+/// curvature after the background, which can amplify a column change): the
+/// trace noise's relative difference is reported and must be finite; the
+/// others are not compared.
+pub fn check_rebuild(
+    source: &Library,
+    rebuilt: &Library,
+    filter: &mut dyn crate::trace::LinearFilter,
+) -> Result<RebuildCheck, TraceError> {
+    let sigma = filter.lowpass_sigma_px();
+    let reach = filter.reach_px();
+    let tail = LowpassTail::of(filter, source.fov_mask())?;
     let mut out = RebuildCheck {
         first_failure: None,
         max_relative: 0.0,
         max_slot: 0,
         max_by_part: [0.0; 3],
+        max_share: [0.0; 2],
     };
     let fail = |what: String, out: &mut RebuildCheck| {
         if out.first_failure.is_none() {
@@ -697,7 +834,7 @@ pub fn check_rebuild(source: &Library, rebuilt: &Library) -> RebuildCheck {
     };
     if source.ids() != rebuilt.ids() {
         fail("ids".into(), &mut out);
-        return out;
+        return Ok(out);
     }
     let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
     if source.fov_mask() != rebuilt.fov_mask()
@@ -738,6 +875,8 @@ pub fn check_rebuild(source: &Library, rebuilt: &Library) -> RebuildCheck {
             .fold(0.0f32, |m, v| m.max(v.abs()));
         let scale = if scale > 0.0 { scale } else { 1.0 };
         let tn = source.trace_noise()[s].abs();
+        let bound = packing_bound(source, s, sigma, reach, &tail);
+        let tols = bound.map(|v| REBUILD_TOLERANCE + v / scale);
         let parts = [
             ("filtered", dense_max_diff(a_f, b_f) / scale),
             ("moat", dense_max_diff(a_l, b_l) / scale),
@@ -751,8 +890,17 @@ pub fn check_rebuild(source: &Library, rebuilt: &Library) -> RebuildCheck {
             if !(rel <= out.max_by_part[k]) {
                 out.max_by_part[k] = rel;
             }
+            let tol = if k < 2 {
+                if !(rel / tols[k] <= out.max_share[k]) {
+                    out.max_share[k] = rel / tols[k];
+                }
+                tols[k]
+            } else {
+                // Trace noise: reported, judged only finite (see above).
+                f32::INFINITY
+            };
             // NaN fails too.
-            if !(rel <= REBUILD_TOLERANCE) {
+            if !(rel <= tol) {
                 fail(
                     format!(
                         "slot {s} (id {}): {part} differs by {rel:.3e} of its scale",
@@ -767,7 +915,7 @@ pub fn check_rebuild(source: &Library, rebuilt: &Library) -> RebuildCheck {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// The largest `|a − b|` of two sparse columns, a missing index reading 0.

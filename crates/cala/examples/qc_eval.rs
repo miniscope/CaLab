@@ -54,8 +54,8 @@
 //!                      from the previous pass's final library (the slow
 //!                      loop publishes at the wrap), as the app's Refine does.
 //!   --apply-self-check the final library's export arrays (with skirts) rebuild
-//!                      it within `seed::REBUILD_TOLERANCE` (Apply and seeding,
-//!                      `discover/seed.rs` `check_rebuild`); writes
+//!                      it within `seed::check_rebuild`'s tolerance (Apply and
+//!                      seeding, `discover/seed.rs`); writes
 //!                      apply_self_check.txt
 //!   --first-frame S    start the recording at file frame S (a session cut
 //!                      from a longer sim: the GT traces and true shifts are
@@ -5605,7 +5605,9 @@ fn main() {
             f.mean.clone(),
             vec![0.0; n_px],
             0,
-            String::from("frames\timage\tdy\tdx\trot_deg\tfit_dy\tfit_dx\tncc\tchance_ncc\tmethod\n"),
+            String::from(
+                "frames\timage\tdy\tdx\trot_deg\tfit_dy\tfit_dx\tncc\tchance_ncc\tmethod\n",
+            ),
         )
     });
     // `--lookback R` / `--catchup X` (concurrent Refine, pass 1 only).
@@ -6294,11 +6296,15 @@ fn main() {
                         let first = seed_due.is_some() && (pending.len() >= batch_n || last);
                         if !reference.is_empty() && (first || *n == 64 || *n == 512) {
                             let (sum, m) = pipe.fov_acc.as_ref().unwrap();
-                            let pre: Vec<f32> =
-                                sum.iter().map(|v| (v / (*m).max(1) as f64) as f32).collect();
+                            let pre: Vec<f32> = sum
+                                .iter()
+                                .map(|v| (v / (*m).max(1) as f64) as f32)
+                                .collect();
                             let mean: Vec<f32> =
                                 post.iter().map(|v| (v / *n as f64) as f32).collect();
-                            for (name, img, k) in [("post_floor", &mean, *n), ("pre_floor", &pre, *m)] {
+                            for (name, img, k) in
+                                [("post_floor", &mean, *n), ("pre_floor", &pre, *m)]
+                            {
                                 let a = calab_cala::discover::seed::align(
                                     reference,
                                     img,
@@ -7433,8 +7439,8 @@ fn main() {
 
 /// `--apply-self-check`: the final library's export arrays (as `export.ts`
 /// writes them), placed at the identity and rebuilt against the same
-/// calibration, match the library within `seed::REBUILD_TOLERANCE`
-/// (`seed::check_rebuild`), by the builder (an Apply run) and through a
+/// calibration, match the library within `seed::REBUILD_TOLERANCE` (plus
+/// `seed::packing_bound` for filtered columns and moats; `seed::check_rebuild`), by the builder (an Apply run) and through a
 /// fresh slow loop (a seeded run); and without the skirts (exports before
 /// format version 9), whether they still would. Also says whether each
 /// rebuild is bit-identical. Written to `apply_self_check.txt`.
@@ -7496,6 +7502,7 @@ fn apply_self_check(
         format!(
             "{name}_passes {}\n{name}_max_relative {:.3e} (slot {})\n\
              {name}_max_filtered {:.3e}\n{name}_max_moat {:.3e}\n{name}_max_trace_noise {:.3e}\n\
+             {name}_max_share_of_allowance filtered {:.3e} moat {:.3e}\n\
              {name}_bit_identical {same}\n{name}_first_failure {}\n",
             c.passes(),
             c.max_relative,
@@ -7503,28 +7510,31 @@ fn apply_self_check(
             c.max_by_part[0],
             c.max_by_part[1],
             c.max_by_part[2],
+            c.max_share[0],
+            c.max_share[1],
             c.first_failure.as_deref().unwrap_or("none"),
         )
     };
     let msg = format!(
         "apply self-check: cells {} (with skirt {skirted}), kept {}, dropped {}\n\
-         tolerance {REBUILD_TOLERANCE:.3e} (relative to each cell's column scale)\n{}{}{}",
+         tolerance {REBUILD_TOLERANCE:.3e} (relative to each cell's column scale; filtered \
+         columns and moats also seed::packing_bound)\n{}{}{}",
         lib.len(),
         kept.len(),
         placed.dropped.len(),
         line(
             "apply",
-            &check_rebuild(lib, &apply),
+            &check_rebuild(lib, &apply, &mut flat.clone()).unwrap(),
             apply.to_bytes() == lib.to_bytes()
         ),
         line(
             "seeded",
-            &check_rebuild(lib, &seeded),
+            &check_rebuild(lib, &seeded, &mut flat.clone()).unwrap(),
             sans_version(seeded.to_bytes()) == sans_version(lib.to_bytes())
         ),
         line(
             "without_skirts",
-            &check_rebuild(lib, &plain),
+            &check_rebuild(lib, &plain, &mut flat.clone()).unwrap(),
             plain.to_bytes() == lib.to_bytes()
         ),
     );
