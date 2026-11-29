@@ -143,6 +143,7 @@ export function fastLoopOptions(
       ? normalizeRunCells({ ...cells, ...(boundaries ? { sessionStarts: boundaries } : {}) })
       : {}),
     ...(cells?.forwardBuffers ? { poolSize: cells.forwardBuffers } : {}),
+    ...(cells?.seeded && !replay ? { seedMoving: true } : {}),
   };
 }
 

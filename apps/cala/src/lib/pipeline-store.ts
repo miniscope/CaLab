@@ -10,6 +10,7 @@
  * Speed control (`speed-control-store.ts`), Background settle (`bg-settle-store.ts`) and the work
  * readout (`work-readout-store.ts`). This store owns the run's lifecycle and wires them.
  */
+import type { FovProjections } from './fov-projection.ts';
 import {
   isBackgroundCap,
   runParams as parseRunParams,
@@ -17,6 +18,7 @@ import {
   repeatableAsked,
   runParamsLayer,
   type BackgroundCap,
+  type ParamsLayer,
 } from './run-params.ts';
 import { createMemo, createSignal, untrack } from 'solid-js';
 import type { CellStore } from './cell-store.ts';
@@ -39,6 +41,7 @@ import { createPlaybackController } from './playback-controller.ts';
 import { RunRecord } from './run-record.ts';
 import { createParamLayers } from './param-layers.ts';
 import { detectScope } from './scope-detect.ts';
+import { seedRequest, type PreparedSeed, type SeedProvider } from './seed.ts';
 import { deleteAt } from '@calab/core';
 import type { RequestSource } from './config-file.ts';
 import { extractAfterDiscover, setExtractAfterDiscover } from './run-stages.ts';
@@ -143,6 +146,8 @@ export function createPipelineStore(
    * use for them; resolves when they are wired (absent: they are never ended).
    */
   workersReady?: () => Promise<void>,
+  /** Seeded and Apply runs: reads the seed's source and sends it to the slow worker. */
+  seeds?: SeedProvider,
 ) {
   const [status, setStatus] = createSignal<PipelineStatus>('idle');
   const [plan, setPlan] = createSignal<PipelinePlan | null>(null);
@@ -171,6 +176,10 @@ export function createPipelineStore(
   const [error, setError] = createSignal<string | null>(null);
   /** Cell discovery (the slow loop) on or off. */
   const [discover, setDiscoverSignal] = createSignal(true);
+  /** The current run's seed (null: it starts from an empty library). */
+  const [seedRun, setSeedRun] = createSignal<PreparedSeed | null>(null);
+  /** Mean and max projections of the last Discover's frames (null: none kept, or a run is under way). */
+  const [discoverProjection, setDiscoverProjection] = createSignal<FovProjections | null>(null);
   const [residual, setResidualSignal] = createSignal(false);
   /**
    * Look-back (and its Final settle) on for the next Discover start (the setting), and on in the
@@ -451,6 +460,7 @@ export function createPipelineStore(
         return;
       }
       case 'done':
+        if (step.projection) setDiscoverProjection({ ...step.projection, pass: 'discover' });
         if (lookbackSession && step.backState)
           lookbackFeed?.backState(lookbackSession, step.backState);
         noteFinalInputs({ back: true });
@@ -581,6 +591,7 @@ export function createPipelineStore(
     reset();
     const gen = generation;
     setStatus('starting');
+    setDiscoverProjection(null);
     // A curve's first step is the run's first target (the run record's "run start" row).
     speed.armCurve(0);
     const session = nextSession++;
@@ -598,8 +609,6 @@ export function createPipelineStore(
       const rec = read ? await read : null;
       if (gen !== generation) return;
       const seed = flatStore.seed(rec);
-      // Look-back (on by default for recordings): from this start on, if the recording allows it.
-      const lb = lookback() && discover() && lookbackFeed?.begin(session) === true;
       const live = flat.identity?.()?.live === true;
       // The microscope this session's recording names (the lowest settings layer, `detected:<id>`).
       const id = flat.identity?.();
@@ -615,7 +624,29 @@ export function createPipelineStore(
         ),
       );
       // The layers under this start's settings: the caller's, then the project's, preset, file, edits.
-      const baseLayer = mergeLayers(options.paramsLayer ?? {}, params.requested());
+      let baseLayer = mergeLayers(options.paramsLayer ?? {}, params.requested());
+      // A seeded or Apply run (`seed.from`): its source is read now, before anything starts.
+      const seedAsk = live ? null : seedRequest(baseLayer as Record<string, unknown>);
+      let seedPlan: PreparedSeed | null = null;
+      /** The source's cell diameter, taken because none was asked for (null: not taken). */
+      let seedDiameter: number | null = null;
+      if (seedAsk) {
+        if (!seeds) throw new Error('Seed footprints cannot be read here.');
+        seedPlan = await seeds.prepare(seedAsk);
+        if (gen !== generation) return;
+        // The seed's expected cell diameter, unless one was asked for.
+        const sc = (baseLayer as { scales?: Record<string, unknown> }).scales ?? {};
+        const d = seedPlan.origin.sourceDiameterPx;
+        if (d !== null && sc.cell_diameter_px == null && sc.cell_body_diameter_um == null) {
+          baseLayer = mergeLayers(baseLayer, { scales: { cell_diameter_px: d } } as ParamsLayer);
+          seedDiameter = d;
+        }
+      }
+      setSeedRun(seedPlan);
+      const applyRun = seedPlan?.request.apply === true;
+      // Look-back (on by default for recordings): from this start on, if the recording allows it.
+      // An Apply run changes no cell, so it has none.
+      const lb = lookback() && discover() && !applyRun && lookbackFeed?.begin(session) === true;
       const rep = repeatableAsked(baseLayer, repeatableDebug) && !live;
       setRepeatableRun(rep);
       const runPlan = factorRunPlan({
@@ -662,7 +693,16 @@ export function createPipelineStore(
       // What was asked for and is used; a value the app's own settings replaced is listed apart.
       const overridden = params.overridden(paramsLayer);
       let requested = params.requested() as Record<string, unknown>;
-      const sources = { ...params.sources() };
+      const sources: Record<string, RequestSource> = { ...params.sources() };
+      if (seedDiameter !== null) {
+        requested = mergeLayers(
+          requested as ParamsLayer,
+          {
+            scales: { cell_diameter_px: seedDiameter },
+          } as ParamsLayer,
+        ) as Record<string, unknown>;
+        sources['/scales/cell_diameter_px'] = 'seed';
+      }
       for (const ptr of Object.keys(overridden)) {
         requested = deleteAt(requested, ptr);
         delete sources[ptr];
@@ -685,11 +725,15 @@ export function createPipelineStore(
         lookbackFeed!.cap?.(settleCap());
         tellSettlePace();
       }
+      // The slow worker places the seed with the run's first batch (it reads the frames then).
+      // Without Find new cells the seed's cell set is frozen (only refined), as for Apply.
+      if (seedPlan) seeds!.send(session, { ...seedPlan.wire, frozenSet: !discover() });
       const p = await client.startPipeline(
         { ...options, paramsLayer, flatField: useFlat },
         {
           session,
-          discover: discover(),
+          discover: discover() || seedPlan !== null,
+          ...(seedPlan ? { seeded: true } : {}),
           ...normalizeRunCells({
             lookback: lb,
             // Background settle may run whenever look-back does (below Max, `SlowRunner`).
@@ -701,16 +745,20 @@ export function createPipelineStore(
             settleFraction: FINAL_SETTLE_LEVELS[finalSettleLevelSig()].fraction,
             // The Discover visit rate's schedule sets the cap and the target (recordings and live
             // streams alike); `?debug&visitrate=off` sends none.
-            ...(discover() && visitRateCap(visitRateMode(untrack(speed.visitRateOff), false)) > 0
+            ...(discover() &&
+            !applyRun &&
+            visitRateCap(visitRateMode(untrack(speed.visitRateOff), false)) > 0
               ? { visitSchedule: untrack(speed.visitRateSetting) === 'auto' ? 'auto' : 'fixed' }
               : {}),
             // The Final settle's visit rate (a recording's or a stream's settle; with visit workers).
-            ...(discover() ? { settleVisitRate: settleVisits } : {}),
+            ...(discover() && !applyRun ? { settleVisitRate: settleVisits } : {}),
             repeatable: rep,
             repeatableFlat: rep && speed.paceFps() > 0,
           }),
           qc,
           residual: residual(),
+          // Extract on factors replays no frames, so the export's FOV images come from Discover's.
+          ...(runPlan.compress ? { projection: true } : {}),
           ...(forwardBuffers ? { forwardBuffers } : {}),
           ...(runPlan.compress
             ? {
@@ -755,7 +803,8 @@ export function createPipelineStore(
       workReadout.start();
       setStatus('running');
       syncFramePreview(0);
-      speed.startRun(discover(), flat.identity?.()?.live === true);
+      // An Apply run makes no visits: the speed control treats it as a run without Discover.
+      speed.startRun(discover() && !applyRun, flat.identity?.()?.live === true);
       pump();
     } catch (err) {
       if (gen !== generation) return;
@@ -837,6 +886,10 @@ export function createPipelineStore(
   }
 
   return {
+    /** The current run's seed: its source and what was asked (null: none). */
+    seedRun,
+    /** Mean and max projections of the last finished Discover's frames, when it kept them (a run whose Extract may read factors). */
+    discoverProjection,
     status,
     discover,
     setDiscover,

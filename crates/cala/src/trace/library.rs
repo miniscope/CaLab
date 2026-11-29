@@ -1727,6 +1727,16 @@ impl Library {
         &self.core.fov
     }
 
+    /// The FOV mask the library was built with.
+    pub fn fov_mask(&self) -> &[u8] {
+        &self.core.fov
+    }
+
+    /// The noise map (σ per pixel) the library was built with.
+    pub fn noise_map(&self) -> &[f32] {
+        &self.core.noise
+    }
+
     /// Add `Σ coef · column` of the listed `(slot, coef)` pairs into `out`
     /// (the same representation [`Library::render`] draws: exact on each
     /// support, the moat as block means over FOV pixels), without clearing

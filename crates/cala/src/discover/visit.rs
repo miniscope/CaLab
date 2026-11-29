@@ -156,34 +156,12 @@ impl SlowLoop {
         let lib = b.build_timed(&mut self.flattener, &mut self.build)?;
         let mut lap = timing::Lap::start();
         // The working set takes the exact filtered columns.
-        let w = self.dims.width;
         let mut cells = Vec::with_capacity(lib.len());
         let born: std::collections::HashMap<u64, u64> =
             self.cells.iter().map(|c| (c.id, c.born)).collect();
         for slot in 0..lib.len() {
-            let (center, radius) = lib.support(slot);
-            let (pix, raw) = lib.unfiltered(slot);
-            let (_, filt) = lib.filtered(slot);
-            let (low_blk, low) = lib.lowpass(slot);
-            let (skirt_blk, skirt) = lib.skirt(slot);
-            let bbox = Rect::around(center.0, center.1, radius, self.dims);
-            debug_assert!(pix
-                .iter()
-                .all(|&g| bbox.local(g as usize / w, g as usize % w).is_some()));
-            cells.push(Cell {
-                id: lib.ids()[slot],
-                center,
-                radius,
-                bbox,
-                pix: pix.to_vec(),
-                raw: raw.to_vec(),
-                filt: filt.to_vec(),
-                low_blk: low_blk.to_vec(),
-                low: low.to_vec(),
-                skirt_blk: skirt_blk.to_vec(),
-                skirt: skirt.to_vec(),
-                born: born.get(&lib.ids()[slot]).copied().unwrap_or(0),
-            });
+            let b = born.get(&lib.ids()[slot]).copied().unwrap_or(0);
+            cells.push(Cell::from_library(&lib, slot, self.dims, b));
         }
         // Filtering the edited cells (full-frame passes, many cells per
         // pass) and assembling the solve terms.

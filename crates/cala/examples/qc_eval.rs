@@ -53,7 +53,29 @@
 //!                      Except with `--offered-fps`, a refine replay starts
 //!                      from the previous pass's final library (the slow
 //!                      loop publishes at the wrap), as the app's Refine does.
-//!   --dump             re-extract with the final library and write per-cell
+//!   --apply-self-check the final library's export arrays (with skirts) rebuild
+//!                      it within `seed::check_rebuild`'s tolerance (Apply and
+//!                      seeding, `discover/seed.rs`); writes
+//!                      apply_self_check.txt
+//!   --first-frame S    start the recording at file frame S (a session cut
+//!                      from a longer sim: the GT traces and true shifts are
+//!                      cut too); `--frames` still counts from there
+//!   --seed-out FILE    write the final library's export arrays and the run's
+//!                      mean image (registered frames before the background
+//!                      floor, the export's `fov_mean`) to FILE (`CALASEED1`)
+//!   --seed-from FILE   seed the run from FILE (params `seed.from.file`): at the
+//!                      first slow-loop batch, as the app's slow worker does,
+//!                      the mean of the registered frames before the
+//!                      background floor from the run's first frame to that
+//!                      batch is registered onto the file's mean image
+//!                      (`seed::align`; `seed_diag.tsv` the same fit from
+//!                      other means), the cells placed and added
+//!                      (`place`, `SlowLoop::seed_placed`) and published;
+//!                      writes seed.tsv
+//!   --seed-apply       with --seed-from: Apply (params `seed.apply`): the cell
+//!                      set is frozen, no batch reaches the slow loop, and the
+//!                      last library is rebuilt against the newest noise map
+////!   --dump             re-extract with the final library and write per-cell
 //!                      trace, ring background and the footprint projection of
 //!                      the frame before and after the background floor; also
 //!                      the signed (unclipped) traces (`dump_signed.f32`) and,
@@ -1856,6 +1878,13 @@ struct Pipeline {
     /// Mean of the registered frames before the next boundary (the
     /// session re-registration's reference).
     reference: calab_cala::motion::session::ReferenceMean,
+    /// `--seed-out`: the sum of the registered frames before the back half
+    /// (the export's `fov_mean`, before the background floor) and their count.
+    fov_acc: Option<(Vec<f64>, u64)>,
+    /// `--seed-from`: the mean of the registered frames before the back half
+    /// from the run's first frame, the seed's moving image (the domain of the
+    /// source's `fov_mean`), until the first slow-loop batch places it.
+    seed_pre: Option<calab_cala::motion::session::ReferenceMean>,
     /// Frames already through front + motion whose back half waits (a
     /// boundary's first frames, see `prefetch_session`):
     /// (registered frame, validity, record, front record).
@@ -1976,6 +2005,8 @@ impl Pipeline {
             fov_mask: cal.fov().mask().to_vec(),
             session_warps: Vec::new(),
             reference: calab_cala::motion::session::ReferenceMean::new(),
+            fov_acc: None,
+            seed_pre: None,
             prepared: std::collections::VecDeque::new(),
             collect_reference: false,
             null_on: false,
@@ -2172,6 +2203,7 @@ impl Pipeline {
                 if self.collect_reference {
                     self.reference.push(out, out.len());
                 }
+                self.add_fov(out);
                 self.observe_null(out);
                 let b = self.pre.back_masked(out, &self.valid).unwrap();
                 self.last_back = [b.floor_mean, b.floor_lowered_fraction];
@@ -2184,10 +2216,24 @@ impl Pipeline {
             }
             None => {
                 out.copy_from_slice(&self.buf);
+                self.add_fov(out);
                 let b = self.pre.back(out).unwrap();
                 self.last_back = [b.floor_mean, b.floor_lowered_fraction];
                 None
             }
+        }
+    }
+
+    /// Add a registered frame (before the back half) to `fov_acc`.
+    fn add_fov(&mut self, out: &[f32]) {
+        if let Some((sum, n)) = self.fov_acc.as_mut() {
+            for (a, &v) in sum.iter_mut().zip(out) {
+                *a += f64::from(v);
+            }
+            *n += 1;
+        }
+        if let Some(m) = self.seed_pre.as_mut() {
+            m.push(out, out.len());
         }
     }
 }
@@ -5244,6 +5290,26 @@ fn main() {
                 None
             }
         });
+    // `--first-frame S`: the recording, the GT traces and the true shifts
+    // all start at file frame S.
+    let first_frame: u32 = arg_value(&args, "--first-frame").map_or(0, |s| s.parse().unwrap());
+    let mut gt_shifts = gt_shifts;
+    if first_frame > 0 {
+        rec.skip(first_frame);
+        if let Some(o) = oracle.as_mut() {
+            let (n, k) = (o.n_frames, first_frame as usize);
+            assert!(k < n, "--first-frame {k}: the GT has {n} frames");
+            o.c =
+                o.c.chunks_exact(n)
+                    .flat_map(|c| c[k..].iter().copied())
+                    .collect();
+            o.n_frames = n - k;
+        }
+        if let Some(g) = gt_shifts.as_mut() {
+            g.drain(..(first_frame as usize).min(g.len()));
+        }
+        println!("first frame: {first_frame} ({} frames left)", rec.total);
+    }
     let mut gt_offset_applied = FrameOffset::ZERO;
     let mut frames = arg_value(&args, "--frames")
         .map_or(rec.total, |s| s.parse().unwrap())
@@ -5521,6 +5587,45 @@ fn main() {
 
     let mut pipe = Pipeline::new(&mut rec, pre0.clone(), &cal, motion_setup.as_ref());
     pipe.session_align = ecfg.session_align.clone();
+    if arg_value(&args, "--seed-out").is_some() || params.seed.from.is_some() {
+        pipe.fov_acc = Some((vec![0.0; n_px], 0));
+    }
+    // `--seed-from FILE` (params `seed.from.file`) and `--seed-apply`.
+    let mut seed_due = params
+        .seed
+        .from
+        .as_ref()
+        .and_then(|f| f.file.as_ref())
+        .map(|f| seed_file::read(Path::new(f)));
+    let seed_apply = params.seed.apply;
+    assert!(
+        !seed_apply || seed_due.is_some(),
+        "--seed-apply needs --seed-from"
+    );
+    assert!(
+        seed_due.is_none() || offered_fps.is_none(),
+        "--seed-from runs without --offered-fps"
+    );
+    assert!(!seed_apply || !drop_step, "--seed-apply and --drop-step");
+    if seed_due.is_some() {
+        pipe.seed_pre = Some(calab_cala::motion::session::ReferenceMean::new());
+    }
+    // Seeded runs: the alignment the seed would get from other moving images
+    // (`seed_diag.tsv`, a measurement; the placement uses the mean before the
+    // floor up to the first batch): the means after the background floor (the
+    // frames the slow loop observes, from the first batch) and before it (the
+    // reference's domain, from the run's first frame), at the first batch, 64
+    // and 512 frames.
+    let mut seed_diag: Option<(Vec<f32>, Vec<f64>, u64, String)> = seed_due.as_ref().map(|f| {
+        (
+            f.mean.clone(),
+            vec![0.0; n_px],
+            0,
+            String::from(
+                "frames\timage\tdy\tdx\trot_deg\tfit_dy\tfit_dx\tncc\tchance_ncc\tmethod\n",
+            ),
+        )
+    });
     // `--lookback R` / `--catchup X` (concurrent Refine, pass 1 only).
     let lb_rate: f64 = ecfg.lookback.as_ref().map_or(0.0, |l| l.rate);
     let lb_catchup: usize = arg_value(&args, "--catchup").map_or(0, |s| s.parse().unwrap());
@@ -5557,6 +5662,10 @@ fn main() {
     );
     let noise_dump = args.iter().any(|a| a == "--noise-dump") || lb_target > 0.0;
     let settle_src = settle_source(&args).unwrap_or_else(|m| panic!("{m}"));
+    assert!(
+        !seed_apply || !lookback_wanted(lb_rate, lb_catchup, tail.settle.frames),
+        "--seed-apply runs without look-back (an Apply run has none)"
+    );
     let mut lookback = lookback_wanted(lb_rate, lb_catchup, tail.settle.frames).then(|| {
         LookBack::new(
             lb_rate, lb_frames, lb_newest, lb_catchup, lb_double, lb_target, n_px,
@@ -6195,8 +6304,59 @@ fn main() {
                         fwd_tr.background.clear();
                     }
                     pending.push((y.clone(), fwd_tr, lib.clone(), t));
+                    if let Some((reference, post, n, log)) = seed_diag.as_mut() {
+                        for (a, &v) in post.iter_mut().zip(y.iter()) {
+                            *a += f64::from(v);
+                        }
+                        *n += 1;
+                        let first = seed_due.is_some() && (pending.len() >= batch_n || last);
+                        if !reference.is_empty() && (first || *n == 64 || *n == 512) {
+                            let (sum, m) = pipe.fov_acc.as_ref().unwrap();
+                            let pre: Vec<f32> = sum
+                                .iter()
+                                .map(|v| (v / (*m).max(1) as f64) as f32)
+                                .collect();
+                            let mean: Vec<f32> =
+                                post.iter().map(|v| (v / *n as f64) as f32).collect();
+                            for (name, img, k) in
+                                [("post_floor", &mean, *n), ("pre_floor", &pre, *m)]
+                            {
+                                let a = calab_cala::discover::seed::align(
+                                    reference,
+                                    img,
+                                    dims.height,
+                                    dims.width,
+                                    sl.fov_mask(),
+                                )
+                                .unwrap();
+                                let _ = writeln!(
+                                    log,
+                                    "{k}\t{name}\t{:.3}\t{:.3}\t{:.4}\t{:.3}\t{:.3}\t{:.4}\t{:.4}\t{}",
+                                    a.transform.dy,
+                                    a.transform.dx,
+                                    a.transform.rotation_deg,
+                                    a.fitted.dy,
+                                    a.fitted.dx,
+                                    a.ncc,
+                                    a.chance_ncc,
+                                    a.method.name()
+                                );
+                            }
+                            std::fs::write(out_dir.join("seed_diag.tsv"), &*log).unwrap();
+                        }
+                    }
                     if pending.len() >= batch_n || last {
                         n_batches += 1;
+                        if let Some(src) = seed_due.take() {
+                            // The mean before the back half up to this batch, as the app's
+                            // fast loop sends it (`seedMoving`).
+                            let moving = pipe.seed_pre.take().unwrap().mean().unwrap();
+                            let (report, ids) = place_seed(sl, &src, &moving, seed_apply, t);
+                            print!("seed: {report}");
+                            std::fs::write(out_dir.join("seed.tsv"), report).unwrap();
+                            std::fs::write(out_dir.join("seed_ids.txt"), ids).unwrap();
+                            engine.set_library(sl.finalize().unwrap()).unwrap();
+                        }
                         let forward = if keep >= 1.0 {
                             true
                         } else if score_mode {
@@ -6241,6 +6401,8 @@ fn main() {
                             // forwarded so far falls behind `keep`.
                             (n_fwd as f64) < keep * n_batches as f64
                         };
+                        // An Apply run's slow loop sees no frames.
+                        let forward = forward && !seed_apply;
                         if forward {
                             n_fwd += 1;
                         }
@@ -7136,7 +7298,13 @@ fn main() {
 
     // Final library (finalize publishes pending edits).
     let lib = match slow.as_mut() {
-        Some(sl) => sl.finalize().unwrap(),
+        Some(sl) => {
+            // Apply: the unchanged cells against the newest noise map.
+            if seed_apply {
+                sl.republish();
+            }
+            sl.finalize().unwrap()
+        }
         None => engine.library().clone(),
     };
     write_library(
@@ -7148,6 +7316,24 @@ fn main() {
         ho.as_ref(),
         slow.as_ref(),
     );
+    if args.iter().any(|a| a == "--apply-self-check") {
+        if let Some(sl) = slow.as_ref() {
+            apply_self_check(&out_dir, &lib, sl.flattener().clone(), sl.config().clone());
+        }
+    }
+    if let Some(path) = arg_value(&args, "--seed-out") {
+        let mean: Vec<f32> = pipe
+            .fov_acc
+            .as_ref()
+            .map(|(sum, n)| {
+                sum.iter()
+                    .map(|v| (v / (*n).max(1) as f64) as f32)
+                    .collect()
+            })
+            .unwrap_or_default();
+        seed_file::write(Path::new(&path), &lib, &mean);
+        println!("seed out: {} cells to {path}", lib.len());
+    }
     if !dump {
         return;
     }
@@ -7266,6 +7452,307 @@ fn main() {
     }
     std::fs::write(out_dir.join("cells_pass2.tsv"), out).unwrap();
     println!("pass 2 dump: {n} cells x {t_len} frames");
+}
+
+/// `--apply-self-check`: the final library's export arrays (as `export.ts`
+/// writes them), placed at the identity and rebuilt against the same
+/// calibration, match the library within `seed::REBUILD_TOLERANCE` (plus
+/// `seed::packing_bound` for filtered columns and moats; `seed::check_rebuild`), by the builder (an Apply run) and through a
+/// fresh slow loop (a seeded run); and without the skirts (exports before
+/// format version 9), whether they still would. Also says whether each
+/// rebuild is bit-identical. Written to `apply_self_check.txt`.
+fn apply_self_check(
+    out_dir: &std::path::Path,
+    lib: &calab_cala::trace::Library,
+    flat: GlowFlattener,
+    cfg: calab_cala::discover::SlowLoopConfig,
+) {
+    use calab_cala::discover::seed::{
+        check_rebuild, library_of, place, ExportBuffers, ExportFootprints, Placement, RebuildCheck,
+        REBUILD_TOLERANCE,
+    };
+    use calab_cala::trace::LibraryBuilder;
+    let dims = lib.dims();
+    let fov = lib.fov_mask().to_vec();
+    let noise = lib.noise_map().to_vec();
+    let sans_version = |b: Vec<u8>| -> Vec<u8> {
+        let mut b = b;
+        b[8..16].fill(0);
+        b
+    };
+    let mut buf = ExportBuffers::default();
+    let full = ExportFootprints::of_library(lib, &mut buf);
+    let rebuild = |src: &ExportFootprints| {
+        let placed = place(
+            src,
+            |_| true,
+            &Placement::identity(dims),
+            dims,
+            &fov,
+            lib.block_px(),
+        )
+        .unwrap();
+        let b = LibraryBuilder::new(dims)
+            .fov(fov.clone())
+            .noise(noise.clone())
+            .background(cfg.background.clone())
+            .version(lib.version());
+        (
+            library_of(&placed.cells, b, &mut flat.clone()).unwrap(),
+            placed,
+        )
+    };
+    let (apply, placed) = rebuild(&full);
+    let mut slow =
+        SlowLoop::new(dims, fov.clone(), noise.clone(), flat.clone(), cfg.clone()).unwrap();
+    let kept = slow.seed_placed(&placed.cells).unwrap();
+    let seeded = slow.finalize().unwrap();
+    let mut bare = full;
+    bare.skirt_starts = &[];
+    bare.skirt_blocks = &[];
+    bare.skirt_values = &[];
+    let plain = rebuild(&bare).0;
+    let skirted = (0..lib.len())
+        .filter(|&s| !lib.skirt(s).0.is_empty())
+        .count();
+    let line = |name: &str, c: &RebuildCheck, same: bool| {
+        format!(
+            "{name}_passes {}\n{name}_max_relative {:.3e} (slot {})\n\
+             {name}_max_filtered {:.3e}\n{name}_max_moat {:.3e}\n{name}_max_trace_noise {:.3e}\n\
+             {name}_max_share_of_allowance filtered {:.3e} moat {:.3e}\n\
+             {name}_max_allowance filtered {:.3e} moat {:.3e}\n\
+             {name}_bit_identical {same}\n{name}_first_failure {}\n",
+            c.passes(),
+            c.max_relative,
+            c.max_slot,
+            c.max_by_part[0],
+            c.max_by_part[1],
+            c.max_by_part[2],
+            c.max_share[0],
+            c.max_share[1],
+            c.max_allowance[0],
+            c.max_allowance[1],
+            c.first_failure.as_deref().unwrap_or("none"),
+        )
+    };
+    let msg = format!(
+        "apply self-check: cells {} (with skirt {skirted}), kept {}, dropped {}\n\
+         tolerance {REBUILD_TOLERANCE:.3e} (relative to each cell's column scale; filtered \
+         columns and moats also seed::packing_bound)\n{}{}{}",
+        lib.len(),
+        kept.len(),
+        placed.dropped.len(),
+        line(
+            "apply",
+            &check_rebuild(lib, &apply, &mut flat.clone()).unwrap(),
+            apply.to_bytes() == lib.to_bytes()
+        ),
+        line(
+            "seeded",
+            &check_rebuild(lib, &seeded, &mut flat.clone()).unwrap(),
+            sans_version(seeded.to_bytes()) == sans_version(lib.to_bytes())
+        ),
+        line(
+            "without_skirts",
+            &check_rebuild(lib, &plain, &mut flat.clone()).unwrap(),
+            plain.to_bytes() == lib.to_bytes()
+        ),
+    );
+    print!("{msg}");
+    std::fs::write(out_dir.join("apply_self_check.txt"), msg).unwrap();
+}
+
+/// `--seed-from`: place the seed file's cells with the run's first batch, as
+/// the app's slow worker does (`SlowLoop.seedFrom`): `moving` (whole frames;
+/// the mean of the registered frames before the back half up to that batch)
+/// registered onto the file's mean image, the cells moved and added. An Apply run
+/// freezes the cell set. Returns `seed.tsv` and the kept ids, one per line.
+fn place_seed(
+    sl: &mut SlowLoop,
+    src: &seed_file::SeedFile,
+    moving: &[f32],
+    apply: bool,
+    frame: usize,
+) -> (String, String) {
+    use calab_cala::discover::seed::{align, place, Placement};
+    let dims = sl.dims();
+    let arrays = src.arrays();
+    assert!(
+        arrays.width == dims.width && arrays.height == dims.height,
+        "--seed-from: the source frame is {}x{}, this run's {}x{}",
+        arrays.width,
+        arrays.height,
+        dims.width,
+        dims.height
+    );
+    let fov = sl.fov_mask().to_vec();
+    let mean = calab_cala::motion::session::frames_mean(moving, dims.pixels());
+    let aligned = (!src.mean.is_empty())
+        .then(|| align(&src.mean, &mean, dims.height, dims.width, &fov).unwrap());
+    let mut at = Placement::identity(dims);
+    if let Some(a) = &aligned {
+        at.transform = a.transform;
+    }
+    let placed = place(&arrays, |_| true, &at, dims, &fov, sl.moat_block_px()).unwrap();
+    let kept = sl.seed_placed(&placed.cells).unwrap();
+    if apply {
+        sl.set_edit_scope(EditScope::Refine);
+    }
+    let (method, t, f, ncc, chance) = match &aligned {
+        Some(a) => (a.method.name(), a.transform, a.fitted, a.ncc, a.chance_ncc),
+        None => (
+            "none",
+            calab_cala::motion::SessionTransform::IDENTITY,
+            calab_cala::motion::SessionTransform::IDENTITY,
+            f32::NAN,
+            f32::NAN,
+        ),
+    };
+    let report = format!(
+        "frame\tmethod\trot_deg\tdy\tdx\tfit_rot_deg\tfit_dy\tfit_dx\tncc\tchance_ncc\t\
+         offered\tkept\tdropped\tapply\n\
+         {frame}\t{method}\t{:.4}\t{:.3}\t{:.3}\t{:.4}\t{:.3}\t{:.3}\t{ncc:.4}\t{chance:.4}\t\
+         {}\t{}\t{}\t{}\n",
+        t.rotation_deg,
+        t.dy,
+        t.dx,
+        f.rotation_deg,
+        f.dy,
+        f.dx,
+        arrays.len(),
+        kept.len(),
+        placed.dropped.len(),
+        u8::from(apply),
+    );
+    let ids: String = kept.iter().map(|i| format!("{i}\n")).collect();
+    (report, ids)
+}
+
+/// `--seed-out` / `--seed-from` files (`CALASEED1`): a run's export arrays
+/// (`seed::ExportFootprints`, as `export.ts` writes them) and its mean image
+/// (`fov_mean`), little-endian, each array prefixed by its length (u64).
+mod seed_file {
+    use calab_cala::discover::seed::{ExportBuffers, ExportFootprints};
+    use calab_cala::trace::Library;
+    use std::path::Path;
+
+    const MAGIC: &[u8; 9] = b"CALASEED1";
+
+    /// A seed file's arrays.
+    pub struct SeedFile {
+        width: usize,
+        height: usize,
+        ids: Vec<u32>,
+        starts: Vec<u32>,
+        pixels: Vec<u32>,
+        values: Vec<f32>,
+        centers: Vec<f32>,
+        radii: Vec<f32>,
+        skirt_starts: Vec<u32>,
+        skirt_blocks: Vec<u32>,
+        skirt_values: Vec<f32>,
+        skirt_block_px: usize,
+        /// The source run's mean image, `height * width` (empty: none).
+        pub mean: Vec<f32>,
+    }
+
+    impl SeedFile {
+        /// The export arrays.
+        pub fn arrays(&self) -> ExportFootprints<'_> {
+            ExportFootprints {
+                width: self.width,
+                height: self.height,
+                ids: &self.ids,
+                starts: &self.starts,
+                pixels: &self.pixels,
+                values: &self.values,
+                centers: &self.centers,
+                radii: &self.radii,
+                skirt_starts: &self.skirt_starts,
+                skirt_blocks: &self.skirt_blocks,
+                skirt_values: &self.skirt_values,
+                skirt_block_px: self.skirt_block_px,
+            }
+        }
+    }
+
+    fn put_u32s(out: &mut Vec<u8>, v: &[u32]) {
+        out.extend((v.len() as u64).to_le_bytes());
+        v.iter().for_each(|x| out.extend(x.to_le_bytes()));
+    }
+
+    fn put_f32s(out: &mut Vec<u8>, v: &[f32]) {
+        out.extend((v.len() as u64).to_le_bytes());
+        v.iter().for_each(|x| out.extend(x.to_le_bytes()));
+    }
+
+    /// Write `lib`'s export arrays and the mean image `mean` to `path`.
+    pub fn write(path: &Path, lib: &Library, mean: &[f32]) {
+        let mut buf = ExportBuffers::default();
+        let e = ExportFootprints::of_library(lib, &mut buf);
+        let mut out = MAGIC.to_vec();
+        put_u32s(
+            &mut out,
+            &[e.width as u32, e.height as u32, e.skirt_block_px as u32],
+        );
+        put_u32s(&mut out, e.ids);
+        put_u32s(&mut out, e.starts);
+        put_u32s(&mut out, e.pixels);
+        put_f32s(&mut out, e.values);
+        put_f32s(&mut out, e.centers);
+        put_f32s(&mut out, e.radii);
+        put_u32s(&mut out, e.skirt_starts);
+        put_u32s(&mut out, e.skirt_blocks);
+        put_f32s(&mut out, e.skirt_values);
+        put_f32s(&mut out, mean);
+        std::fs::write(path, out).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+    }
+
+    struct Reader<'a>(&'a [u8]);
+
+    impl Reader<'_> {
+        fn words(&mut self) -> Vec<[u8; 4]> {
+            let (n, rest) = self.0.split_at(8);
+            let n = u64::from_le_bytes(n.try_into().unwrap()) as usize;
+            let (v, rest) = rest.split_at(4 * n);
+            self.0 = rest;
+            v.as_chunks::<4>().0.to_vec()
+        }
+        fn u32s(&mut self) -> Vec<u32> {
+            self.words().into_iter().map(u32::from_le_bytes).collect()
+        }
+        fn f32s(&mut self) -> Vec<f32> {
+            self.words().into_iter().map(f32::from_le_bytes).collect()
+        }
+    }
+
+    /// Read a seed file.
+    pub fn read(path: &Path) -> SeedFile {
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+        assert!(bytes.starts_with(MAGIC), "{path:?}: not a CALASEED1 file");
+        let mut r = Reader(&bytes[MAGIC.len()..]);
+        let head = r.u32s();
+        let f = SeedFile {
+            width: head[0] as usize,
+            height: head[1] as usize,
+            skirt_block_px: head[2] as usize,
+            ids: r.u32s(),
+            starts: r.u32s(),
+            pixels: r.u32s(),
+            values: r.f32s(),
+            centers: r.f32s(),
+            radii: r.f32s(),
+            skirt_starts: r.u32s(),
+            skirt_blocks: r.u32s(),
+            skirt_values: r.f32s(),
+            mean: r.f32s(),
+        };
+        assert!(r.0.is_empty(), "{path:?}: trailing bytes");
+        f.arrays()
+            .validate()
+            .unwrap_or_else(|e| panic!("{path:?}: {e}"));
+        f
+    }
 }
 
 #[cfg(test)]

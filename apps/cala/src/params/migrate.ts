@@ -27,8 +27,17 @@ function v1ToV2(params: Params): Params {
   return { ...params, scales: next };
 }
 
+/** Version 3 made `seed.from` an object: a version 2 string named the past run (`{run}`). */
+function v2ToV3(params: Params): Params {
+  const seed = params.seed;
+  if (seed === undefined) return params;
+  if (!isObject(seed)) throw new Error('seed must be an object');
+  if (typeof seed.from !== 'string') return params;
+  return { ...params, seed: { ...seed, from: { run: seed.from } } };
+}
+
 /** Steps by the version they read. */
-const STEPS: Record<number, (p: Params) => Params> = { 1: v1ToV2 };
+const STEPS: Record<number, (p: Params) => Params> = { 1: v1ToV2, 2: v2ToV3 };
 
 /** `params`, stored at layout version `from`, at this build's version; throws when it cannot. */
 export function migrateParams(params: unknown, from: number): Params {

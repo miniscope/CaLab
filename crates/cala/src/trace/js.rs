@@ -173,6 +173,44 @@ impl JsTraceLibrary {
             .flat_map(|i| self.inner.unfiltered(i).1.iter().copied())
             .collect()
     }
+
+    /// Offsets into `skirtBlocks` / `skirtValues`: cell `i` owns
+    /// `[starts[i], starts[i + 1])` (length `cellCount + 1`; all zero when no
+    /// cell has a skirt).
+    #[wasm_bindgen(js_name = skirtStarts)]
+    pub fn skirt_starts(&self) -> Vec<u32> {
+        let mut out = Vec::with_capacity(self.inner.len() + 1);
+        let mut at = 0u32;
+        out.push(at);
+        for i in 0..self.inner.len() {
+            at += self.inner.skirt(i).0.len() as u32;
+            out.push(at);
+        }
+        out
+    }
+
+    /// Moat grid block (`by * ceil(width / blockPx) + bx`) of every skirt
+    /// entry, cell after cell, ascending within a cell.
+    #[wasm_bindgen(js_name = skirtBlocks)]
+    pub fn skirt_blocks(&self) -> Vec<u32> {
+        (0..self.inner.len())
+            .flat_map(|i| self.inner.skirt(i).0.iter().copied())
+            .collect()
+    }
+
+    /// Block mean of every skirt entry (as `skirtBlocks`).
+    #[wasm_bindgen(js_name = skirtValues)]
+    pub fn skirt_values(&self) -> Vec<f32> {
+        (0..self.inner.len())
+            .flat_map(|i| self.inner.skirt(i).1.iter().copied())
+            .collect()
+    }
+
+    /// Side of the moat grid's blocks, px (0: no moat).
+    #[wasm_bindgen(getter, js_name = blockPx)]
+    pub fn block_px(&self) -> u32 {
+        self.inner.block_px() as u32
+    }
 }
 
 impl JsTraceLibrary {

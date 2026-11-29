@@ -75,10 +75,12 @@
  * `extract` / `discover_maps`.
  *
  * Field-of-view images (format version 5; optional to readers, absent when the
- * run kept none). Both are projections over Extract's frames (every frame of
- * the export's span, with the final flat field and Discover's motion; see
- * `fov-projection.ts`), at full resolution in preprocessed grey levels, NaN
- * where a pixel never had data:
+ * run kept none). Both are projections over every frame of the export's span
+ * (`fov-projection.ts`), at full resolution in preprocessed grey levels, NaN
+ * where a pixel never had data. Their frames are Extract's (the final flat
+ * field and Discover's motion) when Extract replayed the recording, and
+ * Discover's (the flat field in force at each frame) when Extract read the
+ * factors; `fov_images.pass` names which:
  *
  *   fov_mean            float32 [H, W]   mean of the registered, preprocessed frames, before the
  *                                        background floor is removed (anatomy; the glow is
@@ -127,6 +129,18 @@
  * `factor_windows_projected` (solved from the factors), `factor_windows_rebuilt` (on rebuilt
  * frames: a pixel without data lay under a cell) and `extract_workers`.
  *
+ * Footprint skirts (format version 9; absent when the library carried none, and in older
+ * exports, which readers take as "no skirt"): the block means of the light a cell's column
+ * carries outside its support, on the moat grid of side `footprint_skirt_block_px` (block index
+ * `by * ceil(W / side) + bx`). With them the footprint arrays rebuild the run's final library
+ * exactly against the same calibration, which seeding and Apply rely on
+ * (`crates/cala/src/discover/seed.rs`):
+ *
+ *   footprint_skirt_starts    uint32  [N+1]  cell i owns entries starts[i]..starts[i+1]
+ *   footprint_skirt_blocks    uint32  [m]    moat grid block, ascending within a cell
+ *   footprint_skirt_values    float32 [m]    block mean
+ *   footprint_skirt_block_px  int32   [1]    block side, px
+ *
  * Session-boundary flags (format version 6; Joint runs, sessions 2..):
  * `meta_json.session.boundary` is the health flag of the boundary the session
  * starts with (`boundary-flags.ts`, docs/stages.md "Boundary flags"):
@@ -174,10 +188,11 @@ import type { HistoryExport } from '@calab/compute';
 import type { RunFile } from '@calab/project';
 
 /**
- * The export format this build writes. Version 8 carries the run file as `meta_json.run`; the
- * optional fields of version 7 (`traces_live`, `notes`, the stages' sources) stay optional.
+ * The export format this build writes. Version 9 adds the footprints' skirts; version 8 carries
+ * the run file as `meta_json.run`; the optional fields of version 7 (`traces_live`, `notes`, the
+ * stages' sources) stay optional.
  */
-export const EXPORT_FORMAT_VERSION = 8;
+export const EXPORT_FORMAT_VERSION = 9;
 
 export const FACTORS_EXPORT_NOTE =
   "Settle and Extract read the factors Discover wrote during the stream; there was no file to re-read. Extract's traces (traces, traces_signed) are solved on low-rank frames and carry less per-frame noise than the live traces (traces_live).";
@@ -531,6 +546,7 @@ export async function writeCalaExport(
     ...(fovImages
       ? {
           fov_images: {
+            pass: result.projection?.pass ?? 'extract',
             full_scale: ranges.fullScale,
             images: [
               {
@@ -563,6 +579,14 @@ export async function writeCalaExport(
     'footprint_starts.npy': npy(library.starts, [library.starts.length]),
     'footprint_pixels.npy': npy(library.pixels, [library.pixels.length]),
     'footprint_values.npy': npy(library.values, [library.values.length]),
+    ...(library.skirt && library.skirt.starts.length === n + 1
+      ? {
+          'footprint_skirt_starts.npy': npy(library.skirt.starts, [n + 1]),
+          'footprint_skirt_blocks.npy': npy(library.skirt.blocks, [library.skirt.blocks.length]),
+          'footprint_skirt_values.npy': npy(library.skirt.values, [library.skirt.values.length]),
+          'footprint_skirt_block_px.npy': npy(Int32Array.of(library.skirt.blockPx), [1]),
+        }
+      : {}),
     'fov_shape.npy': npy(Int32Array.of(height, width), [2]),
     'motion_shift_yx.npy': npy(motion, [T, 2]),
     'motion_flags.npy': npy(run.flags.slice(F0, F0 + T), [T]),

@@ -7,6 +7,7 @@ import type { PipelinePlan } from '../lib/pipeline-plan.ts';
 import type { FactorInfo, FactorState } from '../lib/compress-store.ts';
 import type { FactorExtractPort, FactorJob } from '../lib/factor-extract.ts';
 import { createPass2Store } from '../lib/pass2-store.ts';
+import type { FovProjections } from '../lib/fov-projection.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import { RunRecord } from '../lib/run-record.ts';
 import type { LibraryView } from '../workers/slow-types.ts';
@@ -58,6 +59,7 @@ function setup(
     status?: string;
     flatMap?: FlatFieldMap | null;
     noSigned?: boolean;
+    discoverProjection?: FovProjections | null;
   } = {},
 ) {
   const rec = new RunRecord();
@@ -86,6 +88,7 @@ function setup(
     record: () => rec,
     plan: () => PLAN,
     flatFieldMap: () => opts.flatMap ?? null,
+    discoverProjection: () => opts.discoverProjection ?? null,
   } as unknown as PipelineStore;
   const cells = {
     library: () => view,
@@ -199,7 +202,11 @@ describe('Extract (pass 2) store', () => {
 });
 
 /** A port to a stream's factors: the test moves `state` and feeds the job's windows. */
-function factorSetup(initial: FactorState = 'ready', mode: 'stream' | 'file' = 'stream') {
+function factorSetup(
+  initial: FactorState = 'ready',
+  mode: 'stream' | 'file' = 'stream',
+  discoverProjection: FovProjections | null = null,
+) {
   let state = initial;
   let wake: (() => void) | null = null;
   const info: FactorInfo = {
@@ -236,7 +243,7 @@ function factorSetup(initial: FactorState = 'ready', mode: 'stream' | 'file' = '
       };
     },
   };
-  const s = setup();
+  const s = setup({ discoverProjection });
   // `setup` builds a port-less store: rebuild with the port over the same fakes.
   const store = createPass2Store(s.client, s.pipeline, s.cells, undefined, port);
   return {
@@ -283,6 +290,24 @@ describe("Extract on a stream's factors", () => {
     expect(r.factors?.folder).toBe('run-a');
     expect([...(await r.traces.readFrames(5, 6))]).toEqual([50, 51]);
     expect([...(await r.signed!.readFrames(5, 6))]).toEqual([-950, -949]);
+    expect(r.projection).toBeUndefined();
+  });
+
+  it("carries Discover's FOV images, as the factors hold no frames before the floor", async () => {
+    const images: FovProjections = {
+      width: 1,
+      height: 1,
+      spans: [{ start: 0, frames: 8, mean: Float32Array.of(3), max: Float32Array.of(9) }],
+      pass: 'discover',
+    };
+    const t = factorSetup('ready', 'stream', images);
+    const done = t.store.run();
+    await settle();
+    t.window(0, 8);
+    t.finish();
+    await done;
+    await settle();
+    expect(t.store.result()!.projection).toBe(images);
   });
 
   it('waits while the factors compress, and Cancel while it waits ends cancelled without a job', async () => {

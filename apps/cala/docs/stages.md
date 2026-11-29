@@ -414,6 +414,43 @@ downloads as `calab-project_<run id>.zip` when it ends (each file is built in me
 with the project file and the index as they were then. A manual Extract after the run writes
 nothing automatically; use Export.
 
+## Seeded runs and Apply
+
+A run can start from the cells of a past run's export instead of an empty library (the params'
+`seed` block; the setup page's **Start from footprints of a past run**):
+
+- **Seeded** (`seed.apply` off): Discover starts with the chosen cells and works as usual: it
+  refines them, may prune or merge them, and finds new cells, whose ids are above the largest
+  seed id. A merge keeps the lower id, so a seed id still in the result is the same cell; those
+  pairs are the lineage match file `identity/m-NNNN.json`.
+- **Apply** (`seed.apply` on, or a plan step of kind `apply`): the cells are traced unchanged
+  (the slow worker makes no visits and the cell set is frozen), with the source's ids, and the
+  run's results share the source's id space. Look-back is off. At the end the library is rebuilt
+  against the run's newest noise map; Extract then solves with it.
+
+The slow worker places the cells with the run's first batch (`SlowLoop.seedFrom`,
+`crates/cala/src/discover/seed.rs`): the mean of the run's registered frames before the
+background floor, from its first frame to that batch (the fast loop sends it with the batch), is
+registered onto the source's `fov_mean` (the same domain: the anatomy and vessels) by the session
+aligner (Joint boundaries), with every translation kept and rounded to whole
+pixels, and a rotation applied only when the data ask for one (then footprints are resampled and
+their skirts dropped). A fit less than 0.1 above the chance level (`ALIGN_MARGIN`) places
+the cells without a transform and says so (`alignment.method` `session-align:failed`). The cells are moved, not the frames, so the run keeps its own
+coordinates. The run file's `alignment` (and the run page's shift) is that session transform:
+without rotation the cells move by `(−dy, −dx)`, so tissue that moved down 7 and left 11 px
+reads `dy −7, dx 11`. A cell whose centre leaves the frame or the FOV is dropped and counted
+(`cells_offered` vs `cells_kept` in the run file's link). A source without `fov_mean` places the
+cells without a transform (`alignment.method` `none`). An Extract that reads the factors (the
+default on a GPU) replays no frames, so its export's `fov_mean` and `fov_max` are taken over
+Discover's frames (`fov_images.pass` `discover`, the flat field in force at each frame).
+
+An export carries the footprints' skirts from format version 9. A rebuild from the footprints
+gives back the supports, values and skirts exactly; the filtered columns and moats agree within
+a tolerance, not bit for bit: the library filters many footprints per pass, Discover packs them
+differently, and the flattener's low-pass tail reaches a little across a pass. The tolerance is
+rounding plus that tail summed over every cell that could share a pass (`seed::check_rebuild`,
+`qc_eval --apply-self-check`; `tools/cala-eval/results/2026-11-28-seeding.md`).
+
 ## Deferred
 
 - **Repeated Discover** ("Discover again") is not offered. It would replay the

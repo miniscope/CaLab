@@ -32,6 +32,11 @@ export interface CellsSettings extends Omit<RunCells, 'sessionStarts'> {
   library?: Uint8Array;
   /** Batches in flight to the slow worker (default `FAST_LOOP_DEFAULTS.poolSize`). */
   forwardBuffers?: number;
+  /**
+   * A seeded or Apply run: the first forwarded batch also carries the mean of the registered
+   * frames before the background floor (`FastToSlow` `seedMoving`), what the seed is aligned by.
+   */
+  seeded?: boolean;
   /** Feed the compress worker (default off; needs its port). */
   compress?: boolean;
   /** With `compress`: how the frames are cut into tiles (default plain). */

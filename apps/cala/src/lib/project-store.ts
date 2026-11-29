@@ -34,6 +34,7 @@ import {
   streamRef,
   timeId,
   withRun,
+  writeTextFile,
   type FoundRun,
   type IndexFile,
   type IndexStream,
@@ -81,6 +82,10 @@ import { rememberProject, type RecentStore } from './recent-projects.ts';
 import { CALA_APP } from './run-file.ts';
 import { errMsg } from './errors.ts';
 import { downloadBlob } from './export.ts';
+import { nextMatchId, seedMatch } from './seed.ts';
+
+/** The project folder's cell-match files (`identity/m-NNNN.json`). */
+const IDENTITY_DIR = 'identity';
 
 /** What `openProject` opens: a picked folder (or files), or a live stream. */
 export interface ProjectOpen {
@@ -173,12 +178,12 @@ function streamOf(p: ProjectFile, ref: string) {
  */
 export function baseLayers(
   p: ProjectFile,
-  step: Pick<PlanStep, 'params'> | null,
+  step: (Pick<PlanStep, 'params'> & Partial<Pick<PlanStep, 'kind' | 'links'>>) | null,
   refs: readonly string[],
 ): BaseLayer[] {
   const out: BaseLayer[] = [
     { tag: 'project', layer: calaDefaults(p) },
-    { tag: 'step', layer: knownLayer(step?.params) ?? {} },
+    { tag: 'step', layer: mergeLayer(stepLinkLayer(step), knownLayer(step?.params) ?? {}) },
   ];
   if (refs.length === 1)
     out.push({
@@ -186,6 +191,23 @@ export function baseLayers(
       layer: knownLayer(streamOf(p, refs[0])?.overrides?.[CALA_APP]) ?? {},
     });
   return out.filter((l) => Object.keys(l.layer).length > 0);
+}
+
+/**
+ * The seed a step's links ask for, as params: an `apply` step's `library` link, or a `seed` link
+ * (a run id; a link to an earlier step needs that step's run, which `resolveStepLink` gives
+ * once it ran). Empty without one.
+ */
+export function stepLinkLayer(step: Partial<Pick<PlanStep, 'kind' | 'links'>> | null): ParamsLayer {
+  const role = step?.kind === 'apply' ? 'library' : 'seed';
+  const l = step?.links?.find((x) => x.role === role && typeof x.run === 'string');
+  if (!l) return {};
+  return {
+    seed: {
+      from: { run: l.run as string, stream: typeof l.stream === 'string' ? l.stream : null },
+      ...(role === 'library' ? { apply: true } : {}),
+    },
+  } as ParamsLayer;
 }
 
 /** What in the project file's params blocks cannot be used (for the project's warnings). */
@@ -274,8 +296,45 @@ export class ProjectWriter {
     return { ...opened, project: this.project.project.id };
   }
 
+  /**
+   * A seeded run finished: its lineage match (`identity/m-NNNN.json`, `lib/seed.ts`) is written
+   * and listed in the project file's `identity` (once per run).
+   */
+  private async lineage(p: RunProgress): Promise<void> {
+    const link = p.run.links.find((l) => l.role === 'seed');
+    if (!link || !p.lineage || p.run.run.status !== 'finished') return;
+    const runSpace = p.run.results[0]?.id_space;
+    if (!runSpace || typeof link.id_space !== 'string') return;
+    if (this.matched.has(p.run.run.id)) return;
+    this.matched.add(p.run.run.id);
+    const id = nextMatchId(this.project.identity);
+    const doc = seedMatch(
+      id,
+      p.run.run.id,
+      link.id_space,
+      runSpace,
+      p.lineage.kept,
+      p.lineage.final,
+    );
+    const path = `${IDENTITY_DIR}/${id}.json`;
+    const text = `${JSON.stringify(doc, null, 2)}\n`;
+    if (p.sink.writeProjectText) await p.sink.writeProjectText(path, text);
+    else if (this.o.dir)
+      await writeTextFile(
+        await (await this.o.dir()).getDirectoryHandle(IDENTITY_DIR, { create: true }),
+        `${id}.json`,
+        text,
+      );
+    else return;
+    this.project = { ...this.project, identity: [...this.project.identity, path] };
+  }
+
+  /** Runs whose match file was written in this session. */
+  private readonly matched = new Set<string>();
+
   /** A run file was written: index it, move the plan along, and write the files. */
   async record(p: RunProgress): Promise<void> {
+    if (!this.o.readOnly) await this.lineage(p);
     const now = this.o.now();
     this.index = withRun(this.index, p.run, p.folder, now);
     const ref = p.run.run.plan;

@@ -14,7 +14,9 @@ import type { FactorSource } from '../workers/lookback-types.ts';
 import type {
   SlowConnect,
   SlowLookbackPort,
+  SeedWire,
   SlowReviewed,
+  SlowSeed,
   SlowSettleCap,
   SlowSettlePace,
   SlowSettlePool,
@@ -31,6 +33,8 @@ import { parsePageFlags } from './page-flags.ts';
 export interface SlowClient {
   /** Visit workers running the slow loop's tile visits. */
   readonly visitWorkers: number;
+  /** The footprints `session`'s run starts from (send before the run starts; arrays copied). */
+  seed(session: number, seed: SeedWire): void;
   /** Pass what a history review found to the slow loop (the array is transferred). */
   addReviewed(session: number, candidates: Float32Array): void;
   /** The port to look-back worker `index` (default 0; transferred; see `lookback-client.ts`). */
@@ -174,6 +178,10 @@ export function createSlowClient(
 
   return {
     visitWorkers,
+    seed(session, seed) {
+      const msg: SlowSeed = { type: 'seed', session, seed };
+      live?.worker.postMessage(msg);
+    },
     addReviewed(session, candidates) {
       const msg: SlowReviewed = { type: 'reviewed', session, candidates };
       live?.worker.postMessage(msg, [candidates.buffer as ArrayBuffer]);

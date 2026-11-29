@@ -101,6 +101,9 @@ import type { LibraryView } from './workers/slow-types.ts';
 import { DISCOVER_ONLY_EXPORT_NOTE, type ExportInput } from './lib/export.ts';
 import type { ProjectResult } from './lib/project-index.ts';
 import { openResult, type LoadedResult } from './lib/result-file.ts';
+import { plannedSeedLink, prepareSeed, seedLink, type SeedRequest } from './lib/seed.ts';
+import type { SeedPickerSource } from './components/SeedPicker.tsx';
+import { CALA_APP, CALA_EXPORT_FILE } from './lib/run-file.ts';
 import { isRefusal, readConfigFile } from './lib/config-file.ts';
 import { ResultView, type ResultOrigin } from './components/ResultView.tsx';
 import { DonatePanel, MyDonationsEntry } from './components/DonatePanel.tsx';
@@ -220,6 +223,50 @@ const App: Component = () => {
     },
   });
   // `?flatfield=0`: start with the sensor flat field off (to compare frame rates).
+  /** Export files picked as a seed source (by name; `seed.from.file`), while the page is open. */
+  const seedFiles = new Map<string, File>();
+  /** A seed's source: the export of a run of the open project, or a picked export file. */
+  async function openSeedSource(
+    from: SeedRequest['from'],
+  ): Promise<{ result: LoadedResult; artifact: string }> {
+    if (from.file) {
+      const f = seedFiles.get(from.file);
+      if (!f) throw new Error(`Pick ${from.file} again: the file is no longer open.`);
+      return { result: await openResult(f, f.name), artifact: f.name };
+    }
+    const r = project
+      .index()
+      ?.results.find(
+        (x) =>
+          x.app === CALA_APP &&
+          x.run === from.run &&
+          (from.stream === null || x.stream === from.stream),
+      );
+    if (!r) throw new Error(`The seed run ${from.run} has no result in this project.`);
+    const file = await project.resultFile({ export_path: r.path });
+    return { result: await openResult(file, r.stream), artifact: CALA_EXPORT_FILE };
+  }
+  /** The setup page's seed picker: the project's results, picked files, and a look at each. */
+  const seedPicker: SeedPickerSource = {
+    results: () =>
+      [...(project.index()?.results ?? [])]
+        .filter((r) => r.app === CALA_APP)
+        .sort((a, b) => (a.created < b.created ? 1 : -1))
+        .map((r) => ({ run: r.run, stream: r.stream, cells: r.cells, created: r.created })),
+    addFile: (f) => {
+      seedFiles.set(f.name, f);
+      return f.name;
+    },
+    inspect: async (from) => {
+      const { result } = await openSeedSource(from);
+      return {
+        cells: result.ids.length,
+        qcPass: result.qc ? result.qc.rows.filter((r) => r.pass).length : null,
+        reference: result.images.some((i) => i.key === 'fov_mean'),
+        skirts: result.library.skirt !== undefined,
+      };
+    },
+  };
   const pipeline = createPipelineStore(
     client,
     flags.flatFieldOff ? { flatField: false } : {},
@@ -258,6 +305,11 @@ const App: Component = () => {
     async () => {
       compressClient?.helpersReady();
       await slow.ready();
+    },
+    // Seeded and Apply runs: the past result is a run of the open project, or a picked export.
+    {
+      prepare: (request) => prepareSeed(request, openSeedSource),
+      send: (session, wire) => slow.seed(session, wire),
     },
   );
   // The Speed block's saved settings (mode, last Fixed speed, Background settle cap); the URL
@@ -880,6 +932,20 @@ const App: Component = () => {
     );
   });
   const multiRun = createMultiRun({
+    // A seeded or Apply run links to its source; an Apply run's results keep the source's ids.
+    links: () => {
+      const s = pipeline.seedRun();
+      if (!s) return { links: [], idSpace: null, kept: null };
+      const report = cells.seedReport();
+      const link = report
+        ? seedLink(s.origin, s.request.select, report)
+        : plannedSeedLink(s.origin, s.request, s.wire);
+      return {
+        links: [link],
+        idSpace: s.request.apply ? s.origin.idSpace : null,
+        kept: report && !report.apply ? report.keptIds : null,
+      };
+    },
     runRecord: (kind) => runRecord({ mode: kind, extractAfterDiscover: !discoverOnly() }),
     liveResult: liveState,
     liveError: () => liveResult.error(),
@@ -1702,6 +1768,7 @@ const App: Component = () => {
                 starting={starting()}
                 runError={runRefused()}
                 onView={(r) => void viewResult(r)}
+                seeds={seedPicker}
                 onClose={() => {
                   setViewState({ busy: false, error: null });
                   setRunRefused(null);

@@ -85,10 +85,12 @@ pub const PARAM_FLAGS: &[(&str, &[&str])] = &[
     ("--motion", &["/motion/nonrigid/enabled"]),
     ("--lookback", &["/lookback/enabled", "/lookback/rate"]),
     ("--lookback-frames", &["/lookback/horizon_s"]),
+    ("--seed-from", &["/seed/from"]),
+    ("--seed-apply", &["/seed/apply"]),
 ];
 
 /// Flags in [`PARAM_FLAGS`] that take no value.
-const SWITCHES: &[&str] = &["--joint-carry", "--joint"];
+const SWITCHES: &[&str] = &["--joint-carry", "--joint", "--seed-apply"];
 
 /// Flags in [`PARAM_FLAGS`] whose value is optional (the next argument,
 /// unless it is a flag); without one the raw value is `""`.
@@ -323,6 +325,12 @@ fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str)
             choice(flag, raw, &[("cluster", "cluster"), ("member", "member")]),
         ),
         "--joint-carry" => set(v, "/discover/cluster/carry", json!(true)),
+        "--seed-from" => set(
+            v,
+            "/seed/from",
+            json!({ "run": null, "stream": null, "file": raw }),
+        ),
+        "--seed-apply" => set(v, "/seed/apply", json!(true)),
         "--joint-l1" => set(v, "/discover/cluster/l1", f32_value(flag, raw)),
         "--joint-iters" => set(v, "/discover/cluster/iters", int_value(flag, raw)),
         "--joint" => set(v, "/discover/cluster/neighbours", json!(true)),

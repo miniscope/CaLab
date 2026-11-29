@@ -50,7 +50,8 @@
       "default": {
         "from": null,
         "select": "all",
-        "ids": []
+        "ids": [],
+        "apply": false
       }
     },
     "stages": {
@@ -533,9 +534,16 @@
       "type": "object",
       "properties": {
         "from": {
-          "type": ["string", "null"],
-          "title": "Start from run",
-          "description": "The past run whose footprints the run starts from. `null`: start from an empty library.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeedFrom"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Start from footprints of",
+          "description": "The past result whose footprints the run starts from. `null`: start from an empty library.",
           "default": null,
           "x-unit": "none",
           "x-level": "main",
@@ -546,7 +554,7 @@
         "select": {
           "$ref": "#/$defs/SeedSelect",
           "title": "Cells taken",
-          "description": "Which of that run's cells are taken.",
+          "description": "Which of that result's cells are taken.",
           "default": "all",
           "x-unit": "none",
           "x-level": "main",
@@ -567,9 +575,40 @@
           "x-level": "main",
           "x-scope": "run",
           "x-affects": "results"
+        },
+        "apply": {
+          "type": "boolean",
+          "title": "Apply (cells unchanged)",
+          "description": "Apply: trace those cells unchanged through the recording (no Discover edits, the source's cell ids). Off: a seeded run, which refines them and finds new cells.",
+          "default": false,
+          "x-unit": "none",
+          "x-level": "main",
+          "x-scope": "run",
+          "x-affects": "results"
         }
       },
       "description": "Footprints a run starts from."
+    },
+    "SeedFrom": {
+      "type": "object",
+      "properties": {
+        "run": {
+          "type": ["string", "null"],
+          "description": "The past run's id (`calab-run.json` `run.id`).",
+          "default": null
+        },
+        "stream": {
+          "type": ["string", "null"],
+          "description": "The stream ref of that run's result.",
+          "default": null
+        },
+        "file": {
+          "type": ["string", "null"],
+          "description": "An export file's name, when the footprints come from a file picked outside the project.",
+          "default": null
+        }
+      },
+      "description": "Where seed footprints come from: a run of the project and its stream, or an export file outside it."
     },
     "SeedSelect": {
       "oneOf": [
@@ -2313,5 +2352,5 @@
       "description": "The preset curves of Curve mode."
     }
   },
-  "x-params-version": 2
+  "x-params-version": 3
 }

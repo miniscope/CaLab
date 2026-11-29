@@ -92,6 +92,16 @@ describe('fastLoopOptions', () => {
     });
   });
 
+  it('a seeded run asks for the frames before the back half; a replay never does', () => {
+    const seeded = { session: 1, discover: true, seeded: true };
+    expect(fastLoopOptions(SETUP, seeded, undefined, true).seedMoving).toBe(true);
+    expect(fastLoopOptions(SETUP, { session: 1, discover: true }, undefined, true).seedMoving).toBe(
+      undefined,
+    );
+    const replay = { ...seeded, library: new Uint8Array(1) };
+    expect(fastLoopOptions(SETUP, replay, undefined, true).seedMoving).toBe(undefined);
+  });
+
   it('does not discover without the slow worker', () => {
     expect(fastLoopOptions(SETUP, { session: 1, discover: true }, undefined, false).discover).toBe(
       false,

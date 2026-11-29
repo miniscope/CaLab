@@ -65,6 +65,13 @@ export type FastToSlow =
       /** A newer noise map, sent every few hundred frames. */
       noise?: Float32Array;
       /**
+       * A seeded run's first batch: the mean of the run's registered frames before the background
+       * floor (the domain of the source's `fov_mean`), from its first frame to this batch's end,
+       * `width * height`. The seed is aligned by it. Transferred. Absent: not seeded, or not the
+       * first batch.
+       */
+      seedMoving?: Float32Array;
+      /**
        * When the batch was sent, ms on the epoch clock (`performance.timeOrigin + performance.now()`,
        * comparable across workers): the slow worker's batch wait is the time from here to the start
        * of its processing. Absent: unknown.
@@ -298,6 +305,20 @@ export interface LibraryView {
   starts: Uint32Array;
   pixels: Uint32Array;
   values: Float32Array;
+  /**
+   * Skirts (`TraceLibrary.skirtStarts` .. `blockPx`): cell `i` owns `blocks[starts[i]..starts[i +
+   * 1]]` and the same `values`, block means of the light outside its support on the moat grid of
+   * side `blockPx`. Absent: not known (an export before format version 9).
+   */
+  skirt?: LibrarySkirts;
+}
+
+/** The skirts of a library (`LibraryView.skirt`). */
+export interface LibrarySkirts {
+  starts: Uint32Array;
+  blocks: Uint32Array;
+  values: Float32Array;
+  blockPx: number;
 }
 
 /** Slow worker -> main thread. */
@@ -311,6 +332,8 @@ export type SlowToMain =
       bytes: Uint8Array;
     }
   | { type: 'error'; session: number; message: string }
+  /** The run's seed was placed (`SlowSeed`). */
+  | { type: 'seeded'; session: number; report: SeedReport }
   /** Measurement only (`?debug&detlog`): determinism-log rows since the last flush (`lib/detlog.ts`). */
   | { type: 'detlog'; session: number; rows: DetLogRow[] };
 
@@ -402,7 +425,80 @@ export type SlowFactors = { type: 'factors'; session: number } & (
 );
 
 /** Messages from the main thread to the slow worker. */
+/**
+ * The footprints a run starts from (`lib/seed.ts`): a past run's export arrays (its frame
+ * `width` x `height`), the cells taken (`keep`; empty: all), its `fov_mean` as the reference
+ * the new session is registered onto (null: no alignment) and both runs' crop origins.
+ * `apply`: an Apply run, which traces these cells unchanged (no Discover edits) and rebuilds
+ * their library against the newest noise map at the end.
+ */
+export interface SeedWire {
+  apply: boolean;
+  /** Find new cells is off: the seed's cell set is frozen (refined only), as for Apply. */
+  frozenSet?: boolean;
+  width: number;
+  height: number;
+  ids: Uint32Array;
+  starts: Uint32Array;
+  pixels: Uint32Array;
+  values: Float32Array;
+  centers: Float32Array;
+  radii: Float32Array;
+  skirt?: LibrarySkirts;
+  reference: Float32Array | null;
+  /** Crop origins `(y, x)` of the past run and of this run. */
+  sourceOrigin: [number, number];
+  origin: [number, number];
+  keep: Uint32Array;
+}
+
+/** Main thread -> slow worker: the seed of `session`'s run (sent before the run starts). */
+export interface SlowSeed {
+  type: 'seed';
+  session: number;
+  seed: SeedWire;
+}
+
+/** What `SlowLoop.seedFrom` did (slow worker -> main thread, `seeded`). */
+export interface SeedReport {
+  apply: boolean;
+  /** `shift`, `rotation`, `failed` (no better than chance: no transform) or `none` (no reference). */
+  method: 'shift' | 'rotation' | 'failed' | 'none';
+  /** `[rotation°, dy, dx]` applied, and the best fit. */
+  transform: [number, number, number];
+  fitted: [number, number, number];
+  ncc: number | null;
+  chanceNcc: number | null;
+  offered: number;
+  kept: number;
+  dropped: number;
+  keptIds: Uint32Array;
+  /** Stream frame of the batch the cells were placed with. */
+  frame: number;
+}
+
+const SEED_METHODS = ['shift', 'rotation', 'failed', 'none'] as const;
+
+/** `SlowLoop.seedFrom`'s answer as a report. */
+export function seedReport(out: ArrayLike<number>, apply: boolean, frame: number): SeedReport {
+  const fin = (v: number): number | null => (Number.isFinite(v) ? v : null);
+  return {
+    apply,
+    method: SEED_METHODS[out[0]] ?? 'none',
+    transform: [out[1], out[2], out[3]],
+    fitted: [out[4], out[5], out[6]],
+    ncc: fin(out[7]),
+    chanceNcc: fin(out[8]),
+    offered: out[9],
+    kept: out[10],
+    dropped: out[11],
+    keptIds: Uint32Array.from(Array.prototype.slice.call(out, 12) as number[]),
+    frame,
+  };
+}
+
 export type MainToSlow =
+  | SlowSeed
   | SlowFactors
   | SlowConnect
   | SlowReviewed
@@ -443,7 +539,15 @@ export interface PortLike<T> {
 
 /** The buffers of a library view (and optional `bytes`) to transfer with it. */
 export function libraryViewTransferables(v: LibraryView, bytes?: Uint8Array): ArrayBuffer[] {
-  return [v.ids, v.centers, v.radii, v.starts, v.pixels, v.values, ...(bytes ? [bytes] : [])].map(
-    (a) => a.buffer as ArrayBuffer,
-  );
+  const skirt = v.skirt ? [v.skirt.starts, v.skirt.blocks, v.skirt.values] : [];
+  return [
+    v.ids,
+    v.centers,
+    v.radii,
+    v.starts,
+    v.pixels,
+    v.values,
+    ...skirt,
+    ...(bytes ? [bytes] : []),
+  ].map((a) => a.buffer as ArrayBuffer);
 }

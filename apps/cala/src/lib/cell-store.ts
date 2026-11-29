@@ -10,7 +10,7 @@
  * (`onSlowMessage`). Both carry the pipeline session; stale ones are dropped.
  */
 import { createSignal } from 'solid-js';
-import type { LibraryView, SlowStatus, SlowToMain } from '../workers/slow-types.ts';
+import type { LibraryView, SeedReport, SlowStatus, SlowToMain } from '../workers/slow-types.ts';
 import { buildGeometry, type CellGeometry } from './cell-overlay.ts';
 import type { CellsBatch } from './fast-loop.ts';
 import type { StageTimings } from './pipeline-types.ts';
@@ -213,7 +213,10 @@ export function createCellStore(
   const liveQc = new LiveSpanQc();
   let liveCtx: LiveQcContext | null = null;
 
+  const [seedReport, setSeedReport] = createSignal<SeedReport | null>(null);
+
   function reset(next: number): void {
+    setSeedReport(null);
     session = next;
     latestBytes = null;
     history.clear();
@@ -301,7 +304,8 @@ export function createCellStore(
       } else if (st.stillMoving) setStillMoving(stillMovingMap(st.stillMoving));
       setStatus(st);
       for (const fn of statusListeners) fn(st);
-    } else if (msg.type === 'error') setError(msg.message);
+    } else if (msg.type === 'seeded') setSeedReport(msg.report);
+    else if (msg.type === 'error') setError(msg.message);
   }
 
   /**
@@ -435,6 +439,8 @@ export function createCellStore(
     reset,
     session: () => session,
     onSlowMessage,
+    /** Where the run's seed footprints were placed (null: not a seeded run, or not yet). */
+    seedReport,
     onBackfill,
     onBatch,
     loadResult,
