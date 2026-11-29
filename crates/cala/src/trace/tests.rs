@@ -1454,3 +1454,117 @@ fn a_rejected_projection_leaves_the_engine_as_it_was() {
         }
     }
 }
+
+/// A cell's filtered column and moat are a function of the cell alone:
+/// bit for bit the same built alone, with other cells (near and far), in
+/// another order, and when the others are reused from an earlier library.
+#[test]
+fn a_column_does_not_depend_on_the_other_cells() {
+    let d = Dims::new(400, 300).unwrap();
+    let mask: Vec<u8> = (0..d.pixels())
+        .map(|i| {
+            let (dy, dx) = ((i / 400) as f32 - 150.0, (i % 400) as f32 - 200.0);
+            u8::from((dy / 148.0).powi(2) + (dx / 198.0).powi(2) < 1.0)
+        })
+        .collect();
+    let cfg = FlattenConfig {
+        cell_diameter_px: 5.0,
+        ..FlattenConfig::default()
+    };
+    let mut flat = GlowFlattener::new(&FovMask::from_mask(d, &mask).unwrap(), &cfg).unwrap();
+    // The probe, a neighbour, and cells further than six low-pass σ away
+    // along both axes (where the recursive low-pass still has weight).
+    let centres = [
+        (150.0f32, 200.0f32),
+        (156.0, 209.0),
+        (150.0, 290.0),
+        (150.0, 60.0),
+        (60.0, 200.0),
+        (240.0, 200.0),
+        (70.0, 330.0),
+        (20.0, 200.0),
+    ];
+    let build = |flat: &mut GlowFlattener, ids: &[usize], prev: Option<Arc<Library>>| {
+        let mut b = LibraryBuilder::new(d).fov(mask.clone());
+        if let Some(p) = prev {
+            b = b.reuse(p);
+        }
+        for &i in ids {
+            let mut fp = footprint(i as u64, centres[i]);
+            fp.values.iter_mut().for_each(|v| *v *= 1.0 + i as f32);
+            b.push(fp);
+        }
+        b.build(flat).unwrap()
+    };
+    let bits = |lib: &Library, id: u64| {
+        let s = lib.slot(id).unwrap();
+        let b = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        (b(lib.filtered(s).1), b(lib.lowpass(s).1))
+    };
+    let alone = build(&mut flat, &[0], None);
+    let want = bits(&alone, 0);
+    assert!(want.1.iter().any(|&v| v != 0), "the probe has a moat");
+    let all = build(&mut flat, &[0, 1, 2, 3, 4, 5, 6, 7], None);
+    assert_eq!(bits(&all, 0), want);
+    let reordered = build(&mut flat, &[7, 3, 5, 0, 6, 2, 4, 1], None);
+    assert_eq!(bits(&reordered, 0), want);
+    // The others reused, the probe filtered on its own in the rebuild.
+    let others = Arc::new(build(&mut flat, &[1, 2, 3, 4, 5, 6, 7], None));
+    let rebuilt = build(&mut flat, &[1, 2, 3, 4, 5, 6, 7, 0], Some(others.clone()));
+    assert_eq!(bits(&rebuilt, 0), want);
+    for id in 1..8 {
+        assert_eq!(bits(&rebuilt, id), bits(&all, id), "cell {id}");
+        assert_eq!(bits(&rebuilt, id), bits(&others, id), "cell {id}");
+    }
+}
+
+/// The window the build filters a footprint on gives the terms of the
+/// whole frame filtered with that footprint alone, at rounding level, with
+/// or without a windowed filter.
+#[test]
+fn window_build_matches_the_whole_frame() {
+    struct WholeFrame(GlowFlattener);
+    impl LinearFilter for WholeFrame {
+        fn dims(&self) -> Dims {
+            self.0.dims()
+        }
+        fn lowpass_sigma_px(&self) -> f32 {
+            self.0.sigma()
+        }
+        fn apply(&mut self, frame: &mut [f32]) -> Result<(), crate::preprocess::PreprocessError> {
+            self.0.apply(frame).map(|_| ())
+        }
+    }
+    let ids = [0usize, 1, 2, 3, 4, 5];
+    // Every other cell carries a skirt on a few of its moat blocks.
+    let plain = library(&ids, BackgroundModel::None, 1);
+    let builder = || {
+        let mut b = LibraryBuilder::new(dims()).version(1);
+        for &i in &ids {
+            let fp = footprint(i as u64, CENTRES[i]);
+            let (c, r) = plain.support(i);
+            let skirt: Vec<(u32, f32)> = if i % 2 == 0 {
+                let blks = plain.lowpass(i).0;
+                blks.iter().step_by(3).map(|&q| (q, 0.02)).collect()
+            } else {
+                Vec::new()
+            };
+            b.push_disk_skirt(fp, c, r, skirt);
+        }
+        b
+    };
+    let windowed = builder().build(&mut flattener()).unwrap();
+    assert!(!windowed.skirt(0).0.is_empty());
+    let whole = builder().build(&mut WholeFrame(flattener())).unwrap();
+    for s in 0..ids.len() {
+        for (a, b) in [
+            (windowed.filtered(s).1, whole.filtered(s).1),
+            (windowed.lowpass(s).1, whole.lowpass(s).1),
+        ] {
+            assert_eq!(a.len(), b.len());
+            for (u, v) in a.iter().zip(b) {
+                assert!((u - v).abs() <= 4.0 * f32::EPSILON, "slot {s}: {u} vs {v}");
+            }
+        }
+    }
+}

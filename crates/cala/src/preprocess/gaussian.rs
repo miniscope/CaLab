@@ -160,6 +160,9 @@ pub struct RecursiveGaussian {
     /// those columns as `[start, end)` runs.
     live: Vec<bool>,
     runs: Vec<(usize, usize)>,
+    /// Work buffers of [`RecursiveGaussian::blur_window`], grown on demand.
+    win_v: Vec<f64>,
+    win_t: Vec<f64>,
 }
 
 impl RecursiveGaussian {
@@ -178,6 +181,8 @@ impl RecursiveGaussian {
             ws_t: vec![0.0; (dims.width + 2 * PAD) * dims.height],
             live: vec![false; dims.width],
             runs: Vec::new(),
+            win_v: Vec::new(),
+            win_t: Vec::new(),
         })
     }
 
@@ -227,13 +232,50 @@ impl RecursiveGaussian {
         Ok(())
     }
 
+    /// `out = G_σ * src` for an image of any size `dims`, zero outside it,
+    /// with this blur's σ.
+    ///
+    /// The zero padding is exact, so for an image that is zero outside a
+    /// window, the blur of the window alone is the blur of the whole image
+    /// read on the window (up to the rounding of the `f64` recursion). The
+    /// result depends on `dims` and `src` only, bit for bit.
+    pub fn blur_window(
+        &mut self,
+        dims: Dims,
+        src: &[f32],
+        out: &mut [f32],
+    ) -> Result<(), PreprocessError> {
+        dims.check("blur input", src.len())?;
+        dims.check("blur output", out.len())?;
+        let Dims { width, height } = dims;
+        self.win_v.clear();
+        self.win_v.resize(PAD * width, 0.0);
+        self.win_v.extend(src.iter().map(|&s| f64::from(s)));
+        self.win_v.resize((height + 2 * PAD) * width, 0.0);
+        self.win_t.clear();
+        self.win_t.resize((width + 2 * PAD) * height, 0.0);
+        filter_rows(&mut self.win_v, height, width, &self.c, &[(0, width)]);
+        transpose(
+            &self.win_v[PAD * width..],
+            height,
+            width,
+            &mut self.win_t[PAD * height..],
+            |v| v,
+        );
+        filter_rows(&mut self.win_t, width, height, &self.c, &[(0, height)]);
+        transpose(&self.win_t[PAD * height..], width, height, out, |v| {
+            v as f32
+        });
+        Ok(())
+    }
+
     /// Both passes on the frame already loaded into `ws_v`'s data rows.
     ///
     /// The vertical pass runs only on the columns that hold any input: a
     /// column of `+0.0` stays `+0.0` bit for bit (`b > 0` and the zero
-    /// state), so skipping it changes nothing, and sparse inputs (a library
-    /// build filters a few footprints per full-frame canvas) cost a fraction
-    /// of a dense frame there. The horizontal pass then runs everywhere.
+    /// state), so skipping it changes nothing, and a sparse input (a few
+    /// footprints on a frame) costs a fraction of a dense frame there. The
+    /// horizontal pass then runs everywhere.
     fn run(&mut self, out: &mut [f32]) {
         let Dims { width, height } = self.dims;
         live_columns(
@@ -512,9 +554,56 @@ mod tests {
         assert_eq!(a, b);
     }
 
+    /// An image that is zero outside a window: the blur of the window alone
+    /// is the blur of the whole image on the window, at the rounding of the
+    /// recursion, wherever the window sits (interior, edge, corner).
+    #[test]
+    fn window_blur_matches_the_frame() {
+        let dims = Dims::new(300, 260).unwrap();
+        let mut g = RecursiveGaussian::new(dims, 20.0).unwrap();
+        for &(y0, x0, h, w) in &[
+            (100usize, 120usize, 90usize, 70usize),
+            (0, 0, 60, 80),
+            (200, 230, 60, 70),
+            (130, 0, 40, 300),
+        ] {
+            let mut src = vec![0.0f32; dims.pixels()];
+            let mut patch = vec![0.0f32; h * w];
+            for y in h / 3..2 * h / 3 {
+                for x in w / 4..3 * w / 4 {
+                    let v = 1.0 + ((y * 31 + x * 17) % 13) as f32;
+                    patch[y * w + x] = v;
+                    src[(y0 + y) * dims.width + x0 + x] = v;
+                }
+            }
+            let mut full = vec![0.0f32; dims.pixels()];
+            g.blur(&src, &mut full).unwrap();
+            let mut win = vec![0.0f32; h * w];
+            g.blur_window(Dims::new(w, h).unwrap(), &patch, &mut win)
+                .unwrap();
+            let peak = full.iter().cloned().fold(0.0f32, f32::max);
+            let mut again = vec![0.0f32; h * w];
+            // Another size in between leaves no trace in the buffers.
+            g.blur_window(Dims::new(5, 7).unwrap(), &[1.0; 35], &mut [0.0; 35])
+                .unwrap();
+            g.blur_window(Dims::new(w, h).unwrap(), &patch, &mut again)
+                .unwrap();
+            assert_eq!(win, again);
+            for y in 0..h {
+                for x in 0..w {
+                    let (a, b) = (win[y * w + x], full[(y0 + y) * dims.width + x0 + x]);
+                    assert!(
+                        (a - b).abs() <= 4.0 * f32::EPSILON * peak,
+                        "window ({y0}, {x0}) at ({y}, {x}): {a} vs {b}"
+                    );
+                }
+            }
+        }
+    }
+
     /// The vertical pass skips columns of `+0.0`: bit for bit what running
-    /// it on every column gives, for sparse inputs (a few patches, the
-    /// library build's canvases), after a dense frame (stale tail rows), and
+    /// it on every column gives, for sparse inputs (a few patches), after a
+    /// dense frame (stale tail rows), and
     /// with `-0.0` in a column (which is not skipped).
     #[test]
     fn skipping_zero_columns_is_exact() {

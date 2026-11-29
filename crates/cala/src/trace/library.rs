@@ -27,14 +27,20 @@ pub struct Footprint {
     pub values: Vec<f32>,
 }
 
+/// A window of the frame: rows `y0..y0 + height`, columns `x0..x0 + width`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    pub y0: usize,
+    pub x0: usize,
+    pub height: usize,
+    pub width: usize,
+}
+
 /// The preprocessing high-pass, applied to footprints so the model sees the
 /// same filter as the data. It must be linear (no clipping, no per-frame
 /// statistics) and act on a full `dims` frame in place.
 pub trait LinearFilter {
     fn dims(&self) -> Dims;
-    /// Distance in pixels beyond which one pixel's response is negligible
-    /// (used to filter many far-apart footprints in one pass).
-    fn reach_px(&self) -> f32;
     /// σ of the smooth low-pass the high-pass subtracts (`H = I − L`), px;
     /// 0 when there is none. It sets the coarse grid on which a filtered
     /// footprint's moat (`−L a`, the negative ring the high-pass leaves
@@ -43,6 +49,27 @@ pub trait LinearFilter {
         0.0
     }
     fn apply(&mut self, frame: &mut [f32]) -> Result<(), PreprocessError>;
+    /// [`LinearFilter::apply`] of a frame that is zero outside `win`, read
+    /// on `win`: `patch` holds the window's values, row-major, in place.
+    /// The library build filters every footprint through this, alone, so
+    /// the result must depend on `win` and `patch` only.
+    ///
+    /// The default filters a whole frame. A filter that can work on the
+    /// window alone overrides it.
+    fn apply_window(&mut self, win: Window, patch: &mut [f32]) -> Result<(), PreprocessError> {
+        let w = self.dims().width;
+        let mut frame = vec![0.0f32; self.dims().pixels()];
+        for (y, row) in patch.chunks_exact(win.width).enumerate() {
+            let o = (win.y0 + y) * w + win.x0;
+            frame[o..o + win.width].copy_from_slice(row);
+        }
+        self.apply(&mut frame)?;
+        for (y, row) in patch.chunks_exact_mut(win.width).enumerate() {
+            let o = (win.y0 + y) * w + win.x0;
+            row.copy_from_slice(&frame[o..o + win.width]);
+        }
+        Ok(())
+    }
 }
 
 /// Block side (px) and reach beyond the support (px) of the coarse
@@ -228,18 +255,9 @@ pub(crate) fn apply_skirt(
     }
 }
 
-/// Reach of the flattener's Gaussian low-pass, in σ: the Gaussian weight at
-/// 6σ is 1.5e-8 of its peak.
-const FLATTEN_REACH_SIGMAS: f32 = 6.0;
-
 impl LinearFilter for GlowFlattener {
     fn dims(&self) -> Dims {
         GlowFlattener::dims(self)
-    }
-
-    /// [`FLATTEN_REACH_SIGMAS`] σ.
-    fn reach_px(&self) -> f32 {
-        FLATTEN_REACH_SIGMAS * self.sigma()
     }
 
     fn lowpass_sigma_px(&self) -> f32 {
@@ -248,6 +266,10 @@ impl LinearFilter for GlowFlattener {
 
     fn apply(&mut self, frame: &mut [f32]) -> Result<(), PreprocessError> {
         GlowFlattener::apply(self, frame).map(|_| ())
+    }
+
+    fn apply_window(&mut self, win: Window, patch: &mut [f32]) -> Result<(), PreprocessError> {
+        GlowFlattener::apply_window(self, win.y0, win.x0, win.height, win.width, patch)
     }
 }
 
@@ -259,10 +281,10 @@ impl LinearFilter for IdentityFilter {
     fn dims(&self) -> Dims {
         self.0
     }
-    fn reach_px(&self) -> f32 {
-        0.0
-    }
     fn apply(&mut self, _: &mut [f32]) -> Result<(), PreprocessError> {
+        Ok(())
+    }
+    fn apply_window(&mut self, _: Window, _: &mut [f32]) -> Result<(), PreprocessError> {
         Ok(())
     }
 }
@@ -555,14 +577,21 @@ impl LibraryBuilder {
         lap.lap(&mut t.ms[part::PREP]);
         t.count(count::CELLS, n as u64);
         t.count(count::FILTERED, done.iter().filter(|&&d| !d).count() as u64);
-        // Filter the support-limited footprints, many per pass when they are
-        // further apart than the filter's reach.
-        let reach = filter.reach_px();
-        // A footprint with a skirt is its support values plus the skirt
-        // field, which reaches past the support disk.
-        let fields: Vec<Vec<(u32, f32)>> = (0..n)
-            .map(|i| match geom {
-                Some((b, _)) if !done[i] => skirt_field(
+        // Filter every changed footprint alone, on the window of the frame
+        // that holds its support, its skirt field and its moat blocks: its
+        // column and moat are then a function of the footprint only,
+        // whatever else this build filters. (The flattener's low-pass has
+        // no reach beyond which footprints could share a canvas: see
+        // tools/cala-eval/results/2026-11-29-flatten-tail.md.)
+        t.count(count::PASSES, done.iter().filter(|&&d| !d).count() as u64);
+        let w = dims.width;
+        let mut img: Vec<f32> = Vec::new();
+        let mut src: Vec<f32> = Vec::new();
+        for i in (0..n).filter(|&i| !done[i]) {
+            // A footprint with a skirt is its support values plus the skirt
+            // field, which reaches past the support disk.
+            let field = match geom {
+                Some((b, _)) => skirt_field(
                     &pix[col_start[i]..col_start[i + 1]],
                     &raw[col_start[i]..col_start[i + 1]],
                     &self.skirts[i],
@@ -570,104 +599,105 @@ impl LibraryBuilder {
                     dims,
                     &fov,
                 ),
-                _ => Vec::new(),
-            })
-            .collect();
-        let extent: Vec<f32> = (0..n)
-            .map(|i| match geom {
-                Some((b, _)) => skirt_radius(centers[i], radii[i], &self.skirts[i], b, dims),
-                None => radii[i],
-            })
-            .collect();
-        let mut canvases: Vec<Vec<usize>> = Vec::new();
-        for i in (0..n).filter(|&i| !done[i]) {
-            let fits = |members: &Vec<usize>| {
-                members.iter().all(|&j| {
-                    let (dy, dx) = (centers[i].0 - centers[j].0, centers[i].1 - centers[j].1);
-                    let need = reach + extent[i] + extent[j] + 2.0;
-                    dy * dy + dx * dx >= need * need
-                })
+                None => Vec::new(),
             };
-            match canvases.iter_mut().find(|m| fits(m)) {
-                Some(m) => m.push(i),
-                None => canvases.push(vec![i]),
+            let (mut y0, mut y1, mut x0, mut x1) = (dims.height, 0usize, dims.width, 0usize);
+            let mut cover = |ya: usize, yb: usize, xa: usize, xb: usize| {
+                y0 = y0.min(ya);
+                y1 = y1.max(yb);
+                x0 = x0.min(xa);
+                x1 = x1.max(xb);
+            };
+            for &q in pix[col_start[i]..col_start[i + 1]]
+                .iter()
+                .chain(field.iter().map(|(g, _)| g))
+            {
+                let (y, x) = (q as usize / w, q as usize % w);
+                cover(y, y + 1, x, x + 1);
             }
-        }
-        t.count(count::PASSES, canvases.len() as u64);
-        let mut img = vec![0.0f32; n_px];
-        let mut src = vec![0.0f32; n_px];
-        let w = dims.width;
-        for members in &canvases {
-            for &i in members {
+            if let Some((b, _)) = geom {
+                let gw = dims.width.div_ceil(b);
+                for &q in &low_blk[low_start[i]..low_start[i + 1]] {
+                    let (by, bx) = (q as usize / gw, q as usize % gw);
+                    cover(
+                        by * b,
+                        ((by + 1) * b).min(dims.height),
+                        bx * b,
+                        ((bx + 1) * b).min(dims.width),
+                    );
+                }
+            }
+            if y1 <= y0 || x1 <= x0 {
+                // No pixel in its disk: `finish_from` reports it.
+                continue;
+            }
+            let win = Window {
+                y0,
+                x0,
+                height: y1 - y0,
+                width: x1 - x0,
+            };
+            let at = |q: usize| (q / w - win.y0) * win.width + (q % w - win.x0);
+            src.clear();
+            src.resize(win.height * win.width, 0.0);
+            for k in col_start[i]..col_start[i + 1] {
+                src[at(pix[k] as usize)] = raw[k];
+            }
+            for &(g, u) in &field {
+                src[at(g as usize)] = u;
+            }
+            img.clear();
+            img.extend_from_slice(&src);
+            filter.apply_window(win, &mut img)?;
+            if field.is_empty() {
                 for k in col_start[i]..col_start[i + 1] {
-                    img[pix[k] as usize] = raw[k];
-                    src[pix[k] as usize] = raw[k];
+                    val[k] = img[at(pix[k] as usize)];
                 }
-                for &(g, u) in &fields[i] {
-                    img[g as usize] = u;
-                    src[g as usize] = u;
+            } else {
+                // `raw − L f` (the skirt itself is added below).
+                for k in col_start[i]..col_start[i + 1] {
+                    let q = at(pix[k] as usize);
+                    val[k] = raw[k] - (src[q] - img[q]);
                 }
             }
-            filter.apply(&mut img)?;
-            for &i in members {
-                if fields[i].is_empty() {
-                    for k in col_start[i]..col_start[i + 1] {
-                        val[k] = img[pix[k] as usize];
-                    }
-                } else {
-                    // `raw − L f` (the skirt itself is added below).
-                    for k in col_start[i]..col_start[i + 1] {
-                        let q = pix[k] as usize;
-                        val[k] = raw[k] - (src[q] - img[q]);
-                    }
-                }
-                // Moat: block means of the low-pass `a − H a` (FOV only).
-                if let Some((b, _)) = geom {
-                    let gw = dims.width.div_ceil(b);
-                    for k in low_start[i]..low_start[i + 1] {
-                        let (by, bx) = (low_blk[k] as usize / gw, low_blk[k] as usize % gw);
-                        let (mut s, mut m) = (0.0f64, 0usize);
-                        for y in by * b..((by + 1) * b).min(dims.height) {
-                            for x in bx * b..((bx + 1) * b).min(dims.width) {
-                                let q = y * w + x;
-                                if fov[q] != 0 {
-                                    s += f64::from(src[q] - img[q]);
-                                    m += 1;
-                                }
+            // Moat: block means of the low-pass `a − H a` (FOV only).
+            if let Some((b, _)) = geom {
+                let gw = dims.width.div_ceil(b);
+                for k in low_start[i]..low_start[i + 1] {
+                    let (by, bx) = (low_blk[k] as usize / gw, low_blk[k] as usize % gw);
+                    let (mut s, mut m) = (0.0f64, 0usize);
+                    for y in by * b..((by + 1) * b).min(dims.height) {
+                        for x in bx * b..((bx + 1) * b).min(dims.width) {
+                            let g = y * w + x;
+                            if fov[g] != 0 {
+                                let q = at(g);
+                                s += f64::from(src[q] - img[q]);
+                                m += 1;
                             }
                         }
-                        low_val[k] = if m > 0 { (s / m as f64) as f32 } else { 0.0 };
                     }
-                    let (sa, sz) = (skirt_start[i], skirt_start[i + 1]);
-                    if sz > sa {
-                        let skirt: Vec<(u32, f32)> = skirt_blk[sa..sz]
-                            .iter()
-                            .copied()
-                            .zip(skirt_val[sa..sz].iter().copied())
-                            .collect();
-                        let (ca, cz) = (col_start[i], col_start[i + 1]);
-                        let (la, lz) = (low_start[i], low_start[i + 1]);
-                        apply_skirt(
-                            &pix[ca..cz],
-                            &raw[ca..cz],
-                            &mut val[ca..cz],
-                            &low_blk[la..lz],
-                            &mut low_val[la..lz],
-                            &skirt,
-                            b,
-                            dims,
-                            &fov,
-                        );
-                    }
+                    low_val[k] = if m > 0 { (s / m as f64) as f32 } else { 0.0 };
                 }
-            }
-            img.iter_mut().for_each(|v| *v = 0.0);
-            for &i in members {
-                for k in col_start[i]..col_start[i + 1] {
-                    src[pix[k] as usize] = 0.0;
-                }
-                for &(g, _) in &fields[i] {
-                    src[g as usize] = 0.0;
+                let (sa, sz) = (skirt_start[i], skirt_start[i + 1]);
+                if sz > sa {
+                    let skirt: Vec<(u32, f32)> = skirt_blk[sa..sz]
+                        .iter()
+                        .copied()
+                        .zip(skirt_val[sa..sz].iter().copied())
+                        .collect();
+                    let (ca, cz) = (col_start[i], col_start[i + 1]);
+                    let (la, lz) = (low_start[i], low_start[i + 1]);
+                    apply_skirt(
+                        &pix[ca..cz],
+                        &raw[ca..cz],
+                        &mut val[ca..cz],
+                        &low_blk[la..lz],
+                        &mut low_val[la..lz],
+                        &skirt,
+                        b,
+                        dims,
+                        &fov,
+                    );
                 }
             }
         }
