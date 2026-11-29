@@ -44,6 +44,7 @@ export interface SetupSettingsProps {
 
 const FIELDS = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f]));
 
+/** The settings of the setup page, as one card per section. */
 export function SetupSettings(props: SetupSettingsProps): JSX.Element {
   /** How many values of each section are not at their default. */
   const changed = createMemo(() => {

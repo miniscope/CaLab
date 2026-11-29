@@ -97,6 +97,9 @@ export function stageText(st: SessionStatus, stage: 'discover' | 'extract'): str
   return STATE_TEXT[st[stage]];
 }
 
+/** Titles of the params fields, by pointer, for the reason Run is held. */
+const FIELD_TITLES = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f.title]));
+
 /**
  * The setup page (`docs/projects.md`): every project opens here, a single recording or a live
  * stream as a project of one session. The data as a picture and facts, the sessions with their
@@ -105,7 +108,6 @@ export function stageText(st: SessionStatus, stage: 'discover' | 'extract'): str
  * beside it, while the setup cannot start (`runHold`). Run opens the run page, which starts at
  * once.
  */
-const FIELD_TITLES = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f.title]));
 
 export function ProjectView(props: ProjectViewProps): JSX.Element {
   const p = () => props.project;

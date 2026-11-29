@@ -72,7 +72,11 @@ describe('stagePreview', () => {
     expect(stageWords({ finalSettle: true, extract: true, live: false })).toBe(
       'Discover → Final settle → Extract',
     );
-    expect(stageWords({ finalSettle: true, extract: false, live: true })).toBe('Discover only');
+    expect(stageWords({ finalSettle: false, extract: false, live: false })).toBe('Discover only');
+    // A live stream's Extract is its source's to decide: not shown as planned.
+    const live = { finalSettle: true, extract: true, live: true };
+    expect(stagePreview(live).map((x) => x.state)).toEqual(['waiting', 'off', 'off']);
+    expect(stageWords(live)).toBe('Discover, live');
   });
 });
 

@@ -1,4 +1,13 @@
-import { createMemo, createSignal, For, onCleanup, Show, type JSX } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  on,
+  onCleanup,
+  Show,
+  type JSX,
+} from 'solid-js';
 import {
   blockTitle,
   checkField,
@@ -327,6 +336,8 @@ function NumberInput(props: { form: ParamFormProps; field: ParamField; id: strin
   onCleanup(() => {
     if (error() !== null) p.onInvalid?.(f.pointer, null);
   });
+  // A value set from elsewhere (a preset, a loaded file, a reset) replaces the rejected text.
+  createEffect(on(shown, () => setError(null), { defer: true }));
   const commit = (text: string) => {
     const t = text.trim();
     if (t === '') {

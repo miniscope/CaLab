@@ -51,6 +51,7 @@ function showField(pointer: string): void {
 
 const plural = (n: number, word: string) => `${word}${n === 1 ? '' : 's'}`;
 
+/** The run bar of the setup page: what will run, why it is held, and Run or Run plan. */
 export function SetupRunBar(props: SetupRunBarProps): JSX.Element {
   const s = () => props.pipeline;
   const on = () => stagePreview(props.stages).filter((x) => x.state !== 'off');
@@ -109,13 +110,16 @@ export function SetupRunBar(props: SetupRunBarProps): JSX.Element {
               )}
             </For>
             <Show when={on().length === 1}>
-              <span class="cala-muted">only</span>
+              <span class="cala-muted">{props.stages.live ? 'live' : 'only'}</span>
             </Show>
           </span>
           <span class="cala-runbar__fact cala-runbar__fact--extra">
             Speed <b>{speed()}</b>
           </span>
-          <span class="cala-runbar__fact cala-runbar__fact--extra">
+          <span
+            class="cala-runbar__fact cala-runbar__fact--extra"
+            hidden={props.scope.widths.length > 1}
+          >
             Footprint <b>{Math.round(footprint().px * 10) / 10} px</b>
             {footprint().source === 'default' ? ' (default)' : ''}
           </span>

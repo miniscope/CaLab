@@ -274,6 +274,7 @@ export function FootprintGauge(props: {
           <>
             <b>{num('/scales/cell_body_diameter_um')} µm</b> body × <b>{num(SPREAD)}</b> spread ÷{' '}
             <b>{d().umPerPx!.toPrecision(3)} µm/px</b>
+            {d().binningPending ? ' (binning 1 until a recording gives the frame width)' : ''}
           </>
         ) : d().source === 'px' ? (
           'Set in pixels (Advanced)'

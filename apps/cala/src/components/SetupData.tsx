@@ -36,6 +36,7 @@ function shared<T>(xs: T[]): T | null {
   return xs.length > 0 && xs.every((x) => x === xs[0]) ? xs[0] : null;
 }
 
+/** The Data card of the setup page: the first frame and the facts of what is open. */
 export function SetupData(props: SetupDataProps): JSX.Element {
   const infos = createMemo(() =>
     props.sessions.map((s) => s.info).filter((i): i is FrameSourceInfo => i !== null),
@@ -157,7 +158,9 @@ export function SetupData(props: SetupDataProps): JSX.Element {
           <FactTile
             label="Length"
             value={allRead() && seconds() !== null ? fmtClock(seconds()!) : undefined}
-            note={allRead() && seconds() === null ? 'needs a frame rate' : 'of recording'}
+            note={
+              !allRead() ? undefined : seconds() === null ? 'needs a frame rate' : 'of recording'
+            }
             testid="fact-length"
           />
           <FactTile
