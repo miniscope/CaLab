@@ -10,14 +10,14 @@ Raw runs and scripts: `~/Projects/cala-data/runs/um-prs/pr34/` (`scripts/gate4.s
 
 ## What converts, and what it is at other pixel sizes
 
-| Length | µm | V4, 1.6 µm/px | V3, 1.0 µm/px | V4 2 × 2 binned, 3.2 µm/px |
-| --- | --- | --- | --- | --- |
-| Non-rigid patch outlier (`NonRigidConfig::outlier_px`) | 1.6 | 1 px | 1.6 px | 0.5 px |
-| Motion template drift search (`MotionConfig::drift_search`) | 6.4 | 4 px | 6.4 px | 2 px |
-| Motion and session DoG low cut (`dog_sigma_large`) | 24 | 15 px | 24 px | 7.5 px |
-| Session translation search (`SessionAlignConfig::max_shift`) | 64 | 40 px | 64 px | 20 px |
-| Held-out placebo-pool tile (`HeldOutConfig::tile_px`, rounded) | 204.8 | 128 px | 205 px | 64 px |
-| Session translation left to the corrector (`min_translation_px`) | 2/3 of the corrector's rigid search | 10 px | 10 px | 10 px |
+| Length                                                           | µm                                  | V4, 1.6 µm/px | V3, 1.0 µm/px | V4 2 × 2 binned, 3.2 µm/px |
+| ---------------------------------------------------------------- | ----------------------------------- | ------------- | ------------- | -------------------------- |
+| Non-rigid patch outlier (`NonRigidConfig::outlier_px`)           | 1.6                                 | 1 px          | 1.6 px        | 0.5 px                     |
+| Motion template drift search (`MotionConfig::drift_search`)      | 6.4                                 | 4 px          | 6.4 px        | 2 px                       |
+| Motion and session DoG low cut (`dog_sigma_large`)               | 24                                  | 15 px         | 24 px         | 7.5 px                     |
+| Session translation search (`SessionAlignConfig::max_shift`)     | 64                                  | 40 px         | 64 px         | 20 px                      |
+| Held-out placebo-pool tile (`HeldOutConfig::tile_px`, rounded)   | 204.8                               | 128 px        | 205 px        | 64 px                      |
+| Session translation left to the corrector (`min_translation_px`) | 2/3 of the corrector's rigid search | 10 px         | 10 px         | 10 px                      |
 
 - `min_translation_px` is derived from the corrector's rigid search (`motion.max_shift_px`), not from a µm constant:
   a session translation the session step leaves alone must be one the corrector can find. As a 16 µm constant it
