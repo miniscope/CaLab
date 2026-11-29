@@ -5,6 +5,8 @@ import { followsMotion, sortRows, verdict, type CellQcRow, type SortKey } from '
 import {
   filterRows,
   metricText,
+  DISCOVER_NOTE,
+  PROVISIONAL_NOTE,
   QC_STATUS_LABEL,
   qcCounts,
   qcMedian,
@@ -16,7 +18,7 @@ import {
   type QcMetricKey,
   type QcStatus,
 } from '../lib/qc-view.ts';
-import { QC_STATUS_COLOR, QcDot } from './QcDot.tsx';
+import { qcStatusColor, QcDot } from './QcDot.tsx';
 import { QcBarKey } from './QcBarKey.tsx';
 import { STILL_MOVING_HELP, STILL_MOVING_SCALE } from '../lib/settle.ts';
 
@@ -181,6 +183,7 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
   });
 
   const counts = createMemo(() => qcCounts(qc()?.rows ?? []));
+  const provisional = () => props.cells.qcBasis() === 'provisional';
 
   function sortBy(s: SortKey | 'moving', desc?: boolean): void {
     if (key() === s) setDir((d) => (d === 1 ? -1 : 1));
@@ -218,7 +221,12 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
   const cell = (c: Column, r: CellQcRow): JSX.Element => {
     switch (c.key) {
       case 'reason':
-        return <span class="cala-muted">{qcReason(r)}</span>;
+        return (
+          <span class="cala-muted">
+            {qcReason(r)}
+            {provisional() && !r.pass && qcReason(r) ? ' · provisional' : ''}
+          </span>
+        );
       case 'maxNeighbourR':
         return (
           <>
@@ -290,12 +298,22 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
               id: s,
               label: QC_STATUS_LABEL[s],
               value: counts()[s],
-              color: QC_STATUS_COLOR[s],
+              color: qcStatusColor(s, provisional()),
             }))}
             active={filter() === 'all' ? undefined : filter()}
             onPartClick={(id) => pick(id as QcStatus)}
             testid="qc-summary-bar"
           />
+          <Show when={provisional()}>
+            <span class="cala-muted" data-testid="qc-provisional-note">
+              Provisional: {PROVISIONAL_NOTE}
+            </span>
+          </Show>
+          <Show when={props.cells.qcBasis() === 'discover'}>
+            <span class="cala-muted" data-testid="qc-discover-note">
+              {DISCOVER_NOTE}
+            </span>
+          </Show>
           <div class="cala-qc-summary__row" role="group" aria-label="Show cells">
             <button
               type="button"
@@ -315,8 +333,10 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
                   onClick={() => pick(s)}
                   data-testid={`qc-filter-${s}`}
                 >
-                  <QcDot status={s} />
-                  {QC_STATUS_LABEL[s]} <span class="num">{counts()[s]}</span>
+                  <QcDot status={s} provisional={provisional()} />
+                  {QC_STATUS_LABEL[s]}
+                  {s === 'fail' && provisional() ? ' (provisional)' : ''}{' '}
+                  <span class="num">{counts()[s]}</span>
                 </button>
               )}
             </For>
@@ -379,12 +399,17 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
                 <tr
                   classList={{ 'cala-qc-row--selected': props.cells.selected() === r().id }}
                   onClick={() => props.cells.select(r().id)}
-                  title={verdict(r()).label}
+                  title={verdict(r(), provisional()).label}
                   data-testid="qc-row"
                   data-status={qcStatus(r())}
                 >
                   <td class="cala-qc-table__id">
-                    <QcDot status={qcStatus(r())} title={verdict(r()).label} />#{r().id}
+                    <QcDot
+                      status={qcStatus(r())}
+                      title={verdict(r(), provisional()).label}
+                      provisional={provisional()}
+                    />
+                    #{r().id}
                   </td>
                   <td class="num">
                     <div class="cala-qc-table__snr">

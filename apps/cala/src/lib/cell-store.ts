@@ -17,6 +17,7 @@ import type { StageTimings } from './pipeline-types.ts';
 import { FootprintHistory } from './footprint-history.ts';
 import { stillMovingMap } from './settle.ts';
 import { LiveSpanQc, type LiveQcContext } from './live-qc.ts';
+import type { QcBasis } from './qc-view.ts';
 import { TraceHistory } from './trace-history.ts';
 import type { RunHistory } from './run-history.ts';
 import {
@@ -183,6 +184,8 @@ export function createCellStore(
   const [tick, setTick] = createSignal(0);
   const [error, setError] = createSignal<string | null>(null);
   const [qc, setQc] = createSignal<QcSnapshot | null>(null);
+  // Where the QC verdicts come from (set by the app; display only).
+  const [qcBasis, setQcBasis] = createSignal<QcBasis>('provisional');
   /** Established (true) or on probation (false), by cell id. */
   const [established, setEstablished] = createSignal<Map<number, boolean>>(new Map());
   /** "Still moving" hint by cell id, in multiples of the cell's split-half noise (information only). */
@@ -468,6 +471,9 @@ export function createCellStore(
     timing: () => timing,
     /** Newest QC snapshot (null until the fast loop has cells and a snapshot). */
     qc,
+    /** Provisional (live, before Extract's QC), from Extract, or Discover's own final QC. */
+    qcBasis,
+    setQcBasis,
     /**
      * Replace the QC snapshot with the QC of the traces of Extract (`extract-qc.ts`, whole recording): Extract runs
      * no monitor, so without it the last minute of Discover would stay on show.

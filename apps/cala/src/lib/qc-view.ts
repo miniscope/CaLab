@@ -29,6 +29,39 @@ export function qcStatus(row: CellQcRow | undefined): QcStatus {
   return row.pass ? 'pass' : 'fail';
 }
 
+/**
+ * Where the QC verdicts come from. `provisional`: the live/Discover statistics of the session so far, while
+ * Extract's QC has yet to land (they read low and a few late-born cells fail that pass later). `extract`:
+ * Extract's QC of the whole recording. `discover`: a run with no Extract (a Discover-only recording, a live
+ * stream) that has ended; Discover's traces are all it will have, so its QC is final.
+ */
+export type QcBasis = 'provisional' | 'extract' | 'discover';
+
+export interface QcBasisInput {
+  /** Extract's QC for the current session has replaced the live snapshot. */
+  extractQcLanded: boolean;
+  /** The run will have an Extract (a recording with the Extract stage on); false for Discover-only and live. */
+  extractExpected: boolean;
+  /** The Discover/live run has ended. */
+  ended: boolean;
+}
+
+/** Basis of the QC on show; display only, the data never changes. */
+export function qcBasis(s: QcBasisInput): QcBasis {
+  if (s.extractQcLanded) return 'extract';
+  if (!s.extractExpected && s.ended) return 'discover';
+  return 'provisional';
+}
+
+/** True while `landedFor` (the Extract result whose QC landed) is the session's current Extract result. */
+export function extractQcLanded(landedFor: object | null, current: object | null): boolean {
+  return current !== null && landedFor === current;
+}
+
+export const PROVISIONAL_NOTE = 'Live estimate from the session so far; final after Extract.';
+export const PROVISIONAL_TITLE = 'provisional';
+export const DISCOVER_NOTE = 'From Discover traces; this run has no Extract.';
+
 /** Label of each status, as the summary and the status marks spell it. */
 export const QC_STATUS_LABEL: Record<QcStatus, string> = {
   pass: 'pass',
