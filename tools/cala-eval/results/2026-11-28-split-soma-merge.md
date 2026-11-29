@@ -55,7 +55,27 @@ sessions, so no Minian agreement is reported.
 
 ## Final settle scope arms (14 sims)
 
-FULL_TABLE
+Paired d = arm - refine over the 10 v3 sims (static and motion s5-s9), mean [95 % CI]; the refine means are
+in the header. Settle time is qc_eval's native Final settle wall time (refine 120.8 s); the settle runs on a fixed
+work budget, so its work moves little.
+
+| arm | matched (725.2) | matched, motion | false (20.4) | dup of matched (14.4) | blends (50.2) | settle s | settle work |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| refine-merge | -3.39 % [-3.78, -3.00] | -3.18 % [-3.85, -2.51] | -10.0 [-16.1, -3.9] | -9.5 [-15.6, -3.4] | +13.3 [+9.4, +17.2] | -1.1 [-5.3, +3.1] | -1.5 % |
+| refine-prune | -0.15 % [-0.26, -0.04] | -0.14 % [-0.31, +0.04] | -0.5 [-1.1, +0.1] | -0.1 [-0.7, +0.5] | -0.2 [-1.0, +0.6] | +4.9 [+1.6, +8.1] | -0.2 % |
+| all | +0.52 % [+0.06, +0.97] | +0.38 % [-0.59, +1.35] | +4.1 [+2.3, +5.9] | -2.0 [-4.4, +0.4] | -4.2 [-7.8, -0.6] | -9.3 [-15.3, -3.3] | -7.4 % |
+
+Against the rule:
+
+- `refine-merge` fails rule 1: matched -3.4 %, about 25 cells per sim. It removes duplicates (-9.5) but merges more
+  real close pairs into blends (+13.3).
+- `refine-prune` passes rules 1 and 3. Its effect on duplicates is nil (-0.1), so under the rule it stays off by
+  default.
+- `all` (adds and splits too) gains matched cells (+0.5 %) and blends fall, but false cells rise (+4.1), so rule 2
+  fails. It is worth a follow-up: its extra cells need sorting into re-found real cells and new false ones. The app
+  path for `all` has not been exercised.
+- Per-sim tables (also by kind) are in `runs/split-soma/summary-v3.md`. The pairs sims (s5-s8) were still queued
+  behind other agents' jobs on the shared heavy-job lock when this note was written.
 
 ## Why merges in the Final settle hurt (merge log, refine-merge, v3 static_s5 + motion_s5)
 
