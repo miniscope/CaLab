@@ -4079,24 +4079,18 @@ fn runs_dot_matches_the_serial_sum() {
     }
 }
 
-/// The support-growth margins follow d: at d = 10 they are the 2 px growth
-/// and 4 px zone guard of a 10 px cell, and at every d the zone guard holds
-/// one whole-pixel growth with as much again to spare.
+/// The cluster reach and zone guard follow d while the refinement disk stays
+/// a fixed number of px; the guard strictly exceeds both at every d.
 #[test]
-fn support_growth_margins_follow_the_diameter() {
-    use super::scales::{refine_growth_px, refine_growth_whole_px, zone_guard_px};
-    for (d, growth, whole, guard) in [(5.0f32, 1.0f32, 1, 2), (10.0, 2.0, 2, 4), (16.0, 3.2, 4, 8)]
-    {
-        assert_eq!(refine_growth_px(d), growth, "growth at d = {d}");
-        assert_eq!(refine_growth_whole_px(d), whole, "whole growth at d = {d}");
+fn zone_margins_follow_the_diameter() {
+    use super::scales::{cluster_reach_px, zone_guard_px, REFINE_DISK_GROWTH_PX};
+    for (d, reach, guard) in [(2.0f32, 1, 4), (5.0, 1, 4), (10.0, 2, 4), (16.0, 4, 8)] {
+        assert_eq!(cluster_reach_px(d), reach, "reach at d = {d}");
         assert_eq!(zone_guard_px(d), guard, "guard at d = {d}");
     }
     for i in 0..=980 {
         let d = 2.0 + 0.1 * i as f32;
-        assert!(
-            refine_growth_whole_px(d) as f32 >= refine_growth_px(d),
-            "d = {d}"
-        );
-        assert!(zone_guard_px(d) > refine_growth_whole_px(d), "d = {d}");
+        assert!(zone_guard_px(d) as f32 > REFINE_DISK_GROWTH_PX, "d = {d}");
+        assert!(zone_guard_px(d) > cluster_reach_px(d), "d = {d}");
     }
 }

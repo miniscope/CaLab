@@ -1,9 +1,16 @@
-# Support-growth margins follow the cell diameter (µm audit PR 2)
+# Zone guard and cluster reach follow the cell diameter (µm audit PR 2)
 
 28 Nov 2026. Audit rows D12–D14 of `~/Projects/cala-data/runs/params-audit/UM-AUDIT.md` (PR 2 of its split). Raw
 runs, logs, params files and scripts: `~/Projects/cala-data/runs/um-prs/`.
 
 The rules below were written and committed before any scored run.
+
+## Outcome
+
+**Adopted (PI): the cluster-store reach (⌈0.2 d⌉) and the zone guard (2⌈0.2 d⌉, at least 4 px so it exceeds the
+2 px disk growth at every d) follow d; the refinement disk keeps its fixed +2 px growth.** The first measured
+version scaled all three and failed rule 3 at d = 16; the ablation below showed the disk carries the whole loss.
+The sections down to "Reproduce" describe that first, all-scaled version and its verdict as measured.
 
 ## What changes
 
@@ -128,3 +135,19 @@ The ablation is bit-identical to the fixed arm on every seed (per-seed
 R8/cells match), so at d = 16 the guard and reach changes have no effect on
 the result. The whole recall loss comes from the refinement disk radius
 (+0.2 d = 3.2 px instead of +2 px).
+
+## Adopted configuration: verification
+
+The refinement disk is the fixed constant `REFINE_DISK_GROWTH_PX` = 2 px; the cluster reach is ⌈0.2 d⌉ and the zone
+guard is 2·max(⌈0.2 d⌉, 2), so the guard exceeds both the disk growth and the reach at every d (at d ≤ 10 it is the
+4 px of the fixed-px arm; at d = 16 it is 8). Seed 5, shipped app arm, 9,600 frames (`run1fin.sh`, label `fin*`):
+
+| run                    | compared with              | result                                     |
+| ---------------------- | -------------------------- | ------------------------------------------ |
+| size16_static s5, d=16 | ablation arm (`abl16`)     | all 13 output files byte-identical         |
+| v3_static s5, d=10     | fixed-px arm (`fixed10`)   | all 13 output files byte-identical         |
+| size6_static s5, d=5   | fixed-px arm (`fixed5`)    | all 13 output files byte-identical         |
+| size6_static s5, d=5   | all-scaled arm (`scaled5`) | differs (guard 4 px here, 2 px in scaled5) |
+
+So the adopted configuration reproduces the ablation at d = 16 (recall and precision equal to the fixed-px arm,
+R8 0.881, P8 0.935 on seeds 5-9) and is neutral at d = 10 and, on seed 5, at d = 5.

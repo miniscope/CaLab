@@ -65,12 +65,14 @@ pub(super) fn noise_corr_scale_px(d: f32) -> f32 {
     (0.25 * d).max(1.0)
 }
 
-/// How far a refinement may widen a support's radius, in d: a footprint is
-/// re-estimated on a disk this much wider than its support. The zone guard
-/// ([`zone_guard_px`]) and the cluster-store reach ([`refine_growth_whole_px`])
-/// are defined from it, so a visit's zone always holds what its
-/// refinements can create.
-pub(super) const REFINE_GROWTH_PER_D: f64 = 0.2;
+/// How far a refinement widens a support's radius, px. The refinement disk
+/// is a fixed number of px, not a multiple of d: scaling it with d lost
+/// recall at d = 16. See tools/cala-eval/results/2026-11-28-margins-follow-d.md.
+pub(super) const REFINE_DISK_GROWTH_PX: f32 = 2.0;
+
+/// Cluster-store reach in d: a refined centre can move this far (in d) before
+/// the visit gets to its cluster.
+const REACH_PER_D: f64 = 0.2;
 
 /// `x` px on a 1e-6 px grid (the grid of `params::resolve::PixelScale::px`),
 /// so float rounding never moves a whole-pixel length across an integer
@@ -79,21 +81,16 @@ fn snap_px(x: f64) -> f64 {
     (x * 1e6).round() / 1e6
 }
 
-/// The refinement growth at cell diameter `d`, px.
-pub(super) fn refine_growth_px(d: f32) -> f32 {
-    snap_px(REFINE_GROWTH_PER_D * f64::from(d)) as f32
-}
-
-/// The refinement growth at cell diameter `d`, rounded up to whole px: how
-/// far a refined cell's bounding box, or its centre, can move past what a
-/// visit copied.
-pub(super) fn refine_growth_whole_px(d: f32) -> usize {
-    snap_px(REFINE_GROWTH_PER_D * f64::from(d)).ceil() as usize
+/// How far, in whole px, a cluster's store is shipped beyond a tile's
+/// rectangle at cell diameter `d`: 0.2 d rounded up.
+pub(super) fn cluster_reach_px(d: f32) -> usize {
+    snap_px(REACH_PER_D * f64::from(d)).ceil() as usize
 }
 
 /// Extra whole px around a visit's copied cells in its zone, at cell
-/// diameter `d`: twice the whole-pixel refinement growth, so the zone covers
-/// one growth with as much again to spare, at every `d`.
+/// diameter `d`: twice the larger of the cluster reach and the refinement
+/// disk growth, so the zone always holds what a refinement can create, with
+/// as much again to spare. Strictly exceeds both at every `d`.
 pub(super) fn zone_guard_px(d: f32) -> usize {
-    2 * refine_growth_whole_px(d)
+    2 * cluster_reach_px(d).max(REFINE_DISK_GROWTH_PX.ceil() as usize)
 }

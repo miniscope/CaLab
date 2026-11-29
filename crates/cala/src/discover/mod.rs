@@ -84,8 +84,8 @@
 //!   supports, from the residual plus both cells' fitted signal). The merge
 //!   is accepted unless keeping them separate beats it on held-out frames by
 //!   the same margin an add needs, so add and merge share one test.
-//! * **Refine.** Each cell's footprint is re-estimated on a disk 0.2 cell
-//!   diameters (`scales::REFINE_GROWTH_PER_D`) wider than its support, from
+//! * **Refine.** Each cell's footprint is re-estimated on a disk
+//!   `scales::REFINE_DISK_GROWTH_PX` (2 px) wider than its support, from
 //!   the residual plus its own signal over the fitting frames where its
 //!   trace is above 2 σ (activity-gated), and kept if held-out χ² improves.
 //!

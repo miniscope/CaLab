@@ -20,9 +20,9 @@
 //! owner hands out a tile only when its zone overlaps no zone in flight, so
 //! two concurrent visits never read or edit the same cell, and every cell a
 //! visit creates lies inside its zone (adds and splits inside the patch,
-//! merges inside the union of two copied cells, refinements one growth
-//! (0.2 d, `scales::REFINE_GROWTH_PER_D`) beyond a copied support; the
-//! zone's guard is twice that growth, rounded up to whole px). This is checkerboard
+//! merges inside the union of two copied cells, refinements
+//! `scales::REFINE_DISK_GROWTH_PX` beyond a copied support; the zone's guard,
+//! `scales::zone_guard_px`, exceeds that and the cluster reach). This is checkerboard
 //! scheduling decided at run time: neighbouring tiles never run together,
 //! tiles about three apart can. The owner's own edits while a visit is out
 //! are the trimming decisions of `prune`; a cell copied into a job in

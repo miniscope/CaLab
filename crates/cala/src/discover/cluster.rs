@@ -2556,11 +2556,11 @@ impl SlowLoop {
         }
         let core = self.tiles[ti].core;
         // The visit replays a cluster only when every member is within the
-        // tile's rectangle; ship the store when they are within one
-        // refinement growth of it (a centre may move that far before the
-        // visit gets to the cluster).
-        let growth = super::scales::refine_growth_whole_px(self.cfg.cell_diameter_px);
-        let reach = super::shard::grow(self.tiles[ti].rect, growth, self.dims);
+        // tile's rectangle; ship the store when they are within the cluster
+        // reach of it (a centre may move that far before the visit gets to
+        // the cluster).
+        let reach_px = super::scales::cluster_reach_px(self.cfg.cell_diameter_px);
+        let reach = super::shard::grow(self.tiles[ti].rect, reach_px, self.dims);
         let mut seen: Vec<usize> = Vec::new();
         for id in cell_ids {
             if let Some(&ci) = self.cluster_of.get(id) {
