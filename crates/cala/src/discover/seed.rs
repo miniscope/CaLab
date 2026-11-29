@@ -29,10 +29,14 @@
 //! # The same library, rebuilt
 //!
 //! Placed at the identity, the cells give back the past run's final library
-//! bit for bit when the calibration (FOV mask, noise map) is the same: the
-//! library builder takes the same support disks, values and skirts in the
-//! same order ([`SlowLoop::seed_placed`] builds its cells from that
-//! library). `qc_eval --apply-self-check` checks this on a whole run.
+//! when the calibration (FOV mask, noise map) is the same: the library
+//! builder takes the same support disks, values and skirts in the same order
+//! ([`SlowLoop::seed_placed`] builds its cells from that library). Supports,
+//! unfiltered values and skirts come back bit for bit; the filtered columns
+//! and moats agree within [`REBUILD_TOLERANCE`], because the builder packs
+//! several footprints per filter canvas and a rebuild packs them differently
+//! from Discover's incremental publishes ([`check_rebuild`]).
+//! `qc_eval --apply-self-check` checks this on a whole run.
 
 use super::local::{Cell, Rect};
 use super::SlowLoop;
@@ -319,9 +323,9 @@ impl AlignMethod {
 
 /// How far the fit's correlation must rise above the chance level (the same
 /// search on the moving image mirrored) to be used. On a frame too small or
-/// too plain to register, the best shift is only as good as chance (a 96 px
-/// synthetic recording against itself: 0.555 vs 0.554, a spurious 24 px
-/// shift); a clear fit of the same session stands far above it.
+/// too plain to register, the best shift scores only as well as chance and
+/// is spurious; a clear fit of the same tissue stands far above it. See
+/// tools/cala-eval/results/2026-11-28-seeding.md for the measured margins.
 pub const ALIGN_MARGIN: f32 = 0.1;
 
 /// Register the new run's mean image `moving` onto the past run's
@@ -718,7 +722,10 @@ pub fn check_rebuild(source: &Library, rebuilt: &Library) -> RebuildCheck {
             ("moat blocks", a_l.0 == b_l.0),
         ];
         if let Some((part, _)) = exact.iter().find(|p| !p.1) {
-            fail(format!("slot {s} (id {}): {part}", source.ids()[s]), &mut out);
+            fail(
+                format!("slot {s} (id {}): {part}", source.ids()[s]),
+                &mut out,
+            );
         }
         let scale = a_un
             .1

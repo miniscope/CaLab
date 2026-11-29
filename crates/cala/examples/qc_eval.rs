@@ -5288,11 +5288,10 @@ fn main() {
         if let Some(o) = oracle.as_mut() {
             let (n, k) = (o.n_frames, first_frame as usize);
             assert!(k < n, "--first-frame {k}: the GT has {n} frames");
-            o.c = o
-                .c
-                .chunks_exact(n)
-                .flat_map(|c| c[k..].iter().copied())
-                .collect();
+            o.c =
+                o.c.chunks_exact(n)
+                    .flat_map(|c| c[k..].iter().copied())
+                    .collect();
             o.n_frames = n - k;
         }
         if let Some(g) = gt_shifts.as_mut() {
@@ -7254,7 +7253,11 @@ fn main() {
         let mean: Vec<f32> = pipe
             .fov_acc
             .as_ref()
-            .map(|(sum, n)| sum.iter().map(|v| (v / (*n).max(1) as f64) as f32).collect())
+            .map(|(sum, n)| {
+                sum.iter()
+                    .map(|v| (v / (*n).max(1) as f64) as f32)
+                    .collect()
+            })
             .unwrap_or_default();
         seed_file::write(Path::new(&path), &lib, &mean);
         println!("seed out: {} cells to {path}", lib.len());
@@ -7393,8 +7396,8 @@ fn apply_self_check(
     cfg: calab_cala::discover::SlowLoopConfig,
 ) {
     use calab_cala::discover::seed::{
-        check_rebuild, library_of, place, ExportBuffers, ExportFootprints, Placement,
-        RebuildCheck, REBUILD_TOLERANCE,
+        check_rebuild, library_of, place, ExportBuffers, ExportFootprints, Placement, RebuildCheck,
+        REBUILD_TOLERANCE,
     };
     use calab_cala::trace::LibraryBuilder;
     let dims = lib.dims();
