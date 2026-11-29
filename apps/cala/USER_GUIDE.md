@@ -220,7 +220,16 @@ them, and **Run** (one session) or the **Run plan** (several; see
 page, which starts at once. The settings are grouped:
 
 - **Microscope preset** (above the fields): **Miniscope V4** or **Miniscope V3** fills the
-  optics and the cell body diameter (each stays editable; the field shows **preset**). The V4
+  optics and the cell body diameter (each stays editable; the field shows **preset**). With none
+  picked, the recording picks it when it names its microscope: a Miniscope DAQ `metaData.json`
+  whose `deviceType` (or `deviceName`) names a Miniscope V4 or V3 (`Miniscope_V4_BNO`,
+  `Miniscope_V3`) or its sensor (Python480, MT9V032), or a live source whose hello does. The
+  page then says **Detected Miniscope V4 from the recording (deviceType "Miniscope_V4_BNO" in
+  metaData.json)**, the fields show **detected**, and the run file records `detected:<id>`. A
+  detection is never saved into a config file or the project defaults, and any optics value
+  you, a file or the project set replaces it whole. When nothing names the microscope, the page
+  says **Microscope not identified — assuming Miniscope V4. Change it if this is wrong.** and
+  sizes the footprint at the V4's 1.6 µm per pixel (binning 1, whatever the frame width). The V4
   is a Python480 sensor (4.8 µm pixels, 608 px wide) at 3×: 1.6 µm per pixel, or 3.2 µm when
   its frames are 2 × 2 subsampled to 304 px (the binning follows the frame width). The V3 is an
   MT9V032 (6 µm pixels, 752 px wide) at about 6×: 1.0 µm per pixel. The run file records the
@@ -230,14 +239,13 @@ page, which starts at once. The settings are grouped:
   measure, and **Footprint spread**, how much larger a cell's footprint looks than its body
   (mostly scattering: deeper or blurrier imaging spreads more). The engine works on the
   footprint, and the page shows it live under them ("Footprint ≈ 16 px (26 µm) at 1.60 µm per
-  pixel"). Without the microscope's optics the run uses the default footprint (10 px). The
-  default spread is chosen so the Miniscope V4 with 10 µm bodies gives exactly that default.
-  When unsure, err large: a footprint set too small loses far more cells than one too large.
+  pixel"). The defaults are physical: 10 µm bodies and a spread of 1.6, so a Miniscope V4
+  (1.6 µm per pixel) gives a 10 px footprint and a V3 (1.0 µm per pixel) 16 px. When unsure, err large: a footprint set too small loses far more cells than one too large.
 - **Microscope**: **Sensor pixel size** (µm), **Magnification**, **Binning** and **Sensor
   width** (px). One frame pixel is sensor pixel size × binning ÷ magnification at the
   sample; with the sensor width and no binning given, the binning is the sensor width over
-  the frame width. The cell body sizes the footprint once the sensor pixel size and the
-  magnification are set; a footprint out of range (4–64 px) holds the run and the readout
+  the frame width. These optics are used once the sensor pixel size and the magnification are
+  both set (else the assumed Miniscope V4's are, and the readout says so); a footprint out of range (4–64 px) holds the run and the readout
   says why.
 - **Look-back**, **Final settle** (Thorough, Standard, Quick), and under **Stages**,
   **Find new cells** (on by default; off, Discover keeps tracking the cells it has but finds

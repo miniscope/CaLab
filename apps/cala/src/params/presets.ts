@@ -4,6 +4,7 @@
  */
 import { isRefusal, readConfigJson } from '../lib/config-file.ts';
 import type { ParamsLayer } from '../lib/run-params.ts';
+import { CALA_PARAMS_SCHEMA } from './schema.ts';
 
 /** A microscope preset: a named settings layer. */
 export interface ScopePreset {
@@ -61,4 +62,27 @@ export const SCOPE_PRESETS: readonly ScopePreset[] = Object.entries(files)
 /** The preset `id` (undefined: none has it). */
 export function scopePreset(id: string): ScopePreset | undefined {
   return SCOPE_PRESETS.find((p) => p.id === id);
+}
+
+/**
+ * The preset assumed when the params give no optics and the recording does not name its
+ * microscope: Miniscope V4 (`x-assumed-preset` on the schema's optics, `ASSUMED_PRESET` in
+ * `crates/cala/src/params/mod.rs`). The footprint is then sized at its µm per pixel at full frame
+ * (binning 1), as `cell_diameter` in `crates/cala/src/params/resolve.rs` does.
+ */
+export function assumedPreset(): ScopePreset {
+  const id = (CALA_PARAMS_SCHEMA.$defs.Optics as { 'x-assumed-preset'?: unknown })[
+    'x-assumed-preset'
+  ];
+  const p = typeof id === 'string' ? scopePreset(id) : undefined;
+  if (!p) throw new Error(`the params schema names no assumed microscope preset (${String(id)})`);
+  return p;
+}
+
+/** µm per frame pixel of the assumed preset at full frame: its sensor pixel ÷ its magnification. */
+export function assumedUmPerPx(): number {
+  const o = assumedPreset().layer.optics;
+  if (o?.sensor_pixel_um == null || o.magnification == null)
+    throw new Error('the assumed microscope preset gives no sensor pixel or magnification');
+  return o.sensor_pixel_um / o.magnification;
 }

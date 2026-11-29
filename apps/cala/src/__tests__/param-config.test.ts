@@ -18,12 +18,19 @@ import {
 } from '../lib/config-file.ts';
 import {
   createParamLayers,
-  defaultFootprintPx,
   diameterPlan,
+  pixelScale,
   umPerPx,
+  umToPx,
 } from '../lib/param-layers.ts';
 import { migrateParams } from '../params/migrate.ts';
-import { SCOPE_PRESETS, readPreset, scopePreset } from '../params/presets.ts';
+import {
+  SCOPE_PRESETS,
+  assumedPreset,
+  assumedUmPerPx,
+  readPreset,
+  scopePreset,
+} from '../params/presets.ts';
 import { schemaDefaults } from '../params/schema.ts';
 import { migrateParams as wasmMigrateParams } from '../lib/cala-wasm.ts';
 import { resolveRunParams } from '../lib/params-handle.ts';
@@ -31,6 +38,7 @@ import { runParams, runParamsLayer, type ParamsLayer } from '../lib/run-params.t
 import { extractAfterDiscover, setExtractAfterDiscover } from '../lib/run-stages.ts';
 import { SET_AT_START } from '../lib/sheet-fields.ts';
 import { initTestWasm } from './wasm-test.ts';
+import { cluesOf, detectScope, sharedScope, type ScopeClues } from '../lib/scope-detect.ts';
 import { writeNpy, zipFiles } from '@calab/io';
 
 /** A minimal export: `meta_json.npy` holding `meta` (uint8 JSON bytes), stored in a zip. */
@@ -157,25 +165,67 @@ describe('the footprint diameter', () => {
     }
   });
 
-  it('without the optics: the default footprint; a pixel diameter overrides the rest', () => {
-    const fallback = defaultFootprintPx();
+  it('without the optics: a Miniscope V4 at full frame is assumed; a pixel diameter overrides the rest', () => {
+    const v4 = 4.8 / 3;
+    expect(assumedPreset().id).toBe('miniscope-v4');
+    expect(assumedUmPerPx()).toBe(v4);
     expect(schemaDefaults().scales.cell_diameter_px).toBeNull();
-    expect(diameterPlan({}, 600)).toMatchObject({ source: 'default', px: fallback, issues: [] });
-    expect(engineOf({}).engine.cell_diameter).toEqual({
-      px: fallback,
-      source: 'default',
-      um_per_px: null,
-    });
-    // Body and spread without the optics change nothing.
+    expect(schemaDefaults().scales.cell_body_diameter_um).toBe(10);
+    expect(schemaDefaults().scales.footprint_spread).toBe(1.6);
+    // Binning 1 at every width: the footprint is 10 px wherever main gave its 10 px default.
+    for (const width of [0, 128, 304, 600, 608, 752]) {
+      expect(diameterPlan({}, width)).toMatchObject({
+        source: 'assumed',
+        px: 10,
+        umPerPx: v4,
+        issues: [],
+      });
+      expect(engineOf({}, width || 600).engine.cell_diameter).toEqual({
+        px: 10,
+        source: 'assumed:miniscope-v4',
+        um_per_px: v4,
+      });
+    }
+    // Body and spread apply through the assumed optics: 30 × 2 ÷ 1.6.
     const noOptics: ParamsLayer = { scales: { cell_body_diameter_um: 30, footprint_spread: 2 } };
-    expect(diameterPlan(noOptics, 600)).toMatchObject({ source: 'default', px: fallback });
-    expect(engineOf(noOptics).engine.cell_diameter.px).toBe(fallback);
+    expect(diameterPlan(noOptics, 600)).toMatchObject({ source: 'assumed', px: 37.5 });
+    expect(engineOf(noOptics).engine.cell_diameter.px).toBe(37.5);
+    // Partial optics are not used (and said so).
+    const partial: ParamsLayer = { optics: { sensor_pixel_um: 2.2 } };
+    expect(diameterPlan(partial, 600)).toMatchObject({
+      source: 'assumed',
+      px: 10,
+      partialOptics: true,
+    });
+    expect(engineOf(partial).engine.cell_diameter).toMatchObject({
+      px: 10,
+      source: 'assumed:miniscope-v4',
+    });
+    // A pixel diameter wins, with or without the optics.
     const both: ParamsLayer = {
       optics: { sensor_pixel_um: 2, magnification: 1 },
       scales: { cell_body_diameter_um: 30, cell_diameter_px: 12 },
     };
     expect(diameterPlan(both, 600)).toMatchObject({ source: 'px', px: 12, um: 24 });
     expect(engineOf(both).engine.cell_diameter.px).toBe(12);
+    const pxOnly: ParamsLayer = { scales: { cell_diameter_px: 12 } };
+    expect(diameterPlan(pxOnly, 752)).toMatchObject({ source: 'px', px: 12, umPerPx: null });
+    expect(engineOf(pxOnly).engine.cell_diameter).toEqual({
+      px: 12,
+      source: 'px',
+      um_per_px: null,
+    });
+  });
+
+  it('one pixel scale turns any physical length into pixels, as the engine does', () => {
+    const none = schemaDefaults().optics;
+    expect(pixelScale(none, 600)).toEqual({ umPerPx: 4.8 / 3, assumed: true });
+    expect(umToPx(16, pixelScale(none, 600))).toBe(10);
+    expect(umToPx(8, pixelScale(none, 128))).toBe(5);
+    const v3 = { ...none, ...scopePreset('miniscope-v3')!.layer.optics };
+    expect(pixelScale(v3, 752)).toEqual({ umPerPx: 1, assumed: false });
+    const v4 = { ...none, ...scopePreset('miniscope-v4')!.layer.optics };
+    expect(umToPx(16, pixelScale(v4, 304))).toBe(5);
   });
 
   it('a footprint out of range in pixels is an issue', () => {
@@ -205,12 +255,11 @@ describe('microscope presets', () => {
     });
   });
 
-  it('V4 gives exactly the default footprint at 608 px and half of it 2 × 2 subsampled; V3 1 µm/px', () => {
+  it('V4 gives the assumed 10 px at 608 px and half of it 2 × 2 subsampled; V3 1 µm/px', () => {
     const v4 = scopePreset('miniscope-v4')!.layer;
-    const fallback = defaultFootprintPx();
     for (const [width, um, px] of [
-      [608, 4.8 / 3, fallback],
-      [304, (4.8 * 2) / 3, fallback / 2],
+      [608, 4.8 / 3, 10],
+      [304, (4.8 * 2) / 3, 5],
     ]) {
       const e = engineOf(v4, width).engine.cell_diameter;
       expect(e).toEqual({ px, source: 'optics', um_per_px: um });
@@ -292,6 +341,96 @@ describe('microscope presets', () => {
       // Saved into the project: the preset goes with the edits.
       p.dropEdits();
       expect(p.preset()).toBeNull();
+      dispose();
+    });
+  });
+});
+
+describe('the microscope the recording names', () => {
+  it('reads deviceType, deviceName or a live name; only a named model counts', () => {
+    const id = (c: ScopeClues) => detectScope(c)?.preset.id ?? null;
+    expect(id({ device: { deviceType: 'Miniscope_V4_BNO' } })).toBe('miniscope-v4');
+    expect(id({ device: { deviceType: 'Miniscope_V3' } })).toBe('miniscope-v3');
+    expect(id({ device: { deviceName: 'Miniscope V4' } })).toBe('miniscope-v4');
+    expect(id({ device: { deviceType: 'Python480 board' } })).toBe('miniscope-v4');
+    expect(id({ device: { deviceType: 'mt9v032' } })).toBe('miniscope-v3');
+    expect(id({ liveName: 'miniscope-v4 rig 2', live: true })).toBe('miniscope-v4');
+    // The default name, other models and cameras name none.
+    for (const deviceType of ['Siminiscope', 'Miniscope_LFOV', 'Miniscope_2P', 'Minicam-Mono-XGA'])
+      expect(id({ device: { deviceType, deviceName: 'Miniscope' } })).toBeNull();
+    expect(id({ device: { deviceType: 'V4' } })).toBeNull();
+    expect(id({})).toBeNull();
+    expect(detectScope(null)).toBeNull();
+    expect(detectScope({ device: { deviceType: 'Miniscope_V4_BNO' } })?.evidence).toBe(
+      'deviceType "Miniscope_V4_BNO" in metaData.json',
+    );
+    expect(detectScope({ device: { deviceType: 'Miniscope_V3' }, live: true })?.evidence).toMatch(
+      /live source's hello/,
+    );
+    // A project: one microscope for all its recordings, else none.
+    const v4 = { device: { deviceType: 'Miniscope_V4_BNO' } };
+    const v3 = { device: { deviceType: 'Miniscope_V3' } };
+    expect(sharedScope([v4, null, v4])?.preset.id).toBe('miniscope-v4');
+    expect(sharedScope([v4, v3])).toBeNull();
+    expect(sharedScope([v4, {}])).toBeNull();
+    expect(cluesOf({ live: { name: 'x' } })).toEqual({ liveName: 'x', live: true });
+  });
+
+  it('is the lowest layer, tagged detected:<id>, in force only while no layer sets the optics, never saved', () => {
+    createRoot((dispose) => {
+      const p = createParamLayers();
+      const mag = '/optics/magnification';
+      p.setDetected(detectScope({ device: { deviceType: 'Miniscope_V3' } }));
+      expect(p.detectedInForce()?.preset.id).toBe('miniscope-v3');
+      expect([p.value(mag), p.source(mag)]).toEqual([6, 'detected:miniscope-v3']);
+      expect(p.sources()[mag]).toBe('detected:miniscope-v3');
+      expect(p.requested().optics).toEqual({
+        sensor_pixel_um: 6,
+        magnification: 6,
+        sensor_width_px: 752,
+      });
+      // Detected V3 at 752 px: 1 µm/px, the V3 preset's footprint.
+      expect(p.diameter(752)).toMatchObject({ source: 'optics', umPerPx: 1, px: 16 });
+      expect(engineOf(p.requested(), 752).engine.cell_diameter).toEqual({
+        px: 16,
+        source: 'optics',
+        um_per_px: 1,
+      });
+      // Never saved, never a project default.
+      expect(JSON.parse(p.saveText()).params).toEqual({});
+      expect(p.edits()).toEqual({});
+      // A preset picked wins; so does any optics value from another layer, whole.
+      p.pickPreset(scopePreset('miniscope-v4')!);
+      expect(p.detectedInForce()).toBeNull();
+      expect(p.source(mag)).toBe('preset:miniscope-v4');
+      p.pickPreset(null);
+      p.setBase([{ tag: 'project', layer: { optics: { binning: 2 } } }]);
+      expect(p.detectedInForce()).toBeNull();
+      expect(p.value(mag)).toBeNull();
+      expect(p.diameter(600)).toMatchObject({ source: 'assumed', partialOptics: true });
+      p.setBase([]);
+      expect(p.detectedInForce()?.preset.id).toBe('miniscope-v3');
+      // A recording that names none: back to the assumed V4.
+      p.setDetected(null);
+      expect(p.source(mag)).toBe('default');
+      expect(p.diameter(752)).toMatchObject({ source: 'assumed', px: 10, umPerPx: 4.8 / 3 });
+      dispose();
+    });
+  });
+
+  it('a detected V4 resolves as the assumed one at full frame, and a pixel override still wins', () => {
+    createRoot((dispose) => {
+      const p = createParamLayers();
+      p.setDetected(detectScope({ device: { deviceType: 'Miniscope_V4_BNO' } }));
+      for (const w of [600, 608]) {
+        const e = engineOf(p.requested(), w).engine;
+        const a = engineOf({}, w).engine;
+        expect(e.cell_diameter).toEqual({ px: 10, source: 'optics', um_per_px: 4.8 / 3 });
+        expect({ ...e, cell_diameter: null }).toEqual({ ...a, cell_diameter: null });
+      }
+      // A config file written with a pixel diameter resolves as before.
+      p.load(loaded('{"params": {"scales": {"cell_diameter_px": 14}}}', 'px.json'));
+      expect(engineOf(p.requested(), 608).engine.cell_diameter.px).toBe(14);
       dispose();
     });
   });

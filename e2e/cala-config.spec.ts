@@ -51,7 +51,7 @@ test('Cala: a config file sets the cell diameter, and the run carries it', async
   await page.getByTestId('folder-input').setInputFiles(writeMovie(dir));
   // The settings are on the setup page, before Run.
   const sheet = page.getByTestId('setup-settings');
-  await expect(sheet.getByTestId('footprint-readout')).toContainText('the default');
+  await expect(sheet.getByTestId('footprint-readout')).toContainText('assuming a Miniscope V4');
   // Repeatable sits under Speed, off by default (the schema's default), with its cost.
   const repeatable = sheet.getByTestId('repeatable-toggle');
   await expect(repeatable).not.toBeChecked();
@@ -111,7 +111,7 @@ test('Cala: the Miniscope V4 preset sets the footprint, and the run file records
   await page.getByTestId('folder-input').setInputFiles(writeMovie(dir));
   const sheet = page.getByTestId('setup-settings');
   const readout = sheet.getByTestId('footprint-readout');
-  await expect(readout).toContainText('the default');
+  await expect(readout).toContainText('assuming a Miniscope V4');
 
   await sheet.getByTestId('scope-preset').selectOption('miniscope-v4');
   await expect(sheet.getByTestId('scope-preset-note')).toContainText('Python480');
@@ -149,8 +149,8 @@ test('Cala: the Miniscope V4 preset sets the footprint, and the run file records
 
 /**
  * Screenshots of the setup page with each microscope preset (none, V4, V3), light and dark, on a
- * 608 px wide recording (evidence only: CALA_E2E_EVIDENCE), into
- * ~/Projects/cala-data/runs/cleanup-2026-11-27/presets/.
+ * 608 px wide recording that names no microscope (evidence only: CALA_E2E_EVIDENCE), into
+ * ~/Projects/cala-data/runs/um-default/.
  */
 test('Cala: the microscope presets, as screenshots', async ({ page }) => {
   test.skip(!process.env.CALA_E2E_EVIDENCE, 'evidence only (CALA_E2E_EVIDENCE)');
@@ -160,7 +160,7 @@ test('Cala: the microscope presets, as screenshots', async ({ page }) => {
   mkdirSync(folder);
   writeFileSync(join(folder, '0.avi'), buildAvi({ width: 608, height: 608, frames: 3 }));
   writeFileSync(join(folder, 'metaData.json'), '{"frameRate":"20FPS"}');
-  const out = join(homedir(), 'Projects/cala-data/runs/cleanup-2026-11-27/presets');
+  const out = join(homedir(), 'Projects/cala-data/runs/um-default');
   mkdirSync(out, { recursive: true });
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -174,10 +174,113 @@ test('Cala: the microscope presets, as screenshots', async ({ page }) => {
         await sheet.getByTestId('scope-preset').selectOption(preset);
         await expect(sheet.getByTestId('footprint-readout')).toHaveAttribute(
           'data-source',
-          preset ? 'optics' : 'default',
+          preset ? 'optics' : 'assumed',
         );
         await sheet.screenshot({
           path: join(out, `setup-${preset || 'none'}-${scheme}-${width}.png`),
+        });
+      }
+    }
+  }
+});
+
+/** A recording folder with frames of `width` × `height` and `meta` as its metaData.json. */
+function writeScopeRecording(
+  base: string,
+  name: string,
+  width: number,
+  height: number,
+  meta: string,
+) {
+  const folder = join(base, name);
+  mkdirSync(folder);
+  writeFileSync(join(folder, '0.avi'), buildAvi({ width, height, frames: 3 }));
+  writeFileSync(join(folder, 'metaData.json'), meta);
+  return folder;
+}
+
+/**
+ * The microscope comes from the recording: a `deviceType` naming a Miniscope picks its preset
+ * (`detected:<id>`); a recording that names none assumes a Miniscope V4 and the page says so. A
+ * V4 recording sizes the footprint at 10 px, as before; a 752 × 480 V3 one at 16 px (10 µm ×
+ * 1.6 at 1 µm per pixel), and assumed as a V4 when its metadata names nothing.
+ */
+test('Cala: the setup page takes the microscope from the recording, else assumes a V4', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const base = mkdtempSync(join(tmpdir(), 'cala-scope-e2e-'));
+  const shots = process.env.CALA_E2E_EVIDENCE
+    ? join(homedir(), 'Projects/cala-data/runs/um-default')
+    : null;
+  const cases = [
+    {
+      name: 'V4_named',
+      size: [608, 608],
+      meta: '{"frameRate":"20FPS","deviceType":"Miniscope_V4_BNO","deviceName":"Miniscope"}',
+      scope: 'miniscope-v4',
+      detected: true,
+      px: '10 px',
+    },
+    {
+      name: 'V4_plain',
+      size: [608, 608],
+      meta: '{"frameRate":"20FPS"}',
+      scope: 'miniscope-v4',
+      detected: false,
+      px: '10 px',
+    },
+    {
+      name: 'V3_named',
+      size: [752, 480],
+      meta: '{"frameRate":"20FPS","deviceType":"Miniscope_V3"}',
+      scope: 'miniscope-v3',
+      detected: true,
+      px: '16 px',
+    },
+    {
+      name: 'V3_plain',
+      size: [752, 480],
+      meta: '{"frameRate":"20FPS"}',
+      scope: 'miniscope-v4',
+      detected: false,
+      px: '10 px',
+    },
+  ];
+  for (const c of cases) {
+    const folder = writeScopeRecording(base, c.name, c.size[0], c.size[1], c.meta);
+    await page.goto('Cala/');
+    await page.getByTestId('folder-input').setInputFiles(folder);
+    const sheet = page.getByTestId('setup-settings');
+    const readout = sheet.getByTestId('footprint-readout');
+    await expect(readout).toContainText(`Footprint ≈ ${c.px}`);
+    if (c.detected) {
+      const note = sheet.getByTestId('scope-detected-note');
+      await expect(note).toHaveAttribute('data-scope', c.scope);
+      await expect(note).toContainText('deviceType');
+      await expect(sheet.getByTestId('scope-assumed-note')).toHaveCount(0);
+      await expect(readout).toHaveAttribute('data-source', 'optics');
+      await expect(sheet.getByTestId('param-source-optics-sensor_pixel_um')).toHaveText('detected');
+    } else {
+      await expect(sheet.getByTestId('scope-assumed-note')).toHaveText(
+        'Microscope not identified — assuming Miniscope V4. Change it if this is wrong.',
+      );
+      await expect(sheet.getByTestId('scope-detected-note')).toHaveCount(0);
+      await expect(readout).toHaveAttribute('data-source', 'assumed');
+    }
+    // A preset picked by hand wins over what the recording names.
+    if (c.name === 'V3_named') {
+      await sheet.getByTestId('scope-preset').selectOption('miniscope-v4');
+      await expect(sheet.getByTestId('scope-detected-note')).toHaveCount(0);
+      await expect(readout).toContainText('Footprint ≈ 10 px');
+      await sheet.getByTestId('scope-preset').selectOption('');
+      await expect(readout).toContainText('Footprint ≈ 16 px');
+    }
+    if (shots) {
+      for (const scheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await sheet.getByTestId('scope-preset-row').screenshot({
+          path: join(shots, `scope-${c.name}-${scheme}.png`),
         });
       }
     }

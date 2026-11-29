@@ -170,6 +170,8 @@ async function stream(socket, id) {
       fourcc: info.fourcc,
       bottomUp: info.bottomUp,
       name: recordingName,
+      // The recording's model from its metaData.json (picks the microscope preset).
+      ...(info.device?.deviceType ? { deviceType: info.device.deviceType } : {}),
     }),
   );
   const interval = 1000 / fps;

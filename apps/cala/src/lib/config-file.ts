@@ -38,7 +38,13 @@ export const PARAMS_SCHEMA = CALA_PARAMS_SCHEMA as unknown as ParamSchema;
  * stream's overrides, a microscope preset (`preset:<id>`), a loaded file, or set in the sheet.
  */
 export type RequestSource =
-  'project' | 'step' | 'stream' | 'ui' | `file:${string}` | `preset:${string}`;
+  | 'project'
+  | 'step'
+  | 'stream'
+  | 'ui'
+  | `file:${string}`
+  | `preset:${string}`
+  | `detected:${string}`;
 
 /** A config file as read. */
 export interface LoadedConfig {

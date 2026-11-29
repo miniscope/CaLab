@@ -164,7 +164,7 @@
         "sources": {
           "type": "object",
           "additionalProperties": { "type": "string" },
-          "description": "JSON pointer -> the layer that set it (`default`, `project`, `step`, `stream`, `preset:<id>`, `file:<name>`, `ui`, `url`)."
+          "description": "JSON pointer -> the layer that set it (`default`, `project`, `step`, `stream`, `preset:<id>`, `detected:<id>` (the microscope the recording names), `file:<name>`, `ui`, `url`)."
         },
         "ignored": {
           "type": "array",

@@ -47,35 +47,63 @@ use serde::{Deserialize, Serialize};
 /// is older is migrated by [`migrate::migrate`]; a newer one is refused.
 pub const PARAMS_VERSION: u32 = 2;
 
-/// The footprint diameter, px, a run uses when nothing sets it: no
-/// `scales.cell_diameter_px` and no optics to turn the cell body diameter
-/// into pixels. The default footprint spread follows it (see
-/// [`default_footprint_spread`]), so the reference microscope resolves to
-/// exactly this many pixels.
-pub const DEFAULT_FOOTPRINT_PX: f64 = 10.0;
+/// The default footprint spread: a footprint appears about 1.6 × as wide
+/// as the cell body (scattering and the optics' blur). A plain physical
+/// default; on a Miniscope V4 (1.6 µm per pixel) the default 10 µm body
+/// gives a 10 px footprint.
+pub const DEFAULT_FOOTPRINT_SPREAD: f64 = 1.6;
 
-/// The reference microscope preset (Miniscope V4): the default footprint
-/// spread is chosen so that its optics and cell body give
-/// [`DEFAULT_FOOTPRINT_PX`]. Presets are config files in
-/// `crates/cala/presets/`; the app lists all of them.
-pub const REFERENCE_PRESET: &str = include_str!("../../presets/miniscope-v4.json");
+/// The default cell body diameter, µm.
+pub const DEFAULT_CELL_BODY_UM: f64 = 10.0;
 
-/// The default footprint spread: [`DEFAULT_FOOTPRINT_PX`] × the reference
-/// preset's µm per frame pixel ÷ its cell body diameter, rounded to four
-/// decimals. Read from [`REFERENCE_PRESET`] once; its frames are the full
-/// sensor, so its binning is its own or 1.
-pub fn default_footprint_spread() -> f64 {
-    static SPREAD: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *SPREAD.get_or_init(|| {
-        let v: serde_json::Value =
-            serde_json::from_str(REFERENCE_PRESET).expect("the reference preset is JSON");
-        let num = |ptr: &str| v.pointer(ptr).and_then(serde_json::Value::as_f64);
-        let pixel = num("/params/optics/sensor_pixel_um").expect("reference sensor pixel");
-        let mag = num("/params/optics/magnification").expect("reference magnification");
-        let binning = num("/params/optics/binning").unwrap_or(1.0);
-        let body = num("/params/scales/cell_body_diameter_um").expect("reference cell body");
-        let um_per_px = pixel * binning / mag;
-        (DEFAULT_FOOTPRINT_PX * um_per_px / body * 1e4).round() / 1e4
+/// The microscope presets, `(id, config file)`: one file each in
+/// `crates/cala/presets/` (README there). The app reads the same files.
+pub const PRESETS: &[(&str, &str)] = &[
+    (
+        "miniscope-v3",
+        include_str!("../../presets/miniscope-v3.json"),
+    ),
+    (
+        "miniscope-v4",
+        include_str!("../../presets/miniscope-v4.json"),
+    ),
+];
+
+/// The microscope assumed when the params do not give the optics (no sensor
+/// pixel size or no magnification) and nothing identified it: Miniscope V4.
+/// [`resolve::cell_diameter`] then sizes the footprint at its µm per pixel
+/// at full frame (binning 1) and tags the diameter
+/// [`resolve::DiameterSource::Assumed`]. The schema carries the id
+/// (`x-assumed-preset` on `optics`), so the app assumes the same one.
+pub const ASSUMED_PRESET: &str = "miniscope-v4";
+
+/// The config file of preset `id` (None: no preset has it).
+pub fn preset_file(id: &str) -> Option<&'static str> {
+    PRESETS.iter().find(|(p, _)| *p == id).map(|(_, f)| *f)
+}
+
+/// The `params.optics` of preset `id` (None: no preset has it).
+pub fn preset_optics(id: &str) -> Option<Optics> {
+    let v: serde_json::Value = serde_json::from_str(preset_file(id)?).expect("presets are JSON");
+    Some(
+        serde_json::from_value(v.pointer("/params/optics").cloned().unwrap_or_default())
+            .expect("a preset's optics are optics"),
+    )
+}
+
+/// µm per frame pixel of the assumed microscope ([`ASSUMED_PRESET`]) at
+/// full frame: its sensor pixel ÷ its magnification, binning 1 whatever the
+/// frame width (a cropped or unknown frame is not taken as binned). Read
+/// once.
+pub fn assumed_um_per_px() -> f64 {
+    static UM: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *UM.get_or_init(|| {
+        let o = preset_optics(ASSUMED_PRESET).expect("the assumed preset exists");
+        let pixel = o
+            .sensor_pixel_um
+            .expect("the assumed preset's sensor pixel");
+        let mag = o.magnification.expect("the assumed preset's magnification");
+        pixel / mag
     })
 }
 
@@ -141,9 +169,12 @@ pub struct CalaParams {
 // ---- optics ----
 
 /// The microscope's optics. The size of one frame pixel at the sample is
-/// `sensor_pixel_um × binning ÷ magnification`.
+/// `sensor_pixel_um × binning ÷ magnification`. Without the sensor pixel
+/// size and the magnification, the microscope named by `x-assumed-preset`
+/// (Miniscope V4) is assumed, at binning 1.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
+#[schemars(extend("x-assumed-preset" = ASSUMED_PRESET))]
 pub struct Optics {
     /// Side of one sensor pixel. `null`: not known.
     #[schemars(
@@ -199,9 +230,7 @@ pub struct Scales {
     pub cell_body_diameter_um: f64,
     /// How much larger a cell's footprint appears than its body, mostly
     /// from scattering: deeper or blurrier imaging spreads more. The engine
-    /// works on the footprint. The default makes the reference microscope
-    /// (Miniscope V4, 10 µm bodies) give the default footprint diameter.
-    /// When unsure, err large: a footprint set too small costs far more
+    /// works on the footprint. When unsure, err large: a footprint set too small costs far more
     /// cells than one set too large.
     #[schemars(
         title = "Footprint spread",
@@ -213,8 +242,8 @@ pub struct Scales {
     /// overrides the diameter from the cell body, the spread and the
     /// optics. Flattening, detection and every cell-scale radius follow
     /// the resolved diameter. `null`: the cell body diameter × the spread
-    /// ÷ µm per pixel when the optics are known, else the default
-    /// footprint diameter (`x-fallback`).
+    /// ÷ µm per pixel, of the optics when they are known, else of the
+    /// assumed microscope (Miniscope V4, `x-assumed-preset`).
     #[schemars(
         title = "Footprint diameter in pixels",
         range(min = 4.0, max = 64.0),
@@ -222,8 +251,7 @@ pub struct Scales {
             "x-unit" = "px",
             "x-level" = "advanced",
             "x-refined-by" = "data",
-            "x-derived" = "scales.cell_body_diameter_um × scales.footprint_spread ÷ optics µm per pixel",
-            "x-fallback" = DEFAULT_FOOTPRINT_PX
+            "x-derived" = "scales.cell_body_diameter_um × scales.footprint_spread ÷ optics µm per pixel"
         )
     )]
     pub cell_diameter_px: Option<f64>,
@@ -266,8 +294,8 @@ pub struct Scales {
 impl Default for Scales {
     fn default() -> Scales {
         Scales {
-            cell_body_diameter_um: 10.0,
-            footprint_spread: default_footprint_spread(),
+            cell_body_diameter_um: DEFAULT_CELL_BODY_UM,
+            footprint_spread: DEFAULT_FOOTPRINT_SPREAD,
             cell_diameter_px: None,
             adapt: ScaleAdapt::Off,
             psf_sigma_px: 1.5,

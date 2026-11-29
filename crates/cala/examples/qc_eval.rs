@@ -189,7 +189,15 @@
 //!                      `CALA_MERGE_LOG=<file>` does the same): the current
 //!                      rule's statistic and both cells' supports, footprint
 //!                      statistics and split halves, no decision changes
-//!   --cell-diameter D  expected soma diameter, px (default 10): every scale
+//!   --scope ID         the optics of microscope preset ID
+//!                      (`crates/cala/presets/`: miniscope-v4, miniscope-v3):
+//!                      the footprint is the cell body (10 µm) × the spread
+//!                      (1.6) ÷ its µm per pixel. Without it and without
+//!                      optics in `--params`, a Miniscope V4 at full frame
+//!                      is assumed (1.6 µm per pixel: 10 px). The minisim
+//!                      sims are V4-like: pass `--scope miniscope-v4`.
+//!   --cell-diameter D  expected soma diameter, px, set directly (overrides
+//!                      the cell body and the optics): every scale
 //!                      that follows it (detection, seed disk, statistics
 //!                      margin, held-out placebos, and the flatten σ = 2 D
 //!                      unless `--flatten-sigma` is given)
@@ -5281,6 +5289,17 @@ fn main() {
     ]
     .iter()
     .any(|f| args.iter().any(|a| a == f));
+    {
+        let d = &ecfg.view.cell_diameter;
+        let src = serde_json::to_value(d.source).unwrap();
+        println!(
+            "cell diameter: {} px ({}{})",
+            d.px,
+            src.as_str().unwrap_or("?"),
+            d.um_per_px
+                .map_or(String::new(), |u| format!(", {u:.4} µm per pixel"))
+        );
+    }
     if scales_set {
         println!(
             "scales: cell diameter {} px, flatten sigma {} px, psf sigma {} px, tile {} / margin {} px",

@@ -166,9 +166,14 @@ export interface EngineView {
   frame: [number, number];
   /**
    * The footprint diameter in force: `scales.cell_diameter_px` (`px`), the cell body × the spread
-   * through the optics (`optics`), or the default footprint without optics (`default`).
+   * through the optics (`optics`), or the same through the assumed Miniscope V4 without optics
+   * (`assumed:miniscope-v4`; `um_per_px` is then the V4's).
    */
-  cell_diameter: { px: number; source: 'px' | 'optics' | 'default'; um_per_px: number | null };
+  cell_diameter: {
+    px: number;
+    source: 'px' | 'optics' | 'assumed:miniscope-v4';
+    um_per_px: number | null;
+  };
   preprocess: { warmup_frames: number; flatten_cell_diameter_px: number };
   motion: { warmup_frames: number; session_fix: boolean };
   flat_field: { enabled: boolean; first_frames: number; refine_every_frames: number };

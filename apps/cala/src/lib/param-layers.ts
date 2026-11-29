@@ -10,12 +10,17 @@
  *
  * The footprint diameter (`diameterPlan`, the mirror of `cell_diameter` in
  * `crates/cala/src/params/resolve.rs`): `scales.cell_diameter_px` when set; else the cell body
- * diameter × the footprint spread through the optics when they are known; else the schema's
- * fallback (`x-fallback`, `DEFAULT_FOOTPRINT_PX` in Rust).
+ * diameter × the footprint spread through the optics when they are known; else the same through
+ * the assumed microscope (Miniscope V4 at full frame, `assumedPreset`).
  *
  * A microscope preset (`params/presets.ts`) is a layer of its own, tagged `preset:<id>`, between
  * the project's layers and a loaded file. The last action wins: picking a preset drops the file's
  * values and the edits of the fields it sets; a file loaded after it, or an edit, wins over it.
+ *
+ * The microscope the open recording names (`scope-detect.ts`) is the lowest layer, tagged
+ * `detected:<id>`: its preset's values, used only while no other layer sets an optics field. It
+ * belongs to the recording, not to the request: it is never saved (Save config, project
+ * defaults) and is replaced whenever a recording opens or a session starts.
  */
 import { createSignal } from 'solid-js';
 import {
@@ -31,7 +36,8 @@ import type { CalaParams } from '../params/cala-params.d.ts';
 import { schemaDefaults } from '../params/schema.ts';
 import { PARAMS_SCHEMA, configText, type LoadedConfig, type RequestSource } from './config-file.ts';
 import type { ParamsLayer } from './run-params.ts';
-import type { ScopePreset } from '../params/presets.ts';
+import { assumedPreset, assumedUmPerPx, type ScopePreset } from '../params/presets.ts';
+import type { ScopeDetection } from './scope-detect.ts';
 
 /** A setting the app keeps elsewhere, read and written through for one params field. */
 export interface BoundSetting {
@@ -44,6 +50,8 @@ export type Bindings = Record<string, BoundSetting>;
 
 /** Where a value comes from, as the form shows it. */
 export type ParamSource = 'default' | RequestSource;
+
+const OPTICS = '/optics/';
 
 /** The tag of a layer under the sheet's: the project's defaults, the plan step, the stream. */
 export type BaseTag = 'project' | 'step' | 'stream';
@@ -79,27 +87,46 @@ export function umPerPx(optics: CalaParams['optics'], frameWidth: number): numbe
   return (pixel * binning) / mag;
 }
 
-/** The footprint diameter a run uses when nothing sets it and the optics are unknown, px. */
-export function defaultFootprintPx(): number {
-  const f = PARAMS_SCHEMA.$defs?.Scales?.properties?.cell_diameter_px;
-  const v = f?.['x-fallback'];
-  if (typeof v !== 'number') throw new Error('the params schema has no footprint fallback');
-  return v;
+/**
+ * The size of one frame pixel at the sample and where it came from: the one place a physical
+ * length becomes pixels (`PixelScale` in `crates/cala/src/params/resolve.rs`). `assumed`: the
+ * optics are not known (no sensor pixel size or magnification), the assumed microscope's are used
+ * at binning 1.
+ */
+export interface PixelScale {
+  umPerPx: number;
+  assumed: boolean;
+}
+
+/** The pixel scale of frames `frameWidth` px wide (0: unknown), as `pixel_scale` in Rust. */
+export function pixelScale(optics: CalaParams['optics'], frameWidth: number): PixelScale {
+  const per = umPerPx(optics, frameWidth);
+  return per === null
+    ? { umPerPx: assumedUmPerPx(), assumed: true }
+    : { umPerPx: per, assumed: false };
+}
+
+/** `um` at the sample in frame pixels, snapped to a 1e-6 px grid as `PixelScale::px` does. */
+export function umToPx(um: number, scale: PixelScale): number {
+  return Math.round((um / scale.umPerPx) * 1e6) / 1e6;
 }
 
 /** How the run's footprint diameter in pixels is found from a requested layer. */
 export interface DiameterPlan {
   /**
    * `px`: `scales.cell_diameter_px`, set; `optics`: the cell body × the spread through the
-   * optics; `default`: the default footprint, the optics being unknown.
+   * optics; `assumed`: the same through the assumed microscope (`assumedPreset`), the optics
+   * being unknown.
    */
-  source: 'px' | 'optics' | 'default';
+  source: 'px' | 'optics' | 'assumed';
   /** The footprint diameter, px. */
   px: number;
-  /** µm per frame pixel when the optics give it. */
+  /** µm per frame pixel: the optics', or the assumed microscope's (`assumed`); null for a pixel diameter without optics. */
   umPerPx: number | null;
-  /** The footprint diameter at the sample, µm, when the optics give it. */
+  /** The footprint diameter at the sample, µm (null when `umPerPx` is). */
   um: number | null;
+  /** Some optics are set but not the sensor pixel size and the magnification both: they are not used. */
+  partialOptics: boolean;
   /** The binning follows the frame width, which is not known yet. */
   binningPending: boolean;
   /** The footprint is out of the engine's range (empty: fine). */
@@ -118,6 +145,13 @@ export function diameterPlan(requested: ParamsLayer, frameWidth: number): Diamet
     p.optics.binning == null &&
     p.optics.sensor_width_px != null &&
     !(frameWidth > 0);
+  const o = p.optics;
+  const partialOptics =
+    per === null &&
+    (o.sensor_pixel_um != null ||
+      o.magnification != null ||
+      o.binning != null ||
+      o.sensor_width_px != null);
   const issues: ParamIssue[] = [];
   const set = p.scales.cell_diameter_px;
   if (set != null)
@@ -127,20 +161,12 @@ export function diameterPlan(requested: ParamsLayer, frameWidth: number): Diamet
       umPerPx: per,
       um: per !== null ? set * per : null,
       binningPending,
+      partialOptics,
       issues,
     };
-  if (per === null)
-    return {
-      source: 'default',
-      px: defaultFootprintPx(),
-      umPerPx: null,
-      um: null,
-      binningPending,
-      issues,
-    };
+  const scale = pixelScale(p.optics, frameWidth);
   const um = p.scales.cell_body_diameter_um * p.scales.footprint_spread;
-  // Snapped to 1e-6 px as `cell_diameter` does.
-  const px = Math.round((um / per) * 1e6) / 1e6;
+  const px = umToPx(um, scale);
   const f = PARAMS_SCHEMA.$defs?.Scales?.properties?.cell_diameter_px;
   const min = f?.minimum ?? 0;
   const max = f?.maximum ?? Infinity;
@@ -150,7 +176,20 @@ export function diameterPlan(requested: ParamsLayer, frameWidth: number): Diamet
       message: `The footprint is ${px.toFixed(1)} px; it must be ${min}–${max} px.`,
     });
   }
-  return { source: 'optics', px, umPerPx: per, um, binningPending, issues };
+  return {
+    source: scale.assumed ? 'assumed' : 'optics',
+    px,
+    umPerPx: scale.umPerPx,
+    um,
+    binningPending,
+    partialOptics,
+    issues,
+  };
+}
+
+/** The label of the microscope assumed when nothing names one. */
+export function assumedScopeLabel(): string {
+  return assumedPreset().label;
 }
 
 /**
@@ -162,6 +201,7 @@ export function createParamLayers(bindings: Bindings = {}) {
   const [ui, setUi] = createSignal<ParamsLayer>({});
   const [base, setBaseSig] = createSignal<readonly BaseLayer[]>([]);
   const [preset, setPresetSig] = createSignal<ScopePreset | null>(null);
+  const [detected, setDetectedSig] = createSignal<ScopeDetection | null>(null);
   const defaults = schemaDefaults();
   const defaultAt = (ptr: string): unknown => getAt(defaults, ptr);
 
@@ -199,8 +239,33 @@ export function createParamLayers(bindings: Bindings = {}) {
     const pr = preset();
     const pv = pr ? getAt(pr.layer, ptr) : undefined;
     if (pr && pv !== undefined) return { value: pv, tag: `preset:${pr.id}` };
-    return baseAt(ptr);
+    const b = baseAt(ptr);
+    if (b) return b;
+    const d = detectedInForce();
+    const dv = d ? getAt(d.preset.layer, ptr) : undefined;
+    if (d && dv !== undefined) return { value: dv, tag: `detected:${d.preset.id}` };
+    return null;
   };
+
+  /** Every value asked for above the detected microscope (project layers, preset, file, edits). */
+  function own(): Record<string, unknown> {
+    let out: Record<string, unknown> = {};
+    for (const l of base()) out = mergeLayer(out, l.layer as Record<string, unknown>);
+    out = mergeLayer(out, (preset()?.layer ?? {}) as Record<string, unknown>);
+    out = mergeLayer(out, (file()?.layer ?? {}) as Record<string, unknown>);
+    out = mergeLayer(out, ui() as Record<string, unknown>);
+    return out;
+  }
+
+  /** The detected microscope, while no other layer sets an optics field (null: not in force). */
+  function detectedInForce(): ScopeDetection | null {
+    const d = detected();
+    if (!d) return null;
+    for (const ptr of layerEntries(PARAMS_SCHEMA, own() as ParamsLayer).keys()) {
+      if (ptr.startsWith(OPTICS)) return null;
+    }
+    return d;
+  }
 
   function value(ptr: string): unknown {
     const b = bindings[ptr];
@@ -237,7 +302,10 @@ export function createParamLayers(bindings: Bindings = {}) {
     }
     const pr = preset();
     const pv = pr ? getAt(pr.layer, ptr) : undefined;
-    const b = pv !== undefined ? { value: pv } : baseAt(ptr);
+    const d = detectedInForce();
+    const dv = d ? getAt(d.preset.layer, ptr) : undefined;
+    const b =
+      pv !== undefined ? { value: pv } : (baseAt(ptr) ?? (dv !== undefined ? { value: dv } : null));
     if (b && !same(b.value, defaultAt(ptr))) {
       set(ptr, defaultAt(ptr));
       return;
@@ -330,23 +398,24 @@ export function createParamLayers(bindings: Bindings = {}) {
     setUi({});
   }
 
-  /** Every value asked for (project layers, preset, file, then edits), with the bound settings that differ from default. */
-  function requested(): ParamsLayer {
-    let out: Record<string, unknown> = {};
-    for (const l of base()) out = mergeLayer(out, l.layer as Record<string, unknown>);
-    out = mergeLayer(out, (preset()?.layer ?? {}) as Record<string, unknown>);
-    out = mergeLayer(out, (file()?.layer ?? {}) as Record<string, unknown>);
-    out = mergeLayer(out, ui() as Record<string, unknown>);
+  /**
+   * Every value asked for (the detected microscope, project layers, preset, file, then edits),
+   * with the bound settings that differ from default. `withDetected: false` leaves the detected
+   * microscope out (what Save config writes).
+   */
+  function requested(withDetected = true): ParamsLayer {
+    const d = withDetected ? detectedInForce() : null;
+    let out = mergeLayer((d?.preset.layer ?? {}) as Record<string, unknown>, own());
     for (const [ptr, b] of Object.entries(bindings)) {
       out = source(ptr) === 'default' ? deleteAt(out, ptr) : setAt(out, ptr, b.get());
     }
     return out as ParamsLayer;
   }
 
-  /** JSON pointer → source of every value in `requested`. */
-  function sources(): Record<string, RequestSource> {
+  /** JSON pointer → source of every value in `requested` (`withDetected` as there). */
+  function sources(withDetected = true): Record<string, RequestSource> {
     const out: Record<string, RequestSource> = {};
-    for (const ptr of layerEntries(PARAMS_SCHEMA, requested()).keys()) {
+    for (const ptr of layerEntries(PARAMS_SCHEMA, requested(withDetected)).keys()) {
       const s = source(ptr);
       if (s !== 'default') out[ptr] = s;
     }
@@ -372,6 +441,12 @@ export function createParamLayers(bindings: Bindings = {}) {
     /** The microscope preset in use (null: none). */
     preset,
     pickPreset,
+    /** The microscope the open recording names (null: none, or no recording). */
+    detected,
+    /** The detected microscope while it is in force: no other layer sets an optics field. */
+    detectedInForce,
+    /** Set the microscope the recording names (each open and each session start). */
+    setDetected: (d: ScopeDetection | null) => setDetectedSig(d),
     /** The project's layers in force (lowest first). */
     base,
     setBase,
@@ -392,7 +467,7 @@ export function createParamLayers(bindings: Bindings = {}) {
     unknown: (): UnknownParam[] => file()?.unknown ?? [],
     /** The config file text of the request (Save config). */
     saveText: (note?: string) =>
-      configText(requested(), sources(), {
+      configText(requested(false), sources(false), {
         ...(note ? { note } : {}),
         ...(file()?.ignored ? { ignored: file()!.ignored } : {}),
       }),
