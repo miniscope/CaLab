@@ -45,3 +45,66 @@ persisted params keys and wait for the params-version migration (audit PR 5); th
   3. d = 16 and d = 5: mean ΔR8 ≥ −0.005 **and** mean ΔP8 ≥ −0.005 (no loss beyond half a percentage point
      against today's fixed px).
 - **Fail:** the PR stays a draft and the numbers go to the PI.
+
+## Results
+
+Binaries: `qc_eval --release` of `refactor/cala-name-d-multiples` 46e1eccd (`fixed`) and of this branch 87c394ea
+(`scaled`), both before their rebase onto #602, which touches neither diff. Every run made 1,432 Discover visits.
+
+### Identity and reach (rules 1 and 2)
+
+- d = 10, `v3_static` seeds 5–9: all 13 output files of every seed **byte-identical** (wall-time fields masked).
+- d = 16, `size16_static`: the outputs differ on all five seeds.
+- d = 5, `size6_static`: the outputs differ on seeds 5, 7, 8 and 9; seed 6 is byte-identical.
+
+### Paired Δ = scaled − fixed (static, seeds 5–9, mean ± 95 % t-CI)
+
+| sim           | d   | P8 fixed / scaled | ΔP8            | R8 fixed / scaled | ΔR8                | cells fixed / scaled | Δcells       | wall s | RSS GB fixed / scaled |
+| ------------- | --- | ----------------- | -------------- | ----------------- | ------------------ | -------------------- | ------------ | ------ | --------------------- |
+| v3_static     | 10  | 0.990 / 0.990     | +0.000 ± 0.000 | 0.931 / 0.931     | +0.000 ± 0.000     | 727.8 / 727.8        | +0.0 ± 0.0   | 420    | 1.17 / 1.18           |
+| size16_static | 16  | 0.935 / 0.939     | +0.004 ± 0.009 | 0.881 / 0.872     | **−0.009 ± 0.008** | 749.4 / 738.2        | −11.2 ± 12.5 | 609    | 1.59 / 1.57           |
+| size6_static  | 5   | 0.934 / 0.935     | +0.001 ± 0.003 | 0.901 / 0.902     | +0.000 ± 0.003     | 680.2 / 680.0        | −0.2 ± 1.4   | 353    | 1.02 / 1.03           |
+
+Per seed (P8 / R8 / cells):
+
+- size16_static fixed16: s5 0.939/0.873/718; s6 0.918/0.895/790; s7 0.926/0.879/758; s8 0.937/0.865/734; s9 0.953/0.892/747
+- size16_static scaled16: s5 0.945/0.860/703; s6 0.922/0.893/784; s7 0.941/0.861/731; s8 0.937/0.863/732; s9 0.949/0.881/741
+- size6_static fixed5: s5 0.933/0.881/661; s6 0.925/0.916/698; s7 0.943/0.894/671; s8 0.940/0.900/682; s9 0.930/0.914/689
+- size6_static scaled5: s5 0.935/0.880/659; s6 0.925/0.916/698; s7 0.943/0.894/671; s8 0.937/0.899/683; s9 0.935/0.919/689
+
+The fixed16 arm reproduces `2026-11-28-cell-diameter-default.md`'s `d16` arm per seed exactly (same engine at d = 16).
+
+### Verdict against the pre-declared rule
+
+| rule                                | measured                                                     | holds? |
+| ----------------------------------- | ------------------------------------------------------------ | ------ |
+| 1. d = 10 byte-identical, all seeds | 5 / 5 seeds identical                                        | yes    |
+| 2. d = 16, d = 5 outputs differ     | 5 / 5 and 4 / 5 seeds differ                                 | yes    |
+| 3. d = 16: ΔR8, ΔP8 ≥ −0.005        | ΔR8 −0.009 ± 0.008 (CI −0.017 to −0.001), ΔP8 +0.004 ± 0.009 | **no** |
+| 3. d = 5: ΔR8, ΔP8 ≥ −0.005         | ΔR8 +0.000 ± 0.003, ΔP8 +0.001 ± 0.003                       | yes    |
+
+**Verdict: fail (d = 16 recall).** The PR stays a draft and the numbers go to the PI.
+
+Reading:
+
+- At d = 16 the d-scaled margins (refinement disk + 3.2 px instead of + 2, cluster reach 4, zone guard 8) lose
+  recall on all five seeds (−0.013, −0.002, −0.018, −0.002, −0.011) and leave about 11 fewer cells, with
+  precision flat. The loss is small (under one percentage point) but its CI excludes 0.
+- At d = 5 the narrower margins (+ 1, reach 1, guard 2) are neutral.
+- Which of the three sites carries the d = 16 loss was not measured. The zone guard and the cluster reach only
+  decide which cells a visit copies and which visits may run together; the refinement disk changes the fitted
+  footprints. A one-site arm (refinement disk at + 2 px with the d-scaled guard and reach) would separate them.
+- The PI approved support growth following d rather than the PSF. These sims do not show a cost at d = 5 and
+  show a small one at d = 16; whether to adopt it anyway (structural argument), adopt it for the guard and reach
+  only, or keep the px growth is the PI's call.
+
+## Reproduce
+
+```
+# ~/Projects/cala-data/runs/um-prs/
+gate.sh BIN LABEL SIMS [--params FILE]   # identity gate, 4,800 frames
+compare.sh A B; compare_runs.sh A B      # byte comparison, wall-time fields masked
+eval.sh                                  # the paired runs (run1.sh LABEL SIM SEED), one heavy.sh slot, 2 at a time
+$MINISIM_PY tools/cala-eval/cell_diameter_eval.py sims --runs ~/Projects/cala-data/runs/um-prs/runs \
+  --pair fixed10:scaled10:v3_static --pair fixed16:scaled16:size16_static --pair fixed5:scaled5:size6_static --per-seed
+```
