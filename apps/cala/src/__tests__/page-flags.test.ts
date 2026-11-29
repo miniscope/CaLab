@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { parsePageFlags, urlFlags } from '../lib/page-flags.ts';
 
 describe('parsePageFlags', () => {
+  it('reads pass2 and the dev page flag', () => {
+    expect(parsePageFlags('?pass2=memory').pass2Memory).toBe(true);
+    expect(parsePageFlags('?pass2=x').pass2Memory).toBe(false);
+    expect(parsePageFlags('?expanded').expanded).toBe(true);
+    expect(parsePageFlags('').expanded).toBe(false);
+  });
+
   it('defaults: WebGPU, look-back and QC on, nothing from the URL', () => {
     const f = parsePageFlags('');
     expect(f).toMatchObject({

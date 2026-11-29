@@ -2,6 +2,9 @@
  * The page's URL flags, in one place: what each one does to a run (`parsePageFlags`, read once by
  * `App.tsx`) and how the run record lists them (`urlFlags`, `record.url_flags` of `calab-run.json`). Debug-only flags take effect only with `?debug`.
  *
+ * Every flag is listed, with what it does, in `apps/cala/docs/run-record.md` ("URL flags"); no
+ * other file reads `location.search`.
+ *
  * `urlFlags` derives each flag's `in_effect` from `parsePageFlags`, so the record says what the
  * run did: a flag is in effect when the app's reading of it differs from the default.
  */
@@ -78,6 +81,10 @@ export interface PageFlags {
   detlog: boolean;
   /** `?live=URL` (null: absent). */
   live: string | null;
+  /** `?pass2=memory`: the pass-2 matrices stay in memory instead of OPFS. */
+  pass2Memory: boolean;
+  /** `?expanded`: the history dev page (`src/dev/history-dev.tsx`) opens its panels; no effect on a run. */
+  expanded: boolean;
 }
 
 /** Read the page's flags (`location.search`). */
@@ -122,6 +129,8 @@ export function parsePageFlags(search: string | URLSearchParams): PageFlags {
     fwait: debug && p.has('fwait'),
     detlog: debug && p.has('detlog') && p.get('detlog') !== '0',
     live: p.get('live'),
+    pass2Memory: p.get('pass2') === 'memory',
+    expanded: p.has('expanded'),
   };
 }
 
@@ -160,6 +169,9 @@ export const KNOWN_FLAGS = [
   'live',
   'visitrate',
 ] as const;
+
+/** Flags only a dev page reads: they change no run, so the record does not list them (`other_flags` names them). */
+export const DEV_PAGE_FLAGS = ['expanded'] as const;
 
 /** Flags whose value is never written (it can hold a host or address). */
 const REDACTED_FLAGS: ReadonlySet<string> = new Set(['live']);
@@ -223,7 +235,7 @@ function inEffect(name: string, p: URLSearchParams): boolean {
     case 'review':
       return f.factors.review;
     case 'pass2':
-      return p.get('pass2') === 'memory';
+      return f.pass2Memory;
     case 'live':
       return f.live !== null;
     case 'visitrate':

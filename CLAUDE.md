@@ -102,8 +102,8 @@ comments in line with this policy.
 
 - No new behaviour behind a flag or option without saying, in the PR, what decides it and how
   the flag gets removed (adopt and delete the old path, or drop the experiment).
-- Debug URL flags (`?debug&...`) are measurement knobs, not features: each is parsed and listed in
-  one place per app (cala: `apps/cala/CLAUDE.md`), recorded in the run record, and never removed
+- Debug URL flags (`?debug&...`) are measurement knobs, not features: each is parsed in
+  one place and listed in one table per app (cala: `page-flags.ts`; table in `apps/cala/docs/run-record.md`), recorded in the run record, and never removed
   while a measurement script or results note uses it.
 - Concluded experiments get deleted, code and flag together, in their own PR.
 

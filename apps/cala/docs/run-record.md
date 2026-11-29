@@ -75,6 +75,42 @@ Nothing here is sent anywhere; no analytics field was added.
 No IP address, user identity or path outside the recording's own file names is
 written.
 
+## URL flags
+
+The one list of the app's URL flags (the code reads them in `src/lib/page-flags.ts` only; `KNOWN_FLAGS` there is this table's rows, and a test keeps the two equal). Flags are measurement knobs, not features: each is recorded in `url_flags` (above) and kept while a measurement script or results note uses it. A flag marked `?debug` takes effect only with `?debug`. `?expanded` belongs to the history dev page (`src/dev/history-dev.tsx`), changes no run and is not recorded.
+
+| Flag           | Effect                                                                                                                               | Needs `?debug` |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------- |
+| `debug`        | Turns on the measurement flags below, the finer slow-worker timers and the per-frame display log; `__cala` hooks (`applyRunRecord`). | -              |
+| `lookback`     | `=0`: look-back and its Final settle off.                                                                                            | no             |
+| `csettle`      | Background settle: `=0` off, `=yield` or `=yieldN` feeds each answer N frames at a time. Needs look-back.                            | no             |
+| `csrate`       | The Background settle cap, re-read frames per live frame. Needs look-back.                                                           | no             |
+| `pacefps`      | Read the recording at N frames a second (the target speed, source `url`; see below).                                                 | yes            |
+| `lbpool`       | The settle pool's size.                                                                                                              | yes            |
+| `lbpoolmax`    | The settle pool starts at Max too.                                                                                                   | yes            |
+| `settlevisits` | The Final settle's visit rate, visits per settle frame (`off`: no rate).                                                             | yes            |
+| `cpool`        | The compress pool's widths, `D,E[,X]`.                                                                                               | yes            |
+| `cbacklog`     | The compress backlog cap, GB.                                                                                                        | yes            |
+| `fextract`     | `=0`: Extract on factors on rebuilt frames.                                                                                          | yes            |
+| `fwait`        | A factor run waits for its last window.                                                                                              | yes            |
+| `detlog`       | The slow worker keeps the determinism log (`lib/detlog.ts`).                                                                         | yes            |
+| `gpucheck`     | Check the GPU factors of the first N windows against the CPU's.                                                                      | yes            |
+| `needfirst`    | One worker: need-driven look-back goes first.                                                                                        | yes            |
+| `repeatable`   | `=0` or `=1`: every start is not / is repeatable, over `compute.repeatable`.                                                         | yes            |
+| `smooth`       | `=0`: smooth playback off.                                                                                                           | yes            |
+| `visitrate`    | `off` (no Discover visit cap and no hold) or `auto` (the Auto schedule instead of the fixed rate).                                   | yes            |
+| `gpu`          | `=0`: WASM motion correction instead of WebGPU.                                                                                      | no             |
+| `flatfield`    | `=0`: start with the sensor flat field off.                                                                                          | no             |
+| `noqc`         | No online quality control.                                                                                                           | no             |
+| `visits`       | That many visit workers; fixed when the page loads.                                                                                  | no             |
+| `compress`     | The compress worker runs; with `review`, the history review runs.                                                                    | no             |
+| `factors`      | `=0` no factors, `=file` or `=gpu` a recording's factor run (the default is a GPU factor run; a stream is a factor run).             | no             |
+| `review`       | The history review (reads plain tiles only; needs `compress`, off with an explicit `factors`).                                       | no             |
+| `pass2`        | `=memory`: the pass-2 matrices stay in memory instead of OPFS.                                                                       | no             |
+| `live`         | Connect to a live stream at this URL; recorded as `(redacted)`.                                                                      | no             |
+
+`?debug&pacefps=N` also sets the target speed, so the run's `params` hold it as `compute.speed` (`mode: fixed`, `fps: N`) with source `ui`: the params say what ran and the fingerprint covers it. The flag itself is in `url_flags`, and `target_speed.changes` gives the source `url`.
+
 ## Extending
 
 Fill a slot by passing `slots: { floor_estimate: {...} }` to `gatherRunRecord`
