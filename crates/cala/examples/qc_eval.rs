@@ -5407,17 +5407,8 @@ fn main() {
     if args.iter().any(|a| a == "--bg") {
         println!("slow-loop background model: {:?}", scfg.background);
     }
-    if args.iter().any(|a| a == "--joint-admit") {
-        println!("joint update: admission {:?}", scfg.joint_admit);
-    }
-    if scfg.joint_carry {
-        println!("joint update: the store carries its own estimate across replays");
-    }
     if args.iter().any(|a| a == "--joint-l1") {
         println!("joint update: trace-step L1 weight {}", scfg.joint_l1);
-    }
-    if args.iter().any(|a| a == "--joint-iters") {
-        println!("joint update: {} alternations per replay", scfg.joint_iters);
     }
     let cluster_census = args.iter().any(|a| a == "--cluster-census");
     if args.iter().any(|a| a == "--merge-guard-max-ovl") {

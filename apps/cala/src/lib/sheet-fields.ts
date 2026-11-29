@@ -22,7 +22,6 @@ export const SHEET_OMITS: Record<string, string> = {
   '/discover/merge/guard_min_sep_d': 'follows Look-back',
   '/time/fps_override': "the app's clocks read the recording's frame rate",
   '/motion/nonrigid/': "the app's motion correction is rigid",
-  '/scales/adapt': 'no diameter estimator runs yet',
 };
 
 /** The sheet renders this field (in one recording's settings, look-back on or off). */

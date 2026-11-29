@@ -21,13 +21,12 @@ use sha2::{Digest, Sha256};
 
 use super::resolve::{pixel_scale, resolve, Context, EngineView, PixelScale, ResolveError};
 use super::{
-    BackgroundModel, CalaParams, ClusterAdmit, ClusterSign, ClusterUpdate, Flicker, Lines,
-    MergeRule, RefineGate,
+    BackgroundModel, CalaParams, ClusterSign, ClusterUpdate, Flicker, Lines, MergeRule, RefineGate,
 };
 use crate::compress::review::ReviewConfig;
 use crate::discover::{
-    JointAdmit, JointSign, JointUpdate, LookbackConfig, MergeRule as EMergeRule,
-    RefineGate as ERefineGate, SlowLoopConfig, VisitSchedule,
+    JointSign, JointUpdate, LookbackConfig, MergeRule as EMergeRule, RefineGate as ERefineGate,
+    SlowLoopConfig, VisitSchedule,
 };
 use crate::motion::{MotionConfig, NonRigidConfig, SessionAlignConfig};
 use crate::preprocess::flatfield::OnlineFlatFieldConfig;
@@ -259,15 +258,8 @@ fn slow_loop(v: &EngineView, fp: &[u8; 32]) -> SlowLoopConfig {
         cluster_max: s.cluster_max as usize,
         joint_sign_rule: match s.joint_sign_rule {
             ClusterSign::Off => JointSign::Off,
-            ClusterSign::Own => JointSign::Own,
             ClusterSign::All => JointSign::All,
         },
-        joint_iters: s.joint_iters as usize,
-        joint_admit: match s.joint_admit {
-            ClusterAdmit::Cluster => JointAdmit::Cluster,
-            ClusterAdmit::Member => JointAdmit::Member,
-        },
-        joint_carry: s.joint_carry,
         joint_l1: s.joint_l1 as f32,
         background: match s.background {
             BackgroundModel::None => EBackground::None,

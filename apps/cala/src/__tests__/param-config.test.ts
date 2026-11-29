@@ -92,6 +92,33 @@ describe('readConfig', () => {
     expect(c.ignored).toEqual({ discover: { acept_z: 4 }, nope: { x: 1 } });
   });
 
+  it('loads files that set removed fields (config, run file, version 1), listing them as ignored', () => {
+    const removed = {
+      scales: { adapt: 'off' },
+      discover: { cluster: { admit: 'cluster', carry: false, iters: 1, max: 4 } },
+    };
+    const files = [
+      { format: 'calab-config', params_version: 2, params: removed },
+      { format: 'calab-run', config: { params_version: 2, requested: removed } },
+      { format: 'calab-config', params_version: 1, params: removed },
+    ];
+    for (const f of files) {
+      const c = loaded(JSON.stringify(f));
+      expect(c.layer).toEqual({ scales: {}, discover: { cluster: { max: 4 } } });
+      expect(c.unknown.map((u) => u.pointer)).toEqual([
+        '/scales/adapt',
+        '/discover/cluster/admit',
+        '/discover/cluster/carry',
+        '/discover/cluster/iters',
+      ]);
+    }
+    const own = readConfig(
+      JSON.stringify({ params: { discover: { cluster: { sign: 'own' } } } }),
+      'own.json',
+    );
+    expect(isRefusal(own) && own.errors.map((e) => e.pointer)).toEqual(['/discover/cluster/sign']);
+  });
+
   it('refuses values outside the schema, naming each', () => {
     const r = readConfig(
       JSON.stringify({ params: { scales: { cell_diameter_px: 2 }, lookback: { enabled: 1 } } }),

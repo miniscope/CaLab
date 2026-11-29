@@ -18,8 +18,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    BackgroundModel, CalaParams, ClusterAdmit, ClusterSign, ClusterUpdate, FactorsMode,
-    FinalSettleLevel, Flicker, Lines, MergeRule, RefineGate,
+    BackgroundModel, CalaParams, ClusterSign, ClusterUpdate, FactorsMode, FinalSettleLevel,
+    Flicker, Lines, MergeRule, RefineGate,
 };
 
 /// What [`resolve`] needs to know of the recording.
@@ -180,9 +180,6 @@ pub struct SlowLoopView {
     pub cluster_rho_min: f64,
     pub cluster_max: u32,
     pub joint_sign_rule: ClusterSign,
-    pub joint_iters: u32,
-    pub joint_admit: ClusterAdmit,
-    pub joint_carry: bool,
     pub joint_l1: f64,
     pub churn_readd_window_frames: u64,
     pub churn_frames: u64,
@@ -471,9 +468,6 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
             cluster_rho_min: dis.cluster.rho_min,
             cluster_max: dis.cluster.max,
             joint_sign_rule: dis.cluster.sign,
-            joint_iters: dis.cluster.iters,
-            joint_admit: dis.cluster.admit,
-            joint_carry: dis.cluster.carry,
             joint_l1: dis.cluster.l1,
             churn_readd_window_frames: lf(dis.churn.readd_window_s),
             churn_frames: lf(dis.churn.churn_s),

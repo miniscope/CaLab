@@ -255,13 +255,6 @@ pub struct Scales {
         )
     )]
     pub cell_diameter_px: Option<f64>,
-    /// Whether the cell diameter is estimated from the data during the run;
-    /// the expected diameter is then its starting value.
-    #[schemars(
-        title = "Adapt the cell diameter",
-        extend("x-unit" = "none", "x-level" = "advanced")
-    )]
-    pub adapt: ScaleAdapt,
     /// The optics' point-spread σ: light is smoothed at this scale before
     /// a footprint's support is traced.
     #[schemars(
@@ -297,27 +290,11 @@ impl Default for Scales {
             cell_body_diameter_um: DEFAULT_CELL_BODY_UM,
             footprint_spread: DEFAULT_FOOTPRINT_SPREAD,
             cell_diameter_px: None,
-            adapt: ScaleAdapt::Off,
             psf_sigma_px: 1.5,
             flatten_sigma_per_d: 2.0,
             flatten_sigma_px: None,
         }
     }
-}
-
-/// How the cell diameter follows the data.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ScaleAdapt {
-    /// The expected diameter is used as set.
-    #[schemars(title = "Off")]
-    Off,
-    /// One diameter for the field of view, estimated during the run.
-    #[schemars(title = "Global")]
-    Global,
-    /// A diameter per region of the field of view.
-    #[schemars(title = "Local")]
-    Local,
 }
 
 // ---- time ----
@@ -1091,22 +1068,6 @@ pub struct Cluster {
         extend("x-unit" = "cells", "x-level" = "internal")
     )]
     pub max: u32,
-    /// Alternations per replay.
-    #[schemars(
-        title = "Replay alternations",
-        range(min = 1, max = 100),
-        extend("x-unit" = "count", "x-level" = "internal")
-    )]
-    pub iters: u32,
-    /// Which members of a replayed cluster are proposed.
-    #[schemars(title = "Admission", extend("x-unit" = "none", "x-level" = "internal"))]
-    pub admit: ClusterAdmit,
-    /// Carry the store's own joint estimate from one replay to the next.
-    #[schemars(
-        title = "Carry estimate",
-        extend("x-unit" = "none", "x-level" = "internal")
-    )]
-    pub carry: bool,
     /// L1 weight of the replay's trace step, in trace-noise σ.
     #[schemars(
         title = "Replay L1 weight",
@@ -1130,9 +1091,6 @@ impl Default for Cluster {
             sign: ClusterSign::All,
             rho_min: 0.05,
             max: 6,
-            iters: 1,
-            admit: ClusterAdmit::Cluster,
-            carry: false,
             l1: 0.0,
             neighbours: false,
         }
@@ -1161,24 +1119,9 @@ pub enum ClusterSign {
     /// A plain joint least-squares fit.
     #[schemars(title = "Off")]
     Off,
-    /// Non-negative where the member's current footprint is positive.
-    #[schemars(title = "Own")]
-    Own,
     /// Non-negative on the member's whole disk.
     #[schemars(title = "All")]
     All,
-}
-
-/// Which members of a replayed cluster are proposed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ClusterAdmit {
-    /// Every significant member, on the cluster's summed evidence.
-    #[schemars(title = "Cluster")]
-    Cluster,
-    /// Each member on its own evidence.
-    #[schemars(title = "Member")]
-    Member,
 }
 
 /// The local background ring of each footprint.

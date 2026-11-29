@@ -20,7 +20,6 @@
         "cell_body_diameter_um": 10.0,
         "footprint_spread": 1.6,
         "cell_diameter_px": null,
-        "adapt": "off",
         "psf_sigma_px": 1.5,
         "flatten_sigma_per_d": 2.0,
         "flatten_sigma_px": null
@@ -140,9 +139,6 @@
           "sign": "all",
           "rho_min": 0.05,
           "max": 6,
-          "iters": 1,
-          "admit": "cluster",
-          "carry": false,
           "l1": 0.0,
           "neighbours": false
         },
@@ -367,16 +363,6 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "adapt": {
-          "$ref": "#/$defs/ScaleAdapt",
-          "title": "Adapt the cell diameter",
-          "description": "Whether the cell diameter is estimated from the data during the run; the expected diameter is then its starting value.",
-          "default": "off",
-          "x-unit": "none",
-          "x-level": "advanced",
-          "x-scope": "run",
-          "x-affects": "results"
-        },
         "psf_sigma_px": {
           "type": "number",
           "format": "double",
@@ -419,29 +405,6 @@
         }
       },
       "description": "Spatial scales. Every cell-scale pixel size in the engine follows the footprint diameter: the cell body diameter × the footprint spread, in pixels."
-    },
-    "ScaleAdapt": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "off",
-          "title": "Off",
-          "description": "The expected diameter is used as set."
-        },
-        {
-          "type": "string",
-          "const": "global",
-          "title": "Global",
-          "description": "One diameter for the field of view, estimated during the run."
-        },
-        {
-          "type": "string",
-          "const": "local",
-          "title": "Local",
-          "description": "A diameter per region of the field of view."
-        }
-      ],
-      "description": "How the cell diameter follows the data."
     },
     "Time": {
       "type": "object",
@@ -1207,9 +1170,6 @@
             "sign": "all",
             "rho_min": 0.05,
             "max": 6,
-            "iters": 1,
-            "admit": "cluster",
-            "carry": false,
             "l1": 0.0,
             "neighbours": false
           }
@@ -1525,39 +1485,6 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "iters": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "title": "Replay alternations",
-          "description": "Alternations per replay.",
-          "maximum": 100,
-          "default": 1,
-          "x-unit": "count",
-          "x-level": "internal",
-          "x-scope": "run",
-          "x-affects": "results"
-        },
-        "admit": {
-          "$ref": "#/$defs/ClusterAdmit",
-          "title": "Admission",
-          "description": "Which members of a replayed cluster are proposed.",
-          "default": "cluster",
-          "x-unit": "none",
-          "x-level": "internal",
-          "x-scope": "run",
-          "x-affects": "results"
-        },
-        "carry": {
-          "type": "boolean",
-          "title": "Carry estimate",
-          "description": "Carry the store's own joint estimate from one replay to the next.",
-          "default": false,
-          "x-unit": "none",
-          "x-level": "internal",
-          "x-scope": "run",
-          "x-affects": "results"
-        },
         "l1": {
           "type": "number",
           "format": "double",
@@ -1617,35 +1544,12 @@
         },
         {
           "type": "string",
-          "const": "own",
-          "title": "Own",
-          "description": "Non-negative where the member's current footprint is positive."
-        },
-        {
-          "type": "string",
           "const": "all",
           "title": "All",
           "description": "Non-negative on the member's whole disk."
         }
       ],
       "description": "Sign rule of the joint footprint step."
-    },
-    "ClusterAdmit": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "cluster",
-          "title": "Cluster",
-          "description": "Every significant member, on the cluster's summed evidence."
-        },
-        {
-          "type": "string",
-          "const": "member",
-          "title": "Member",
-          "description": "Each member on its own evidence."
-        }
-      ],
-      "description": "Which members of a replayed cluster are proposed."
     },
     "Ring": {
       "type": "object",

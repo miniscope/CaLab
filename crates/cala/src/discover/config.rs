@@ -54,45 +54,18 @@ pub enum JointUpdate {
 /// rotation between a bitten newcomer and its over-filled neighbour is a
 /// free direction of a linear footprint fit (`A R`, `R⁻¹ C`); what pins it
 /// is the newcomer's light clipped at zero on the older cell's far side.
-/// `All` heals bites best and is the default; `Own` is no better than `Off`
+/// `All` heals bites best and is the default
 /// (`tools/cala-eval/results/2026-11-17-cluster-replay.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum JointSign {
     /// A plain per-pixel joint least-squares fit; the sign rule enters only
     /// through the finish path's inversion (`a ≥ 0`).
     Off,
-    /// Each member's coefficient ≥ 0 where its current filtered column is
-    /// positive (the moat stays free).
-    Own,
     /// Each member's coefficient ≥ 0 on its whole disk (the design toys'
     /// non-negative footprint step; the moat is clipped there and comes
     /// back through the finish path's inversion).
     #[default]
     All,
-}
-
-/// Which members of a replayed cluster are proposed. The replay's split
-/// halves are fitted in the store's one basis, which is estimated from all
-/// stored frames; their difference therefore misses the basis's own noise
-/// and understates the estimate's noise (toy: `a_member_at_the_truth_is_not_proposed`).
-/// Even so `Cluster` is the default: `Member` proposes less often and heals
-/// bites less, because a bitten member heals by small accepted steps, each
-/// below its own split-half noise
-/// (`tools/cala-eval/results/2026-11-18-replay-stage2.md`). The held-out
-/// gate decides either way.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum JointAdmit {
-    /// Stage 1: every significant member, when the members' summed
-    /// split-half excess (from the replay's halves) is positive.
-    #[default]
-    Cluster,
-    /// Each member on its own evidence, the per-cell path's rule: proposed
-    /// when its estimate differs from its current column by more than its
-    /// split-half noise, taken from the joint fit's standard errors
-    /// (`½ n (s_A² + s_B²)` whitened, the expectation of `½‖h_A − h_B‖²`
-    /// for a per-pixel fit). The others keep their columns; the proposed
-    /// members are still gated together.
-    Member,
 }
 
 /// Which merge tests may merge
@@ -376,24 +349,8 @@ pub struct SlowLoopConfig {
     /// exceed it is refused and that overlap is left to the per-cell
     /// statistics' coupling.
     pub cluster_max: usize,
-    /// Experimental: the sign rule of the replay's footprint step (see
-    /// [`JointSign`]).
+    /// The sign rule of the replay's footprint step (see [`JointSign`]).
     pub joint_sign_rule: JointSign,
-    /// Experimental: alternations per replay inside the store (the design:
-    /// 1; more converge the stored window's factorisation further, but the
-    /// published footprints then move by more than the gate tests well).
-    pub joint_iters: usize,
-    /// Which members of a replayed cluster are proposed (see
-    /// [`JointAdmit`]).
-    pub joint_admit: JointAdmit,
-    /// Eval switch (qc_eval `--joint-carry`): the store keeps its own last
-    /// joint estimate and re-solves the next replay's traces with it (one
-    /// more alternation per visit, carried across visits) instead of with
-    /// the published columns. The estimate is never published except
-    /// through the cluster gate. Off: it heals more bites but over-fills
-    /// close pairs, as more alternations do
-    /// (`tools/cala-eval/results/2026-11-18-joint-l1.md`).
-    pub joint_carry: bool,
     /// L1 weight `μ` of the replay's trace step. Each stored
     /// frame's traces solve `argmin_{c ≥ 0} ‖U v − A c‖² + 2 μ Σ_k ‖a_k‖ c_k`
     /// (whitened), a soft threshold of `μ` trace-noise SDs per member,
@@ -477,9 +434,6 @@ impl Default for SlowLoopConfig {
             cluster_rho_min: 0.05,
             cluster_max: 6,
             joint_sign_rule: JointSign::All,
-            joint_iters: 1,
-            joint_admit: JointAdmit::Cluster,
-            joint_carry: false,
             joint_l1: 0.0,
             churn: ChurnConfig::default(),
             library: LibraryConfig::default(),
@@ -537,7 +491,6 @@ impl SlowLoopConfig {
             && self.cluster_rho_min > 0.0
             && self.cluster_rho_min < 1.0
             && (2..=8).contains(&self.cluster_max)
-            && self.joint_iters >= 1
             && self.joint_l1 >= 0.0
             && self.joint_l1.is_finite()
             && self.churn.is_valid();

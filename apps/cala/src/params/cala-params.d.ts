@@ -124,10 +124,6 @@ export interface Scales {
    */
   cell_diameter_px: number | null;
   /**
-   * Whether the cell diameter is estimated from the data during the run; the expected diameter is then its starting value.
-   */
-  adapt: ScaleAdapt;
-  /**
    * The optics' point-spread σ: light is smoothed at this scale before a footprint's support is traced.
    * Unit: px.
    */
@@ -143,11 +139,6 @@ export interface Scales {
    */
   flatten_sigma_px: number | null;
 }
-
-/**
- * How the cell diameter follows the data.
- */
-export type ScaleAdapt = 'off' | 'global' | 'local';
 
 /**
  * The recording's frame rate.
@@ -609,19 +600,6 @@ export interface Cluster {
    */
   max: number;
   /**
-   * Alternations per replay.
-   * Unit: count.
-   */
-  iters: number;
-  /**
-   * Which members of a replayed cluster are proposed.
-   */
-  admit: ClusterAdmit;
-  /**
-   * Carry the store's own joint estimate from one replay to the next.
-   */
-  carry: boolean;
-  /**
    * L1 weight of the replay's trace step, in trace-noise σ.
    * Unit: sigma.
    */
@@ -640,12 +618,7 @@ export type ClusterUpdate = 'off' | 'refine' | 'all';
 /**
  * Sign rule of the joint footprint step.
  */
-export type ClusterSign = 'off' | 'own' | 'all';
-
-/**
- * Which members of a replayed cluster are proposed.
- */
-export type ClusterAdmit = 'cluster' | 'member';
+export type ClusterSign = 'off' | 'all';
 
 /**
  * The local background ring of each footprint.

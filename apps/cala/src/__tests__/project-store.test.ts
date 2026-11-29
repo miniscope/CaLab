@@ -738,6 +738,20 @@ describe('settings layers', () => {
       { tag: 'project', layer: { scales: { cell_body_diameter_um: 24, footprint_spread: 1 } } },
     ]);
     expect(layerWarnings(v1)).toEqual([]);
+    // Defaults that set a removed field keep the rest; the field is named as unknown.
+    const removed: ProjectFile = {
+      ...proj,
+      defaults: {
+        cala: {
+          params_version: 2,
+          params: { discover: { cluster: { carry: false, max: 4 } }, motion: { max_shift_px: 9 } },
+        },
+      },
+    };
+    expect(baseLayers(removed, null, [])).toEqual([
+      { tag: 'project', layer: { discover: { cluster: { max: 4 } }, motion: { max_shift_px: 9 } } },
+    ]);
+    expect(layerWarnings(removed)[0]).toContain('/discover/cluster/carry is not a cala setting');
   });
 
   it('without a folder the draft project file is kept in browser storage and comes back', async () => {

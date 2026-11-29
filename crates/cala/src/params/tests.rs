@@ -608,7 +608,7 @@ fn the_two_groups_of_durations_at_30_fps() {
 #[test]
 fn defaults_resolve_to_the_engines_values() {
     use crate::discover::{
-        ChurnConfig, JointAdmit, JointSign, JointUpdate, MergeRule as EMerge, RefineGate as EGate,
+        ChurnConfig, JointSign, JointUpdate, MergeRule as EMerge, RefineGate as EGate,
         SlowLoopConfig, VisitSchedule,
     };
     use crate::motion::{MotionConfig, NonRigidConfig};
@@ -725,10 +725,6 @@ fn defaults_resolve_to_the_engines_values() {
         assert_eq!(sv.cluster_max as usize, s.cluster_max);
         assert_eq!(s.joint_sign_rule, JointSign::All);
         assert_eq!(sv.joint_sign_rule, ClusterSign::All);
-        assert_eq!(sv.joint_iters as usize, s.joint_iters);
-        assert_eq!(s.joint_admit, JointAdmit::Cluster);
-        assert_eq!(sv.joint_admit, ClusterAdmit::Cluster);
-        assert_eq!(sv.joint_carry, s.joint_carry);
         assert_eq!(sv.joint_l1 as f32, s.joint_l1);
         let ch = ChurnConfig::default();
         assert_eq!(s.churn, ch);
