@@ -43,3 +43,10 @@ The rules below were written and committed before any d = 16 run.
   `fixed` finds fewer; its 10 px background radius takes spots on the edge of library cells as background.
 
 ## Results
+### d = 10 gate
+
+**Identity holds.** Every `qc_eval` result file is byte-identical between base and branch (`footprints.bin`
+included); `cost.txt`, `csettle.txt`, `lookback.tsv`, `passes.tsv`, `settle_checks.tsv` and `slow_cost.tsv` differ
+only in wall-time fields. `history_review` on the run's factors and library gives byte-identical
+`history_review.tsv` and `history_review_candidates.tsv` (15 candidates, 13,673 spots) in both builds.
+
