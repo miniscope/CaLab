@@ -999,9 +999,10 @@ fn a_layer_names_its_unknown_keys() {
     assert_eq!(p.discover, Discover::default());
 }
 
-/// `resolve` refuses a field outside its schema range, a non-finite value
-/// and a derived footprint outside the range of `scales.cell_diameter_px`,
-/// naming the field; nullable fields and the defaults pass.
+/// `resolve` refuses a field outside its schema range or numeric choices, a
+/// non-finite value and a derived footprint outside the range of
+/// `scales.cell_diameter_px`, naming the field; nullable fields and the
+/// defaults pass.
 #[test]
 fn resolve_refuses_values_outside_the_schema_ranges() {
     use super::layer::params_from_layer;
@@ -1033,6 +1034,13 @@ fn resolve_refuses_values_outside_the_schema_ranges() {
     assert_eq!(
         refused(json!({"compute": {"visit_workers": 65}})).0,
         "/compute/visit_workers"
+    );
+    assert_eq!(
+        refused(json!({"settle": {"background": {"cap": 0.667}}})),
+        (
+            "/settle/background/cap".into(),
+            "must be one of 0, 0.5, 1, 2".into()
+        )
     );
     assert!(
         params_from_layer(&json!({"compute": {"visit_workers": null}}))

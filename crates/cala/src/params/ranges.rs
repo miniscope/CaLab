@@ -1,10 +1,11 @@
-//! Range checks of [`CalaParams`] against the `minimum` / `maximum` of its
-//! own schema ([`params_schema`]): the bounds the app's form and config
-//! loader enforce (`checkLayer` in `packages/core/src/params-schema.ts`),
-//! enforced in the engine too, so a `qc_eval --params` file or flag cannot
-//! run what the app would refuse. Types and enum values are serde's to
-//! check; a non-finite number (serialised as `null`) is refused where the
-//! field is not nullable.
+//! Range checks of [`CalaParams`] against the `minimum` / `maximum` and the
+//! numeric `enum` choices of its own schema ([`params_schema`]): the bounds
+//! the app's form and config loader enforce (`checkLayer` in
+//! `packages/core/src/params-schema.ts`), enforced in the engine too, so a
+//! `qc_eval --params` file or flag cannot run what the app would refuse.
+//! Types and the values of Rust enums are serde's to check; a non-finite
+//! number (serialised as `null`) is refused where the field is not
+//! nullable.
 
 use std::sync::OnceLock;
 
@@ -126,6 +127,13 @@ fn walk(node: &Value, v: &Value, ptr: &str, defs: &Map<String, Value>) -> Result
         }
         Value::Number(n) => {
             let x = n.as_f64().unwrap_or(f64::NAN);
+            if let Some(choices) = node.get("enum").and_then(Value::as_array) {
+                let allowed: Vec<f64> = choices.iter().filter_map(Value::as_f64).collect();
+                if !allowed.contains(&x) {
+                    let list: Vec<String> = allowed.iter().map(f64::to_string).collect();
+                    return Err(err(format!("must be one of {}", list.join(", "))));
+                }
+            }
             if let Some(min) = node.get("minimum").and_then(Value::as_f64) {
                 if x < min {
                     return Err(err(format!("must be at least {min}")));

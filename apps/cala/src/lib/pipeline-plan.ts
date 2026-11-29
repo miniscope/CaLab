@@ -18,8 +18,8 @@ import { MAX_FRAMES_PER_READ } from './frame-source.ts';
 import type { ParamsLayer, RunParams } from './run-params.ts';
 
 /**
- * Run options of the pipeline. The run's params set the plan (`PlanDefaults`); the numeric
- * fields here override them for tests and scripts (the app passes none).
+ * Run options of the pipeline. The run's params set the plan (`makePlan`); the numeric
+ * fields here override them: Extract passes its Discover plan's values, tests pass their own.
  */
 export interface PipelineOptions {
   /** Discover: the run's params layer, resolved against the recording at the start. */
@@ -27,8 +27,9 @@ export interface PipelineOptions {
   /** Extract: the resolved params of the Discover run it replays (used as they are). */
   resolvedParams?: string;
   /**
-   * Frames per processing batch (one preview and one message each; default `PACE_BATCH`). Tests
-   * only: the pace gate, the apply barrier and the repeatable flat-field lag count in `PACE_BATCH`.
+   * Frames per processing batch (one preview and one message each; default `PACE_BATCH`). A value
+   * other than `PACE_BATCH` is for unpaced tests: the pace gate, the apply barrier and the
+   * repeatable flat-field lag count in `PACE_BATCH`.
    */
   batchSize?: number;
   /** Raw frames for the preprocessing calibration. */

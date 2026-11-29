@@ -559,6 +559,7 @@ describe('params ranges', () => {
       { discover: { accept_z: -1 } },
       { compute: { visit_workers: 65 } },
       { motion: { max_shift_px: -1 } },
+      { settle: { background: { cap: 0.667 } } },
     ];
     for (const layer of cases) {
       const ts = checkLayer(PARAMS_SCHEMA, layer).errors;
@@ -566,6 +567,30 @@ describe('params ranges', () => {
       expect(wasmRefusal(layer as ParamsLayer)).toEqual([ts[0].pointer, ts[0].message]);
     }
     expect(wasmRefusal({ compute: { visit_workers: null } } as ParamsLayer)).toBeNull();
+  });
+
+  it('every layer the app writes at a Discover start is in range, at every setting', () => {
+    for (const lookback of [false, true])
+      for (const factorSettle of [false, true])
+        for (const visitMode of ['fixed', 'auto'] as const)
+          for (const finalSettleLevel of ['thorough', 'standard', 'quick'] as const)
+            for (const settleCap of [0, 0.5, 1, 2] as const)
+              for (const repeatable of [false, true]) {
+                const layer = runParamsLayer({
+                  lookback,
+                  factorSettle,
+                  visitMode,
+                  flatField: true,
+                  finalSettleLevel,
+                  settleCap,
+                  repeatable,
+                  findNewCells: true,
+                  extract: !repeatable,
+                  qc: true,
+                });
+                expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
+                expect(wasmRefusal(layer)).toBeNull();
+              }
   });
 
   it('the engine refuses a derived footprint out of range, as the form does', () => {
