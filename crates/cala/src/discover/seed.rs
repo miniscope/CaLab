@@ -652,8 +652,9 @@ pub const REBUILD_TOLERANCE: f32 = 16.0 * f32::EPSILON;
 /// every source position, not a proof).
 ///
 /// The flattener's Gaussian is recursive, and its tail beyond a few σ lies
-/// far above the Gaussian's (oscillating, about `1e-3` of the peak density
-/// at 6 σ), so a bound from the Gaussian formula would not hold. The
+/// far above the Gaussian's (oscillating; see
+/// tools/cala-eval/results/2026-11-28-seeding.md), so a bound from the
+/// Gaussian formula would not hold. The
 /// envelope is measured from the filter itself: impulses at the FOV's centre
 /// and at its edge along both axes (where the FOV normalization raises the
 /// response), the maximum over all of them.
