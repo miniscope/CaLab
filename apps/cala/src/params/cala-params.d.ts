@@ -557,6 +557,10 @@ export interface Merge {
    * Unit: ratio.
    */
   refit_max_ovl: number;
+  /**
+   * Merge decisions pool each pair's held-out tests: a test counts only when the weaker cell carries at least this much held-out signal information (the sum over test frames of its trace squared over its coefficient variance, a squared SNR), and the merge is decided on the pair's summed evidence. `null`: off (each test decides alone).
+   */
+  evidence_min_info: number | null;
 }
 
 /**

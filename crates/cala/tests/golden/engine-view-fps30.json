@@ -62,6 +62,7 @@
     "merge_guard_max_ovl": 0.5,
     "merge_refit_max_ovl": 0.5,
     "merge_guard_min_sep": 0.6,
+    "merge_evidence_min_info": null,
     "warm_start": true,
     "joint_neighbours": false,
     "joint_update": "all",

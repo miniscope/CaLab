@@ -60,6 +60,7 @@ pub const PARAM_FLAGS: &[(&str, &[&str])] = &[
     ("--merge-refit-max-ovl", &["/discover/merge/refit_max_ovl"]),
     ("--warm-start", &["/discover/warm_start"]),
     ("--merge-guard-sep", &["/discover/merge/guard_min_sep_d"]),
+    ("--merge-evidence", &["/discover/merge/evidence_min_info"]),
     ("--stats-half-life", &["/discover/stats_half_life_s"]),
     ("--frames-per-tile", &["/discover/frames_per_tile"]),
     ("--reservoir-max-mb", &["/discover/reservoir_max_mb"]),
@@ -307,6 +308,15 @@ fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str)
                 Value::Null
             };
             set(v, "/discover/merge/guard_min_sep_d", x);
+        }
+        "--merge-evidence" => {
+            // `off` is `null`; a number is the gate (squared SNR).
+            let x = if raw == "off" {
+                Value::Null
+            } else {
+                f64_value(flag, raw)
+            };
+            set(v, "/discover/merge/evidence_min_info", x);
         }
         "--stats-half-life" => set(v, "/discover/stats_half_life_s", secs(f32_value(flag, raw))),
         "--frames-per-tile" => set(v, "/discover/frames_per_tile", int_value(flag, raw)),

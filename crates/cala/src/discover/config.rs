@@ -337,6 +337,12 @@ pub struct SlowLoopConfig {
     /// how complete the footprints are. Infinite (the default) keeps the
     /// overlap rule alone.
     pub merge_guard_min_sep: f32,
+    /// Pooled merge evidence (`merge.rs`): `Some(i)` decides each pair on
+    /// the sum of its held-out tests in which the weaker cell carried at
+    /// least `i` of signal information (squared SNR over the test frames);
+    /// a test below that neither counts nor merges. `None`: each test
+    /// decides alone.
+    pub merge_evidence_min_info: Option<f32>,
     /// Warm starts in a visit's comparisons: every model compared with a
     /// reference model on the same frames (the cell to add, the merged
     /// pair, the refined footprint, the split, the reference itself)
@@ -468,6 +474,7 @@ impl Default for SlowLoopConfig {
             merge_guard_max_ovl: 0.5,
             merge_refit_max_ovl: 0.5,
             merge_guard_min_sep: f32::INFINITY,
+            merge_evidence_min_info: None,
             warm_start: true,
             merge_z: 2.0,
             noise_corr: true,
@@ -534,6 +541,9 @@ impl SlowLoopConfig {
             && self.absorb_share.is_finite()
             && self.refine_min_change.is_finite()
             && self.merge_z.is_finite()
+            && self
+                .merge_evidence_min_info
+                .is_none_or(|x| x.is_finite() && x >= 0.0)
             && self.cluster_rho_min > 0.0
             && self.cluster_rho_min < 1.0
             && (2..=8).contains(&self.cluster_max)

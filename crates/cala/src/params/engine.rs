@@ -194,6 +194,7 @@ fn slow_loop(v: &EngineView, fp: &[u8; 32]) -> SlowLoopConfig {
         merge_guard_max_ovl: s.merge_guard_max_ovl as f32,
         merge_refit_max_ovl: s.merge_refit_max_ovl as f32,
         merge_guard_min_sep: s.merge_guard_min_sep.map_or(f32::INFINITY, |d| d as f32),
+        merge_evidence_min_info: s.merge_evidence_min_info.map(|x| x as f32),
         warm_start: s.warm_start,
         joint_neighbours: s.joint_neighbours,
         joint_update: match s.joint_update {

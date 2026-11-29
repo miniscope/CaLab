@@ -170,6 +170,8 @@ pub struct SlowLoopView {
     pub merge_refit_max_ovl: f64,
     /// Cell diameters; `None`: off.
     pub merge_guard_min_sep: Option<f64>,
+    /// Squared-SNR gate of the pooled merge test; `None`: off.
+    pub merge_evidence_min_info: Option<f64>,
     pub warm_start: bool,
     pub joint_neighbours: bool,
     pub joint_update: ClusterUpdate,
@@ -383,6 +385,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
             merge_guard_max_ovl: dis.merge.guard_max_ovl,
             merge_refit_max_ovl: dis.merge.refit_max_ovl,
             merge_guard_min_sep: dis.merge.guard_min_sep_d,
+            merge_evidence_min_info: dis.merge.evidence_min_info,
             warm_start: dis.warm_start,
             joint_neighbours: dis.cluster.neighbours,
             joint_update: dis.cluster.update,

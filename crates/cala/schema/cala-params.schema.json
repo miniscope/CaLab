@@ -132,7 +132,8 @@
           "rule": "split_half",
           "guard_min_sep_d": 0.6,
           "guard_max_ovl": 0.5,
-          "refit_max_ovl": 0.5
+          "refit_max_ovl": 0.5,
+          "evidence_min_info": null
         },
         "cluster": {
           "update": "all",
@@ -1157,7 +1158,8 @@
             "rule": "split_half",
             "guard_min_sep_d": 0.6,
             "guard_max_ovl": 0.5,
-            "refit_max_ovl": 0.5
+            "refit_max_ovl": 0.5,
+            "evidence_min_info": null
           }
         },
         "cluster": {
@@ -1414,6 +1416,19 @@
           "maximum": 2.0,
           "default": 0.5,
           "x-unit": "ratio",
+          "x-level": "internal",
+          "x-scope": "run",
+          "x-affects": "results"
+        },
+        "evidence_min_info": {
+          "type": ["number", "null"],
+          "format": "double",
+          "title": "Merge evidence gate",
+          "description": "Merge decisions pool each pair's held-out tests: a test counts only when the weaker cell carries at least this much held-out signal information (the sum over test frames of its trace squared over its coefficient variance, a squared SNR), and the merge is decided on the pair's summed evidence. `null`: off (each test decides alone).",
+          "minimum": 0.0,
+          "maximum": 1000000.0,
+          "default": null,
+          "x-unit": "none",
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"

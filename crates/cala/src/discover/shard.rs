@@ -51,6 +51,7 @@ use super::fpstats::FpStats;
 use super::ledger::TestEvent;
 use super::ledger::{EditCounts, EditEvent, EditKind, Evidence};
 use super::local::{Cell, Rect};
+use super::merge::PairEvidence;
 use super::reservoir::{SharedFrames, Tile};
 use super::wire::{Reader, Writer, MAGIC};
 use super::{EditScope, ReplayStats, SlowLoop, SlowStats};
@@ -80,6 +81,10 @@ pub(crate) enum Op {
     FpRemove(u64),
     MergeRejected(u64, u64, u64),
     ForcedRemove(u64, u64),
+    /// A pair's pooled merge evidence after a test (insert or replace).
+    MergeEvidence(PairEvidence),
+    /// The pooled evidence of every pair with this cell goes.
+    MergeEvidenceDrop(u64),
     ChurnAdd(Cell),
     /// `(kept, gone cell)`.
     ChurnMerge(u64, Cell),
@@ -120,6 +125,8 @@ pub struct VisitJob {
     lives: Vec<(u64, u32)>,
     fpstats: Vec<(u64, FpStats)>,
     merge_rejected: Vec<(u64, u64, u64)>,
+    /// Pooled merge evidence of the pairs among `cells`.
+    merge_evidence: Vec<PairEvidence>,
     forced: Vec<(u64, u64)>,
     /// The cluster stores of the joint update this visit may replay, and
     /// the `ok` flags of the other clusters of its cells (`cluster.rs`).
@@ -232,6 +239,10 @@ impl VisitJob {
             w.u64(b);
             w.u64(u);
         }
+        w.usize(self.merge_evidence.len());
+        for e in &self.merge_evidence {
+            write_evidence(w, e);
+        }
         w.usize(self.forced.len());
         for &(a, b) in &self.forced {
             w.u64(a);
@@ -281,6 +292,10 @@ impl VisitJob {
         let merge_rejected = (0..n)
             .map(|_| Some((r.u64()?, r.u64()?, r.u64()?)))
             .collect::<Option<_>>()?;
+        let n = r.count(56)?;
+        let merge_evidence = (0..n)
+            .map(|_| read_evidence(&mut r))
+            .collect::<Option<_>>()?;
         let n = r.count(16)?;
         let forced = (0..n)
             .map(|_| Some((r.u64()?, r.u64()?)))
@@ -306,6 +321,7 @@ impl VisitJob {
             lives,
             fpstats,
             merge_rejected,
+            merge_evidence,
             forced,
             clusters,
         })
@@ -509,6 +525,14 @@ fn write_op(w: &mut Writer, op: &Op) {
             w.u8(15);
             w.u64(*id);
         }
+        Op::MergeEvidence(e) => {
+            w.u8(16);
+            write_evidence(w, e);
+        }
+        Op::MergeEvidenceDrop(id) => {
+            w.u8(17);
+            w.u64(*id);
+        }
     }
 }
 
@@ -536,7 +560,31 @@ fn read_op(r: &mut Reader) -> Option<Op> {
         13 => Op::ChurnAdd(r.cell()?),
         14 => Op::ChurnMerge(r.u64()?, r.cell()?),
         15 => Op::ChurnSplit(r.u64()?),
+        16 => Op::MergeEvidence(read_evidence(r)?),
+        17 => Op::MergeEvidenceDrop(r.u64()?),
         _ => return None,
+    })
+}
+
+fn write_evidence(w: &mut Writer, e: &PairEvidence) {
+    w.u64(e.lo);
+    w.u64(e.hi);
+    w.f64(e.loss);
+    w.f64(e.mu);
+    w.f64(e.var);
+    w.f64(e.info);
+    w.u64(e.last);
+}
+
+fn read_evidence(r: &mut Reader) -> Option<PairEvidence> {
+    Some(PairEvidence {
+        lo: r.u64()?,
+        hi: r.u64()?,
+        loss: r.f64()?,
+        mu: r.f64()?,
+        var: r.f64()?,
+        info: r.f64()?,
+        last: r.u64()?,
     })
 }
 
@@ -698,6 +746,13 @@ impl SlowLoop {
             .copied()
             .filter(|id| self.ledger.contains_key(id))
             .collect();
+        // (A visit reads only the evidence of pairs among its cells.)
+        let merge_evidence = self
+            .merge_evidence
+            .iter()
+            .filter(|e| ids.contains(&e.lo) && ids.contains(&e.hi))
+            .copied()
+            .collect();
         let lives = ids
             .iter()
             .filter_map(|id| self.lives.get(id).map(|&n| (*id, n)))
@@ -732,6 +787,7 @@ impl SlowLoop {
             lives,
             fpstats,
             merge_rejected: self.merge_rejected.clone(),
+            merge_evidence,
             forced: self.forced.clone(),
             clusters,
         }
@@ -757,6 +813,7 @@ impl SlowLoop {
         let ti = r.ti;
         let now = self.frames;
         self.merge_rejected.retain(|p| p.2 > now);
+        self.evidence_expire(now);
         let new0 = self.churn.counts().adds_new;
         for op in r.ops {
             match op {
@@ -836,6 +893,12 @@ impl SlowLoop {
                     let pair = (a.min(b), a.max(b));
                     self.forced.retain(|&p| p != pair);
                 }
+                Op::MergeEvidence(mut e) => {
+                    let (a, b) = (map(e.lo), map(e.hi));
+                    (e.lo, e.hi) = (a.min(b), a.max(b));
+                    self.evidence_set(e);
+                }
+                Op::MergeEvidenceDrop(id) => self.evidence_drop(map(id)),
                 Op::ChurnAdd(c) => {
                     self.churn
                         .on_add(self.frames, map(c.id), c.center, &c.pix, &c.filt);
@@ -1066,6 +1129,7 @@ impl VisitRunner {
         s.lives = job.lives.iter().copied().collect::<HashMap<_, _>>();
         s.fpstats = job.fpstats.into_iter().collect::<HashMap<_, _>>();
         s.merge_rejected = job.merge_rejected;
+        s.merge_evidence = job.merge_evidence;
         s.forced = job.forced;
         s.install_clusters(job.clusters);
         s.stats = SlowStats::default();

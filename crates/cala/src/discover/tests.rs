@@ -858,9 +858,31 @@ fn new_loop(cfg: &SlowLoopConfig) -> SlowLoop {
 
 #[test]
 fn visits_run_as_jobs_match_step_exactly() {
+    let (a, _) = jobs_match_step(shard_config());
+    let s = a.stats();
+    assert!(
+        s.adds > 0 && s.merges > 0 && s.refines > 0 && s.keep_tests > 0,
+        "{s:?}"
+    );
+}
+
+/// The same with pooled merge evidence: the pair entries travel in the jobs
+/// and come back as ops, so both loops decide every merge alike.
+#[test]
+fn pooled_merge_evidence_in_jobs_matches_step() {
+    // Gate 0: every test counts, so the pooled path decides each one.
+    let (a, b) = jobs_match_step(SlowLoopConfig {
+        merge_evidence_min_info: Some(0.0),
+        ..shard_config()
+    });
+    assert!(a.stats().merge_tests > 0, "{:?}", a.stats());
+    assert_eq!(a.merge_evidence, b.merge_evidence);
+    assert!(a.merge_evidence.iter().all(|e| e.lo < e.hi));
+}
+
+fn jobs_match_step(cfg: SlowLoopConfig) -> (SlowLoop, SlowLoop) {
     let t = 1500;
     let (m, seed) = busy_movie(t);
-    let cfg = shard_config();
     let n_px = N * N;
     let (mut a, mut ea) = start(cfg.clone(), &seed);
     let (mut b, mut eb) = start(cfg.clone(), &seed);
@@ -897,12 +919,7 @@ fn visits_run_as_jobs_match_step_exactly() {
             eb.set_library(lb).unwrap();
         }
     }
-    let s = a.stats();
-    assert!(
-        s.adds > 0 && s.merges > 0 && s.refines > 0 && s.keep_tests > 0,
-        "{s:?}"
-    );
-    assert_eq!(s, b.stats());
+    assert_eq!(a.stats(), b.stats());
     assert_eq!(a.work(), b.work());
     assert_eq!(a.cell_infos(), b.cell_infos());
     assert_eq!(a.churn_counts(), b.churn_counts());
@@ -932,6 +949,7 @@ fn visits_run_as_jobs_match_step_exactly() {
     assert_eq!(strip(a.take_edit_log()), strip(b.take_edit_log()));
     // (Bytes 8..16: the version, from a process-wide counter.)
     assert!(a.finalize().unwrap().to_bytes()[16..] == b.finalize().unwrap().to_bytes()[16..]);
+    (a, b)
 }
 
 /// The visit memos and caches (Gram reuse, the frames' column dots, the

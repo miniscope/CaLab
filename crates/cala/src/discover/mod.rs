@@ -431,6 +431,10 @@ pub struct SlowLoop {
     lb_only: Option<std::collections::HashSet<u64>>,
     /// Pairs whose merge was rejected: `(id, id, until_frame)`.
     merge_rejected: Vec<(u64, u64, u64)>,
+    /// Pooled merge evidence per tested pair (`merge.rs`; empty unless
+    /// `merge_evidence_min_info` is set). Bounded: entries go when a cell of
+    /// the pair merges and after a horizon without a test.
+    merge_evidence: Vec<merge::PairEvidence>,
     /// Pairs the keep tests found redundant, to be merge-tested regardless
     /// of their trace correlation.
     forced: Vec<(u64, u64)>,
@@ -659,6 +663,7 @@ impl SlowLoop {
             cs_stats: SettleStats::default(),
             due_diag: DueDiag::default(),
             merge_rejected: Vec::new(),
+            merge_evidence: Vec::new(),
             forced: Vec::new(),
             scope: EditScope::All,
             model: vec![0.0; n_px],

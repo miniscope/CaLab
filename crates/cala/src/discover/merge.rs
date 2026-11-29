@@ -97,6 +97,7 @@ impl SlowLoop {
         let core = self.tiles[ti].core;
         let now = self.frames;
         self.merge_rejected.retain(|r| r.2 > now);
+        self.evidence_expire(now);
         for _ in 0..4 {
             let cols = self.columns(rect, &[], &[]);
             if cols.len() < 2 {
@@ -301,9 +302,27 @@ impl SlowLoop {
                 let b: Vec<f32> = sep.iter().map(|f| f.c[j]).collect();
                 corr(&a, &b) >= self.cfg.merge_corr
             };
-            let mut accept = best_arm
-                .as_ref()
-                .is_some_and(|b| one || b.0 < mu + f64::from(self.cfg.merge_z) * s);
+            let mut accept = match self.cfg.merge_evidence_min_info {
+                None => best_arm
+                    .as_ref()
+                    .is_some_and(|b| one || b.0 < mu + f64::from(self.cfg.merge_z) * s),
+                Some(gate) => {
+                    // The weaker cell's held-out signal information.
+                    let info = [i, j]
+                        .map(|k| {
+                            let q = 1.0 / f64::from(base.coord_sigma(k)).powi(2);
+                            q * sep
+                                .iter()
+                                .map(|f| f64::from(f.c[k].max(0.0)).powi(2))
+                                .sum::<f64>()
+                        })
+                        .into_iter()
+                        .fold(f64::INFINITY, f64::min);
+                    best_arm.as_ref().is_some_and(|b| {
+                        self.pooled_merge(pair, b.0, (mu, s), info, f64::from(gate), one)
+                    })
+                }
+            };
             #[cfg(feature = "diagnostics")]
             let legacy_accept = accept;
             // The split-half rule: neighbours (footprints overlapping less
@@ -417,6 +436,13 @@ impl SlowLoop {
                         .absorb(&ev);
                 }
                 journal!(self, Op::LedgerAbsorb(kept_id, gone));
+                if self.cfg.merge_evidence_min_info.is_some() {
+                    // The kept cell's footprint may change: its pairs start over.
+                    for id in [kept_id, gone] {
+                        self.evidence_drop(id);
+                        journal!(self, Op::MergeEvidenceDrop(id));
+                    }
+                }
                 self.lives.remove(&gone);
                 self.fpstats.remove(&gone);
                 journal!(self, Op::Replace(kept_id, new.clone()));
@@ -451,6 +477,112 @@ impl SlowLoop {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Share of the weaker cell's pooled signal information a pair that acts
+/// as one cell (the `one` shortcut) may lose to a merge: the merged arm must
+/// still explain at least half of what the weaker column explains.
+const ONE_MAX_LOSS_SHARE: f64 = 0.5;
+
+/// Pooled evidence entries untested for this many reject cooldowns are
+/// dropped (cells that died or stopped being tested together).
+const EVIDENCE_HORIZON_COOLDOWNS: u64 = 16;
+
+/// One pair's pooled merge evidence (`merge_evidence_min_info`): sums over
+/// its informative held-out tests, in χ² units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PairEvidence {
+    /// The pair's cell ids, `lo < hi`.
+    pub lo: u64,
+    pub hi: u64,
+    /// Σ held-out χ² loss of the best single-cell arm against the pair.
+    pub loss: f64,
+    /// Σ mean and Σ variance of that loss under the noise-column null.
+    pub mu: f64,
+    pub var: f64,
+    /// Σ weaker cell's held-out signal information (squared SNR).
+    pub info: f64,
+    /// Frame of the pair's last informative test.
+    pub last: u64,
+}
+
+impl SlowLoop {
+    /// Pooled merge decision for `pair` after one held-out test: `loss` of
+    /// the best single-cell arm, the null `(mu, s)` of the test, `info` the
+    /// weaker cell's signal information on the test frames. A test with
+    /// `info < gate` carries no evidence: it neither counts nor merges. An
+    /// informative test is added to the pair's sums, and the pair merges
+    /// when the summed loss is within `merge_z` summed null sd of the summed
+    /// null mean, or (`one`: the footprints largely coincide and the
+    /// held-out traces move together) when it is at most
+    /// `ONE_MAX_LOSS_SHARE` of the summed information. Repeated tests thus
+    /// refine one estimate instead of each being a fresh chance to merge.
+    fn pooled_merge(
+        &mut self,
+        pair: (u64, u64),
+        loss: f64,
+        (mu, s): (f64, f64),
+        info: f64,
+        gate: f64,
+        one: bool,
+    ) -> bool {
+        if !(info >= gate) {
+            return false;
+        }
+        let now = self.frames;
+        let k = match self
+            .merge_evidence
+            .iter()
+            .position(|e| (e.lo, e.hi) == pair)
+        {
+            Some(k) => k,
+            None => {
+                self.merge_evidence.push(PairEvidence {
+                    lo: pair.0,
+                    hi: pair.1,
+                    loss: 0.0,
+                    mu: 0.0,
+                    var: 0.0,
+                    info: 0.0,
+                    last: now,
+                });
+                self.merge_evidence.len() - 1
+            }
+        };
+        let e = &mut self.merge_evidence[k];
+        e.loss += loss;
+        e.mu += mu;
+        e.var += s * s;
+        e.info += info;
+        e.last = now;
+        let e = *e;
+        journal!(self, Op::MergeEvidence(e));
+        e.loss < e.mu + f64::from(self.cfg.merge_z) * e.var.sqrt()
+            || (one && e.loss <= ONE_MAX_LOSS_SHARE * e.info)
+    }
+
+    /// Drop pooled evidence entries untested for the horizon at frame `now`.
+    pub(super) fn evidence_expire(&mut self, now: u64) {
+        let h = EVIDENCE_HORIZON_COOLDOWNS * self.cfg.reject_cooldown_frames;
+        self.merge_evidence.retain(|e| e.last + h > now);
+    }
+
+    /// Drop the pooled evidence of every pair with cell `id`.
+    pub(super) fn evidence_drop(&mut self, id: u64) {
+        self.merge_evidence.retain(|e| e.lo != id && e.hi != id);
+    }
+
+    /// Insert or replace a pair's pooled evidence (applying a visit's op).
+    pub(super) fn evidence_set(&mut self, e: PairEvidence) {
+        match self
+            .merge_evidence
+            .iter_mut()
+            .find(|x| (x.lo, x.hi) == (e.lo, e.hi))
+        {
+            Some(x) => *x = e,
+            None => self.merge_evidence.push(e),
         }
     }
 }

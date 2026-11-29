@@ -985,6 +985,17 @@ pub struct Merge {
         extend("x-unit" = "ratio", "x-level" = "internal")
     )]
     pub refit_max_ovl: f64,
+    /// Merge decisions pool each pair's held-out tests: a test counts only
+    /// when the weaker cell carries at least this much held-out signal
+    /// information (the sum over test frames of its trace squared over its
+    /// coefficient variance, a squared SNR), and the merge is decided on the
+    /// pair's summed evidence. `null`: off (each test decides alone).
+    #[schemars(
+        title = "Merge evidence gate",
+        range(min = 0.0, max = 1.0e6),
+        extend("x-unit" = "none", "x-level" = "internal")
+    )]
+    pub evidence_min_info: Option<f64>,
 }
 
 impl Default for Merge {
@@ -996,6 +1007,7 @@ impl Default for Merge {
             guard_min_sep_d: Some(0.6),
             guard_max_ovl: 0.5,
             refit_max_ovl: 0.5,
+            evidence_min_info: None,
         }
     }
 }
