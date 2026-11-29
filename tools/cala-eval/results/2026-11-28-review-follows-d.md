@@ -50,3 +50,23 @@ included); `cost.txt`, `csettle.txt`, `lookback.tsv`, `passes.tsv`, `settle_chec
 only in wall-time fields. `history_review` on the run's factors and library gives byte-identical
 `history_review.tsv` and `history_review_candidates.tsv` (15 candidates, 13,673 spots) in both builds.
 
+### d = 16 sanity check
+
+**The review behaves at d = 16: all three rules pass.** Candidates per sim (`review_d_score.py`, r = 8 px; the
+final libraries miss 137–174 detectable units at 4,800 frames):
+
+| seed | fixed find / dup / faint / false | scaled find / dup / faint / false |
+| --- | --- | --- |
+| 5 | 4 / 2 / 0 / 0 | 10 / 0 / 0 / 0 |
+| 6 | 2 / 0 / 0 / 0 | 11 / 0 / 0 / 0 |
+| 7 | 6 / 2 / 0 / 0 | 10 / 0 / 0 / 0 |
+| 8 | 7 / 2 / 0 / 0 | 14 / 1 / 0 / 0 |
+| 9 | 3 / 2 / 0 / 0 | 16 / 0 / 0 / 0 |
+
+Paired Δ (scaled − fixed): `find` +7.8 ± 4.3, `dup` −1.4 ± 1.1, `faint` 0, `false` 0.
+
+1. `false` does not rise: 0 in every run of both arms.
+2. `dup` does not rise: it falls.
+3. `find` does not fall: it rises (CI excludes 0).
+
+The scaled scan costs about 3× the fixed one (patch 45 × 45 against 29 × 29 px, same stride).

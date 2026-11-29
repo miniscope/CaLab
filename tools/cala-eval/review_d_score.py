@@ -54,7 +54,11 @@ def score(run: Path, arm: str, r: float) -> dict[str, int]:
     gt = tsv(run / "gt.tsv")
     cells = tsv(run / "cells.tsv")
     last = max(int(c["frame"]) for c in cells)
-    matched = {int(c["gt"]) for c in cells if int(c["frame"]) == last and c["tp"] == "1"}
+    matched = {
+        int(c["gt"])
+        for c in cells
+        if int(c["frame"]) == last and c["tp"] == "1" and int(c["gt"]) >= 0
+    }
     pos = {int(g["gt"]): (float(g["cy"]), float(g["cx"])) for g in gt}
     det = {int(g["gt"]) for g in gt if g["detectable"] == "1"}
     missed = np.array([pos[g] for g in det - matched]).reshape(-1, 2)
