@@ -57,11 +57,13 @@ import {
   type ColorMode,
 } from '../lib/qc-colors.ts';
 import { createHeldRange, RangeControl, type HeldRange } from './RangeControl.tsx';
-import { countOnsets, createActivity } from '../lib/activity.ts';
+import { createActivity } from '../lib/activity.ts';
 import {
   BirthQueue,
   MAX_BLOOMS,
   mostActive,
+  countOnsetsChunked,
+  portraitDue,
   newIds,
   shapeCentre,
   soul,
@@ -73,6 +75,7 @@ import { pageChoir } from '../lib/choir.ts';
 import { delight } from '../lib/delight.ts';
 import { NeuronSketch } from './NeuronSketch.tsx';
 import {
+  schemeGlows,
   ACTIVITY_RANGE_VIEW,
   activityAlpha,
   activityColor,
@@ -586,7 +589,6 @@ export function FovPanel(props: {
     // eslint-disable-next-line solid/reactivity
     const sc = mode();
     themeVersion();
-    const synthwave = document.documentElement.getAttribute('data-theme') === 'synthwave';
     if (sc === 'activity') {
       activity.version();
       // The Bg-removed view's held range in every view: its Refit or a typed range redraws the cells.
@@ -596,7 +598,7 @@ export function FovPanel(props: {
       const level = (id: number) =>
         activityPeakLevel(activity.amplitude(id), g?.shapes[slots.get(id) ?? -1]?.peak ?? 0, range);
       return {
-        glow: synthwave,
+        glow: schemeGlows(sc),
         color: (id) => activityColor(level(id)),
         fill: () => 0,
         pixelFill: { level, color: activityColor, alpha: activityAlpha },
@@ -604,7 +606,7 @@ export function FovPanel(props: {
     }
     if (isFunMode(sc)) {
       return {
-        glow: sc === 'neon' || synthwave,
+        glow: schemeGlows(sc),
         color: (id) =>
           sc === 'neon' ? neonColor(id) : sc === 'candy' ? candyColor(id) : rainbowColor(id),
         fill: () => 0,
@@ -617,7 +619,7 @@ export function FovPanel(props: {
     const mov = m === 'stillMoving' ? props.cells.stillMoving() : null;
     const scale = m === 'found' ? { lo: 0, hi: 1 } : modeScale(m, qc?.rows ?? []);
     return {
-      glow: synthwave,
+      glow: schemeGlows(m),
       color: (id) => {
         if (m !== 'found')
           return qcColor(m, qc?.byId.get(id), est?.get(id), scale, viridisRGB, mov?.get(id), prov);
@@ -816,38 +818,55 @@ export function FovPanel(props: {
     scheme: string;
     stats: PortraitStats;
   } | null>(null);
+  // A portrait said before this panel mounted is not shown (a remount); a saved result never gets
+  // one (it would carry the last run's figures); leaving the run page closes it.
+  let seenPortrait = untrack(life.portrait)?.seq ?? 0;
+  let portraitJob = 0;
+  onCleanup(() => {
+    portraitJob++;
+    if (!untrack(props.cells.saved)) life.closePortrait();
+  });
   createEffect(() => {
     const p = life.portrait();
+    const job = ++portraitJob;
     if (!p) return setPortrait(null);
+    if (!portraitDue(p, seenPortrait, untrack(props.cells.saved))) return;
+    seenPortrait = p.seq;
     if (!untrack(fun.on)) return;
     const g = untrack(props.cells.geometry);
     if (!g || g.shapes.length === 0) return;
-    // Onsets over each cell's whole live trace, read once (not the 2 Hz live ticks).
+    // Onsets over each cell's whole live trace, read once (not the 2 Hz live ticks), a slice of
+    // cells per task so the page stays responsive.
     const end = untrack(props.cells.frame);
-    const counts = new Map<number, number>();
-    for (const sh of g.shapes)
-      counts.set(sh.id, countOnsets(props.cells.history().range(sh.id, 0, end)));
-    const top = Math.max(1, ...counts.values());
-    // Live activity (picked, or the run's default) has gone dark by now: the portrait colours
-    // each cell by its onsets over the run instead. A scheme the user picked is kept.
-    const sc = untrack(mode);
-    const byActivity = sc === 'activity' || untrack(chosen) === null;
-    const style = untrack(schemeStyle);
-    const color = byActivity
-      ? (id: number) => activityColor((counts.get(id) ?? 0) / top)
-      : style.color;
-    setPortrait({
-      geometry: g,
-      color,
-      fill: byActivity ? (id: number) => 0.12 + 0.5 * ((counts.get(id) ?? 0) / top) : () => 0.3,
-      glow: byActivity || style.glow,
-      scheme: byActivity ? 'activity over the run' : schemeInfo(sc).label,
-      stats: {
-        cells: g.shapes.length,
-        runMs: p.runMs,
-        recordingS: props.fps > 0 && end > 0 ? end / props.fps : null,
-        mostActive: mostActive(counts),
-      },
+    const hist = untrack(props.cells.history);
+    void countOnsetsChunked(
+      g.shapes.map((sh) => sh.id),
+      (id) => hist.range(id, 0, end),
+      () => job !== portraitJob,
+    ).then((counts) => {
+      if (!counts) return;
+      const top = Math.max(1, ...counts.values());
+      // Live activity (picked, or the run's default) has gone dark by now: the portrait colours
+      // each cell by its onsets over the run instead. A scheme the user picked is kept.
+      const sc = untrack(mode);
+      const byActivity = sc === 'activity' || untrack(chosen) === null;
+      const style = untrack(schemeStyle);
+      const color = byActivity
+        ? (id: number) => activityColor((counts.get(id) ?? 0) / top)
+        : style.color;
+      setPortrait({
+        geometry: g,
+        color,
+        fill: byActivity ? (id: number) => 0.12 + 0.5 * ((counts.get(id) ?? 0) / top) : () => 0.3,
+        glow: byActivity || style.glow,
+        scheme: byActivity ? 'activity over the run' : schemeInfo(sc).label,
+        stats: {
+          cells: g.shapes.length,
+          runMs: p.runMs,
+          recordingS: props.fps > 0 && end > 0 ? end / props.fps : null,
+          mostActive: mostActive(counts),
+        },
+      });
     });
   });
 

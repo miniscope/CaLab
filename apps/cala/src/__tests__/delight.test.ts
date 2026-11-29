@@ -15,7 +15,6 @@ import {
 } from '../lib/delight.ts';
 import { emptyActivity, finiteMax, GLOW_DECAY, seedOf, stepActivity } from '../lib/activity.ts';
 import { panOf, pitchHz } from '../lib/choir.ts';
-import { easeOut, tweenAt, TWEEN_MS } from '../lib/tween.ts';
 
 function mockReducedMotion(reduce: boolean): void {
   vi.stubGlobal('matchMedia', (q: string) => ({
@@ -307,15 +306,5 @@ describe('choir mapping', () => {
     expect(panOf(0)).toBeCloseTo(-0.8);
     expect(panOf(0.5)).toBeCloseTo(0);
     expect(panOf(1)).toBeCloseTo(0.8);
-  });
-});
-
-describe('count tween', () => {
-  it('eases out to the exact target', () => {
-    expect(easeOut(0)).toBe(0);
-    expect(easeOut(1)).toBe(1);
-    expect(tweenAt(10, 110, 0, 0)).toBe(10);
-    expect(tweenAt(10, 110, 0, TWEEN_MS)).toBe(110);
-    expect(tweenAt(10, 110, 0, TWEEN_MS / 2)).toBeGreaterThan(60);
   });
 });

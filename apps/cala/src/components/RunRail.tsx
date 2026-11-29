@@ -52,7 +52,6 @@ import { busyWorkers, plannedSettleFrames } from '../lib/work-display.ts';
 import { createSteps } from './Steps.tsx';
 import { createMilestoneTracker, delight, milestoneNote } from '../lib/delight.ts';
 import { clock, soul } from '../lib/soul.ts';
-import { createTween } from '../lib/tween.ts';
 import { isHot, trackEdges } from '../lib/juice.ts';
 
 /** What a stage taking over says over the field of view (short, and true to what it does). */
@@ -491,13 +490,8 @@ export function RunRail(props: RunRailProps): JSX.Element {
       {/* Empty (and hidden by CSS) until the export has something to show. */}
       <div class="cala-rail__export">{props.export}</div>
       <div class="cala-rail__figs">
-        <CellsFigure snap={snap()} hist={hist()} moment={moment()} motion={fun.motion()} />
-        <SpeedFigure
-          snap={snap()}
-          stepNow={stepNow()}
-          recordingFps={props.fps ?? 0}
-          motion={fun.motion()}
-        />
+        <CellsFigure snap={snap()} hist={hist()} moment={moment()} />
+        <SpeedFigure snap={snap()} stepNow={stepNow()} recordingFps={props.fps ?? 0} />
         <WorkersFigure snap={snap()} n={hist().workers} />
         <RefinementFigure snap={snap()} />
       </div>
@@ -560,14 +554,7 @@ function CellsFigure(p: {
   hist: { x: number[]; cells: number[]; cellsMax: number };
   /** A milestone just reached (a pop and a short note), or null. */
   moment: { at: number; note: string } | null;
-  /** Motion allowed (fun touches on, no reduced-motion preference): the number counts up. */
-  motion: boolean;
 }): JSX.Element {
-  // The shown number eases to each new 2 Hz reading; the label and tooltip keep the exact one.
-  const shown = createTween(
-    () => p.snap.cells,
-    () => p.motion,
-  );
   const conv = () => p.snap.conv;
   /**
    * After Discover only Converged stays a status (the ok check); a run that ended while cells
@@ -620,7 +607,7 @@ function CellsFigure(p: {
             data-testid="cells-readout"
             aria-label={`${p.snap.cells ?? 0} cells`}
           >
-            {p.snap.cells === null ? dash() : n0(shown() ?? p.snap.cells)}
+            {p.snap.cells === null ? dash() : n0(p.snap.cells)}
           </span>
           <Show when={p.moment} keyed>
             {(m) => (
@@ -655,14 +642,8 @@ function SpeedFigure(p: {
   snap: Snapshot;
   stepNow: string | null;
   recordingFps: number;
-  /** Motion allowed: the figure ticks to each new reading instead of jumping. */
-  motion: boolean;
 }): JSX.Element {
   const sp = () => p.snap.speed;
-  const shownFps = createTween(
-    () => (sp().fps !== null ? Math.round(sp().fps!) : null),
-    () => p.motion,
-  );
   const targetWord = () => {
     const t = sp().target;
     return t === null ? '' : t > 0 ? `target ${n0(t)}` : 'target Max';
@@ -692,7 +673,7 @@ function SpeedFigure(p: {
           Speed <span class="cala-fig__sub">{targetWord()}</span>
         </>
       }
-      value={sp().fps !== null ? n0(shownFps() ?? sp().fps!) : dash()}
+      value={sp().fps !== null ? n0(sp().fps!) : dash()}
       unit="fps"
       title={title()}
       testid="speed-headline"
