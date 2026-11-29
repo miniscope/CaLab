@@ -607,6 +607,11 @@ impl SlowLoop {
         crate::trace::moat_geometry(self.flattener.lowpass_sigma_px()).map_or(0, |g| g.0)
     }
 
+    /// The preprocessing high-pass this loop filters footprints with.
+    pub fn flattener(&self) -> &crate::preprocess::flatten::GlowFlattener {
+        &self.flattener
+    }
+
     /// The frame size.
     pub fn dims(&self) -> Dims {
         self.dims

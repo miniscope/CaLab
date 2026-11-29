@@ -437,9 +437,10 @@ the cells without a transform and says so (`alignment.method` `session-align:fai
 coordinates. A cell whose centre leaves the frame or the FOV is dropped and counted
 (`cells_offered` vs `cells_kept` in the run file's link).
 
-An export rebuilds its run's final library bit for bit against the same calibration (it carries
-the footprints' skirts from format version 9; `qc_eval --apply-self-check`), so Apply on the
-run's own session gives that run's Extract traces when the front half repeats (Repeatable on).
+An export carries the footprints' skirts from format version 9. A rebuild from the footprints
+is not yet bit-identical to the run's final library: the filtered columns differ in their last
+bits, because the library filters many footprints per pass and Discover packs them differently
+(`qc_eval --apply-self-check`; `tools/cala-eval/results/2026-11-28-seeding.md`).
 
 ## Deferred
 

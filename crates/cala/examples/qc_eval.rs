@@ -7153,8 +7153,7 @@ fn main() {
     );
     if args.iter().any(|a| a == "--apply-self-check") {
         if let Some(sl) = slow.as_ref() {
-            let flat = GlowFlattener::new(cal.fov(), &cfg.flatten).unwrap();
-            apply_self_check(&out_dir, &lib, flat, sl.config().clone());
+            apply_self_check(&out_dir, &lib, sl.flattener().clone(), sl.config().clone());
         }
     }
     if !dump {
@@ -7339,10 +7338,41 @@ fn apply_self_check(
     let skirted = (0..lib.len())
         .filter(|&s| !lib.skirt(s).0.is_empty())
         .count();
+    // Where a rebuild differs first: per-cell sections, then the first byte.
+    let first_diff = |other: &calab_cala::trace::Library| -> String {
+        if other.len() != lib.len() || other.ids() != lib.ids() {
+            return "ids".into();
+        }
+        for s in 0..lib.len() {
+            let parts = [
+                ("support", other.support(s) != lib.support(s)),
+                ("unfiltered", other.unfiltered(s) != lib.unfiltered(s)),
+                ("filtered", other.filtered(s) != lib.filtered(s)),
+                ("lowpass", other.lowpass(s) != lib.lowpass(s)),
+                ("skirt", other.skirt(s) != lib.skirt(s)),
+                (
+                    "trace_noise",
+                    other.trace_noise()[s].to_bits() != lib.trace_noise()[s].to_bits(),
+                ),
+            ];
+            if let Some((name, _)) = parts.iter().find(|p| p.1) {
+                return format!("slot {s} (id {}): {name}", lib.ids()[s]);
+            }
+        }
+        let (a, b) = (sans_version(other.to_bytes()), sans_version(lib.to_bytes()));
+        match a.iter().zip(&b).position(|(x, y)| x != y) {
+            Some(i) => format!("byte {i} of {} (solver terms)", b.len()),
+            None if a.len() != b.len() => format!("length {} vs {}", a.len(), b.len()),
+            None => "none".into(),
+        }
+    };
+    let apply_diff = first_diff(&apply);
+    let seeded_diff = first_diff(&seeded);
     let msg = format!(
         "apply self-check: cells {} (with skirt {skirted}), kept {}, dropped {}\n\
          apply_library_identical {apply_same}\nseeded_library_identical {seeded_same}\n\
-         without_skirts_identical {plain_same}\n",
+         without_skirts_identical {plain_same}\n\
+         apply_first_difference {apply_diff}\nseeded_first_difference {seeded_diff}\n",
         lib.len(),
         kept.len(),
         placed.dropped.len(),
