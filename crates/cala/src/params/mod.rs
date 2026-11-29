@@ -640,9 +640,7 @@ pub struct Motion {
     pub max_shift_px: f64,
     // The template's time constant, refresh and warm-up are counted in
     // frames: the one group of durations that does not follow the
-    // recording's frame rate, because converting them at the real rate cost
-    // motion-corrected recordings precision at 30 fps. Whether they should
-    // be seconds is open. See
+    // recording's frame rate. Whether they should be seconds is open. See
     // tools/cala-eval/results/2026-11-28-durations-follow-fps.md.
     /// Time constant of the registration template's running average, in
     /// frames. 0 keeps the warm-up template.
