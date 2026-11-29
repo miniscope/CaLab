@@ -68,4 +68,41 @@ minisim capability request (a non-Gaussian or multi-component scatter wing), and
 
 ## Results
 
-(Filled in after the runs.)
+### Halo sim: not built (minisim capability request); R4 blocked
+
+Before any cala run on it, the ground-truth footprints of short trial sims (`make_trace_sim.py`, 10 s, seed 5,
+`ca1_miniscope_v3_optics.spec.json` with the halo fields set; median radial profile of the `full` footprints of
+the in-focus units, normalised to r ≤ 3 px) were compared with the demo's raw event profile:
+
+| f (halo fraction), `scatter_halo_blur_per_um` | r = 0 | 4    | 8    | 12   | 16   | 20   | 23   | slope, 2–18 px (of peak / px) | GT half-max d |
+| --------------------------------------------- | ----- | ---- | ---- | ---- | ---- | ---- | ---- | ----------------------------- | ------------- |
+| demo, raw event light (diagnosis)             | 1.02  | 0.90 | 0.78 | 0.65 | 0.49 | 0.38 | 0.32 | 0.026–0.037                   | (31.9 raw)    |
+| 0.95, 0.075                                   | 1.01  | 0.96 | 0.78 | 0.59 | 0.44 | 0.32 | 0.24 | 0.016–0.054                   | 29.1 px       |
+| 0.97, 0.080 (best)                            | 1.01  | 0.97 | 0.82 | 0.65 | 0.51 | 0.37 | 0.29 | 0.014–0.045                   | 32.7 px       |
+| 0.97, 0.097                                   | 1.01  | 0.97 | 0.83 | 0.68 | 0.56 | 0.45 | 0.37 | 0.012–0.043                   | 36.6 px       |
+| 0.99, 0.080                                   | 1.01  | 0.97 | 0.85 | 0.71 | 0.56 | 0.41 | 0.32 | 0.012–0.040                   | 35.4 px       |
+
+A fit of disk ⊛ ((1 − f) G(σ_core) + f G(σ_halo)) to the demo's profile (scratch analysis) gives the same picture:
+f below 0.9 loses the tail (at f = 0.8 the profile is 0.30 at 12 px against 0.65), and only f ≈ 0.97 with
+σ_halo ≈ 14–17 µm reproduces it beyond 8 px and the demo's light fractions (12 % of the light within 8 px, 36 %
+within 16 px; demo 11 % and 35 %).
+
+- **Shape**: even the best halo keeps a flat top: 0.97 at r = 4 px against the demo's 0.90 (tolerance 0.06), and
+  a slope of 0.012–0.017 of peak per px at 2–3 px (rule: at least 0.015). With 97 % of the light in a 14 µm wing
+  the 3 % soma core still stands as a step on a broad Gaussian; a lower f removes the step and the tail with it.
+  This fails the declared acceptance on the ground truth itself (the probe found the ground-truth edge on
+  `msv3_static`, so it would not remove the step).
+- **Exposure**: the halo lowers the in-focus peak-SNR proxy 4.6-fold (2.87 → 0.62 at the spec's exposure). The
+  declared ±15 % band is out of reach: at 5,000 photons per unit the proxy is 1.11 (grey level 145) and at
+  9,000 the sensor saturates (grey 213, the noise at the peak reads 0). (A second check, outside the rule:
+  the median core event SNR of cala's cells is 5.7 on the demo and 18 on `msv3_static_s5`, so the V3 sims are
+  brighter per pixel than the demo; a demo-matched exposure would be a calibration of its own.)
+- **Request to minisim** (no minisim PR opened): a scatter wing whose radial profile is not one Gaussian (for
+  example a sum of Gaussians, an exponential or a power-law kernel), so that the light can fall about linearly
+  from the centre to about 20 µm with a tenth of it inside 8 µm and no soma step; and, separately, correlated
+  neuropil at 20–40 µm, since part of the demo's tail may not be the cell's own light. With that, `msv3_halo`
+  can be calibrated as declared above and R4 run.
+
+R4 is therefore not reported. The trial specs are not committed.
+
+(R1–R3 below.)
