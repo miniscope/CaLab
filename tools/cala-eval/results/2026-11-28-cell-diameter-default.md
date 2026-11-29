@@ -211,7 +211,16 @@ Reading:
 
 ### PR 9: motion sims
 
-Running; added when done (reported only: the static rules above already decide).
+Reported only: the static rules above already decide. `--motion` is non-rigid correction (the app is rigid); the GT
+is moved into cala's registered frame (`--gt-offset auto`).
+
+| sim       | ref → arm | seeds     | P8 ref / arm  | ΔP8            | R8 ref / arm  | ΔR8            | cells ref / arm | Δcells       | visits ref / arm | wall s ref / arm | RSS GB ref / arm |
+| --------- | --------- | --------- | ------------- | -------------- | ------------- | -------------- | --------------- | ------------ | ---------------- | ---------------- | ---------------- |
+| v3_motion | d10 → d16 | 5,6,7,8,9 | 0.954 / 0.969 | +0.015 ± 0.009 | 0.920 / 0.904 | -0.016 ± 0.009 | 763.2 / 738.4   | -24.8 ± 11.9 | 1432 / 1432      | 657 / 793        | 1.47 / 1.80      |
+
+v3_motion repeats the static result: recall −0.016 beyond noise, precision up, 25 fewer cells. `size6_motion` and
+`size16_motion` were still queued for the shared run lock when this note was written. They can be added with
+`cell_diameter_eval.py sims --pair d10:d16:size6_motion,size16_motion`.
 
 ## Reproduce
 
