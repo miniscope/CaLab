@@ -131,12 +131,16 @@ describe('ParamForm', () => {
 
   it('shows where a changed value comes from, and a reset', () => {
     const { host } = harness('main');
-    expect(host.querySelector('.param-form__source')).toBeNull();
+    expect(host.querySelector('.provenance')).toBeNull();
     type(input(host, '/scales/diameter_um'), '20');
     const badge = host.querySelector('[data-testid="param-source-scales-diameter_um"]');
     expect(badge?.textContent).toBe('set');
+    expect(badge?.getAttribute('data-kind')).toBe('edited');
+    expect(
+      host.querySelector('[data-pointer="/scales/diameter_um"]')?.hasAttribute('data-changed'),
+    ).toBe(true);
     host.querySelector<HTMLButtonElement>('.param-form__reset')!.click();
-    expect(host.querySelector('.param-form__source')).toBeNull();
+    expect(host.querySelector('.provenance')).toBeNull();
     expect(input(host, '/scales/diameter_um').value).toBe('');
   });
 

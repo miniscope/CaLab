@@ -11,6 +11,7 @@ import { FLAT_FIELD_MAX_QUEUE } from '../lib/flat-field.ts';
 import type { FlatFieldBatch, FlatFieldSink, FlatFieldStart } from '../lib/flat-field-runner.ts';
 import { PaceGate, PacedQueue } from '../lib/frame-pacer.ts';
 import { FrameSource } from '../lib/frame-source.ts';
+import { probeThumb, type ProbeThumb } from '../lib/probe-thumb.ts';
 import { LiveSource, type SocketLike } from '../lib/live-source.ts';
 import type { FrameReader } from '../lib/pipeline-types.ts';
 import { FrontStage, jobTransferables } from '../lib/pipeline-stages.ts';
@@ -99,6 +100,21 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/**
+ * The setup page's thumbnail of `src`'s first frame; undefined for an empty recording or when the
+ * frame cannot be read or reduced. Never throws and never logs: the thumbnail is display only, so
+ * its failure leaves the probe's info intact.
+ */
+async function firstFrameThumb(src: FrameSource): Promise<ProbeThumb | undefined> {
+  const { frameCount, width, height, bitDepth } = src.info;
+  if (frameCount < 1) return undefined;
+  try {
+    return probeThumb(await src.readFrame(0), width, height, bitDepth);
+  } catch {
+    return undefined;
+  }
+}
+
 /** The open recording: a folder or a live stream. */
 function reader(): FrameReader {
   if (live) return live;
@@ -153,16 +169,22 @@ async function handle(req: FrameRequest): Promise<void> {
       case 'probe': {
         await initCalaWasm();
         const results: SessionProbeResult[] = [];
+        const transfer: Transferable[] = [];
         for (const s of req.sessions) {
           try {
             const probed = await FrameSource.open(s.entries);
-            results.push({ info: probed.info });
-            probed.dispose();
+            try {
+              const thumb = await firstFrameThumb(probed);
+              results.push(thumb ? { info: probed.info, thumb } : { info: probed.info });
+              if (thumb) transfer.push(thumb.gray.buffer);
+            } finally {
+              probed.dispose();
+            }
           } catch (err) {
-            results.push({ error: err instanceof Error ? err.message : String(err) });
+            results.push({ error: messageOf(err) });
           }
         }
-        post({ type: 'probed', id: req.id, results });
+        post({ type: 'probed', id: req.id, results }, transfer);
         break;
       }
       case 'open-live': {

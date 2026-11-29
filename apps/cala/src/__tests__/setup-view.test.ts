@@ -1,0 +1,124 @@
+import { describe, expect, it } from 'vitest';
+import { schemaFields } from '@calab/core';
+import { PARAMS_SCHEMA } from '../lib/config-file.ts';
+import { sheetShows } from '../lib/sheet-fields.ts';
+import {
+  fmtClock,
+  runHold,
+  runScope,
+  sectionOfBlock,
+  stagePreview,
+  stageWords,
+  type RunHoldInput,
+  type SetupRow,
+} from '../lib/setup-view.ts';
+
+const row = (stream: string, frames: number, width = 608, fps: number | null = 30): SetupRow => ({
+  stream,
+  info: { frameCount: frames, width, height: width, fps },
+  error: null,
+});
+
+const base: RunHoldInput = {
+  loading: false,
+  starting: false,
+  rows: [row('.', 600)],
+  plan: null,
+  planErrors: [],
+  footprintIssue: () => null,
+  invalid: {},
+};
+
+describe('settings sections', () => {
+  it('puts every main field the sheet shows in exactly one section', () => {
+    const main = schemaFields(PARAMS_SCHEMA).filter(
+      (f) => f.level === 'main' && sheetShows(f, true),
+    );
+    expect(main.length).toBeGreaterThan(0);
+    for (const f of main) expect(['scope', 'run']).toContain(sectionOfBlock(f.block));
+    expect(main.some((f) => sectionOfBlock(f.block) === 'scope')).toBe(true);
+    expect(main.some((f) => sectionOfBlock(f.block) === 'run')).toBe(true);
+  });
+});
+
+describe('runScope', () => {
+  it('is the one session of a single project', () => {
+    expect(runScope([row('.', 600)], null)).toEqual({
+      steps: 1,
+      sessions: 1,
+      frames: 600,
+      seconds: 20,
+      widths: [608],
+    });
+  });
+
+  it('sums the sessions of the plan steps, and names each frame width once', () => {
+    const rows = [row('a', 300), row('b', 300, 304), row('c', 900)];
+    const s = runScope(rows, [{ streams: ['a', 'b'] }, { streams: ['a'] }]);
+    expect(s).toMatchObject({ steps: 2, sessions: 3, frames: 900, widths: [304, 608] });
+  });
+
+  it('gives no length without a frame rate, and no frames while a session is unread', () => {
+    expect(runScope([row('.', 600, 608, null)], null).seconds).toBeNull();
+    expect(runScope([{ stream: '.', info: null, error: null }], null).frames).toBeNull();
+    expect(runScope([row('a', 1)], []).frames).toBeNull();
+  });
+});
+
+describe('stagePreview', () => {
+  it('marks a stage that will not run as off', () => {
+    const s = stagePreview({ finalSettle: false, extract: true, live: false });
+    expect(s.map((x) => x.state)).toEqual(['waiting', 'off', 'waiting']);
+    expect(stageWords({ finalSettle: true, extract: true, live: false })).toBe(
+      'Discover → Final settle → Extract',
+    );
+    expect(stageWords({ finalSettle: true, extract: false, live: true })).toBe('Discover only');
+  });
+});
+
+describe('runHold', () => {
+  it('lets a ready page run', () => {
+    expect(runHold(base)).toBeNull();
+    expect(fmtClock(3725)).toBe('1:02:05');
+  });
+
+  it('waits while reading or opening', () => {
+    expect(runHold({ ...base, loading: true })?.kind).toBe('wait');
+    expect(runHold({ ...base, starting: true })?.kind).toBe('wait');
+  });
+
+  it('holds an empty plan and a plan with errors', () => {
+    expect(runHold({ ...base, plan: [] })?.message).toContain('plan is empty');
+    expect(runHold({ ...base, plan: [{ streams: ['.'] }], planErrors: ['sizes differ'] })).toEqual({
+      kind: 'blocked',
+      message: 'sizes differ',
+    });
+  });
+
+  it('holds a footprint out of range on any frame width in the run, and points at the field', () => {
+    const rows = [row('a', 10, 608), row('b', 10, 96)];
+    const h = runHold({
+      ...base,
+      rows,
+      plan: [{ streams: ['a', 'b'] }],
+      footprintIssue: (w) => (w === 96 ? 'The footprint is 1.3 px; it must be 4–64 px.' : null),
+    });
+    expect(h?.kind).toBe('blocked');
+    expect(h?.message).toContain('1.3 px');
+    expect(h?.message).toContain('96 px wide');
+    expect(h?.pointer).toBe('/scales/footprint_spread');
+  });
+
+  it('holds while a field has text that is not a valid value', () => {
+    const h = runHold({ ...base, invalid: { '/optics/binning': 'Binning: Must be at least 1.' } });
+    expect(h).toEqual({
+      kind: 'blocked',
+      message: 'Binning: Must be at least 1.',
+      pointer: '/optics/binning',
+    });
+  });
+
+  it('does not hold a live stream, which has no frames to check before Run', () => {
+    expect(runHold({ ...base, rows: [{ stream: '.', info: null, error: null }] })).toBeNull();
+  });
+});

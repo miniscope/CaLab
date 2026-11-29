@@ -120,10 +120,15 @@ test('Cala: the Miniscope V4 preset sets the footprint, and the run file records
   await expect(sheet.getByTestId('cell-body-diameter')).toHaveValue('10');
   // 9.6 µm per pixel on these frames: a footprint out of range.
   await expect(readout).toContainText('must be');
+  // Run is held, with the reason beside the button, until the footprint is in range.
+  await expect(page.getByTestId('run-start')).toBeDisabled();
+  await expect(page.getByTestId('run-hold')).toContainText('must be');
   const binning = sheet.locator('#param-optics-binning');
   await binning.fill('1');
   await binning.press('Tab');
   await expect(readout).toHaveAttribute('data-source', 'optics');
+  await expect(page.getByTestId('run-hold')).toHaveCount(0);
+  await expect(page.getByTestId('run-start')).toBeEnabled();
   await expect(readout).toContainText(/Footprint ≈ \d+(\.\d)? px \(\d+ µm\) at 1\.60 µm per pixel/);
   const readoutText = await readout.textContent();
 

@@ -17,6 +17,7 @@ import { batch, createEffect, createSignal, on, untrack } from 'solid-js';
 import type { ExportInput } from './export.ts';
 import { writeCalaExport } from './export.ts';
 import type { FrameSourceInfo } from './frame-source.ts';
+import type { ProbeThumb } from './probe-thumb.ts';
 import type { QcSnapshot } from './qc.ts';
 import { fileText, RUN_FILE, type RunFile, type RunPlanRef } from '@calab/project';
 import { calaRunFile, CALA_EXPORT_FILE, type RunFileSession } from './run-file.ts';
@@ -46,6 +47,11 @@ export interface PlannedSession {
   stream: string;
   /** A live stream: the source's URL (its candidate has no files). */
   live?: string;
+  /**
+   * The first frame for the setup page (display only, never in the run record); absent for a
+   * live stream or when it could not be read.
+   */
+  thumb?: ProbeThumb | null;
 }
 
 /** A run's folder, opened for writing. */

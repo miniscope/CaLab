@@ -1091,3 +1091,21 @@
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
   }
 }
+
+/* ---- Setup page: the Run button answers the pointer and the keyboard with a glow in the hue of
+   the stage it starts (Discover). Decoration of the button only; with reduced motion the glow
+   appears without easing. ---- */
+:root:not([data-fun='off']) .cala-runbar__run:not(:disabled):hover,
+:root:not([data-fun='off']) .cala-runbar__run:not(:disabled):focus-visible {
+  box-shadow:
+    0 0 0 1px var(--stage-discover),
+    0 0 18px var(--stage-discover);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-fun='off']) .cala-runbar__run {
+    transition:
+      box-shadow 180ms ease-out,
+      background var(--transition-fast);
+  }
+}

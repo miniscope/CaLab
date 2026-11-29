@@ -214,11 +214,34 @@ inside Discover.
   pixels without optics leaves the bar in pixels, saying "µm per pixel not set". It is drawn over the image and does not change it.
 
 **Setup page.** Opening a folder (one recording or an animal's sessions) or connecting
-to a live stream does not start a run. It shows the **setup page**: the sessions (one or
-many) with their results, the **Settings** read when Discover starts with **Speed** under
-them, and **Run** (one session) or the **Run plan** (several; see
-[Projects](#projects-one-recording-an-animals-sessions-a-live-stream)). **Run** opens the run
-page, which starts at once. The settings are grouped:
+to a live stream does not start a run. It shows the **setup page**, from top to bottom:
+
+- **The data**: the first frame of the recording (raw, on the full range of its bit depth,
+  with a scale bar and a ring the size of the footprint), and the sessions, frames, recording
+  length, frame rate, field of view and microscope. Each fact says where it comes from: a
+  frame rate that is not in the files reads "assumed", a microscope that is not set reads
+  "not set", and the scale bar is then in pixels.
+- **Sessions** (one or many) with their results.
+- **Settings**, read when Discover starts, as cards: **Microscope and cell size**, **Stages**,
+  **Speed** (with **Repeatable**) and **Advanced** (folded). A value that is not the default
+  has a rule at its left and a badge with its source (**preset**, **project**, **session**,
+  **step**, **file**, or **set** for a value set on the page; the tooltip gives the detail),
+  and each card counts them.
+- The **Run plan** (several sessions; see
+  [Projects](#projects-one-recording-an-animals-sessions-a-live-stream)).
+- **The run bar**, which stays at the bottom of the window however far the page is scrolled:
+  what will run (sessions, frames, recording length, the stages in order, the speed, the
+  footprint) and **Run** (one session) or **Run plan** (several). When the run cannot start,
+  the button is greyed and the reason is written beside it: the sessions are still being read,
+  the plan is empty or has an error, the footprint is outside 4 to 64 px on the frames of a
+  session in the run, or a field holds text that is not a valid value. **Show** scrolls to the
+  field to change.
+
+**Run** opens the run page, which starts at once. The **Microscope and cell size** card shows
+the **footprint** the run will use as a figure on its 4 to 64 px range, with how it is found
+(cell body × spread ÷ µm per pixel, a value set in pixels, or the default when the microscope
+is not set); the **Stages** card shows the stages that will run, in order. The settings are
+grouped:
 
 - **Microscope preset** (above the fields): **Miniscope V4** or **Miniscope V3** fills the
   optics and the cell body diameter (each stays editable; the field shows **preset**). With none
