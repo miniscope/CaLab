@@ -369,7 +369,7 @@ test('Cala: a 3-session project runs a Joint step and a Separate step into calab
     );
     for (const res of run.results as { path: string }[]) {
       const meta = JSON.parse(metaText(readFileSync(join(tree, r.folder, res.path))));
-      expect(meta.format_version).toBe(8);
+      expect(meta.format_version).toBe(9);
       expect(meta.run.run.id).toBe(r.id);
     }
   }
@@ -484,7 +484,7 @@ test("Cala: project defaults and a session's own value reach the run file; its e
   const tree = join(out, 'calab-project');
   const project = json(join(tree, 'calab-project.json'));
   expect(project.defaults.cala).toEqual({
-    params_version: 2,
+    params_version: 3,
     params: { scales: { cell_diameter_px: 12 }, motion: { template_tau_s: 30 } },
   });
   expect(project.sessions[0].streams[0].overrides).toEqual({
