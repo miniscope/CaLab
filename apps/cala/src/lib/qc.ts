@@ -257,6 +257,8 @@ export type VerdictKind = 'pass' | 'fail' | 'pending';
 
 export interface Verdict {
   kind: VerdictKind;
+  /** A fail judged on live/Discover statistics before Extract's QC: shown muted, not as a failure. */
+  provisional: boolean;
   /** Short label, e.g. "passes", "low SNR", "possible duplicate of #12". */
   label: string;
   /** Plain-language reasons (validated judgements first, then cautions). */
@@ -268,10 +270,11 @@ export interface Verdict {
  * Rust) decides pass/fail; a correlated pair where this cell is the stronger
  * member, or low proj_r, are cautions, not failures.
  */
-export function verdict(row: CellQcRow | undefined): Verdict {
+export function verdict(row: CellQcRow | undefined, provisional = false): Verdict {
   if (!row || row.flags & FLAG_UNMEASURED) {
     return {
       kind: 'pending',
+      provisional: false,
       label: 'not measured yet',
       notes: ['QC needs about a minute of trace history for this cell.'],
     };
@@ -306,9 +309,15 @@ export function verdict(row: CellQcRow | undefined): Verdict {
     );
   }
   if (row.pass) {
-    return { kind: 'pass', label: 'passes', notes };
+    return { kind: 'pass', provisional: false, label: 'passes', notes };
   }
-  return { kind: 'fail', label: parts.join(', ') || 'fails', notes };
+  const label = parts.join(', ') || 'fails';
+  return {
+    kind: 'fail',
+    provisional,
+    label: provisional ? `${label} · provisional` : label,
+    notes,
+  };
 }
 
 /** Rank for "flagged first": failing, then caution (correlated pair), then passing, then unmeasured. */

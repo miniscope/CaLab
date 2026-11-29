@@ -678,7 +678,11 @@ threshold tick, then four key columns: **Flag** (why it is flagged: low SNR,
 duplicate?, pair, motion), neighbour r (with a link to that neighbour), trace fidelity
 (proj r) and motion R². **Columns ▾** adds the others (vif, footprint error, events
 per minute, age, still moving, slow-loop status). Figures are right-aligned. A cell is
-**not measured yet** until it has about a minute of trace history. The pass/fail rule is: peak SNR of
+**not measured yet** until it has about a minute of trace history. While a run is
+under way, and until Extract's QC lands, a fail is **provisional**: it is drawn muted
+and outlined ("low SNR · provisional"), not red, because the live numbers read lower
+than Extract's and a few late-found cells fail that pass later. A run with no Extract
+(Discover only, or a live stream) is final at its end, from Discover's traces. The pass/fail rule is: peak SNR of
 at least 5, and not the weaker of two overlapping cells whose traces correlate above
 0.8. During Discover the peak SNR is read on each cell's trace over the current session so
 far, from the session's start (or the first frame the trace view still holds) to now. Values
