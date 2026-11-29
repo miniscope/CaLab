@@ -46,6 +46,8 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use super::scales::CHURN_REACH_PER_D;
+
 /// Thresholds of the add classification.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChurnConfig {
@@ -235,7 +237,7 @@ impl Churn {
             }
         }
         let (mut cos, mut dist, mut since) = (f32::NAN, f32::NAN, u64::MAX);
-        let reach = 3.0 * self.diameter;
+        let reach = CHURN_REACH_PER_D * self.diameter;
         for r in &self.removed {
             let d = ((r.center.0 - center.0).powi(2) + (r.center.1 - center.1).powi(2)).sqrt();
             if d > reach {

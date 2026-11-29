@@ -4,6 +4,7 @@
 use super::diagnostics;
 use super::local::{rank1, rank2_split, Rect};
 use super::math::{clip, corr, paired_z};
+use super::scales::SPLIT_MIN_SEP_PER_D;
 use super::shard::Op;
 use super::solve::{Frames, Solved};
 use super::{EditKind, SlowLoop};
@@ -73,7 +74,7 @@ impl SlowLoop {
             };
             let sep =
                 ((a.center.0 - b.center.0).powi(2) + (a.center.1 - b.center.1).powi(2)).sqrt();
-            if sep < 0.3 * d {
+            if sep < SPLIT_MIN_SEP_PER_D * d {
                 continue;
             }
             a.born = cell.born;
