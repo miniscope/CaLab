@@ -74,8 +74,9 @@ Against the rule:
 - `all` (adds and splits too) gains matched cells (+0.5 %) and blends fall, but false cells rise (+4.1), so rule 2
   fails. It is worth a follow-up: its extra cells need sorting into re-found real cells and new false ones. The app
   path for `all` has not been exercised.
-- Per-sim tables (also by kind) are in `runs/split-soma/summary-v3.md`. The pairs sims (s5-s8) were still queued
-  behind other agents' jobs on the shared heavy-job lock when this note was written.
+- Per-sim tables (also by kind) are in `runs/split-soma/summary-12.md`. Pairs sims: s5 and s6 ran. The change in
+  matched cells vs refine was -1.0 for `refine-merge`, -0.5 for `refine-prune` and +2.0 for `all`, with no blend
+  change except -2.5 for `all`. s7 and s8 were not run because the shared heavy-job lock was busy.
 
 ## Why merges in the Final settle hurt (merge log, refine-merge, v3 static_s5 + motion_s5)
 
