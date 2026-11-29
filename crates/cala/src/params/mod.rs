@@ -1635,7 +1635,7 @@ pub struct Speed {
         extend(
             "x-unit" = "none",
             "x-level" = "main",
-            "x-affects" = "compute",
+            "x-affects" = "results",
             "x-widget" = "speed"
         )
     )]
@@ -1647,7 +1647,7 @@ pub struct Speed {
         extend(
             "x-unit" = "Hz",
             "x-level" = "main",
-            "x-affects" = "compute",
+            "x-affects" = "results",
             "x-widget" = "speed"
         )
     )]
@@ -1658,7 +1658,7 @@ pub struct Speed {
         extend(
             "x-unit" = "none",
             "x-level" = "main",
-            "x-affects" = "compute",
+            "x-affects" = "results",
             "x-widget" = "speed"
         )
     )]
@@ -1669,7 +1669,7 @@ pub struct Speed {
         extend(
             "x-unit" = "ratio",
             "x-level" = "main",
-            "x-affects" = "compute",
+            "x-affects" = "results",
             "x-widget" = "speed",
             "enum" = [0.5, 1.0, 2.0],
             "x-enum-labels" = ["+50 %", "+100 %", "+200 %"]

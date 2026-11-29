@@ -15,18 +15,22 @@ import {
   VisitWorker,
 } from '../lib/cala-wasm.ts';
 import { FastLoop, type TraceBackend } from '../lib/fast-loop.ts';
-import type { PipelineClient } from '../lib/frame-client.ts';
-import type { LookbackFeed } from '../lib/lookback-client.ts';
 import { paramsHandle, resolveRunParams } from '../lib/params-handle.ts';
 import type { PipelineOptions } from '../lib/pipeline-plan.ts';
 import { createPipelineStore, type PipelineStore } from '../lib/pipeline-store.ts';
 import { fastLoopOptions } from '../lib/run-cells.ts';
-import { repeatableAsked, runParams, runParamsLayer, type ParamsLayer } from '../lib/run-params.ts';
+import {
+  NOT_APPLIED,
+  repeatableAsked,
+  runParams,
+  runParamsLayer,
+  type ParamsLayer,
+} from '../lib/run-params.ts';
 import { buildSlowLoop } from '../lib/slow-runner.ts';
 import { StageChain } from '../lib/stage-chain.ts';
 import type { FastToSlow, SlowInit } from '../workers/slow-types.ts';
 import { blobMovie } from './blob-movie.ts';
-import { testPlan } from './params-fixtures.ts';
+import { acceptingLookbackFeed, paramsStore, testPlan } from './params-fixtures.ts';
 import { initTestWasm } from './wasm-test.ts';
 import { getAt, schemaFields, setAt, type ParamField } from '@calab/core';
 import { PARAMS_SCHEMA } from '../lib/config-file.ts';
@@ -45,48 +49,12 @@ const golden = (fps: number): unknown =>
     ),
   );
 
-/** A look-back feed that accepts every run (a recording on disk). */
-function lookbackFeed(): LookbackFeed {
-  return {
-    blocked: () => null,
-    begin: () => true,
-    rows: () => {},
-    backState: () => {},
-    flatField: () => {},
-    params: vi.fn(),
-    reset: () => {},
-  };
-}
-
 /** The pipeline options the store's Discover start sends with `options` (its caller's). */
 async function startOptions(
   options: PipelineOptions = {},
   prepare?: (store: PipelineStore) => void,
 ): Promise<PipelineOptions> {
-  const startPipeline = vi.fn(async () => testPlan(100));
-  const client: PipelineClient = {
-    startPipeline,
-    stepPipeline: () => new Promise(() => {}),
-    stopPipeline: async () => {},
-    // The app's client has the flat-field estimator worker.
-    subscribeFlatField: () => () => {},
-  };
-  const store = createPipelineStore(
-    client,
-    options,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    undefined,
-    lookbackFeed(),
-  );
-  prepare?.(store);
-  await store.start();
-  const sent = startPipeline.mock.calls[0] as unknown as [PipelineOptions];
-  return sent[0];
+  return (await startSent(prepare, options)).options;
 }
 
 /** The cells settings and options a Discover start sends, after `prepare`. */
@@ -97,25 +65,7 @@ async function startSent(
   options: PipelineOptions;
   cells: { repeatable?: boolean; repeatableFlat?: boolean };
 }> {
-  const startPipeline = vi.fn(async () => testPlan(100));
-  const client: PipelineClient = {
-    startPipeline,
-    stepPipeline: () => new Promise(() => {}),
-    stopPipeline: async () => {},
-    subscribeFlatField: () => () => {},
-  };
-  const store = createPipelineStore(
-    client,
-    options,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    undefined,
-    lookbackFeed(),
-  );
+  const { store, startPipeline } = paramsStore(options);
   prepare?.(store);
   await store.start();
   const [o, cells] = startPipeline.mock.calls[0] as unknown as [
@@ -294,7 +244,7 @@ describe("the app's params resolved", () => {
   );
 
   it('the look-back workers get the run params of a look-back run', async () => {
-    const feed = lookbackFeed();
+    const feed = acceptingLookbackFeed();
     const startPipeline = vi.fn(async () => testPlan(100));
     const store = createPipelineStore(
       { startPipeline, stepPipeline: () => new Promise(() => {}), stopPipeline: async () => {} },
@@ -481,8 +431,13 @@ describe('every field the pre-run sheet renders reaches the run', () => {
 
 describe('every field a config file sets reaches the run or is reported as replaced', () => {
   it("is in the resolved params, or the app's own settings set it and the record says so", async () => {
+    // The Speed block (a widget) and the fields the app does not apply are among them.
     const fields = schemaFields(PARAMS_SCHEMA).filter(
-      (f) => f.level !== 'internal' && f.kind !== 'other' && !f.widget,
+      (f) =>
+        f.kind !== 'other' &&
+        ((f.level !== 'internal' && !f.widget) ||
+          f.pointer.startsWith('/compute/speed/') ||
+          Object.keys(NOT_APPLIED).some((p) => f.pointer === p || f.pointer.startsWith(`${p}/`))),
     );
     for (const f of fields) {
       const v = sizeValue(f);
@@ -496,6 +451,12 @@ describe('every field a config file sets reaches the run or is reported as repla
           f.pointer === '/scales/footprint_spread'
         )
           l = setAt(setAt(l, '/optics/sensor_pixel_um', 2), '/optics/magnification', 1);
+        // A Speed mode's own value is used in that mode (another mode only remembers it).
+        const mode = { fps: 'fixed', curve: 'curve', auto_budget: 'auto' }[
+          f.pointer.replace('/compute/speed/', '')
+        ];
+        if (mode && f.pointer.startsWith('/compute/speed/'))
+          l = setAt(l, '/compute/speed/mode', mode);
         s.params.load({
           name: 'c.json',
           layer: l as ParamsLayer,
@@ -512,7 +473,9 @@ describe('every field a config file sets reaches the run or is reported as repla
         // Replaced: named in the sheet when the file loads, and in the record; not a source.
         const lookbackOff = run.params.lookback.enabled === false;
         expect(
-          f.pointer in SET_AT_START || (lookbackOff && LOOKBACK_OFF_SETS.includes(f.pointer)),
+          f.pointer in SET_AT_START ||
+            f.pointer in NOT_APPLIED ||
+            (lookbackOff && LOOKBACK_OFF_SETS.includes(f.pointer)),
           f.pointer,
         ).toBe(true);
         expect(req.sources[f.pointer]).toBeUndefined();
@@ -528,24 +491,7 @@ describe('every field a config file sets reaches the run or is reported as repla
 
 describe('a footprint out of range refuses the start', () => {
   it('a cell body too large for the optics: the start refuses, and no run starts', async () => {
-    const startPipeline = vi.fn(async () => testPlan(100));
-    const store = createPipelineStore(
-      {
-        startPipeline,
-        stepPipeline: () => new Promise(() => {}),
-        stopPipeline: async () => {},
-        subscribeFlatField: () => () => {},
-      },
-      {},
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {},
-      undefined,
-      undefined,
-      lookbackFeed(),
-    );
+    const { store, startPipeline } = paramsStore();
     store.params.set('/optics/sensor_pixel_um', 1);
     store.params.set('/optics/magnification', 1);
     store.params.set('/scales/cell_body_diameter_um', 200);
@@ -557,28 +503,7 @@ describe('a footprint out of range refuses the start', () => {
 });
 
 describe('the run file goes to disk before the first frame', () => {
-  const make = () => {
-    const startPipeline = vi.fn(async () => testPlan(100));
-    const stepPipeline = vi.fn(() => new Promise<never>(() => {}));
-    const store = createPipelineStore(
-      {
-        startPipeline,
-        stepPipeline,
-        stopPipeline: async () => {},
-        subscribeFlatField: () => () => {},
-      },
-      {},
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {},
-      undefined,
-      undefined,
-      lookbackFeed(),
-    );
-    return { store, startPipeline, stepPipeline };
-  };
+  const make = () => paramsStore();
 
   it('awaits the hook once the params are resolved, and pumps no frame until it is done', async () => {
     const { store, startPipeline, stepPipeline } = make();

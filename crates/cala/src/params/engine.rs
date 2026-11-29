@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use super::resolve::{pixel_scale, resolve, Context, EngineView, PixelScale, ResolveError};
 use super::{
     BackgroundModel, CalaParams, ClusterSign, ClusterUpdate, Flicker, Lines, MergeRule, RefineGate,
+    SpeedMode,
 };
 use crate::compress::review::ReviewConfig;
 use crate::discover::{
@@ -299,17 +300,28 @@ fn qc(v: &EngineView, fps: f32) -> QcConfig {
 }
 
 /// The params' fingerprint: SHA-256 of their canonical JSON (keys sorted,
-/// no whitespace), over the fields that may change results. The `compute`
-/// block is left out except `compute.repeatable`, and the `export` block
-/// is left out: they change how long a run takes or what is written, not
-/// what it finds. Two runs with the same fingerprint were asked for the
-/// same results.
+/// no whitespace), over the fields that may change results. Of `compute`
+/// it keeps `repeatable` and the target speed (`speed.mode` and the one field
+/// that mode reads: below Max, Background settle runs and the visit rate
+/// holds the speed). The worker counts are left out (results never depend
+/// on them), and so is the `export` block (what is written, not what is
+/// found). Two runs with the same fingerprint were asked for the same
+/// results.
 pub fn fingerprint(p: &CalaParams) -> [u8; 32] {
     let mut v = serde_json::to_value(p).expect("params serialise");
     if let Value::Object(m) = &mut v {
         m.remove("export");
         if let Some(Value::Object(c)) = m.get_mut("compute") {
-            c.retain(|k, _| k == "repeatable");
+            c.retain(|k, _| matches!(k.as_str(), "repeatable" | "speed"));
+            if let Some(Value::Object(speed)) = c.get_mut("speed") {
+                let read = match p.compute.speed.mode {
+                    SpeedMode::Max => None,
+                    SpeedMode::Fixed => Some("fps"),
+                    SpeedMode::Curve => Some("curve"),
+                    SpeedMode::Auto => Some("auto_budget"),
+                };
+                speed.retain(|k, _| k == "mode" || Some(k.as_str()) == read);
+            }
         }
     }
     let mut s = String::new();

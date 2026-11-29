@@ -93,6 +93,44 @@ test('Cala: a config file sets the cell diameter, and the run carries it', async
 });
 
 /**
+ * The Speed block is part of the settings: a config file sets it on the setup page, and a field
+ * the app does not apply is named as not used. A Speed block saved in the browser is restored
+ * at start-up.
+ */
+test('Cala: a config file sets the Speed block; a field the app does not apply is named', async ({
+  page,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cala-speed-config-e2e-'));
+  const config = join(dir, 'speed.json');
+  writeFileSync(
+    config,
+    JSON.stringify({
+      params: {
+        compute: { speed: { mode: 'curve', curve: 'step-down' } },
+        export: { pass_qc_only: false },
+      },
+    }),
+  );
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'cala.speed.v1',
+      JSON.stringify({ mode: 'fixed', fixedFps: 60, preset: 'find-fast', autoBudget: 1, cap: 2 }),
+    );
+  });
+  await page.goto('Cala/');
+  await page.getByTestId('folder-input').setInputFiles(writeMovie(dir));
+  const sheet = page.getByTestId('setup-settings');
+  const speed = sheet.getByTestId('speed-control');
+  // The saved Speed block, restored.
+  await expect(speed).toHaveAttribute('data-mode', 'fixed');
+  await sheet.getByTestId('config-load-input').setInputFiles(config);
+  await expect(speed).toHaveAttribute('data-mode', 'curve');
+  await expect(sheet.getByTestId('speed-preset')).toHaveValue('step-down');
+  await expect(sheet.getByTestId('config-app-set')).toContainText('/export/pass_qc_only');
+  await expect(sheet.getByTestId('config-app-set')).toContainText('not used');
+});
+
+/**
  * The Miniscope V4 preset on the setup page: it fills the optics and the cell body, the footprint
  * readout follows live, every value stays editable, and the run file records the values' source
  * as `preset:miniscope-v4`. The test movie is 96 px wide, so the V4's binning from its sensor

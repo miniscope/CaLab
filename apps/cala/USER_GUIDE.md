@@ -317,7 +317,11 @@ each came from to `cala-config.json`; **Load config…** reads one back, for ano
 recording or another animal. A config file is JSON, may carry `//` comments, and may list
 only some settings: the rest keep their defaults. Load refuses a file with a value outside
 a setting's range and names it; a key that is not a setting is listed (with the setting it
-probably meant) and kept in the file, but not used. **Clear** returns every setting to its
+probably meant) and kept in the file, but not used. The **Speed** block is part of the
+settings: a file that sets any of its fields sets the block (the fields it leaves out take
+their defaults). A setting the app does not apply (the worker counts, the crop region, the
+Export menu's QC filter) is named under the buttons as not used, and the run uses its
+default. **Clear** returns every setting, the Speed block included, to its
 default. An example is in `apps/cala/docs/example-config.json`; every setting, its unit and
 its range are in `crates/cala/schema/cala-params.schema.json`. The export's run record
 holds what was asked for, where each value came from, and the footprint diameter in pixels
@@ -326,9 +330,10 @@ diameter** in µm) still load: that diameter becomes the cell body with a spread
 gives the same pixels.
 
 **Load config…** also takes a run's `calab-run.json` or a past export (`.npz`): it loads
-what that run **asked for**, not what its data set, so the new run measures the frame
-rate (and, later, the cell size) from its own data. **Also pin what the data set** loads
-the measured values too, as settings (an exact repeat). **Config (.json)** in the Export
+what that run **asked for** and the speed it ran at, not what its data set, so the new run
+reads its frame rate and microscope from its own recording. **Also pin what the data set**
+loads the microscope that run's recording named too, as settings. The frame rate is never
+pinned: it belongs to the recording, and a run always reads its own. **Config (.json)** in the Export
 menu saves a run's settings as a config file.
 
 **Project defaults.** **Save as project defaults** moves the values you set (and a loaded

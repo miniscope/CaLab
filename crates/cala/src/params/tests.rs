@@ -905,10 +905,26 @@ fn the_fingerprint_follows_the_results_fields_only() {
     let mut c = a.clone();
     c.compute.repeatable = !c.compute.repeatable;
     assert_ne!(fingerprint(&a), fingerprint(&c));
+    // The target speed decides whether Background settle runs.
+    let mut fixed = a.clone();
+    fixed.compute.speed.mode = SpeedMode::Fixed;
+    assert_ne!(fingerprint(&a), fingerprint(&fixed));
+    let mut faster = fixed.clone();
+    faster.compute.speed.fps += 10.0;
+    assert_ne!(fingerprint(&fixed), fingerprint(&faster));
+    // What the chosen mode does not read, the worker counts and the export
+    // block leave it alone.
     let mut d = a.clone();
+    d.compute.speed.fps += 10.0;
+    d.compute.speed.curve = SpeedCurve::StepDown;
+    d.compute.speed.auto_budget = 2.0;
     d.compute.visit_workers = Some(3);
+    d.compute.settle_pool = Some(1);
     d.export.pass_qc_only = !d.export.pass_qc_only;
     assert_eq!(fingerprint(&a), fingerprint(&d));
+    let mut fixed_other = fixed.clone();
+    fixed_other.compute.speed.curve = SpeedCurve::StepDown;
+    assert_eq!(fingerprint(&fixed), fingerprint(&fixed_other));
 }
 
 // ---- the app's configurations (the wasm bindings) ----

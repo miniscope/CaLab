@@ -17,12 +17,22 @@ import {
   readConfigFile,
   type ConfigRefusal,
 } from '../lib/config-file.ts';
-import type { ParamsLayer } from '../lib/run-params.ts';
+import { NOT_APPLIED, type ParamsLayer } from '../lib/run-params.ts';
 import { SET_AT_START, sheetShows } from '../lib/sheet-fields.ts';
 import { sectionOfBlock, type SetupSection } from '../lib/setup-view.ts';
 import { assumedPreset, SCOPE_PRESETS, scopePreset } from '../params/presets.ts';
 import { assumedScopeLabel, pixelScale } from '../lib/param-layers.ts';
 import type { CalaParams } from '../params/cala-params.d.ts';
+
+/**
+ * Why a loaded file's value at `ptr` is not used: a setting of the app sets it at each start
+ * (`setAtStart`), or the app does not apply it (`notApplied`). Null: it is used.
+ */
+const notUsed = (ptr: string): { setAtStart: string } | { notApplied: string } | null => {
+  if (SET_AT_START[ptr]) return { setAtStart: SET_AT_START[ptr] };
+  const why = Object.entries(NOT_APPLIED).find(([p]) => ptr === p || ptr.startsWith(`${p}/`));
+  return why ? { notApplied: why[1] } : null;
+};
 
 const EMPTY_OPTICS = {
   sensor_pixel_um: null,
@@ -453,8 +463,8 @@ export function ConfigBar(props: {
     const f = params().file();
     if (!f) return [];
     return [...layerEntries(PARAMS_SCHEMA, f.layer).keys()]
-      .filter((ptr) => SET_AT_START[ptr])
-      .map((ptr) => ({ ptr, why: SET_AT_START[ptr] }));
+      .map((ptr) => ({ ptr, why: notUsed(ptr) }))
+      .filter((a) => a.why !== null);
   };
   return (
     <div class="cala-sheet__config" data-testid="config-bar">
@@ -563,8 +573,10 @@ export function ConfigBar(props: {
           <For each={appSet()}>
             {(a) => (
               <li>
-                <Icon name="warning" size={12} /> <code>{a.ptr}</code> is set by {a.why} at each
-                start; the file's value is not used.
+                <Icon name="warning" size={12} /> <code>{a.ptr}</code>{' '}
+                {a.why && 'setAtStart' in a.why
+                  ? `is set by ${a.why.setAtStart} at each start; the file's value is not used.`
+                  : `is not applied by the app (${a.why?.notApplied}); the file's value is not used.`}
               </li>
             )}
           </For>

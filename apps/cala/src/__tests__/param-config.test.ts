@@ -791,23 +791,18 @@ describe('a config from a past run', () => {
   };
 
   it('takes what the run asked for; the data values only when pinned', () => {
-    expect(derivedSettings(run)).toEqual({
-      '/time/fps_override': 30.02,
-      '/scales/cell_diameter_px': 12.4,
-    });
+    // The frame rate belongs to the recording: never pinned (the app's clocks read the open
+    // recording's).
+    expect(derivedSettings(run)).toEqual({ '/scales/cell_diameter_px': 12.4 });
     const asked = readConfigJson(run, 'cala-export.npz') as LoadedConfig;
     expect(asked.kind).toBe('run');
     expect(asked.layer).toEqual({ scales: { cell_diameter_px: 16 } });
     expect(asked.derived).toBeDefined();
     expect(asked.pinned).toBeUndefined();
     const pinned = readConfigJson(run, 'cala-export.npz', { pinDerived: true }) as LoadedConfig;
-    expect(pinned.layer).toEqual({
-      scales: { cell_diameter_px: 12.4 },
-      time: { fps_override: 30.02 },
-    });
-    expect(pinned.pinned).toEqual(['/time/fps_override', '/scales/cell_diameter_px']);
-    // The pinned layer resolves: the frame rate is the run's, not the recording's.
-    expect(engineOf(pinned.layer).params.time.fps_override).toBe(30.02);
+    expect(pinned.layer).toEqual({ scales: { cell_diameter_px: 12.4 } });
+    expect(pinned.pinned).toEqual(['/scales/cell_diameter_px']);
+    expect(engineOf(pinned.layer).params.time.fps_override).toBeNull();
   });
 
   it('refuses a run file of another params version (read from its config)', () => {

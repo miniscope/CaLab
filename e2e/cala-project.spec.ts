@@ -502,8 +502,9 @@ test("Cala: project defaults and a session's own value reach the run file; its e
   expect(run.config.resolved.scales.cell_diameter_px).toBe(14);
   expect(run.config.resolved.motion.template_tau_s).toBe(30);
 
-  // A new recording takes that run's settings from its export: what it asked for, and on
-  // request what its data set (the frame rate).
+  // A new recording takes that run's settings from its export: what it asked for and the speed
+  // it ran at (Max). Its data set only the frame rate, which belongs to the recording: nothing
+  // to pin.
   const other = writeRecording(base, 'Other_Miniscope');
   await page.goto('Cala/');
   await page.getByTestId('folder-input').setInputFiles(other);
@@ -516,11 +517,8 @@ test("Cala: project defaults and a session's own value reach the run file; its e
   await page.getByTestId('params-advanced').locator('summary').click();
   await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('file');
   await expect(badge(page, '/motion/template_tau_s')).toHaveText('file');
-  await expect(page.getByTestId('config-count')).toHaveText('2 set');
-  await page.getByTestId('config-pin-derived').check();
   await expect(page.getByTestId('config-count')).toHaveText('3 set');
-  await page.getByTestId('config-pin-derived').uncheck();
-  await expect(page.getByTestId('config-count')).toHaveText('2 set');
+  await expect(page.getByTestId('config-pin-derived')).toHaveCount(0);
   await page.getByTestId('run-start').click();
   await expect.poll(() => downloads.length, { timeout: 360_000, intervals: [2000] }).toBe(2);
   const out2 = join(base, 'unzipped2');
@@ -529,6 +527,7 @@ test("Cala: project defaults and a session's own value reach the run file; its e
   expect(second.config.sources).toEqual({
     '/scales/cell_diameter_px': 'file:cala-export.npz',
     '/motion/template_tau_s': 'file:cala-export.npz',
+    '/compute/speed/mode': 'file:cala-export.npz',
   });
 
   // From a saved result back to the setup page with its settings: the first recording opened

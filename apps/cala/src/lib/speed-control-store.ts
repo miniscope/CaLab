@@ -12,6 +12,7 @@ import type { CurveRecord } from './run-provenance.ts';
 import {
   limitPoints,
   normalizeCurve,
+  presetCurve,
   sanitizeCurve,
   SpeedDriver,
   type TargetPolicy,
@@ -33,6 +34,41 @@ import {
   type VisitSchedule,
 } from './visit-rate.ts';
 import type { SlowStatus } from '../workers/slow-types.ts';
+import {
+  CURVE_PRESET_IDS,
+  isAutoBudget,
+  type AutoBudget,
+  type CurvePresetId,
+  type SpeedMode,
+} from './speed-track.ts';
+import type { CalaParams } from '../params/cala-params.d.ts';
+import { schemaDefaults } from '../params/schema.ts';
+
+/** The Speed block as params (`compute.speed`). */
+export type SpeedParams = CalaParams['compute']['speed'];
+
+/** A field of the Speed block's params. */
+export type SpeedParamKey = keyof SpeedParams;
+
+/** The fields of the Speed block's params. */
+export const SPEED_PARAM_KEYS: readonly SpeedParamKey[] = ['mode', 'fps', 'curve', 'auto_budget'];
+
+/**
+ * The value each mode reads, remembered while another mode is chosen: the last Fixed target,
+ * the curve preset and Auto's budget.
+ */
+export interface SpeedChoice {
+  /** The Fixed target, fps. */
+  fixedFps: number;
+  preset: CurvePresetId;
+  /** Auto's time budget: extra time over a Max run, as a share. */
+  autoBudget: AutoBudget;
+}
+
+const isPresetId = (v: unknown): v is CurvePresetId =>
+  (CURVE_PRESET_IDS as readonly unknown[]).includes(v);
+const isSpeedMode = (v: unknown): v is SpeedMode =>
+  v === 'max' || v === 'fixed' || v === 'curve' || v === 'auto';
 
 /** A run's pacing readout and the session and gate run it belongs to. */
 interface PaceReadout {
@@ -128,6 +164,12 @@ export function createSpeedControl(deps: SpeedControlDeps) {
   } | null>(null);
   /** The Auto budget chosen in the Speed control (null: Auto is not the mode): extra time over a Max run, as a share. */
   const [activeAuto, setActiveAuto] = createSignal<number | null>(null);
+  /** The value each mode reads (`SpeedChoice`), from the schema's defaults on. */
+  const [choice, setChoice] = createSignal<SpeedChoice>({
+    fixedFps: schemaDefaults().compute.speed.fps,
+    preset: schemaDefaults().compute.speed.curve,
+    autoBudget: schemaDefaults().compute.speed.auto_budget,
+  });
   /** The Auto policy of this run (kept after the run for the record; null: not an Auto run). */
   let autoPolicy: AutoPolicy | null = null;
   /** The run's time without its pauses (the budget's clock). */
@@ -425,6 +467,106 @@ export function createSpeedControl(deps: SpeedControlDeps) {
     setPaceStats(keep.stats);
   }
 
+  /** Read no faster than `fps` frames a second (0: Max); applies to a running recording at once. */
+  function setPaceFps(fps: number, source = 'setting'): void {
+    // Anyone but a curve (or Auto) setting the target takes the pacer back: a curve does not
+    // fight a user, the URL, a replay or the pin.
+    if (source !== 'curve' && source !== 'auto') {
+      curveDriver = null;
+      runCurve = null;
+      autoPolicy = null;
+      setActiveCurve(null);
+      setActiveAuto(null);
+      // A Fixed target someone chose is the one Fixed mode comes back to.
+      if (Number.isFinite(fps) && fps > 0) setChoice((c) => ({ ...c, fixedFps: fps }));
+    }
+    setPace(fps, source);
+  }
+  function setSpeedCurve(
+    curve: SpeedCurve | null,
+    o: { preset?: string; normalize?: boolean } = {},
+  ): void {
+    const c = curve ? sanitizeCurve(curve) : null;
+    setActiveAuto(null);
+    autoPolicy = null;
+    if (!c) {
+      setActiveCurve(null);
+      curveDriver = null;
+      runCurve = null;
+      setArmedCurve(null);
+      return;
+    }
+    const normalize = o.normalize !== false;
+    const preset = o.preset ?? 'custom';
+    if (isPresetId(preset)) setChoice((ch) => ({ ...ch, preset }));
+    setActiveCurve({ curve: normalize ? limitPoints(c) : c, preset, normalize });
+    const st = untrack(status);
+    if (st === 'running' || st === 'paused') armCurve(untrack(processed));
+  }
+  function setAutoBudget(share: number | null): void {
+    setActiveCurve(null);
+    curveDriver = null;
+    runCurve = null;
+    setArmedCurve(null);
+    autoPolicy = null;
+    const on = share !== null && Number.isFinite(share) && share > 0;
+    if (isAutoBudget(share)) setChoice((c) => ({ ...c, autoBudget: share }));
+    setActiveAuto(on ? share : null);
+    const st = untrack(status);
+    if (untrack(activeAuto) !== null && (st === 'running' || st === 'paused'))
+      armCurve(untrack(processed));
+  }
+
+  /** The Speed block's mode now, from the target, the curve and Auto; a signal. */
+  function speedMode(): SpeedMode {
+    if (activeAuto() !== null) return 'auto';
+    if (activeCurve()) return 'curve';
+    return paceTarget() > 0 ? 'fixed' : 'max';
+  }
+
+  /**
+   * The Speed block as params (`compute.speed`); a signal. Only the chosen mode's own field
+   * carries the Speed block's value; the fields of the other modes read their defaults, so two
+   * runs that pace alike ask for the same params. A curve that is not a preset (a run record's,
+   * replayed under `?debug`) reads as the last preset; the run record keeps its points.
+   */
+  function speedParams(): SpeedParams {
+    const mode = speedMode();
+    const d = schemaDefaults().compute.speed;
+    const c = choice();
+    return {
+      mode,
+      fps: mode === 'fixed' ? paceTarget() : d.fps,
+      curve: mode === 'curve' ? c.preset : d.curve,
+      auto_budget: mode === 'auto' ? c.autoBudget : d.auto_budget,
+    };
+  }
+
+  /**
+   * Set one field of the Speed block (a params binding: a config file, a project layer, the
+   * setup page). The value is remembered for its mode; the target changes only when the chosen
+   * mode, or the value it reads, changes. A value of the wrong type is ignored.
+   */
+  function setSpeedParam(key: SpeedParamKey, v: unknown, source = 'config'): void {
+    if (key === 'fps' && typeof v === 'number' && Number.isFinite(v) && v > 0)
+      setChoice((c) => ({ ...c, fixedFps: v }));
+    else if (key === 'curve' && isPresetId(v)) setChoice((c) => ({ ...c, preset: v }));
+    else if (key === 'auto_budget' && isAutoBudget(v)) setChoice((c) => ({ ...c, autoBudget: v }));
+    const now = untrack(speedMode);
+    const mode = key === 'mode' && isSpeedMode(v) ? v : now;
+    const c = untrack(choice);
+    if (mode === 'max') {
+      if (now !== 'max') setPaceFps(0, source);
+    } else if (mode === 'fixed') {
+      if (now !== 'fixed' || paceFps !== c.fixedFps) setPaceFps(c.fixedFps, source);
+    } else if (mode === 'curve') {
+      if (now !== 'curve' || untrack(activeCurve)?.preset !== c.preset)
+        setSpeedCurve(presetCurve(c.preset), { preset: c.preset });
+    } else if (now !== 'auto' || untrack(activeAuto) !== c.autoBudget) {
+      setAutoBudget(c.autoBudget);
+    }
+  }
+
   return {
     reset,
     beginRun,
@@ -447,58 +589,23 @@ export function createSpeedControl(deps: SpeedControlDeps) {
     onVisitStatus,
     paceStats,
     /** Read no faster than this many frames a second (0: off); applies to a running recording at once. */
-    setPaceFps: (fps: number, source = 'setting') => {
-      // Anyone but a curve (or Auto) setting the target takes the pacer back: a curve does not
-      // fight a user, the URL, a replay or the pin.
-      if (source !== 'curve' && source !== 'auto') {
-        curveDriver = null;
-        runCurve = null;
-        autoPolicy = null;
-        setActiveCurve(null);
-        setActiveAuto(null);
-      }
-      setPace(fps, source);
-    },
+    setPaceFps,
     /** The speed curve of Curve mode, as set (null: none); a signal. */
     speedCurve: () => {
       const a = activeCurve();
       return a ? { curve: a.curve, preset: a.preset, normalize: a.normalize } : null;
     },
     /** Choose a speed curve (null: none), from the run's start or mid-run. */
-    setSpeedCurve: (curve: SpeedCurve | null, o: { preset?: string; normalize?: boolean } = {}) => {
-      const c = curve ? sanitizeCurve(curve) : null;
-      setActiveAuto(null);
-      autoPolicy = null;
-      if (!c) {
-        setActiveCurve(null);
-        curveDriver = null;
-        runCurve = null;
-        setArmedCurve(null);
-        return;
-      }
-      const normalize = o.normalize !== false;
-      setActiveCurve({
-        curve: normalize ? limitPoints(c) : c,
-        preset: o.preset ?? 'custom',
-        normalize,
-      });
-      const st = untrack(status);
-      if (st === 'running' || st === 'paused') armCurve(untrack(processed));
-    },
+    setSpeedCurve,
     /** The Auto budget of Auto mode (null: not Auto); a signal. */
     autoBudget: activeAuto,
     /** Choose Auto with a time budget (null: leave Auto), from the run's start or mid-run. */
-    setAutoBudget: (share: number | null) => {
-      setActiveCurve(null);
-      curveDriver = null;
-      runCurve = null;
-      setArmedCurve(null);
-      autoPolicy = null;
-      setActiveAuto(share !== null && Number.isFinite(share) && share > 0 ? share : null);
-      const st = untrack(status);
-      if (untrack(activeAuto) !== null && (st === 'running' || st === 'paused'))
-        armCurve(untrack(processed));
-    },
+    setAutoBudget,
+    speedMode,
+    /** The value each mode reads, remembered across modes; a signal. */
+    speedChoice: choice,
+    speedParams,
+    setSpeedParam,
     /** What this run's Auto decided so far (null: not an Auto run). */
     autoNow: (): { extraTimeShare: number; decisions: AutoDecision[] } | null => autoSnapshot(),
     /** This run's Auto time budget and the share of it used so far, s (null: not known yet). */

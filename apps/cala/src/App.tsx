@@ -83,7 +83,6 @@ import {
 import { LIBRARY_MODE_LABEL } from './lib/session-run.ts';
 import { createLookbackClient } from './lib/lookback-client.ts';
 import { loadSpeedSettings } from './lib/speed-track.ts';
-import { presetCurve } from './lib/speed-schedule.ts';
 import { PACE_SLACK } from './lib/frame-pacer.ts';
 import { PACE_BATCH } from './lib/pipeline-plan.ts';
 import { FLOOR, TRACKER } from './lib/speed-floor.ts';
@@ -316,10 +315,11 @@ const App: Component = () => {
   // The Speed block's saved settings (mode, last Fixed speed, Background settle cap); the URL
   // parameters below win for this page.
   const speed = loadSpeedSettings();
-  if (speed.mode === 'fixed') pipeline.setPaceFps(speed.fixedFps, 'setting');
-  if (speed.mode === 'curve')
-    pipeline.setSpeedCurve(presetCurve(speed.preset), { preset: speed.preset });
-  if (speed.mode === 'auto') pipeline.setAutoBudget(speed.autoBudget);
+  // Each mode's value first (remembered while another mode is chosen), then the mode.
+  pipeline.setSpeedParam('fps', speed.fixedFps, 'setting');
+  pipeline.setSpeedParam('curve', speed.preset, 'setting');
+  pipeline.setSpeedParam('auto_budget', speed.autoBudget, 'setting');
+  pipeline.setSpeedParam('mode', speed.mode, 'setting');
   if (speed.cap === 0) pipeline.setCsettle(false);
   else pipeline.setCsettleCeiling(speed.cap);
   // Look-back (with its Final settle) is on by default for recordings; `?lookback=0` turns it off.
