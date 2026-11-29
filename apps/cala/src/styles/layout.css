@@ -345,6 +345,34 @@
   pointer-events: none;
 }
 
+/* The scale bar floats over the image (an overlay only), above the zoom bar, on a backdrop that
+   reads over bright and dark video. */
+.cala-fov__scale {
+  position: absolute;
+  right: var(--space-sm);
+  bottom: calc(2 * var(--space-sm) + 26px);
+  max-width: calc(100% - 2 * var(--space-sm));
+  padding: 3px 8px 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  background: var(--surface-float);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-elevated);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-primary);
+  pointer-events: none;
+}
+
+.cala-fov__scale-bar {
+  height: 3px;
+  background: var(--text-primary);
+  border-radius: 1px;
+}
+
 /* An image too narrow for the readout and the zoom bar side by side: the readout sits above the bar. */
 @container fov-stage (max-width: 460px) {
   .cala-fov__hud {

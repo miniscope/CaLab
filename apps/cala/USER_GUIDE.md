@@ -206,6 +206,11 @@ inside Discover.
 - **Zoom and pan**: scroll to zoom around the pointer, or use **-**, **+**, **Fit** and
   **1:1** (one recording pixel per screen pixel). Drag to pan. While zoomed, a minimap
   in the top right shows where you are; click it to jump. Click a cell to select it.
+- **Scale bar**: a bar of a round length (for example 100 µm) over the image, above the zoom
+  bar, in every view (video, footprints, contours); it spans about 10 to 20% of the width in
+  view and follows the zoom. The µm per pixel comes from the **Microscope** settings (a preset
+  or your own optics); with none set, the bar is in pixels and says "µm per pixel not set"
+  rather than guessing. It is drawn over the image and does not change it.
 
 **Setup page.** Opening a folder (one recording or an animal's sessions) or connecting
 to a live stream does not start a run. It shows the **setup page**: the sessions (one or
