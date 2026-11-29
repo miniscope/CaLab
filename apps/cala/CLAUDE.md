@@ -68,9 +68,9 @@ Pipeline wiring: `src/lib/pipeline-stages.ts`. Message conventions:
 - **Raw data is read-only.** Results go to the project's `calab-project/` tree, never into raw folders.
 - **Analytics privacy** (`docs/analytics.md`): no file or folder names, paths, animal or session
   names, trace or footprint data, error text or stacks. New events need an entry in that doc.
-- **URL flags**: parsed in one place (`src/lib/page-flags.ts` if present; else `KNOWN_FLAGS` /
-  `DEBUG_ONLY` in `src/lib/run-provenance.ts`, read in `src/App.tsx`) and listed in `apps/cala/docs/run-record.md`.
-  Measurement-only flags require `?debug`.
+- **URL flags**: parsed in one place (`parsePageFlags` in `src/lib/page-flags.ts`; nothing else
+  reads `location.search`), listed in one table ("URL flags" in `apps/cala/docs/run-record.md`)
+  and recorded in the run record's `url_flags`. Measurement-only flags require `?debug`.
 - Measure performance and memory in headed Chrome with a real GPU; headless hides GPU and memory
   behaviour. Algorithm changes come with an eval (`tools/cala-eval`), multi-seed, before or
   alongside the change.

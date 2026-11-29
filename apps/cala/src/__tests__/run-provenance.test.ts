@@ -1,7 +1,7 @@
 import { VISIT_RATE, VisitRateGovernor } from '../lib/visit-rate.ts';
 import type { AutoDecision } from '../lib/speed-auto.ts';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   buildRunRecord,
@@ -24,7 +24,7 @@ import {
   type RunRecordSources,
 } from '../lib/run-provenance.ts';
 import type { StageRun } from '../lib/run-stages.ts';
-import { KNOWN_FLAGS, urlFlags } from '../lib/page-flags.ts';
+import { DEV_PAGE_FLAGS, KNOWN_FLAGS, urlFlags } from '../lib/page-flags.ts';
 
 /** A loosely typed JSON document, for reading the record in assertions. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -576,10 +576,38 @@ describe('url flags against the app', () => {
     const src = readFileSync(resolve(import.meta.dirname, '../lib/page-flags.ts'), 'utf8');
     const names = new Set([...src.matchAll(/\bp\.(?:get|has)\('(\w+)'\)/g)].map((m) => m[1]));
     expect(names.size).toBeGreaterThan(10);
-    const app = readFileSync(resolve(import.meta.dirname, '../App.tsx'), 'utf8');
-    expect(app).not.toMatch(/URLSearchParams|params\.(?:get|has)\(/);
-    const known = new Set<string>(KNOWN_FLAGS);
+    const known = new Set<string>([...KNOWN_FLAGS, ...DEV_PAGE_FLAGS]);
     expect([...names].filter((n) => !known.has(n))).toEqual([]);
+  });
+
+  it('no other source file reads the query string itself', () => {
+    const root = resolve(import.meta.dirname, '..');
+    const files = (readdirSync(root, { recursive: true }) as string[]).filter(
+      (f) => /\.tsx?$/.test(f) && !f.startsWith('__tests__') && !f.includes('/__tests__/'),
+    );
+    expect(files.length).toBeGreaterThan(50);
+    const offenders: string[] = [];
+    for (const f of files) {
+      if (f === join('lib', 'page-flags.ts')) continue;
+      readFileSync(join(root, f), 'utf8')
+        .split('\n')
+        .forEach((line, i) => {
+          if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
+          const reads =
+            /new URLSearchParams\(|\.searchParams\b/.test(line) ||
+            (/location\.search/.test(line) &&
+              !/parsePageFlags\(|^\s*search: window\.location\.search,/.test(line));
+          if (reads) offenders.push(`${f}:${i + 1}`);
+        });
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('every known flag has a row in the flag table of run-record.md', () => {
+    const doc = readFileSync(resolve(import.meta.dirname, '../../docs/run-record.md'), 'utf8');
+    const section = doc.slice(doc.indexOf('## URL flags'), doc.indexOf('## Extending'));
+    const rows = [...section.matchAll(/^\| `(\w+)`\s*\|/gm)].map((m) => m[1]);
+    expect([...rows].sort()).toEqual([...KNOWN_FLAGS].sort());
   });
 
   it('marks inert combinations', () => {

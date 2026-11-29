@@ -28,6 +28,7 @@ import { createSignal } from 'solid-js';
 import type { CellStore } from './cell-store.ts';
 import type { PipelineClient } from './frame-client.ts';
 import type { PipelinePlan } from './pipeline-plan.ts';
+import { parsePageFlags } from './page-flags.ts';
 import { MAX_IN_FLIGHT, ThroughputMeter, type PipelineStore } from './pipeline-store.ts';
 import { createTraceFile, type TraceFile } from './trace-file.ts';
 import type { LibraryView } from '../workers/slow-types.ts';
@@ -295,8 +296,7 @@ export function createPass2Store(
     try {
       // `?pass2=memory` keeps the matrix in memory (the no-OPFS path), for measurements.
       const forceMemory =
-        typeof location !== 'undefined' &&
-        new URLSearchParams(location.search).get('pass2') === 'memory';
+        typeof location !== 'undefined' && parsePageFlags(location.search).pass2Memory;
       // Room for both matrices is checked up front (the signed one is the same size).
       traces = await createTraceFile(frames, cellCount, {
         forceMemory,

@@ -27,6 +27,7 @@ import { SettingsSummary } from './RunSettings.tsx';
 import { SidePanel } from './SidePanel.tsx';
 import { Compute } from './Compute.tsx';
 import { TimeStrip } from './TimeStrip.tsx';
+import { parsePageFlags } from '../lib/page-flags.ts';
 import {
   createLookbackFacts,
   createSteps,
@@ -38,8 +39,7 @@ import {
 } from './Steps.tsx';
 
 /** `?debug` is in the URL (read once). */
-const DEBUG =
-  typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debug');
+const DEBUG = typeof window !== 'undefined' && parsePageFlags(window.location.search).debug;
 
 const SETUP_LABEL = {
   calibrate: 'Calibrating (FOV mask, hot pixels)',

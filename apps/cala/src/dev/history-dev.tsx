@@ -9,6 +9,7 @@ import '@calab/ui/styles/app-global.css';
 import '../styles/global.css';
 import '../styles/layout.css';
 import { createRunHistory } from '../lib/run-history.ts';
+import { parsePageFlags } from '../lib/page-flags.ts';
 import {
   createHistoryUi,
   GroupPlot,
@@ -124,7 +125,7 @@ const h = run.history();
   drawMs: ui.drawMs,
 };
 
-const expanded = new URLSearchParams(location.search).has('expanded');
+const expanded = parsePageFlags(location.search).expanded;
 const card = {
   border: '1px solid var(--border-subtle)',
   'border-radius': '6px',
