@@ -21,14 +21,14 @@ were not scored as defaults.
 `split_soma_pairs.py` on the 10 v3 runs: pairs whose supports touch and whose centres are < 2 D apart
 (D = configured 10 px; GT half-max diameter 10.1 px), labelled by each cell's best GT unit (r >= 0.5).
 
-| rule over pairs | same unit (207) | two units < 1 D (2,155) |
-| --- | ---: | ---: |
-| Extract r > 0.6 | 29 | 5 |
-| Extract r > 0.8 | 6 | 0 |
-| r > 0.6 and single-peaked union (saddle >= 0.95) | 29 | 5 |
-| r > 0.6 and centres < 0.5 D | 23 | 3 |
-| single-peaked union and centres < 0.5 D | 166 | 293 |
-| filtered overlap >= 0.5 | 138 | 375 |
+| rule over pairs                                  | same unit (207) | two units < 1 D (2,155) |
+| ------------------------------------------------ | --------------: | ----------------------: |
+| Extract r > 0.6                                  |              29 |                       5 |
+| Extract r > 0.8                                  |               6 |                       0 |
+| r > 0.6 and single-peaked union (saddle >= 0.95) |              29 |                       5 |
+| r > 0.6 and centres < 0.5 D                      |              23 |                       3 |
+| single-peaked union and centres < 0.5 D          |             166 |                     293 |
+| filtered overlap >= 0.5                          |             138 |                     375 |
 
 - Surviving duplicates and fragments are almost all on the motion sims (39 per sim vs 2 static); 157 of 207 are a
   matched cell plus a partial copy of it.
@@ -42,12 +42,12 @@ were not scored as defaults.
 
 708 candidate pairs; Extract r > 0.6: 6, > 0.8: 0. PNGs in `runs/split-soma/png/samara3/`.
 
-| pair | r | overlap | centres | late partner born | read |
-| --- | --- | --- | --- | --- | --- |
-| 18/423 | 0.69 | 0.94 | 2.2 px | frame 31,902 of 53,632 | duplicate |
-| 105/453 | 0.68 | 0.73 | 5.2 px | 45,261 | likely split soma |
-| 167/446 | 0.68 | 0.49 | 6.2 px | 39,237 | fragment at one end |
-| 7/432 | 0.67 | 0.67 | 5.8 px | 36,253 | 432 has events 7 lacks |
+| pair    | r    | overlap | centres | late partner born      | read                   |
+| ------- | ---- | ------- | ------- | ---------------------- | ---------------------- |
+| 18/423  | 0.69 | 0.94    | 2.2 px  | frame 31,902 of 53,632 | duplicate              |
+| 105/453 | 0.68 | 0.73    | 5.2 px  | 45,261                 | likely split soma      |
+| 167/446 | 0.68 | 0.49    | 6.2 px  | 39,237                 | fragment at one end    |
+| 7/432   | 0.67 | 0.67    | 5.8 px  | 36,253                 | 432 has events 7 lacks |
 
 All four have a partner born late in Discover. Three of them are outside the shape gate by configuration
 (overlap >= 0.5, centres < 6 px), so the gate is not what kept them apart. No Minian reference exists for these
@@ -59,11 +59,11 @@ Paired d = arm - refine over the 10 v3 sims (static and motion s5-s9), mean [95 
 in the header. Settle time is qc_eval's native Final settle wall time (refine 120.8 s); the settle runs on a fixed
 work budget, so its work moves little.
 
-| arm | matched (725.2) | matched, motion | false (20.4) | dup of matched (14.4) | blends (50.2) | settle s | settle work |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| refine-merge | -3.39 % [-3.78, -3.00] | -3.18 % [-3.85, -2.51] | -10.0 [-16.1, -3.9] | -9.5 [-15.6, -3.4] | +13.3 [+9.4, +17.2] | -1.1 [-5.3, +3.1] | -1.5 % |
-| refine-prune | -0.15 % [-0.26, -0.04] | -0.14 % [-0.31, +0.04] | -0.5 [-1.1, +0.1] | -0.1 [-0.7, +0.5] | -0.2 [-1.0, +0.6] | +4.9 [+1.6, +8.1] | -0.2 % |
-| all | +0.52 % [+0.06, +0.97] | +0.38 % [-0.59, +1.35] | +4.1 [+2.3, +5.9] | -2.0 [-4.4, +0.4] | -4.2 [-7.8, -0.6] | -9.3 [-15.3, -3.3] | -7.4 % |
+| arm          | matched (725.2)        | matched, motion        | false (20.4)        | dup of matched (14.4) | blends (50.2)       | settle s           | settle work |
+| ------------ | ---------------------- | ---------------------- | ------------------- | --------------------- | ------------------- | ------------------ | ----------- |
+| refine-merge | -3.39 % [-3.78, -3.00] | -3.18 % [-3.85, -2.51] | -10.0 [-16.1, -3.9] | -9.5 [-15.6, -3.4]    | +13.3 [+9.4, +17.2] | -1.1 [-5.3, +3.1]  | -1.5 %      |
+| refine-prune | -0.15 % [-0.26, -0.04] | -0.14 % [-0.31, +0.04] | -0.5 [-1.1, +0.1]   | -0.1 [-0.7, +0.5]     | -0.2 [-1.0, +0.6]   | +4.9 [+1.6, +8.1]  | -0.2 %      |
+| all          | +0.52 % [+0.06, +0.97] | +0.38 % [-0.59, +1.35] | +4.1 [+2.3, +5.9]   | -2.0 [-4.4, +0.4]     | -4.2 [-7.8, -0.6]   | -9.3 [-15.3, -3.3] | -7.4 %      |
 
 Against the rule:
 
@@ -82,10 +82,10 @@ Against the rule:
 The diagnostics build's merge log read the mean-field footprint statistics unmaterialised and panicked; fixed here
 (diagnostics only). Accepted merge tests, labelled at test time:
 
-| phase | same unit | two units |
-| --- | ---: | ---: |
-| Discover | 27 | 40 |
-| Final settle | 18 | 42 |
+| phase        | same unit | two units |
+| ------------ | --------: | --------: |
+| Discover     |        27 |        40 |
+| Final settle |        18 |        42 |
 
 - 24 of the 42 two-unit merges in the settle had been tested and rejected in Discover; 18 had never been tested.
   Test frames are alike in both phases (median 39 vs 40 held-out frames). Each new test is one more chance to
@@ -97,12 +97,12 @@ The diagnostics build's merge log read the mean-field footprint statistics unmat
 - No logged statistic separates same-unit from two-unit accepted merges: z, overlap, held-out r (0.33 vs 0.22
   median), the shape statistic and the union saddle all fail. Centre distance separates partly:
 
-  | S (D) | Discover same / two kept | settle same / two kept |
-  | --- | --- | --- |
-  | 0.6 (today) | 27/27, 40/40 | 18/18, 42/42 |
-  | 0.4 | 16/27, 11/40 | 16/18, 17/42 |
-  | 0.35 | 8/27, 5/40 | 11/18, 8/42 |
-  | 0.3 | 5/27, 2/40 | 5/18, 3/42 |
+  | S (D)       | Discover same / two kept | settle same / two kept |
+  | ----------- | ------------------------ | ---------------------- |
+  | 0.6 (today) | 27/27, 40/40             | 18/18, 42/42           |
+  | 0.4         | 16/27, 11/40             | 16/18, 17/42           |
+  | 0.35        | 8/27, 5/40               | 11/18, 8/42            |
+  | 0.3         | 5/27, 2/40               | 5/18, 3/42             |
 
   "Kept" here means accepted and (centres < S D or shape <= 0). Two sims make this a screen, not a rule.
 
