@@ -470,6 +470,12 @@ fn align_finds_the_shift_and_the_identity() {
             dx: -5.0
         }
     );
+    // Unrelated content is no better than chance: no transform.
+    let mut noise = Lcg(11);
+    let other: Vec<f32> = (0..h * w).map(|_| noise.normal()).collect();
+    let none = align(&reference, &other, h, w, &fov).unwrap();
+    assert_eq!(none.method, AlignMethod::Failed);
+    assert_eq!(none.transform, SessionTransform::IDENTITY);
     let d = Dims::new(w, h).unwrap();
     let at = Placement {
         transform: a.transform,

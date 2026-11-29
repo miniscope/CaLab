@@ -317,14 +317,21 @@ impl AlignMethod {
     }
 }
 
+/// How far the fit's correlation must rise above the chance level (the same
+/// search on the moving image mirrored) to be used. On a frame too small or
+/// too plain to register, the best shift is only as good as chance (a 96 px
+/// synthetic recording against itself: 0.555 vs 0.554, a spurious 24 px
+/// shift); a clear fit of the same session stands far above it.
+pub const ALIGN_MARGIN: f32 = 0.1;
+
 /// Register the new run's mean image `moving` onto the past run's
 /// `reference` (both `h x w`, in their registered frames; `fov` is the new
 /// run's FOV mask). The session aligner's search and rotation rule, but every
 /// translation is kept: in a Separate run no per-frame corrector takes up a
 /// small offset, so the best shift is rounded to whole pixels (an exact
 /// move); a rotation the data ask for moves the footprints by the fitted
-/// rotation and sub-pixel shift. A fit that does not beat the chance level
-/// gives the identity, flagged [`AlignMethod::Failed`].
+/// rotation and sub-pixel shift. A fit less than [`ALIGN_MARGIN`] above the
+/// chance level gives the identity, flagged [`AlignMethod::Failed`].
 pub fn align(
     reference: &[f32],
     moving: &[f32],
@@ -337,7 +344,8 @@ pub fn align(
         ..SessionAlignConfig::default()
     };
     let e = estimate(reference, moving, h, w, fov, &cfg)?;
-    let beat_chance = e.ncc.is_finite() && e.chance_ncc.is_finite() && e.ncc > e.chance_ncc;
+    let beat_chance =
+        e.ncc.is_finite() && e.chance_ncc.is_finite() && e.ncc - e.chance_ncc >= ALIGN_MARGIN;
     let (transform, method) = if !beat_chance {
         (SessionTransform::IDENTITY, AlignMethod::Failed)
     } else if e.transform.rotation_deg != 0.0 {

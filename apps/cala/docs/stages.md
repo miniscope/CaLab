@@ -432,8 +432,8 @@ The slow worker places the cells with the run's first batch (`SlowLoop.seedFrom`
 `crates/cala/src/discover/seed.rs`): the batch's mean is registered onto the source's `fov_mean`
 by the session aligner (Joint boundaries), with every translation kept and rounded to whole
 pixels, and a rotation applied only when the data ask for one (then footprints are resampled and
-their skirts dropped). A fit no better than the chance level places the cells without a
-transform and says so. The cells are moved, not the frames, so the run keeps its own
+their skirts dropped). A fit less than 0.1 above the chance level (`ALIGN_MARGIN`) places
+the cells without a transform and says so (`alignment.method` `session-align:failed`). The cells are moved, not the frames, so the run keeps its own
 coordinates. A cell whose centre leaves the frame or the FOV is dropped and counted
 (`cells_offered` vs `cells_kept` in the run file's link).
 
