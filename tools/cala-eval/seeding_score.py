@@ -46,12 +46,15 @@ class Run:
     def __init__(self, d: Path, seeded: bool):
         self.dir = d
         cells = rows(d / "cells_pass2.tsv")
-        self.tp = {int(float(r["id"])): int(r["gt"]) for r in cells if r["tp"] == "1"}
+        gt = rows(d / "gt.tsv")
+        # `gt` indexes this run's gt.tsv, whose order differs between runs (sessions A and B);
+        # `unit` is the GT cell's own id.
+        unit = {int(r["gt"]): int(r["unit"]) for r in gt}
+        self.tp = {int(float(r["id"])): unit[int(r["gt"])] for r in cells if r["tp"] == "1"}
         self.false = sum(1 for r in cells if r["tp"] != "1")
         self.ids = {int(float(r["id"])) for r in cells}
         rs = [float(r["true_r"]) for r in cells if r["tp"] == "1" and r["true_r"] != "NaN"]
         self.trace_r = statistics.median(rs) if rs else float("nan")
-        gt = rows(d / "gt.tsv")
         self.detectable = sum(1 for r in gt if r["detectable"] == "1")
         self.recall = len(self.tp) / max(self.detectable, 1)
         self.added = {}
