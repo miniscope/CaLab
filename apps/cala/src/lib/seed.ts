@@ -6,8 +6,8 @@
  * and, for a seeded run, the identity match file `identity/m-NNNN.json`.
  *
  * The engine side is `crates/cala/src/discover/seed.rs`: the cells are moved into the new run's
- * frame by the session aligner's transform (the past run's `fov_mean` against the new run's first
- * frames) and rebuilt against the new run's calibration; their ids are kept, and new cells of a
+ * frame by the session aligner's transform (the past run's `fov_mean` against the mean of the new
+ * run's first registered frames before the background floor) and rebuilt against the new run's calibration; their ids are kept, and new cells of a
  * seeded run get ids above the largest seed id. A merge keeps the lower id, so a seed id that is
  * still in the new run's export names the same cell: the match file pairs exactly those.
  */

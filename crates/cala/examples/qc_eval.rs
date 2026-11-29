@@ -65,8 +65,11 @@
 //!                      floor, the export's `fov_mean`) to FILE (`CALASEED1`)
 //!   --seed-from FILE   seed the run from FILE (params `seed.from.file`): at the
 //!                      first slow-loop batch, as the app's slow worker does,
-//!                      the batch's mean is registered onto the file's mean
-//!                      image (`seed::align`), the cells placed and added
+//!                      the mean of the registered frames before the
+//!                      background floor from the run's first frame to that
+//!                      batch is registered onto the file's mean image
+//!                      (`seed::align`; `seed_diag.tsv` the same fit from
+//!                      other means), the cells placed and added
 //!                      (`place`, `SlowLoop::seed_placed`) and published;
 //!                      writes seed.tsv
 //!   --seed-apply       with --seed-from: Apply (params `seed.apply`): the cell
@@ -7517,6 +7520,7 @@ fn apply_self_check(
             "{name}_passes {}\n{name}_max_relative {:.3e} (slot {})\n\
              {name}_max_filtered {:.3e}\n{name}_max_moat {:.3e}\n{name}_max_trace_noise {:.3e}\n\
              {name}_max_share_of_allowance filtered {:.3e} moat {:.3e}\n\
+             {name}_max_allowance filtered {:.3e} moat {:.3e}\n\
              {name}_bit_identical {same}\n{name}_first_failure {}\n",
             c.passes(),
             c.max_relative,
@@ -7526,6 +7530,8 @@ fn apply_self_check(
             c.max_by_part[2],
             c.max_share[0],
             c.max_share[1],
+            c.max_allowance[0],
+            c.max_allowance[1],
             c.first_failure.as_deref().unwrap_or("none"),
         )
     };

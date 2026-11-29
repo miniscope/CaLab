@@ -429,8 +429,10 @@ A run can start from the cells of a past run's export instead of an empty librar
   against the run's newest noise map; Extract then solves with it.
 
 The slow worker places the cells with the run's first batch (`SlowLoop.seedFrom`,
-`crates/cala/src/discover/seed.rs`): the batch's mean is registered onto the source's `fov_mean`
-by the session aligner (Joint boundaries), with every translation kept and rounded to whole
+`crates/cala/src/discover/seed.rs`): the mean of the run's registered frames before the
+background floor, from its first frame to that batch (the fast loop sends it with the batch), is
+registered onto the source's `fov_mean` (the same domain: the anatomy and vessels) by the session
+aligner (Joint boundaries), with every translation kept and rounded to whole
 pixels, and a rotation applied only when the data ask for one (then footprints are resampled and
 their skirts dropped). A fit less than 0.1 above the chance level (`ALIGN_MARGIN`) places
 the cells without a transform and says so (`alignment.method` `session-align:failed`). The cells are moved, not the frames, so the run keeps its own
@@ -438,9 +440,11 @@ coordinates. A cell whose centre leaves the frame or the FOV is dropped and coun
 (`cells_offered` vs `cells_kept` in the run file's link).
 
 An export carries the footprints' skirts from format version 9. A rebuild from the footprints
-is not yet bit-identical to the run's final library: the filtered columns differ in their last
-bits, because the library filters many footprints per pass and Discover packs them differently
-(`qc_eval --apply-self-check`; `tools/cala-eval/results/2026-11-28-seeding.md`).
+gives back the supports, values and skirts exactly; the filtered columns and moats agree within
+a tolerance, not bit for bit: the library filters many footprints per pass, Discover packs them
+differently, and the flattener's low-pass tail reaches a little across a pass. The tolerance is
+rounding plus that tail summed over every cell that could share a pass (`seed::check_rebuild`,
+`qc_eval --apply-self-check`; `tools/cala-eval/results/2026-11-28-seeding.md`).
 
 ## Deferred
 

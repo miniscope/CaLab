@@ -14,8 +14,9 @@
 //! The past run's footprints are in its registered (and cropped) frame. The
 //! new session is registered onto the past run's mean image with the
 //! session aligner of Joint runs ([`crate::motion::session::estimate`]):
-//! the mean of the new run's first frames is the moving image, the past
-//! run's `fov_mean` the reference. The footprints are moved into the new
+//! the mean of the new run's first registered frames before the background
+//! floor is the moving image, the past run's `fov_mean` (the same domain,
+//! where the anatomy is) the reference. The footprints are moved into the new
 //! run's frame by that transform ([`align`], [`Placement`]); the new run's
 //! frames are not touched, so a seeded run keeps its own coordinates and
 //! can be compared with a fresh run of the same session pixel for pixel.
@@ -647,7 +648,8 @@ pub const REBUILD_TOLERANCE: f32 = 16.0 * f32::EPSILON;
 
 /// The envelope of the flattener's low-pass impulse response by distance:
 /// `at(d)` is the largest `|L δ|` (per unit of light) found at `d` px or
-/// more from an impulse.
+/// more from one of the probe impulses (an estimate of the maximum over
+/// every source position, not a proof).
 ///
 /// The flattener's Gaussian is recursive, and its tail beyond a few σ lies
 /// far above the Gaussian's (oscillating, about `1e-3` of the peak density
@@ -727,7 +729,7 @@ impl LowpassTail {
 /// skirt, [`LibraryBuilder::build`]). A mate `j` lies at least
 /// `|c_i − c_j| − e_j − e_i` from `i`'s support and that less `2σ + b√2`
 /// (the moat's reach and a block diagonal) from its moat blocks, where the
-/// low-pass weighs a unit of light by at most `tail.at(d)`. Each bound sums
+/// low-pass weighs a unit of light by about `tail.at(d)`. Each bound sums
 /// that, times the mate's light (absolute unfiltered values plus its skirt
 /// field), over every possible mate: whichever of them shared the canvas in
 /// the run and in the rebuild, the terms differ by less.
@@ -792,6 +794,9 @@ pub struct RebuildCheck {
     /// share of its allowance ([`REBUILD_TOLERANCE`] plus [`packing_bound`],
     /// relative to the column scale): at most 1 when the check passes.
     pub max_share: [f32; 2],
+    /// The largest allowance of the filtered column and of the moat
+    /// (relative to the column scale), to show the check is not vacuous.
+    pub max_allowance: [f32; 2],
 }
 
 impl RebuildCheck {
@@ -826,6 +831,7 @@ pub fn check_rebuild(
         max_slot: 0,
         max_by_part: [0.0; 3],
         max_share: [0.0; 2],
+        max_allowance: [0.0; 2],
     };
     let fail = |what: String, out: &mut RebuildCheck| {
         if out.first_failure.is_none() {
@@ -891,6 +897,7 @@ pub fn check_rebuild(
                 out.max_by_part[k] = rel;
             }
             let tol = if k < 2 {
+                out.max_allowance[k] = out.max_allowance[k].max(tols[k]);
                 if !(rel / tols[k] <= out.max_share[k]) {
                     out.max_share[k] = rel / tols[k];
                 }

@@ -224,7 +224,8 @@ export interface SlowLoopLike {
   settleStats(): Float64Array;
   /**
    * Start from a past run's cells (`SeedSource`): `keep` (empty: all), aligned with the mean of
-   * `moving` (this run's first frames), this run's crop origin; `seedReport` reads the answer.
+   * `moving` (whole frames: this run's first frames before the background floor, `seedMoving`),
+   * this run's crop origin; `seedReport` reads the answer.
    */
   seedFrom(
     source: SeedSourceLike,

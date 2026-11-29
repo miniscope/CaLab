@@ -764,7 +764,8 @@ impl JsSlowLoop {
     /// Start from the cells of a past run (`source`): those listed in `keep`
     /// (empty: every cell), moved into this run's frame and added as they
     /// are, ids kept (new cells get ids above them). `moving` holds this
-    /// run's first preprocessed frames (whole frames): their mean is
+    /// run's first registered frames before the background floor (whole
+    /// frames, the reference's domain; the app sends their mean): their mean is
     /// registered onto the source's reference (none, or no frames: no
     /// transform). `origin` is this run's crop origin `(y, x)`. Call it
     /// before the first `observe`; the cells are published with the next
