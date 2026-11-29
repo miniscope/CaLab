@@ -70,15 +70,12 @@ def traces(run: Path, name: str, n: int) -> np.ndarray:
 
 
 def first_map(run: Path) -> int | None:
-    """Frame of the run's first flat-field map (`flat_field_updates.tsv`), or None without one."""
+    """First frame after the run's first applied flat-field map (`flat_field_updates.tsv`), or None without one."""
     p = run / "flat_field_updates.tsv"
     if not p.exists():
         return None
-    rows = tsv(p)
-    if not rows:
-        return None
-    key = "frame" if "frame" in rows[0] else next(iter(rows[0]))
-    return int(float(rows[0][key]))
+    done = [r for r in tsv(p) if r["outcome"] == "updated"]
+    return int(done[0]["frame"]) + 1 if done else None
 
 
 def sim_pair(sim: Path, root: Path) -> dict | None:

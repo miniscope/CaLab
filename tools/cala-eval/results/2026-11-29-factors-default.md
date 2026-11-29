@@ -11,8 +11,10 @@ results notes of 22–28 Nov is the file path; the PI's browser runs were on fac
 **Scope of the decision: recordings only.** A stream has no file to re-read, so its settle and Extract stay on
 factors whatever is decided here (`2026-11-24-settle-factors.md`: a stream's footprints gain a lot from them).
 
-Sections 1 and 2 (the plan and the decision rule) were committed before any scored run. Anything decided after a
-score was read is marked **(post hoc)**.
+Sections 1 and 2 (the plan and the decision rule) were committed (`55d66bf2`) before any scored run. One exception
+to "before any score": the harness smoke test, an 1,800-frame pair of `v3_motion_s5` (a primary sim, cut short),
+was run through the scorer before that commit to debug it. The rule's text was not changed after it. Anything
+decided after a score was read is marked **(post hoc)**.
 
 ## 1. Plan
 
@@ -63,7 +65,9 @@ there are four cells, named settle source then Extract source: **`RR`** (the fil
   be byte-identical in both arms of every pair. A pair that fails the check is reported and left out.
 - **Fidelity to the app.** Offset grids, 600-frame windows and the CPU compressor's default rank rule, which the GPU
   route reproduces to rounding. The factor settle rebuilds frames as the app's `FactorReader` does. `F`'s log must
-  say `raw frames read 0` for Extract. Not modelled: the app's settle pool (a second look-back worker at Max on 12
+  say `raw frames read 0` for Extract. As in the app, Extract on factors runs without the solver's consolidated ring
+  gradient and Extract on the file with it (the same equations and stopping rule; the sums differ in rounding). Not
+  modelled: the app's settle pool (a second look-back worker at Max on 12
   or more cores, factors only), and whatever the GPU route does to Discover's timing. Those are covered by the app
   check.
 

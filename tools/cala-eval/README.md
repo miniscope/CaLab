@@ -77,6 +77,10 @@ Design: sections 3.2 to 3.5 of the cala overhaul plan (not in the repo).
 - `tile_visits.py RUN...  [--md]`: share of Discover visits, visit time and work on tiles whose core (and 8-tile
   ring) never hosts a cell, overall and per tenth of the recording, from `qc_eval --tile-visits` runs (diagnostics
   build; `results/2026-11-28-discover-visits-on-empty-tiles.md`).
+- `factors_default.sh pair|hold`, `factors_default_score.py sims|real`: the Final settle and Extract on Discover's
+  factors (the app's default for a recording) against the file (`?factors=0`), as paired `qc_eval` runs of one seed
+  (`--settle-source factors`, `--extract-factors`); paired differences on sims by `gt.tsv` `snr` third, truth-free
+  proxies on real recordings (`results/2026-11-29-factors-default.md`). Needs numpy and scipy.
 - `test_summarize.py`: `python -m unittest discover tools/cala-eval`.
 
 ## Run
