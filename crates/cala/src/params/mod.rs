@@ -639,12 +639,11 @@ pub struct Motion {
     )]
     pub max_shift_px: f64,
     // The template's time constant, refresh and warm-up are counted in
-    // frames, not seconds: the one group of durations that does not follow
-    // the recording's frame rate. At 30 fps, converting them at the real rate
-    // (600, 30 and 300 frames) cost the motion sims precision; holding them at
-    // the frame counts they always had (400, 20, 200) recovered part of it
-    // (tools/cala-eval/results/2026-11-28-durations-follow-fps.md). The cause
-    // is not pinned down; whether they should be seconds is open.
+    // frames: the one group of durations that does not follow the
+    // recording's frame rate, because converting them at the real rate cost
+    // motion-corrected recordings precision at 30 fps. Whether they should
+    // be seconds is open. See
+    // tools/cala-eval/results/2026-11-28-durations-follow-fps.md.
     /// Time constant of the registration template's running average, in
     /// frames. 0 keeps the warm-up template.
     #[schemars(
