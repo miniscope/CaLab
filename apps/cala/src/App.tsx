@@ -4,6 +4,7 @@ import { createEffect, createSignal, For, on, onCleanup, Show, untrack } from 's
 import { Badge, CompactHeader, DashboardShell, MeterRow } from '@calab/ui';
 import { ThemeMenu } from './components/ThemeMenu.tsx';
 import { soul } from './lib/soul.ts';
+import { focusPageTitle } from './lib/focus.ts';
 import { AuthCallback, CommunityAuthMenu, FeedbackMenu, isAuthCallback } from '@calab/community-ui';
 import {
   authLoading,
@@ -1171,15 +1172,21 @@ const App: Component = () => {
     if (multiRun.plan()) multiRun.stop();
     if (why && !runRefused()) setRunRefused(why);
   }
+  // The Run button that opened the run page is gone with the setup page: focus moves to the title.
+  createEffect(
+    on(
+      () => Boolean(store.info()),
+      (open, was) => {
+        if (open && !was) requestAnimationFrame(() => focusPageTitle());
+      },
+      { defer: true },
+    ),
+  );
   /** Start a run of `refs` through the project; when it cannot start, say why. */
   async function runProject(refs: string[], kind: 'joint' | 'separate' = 'separate') {
     setRunRefused(null);
     if (await project.runStreams(refs, kind)) return;
-    setRunRefused(
-      project.readOnly()
-        ? (project.warnings()[0] ?? 'The project file could not be read; nothing runs here.')
-        : (project.planErrors()[0] ?? project.error() ?? 'The run could not start.'),
-    );
+    setRunRefused(project.startRefusal());
   }
   /** The setup page's Run (one session; inside the click): the run page opens and runs. */
   function runFromSetup(): void {

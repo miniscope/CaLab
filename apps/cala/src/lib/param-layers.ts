@@ -199,6 +199,46 @@ export function diameterPlan(requested: ParamsLayer, frameWidth: number): Diamet
   };
 }
 
+const RING_OUTER = '/discover/ring/outer_per_d';
+
+/**
+ * The first request the run cannot start with other than a footprint out of range (`null`:
+ * none), on frames `frameWidth` px wide (0: unknown): optics with a sensor pixel size or a
+ * magnification but not both, which the run ignores; a background ring whose outer radius does
+ * not exceed its inner one, or that the tile margin does not cover (`ring_and_margin` in
+ * `crates/cala/src/params/resolve.rs`, same arithmetic).
+ */
+export function layerIssue(requested: ParamsLayer, frameWidth: number): ParamIssue | null {
+  const d = diameterPlan(requested, frameWidth);
+  if (d.partialOptics && d.source !== 'px')
+    return {
+      pointer: `${OPTICS}magnification`,
+      message:
+        'The optics need both the sensor pixel size and the magnification: set both, or clear them to use the assumed microscope.',
+    };
+  if (d.issues.length > 0) return null;
+  const p = mergeLayer(
+    schemaDefaults() as unknown as Record<string, unknown>,
+    requested,
+  ) as unknown as CalaParams;
+  const dis = p.discover;
+  if (dis.background !== 'ring') return null;
+  const inner = dis.ring.inner_per_d * d.px;
+  const outer = dis.ring.outer_per_d * d.px;
+  if (!(outer > inner))
+    return {
+      pointer: RING_OUTER,
+      message: `The background ring's outer radius (${outer.toFixed(1)} px) must exceed its inner radius (${inner.toFixed(1)} px).`,
+    };
+  const margin = dis.margin_px ?? Math.max(24, Math.ceil(2.4 * d.px));
+  if (margin < Math.ceil(outer))
+    return {
+      pointer: dis.margin_px != null ? '/discover/margin_px' : RING_OUTER,
+      message: `The tile margin (${margin} px) must cover the background ring's outer radius (${outer.toFixed(1)} px).`,
+    };
+  return null;
+}
+
 /** The label of the microscope assumed when nothing names one. */
 export function assumedScopeLabel(): string {
   return assumedPreset().label;
@@ -489,6 +529,8 @@ export function createParamLayers(bindings: Bindings = {}, opts: ParamLayersOpti
     sources,
     /** The footprint diameter the request gives on frames `frameWidth` px wide. */
     diameter: (frameWidth: number) => diameterPlan(requested(), frameWidth),
+    /** What else holds the run on frames `frameWidth` px wide (`layerIssue`). */
+    layerIssue: (frameWidth: number) => layerIssue(requested(), frameWidth),
     /** Keys of the loaded file that are not params fields. */
     unknown: (): UnknownParam[] => file()?.unknown ?? [],
     /** The config file text of the request (Save config). */

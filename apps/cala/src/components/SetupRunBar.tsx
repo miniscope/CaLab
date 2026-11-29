@@ -9,6 +9,7 @@ import type { PipelineStore } from '../lib/pipeline-store.ts';
 import { assumedShort } from '../lib/scale-bar.ts';
 import {
   fmtClock,
+  runTitle,
   stagePreview,
   type RunHold,
   type RunScope,
@@ -57,13 +58,15 @@ export function SetupRunBar(props: SetupRunBarProps): JSX.Element {
   const s = () => props.pipeline;
   const on = () => stagePreview(props.stages).filter((x) => x.state !== 'off');
   const speed = (): string =>
-    s().autoBudget() !== null
-      ? 'Auto'
-      : s().speedCurve()
-        ? 'Curve'
-        : s().paceTarget() > 0
-          ? `${s().paceTarget()} fps`
-          : 'Max';
+    props.stages.live
+      ? 'Live'
+      : s().autoBudget() !== null
+        ? 'Auto'
+        : s().speedCurve()
+          ? 'Curve'
+          : s().paceTarget() > 0
+            ? `${s().paceTarget()} fps`
+            : 'Max';
   const footprint = () => s().params.diameter(props.frameWidth);
   return (
     <ActionBar
@@ -190,11 +193,7 @@ export function SetupRunBar(props: SetupRunBarProps): JSX.Element {
           data-testid={props.single ? 'run-start' : 'plan-start'}
           disabled={props.hold !== null}
           aria-describedby={props.hold ? HOLD_ID : undefined}
-          title={
-            props.single
-              ? 'Run Discover and Extract with these settings'
-              : 'Run the plan, one step after another'
-          }
+          title={props.single ? runTitle(props.stages) : 'Run the plan, one step after another'}
           onClick={() => props.onRun()}
         >
           <Icon name="play" size={16} />

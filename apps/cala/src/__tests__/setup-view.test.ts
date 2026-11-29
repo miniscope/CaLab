@@ -5,6 +5,7 @@ import { sheetShows } from '../lib/sheet-fields.ts';
 import {
   fmtClock,
   runHold,
+  runTitle,
   runScope,
   sectionOfBlock,
   stagePreview,
@@ -26,6 +27,7 @@ const base: RunHoldInput = {
   plan: null,
   planErrors: [],
   footprintIssue: () => null,
+  layerIssue: () => null,
   invalid: {},
 };
 
@@ -124,5 +126,37 @@ describe('runHold', () => {
 
   it('does not hold a live stream, which has no frames to check before Run', () => {
     expect(runHold({ ...base, rows: [{ stream: '.', info: null, error: null }] })).toBeNull();
+  });
+});
+
+describe('runHold on the request', () => {
+  it('holds Run on a request the engine would refuse, at the field to change', () => {
+    const issue = { message: 'The optics need both.', pointer: '/optics/magnification' };
+    expect(runHold({ ...base, layerIssue: () => issue })).toEqual({
+      kind: 'blocked',
+      message: issue.message,
+      pointer: issue.pointer,
+    });
+  });
+
+  it('names the frame width when the sessions differ', () => {
+    const rows = [row('a', 600, 600), row('b', 600, 304)];
+    const hold = runHold({
+      ...base,
+      rows,
+      layerIssue: (w) => (w === 304 ? { message: 'Too small.', pointer: '/x' } : null),
+    });
+    expect(hold?.message).toBe('Too small. (frames 304 px wide)');
+  });
+});
+
+describe('runTitle', () => {
+  it('names the stages the run goes through', () => {
+    const plan = { finalSettle: true, extract: true, live: false };
+    expect(runTitle(plan)).toBe('Run Discover → Final settle → Extract with these settings');
+    expect(runTitle({ ...plan, extract: false, finalSettle: false })).toBe(
+      'Run Discover only with these settings',
+    );
+    expect(runTitle({ ...plan, live: true })).toBe('Run Discover, live with these settings');
   });
 });

@@ -127,6 +127,11 @@ export function stageWords(plan: StagePlan): string {
   return names.length === 1 ? 'Discover only' : names.join(' → ');
 }
 
+/** The Run button's tooltip: the stages this run goes through. */
+export function runTitle(plan: StagePlan): string {
+  return `Run ${stageWords(plan)} with these settings`;
+}
+
 /** Why Run is held. */
 export interface RunHold {
   /** `wait`: the page is still reading (not an error); `blocked`: something must change first. */
@@ -149,6 +154,8 @@ export interface RunHoldInput {
   planErrors: readonly string[];
   /** The footprint issue on frames `width` px wide (0: width unknown), or null. */
   footprintIssue: (width: number) => string | null;
+  /** Another request the run cannot start with, on frames `width` px wide (0: unknown), or null. */
+  layerIssue: (width: number) => { message: string; pointer: string } | null;
   /** Fields holding text that is not a valid value: pointer to `Title: message`. */
   invalid: Readonly<Record<string, string>>;
 }
@@ -158,8 +165,8 @@ export const FOOTPRINT_POINTER = '/scales/footprint_spread';
 
 /**
  * Why Run cannot start now, or null when it can. In order: still reading, nothing to run, the
- * plan's errors, a footprint out of range on any frame width in the run, a field with invalid
- * text. A live stream has no frames to check before Run, so it is held only by its fields.
+ * plan's errors, a footprint out of range or another request the engine would refuse
+ * (`layerIssue`) on any frame width in the run, a field with invalid text. A live stream has no frames to check before Run, so it is held only by its fields.
  */
 export function runHold(i: RunHoldInput): RunHold | null {
   if (i.starting) return { kind: 'wait', message: 'Opening…' };
@@ -182,6 +189,15 @@ export function runHold(i: RunHoldInput): RunHold | null {
         kind: 'blocked',
         message: scope.widths.length > 1 ? `${issue} (frames ${w} px wide)` : issue,
         pointer: FOOTPRINT_POINTER,
+      };
+  }
+  for (const w of scope.widths.length > 0 ? scope.widths : [0]) {
+    const issue = i.layerIssue(w);
+    if (issue)
+      return {
+        kind: 'blocked',
+        message: scope.widths.length > 1 ? `${issue.message} (frames ${w} px wide)` : issue.message,
+        pointer: issue.pointer,
       };
   }
   const [pointer] = Object.keys(i.invalid);

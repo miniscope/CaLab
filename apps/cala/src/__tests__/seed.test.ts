@@ -12,6 +12,7 @@ import {
   plannedSeedLink,
   prepareSeed,
   seedLink,
+  shiftLabel,
   seedMatch,
   seedRequest,
   seedWire,
@@ -401,5 +402,16 @@ describe('the seed block round-trips', () => {
     const p = { ...emptyProject('m', new Date(0)), identity: ['identity/m-0001.json'] };
     const back = readText('project', fileText('project', p));
     expect(back.ok && back.value.identity).toEqual(['identity/m-0001.json']);
+  });
+});
+
+describe('shiftLabel', () => {
+  it('shows how the tissue moved: the negated transform', () => {
+    expect(shiftLabel([0, -7, 11])).toBe('shift 7, -11 px');
+  });
+
+  it('shows a rotation as the negated angle, and a zero shift without a sign', () => {
+    expect(shiftLabel([1.5, 0, 3])).toBe('shift 0, -3 px · -1.50°');
+    expect(shiftLabel([0, 0, 0])).toBe('shift 0, 0 px');
   });
 });

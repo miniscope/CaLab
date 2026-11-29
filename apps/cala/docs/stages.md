@@ -437,9 +437,10 @@ aligner (Joint boundaries), with every translation kept and rounded to whole
 pixels, and a rotation applied only when the data ask for one (then footprints are resampled and
 their skirts dropped). A fit less than 0.1 above the chance level (`ALIGN_MARGIN`) places
 the cells without a transform and says so (`alignment.method` `session-align:failed`). The cells are moved, not the frames, so the run keeps its own
-coordinates. The run file's `alignment` (and the run page's shift) is that session transform:
-without rotation the cells move by `(−dy, −dx)`, so tissue that moved down 7 and left 11 px
-reads `dy −7, dx 11`. A cell whose centre leaves the frame or the FOV is dropped and counted
+coordinates. The run file's `alignment` is that session transform, the correction that
+registers the new session onto the source: without rotation the cells move by `(−dy, −dx)`, so
+tissue that moved down 7 and left 11 px is stored as `dy −7, dx 11`. The run page shows how the
+tissue moved, the negated transform (`shift 7, −11 px`; a rotation as the negated angle). A cell whose centre leaves the frame or the FOV is dropped and counted
 (`cells_offered` vs `cells_kept` in the run file's link). A source without `fov_mean` places the
 cells without a transform (`alignment.method` `none`). An Extract that reads the factors (the
 default on a GPU) replays no frames, so its export's `fov_mean` and `fov_max` are taken over

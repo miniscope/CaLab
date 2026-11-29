@@ -1,4 +1,4 @@
-import { For, onMount, type JSX } from 'solid-js';
+import { For, onCleanup, onMount, type JSX } from 'solid-js';
 
 import { renderOverlay, type CellGeometry, type Rgb } from '../lib/cell-overlay.ts';
 import { portraitLines, type PortraitStats } from '../lib/soul.ts';
@@ -42,10 +42,18 @@ export function SessionPortrait(props: {
   onClose: () => void;
 }): JSX.Element {
   let view!: HTMLCanvasElement;
+  let dialog!: HTMLDivElement;
   // The geometry is the final library's: drawn once.
   // eslint-disable-next-line solid/reactivity
   const art = drawFootprints(props.geometry, props.color, props.fill, props.glow);
   onMount(() => {
+    // A non-modal dialog: focus moves into it while it is open and returns when it closes.
+    const before = document.activeElement;
+    dialog.focus({ preventScroll: true });
+    onCleanup(() => {
+      if (before instanceof HTMLElement && before.isConnected)
+        before.focus({ preventScroll: true });
+    });
     view.width = art.width;
     view.height = art.height;
     const ctx = view.getContext('2d');
@@ -108,8 +116,10 @@ export function SessionPortrait(props: {
 
   return (
     <div
+      ref={dialog}
       class="cala-portrait"
       role="dialog"
+      tabIndex={-1}
       aria-label="Session portrait"
       data-testid="session-portrait"
       onPointerDown={(e) => e.stopPropagation()}

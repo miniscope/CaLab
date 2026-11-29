@@ -162,6 +162,7 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
       plan: planSteps(),
       planErrors: p().planErrors(),
       footprintIssue: (w) => props.pipeline.params.diameter(w).issues[0]?.message ?? null,
+      layerIssue: (w) => props.pipeline.params.layerIssue(w),
       invalid: invalid(),
     }),
   );
@@ -187,8 +188,7 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
   async function start(): Promise<void> {
     setStartError(null);
     try {
-      if (!(await props.onStartPlan()))
-        setStartError('The browser did not allow writing to the results folder.');
+      if (!(await props.onStartPlan())) setStartError(p().startRefusal());
     } catch (err) {
       setStartError(errMsg(err));
     }

@@ -1064,6 +1064,19 @@ export function createProjectStore(deps: ProjectDeps) {
     return projectStreamRefs(p).length === 1 ? rows()[0] : null;
   }
 
+  /** Why `startPlan` or `runStreams` returned false: the first thing that keeps the plan from running. */
+  function startRefusal(): string {
+    if (readOnly())
+      return warnings()[0] ?? `${PROJECT_FILE} could not be read; nothing can be run here.`;
+    return (
+      planErrors()[0] ??
+      error() ??
+      (runnableSteps(project()?.plan ?? { id: null, steps: [] }).length === 0
+        ? 'The plan has no step to run.'
+        : 'The run could not start.')
+    );
+  }
+
   /** The runnable step of `kind` over exactly `refs` (a single stream: `separate`), if any. */
   function stepFor(
     refs: readonly string[],
@@ -1204,6 +1217,7 @@ export function createProjectStore(deps: ProjectDeps) {
         plan: { ...p.plan, steps: p.plan.steps.filter((s) => s.status === 'running') },
       })),
     planErrors,
+    startRefusal,
     planState,
     running,
     startPlan,
