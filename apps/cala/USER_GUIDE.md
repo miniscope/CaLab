@@ -678,13 +678,20 @@ threshold tick, then four key columns: **Flag** (why it is flagged: low SNR,
 duplicate?, pair, motion), neighbour r (with a link to that neighbour), trace fidelity
 (proj r) and motion R². **Columns ▾** adds the others (vif, footprint error, events
 per minute, age, still moving, slow-loop status). Figures are right-aligned. A cell is
-**not measured yet** until it has about a minute of trace history. The pass/fail rule is: peak SNR of
+**not measured yet** until it has about a minute of trace history. While a run is
+under way, and until Extract's QC lands, a fail is **provisional**: it is drawn muted
+and outlined ("low SNR · provisional"), not red, because the live numbers read lower
+than Extract's and a few late-found cells fail that pass later. A run with no Extract
+(Discover only, or a live stream) is final at its end, from Discover's traces. The pass/fail rule is: peak SNR of
 at least 5, and not the weaker of two overlapping cells whose traces correlate above
-0.8. During Discover the peak SNR is read on each cell's last minute of trace (in
-seconds, at the recording's frame rate). After Extract, it is
-recomputed on the extracted traces over the whole recording (over
-each session in that session's export). Before, the table kept the last minute of Discover. A clean cell that happens
-to be quiet in its last minute no longer fails on a low SNR.
+0.8. During Discover the peak SNR is read on each cell's trace over the current session so
+far, from the session's start (or the first frame the trace view still holds) to now. Values
+are refreshed a few cells at a time (in a 10-minute session of 400 cells, each about every
+30 s of recording; less often in long sessions), and all of them when Discover ends. Until a cell has a minute of trace in the session (a new cell, or the first
+minute of a session in a Joint run), it is read on its last minute. After Extract, it is
+recomputed on the extracted traces over the whole recording, or over each session in that
+session's export. The Cell tab's SNR tooltip names the frames the value was measured on. A
+clean cell that happens to be quiet for a minute does not fail on a low SNR.
 
 | Verdict or flag       | Meaning                                                                                                                                          |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |

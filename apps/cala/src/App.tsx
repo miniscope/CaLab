@@ -21,6 +21,7 @@ import { createPipelineStore } from './lib/pipeline-store.ts';
 import { createCellStore } from './lib/cell-store.ts';
 import { extractQc, QC_SCOPE_DEFAULT } from './lib/extract-qc.ts';
 import { loadSpanStats } from './lib/extract-qc-wasm.ts';
+import type { RunParams } from './lib/run-params.ts';
 import type { QcSnapshot } from './lib/qc.ts';
 import { createCompressClient } from './lib/compress-client.ts';
 import { helpersFor } from './lib/compress-pool.ts';
@@ -58,6 +59,7 @@ import { OpenFolder } from './components/OpenFolder.tsx';
 import { RunPanel } from './components/RunPanel.tsx';
 import { ExportMenu } from './components/ExportMenu.tsx';
 import { createLiveResult } from './lib/live-export.ts';
+import { extractQcLanded, qcBasis } from './lib/qc-view.ts';
 import type { LiveResultState } from './lib/session-run.ts';
 import { RunRail, type RailSession } from './components/RunRail.tsx';
 import { createFovLayout } from './lib/fov-layout.ts';
@@ -432,12 +434,46 @@ const App: Component = () => {
         ...(cs.waitS !== undefined ? { waitS: cs.waitS, waits: cs.waits ?? 0 } : {}),
       };
     }
+    // Every cell's live SNR on the final snapshot, independent of the round-robin.
+    cells.settleLiveQc();
     stageLog.end('discover', 'done', data);
     logStage('discover', `Discover done: ${data.cells} cells`);
   });
+  // Live QC: peak SNR on the current session so far, the Extract definition on
+  // Discover's traces (live-qc.ts). The statistics function (and with it the
+  // main thread's wasm module) is loaded at the run's first QC snapshot, not
+  // before: a run without QC never loads it.
+  let liveQcFor: RunParams | null = null;
+  createEffect(
+    on([() => pipeline.runParams(), () => cells.qc() !== null], ([run, hasQc]) => {
+      if (run !== liveQcFor) {
+        cells.setLiveQc(null);
+        liveQcFor = null;
+      }
+      if (!run || !hasQc || liveQcFor === run) return;
+      liveQcFor = run;
+      void loadSpanStats(run.json)
+        .then((backend) => {
+          if (pipeline.runParams() !== run) return;
+          cells.setLiveQc({
+            backend,
+            sessionAt: (frame) => {
+              const info = store.info();
+              const span = info?.sessions?.[sessionOfFrame(info, frame)];
+              const fps = span?.fps ?? info?.fps ?? run.engine.fps;
+              return { start: span?.startFrame ?? 0, fps: fps > 0 ? fps : run.engine.fps };
+            },
+          });
+        })
+        .catch((err: unknown) => console.warn('Live QC unavailable:', err));
+    }),
+  );
   // Extract's QC: the trace statistics recomputed on the extracted traces
   // (extract-qc.ts). Discover's last snapshot supplies the other metrics.
   let qcBase: QcSnapshot | null = null;
+  // The Extract result whose QC has replaced the live snapshot: until then the verdicts are provisional
+  // (qc-view.ts `qcBasis`). Keyed by the result object, so a new session's result starts provisional again.
+  const [qcLandedFor, setQcLandedFor] = createSignal<object | null>(null);
   async function extractQcFor(
     range: { start: number; end: number },
     fps: number,
@@ -483,7 +519,10 @@ const App: Component = () => {
           if (result)
             void extractQcFor({ start: 0, end: result.frames }, store.info()?.fps ?? 0)
               .then((snap) => {
-                if (snap && pass2.result() === result) cells.replaceQc(snap);
+                if (snap && pass2.result() === result) {
+                  cells.replaceQc(snap);
+                  setQcLandedFor(result);
+                }
               })
               .catch((err: unknown) => console.warn('Extract QC failed:', err));
         } else if (st === 'error' || st === 'cancelled') {
@@ -827,6 +866,19 @@ const App: Component = () => {
     const ended = pipeline.status() === 'done' && (cells.status()?.final ?? true);
     return ended && (cells.library()?.ids.length ?? 0) === 0 ? 'empty' : 'waiting';
   };
+  // Which QC the verdicts are: provisional until Extract's QC lands; a run with no Extract (Discover-only,
+  // live) is final at its end, from Discover's traces. Display only.
+  createEffect(() => {
+    const noExtract = store.info()?.live !== undefined || discoverOnly();
+    const ended = pipeline.status() === 'done' && (cells.status()?.final ?? true);
+    cells.setQcBasis(
+      qcBasis({
+        extractQcLanded: extractQcLanded(qcLandedFor(), pass2.result()),
+        extractExpected: !noExtract,
+        ended,
+      }),
+    );
+  });
   const multiRun = createMultiRun({
     runRecord: (kind) => runRecord({ mode: kind, extractAfterDiscover: !discoverOnly() }),
     liveResult: liveState,

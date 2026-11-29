@@ -437,6 +437,12 @@
   transform: rotate(45deg) scale(0.9);
 }
 
+/* A fail not yet confirmed by Extract: the diamond, hollow and muted (never the critical red). */
+.cala-qc-dot--fail.cala-qc-dot--provisional {
+  background: transparent;
+  border: 1.5px solid color-mix(in srgb, var(--status-critical) 40%, var(--mark-neutral));
+}
+
 .cala-qc-dot--unmeasured {
   border: 1.5px solid var(--mark-neutral);
 }
@@ -548,6 +554,13 @@
 .cala-qc-badge--fail {
   background: var(--status-critical-tint);
   color: var(--status-critical);
+}
+
+/* Provisional: outlined and muted, so it never reads as a failure. */
+.cala-qc-badge--provisional {
+  background: transparent;
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--status-critical) 40%, var(--mark-neutral));
 }
 
 .cala-qc-badge--warn {
