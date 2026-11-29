@@ -10,11 +10,16 @@
 //! from each struct's own `Default` or `for_fps`. A value the params set is
 //! written over it in the engine's own arithmetic (f32), so the default
 //! params give exactly the configs those functions give.
+//!
+//! Internal lengths in the tissue are constants in µm here, converted with
+//! the recording's [`PixelScale`]; each is the px value of its struct's
+//! `Default` times the assumed Miniscope V4's 1.6 µm/px, so a V4 recording
+//! (or one with no optics) gets exactly the `Default`.
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::resolve::{resolve, Context, EngineView, ResolveError};
+use super::resolve::{pixel_scale, resolve, Context, EngineView, PixelScale, ResolveError};
 use super::{
     BackgroundModel, CalaParams, ClusterAdmit, ClusterSign, ClusterUpdate, Flicker, Lines,
     MergeRule, RefineGate,
@@ -24,7 +29,7 @@ use crate::discover::{
     JointAdmit, JointSign, JointUpdate, LookbackConfig, MergeRule as EMergeRule,
     RefineGate as ERefineGate, SlowLoopConfig, VisitSchedule,
 };
-use crate::motion::{MotionConfig, NonRigidConfig};
+use crate::motion::{MotionConfig, NonRigidConfig, SessionAlignConfig};
 use crate::preprocess::flatfield::OnlineFlatFieldConfig;
 use crate::preprocess::flatten::{FlattenConfig, SIGMA_PER_DIAMETER};
 use crate::preprocess::flicker::FlickerMode;
@@ -58,7 +63,26 @@ pub struct Engine {
     pub heldout: HeldOutConfig,
     /// The history review: its distances follow the cell diameter.
     pub review: ReviewConfig,
+    /// Session-level re-registration (multi-session runs).
+    pub session_align: SessionAlignConfig,
 }
+
+/// Lengths in the tissue, µm (see the module docs).
+/// A non-rigid patch whose residual differs from its neighbours' by more
+/// than this is rejected ([`NonRigidConfig::outlier_px`]).
+const PATCH_OUTLIER_UM: f64 = 1.6;
+/// Largest drift of the running motion template ([`MotionConfig::drift_search`]).
+const DRIFT_SEARCH_UM: f64 = 6.4;
+/// DoG low-cut σ of motion and session registration: removes vignetting
+/// and haze ([`MotionConfig::dog_sigma_large`]).
+const DOG_SIGMA_LARGE_UM: f64 = 24.0;
+/// Largest translation between two sessions ([`SessionAlignConfig::max_shift`]).
+const SESSION_MAX_SHIFT_UM: f64 = 64.0;
+/// Side of the held-out score's placebo-pool tiles ([`HeldOutConfig::tile_px`]).
+const HELDOUT_TILE_UM: f64 = 204.8;
+/// Share of the per-frame corrector's rigid search within which a session's
+/// translation is left to the corrector ([`SessionAlignConfig::min_translation_px`]).
+const SESSION_MIN_TRANSLATION_SHARE: f64 = 2.0 / 3.0;
 
 impl Engine {
     /// Resolve `p` for the recording `ctx` and build every config.
@@ -66,9 +90,10 @@ impl Engine {
         let view = resolve(p, ctx)?;
         let fingerprint = fingerprint(p);
         let fps = view.fps as f32;
+        let scale = pixel_scale(p, ctx.frame);
         Ok(Engine {
             preprocess: preprocess(p, &view, fps),
-            motion: motion(&view),
+            motion: motion(&view, scale),
             motion_warmup_frames: view.motion.warmup_frames as usize,
             flat_field: flat_field(&view, fps),
             slow_loop: slow_loop(&view, &fingerprint),
@@ -86,9 +111,11 @@ impl Engine {
             qc: qc(&view, fps),
             heldout: HeldOutConfig {
                 cell_diameter_px: view.slow_loop.cell_diameter_px as f32,
+                tile_px: (scale.px(HELDOUT_TILE_UM).round() as usize).max(1),
                 ..HeldOutConfig::default()
             },
             review: ReviewConfig::for_cell_diameter(view.slow_loop.cell_diameter_px),
+            session_align: session_align(&view, scale),
             fingerprint,
             view,
         })
@@ -146,18 +173,33 @@ fn preprocess(p: &CalaParams, v: &EngineView, fps: f32) -> PreprocessConfig {
     c
 }
 
-fn motion(v: &EngineView) -> MotionConfig {
+fn motion(v: &EngineView, scale: PixelScale) -> MotionConfig {
     let m = &v.motion;
     MotionConfig {
         max_shift: m.max_shift as f32,
+        dog_sigma_large: scale.px(DOG_SIGMA_LARGE_UM) as f32,
+        drift_search: scale.px(DRIFT_SEARCH_UM) as f32,
         template_tau: m.template_tau as f32,
         template_refresh: m.template_refresh as usize,
         nonrigid: m.nonrigid.as_ref().map(|n| NonRigidConfig {
             grid: (n.grid[0] as usize, n.grid[1] as usize),
             max_patch_shift: n.max_patch_shift as f32,
+            outlier_px: scale.px(PATCH_OUTLIER_UM) as f32,
             ..NonRigidConfig::default()
         }),
         ..MotionConfig::default()
+    }
+}
+
+/// The session re-registration: its band-pass is the corrector's, and a
+/// translation within two thirds of the corrector's rigid search is left to
+/// the corrector, so it is one the corrector can find.
+fn session_align(v: &EngineView, scale: PixelScale) -> SessionAlignConfig {
+    SessionAlignConfig {
+        max_shift: scale.px(SESSION_MAX_SHIFT_UM) as f32,
+        min_translation_px: (v.motion.max_shift * SESSION_MIN_TRANSLATION_SHARE) as f32,
+        dog_sigma_large: scale.px(DOG_SIGMA_LARGE_UM) as f32,
+        ..SessionAlignConfig::default()
     }
 }
 
