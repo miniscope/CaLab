@@ -884,11 +884,6 @@ export interface Compute {
    * Unit: count.
    */
   settle_pool: number | null;
-  /**
-   * Frames per processing batch.
-   * Unit: frames.
-   */
-  batch_frames: number;
 }
 
 /**

@@ -853,14 +853,15 @@ fn default_params_are_the_engine_params_plus_the_apps_look_back() {
 }
 
 /// The loose-argument entry points keep the ring and the margin at their
-/// pixel sizes at any diameter, exactly.
+/// pixel sizes at any diameter in range, exactly.
 #[test]
 fn a_fixed_ring_is_exact_at_any_diameter() {
     use super::loose::{engine_params, set_diameter_fixed_ring};
     use crate::trace::BackgroundModel as EBg;
-    let mut ds: Vec<f64> = (2..=128).map(f64::from).collect();
-    ds.extend([2.5, 6.4, 7.3, 9.99, 10.5, 12.7, 14.5, 15.9, 33.3]);
-    ds.extend((1..200).map(|k| 2.0 + f64::from(k) * 0.317));
+    // Every diameter in the schema's range of `scales.cell_diameter_px`.
+    let mut ds: Vec<f64> = (4..=64).map(f64::from).collect();
+    ds.extend([4.5, 6.4, 7.3, 9.99, 10.5, 12.7, 14.5, 15.9, 33.3]);
+    ds.extend((1..190).map(|k| 4.0 + f64::from(k) * 0.317));
     for d in ds {
         let mut p = engine_params();
         set_diameter_fixed_ring(&mut p, f64::from(d as f32));
@@ -905,7 +906,7 @@ fn the_fingerprint_follows_the_results_fields_only() {
     c.compute.repeatable = !c.compute.repeatable;
     assert_ne!(fingerprint(&a), fingerprint(&c));
     let mut d = a.clone();
-    d.compute.batch_frames += 1;
+    d.compute.visit_workers = Some(3);
     d.export.pass_qc_only = !d.export.pass_qc_only;
     assert_eq!(fingerprint(&a), fingerprint(&d));
 }
@@ -996,6 +997,59 @@ fn a_layer_names_its_unknown_keys() {
     let p = params_from_layer(&json!({"scales": {"cell_diameter_px": 16.0}})).unwrap();
     assert_eq!(p.scales.cell_diameter_px, Some(16.0));
     assert_eq!(p.discover, Discover::default());
+}
+
+/// `resolve` refuses a field outside its schema range, a non-finite value
+/// and a derived footprint outside the range of `scales.cell_diameter_px`,
+/// naming the field; nullable fields and the defaults pass.
+#[test]
+fn resolve_refuses_values_outside_the_schema_ranges() {
+    use super::layer::params_from_layer;
+    let ctx = Context {
+        fps: 20.0,
+        frame: [600, 600],
+    };
+    let refused = |layer: Value| {
+        let p = params_from_layer(&layer).unwrap();
+        let e = resolve(&p, ctx).unwrap_err();
+        (e.pointer, e.message)
+    };
+    assert!(resolve(&CalaParams::default(), ctx).is_ok());
+    assert_eq!(
+        refused(json!({"scales": {"cell_body_diameter_um": 0.0}})),
+        (
+            "/scales/cell_body_diameter_um".into(),
+            "must be at least 1".into()
+        )
+    );
+    assert_eq!(
+        refused(json!({"discover": {"tile_px": 0}})).0,
+        "/discover/tile_px"
+    );
+    assert_eq!(
+        refused(json!({"scales": {"cell_diameter_px": 65.0}})).1,
+        "must be at most 64"
+    );
+    assert_eq!(
+        refused(json!({"compute": {"visit_workers": 65}})).0,
+        "/compute/visit_workers"
+    );
+    assert!(
+        params_from_layer(&json!({"compute": {"visit_workers": null}}))
+            .map(|p| resolve(&p, ctx).is_ok())
+            .unwrap()
+    );
+    let mut nan = CalaParams::default();
+    nan.discover.accept_z = f64::NAN;
+    let e = resolve(&nan, ctx).unwrap_err();
+    assert_eq!(
+        (e.pointer.as_str(), e.message.as_str()),
+        ("/discover/accept_z", "must be a finite number")
+    );
+    // A cell body in range whose footprint is not: 2 µm × 1.6 at 1.6 µm/px.
+    let (ptr, msg) = refused(json!({"scales": {"cell_body_diameter_um": 2.0}}));
+    assert_eq!(ptr, "/scales/cell_body_diameter_um");
+    assert!(msg.contains("it must be 4–64 px"), "{msg}");
 }
 
 /// A slow loop and its visit workers built from the same params share a
