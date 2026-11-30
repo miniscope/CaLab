@@ -64,8 +64,9 @@
  *
  * Under `Settle.bar` the visits go out in rounds: each handed out with every visit slot free,
  * then applied in hand-out order once all of it is back. Otherwise each result is applied as it
- * comes and the free slot gets the next visit at once; when no tile is left due and credit is
- * left, every tile is made due again without waiting for the visits out (`windowVisitsLive`).
+ * comes and the free slot gets the next visit at once; once every tile was visited since every
+ * tile was last made due and credit is left, every tile is made due again without waiting for the
+ * visits out (`windowVisitsLive`).
  * With the library rule above and the rounds, a repeatable run's slow-loop calls depend neither
  * on timing nor on the number of look-back workers (a round's size follows the visit slots, so as
  * in the frame engine they are the same for the same visit workers).
@@ -668,24 +669,27 @@ export class FinalSettleDriver {
 
   /**
    * `windowVisits` with a visit rate, results applied as they come (no `Settle.bar`): every free
-   * slot gets a visit while credit is left; when no tile is left due (`dueTiles`), every tile is
-   * made due again at once, not after the visits out are back, so the slots do not drain between
-   * sweeps. True once the credit is spent and every visit is back; credit that finds nothing to
-   * visit with every tile due and nothing out expires (`SettleVisits.unpaid`).
+   * slot gets a visit while credit is left. Once the sweep that made every tile due has reached
+   * every tile (`sweepLeft` 0), every tile is made due again at once, even with visits out and
+   * tiles still due: what is left due then are tiles next to the visits out that their edits
+   * made due again, which those visits block, so waiting for them would run the visits one after
+   * another. A tile is visited again only after every tile was in that sweep. True once the
+   * credit is spent and every visit is back; credit that finds nothing to visit with every tile
+   * due and nothing out expires (`SettleVisits.unpaid`).
    */
   private windowVisitsLive(d: Settle): boolean {
     const loop = this.r.loop!;
     const idle = () => this.r.busy.some((b) => !b);
     this.settleDispatch(d);
     if (this.settleOwed(d) > 0 && idle()) {
-      if (loop.dueTiles() === 0) {
+      if (loop.sweepLeft() === 0) {
         loop.markAllDue();
         this.settleDispatch(d);
+        this.r.dt?.add('end.sweeps', 1);
       }
-      // Why a free slot stays free with credit left (`?debug`): nothing due, or every due tile
-      // blocked by a visit out (or passed over as idle).
-      if (this.r.dt && this.settleOwed(d) > 0 && idle())
-        this.r.dt.add(loop.dueTiles() > 0 ? 'end.take.blocked' : 'end.take.none', 1);
+      // `?debug`: a free slot left free with credit left (every tile left in the sweep is
+      // blocked by a visit out).
+      if (this.r.dt && this.settleOwed(d) > 0 && idle()) this.r.dt.add('end.take.blocked', 1);
     }
     if (this.r.busy.some((b) => b)) return false;
     d.v.unpaid += Math.max(0, this.settleOwed(d));

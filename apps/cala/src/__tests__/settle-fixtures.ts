@@ -38,6 +38,8 @@ const TILES = 24;
 function fakeLoop(due: number, log: string[]) {
   let version = 10;
   const fresh = new Array<number>(TILES).fill(0);
+  /** Per tile, visited since the last `markAllDue` (`sweepLeft`). */
+  const swept = new Array<boolean>(TILES).fill(false);
   const out = new Set<number>();
   let observed = 0;
   /** Settle frames observed, and visits handed out in the pass (before any tile was made due at once). */
@@ -72,6 +74,7 @@ function fakeLoop(due: number, log: string[]) {
       }
       if (best < 0) return undefined;
       fresh[best] = 0;
+      swept[best] = true;
       out.add(best);
       log.push(`t${best}`);
       if (pass.settling && !pass.allDue) {
@@ -89,8 +92,9 @@ function fakeLoop(due: number, log: string[]) {
       log.push('due');
       pass.allDue = true;
       fresh.fill(due);
+      swept.fill(false);
     },
-    dueTiles: () => fresh.filter((f, t) => f >= due && !out.has(t)).length,
+    sweepLeft: () => swept.filter((v) => !v).length,
     holdLibrary: (v) => {
       log.push(`hold${v}`);
       return v <= version;

@@ -200,8 +200,11 @@ export interface SlowLoopLike {
     ids: Float64Array,
   ): boolean;
   markAllDue(): void;
-  /** Tiles due for a visit and not in flight (0: `takeJob` has nothing left to choose from). */
-  dueTiles(): number;
+  /**
+   * Tiles not visited since the last `markAllDue` (0: its sweep reached every tile, though tiles
+   * that visits made due again may still be due).
+   */
+  sweepLeft(): number;
   /**
    * Keep published library `version` for `observeWindow` however many are published after it,
    * until another is held (0: none). False, holding none, when it is no longer kept.

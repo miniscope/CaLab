@@ -4390,23 +4390,24 @@ fn observe_window_matches_the_frame_path() {
     assert!(replayed > 0);
 }
 
-/// `due_tiles` counts the tiles `take_job` chooses from: every tile once all
-/// are made due, one fewer per job in flight, none once each was taken.
+/// `sweepLeft` counts the tiles not visited since `markAllDue`: every tile
+/// right after it, one fewer per visit handed out (or passed over as idle),
+/// and it ignores tiles made due again.
+#[cfg(feature = "jsbindings")]
 #[test]
-fn due_tiles_counts_the_tiles_take_job_chooses_from() {
-    let seed = vec![blob(0, 30.0, 30.0)];
-    let (mut s, _) = start(config(), &seed);
-    s.mark_all_due();
-    let n = s.due_tiles();
-    assert!(n > 1, "{n}");
-    s.take_job().expect("a due tile");
-    assert_eq!(s.due_tiles(), n - 1);
-    let mut taken = 1;
-    while s.take_job().is_some() {
-        taken += 1;
-    }
-    // Every due tile was either taken or passed over as an idle visit, or is blocked by a job
-    // in flight (its zone overlaps one).
-    assert!(taken <= n);
-    assert!(s.due_tiles() <= n - taken);
+fn sweep_left_counts_the_tiles_not_visited_since_mark_all_due() {
+    use super::js::JsSlowLoop;
+    let (slow, eng) = start(config(), &[blob(0, 30.0, 30.0)]);
+    let mut js = JsSlowLoop::from_parts(slow, eng.library().clone(), None);
+    let n = js.inner().tile_visits.len() as u32;
+    assert_eq!(js.sweep_left(), n);
+    js.mark_all_due();
+    assert_eq!(js.sweep_left(), n);
+    let before = js.inner().stats().visits;
+    assert!(js.take_job().is_some());
+    let visited = (js.inner().stats().visits - before) as u32;
+    assert!(visited >= 1);
+    assert_eq!(js.sweep_left(), n - visited);
+    js.mark_all_due();
+    assert_eq!(js.sweep_left(), n);
 }

@@ -53,6 +53,8 @@ pub struct JsSlowLoop {
     libs: Vec<Arc<Library>>,
     /// A published version kept in `libs` however many are published after it (`holdLibrary`).
     held_version: Option<u64>,
+    /// Per tile, its visits at the last `markAllDue` (`sweepLeft`).
+    sweep: Vec<u32>,
     traces: FrameTraces,
     /// Held-out decision per stream frame (`observe` with `stream`).
     held: HeldOutRecord,
@@ -722,17 +724,25 @@ impl JsSlowLoop {
     }
 
     /// Mark every tile due for a visit (the drain: visits turn the
-    /// look-back statistics into footprints without new frames).
+    /// look-back statistics into footprints without new frames). Starts a
+    /// sweep (`sweepLeft`).
     #[wasm_bindgen(js_name = markAllDue)]
     pub fn mark_all_due(&mut self) {
         self.inner.mark_all_due();
+        self.sweep.clone_from(&self.inner.tile_visits);
     }
 
-    /// Tiles due for a visit and not in flight (`SlowLoop::due_tiles`): 0
-    /// when `takeJob` has nothing left to choose from.
-    #[wasm_bindgen(js_name = dueTiles)]
-    pub fn due_tiles(&self) -> u32 {
-        self.inner.due_tiles() as u32
+    /// Tiles not visited since the last `markAllDue` (each visit handed out
+    /// counts, and so does one passed over as idle): 0 once the sweep it
+    /// started has reached every tile, though tiles a visit's edits made due
+    /// again may still be due. Every tile before the first `markAllDue`.
+    #[wasm_bindgen(js_name = sweepLeft)]
+    pub fn sweep_left(&self) -> u32 {
+        let v = &self.inner.tile_visits;
+        if self.sweep.len() != v.len() {
+            return v.len() as u32;
+        }
+        v.iter().zip(&self.sweep).filter(|(a, b)| a == b).count() as u32
     }
 
     /// `[requested, pushed, heldOut, dropped, births, inNeed, recordBytes]`:
@@ -1105,6 +1115,7 @@ impl JsSlowLoop {
             inner,
             libs: vec![start],
             held_version: None,
+            sweep: Vec::new(),
             traces: FrameTraces::default(),
             held: HeldOutRecord::default(),
             lookback: None,
