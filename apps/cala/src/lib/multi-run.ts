@@ -115,6 +115,8 @@ export interface MultiRunDeps {
     extract: StageActivity;
     availability: Record<StageName, string | null>;
     runs: readonly StageRun[];
+    /** Each stage's error message (the cause a stopped run's file records). */
+    errors?: Partial<Record<StageName, string | null>>;
   };
   runExtract(): void;
   /** The export of the current result, all frames (null: no result). */
@@ -491,6 +493,7 @@ export function createMultiRun(deps: MultiRunDeps) {
       discover: st.discover,
       extract,
       availability: st.availability,
+      ...(st.errors ? { errors: st.errors } : {}),
       exported: exported(),
       exporting: exporting(),
       session: current(),

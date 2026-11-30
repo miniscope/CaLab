@@ -75,6 +75,16 @@ scope.onmessage = (e) => {
   port = e.data.port;
   port.onmessage = (ev: MessageEvent<FlatFieldDown>) => {
     const msg = ev.data;
-    queue = queue.then(() => handle(msg)).catch(() => {});
+    // Any failure, the module's init included, is the estimator's error for this message's run
+    // (-1, any run, for `stop`): the run goes on without new maps (`flat-field-store`).
+    queue = queue
+      .then(() => handle(msg))
+      .catch((err: unknown) =>
+        scope.postMessage({
+          type: 'error',
+          session: 'session' in msg ? msg.session : -1,
+          message: errMsg(err),
+        }),
+      );
   };
 };

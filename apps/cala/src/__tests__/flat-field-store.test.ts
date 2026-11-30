@@ -7,6 +7,7 @@ import { FLAT_FIELD_SOLVER_VERSION } from '../lib/flat-field-cache.ts';
 import type { PipelineClient } from '../lib/frame-client.ts';
 import type { PipelineStepResult } from '../lib/pipeline-types.ts';
 import { createPipelineStore } from '../lib/pipeline-store.ts';
+import { createRunHistory } from '../lib/run-history.ts';
 import { stepBatch } from './step-fixtures.ts';
 import { testPlan } from './params-fixtures.ts';
 
@@ -373,6 +374,35 @@ describe('flat field in the pipeline store', () => {
       expect(store.flatField().supported).toBe(false);
       expect(flatFieldStatusLine(store.flatField())).toMatch(/^off/);
       expect(store.flatFieldMap()).toBeNull();
+      dispose();
+    });
+  });
+
+  it('an estimator error is shown, put in History, and the run goes on', async () => {
+    const { client, startPipeline, emit } = fakeClient([batchStep(0, 8), batchStep(8, 8)]);
+    const history = createRunHistory();
+    await createRoot(async (dispose) => {
+      const store = createPipelineStore(
+        client,
+        {},
+        undefined,
+        undefined,
+        true,
+        undefined,
+        { identity },
+        history,
+      );
+      await store.start();
+      emit({ type: 'error', session: sid(startPipeline), message: 'WASM failed to load.' });
+      expect(store.flatField().error).toBe('WASM failed to load.');
+      const warnings = history.events().ofKind('warning');
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].detail).toBe(
+        'Flat field stopped: WASM failed to load. The run goes on without new flat-field maps.',
+      );
+      await flush();
+      expect(store.error()).toBeNull();
+      expect(store.status()).toBe('done');
       dispose();
     });
   });

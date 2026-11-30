@@ -206,7 +206,8 @@ library: a Joint chain is one run whatever its length, and each Separate
 session is a run of its own. It is written **before the run's first frame**
 (`status: "planned"`, its config complete), after each result is written
 (`running`), and when the run ends (`finished`, or `stopped` with the reason,
-also when the run is left or fails).
+also when the run is left or fails; a failed stage's reason carries its error
+message).
 
 | Key       | What                                                                                                                                                                                                                                                                                |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
