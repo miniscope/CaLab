@@ -208,7 +208,7 @@ beyond one sim, and the sensor-pattern sims.
 
 ## 4. Sims
 
-Binary: this branch at `55d66bf2` (identical output to main `eeb4b61c` on the `R` command without
+Binary: this branch on main `eeb4b61c` (commit `55d66bf2` before the branch was rebased; the runs were not repeated on the later main) (identical output to main `eeb4b61c` on the `R` command without
 `--extract-factors`, section 7). All 16 sim pairs had the same Discover (`footprints_settle0.bin` byte-identical). Every Extract on factors read 0 raw frames. 12 of the 16 sims had all 16 windows solved from the factors; four motion sims had 1 to 5 windows on rebuilt frames.
 
 Δ is `F − R` (footprints) or `FF − RR` (traces): mean of the per-sim differences ± 95 % t-CI, n = 5. "base" is the
