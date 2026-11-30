@@ -81,6 +81,7 @@ function input(over: Partial<RunRecordInput> = {}): RunRecordInput {
       done: true,
       source: 'factors',
       workers: 2,
+      engine: 'window',
       visits: {
         rate: 0.4,
         handed: 360,
@@ -155,6 +156,7 @@ describe('buildRunRecord', () => {
       done: true,
       source: 'factors',
       lookback_workers: 2,
+      engine: 'window',
       visit_rate: 0.4,
       visits: {
         handed_out: 360,

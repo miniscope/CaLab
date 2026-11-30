@@ -414,6 +414,31 @@ export function truncatePlan(runs: readonly FrameRun[], fraction: number): reado
   return out;
 }
 
+/** A factor window as the window engine takes it (`CompressedWindow`'s place in the stream). */
+export interface SettleWindow {
+  index: number;
+  start: number;
+  frames: number;
+}
+
+/**
+ * The window engine's plan (`settle.on_factors.engine` `window`): the factor windows that hold
+ * at least one frame of `runs` (the frame plan, `settlePlan` then `truncatePlan`), in stream
+ * order, each whole. So the engine feeds every frame of a window the frame plan touches: on a
+ * recording within `settle.final.max_s` that is the frame plan itself (to the end of its last
+ * window); on a longer one the plan's spread blocks touch most windows, so the cap bounds this
+ * engine far less than the frame engine; a level below Thorough ends at the window holding the
+ * plan's last frame.
+ */
+export function windowPlan<W extends SettleWindow>(
+  runs: readonly FrameRun[],
+  windows: readonly W[],
+): W[] {
+  return [...windows]
+    .sort((a, b) => a.start - b.start)
+    .filter((w) => runs.some((r) => r.start < w.start + w.frames && w.start < r.end));
+}
+
 // ---- Per-footprint "still moving" hint (information only) ----
 
 /** The hint's fixed display scale, in multiples of the cell's split-half noise (clipped; never auto-scaled). */

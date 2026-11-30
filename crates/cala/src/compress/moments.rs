@@ -572,6 +572,112 @@ impl MomentPlan {
         out
     }
 
+    /// Per frame of the window, weighted sums of the residual on disk
+    /// `disk`: `out[t · rows + j] = Σ_k wts[j · n + k] d_t(pix_k)` (`n` the
+    /// disk's pixels, `rows = wts.len() / n`), for every frame of `wf`
+    /// whatever its weight; `tr` gives the model's traces. A cluster store
+    /// keeps this projection of its residual per frame.
+    ///
+    /// An error when an input does not fit the plan, `wts` is not a whole
+    /// number of rows of the disk, or `disk` is out of range.
+    pub fn frame_dots(
+        &self,
+        lib: &Library,
+        wf: &WindowFactors,
+        tr: &WindowTraces,
+        disk: usize,
+        wts: &[f32],
+    ) -> Result<Vec<f64>, TraceError> {
+        let frames = wf.frames;
+        self.check(lib, wf, tr, &vec![0.0; frames], &vec![0; self.disks.len()])?;
+        let Some(dp) = self.disks.get(disk) else {
+            return Err(TraceError::InvalidConfig(format!(
+                "disk {disk} of a plan of {}",
+                self.disks.len()
+            )));
+        };
+        let n = dp.pix.len();
+        if n == 0 || !wts.len().is_multiple_of(n) {
+            return Err(TraceError::InvalidConfig(format!(
+                "{} weights for a disk of {n} pixels",
+                wts.len()
+            )));
+        }
+        let rows = wts.len() / n;
+        // `y`: per row a constant and, per tile, a vector against the tile's
+        // time courses.
+        let mut konst = vec![0.0f64; rows];
+        let mut per_tile: Vec<(usize, Vec<f64>)> = Vec::with_capacity(dp.tiles.len());
+        for &(ti, a, b) in &dp.tiles {
+            let tf = &wf.tiles[ti as usize];
+            let r = tf.rank;
+            let mut q = vec![0.0f64; rows * r];
+            for &(kk, px, bw) in &dp.tpix[a as usize..b as usize] {
+                let (kk, px, bw) = (kk as usize, px as usize, f64::from(bw));
+                let row = &tf.spatial[px * r..(px + 1) * r];
+                let m = f64::from(tf.mean[px]);
+                for j in 0..rows {
+                    let x = f64::from(wts[j * n + kk]) * bw;
+                    if x == 0.0 {
+                        continue;
+                    }
+                    konst[j] += x * m;
+                    for (e, &s) in q[j * r..(j + 1) * r].iter_mut().zip(row) {
+                        *e += x * f64::from(s);
+                    }
+                }
+            }
+            per_tile.push((ti as usize, q));
+        }
+        // The model, `Σ_ix e[j][ix] c_nb[ix](t)`: support terms per pixel,
+        // moat terms per block (as in `disk_sums`).
+        let nn = dp.nb.len();
+        let mut e = vec![0.0f64; rows * nn];
+        for &(kk, ix, a) in &dp.sup {
+            let (kk, ix, a) = (kk as usize, ix as usize, f64::from(a));
+            for j in 0..rows {
+                e[j * nn + ix] += f64::from(wts[j * n + kk]) * a;
+            }
+        }
+        for &(t0, t1, p0, p1) in &dp.blocks {
+            for j in 0..rows {
+                let sw: f64 = dp.blk_pix[p0 as usize..p1 as usize]
+                    .iter()
+                    .map(|&kk| f64::from(wts[j * n + kk as usize]))
+                    .sum();
+                if sw == 0.0 {
+                    continue;
+                }
+                for &(ix, a) in &dp.blk_terms[t0 as usize..t1 as usize] {
+                    e[j * nn + ix as usize] -= f64::from(a) * sw;
+                }
+            }
+        }
+        let mut out = vec![0.0f64; frames * rows];
+        for t in 0..frames {
+            let o = &mut out[t * rows..(t + 1) * rows];
+            o.copy_from_slice(&konst);
+            for (ti, q) in &per_tile {
+                let tf = &wf.tiles[*ti];
+                let r = tf.rank;
+                let v = &tf.temporal[t * r..(t + 1) * r];
+                for j in 0..rows {
+                    o[j] += dot(v, &q[j * r..(j + 1) * r]);
+                }
+            }
+            for (ix, &cj) in dp.nb.iter().enumerate() {
+                let c = f64::from(tr.trace(cj as usize)[t]);
+                if c == 0.0 {
+                    continue;
+                }
+                for j in 0..rows {
+                    o[j] -= e[j * nn + ix] * c;
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// One disk's [`CellSums`]. `seg`: scratch for the disk's block-A spans.
     #[allow(clippy::too_many_arguments)]
     fn disk_sums(

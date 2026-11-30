@@ -521,6 +521,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use calab_cala::compress::blend::{BlendLayout, Tiling};
+use calab_cala::compress::moments::WindowTraces;
 use calab_cala::compress::project::{never_valid_under, FactorExtractor, WindowProjector};
 use calab_cala::compress::WindowFactors;
 use calab_cala::discover::{
@@ -829,6 +830,22 @@ enum SettleObserve {
     Full,
 }
 
+/// How the settle's frames reach the slow loop (`--settle-engine`; the
+/// app's `settle.on_factors.engine`).
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+enum SettleEngine {
+    /// One frame at a time, rebuilt and solved (`--settle-observe` picks
+    /// the path).
+    #[default]
+    Frame,
+    /// One factor window at a time: its traces by projection (on rebuilt
+    /// frames where a never-valid pixel lies under the library), then
+    /// `SlowLoop::observe_window`, the window form of the `stats` path.
+    /// Needs `--settle-source factors`, `--settle-observe stats`,
+    /// `--settle-batch 600` and no `--settle-round`.
+    Window,
+}
+
 /// The end-of-Discover settle (`--settle-*`; see `LookBack::settle`).
 #[derive(Clone, Debug)]
 struct SettleCfg {
@@ -837,6 +854,7 @@ struct SettleCfg {
     /// Frames per round (0: the whole recording).
     round: usize,
     observe: SettleObserve,
+    engine: SettleEngine,
     /// Slow-loop steps (of `--budget`) earned per frame fed.
     steps_per_frame: f64,
     /// `--settle-visit-rate R`: working tile visits per frame fed, counted
@@ -865,6 +883,7 @@ impl Default for SettleCfg {
             frames: 0,
             round: 0,
             observe: SettleObserve::Full,
+            engine: SettleEngine::Frame,
             steps_per_frame: 1.0,
             visit_rate: None,
             batch: 1,
@@ -890,10 +909,16 @@ impl SettleCfg {
             Some("stats") => SettleObserve::Stats,
             Some(m) => panic!("--settle-observe: unknown mode {m}"),
         };
+        let engine = match arg_value(args, "--settle-engine").as_deref() {
+            None | Some("frame") => SettleEngine::Frame,
+            Some("window") => SettleEngine::Window,
+            Some(m) => panic!("--settle-engine: unknown engine {m} (frame | window)"),
+        };
         let c = SettleCfg {
             frames: num("--settle-frames").map_or(d.frames, |v| v as usize),
             round: num("--settle-round").map_or(d.round, |v| v as usize),
             observe,
+            engine,
             steps_per_frame: num("--settle-steps").unwrap_or(d.steps_per_frame),
             visit_rate: num("--settle-visit-rate"),
             batch: num("--settle-batch").map_or(d.batch, |v| (v as usize).max(1)),
@@ -1088,6 +1113,11 @@ struct LookBack {
     /// `--settle-source factors`: the settle's frames come from Discover's
     /// factor windows instead of the recording.
     settle_src: Option<FactorFrames>,
+    /// `--settle-engine window`: the extractor that solves a window by
+    /// projection, and the windows solved by projection and on rebuilt
+    /// frames.
+    settle_fx: Option<FactorExtractor>,
+    settle_windows: [u64; 2],
     /// Raw frames the settle read and preprocessed (0 on factors).
     settle_raw: u64,
     /// `settle_checks.tsv` rows and the checkpoint libraries.
@@ -1209,6 +1239,8 @@ impl LookBack {
             settling: false,
             settle_src: None,
             settle_raw: 0,
+            settle_fx: None,
+            settle_windows: [0; 2],
             settle_out: String::new(),
             settle_libs: Vec::new(),
             by_tenth: [(0, 0); 11],
@@ -1609,6 +1641,20 @@ impl LookBack {
         mut via: Option<&mut VisitRunner>,
     ) -> usize {
         let cfg = self.settle.clone();
+        if cfg.engine == SettleEngine::Window {
+            assert!(
+                self.settle_src.is_some(),
+                "--settle-engine window needs --settle-source factors"
+            );
+            assert!(
+                cfg.observe == SettleObserve::Stats,
+                "--settle-engine window is the window form of --settle-observe stats: pass it"
+            );
+            assert!(
+                cfg.batch == FACTOR_WINDOW && cfg.round == 0,
+                "--settle-engine window steps one factor window: --settle-batch {FACTOR_WINDOW}, no --settle-round"
+            );
+        }
         // `--via-jobs`: every settle visit runs as a job, as without it.
         let step = |sl: &mut SlowLoop, via: &mut Option<&mut VisitRunner>, budget: u64| match via
             .as_deref_mut()
@@ -1789,6 +1835,16 @@ impl LookBack {
             self.settle_raw
         );
         println!(
+            "settle engine: {}",
+            match cfg.engine {
+                SettleEngine::Frame => "frame".to_string(),
+                SettleEngine::Window => format!(
+                    "window ({} windows by projection, {} on rebuilt frames)",
+                    self.settle_windows[0], self.settle_windows[1]
+                ),
+            }
+        );
+        println!(
             "settle: {fed} frames in {wall:.1} s ({:.0} frames/s), {} visits, {} refines, {} publishes, work {:.3e}{}",
             fed as f64 / wall.max(1e-9),
             st.visits - s0.visits,
@@ -1804,6 +1860,100 @@ impl LookBack {
             );
         }
         fed
+    }
+
+    /// Frame `f`'s slow-loop index in Discover (all batches forwarded): a
+    /// held-out frame stays held out. Warm-up frames, never in the slow
+    /// loop, get their own range.
+    fn slow_index(&self, f: usize, start: usize) -> u64 {
+        match (f >= start, self.slow_of.is_empty()) {
+            (true, true) => (f - start) as u64,
+            (true, false) => match self.slow_of.get(f - start) {
+                Some(&i) if i != u32::MAX => u64::from(i),
+                // Never seen by the slow loop: a side of its own, as
+                // `HeldOutRecord` gives it.
+                _ => u64::MAX - f as u64,
+            },
+            _ => u64::MAX - f as u64,
+        }
+    }
+
+    /// `--settle-engine window`: at the first frame of a factor window, the
+    /// whole window: its traces under the live library (by projection, or
+    /// on rebuilt frames where a never-valid pixel lies under the library,
+    /// as Extract on factors routes it) and `SlowLoop::observe_window` with
+    /// each frame's held-out side. The window's other frames pass.
+    fn window_frame(
+        &mut self,
+        f: usize,
+        start: usize,
+        live: &TraceEngine,
+        sl: &mut SlowLoop,
+    ) -> Option<bool> {
+        if !f.is_multiple_of(FACTOR_WINDOW) {
+            return None;
+        }
+        let lib = live.library().clone();
+        let at = self
+            .settle_src
+            .as_mut()
+            .unwrap()
+            .load(f)
+            .unwrap_or_else(|m| panic!("settle on factors: {m}"));
+        let held: Vec<bool> = {
+            let (wf, _, _) = &self.settle_src.as_ref().unwrap().cache[at];
+            (0..wf.frames)
+                .map(|t| sl.is_test(self.slow_index(f + t, start)))
+                .collect()
+        };
+        let LookBack {
+            settle_src,
+            settle_fx,
+            engine,
+            y,
+            settle_windows,
+            ..
+        } = self;
+        let (wf, layout, never) = &settle_src.as_ref().unwrap().cache[at];
+        let mut tr = WindowTraces::new(lib.len(), wf.frames);
+        if never_valid_under(&lib, wf) {
+            let eng = engine.get_or_insert_with(|| live.clone());
+            if eng.library().version() != lib.version() {
+                eng.set_library(lib.clone()).unwrap();
+            }
+            for t in 0..wf.frames {
+                match layout {
+                    Some(l) => l.reconstruct(wf, t, y),
+                    None => wf.reconstruct(t, y),
+                }
+                for (v, &nv) in y.iter_mut().zip(never) {
+                    if nv {
+                        *v = f32::NAN;
+                    }
+                }
+                tr.set(t, &eng.process(y).unwrap()).unwrap();
+            }
+            settle_windows[1] += 1;
+        } else {
+            let fx = settle_fx
+                .get_or_insert_with(|| FactorExtractor::new(lib.clone(), *live.config()).unwrap());
+            if fx.library().version() != lib.version() {
+                fx.set_library(lib.clone()).unwrap();
+            }
+            let proj = WindowProjector::new(&lib, wf).unwrap();
+            let mut t = 0;
+            fx.solve(wf, &proj, 0, wf.frames, |ft| {
+                tr.set(t, ft).unwrap();
+                t += 1;
+            })
+            .unwrap();
+            settle_windows[0] += 1;
+        }
+        let step = sl.observe_window(&lib, wf, &tr, &held).unwrap();
+        self.pushed += step.fitting;
+        self.frames += wf.frames as u64;
+        self.cell_frames += (lib.len() * wf.frames) as u64;
+        Some(step.fitting > 0)
     }
 
     /// Re-read, preprocess and (unless held out in precision mode) solve
@@ -1824,6 +1974,9 @@ impl LookBack {
         n_px: usize,
         tenth: usize,
     ) -> Option<bool> {
+        if self.settling && self.settle.engine == SettleEngine::Window {
+            return self.window_frame(f, start, live, sl);
+        }
         let from_factors = self.settling && self.settle_src.is_some();
         if !from_factors && (f < self.raw_start || f >= self.raw_start + self.raw_n) {
             let lo = f - f % LB_BLOCK;
@@ -1837,19 +1990,7 @@ impl LookBack {
             self.raw_start = lo;
             self.raw_n = cnt;
         }
-        // The frame's slow-loop index in Discover (all batches forwarded):
-        // a held-out frame stays held out. Warm-up frames, never in the
-        // slow loop, get their own range.
-        let idx = match (f >= start, self.slow_of.is_empty()) {
-            (true, true) => (f - start) as u64,
-            (true, false) => match self.slow_of.get(f - start) {
-                Some(&i) if i != u32::MAX => u64::from(i),
-                // Never seen by the slow loop: a side of its own, as
-                // `HeldOutRecord` gives it.
-                _ => u64::MAX - f as u64,
-            },
-            _ => u64::MAX - f as u64,
-        };
+        let idx = self.slow_index(f, start);
         // Precision mode: a held-out frame is still preprocessed (the block's
         // preprocessor copy runs forward) but not solved.
         let cs_skip = self.cs_jobs && self.cs_now && sl.is_test(idx);
@@ -4754,31 +4895,41 @@ impl FactorFrames {
         self.reads
     }
 
+    /// The cache index of the window holding stream frame `f`, read on a
+    /// miss.
+    fn load(&mut self, f: usize) -> Result<usize, String> {
+        let start = (f / self.window) * self.window;
+        Ok(
+            match self
+                .cache
+                .iter()
+                .position(|(wf, _, _)| wf.start as usize == start)
+            {
+                Some(i) => i,
+                None => {
+                    let path = self.dir.join(format!("w{start:07}.fac"));
+                    let bytes = std::fs::read(&path).map_err(|e| {
+                        format!("frame {f}: {} cannot be read ({e})", path.display())
+                    })?;
+                    let wf = WindowFactors::from_bytes(&bytes)
+                        .ok_or_else(|| format!("{}: not a factor file", path.display()))?;
+                    let layout = (wf.tiling != Tiling::Plain).then(|| wf.layout());
+                    let never = wf.never_valid();
+                    if self.cache.len() == FACTOR_CACHE {
+                        self.cache.pop_front();
+                    }
+                    self.cache.push_back((wf, layout, never));
+                    self.reads += 1;
+                    self.cache.len() - 1
+                }
+            },
+        )
+    }
+
     /// Write stream frame `f`, rebuilt from its window, to `y`.
     fn frame(&mut self, f: usize, y: &mut [f32]) -> Result<(), String> {
         let start = (f / self.window) * self.window;
-        let at = match self
-            .cache
-            .iter()
-            .position(|(wf, _, _)| wf.start as usize == start)
-        {
-            Some(i) => i,
-            None => {
-                let path = self.dir.join(format!("w{start:07}.fac"));
-                let bytes = std::fs::read(&path)
-                    .map_err(|e| format!("frame {f}: {} cannot be read ({e})", path.display()))?;
-                let wf = WindowFactors::from_bytes(&bytes)
-                    .ok_or_else(|| format!("{}: not a factor file", path.display()))?;
-                let layout = (wf.tiling != Tiling::Plain).then(|| wf.layout());
-                let never = wf.never_valid();
-                if self.cache.len() == FACTOR_CACHE {
-                    self.cache.pop_front();
-                }
-                self.cache.push_back((wf, layout, never));
-                self.reads += 1;
-                self.cache.len() - 1
-            }
-        };
+        let at = self.load(f)?;
         let (wf, layout, never) = &self.cache[at];
         if f - start >= wf.frames {
             return Err(format!(
@@ -5101,6 +5252,7 @@ const TAIL_FLAGS: &[&str] = &[
     "--settle-frames",
     "--settle-round",
     "--settle-observe",
+    "--settle-engine",
     "--settle-steps",
     "--settle-visit-rate",
     "--settle-batch",
@@ -8388,7 +8540,10 @@ mod tests {
             let mut full = argv("sim in out --passes 1 --lookback-drain 100 --branch-after");
             full.push(point.into());
             full.extend(argv("--branch"));
-            full.push("s:--settle-frames 9600 --settle-batch 16 --settle-libs".into());
+            full.push(
+                "s:--settle-frames 9600 --settle-batch 16 --settle-libs --settle-engine window"
+                    .into(),
+            );
             full.extend(argv("--branch plain:"));
             let b = Branching::parse(&full).unwrap();
             let t = Tail::parse(&b.branch_args(&full, &b.branches[0].1));
@@ -8396,8 +8551,10 @@ mod tests {
                 (t.settle.frames, t.settle.batch, t.settle.libs),
                 (9600, 16, true)
             );
+            assert_eq!(t.settle.engine, SettleEngine::Window);
             let t0 = Tail::parse(&b.branch_args(&full, &b.branches[1].1));
             assert_eq!(t0.settle.frames, 0);
+            assert_eq!(t0.settle.engine, SettleEngine::Frame);
         }
     }
 
@@ -8415,6 +8572,14 @@ mod tests {
         );
         let both = argv("sim in out --settle-visit-rate 0.4 --settle-steps 1");
         assert!(std::panic::catch_unwind(|| Tail::parse(&both)).is_err());
+    }
+
+    #[test]
+    fn settle_engine_rejects_an_unknown_engine() {
+        let e = std::panic::catch_unwind(|| SettleCfg::parse(&argv("x --settle-engine windows")))
+            .unwrap_err();
+        let m = e.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(m.contains("unknown engine windows"), "{m}");
     }
 
     #[test]

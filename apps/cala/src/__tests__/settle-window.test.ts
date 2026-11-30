@@ -1,0 +1,143 @@
+// @vitest-environment node
+/**
+ * The Final settle's window engine (`settle.on_factors.engine` `window`, `FinalSettleDriver`):
+ * whole factor windows to look-back worker 0, one at a time, each observed once with
+ * `observeWindow` (frame-major traces) and solved with the library published after the window
+ * before; the visits a window's frames earned are paid before the next window is asked for, and
+ * a repeatable run makes the same slow-loop calls under any timing.
+ *
+ * Runs use the fakes of `settle-fixtures.ts` (see there).
+ */
+import { describe, expect, it } from 'vitest';
+import { SETTLE, windowPlan } from '../lib/settle.ts';
+import { FRAMES, factorWindows, settleRun, type Schedule } from './settle-fixtures.ts';
+
+const WINDOW = 64;
+const WINDOWS = Math.ceil(FRAMES / WINDOW);
+
+function timings(base: Omit<Schedule, 'seed' | 'visitMs' | 'answerMs'>): Schedule[] {
+  return [
+    { ...base, seed: 51, visitMs: 1, answerMs: 1 },
+    { ...base, seed: 52, visitMs: 25, answerMs: 1 },
+    { ...base, seed: 53, visitMs: 2, answerMs: 12 },
+    { ...base, seed: 54, visitMs: 9, answerMs: 6 },
+  ];
+}
+
+describe('window engine Final settle', () => {
+  it('feeds whole windows in order, each once, solved with the library published before it', async () => {
+    const { st, pass, count } = await settleRun({
+      seed: 61,
+      visitWorkers: 2,
+      visitMs: 3,
+      answerMs: 3,
+      pool: true,
+      window: WINDOW,
+    });
+    expect(count.windows).toBe(WINDOWS);
+    // No frame request went out: nothing came back through the frame path.
+    expect(count.answers).toBe(0);
+    expect(pass.windows.map((w) => w.index)).toEqual(
+      factorWindows(FRAMES, WINDOW).map((w) => w.index),
+    );
+    expect(pass.windows.map((w) => w.frames)).toEqual(
+      factorWindows(FRAMES, WINDOW).map((w) => w.frames),
+    );
+    // Each window's traces carry the newest library published when it was observed.
+    for (const w of pass.windows) expect(w.version).toBe(w.published);
+    // And a new library was published between windows.
+    const versions = pass.windows.map((w) => w.version);
+    for (let k = 1; k < versions.length; k++) expect(versions[k]).toBeGreaterThan(versions[k - 1]);
+    expect(st.fed).toBe(FRAMES);
+    expect(st.total).toBe(FRAMES);
+    expect(st.engine).toBe('window');
+    expect(st.workers).toBe(1);
+    expect(st.done).toBe(true);
+  }, 20_000);
+
+  it('makes every tile due after each window and pays its visits before the next window', async () => {
+    const { st, log } = await settleRun({
+      seed: 62,
+      visitWorkers: 2,
+      visitMs: 4,
+      answerMs: 2,
+      pool: true,
+      window: WINDOW,
+    });
+    // Between two windows: `due`, then visits handed out and applied, all back before the next.
+    const at = log.map((c, i) => (c.startsWith('w') ? i : -1)).filter((i) => i >= 0);
+    expect(at).toHaveLength(WINDOWS);
+    // (A Discover visit may still be out as the settle starts: it is applied after the first window.)
+    const before = log.slice(0, at[0]);
+    let carried =
+      before.filter((c) => c.startsWith('t')).length -
+      before.filter((c) => c.startsWith('a')).length;
+    for (let k = 0; k < at.length; k++) {
+      expect(log[at[k] + 1]).toBe('due');
+      const between = log.slice(at[k] + 1, k + 1 < at.length ? at[k + 1] : undefined);
+      const taken = between.filter((c) => c.startsWith('t')).length;
+      const applied = between.filter((c) => c.startsWith('a')).length;
+      if (k + 1 < at.length) {
+        expect(taken).toBeGreaterThan(0);
+        expect(applied).toBe(taken + carried);
+        carried = 0;
+      }
+    }
+    // Never more visits than the frames fed earned (the credit is carried, then paid at the end).
+    const v = st.visits!;
+    expect(v.handed).toBeLessThanOrEqual(Math.floor(SETTLE.visitRate * FRAMES + 1e-9));
+    expect(v.handed + v.unpaid).toBe(Math.floor(SETTLE.visitRate * FRAMES + 1e-9));
+  }, 20_000);
+
+  it('a repeatable run makes the same slow-loop calls in the same order under any timing', async () => {
+    for (const visitWorkers of [1, 4]) {
+      const runs = [];
+      for (const sch of timings({ pool: true, visitWorkers, repeatable: true, window: WINDOW }))
+        runs.push(await settleRun(sch));
+      for (const r of runs.slice(1)) expect(r.log).toEqual(runs[0].log);
+      expect(runs[0].log.filter((c) => c.startsWith('w'))).toHaveLength(WINDOWS);
+      expect(runs[0].log.some((c) => c.startsWith('a'))).toBe(true);
+    }
+  }, 60_000);
+
+  it('a Stop while a window or its visits are out ends the settle', async () => {
+    const { st, count } = await settleRun({
+      seed: 63,
+      visitWorkers: 2,
+      visitMs: 25,
+      answerMs: 10,
+      pool: true,
+      repeatable: true,
+      window: WINDOW,
+      stopAfterMs: 40,
+    });
+    expect(st.stopped).toBe(true);
+    expect(st.done).toBe(true);
+    expect(st.fed).toBeLessThan(FRAMES);
+    expect(st.fed % WINDOW).toBe(0);
+    expect(count.releases).toBe(count.answers);
+  }, 20_000);
+});
+
+describe('windowPlan', () => {
+  const windows = factorWindows(1000, 100);
+
+  it('takes every window a frame of the plan falls in, whole and in stream order', () => {
+    expect(windowPlan([{ start: 0, end: 1000 }], windows)).toEqual(windows);
+    expect(
+      windowPlan(
+        [
+          { start: 50, end: 114 },
+          { start: 640, end: 704 },
+        ],
+        [...windows].reverse(),
+      ).map((w) => w.index),
+    ).toEqual([0, 1, 6, 7]);
+  });
+
+  it('counts a partial window whole and leaves windows without plan frames out', () => {
+    expect(windowPlan([{ start: 0, end: 101 }], windows).map((w) => w.index)).toEqual([0, 1]);
+    expect(windowPlan([{ start: 100, end: 100 }], windows)).toEqual([]);
+    expect(windowPlan([], windows)).toEqual([]);
+  });
+});
