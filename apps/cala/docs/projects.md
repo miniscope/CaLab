@@ -27,6 +27,14 @@ or **Change settings and run again** return to the setup page with the settings
 kept. When the recording or stream cannot be opened, the setup page says why
 and no run is left going.
 
+Run is held, with the reason beside it, while the setup cannot start. A
+recording whose files record no frame rate (no usable `timeStamps.csv` or
+`metaData.json`) holds it ("Set the frame rate: the files don't record it")
+until the frame rate override (`time.fps_override`, shown beside the Frame rate
+tile) is set, on the setup page, in a loaded config file or in the session's
+own settings. A live stream is not held for it: its source reports the rate
+when it connects (the override is offered for one that reports none).
+
 The project files are app-neutral: `@calab/project` (`packages/project`) owns
 their schemas, reading, refusal, the index and the plan, so a later CaDecon,
 CaBaNA or behaviour run writes into the same tree. Code on the cala side:

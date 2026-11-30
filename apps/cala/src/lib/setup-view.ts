@@ -40,6 +40,15 @@ export interface RunScope {
   widths: number[];
 }
 
+/** The rows a Run pressed now would read: all (one session), or each plan step's (undefined: not a row). */
+function scopeRows(
+  rows: readonly SetupRow[],
+  plan: readonly { streams: readonly string[] }[] | null,
+): (SetupRow | undefined)[] {
+  const byRef = new Map(rows.map((r) => [r.stream, r]));
+  return plan === null ? [...rows] : plan.flatMap((g) => g.streams.map((s) => byRef.get(s)));
+}
+
 /**
  * The scope of a Run: `plan` null is a project of one session (its only row); else the plan's
  * steps, each with its stream refs.
@@ -48,9 +57,7 @@ export function runScope(
   rows: readonly SetupRow[],
   plan: readonly { streams: readonly string[] }[] | null,
 ): RunScope {
-  const byRef = new Map(rows.map((r) => [r.stream, r]));
-  const picked =
-    plan === null ? [...rows] : plan.flatMap((g) => g.streams.map((s) => byRef.get(s)));
+  const picked = scopeRows(rows, plan);
   let frames: number | null = 0;
   let seconds: number | null = 0;
   const widths = new Set<number>();
@@ -158,15 +165,25 @@ export interface RunHoldInput {
   layerIssue: (width: number) => { message: string; pointer: string } | null;
   /** Fields holding text that is not a valid value: pointer to `Title: message`. */
   invalid: Readonly<Record<string, string>>;
+  /** A frame rate override applies to the run of stream `ref` (`FPS_OVERRIDE_POINTER`). */
+  fpsOverridden: (ref: string) => boolean;
 }
+
+/** The field that gives a recording without a frame rate one. */
+export const FPS_OVERRIDE_POINTER = '/time/fps_override';
+
+/** Why Run is held when a recording in the run has no frame rate and no override is set. */
+export const FPS_MISSING = "Set the frame rate: the files don't record it";
 
 /** The field a footprint out of range is changed at. */
 export const FOOTPRINT_POINTER = '/scales/footprint_spread';
 
 /**
  * Why Run cannot start now, or null when it can. In order: still reading, nothing to run, the
- * plan's errors, a footprint out of range or another request the engine would refuse
- * (`layerIssue`) on any frame width in the run, a field with invalid text. A live stream has no frames to check before Run, so it is held only by its fields.
+ * plan's errors, a recording in the run without a frame rate and without an override, a
+ * footprint out of range or another request the engine would refuse (`layerIssue`) on any frame
+ * width in the run, a field with invalid text. A live stream has no frames to check before Run
+ * (its source reports its rate when it connects), so it is held only by its fields.
  */
 export function runHold(i: RunHoldInput): RunHold | null {
   if (i.starting) return { kind: 'wait', message: 'Opening…' };
@@ -182,6 +199,19 @@ export function runHold(i: RunHoldInput): RunHold | null {
     if (bad?.error) return { kind: 'blocked', message: bad.error };
   }
   const scope = runScope(i.rows, i.plan);
+  const unrated = scopeRows(i.rows, i.plan).find(
+    (r): r is SetupRow =>
+      r !== undefined &&
+      r.info !== null &&
+      !(r.info.fps && r.info.fps > 0) &&
+      !i.fpsOverridden(r.stream),
+  );
+  if (unrated)
+    return {
+      kind: 'blocked',
+      message: i.rows.length > 1 ? `${FPS_MISSING} (${unrated.stream})` : FPS_MISSING,
+      pointer: FPS_OVERRIDE_POINTER,
+    };
   for (const w of scope.widths.length > 0 ? scope.widths : [0]) {
     const issue = i.footprintIssue(w);
     if (issue)

@@ -263,8 +263,9 @@ describe("the app's params resolved", () => {
   });
 
   it('a recording without a frame rate does not resolve until the override is set', () => {
+    // Its error is a sentence naming the field, not the wasm's JSON.
     expect(() => resolveRunParams({}, { fps: null, width: 32, height: 32 })).toThrow(
-      /\/time\/fps_override/,
+      /^The recording has no frame rate .*\(\/time\/fps_override\)\.$/,
     );
     const json = resolveRunParams(
       { time: { fps_override: 30 } },

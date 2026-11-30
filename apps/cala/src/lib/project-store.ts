@@ -8,7 +8,7 @@
  * `ProjectWriter` keeps the files in line as each run file is written.
  */
 import { createEffect, createSignal, on, untrack } from 'solid-js';
-import { checkLayer, deleteAt, layerEntries, mergeLayer } from '@calab/core';
+import { checkLayer, deleteAt, getAt, layerEntries, mergeLayer } from '@calab/core';
 import {
   addSteps,
   afterStep,
@@ -1236,6 +1236,12 @@ export function createProjectStore(deps: ProjectDeps) {
       const p = project();
       const own = p ? streamOf(p, ref)?.overrides?.[CALA_APP] : undefined;
       return typeof own === 'object' && own !== null && Object.keys(own).length > 0;
+    },
+    /** The value at `pointer` of stream `ref`'s own cala settings (undefined: not set there). */
+    ownParam: (ref: string, pointer: string): unknown => {
+      const p = project();
+      const own = knownLayer(p ? streamOf(p, ref)?.overrides?.[CALA_APP] : undefined);
+      return own ? getAt(own, pointer) : undefined;
     },
     /** The project file came from browser storage at this open. */
     fromDraft,

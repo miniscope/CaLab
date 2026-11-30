@@ -34,8 +34,7 @@ import {
 } from '../params/presets.ts';
 import { schemaDefaults } from '../params/schema.ts';
 import { migrateParams as wasmMigrateParams } from '../lib/cala-wasm.ts';
-import { resolveRunParams } from '../lib/params-handle.ts';
-import { errMsg } from '../lib/errors.ts';
+import { ParamsRefusedError, resolveRunParams } from '../lib/params-handle.ts';
 import { runParams, runParamsLayer, type ParamsLayer } from '../lib/run-params.ts';
 import { extractAfterDiscover, setExtractAfterDiscover } from '../lib/run-stages.ts';
 import { SET_AT_START } from '../lib/sheet-fields.ts';
@@ -589,7 +588,8 @@ describe('params ranges', () => {
       resolveRunParams(layer, { fps: 20, width: 600, height: 600 });
       return null;
     } catch (e) {
-      const [first] = JSON.parse(errMsg(e)) as { pointer: string; message: string }[];
+      if (!(e instanceof ParamsRefusedError)) throw e;
+      const [first] = e.refusals;
       return [first.pointer, first.message];
     }
   };
@@ -936,7 +936,8 @@ describe('layerIssue', () => {
       resolveRunParams(p.requested() as ParamsLayer, { fps: 30, width: 608, height: 608 });
       return [];
     } catch (e) {
-      return (JSON.parse(errMsg(e)) as { pointer: string }[]).map((x) => x.pointer);
+      if (!(e instanceof ParamsRefusedError)) throw e;
+      return e.refusals.map((x) => x.pointer);
     }
   };
 

@@ -172,7 +172,7 @@ export function liveInfo(hello: LiveHello, url: string): FrameSourceInfo {
     warnings:
       hello.fps === null
         ? [
-            'The live source gave no frame rate: set the frame rate override (Advanced settings) before running.',
+            'The live source gave no frame rate: set the frame rate override on the setup page, beside Frame rate, before running.',
           ]
         : [],
     live: { url, ...(hello.name ? { name: hello.name } : {}) },

@@ -426,7 +426,7 @@ async function openRecording(
   }
   if (fps === null) {
     warnings.push(
-      'No frame rate found (no usable timeStamps.csv or metaData.json): set the frame rate override (Advanced settings) before running; every duration is converted at it.',
+      'No frame rate found (no usable timeStamps.csv or metaData.json): the run takes the frame rate override, set on the setup page beside Frame rate; every duration is converted at it.',
     );
   }
   for (const a of avis) {

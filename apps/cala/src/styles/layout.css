@@ -2603,6 +2603,20 @@
   font-size: var(--font-size-title);
 }
 
+/* The frame rate override beside the Frame rate tile; marked while a recording needs it. */
+.cala-setup__fps-override {
+  border-left: 3px solid var(--border-subtle);
+  padding-left: var(--space-2);
+  min-width: 0;
+}
+
+.cala-setup__fps-override--needed {
+  border-left-color: var(--error);
+  background: var(--error-bg);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+}
+
 .cala-setup__share {
   display: flex;
   flex-direction: column;

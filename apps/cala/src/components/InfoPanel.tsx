@@ -11,7 +11,7 @@ const FPS_SOURCE_LABEL = {
 
 function fpsText(info: FrameSourceInfo): string {
   return info.fps === null
-    ? 'unknown: set the frame rate override before running'
+    ? 'not in the files: the run takes the frame rate override'
     : `${info.fps.toFixed(2)} Hz from ${FPS_SOURCE_LABEL[info.fpsSource]}`;
 }
 
