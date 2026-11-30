@@ -294,6 +294,17 @@ describe('App', () => {
     // The seed slot holds the seed picker; the crop slot is still empty.
     expect(root.querySelector<HTMLElement>('[data-testid="prerun-slot-seed"]')?.hidden).toBe(false);
     expect(root.querySelector('[data-testid="seed-picker"]')).not.toBeNull();
+    // The picker sits in a settings card (Stages: it sets the cells Discover starts with), not
+    // loose below them.
+    expect(
+      root.querySelector('[data-testid="prerun-slot-seed"]')?.closest('.settings-section'),
+    ).not.toBeNull();
+    // Without folder access past runs are in downloaded zips: the picker says why none is listed.
+    expect(root.querySelector('[data-testid="seed-unlisted"]')?.textContent).toContain('zip');
+    // A phone-width scroll cue sits with the sessions table (CSS shows it only where it is cut).
+    expect(root.querySelector('[data-testid="project-scroll-hint"]')?.textContent).toContain(
+      'sideways',
+    );
     expect(root.querySelector<HTMLElement>('[data-testid="prerun-slot-crop"]')?.hidden).toBe(true);
     // Repeatable sits under Speed, off by default (the schema's default), with its note.
     const repeatable = root.querySelector<HTMLInputElement>('[data-testid="repeatable-toggle"]');
