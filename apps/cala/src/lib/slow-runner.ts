@@ -200,6 +200,13 @@ export interface SlowLoopLike {
     ids: Float64Array,
   ): boolean;
   markAllDue(): void;
+  /** Tiles due for a visit and not in flight (0: `takeJob` has nothing left to choose from). */
+  dueTiles(): number;
+  /**
+   * Keep published library `version` for `observeWindow` however many are published after it,
+   * until another is held (0: none). False, holding none, when it is no longer kept.
+   */
+  holdLibrary(version: number): boolean;
   /**
    * The Final settle's window engine: one factor window (`factors`, its file bytes) solved with
    * library `version`, `traces` (`frames x cells`) and `background` frame-major, into the footprint
@@ -342,6 +349,8 @@ export interface LookbackReq {
   skip?: Uint8Array;
   /** `end` under the window engine: the factor window asked for (`items` is then empty). */
   window?: SettleWindow;
+  /** `end` under the window engine: the library version sent with it (0: none published yet). */
+  libVersion?: number;
 }
 
 /** A look-back answer's busy ms (its `serve` time less the waits for Discover's rows). */
@@ -413,6 +422,9 @@ export class SlowRunner {
   private settleRate = 0;
   private jobs = 0;
   private visitMsSum = 0;
+  /** `?debug` (`busyDetail`): when the visit slots busy last changed in the Final settle, and how many were. */
+  private busyAt = 0;
+  private busyN = 0;
   private visitMsN = 0;
   private visitMs = 0;
   /** Wall time this worker spent handing out and applying visits, ms. */
@@ -1114,6 +1126,7 @@ export class SlowRunner {
       if (this.bar.arrive('visit', i, msg)) return;
       if (this.finalSettle.visitArrived(i, msg)) return;
       this.busy[i] = false;
+      this.busyDetail();
       this.applyVisit(i, msg);
       // (A visit handed out before a repeatable run's barrier began: nothing more on arrival.)
       if (this.barrierOn) return;
@@ -1165,7 +1178,10 @@ export class SlowRunner {
     this.visitMsN++;
     const w = i % this.visits.length;
     this.visitBusy[w] = (this.visitBusy[w] ?? 0) + msg.ms;
-    if (this.jobSettle[i]) this.settleVisitBusy[w] = (this.settleVisitBusy[w] ?? 0) + msg.ms;
+    if (this.jobSettle[i]) {
+      this.settleVisitBusy[w] = (this.settleVisitBusy[w] ?? 0) + msg.ms;
+      if (this.dt) this.visitDetail('ms', msg.ms);
+    }
   }
 
   private fail(err: unknown): void {
@@ -1375,6 +1391,7 @@ export class SlowRunner {
         }
         this.busy[i] = true;
         this.jobSettle[i] = settling;
+        if (settling && this.dt) this.visitDetail('bytes', bytes.byteLength);
         if (this.barrierOn) this.bar.issue('visit', i, this.batchEnd);
         handed++;
         const tp = this.now();
@@ -1385,8 +1402,37 @@ export class SlowRunner {
         this.dt?.add('visit.post', this.now() - tp);
         this.jobOwnerMs += this.now() - t0;
       }
+      if (handed > 0) this.busyDetail();
       return handed;
     });
+  }
+
+  /**
+   * `?debug`: a Final settle visit's `what` (`bytes` handed out, `ms` of its worker), summed in
+   * `end.visit.<what>`, and under the window engine also per window (`end.w<k>.<what>`).
+   */
+  private visitDetail(what: 'bytes' | 'ms', v: number): void {
+    const dt = this.dt;
+    if (!dt) return;
+    dt.add(`end.visit.${what}`, v);
+    dt.add(`end.visit.${what}#`, 1);
+    const k = this.finalSettle.windowAt();
+    if (k !== null) {
+      dt.add(`end.w${k}.${what}`, v);
+      dt.add(`end.w${k}.${what}#`, 1);
+    }
+  }
+
+  /**
+   * `?debug`: in the Final settle, the time spent with each number of visit slots busy
+   * (`end.busy<n>`, ms), counted up to now and from now with the current number.
+   */
+  private busyDetail(): void {
+    if (!this.dt || !this.finalSettle.state) return;
+    const now = this.now();
+    if (this.busyAt > 0) this.dt.add(`end.busy${this.busyN}`, now - this.busyAt);
+    this.busyAt = now;
+    this.busyN = this.busy.filter((b) => b).length;
   }
 
   // ---- look-back ----
@@ -1498,16 +1544,33 @@ export class SlowRunner {
   }
 
   /**
-   * The Final settle's window engine: factor window `w` to look-back worker `port`, answered by
-   * one `window` (or `error`); waited for as any request out (`awaitAnswer`).
+   * The Final settle's window engine: factor window `w` to look-back worker `port` with the
+   * library published last (a copy; none before the first publish), whose version the slow loop
+   * holds until the next window goes out; answered by one `window` (or `error`); waited for as
+   * any request out (`awaitAnswer`).
    */
   private sendWindow(port: number, w: SettleWindow): void {
+    const loop = this.loop!;
+    let library: { version: number; bytes: Uint8Array } | null = null;
+    const lib = loop.publishedLibrary();
+    if (lib)
+      try {
+        library = { version: lib.version, bytes: lib.toBytes() };
+      } finally {
+        lib.free();
+      }
+    const libVersion = library?.version ?? 0;
+    if (!loop.holdLibrary(libVersion))
+      throw new Error(`settle: library ${libVersion} is no longer kept for window ${w.start}`);
     const id = this.lbNextId++;
-    const req: LookbackReq = { id, port, kind: 'end', items: [], window: w };
-    this.det?.row('req', this.detAt, id, port, 'window', w.frames, w.start, -1, -1);
+    const req: LookbackReq = { id, port, kind: 'end', items: [], window: w, libVersion };
+    this.det?.row('req', this.detAt, id, port, 'window', w.frames, w.start, libVersion, -1);
     const window = { index: w.index, start: w.start, frames: w.frames };
     this.clock.span('end', () =>
-      this.lbPorts[port]!.postMessage({ type: 'window', session: this.session, id, window }),
+      this.lbPorts[port]!.postMessage(
+        { type: 'window', session: this.session, id, window, library },
+        library ? [library.bytes.buffer as ArrayBuffer] : [],
+      ),
     );
     this.awaitAnswer(req);
   }

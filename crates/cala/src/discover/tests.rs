@@ -4389,3 +4389,24 @@ fn observe_window_matches_the_frame_path() {
     }
     assert!(replayed > 0);
 }
+
+/// `due_tiles` counts the tiles `take_job` chooses from: every tile once all
+/// are made due, one fewer per job in flight, none once each was taken.
+#[test]
+fn due_tiles_counts_the_tiles_take_job_chooses_from() {
+    let seed = vec![blob(0, 30.0, 30.0)];
+    let (mut s, _) = start(config(), &seed);
+    s.mark_all_due();
+    let n = s.due_tiles();
+    assert!(n > 1, "{n}");
+    s.take_job().expect("a due tile");
+    assert_eq!(s.due_tiles(), n - 1);
+    let mut taken = 1;
+    while s.take_job().is_some() {
+        taken += 1;
+    }
+    // Every due tile was either taken or passed over as an idle visit, or is blocked by a job
+    // in flight (its zone overlaps one).
+    assert!(taken <= n);
+    assert!(s.due_tiles() <= n - taken);
+}

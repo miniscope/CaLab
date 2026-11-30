@@ -51,6 +51,8 @@ pub struct JsSlowLoop {
     inner: SlowLoop,
     /// Version 0 (empty) and the most recent published versions.
     libs: Vec<Arc<Library>>,
+    /// A published version kept in `libs` however many are published after it (`holdLibrary`).
+    held_version: Option<u64>,
     traces: FrameTraces,
     /// Held-out decision per stream frame (`observe` with `stream`).
     held: HeldOutRecord,
@@ -726,6 +728,13 @@ impl JsSlowLoop {
         self.inner.mark_all_due();
     }
 
+    /// Tiles due for a visit and not in flight (`SlowLoop::due_tiles`): 0
+    /// when `takeJob` has nothing left to choose from.
+    #[wasm_bindgen(js_name = dueTiles)]
+    pub fn due_tiles(&self) -> u32 {
+        self.inner.due_tiles() as u32
+    }
+
     /// `[requested, pushed, heldOut, dropped, births, inNeed, recordBytes]`:
     /// look-back frames handed out, observed, held out, dropped (library
     /// version gone), births noted, cells still in need, held-out record
@@ -766,6 +775,24 @@ impl JsSlowLoop {
         self.inner
             .library()
             .map(|l| JsTraceLibrary::from_arc(l.clone()))
+    }
+
+    /// Keep published library `version` for `observeWindow` however many
+    /// libraries are published after it, until another version is held
+    /// (0: hold none). The window engine of the Final settle holds the
+    /// version a window request out is solved with. Returns false, holding
+    /// none, when the version is no longer kept.
+    #[wasm_bindgen(js_name = holdLibrary)]
+    pub fn hold_library(&mut self, version: f64) -> bool {
+        self.held_version = None;
+        if version == 0.0 {
+            return true;
+        }
+        let Some(lib) = self.lib(version) else {
+            return false;
+        };
+        self.held_version = Some(lib.version());
+        true
     }
 
     /// Publish any accepted edits now (end of the recording).
@@ -1077,6 +1104,7 @@ impl JsSlowLoop {
         JsSlowLoop {
             inner,
             libs: vec![start],
+            held_version: None,
             traces: FrameTraces::default(),
             held: HeldOutRecord::default(),
             lookback: None,
@@ -1156,13 +1184,74 @@ impl JsSlowLoop {
     }
 
     fn keep(&mut self, lib: Arc<Library>) -> JsTraceLibrary {
-        if !self.libs.iter().any(|l| l.version() == lib.version()) {
-            self.libs.push(lib.clone());
-            // Keep version 0 and the newest ones.
-            while self.libs.len() > KEEP_VERSIONS + 1 {
-                self.libs.remove(1);
-            }
-        }
+        keep_version(&mut self.libs, &lib, self.held_version);
         JsTraceLibrary::from_arc(lib)
+    }
+}
+
+/// Add `lib` to `libs` (its first entry is version 0) unless its version is
+/// there, then drop the oldest entries but the first and `held` until at
+/// most `KEEP_VERSIONS` others are left besides `held`.
+fn keep_version(libs: &mut Vec<Arc<Library>>, lib: &Arc<Library>, held: Option<u64>) {
+    if libs.iter().any(|l| l.version() == lib.version()) {
+        return;
+    }
+    libs.push(lib.clone());
+    let held_in = held.is_some_and(|v| libs[1..].iter().any(|l| l.version() == v));
+    while libs.len() > KEEP_VERSIONS + 1 + usize::from(held_in) {
+        let Some(k) = (1..libs.len()).find(|&k| Some(libs[k].version()) != held) else {
+            break;
+        };
+        libs.remove(k);
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+    use crate::trace::IdentityFilter;
+
+    fn lib(v: u64) -> Arc<Library> {
+        let dims = Dims::new(4, 4).unwrap();
+        Arc::new(
+            LibraryBuilder::new(dims)
+                .version(v)
+                .build(&mut IdentityFilter(dims))
+                .unwrap(),
+        )
+    }
+
+    fn versions(libs: &[Arc<Library>]) -> Vec<u64> {
+        libs.iter().map(|l| l.version()).collect()
+    }
+
+    #[test]
+    fn a_held_version_outlives_the_newest_ones() {
+        let mut libs = vec![lib(0)];
+        for v in 1..=3 {
+            keep_version(&mut libs, &lib(v), None);
+        }
+        for v in 4..=20 {
+            keep_version(&mut libs, &lib(v), Some(2));
+        }
+        let mut want = vec![0, 2];
+        want.extend(20 - KEEP_VERSIONS as u64 + 1..=20);
+        assert_eq!(versions(&libs), want);
+        // Released: it goes as the oldest.
+        keep_version(&mut libs, &lib(21), None);
+        let mut want = vec![0];
+        want.extend(21 - KEEP_VERSIONS as u64 + 1..=21);
+        assert_eq!(versions(&libs), want);
+    }
+
+    #[test]
+    fn a_held_version_already_gone_keeps_the_plain_count() {
+        let mut libs = vec![lib(0)];
+        for v in 1..=20 {
+            keep_version(&mut libs, &lib(v), Some(99));
+        }
+        assert_eq!(libs.len(), KEEP_VERSIONS + 1);
+        keep_version(&mut libs, &lib(20), Some(99));
+        assert_eq!(libs.len(), KEEP_VERSIONS + 1);
     }
 }

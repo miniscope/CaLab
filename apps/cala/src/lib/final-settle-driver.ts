@@ -47,20 +47,28 @@
  *
  * The window engine (`settle.on_factors.engine` `window`; a settle on factors only, else the
  * settle feeds frames) steps one factor window at a time instead (`windowPump`): look-back worker
- * 0 solves every frame of the window with the newest library and sends the window back
- * (`sendWindow`); the slow loop takes it whole (`observeWindow`), every tile is made due
- * (`markAllDue`), the visits its frames earned are handed out and every one is back (every tile
- * is made due again while its credit is left), and the library is published (as a checkpoint
- * when one is due) before the next window is asked for. Worker 0 solves a window as Extract on
- * factors does (by projection, or on rebuilt frames where a pixel without data lies under the
- * library), with the library cropped to leave out the pixels without data in any window
+ * 0 solves every frame of a window and sends it back (`sendWindow`); the slow loop takes it whole
+ * (`observeWindow`), every tile is made due (`markAllDue`), the visits its frames earned are
+ * handed out and every one is back, and the library is published (as a checkpoint when one is
+ * due) before the next window is taken up. Worker 0 solves a window as Extract on factors does
+ * (by projection, or on rebuilt frames where a pixel without data lies under the library), with
+ * the library cropped to leave out the pixels without data in any window
  * (`FactorReader.serveWindow`).
+ *
+ * The windows are pipelined: as window k is taken up, window k+1 goes out with the library
+ * published last, which is the one published after window k-1's visits (Discover's last library
+ * for windows 0 and 1), so worker 0 solves window k+1 while window k is observed and visited. The
+ * request carries that library and the slow loop holds its version (`holdLibrary`) until the
+ * window is observed, so which library solves which window is fixed by the plan, never by timing.
+ * An answer that comes while the window before is still paying waits for it (`WindowSettle.ready`).
+ *
  * Under `Settle.bar` the visits go out in rounds: each handed out with every visit slot free,
- * then applied in hand-out order once all of it is back; otherwise each result is applied as it
- * comes and the next visit handed out at once. With one window out at a time, each solved with
- * the library published after the window before, and the rounds, a repeatable run's slow-loop
- * calls depend neither on timing nor on the number of look-back workers (a round's size follows
- * the visit slots, so as in the frame engine they are the same for the same visit workers).
+ * then applied in hand-out order once all of it is back. Otherwise each result is applied as it
+ * comes and the free slot gets the next visit at once; when no tile is left due and credit is
+ * left, every tile is made due again without waiting for the visits out (`windowVisitsLive`).
+ * With the library rule above and the rounds, a repeatable run's slow-loop calls depend neither
+ * on timing nor on the number of look-back workers (a round's size follows the visit slots, so as
+ * in the frame engine they are the same for the same visit workers).
  */
 import { runParams } from './run-params.ts';
 import type {
@@ -213,14 +221,18 @@ export interface WindowSettle {
   windows: readonly SettleWindow[];
   next: number;
   /**
-   * The window observed last is paying its visits (`windowVisits`); its library is published
-   * and the next window asked for once they are all back.
+   * The window taken up last is paying its visits (`windowVisits`); its library is published
+   * and the next window's answer taken up once they are all back.
    */
   paying: boolean;
   /** Without a visit rate: this window's one round was handed out. */
   rounded: boolean;
   /** Windows observed, by the route of their trace solve. */
   routes: SettleWindows;
+  /** Windows taken up so far (the one paying is the last of them). */
+  taken: number;
+  /** The next window's answer, come while the window before is still paying (null: none). */
+  ready: { msg: Extract<LookbackToSlow, { type: 'window' }>; req: LookbackReq } | null;
 }
 
 /** A settle answer observed in pieces (`Settle.answers`). */
@@ -321,7 +333,11 @@ export class FinalSettleDriver {
     // The window engine on factors only (a `?factors=file` run that reads the file feeds frames).
     const windows =
       engine?.on_factors_engine === 'window' && this.r.factorLive && this.r.factorWindows
-        ? windowPlan(plan, this.r.factorWindows)
+        ? windowPlan(
+            this.r.factorWindows.filter((w) => w.start < recording),
+            engine.final_max_frames,
+            init?.settleFraction ?? 1,
+          )
         : null;
     const feed = new SettleFeed(
       windows ? windows.map((w) => ({ start: w.start, end: w.start + w.frames })) : plan,
@@ -365,6 +381,8 @@ export class FinalSettleDriver {
             paying: false,
             rounded: false,
             routes: { projected: 0, rebuilt: 0, cropPx: 0 },
+            taken: 0,
+            ready: null,
           }
         : null,
     };
@@ -517,30 +535,40 @@ export class FinalSettleDriver {
   }
 
   /**
-   * The window engine's sweep, one step: the window observed last pays its visits
-   * (`windowVisits`), then its library is published (a checkpoint when one is due) and the next
-   * window goes to look-back worker 0. True once every window is fed (or look-back failed) and
-   * nothing is out.
+   * The window engine's sweep: the window taken up last pays its visits (`windowVisits`), then
+   * its library is published (a checkpoint when one is due) and the next window's answer, if in,
+   * is taken up. The first window goes out here; each later one as the window before it is taken
+   * up. True once every window is fed (or look-back failed) and nothing is out or waiting.
    */
   private windowPump(loop: SlowLoopLike, d: Settle, w: WindowSettle): boolean {
-    if (w.paying) {
-      if (!this.windowVisits(d, w)) return false;
-      w.paying = false;
-      this.windowPublish(loop, d);
+    for (;;) {
+      if (w.paying) {
+        if (!this.windowVisits(d, w)) return false;
+        w.paying = false;
+        this.windowPublish(loop, d);
+      }
+      if (w.ready) {
+        const { msg, req } = w.ready;
+        w.ready = null;
+        this.windowTakeUp(loop, d, w, msg, req);
+        continue;
+      }
+      if (this.finalSettleOut()) return false;
+      if (this.windowFailed() || w.next >= w.windows.length) return true;
+      this.r.sendWindow(0, w.windows[w.next++]);
+      return false;
     }
-    if (this.finalSettleOut()) return false;
-    const failed = this.r.lbError !== undefined || !this.r.lbPort;
-    if (failed || w.next >= w.windows.length) return true;
-    this.r.sendWindow(0, w.windows[w.next++]);
-    return false;
+  }
+
+  /** Look-back failed: no further window goes out. */
+  private windowFailed(): boolean {
+    return this.r.lbError !== undefined || !this.r.lbPort;
   }
 
   /**
-   * A window answer (`LookbackToSlow` `window`) to `req`: the window into the slow loop whole
-   * (`observeWindow`; version 0, nothing solved, is fed but not observed), every tile made due,
-   * and its frames' visit credit opened (`windowVisits` hands it out; without visit workers, the
-   * same budget per frame as the frame engine's `step`). After a Stop it is ignored. The caller
-   * pumps the settle next.
+   * A window answer (`LookbackToSlow` `window`) to `req`: taken up now, or held while the window
+   * before is still paying (`windowPump` takes it up once that one is published). After a Stop it
+   * is ignored. The caller pumps the settle next.
    */
   windowAnswer(
     loop: SlowLoopLike,
@@ -555,6 +583,35 @@ export class FinalSettleDriver {
       throw new Error(
         `settle: window ${msg.start}+${msg.count} for a request of ${asked.start}+${asked.frames}`,
       );
+    if (msg.version !== (req.libVersion ?? 0))
+      throw new Error(
+        `settle: window ${msg.start} solved with library ${msg.version}, sent with ${req.libVersion ?? 0}`,
+      );
+    if (w.paying || w.ready) {
+      if (w.ready) throw new Error('settle: a second window answer while one waits');
+      w.ready = { msg, req };
+      return;
+    }
+    this.windowTakeUp(loop, d, w, msg, req);
+  }
+
+  /**
+   * Take up window answer `msg`: the next window goes out first (`sendWindow`, with the library
+   * published last), then this one goes into the slow loop whole (`observeWindow`; version 0,
+   * nothing solved, is fed but not observed), every tile is made due, and its frames' visit
+   * credit is opened (`windowVisits` hands it out; without visit workers, the same budget per
+   * frame as the frame engine's `step`).
+   */
+  private windowTakeUp(
+    loop: SlowLoopLike,
+    d: Settle,
+    w: WindowSettle,
+    msg: Extract<LookbackToSlow, { type: 'window' }>,
+    req: LookbackReq,
+  ): void {
+    w.taken++;
+    if (!this.windowFailed() && w.next < w.windows.length && !this.finalSettleOut())
+      this.r.tm('end.sendWindow', () => this.r.sendWindow(0, w.windows[w.next++]));
     d.served.add(req.port);
     if (d.ordered) this.r.detAnswer(req, msg);
     let fit = 0;
@@ -577,7 +634,8 @@ export class FinalSettleDriver {
     loop.markAllDue();
     if (this.r.parallel) {
       this.r.housekeep();
-      this.windowRound(d, w);
+      if (!d.bar && this.settleMetered(d)) this.windowVisitsLive(d);
+      else this.windowRound(d, w);
     } else if (fit > 0) {
       const lib = loop.step(this.r.init!.budget * msg.count);
       if (lib) this.r.publish(lib);
@@ -598,11 +656,38 @@ export class FinalSettleDriver {
    */
   private windowVisits(d: Settle, w: WindowSettle): boolean {
     if (!this.r.parallel || d.stop) return true;
+    if (!d.bar && this.settleMetered(d)) return this.windowVisitsLive(d);
     if (d.bar ? !this.drained(d) : this.r.busy.some((b) => b)) return false;
     if (this.windowRound(d, w) > 0) return false;
     if (!this.settleMetered(d) || this.settleOwed(d) <= 0) return true;
     this.r.loop?.markAllDue();
     if (this.windowRound(d, w) > 0) return false;
+    d.v.unpaid += Math.max(0, this.settleOwed(d));
+    return true;
+  }
+
+  /**
+   * `windowVisits` with a visit rate, results applied as they come (no `Settle.bar`): every free
+   * slot gets a visit while credit is left; when no tile is left due (`dueTiles`), every tile is
+   * made due again at once, not after the visits out are back, so the slots do not drain between
+   * sweeps. True once the credit is spent and every visit is back; credit that finds nothing to
+   * visit with every tile due and nothing out expires (`SettleVisits.unpaid`).
+   */
+  private windowVisitsLive(d: Settle): boolean {
+    const loop = this.r.loop!;
+    const idle = () => this.r.busy.some((b) => !b);
+    this.settleDispatch(d);
+    if (this.settleOwed(d) > 0 && idle()) {
+      if (loop.dueTiles() === 0) {
+        loop.markAllDue();
+        this.settleDispatch(d);
+      }
+      // Why a free slot stays free with credit left (`?debug`): nothing due, or every due tile
+      // blocked by a visit out (or passed over as idle).
+      if (this.r.dt && this.settleOwed(d) > 0 && idle())
+        this.r.dt.add(loop.dueTiles() > 0 ? 'end.take.blocked' : 'end.take.none', 1);
+    }
+    if (this.r.busy.some((b) => b)) return false;
     d.v.unpaid += Math.max(0, this.settleOwed(d));
     return true;
   }
@@ -980,9 +1065,16 @@ export class FinalSettleDriver {
     }
   }
 
+  /** The window engine's window whose visits are out (its index in the plan; null: none). */
+  windowAt(): number | null {
+    const w = this.state?.win;
+    return w && w.taken > 0 ? w.taken - 1 : null;
+  }
+
   private finishFinalSettle(): void {
     const d = this.state;
     if (d) this.r.settleStatus = this.r.settleView(d, true);
+    if (d?.win) this.r.loop?.holdLibrary(0);
     // Every visit is back and applied (`drained`): one slot per worker again.
     if (d?.bar) this.r.setVisitDepth(1);
     this.state = null;

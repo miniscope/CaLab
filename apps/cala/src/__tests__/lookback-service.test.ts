@@ -322,13 +322,12 @@ function fakeFactorServer(tag: string) {
         timing: { readMs: 0, preprocessMs: 0, solveMs: 0, otherMs: 0, waitMs: 0 },
       };
     },
-    async serveWindow(w) {
+    async serveWindow(w, library) {
       await later();
-      if (pending > version) version = pending;
-      pending = 0;
-      served.push({ tag: `${tag}:window`, frames: [w.start], version });
+      const v = library?.version ?? 0;
+      served.push({ tag: `${tag}:window`, frames: [w.start], version: v });
       return {
-        version,
+        version: v,
         start: w.start,
         count: w.frames,
         cells: 1,
@@ -455,16 +454,19 @@ describe('LookbackService on factors', () => {
       session: 1,
       id: 50,
       window: { index: 0, start: 0, frames: 8 },
+      library: null,
     });
     await settle();
     expect(t.toSlow.map((m) => [m.id, m.type])).toEqual([[50, 'error']]);
     t.s.handleSlow({ type: 'factors', session: 1, factors: SRC });
-    t.s.handleSlow({ type: 'library', session: 1, version: 6, bytes: new Uint8Array(0) });
+    t.s.handleSlow({ type: 'library', session: 1, version: 7, bytes: new Uint8Array(0) });
+    // Solved with the request's own library, not the newest that came on its own.
     t.s.handleSlow({
       type: 'window',
       session: 1,
       id: 51,
       window: { index: 2, start: 16, frames: 8 },
+      library: { version: 6, bytes: new Uint8Array(0) },
     });
     await settle();
     const m = t.toSlow.at(-1)!;
@@ -481,6 +483,7 @@ describe('LookbackService on factors', () => {
       session: 0,
       id: 52,
       window: { index: 0, start: 0, frames: 8 },
+      library: null,
     });
     expect(t.toSlow.at(-1)).toMatchObject({ type: 'error', id: 52 });
   });

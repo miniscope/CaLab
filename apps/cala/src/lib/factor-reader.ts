@@ -25,8 +25,14 @@ export interface FrameServer {
     out: Float32Array,
     skip?: ArrayLike<number>,
   ): Promise<LookbackSolved>;
-  /** A whole factor window (the Final settle's window engine); absent: the server has no factors. */
-  serveWindow?(window: CompressedWindow): Promise<WindowSolved>;
+  /**
+   * A whole factor window (the Final settle's window engine) solved with `library` (null: nothing
+   * solved); absent: the server has no factors.
+   */
+  serveWindow?(
+    window: CompressedWindow,
+    library: { version: number; bytes: Uint8Array } | null,
+  ): Promise<WindowSolved>;
   dispose(): void;
 }
 
@@ -173,22 +179,29 @@ export class FactorReader implements FrameServer {
   }
 
   /**
-   * Every frame of `window` (one of the run's compressed windows) solved with the newest library
-   * in hand, cold, as Extract on factors solves a window (`solveWindow`): by projection, or on
+   * Every frame of `window` (one of the run's compressed windows) solved with `library` (the
+   * request's own, whatever libraries came on their own), cold, as Extract on factors solves a
+   * window (`solveWindow`): by projection, or on
    * rebuilt frames when a pixel without data lies under the library. The library is first
    * cropped (`SettleCrop`): the pixels without data in any window of the run are left out of the
    * solve, so no window takes the rebuilt route for them; the first window served reads every
    * window's file for that. Reads the file afresh, outside the frame cache, and returns its bytes
    * with the traces and background.
    */
-  async serveWindow(window: CompressedWindow): Promise<WindowSolved> {
+  async serveWindow(
+    window: CompressedWindow,
+    library: { version: number; bytes: Uint8Array } | null,
+  ): Promise<WindowSolved> {
     const t0 = performance.now();
     const w = this.windows.find((x) => x.index === window.index);
     if (!w || w.start !== window.start || w.frames !== window.frames)
       throw new Error(
         `factors: window ${window.index} (${window.start}+${window.frames}) is not a compressed window`,
       );
-    this.applyLibrary();
+    if (library?.version !== this.lib?.version) {
+      this.dropSolvers();
+      this.lib = library;
+    }
     if (this.keep === undefined) await this.takeCrop();
     const factors = await this.readWindow(w);
     this.reads++;
@@ -244,11 +257,15 @@ export class FactorReader implements FrameServer {
     this.dropSolvers();
   }
 
-  /** The pending library becomes the one in hand (its solvers are built on first use). */
+  /**
+   * The pending library becomes the one in hand (its solvers are built on first use), unless the
+   * one in hand is as new (a window request's own library).
+   */
   private applyLibrary(): void {
     const p = this.pending;
     if (!p) return;
     this.pending = null;
+    if (p.version <= (this.lib?.version ?? 0)) return;
     this.dropSolvers();
     this.lib = p;
   }
