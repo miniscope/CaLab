@@ -460,10 +460,13 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
   /** Port `i`'s messages since the answer with the factors, by type. */
   const since = (t: ReturnType<typeof settleOnFactors>, i: number) =>
     t.toLb[i].slice(t.sent[i]).map((m) => m.type);
-  /** One answer per worker in turn, until none is out. */
-  const answerAll = (t: ReturnType<typeof settleOnFactors>) => {
-    for (let k = 0; k < 1000 && [0, 1, 2].some((i) => t.pending(i)); k++)
-      for (const i of [0, 1, 2]) if (t.pending(i)) t.answer(i);
+  /** One answer per worker of `ports` in turn, until none of them has a request out. */
+  const answerAll = (
+    t: Pick<ReturnType<typeof setup>, 'pending' | 'answer'>,
+    ports = [0, 1, 2],
+  ) => {
+    for (let k = 0; k < 1000 && ports.some((i) => t.pending(i)); k++)
+      for (const i of ports) if (t.pending(i)) t.answer(i);
   };
 
   it('every worker in the settle pool switches to the factors before its first settle request, and serves the settle', () => {
@@ -576,11 +579,6 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
       return t;
     };
     type T = ReturnType<typeof repeatableSettle>;
-    /** Answers from workers 0 and 2 until none is out (worker 1 is left out). */
-    const answerRest = (t: T, ports: number[]) => {
-      for (let k = 0; k < 1000 && ports.some((i) => t.pending(i)); k++)
-        for (const i of ports) if (t.pending(i)) t.answer(i);
-    };
 
     it.each([
       {
@@ -609,7 +607,7 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
         t.answer(0);
         expect(t.pending(1)).toBeDefined();
         fail(t);
-        answerRest(t, [0, 2]);
+        answerAll(t, [0, 2]);
         warn.mockRestore();
         expect(t.status().final).toBe(true);
         // Its frames went to the other workers: every frame fed.
@@ -630,7 +628,7 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
       t.answer(2);
       expect(t.pending(0)).toBeDefined();
       t.answer(0, { error: 'gone' });
-      answerRest(t, [1, 2]);
+      answerAll(t, [1, 2]);
       warn.mockRestore();
       expect(t.status().final).toBe(true);
       const settle = t.status().lookback!.settle!;
@@ -664,7 +662,7 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
     t.r.handle({ type: 'end', session: 1 });
     const sent = t.toLb[0].length;
     t.r.factors({ type: 'factors', session: 1, ready: false, reason: 'behind' });
-    answerAll(t as ReturnType<typeof settleOnFactors>);
+    answerAll(t);
     const msgs = t.toLb[0].slice(sent);
     const reqs = msgs.filter((m): m is Req => m.type === 'request');
     expect(reqs.length).toBe(Math.ceil(400 / SETTLE.batch));
@@ -681,7 +679,7 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
     t.live(50);
     t.r.handle({ type: 'end', session: 1 });
     t.r.factors({ type: 'factors', session: 1, ready: false, reason: 'behind' });
-    answerAll(t as ReturnType<typeof settleOnFactors>);
+    answerAll(t);
     expect(t.toLb[1].some((m) => m.type === 'request' || m.type === 'factors')).toBe(false);
     expect(t.status().lookback!.settle).toMatchObject({ source: 'file', done: true, workers: 1 });
   });
