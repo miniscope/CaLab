@@ -11,7 +11,7 @@ import type { ExportInput } from '../lib/export.ts';
 /**
  * The automatic multi-session run, driven by fake stage stores that finish
  * every stage a tick after it starts: which stages it asks for, for each mode
- * (Refine has been removed: every plan is Discover, then Extract.)
+ * (every plan is Discover, then Extract), and the run files it writes.
  */
 const INFO = { frameCount: 100, fps: 20, sessions: undefined } as unknown as FrameSourceInfo;
 
@@ -308,6 +308,20 @@ describe('run files', () => {
     await h.done();
     expect(got).toHaveLength(2);
     expect(got[0]).toMatchObject({ format: 'calab-run', run: { status: 'running' } });
+    // Each copy shows its own session written; a session not yet on disk is not.
+    const paths = (doc: unknown) =>
+      (doc as { results: { status: string; path: string | null }[] }).results.map((x) => [
+        x.status,
+        x.path,
+      ]);
+    expect(paths(got[0])).toEqual([
+      ['written', 's0/cala-export.npz'],
+      ['pending', null],
+    ]);
+    expect(paths(got[1])).toEqual([
+      ['written', 's0/cala-export.npz'],
+      ['written', 's1/cala-export.npz'],
+    ]);
     writeSpy.mockRestore();
     h.dispose();
   });
@@ -398,6 +412,13 @@ describe('run files', () => {
         ['day2/scope', 'failed', null, 'Quota exceeded.'],
       ]);
       expect(last.results.map((x: { cells: number | null }) => x.cells)).toEqual([3, null, null]);
+      // What the Sessions panel shows.
+      expect(h.multi.statusText()).toBe('Stopped: Quota exceeded.');
+      expect(h.multi.records().map((x) => [x.status, x.note ?? null])).toEqual([
+        ['written', null],
+        ['failed', 'Quota exceeded.'],
+        ['failed', 'Quota exceeded.'],
+      ]);
       h.dispose();
     });
 
@@ -415,6 +436,12 @@ describe('run files', () => {
       expect(results(last)).toEqual([['day1/scope', 'failed', null, 'Quota exceeded.']]);
       expect(last.results[0]).toMatchObject({ cells: null, library_version: null, created: null });
       expect(f.texts.has(2)).toBe(false);
+      expect(h.multi.statusText()).toBe('Stopped: Quota exceeded.');
+      expect(h.multi.records().map((x) => [x.status, x.note ?? null])).toEqual([
+        ['written', null],
+        ['failed', 'Quota exceeded.'],
+        ['pending', null],
+      ]);
       h.dispose();
     });
   });

@@ -432,7 +432,9 @@ A live stream with `?factors=0` shows Discover only. Every run then shows the
 **Sessions** block, with where its results go; in a run of several sessions it holds the mode, the run's status, a meter of
 the results written (and, for a project's plan, of its groups), and one row per session
 with its state (written ✓, running, pending, skipped, failed) and, in a Joint run, each
-boundary's health badge.
+boundary's health badge. A session is written only once its file is on disk; when the project's
+files cannot be updated after a run file is written, a red card under the status says so (the run
+goes on).
 
 **Cell tab.** From top to bottom:
 
