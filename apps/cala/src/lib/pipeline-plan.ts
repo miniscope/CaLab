@@ -87,6 +87,12 @@ export interface PipelineStep {
   count: number;
   /** The last step of its phase (the stage is finalized after it). */
   last: boolean;
+  /**
+   * A warm-up phase that ended before this step without a `last` step: a live stream bounded
+   * (`limitPlan`) exactly where that phase's last handed-out step ended. The stage finalizes
+   * that phase on the frames it has before it runs this step. Absent otherwise.
+   */
+  closes?: PipelinePhase;
 }
 
 function positiveInt(name: string, v: number): number {
@@ -165,6 +171,8 @@ export function phaseSpan(plan: PipelinePlan, phase: PipelinePhase): [number, nu
 export class PipelineCursor {
   private phaseIndex = 0;
   private at = 0;
+  /** A step of the current phase was handed out and its `last` step was not. */
+  private open = false;
 
   readonly plan: PipelinePlan;
 
@@ -174,6 +182,7 @@ export class PipelineCursor {
 
   /** The next step, or `null` once every frame has been processed. */
   next(): PipelineStep | null {
+    let closes: PipelinePhase | undefined;
     while (this.phaseIndex < PHASES.length) {
       const phase = PHASES[this.phaseIndex];
       const [total, chunk] = phaseSpan(this.plan, phase);
@@ -185,8 +194,12 @@ export class PipelineCursor {
           if (next !== undefined) count = Math.min(count, next - start);
         }
         this.at += count;
-        return { phase, start, count, last: this.at >= total };
+        const last = this.at >= total;
+        this.open = !last;
+        return { phase, start, count, last, ...(closes ? { closes } : {}) };
       }
+      if (this.open) closes = phase;
+      this.open = false;
       this.phaseIndex++;
       this.at = 0;
     }
@@ -198,10 +211,11 @@ export class PipelineCursor {
    * for its frames first; the plan may be bounded in between, see `limit`).
    */
   peek(): PipelineStep | null {
-    const { phaseIndex, at } = this;
+    const { phaseIndex, at, open } = this;
     const step = this.next();
     this.phaseIndex = phaseIndex;
     this.at = at;
+    this.open = open;
     return step;
   }
 
