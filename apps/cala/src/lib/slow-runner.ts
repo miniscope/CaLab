@@ -224,15 +224,13 @@ export interface SlowLoopLike {
   settleStats(): Float64Array;
   /**
    * Start from a past run's cells (`SeedSource`): `keep` (empty: all), aligned with the mean of
-   * `moving` (whole frames: this run's first frames before the background floor, `seedMoving`),
-   * this run's crop origin; `seedReport` reads the answer.
+   * `moving` (whole frames: this run's first frames before the background floor, `seedMoving`);
+   * `seedReport` reads the answer.
    */
   seedFrom(
     source: SeedSourceLike,
     keep: Uint32Array,
     moving: Float32Array,
-    originY: number,
-    originX: number,
   ): Float64Array | number[];
   /** Publish the cells again at the next commit, edited or not (an Apply run's last library). */
   touch(): void;
@@ -1024,13 +1022,7 @@ export class SlowRunner {
       const px = this.init!.width * this.init!.height;
       // Aligned by the mean of the frames before the background floor, the domain of the
       // source's `fov_mean` (the batch itself is past the floor: a fallback when none came).
-      out = loop.seedFrom(
-        src,
-        w.keep,
-        msg.seedMoving ?? msg.frames.subarray(0, msg.count * px),
-        w.origin[0],
-        w.origin[1],
-      );
+      out = loop.seedFrom(src, w.keep, msg.seedMoving ?? msg.frames.subarray(0, msg.count * px));
     } finally {
       src.free();
     }

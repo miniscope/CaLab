@@ -44,7 +44,6 @@ function seedSource(w: SeedWire): SeedSource {
   );
   if (w.skirt) s.setSkirts(w.skirt.starts, w.skirt.blocks, w.skirt.values, w.skirt.blockPx);
   if (w.reference) s.setReference(w.reference);
-  s.setOrigin(w.sourceOrigin[0], w.sourceOrigin[1]);
   return s;
 }
 // Port messages (frames and visit results alike) are handled one at a time,

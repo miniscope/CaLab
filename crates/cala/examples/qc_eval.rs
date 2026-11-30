@@ -6424,6 +6424,7 @@ fn main() {
                                     dims.height,
                                     dims.width,
                                     sl.fov_mask(),
+                                    &ecfg.session_align,
                                 )
                                 .unwrap();
                                 let _ = writeln!(
@@ -6448,7 +6449,8 @@ fn main() {
                             // The mean before the back half up to this batch, as the app's
                             // fast loop sends it (`seedMoving`).
                             let moving = pipe.seed_pre.take().unwrap().mean().unwrap();
-                            let (report, ids) = place_seed(sl, &src, &moving, seed_apply, t);
+                            let (report, ids) =
+                                place_seed(sl, &src, &moving, &ecfg.session_align, seed_apply, t);
                             print!("seed: {report}");
                             std::fs::write(out_dir.join("seed.tsv"), report).unwrap();
                             std::fs::write(out_dir.join("seed_ids.txt"), ids).unwrap();
@@ -7706,12 +7708,14 @@ fn apply_self_check(
 /// `--seed-from`: place the seed file's cells with the run's first batch, as
 /// the app's slow worker does (`SlowLoop.seedFrom`): `moving` (whole frames;
 /// the mean of the registered frames before the back half up to that batch)
-/// registered onto the file's mean image, the cells moved and added. An Apply run
+/// registered onto the file's mean image with the run's session settings
+/// (`session`), the cells moved and added. An Apply run
 /// freezes the cell set. Returns `seed.tsv` and the kept ids, one per line.
 fn place_seed(
     sl: &mut SlowLoop,
     src: &seed_file::SeedFile,
     moving: &[f32],
+    session: &calab_cala::motion::SessionAlignConfig,
     apply: bool,
     frame: usize,
 ) -> (String, String) {
@@ -7729,7 +7733,7 @@ fn place_seed(
     let fov = sl.fov_mask().to_vec();
     let mean = calab_cala::motion::session::frames_mean(moving, dims.pixels());
     let aligned = (!src.mean.is_empty())
-        .then(|| align(&src.mean, &mean, dims.height, dims.width, &fov).unwrap());
+        .then(|| align(&src.mean, &mean, dims.height, dims.width, &fov, session).unwrap());
     let mut at = Placement::identity(dims);
     if let Some(a) = &aligned {
         at.transform = a.transform;
