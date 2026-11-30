@@ -184,7 +184,9 @@
 //!                      input of tools/cala-diagnostics/history_wholetest.py
 //!   --settle-source S  raw (default) | factors: where the --settle-frames
 //!                      settle gets its frames: re-read and preprocessed, or
-//!                      rebuilt from the --factors-out windows (no raw read)
+//!                      rebuilt from the --factors-out windows (no raw read),
+//!                      in every --settle-observe mode; with --branch-after
+//!                      drain every branch reads the one dump
 //!   --factors-tiling T plain (default) | offset: how --factors-out cuts the
 //!                      frame (the dump is complete when Discover ends)
 //!   --extract-factors DIR  Extract on factors, as the app runs it on a
@@ -1053,6 +1055,9 @@ struct LookBack {
     settle: SettleCfg,
     /// The settle feeds frames through the ordinary `observe`.
     full_observe: bool,
+    /// A settle is running: its frames come from `settle_src` when set,
+    /// whatever `full_observe` is.
+    settling: bool,
     /// `--settle-source factors`: the settle's frames come from Discover's
     /// factor windows instead of the recording.
     settle_src: Option<FactorFrames>,
@@ -1174,6 +1179,7 @@ impl LookBack {
             settle_all: 0,
             settle: SettleCfg::default(),
             full_observe: false,
+            settling: false,
             settle_src: None,
             settle_raw: 0,
             settle_out: String::new(),
@@ -1589,6 +1595,7 @@ impl LookBack {
         sl.set_edit_scope(EditScope::Refine);
         engine.set_library(sl.finalize().unwrap()).unwrap();
         self.full_observe = cfg.observe != SettleObserve::Stats;
+        self.settling = true;
         sl.set_reservoir_frozen(cfg.observe == SettleObserve::Frozen);
         let n_blocks = t_len.div_ceil(LB_BLOCK);
         let round = if cfg.round == 0 { t_len } else { cfg.round };
@@ -1722,6 +1729,7 @@ impl LookBack {
         engine.set_library(sl.finalize().unwrap()).unwrap();
         sl.set_reservoir_frozen(false);
         self.full_observe = false;
+        self.settling = false;
         let wall = t0.elapsed().as_secs_f64();
         print_stage(&format!("settle-end wall_s {wall:.3}"), sl);
         self.wall_s += wall;
@@ -1764,7 +1772,7 @@ impl LookBack {
         n_px: usize,
         tenth: usize,
     ) -> Option<bool> {
-        let from_factors = self.full_observe && self.settle_src.is_some();
+        let from_factors = self.settling && self.settle_src.is_some();
         if !from_factors && (f < self.raw_start || f >= self.raw_start + self.raw_n) {
             let lo = f - f % LB_BLOCK;
             let cnt = LB_BLOCK.min(rec.total as usize - lo);
@@ -1802,7 +1810,7 @@ impl LookBack {
             src.frame(f, &mut self.y)
                 .unwrap_or_else(|m| panic!("settle on factors: {m}"));
         } else {
-            if self.full_observe {
+            if self.settling {
                 self.settle_raw += 1;
             }
             let o = (f - self.raw_start) * n_px;
@@ -5126,7 +5134,9 @@ impl Branching {
         );
         // State the children would share on disk or in a global.
         // (`--visit-workers`: only with `--csettle`, which has the slow
-        // worker finish every visit out before the branch point.)
+        // worker finish every visit out before the branch point.
+        // `--factors-out`: only at `drain`, after the dump is finished, so the
+        // children only read it.)
         for f in [
             "--churn-log",
             "--merge-log",
@@ -5135,8 +5145,14 @@ impl Branching {
         ] {
             assert!(
                 !args.iter().any(|a| a == f)
-                    || f == "--visit-workers" && args.iter().any(|a| a == "--csettle"),
-                "{f} cannot be combined with --branch-after"
+                    || f == "--visit-workers" && args.iter().any(|a| a == "--csettle")
+                    || f == "--factors-out" && point == BranchPoint::Drain,
+                "{f} cannot be combined with --branch-after{}",
+                if f == "--factors-out" {
+                    " discover"
+                } else {
+                    ""
+                }
             );
         }
         Some(Branching { point, branches })
@@ -8289,5 +8305,17 @@ mod tests {
         let mut a = argv("sim in out --branch-after drain --branch");
         a.push("x:--lookback-drain 5".into());
         Branching::parse(&a);
+    }
+
+    #[test]
+    fn factor_dump_branches_only_after_the_drain() {
+        let mut a = argv("sim in out --factors-out f --branch-after drain --branch");
+        a.push("x:--settle-batch 64".into());
+        assert!(Branching::parse(&a).is_some());
+        let mut a = argv("sim in out --factors-out f --branch-after discover --branch");
+        a.push("x:--settle-batch 64".into());
+        let e = std::panic::catch_unwind(|| Branching::parse(&a).is_some()).unwrap_err();
+        let m = e.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(m.contains("--factors-out cannot be combined"), "{m}");
     }
 }
