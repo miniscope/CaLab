@@ -12,6 +12,9 @@
 //! them. They stay bit-identical to the plain per-pixel rules: a non-finite
 //! value adds `+0.0` to the sum, and a sum that starts at `+0.0` and only
 //! ever adds finite values is never `-0.0`, so `sum + 0.0 == sum` bit for bit.
+//!
+//! `qc_eval --seed-out` keeps its own `fov_mean` sum (every value of the frame,
+//! one frame count for all pixels): a different contract, not this one.
 
 /// Running mean and max images of one span of frames, `pixels` values each.
 #[derive(Debug, Clone)]
