@@ -7,7 +7,6 @@
 import { createEffect, createMemo, Show, type JSX } from 'solid-js';
 import { FactTile, ProvenanceBadge, SegmentedBar } from '@calab/ui';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
-import { ASSUMED_FPS } from '../lib/miniscope-meta.ts';
 import type { PlannedSession } from '../lib/multi-run.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import { assumedScopeLabel } from '../lib/param-layers.ts';
@@ -193,14 +192,12 @@ export function SetupData(props: SetupDataProps): JSX.Element {
                   {Number(fps()!.toFixed(2))} <small>Hz</small>
                 </>
               ) : fpsSource() === 'none' ? (
-                <>
-                  {ASSUMED_FPS} <small>Hz</small>
-                </>
+                'unknown'
               ) : undefined
             }
             note={
               fpsSource() === 'none'
-                ? 'assumed: none in the files'
+                ? 'none in the files: set the frame rate override before running'
                 : fps()
                   ? FPS_SOURCE[fpsSource() ?? 'none']
                   : infos().length > 1
