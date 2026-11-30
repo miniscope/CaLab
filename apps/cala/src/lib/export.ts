@@ -675,6 +675,27 @@ export function cadeconCells(input: ExportInput, passOnly: boolean): number[] {
   return pass.some((p) => p >= 0) ? kept : all;
 }
 
+/**
+ * How many of the cells `cadeconCells` keeps CaDecon can use. CaDecon skips every cell with a
+ * non-finite sample, and live traces (`signed === null`) hold NaN before a cell was found and for
+ * frames a bounded history lost. A result with signed traces (Extract) is read as complete: all
+ * its kept cells. Counts over the exported frame range.
+ */
+export async function cadeconUsableCells(input: ExportInput, passOnly: boolean): Promise<number> {
+  const { result } = input;
+  const keep = cadeconCells(input, passOnly);
+  if (result.signed !== null) return keep.length;
+  const range = input.frameRange ?? { start: 0, end: result.frames };
+  const gapped = new Set<number>();
+  const step = Math.max(1, Math.floor(CHUNK_BYTES / (4 * Math.max(result.cells, 1))));
+  for (let f = range.start; f < range.end; f += step) {
+    const block = await result.traces.readFrames(f, Math.min(range.end, f + step));
+    for (let i = 0; i < block.length; i += result.cells)
+      for (const c of keep) if (!Number.isFinite(block[i + c])) gapped.add(c);
+  }
+  return keep.length - gapped.size;
+}
+
 /** Whether a CaDecon export of `cells` cells is the classic in-memory file (else it streams). */
 export function cadeconIsClassic(
   frames: number,
@@ -687,7 +708,8 @@ export function cadeconIsClassic(
 /**
  * The traces in the layout CaDecon imports (`.npz`, one cells x timepoints
  * matrix named `traces`, plus the 1-D `cell_ids` and `sampling_rate_hz`):
- * the signed traces when the result has them (Extract), else the clipped ones.
+ * the signed traces when the result has them (Extract), else the clipped ones (live traces,
+ * with NaN where a cell had no trace yet: CaDecon skips those cells, see `cadeconUsableCells`).
  * Classic C-order file for ordinary sizes; streamed Fortran-order (and ZIP64
  * when needed) above `CADECON_MEMORY_BYTES`, which CaDecon's importer cannot
  * open (see the file header).

@@ -8,6 +8,7 @@ import {
   buildCaDeconExport,
   buildCalaExport,
   cadeconCells,
+  cadeconUsableCells,
   EXPORT_FORMAT_VERSION,
   FACTORS_EXPORT_NOTE,
   factorTailNote,
@@ -477,6 +478,24 @@ describe('export', () => {
     expect(traceCandidates(all)).toEqual(['traces']);
     // No QC judged any cell: keep them all rather than export nothing.
     expect(cadeconCells({ ...inp, qc: null }, true)).toEqual([0, 1, 2]);
+  });
+
+  it('counts the cells CaDecon can use: live traces with a NaN gap are skipped, signed ones are whole', async () => {
+    const inp = await input();
+    // Live traces: cell 1 was found at frame 3 (NaN before), as in a Discover-only run.
+    const frames = new Float32Array(T * 3);
+    for (let f = 0; f < T; f++)
+      for (let c = 0; c < 3; c++) frames[f * 3 + c] = c === 1 && f < 3 ? NaN : 100 * c + f;
+    const live = {
+      ...inp,
+      qc: null,
+      result: { ...inp.result, signed: null, traces: await memoryTraceFile(frames, T, 3) },
+    };
+    expect(cadeconCells(live, true)).toEqual([0, 1, 2]);
+    expect(await cadeconUsableCells(live, true)).toBe(2);
+    // Over a frame range past the gap the cell is whole.
+    expect(await cadeconUsableCells({ ...live, frameRange: { start: 3, end: T } }, true)).toBe(3);
+    expect(await cadeconUsableCells(inp, false)).toBe(3);
   });
 
   it('makes a safe file stem', () => {
