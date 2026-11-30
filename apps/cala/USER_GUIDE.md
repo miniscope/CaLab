@@ -405,22 +405,19 @@ Discover or stop the live run, and the tab shows, in the order you use them:
 - **Compute**: where the run's machine time goes. The header shows where motion
   correction runs (**GPU motion** or **CPU motion**; amber with a warning icon if WebGPU
   failed mid-run) and how many workers are busy. Under it, what the machine has:
-  - **Cores** and **Workers**: one outlined block per logical core the browser reports,
-    and under it one filled block per cala worker, in groups (frame loop, cell model,
-    footprint helpers, look-back and settle, compress, review) with a gap between groups;
-    hover a group for its name and count. The figure at the end of each row is the count.
-    Before a run the workers are those a run of this page starts (sized from the core
-    count); during a run, the workers in the squares. Workers may outnumber cores; the
-    system shares the cores out. The main thread and small one-job workers (flat field,
-    file writer) are not counted.
-  - **GPU**: the WebGPU adapter's vendor and architecture (**not exposed** where the
-    browser hides them; **none available** without WebGPU), and which of cala's jobs run on
-    it: **motion correction**, and the **window compressor** when a recording's factors are
-    compressed on the GPU.
+  - **Your computer**: one outlined block per CPU thread the browser reports, the count
+    (`10 CPU threads`), and the GPU: the WebGPU adapter's vendor and architecture (**not
+    exposed** where the browser hides them; **no GPU available to the browser** without
+    WebGPU). cala sizes its worker pools from the thread count.
+  - **On the GPU**: which of cala's jobs run on it: **motion correction**, and **the window
+    compressor** when a recording's factors are compressed on the GPU (before a run: shows
+    once a run starts).
 
   A browser cannot read the whole machine's CPU load or the GPU's utilisation, so the busy
   figures and squares are cala's own workers only (the tooltips say so). Then **Speed**
-  (see below) and **Workers**: one 28 px square per worker (a browser thread), grouped as
+  (see below) and **Workers**, with how many run on your CPU threads (e.g. `11 on your 10 CPU
+threads`: there can be more workers than threads; the system shares the threads out, and
+  many workers wait for work most of the time): one 28 px square per worker (a browser thread), grouped as
   Frame loop, Cell model, Footprint helpers, Look-back and settle, and, when the run
   compresses its frames or reviews its history, **Compress** (the compress worker and its
   helpers; their time waiting on the GPU does not count) and **Review** (the history

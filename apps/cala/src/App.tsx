@@ -1624,7 +1624,6 @@ const App: Component = () => {
               factorRun={pipeline.factorRun()}
               compress={pipeline.compressRun() ? compress : undefined}
               review={review}
-              threads={threads}
               cores={cores}
               onStopSettling={() => slow.stopSettling(cells.session())}
               sessionMode={multiRun.plan()?.kind ?? null}

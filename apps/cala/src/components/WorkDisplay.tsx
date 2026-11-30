@@ -9,6 +9,7 @@ import { createMemo, Index, Show, untrack, type JSX } from 'solid-js';
 import { HelpTip, Icon, Legend, type LegendItem } from '@calab/ui';
 import type { CellStore } from '../lib/cell-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
+import { workersOnThreads } from '../lib/compute-summary.ts';
 import {
   squareWork,
   WORK_KIND_LABELS,
@@ -65,6 +66,8 @@ export interface WorkerSquaresProps {
   pipeline: PipelineStore;
   cells: CellStore;
   live?: boolean;
+  /** CPU threads as the browser reports them, for the heading (undefined: not reported). */
+  cores?: number;
 }
 
 export function WorkerSquares(props: WorkerSquaresProps): JSX.Element {
@@ -100,13 +103,25 @@ export function WorkerSquares(props: WorkerSquaresProps): JSX.Element {
     >
       <div class="cala-work__head">
         <span class="cala-work__title">Workers</span>
+        <Show when={by()}>
+          {(b) => (
+            <span class="cala-work__count" data-testid="work-count">
+              {workersOnThreads(b().count, props.cores)}
+            </span>
+          )}
+        </Show>
         <HelpTip label="About the worker squares" testid="work-help" popClass="cala-work__help">
+          <p>
+            cala splits its work over workers (browser threads) that run side by side. There can be
+            more workers than CPU threads: the system shares the threads out, and many workers wait
+            for work most of the time.
+          </p>
           <p data-testid="work-caption">
-            Each square is one worker (a browser thread). It fills from the bottom with one colour
-            per job, each as tall as that job's share of the last second; the figure under it is how
-            busy the worker was over that second (100: the whole second). Hover a square for its
-            split. The compress and review squares appear when the run compresses its frames or
-            reviews its history. Extract is not shown: it runs after Discover, on its own.
+            Each square is one worker. It fills from the bottom with one colour per job, each as
+            tall as that job's share of the last second; the figure under it is how busy the worker
+            was over that second (100: the whole second). Hover a square for its split. The compress
+            and review squares appear when the run compresses its frames or reviews its history.
+            Extract is not shown: it runs after Discover, on its own.
           </p>
           <p>
             Only cala's own workers are measured: a browser cannot read the whole machine's CPU load

@@ -2172,7 +2172,7 @@
   color: var(--ink-2);
 }
 
-/* What the machine has: logical cores against cala's workers (blocks), the GPU and its jobs. */
+/* What the computer has (CPU threads, GPU) and which of cala's jobs run on the GPU. */
 .cala-compute__machine {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -2196,48 +2196,27 @@
   overflow-wrap: anywhere;
 }
 
-/* A block per logical core (outlined) and per worker (filled, grouped with a wider gap). */
-.cala-compute__line dd:is([data-testid='compute-cores'], [data-testid='compute-workers']) {
-  display: flex;
+/* "Your computer": one outlined block per CPU thread before the count. */
+.cala-compute__threads {
+  display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  vertical-align: middle;
 }
 
 .cala-compute__blocks {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 3px 8px;
+  gap: 3px 2px;
   min-width: 0;
 }
 
-.cala-compute__wgroup {
-  display: inline-flex;
-  gap: 2px;
-}
-
-.cala-compute__blocks:has(.cala-compute__core) {
-  gap: 3px 2px;
-}
-
-.cala-compute__core,
-.cala-compute__worker {
+.cala-compute__core {
   display: block;
   width: 8px;
   height: 12px;
   border-radius: 2px;
-}
-
-.cala-compute__core {
   border: 1px solid var(--ink-3);
-}
-
-.cala-compute__worker {
-  background: var(--ink-3);
-}
-
-.cala-compute__count {
-  color: var(--ink-2);
 }
 
 /* ---- Worker squares (components/WorkDisplay.tsx) ---- */
@@ -2259,6 +2238,11 @@
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold, 600);
   color: var(--ink-2);
+}
+
+.cala-work__count {
+  font-size: var(--font-size-sm);
+  color: var(--ink-3);
 }
 
 .cala-work__help {

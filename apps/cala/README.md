@@ -536,14 +536,12 @@ most of the noise such a live trace consists of.
 The Run tab's Compute block puts the machine against what cala runs on it
 (`src/components/Compute.tsx`, `src/components/WorkDisplay.tsx`):
 
-- `src/lib/compute-summary.ts`: the **Cores** and **Workers** rows (a block per
-  logical core from `navigator.hardwareConcurrency` against a block per cala
-  worker, grouped as the squares are; before
-  a reading, the workers a run starts from `threadBudget`) and the **GPU** line
-  (the adapter's vendor and architecture from `GPUAdapter.info`, primed once in
-  `primeRunRecordContext`, and which jobs run on it: motion when
-  `motionBackend` is `webgpu`, the window compressor when the compress
-  status's `backend` is `gpu`).
+- `src/lib/compute-summary.ts`: the **Your computer** line (a block per CPU
+  thread from `navigator.hardwareConcurrency`, and the GPU adapter's vendor and
+  architecture from `GPUAdapter.info`, primed once in `primeRunRecordContext`),
+  the **On the GPU** line (motion when `motionBackend` is `webgpu`, the window
+  compressor when the compress status's `backend` is `gpu`) and the worker
+  squares' heading (`11 on your 10 CPU threads`).
 - Busy time: the slow, visit and look-back workers report through the slow
   worker's accounting (`SlowStatus.accounting`, `lib/work-meter.ts`), the frame
   loop's stages per batch (`StageBusyMeter`). The compress pool (tile compute
