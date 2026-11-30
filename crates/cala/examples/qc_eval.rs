@@ -523,7 +523,7 @@ use std::time::Instant;
 use calab_cala::compress::blend::{BlendLayout, Tiling};
 use calab_cala::compress::moments::WindowTraces;
 use calab_cala::compress::project::{
-    never_valid_reads, never_valid_under, FactorExtractor, WindowProjector,
+    never_valid_reads, never_valid_under, FactorExtractor, SettleCrop, WindowProjector,
 };
 use calab_cala::compress::WindowFactors;
 use calab_cala::discover::{
@@ -1945,13 +1945,14 @@ impl LookBack {
                 .collect()
         };
         if self.settle.crop && self.settle_keep.is_none() {
-            let union = self
+            let crop = self
                 .settle_src
                 .as_ref()
                 .unwrap()
-                .never_union(self.settle.frames)
+                .crop(self.settle.frames)
                 .unwrap_or_else(|m| panic!("settle crop: {m}"));
-            let r = never_valid_reads(&lib, &union);
+            let union = crop.left_out();
+            let r = never_valid_reads(&lib, union);
             let lost: Vec<usize> = (0..lib.len())
                 .filter(|&i| lib.unfiltered(i).0.iter().all(|&q| union[q as usize]))
                 .collect();
@@ -1963,7 +1964,7 @@ impl LookBack {
                 r.moats.len(),
                 r.rings.len()
             );
-            self.settle_keep = Some(union.iter().map(|&u| u8::from(!u)).collect());
+            self.settle_keep = Some(crop.keep());
         }
         let solve_lib = match &self.settle_keep {
             Some(keep) => {
@@ -5002,24 +5003,19 @@ impl FactorFrames {
         )
     }
 
-    /// Pixels without a valid sample in some factor window of frames
-    /// `0..frames` (the union of [`WindowFactors::never_valid`]); reads every
-    /// window file once, without caching it.
-    fn never_union(&self, frames: usize) -> Result<Vec<bool>, String> {
-        let mut union: Option<Vec<bool>> = None;
+    /// The settle crop ([`SettleCrop`]) of the factor windows of frames
+    /// `0..frames`; reads every window file once, without caching it.
+    fn crop(&self, frames: usize) -> Result<SettleCrop, String> {
+        let mut crop = SettleCrop::new();
         for start in (0..frames).step_by(self.window) {
             let path = self.dir.join(format!("w{start:07}.fac"));
             let bytes = std::fs::read(&path)
                 .map_err(|e| format!("{} cannot be read ({e})", path.display()))?;
             let wf = WindowFactors::from_bytes(&bytes)
                 .ok_or_else(|| format!("{}: not a factor file", path.display()))?;
-            let never = wf.never_valid();
-            match union.as_mut() {
-                Some(u) => u.iter_mut().zip(&never).for_each(|(u, &n)| *u |= n),
-                None => union = Some(never),
-            }
+            crop.add(&wf).map_err(|e| format!("{e:?}"))?;
         }
-        union.ok_or_else(|| "no factor window".into())
+        Ok(crop)
     }
 
     /// Write stream frame `f`, rebuilt from its window, to `y`.

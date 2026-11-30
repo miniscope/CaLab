@@ -549,6 +549,55 @@ pub fn never_valid_reads(lib: &Library, never: &[bool]) -> NeverValidReads {
     out
 }
 
+/// The Final settle's crop: the pixels without a valid sample in some factor
+/// window of the settle ([`WindowFactors::never_valid`], unioned over the
+/// windows given to [`SettleCrop::add`]). A library cropped to
+/// [`SettleCrop::keep`] ([`Library::cropped`]) reads none of them, so every
+/// window added is solved by projection ([`never_valid_under`] is false for
+/// it). On recordings these are rim pixels of the field of view that
+/// registration has not yet sampled; a pixel is missing only until its first
+/// valid sample, so the first window's set holds every later one. See
+/// tools/cala-eval/results/2026-11-30-settle-window.md (section 8).
+#[derive(Debug, Clone, Default)]
+pub struct SettleCrop {
+    never: Vec<bool>,
+}
+
+impl SettleCrop {
+    pub fn new() -> SettleCrop {
+        SettleCrop::default()
+    }
+
+    /// Take one window's pixels without data into the crop. An error for a
+    /// window of another frame size than the ones added before.
+    pub fn add(&mut self, wf: &WindowFactors) -> Result<(), TraceError> {
+        let never = wf.never_valid();
+        if self.never.is_empty() {
+            self.never = never;
+        } else if self.never.len() != never.len() {
+            return Err(TraceError::Incompatible(
+                "settle crop: a window of another frame size".into(),
+            ));
+        } else {
+            self.never
+                .iter_mut()
+                .zip(&never)
+                .for_each(|(u, &n)| *u |= n);
+        }
+        Ok(())
+    }
+
+    /// Per pixel, whether it is left out (no valid sample in some window).
+    pub fn left_out(&self) -> &[bool] {
+        &self.never
+    }
+
+    /// The mask for [`Library::cropped`]: 1 to keep a pixel, 0 to leave it out.
+    pub fn keep(&self) -> Vec<u8> {
+        self.never.iter().map(|&n| u8::from(!n)).collect()
+    }
+}
+
 /// Fixtures shared with the window-moment tests (`discover::moments_tests`).
 #[cfg(test)]
 pub(crate) mod tests {
@@ -1381,5 +1430,23 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(traces.len(), 5 * frames);
         assert!(traces.iter().all(|v| v.is_finite()), "{traces:?}");
+    }
+
+    #[test]
+    fn the_settle_crop_is_the_union_of_the_windows_pixels_without_data() {
+        let lib = library(models()[2].clone(), 5);
+        let (q1, q2) = (50 * W + 85, 20 * W + 20);
+        let mut crop = SettleCrop::new();
+        crop.add(&window(Tiling::Offset, 20, Some((q1, 20))))
+            .unwrap();
+        crop.add(&window(Tiling::Offset, 20, Some((q2, 20))))
+            .unwrap();
+        crop.add(&window(Tiling::Offset, 20, None)).unwrap();
+        let out: Vec<usize> = (0..W * H).filter(|&q| crop.left_out()[q]).collect();
+        assert_eq!(out, vec![q2, q1]);
+        let cut = lib.cropped(&crop.keep()).unwrap();
+        for m in [Some((q1, 20)), Some((q2, 20)), None] {
+            assert!(!never_valid_under(&cut, &window(Tiling::Offset, 20, m)));
+        }
     }
 }
