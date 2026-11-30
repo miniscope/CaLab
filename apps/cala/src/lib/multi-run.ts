@@ -235,11 +235,23 @@ export function createMultiRun(deps: MultiRunDeps) {
     setRoot(opened.sink.root);
   }
 
-  /** The current run's file, as it is now. */
-  function runDoc(status: RunFile['run']['status'], stoppedReason: string | null = null): RunFile {
+  /**
+   * The current run's file, as it is now. `writing`: a session whose export is being written,
+   * shown as written (the copy inside that export) while its record stays as it is until the
+   * write succeeds.
+   */
+  function runDoc(
+    status: RunFile['run']['status'],
+    stoppedReason: string | null = null,
+    writing?: { index: number; written: NonNullable<RunFileSession['written']> },
+  ): RunFile {
     const p = plan()!;
     const r = run!;
-    const mine = joint() ? records() : records().filter((x) => x.index === r.index);
+    const mine = (joint() ? records() : records().filter((x) => x.index === r.index)).map((x) =>
+      x.index === writing?.index ? { ...x, status: 'written' as const } : x,
+    );
+    const writtenOf = (index: number) =>
+      index === writing?.index ? writing.written : r.written.get(index);
     const linked = deps.links?.();
     return calaRunFile({
       ...(linked ? { links: linked.links } : {}),
@@ -259,7 +271,7 @@ export function createMultiRun(deps: MultiRunDeps) {
         stream: p.sessions[rec.index].stream,
         // A live stream is probed by connecting: its info is the open source's.
         info: p.sessions[rec.index].info ?? (p.sessions[rec.index].live ? deps.info() : null),
-        ...(r.written.has(rec.index) ? { written: r.written.get(rec.index)! } : {}),
+        ...(writtenOf(rec.index) ? { written: writtenOf(rec.index)! } : {}),
       })),
     });
   }
@@ -346,14 +358,11 @@ export function createMultiRun(deps: MultiRunDeps) {
     for (const [k, rec] of which.entries()) {
       const fps = rec.fps ?? base.fps;
       const { qc, basis } = qcs[k];
-      r.cellIds = base.result.ids.slice();
-      // The copy in the export shows its own result as written.
-      r.written.set(rec.index, {
+      const written = {
         cells: base.result.ids.length,
         libraryVersion: base.result.version,
         created,
-      });
-      patchRecord(rec.index, { status: 'written' });
+      };
       const input: ExportInput = {
         ...base,
         label: rec.name,
@@ -364,13 +373,18 @@ export function createMultiRun(deps: MultiRunDeps) {
           ? { frameRange: { start: rec.startFrame, end: rec.startFrame + rec.frames } }
           : {}),
         session: exportSessionBlock(rec, p.kind, p.sessions.length),
-        runFile: runDoc('running'),
+        // The copy in the export shows its own result as written.
+        runFile: runDoc('running', null, { index: rec.index, written }),
       };
       const path =
         rec.resultsPath === '.' || rec.resultsPath === ''
           ? CALA_EXPORT_FILE
           : `${rec.resultsPath}/${CALA_EXPORT_FILE}`;
       await r.sink.writeFile(path, (s) => writeCalaExport(input, s));
+      // Only a file on disk is `written` in the run file.
+      r.written.set(rec.index, written);
+      r.cellIds = base.result.ids.slice();
+      patchRecord(rec.index, { status: 'written' });
     }
     await writeRun('running');
   }
@@ -482,7 +496,11 @@ export function createMultiRun(deps: MultiRunDeps) {
               await exportResults();
               setExported(true);
             } catch (err) {
-              patchRecord(current(), { status: 'failed', note: String(err) });
+              // The sessions of this export not yet on disk (Joint: every one after the last
+              // written; Separate: the current one) failed with the cause.
+              for (const r of records())
+                if (r.status === 'pending' && (joint() || r.index === current()))
+                  patchRecord(r.index, { status: 'failed', note: errMsg(err) });
               throw err;
             } finally {
               setExporting(false);

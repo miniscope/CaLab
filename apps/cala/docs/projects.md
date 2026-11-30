@@ -222,6 +222,10 @@ also when the run is left or fails).
 Every `cala-export.npz` carries the run file as it was when the export was
 written, as `meta_json.run`, so a lone export still says how it was made.
 
+A result is `written`, with a `path`, only once its file is on disk. When a
+write fails, the run stops: the session whose file failed, and in a Joint run
+the sessions after it, are `failed` with the cause in `note` and no `path`.
+
 ### `calab-index.json`: the cache
 
 The streams the scan found (`ref`, `role`, `start`, `frames`, `fps`, size, bit
