@@ -23,10 +23,29 @@
 //! `--k-max 6`), each cluster on the union of its members' statistics
 //! disks, with ring levels; every `--version-every` frames each cluster
 //! takes new columns.
+//!
+//! `--windows` compares the Final settle's per-frame statistics kernels with
+//! the window moments on factors (`compress::moments`,
+//! `discover::moments_bench::window_bench`) instead. `RUN_DIR` then holds
+//! `factors/w*.fac` and the run's `library.bin`; without one the library is
+//! rebuilt from `footprints.bin` (unit noise map, full field of view, the
+//! default ring background: not the run's own library). Traces come from the
+//! factors; both arms push the same frames with the default statistics
+//! half-life, held-out frames and disk margin. Prints one TSV row per window
+//! (`--max-windows N` limits them), then the totals and the agreement over
+//! cells (median / p99 / max of each measure).
 
+use calab_cala::compress::WindowFactors;
 use calab_cala::discover::bench::{bench_clusters, cluster_bench, fpstats_bench, BenchCell};
+use calab_cala::discover::moments_bench::window_bench;
+use calab_cala::discover::SlowLoopConfig;
+use calab_cala::preprocess::flatten::{FlattenConfig, GlowFlattener};
+use calab_cala::preprocess::fov::FovMask;
+use calab_cala::preprocess::Dims;
+use calab_cala::trace::{Footprint, Library, LibraryBuilder};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 fn arg<T: std::str::FromStr>(args: &[String], name: &str, default: T) -> T {
     args.iter()
@@ -111,6 +130,10 @@ fn support(pix: &[u32], val: &[f32], width: usize) -> ((f32, f32), f32) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let run = PathBuf::from(args.get(1).expect("RUN_DIR"));
+    if args.iter().any(|a| a == "--windows") {
+        windows(&run, arg(&args, "--max-windows", usize::MAX));
+        return;
+    }
     let (h, w, fp) = read_footprints(&run.join("footprints.bin"));
     let zf = zero_fracs(&run.join("cells.tsv"));
     let margin: f32 = arg(&args, "--margin", 4.0);
@@ -199,4 +222,126 @@ fn main() {
         rep.old_ledger_ms / rep.new_ledger_ms,
         rep.max_rel_diff
     );
+}
+
+/// The run's `library.bin`, or its footprints rebuilt into a library.
+fn run_library(run: &std::path::Path) -> (Library, &'static str) {
+    if let Ok(b) = std::fs::read(run.join("library.bin")) {
+        return (Library::from_bytes(&b).expect("library.bin"), "library.bin");
+    }
+    let (h, w, cells) = read_footprints(&run.join("footprints.bin"));
+    let dims = Dims::new(w, h).unwrap();
+    let mut lb = LibraryBuilder::new(dims)
+        .fov(vec![1u8; w * h])
+        .noise(vec![1.0; w * h])
+        .background(SlowLoopConfig::default().background.clone());
+    for (id, pix, val) in cells {
+        if !val.iter().any(|&v| v > 0.0) {
+            continue;
+        }
+        let ys = pix.iter().map(|&q| q as usize / w);
+        let xs = pix.iter().map(|&q| q as usize % w);
+        let (y0, y1) = (ys.clone().min().unwrap(), ys.max().unwrap());
+        let (x0, x1) = (xs.clone().min().unwrap(), xs.max().unwrap());
+        let (fh, fw) = (y1 - y0 + 1, x1 - x0 + 1);
+        let mut values = vec![0.0f32; fh * fw];
+        for (&q, &v) in pix.iter().zip(&val) {
+            let q = q as usize;
+            values[(q / w - y0) * fw + (q % w - x0)] = v.max(0.0);
+        }
+        lb.push(Footprint {
+            id: u64::from(id),
+            y0,
+            x0,
+            height: fh,
+            width: fw,
+            values,
+        });
+    }
+    let mut flat = GlowFlattener::new(&FovMask::full(dims), &FlattenConfig::default()).unwrap();
+    (lb.build(&mut flat).unwrap(), "footprints.bin")
+}
+
+fn windows(run: &std::path::Path, max_windows: usize) {
+    let (lib, source) = run_library(run);
+    let mut files: Vec<PathBuf> = std::fs::read_dir(run.join("factors"))
+        .expect("factors/")
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "fac"))
+        .collect();
+    files.sort();
+    files.truncate(max_windows);
+    let wfs = files
+        .iter()
+        .map(|f| WindowFactors::from_bytes(&std::fs::read(f).unwrap()).expect("a factor file"));
+    let cfg = SlowLoopConfig::default();
+    let rep = window_bench(Arc::new(lib), wfs, &cfg).expect("window bench");
+    println!(
+        "# library {source}, cells {}, disk_px_mean {:.0}, neighbours_mean {:.1}, plan_setup_ms {:.2}",
+        rep.cells, rep.disk_px_mean, rep.neighbours_mean, rep.setup_ms
+    );
+    println!(
+        "start\tframes\tfitting\tmean_rank\tsolve_ms\trebuild_ms\tshipped_ms\tfactor_ms\tratio"
+    );
+    let (mut fit, mut sh, mut fa, mut rb, mut so) = (0usize, 0.0, 0.0, 0.0, 0.0);
+    for r in &rep.rows {
+        println!(
+            "{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}",
+            r.start,
+            r.frames,
+            r.fitting,
+            r.mean_rank,
+            r.solve_ms,
+            r.rebuild_ms,
+            r.shipped_ms,
+            r.factor_ms,
+            r.shipped_ms / r.factor_ms
+        );
+        fit += r.fitting;
+        sh += r.shipped_ms;
+        fa += r.factor_ms;
+        rb += r.rebuild_ms;
+        so += r.solve_ms;
+    }
+    let nw = rep.rows.len().max(1) as f64;
+    let ff = fit.max(1) as f64;
+    println!(
+        "total: windows {} fitting_frames {fit}; per window ms: solve {:.2} rebuild {:.2} shipped {:.2} factor {:.2}; \
+         per fitting frame ms: shipped {:.4} factor {:.4}; ratio {:.2}",
+        rep.rows.len(),
+        so / nw,
+        rb / nw,
+        sh / nw,
+        fa / nw,
+        sh / ff,
+        fa / ff,
+        sh / fa
+    );
+    let q = |mut v: Vec<f64>, f: f64| -> f64 {
+        v.retain(|x| x.is_finite());
+        if v.is_empty() {
+            return f64::NAN;
+        }
+        v.sort_by(f64::total_cmp);
+        v[((v.len() - 1) as f64 * f).round() as usize]
+    };
+    let a = &rep.agreement;
+    let measures: [(&str, Vec<f64>); 7] = [
+        ("r", a.iter().map(|x| x.r).collect()),
+        ("rc", a.iter().map(|x| x.rc).collect()),
+        ("half_r", a.iter().map(|x| x.half_r).collect()),
+        ("half_rc", a.iter().map(|x| x.half_rc).collect()),
+        ("estimate", a.iter().map(|x| x.estimate).collect()),
+        ("1-cosine", a.iter().map(|x| 1.0 - x.cosine).collect()),
+        ("moments", a.iter().map(|x| x.moments).collect()),
+    ];
+    for (name, v) in measures {
+        let n = v.iter().filter(|x| x.is_finite()).count();
+        println!(
+            "agree {name}: median {:.2e} p99 {:.2e} max {:.2e} (n {n})",
+            q(v.clone(), 0.5),
+            q(v.clone(), 0.99),
+            q(v, 1.0)
+        );
+    }
 }

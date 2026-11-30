@@ -58,7 +58,7 @@ pub struct WindowProjector {
 
 /// `[x0, y0, x1, y1]` (ends exclusive) around the pixels `pix` of a frame
 /// `width` wide; no pixel gives a box that overlaps nothing.
-fn bbox(pix: &[u32], width: usize) -> [usize; 4] {
+pub(super) fn bbox(pix: &[u32], width: usize) -> [usize; 4] {
     let mut b = [usize::MAX, usize::MAX, 0, 0];
     for &q in pix {
         let (y, x) = (q as usize / width, q as usize % width);
@@ -67,7 +67,7 @@ fn bbox(pix: &[u32], width: usize) -> [usize; 4] {
     b
 }
 
-fn overlaps(b: &[usize; 4], g: (usize, usize, usize, usize)) -> bool {
+pub(super) fn overlaps(b: &[usize; 4], g: (usize, usize, usize, usize)) -> bool {
     b[0] < g.0 + g.2 && g.0 < b[2] && b[1] < g.1 + g.3 && g.1 < b[3]
 }
 
@@ -510,8 +510,9 @@ pub fn never_valid_under(lib: &Library, wf: &WindowFactors) -> bool {
     }
 }
 
+/// Fixtures shared with the window-moment tests (`discover::moments_tests`).
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::compress::blend::Tiling;
     use crate::compress::{CompressConfig, WindowCompressor};
@@ -520,13 +521,13 @@ mod tests {
     use crate::preprocess::Dims;
     use crate::trace::{BackgroundModel, Footprint, LibraryBuilder};
 
-    pub(super) const W: usize = 96;
-    pub(super) const H: usize = 80;
+    pub(crate) const W: usize = 96;
+    pub(crate) const H: usize = 80;
     /// Centres `(y, x)`: inside a tile, on the line x = 64, on the line y = 64,
     /// on a crossing of the offset grid's lines (32, 32), near the right border.
     const CENTRES: [(usize, usize); 5] = [(20, 20), (30, 64), (64, 40), (32, 32), (50, 80)];
 
-    pub(super) fn dims() -> Dims {
+    pub(crate) fn dims() -> Dims {
         Dims::new(W, H).unwrap()
     }
 
@@ -549,7 +550,7 @@ mod tests {
         }
     }
 
-    pub(super) fn models() -> Vec<BackgroundModel> {
+    pub(crate) fn models() -> Vec<BackgroundModel> {
         let map = (0..W * H)
             .map(|i| 0.6 + 0.4 * (i % W) as f32 / W as f32)
             .collect();
@@ -564,11 +565,11 @@ mod tests {
     }
 
     /// A library of `cells` of the centres on high-passed data (so with a moat).
-    pub(super) fn library(model: BackgroundModel, cells: usize) -> Library {
+    pub(crate) fn library(model: BackgroundModel, cells: usize) -> Library {
         library_v(model, cells, 1)
     }
 
-    pub(super) fn library_v(model: BackgroundModel, cells: usize, version: u64) -> Library {
+    pub(crate) fn library_v(model: BackgroundModel, cells: usize, version: u64) -> Library {
         let cfg = FlattenConfig {
             cell_diameter_px: 4.0,
             ..FlattenConfig::default()
@@ -585,7 +586,7 @@ mod tests {
 
     /// A window of the cells with slow traces on a slowly changing floor and a
     /// little noise. `missing`: a pixel that is not finite in the first frames.
-    pub(super) fn window(
+    pub(crate) fn window(
         tiling: Tiling,
         frames: usize,
         missing: Option<(usize, usize)>,
@@ -935,7 +936,7 @@ mod tests {
 
     /// The centres' library with the right 20 columns and the bottom 10 rows
     /// outside the field of view.
-    fn library_with_a_partial_fov(model: BackgroundModel) -> Library {
+    pub(crate) fn library_with_a_partial_fov(model: BackgroundModel) -> Library {
         let mask: Vec<u8> = (0..W * H)
             .map(|i| u8::from(i % W < W - 20 && i / W < H - 10))
             .collect();
