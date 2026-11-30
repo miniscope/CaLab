@@ -4,6 +4,8 @@
     settle_step_score.py sims RUN_ROOT SIM_ROOT FAMILY [FAMILY ...] [--seeds 5-9] [--base b16-full]
     settle_step_score.py real RUN_ROOT REC [REC ...] --cut 12000 [--diam 10] [--base b16-full]
     settle_step_score.py cost RUN_DIR [RUN_DIR ...]
+    settle_step_score.py pooled RUN_DIR:SIM_DIR [...] [--base b16-full]
+    settle_step_score.py band-real RUN_ROOT REC --fov MASK [--diam 10] [--base b16-full]
 
 A sim run tree is `RUN_ROOT/<FAMILY>_s<seed>/<arm>/` (slow seed 1); a real one `RUN_ROOT/<REC>/s<seed>/<arm>/`
 with `hold/` (`settle_step.sh hold`), slow seeds 1 and 2.
@@ -14,6 +16,13 @@ core, core shape error, footprint r, signed trace r and close-pair crosstalk, ea
 margin with a CI that excludes 0. `real` prints the held-out share, close-pair excess and seed-to-seed
 repeatability per arm and the R gates. `cost` prints each arm's settle line (wall, frames/s, visits, refines,
 publishes, work) from the run logs.
+
+`pooled` (results/2026-11-30-settle-window.md, section 8): the sim gate table pooled over the given runs (a run dir
+paired with its sim), FAIL when the mean Δ is worse than its margin, and the band report: detectable units centred
+within one cell diameter of the field of view's edge (FOV mask from the run's `never/never0000000.u8`, written by
+`--settle-never-out`), their recall and, on the units matched in both, light left out, core shape error and
+footprint r. `band-real`: cells centred in the band per arm and seed, and the median cosine of the band cells matched
+one to one with the base of the same seed; MASK is a `--settle-never-out` mask of the recording.
 
 Needs numpy and scipy (the minisim venv).
 """
@@ -213,6 +222,105 @@ def cmd_cost(a) -> int:
     return 0
 
 
+def fov_from_never(path: Path, side: tuple[int, int]) -> np.ndarray:
+    """The FOV mask (True inside) of a `--settle-never-out` mask file (bit 2: outside the field of view)."""
+    a = np.fromfile(path, np.uint8).reshape(side)
+    return (a & 2) == 0
+
+
+def band_of(fov: np.ndarray, diam: float) -> np.ndarray:
+    """Pixels inside the FOV within `diam` of a pixel outside it (the frame border counts as outside)."""
+    from scipy import ndimage
+
+    padded = np.pad(fov, 1, constant_values=False)
+    return fov & (ndimage.distance_transform_edt(padded)[1:-1, 1:-1] <= diam)
+
+
+def band_values(sim: Path, run: Path, band: np.ndarray) -> dict:
+    """Detectable units centred in the band: count, recall, and medians on the matched ones."""
+    h, w, units, _ = M.read_oracle(sim / "oracle.bin")
+    det = {int(r["unit"]) for r in F.tsv(run / "gt.tsv") if r["detectable"] == "1"}
+    inb = {u for u in det if band[min(h - 1, max(0, round(units[u]["cy"]))), min(w - 1, max(0, round(units[u]["cx"])))]}
+    rows = {int(r["u"]): r for r in S.score_run(sim, run) if int(r["u"]) in inb}
+    return {"n": len(inb), "rows": rows}
+
+
+def cmd_pooled(a) -> int:
+    pairs = [tuple(Path(x) for x in p.split(":", 1)) for p in a.pairs]
+    vals: dict[str, list[dict]] = {}
+    bands: dict[str, list[tuple[dict, dict]]] = {}
+    for run, sim in pairs:
+        never = run / "never" / "never0000000.u8"
+        for arm in ARMS:
+            if arm == a.base:
+                continue
+            v = sim_values(sim, run / a.base, run / arm)
+            if v is not None:
+                vals.setdefault(arm, []).append(v)
+            if never.exists() and (run / arm / "footprints.bin").exists():
+                h, w, units, _ = M.read_oracle(sim / "oracle.bin")
+                areas = [(u["full"][2] > 0.5 * u["full"][2].max()).sum() for u in units if u["det"] and u["full"][2].max() > 0]  # fmt: skip
+                diam = float(np.median(2 * np.sqrt(np.array(areas) / np.pi)))
+                band = band_of(fov_from_never(never, (h, w)), diam)
+                bands.setdefault(arm, []).append((band_values(sim, run / a.base, band), band_values(sim, run / arm, band)))  # fmt: skip
+    print(f"\n## pooled over {len(pairs)} runs\n")
+    print("Δ arm − " + a.base + " (mean ± 95 % t-CI); FAIL: the mean is worse than the margin.\n")
+    print("| arm | runs | " + " | ".join(f"{lab} (±{mg})" for _, lab, mg, _ in GATES) + " | gates |")
+    print("| --- | ---: |" + " ---: |" * len(GATES) + " --- |")
+    for arm in ARMS:
+        V = vals.get(arm)
+        if not V:
+            continue
+        cells, fails = [], []
+        for key, lab, mg, sg in GATES:
+            d = [v["a"][key] - v["b"][key] for v in V]
+            m, hw = F.ci(d)
+            bad = -sg * m > mg
+            if bad:
+                fails.append(lab.split()[0])
+            cells.append(f"{m:+.4f} ± {F.fmt(hw)}" + (" **FAIL**" if bad else ""))
+        print(f"| {arm} | {len(V)} | " + " | ".join(cells) + f" | {'FAIL ' + ','.join(fails) if fails else 'pass'} |")
+    print("\nBand (units centred within one cell diameter of the FOV edge), per run: units, recall base → arm; on the units matched in both, median light left out, core shape error, footprint r, base → arm.\n")  # fmt: skip
+    print("| arm | run | band units | recall | light left out | core error | footprint r |")
+    print("| --- | --- | ---: | --- | --- | --- | --- |")
+    for arm, lst in bands.items():
+        for (run, _), (b, r) in zip(pairs, lst, strict=True):
+            both = sorted(set(b["rows"]) & set(r["rows"]))
+            med = lambda x, k: float(np.median([float(x["rows"][u][k]) for u in both])) if both else float("nan")  # noqa: E731
+            rec = lambda x: len(x["rows"]) / x["n"] if x["n"] else float("nan")  # noqa: E731
+            print(
+                f"| {arm} | {run.name} | {b['n']} | {rec(b):.3f} → {rec(r):.3f} | {med(b, 'missed'):.4f} → {med(r, 'missed'):.4f} | "  # fmt: skip
+                f"{med(b, 'err_core'):.4f} → {med(r, 'err_core'):.4f} | {med(b, 'r'):.4f} → {med(r, 'r'):.4f} |"
+            )
+    return 0
+
+
+def cmd_band_real(a) -> int:
+    d = Path(a.runs) / a.rec
+    print(f"\n## {a.rec}: cells centred within {a.diam} px of the FOV edge\n")
+    print("| seed | arm | cells | in the band | band cells matched to " + a.base + " (cosine ≥ 0.7) | median cosine |")
+    print("| --- | --- | ---: | ---: | ---: | ---: |")
+    for s in (1, 2):
+        for arm in ARMS:
+            lib = d / f"s{s}" / arm / "footprints.bin"
+            if not lib.exists():
+                continue
+            h, w, cells = M.read_footprints(lib)
+            band = band_of(fov_from_never(Path(a.fov), (h, w)), a.diam)
+
+            def centre(c: tuple) -> tuple[int, int]:
+                """Centroid of the footprint's light, (row, column)."""
+                i, v = c
+                wt = np.clip(v, 0, None) + 1e-12
+                return int(np.average(i // w, weights=wt)), int(np.average(i % w, weights=wt))
+
+            inb = {k for k, c in enumerate(cells) if band[centre(c)]}
+            m = [(i, j, c) for i, j, c in F.match_libs(lib, d / f"s{s}" / a.base / "footprints.bin") if i in inb]
+            med = float(np.median([c for *_, c in m])) if m else float("nan")
+            print(f"| {s} | {arm} | {len(cells)} | {len(inb)} | {len(m)} | {med:.4f} |")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -233,6 +341,17 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("cost")
     c.add_argument("runs", nargs="+")
     c.set_defaults(fn=cmd_cost)
+    p = sub.add_parser("pooled")
+    p.add_argument("pairs", nargs="+")
+    p.add_argument("--base", default="b16-full")
+    p.set_defaults(fn=cmd_pooled)
+    br = sub.add_parser("band-real")
+    br.add_argument("runs")
+    br.add_argument("rec")
+    br.add_argument("--fov", required=True)
+    br.add_argument("--diam", type=float, default=10.0)
+    br.add_argument("--base", default="b16-full")
+    br.set_defaults(fn=cmd_band_real)
     a = ap.parse_args(argv)
     return a.fn(a)
 
