@@ -799,7 +799,11 @@ export class MotionStage {
       return { finish: Promise.resolve(job) };
     }
     if (this.gpu && !this.gpuReady && motion.recordLen === 4) {
-      this.gpuReady = this.gpu.setup(motion.prefilterParams());
+      try {
+        this.gpuReady = await this.gpu.setup(motion.prefilterParams());
+      } catch (err) {
+        this.gpuFail(err);
+      }
     }
     job.motionBackend = this.motionBackend;
     this.sessionWarp(job, front);
@@ -857,20 +861,22 @@ export class MotionStage {
     const out = corrected.subarray(0, n);
     if (this.gpu && this.gpuReady) {
       try {
+        // The frames, kept in `out` for a CPU redo: `front` is handed back before the readback.
+        out.set(front);
         const { done } = await this.gpu.warpFrames(front, job.dy, job.dx, s.count, out);
         const t1 = now();
-        const finish = done.then(() => {
-          this.finishJob(job, corrected, records, t0, now());
-          job.busyMs[1] = t1 - t0 + (now() - t1);
-          return job;
-        });
+        const finish = done.then(
+          () => {
+            this.finishJob(job, corrected, records, t0, now());
+            job.busyMs[1] = t1 - t0 + (now() - t1);
+            this.stampBackend(job);
+            return job;
+          },
+          (err: unknown) => this.redoOnCpu(err, job, motion, corrected, records, t0),
+        );
         return { finish };
       } catch (err) {
-        console.warn('WebGPU warp failed; falling back to WASM.', err);
-        this.gpu?.destroy();
-        this.gpu = null;
-        this.gpuReady = false;
-        this.gpuFailed = true;
+        this.gpuFail(err);
         job.motionBackend = this.motionBackend;
       }
     }
@@ -920,12 +926,8 @@ export class MotionStage {
     try {
       ({ slot } = await gpu.prefilter(front, s.count, filtered));
     } catch (err) {
-      // Device lost or out of memory before any state changed: finish on the CPU from here on.
-      console.warn('WebGPU motion failed; falling back to WASM.', err);
-      this.gpu?.destroy();
-      this.gpu = null;
-      this.gpuReady = false;
-      this.gpuFailed = true;
+      // A GPU error or a lost device before the corrector's state changed: CPU from here on.
+      this.gpuFail(err);
       job.motionBackend = this.motionBackend;
       return { finish: this.processCpu(job, motion, front, corrected) };
     }
@@ -938,15 +940,61 @@ export class MotionStage {
       dx[i] = records[i * len + 1];
     }
     const out = corrected.subarray(0, n);
+    // The frames, kept in `out` for a CPU redo: `front` is handed back before the readback.
+    out.set(front);
     const warped = gpu.warp(slot, dy, dx, s.count, out);
     const t1 = now();
-    const finish = warped.then(() => {
-      const t2 = now();
-      this.finishJob(job, corrected, records, t0, t2);
-      job.busyMs[1] = t1 - t0 + (now() - t2);
-      return job;
-    });
+    const finish = warped.then(
+      () => {
+        const t2 = now();
+        this.finishJob(job, corrected, records, t0, t2);
+        job.busyMs[1] = t1 - t0 + (now() - t2);
+        this.stampBackend(job);
+        return job;
+      },
+      (err: unknown) => this.redoOnCpu(err, job, motion, corrected, records, t0),
+    );
     return { finish };
+  }
+
+  /**
+   * Leave the GPU for the rest of the run (idempotent): a setup error, a
+   * failed batch or a lost device. The backend reads `wasm-failed` from here on.
+   */
+  private gpuFail(err: unknown): void {
+    if (this.gpuFailed && !this.gpu) return;
+    console.warn('WebGPU motion failed; continuing on the CPU (WASM).', err);
+    this.gpu?.destroy();
+    this.gpu = null;
+    this.gpuReady = false;
+    this.gpuFailed = true;
+  }
+
+  /** A batch finished on the GPU after another one failed is still part of a `wasm-failed` run. */
+  private stampBackend(job: StageJob): void {
+    if (this.gpuFailed) job.motionBackend = this.motionBackend;
+  }
+
+  /**
+   * A batch whose GPU warp readback failed: warp it again on the CPU from
+   * its records. Requires the batch's input frames in `corrected` (a failed
+   * readback leaves them there). `apply` keeps no state, so this is safe
+   * after later batches were estimated.
+   */
+  private redoOnCpu(
+    err: unknown,
+    job: StageJob,
+    motion: MotionCorrector,
+    corrected: Float32Array,
+    records: Float32Array,
+    t0: number,
+  ): StageJob {
+    this.gpuFail(err);
+    job.motionBackend = this.motionBackend;
+    const out = corrected.subarray(0, job.step.count * this.px);
+    motion.applyF32(out.slice(), records, out);
+    this.finishJob(job, corrected, records, t0, now());
+    return job;
   }
 
   /** Fill the job's motion results from `records` (and downsample the preview). */
@@ -1034,12 +1082,17 @@ export class MotionStage {
     // A copy: the job's `calib.fovMask` is transferred on to stage C with the job.
     this.fovMask = fovMask.slice();
     this.gpuReady = false;
-    if (this.gpuMotion && !this.gpu) {
+    // A failure is for the rest of the stage's life: no new device after one failed.
+    if (this.gpuMotion && !this.gpu && !this.gpuFailed) {
       this.gpu = await GpuMotion.create(
         this.setup.width,
         this.setup.height,
         this.setup.plan.batchSize,
       );
+      const gpu = this.gpu;
+      void gpu?.lost.then((reason) => {
+        if (this.gpu === gpu) this.gpuFail(new Error(reason));
+      });
     }
   }
 }

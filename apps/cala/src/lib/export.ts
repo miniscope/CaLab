@@ -309,6 +309,7 @@ export function stageMeta(r: StageRun): Record<string, unknown> {
   if (r.settleSourceReason) out.settle_source_reason = r.settleSourceReason;
   if (r.source) out.source = r.source;
   if (r.sourceReason) out.source_reason = r.sourceReason;
+  if (r.motionBackend) out.motion_backend = r.motionBackend;
   if (r.factors) {
     out.factor_tiling = r.factors.tiling;
     out.factor_windows = r.factors.windows.length;

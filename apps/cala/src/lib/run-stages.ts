@@ -15,6 +15,7 @@
  */
 import { createSignal } from 'solid-js';
 import type { FactorInfo } from './compress-store.ts';
+import type { MotionBackend } from './pipeline-types.ts';
 
 export type StageName = 'discover' | 'extract';
 
@@ -144,6 +145,8 @@ export interface StageRun {
   /** Extract: it solved the frames rebuilt from the factors (and which), or replayed the file and why. */
   source?: 'factors' | 'file';
   sourceReason?: string;
+  /** Extract on the file: where its motion correction ran at the end (`wasm-failed`: the GPU failed during the run). */
+  motionBackend?: MotionBackend;
   factors?: FactorInfo;
   /** Extract on factors through the extractor: windows from the factors, on rebuilt frames, and its helpers. */
   extractor?: { projected: number; rebuilt: number; workers: number };

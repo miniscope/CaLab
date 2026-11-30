@@ -28,6 +28,7 @@ import { createSignal } from 'solid-js';
 import type { CellStore } from './cell-store.ts';
 import type { PipelineClient } from './frame-client.ts';
 import type { PipelinePlan } from './pipeline-plan.ts';
+import type { MotionBackend } from './pipeline-types.ts';
 import { parsePageFlags } from './page-flags.ts';
 import { MAX_IN_FLIGHT, ThroughputMeter, type PipelineStore } from './pipeline-store.ts';
 import { createTraceFile, type TraceFile } from './trace-file.ts';
@@ -103,7 +104,7 @@ export function createPass2Store(
   const [stageBusy, setStageBusy] = createSignal<number[]>([]);
   const [error, setError] = createSignal<string | null>(null);
   const [result, setResult] = createSignal<Pass2Result | null>(null);
-  const [motionBackend, setMotionBackend] = createSignal<string | null>(null);
+  const [motionBackend, setMotionBackend] = createSignal<MotionBackend | null>(null);
   /** Why a factor run waits (the compressor is not done), or null. */
   const [waiting, setWaiting] = createSignal<string | null>(null);
   /** A `?factors=file` run replays the file: why (the factors were not ready), or null. */

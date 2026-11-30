@@ -96,7 +96,8 @@ const result = await page.evaluate(
     }
     const gpu = await GpuMotion.create(W, H, BATCH);
     if (!gpu) return { error: 'WebGPU is not available' };
-    if (!gpu.setup(gpuC.prefilterParams())) return { error: 'GPU setup refused the settings' };
+    if (!(await gpu.setup(gpuC.prefilterParams())))
+      return { error: 'GPU setup refused the settings' };
     const geo = gpuC.prefilterParams();
     const fpx = geo[2] * geo[3];
     const rl = cpu.recordLen;
