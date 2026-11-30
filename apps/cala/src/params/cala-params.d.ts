@@ -2,7 +2,7 @@
 // Do not edit: change the Rust structs in crates/cala/src/params and regenerate.
 
 /** The params layout version this file describes. */
-export type CalaParamsVersion = 5;
+export type CalaParamsVersion = 6;
 
 /**
  * All run parameters of cala.
@@ -93,7 +93,7 @@ export interface Optics {
    */
   magnification: number | null;
   /**
-   * Sensor pixels per frame pixel along each side. `null`: the sensor width over the frame width when the sensor width is known, else 1.
+   * Sensor pixels per frame pixel along each side. `null`: the sensor width over the frame width when the sensor width is known and that ratio is within 3 % of a whole number of at least 2 (a binned frame), else 1 (a full or cropped frame: a crop can be any width).
    * Unit: count.
    */
   binning: number | null;
@@ -124,7 +124,7 @@ export interface Scales {
    */
   cell_diameter_px: number | null;
   /**
-   * The optics' point-spread σ: light is smoothed at this scale before a footprint's support is traced.
+   * The point-spread σ in frame pixels, whatever the optics: light is smoothed at this scale before a footprint's support is traced, and the smallest support is a multiple of it. It is not converted through the optics because the support tracing is measured only at this pixel value.
    * Unit: px.
    */
   psf_sigma_px: number;
@@ -331,10 +331,10 @@ export interface Background {
  */
 export interface Motion {
   /**
-   * The largest rigid shift searched.
-   * Unit: px.
+   * The largest rigid shift searched, at the sample: brain motion is a tissue distance. It must come to at least 1 frame pixel.
+   * Unit: um.
    */
-  max_shift_px: number;
+  max_shift_um: number;
   /**
    * Time constant of the registration template's running average (the tissue's memory, so it follows the frame rate). 0 keeps the warm-up template.
    * Unit: s.
@@ -374,10 +374,10 @@ export interface NonRigid {
    */
   grid: number;
   /**
-   * The largest shift of a patch beyond the rigid shift.
-   * Unit: px.
+   * The largest shift of a patch beyond the rigid shift, at the sample. With non-rigid registration on, it must come to at least half a frame pixel.
+   * Unit: um.
    */
-  max_patch_shift_px: number;
+  max_patch_shift_um: number;
 }
 
 /**

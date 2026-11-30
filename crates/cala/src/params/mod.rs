@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the [`CalaParams`] layout. A file whose `params_version`
 /// is older is migrated by [`migrate::migrate`]; a newer one is refused.
-pub const PARAMS_VERSION: u32 = 5;
+pub const PARAMS_VERSION: u32 = 6;
 
 /// The default footprint spread: a footprint appears about 1.6 × as wide
 /// as the cell body (scattering and the optics' blur). A plain physical
@@ -70,6 +70,20 @@ pub const DEFAULT_RING_UM: [f64; 2] = [19.2, 32.0];
 /// The default footprint smoothing σ, µm: a tenth of the default footprint
 /// diameter, about the optics' blur.
 pub const DEFAULT_SMOOTH_SIGMA_UM: f64 = 1.6;
+
+/// The default largest rigid motion shift, µm: brain motion is a tissue
+/// distance. 15 px on a Miniscope V4 (1.6 µm per pixel).
+pub const DEFAULT_MAX_SHIFT_UM: f64 = 24.0;
+
+/// The default largest shift of a non-rigid patch beyond the rigid shift,
+/// µm: 3 px on a Miniscope V4.
+pub const DEFAULT_MAX_PATCH_SHIFT_UM: f64 = 4.8;
+
+/// The widest a frame may be off a whole fraction of the sensor width and
+/// still be taken as binned by that fraction ([`resolve::derived_binning`]):
+/// 3 %, so a 304 or 300 px frame of a 608 px sensor is binning 2 and a
+/// 400 px crop of it is not.
+pub const BINNING_RATIO_TOLERANCE: f64 = 0.03;
 
 /// The microscope presets, `(id, config file)`: one file each in
 /// `crates/cala/presets/` (README there). The app reads the same files.
@@ -207,14 +221,16 @@ pub struct Optics {
     )]
     pub magnification: Option<f64>,
     /// Sensor pixels per frame pixel along each side. `null`: the sensor
-    /// width over the frame width when the sensor width is known, else 1.
+    /// width over the frame width when the sensor width is known and that
+    /// ratio is within 3 % of a whole number of at least 2 (a binned frame),
+    /// else 1 (a full or cropped frame: a crop can be any width).
     #[schemars(
         title = "Binning",
         range(min = 1, max = 16),
         extend(
             "x-unit" = "count",
             "x-level" = "main",
-            "x-derived" = "optics.sensor_width_px ÷ the frame width"
+            "x-derived" = "optics.sensor_width_px ÷ the frame width, when within 3 % of a whole number ≥ 2; else 1"
         )
     )]
     pub binning: Option<u32>,
@@ -274,8 +290,11 @@ pub struct Scales {
         )
     )]
     pub cell_diameter_px: Option<f64>,
-    /// The optics' point-spread σ: light is smoothed at this scale before
-    /// a footprint's support is traced.
+    /// The point-spread σ in frame pixels, whatever the optics: light is
+    /// smoothed at this scale before a footprint's support is traced, and
+    /// the smallest support is a multiple of it. It is not converted
+    /// through the optics because the support tracing is measured only at
+    /// this pixel value.
     #[schemars(
         title = "Point-spread σ",
         range(min = 0.6, max = 8.0),
@@ -634,13 +653,14 @@ impl Default for Background {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Motion {
-    /// The largest rigid shift searched.
+    /// The largest rigid shift searched, at the sample: brain motion is a
+    /// tissue distance. It must come to at least 1 frame pixel.
     #[schemars(
         title = "Largest shift",
-        range(min = 1.0, max = 128.0),
-        extend("x-unit" = "px", "x-level" = "advanced")
+        range(min = 1.0, max = 200.0),
+        extend("x-unit" = "um", "x-level" = "advanced")
     )]
-    pub max_shift_px: f64,
+    pub max_shift_um: f64,
     /// Time constant of the registration template's running average (the
     /// tissue's memory, so it follows the frame rate). 0 keeps the warm-up
     /// template.
@@ -680,7 +700,7 @@ pub struct Motion {
 impl Default for Motion {
     fn default() -> Motion {
         Motion {
-            max_shift_px: 15.0,
+            max_shift_um: DEFAULT_MAX_SHIFT_UM,
             template_tau_s: 20.0,
             template_refresh_frames: 20,
             warmup_frames: 200,
@@ -707,13 +727,15 @@ pub struct NonRigid {
         extend("x-unit" = "count", "x-level" = "advanced")
     )]
     pub grid: u32,
-    /// The largest shift of a patch beyond the rigid shift.
+    /// The largest shift of a patch beyond the rigid shift, at the sample.
+    /// With non-rigid registration on, it must come to at least half a
+    /// frame pixel.
     #[schemars(
         title = "Largest patch shift",
-        range(min = 0.0, max = 32.0),
-        extend("x-unit" = "px", "x-level" = "advanced")
+        range(min = 0.0, max = 50.0),
+        extend("x-unit" = "um", "x-level" = "advanced")
     )]
-    pub max_patch_shift_px: f64,
+    pub max_patch_shift_um: f64,
 }
 
 impl Default for NonRigid {
@@ -721,7 +743,7 @@ impl Default for NonRigid {
         NonRigid {
             enabled: false,
             grid: 4,
-            max_patch_shift_px: 3.0,
+            max_patch_shift_um: DEFAULT_MAX_PATCH_SHIFT_UM,
         }
     }
 }

@@ -259,7 +259,11 @@ grouped:
   says **Microscope not identified — assuming Miniscope V4. Change it if this is wrong.** and
   sizes the footprint at the V4's 1.6 µm per pixel (binning 1, whatever the frame width). The V4
   is a Python480 sensor (4.8 µm pixels, 608 px wide) at 3×: 1.6 µm per pixel, or 3.2 µm when
-  its frames are 2 × 2 subsampled to 304 px (the binning follows the frame width). The V3 is an
+  its frames are 2 × 2 subsampled to 304 px (the binning follows the frame width when it is a
+  whole fraction of the sensor's, within 3 %; any other width is taken as a crop, binning 1).
+  With no microscope set, a frame that is a whole fraction of the V4's 608 px, or wider than
+  it, gets a warning on the footprint readout and the Field of view tile: the assumed scale is
+  probably wrong, pick the microscope. The V3 is an
   MT9V032 (6 µm pixels, 752 px wide) at about 6×: 1.0 µm per pixel. The run file records the
   preset as the source of those values (`preset:miniscope-v4`). Presets are files in
   `crates/cala/presets/`; another microscope is one more file.
@@ -272,7 +276,8 @@ grouped:
 - **Microscope**: **Sensor pixel size** (µm), **Magnification**, **Binning** and **Sensor
   width** (px). One frame pixel is sensor pixel size × binning ÷ magnification at the
   sample; with the sensor width and no binning given, the binning is the sensor width over
-  the frame width. These optics are used once the sensor pixel size and the magnification are
+  the frame width when that is within 3 % of a whole number of at least 2, else 1 (a crop), and
+  the readout says which it took. These optics are used once the sensor pixel size and the magnification are
   both set (else the assumed Miniscope V4's are, and the readout says so); a footprint out of range (4–64 px) holds the run and the readout
   says why.
 - **Look-back**, **Final settle** (Thorough, Standard, Quick), and under **Stages**,
@@ -281,8 +286,8 @@ grouped:
   (on by default; off, the run is **Discover only**: it writes the footprints with the traces
   Discover solved as it read, and skips Extract, for when you only want the footprints).
 - **Advanced** (folded): **Footprint diameter in pixels** set directly (it then overrides the
-  cell body, the spread and the optics, and the run record says so), motion correction (largest shift, the template
-  time constant), preprocessing, the cell finder's thresholds and memory, the look-back
+  cell body, the spread and the optics, and the run record says so), motion correction (largest shift, in µm at
+  the sample: 24 µm, 15 px on a V4; the template time constant), preprocessing, the cell finder's thresholds and memory, the look-back
   horizon and the QC pass rule. Each field's **?** explains it and gives its range; a value
   outside the range is refused with a message under the field.
 - **Repeatable runs** (under **Speed**; off by default): **Repeatable** on makes two runs of

@@ -87,14 +87,14 @@
       "title": "Motion correction",
       "description": "Motion correction.",
       "default": {
-        "max_shift_px": 15.0,
+        "max_shift_um": 24.0,
         "template_tau_s": 20.0,
         "template_refresh_frames": 20,
         "warmup_frames": 200,
         "nonrigid": {
           "enabled": false,
           "grid": 4,
-          "max_patch_shift_px": 3.0
+          "max_patch_shift_um": 4.8
         },
         "session_fix": true
       }
@@ -292,12 +292,12 @@
           "format": "uint32",
           "minimum": 1,
           "title": "Binning",
-          "description": "Sensor pixels per frame pixel along each side. `null`: the sensor width over the frame width when the sensor width is known, else 1.",
+          "description": "Sensor pixels per frame pixel along each side. `null`: the sensor width over the frame width when the sensor width is known and that ratio is within 3 % of a whole number of at least 2 (a binned frame), else 1 (a full or cropped frame: a crop can be any width).",
           "maximum": 16,
           "default": null,
           "x-unit": "count",
           "x-level": "main",
-          "x-derived": "optics.sensor_width_px ÷ the frame width",
+          "x-derived": "optics.sensor_width_px ÷ the frame width, when within 3 % of a whole number ≥ 2; else 1",
           "x-scope": "run",
           "x-affects": "results"
         },
@@ -366,7 +366,7 @@
           "type": "number",
           "format": "double",
           "title": "Point-spread σ",
-          "description": "The optics' point-spread σ: light is smoothed at this scale before a footprint's support is traced.",
+          "description": "The point-spread σ in frame pixels, whatever the optics: light is smoothed at this scale before a footprint's support is traced, and the smallest support is a multiple of it. It is not converted through the optics because the support tracing is measured only at this pixel value.",
           "minimum": 0.6,
           "maximum": 8.0,
           "default": 1.5,
@@ -828,15 +828,15 @@
     "Motion": {
       "type": "object",
       "properties": {
-        "max_shift_px": {
+        "max_shift_um": {
           "type": "number",
           "format": "double",
           "title": "Largest shift",
-          "description": "The largest rigid shift searched.",
+          "description": "The largest rigid shift searched, at the sample: brain motion is a tissue distance. It must come to at least 1 frame pixel.",
           "minimum": 1.0,
-          "maximum": 128.0,
-          "default": 15.0,
-          "x-unit": "px",
+          "maximum": 200.0,
+          "default": 24.0,
+          "x-unit": "um",
           "x-level": "advanced",
           "x-scope": "run",
           "x-affects": "results"
@@ -887,7 +887,7 @@
           "default": {
             "enabled": false,
             "grid": 4,
-            "max_patch_shift_px": 3.0
+            "max_patch_shift_um": 4.8
           }
         },
         "session_fix": {
@@ -930,15 +930,15 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "max_patch_shift_px": {
+        "max_patch_shift_um": {
           "type": "number",
           "format": "double",
           "title": "Largest patch shift",
-          "description": "The largest shift of a patch beyond the rigid shift.",
+          "description": "The largest shift of a patch beyond the rigid shift, at the sample. With non-rigid registration on, it must come to at least half a frame pixel.",
           "minimum": 0.0,
-          "maximum": 32.0,
-          "default": 3.0,
-          "x-unit": "px",
+          "maximum": 50.0,
+          "default": 4.8,
+          "x-unit": "um",
           "x-level": "advanced",
           "x-scope": "run",
           "x-affects": "results"
@@ -2242,5 +2242,5 @@
       "description": "The preset curves of Curve mode."
     }
   },
-  "x-params-version": 5
+  "x-params-version": 6
 }

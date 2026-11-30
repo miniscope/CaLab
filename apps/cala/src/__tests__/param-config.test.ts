@@ -18,6 +18,7 @@ import {
   type LoadedConfig,
 } from '../lib/config-file.ts';
 import {
+  binnedFraction,
   createParamLayers,
   diameterPlan,
   pixelScale,
@@ -144,8 +145,8 @@ describe('readConfig', () => {
     expect(msg('{"format": "cala-run"}')).toMatch(/not a config file/);
     expect(msg('{"format": "calab-config", "app": "cadecon"}')).toMatch(/cadecon/);
     expect(msg('{"format": "calab-config", "version": 2}')).toMatch(/newer/);
-    expect(msg('{"format": "calab-config", "params_version": 6, "params": {}}')).toMatch(
-      /version 6/,
+    expect(msg('{"format": "calab-config", "params_version": 7, "params": {}}')).toMatch(
+      /version 7/,
     );
     expect(msg('{"hello": 1}')).toMatch(/No cala settings/);
     expect(msg('not json')).toMatch(/Not JSON/);
@@ -182,6 +183,10 @@ describe('the footprint diameter', () => {
       [{ optics: { sensor_pixel_um: 2.2, magnification: 3.1, sensor_width_px: 1280 } }, 600],
       [{ optics: { sensor_pixel_um: 2.2, magnification: 3.1, sensor_width_px: 1280 } }, 320],
       [{ optics: { sensor_pixel_um: 1.1, magnification: 0.7, sensor_width_px: 500 } }, 600],
+      [{ optics: { sensor_pixel_um: 4.8, magnification: 3, sensor_width_px: 608 } }, 400],
+      [{ optics: { sensor_pixel_um: 4.8, magnification: 3, sensor_width_px: 608 } }, 300],
+      [{ optics: { sensor_pixel_um: 4.8, magnification: 3, sensor_width_px: 608 } }, 290],
+      [{ optics: { sensor_pixel_um: 6, magnification: 6, sensor_width_px: 752 } }, 251],
     ];
     for (const [optics, width] of cases) {
       for (const scales of [{ cell_body_diameter_um: 13.7 }, { footprint_spread: 2.3 }, {}]) {
@@ -257,6 +262,46 @@ describe('the footprint diameter', () => {
     expect(pixelScale(v3, 752)).toEqual({ umPerPx: 1, assumed: false });
     const v4 = { ...none, ...scopePreset('miniscope-v4')!.layer.optics };
     expect(umToPx(16, pixelScale(v4, 304))).toBe(5);
+  });
+
+  it('a frame is binned only by a near-whole fraction of the sensor width, and the readout says which', () => {
+    expect([304, 300, 152, 400, 405, 600, 608, 700, 0].map((w) => binnedFraction(608, w))).toEqual([
+      2,
+      2,
+      4,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+    const v4 = scopePreset('miniscope-v4')!.layer;
+    // A hand-picked V4 on a 400 px crop: binning 1, 1.6 µm/px, 10 px footprint.
+    expect(diameterPlan(v4, 400)).toMatchObject({
+      source: 'optics',
+      px: 10,
+      binningNote: 'binning 1: the 400 px frame is taken as a crop of the 608 px sensor',
+      sensorMismatch: null,
+    });
+    expect(diameterPlan(v4, 304)).toMatchObject({
+      px: 5,
+      binningNote: 'binning 2: the 304 px frame is 1/2 of the 608 px sensor',
+    });
+    expect(diameterPlan(v4, 608).binningNote).toBeNull();
+    expect(diameterPlan(v4, 0).binningNote).toBeNull();
+    expect(diameterPlan({ optics: { ...v4.optics, binning: 1 } }, 304).binningNote).toBeNull();
+  });
+
+  it('with the optics assumed, a frame that does not fit the assumed sensor is warned about', () => {
+    for (const w of [608, 600, 400, 0]) expect(diameterPlan({}, w).sensorMismatch).toBeNull();
+    expect(diameterPlan({}, 304)).toMatchObject({ source: 'assumed', px: 10 });
+    expect(diameterPlan({}, 304).sensorMismatch).toMatch(
+      /304 px frame is 1\/2 of the assumed Miniscope V4's 608 px/,
+    );
+    expect(diameterPlan({}, 752).sensorMismatch).toMatch(/752 px frame is wider than/);
+    // Known optics: no warning.
+    expect(diameterPlan(scopePreset('miniscope-v3')!.layer, 304).sensorMismatch).toBeNull();
   });
 
   it('a footprint out of range in pixels is an issue', () => {
@@ -549,9 +594,21 @@ describe('params migration', () => {
         factors: { window_s: 12.34 },
         time: { fps_override: 30 },
       },
+      { motion: { max_shift_px: 15, nonrigid: { enabled: true, max_patch_shift_px: 3 } } },
+      { motion: { max_shift_px: 7, nonrigid: { max_patch_shift_px: null } } },
+      {
+        optics: { sensor_pixel_um: 6, magnification: 6, sensor_width_px: 752 },
+        motion: { max_shift_px: 9 },
+      },
+      {
+        optics: { sensor_pixel_um: 4.8, magnification: 3, binning: 2 },
+        motion: { max_shift_px: 10 },
+      },
+      { optics: { sensor_pixel_um: 2.2, magnification: 3.1 }, motion: { max_shift_px: 13 } },
+      { optics: { magnification: 6 }, motion: { nonrigid: { max_patch_shift_px: 2.5 } } },
     ];
     for (const c of cases)
-      for (const v of [1, 2, 3, 4])
+      for (const v of [1, 2, 3, 4, 5])
         expect(migrateParams(c, v)).toEqual(JSON.parse(wasmMigrateParams(JSON.stringify(c), v)));
     expect(migrateParams({ seed: { from: 'r1' } }, 2)).toEqual({ seed: { from: { run: 'r1' } } });
     expect(
@@ -574,8 +631,18 @@ describe('params migration', () => {
       motion: { template_tau_s: 30, warmup_frames: 100 },
       factors: { window_frames: 600 },
     });
-    expect(() => migrateParams({}, 6)).toThrow(/newer/);
-    expect(() => wasmMigrateParams('{}', 6)).toThrow(/newer/);
+    expect(
+      migrateParams(
+        { motion: { max_shift_px: 15, nonrigid: { enabled: true, max_patch_shift_px: 3 } } },
+        5,
+      ),
+    ).toEqual({
+      motion: { max_shift_um: 24, nonrigid: { enabled: true, max_patch_shift_um: 4.8 } },
+    });
+    expect(() => migrateParams({}, 7)).toThrow(/newer/);
+    expect(() => wasmMigrateParams('{}', 7)).toThrow(/newer/);
+    expect(() => migrateParams({ motion: { max_shift_px: 'x' } }, 5)).toThrow(/max_shift_px/);
+    expect(() => migrateParams({ optics: 3 }, 5)).toThrow(/optics/);
     expect(() => migrateParams({ scales: 3 }, 1)).toThrow(/scales/);
     expect(() => migrateParams({ motion: 3 }, 4)).toThrow(/motion/);
     expect(() => migrateParams({ preprocess: { background: 'x' } }, 4)).toThrow(/background/);
@@ -603,7 +670,7 @@ describe('params ranges', () => {
       { discover: { tile_px: 4 } },
       { discover: { accept_z: -1 } },
       { compute: { visit_workers: 65 } },
-      { motion: { max_shift_px: -1 } },
+      { motion: { max_shift_um: -1 } },
       { settle: { background: { cap: 0.667 } } },
     ];
     for (const layer of cases) {
@@ -682,7 +749,7 @@ describe('createParamLayers', () => {
         format: 'calab-config',
         version: 1,
         app: 'cala',
-        params_version: 5,
+        params_version: 6,
         params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 40 }, x: 1 },
         sources: {
           '/scales/cell_diameter_px': 'file:v4.json',
@@ -743,19 +810,19 @@ describe('createParamLayers', () => {
           layer: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 30 } },
         },
         { tag: 'step', layer: { motion: { template_tau_s: 35 } } },
-        { tag: 'stream', layer: { motion: { max_shift_px: 9 }, lookback: { enabled: false } } },
+        { tag: 'stream', layer: { motion: { max_shift_um: 9 }, lookback: { enabled: false } } },
       ]);
       // A bound setting follows the layers.
       expect(on).toBe(false);
       expect(p.sources()).toEqual({
         '/scales/cell_diameter_px': 'project',
         '/motion/template_tau_s': 'step',
-        '/motion/max_shift_px': 'stream',
+        '/motion/max_shift_um': 'stream',
         '/lookback/enabled': 'stream',
       });
       expect(p.requested()).toEqual({
         scales: { cell_diameter_px: 16 },
-        motion: { template_tau_s: 35, max_shift_px: 9 },
+        motion: { template_tau_s: 35, max_shift_um: 9 },
         lookback: { enabled: false },
       });
       // A file and an edit go over them.
@@ -863,10 +930,10 @@ describe('an edit made before the sessions are read', () => {
       });
       p.set(tau, 12);
       p.setBase([
-        { tag: 'project', layer: { lookback: { enabled: false }, motion: { max_shift_px: 9 } } },
+        { tag: 'project', layer: { lookback: { enabled: false }, motion: { max_shift_um: 9 } } },
       ]);
       expect(on).toBe(false);
-      expect(p.source('/motion/max_shift_px')).toBe('project');
+      expect(p.source('/motion/max_shift_um')).toBe('project');
       expect(p.value(tau)).toBe(12);
       dispose();
     });

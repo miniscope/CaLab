@@ -643,17 +643,17 @@ describe('settings layers', () => {
       ),
       plan: {
         ...proj.plan,
-        steps: proj.plan.steps.map((st) => ({ ...st, params: { motion: { max_shift_px: 9 } } })),
+        steps: proj.plan.steps.map((st) => ({ ...st, params: { motion: { max_shift_um: 9 } } })),
       },
     };
     const step = withLayers.plan.steps[0];
     expect(baseLayers(withLayers, step, [ids[0]])).toEqual([
       { tag: 'project', layer: { motion: { template_tau_s: 30 } } },
-      { tag: 'step', layer: { motion: { max_shift_px: 9 } } },
+      { tag: 'step', layer: { motion: { max_shift_um: 9 } } },
     ]);
     expect(baseLayers(withLayers, step, [ids[2]])).toEqual([
       { tag: 'project', layer: { motion: { template_tau_s: 30 } } },
-      { tag: 'step', layer: { motion: { max_shift_px: 9 } } },
+      { tag: 'step', layer: { motion: { max_shift_um: 9 } } },
       { tag: 'stream', layer: { scales: { cell_diameter_px: 14 } } },
     ]);
     // A Joint run (two streams) takes no stream override.
@@ -700,7 +700,7 @@ describe('settings layers', () => {
     expect(await store.saveParams('stream', { motion: { template_tau_s: 40 } })).toBe(true);
     const saved = savedProject(root);
     expect(saved.defaults.cala).toEqual({
-      params_version: 5,
+      params_version: 6,
       params: { scales: { cell_diameter_px: 16 } },
     });
     expect(saved.sessions[0].streams[0].overrides).toEqual({
@@ -768,7 +768,10 @@ describe('settings layers', () => {
       },
     };
     expect(baseLayers(removed, null, [])).toEqual([
-      { tag: 'project', layer: { discover: { cluster: { max: 4 } }, motion: { max_shift_px: 9 } } },
+      {
+        tag: 'project',
+        layer: { discover: { cluster: { max: 4 } }, motion: { max_shift_um: 14.4 } },
+      },
     ]);
     expect(layerWarnings(removed)[0]).toContain('/discover/cluster/carry is not a cala setting');
   });

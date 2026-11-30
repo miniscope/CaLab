@@ -9,7 +9,8 @@
  * A detected microscope fills its preset's values at binning 1 (a frame narrower than the sensor
  * is taken as a crop, as for the assumed microscope), below every layer that sets the optics
  * (`createParamLayers`); with none, Miniscope V4 is assumed (`assumedPreset`). Picking the preset
- * by hand gives its binning rule (the sensor width over the frame width) instead.
+ * by hand gives its binning rule instead (the sensor width over the frame width when that is
+ * within 3 % of a whole number ≥ 2, else 1: `binnedFraction` in `param-layers.ts`).
  */
 import { scopePreset, type ScopePreset } from '../params/presets.ts';
 import type { DeviceIdentity } from './flat-field.ts';

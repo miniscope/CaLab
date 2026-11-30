@@ -5,7 +5,7 @@
   "format": "calab-config",
   "version": 1,
   "app": "cala",
-  "params_version": 5,
+  "params_version": 6,
   "note": "Example optics, not a specific microscope: use your sensor and lens.",
   "params": {
     // 4 µm sensor pixels, 2x magnification, no binning: 2 µm per frame pixel.
