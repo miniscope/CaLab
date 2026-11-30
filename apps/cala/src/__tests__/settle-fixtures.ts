@@ -90,6 +90,11 @@ function fakeLoop(due: number, log: string[]) {
       pass.allDue = true;
       fresh.fill(due);
     },
+    dueTiles: () => fresh.filter((f, t) => f >= due && !out.has(t)).length,
+    holdLibrary: (v) => {
+      log.push(`hold${v}`);
+      return v <= version;
+    },
     observeWindow: (factors, v, traces) => {
       const frames = traces.length;
       log.push(`w${factors[0]}:v${v}:${traces[0] ?? ''}`);
@@ -158,7 +163,7 @@ function fakeLookback(
         type: 'window',
         session: m.session,
         id: m.id,
-        version: library,
+        version: m.library?.version ?? 0,
         start: m.window.start,
         count: n,
         cells: 1,

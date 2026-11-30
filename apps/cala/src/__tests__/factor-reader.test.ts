@@ -84,6 +84,9 @@ function setup(leftOut = 0) {
 }
 const F = (frame: number) => ({ frame, block: -1 });
 
+/** A window request's library: version `v`, its bytes `[v]` (the fakes read the version from them). */
+const L = (v: number) => ({ version: v, bytes: Uint8Array.of(v) });
+
 describe('FactorReader', () => {
   it('rebuilds the asked frames (NaN where never valid) and solves them with the newest library', async () => {
     const t = setup();
@@ -144,8 +147,7 @@ describe('FactorReader', () => {
   });
   it('serves a whole window by projection: its file bytes, traces and background, frame-major', async () => {
     const t = setup();
-    t.r.setLibrary(2, Uint8Array.of(2));
-    const s = await t.r.serveWindow({ index: 1, start: 10, frames: 10 });
+    const s = await t.r.serveWindow({ index: 1, start: 10, frames: 10 }, L(2));
     expect(s.version).toBe(2);
     expect(s.projected).toBe(true);
     expect([s.start, s.count, s.cells]).toEqual([10, 10, 1]);
@@ -161,8 +163,7 @@ describe('FactorReader', () => {
   });
   it('a window with a pixel without data under the library is solved on rebuilt frames', async () => {
     const t = setup();
-    t.r.setLibrary(3, Uint8Array.of(3));
-    const s = await t.r.serveWindow({ index: 2, start: 20, frames: 10 });
+    const s = await t.r.serveWindow({ index: 2, start: 20, frames: 10 }, L(3));
     expect(s.projected).toBe(false);
     expect([...s.traces]).toEqual(Array.from({ length: 10 }, (_, k) => 600 + 20 + k));
     expect([...s.background!]).toEqual(new Array(10).fill(0.25));
@@ -171,27 +172,30 @@ describe('FactorReader', () => {
   });
   it('with pixels to leave out, the window solve is cropped and every window goes by projection', async () => {
     const t = setup(1);
-    t.r.setLibrary(3, Uint8Array.of(3));
-    const s = await t.r.serveWindow({ index: 2, start: 20, frames: 10 });
+    const s = await t.r.serveWindow({ index: 2, start: 20, frames: 10 }, L(3));
     expect(s.projected).toBe(true);
     expect(s.cropPx).toBe(1);
     expect([...s.traces]).toEqual(Array.from({ length: 10 }, (_, k) => 300 + k));
     // The crop is taken once per run; a later library is cropped too.
-    t.r.setLibrary(4, Uint8Array.of(4));
-    await t.r.serveWindow({ index: 1, start: 10, frames: 10 });
+    await t.r.serveWindow({ index: 1, start: 10, frames: 10 }, L(4));
     expect(t.added).toEqual([0, 1, 2]);
     expect(t.extractors.map((x) => [x.lib, x.cropped])).toEqual([
       [3, true],
       [4, true],
     ]);
   });
+  it("a window is solved with its request's library, never with one sent on its own", async () => {
+    const t = setup();
+    t.r.setLibrary(5, Uint8Array.of(5));
+    const s = await t.r.serveWindow({ index: 1, start: 10, frames: 10 }, L(4));
+    expect(s.version).toBe(4);
+    expect(t.extractors.map((x) => x.lib)).toEqual([4]);
+  });
   it('a new library replaces the window solver (the old one is freed)', async () => {
     const t = setup();
-    t.r.setLibrary(1, Uint8Array.of(1));
-    await t.r.serveWindow({ index: 0, start: 0, frames: 10 });
-    await t.r.serveWindow({ index: 1, start: 10, frames: 10 });
-    t.r.setLibrary(2, Uint8Array.of(2));
-    const s = await t.r.serveWindow({ index: 1, start: 10, frames: 10 });
+    await t.r.serveWindow({ index: 0, start: 0, frames: 10 }, L(1));
+    await t.r.serveWindow({ index: 1, start: 10, frames: 10 }, L(1));
+    const s = await t.r.serveWindow({ index: 1, start: 10, frames: 10 }, L(2));
     expect(s.version).toBe(2);
     expect(t.extractors).toEqual([
       { lib: 1, freed: true, cropped: false },
@@ -202,11 +206,11 @@ describe('FactorReader', () => {
   });
   it('a whole window before a library solves nothing (version 0); a window not listed is refused', async () => {
     const t = setup();
-    const s = await t.r.serveWindow({ index: 0, start: 0, frames: 10 });
+    const s = await t.r.serveWindow({ index: 0, start: 0, frames: 10 }, null);
     expect(s.version).toBe(0);
     expect(s.traces).toHaveLength(0);
     expect(s.background).toBeUndefined();
-    await expect(t.r.serveWindow({ index: 0, start: 0, frames: 9 })).rejects.toThrow(
+    await expect(t.r.serveWindow({ index: 0, start: 0, frames: 9 }, null)).rejects.toThrow(
       'not a compressed window',
     );
   });

@@ -629,20 +629,25 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
         return tr.length;
       },
     );
+    let published = 0;
+    (t.loop.finalize as ReturnType<typeof vi.fn>).mockImplementation(() => fakeLib(++published));
+    (t.loop.publishedLibrary as ReturnType<typeof vi.fn>).mockImplementation(() =>
+      published > 0 ? fakeLib(published) : undefined,
+    );
     t.r.factors({
       ...ready(40),
       source: { folder: 'f', windows: factorWindows(40, 16), width: 2, height: 1 },
     });
-    // One window out at a time, answered with its traces; the next goes out after the publish.
+    // One window out at a time, answered with its traces, solved with the library it carries;
+    // the next goes out as the one before is taken up.
     for (let k = 0; k < 10; k++) {
       const w = t.toLb.filter((m) => m.type === 'window').at(-1);
       if (!w || w.type !== 'window' || observed.length > w.window.index) break;
-      const lib = t.toLb.filter((m) => m.type === 'library').at(-1)!;
       t.r.handleLookback({
         type: 'window',
         session: 1,
         id: w.id,
-        version: lib.type === 'library' ? lib.version : 0,
+        version: w.library?.version ?? 0,
         projected: true,
         cropPx: 0,
         start: w.window.start,
@@ -658,6 +663,12 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
       [1, 16],
       [2, 8],
     ]);
+    // Windows 0 and 1 with the library the settle started from, window 2 with the one published
+    // after window 0's visits.
+    const v = observed.map(([, ver]) => ver);
+    expect(v[0]).toBe(v[1]);
+    expect(v[2]).toBeGreaterThan(v[1]);
+    expect(t.loop.holdLibrary).toHaveBeenLastCalledWith(0);
     expect(finals(t)).toHaveLength(1);
     expect(statuses(t).at(-1)!.lookback!.settle).toMatchObject({
       fed: 40,

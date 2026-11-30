@@ -82,11 +82,17 @@ export type SlowToLookback =
   | { type: 'factors'; session: number; factors: FactorSource['factors'] }
   /**
    * The Final settle's window engine (`settle.on_factors.engine` `window`): solve every frame of
-   * factor window `window` (one of the run's compressed windows) with the newest library in hand
-   * when its turn comes. Answered by one `window` (or `error`) with the same `id`; served from
-   * factors only.
+   * factor window `window` (one of the run's compressed windows) with `library` (transferred; null:
+   * nothing published yet, nothing is solved), never with a library sent on its own. Answered by
+   * one `window` (or `error`) with the same `id`; served from factors only.
    */
-  | { type: 'window'; session: number; id: number; window: CompressedWindow };
+  | {
+      type: 'window';
+      session: number;
+      id: number;
+      window: CompressedWindow;
+      library: { version: number; bytes: Uint8Array } | null;
+    };
 
 /** What a repeatable run's look-back request is preprocessed with (`FastToSlow` `frames` stamps). */
 export interface LookbackPins {

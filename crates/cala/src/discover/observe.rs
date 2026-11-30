@@ -201,6 +201,18 @@ impl SlowLoop {
         }
     }
 
+    /// Tiles due for a visit and not in flight: what [`SlowLoop::take_job`]
+    /// chooses from (it may still find all of them blocked by a job in
+    /// flight, or skip ones whose visit would do nothing).
+    pub fn due_tiles(&self) -> usize {
+        let due = self.cfg.visit_after_slots;
+        self.tiles
+            .iter()
+            .enumerate()
+            .filter(|(i, t)| t.fresh >= due && !self.inflight.iter().any(|f| f.ti == *i))
+            .count()
+    }
+
     /// A frame of this loop's size, and traces solved with `lib` (of the
     /// same size).
     fn check_frame(
