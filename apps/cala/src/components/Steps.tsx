@@ -39,7 +39,7 @@ import {
 /** The step rows refresh at most this often, ms (2 Hz). */
 const SAMPLE_MS = 500;
 
-/** The Final settle's visits-per-frame row: declared range. */
+/** The Final settle's visits-per-frame row (the frame engine): declared range. */
 const SETTLE_VISIT_RANGE = { min: 0, max: 1 } as const;
 
 /** The Background settle row: re-read frames per live frame, up to the highest ceiling a user can pick. */
@@ -436,16 +436,37 @@ export function SettleBody(props: {
         size="sm"
         format={(v) => `${n0(v)} of ${n0(settled()?.total ?? 0)} footprints settled`}
       />
-      <MeterRow
-        label="Visits per frame"
-        value={s()?.visitsPerFrame ?? null}
-        min={SETTLE_VISIT_RANGE.min}
-        max={SETTLE_VISIT_RANGE.max}
-        display={s()?.visitsPerFrame != null ? s()!.visitsPerFrame!.toFixed(2) : undefined}
-        tone="settle"
-        size="sm"
-        format={(v) => `${v.toFixed(2)} refinement visits per settle frame`}
-      />
+      <Show
+        when={s()?.refinesPerWindow}
+        fallback={
+          <MeterRow
+            label="Visits per frame"
+            value={s()?.visitsPerFrame ?? null}
+            min={SETTLE_VISIT_RANGE.min}
+            max={SETTLE_VISIT_RANGE.max}
+            display={s()?.visitsPerFrame != null ? s()!.visitsPerFrame!.toFixed(2) : undefined}
+            tone="settle"
+            size="sm"
+            format={(v) => `${v.toFixed(2)} refinement visits per settle frame`}
+          />
+        }
+      >
+        {(r) => (
+          // The window engine's budget: its range is the run's setting, fixed for the run.
+          <MeterRow
+            label="Refining visits per window"
+            value={r().made}
+            min={0}
+            max={r().set}
+            display={`${r().made.toFixed(2)} / ${r().set}`}
+            tone="settle"
+            size="sm"
+            format={(v) =>
+              `${v.toFixed(2)} of ${r().set} refining visits per tile per factor window`
+            }
+          />
+        )}
+      </Show>
       {props.children}
     </div>
   );

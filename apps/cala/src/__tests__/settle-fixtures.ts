@@ -220,18 +220,30 @@ export interface Schedule {
   repeatable?: boolean;
   /** The window engine on factor windows of this many frames (needs `pool`, the factors). */
   window?: number;
+  /**
+   * The window engine's budget: `settle.on_factors.window_refines` and the sweeps per window the
+   * engine resolves it to (absent: the defaults).
+   */
+  windowBudget?: { refines: number; sweeps: number };
 }
 
-/** `DEFAULT_PARAMS` with `settle.on_factors.engine` `window`. */
-export const WINDOW_PARAMS: string = (() => {
+/**
+ * `DEFAULT_PARAMS` with `settle.on_factors.engine` `window`, and with `budget` its
+ * `window_refines` and the resolved `on_factors_window_sweeps` (absent: the defaults).
+ */
+export function windowParams(budget?: { refines: number; sweeps: number }): string {
   const v = JSON.parse(DEFAULT_PARAMS) as {
-    params: { settle: { on_factors: { engine: string } } };
-    engine: { settle: { on_factors_engine: string } };
+    params: { settle: { on_factors: { engine: string; window_refines: number } } };
+    engine: { settle: { on_factors_engine: string; on_factors_window_sweeps: number } };
   };
   v.params.settle.on_factors.engine = 'window';
   v.engine.settle.on_factors_engine = 'window';
+  if (budget) {
+    v.params.settle.on_factors.window_refines = budget.refines;
+    v.engine.settle.on_factors_window_sweeps = budget.sweeps;
+  }
   return JSON.stringify(v);
-})();
+}
 
 /** Factor windows of `size` frames over `frames` frames (the last one short). */
 export function factorWindows(frames: number, size: number) {
@@ -302,7 +314,7 @@ export async function settleRun(sch: Schedule) {
     height: 1,
     fov: Uint8Array.of(1, 1),
     noise: Float32Array.of(1, 1),
-    params: sch.window ? WINDOW_PARAMS : DEFAULT_PARAMS,
+    params: sch.window ? windowParams(sch.windowBudget) : DEFAULT_PARAMS,
     budget: 1,
     lookback: true,
     ...(sch.pool ? { factorFile: true } : {}),

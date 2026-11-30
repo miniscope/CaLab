@@ -512,7 +512,7 @@ export interface SettleSummary {
   workers?: number;
   /** How it fed the slow loop: frame by frame, or one factor window at a time (absent: not reported). */
   engine?: SettleEngine;
-  /** The window engine's windows by the route of their trace solve (absent: the frame engine). */
+  /** The window engine's windows by the route of their trace solve, and its sweeps (absent: the frame engine). */
   windows?: SettleWindows;
   /** Its tile visits on the visit workers (`SettleVisits`; absent without visit workers). */
   visits?: SettleVisits;
@@ -785,8 +785,12 @@ export function buildRunRecord(i: RunRecordInput): Record<string, unknown> {
             windows_projected: i.settle.windows?.projected ?? null,
             windows_rebuilt: i.settle.windows?.rebuilt ?? null,
             crop_px: i.settle.windows?.cropPx ?? null,
-            // Visits per settle frame: the rate (0: none, visits whenever a worker is free) and what the pass made.
-            visit_rate: i.settle.visits?.rate ?? null,
+            // The window engine's budget, made: sweeps over every tile after its windows, of those planned.
+            window_sweeps: i.settle.windows?.sweeps ?? null,
+            window_sweeps_planned: i.settle.windows?.sweepsPlanned ?? null,
+            // The frame engine's visits per settle frame (0: none, visits whenever a worker is free;
+            // null under the window engine, which has no rate) and what the pass made.
+            visit_rate: i.settle.windows ? null : (i.settle.visits?.rate ?? null),
             visits: i.settle.visits ? settleVisitsRecord(i.settle.visits, i.settle.fed) : null,
           }
         : { frames_fed: null, stopped_early_by_user: null, done: false }),

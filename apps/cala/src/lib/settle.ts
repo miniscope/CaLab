@@ -31,7 +31,8 @@ export const SETTLE = {
   /** With visit workers: at most this many visits in the last round (besides the work cap). */
   finalVisitsMax: 4096,
   /**
-   * With visit workers: tile visits per settle frame fed (`SlowInit.settleVisitRate`). Each
+   * The frame engine, with visit workers: tile visits per settle frame fed
+   * (`SlowInit.settleVisitRate`; the window engine's budget is `settle.on_factors.window_refines`). Each
    * observed frame earns this much credit and a visit is handed out only against it, so the
    * settle makes the same number of visits however fast it runs. 0.4 is at the low end of the
    * rates that leave cells and footprints unchanged, so the settle spends little slow-worker
@@ -51,16 +52,10 @@ export const SETTLE = {
    * and `checkEvery`.
    */
   observePiece: 4,
-  /**
-   * The window engine, with visit workers and a visit rate: all-due sweeps per window. A tile
-   * refines on every second visit and the others are passed over, so 2 gives every tile one
-   * refining visit per window. The rate caps the visits; credit the sweeps leave expires.
-   */
-  windowSweeps: 2,
 } as const;
 
 /**
- * The settle's visit rate from a `?debug&settlevisits=` value: `off` (or 0) is no rate (visits
+ * The frame engine's settle visit rate from a `?debug&settlevisits=` value: `off` (or 0) is no rate (visits
  * whenever a visit worker is free), a positive number is that rate, and
  * anything else the default (`SETTLE.visitRate`).
  */

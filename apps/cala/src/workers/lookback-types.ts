@@ -25,6 +25,12 @@ export interface SettleWindows {
   rebuilt: number;
   /** Pixels the window solve left out (`SettleCrop`: without data in some window of the run). */
   cropPx: number;
+  /** `settle.on_factors.window_refines`: refining visits per tile per window, the engine's budget. */
+  refines: number;
+  /** Sweeps over every tile made after the windows were observed (`SlowLoop.sweepStart`). */
+  sweeps: number;
+  /** Sweeps the windows taken up so far call for (`settle.on_factors.window_refines` refining visits each). */
+  sweepsPlanned: number;
 }
 
 /** Slow worker -> look-back worker. */
@@ -296,25 +302,24 @@ export interface BgSettleStatus {
 }
 
 /**
- * The Final settle's tile visits on the visit workers (`SETTLE.visitRate`). In the pass, each
- * frame fed earns `rate` visits and a visit is handed out only against that credit; what was
- * earned and not yet handed out is handed out before the last round. So with a rate the pass
- * makes `floor(rate x fed)` visits whatever the timing (`handed`), less `unpaid`. The window
- * engine makes `SETTLE.windowSweeps` sweeps per window, each tile handed out once per sweep, with
- * the rate as a cap: the credit a window's sweeps leave expires with it (`unpaid`, most of the
- * credit at the default rate), and none is paid at the end.
+ * The Final settle's tile visits on the visit workers. The frame engine's pass is budgeted by
+ * `rate` (`SETTLE.visitRate`): each frame fed earns `rate` visits and a visit is handed out only
+ * against that credit; what was earned and not yet handed out is handed out before the last
+ * round. So with a rate the pass makes `floor(rate x fed)` visits whatever the timing (`handed`),
+ * less `unpaid`. The window engine has no rate: it makes its windows' sweeps
+ * (`SettleWindows.sweeps`), each tile handed out once per sweep, and counts them in `handed`.
  */
 export interface SettleVisits {
-  /** Visits per settle frame fed (0: no rate, visits whenever a visit worker is free). */
+  /**
+   * Visits per settle frame fed (0: no rate, visits whenever a visit worker is free). The frame
+   * engine's budget; the window engine has none (0) and is budgeted per window (`SettleWindows`).
+   */
   rate: number;
   /** Visits handed out in the pass (paid at its end included). */
   handed: number;
   /** Of those, handed out after the last frame was fed (credit the pass could not spend in time). */
   paidAtEnd: number;
-  /**
-   * Earned and never handed out: nothing could be visited even with every tile due (the frame
-   * engine: at the end, 0 normally; the window engine: at each window's end).
-   */
+  /** Earned and never handed out: nothing could be visited even with every tile due (0 normally). */
   unpaid: number;
   /** The most visits owed at once (earned, not yet handed out). */
   owedMax: number;

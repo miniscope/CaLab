@@ -211,9 +211,9 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   that registration had not yet sampled), so every window goes by projection;
   the footprints and statistics keep every pixel. The slow loop takes the
   window whole into its footprint statistics and cluster stores
-  (`SlowLoop.observeWindow`, no frame rebuilt on the slow worker), makes every
-  tile due, hands out the visits the window's frames earned (the settle visit
-  rate), and publishes the library once they are all back. The windows are
+  (`SlowLoop.observeWindow`, no frame rebuilt on the slow worker), hands out
+  the window's visits (below), and publishes the library once they are all
+  back. The windows are
   pipelined: as one window is taken up, the next goes out to worker 0, so its
   solve runs while this one is observed and visited. That next window is
   solved with the library published after the window before this one (the
@@ -221,15 +221,17 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   each waited for the one before, and fixed by the plan, never by timing. A
   window's visits go out in sweeps: a sweep makes every tile due and hands
   each tile out once, to every free visit slot, so a tile that a visit's edits
-  make due again waits for the next sweep. A window makes
-  `SETTLE.windowSweeps` sweeps (2: a tile refines on every second visit and
-  the others are passed over, so every tile gets one refining visit per
-  window), the next one starting once the one before reached every tile,
-  without waiting for the visits out. The settle visit rate caps a window's
-  visits; credit the sweeps leave expires with the window, and none is paid
-  at the end (in a repeatable run the visits go out in rounds). So the window
-  engine makes fewer visits than the rate, spread evenly over the tiles; the
-  frame engine makes the rate's visits where frames made tiles due. A window's request may take `LOOKBACK.windowFrameMs` per frame (at
+  make due again waits for the next sweep. The window engine's budget is
+  `settle.on_factors.window_refines`, refining visits per tile per window
+  (default 1): a tile refines on every second visit and the others are passed
+  over at hand-out, so a window makes twice that many sweeps
+  (`on_factors_window_sweeps` in the resolved params), the next one starting
+  once the one before reached every tile, without waiting for the visits out
+  (in a repeatable run the visits go out in rounds). The settle visit rate is
+  the frame engine's budget and plays no part here: the window engine spreads
+  its visits evenly over the tiles, the frame engine makes the rate's visits
+  where frames made tiles due. Without visit workers a window is stepped with
+  the frame engine's work budget per frame instead. A window's request may take `LOOKBACK.windowFrameMs` per frame (at
   least the request timeout) before look-back is given up. It feeds whole
   windows under the same `settle.final.max_s` cap and level as the frame
   engine: every window when they fit, else `floor(cap / window)` windows spread

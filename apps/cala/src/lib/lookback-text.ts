@@ -36,10 +36,16 @@ export interface SettleFacts {
   /** Waiting for the last factor window before it can start. */
   waiting: boolean;
   /**
-   * Visits per settle frame: the rate in force while it runs, the visits made per frame once
-   * done (null without a rate, or before a frame once done).
+   * The frame engine's visits per settle frame: the rate in force while it runs, the visits made
+   * per frame once done (null without a rate, under the window engine, or before a frame once done).
    */
   visitsPerFrame: number | null;
+  /**
+   * The window engine's refining visits per tile per window: `set` is
+   * `settle.on_factors.window_refines`, `made` the share of the windows' sweeps made times `set`
+   * (null under the frame engine, without visit workers, and before the first window).
+   */
+  refinesPerWindow: { set: number; made: number } | null;
   /** Cells still moving more than `SETTLE.movingK` times their noise at the last checkpoint (null before one). */
   moving: { above: number; cells: number } | null;
   /** Stopped by the user before its plan. */
@@ -81,6 +87,11 @@ function settleFacts(st: SettleStatus, done: boolean): SettleFacts {
   const v = st.visits;
   const visitsPerFrame =
     !v || !(v.rate > 0) ? null : !done ? v.rate : st.fed > 0 ? v.handed / st.fed : null;
+  const w = st.windows;
+  const refinesPerWindow =
+    w && w.sweepsPlanned > 0
+      ? { set: w.refines, made: (w.refines * w.sweeps) / w.sweepsPlanned }
+      : null;
   const source: SettleSource =
     st.source === 'factors'
       ? { kind: 'factors' }
@@ -94,6 +105,7 @@ function settleFacts(st: SettleStatus, done: boolean): SettleFacts {
     source,
     waiting: st.waiting === true,
     visitsPerFrame,
+    refinesPerWindow,
     moving: st.moving && st.moving.cells > 0 ? { ...st.moving } : null,
     stopped: st.stopped,
   };

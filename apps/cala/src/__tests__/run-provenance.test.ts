@@ -82,7 +82,7 @@ function input(over: Partial<RunRecordInput> = {}): RunRecordInput {
       source: 'factors',
       workers: 2,
       engine: 'window',
-      windows: { projected: 1, rebuilt: 1, cropPx: 5 },
+      windows: { projected: 1, rebuilt: 1, cropPx: 5, refines: 1, sweeps: 3, sweepsPlanned: 4 },
       visits: {
         rate: 0.4,
         handed: 360,
@@ -161,7 +161,10 @@ describe('buildRunRecord', () => {
       windows_projected: 1,
       windows_rebuilt: 1,
       crop_px: 5,
-      visit_rate: 0.4,
+      window_sweeps: 3,
+      window_sweeps_planned: 4,
+      // The window engine has no visit rate.
+      visit_rate: null,
       visits: {
         handed_out: 360,
         per_frame: 0.4,

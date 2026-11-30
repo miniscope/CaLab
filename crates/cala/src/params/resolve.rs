@@ -19,6 +19,7 @@ use super::{
     BackgroundModel, CalaParams, ClusterSign, ClusterUpdate, FactorsMode, FinalSettleLevel,
     Flicker, Lines, MergeRule, RefineGate, SettleEngine,
 };
+use crate::discover::REFINE_EVERY_VISITS;
 
 /// What [`resolve`] needs to know of the recording.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -259,6 +260,9 @@ pub struct SettleView {
     pub on_factors_joint_update: ClusterUpdate,
     pub on_factors_merge_guard_min_sep: Option<f64>,
     pub on_factors_engine: SettleEngine,
+    /// The window engine's sweeps per window: `settle.on_factors.window_refines`
+    /// x [`REFINE_EVERY_VISITS`], so each tile gets that many refining visits.
+    pub on_factors_window_sweeps: u32,
 }
 
 /// `SolverConfig` values.
@@ -694,6 +698,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
             on_factors_joint_update: p.settle.on_factors.cluster_update,
             on_factors_merge_guard_min_sep: p.settle.on_factors.guard_min_sep_d,
             on_factors_engine: p.settle.on_factors.engine,
+            on_factors_window_sweeps: p.settle.on_factors.window_refines * REFINE_EVERY_VISITS,
         },
         trace: TraceView {
             tol: p.trace.tol,
