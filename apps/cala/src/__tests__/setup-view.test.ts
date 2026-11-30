@@ -120,8 +120,12 @@ describe('runHold', () => {
     expect(runHold({ ...base, starting: true })?.kind).toBe('wait');
   });
 
-  it('holds an empty plan and a plan with errors', () => {
-    expect(runHold({ ...base, plan: [] })?.message).toContain('plan is empty');
+  it('hints at an empty plan and holds a plan with errors', () => {
+    // An empty plan (also after a finished plan, back on the setup page) is a hint, not an error.
+    expect(runHold({ ...base, plan: [] })).toEqual({
+      kind: 'hint',
+      message: 'The plan has no steps: select sessions above and add a step.',
+    });
     expect(runHold({ ...base, plan: [{ streams: ['.'] }], planErrors: ['sizes differ'] })).toEqual({
       kind: 'blocked',
       message: 'sizes differ',

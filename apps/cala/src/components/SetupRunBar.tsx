@@ -148,7 +148,7 @@ export function SetupRunBar(props: SetupRunBarProps): JSX.Element {
               <span
                 id={HOLD_ID}
                 class="cala-runbar__hold"
-                classList={{ 'cala-runbar__hold--wait': h().kind === 'wait' }}
+                classList={{ 'cala-runbar__hold--wait': h().kind !== 'blocked' }}
                 role="status"
                 data-testid="run-hold"
                 data-kind={h().kind}

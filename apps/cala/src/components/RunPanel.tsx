@@ -14,6 +14,8 @@ import type { Pass2Result, Pass2Store } from '../lib/pass2-store.ts';
 import {
   DISCOVER_ONLY_NOTE,
   LIVE_NOTE,
+  discoverDoneText,
+  EXTRACT_CANCELLED_TEXT,
   NEXT_STEP_HINT,
   showNextStepHint,
   type StageLog,
@@ -105,7 +107,7 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
     if (st === 'idle') return 'Ready';
     if (st === 'starting') return 'Starting';
     if (st === 'error') return 'Stopped by an error';
-    if (st === 'done') return props.live ? 'Done' : 'Discover done';
+    if (st === 'done') return props.live ? 'Done' : discoverDoneText(p().status());
     const setup = s().setup();
     const prefix = st === 'paused' ? 'Paused: ' : '';
     if (s().processed() === 0 && setup) {
@@ -187,7 +189,7 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
       case 'error':
         return `Extract stopped: ${p().error() ?? 'error'}`;
       case 'cancelled':
-        return 'Extract cancelled';
+        return EXTRACT_CANCELLED_TEXT;
       default:
         if (extracts() && !auto() && !pass1Busy()) {
           const r = liveResult();
