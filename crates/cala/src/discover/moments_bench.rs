@@ -240,8 +240,10 @@ pub struct WindowRow {
     pub mean_rank: f64,
     /// The window's traces from the factors (shared by both arms).
     pub solve_ms: f64,
-    /// Shipped arm: frames rebuilt; and the statistics kernels (render,
-    /// residual, per-cell pushes, field), the gated number.
+    /// Shipped arm: frames rebuilt (`WindowFactors::reconstruct`, which
+    /// builds the blend layout per call on a blended tiling, so an upper
+    /// bound there); and the statistics kernels (render, residual, per-cell
+    /// pushes, field), the gated number.
     pub rebuild_ms: f64,
     pub shipped_ms: f64,
     /// Factor arm: [`MomentPlan::window`], the gated number.
