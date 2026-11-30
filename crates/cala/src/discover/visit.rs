@@ -228,6 +228,13 @@ impl SlowLoop {
         self.reuse = on;
     }
 
+    /// Load and solve every visit's fitting side up front (tests: the
+    /// reference for the on-demand solve).
+    #[cfg(test)]
+    pub(crate) fn set_fit_on_demand(&mut self, on: bool) {
+        self.fit_on_demand = on;
+    }
+
     fn clear_visit_memos(&mut self) {
         self.gram_memo = None;
         *self.grid_memo.get_mut() = None;
@@ -259,7 +266,7 @@ impl SlowLoop {
         // loads and solves it here. A visit that only refines (and prunes)
         // reads it only on the reservoir path ([`SlowLoop::refine`]) and
         // loads and solves it there.
-        let eager = scope.grows() || scope.merges();
+        let eager = scope.grows() || scope.merges() || !self.fit_on_demand;
         let w0 = self.work;
         let fit_fr = eager.then(|| self.load(ti, false));
         let test_fr = self.load(ti, true);

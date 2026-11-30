@@ -1520,6 +1520,64 @@ fn a_refine_only_scope_freezes_the_cell_set() {
     );
 }
 
+/// A visit that only refines loads and solves its fitting side when a
+/// reservoir refinement reads it: the same edits as solving it up front on
+/// every visit, for less work. Every due tile is visited on every frame
+/// (an unbounded budget), so the visits made do not depend on their work.
+#[test]
+fn refine_only_visits_solve_the_fitting_side_on_demand() {
+    let t = 1500;
+    let (m, seed) = busy_movie(t);
+    let n_px = N * N;
+    // Running statistics that never give an estimate: every refinement
+    // takes the reservoir path, the reader of the fitting side.
+    let cfg = SlowLoopConfig {
+        stats_min_snr: 1e9,
+        ..shard_config()
+    };
+    let (mut a, mut ea) = start(cfg.clone(), &seed);
+    let (mut b, mut eb) = start(cfg, &seed);
+    b.set_fit_on_demand(false);
+    let mut before = None;
+    for k in 0..t {
+        if k == t / 3 {
+            a.set_edit_scope(EditScope::Refine);
+            b.set_edit_scope(EditScope::Refine);
+            before = Some((a.stats(), b.stats()));
+        }
+        let f = &m[k * n_px..(k + 1) * n_px];
+        let (ta, tb) = (ea.process(f).unwrap(), eb.process(f).unwrap());
+        assert_eq!(ta.traces, tb.traces, "frame {k}");
+        let (la, lb) = (ea.library().clone(), eb.library().clone());
+        a.observe(f, &la, &ta).unwrap();
+        b.observe(f, &lb, &tb).unwrap();
+        let pa = a.step(u64::MAX >> 2).unwrap();
+        let pb = b.step(u64::MAX >> 2).unwrap();
+        assert_eq!(pa.is_some(), pb.is_some(), "frame {k}");
+        if let (Some(la), Some(lb)) = (pa, pb) {
+            // (Bytes 8..16: the version, from a process-wide counter.)
+            assert!(la.to_bytes()[16..] == lb.to_bytes()[16..], "frame {k}");
+            ea.set_library(la).unwrap();
+            eb.set_library(lb).unwrap();
+        }
+    }
+    assert_eq!(a.take_edit_log(), b.take_edit_log());
+    assert_eq!(a.cell_infos(), b.cell_infos());
+    let (sa, sb) = (a.stats(), b.stats());
+    let (a0, b0) = before.expect("scope set");
+    assert_eq!(a0, b0);
+    assert!(sa.refines > a0.refines, "{a0:?} -> {sa:?}");
+    // On demand: the fitting side was solved inside some refinements
+    // (charged to them), and skipped by the other visits.
+    assert!(
+        sa.work_refine - a0.work_refine > sb.work_refine - b0.work_refine,
+        "{sa:?} {sb:?}"
+    );
+    assert!(sa.work_load - a0.work_load < sb.work_load - b0.work_load);
+    assert!(a.work() < b.work());
+    assert!(a.finalize().unwrap().to_bytes()[16..] == b.finalize().unwrap().to_bytes()[16..]);
+}
+
 // ---- the support rule ------------------------------------------------
 
 /// A library cell's filtered column at global pixel `g`: the support

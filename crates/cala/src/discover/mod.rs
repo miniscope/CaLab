@@ -501,6 +501,10 @@ pub struct SlowLoop {
     /// The visit memos above and the frames' dot cache (off only in tests,
     /// which compare against the plain computation).
     reuse: bool,
+    /// A visit that neither grows nor merges loads and solves its fitting
+    /// side on demand (off only in tests, which compare against solving it
+    /// up front).
+    fit_on_demand: bool,
     /// [`SlowLoop::set_reservoir_frozen`].
     res_frozen: bool,
     /// The concurrent settle ([`SlowLoop::observe_settle`]): on, and its
@@ -701,6 +705,7 @@ impl SlowLoop {
             model_seq: 0,
             frames_seq: 0,
             reuse: true,
+            fit_on_demand: true,
             skip_unused: true,
             vrate: visitrate::VisitRate::default(),
             cfg,
