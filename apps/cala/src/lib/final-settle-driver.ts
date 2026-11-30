@@ -48,9 +48,8 @@
  * The window engine (`settle.on_factors.engine` `window`; a settle on factors only, else the
  * settle feeds frames) steps one factor window at a time instead (`windowPump`): look-back worker
  * 0 solves every frame of a window and sends it back (`sendWindow`); the slow loop takes it whole
- * (`observeWindow`), every tile is made due (`markAllDue`), the visits its frames earned are
- * handed out and every one is back, and the library is published (as a checkpoint when one is
- * due) before the next window is taken up. Worker 0 solves a window as Extract on factors does
+ * (`observeWindow`), its visits are handed out (below) and every one is back, and the library is
+ * published (as a checkpoint when one is due) before the next window is taken up. Worker 0 solves a window as Extract on factors does
  * (by projection, or on rebuilt frames where a pixel without data lies under the library), with
  * the library cropped to leave out the pixels without data in any window
  * (`FactorReader.serveWindow`).
@@ -62,11 +61,17 @@
  * window is observed, so which library solves which window is fixed by the plan, never by timing.
  * An answer that comes while the window before is still paying waits for it (`WindowSettle.ready`).
  *
+ * With a visit rate, a window's visits go out in sweeps (`SlowLoop.sweepStart`): every tile is
+ * made due and handed out once, so a tile that a visit's edits make due again waits for the next
+ * sweep. A window makes `SETTLE.windowSweeps` of them, within the credit its frames earned; what
+ * they leave expires with the window (`SettleVisits.unpaid`). Handing such tiles out again at
+ * once, or spending the whole credit in further sweeps, puts most visits on the tiles with most
+ * cells, whose zones overlap, so they run one after another
+ * (tools/cala-eval/results/2026-11-30-settle-window-app.md, part 3).
  * Under `Settle.bar` the visits go out in rounds: each handed out with every visit slot free,
  * then applied in hand-out order once all of it is back. Otherwise each result is applied as it
- * comes and the free slot gets the next visit at once; once every tile was visited since every
- * tile was last made due and credit is left, every tile is made due again without waiting for the
- * visits out (`windowVisitsLive`).
+ * comes and the free slot gets the next visit at once, and the next sweep starts once the one
+ * before reached every tile, without waiting for the visits out (`windowVisitsLive`).
  * With the library rule above and the rounds, a repeatable run's slow-loop calls depend neither
  * on timing nor on the number of look-back workers (a round's size follows the visit slots, so as
  * in the frame engine they are the same for the same visit workers).
@@ -228,6 +233,8 @@ export interface WindowSettle {
   paying: boolean;
   /** Without a visit rate: this window's one round was handed out. */
   rounded: boolean;
+  /** With a visit rate: all-due sweeps started for this window (`SETTLE.windowSweeps`). */
+  sweeps: number;
   /** Windows observed, by the route of their trace solve. */
   routes: SettleWindows;
   /** Windows taken up so far (the one paying is the last of them). */
@@ -381,6 +388,7 @@ export class FinalSettleDriver {
             next: 0,
             paying: false,
             rounded: false,
+            sweeps: 0,
             routes: { projected: 0, rebuilt: 0, cropPx: 0 },
             taken: 0,
             ready: null,
@@ -599,8 +607,8 @@ export class FinalSettleDriver {
   /**
    * Take up window answer `msg`: the next window goes out first (`sendWindow`, with the library
    * published last), then this one goes into the slow loop whole (`observeWindow`; version 0,
-   * nothing solved, is fed but not observed), every tile is made due, and its frames' visit
-   * credit is opened (`windowVisits` hands it out; without visit workers, the same budget per
+   * nothing solved, is fed but not observed), its first sweep starts (every tile due), and its
+   * frames' visit credit is opened (`windowVisits` hands it out; without visit workers, the same budget per
    * frame as the frame engine's `step`).
    */
   private windowTakeUp(
@@ -632,10 +640,12 @@ export class FinalSettleDriver {
     d.fed += msg.count;
     w.paying = true;
     w.rounded = false;
-    loop.markAllDue();
+    w.sweeps = 1;
+    if (this.settleMetered(d)) loop.sweepStart();
+    else loop.markAllDue();
     if (this.r.parallel) {
       this.r.housekeep();
-      if (!d.bar && this.settleMetered(d)) this.windowVisitsLive(d);
+      if (!d.bar && this.settleMetered(d)) this.windowVisitsLive(d, w);
       else this.windowRound(d, w);
     } else if (fit > 0) {
       const lib = loop.step(this.r.init!.budget * msg.count);
@@ -648,58 +658,66 @@ export class FinalSettleDriver {
   }
 
   /**
-   * The window's visits, one round more when every visit out is back and applied: true when
-   * the window is paid. The window's credit is spent within it: when credit is left and no tile
-   * is due, every tile is made due again, so with a rate the settle makes `floor(rate x fed)`
-   * visits, window by window, as the frame engine does over its pass, and pays nothing at the
-   * end. Only credit that finds nothing to visit even with every tile due expires
-   * (`SettleVisits.unpaid`).
+   * The window's visits: true when the window is paid. With a visit rate they go out in
+   * `SETTLE.windowSweeps` sweeps within the window's credit (under `Settle.bar` one round more
+   * whenever every visit out is back and applied; else `windowVisitsLive`), and the credit the
+   * sweeps leave expires (`SettleVisits.unpaid`): nothing is paid at the end. Without a rate,
+   * one round per window.
    */
   private windowVisits(d: Settle, w: WindowSettle): boolean {
     if (!this.r.parallel || d.stop) return true;
-    if (!d.bar && this.settleMetered(d)) return this.windowVisitsLive(d);
+    if (!d.bar && this.settleMetered(d)) return this.windowVisitsLive(d, w);
     if (d.bar ? !this.drained(d) : this.r.busy.some((b) => b)) return false;
-    if (this.windowRound(d, w) > 0) return false;
-    if (!this.settleMetered(d) || this.settleOwed(d) <= 0) return true;
-    this.r.loop?.markAllDue();
-    if (this.windowRound(d, w) > 0) return false;
+    if (!this.settleMetered(d)) return this.windowRound(d, w) === 0;
+    const loop = this.r.loop!;
+    for (;;) {
+      if (loop.sweepLeft() > 0 && this.windowRound(d, w) > 0) return false;
+      if (!this.windowSweepNext(d, w)) break;
+    }
     d.v.unpaid += Math.max(0, this.settleOwed(d));
     return true;
   }
 
   /**
    * `windowVisits` with a visit rate, results applied as they come (no `Settle.bar`): every free
-   * slot gets a visit while credit is left. Once the sweep that made every tile due has reached
-   * every tile (`sweepLeft` 0), every tile is made due again at once, even with visits out and
-   * tiles still due: what is left due then are tiles next to the visits out that their edits
-   * made due again, which those visits block, so waiting for them would run the visits one after
-   * another. A tile is visited again only after every tile was in that sweep. True once the
-   * credit is spent and every visit is back; credit that finds nothing to visit with every tile
-   * due and nothing out expires (`SettleVisits.unpaid`).
+   * slot gets a visit of the sweep while credit is left, and the next sweep starts once this one
+   * reached every tile, even with visits out. True once the sweeps are made (or the credit
+   * spent) and every visit is back.
    */
-  private windowVisitsLive(d: Settle): boolean {
+  private windowVisitsLive(d: Settle, w: WindowSettle): boolean {
     const loop = this.r.loop!;
-    const idle = () => this.r.busy.some((b) => !b);
-    this.settleDispatch(d);
-    if (this.settleOwed(d) > 0 && idle()) {
-      if (loop.sweepLeft() === 0) {
-        loop.markAllDue();
-        this.settleDispatch(d);
-        this.r.dt?.add('end.sweeps', 1);
-      }
-      // `?debug`: a free slot left free with credit left (every tile left in the sweep is
-      // blocked by a visit out).
-      if (this.r.dt && this.settleOwed(d) > 0 && idle()) this.r.dt.add('end.take.blocked', 1);
+    for (;;) {
+      if (loop.sweepLeft() > 0) this.settleDispatch(d);
+      if (!this.windowSweepNext(d, w)) break;
     }
-    if (this.r.busy.some((b) => b)) return false;
+    // `?debug`: a free slot left free with a visit out (every tile left in the sweep is
+    // blocked by a visit out).
+    const busy = this.r.busy.filter((x) => x).length;
+    if (this.r.dt && busy > 0 && busy < this.r.busy.length && loop.sweepLeft() > 0)
+      this.r.dt.add('end.take.blocked', 1);
+    if (busy > 0) return false;
     d.v.unpaid += Math.max(0, this.settleOwed(d));
     return true;
   }
 
   /**
+   * The window's next sweep: once the sweep before reached every tile (`sweepLeft` 0) and fewer
+   * than `SETTLE.windowSweeps` were made with credit left, every tile is made due again. True
+   * when it did.
+   */
+  private windowSweepNext(d: Settle, w: WindowSettle): boolean {
+    const loop = this.r.loop!;
+    if (loop.sweepLeft() > 0 || w.sweeps >= SETTLE.windowSweeps || this.settleOwed(d) <= 0)
+      return false;
+    loop.sweepStart();
+    w.sweeps++;
+    return true;
+  }
+
+  /**
    * A round of the window's visits, only with every slot free: what its credit allows
-   * (`settleDispatch`; `windowVisits` makes every tile due again while credit is left), or without a visit
-   * rate one round per window. Returns the visits handed out.
+   * (`settleDispatch`), or without a visit rate one round per window. Returns the visits handed
+   * out.
    */
   private windowRound(d: Settle, w: WindowSettle): number {
     if (this.r.busy.some((b) => b)) return 0;
@@ -715,6 +733,7 @@ export class FinalSettleDriver {
 
   /** After a window's visits: a checkpoint when one is due, else the library published. */
   private windowPublish(loop: SlowLoopLike, d: Settle): void {
+    loop.sweepEnd();
     if (d.fed >= d.nextCheck) {
       while (d.nextCheck <= d.fed) d.nextCheck += SETTLE.checkEvery;
       this.settleCheckpoint(loop, d);

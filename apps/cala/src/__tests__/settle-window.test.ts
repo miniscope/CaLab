@@ -85,11 +85,11 @@ describe('window engine Final settle', () => {
         carried = 0;
       }
     }
-    // The visits the frames earned, each window's spent within it (every tile made due again
-    // while credit is left): none expired, none paid at the end.
+    // The rate caps each window's visits; credit its sweeps leave expires in the window (here
+    // the sweeps can take it all), and none is paid at the end.
     const v = st.visits!;
-    expect(v.handed).toBe(Math.floor(SETTLE.visitRate * FRAMES + 1e-9));
-    expect(v.unpaid).toBe(0);
+    expect(v.handed).toBeGreaterThan(0);
+    expect(v.handed + v.unpaid).toBe(Math.floor(SETTLE.visitRate * FRAMES + 1e-9));
     expect(v.paidAtEnd).toBe(0);
     // The fake look-back worker solves even windows by projection, odd ones on rebuilt frames.
     expect(st.windows).toEqual({
@@ -99,8 +99,8 @@ describe('window engine Final settle', () => {
     });
   }, 20_000);
 
-  it('starts the next sweep of a window with visits still out once every tile was in the last', async () => {
-    const { st, log } = await settleRun({
+  it('sweeps each window at most SETTLE.windowSweeps times, each tile once per sweep, the next sweep with visits still out', async () => {
+    const { log } = await settleRun({
       seed: 64,
       visitWorkers: 4,
       visitMs: 6,
@@ -108,16 +108,27 @@ describe('window engine Final settle', () => {
       pool: true,
       window: WINDOW,
     });
-    const first = log.findIndex((c) => c.startsWith('w'));
-    let out = 0;
+    const at = log.map((c, i) => (c.startsWith('w') ? i : -1)).filter((i) => i >= 0);
     let markedWithVisitsOut = 0;
-    for (const c of log.slice(first)) {
-      if (c.startsWith('t')) out++;
-      else if (c.startsWith('a')) out--;
-      else if (c === 'due' && out > 0) markedWithVisitsOut++;
+    for (let k = 0; k + 1 < at.length; k++) {
+      // (The last window is followed by the settle's last round, which makes every tile due.)
+      const between = log.slice(at[k] + 1, at[k + 1]);
+      const sweeps: string[][] = [];
+      let out = 0;
+      for (const c of between) {
+        if (c === 'due') {
+          if (out > 0) markedWithVisitsOut++;
+          sweeps.push([]);
+        } else if (c.startsWith('t')) {
+          out++;
+          sweeps[sweeps.length - 1].push(c);
+        } else if (c.startsWith('a')) out--;
+      }
+      expect(sweeps.length).toBeGreaterThan(0);
+      expect(sweeps.length).toBeLessThanOrEqual(SETTLE.windowSweeps);
+      for (const sw of sweeps) expect(new Set(sw).size).toBe(sw.length);
     }
-    expect(markedWithVisitsOut).toBeGreaterThan(0);
-    expect(st.visits!.handed).toBe(Math.floor(SETTLE.visitRate * FRAMES + 1e-9));
+    if (SETTLE.windowSweeps > 1) expect(markedWithVisitsOut).toBeGreaterThan(0);
   }, 20_000);
 
   it('a repeatable run makes the same slow-loop calls in the same order under any timing', async () => {

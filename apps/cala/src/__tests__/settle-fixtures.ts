@@ -38,7 +38,8 @@ const TILES = 24;
 function fakeLoop(due: number, log: string[]) {
   let version = 10;
   const fresh = new Array<number>(TILES).fill(0);
-  /** Per tile, visited since the last `markAllDue` (`sweepLeft`). */
+  /** A sweep is on (`sweepStart`), and per tile whether it reached it (`sweepLeft`). */
+  let sweeping = false;
   const swept = new Array<boolean>(TILES).fill(false);
   const out = new Set<number>();
   let observed = 0;
@@ -70,6 +71,7 @@ function fakeLoop(due: number, log: string[]) {
       let best = -1;
       for (let t = 0; t < TILES; t++) {
         if (fresh[t] < due || out.has(t) || out.has(t - 1) || out.has(t + 1)) continue;
+        if (sweeping && swept[t]) continue;
         if (best < 0 || fresh[t] > fresh[best]) best = t;
       }
       if (best < 0) return undefined;
@@ -92,9 +94,18 @@ function fakeLoop(due: number, log: string[]) {
       log.push('due');
       pass.allDue = true;
       fresh.fill(due);
+    },
+    sweepStart: () => {
+      log.push('due');
+      pass.allDue = true;
+      fresh.fill(due);
+      sweeping = true;
       swept.fill(false);
     },
-    sweepLeft: () => swept.filter((v) => !v).length,
+    sweepEnd: () => {
+      sweeping = false;
+    },
+    sweepLeft: () => (sweeping ? swept.filter((v) => !v).length : 0),
     holdLibrary: (v) => {
       log.push(`hold${v}`);
       return v <= version;

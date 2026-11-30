@@ -4390,24 +4390,36 @@ fn observe_window_matches_the_frame_path() {
     assert!(replayed > 0);
 }
 
-/// `sweepLeft` counts the tiles not visited since `markAllDue`: every tile
-/// right after it, one fewer per visit handed out (or passed over as idle),
-/// and it ignores tiles made due again.
-#[cfg(feature = "jsbindings")]
+/// A sweep hands each tile out once: `sweep_left` counts the tiles it has
+/// not reached, a tile made due again inside the sweep is not handed out
+/// until the sweep ends, and without a sweep nothing is held back.
 #[test]
-fn sweep_left_counts_the_tiles_not_visited_since_mark_all_due() {
-    use super::js::JsSlowLoop;
-    let (slow, eng) = start(config(), &[blob(0, 30.0, 30.0)]);
-    let mut js = JsSlowLoop::from_parts(slow, eng.library().clone(), None);
-    let n = js.inner().tile_visits.len() as u32;
-    assert_eq!(js.sweep_left(), n);
-    js.mark_all_due();
-    assert_eq!(js.sweep_left(), n);
-    let before = js.inner().stats().visits;
-    assert!(js.take_job().is_some());
-    let visited = (js.inner().stats().visits - before) as u32;
-    assert!(visited >= 1);
-    assert_eq!(js.sweep_left(), n - visited);
-    js.mark_all_due();
-    assert_eq!(js.sweep_left(), n);
+fn a_sweep_hands_each_tile_out_once() {
+    let (mut slow, _eng) = start(config(), &[blob(0, 30.0, 30.0)]);
+    let n = slow.tile_visits.len();
+    assert_eq!(slow.sweep_left(), 0);
+    slow.begin_sweep();
+    assert_eq!(slow.sweep_left(), n);
+    let mut out = Vec::new();
+    while let Some(job) = slow.take_job() {
+        out.push(job.tile_index());
+        // (Its result is never applied: the zone stays taken, as a visit out.)
+    }
+    assert!(!out.is_empty());
+    let reached = n - slow.sweep_left();
+    assert!(reached >= out.len());
+    // Every tile is made due again: none of those reached is handed out.
+    slow.mark_all_due();
+    slow.inflight.clear();
+    let mut again = Vec::new();
+    while let Some(job) = slow.take_job() {
+        again.push(job.tile_index());
+    }
+    assert!(again.iter().all(|t| !out.contains(t)));
+    assert!(slow.sweep_left() <= n - reached - again.len());
+    // After the sweep any due tile goes out again.
+    slow.inflight.clear();
+    slow.end_sweep();
+    slow.mark_all_due();
+    assert!(slow.take_job().is_some());
 }

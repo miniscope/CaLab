@@ -580,7 +580,7 @@ impl SlowLoop {
     }
 
     /// The cells a visit of tile `ti` may read or edit, and its zone.
-    fn zone(&self, ti: usize) -> (Vec<usize>, Rect) {
+    pub(super) fn zone(&self, ti: usize) -> (Vec<usize>, Rect) {
         let wide = grow(self.tiles[ti].rect, self.reach_px(), self.dims);
         let mut zone = wide;
         let mut idx = Vec::new();
@@ -608,9 +608,10 @@ impl SlowLoop {
     }
 
     /// The tile `step` would visit next among those whose zone overlaps no
-    /// job in flight.
+    /// job in flight; in a sweep (`handout.rs`), among those it has not
+    /// reached.
     fn next_free_tile(&self) -> Option<usize> {
-        if self.inflight.is_empty() {
+        if self.inflight.is_empty() && self.sweep_from.is_none() {
             return self.next_tile();
         }
         let due = self.cfg.visit_after_slots;
@@ -618,7 +619,9 @@ impl SlowLoop {
             .tiles
             .iter()
             .enumerate()
-            .filter(|(i, t)| t.fresh >= due && !self.inflight.iter().any(|f| f.ti == *i))
+            .filter(|(i, t)| {
+                t.fresh >= due && self.in_sweep(*i) && !self.inflight.iter().any(|f| f.ti == *i)
+            })
             .map(|(i, t)| (i, t.fresh))
             .collect();
         // Most fresh first; ties to the lower index (as `next_tile`).

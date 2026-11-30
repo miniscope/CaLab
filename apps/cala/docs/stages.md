@@ -219,12 +219,17 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   solved with the library published after the window before this one (the
   settle's first library for the first two windows): one window older than if
   each waited for the one before, and fixed by the plan, never by timing. A
-  window's visit credit is spent within it: while credit is left, every free
-  visit slot gets a visit, and once every tile was visited since every tile
-  was last made due, every tile is made due again without waiting for the
-  visits out, so the settle makes the visit rate's visits per frame, window by
-  window, and pays none at the end (in a repeatable run the visits go out in
-  rounds). A window's request may take `LOOKBACK.windowFrameMs` per frame (at
+  window's visits go out in sweeps: a sweep makes every tile due and hands
+  each tile out once, to every free visit slot, so a tile that a visit's edits
+  make due again waits for the next sweep. A window makes
+  `SETTLE.windowSweeps` sweeps (2: a tile refines on every second visit and
+  the others are passed over, so every tile gets one refining visit per
+  window), the next one starting once the one before reached every tile,
+  without waiting for the visits out. The settle visit rate caps a window's
+  visits; credit the sweeps leave expires with the window, and none is paid
+  at the end (in a repeatable run the visits go out in rounds). So the window
+  engine makes fewer visits than the rate, spread evenly over the tiles; the
+  frame engine makes the rate's visits where frames made tiles due. A window's request may take `LOOKBACK.windowFrameMs` per frame (at
   least the request timeout) before look-back is given up. It feeds whole
   windows under the same `settle.final.max_s` cap and level as the frame
   engine: every window when they fit, else `floor(cap / window)` windows spread

@@ -51,6 +51,12 @@ export const SETTLE = {
    * and `checkEvery`.
    */
   observePiece: 4,
+  /**
+   * The window engine, with visit workers and a visit rate: all-due sweeps per window. A tile
+   * refines on every second visit and the others are passed over, so 2 gives every tile one
+   * refining visit per window. The rate caps the visits; credit the sweeps leave expires.
+   */
+  windowSweeps: 2,
 } as const;
 
 /**
