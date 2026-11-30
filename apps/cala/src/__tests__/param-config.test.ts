@@ -947,6 +947,13 @@ describe('a config from a past run', () => {
     expect(runConfigText({ format: 'other' })).toBeNull();
   });
 
+  it('refuses a file that cannot be read instead of rejecting', async () => {
+    const file = new File(['{}'], 'config.json');
+    file.text = () => Promise.reject(new Error('The file is gone.'));
+    const r = await readConfigFile(file);
+    expect(isRefusal(r) && r.message).toBe('The file is gone.');
+  });
+
   it('reads it from an export (.npz): its meta_json.run', async () => {
     const npz = await npzWithMeta({ format_version: 8, run });
     const r = (await readConfigFile(npz)) as LoadedConfig;

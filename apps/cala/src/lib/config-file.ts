@@ -266,8 +266,15 @@ export async function readConfigFile(
   file: File,
   opts: { pinDerived?: boolean } = {},
 ): Promise<LoadedConfig | ConfigRefusal> {
-  if (!file.name.toLowerCase().endsWith('.npz'))
-    return readConfig(await file.text(), file.name, opts);
+  if (!file.name.toLowerCase().endsWith('.npz')) {
+    let text: string;
+    try {
+      text = await file.text();
+    } catch (e) {
+      return refuse(errMsg(e));
+    }
+    return readConfig(text, file.name, opts);
+  }
   let run: Record<string, unknown> | null;
   try {
     run = await exportRunFile(file);

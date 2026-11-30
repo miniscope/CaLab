@@ -376,6 +376,25 @@ describe('project store', () => {
     expect(projectDir(root)!.files.has('calab-index.json')).toBe(true);
   });
 
+  it('an unreadable project folder is an error, not a new project: nothing is written', async () => {
+    const saved = JSON.stringify(emptyProject('mouse1', new Date(0)));
+    const { store, root } = await setup({
+      prepare: async (r) => {
+        await r.put('calab-project/calab-project.json', saved);
+        const real = r.getDirectoryHandle.bind(r);
+        r.getDirectoryHandle = async (name: string, o?: { create?: boolean }) => {
+          if (name === 'calab-project' && !o?.create)
+            throw new DOMException('blocked', 'NotAllowedError');
+          return real(name, o);
+        };
+      },
+    });
+    expect(store.error()).toContain('blocked');
+    expect(store.project()).toBeNull();
+    expect(root.writes).toEqual([]);
+    expect(projectDir(root)!.files.get('calab-project.json')).toBe(saved);
+  });
+
   it('refuses a newer project file the same way', async () => {
     const text = JSON.stringify({ format: 'calab-project', version: 99 });
     const { store, root } = await setup({
