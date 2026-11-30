@@ -505,6 +505,67 @@ fn binning_follows_only_a_near_whole_width_ratio() {
     assert_eq!(footprint(&p, 400).px, 5.0);
 }
 
+/// The point-spread σ: a pixel σ wins; else the µm σ, else the assumed
+/// V4's 2.4 µm, through the pixel scale. With no optics it is 1.5 px, the
+/// V4 preset gives the same at full frame, and the V3 preset its own.
+#[test]
+fn the_psf_sigma_is_micrometres_through_the_optics() {
+    let ctx = |w: u32| Context {
+        fps: Some(20.0),
+        frame: [w, w],
+    };
+    let psf = |p: &CalaParams, w: u32| resolve(p, ctx(w)).unwrap().psf_sigma;
+    assert_eq!(
+        preset_psf_sigma_um(ASSUMED_PRESET),
+        Some(DEFAULT_PSF_SIGMA_UM)
+    );
+    let d = psf(&CalaParams::default(), 600);
+    assert_eq!(
+        (d.px, d.um, d.source),
+        (1.5, Some(2.4), resolve::PsfSource::Scaled)
+    );
+    let v4 = psf(&preset("miniscope-v4"), 608);
+    assert_eq!((v4.px, v4.source), (1.5, resolve::PsfSource::Um));
+    let v3 = preset("miniscope-v3");
+    let s = psf(&v3, 752);
+    assert_eq!(
+        (s.px, s.um),
+        (v3.scales.psf_sigma_um.unwrap(), v3.scales.psf_sigma_um)
+    );
+    // Optics set by hand without a σ: the V4's σ through them.
+    let mut hand = v3.clone();
+    hand.scales.psf_sigma_um = None;
+    let s = psf(&hand, 752);
+    assert_eq!((s.px, s.source), (2.4, resolve::PsfSource::Scaled));
+    // A pixel σ (a version 6 file that set one) is kept whatever the optics.
+    hand.scales.psf_sigma_px = Some(1.5);
+    let s = psf(&hand, 752);
+    assert_eq!((s.px, s.um, s.source), (1.5, None, resolve::PsfSource::Px));
+    assert_eq!(
+        resolve(&hand, ctx(752)).unwrap().slow_loop.psf_sigma_px,
+        1.5
+    );
+}
+
+/// A µm σ that comes to fewer pixels than the slow loop takes (a coarse
+/// pixel) is an error at `/scales/psf_sigma_um`.
+#[test]
+fn a_psf_sigma_under_its_pixel_floor_is_an_error() {
+    let ctx = Context {
+        fps: Some(20.0),
+        frame: [152, 152],
+    };
+    // A V4 binned 4 × 4: 6.4 µm per pixel, so 2.4 µm is 0.375 px.
+    let mut p = preset("miniscope-v4");
+    p.scales.cell_body_diameter_um = 20.0;
+    assert_eq!(
+        resolve(&p, ctx).unwrap_err().pointer,
+        "/scales/psf_sigma_um"
+    );
+    p.scales.psf_sigma_um = Some(4.0);
+    assert_eq!(resolve(&p, ctx).unwrap().psf_sigma.px, 0.625);
+}
+
 /// The motion searches are µm; one too small for the corrector at the
 /// recording's pixel scale is an error at its pointer.
 #[test]
@@ -1529,7 +1590,7 @@ fn the_support_floor_follows_the_psf() {
     let floor = |d: f64, psf: f64| {
         let mut p = CalaParams::default();
         p.scales.cell_diameter_px = Some(d);
-        p.scales.psf_sigma_px = psf;
+        p.scales.psf_sigma_px = Some(psf);
         engine_at(&p, 20.0).slow_loop.library.min_support_px
     };
     assert_eq!(

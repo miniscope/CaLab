@@ -10,7 +10,7 @@
     "sensor": "Python480",
     "description": "UCLA Miniscope V4: Python480 sensor (608 × 608 px of 4.8 µm), 3× magnification: 1.6 µm per pixel at full frame, 3.2 µm when the frames are 2 × 2 subsampled (304 px wide)."
   },
-  "note": "Microscope preset. Cell bodies of 10 µm; the footprint spread is left at its default.",
+  "note": "Microscope preset. Cell bodies of 10 µm; the footprint spread is left at its default. Point-spread σ 2.4 µm (1.5 px at full frame), from cala footprints of real V4 recordings (tools/cala-eval/results/2026-11-30-psf-per-microscope.md).",
   "params": {
     "optics": {
       "sensor_pixel_um": 4.8,
@@ -18,7 +18,8 @@
       "sensor_width_px": 608
     },
     "scales": {
-      "cell_body_diameter_um": 10
+      "cell_body_diameter_um": 10,
+      "psf_sigma_um": 2.4
     }
   }
 }

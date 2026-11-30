@@ -20,7 +20,7 @@
 
 use calab_cala::params::loose::{frames_to_seconds, set_diameter_fixed_ring};
 use calab_cala::params::migrate::migrate;
-use calab_cala::params::{preset_optics, CalaParams, PARAMS_VERSION};
+use calab_cala::params::{preset_optics, preset_psf_sigma_um, CalaParams, PARAMS_VERSION};
 use serde_json::{json, Value};
 
 /// Every config flag and the params fields (JSON pointers) it sets.
@@ -32,6 +32,7 @@ pub const PARAM_FLAGS: &[(&str, &[&str])] = &[
             "/optics/magnification",
             "/optics/binning",
             "/optics/sensor_width_px",
+            "/scales/psf_sigma_um",
         ],
     ),
     (
@@ -251,9 +252,9 @@ fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str)
     let secs = |frames: Value| json!(frames_to_seconds(fps, frames.as_f64().unwrap()));
     let rule = &[("legacy", "legacy"), ("split-half", "split_half")];
     match flag {
-        // `--scope ID`: the optics of microscope preset ID
-        // (`crates/cala/presets/ID.json`), so the footprint is sized from
-        // the cell body in µm; without it (and without optics in
+        // `--scope ID`: the optics and the point-spread σ of microscope
+        // preset ID (`crates/cala/presets/ID.json`), so the footprint is
+        // sized from the cell body in µm; without it (and without optics in
         // `--params`) a Miniscope V4 at full frame is assumed.
         "--scope" => {
             let o = preset_optics(raw).unwrap_or_else(|| {
@@ -268,6 +269,7 @@ fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str)
             ] {
                 set(v, &format!("/optics/{k}"), o[k].clone());
             }
+            set(v, "/scales/psf_sigma_um", json!(preset_psf_sigma_um(raw)));
         }
         "--cell-diameter" => {
             let d = f32_value(flag, raw).as_f64().unwrap();

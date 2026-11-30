@@ -71,6 +71,12 @@ pub const DEFAULT_RING_UM: [f64; 2] = [19.2, 32.0];
 /// diameter, about the optics' blur.
 pub const DEFAULT_SMOOTH_SIGMA_UM: f64 = 1.6;
 
+/// The point-spread σ of the assumed microscope (Miniscope V4), µm: the
+/// blur of `scales.psf_sigma_um` when no preset gives one. 1.5 px at the
+/// V4's 1.6 µm per pixel; a test checks the V4 preset gives the same.
+/// See tools/cala-eval/results/2026-11-30-psf-per-microscope.md.
+pub const DEFAULT_PSF_SIGMA_UM: f64 = 2.4;
+
 /// The default largest rigid motion shift, µm: brain motion is a tissue
 /// distance. 15 px on a Miniscope V4 (1.6 µm per pixel).
 pub const DEFAULT_MAX_SHIFT_UM: f64 = 24.0;
@@ -118,6 +124,13 @@ pub fn preset_optics(id: &str) -> Option<Optics> {
         serde_json::from_value(v.pointer("/params/optics").cloned().unwrap_or_default())
             .expect("a preset's optics are optics"),
     )
+}
+
+/// The `params.scales.psf_sigma_um` of preset `id` (None: no preset has
+/// it, or it gives none).
+pub fn preset_psf_sigma_um(id: &str) -> Option<f64> {
+    let v: serde_json::Value = serde_json::from_str(preset_file(id)?).expect("presets are JSON");
+    v.pointer("/params/scales/psf_sigma_um")?.as_f64()
 }
 
 /// µm per frame pixel of the assumed microscope ([`ASSUMED_PRESET`]) at
@@ -290,17 +303,36 @@ pub struct Scales {
         )
     )]
     pub cell_diameter_px: Option<f64>,
-    /// The point-spread σ in frame pixels, whatever the optics: light is
+    /// The point-spread σ at the sample: the blur of the imaging (optics,
+    /// scattering and defocus in the tissue) as a Gaussian σ. Light is
     /// smoothed at this scale before a footprint's support is traced, and
-    /// the smallest support is a multiple of it. It is not converted
-    /// through the optics because the support tracing is measured only at
-    /// this pixel value.
+    /// the smallest support is a multiple of it. A microscope preset sets
+    /// its own. `null`: the assumed microscope's 2.4 µm (Miniscope V4)
+    /// through the optics.
     #[schemars(
         title = "Point-spread σ",
-        range(min = 0.6, max = 8.0),
-        extend("x-unit" = "px", "x-level" = "internal")
+        range(min = 0.5, max = 20.0),
+        extend(
+            "x-unit" = "um",
+            "x-level" = "advanced",
+            "x-derived" = "the Miniscope V4's 2.4 µm when no preset gives one"
+        )
     )]
-    pub psf_sigma_px: f64,
+    pub psf_sigma_um: Option<f64>,
+    /// The point-spread σ in frame pixels, set directly; overrides
+    /// `psf_sigma_um` and the optics. A params file of layout version 6 or
+    /// older that sets it keeps its value, so it reproduces its runs.
+    /// `null`: `psf_sigma_um` through the optics.
+    #[schemars(
+        title = "Point-spread σ in pixels",
+        range(min = 0.6, max = 8.0),
+        extend(
+            "x-unit" = "px",
+            "x-level" = "internal",
+            "x-derived" = "scales.psf_sigma_um ÷ optics µm per pixel"
+        )
+    )]
+    pub psf_sigma_px: Option<f64>,
     /// σ of the flattening low-pass at the sample: the length beyond which
     /// light counts as background. It does not follow the cell diameter.
     #[schemars(
@@ -339,7 +371,8 @@ impl Default for Scales {
             cell_body_diameter_um: DEFAULT_CELL_BODY_UM,
             footprint_spread: DEFAULT_FOOTPRINT_SPREAD,
             cell_diameter_px: None,
-            psf_sigma_px: 1.5,
+            psf_sigma_um: None,
+            psf_sigma_px: None,
             flatten_sigma_um: DEFAULT_FLATTEN_SIGMA_UM,
             flatten_sigma_px: None,
             smooth_sigma_um: DEFAULT_SMOOTH_SIGMA_UM,

@@ -5587,6 +5587,16 @@ fn main() {
             d.um_per_px
                 .map_or(String::new(), |u| format!(", {u:.4} µm per pixel"))
         );
+        let psf = &ecfg.view.psf_sigma;
+        println!(
+            "psf sigma: {} px ({}{})",
+            psf.px,
+            serde_json::to_value(psf.source)
+                .unwrap()
+                .as_str()
+                .unwrap_or("?"),
+            psf.um.map_or(String::new(), |u| format!(", {u} µm"))
+        );
     }
     if scales_set {
         println!(

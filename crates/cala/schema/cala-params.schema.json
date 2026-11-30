@@ -20,7 +20,8 @@
         "cell_body_diameter_um": 10.0,
         "footprint_spread": 1.6,
         "cell_diameter_px": null,
-        "psf_sigma_px": 1.5,
+        "psf_sigma_um": null,
+        "psf_sigma_px": null,
         "flatten_sigma_um": 32.0,
         "flatten_sigma_px": null,
         "smooth_sigma_um": 1.6
@@ -362,16 +363,31 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "psf_sigma_px": {
-          "type": "number",
+        "psf_sigma_um": {
+          "type": ["number", "null"],
           "format": "double",
           "title": "Point-spread σ",
-          "description": "The point-spread σ in frame pixels, whatever the optics: light is smoothed at this scale before a footprint's support is traced, and the smallest support is a multiple of it. It is not converted through the optics because the support tracing is measured only at this pixel value.",
+          "description": "The point-spread σ at the sample: the blur of the imaging (optics, scattering and defocus in the tissue) as a Gaussian σ. Light is smoothed at this scale before a footprint's support is traced, and the smallest support is a multiple of it. A microscope preset sets its own. `null`: the assumed microscope's 2.4 µm (Miniscope V4) through the optics.",
+          "minimum": 0.5,
+          "maximum": 20.0,
+          "default": null,
+          "x-unit": "um",
+          "x-level": "advanced",
+          "x-derived": "the Miniscope V4's 2.4 µm when no preset gives one",
+          "x-scope": "run",
+          "x-affects": "results"
+        },
+        "psf_sigma_px": {
+          "type": ["number", "null"],
+          "format": "double",
+          "title": "Point-spread σ in pixels",
+          "description": "The point-spread σ in frame pixels, set directly; overrides `psf_sigma_um` and the optics. A params file of layout version 6 or older that sets it keeps its value, so it reproduces its runs. `null`: `psf_sigma_um` through the optics.",
           "minimum": 0.6,
           "maximum": 8.0,
-          "default": 1.5,
+          "default": null,
           "x-unit": "px",
           "x-level": "internal",
+          "x-derived": "scales.psf_sigma_um ÷ optics µm per pixel",
           "x-scope": "run",
           "x-affects": "results"
         },
