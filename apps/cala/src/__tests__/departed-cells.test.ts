@@ -27,20 +27,23 @@ function library(version: number, keep: number[]): LibraryView {
   };
 }
 
+const publish = (cells: ReturnType<typeof createCellStore>, view: LibraryView): void =>
+  cells.onSlowMessage({ type: 'library', session: 1, library: view, bytes: new Uint8Array(0) });
+
 describe('cells that left the library', () => {
   it('keeps the last outline of a removed cell, and forgets it on reset', () => {
     createRoot((dispose) => {
       const cells = createCellStore();
       cells.reset(1);
-      cells.onSlowMessage({ type: 'library', session: 1, library: library(1, [10, 20]) });
+      publish(cells, library(1, [10, 20]));
       expect(cells.departed()).toHaveLength(0);
       const outline = Array.from(buildGeometry(library(1, [10, 20])).shapes[0].contour);
-      cells.onSlowMessage({ type: 'library', session: 1, library: library(2, [20]) });
+      publish(cells, library(2, [20]));
       const gone = cells.departed();
       expect(gone.map((d) => d.id)).toEqual([10]);
       expect(Array.from(gone[0].contour)).toEqual(outline);
       // A cell that stays is never listed, and a later library keeps the entry while it is recent.
-      cells.onSlowMessage({ type: 'library', session: 1, library: library(3, [20]) });
+      publish(cells, library(3, [20]));
       expect(cells.departed().map((d) => d.id)).toEqual([10]);
       cells.reset(2);
       expect(cells.departed()).toHaveLength(0);
