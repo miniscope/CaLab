@@ -604,8 +604,11 @@ export class WindowPool {
             posted = true;
           }
           if (posted) continue;
+          // A reset or a loss during a read wakes nobody: wait only while a helper holds a window.
+          if (!current()) break;
+          if (r.queue.length > 0 && !this.helpers.some((h) => h.busy)) continue;
         }
-        // Every window out (or none to give): wait for an answer, a loss or a reset.
+        // A helper holds a window of this run: wait for an answer, a loss or a reset.
         if (r.results.has(r.emitted) || r.error) continue;
         await new Promise<void>((resolve) => {
           r.wake = resolve;

@@ -18,6 +18,8 @@ import { solveWindow } from '../lib/factor-solve.ts';
 import {
   backlogText,
   GPU_CHECK_SEED,
+  LOOP_STOP_MS,
+  LOOP_STUCK_TEXT,
   GPU_TEXT,
   GPU_WAIT_MIN_WINDOWS,
   GPU_WAIT_SHARE_MAX,
@@ -35,7 +37,7 @@ import {
   type GpuWindowJob,
   type GpuWindowResult,
 } from '../lib/gpu-compress.ts';
-import { memoryStore } from '../lib/window-store.ts';
+import { memoryStore, type WindowStore } from '../lib/window-store.ts';
 import type {
   CompressToFast,
   CompressToMain,
@@ -801,10 +803,10 @@ describe('Extract on the factor extractor (slice 6)', () => {
   type Extracted = Extract<CompressToMain, { type: 'extracted' }>;
 
   /** A runner with the app's real engines; `extractor`: Extract through the `FactorExtractor`. */
-  function realRunner(o: { extractor: boolean; windows?: WindowPool }) {
+  function realRunner(o: { extractor: boolean; windows?: WindowPool; store?: WindowStore }) {
     const toMain: CompressToMain[] = [];
     const r = new CompressRunner({
-      store: memoryStore(),
+      store: o.store ?? memoryStore(),
       quantize: quantizeTiles,
       layout: tileLayout,
       header: factorHeader,
@@ -968,6 +970,104 @@ describe('Extract on the factor extractor (slice 6)', () => {
       expect([...b[k].traces]).toEqual([...a[k].traces]);
       expect([...(b[k].signed ?? [])]).toEqual([...(a[k].signed ?? [])]);
     }
+  });
+
+  /** The `init` of a run like `feedCells`'s, as session `session`. */
+  function initOf(session: number): FastToCompress {
+    const sent: FastToCompress[] = [];
+    const feed = new CompressFeed(
+      {
+        width: W,
+        height: H,
+        session,
+        params: DEFAULT_PARAMS,
+        tile: TILE,
+        window: 50,
+        quant: QUANT,
+        tiling: 'offset',
+      },
+      { postMessage: (m) => sent.push(m) },
+    );
+    feed.push(cellFrames(0, 10), 0, 10);
+    expect(sent[0].type).toBe('init');
+    return sent[0];
+  }
+
+  it('a cancel during the read of a window for a helper leaves the next Extract and run free', async () => {
+    const posted: { k: number; m: Extract<CoordinatorToHelper, { type: 'extract-window' }> }[] = [];
+    const ports = [0, 1].map((k) => ({
+      postMessage: (m: CoordinatorToHelper) => {
+        if (m.type === 'extract-window') posted.push({ k, m });
+      },
+    }));
+    const windows = new WindowPool({ helpers: ports });
+    const store = memoryStore();
+    const readAll = store.readAll.bind(store);
+    let hold = false;
+    let release: (() => void) | null = null;
+    store.readAll = (name) => {
+      if (!hold) return readAll(name);
+      hold = false;
+      return new Promise((resolve) => (release = () => void readAll(name).then(resolve)));
+    };
+    const { r, toMain } = realRunner({ extractor: true, windows, store });
+    await feedCells(r, 2);
+    hold = true;
+    r.extract(7, 3, 1, cellLibrary().bytes);
+    await new Promise((res) => setTimeout(res, 0));
+    expect(release).not.toBeNull();
+    r.extractCancel(7, 3);
+    release!();
+    await r.idle();
+    expect(posted).toEqual([]);
+
+    r.extract(7, 4, 1, cellLibrary().bytes);
+    for (let i = 0; i < 100 && !toMain.some((m) => m.type === 'extract-done'); i++) {
+      await new Promise((res) => setTimeout(res, 0));
+      for (const { k, m } of posted.splice(0)) {
+        windows.onHelper(k, {
+          type: 'window-done',
+          job: m.job,
+          index: m.index,
+          start: m.index * 50,
+          count: 50,
+          projected: true,
+          traces: new Float32Array(50 * CELLS.length),
+        });
+      }
+    }
+    expect(toMain.at(-1)).toMatchObject({ type: 'extract-done', job: 4, frames: 150 });
+    await r.handle(initOf(8));
+    expect(toMain.filter((m) => m.type === 'error')).toEqual([]);
+  });
+
+  it('a new run starts without factors when the last run never stops, and the run after has them', async () => {
+    const store = memoryStore();
+    const readAll = store.readAll.bind(store);
+    const { r, toMain } = realRunner({ extractor: true, store });
+    await feedCells(r);
+    // An OPFS read that never settles.
+    store.readAll = () => new Promise(() => {});
+    r.extract(7, 3, 1, cellLibrary().bytes);
+    vi.useFakeTimers();
+    try {
+      const started = r.handle(initOf(8));
+      await vi.advanceTimersByTimeAsync(LOOP_STOP_MS);
+      await started;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(toMain.filter((m) => m.type === 'error')).toEqual([
+      { type: 'error', session: 8, message: LOOP_STUCK_TEXT },
+    ]);
+    r.extract(8, 4, 1, cellLibrary().bytes);
+    expect(toMain.at(-1)).toEqual({ type: 'error', session: 8, job: 4, message: LOOP_STUCK_TEXT });
+    await r.idle();
+
+    store.readAll = readAll;
+    await feedCells(r);
+    await extractAll(r, toMain);
+    expect(toMain.at(-1)).toMatchObject({ type: 'extract-done', frames: 150 });
   });
 });
 
@@ -1177,6 +1277,46 @@ describe('a recording compressed on the GPU', () => {
     expect(errs[0].message).toContain('gone');
     expect(store.files.size).toBe(0);
     expect(fakes[0].jobs).toHaveLength(1);
+  });
+
+  it('a lost device whose give-up a new run overtakes leaves the new run its factors', async () => {
+    const { r, store, toMain, fakes } = gpuRunner();
+    const sent = gpuFeed(120);
+    const first = sent.findIndex((m) => m.type === 'chunk' && m.start === 50);
+    await feedAnswering(r, fakes, sent.slice(0, first));
+    const clear = store.clear.bind(store);
+    let release: (() => void) | null = null;
+    store.clear = () => {
+      store.clear = clear;
+      return new Promise((resolve) => (release = () => void clear().then(resolve)));
+    };
+    fakes[0].lose('gone');
+    await tick();
+    expect(release).not.toBeNull();
+    const next = gpuFeed(120, 8);
+    await r.handle(next[0]);
+    release!();
+    await tick();
+    await feedAnswering(r, fakes, next.slice(1));
+    expect(errors(toMain)).toEqual([]);
+    expect(fakes[1].jobs.length).toBeGreaterThan(0);
+    expect(store.files.has('f0.bin')).toBe(true);
+  });
+
+  it('a lost device says why even when its files cannot be removed', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { r, store, toMain, fakes } = gpuRunner();
+    const sent = gpuFeed(120);
+    const first = sent.findIndex((m) => m.type === 'chunk' && m.start === 50);
+    await feedAnswering(r, fakes, sent.slice(0, first));
+    store.clear = () => Promise.reject(new Error('disk'));
+    fakes[0].lose('gone');
+    await tick();
+    await tick();
+    expect(errors(toMain)).toEqual([{ type: 'error', session: 7, message: GPU_TEXT.lost('gone') }]);
+    r.extract(7, 1, 0, new Uint8Array(0));
+    expect(toMain.at(-1)).toMatchObject({ type: 'error', job: 1, message: GPU_TEXT.lost('gone') });
+    warn.mockRestore();
   });
 
   it('a new run during a pending window writes nothing of the old run', async () => {

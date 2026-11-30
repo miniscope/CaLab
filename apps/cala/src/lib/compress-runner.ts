@@ -155,6 +155,16 @@ export function backlogText(cap: number): string {
   return `The windows waiting for compression would need more than ${(cap / 2 ** 30).toFixed(1)} GB of disk.`;
 }
 
+/**
+ * A reset waits this long for the background loop to stop, ms. Every await of a loop is a yield,
+ * a pool wait that the reset ends or a file call, so a loop still running then waits on a file
+ * call that never settles (OPFS): it is abandoned, and the next run has no factors.
+ */
+export const LOOP_STOP_MS = 10_000;
+
+/** Why a run has no factors after a reset abandoned the previous run's loop. */
+export const LOOP_STUCK_TEXT = `No factors: the previous run's compressor did not stop within ${LOOP_STOP_MS / 1000} s.`;
+
 /** A GPU run gives its factors up when Discover waited more than this share of its time for the GPU. */
 export const GPU_WAIT_SHARE_MAX = 0.1;
 /** The wait share is judged once this many windows are written (the first windows wait the most). */
@@ -370,6 +380,8 @@ export class CompressRunner {
   /** When the wait running began (`waiting`; null: none), and the run's first chunk arrived (null: none yet). */
   private waitFrom: number | null = null;
   private firstChunkAt: number | null = null;
+  /** A reset abandoned a loop that did not stop (`LOOP_STOP_MS`); the next run gets no factors. */
+  private abandoned = false;
 
   constructor(private readonly deps: CompressRunnerDeps) {
     this.yieldNow = deps.yieldNow ?? macrotask;
@@ -382,6 +394,8 @@ export class CompressRunner {
   async handle(msg: FastToCompress): Promise<void> {
     if (msg.type === 'init') {
       await this.clear();
+      const stuck = this.abandoned;
+      this.abandoned = false;
       // The layout first: a refused one must not leave a half-initialised session.
       const tiles = tilesOf(this.deps.layout(msg.width, msg.height, msg.tile, msg.tiling));
       this.tiles = tiles;
@@ -404,6 +418,18 @@ export class CompressRunner {
         height: msg.height,
         params: msg.params,
       });
+      if (stuck) {
+        // A GPU run's feed waits for room that will not come.
+        if (msg.gpu) this.roomOff();
+        this.gaveUp = true;
+        this.stopText = LOOP_STUCK_TEXT;
+        this.deps.toMain.postMessage({
+          type: 'error',
+          session: msg.session,
+          message: LOOP_STUCK_TEXT,
+        });
+        return;
+      }
       if (msg.gpu) await this.openGpuRun(msg);
       return;
     }
@@ -611,9 +637,11 @@ export class CompressRunner {
   private launch(task: Promise<void>): void {
     const session = this.session;
     let failed = false;
-    this.loop = task
+    // A loop a reset abandoned (`clear`) reports nothing and leaves `this.loop` to the next one.
+    const loop: Promise<void> = task
       .catch((err: unknown) => {
         failed = true;
+        if (this.loop !== loop) return;
         this.deps.toMain.postMessage({
           type: 'error',
           session,
@@ -621,6 +649,7 @@ export class CompressRunner {
         });
       })
       .finally(() => {
+        if (this.loop !== loop) return;
         this.loop = null;
         // A window closed, or a back-fill was asked for, while the loop was busy.
         if (failed) return;
@@ -630,6 +659,7 @@ export class CompressRunner {
           this.maybeExtract();
         }
       });
+    this.loop = loop;
   }
 
   private async runBackfill(
@@ -1374,7 +1404,15 @@ export class CompressRunner {
   private async gpuFail(text: string, epoch = this.epoch): Promise<void> {
     if (epoch !== this.epoch || this.gaveUp || !this.gpu) return;
     const session = this.session;
-    await this.clear();
+    // Runs outside `handle`'s queue: a reset during the clear owns the state that follows it.
+    const clearing = this.clear();
+    const cleared = this.epoch;
+    try {
+      await clearing;
+    } catch (err) {
+      console.warn('compress: removing the run files failed', err);
+    }
+    if (cleared !== this.epoch) return;
     this.gaveUp = true;
     this.stopText = text;
     this.deps.toMain.postMessage({ type: 'error', session, message: text });
@@ -1436,7 +1474,10 @@ export class CompressRunner {
     return ((this.frames - this.framesAtEnd) * 1000) / Math.max(1e-6, this.now() - this.endAt);
   }
 
-  /** Stop the loop, drop every file and counter. */
+  /**
+   * Stop the loop, drop every file and counter. A loop that does not stop within `LOOP_STOP_MS`
+   * is abandoned (`abandoned`); it writes nothing more, as every loop re-checks the epoch.
+   */
   private async clear(): Promise<void> {
     this.epoch++;
     this.dropGpu();
@@ -1447,8 +1488,9 @@ export class CompressRunner {
     this.pending = [];
     this.wanted = null;
     this.job = null;
-    await this.idle();
-    this.compressor?.free();
+    const stopped = await this.stopLoop();
+    // An abandoned loop may still hold the compressor: it is dropped, not freed.
+    if (stopped) this.compressor?.free();
     this.compressor = null;
     this.done = [];
     this.library = null;
@@ -1474,5 +1516,21 @@ export class CompressRunner {
     this.gchecks = [];
     this.gcheck = null;
     await this.deps.store.clear();
+  }
+
+  /** Wait up to `LOOP_STOP_MS` for the loop to end; false: it is abandoned (`this.loop` is null). */
+  private async stopLoop(): Promise<boolean> {
+    if (!this.loop) return true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), LOOP_STOP_MS);
+    });
+    const stopped = await Promise.race([this.idle().then(() => true as const), late]);
+    clearTimeout(timer);
+    if (!stopped) {
+      this.loop = null;
+      this.abandoned = true;
+    }
+    return stopped;
   }
 }
