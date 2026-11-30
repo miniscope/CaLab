@@ -44,6 +44,8 @@ function sessionMovie(frames: number, boundary?: number): FrameReader {
               frameCount: index === 0 ? boundary : frames - boundary,
               fps: 20,
               files: 1,
+              timestampRows: null,
+              warnings: [],
             })),
           }
         : {},

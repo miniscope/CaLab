@@ -62,6 +62,8 @@ function input(over: Partial<RunRecordInput> = {}): RunRecordInput {
       bitDepth: 8,
       files: [{ position: 0, name: '0.avi', frames: 6000, size: 1234 }],
       sessions: [],
+      timestamp_rows: 6000,
+      warnings: [],
       mode: null,
       session_index: null,
       fps_source: 'metadata',
@@ -523,6 +525,61 @@ describe('gatherRunRecord', () => {
       { position: 0, name: '0.avi', size: 222 },
       { position: 1, name: '1.avi', size: 333 },
     ]);
+  });
+
+  it("carries a plain folder's opening warnings and timestamp rows", () => {
+    const src = sources();
+    const base = src.info()!;
+    src.info = () => ({
+      ...base,
+      sessions: undefined,
+      timestampCount: 90,
+      warnings: [
+        '1.avi is cut short: 3 of 5 frames, so every later frame shifts against the timestamps.',
+      ],
+    });
+    const r = gatherRunRecord(src, {}) as Rec;
+    expect(r.input.warnings).toEqual([
+      '1.avi is cut short: 3 of 5 frames, so every later frame shifts against the timestamps.',
+    ]);
+    expect(r.input.timestamp_rows).toBe(90);
+  });
+
+  it("carries each session's warnings and timestamp rows apart", () => {
+    const src = sources();
+    const base = src.info()!;
+    src.info = () => ({
+      ...base,
+      sessions: [
+        {
+          index: 0,
+          name: 's0',
+          startFrame: 0,
+          frameCount: 50,
+          fps: 20,
+          timestampRows: 50,
+          warnings: [],
+        },
+        {
+          index: 1,
+          name: 's1',
+          startFrame: 50,
+          frameCount: 50,
+          fps: 20,
+          timestampRows: 60,
+          warnings: ['7.avi has no idx1 index; frame offsets assume a fixed stride.'],
+        },
+      ],
+    });
+    const r = gatherRunRecord(src, { mode: 'joint' }) as Rec;
+    expect(r.input.sessions.map((s: { warnings: string[] }) => s.warnings)).toEqual([
+      [],
+      ['7.avi has no idx1 index; frame offsets assume a fixed stride.'],
+    ]);
+    expect(r.input.sessions.map((s: { timestamp_rows: number }) => s.timestamp_rows)).toEqual([
+      50, 60,
+    ]);
+    expect(r.input.warnings).toEqual([]);
   });
 
   it('never carries a live stream address, even unnamed', () => {

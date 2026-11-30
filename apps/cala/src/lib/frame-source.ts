@@ -142,6 +142,10 @@ export interface SessionSpan {
   /** Its own frame rate (the recording uses the first session's). */
   fps: number | null;
   files: number;
+  /** Rows in its timeStamps.csv; null when it has none. */
+  timestampRows: number | null;
+  /** The warnings its files raised on opening, unprefixed. */
+  warnings: string[];
 }
 
 /** First frames of sessions 1..n-1 (where a new session starts); empty for one session. */
@@ -430,6 +434,15 @@ async function openRecording(
     );
   }
   for (const a of avis) {
+    // A header count of 0 means the writer never filled it in: nothing to compare with.
+    const declared = a.header.declaredFrames;
+    if (declared > a.header.frameCount + a.header.skippedEmptyFrames) {
+      warnings.push(
+        `${a.name} is cut short: ${a.header.frameCount} of ${declared} frames, so every later frame shifts against the timestamps.`,
+      );
+    }
+  }
+  for (const a of avis) {
     if (a.header.skippedEmptyFrames > 0) {
       warnings.push(
         `${a.name}: ${a.header.skippedEmptyFrames} dropped-frame index entries were skipped, so later frames shift against the timestamps.`,
@@ -439,7 +452,6 @@ async function openRecording(
   for (const a of avis) {
     if (a.header.hasIdx1 === false) {
       warnings.push(`${a.name} has no idx1 index; frame offsets assume a fixed stride.`);
-      break;
     }
   }
 
@@ -555,6 +567,8 @@ export class FrameSource {
         frameCount: r.info.frameCount,
         fps: r.info.fps,
         files: r.info.files.length,
+        timestampRows: r.info.timestampCount,
+        warnings: [...r.info.warnings],
       });
       for (const w of r.info.warnings)
         warnings.push(sessions.length > 1 ? `${session.name}: ${w}` : w);

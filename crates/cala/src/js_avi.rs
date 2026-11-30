@@ -117,6 +117,11 @@ impl JsAviHeader {
     pub fn declared_usec_per_frame(&self) -> u32 {
         self.inner.info().declared_usec_per_frame
     }
+    /// Frame count the file's main header declares (0 when the writer left it unset).
+    #[wasm_bindgen(getter, js_name = declaredFrames)]
+    pub fn declared_frames(&self) -> u32 {
+        self.inner.info().declared_frames
+    }
     /// File offset where the `idx1` chunk header would start (0 if unknown).
     #[wasm_bindgen(getter, js_name = moviEnd)]
     pub fn movi_end(&self) -> f64 {

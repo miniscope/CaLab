@@ -666,7 +666,15 @@ export interface RunRecordInput {
       frames: number;
       fps: number | null;
       files: RecordFile[];
+      /** Rows in the session's timeStamps.csv; null when it has none. */
+      timestamp_rows: number | null;
+      /** Warnings its files raised on opening (a cut file, dropped frames, a missing index). */
+      warnings: string[];
     }[];
+    /** Rows in a plain folder's timeStamps.csv; null when it has none (see `sessions` otherwise). */
+    timestamp_rows: number | null;
+    /** A plain folder's opening warnings (a multi-session recording lists them per session). */
+    warnings: string[];
     mode: string | null;
     /** Separate: the 0-based session this record belongs to. */
     session_index: number | null;
@@ -850,12 +858,18 @@ export interface RunRecordSources {
     live?: unknown;
     fpsSource?: string;
     files: { name: string; frames: number }[];
+    /** Rows in a plain folder's timeStamps.csv (null or absent: none). */
+    timestampCount?: number | null;
+    /** What opening a plain folder warned about (a multi-session recording keeps them per session). */
+    warnings?: string[];
     sessions?: {
       index: number;
       name: string;
       startFrame: number;
       frameCount: number;
       fps: number | null;
+      timestampRows?: number | null;
+      warnings?: string[];
     }[];
   } | null;
   label(): string;
@@ -1055,7 +1069,11 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
         frames: s.frameCount,
         fps: s.fps,
         files: (perSession[s.index] ?? []).map((f, position) => ({ position, ...f })),
+        timestamp_rows: s.timestampRows ?? null,
+        warnings: s.warnings ?? [],
       })),
+      timestamp_rows: info?.sessions ? null : (info?.timestampCount ?? null),
+      warnings: info?.sessions ? [] : (info?.warnings ?? []),
       mode: extras.mode ?? null,
       session_index: extras.sessionIndex ?? null,
       fps_source: info?.fpsSource ?? null,
