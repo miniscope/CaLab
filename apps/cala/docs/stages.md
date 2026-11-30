@@ -214,10 +214,10 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   footprint statistics and cluster stores (`SlowLoop.observeWindow`, no
   frame rebuilt on the slow worker), makes every tile due, hands out the
   visits the window's frames earned (the settle visit rate) in rounds, and
-  publishes the library before the next window is asked for. Credit a window
-  cannot spend (no tile left due) expires with it, so the settle's visits
-  per frame are at most the rate and no visit is paid at the end beyond the
-  last round. A window's request may take `LOOKBACK.windowFrameMs` per frame
+  publishes the library before the next window is asked for. A window's
+  visit credit is spent within it: while credit is left and no tile is due,
+  every tile is made due again, so the settle makes the visit rate's visits
+  per frame, window by window, and pays none at the end. A window's request may take `LOOKBACK.windowFrameMs` per frame
   (at least the request timeout) before look-back is given up. It feeds every
   window the settle's plan touches, whole: on a recording longer than
   `settle.final.max_s` the plan's spread blocks touch most windows, so the
