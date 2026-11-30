@@ -33,11 +33,11 @@ per block instead of per pixel.
 
 ## Agreement
 
-| dump | cells | `r` max | `rc` med / max | half `r` max | half `rc` max | estimate med / p99 / max | 1 − cos max | moments max |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| sim `static_s5`, plain tiles, 16 windows, library rebuilt from `footprints.bin` | 519 | 6.8e-8 | 2.1e-6 / 1.9e-5 | 7.7e-8 | 1.0e-5 | 2.4e-6 / 7.4e-5 / 1.4e-4 | 7.0e-9 | 7.3e-15 |
-| Samara `10_43_21`, offset grids, 30 windows, the run's own `library.bin` | 359 | 5.9e-8 | 6.0e-6 / 3.1e-5 | 9.7e-8 | 1.9e-5 | 7.4e-6 / 5.1e-5 / 1.0e-4 | 6.2e-9 | 1.3e-14 |
-| gate | | ≤ 1e-4 | ≤ 1e-4 | ≤ 1e-4 | ≤ 1e-4 | ≤ 1e-3 | | ≤ 1e-6 |
+| dump                                                                            | cells | `r` max | `rc` med / max  | half `r` max | half `rc` max | estimate med / p99 / max | 1 − cos max | moments max |
+| ------------------------------------------------------------------------------- | ----- | ------- | --------------- | ------------ | ------------- | ------------------------ | ----------- | ----------- |
+| sim `static_s5`, plain tiles, 16 windows, library rebuilt from `footprints.bin` | 519   | 6.8e-8  | 2.1e-6 / 1.9e-5 | 7.7e-8       | 1.0e-5        | 2.4e-6 / 7.4e-5 / 1.4e-4 | 7.0e-9      | 7.3e-15     |
+| Samara `10_43_21`, offset grids, 30 windows, the run's own `library.bin`        | 359   | 5.9e-8  | 6.0e-6 / 3.1e-5 | 9.7e-8       | 1.9e-5        | 7.4e-6 / 5.1e-5 / 1.0e-4 | 6.2e-9      | 1.3e-14     |
+| gate                                                                            |       | ≤ 1e-4  | ≤ 1e-4          | ≤ 1e-4       | ≤ 1e-4        | ≤ 1e-3                   |             | ≤ 1e-6      |
 
 The unit tests (`discover::moments_tests`) also check every sum against a float64 evaluation of its definition on
 rebuilt frames, at 1e-6. They cover:
@@ -54,10 +54,10 @@ Dropping one moat term fails them at about 1e-2.
 
 ## Speed (ms per window of 600 frames; per fitting frame in brackets)
 
-| dump | mean rank | cells / disk px / cells drawn on a disk | trace solve (shared) | rebuild (not gated) | **shipped kernels** | **factor path** | ratio |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| sim, plain, rebuilt library | 6.3 | 519 / 1,360 / 33 | 169 | 246 | **240 (0.60)** | **21.7 (0.054)** | **11.1×** |
-| Samara, offset, own library | 3.7–16 | 359 / 2,410 / 88 | 318 | 953 | **276 (0.69)** | **50.6 (0.127)** | **5.5×** |
+| dump                        | mean rank | cells / disk px / cells drawn on a disk | trace solve (shared) | rebuild (not gated) | **shipped kernels** | **factor path**  | ratio     |
+| --------------------------- | --------- | --------------------------------------- | -------------------- | ------------------- | ------------------- | ---------------- | --------- |
+| sim, plain, rebuilt library | 6.3       | 519 / 1,360 / 33                        | 169                  | 246                 | **240 (0.60)**      | **21.7 (0.054)** | **11.1×** |
+| Samara, offset, own library | 3.7–16    | 359 / 2,410 / 88                        | 318                  | 953                 | **276 (0.69)**      | **50.6 (0.127)** | **5.5×**  |
 
 - Plan setup (`MomentPlan::new`, once per library and disk set): 35 ms on the sim and 70 ms on Samara. A settle that
   builds a library per window pays this per window, and it is still below the factor path's per-window cost.
