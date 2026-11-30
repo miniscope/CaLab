@@ -1154,8 +1154,9 @@ export class SlowRunner {
       if (this.barrierOn) return;
       this.housekeep();
       if (this.finalSettle.state) {
-        // The settle keeps its visit workers busy, within the visits its frames earned; a request
-        // held back for the visits owed may go out now. The last round and a Stop wait for them.
+        // The settle keeps its visit workers busy (the frame engine within the visits its frames
+        // earned, the window engine within its window's sweep); a request held back for the visits
+        // owed may go out now. The last round and a Stop wait for them.
         if (this.finalSettle.state.phase === 'sweep' && !this.finalSettle.state.stop) {
           const d = this.finalSettle.state;
           this.finalSettle.settleDispatch(d);

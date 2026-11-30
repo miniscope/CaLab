@@ -5,7 +5,7 @@
  * publishes the final library. `SlowRunner` owns the ports, the requests
  * out and the publishing; this driver owns the settle's state and pacing.
  *
- * The settle's visits on the visit workers are earned per frame fed
+ * The frame engine's visits on the visit workers are earned per frame fed
  * (`SETTLE.visitRate`, `SlowInit.settleVisitRate`): a visit is handed out
  * only against that credit (`settleDispatch`). Settle answers are observed
  * one at a time in pieces (`settleObserve`): with a visit out the worker gives

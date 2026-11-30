@@ -5,8 +5,8 @@ Question: with the three known gaps of #636 closed (projection, visit credit, ti
 
 ## Verdict
 
-**After the rebase onto main (part 4): the window engine is 1.71–1.74× faster than the frame engine on the
-workshop recording** (82 and 81 s against 140 s), with the budget as its own param
+**After the rebase onto main (part 4): the window engine stays faster than the frame engine on the workshop
+recording, about 1.7× in one pair on a busy machine** (82 and 81 s against 140 s), with the budget as its own param
 (`settle.on_factors.window_refines`, default 1) and the same 2,436 visits as part 3. Main's frame engine is
 byte-identical in `qc_eval`.
 
@@ -267,7 +267,7 @@ region that is a chain of visits one after another (58 of the 127 s with one slo
 - No run with the pipelining off, and no `qc_eval` arm for the older library.
 - The repeatable path (`Settle.bar`) makes the same sweeps in rounds; it is covered by the fakes only.
 
-## Part 4: rebased onto main, the window budget as a param (commit 1d1fe080)
+## Part 4: rebased onto main, the window budget as a param (commit da2d7c47)
 
 Rebased onto `main` 479c5a40, which brings the visit speed-ups (#649, #654, #665), µm params v6 (#646) and the fps
 override (#659). The window engine's budget becomes `settle.on_factors.window_refines`: refining visits per tile per
@@ -278,7 +278,7 @@ made 2 sweeps per window with credit left over.
 
 ### Identity (`qc_eval`, `v3_motion_s5` cut to 2,400 frames, `--motion`, seed 1)
 
-- `b16-full` built from `main` 479c5a40, #636 934211e7 and this branch 1d1fe080: all 33 output files identical after
+- `b16-full` built from `main` 479c5a40, #636 934211e7 and this branch (built at 083d8c28; `crates/` is unchanged since): all 33 output files identical after
   `cmp_runs.py`'s wall-time mask; `run.log` differs only in timings and the `settle engine: frame` line.
 - `window-crop`, #636 against this branch: identical; 4 of 4 windows by projection.
 
@@ -293,13 +293,14 @@ UI.lock. The machine was shared: 12–16 `qc_eval` processes of other agents ran
 | `window` 1 |     82.2 |      211.6 |  2,436 |     28.3 |         18.0 |                    831 |
 | `window` 2 |     80.8 |      215.3 |  2,436 |     27.8 |         18.2 |                    821 |
 
-- **The speed-up holds on top of the visit speed-ups: 1.71–1.74×** (part 3: 1.49–1.55×). Settle wall times are
-  close to part 3's (frame 128 and 123 s, window 81 and 80 s) on a busier machine. Visits cost less in both
-  engines: frame 21.6 → 15.8 ms, window 33.5 → 28 ms.
+- **The speed-up holds on top of the visit speed-ups: about 1.7× in one frame run on a busy machine.** That is not
+  a measured gain over part 3's 1.49–1.55×: the frame settle took longer than in part 3 (140 s against 128 and
+  123 s) though its visits got cheaper, so load is in the ratio. Visits cost less in both engines: frame
+  21.6 → 15.8 ms, window 33.5 → 28 ms.
 - The window engine made exactly part 3's 2,436 visits: 58 sweeps over 29 windows, all of them by projection.
 - `window` 1 shows a fault in the counter, not in the visits. Visits handed out by the runner as a result arrived
   were not counted in `final_settle.visits.handed` (206 of 2,436), though they were the sweeps' own (the
-  `?debug` job count is 2,436). The fix (`settleDispatch` routes to the window's hand-out) is in 1d1fe080, and
+  `?debug` job count is 2,436). The fix (`settleDispatch` routes to the window's hand-out) is in da2d7c47, and
   `window` 2 counts 2,436. Its wasm is unchanged; the fix is TypeScript only.
 - The two arms' Discovers differ (778 against 831 cells after the settle; look-back pushed 9,097 against 20,855
   frames). Max runs are not repeatable, so the cell counts are not a comparison of the engines.
