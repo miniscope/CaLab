@@ -4,7 +4,7 @@
 
 use super::local::{BgBasis, Cell, Column, Fit, PatchGrid, Problem, Rect};
 use super::reservoir::Slot;
-use super::{local, reservoir, SlowLoop};
+use super::{local, SlowLoop};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -141,6 +141,24 @@ impl Frames {
 }
 
 impl SlowLoop {
+    /// Give tile `ti` its background basis if it has none, copied from the
+    /// basis of its patch shape (built once per shape).
+    pub(super) fn ensure_basis(&mut self, ti: usize) {
+        if self.bgs[ti].is_some() {
+            return;
+        }
+        let r = self.tiles[ti].rect;
+        let bg = match self.bg_shapes.iter().find(|e| e.0 == (r.h, r.w)) {
+            Some(e) => e.1.clone(),
+            None => {
+                let bg = BgBasis::new(r);
+                self.bg_shapes.push(((r.h, r.w), bg.clone()));
+                bg
+            }
+        };
+        self.bgs[ti] = Some(bg);
+    }
+
     pub(super) fn load(&mut self, ti: usize, test: bool) -> Frames {
         let ids: Vec<(bool, usize)> = self.tiles[ti]
             .slots()
@@ -154,8 +172,7 @@ impl SlowLoop {
         let mut miss = Vec::with_capacity(ids.len());
         for s in ids {
             let mut v = Vec::new();
-            self.tiles[ti].slot_values(s, &self.shared, &mut v);
-            miss.push(reservoir::take_missing(&mut v));
+            miss.push(self.tiles[ti].slot_values(s, &self.shared, &mut v));
             let slot: &mut Slot = self.tiles[ti].slot_mut(s);
             idx.push(slot.frame);
             if slot.proj.is_none() {

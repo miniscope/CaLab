@@ -1197,8 +1197,9 @@ fn random_slots_share_one_uniform_sample() {
     job_tile.fill_randoms(&s.shared);
     let (mut a, mut b) = (Vec::new(), Vec::new());
     for j in 0..3 {
-        t.slot_values((false, j), &s.shared, &mut a);
-        job_tile.slot((false, j)).values(&mut b);
+        let ma = t.slot_values((false, j), &s.shared, &mut a);
+        let mb = job_tile.slot((false, j)).values(&mut b);
+        assert_eq!(ma, mb);
         assert_eq!(a.len(), t.rect.len());
         assert_eq!(a, b);
     }
@@ -1406,12 +1407,11 @@ fn a_cell_under_a_sweeping_band_is_kept() {
 }
 
 /// A missing sample survives the reservoir (event slot, shared random slot,
-/// the wire encoding of a visit's tile) as NaN, is zeroed with its index
-/// handed to the solves by `take_missing`, and no real value collides with
-/// the marker.
+/// the wire encoding of a visit's tile), is read as `0.0` with its index
+/// handed to the solves, and no real value collides with the marker.
 #[test]
 fn missing_samples_round_trip_through_the_reservoir() {
-    use reservoir::{take_missing, SharedFrames, Tile, MISSING};
+    use reservoir::{SharedFrames, Tile, MISSING};
     let rect = Rect {
         y0: 0,
         x0: 0,
@@ -1429,12 +1429,11 @@ fn missing_samples_round_trip_through_the_reservoir() {
     tile.set_random(j, 10, false);
     for which in [(true, 0), (false, 0)] {
         let mut v = Vec::new();
-        tile.slot_values(which, &shared, &mut v);
-        assert!(v[2].is_nan() && v[7].is_nan(), "{v:?}");
+        let miss = tile.slot_values(which, &shared, &mut v);
         assert_eq!(v[11], -32767.0 / 16.0);
-        let miss = take_missing(&mut v);
         assert_eq!(miss, vec![2, 7]);
-        assert!(v.iter().all(|x| x.is_finite()) && v[2] == 0.0 && v[7] == 0.0);
+        assert!(v.iter().all(|x| x.is_finite()));
+        assert!(v[2].to_bits() == 0.0f32.to_bits() && v[7].to_bits() == 0.0f32.to_bits());
     }
     assert_ne!(tile.events[0].data[11], MISSING);
     // The wire carries the marker verbatim.
@@ -1444,6 +1443,46 @@ fn missing_samples_round_trip_through_the_reservoir() {
     let back = wire::Reader::new(&w.buf).i16s().unwrap();
     assert_eq!(back[2], MISSING);
     assert_eq!(back[7], MISSING);
+}
+
+/// A tile inside a larger shared store reads its patch row by row: the
+/// missing samples' indices are patch-local, and the event slot and the
+/// shared random slot read the same values.
+#[test]
+fn missing_samples_of_a_sub_patch_are_patch_local() {
+    use reservoir::{SharedFrames, Tile};
+    let full = Rect {
+        y0: 0,
+        x0: 0,
+        h: 4,
+        w: 5,
+    };
+    let rect = Rect {
+        y0: 1,
+        x0: 1,
+        h: 2,
+        w: 3,
+    };
+    let mut z: Vec<f32> = (0..20).map(|i| i as f32 * 0.25 - 2.0).collect();
+    z[5 + 2] = f32::NAN; // patch (0, 1)
+    z[2 * 5 + 3] = f32::NAN; // patch (1, 2)
+    z[0] = f32::NAN; // outside the patch
+    let mut tile = Tile::new(rect, rect);
+    tile.offer(&z, 5, 10, 1.0, false, 4, -0.01);
+    let mut shared = SharedFrames::new(full);
+    let j = shared.offer(&z, 5, 10, false, 4, 1).unwrap();
+    tile.set_random(j, 10, false);
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    let ma = tile.slot_values((true, 0), &shared, &mut a);
+    let mb = tile.slot_values((false, 0), &shared, &mut b);
+    assert_eq!(ma, vec![1, 5]);
+    assert_eq!(mb, ma);
+    assert!(local::bits_eq(&a, &b), "{a:?} {b:?}");
+    for (p, &v) in a.iter().enumerate() {
+        let g = (1 + p / 3) * 5 + 1 + p % 3;
+        let want = if z[g].is_nan() { 0.0 } else { z[g] };
+        assert_eq!(v.to_bits(), want.to_bits(), "pixel {p}");
+    }
 }
 
 #[test]

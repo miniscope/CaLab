@@ -358,6 +358,10 @@ pub struct SlowLoop {
     plan: ReservoirPlan,
     tile_visits: Vec<u32>,
     bgs: Vec<Option<BgBasis>>,
+    /// One background basis per patch shape `(h, w)`, the source of `bgs`
+    /// ([`BgBasis::new`] reads only the shape). A handful of entries: the
+    /// tiles of a grid take few shapes.
+    bg_shapes: Vec<((usize, usize), BgBasis)>,
     cap_events: usize,
     cap_random: usize,
     /// Per-frame log decay of the event slots' priority.
@@ -613,6 +617,7 @@ impl SlowLoop {
             plan,
             tile_visits: vec![0; n_tiles],
             bgs: vec![None; n_tiles],
+            bg_shapes: Vec::new(),
             cap_events,
             cap_random,
             ln_decay: -std::f64::consts::LN_2 / f64::from(cfg.event_half_life_frames),
