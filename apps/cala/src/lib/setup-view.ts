@@ -141,8 +141,11 @@ export function runTitle(plan: StagePlan): string {
 
 /** Why Run is held. */
 export interface RunHold {
-  /** `wait`: the page is still reading (not an error); `blocked`: something must change first. */
-  kind: 'wait' | 'blocked';
+  /**
+   * `wait`: the page is still reading; `hint`: nothing to run yet, and nothing wrong; `blocked`:
+   * something must change first. Only `blocked` is shown as a problem.
+   */
+  kind: 'wait' | 'hint' | 'blocked';
   message: string;
   /** The settings field to change (a params pointer), when one is the cause. */
   pointer?: string;
@@ -190,8 +193,8 @@ export function runHold(i: RunHoldInput): RunHold | null {
   if (i.loading) return { kind: 'wait', message: 'Reading the sessions…' };
   if (i.plan !== null && i.plan.length === 0)
     return {
-      kind: 'blocked',
-      message: 'The plan is empty: select sessions above and add a step.',
+      kind: 'hint',
+      message: 'The plan has no steps: select sessions above and add a step.',
     };
   if (i.planErrors.length > 0) return { kind: 'blocked', message: i.planErrors[0] };
   if (i.plan === null) {

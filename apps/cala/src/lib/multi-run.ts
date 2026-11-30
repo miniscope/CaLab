@@ -424,7 +424,15 @@ export function createMultiRun(deps: MultiRunDeps) {
       (r) => r.status === 'pending' && (joint() || r.index === current()),
     );
     for (const r of open) patchRecord(r.index, { status: 'failed', note: reason });
-    if (run) await writeRun('stopped', reason);
+    if (!run) return;
+    await writeRun('stopped', reason);
+    // A zip is offered for a stopped run too: the next index names this run, so its folder must
+    // reach the user. A failed delivery is reported; the run stays stopped.
+    try {
+      await run.sink.finish();
+    } catch (err) {
+      setProgressError(errMsg(err));
+    }
   }
 
   /** Separate: the session's run is done; the next session is a run of its own. */

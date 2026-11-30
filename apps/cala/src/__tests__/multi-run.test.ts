@@ -490,6 +490,28 @@ describe('run files', () => {
     h.dispose();
   });
 
+  it('a stopped run hands its sink over (a zip is offered), and a failing hand-over is reported', async () => {
+    const finished: number[] = [];
+    const h = harness('separate', 2, {
+      sink: (i) =>
+        sinkWith({
+          finish: async () => {
+            finished.push(i);
+            if (i === 0) throw new Error('Download blocked.');
+          },
+        }),
+      runRecord: record,
+      appLike: true,
+      extractRefused: true,
+    });
+    await h.start();
+    await h.done();
+    expect(h.multi.stopped()).toBe('Extract stopped with an error.');
+    await vi.waitFor(() => expect(finished).toEqual([0]));
+    expect(h.multi.progressError()).toBe('Download blocked.');
+    h.dispose();
+  });
+
   it('an Extract refused before it starts stops the run, and its file says so', async () => {
     const r = recording();
     const h = harness('separate', 2, {

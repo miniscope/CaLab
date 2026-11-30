@@ -90,6 +90,20 @@ export function showNextStepHint(i: {
   return !i.live && i.discover === 'done' && i.extract === 'idle';
 }
 
+/**
+ * The Progress heading of a recording whose Discover is done: Discover's result, plus how
+ * Extract ended when it did not finish (`cancelled`, `error`).
+ */
+export function discoverDoneText(extract: StageActivity): string {
+  if (extract === 'cancelled') return 'Discover done, Extract cancelled';
+  if (extract === 'error') return 'Discover done, Extract stopped by an error';
+  return 'Discover done';
+}
+
+/** What an Extract the user cancelled says, and how to run it again. */
+export const EXTRACT_CANCELLED_TEXT =
+  'Extract cancelled: press Extract to solve the final traces again.';
+
 /** Why each stage cannot start now (null: it can). */
 export function stageAvailability(i: StageInput): Record<StageName, string | null> {
   const busy =
