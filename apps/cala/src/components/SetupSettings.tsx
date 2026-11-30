@@ -107,6 +107,11 @@ export function SetupSettings(props: SetupSettingsProps): JSX.Element {
           >
             <StageTrack stages={stagePreview(props.stages)} label="Stages of the run, in order" />
             {form('run', 'params-run')}
+            <SheetSlot id="seed" title="Start from footprints of a past run">
+              {props.seeds && !props.live ? (
+                <SeedPicker pipeline={props.pipeline} source={props.seeds} />
+              ) : undefined}
+            </SheetSlot>
           </SettingsSection>
           <SettingsSection
             title="Speed"
@@ -135,11 +140,6 @@ export function SetupSettings(props: SetupSettingsProps): JSX.Element {
       >
         {form('advanced', 'params-advanced-form')}
       </SettingsSection>
-      <SheetSlot id="seed" title="Start from footprints of a past run">
-        {props.seeds && !props.live ? (
-          <SeedPicker pipeline={props.pipeline} source={props.seeds} />
-        ) : undefined}
-      </SheetSlot>
       <SheetSlot id="crop" title="Crop region" />
     </section>
   );

@@ -254,6 +254,10 @@ const App: Component = () => {
         .filter((r) => r.app === CALA_APP)
         .sort((a, b) => (a.created < b.created ? 1 : -1))
         .map((r) => ({ run: r.run, stream: r.stream, cells: r.cells, created: r.created })),
+    unlistedNote: () =>
+      project.canWrite()
+        ? null
+        : "Runs saved as zip downloads aren't listed here: this browser can't read them back. Unzip one and pick its cala-export.npz with “An export file…”.",
     addFile: (f) => {
       seedFiles.set(f.name, f);
       return f.name;

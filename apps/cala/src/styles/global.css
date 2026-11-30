@@ -985,7 +985,16 @@
   margin: 0.5rem 0;
   max-width: 100%;
 }
+/* Shown only where the table is cut by the viewport (see the media query below). */
+.cala-project__scrollhint {
+  display: none;
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+}
 @media (max-width: 600px) {
+  .cala-project__scrollhint {
+    display: block;
+  }
   /* The session id wraps inside the viewport; the other columns scroll beside it. */
   .cala-project__table td.cala-project__session {
     min-width: 8rem;

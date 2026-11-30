@@ -36,6 +36,12 @@ export interface SeedInspection {
 export interface SeedPickerSource {
   /** The project's results, newest first. */
   results(): SeedCandidate[];
+  /**
+   * Why runs the project once saved are missing from `results` (null: none are). Results are
+   * listed from the project folder's index; a run saved as a zip download is in no folder the
+   * browser can read.
+   */
+  unlistedNote?(): string | null;
   /** A picked export file: kept under its name while the page is open; returns the name. */
   addFile(file: File): string;
   /** Open a source and count its cells. */
@@ -137,6 +143,13 @@ export function SeedPicker(props: {
           }}
         />
       </label>
+      <Show when={props.source.unlistedNote?.()}>
+        {(note) => (
+          <p class="cala-seed__note cala-muted" data-testid="seed-unlisted">
+            {note()}
+          </p>
+        )}
+      </Show>
       <Show when={from()}>
         <div class="cala-seed__row" role="radiogroup" aria-label="Cells taken">
           <span class="cala-seed__label">Cells</span>

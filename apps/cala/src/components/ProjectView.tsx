@@ -266,7 +266,10 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
           )}
         </Show>
 
-        <div class="cala-project__scroll">
+        <p class="cala-project__scrollhint cala-muted" data-testid="project-scroll-hint">
+          Swipe the table sideways for more columns →
+        </p>
+        <div class="cala-project__scroll" data-testid="project-scroll">
           <table class="cala-project__table" data-testid="project-table">
             <thead>
               <tr>
