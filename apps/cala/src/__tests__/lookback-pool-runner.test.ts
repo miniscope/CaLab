@@ -566,6 +566,82 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
     expect(settle.fed).toBeLessThan(settle.total);
   });
 
+  describe('a repeatable run (answers in request order)', () => {
+    /** Discover paced and repeatable, then the settle on factors with workers 0, 1 and 2. */
+    const repeatableSettle = () => {
+      const t = setup({ pool: 2, init: { factorFile: true, repeatable: true } });
+      t.live(50);
+      t.r.handle({ type: 'end', session: 1 });
+      t.r.factors({ type: 'factors', session: 1, ready: true, frames: 400, source: SRC });
+      return t;
+    };
+    type T = ReturnType<typeof repeatableSettle>;
+    /** Answers from workers 0 and 2 until none is out (worker 1 is left out). */
+    const answerRest = (t: T, ports: number[]) => {
+      for (let k = 0; k < 1000 && ports.some((i) => t.pending(i)); k++)
+        for (const i of ports) if (t.pending(i)) t.answer(i);
+    };
+
+    it.each([
+      {
+        name: 'an error',
+        fail: (t: T) => t.answer(1, { error: 'broken' }),
+        cause: 'worker-failed',
+      },
+      {
+        name: 'a timeout',
+        fail: (t: T) =>
+          t.timers
+            .filter((x) => x.port === 1 && !x.cancelled)
+            .at(-1)!
+            .fn(),
+        cause: 'lookback-timeout',
+      },
+    ])(
+      'a pool worker fails ($name) with answers queued behind its request: they are observed, the failure is a drop',
+      ({ fail, cause }) => {
+        const t = repeatableSettle();
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        // Worker 0's first answer begins (its next request goes out); then worker 2's answer and
+        // worker 0's second wait behind worker 1's request, the oldest still out.
+        t.answer(0);
+        t.answer(2);
+        t.answer(0);
+        expect(t.pending(1)).toBeDefined();
+        fail(t);
+        answerRest(t, [0, 2]);
+        warn.mockRestore();
+        expect(t.status().final).toBe(true);
+        // Its frames went to the other workers: every frame fed.
+        expect(t.status().lookback!.settle).toMatchObject({
+          source: 'factors',
+          done: true,
+          fed: 400,
+          total: 400,
+        });
+        expect(t.status().repeatable!.drops).toEqual([expect.objectContaining({ cause })]);
+      },
+    );
+
+    it('worker 0 fails with answers queued behind its request: they are observed, then the settle ends', () => {
+      const t = repeatableSettle();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      t.answer(1);
+      t.answer(2);
+      expect(t.pending(0)).toBeDefined();
+      t.answer(0, { error: 'gone' });
+      answerRest(t, [1, 2]);
+      warn.mockRestore();
+      expect(t.status().final).toBe(true);
+      const settle = t.status().lookback!.settle!;
+      expect(settle).toMatchObject({ done: true, total: 400 });
+      expect(settle.fed).toBeGreaterThan(0);
+      expect(t.status().repeatable!.drops).toEqual([
+        expect.objectContaining({ cause: 'worker-failed' }),
+      ]);
+    });
+  });
+
   it('the pooled settle on factors sends plain requests: none waits for final inputs or is held, no cues', () => {
     const t = settleOnFactors();
     answerAll(t);
