@@ -82,6 +82,7 @@ pub const PARAM_FLAGS: &[(&str, &[&str])] = &[
     ("--motion", &["/motion/nonrigid/enabled"]),
     ("--lookback", &["/lookback/enabled", "/lookback/rate"]),
     ("--lookback-frames", &["/lookback/horizon_s"]),
+    ("--settle-traces", &["/settle/on_factors/traces"]),
     ("--seed-from", &["/seed/from"]),
     ("--seed-apply", &["/seed/apply"]),
 ];
@@ -384,6 +385,11 @@ fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str)
             }
         }
         "--lookback-frames" => set(v, "/lookback/horizon_s", secs(int_value(flag, raw))),
+        "--settle-traces" => set(
+            v,
+            "/settle/on_factors/traces",
+            choice(flag, raw, &[("rebuild", "rebuild"), ("project", "project")]),
+        ),
         _ => unreachable!("{flag} is in PARAM_FLAGS"),
     }
 }
@@ -410,6 +416,7 @@ mod tests {
             "--lookback" => "1.5",
             "--motion" => "nonrigid",
             "--scope" => "miniscope-v4",
+            "--settle-traces" => "project",
             _ => "48",
         }
     }

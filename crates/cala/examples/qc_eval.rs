@@ -507,7 +507,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use calab_cala::compress::blend::{BlendLayout, Tiling};
-use calab_cala::compress::project::{never_valid_under, FactorExtractor, WindowProjector};
+use calab_cala::compress::project::{
+    never_valid_under, FactorExtractor, SeededProjection, WindowProjector,
+};
 use calab_cala::compress::WindowFactors;
 use calab_cala::discover::{
     EditScope, JointUpdate, LookBack as LbSched, LookbackConfig, LookbackNext, LookbackOrder,
@@ -517,6 +519,7 @@ use calab_cala::discover::{
 use calab_cala::motion::{Frame, Frames, MotionConfig, MotionCorrector, MotionRecord};
 use calab_cala::params::engine::{fingerprint_hex, Engine};
 use calab_cala::params::resolve::Context;
+use calab_cala::params::SettleTraces;
 use calab_cala::preprocess::flatfield::{
     DitherFlatField, FlatField, FlatFieldConfig, FlatFieldSeed, OnlineFlatField, RefineOutcome,
 };
@@ -1058,6 +1061,10 @@ struct LookBack {
     settle_src: Option<FactorFrames>,
     /// Raw frames the settle read and preprocessed (0 on factors).
     settle_raw: u64,
+    /// `--settle-traces project` on factors: the settle's sums projected
+    /// from the factors (`settle.on_factors.traces`), with its counters.
+    settle_seeded: Option<SeededProjection>,
+    seeded: SeededCount,
     /// `settle_checks.tsv` rows and the checkpoint libraries.
     settle_out: String,
     settle_libs: Vec<(usize, Arc<Library>)>,
@@ -1176,6 +1183,8 @@ impl LookBack {
             full_observe: false,
             settle_src: None,
             settle_raw: 0,
+            settle_seeded: None,
+            seeded: SeededCount::default(),
             settle_out: String::new(),
             settle_libs: Vec::new(),
             by_tenth: [(0, 0); 11],
@@ -1734,6 +1743,8 @@ impl LookBack {
             },
             self.settle_raw
         );
+        self.seeded
+            .report(self.settle_seeded.as_ref().map_or(0, |sp| sp.builds));
         println!(
             "settle: {fed} frames in {wall:.1} s ({:.0} frames/s), {} visits, {} refines, {} publishes, work {:.3e}{}",
             fed as f64 / wall.max(1e-9),
@@ -1795,12 +1806,15 @@ impl LookBack {
         let cs_skip = self.cs_jobs && self.cs_now && sl.is_test(idx);
         self.cs_skipped += u64::from(cs_skip);
         let skip = cs_skip || self.target > 0.0 && sl.is_test(idx);
+        let mut window_at = None;
         if from_factors {
             // The frame as Discover compressed it: no re-read, no
             // preprocessing (the block's preprocessor copy does not run).
             let src = self.settle_src.as_mut().unwrap();
-            src.frame(f, &mut self.y)
-                .unwrap_or_else(|m| panic!("settle on factors: {m}"));
+            window_at = Some(
+                src.frame(f, &mut self.y)
+                    .unwrap_or_else(|m| panic!("settle on factors: {m}")),
+            );
         } else {
             if self.full_observe {
                 self.settle_raw += 1;
@@ -1834,7 +1848,50 @@ impl LookBack {
         if eng.library().version() != lib.version() {
             eng.set_library(lib.clone()).unwrap();
         }
-        let tr = eng.process(&self.y).unwrap();
+        let tr = match (window_at, self.settle_seeded.as_mut()) {
+            (Some(at), Some(sp)) => {
+                let wf = self.settle_src.as_ref().unwrap().window(at);
+                let t = f - wf.start as usize;
+                // Every `SEEDED_CHECK_EVERY`-th frame is also solved on the
+                // pixels from the same engine state (a clone, dropped).
+                let check = self.seeded.frames.is_multiple_of(SEEDED_CHECK_EVERY);
+                let pixel = check.then(|| eng.clone().process(&self.y).unwrap());
+                let mut out = FrameTraces::default();
+                let t0 = Instant::now();
+                sp.process(eng, wf, t, &self.y, &mut out)
+                    .unwrap_or_else(|e| panic!("settle traces by projection, frame {f}: {e}"));
+                self.seeded.secs += t0.elapsed().as_secs_f64();
+                self.seeded.frames += 1;
+                let (missing, dirty) = eng.last_fill();
+                if missing > 0 {
+                    self.seeded.filled += 1;
+                    self.seeded.dirty_cells += dirty as u64;
+                }
+                self.seeded.cells += out.traces.len() as u64;
+                if let Some(p) = pixel {
+                    self.seeded.checked += 1;
+                    let top = p.traces.iter().fold(0.0f32, |m, &v| m.max(v.abs()));
+                    let gap = p
+                        .traces
+                        .iter()
+                        .zip(&out.traces)
+                        .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+                    if top > 0.0 {
+                        self.seeded.worst = self.seeded.worst.max(gap / top);
+                    }
+                }
+                out
+            }
+            _ => {
+                let t0 = Instant::now();
+                let tr = eng.process(&self.y).unwrap();
+                if window_at.is_some() {
+                    self.seeded.pixel_secs += t0.elapsed().as_secs_f64();
+                    self.seeded.pixel_frames += 1;
+                }
+                tr
+            }
+        };
         let lib = eng.library().clone();
         let n_cells = only.map_or(lib.len(), <[u64]>::len) as u64;
         if self.cs_now {
@@ -4624,6 +4681,56 @@ impl FactorDump {
     }
 }
 
+/// Every this many frames the settle's projected solve is checked against
+/// the solve on the pixels from the same engine state.
+const SEEDED_CHECK_EVERY: u64 = 25;
+
+/// What the settle's trace solve on factors did (`settle traces:` line).
+#[derive(Default)]
+struct SeededCount {
+    /// Frames solved by projection, the ones with pixels without data among
+    /// them, and the cells whose sums came from the pixels there (summed).
+    frames: u64,
+    filled: u64,
+    dirty_cells: u64,
+    /// Cells solved by projection (summed over frames).
+    cells: u64,
+    /// Frames solved on pixels (`rebuild`).
+    pixel_frames: u64,
+    /// Seconds in the solve, each arm.
+    secs: f64,
+    pixel_secs: f64,
+    /// Frames checked, and the largest gap there relative to the frame's
+    /// largest trace.
+    checked: u64,
+    worst: f32,
+}
+
+impl SeededCount {
+    fn report(&self, builds: u64) {
+        if self.pixel_frames > 0 {
+            println!(
+                "settle traces: rebuild, {} frames, {:.3} ms per frame in the solve",
+                self.pixel_frames,
+                1e3 * self.pixel_secs / self.pixel_frames as f64
+            );
+        }
+        if self.frames > 0 {
+            println!(
+                "settle traces: project, {} frames ({} with pixels without data, {:.1} % of their cells summed on pixels), {} projectors built, {:.3} ms per frame in the solve; checked {} frames, largest gap {:.2e} of the largest trace",
+                self.frames,
+                self.filled,
+                100.0 * self.dirty_cells as f64
+                    / (self.cells as f64 * self.filled as f64 / self.frames as f64).max(1.0),
+                builds,
+                1e3 * self.secs / self.frames as f64,
+                self.checked,
+                self.worst
+            );
+        }
+    }
+}
+
 /// Windows `FactorFrames` keeps decoded: the settle reads in plan order, so
 /// the current and the next window are enough.
 const FACTOR_CACHE: usize = 2;
@@ -4660,8 +4767,9 @@ impl FactorFrames {
         self.reads
     }
 
-    /// Write stream frame `f`, rebuilt from its window, to `y`.
-    fn frame(&mut self, f: usize, y: &mut [f32]) -> Result<(), String> {
+    /// Write stream frame `f`, rebuilt from its window, to `y`; returns the
+    /// window's place for [`Self::window`].
+    fn frame(&mut self, f: usize, y: &mut [f32]) -> Result<usize, String> {
         let start = (f / self.window) * self.window;
         let at = match self
             .cache
@@ -4708,7 +4816,13 @@ impl FactorFrames {
                 *v = f32::NAN;
             }
         }
-        Ok(())
+        Ok(at)
+    }
+
+    /// The factors of the window at `at` (a value [`Self::frame`] returned,
+    /// valid until its next call).
+    fn window(&self, at: usize) -> &WindowFactors {
+        &self.cache[at].0
     }
 }
 
@@ -5782,6 +5896,9 @@ fn main() {
         l.settle = tail.settle.clone();
         if let SettleSource::Factors(d) = &settle_src {
             l.settle_src = Some(FactorFrames::new(d, FACTOR_WINDOW));
+            if ecfg.view.settle.on_factors_traces == SettleTraces::Project {
+                l.settle_seeded = Some(SeededProjection::default());
+            }
         }
     }
     if lookback.is_some() && lb_rate == 0.0 && lb_catchup == 0 {

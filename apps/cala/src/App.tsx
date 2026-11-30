@@ -359,6 +359,7 @@ const App: Component = () => {
   // `?debug&repeatable=0|1` (measurement only): every start is not / is repeatable, whatever the
   // Repeatable setting says.
   if (flags.repeatable !== null) pipeline.setRepeatableDebug(flags.repeatable);
+  if (flags.settleTraces !== null) pipeline.setSettleTracesDebug(flags.settleTraces);
   // `?debug&visitrate=off|auto` (measurement only): no Discover visit cap and no hold (the
   // behaviour before the fixed visit rate), or the opt-in Auto schedule instead of the fixed rate (`lib/visit-rate.ts`).
   if (flags.visitRate !== null) pipeline.setVisitRateSetting(flags.visitRate);

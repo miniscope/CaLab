@@ -11,6 +11,8 @@ use wasm_bindgen::prelude::*;
 
 use super::library::{IdentityFilter, Library, LibraryBuilder};
 use super::{Footprint, FrameTraces, TraceEngine, TraceError};
+use crate::compress::js::JsFactorWindow;
+use crate::compress::project::SeededProjection;
 use crate::js_util::{init_panic_hook, js_err};
 use crate::params::js::ResolvedParams;
 use crate::preprocess::Dims;
@@ -233,6 +235,8 @@ pub struct JsTraceEngine {
     /// Signed traces of the last batch, frame after frame (empty unless
     /// `setSigned(true)`).
     pub(crate) batch_signed: Vec<f32>,
+    /// The projectors of `processFactorFrames`.
+    pub(crate) seeded: SeededProjection,
 }
 
 #[wasm_bindgen(js_class = TraceEngine)]
@@ -252,6 +256,7 @@ impl JsTraceEngine {
             out: FrameTraces::default(),
             batch_background: Vec::new(),
             batch_signed: Vec::new(),
+            seeded: SeededProjection::default(),
         })
     }
 
@@ -285,6 +290,47 @@ impl JsTraceEngine {
             self.inner
                 .process_into(f, &mut self.out)
                 .map_err(|e| js_err("processFrames", e))?;
+            out.extend_from_slice(&self.out.traces);
+            self.batch_background
+                .extend_from_slice(&self.out.background);
+            self.batch_signed.extend_from_slice(&self.out.signed);
+        }
+        Ok(out)
+    }
+
+    /// `processFrames` for frames `t0..t0 + count` of `window`, rebuilt
+    /// from it in `frames` (NaN where the window has no data), with the
+    /// solve's sums projected from the window's factors except those a pixel
+    /// without data reaches (`SeededProjection`). The traces equal
+    /// `processFrames`' to rounding; `lastBackground` and `lastSigned` as
+    /// after `processFrames`.
+    #[wasm_bindgen(js_name = processFactorFrames)]
+    pub fn process_factor_frames(
+        &mut self,
+        frames: &[f32],
+        count: u32,
+        window: &JsFactorWindow,
+        t0: u32,
+    ) -> Result<Vec<f32>, JsError> {
+        let n = self.inner.library().dims().pixels();
+        if frames.len() != n * count as usize {
+            return Err(js_err(
+                "processFactorFrames",
+                TraceError::LengthMismatch {
+                    what: "frames",
+                    expected: n * count as usize,
+                    got: frames.len(),
+                },
+            ));
+        }
+        let wf = window.factors();
+        let mut out = Vec::with_capacity(count as usize * self.inner.library().len());
+        self.batch_background.clear();
+        self.batch_signed.clear();
+        for (k, f) in frames.chunks_exact(n).enumerate() {
+            self.seeded
+                .process(&mut self.inner, wf, t0 as usize + k, f, &mut self.out)
+                .map_err(|e| js_err("processFactorFrames", e))?;
             out.extend_from_slice(&self.out.traces);
             self.batch_background
                 .extend_from_slice(&self.out.background);

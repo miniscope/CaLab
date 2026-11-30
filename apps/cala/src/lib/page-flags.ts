@@ -12,6 +12,7 @@ import { parsePoolOverride, type PoolWidth } from './compress-pool.ts';
 import { factorsFromPage, type PageFactors } from './factor-run.ts';
 import { settleVisitRate } from './settle.ts';
 import { visitRateSetting, type VisitRateSetting } from './visit-rate.ts';
+import type { SettleTraces } from '../params/cala-params.d.ts';
 
 // ---- What the flags do (App.tsx) ----
 
@@ -71,6 +72,8 @@ export interface PageFlags {
   visitRate: VisitRateSetting | null;
   /** `?debug&settlevisits=R` (null: not set). */
   settleVisits: number | null;
+  /** `?debug&settletraces=rebuild|project`, over `settle.on_factors.traces` (null: not set). */
+  settleTraces: SettleTraces | null;
   /** `?debug&pacefps=F` (null: not set). */
   paceFps: number | null;
   /** `?debug&smooth=0`: smooth playback off. */
@@ -124,6 +127,7 @@ export function parsePageFlags(search: string | URLSearchParams): PageFlags {
         : null,
     visitRate: debug && p.has('visitrate') ? visitRateSetting(p.get('visitrate')) : null,
     settleVisits: debug && p.has('settlevisits') ? settleVisitRate(p.get('settlevisits')) : null,
+    settleTraces: debug ? settleTracesFlag(p.get('settletraces')) : null,
     paceFps: debug && p.has('pacefps') ? Number(p.get('pacefps')) : null,
     smoothOff: debug && p.get('smooth') === '0',
     fwait: debug && p.has('fwait'),
@@ -132,6 +136,11 @@ export function parsePageFlags(search: string | URLSearchParams): PageFlags {
     pass2Memory: p.get('pass2') === 'memory',
     expanded: p.has('expanded'),
   };
+}
+
+/** `settletraces`' value: one of `settle.on_factors.traces`' choices, else not set. */
+function settleTracesFlag(v: string | null): SettleTraces | null {
+  return v === 'rebuild' || v === 'project' ? v : null;
 }
 
 // ---- How the run record lists them (run-provenance.ts) ----
@@ -149,6 +158,7 @@ export const KNOWN_FLAGS = [
   'lbpool',
   'lbpoolmax',
   'settlevisits',
+  'settletraces',
   'cpool',
   'cbacklog',
   'fextract',
@@ -202,6 +212,8 @@ function inEffect(name: string, p: URLSearchParams): boolean {
       return f.poolAtMax;
     case 'settlevisits':
       return f.settleVisits !== null;
+    case 'settletraces':
+      return f.settleTraces !== null;
     case 'cpool':
       return f.cpool !== null;
     case 'cbacklog':

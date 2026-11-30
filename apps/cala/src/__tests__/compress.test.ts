@@ -14,6 +14,7 @@ import {
 import { createCellStore } from '../lib/cell-store.ts';
 import { CompressFeed, GPU_STALL_S } from '../lib/compress-feed.ts';
 import { WindowPool, type TilePoolLike } from '../lib/compress-pool.ts';
+import { rebuildFrames } from '../lib/factor-frames.ts';
 import { solveWindow } from '../lib/factor-solve.ts';
 import {
   backlogText,
@@ -803,8 +804,9 @@ describe('Extract on the factor extractor (slice 6)', () => {
   /** A runner with the app's real engines; `extractor`: Extract through the `FactorExtractor`. */
   function realRunner(o: { extractor: boolean; windows?: WindowPool }) {
     const toMain: CompressToMain[] = [];
+    const store = memoryStore();
     const r = new CompressRunner({
-      store: memoryStore(),
+      store,
       quantize: quantizeTiles,
       layout: tileLayout,
       header: factorHeader,
@@ -836,7 +838,7 @@ describe('Extract on the factor extractor (slice 6)', () => {
       toMain: { postMessage: (m) => toMain.push(m) },
       yieldNow: () => Promise.resolve(),
     });
-    return { r, toMain };
+    return { r, toMain, store };
   }
 
   /** 150 frames of the two cells in 50-frame windows on the offset grids; `nan`: a pixel missing in frames `from..to`. */
@@ -925,6 +927,35 @@ describe('Extract on the factor extractor (slice 6)', () => {
     // The same rebuilt frames, from a cold start instead of the last window's.
     expect(gap(a[1].traces, b[1].traces)).toBeLessThan(5e-3);
     expect(gap(a[1].traces, b[1].traces, 20)).toBeLessThan(2e-4);
+  });
+
+  it("the Final settle's solve on factors (processFactorFrames) equals processFrames on the rebuilt frames", async () => {
+    // Window 1 has a pixel without data under a cell: its sums come from the frame there.
+    const pixel = CELLS[0].cy * W + CELLS[0].cx;
+    const ref = realRunner({ extractor: false });
+    await feedCells(ref.r, 1, { pixel, from: 50, to: 100 });
+    const lib = TraceLibrary.fromBytes(cellLibrary().bytes);
+    const [a, b] = [0, 1].map(() => new TraceEngine(lib, paramsHandle(DEFAULT_PARAMS)));
+    let never = 0;
+    for (let k = 0; k < 3; k++) {
+      const win = FactorWindow.fromBytes(ref.store.files.get(factorName(k))!);
+      const nv = win.neverValid();
+      never += nv.reduce((n, v) => n + v, 0);
+      const y = new Float32Array(10 * PX);
+      for (let t = 0; t < win.frames; t += 10) {
+        rebuildFrames(win, nv, t, 10, y);
+        const want = a.processFrames(y, 10);
+        const got = b.processFactorFrames(y, 10, win, t);
+        expect(gap(want, got)).toBeLessThan(2e-4);
+        expect(gap(a.lastBackground(), b.lastBackground())).toBeLessThan(2e-4);
+      }
+      expect(() => b.processFactorFrames(new Float32Array(PX), 1, win, win.frames)).toThrow();
+      win.free();
+    }
+    expect(never).toBe(1);
+    a.free();
+    b.free();
+    lib.free();
   });
 
   it('gives the same traces with three helpers answering out of order as with none', async () => {

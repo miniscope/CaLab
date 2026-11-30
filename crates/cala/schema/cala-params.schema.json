@@ -195,7 +195,8 @@
         },
         "on_factors": {
           "cluster_update": "refine",
-          "guard_min_sep_d": null
+          "guard_min_sep_d": null,
+          "traces": "rebuild"
         }
       }
     },
@@ -1808,7 +1809,8 @@
           "description": "The slow-loop options of a Final settle on factors.",
           "default": {
             "cluster_update": "refine",
-            "guard_min_sep_d": null
+            "guard_min_sep_d": null,
+            "traces": "rebuild"
           }
         }
       },
@@ -1912,9 +1914,36 @@
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
+        },
+        "traces": {
+          "$ref": "#/$defs/SettleTraces",
+          "title": "Settle traces on factors",
+          "description": "How the settle's traces are solved on factors.",
+          "default": "rebuild",
+          "x-unit": "none",
+          "x-level": "internal",
+          "x-scope": "run",
+          "x-affects": "results"
         }
       },
       "description": "The slow-loop options of a Final settle on factors."
+    },
+    "SettleTraces": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "rebuild",
+          "title": "Rebuild",
+          "description": "Summed over the rebuilt frame's pixels."
+        },
+        {
+          "type": "string",
+          "const": "project",
+          "title": "Project",
+          "description": "Projected from the factors, except the sums a pixel without data reaches (`compress::project::SeededProjection`)."
+        }
+      ],
+      "description": "How a Final settle on factors solves each frame's traces. Both arms rebuild the frame from the factors, which the slow loop reads; they differ in where the solve's sums come from."
     },
     "Trace": {
       "type": "object",

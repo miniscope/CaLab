@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use super::ranges::{check_ranges, field_range};
 use super::{
     BackgroundModel, CalaParams, ClusterSign, ClusterUpdate, FactorsMode, FinalSettleLevel,
-    Flicker, Lines, MergeRule, RefineGate,
+    Flicker, Lines, MergeRule, RefineGate, SettleTraces,
 };
 
 /// What [`resolve`] needs to know of the recording.
@@ -217,6 +217,7 @@ pub struct SettleView {
     pub final_max_frames: u64,
     pub on_factors_joint_update: ClusterUpdate,
     pub on_factors_merge_guard_min_sep: Option<f64>,
+    pub on_factors_traces: SettleTraces,
 }
 
 /// `SolverConfig` values.
@@ -522,6 +523,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
             final_max_frames: lf(p.settle.final_.max_s.unwrap_or(3.0 * dis.stats_half_life_s)),
             on_factors_joint_update: p.settle.on_factors.cluster_update,
             on_factors_merge_guard_min_sep: p.settle.on_factors.guard_min_sep_d,
+            on_factors_traces: p.settle.on_factors.traces,
         },
         trace: TraceView {
             tol: p.trace.tol,

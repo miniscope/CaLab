@@ -16,6 +16,7 @@ import { FactorWindow, TraceEngine, TraceLibrary } from '../lib/cala-wasm.ts';
 import { LookbackReader } from '../lib/lookback-reader.ts';
 import { LookbackService } from '../lib/lookback-service.ts';
 import { paramsHandle } from '../lib/params-handle.ts';
+import { runParams as parseRunParams } from '../lib/run-params.ts';
 import { LOOKBACK } from '../lib/slow-runner.ts';
 import { StagePool } from '../lib/stage-pool.ts';
 import { factorFiles } from '../lib/window-store.ts';
@@ -44,8 +45,12 @@ let slow: MessagePort | null = null;
 /** The run's resolved params (`MainToLookback` `params`); the factor servers' solvers use them. */
 let runParams: string | null = null;
 
-/** A frame server on a run's factors (it reads only the windows the compress status listed). */
-function factorServer(f: FactorSource['factors']): FactorReader {
+/**
+ * A frame server on a run's factors (it reads only the windows the compress status listed). Its
+ * solves take their sums from the factors when the run's params say so
+ * (`settle.on_factors.traces`).
+ */
+function factorServer(f: FactorSource['factors']): FactorReader<FactorWindow> {
   return new FactorReader(factorFiles(f.folder), f.windows, f.width * f.height, {
     open: (bytes) => FactorWindow.fromBytes(bytes),
     solver: (bytes) => {
@@ -53,9 +58,16 @@ function factorServer(f: FactorSource['factors']): FactorReader {
       try {
         if (runParams === null) throw new Error("look-back: the run's params have not arrived.");
         const engine = new TraceEngine(lib, paramsHandle(runParams));
+        const project = parseRunParams(runParams).engine.settle.on_factors_traces === 'project';
         return {
           cells: lib.ids().length,
           processFrames: (y, n) => engine.processFrames(y, n),
+          ...(project
+            ? {
+                processFactorFrames: (y: Float32Array, n: number, win: FactorWindow, t0: number) =>
+                  engine.processFactorFrames(y, n, win, t0),
+              }
+            : {}),
           lastBackground: () => engine.lastBackground(),
           free: () => engine.free(),
         };

@@ -784,7 +784,16 @@ export interface OnFactors {
    * Unit: d.
    */
   guard_min_sep_d: number | null;
+  /**
+   * How the settle's traces are solved on factors.
+   */
+  traces: SettleTraces;
 }
+
+/**
+ * How a Final settle on factors solves each frame's traces. Both arms rebuild the frame from the factors, which the slow loop reads; they differ in where the solve's sums come from.
+ */
+export type SettleTraces = 'rebuild' | 'project';
 
 /**
  * The per-frame trace solve.

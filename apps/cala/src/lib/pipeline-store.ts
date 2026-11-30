@@ -41,6 +41,7 @@ import { createPlaybackController } from './playback-controller.ts';
 import { RunRecord } from './run-record.ts';
 import { createParamLayers } from './param-layers.ts';
 import { schemaDefaults } from '../params/schema.ts';
+import type { SettleTraces } from '../params/cala-params.d.ts';
 import { detectScope } from './scope-detect.ts';
 import { seedRequest, type PreparedSeed, type SeedProvider } from './seed.ts';
 import { deleteAt } from '@calab/core';
@@ -197,6 +198,8 @@ export function createPipelineStore(
    * for every start (measurement; null: no override).
    */
   let repeatableDebug: boolean | null = null;
+  /** `?debug&settletraces` (measurement): `settle.on_factors.traces` over the layers; null: they decide. */
+  let settleTracesDebug: SettleTraces | null = null;
   /** The current run is repeatable (a recording with `compute.repeatable` on at its start). */
   const [repeatableRun, setRepeatableRun] = createSignal(false);
   /** The current run (its `session`); a frame worker's `repeatable-lost` of another run is ignored. */
@@ -644,6 +647,10 @@ export function createPipelineStore(
       );
       // The layers under this start's settings: the caller's, then the project's, preset, file, edits.
       let baseLayer = mergeLayers(options.paramsLayer ?? {}, params.requested());
+      if (settleTracesDebug)
+        baseLayer = mergeLayers(baseLayer, {
+          settle: { on_factors: { traces: settleTracesDebug } },
+        });
       // A seeded or Apply run (`seed.from`): its source is read now, before anything starts.
       const seedAsk = live ? null : seedRequest(baseLayer as Record<string, unknown>);
       let seedPlan: PreparedSeed | null = null;
@@ -972,6 +979,10 @@ export function createPipelineStore(
       repeatableDebug = on;
     },
     repeatableRun,
+    /** `?debug&settletraces=rebuild|project` (measurement): over `settle.on_factors.traces`. */
+    setSettleTracesDebug(v: SettleTraces | null): void {
+      settleTracesDebug = v;
+    },
     /** Where the current repeatable run lost its guarantee in the frame worker (empty: nowhere). */
     repeatableLost,
     /** How much of the final settle pass is read (Thorough, Standard, Quick); the setting for the next Discover start. */

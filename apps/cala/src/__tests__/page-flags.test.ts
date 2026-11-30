@@ -26,7 +26,7 @@ describe('parsePageFlags', () => {
 
   it('debug-only flags need ?debug', () => {
     const q =
-      'lbpool=3&cpool=2,3&cbacklog=4&fextract=0&lbpoolmax&gpucheck=5&needfirst&visitrate=auto&settlevisits=off&pacefps=30&smooth=0&fwait';
+      'lbpool=3&cpool=2,3&cbacklog=4&fextract=0&lbpoolmax&gpucheck=5&needfirst&visitrate=auto&settlevisits=off&settletraces=project&pacefps=30&smooth=0&fwait';
     expect(parsePageFlags(`?${q}`)).toMatchObject({
       lbpool: null,
       cpool: null,
@@ -37,6 +37,7 @@ describe('parsePageFlags', () => {
       needFirst: false,
       visitRate: null,
       settleVisits: null,
+      settleTraces: null,
       paceFps: null,
       smoothOff: false,
       fwait: false,
@@ -51,6 +52,7 @@ describe('parsePageFlags', () => {
       needFirst: true,
       visitRate: 'auto',
       settleVisits: 0,
+      settleTraces: 'project',
       paceFps: 30,
       smoothOff: true,
       fwait: true,
@@ -143,6 +145,7 @@ describe('urlFlags', () => {
     expect(inEffect('?debug&gpucheck=0', 'gpucheck')).toBe(false);
     expect(inEffect('?debug&cpool=junk', 'cpool')).toBe(false);
     expect(inEffect('?debug&fextract=1', 'fextract')).toBe(false);
+    expect(inEffect('?debug&settletraces=pixels', 'settletraces')).toBe(false);
   });
 
   it('debug-only flags are not in effect without ?debug', () => {
@@ -150,6 +153,7 @@ describe('urlFlags', () => {
       'lbpool=3',
       'lbpoolmax',
       'settlevisits=0.1',
+      'settletraces=rebuild',
       'cpool=2,3',
       'cbacklog=4',
       'fextract=0',

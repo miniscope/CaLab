@@ -1448,6 +1448,12 @@ pub struct OnFactors {
         extend("x-unit" = "d", "x-level" = "internal")
     )]
     pub guard_min_sep_d: Option<f64>,
+    /// How the settle's traces are solved on factors.
+    #[schemars(
+        title = "Settle traces on factors",
+        extend("x-unit" = "none", "x-level" = "internal")
+    )]
+    pub traces: SettleTraces,
 }
 
 impl Default for OnFactors {
@@ -1455,8 +1461,24 @@ impl Default for OnFactors {
         OnFactors {
             cluster_update: ClusterUpdate::Refine,
             guard_min_sep_d: None,
+            traces: SettleTraces::Rebuild,
         }
     }
+}
+
+/// How a Final settle on factors solves each frame's traces. Both arms
+/// rebuild the frame from the factors, which the slow loop reads; they
+/// differ in where the solve's sums come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SettleTraces {
+    /// Summed over the rebuilt frame's pixels.
+    #[schemars(title = "Rebuild")]
+    Rebuild,
+    /// Projected from the factors, except the sums a pixel without data
+    /// reaches (`compress::project::SeededProjection`).
+    #[schemars(title = "Project")]
+    Project,
 }
 
 // ---- trace ----

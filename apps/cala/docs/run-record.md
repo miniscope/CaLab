@@ -89,6 +89,7 @@ The one list of the app's URL flags (the code reads them in `src/lib/page-flags.
 | `lbpool`       | The settle pool's size.                                                                                                              | yes            |
 | `lbpoolmax`    | The settle pool starts at Max too.                                                                                                   | yes            |
 | `settlevisits` | The Final settle's visit rate, visits per settle frame (`off`: no rate).                                                             | yes            |
+| `settletraces` | `=rebuild` or `=project`: how a Final settle on factors solves its traces, over `settle.on_factors.traces`.                          | yes            |
 | `cpool`        | The compress pool's widths, `D,E[,X]`.                                                                                               | yes            |
 | `cbacklog`     | The compress backlog cap, GB.                                                                                                        | yes            |
 | `fextract`     | `=0`: Extract on factors on rebuilt frames.                                                                                          | yes            |

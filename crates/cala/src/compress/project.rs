@@ -463,6 +463,78 @@ impl FactorExtractor {
     }
 }
 
+/// Projectors kept by [`SeededProjection`]: the settle reads in plan order,
+/// so a request rarely spans more than two windows.
+const SEEDED_PROJECTORS: usize = 2;
+
+/// The Final settle's trace solve on factors with projected sums
+/// (`settle.on_factors.traces: project`): a frame's sums come from its
+/// window's factors ([`WindowProjector`]) and are solved by
+/// [`TraceEngine::process_seeded`] with the frame rebuilt from the same
+/// factors, which the settle's slow loop reads anyway. The sums a missing
+/// (never-valid) pixel reaches are taken from that frame, so a window with
+/// pixels without data needs no other route.
+///
+/// Projectors are built for the engine's library and kept for the last
+/// [`SEEDED_PROJECTORS`] windows; a library swap builds new ones.
+#[derive(Default)]
+pub struct SeededProjection {
+    projectors: Vec<WindowProjector>,
+    /// One frame's projections: the cells', then the background's.
+    vals: Vec<f32>,
+    /// Projectors built.
+    pub builds: u64,
+}
+
+impl SeededProjection {
+    /// Solve frame `t` of `wf` on `engine`; `frame` is that frame rebuilt
+    /// from `wf` (NaN where the window has no data). An error before any
+    /// engine state is written when `t` is not a frame of `wf` or the
+    /// library does not fit the window.
+    pub fn process(
+        &mut self,
+        engine: &mut TraceEngine,
+        wf: &WindowFactors,
+        t: usize,
+        frame: &[f32],
+        out: &mut FrameTraces,
+    ) -> Result<(), TraceError> {
+        if t >= wf.frames {
+            return Err(TraceError::InvalidConfig(format!(
+                "frame {t} of a window of {}",
+                wf.frames
+            )));
+        }
+        let lib = engine.library().clone();
+        let n = lib.len();
+        let functionals = n + lib.background_len();
+        let ours = |p: &WindowProjector| {
+            p.library_version() == lib.version() && p.cells() == n && p.functionals() == functionals
+        };
+        let at = match self
+            .projectors
+            .iter()
+            .position(|p| ours(p) && p.matches(wf))
+        {
+            Some(i) => i,
+            None => {
+                let p = WindowProjector::new(&lib, wf)?;
+                self.projectors.retain(|p| ours(p));
+                if self.projectors.len() == SEEDED_PROJECTORS {
+                    self.projectors.remove(0);
+                }
+                self.projectors.push(p);
+                self.builds += 1;
+                self.projectors.len() - 1
+            }
+        };
+        self.vals.resize(functionals, 0.0);
+        self.projectors[at].project(wf, t, &mut self.vals);
+        let (cells, background) = self.vals.split_at(n);
+        engine.process_seeded(frame, cells, background, out)
+    }
+}
+
 /// Whether a pixel without a valid sample in the window
 /// ([`WindowFactors::never_valid`]) is read by one of `lib`'s functionals: a
 /// cell's support, a moat block of the field of view, a ring, or a basis map.
@@ -1233,5 +1305,86 @@ mod tests {
             .unwrap();
         let mut b = FactorExtractor::new(lib, SolverConfig::default()).unwrap();
         assert_eq!(solve(&mut a), solve(&mut b));
+    }
+
+    /// Frame `t` of `wf` as the settle reads it: rebuilt, never-valid pixels NaN.
+    fn settle_frame(wf: &WindowFactors, never: &[bool], t: usize, frame: &mut [f32]) {
+        wf.reconstruct(t, frame);
+        for (v, &n) in frame.iter_mut().zip(never) {
+            if n {
+                *v = f32::NAN;
+            }
+        }
+    }
+
+    /// The largest `|a - b| / (1 + |a|)` over cells and frames between the
+    /// frame engine (a) and the seeded solve (b) on the settle's frames of
+    /// `wf`, both warm from the frame before; and the most cells a frame's
+    /// fill reached in the seeded solve.
+    fn seeded_gap(wf: &WindowFactors, lib: &Arc<Library>) -> (f32, usize) {
+        let never = wf.never_valid();
+        let mut by_frame = TraceEngine::new(lib.clone(), tight()).unwrap();
+        let mut seeded = TraceEngine::new(lib.clone(), tight()).unwrap();
+        let mut sp = SeededProjection::default();
+        let mut frame = vec![0.0f32; W * H];
+        let (mut a, mut b) = (FrameTraces::default(), FrameTraces::default());
+        let (mut worst, mut dirty) = (0.0f32, 0usize);
+        for t in 0..wf.frames {
+            settle_frame(wf, &never, t, &mut frame);
+            by_frame.process_into(&frame, &mut a).unwrap();
+            sp.process(&mut seeded, wf, t, &frame, &mut b).unwrap();
+            dirty = dirty.max(seeded.last_fill().1);
+            assert_eq!(a.background.len(), b.background.len());
+            for (x, y) in a.traces.iter().zip(&b.traces) {
+                worst = worst.max((x - y).abs() / (1.0 + x.abs()));
+            }
+        }
+        assert_eq!(sp.builds, 1, "one projector for one window and library");
+        (worst, dirty)
+    }
+
+    #[test]
+    fn seeded_traces_equal_the_frame_engine_on_the_settles_frames() {
+        let frames = 60;
+        // (20, 14): a pixel without data at the left edge of the first cell's support.
+        for missing in [None, Some((20 * W + 14, frames))] {
+            for tiling in [Tiling::Plain, Tiling::Offset] {
+                let wf = window(tiling, frames, missing);
+                for model in models() {
+                    let lib = Arc::new(library(model, CENTRES.len()));
+                    let (worst, dirty) = seeded_gap(&wf, &lib);
+                    let label = format!("{tiling:?} missing {missing:?}");
+                    assert!(worst <= ARM_TOL, "{label}: gap {worst:e}");
+                    // The pixel without data reaches some cells' sums, which the
+                    // seeded solve took from the frame; without it, none.
+                    assert_eq!(dirty > 0, missing.is_some(), "{label}: {dirty} cells");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn seeded_projection_builds_a_projector_per_library_and_window() {
+        let lib1 = Arc::new(library_v(models()[2].clone(), 5, 1));
+        let lib2 = Arc::new(library_v(models()[2].clone(), 5, 2));
+        let w1 = window(Tiling::Offset, 60, None);
+        let mut w2 = w1.clone();
+        w2.start += 60;
+        let mut e = TraceEngine::new(lib1, SolverConfig::default()).unwrap();
+        let mut sp = SeededProjection::default();
+        let mut frame = vec![0.0f32; W * H];
+        let mut out = FrameTraces::default();
+        let mut run = |e: &mut TraceEngine, sp: &mut SeededProjection, wf: &WindowFactors| {
+            wf.reconstruct(3, &mut frame);
+            sp.process(e, wf, 3, &frame, &mut out).unwrap();
+        };
+        run(&mut e, &mut sp, &w1);
+        run(&mut e, &mut sp, &w2);
+        run(&mut e, &mut sp, &w1);
+        assert_eq!(sp.builds, 2, "both windows' projectors are kept");
+        e.set_library(lib2).unwrap();
+        run(&mut e, &mut sp, &w1);
+        assert_eq!(sp.builds, 3, "a library swap builds a new one");
+        assert!(sp.process(&mut e, &w1, 60, &frame, &mut out).is_err());
     }
 }

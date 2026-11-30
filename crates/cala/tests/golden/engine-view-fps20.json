@@ -91,7 +91,8 @@
     "final_level": "thorough",
     "final_max_frames": 18000,
     "on_factors_joint_update": "refine",
-    "on_factors_merge_guard_min_sep": null
+    "on_factors_merge_guard_min_sep": null,
+    "on_factors_traces": "rebuild"
   },
   "trace": {
     "tol": 0.05,

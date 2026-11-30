@@ -135,6 +135,23 @@ pub struct TraceEngine {
     consolidated_ring_grad: bool,
 }
 
+/// Which of a frame's sums [`TraceEngine::project_frame`] computes from its
+/// pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sums {
+    /// Every sum.
+    All,
+    /// The frame is the last solved one with only its missing pixels
+    /// changed: the moat blocks and basis chunks that hold one, and the
+    /// cells and rings they reach (in the same order: the result is the
+    /// full computation's, bit for bit).
+    Refill,
+    /// The cells and rings a missing pixel reaches, and every moat block and
+    /// basis chunk; the other cells' sums and rings were set from
+    /// projections ([`TraceEngine::process_seeded`]).
+    Seeded,
+}
+
 /// Pixels per partial sum of the background-map projections.
 const BASIS_CHUNK: usize = 4096;
 
@@ -339,6 +356,54 @@ impl TraceEngine {
     /// on a non-finite projection still advances the frame counter; a wrong
     /// frame length does not.
     pub fn process_into(&mut self, frame: &[f32], out: &mut FrameTraces) -> Result<(), TraceError> {
+        self.process_frame(frame, None, out)
+    }
+
+    /// [`Self::process_into`] with the frame's sums taken from projections
+    /// wherever no missing pixel reaches them.
+    ///
+    /// `cells` and `background` are the frame's projections as
+    /// [`Self::process_projected`] takes them, computed from a source that
+    /// agrees with `frame` on its finite pixels (a factor window and the
+    /// frame rebuilt from it). Without a missing pixel in `frame` this is
+    /// [`Self::process_projected`]. With missing pixels, the sums a missing
+    /// pixel can move (the cells [`Self::process_into`] refills, every moat
+    /// block, a basis model's sums) are taken from `frame` and the rest from
+    /// the projections; the fill and its passes are those of
+    /// [`Self::process_into`]. The traces equal [`Self::process_into`]'s to
+    /// the rounding of the projections. Inputs are checked before any engine
+    /// state is written.
+    pub fn process_seeded(
+        &mut self,
+        frame: &[f32],
+        cells: &[f32],
+        background: &[f32],
+        out: &mut FrameTraces,
+    ) -> Result<(), TraceError> {
+        self.check_projections(cells, background)?;
+        self.process_frame(frame, Some((cells, background)), out)
+    }
+
+    /// The missing pixels of the last frame [`Self::process_into`] or
+    /// [`Self::process_seeded`] solved, and the cells whose sums their fill
+    /// reached (both 0 when nothing was missing).
+    pub fn last_fill(&self) -> (usize, usize) {
+        if self.missing.is_empty() {
+            return (0, 0);
+        }
+        (
+            self.missing.len(),
+            self.cell_dirty.iter().filter(|&&d| d).count(),
+        )
+    }
+
+    /// [`Self::process_into`], or [`Self::process_seeded`] with `seed`.
+    fn process_frame(
+        &mut self,
+        frame: &[f32],
+        seed: Option<(&[f32], &[f32])>,
+        out: &mut FrameTraces,
+    ) -> Result<(), TraceError> {
         let lib = self.lib.clone();
         let lib = &*lib;
         let n_px = lib.dims().pixels();
@@ -347,12 +412,23 @@ impl TraceEngine {
         let r = if self.find_missing(frame, &mut filled) {
             self.mark_dirty(lib);
             self.predict_missing(lib, &mut filled);
+            let first = match seed {
+                Some((cells, background)) => {
+                    self.seed(lib, cells, background);
+                    Sums::Seeded
+                }
+                None => Sums::All,
+            };
             let mut r = Ok(());
             for pass in 0..EM_PASSES {
                 self.c_em.clear();
                 self.c_em.extend_from_slice(&self.c);
                 // Later passes changed only the missing pixels.
-                r = self.solve_frame(lib, &filled, out, pass > 0);
+                let sums = match pass {
+                    0 => first,
+                    _ => Sums::Refill,
+                };
+                r = self.solve_frame(lib, &filled, out, sums);
                 let tol = self.cfg.tol;
                 let moved = self
                     .c
@@ -366,8 +442,11 @@ impl TraceEngine {
                 self.predict_missing(lib, &mut filled);
             }
             r
+        } else if let Some((cells, background)) = seed {
+            self.seed(lib, cells, background);
+            self.solve_projected(lib, out)
         } else {
-            self.solve_frame(lib, frame, out, false)
+            self.solve_frame(lib, frame, out, Sums::All)
         };
         self.filled = filled;
         self.next_frame += 1;
@@ -394,8 +473,18 @@ impl TraceEngine {
         background: &[f32],
         out: &mut FrameTraces,
     ) -> Result<(), TraceError> {
+        self.check_projections(cells, background)?;
         let lib = self.lib.clone();
         let lib = &*lib;
+        self.seed(lib, cells, background);
+        let r = self.solve_projected(lib, out);
+        self.next_frame += 1;
+        r
+    }
+
+    /// The checks of [`Self::process_projected`]'s inputs.
+    fn check_projections(&self, cells: &[f32], background: &[f32]) -> Result<(), TraceError> {
+        let lib = &*self.lib;
         check_len("cell projections", lib.len(), cells.len())?;
         check_len(
             "background projections",
@@ -415,6 +504,11 @@ impl TraceEngine {
                 self.next_frame
             )));
         }
+        Ok(())
+    }
+
+    /// Set `b` and the background's sums from checked projections.
+    fn seed(&mut self, lib: &Library, cells: &[f32], background: &[f32]) {
         self.b.copy_from_slice(cells);
         match &lib.bg {
             BgTerms::Basis { .. } => {
@@ -425,9 +519,6 @@ impl TraceEngine {
             BgTerms::Ring { .. } => self.ring.copy_from_slice(background),
             BgTerms::None => {}
         }
-        let r = self.solve_projected(lib, out);
-        self.next_frame += 1;
-        r
     }
 
     /// List the missing (non-finite) pixels of `frame` and copy it into
@@ -571,31 +662,28 @@ impl TraceEngine {
         }
     }
 
-    /// Solve `frame`. `refill`: it is the last solved frame with only the
-    /// missing pixels changed, so only the moat blocks and background
-    /// chunks that hold one are summed again (in the same order: the result
-    /// is the full computation's, bit for bit).
+    /// Solve `frame`, its sums computed as `sums` says.
     fn solve_frame(
         &mut self,
         lib: &Library,
         frame: &[f32],
         out: &mut FrameTraces,
-        refill: bool,
+        sums: Sums,
     ) -> Result<(), TraceError> {
-        self.project_frame(lib, frame, refill)?;
+        self.project_frame(lib, frame, sums)?;
         self.solve_projected(lib, out)
     }
 
     /// The frame's part of a solve: the moat's block sums, each cell's
     /// projection `b`, and the background's sums (`q` for a basis, before
-    /// the cells' share is taken off; `ring` for a ring). `refill`: see
-    /// [`Self::solve_frame`].
+    /// the cells' share is taken off; `ring` for a ring), as `sums` says.
     fn project_frame(
         &mut self,
         lib: &Library,
         frame: &[f32],
-        refill: bool,
+        sums: Sums,
     ) -> Result<(), TraceError> {
+        let refill = sums == Sums::Refill;
         let n_px = lib.dims().pixels();
         let n = lib.len();
         // Projections onto the filtered footprints: the support part, minus
@@ -644,8 +732,9 @@ impl TraceEngine {
             }
         }
         // A refill moves only the cells it touches (the others' sums would
-        // come out the same).
-        let skip = |i: usize| refill && self.cell_dirty.len() == n && !self.cell_dirty[i];
+        // come out the same); a seeded frame has the others' sums already.
+        let partial = sums != Sums::All;
+        let skip = |i: usize| partial && self.cell_dirty.len() == n && !self.cell_dirty[i];
         for i in 0..n {
             if skip(i) {
                 continue;

@@ -462,6 +462,13 @@ pub struct JsFactorWindow {
     inner: WindowFactors,
 }
 
+impl JsFactorWindow {
+    /// The window's factors (for other bindings of this crate).
+    pub(crate) fn factors(&self) -> &WindowFactors {
+        &self.inner
+    }
+}
+
 #[wasm_bindgen(js_class = FactorWindow)]
 impl JsFactorWindow {
     /// `bytes`: a whole factor file (`CALAFAC2`, or v1 `CALAFAC1`; see `WindowFactors::to_bytes`).

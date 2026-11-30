@@ -4,7 +4,14 @@ import type { FactorWindowLike } from '../lib/factor-frames.ts';
 
 const PX = 3;
 /** Window files whose byte 0 is the window index; window i holds frames 100*i.. (10 frames). */
-function setup() {
+function setup(
+  solver: (lib: Uint8Array) => FactorSolver = (lib) => ({
+    cells: 1,
+    processFrames: (y) => Float32Array.of(y[0] + 1000 * lib[0]),
+    lastBackground: () => Float32Array.of(0.5),
+    free: vi.fn(),
+  }),
+) {
   const reads: string[] = [];
   const files = {
     read: vi.fn(async (name: string) => {
@@ -26,12 +33,6 @@ function setup() {
       free: () => void freed.push(i),
     };
   };
-  const solver = (lib: Uint8Array): FactorSolver => ({
-    cells: 1,
-    processFrames: (y) => Float32Array.of(y[0] + 1000 * lib[0]),
-    lastBackground: () => Float32Array.of(0.5),
-    free: vi.fn(),
-  });
   const r = new FactorReader(files, windows, PX, { open, solver });
   return { r, reads, freed };
 }
@@ -47,6 +48,32 @@ describe('FactorReader', () => {
     expect(s.version).toBe(4);
     expect([...s.traces]).toEqual([4003, 4012]);
     expect([...s.background!]).toEqual([0.5, 0.5]);
+  });
+  it('solves on the factors when the solver offers it, with the window and its frame', async () => {
+    const calls: [number, number, number][] = [];
+    const t = setup((lib) => ({
+      cells: 1,
+      processFrames: () => {
+        throw new Error('the pixel solve ran');
+      },
+      processFactorFrames: (y, n, win, t0) => {
+        calls.push([n, win.start, t0]);
+        return Float32Array.of(y[0] + 1000 * lib[0] + 0.5);
+      },
+      lastBackground: () => Float32Array.of(0.25),
+      free: vi.fn(),
+    }));
+    t.r.setLibrary(2, Uint8Array.of(2));
+    const out = new Float32Array(3 * PX);
+    const s = await t.r.serve([F(3), F(12), F(13)], out, Uint8Array.of(0, 0, 1));
+    // Frames are rebuilt as on the pixel route; the held-out one is not solved.
+    expect([...out]).toEqual([3, 3, NaN, 12, 12, NaN, 13, 13, NaN]);
+    expect(calls).toEqual([
+      [1, 0, 3],
+      [1, 10, 2],
+    ]);
+    expect([...s.traces]).toEqual([2003.5, 2012.5, 0]);
+    expect([...s.background!]).toEqual([0.25, 0.25, 0]);
   });
   it('before a library it rebuilds but solves nothing (version 0)', async () => {
     const t = setup();

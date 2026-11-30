@@ -1,10 +1,13 @@
 /**
- * The Final settle's frame supply on a live stream with `?factors` (look-back
- * worker 0): the frames the slow loop asks for, rebuilt
- * from the factor windows Discover wrote (`rebuildFrames`) and solved with
- * the newest published library, as `LookbackReader` does for a recording.
- * It reads only windows the compress worker reported done, whole, through
- * `FactorFiles` (no lock, no create, list or removal).
+ * The Final settle's frame supply on factors (a live stream's, or a
+ * recording's factor run): the frames the slow loop asks for, rebuilt from
+ * the factor windows Discover wrote (`rebuildFrames`) and solved with the
+ * newest published library, as `LookbackReader` does for a recording. The
+ * solve reads the rebuilt frame (`processFrames`), or takes its sums from the
+ * window's factors when the solver offers `processFactorFrames`
+ * (`settle.on_factors.traces: project`). It reads only windows the compress
+ * worker reported done, whole, through `FactorFiles` (no lock, no create,
+ * list or removal).
  */
 import { factorName } from './compress-runner.ts';
 import { rebuildFrames, type FactorWindowLike } from './factor-frames.ts';
@@ -24,10 +27,19 @@ export interface FrameServer {
   dispose(): void;
 }
 
-/** A trace solver on one library (the WASM `TraceEngine`, or a fake). */
-export interface FactorSolver {
+/**
+ * A trace solver on one library (the WASM `TraceEngine`, or a fake); `W` is
+ * the reader's factor window type.
+ */
+export interface FactorSolver<W extends FactorWindowLike = FactorWindowLike> {
   readonly cells: number;
   processFrames(y: Float32Array, n: number): Float32Array;
+  /**
+   * `processFrames` for frames `t0..t0 + n` of `win`, rebuilt in `y`, with the
+   * sums projected from its factors (`TraceEngine.processFactorFrames`).
+   * Absent: the solve reads the pixels.
+   */
+  processFactorFrames?(y: Float32Array, n: number, win: W, t0: number): Float32Array;
   lastBackground(): Float32Array;
   free(): void;
 }
@@ -35,16 +47,17 @@ export interface FactorSolver {
 /** Windows kept decoded: the settle reads in plan order, so the current and the next are enough. */
 export const FACTOR_CACHE = 2;
 
-interface Cached {
+interface Cached<W> {
   start: number;
   frames: number;
-  win: FactorWindowLike;
+  win: W;
   never: Uint8Array | null;
 }
 
-export class FactorReader implements FrameServer {
-  private cache: Cached[] = [];
-  private solver: FactorSolver | null = null;
+/** See the module comment. */
+export class FactorReader<W extends FactorWindowLike = FactorWindowLike> implements FrameServer {
+  private cache: Cached<W>[] = [];
+  private solver: FactorSolver<W> | null = null;
   private version = 0;
   private pending: { version: number; bytes: Uint8Array } | null = null;
   private disposed = false;
@@ -56,8 +69,8 @@ export class FactorReader implements FrameServer {
     private readonly windows: readonly CompressedWindow[],
     private readonly px: number,
     private readonly deps: {
-      open(bytes: Uint8Array): FactorWindowLike;
-      solver(library: Uint8Array): FactorSolver;
+      open(bytes: Uint8Array): W;
+      solver(library: Uint8Array): FactorSolver<W>;
     },
   ) {}
 
@@ -97,7 +110,10 @@ export class FactorReader implements FrameServer {
       timing.preprocessMs += performance.now() - p0;
       if (!this.solver || cells === 0 || skip?.[i]) continue;
       const s0 = performance.now();
-      traces.set(this.solver.processFrames(y, 1), i * cells);
+      const solved = this.solver.processFactorFrames
+        ? this.solver.processFactorFrames(y, 1, w.win, f - w.start)
+        : this.solver.processFrames(y, 1);
+      traces.set(solved, i * cells);
       const bg = this.solver.lastBackground();
       background ??= new Float32Array(frames.length * bg.length);
       background.set(bg, i * bg.length);
@@ -133,7 +149,7 @@ export class FactorReader implements FrameServer {
     this.version = p.version;
   }
 
-  private async window(frame: number): Promise<Cached> {
+  private async window(frame: number): Promise<Cached<W>> {
     if (this.disposed) throw new Error('look-back stopped');
     const hit = this.cache.find((c) => frame >= c.start && frame < c.start + c.frames);
     if (hit) return hit;
@@ -148,7 +164,12 @@ export class FactorReader implements FrameServer {
       );
     }
     this.reads++;
-    const c: Cached = { start: w.start, frames: w.frames, win, never: win.neverValid?.() ?? null };
+    const c: Cached<W> = {
+      start: w.start,
+      frames: w.frames,
+      win,
+      never: win.neverValid?.() ?? null,
+    };
     this.cache.push(c);
     if (this.cache.length > FACTOR_CACHE) this.cache.shift()!.win.free();
     return c;

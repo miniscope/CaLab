@@ -34,7 +34,7 @@ pub mod project;
 pub mod review;
 
 #[cfg(feature = "jsbindings")]
-mod js;
+pub(crate) mod js;
 
 use blend::{BlendLayout, Tiling};
 use linalg::{qr_q, sym_eig};

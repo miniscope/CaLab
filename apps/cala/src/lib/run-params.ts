@@ -12,6 +12,7 @@ import type {
   ClusterUpdate,
   FinalSettleLevel,
   Flicker,
+  SettleTraces,
   VisitMode,
 } from '../params/cala-params.d.ts';
 import { schemaDefaults } from '../params/schema.ts';
@@ -213,7 +214,7 @@ export interface EngineView {
   };
   visit: { auto: boolean; target: number };
   lookback: { enabled: boolean; rate: number; max_frames: number };
-  settle: { final_max_frames: number };
+  settle: { final_max_frames: number; on_factors_traces: SettleTraces };
   qc: { enabled: boolean; min_snr: number; pair_r: number; motion_r2_flag: number };
   factors: { window_frames: number };
 }
