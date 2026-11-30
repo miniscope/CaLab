@@ -114,7 +114,7 @@ async function settle() {
 describe('LookbackService: the run params', () => {
   it('reach the reader of the run that began and the factor servers', async () => {
     const f = fakeReader();
-    const seen: string[] = [];
+    const seen: (string | null)[] = [];
     const s = new LookbackService({
       open: () =>
         Promise.resolve({ server: f.reader, reader: f.reader, pool: new StagePool(1, 4) }),
@@ -132,7 +132,27 @@ describe('LookbackService: the run params', () => {
     s.handleMain({ type: 'params', session: 0, params: 'old' });
     await settle();
     expect(f.events).toEqual(['params:P1']);
+    // Cleared at the begin (it carried none), then the run's own.
+    expect(seen).toEqual([null, 'P1']);
+  });
+
+  it("a begin that carries the run's params puts them in force before its first request", async () => {
+    const f = fakeReader();
+    const seen: (string | null)[] = [];
+    const s = new LookbackService({
+      open: () =>
+        Promise.resolve({ server: f.reader, reader: f.reader, pool: new StagePool(1, 4) }),
+      factorServer: () => {
+        throw new Error('no factors here');
+      },
+      params: (p) => seen.push(p),
+      postSlow: () => {},
+      postMain: () => {},
+    });
+    s.handleMain({ type: 'begin', session: 1, source: { entries: [] }, params: 'P1' });
+    await settle();
     expect(seen).toEqual(['P1']);
+    expect(f.events).toEqual(['params:P1']);
   });
 });
 

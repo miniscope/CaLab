@@ -285,11 +285,14 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
         newest: null,
         joining: 0,
       };
-      setUp(0, (w) => {
-        w.postMessage({ type: 'begin', session, source: { factors } } satisfies MainToLookback);
-        if (params !== undefined)
-          w.postMessage({ type: 'params', session, params } satisfies MainToLookback);
-      });
+      setUp(0, (w) =>
+        w.postMessage({
+          type: 'begin',
+          session,
+          source: { factors },
+          ...(params !== undefined ? { params } : {}),
+        } satisfies MainToLookback),
+      );
     },
     rows(session, start, dy, dx, flags, flickerOffset, flickerGain) {
       // Kept for a pool worker that joins later (a few bytes a frame), while the pool may still start.
@@ -392,9 +395,8 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
             session,
             source: r.source,
             prune: true,
+            ...(r.params !== undefined ? { params: r.params } : {}),
           } satisfies MainToLookback);
-          if (r.params !== undefined)
-            w.postMessage({ type: 'params', session, params: r.params } satisfies MainToLookback);
           // The session warps before the rows (a frame is never served without its own).
           for (const st of r.sessions)
             w.postMessage({ type: 'session', session, ...st } satisfies MainToLookback);
@@ -437,15 +439,14 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
       r.newest = null;
       for (let i = 1; i <= poolSize; i++)
         setUp(i, (w) => {
+          // With the run's params: the factor servers' solvers are built from them.
           w.postMessage({
             type: 'begin',
             session,
             source: { factors },
             prune: true,
+            ...(r.params !== undefined ? { params: r.params } : {}),
           } satisfies MainToLookback);
-          // The factor servers' solvers are built from the run's params.
-          if (r.params !== undefined)
-            w.postMessage({ type: 'params', session, params: r.params } satisfies MainToLookback);
         });
       r.active = 1 + poolSize;
       r.joining = 0;

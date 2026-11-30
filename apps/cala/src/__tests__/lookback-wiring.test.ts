@@ -20,15 +20,20 @@ const later = () => new Promise<void>((r) => setTimeout(r, 0));
 const TIMING = { readMs: 0, preprocessMs: 0, solveMs: 0, otherMs: 0, waitMs: 0 };
 const FACTORS = { folder: 'run-a', windows: [], width: 2, height: 2 };
 
-/** A frame server that serves only once the run's params are in (as the factor solver). */
-function fakeServer(params: () => string | null): FrameServer {
+/**
+ * A frame server that serves only once the run's params are in (as the factor solver), noting
+ * the params each answer was solved with.
+ */
+function fakeServer(params: () => string | null, servedWith: string[]): FrameServer {
   let version = 0;
   return {
     setLibrary: (v) => {
       version = v;
     },
     async serve(frames) {
-      if (params() === null) throw new Error("look-back: the run's params have not arrived.");
+      const p = params();
+      if (p === null) throw new Error("look-back: the run's params have not arrived.");
+      servedWith.push(p);
       return { version, cells: 1, traces: new Float32Array(frames.length), timing: TIMING };
     },
     dispose: () => {},
@@ -64,6 +69,8 @@ class FakeLookbackThread implements Partial<LookbackWorkerLike> {
   /** The slow worker's port, once `connect` is delivered. */
   port: FakePort | null = null;
   readonly toSlow: LookbackToSlow[] = [];
+  /** The params each factor answer was solved with. */
+  readonly servedWith: string[] = [];
   readonly service: LookbackService;
   onmessage = null;
   onerror = null;
@@ -75,7 +82,7 @@ class FakeLookbackThread implements Partial<LookbackWorkerLike> {
         Promise.resolve(
           'factors' in msg.source
             ? {
-                server: fakeServer(() => params),
+                server: fakeServer(() => params, this.servedWith),
                 reader: null,
                 pool: new StagePool(2, 4),
               }
@@ -84,7 +91,7 @@ class FakeLookbackThread implements Partial<LookbackWorkerLike> {
                 return { server: reader, reader, pool: new StagePool(2, 4) };
               })(),
         ),
-      factorServer: () => fakeServer(() => params),
+      factorServer: () => fakeServer(() => params, this.servedWith),
       params: (p) => {
         params = p;
       },
@@ -225,5 +232,24 @@ describe('look-back wiring: a request the slow worker sends at once is served', 
     expect(t.threads[1].toSlow).toEqual([
       expect.objectContaining({ type: 'frames', session: 6, id: 7, version: 3 }),
     ]);
+  });
+
+  it("a stream's factor settle on a reused worker 0 is solved with its own run's params", async () => {
+    const t = setup();
+    t.client.beginFactors!(1, FACTORS, 'OLD');
+    t.ask(0, 1, 1);
+    await t.run();
+    t.client.reset(1);
+    await t.run();
+    // Worker 0 stays, port and all: the next run's request may come before its begin.
+    t.client.beginFactors!(2, FACTORS, 'NEW');
+    t.ask(0, 2, 2);
+    await t.run();
+    expect(t.threads).toHaveLength(1);
+    expect(t.threads[0].toSlow.map((m) => [m.type, m.id])).toEqual([
+      ['frames', 1],
+      ['frames', 2],
+    ]);
+    expect(t.threads[0].servedWith).toEqual(['OLD', 'NEW']);
   });
 });

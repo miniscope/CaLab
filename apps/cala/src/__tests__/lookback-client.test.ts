@@ -67,10 +67,9 @@ describe('look-back client', () => {
     };
     t.client.beginFactors!(7, factors, 'P');
     expect(t.workers()).toBe(1);
-    // Its run and params before its port; the slow worker gets the other end last.
-    expect(t.log).toEqual(['0 begin', '0 params', '0 connect', 'wired 0']);
-    expect(t.sent[0].msg).toEqual({ type: 'begin', session: 7, source: { factors } });
-    expect(t.sent[1].msg).toEqual({ type: 'params', session: 7, params: 'P' });
+    // Its run, with the run's params, before its port; the slow worker gets the other end last.
+    expect(t.log).toEqual(['0 begin', '0 connect', 'wired 0']);
+    expect(t.sent[0].msg).toEqual({ type: 'begin', session: 7, source: { factors }, params: 'P' });
     expect(t.ports).toHaveLength(1);
     expect(t.client.startPool!(7)).toBe(0);
     expect(t.workers()).toBe(1);
@@ -160,9 +159,9 @@ describe('look-back client', () => {
     expect(t.pools).toEqual([]);
     for (const w of [1, 2]) {
       const mine = t.sent.filter((x) => x.worker === w).map((x) => x.msg);
-      expect(mine.map((m) => m.type)).toEqual(['begin', 'params', 'rows', 'flat', 'connect']);
-      expect(mine[1]).toEqual({ type: 'params', session: 1, params: 'P' });
-      const r = mine[2] as Extract<MainToLookback, { type: 'rows' }>;
+      expect(mine.map((m) => m.type)).toEqual(['begin', 'rows', 'flat', 'connect']);
+      expect(mine[0]).toMatchObject({ type: 'begin', session: 1, params: 'P', prune: true });
+      const r = mine[1] as Extract<MainToLookback, { type: 'rows' }>;
       expect(t.log.indexOf(`wired ${w}`)).toBe(t.log.indexOf(`${w} connect`) + 1);
       expect(r.start).toBe(0);
       expect(Array.from(r.dy)).toEqual(Array.from({ length: 16 }, (_, k) => k));
@@ -350,11 +349,10 @@ describe('look-back client', () => {
     // its port after them, and is announced at once.
     const toPool = t.sent.filter((s) => s.worker === 1).map((s) => s.msg);
     expect(toPool).toEqual([
-      { type: 'begin', session: 1, source: { factors }, prune: true },
-      { type: 'params', session: 1, params: 'P' },
+      { type: 'begin', session: 1, source: { factors }, prune: true, params: 'P' },
       { type: 'connect', port: expect.anything() },
     ]);
-    expect(t.log.slice(-3)).toEqual(['1 params', '1 connect', 'wired 1']);
+    expect(t.log.slice(-3)).toEqual(['1 begin', '1 connect', 'wired 1']);
     expect(t.pools).toEqual([[1, 1]]);
     // Once per run, and a later back state does not announce it again.
     expect(t.client.startFactorPool!(1, factors)).toBe(1);

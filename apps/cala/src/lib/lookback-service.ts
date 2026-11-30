@@ -91,8 +91,11 @@ export interface LookbackServiceDeps {
   }>;
   /** A frame server on a run's factors (`factors` from the slow worker). */
   factorServer(f: FactorSource['factors']): FrameServer;
-  /** The run's resolved params arrived (the factor servers' solvers are built from them). */
-  params?(params: string): void;
+  /**
+   * The run's resolved params (the factor servers' solvers are built from them); null at a
+   * `begin` without them, so no request of that run is solved with an earlier run's.
+   */
+  params?(params: string | null): void;
   postSlow(msg: LookbackToSlow, transfer: Transferable[]): void;
   postMain(msg: LookbackToMain): void;
   now?: () => number;
@@ -276,6 +279,9 @@ export class LookbackService {
 
   private begin(msg: Extract<MainToLookback, { type: 'begin' }>): void {
     this.stop();
+    // In force before any request of the run is taken in (a request held for this `begin` is
+    // replayed right after it, ahead of any later `params`).
+    this.deps.params?.(msg.params ?? null);
     const r: Run = {
       session: msg.session,
       ready: null as unknown as Run['ready'],
@@ -294,6 +300,7 @@ export class LookbackService {
         throw new Error('look-back stopped');
       }
       r.dispose = o.dispose;
+      if (msg.params !== undefined) o.reader?.setParams(msg.params);
       r.opened = { slot: new ServerSlot(o.server), reader: o.reader, pool: o.pool };
       return r.opened;
     });
