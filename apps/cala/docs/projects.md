@@ -353,7 +353,9 @@ Joint step of one session is a Separate step. Steps can be reordered and
 removed. **Run plan** asks for permission to write, writes the plan, then
 runs the steps one after another; each step is one run (its run file's
 `run.plan` names the plan and step), and each session's current result updates
-as its results are written. If a stage fails or is cancelled the plan stops:
+as its results are written. If a stage fails or is cancelled, or a session's
+recording cannot be opened, the plan stops (the setup page and the run file say
+why):
 results already written stay, and the steps not finished stay in the plan to
 start again. **Back to setup** in the viewer's header returns to the table
 (stopping a running plan).

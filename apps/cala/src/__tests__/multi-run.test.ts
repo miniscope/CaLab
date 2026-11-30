@@ -57,6 +57,8 @@ function harness(
     appLike?: boolean;
     /** Extract is refused before it starts: `error`, with no stage log entry (as the app's). */
     extractRefused?: boolean;
+    /** Separate: opening this session rejects (an unreadable folder). */
+    openFails?: number;
   } = {},
 ) {
   const [discover, setDiscover] = createSignal<StageActivity>('idle');
@@ -103,7 +105,8 @@ function harness(
         await multi.beforeFrames();
         startDiscover();
       },
-      openOne: async () => {
+      openOne: async (_s, i) => {
+        if (i === opts.openFails) throw new Error(`s${i}: the folder cannot be read`);
         if (opts.appLike) await new Promise((r) => setTimeout(r, 5));
         await multi.beforeFrames();
         startDiscover();
@@ -245,6 +248,29 @@ describe('run files', () => {
       ['written', 's0/cala-export.npz', 'cala:r0_cala'],
       ['written', 's1/cala-export.npz', 'cala:r0_cala'],
     ]);
+    h.dispose();
+  });
+
+  it('a later session that fails to open stops the run with its cause', async () => {
+    const r = recording();
+    const h = harness('separate', 3, { sink: r.sinkFor, runRecord: record, openFails: 1 });
+    await h.start();
+    // Only the first session ran: no Discover was started for the one that did not open.
+    expect(await h.done()).toEqual(['discover', 'extract']);
+    expect(h.multi.stopped()).toBe('s1: the folder cannot be read');
+    expect(h.multi.records()[1]).toMatchObject({
+      status: 'failed',
+      note: 's1: the folder cannot be read',
+    });
+    await vi.waitFor(() => expect(r.runFiles(1).at(-1)?.run.status).toBe('stopped'));
+    expect(r.runFiles(0).at(-1).run.status).toBe('finished');
+    h.dispose();
+  });
+
+  it('a first session that fails to open stops the run instead of rejecting', async () => {
+    const h = harness('separate', 2, { openFails: 0 });
+    await expect(h.start()).resolves.toBeUndefined();
+    expect(h.multi.stopped()).toBe('s0: the folder cannot be read');
     h.dispose();
   });
 

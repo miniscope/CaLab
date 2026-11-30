@@ -5,6 +5,7 @@ import type { FrameClient } from '../lib/frame-client.ts';
 import type { PipelineStepResult } from '../lib/pipeline-types.ts';
 import type { PipelinePlan } from '../lib/pipeline-plan.ts';
 import { makeFile } from './synth-avi.ts';
+import { MemDir } from './mem-dir.ts';
 import { fileText } from '@calab/project';
 import { calaRunFile } from '../lib/run-file.ts';
 
@@ -492,6 +493,35 @@ describe('App', () => {
     );
   });
 
+  it('shows why a Run did not start when the project folder cannot be written', async () => {
+    fake.open.mockResolvedValue(INFO);
+    const root = new MemDir('rec');
+    await root.put('0.avi', 'avi');
+    Object.assign(root, {
+      queryPermission: async () => 'granted',
+      requestPermission: async () => 'granted',
+    });
+    (window as unknown as { showDirectoryPicker: unknown }).showDirectoryPicker = async () => root;
+    onTestFinished(() => {
+      delete (window as { showDirectoryPicker?: unknown }).showDirectoryPicker;
+    });
+    const app = mount();
+    app.querySelector<HTMLElement>('.drop-zone')!.click();
+    await vi.waitFor(() => expect(app.querySelector('[data-testid="run-start"]')).not.toBeNull());
+    // The folder went away after it was opened: the project file cannot be written.
+    root.getDirectoryHandle = async () => {
+      throw new DOMException('A requested file or directory could not be found.', 'NotFoundError');
+    };
+    run(app);
+    await vi.waitFor(() =>
+      expect(app.querySelector('[data-testid="run-refused"]')?.textContent).toContain(
+        'could not be found',
+      ),
+    );
+    expect(fake.open).not.toHaveBeenCalled();
+    expect(app.querySelector<HTMLButtonElement>('[data-testid="run-start"]')!.disabled).toBe(false);
+  });
+
   it('returns to the picker from "Open another folder"', async () => {
     fake.open.mockResolvedValue(INFO);
     fake.readFrame.mockImplementation(async () => new Uint8Array(12));
@@ -861,6 +891,29 @@ describe('App: animal project', () => {
     );
     root.querySelector<HTMLButtonElement>('[data-testid="project-close"]')!.click();
     await vi.waitFor(() => expect(root.querySelector('.drop-zone')).not.toBeNull());
+  });
+
+  it("a plan whose session cannot be opened stops with the open's cause", async () => {
+    fake.open.mockRejectedValue(new Error('0.avi: compressed codec MJPG'));
+    const root = mount();
+    openProject(root, animalFiles());
+    await vi.waitFor(() => expect(rows(root)).toHaveLength(3));
+    for (const i of [0, 1]) {
+      const box = rows(root)[i].querySelector<HTMLInputElement>('[data-testid="row-select"]')!;
+      box.checked = true;
+      box.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    const separate = root.querySelector<HTMLButtonElement>('[data-testid="plan-separate"]')!;
+    await vi.waitFor(() => expect(separate.disabled).toBe(false));
+    separate.click();
+    const start = root.querySelector<HTMLButtonElement>('[data-testid="plan-start"]')!;
+    await vi.waitFor(() => expect(start.disabled).toBe(false));
+    start.click();
+    await vi.waitFor(() =>
+      expect(root.querySelector('[data-testid="plan-stopped"]')?.textContent).toContain('MJPG'),
+    );
+    expect(fake.startPipeline).not.toHaveBeenCalled();
+    expect(root.querySelector('.dashboard-shell')).toBeNull();
   });
 
   it('offers one project per animal for an experiment folder', async () => {
