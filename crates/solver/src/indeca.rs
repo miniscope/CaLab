@@ -925,6 +925,7 @@ pub(crate) fn solve_trace_cfg(
                 cap_spikes as usize,
                 u * unit_gain / alpha_est,
                 cfg.occupancy,
+                Some((trace, tau_r, tau_d, fs)),
             ),
             None => event_mass_search(
                 &x,
