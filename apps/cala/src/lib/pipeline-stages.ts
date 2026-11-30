@@ -1296,6 +1296,7 @@ export class BackStage {
 
   dispose(): void {
     this.fast?.dispose();
+    this.projector?.free();
     this.pre?.free();
     this.pre = null;
   }

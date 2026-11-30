@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { boundaryFlagJson, summarize } from '../lib/boundary-flags.ts';
 import { render } from 'solid-js/web';
 import { StreamHistory } from '@calab/compute';
@@ -14,6 +14,9 @@ import { seedWire } from '../lib/seed.ts';
 import { FLAG_LOW_SNR, FLAG_UNMEASURED, type CellQcRow, type QcSnapshot } from '../lib/qc.ts';
 import type { StageRun } from '../lib/run-stages.ts';
 import type { LibraryView } from '../workers/slow-types.ts';
+import { initTestWasm } from './wasm-test.ts';
+
+beforeAll(initTestWasm);
 
 // uPlot needs a real browser (matchMedia); the History plots render nothing here.
 vi.mock('uplot', () => ({ default: class {} }));

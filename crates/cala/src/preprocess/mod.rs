@@ -14,7 +14,11 @@
 //! | noise map | [`noise`] | running, snapshot-able | (estimates per-pixel noise σ of the registered frame) |
 //! | background | [`background`] | running, snapshot-able | the static per-pixel floor in tissue coordinates |
 //!
-//! [`Preprocessor`] chains them. The order follows where each artifact lives:
+//! [`Preprocessor`] chains them. [`projection`] is not a stage: it accumulates
+//! the field of view's mean and max images of the preprocessed frames for the
+//! export.
+//!
+//! The order follows where each artifact lives:
 //! hot pixels, the glow and line offsets are fixed to the *sensor*, so they are
 //! removed before registration (a hot pixel registered with the tissue would
 //! smear into a streak). So is the global flicker, which also has to go
@@ -57,6 +61,7 @@ pub mod hot_pixels;
 pub mod lines;
 pub mod noise;
 mod pipeline;
+pub mod projection;
 pub mod session;
 mod stats;
 pub mod warmup;
