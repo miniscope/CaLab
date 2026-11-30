@@ -53,6 +53,8 @@ async function npzWithMeta(meta: unknown): Promise<File> {
 
 beforeAll(initTestWasm);
 
+const FPS = '/time/fps_override';
+
 const EXAMPLE = resolve(import.meta.dirname, '../../docs/example-config.json');
 
 function loaded(text: string, name = 'a.json'): LoadedConfig {
@@ -791,6 +793,81 @@ describe('createParamLayers', () => {
       // A base removed: a bound setting that followed it goes back to its default.
       p.setBase([]);
       expect(on).toBe(true);
+      dispose();
+    });
+  });
+});
+
+describe('an edit made before the sessions are read', () => {
+  const mag = '/optics/magnification';
+  const binning = '/optics/binning';
+  const tau = '/motion/template_tau_s';
+
+  it('wins over every value the read brings: project layers and the detected microscope', () => {
+    createRoot((dispose) => {
+      const p = createParamLayers();
+      p.set(tau, 12);
+      p.set(FPS, 25);
+      // The project's layers arrive (setupLayers) after the read.
+      p.setBase([
+        { tag: 'project', layer: { motion: { template_tau_s: 30 }, time: { fps_override: 10 } } },
+        { tag: 'stream', layer: { time: { fps_override: 15 } } },
+      ]);
+      expect([p.value(tau), p.source(tau)]).toEqual([12, 'ui']);
+      expect([p.value(FPS), p.source(FPS)]).toEqual([25, 'ui']);
+      // The recording names its microscope.
+      p.setDetected(detectScope({ device: { deviceType: 'Miniscope_V3' } }));
+      expect([p.value(tau), p.value(FPS)]).toEqual([12, 25]);
+      dispose();
+    });
+  });
+
+  it('keeps an edited optics field; the detected microscope then stays out whole', () => {
+    createRoot((dispose) => {
+      const p = createParamLayers();
+      p.set(binning, 2);
+      p.setDetected(detectScope({ device: { deviceType: 'Miniscope_V3' } }));
+      expect([p.value(binning), p.source(binning)]).toEqual([2, 'ui']);
+      expect(p.detectedInForce()).toBeNull();
+      expect(p.value(mag)).toBeNull();
+      dispose();
+    });
+  });
+
+  it('keeps a bound setting changed in the app, and one set through the sheet', () => {
+    createRoot((dispose) => {
+      let on = true;
+      let level = 'standard';
+      const p = createParamLayers({
+        '/lookback/enabled': { get: () => on, set: (v) => (on = v === true) },
+        '/settle/final/level': { get: () => level, set: (v) => (level = String(v)) },
+      });
+      on = false; // the user's own toggle, outside the sheet
+      p.set('/settle/final/level', 'quick');
+      p.setBase([
+        {
+          tag: 'project',
+          layer: { lookback: { enabled: true }, settle: { final: { level: 'thorough' } } },
+        },
+      ]);
+      expect([on, level]).toEqual([false, 'quick']);
+      dispose();
+    });
+  });
+
+  it('lets a project value arrive for a field the user has not touched', () => {
+    createRoot((dispose) => {
+      let on = true;
+      const p = createParamLayers({
+        '/lookback/enabled': { get: () => on, set: (v) => (on = v === true) },
+      });
+      p.set(tau, 12);
+      p.setBase([
+        { tag: 'project', layer: { lookback: { enabled: false }, motion: { max_shift_px: 9 } } },
+      ]);
+      expect(on).toBe(false);
+      expect(p.source('/motion/max_shift_px')).toBe('project');
+      expect(p.value(tau)).toBe(12);
       dispose();
     });
   });

@@ -129,6 +129,39 @@ describe('ParamForm', () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it('keeps text the user is typing when the value changes from elsewhere; a commit then wins', () => {
+    const [derived, setDerived] = createSignal<number | null>(null);
+    const onChange = vi.fn();
+    const host = mount(() => (
+      <ParamForm
+        schema={SCHEMA}
+        level="advanced"
+        value={(ptr) => (ptr === '/scales/diameter_px' ? derived() : null)}
+        source={() => 'default'}
+        onChange={onChange}
+        onReset={() => {}}
+      />
+    ));
+    const px = input(host, '/scales/diameter_px');
+    expect(px.value).toBe('');
+    // Untouched: a derived value shows as it arrives.
+    setDerived(12);
+    expect(px.value).toBe('12');
+    // Typing, not yet committed: a later derived value does not replace it.
+    px.value = '20';
+    px.dispatchEvent(new Event('input', { bubbles: true }));
+    setDerived(14);
+    expect(px.value).toBe('20');
+    // The commit is the user's value.
+    px.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(onChange).toHaveBeenLastCalledWith('/scales/diameter_px', 20);
+    // Left without a commit: the field shows the value again.
+    px.value = '33';
+    px.dispatchEvent(new Event('input', { bubbles: true }));
+    px.dispatchEvent(new Event('blur', { bubbles: true }));
+    expect(px.value).toBe('14');
+  });
+
   it('shows where a changed value comes from, and a reset', () => {
     const { host } = harness('main');
     expect(host.querySelector('.provenance')).toBeNull();

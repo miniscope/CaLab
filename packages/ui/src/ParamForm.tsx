@@ -6,6 +6,7 @@ import {
   on,
   onCleanup,
   Show,
+  untrack,
   type JSX,
 } from 'solid-js';
 import {
@@ -328,6 +329,17 @@ function NumberInput(props: { form: ParamFormProps; field: ParamField; id: strin
     const v = p.value(f.pointer);
     return typeof v === 'number' ? String(v) : '';
   };
+  /**
+   * Edit-wins rule: a value that arrives from elsewhere (a derived default, a project layer, a
+   * preset) replaces the shown text only while the user has not touched the field. From the first
+   * keystroke until the commit (change) or blur, the typed text stays.
+   */
+  const [touched, setTouched] = createSignal(false);
+  let el: HTMLInputElement | undefined;
+  createEffect(() => {
+    const text = shown();
+    if (el && !untrack(touched)) el.value = text;
+  });
   const [error, setErrorText] = createSignal<string | null>(null);
   const setError = (m: string | null) => {
     if (m !== error()) p.onInvalid?.(f.pointer, m);
@@ -339,6 +351,7 @@ function NumberInput(props: { form: ParamFormProps; field: ParamField; id: strin
   // A value set from elsewhere (a preset, a loaded file, a reset) replaces the rejected text.
   createEffect(on(shown, () => setError(null), { defer: true }));
   const commit = (text: string) => {
+    setTouched(false);
     const t = text.trim();
     if (t === '') {
       if (f.nullable) {
@@ -379,8 +392,14 @@ function NumberInput(props: { form: ParamFormProps; field: ParamField; id: strin
         data-testid={extras()?.testid}
         disabled={!!extras()?.disabled}
         placeholder={f.nullable ? (f.derived ? 'auto' : '—') : ''}
-        value={shown()}
+        ref={el}
+        onInput={() => setTouched(true)}
         onChange={(e) => commit(e.currentTarget.value)}
+        onBlur={() => {
+          // Left without a commit: the field shows the value again (rejected text stays, with its message).
+          setTouched(false);
+          if (el && error() === null) el.value = shown();
+        }}
       />
       <Show when={u}>
         <span class="param-form__unit">{u}</span>
