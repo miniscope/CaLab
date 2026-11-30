@@ -300,8 +300,9 @@ export interface BgSettleStatus {
  * frame fed earns `rate` visits and a visit is handed out only against that credit; what was
  * earned and not yet handed out is handed out before the last round. So with a rate the pass
  * makes `floor(rate x fed)` visits whatever the timing (`handed`), less `unpaid`. The window
- * engine spends each window's credit within it (every tile made due again while credit is left)
- * and pays none at the end; only credit nothing could take even then expires (`unpaid`).
+ * engine makes `SETTLE.windowSweeps` sweeps per window, each tile handed out once per sweep, with
+ * the rate as a cap: the credit a window's sweeps leave expires with it (`unpaid`, most of the
+ * credit at the default rate), and none is paid at the end.
  */
 export interface SettleVisits {
   /** Visits per settle frame fed (0: no rate, visits whenever a visit worker is free). */

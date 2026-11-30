@@ -53,8 +53,6 @@ pub struct JsSlowLoop {
     libs: Vec<Arc<Library>>,
     /// A published version kept in `libs` however many are published after it (`holdLibrary`).
     held_version: Option<u64>,
-    /// Per tile, its visits at the last `markAllDue` (`sweepLeft`).
-    sweep: Vec<u32>,
     traces: FrameTraces,
     /// Held-out decision per stream frame (`observe` with `stream`).
     held: HeldOutRecord,
@@ -724,25 +722,47 @@ impl JsSlowLoop {
     }
 
     /// Mark every tile due for a visit (the drain: visits turn the
-    /// look-back statistics into footprints without new frames). Starts a
-    /// sweep (`sweepLeft`).
+    /// look-back statistics into footprints without new frames).
     #[wasm_bindgen(js_name = markAllDue)]
     pub fn mark_all_due(&mut self) {
         self.inner.mark_all_due();
-        self.sweep.clone_from(&self.inner.tile_visits);
     }
 
-    /// Tiles not visited since the last `markAllDue` (each visit handed out
-    /// counts, and so does one passed over as idle): 0 once the sweep it
-    /// started has reached every tile, though tiles a visit's edits made due
-    /// again may still be due. Every tile before the first `markAllDue`.
+    /// Start a sweep: every tile is made due and, until `sweepEnd` or the
+    /// next `sweepStart`, `takeJob` hands each tile out once (a tile that a
+    /// visit's edits make due again waits). See `SlowLoop::begin_sweep`.
+    #[wasm_bindgen(js_name = sweepStart)]
+    pub fn sweep_start(&mut self) {
+        self.inner.begin_sweep();
+    }
+
+    /// End the sweep: `takeJob` hands out any due tile again.
+    #[wasm_bindgen(js_name = sweepEnd)]
+    pub fn sweep_end(&mut self) {
+        self.inner.end_sweep();
+    }
+
+    /// Tiles the sweep has not reached (a visit handed out counts, and so
+    /// does one passed over as idle); 0 without a sweep.
     #[wasm_bindgen(js_name = sweepLeft)]
     pub fn sweep_left(&self) -> u32 {
-        let v = &self.inner.tile_visits;
-        if self.sweep.len() != v.len() {
-            return v.len() as u32;
-        }
-        v.iter().zip(&self.sweep).filter(|(a, b)| a == b).count() as u32
+        self.inner.sweep_left() as u32
+    }
+
+    /// `?debug`: of the visit handed out last, `[tile, zone px, cells, support
+    /// px, longest box side, statistics px, cells with per-pixel moments,
+    /// cluster store bytes, visits out, tiles due and not out, those free of
+    /// every visit out, px of the union box of the zones out]`
+    /// (`SlowLoop::hand_out_diag`); empty with no visit out.
+    #[wasm_bindgen(js_name = handOutDiag)]
+    pub fn hand_out_diag(&self) -> Vec<f64> {
+        self.inner.hand_out_diag()
+    }
+
+    /// `?debug`: every tile's zone now, `[y0, x0, h, w]` per tile.
+    #[wasm_bindgen(js_name = tileZones)]
+    pub fn tile_zones(&self) -> Vec<f64> {
+        self.inner.tile_zones()
     }
 
     /// `[requested, pushed, heldOut, dropped, births, inNeed, recordBytes]`:
@@ -1115,7 +1135,6 @@ impl JsSlowLoop {
             inner,
             libs: vec![start],
             held_version: None,
-            sweep: Vec::new(),
             traces: FrameTraces::default(),
             held: HeldOutRecord::default(),
             lookback: None,
