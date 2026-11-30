@@ -129,22 +129,20 @@ test('Cala: a Miniscope folder opens, scrubs and plays from the worker', async (
   await expect(page.getByTestId('color-legend')).toContainText('drives pass/fail');
   await page.getByTestId('residual-toggle').check();
   // One field of view: overlay modes, views, zoom with a minimap, back to Fit.
-  // The run opens on Max so far, with whole footprints over it; a frame view takes outlines.
+  // A frame view takes outlines; Max so far takes whole footprints until an overlay is picked.
   const overlay = page.getByTestId('overlay-mode');
   const views = page.getByTestId('view-select');
-  await expect(views.getByRole('radio', { name: 'Max so far' })).toHaveAttribute(
+  await expect(overlay.getByRole('radio', { name: 'Contours' })).toHaveAttribute(
     'aria-checked',
     'true',
   );
+  await views.getByRole('radio', { name: 'Max so far' }).click();
+  await expect(page.getByTestId('fov-hud')).toContainText('Max so far');
   await expect(overlay.getByRole('radio', { name: 'Footprints' })).toHaveAttribute(
     'aria-checked',
     'true',
   );
   await views.getByRole('radio', { name: 'Bg removed' }).click();
-  await expect(overlay.getByRole('radio', { name: 'Contours' })).toHaveAttribute(
-    'aria-checked',
-    'true',
-  );
   await overlay.getByRole('radio', { name: 'Footprints' }).click();
   await expect(overlay.getByRole('radio', { name: 'Footprints' })).toHaveAttribute(
     'aria-checked',

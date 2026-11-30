@@ -115,7 +115,7 @@ function writeScheme(m: Scheme): void {
   }
 }
 
-/** The view of the run's max image (`PipelineStore.maxSoFar`): the live pipeline's first view. */
+/** The view of the run's max image (`PipelineStore.maxSoFar`). */
 const MAX_VIEW = 'max';
 
 const PLAYABLE: ReadonlySet<string> = new Set(['raw', 'preprocessed', 'corrected', 'output']);
@@ -199,7 +199,7 @@ export function pipelineFovSource(store: PipelineStore, frameWidth = 0): FovSour
         : { umPerPx: plan.umPerPx, assumed: plan.source === 'assumed' };
     },
     views: VIEWS,
-    initial: MAX_VIEW,
+    initial: 'output',
     image: (v) =>
       v === MAX_VIEW ? store.maxSoFar() : (store.previews()?.[v as FovViewName] ?? null),
     fitImage: (v) =>

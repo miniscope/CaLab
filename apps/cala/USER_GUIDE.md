@@ -171,7 +171,7 @@ inside Discover.
 
 - **View** (toolbar): **Raw**, **Preprocessed** (hot pixels, flicker, glow and lines
   removed), **Motion-corrected**, **Bg removed** (motion-corrected with the background
-  floor removed), **Max so far** (the default) and **Residual**. Max so far is the
+  floor removed, the default), **Max so far** and **Residual**. Max so far is the
   brightest each pixel has been in Bg removed since the run started, so every cell that
   has fired stays lit: with the footprints drawn over it, light that no footprint covers
   is activity no cell has claimed yet. It is built from the frames shown (one per batch,
