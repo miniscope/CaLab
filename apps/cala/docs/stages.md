@@ -220,8 +220,9 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   settle's first library for the first two windows): one window older than if
   each waited for the one before, and fixed by the plan, never by timing. A
   window's visit credit is spent within it: while credit is left, every free
-  visit slot gets a visit, and when no tile is left due every tile is made due
-  again, so the settle makes the visit rate's visits per frame, window by
+  visit slot gets a visit, and once every tile was visited since every tile
+  was last made due, every tile is made due again without waiting for the
+  visits out, so the settle makes the visit rate's visits per frame, window by
   window, and pays none at the end (in a repeatable run the visits go out in
   rounds). A window's request may take `LOOKBACK.windowFrameMs` per frame (at
   least the request timeout) before look-back is given up. It feeds whole
