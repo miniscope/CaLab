@@ -302,13 +302,47 @@ async function openAvi(file: File): Promise<AviHeader> {
       prefix = await readBytes(file, 0, Math.min(file.size, needed));
     }
   }
-  const [riffEnd, moviEnd] = layout;
+  const [riffEnd, moviEnd, ...superIndex] = layout;
 
-  // OpenDML files continue in further RIFF chunks; not supported.
+  // OpenDML (files over 1 GB): the standard indexes the super index points to
+  // list the frames of every RIFF chunk. Ranges past the end of a cut file are
+  // left out; parseOpenDml then drops the frames they would have listed.
+  if (superIndex.length > 0) {
+    const parts: Uint8Array[] = [];
+    for (let k = 0; k < superIndex.length; k += 2) {
+      const offset = superIndex[k];
+      if (offset + 8 > file.size) continue;
+      // Writers differ on whether the size counts the chunk header: read 8
+      // more bytes; the parser takes the chunk's own size from its header.
+      parts.push(
+        await readBytes(file, offset, Math.min(file.size, offset + superIndex[k + 1] + 8)),
+      );
+    }
+    const lens = Uint32Array.from(parts, (p) => p.length);
+    const all = new Uint8Array(lens.reduce((n, l) => n + l, 0));
+    let at = 0;
+    for (const p of parts) {
+      all.set(p, at);
+      at += p.length;
+    }
+    try {
+      return AviHeader.parseOpenDml(prefix, all, lens, file.size);
+    } catch (err) {
+      throw withFile(file, err);
+    }
+  }
+
+  // An OpenDML file without a super index (its writer never filled it in):
+  // idx1 and the stride see only the first RIFF chunk.
   if (file.size >= riffEnd + 12) {
     const next = await readBytes(file, riffEnd, riffEnd + 12);
     if (aviIsAvixContinuation(next)) {
-      throw withFile(file, new Error('OpenDML AVI (AVIX continuation) is not supported.'));
+      throw withFile(
+        file,
+        new Error(
+          'OpenDML AVI (over 1 GB) without a super index (indx): the frames past the first RIFF chunk cannot be located.',
+        ),
+      );
     }
   }
 
@@ -450,7 +484,7 @@ async function openRecording(
     }
   }
   for (const a of avis) {
-    if (a.header.hasIdx1 === false) {
+    if (!a.header.hasIdx1 && !a.header.hasOdmlIndex) {
       warnings.push(`${a.name} has no idx1 index; frame offsets assume a fixed stride.`);
     }
   }
