@@ -18,6 +18,9 @@ and neither is understood yet:
 The frame engine, under the same `takeJob` rule, keeps 3–4 visits in flight for most of its settle. Why the window
 engine's visits block each other and carry more is open; see "What is left" in part 2.
 
+On the motion sim (`v3_motion_s5`) the window engine is **1.26–1.44× faster**, so the workshop's slow visits are
+specific to that recording.
+
 Part 1 (below, first measurement): 2.9× slower, phases serial per window.
 
 ## Setup
@@ -107,3 +110,18 @@ same code), ABAB, machine shared (load 9–39).
   rule was not run, so quality is not shown to be within the #636 margins.
 
 - Cells: `window` 776 and 804, `frame` 786 and 804.
+
+### Motion sim `v3_motion_s5` (9,600 frames, every frame fed), ABAB
+
+| run        | settle s | settle fps | visits/frame | cells | peak RSS GiB | visit ms | MB/job | mean slots busy |
+| ---------- | -------: | ---------: | -----------: | ----: | -----------: | -------: | -----: | --------------: |
+| `frame` 1  |       44 |      219.3 |        0.400 |   802 |         3.58 |     22.3 |   4.87 |            3.59 |
+| `window` 1 |       35 |      275.5 |        0.400 |   794 |         3.30 |     19.2 |   4.86 |            2.35 |
+| `frame` 2  |       47 |      204.7 |        0.400 |   801 |         3.56 |     23.8 |   4.91 |            3.41 |
+| `window` 2 |       32 |      295.4 |        0.400 |   800 |         3.61 |     18.2 |   4.85 |            2.43 |
+
+- **On the sim the window engine is 1.26–1.44× faster** (median 285 against 212 settle fps). Its visits cost less
+  than the frame engine's (18–19 against 22–24 ms) with jobs of the same size, and it is blocked about 1,150 times a
+  run. So the workshop's slow, large and blocked visits are specific to that recording (denser, about 800 cells on
+  600 × 600 px), which fits the open question above.
+- Agreement after the settle: frame vs frame 0.9989, window vs window 0.9982, frame vs window 0.9982–0.9984.
