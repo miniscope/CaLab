@@ -278,6 +278,38 @@ describe('FrameSource', () => {
     expect(await src.readFrame(3)).toEqual(expectedPixels(o, 3));
   });
 
+  it('warns by name when a file holds fewer frames than its header declares', async () => {
+    const o: SynthOptions = { width: 6, height: 4, frames: 5, idx: 'none' };
+    const full = buildAvi(o);
+    const good = recording([3], {}, 'rec');
+    const src = await open([
+      ...good.files,
+      makeFile('1.avi', full.subarray(0, full.length - 40), 'rec'),
+    ]);
+    expect(src.info.warnings.filter((w) => w.includes('cut short'))).toEqual([
+      '1.avi is cut short: 4 of 5 frames, so every later frame shifts against the timestamps.',
+    ]);
+  });
+
+  it('names every file without an idx1 index, not only the first', async () => {
+    const o: SynthOptions = { width: 8, height: 4, frames: 2, idx: 'none' };
+    const src = await open([
+      makeFile('0.avi', buildAvi(o), 'rec'),
+      makeFile('1.avi', buildAvi(o), 'rec'),
+    ]);
+    const named = src.info.warnings.filter((w) => w.includes('no idx1'));
+    expect(named).toHaveLength(2);
+  });
+
+  it("keeps each session's warnings on its span", async () => {
+    const o: SynthOptions = { width: 8, height: 4, frames: 2, idx: 'none' };
+    const src = await FrameSource.openSessions([
+      { name: 'a', dir: 'a', entries: entriesFromFiles([makeFile('0.avi', buildAvi(o), 'rec')]) },
+    ]);
+    expect(src.info.sessions![0].warnings.join(' ')).toContain('0.avi has no idx1');
+    expect(src.info.sessions![0].timestampRows).toBeNull();
+  });
+
   it('rejects out-of-range and non-integer frame indices', async () => {
     const { files } = recording([2]);
     const src = await open(files);
@@ -596,7 +628,17 @@ describe('FrameSource.openSessions', () => {
     ]);
     expect(src.frameCount).toBe(9);
     expect(src.info.sessions).toEqual([
-      { index: 0, name: 'day1', dir: 'data/day1', startFrame: 0, frameCount: 5, fps: 20, files: 2 },
+      {
+        index: 0,
+        name: 'day1',
+        dir: 'data/day1',
+        startFrame: 0,
+        frameCount: 5,
+        fps: 20,
+        files: 2,
+        timestampRows: 5,
+        warnings: [],
+      },
       {
         index: 1,
         name: 'day2',
@@ -605,6 +647,8 @@ describe('FrameSource.openSessions', () => {
         frameCount: 4,
         fps: null,
         files: 1,
+        timestampRows: null,
+        warnings: [expect.stringContaining('No frame rate found')],
       },
     ]);
     expect(sessionBoundaries(src.info)).toEqual([5]);

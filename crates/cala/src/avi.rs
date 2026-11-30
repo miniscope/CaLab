@@ -109,6 +109,8 @@ pub struct AviInfo {
     pub bottom_up: bool,
     /// `dwMicroSecPerFrame` from `avih`. Often wrong; never use for timing.
     pub declared_usec_per_frame: u32,
+    /// `dwTotalFrames` from `avih`; 0 when the writer never filled it in.
+    pub declared_frames: u32,
     /// File offset of the `movi` fourcc (the base of idx1-relative offsets).
     pub movi_offset: u64,
     /// File offset of the first chunk inside `movi` (`movi_offset + 4`).
@@ -446,6 +448,7 @@ impl AviHeader {
             row_stride: stride as u32,
             bottom_up: s.bottom_up,
             declared_usec_per_frame: hdrl.usec_per_frame,
+            declared_frames: hdrl.total_frames,
             movi_offset,
             first_chunk_offset,
             movi_end: if movi_end == u64::MAX { 0 } else { movi_end },
