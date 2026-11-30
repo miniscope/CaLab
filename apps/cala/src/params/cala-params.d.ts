@@ -783,6 +783,11 @@ export interface OnFactors {
    * How a Final settle on factors feeds the slow loop.
    */
   engine: SettleEngine;
+  /**
+   * The window engine's budget: refining visits each tile gets per factor window, in sweeps over every tile after the window is observed. Applies with visit workers; the frame engine is budgeted per frame instead.
+   * Unit: count.
+   */
+  window_refines: number;
 }
 
 /**

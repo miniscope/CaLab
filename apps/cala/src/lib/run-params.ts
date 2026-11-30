@@ -233,8 +233,16 @@ export interface EngineView {
   };
   visit: { auto: boolean; target: number };
   lookback: { enabled: boolean; rate: number; max_frames: number };
-  /** `on_factors_engine`: how a Final settle on factors feeds the slow loop (`settle.on_factors.engine`). */
-  settle: { final_max_frames: number; on_factors_engine: SettleEngine };
+  /**
+   * `on_factors_engine`: how a Final settle on factors feeds the slow loop (`settle.on_factors.engine`);
+   * `on_factors_window_sweeps`: the window engine's sweeps per window, which give every tile
+   * `settle.on_factors.window_refines` refining visits.
+   */
+  settle: {
+    final_max_frames: number;
+    on_factors_engine: SettleEngine;
+    on_factors_window_sweeps: number;
+  };
   qc: { enabled: boolean; min_snr: number; pair_r: number; motion_r2_flag: number };
   factors: { window_frames: number };
 }

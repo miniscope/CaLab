@@ -4423,3 +4423,71 @@ fn a_sweep_hands_each_tile_out_once() {
     slow.mark_all_due();
     assert!(slow.take_job().is_some());
 }
+
+/// `settle.on_factors.window_refines` means what it says: the window
+/// engine's sweeps per window (`on_factors_window_sweeps` of the resolved
+/// params) give every tile exactly that many refining visits, though the
+/// visits' edits make tiles due again within a sweep.
+#[test]
+fn window_sweeps_give_each_tile_its_refining_visits() {
+    use crate::params::{resolve, CalaParams};
+    let t = 1200;
+    let (m, seed) = busy_movie(t);
+    let cfg = shard_config();
+    let (mut s, mut eng) = start(cfg.clone(), &seed);
+    drive(&m, 0..t, &mut s, &mut eng, &mut Vec::new());
+    let lib = s.finalize().unwrap();
+    eng.set_library(lib).unwrap();
+    s.set_edit_scope(EditScope::Refine);
+    let mut runner = VisitRunner::new(new_loop(&cfg));
+    let mut held_back = 0;
+    for refines in [1, 2] {
+        let mut p = CalaParams::default();
+        p.settle.on_factors.window_refines = refines;
+        let ctx = resolve::Context {
+            fps: Some(20.0),
+            frame: resolve::GOLDEN_FRAME,
+        };
+        let sweeps = resolve::resolve(&p, ctx)
+            .unwrap()
+            .settle
+            .on_factors_window_sweeps;
+        // A window's frames observed, as `observe_window` takes them up.
+        for k in (refines as usize - 1) * 300..refines as usize * 300 {
+            let f = &m[k * N * N..(k + 1) * N * N];
+            let tr = eng.process(f).unwrap();
+            let lib = eng.library().clone();
+            s.observe(f, &lib, &tr).unwrap();
+        }
+        let before = s.tile_visits.clone();
+        for _ in 0..sweeps {
+            s.begin_sweep();
+            while s.sweep_left() > 0 {
+                // (`None`: the tiles left were passed over as idle visits.)
+                let Some(b) = s.take_job_bytes() else {
+                    assert_eq!(
+                        s.sweep_left(),
+                        0,
+                        "a tile left in the sweep was not handed out"
+                    );
+                    break;
+                };
+                let r = runner.run(VisitJob::from_bytes(&b).unwrap()).unwrap();
+                s.apply_job(VisitResult::from_bytes(&r.to_bytes()).unwrap())
+                    .unwrap();
+            }
+            held_back += s
+                .tiles
+                .iter()
+                .filter(|t| t.fresh >= s.cfg.visit_after_slots)
+                .count();
+        }
+        s.end_sweep();
+        for (i, (&a, &b)) in before.iter().zip(&s.tile_visits).enumerate() {
+            assert_eq!(b - a, sweeps, "tile {i}: visits");
+            let refining = (a + 1..=b).filter(|&v| s.refines_on(v)).count();
+            assert_eq!(refining, refines as usize, "tile {i}: refining visits");
+        }
+    }
+    assert!(held_back > 0, "no visit made a tile due again");
+}

@@ -106,6 +106,7 @@ test('Cala: a params file with the window settle engine settles window by window
                   total: number;
                   done: boolean;
                   visits?: { rate: number; handed: number; unpaid: number; starved: number };
+                  windows?: { refines: number; sweeps: number; sweepsPlanned: number };
                 };
               };
             } | null;
@@ -118,15 +119,31 @@ test('Cala: a params file with the window settle engine settles window by window
   // The recording is one factor window: the settle fed it whole.
   expect(settle).toMatchObject({ source: 'factors', engine: 'window', done: true, fed: FRAMES });
   expect(settle!.total).toBe(FRAMES);
-  // With visit workers, the window's visits: what its frames earned, handed out or (nothing due)
-  // left unpaid. Without them (a machine with few cores, as on CI) the settle steps the slow loop
-  // by budget and the status has no visit count.
+  // With visit workers, the window's visits: every sweep its budget calls for (the default, one
+  // refining visit per tile), no visit rate. Without them (a machine with few cores) the settle
+  // steps the slow loop by budget and makes no sweep.
   const v = settle!.visits;
-  test.info().annotations.push({ type: 'settle-visits', description: JSON.stringify(v ?? null) });
-  if (v) expect(v.handed + v.unpaid).toBe(Math.floor(v.rate * FRAMES + 1e-9));
+  const w = settle!.windows!;
+  test.info().annotations.push({
+    type: 'settle-visits',
+    description: JSON.stringify({ visits: v ?? null, windows: w }),
+  });
+  expect(w.refines).toBe(1);
+  expect(w.sweeps).toBe(w.sweepsPlanned);
+  if (v) {
+    expect(v.rate).toBe(0);
+    expect(v.unpaid).toBe(0);
+    expect(w.sweepsPlanned).toBeGreaterThan(0);
+  }
   const run = JSON.parse(metaText(await exportNpz(page))).run;
   expect(run.config.resolved.settle.on_factors.engine).toBe('window');
-  expect(run.record.final_settle).toMatchObject({ engine: 'window', frames_fed: FRAMES });
+  expect(run.record.final_settle).toMatchObject({
+    engine: 'window',
+    frames_fed: FRAMES,
+    visit_rate: null,
+    window_sweeps: w.sweeps,
+    window_sweeps_planned: w.sweepsPlanned,
+  });
 });
 
 test('Cala: with ?factors=0 a recording has no factors', async ({ page }) => {

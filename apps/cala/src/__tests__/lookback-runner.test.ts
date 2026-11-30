@@ -14,7 +14,7 @@ import type {
 } from '../workers/slow-types.ts';
 import { fakeLib, INIT, stubSlowLoop } from './slow-fixtures.ts';
 import { DEFAULT_RUN } from './params-fixtures.ts';
-import { factorWindows, WINDOW_PARAMS } from './settle-fixtures.ts';
+import { factorWindows, windowParams } from './settle-fixtures.ts';
 
 function frames(start: number, count = 2): Extract<FastToSlow, { type: 'frames' }> {
   return {
@@ -618,7 +618,7 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
 
   it('with the window engine it asks for whole windows of the factors named in `factors`', () => {
     const t = setup(0);
-    t.r.handle({ ...FINIT, params: WINDOW_PARAMS });
+    t.r.handle({ ...FINIT, params: windowParams() });
     t.r.handle(frames(0, 20));
     t.r.handle(frames(20, 20));
     t.r.handle({ type: 'end', session: 1 });
