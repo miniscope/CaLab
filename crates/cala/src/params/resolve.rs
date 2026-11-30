@@ -472,14 +472,14 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
         frame: ctx.frame,
         cell_diameter: d,
         preprocess: PreprocessView {
-            warmup_frames: lf(pre.warmup_s),
+            warmup_frames: u64::from(pre.warmup_frames),
             flicker: pre.flicker,
             lines: pre.lines,
             fov_rel_threshold: pre.fov.rel_threshold,
             fov_fit_disk: pre.fov.fit_disk,
             fov_margin_px: pre.fov.margin_px,
             hot_pixel_k_sigma: pre.hot_pixel_k_sigma,
-            background_boxcar: lf(pre.background.boxcar_s),
+            background_boxcar: u64::from(pre.background.boxcar_frames),
             background_relax_frames: f64::from(pre.background.relax_s as f32 * fps32),
             noise_eta: rate(crate::preprocess::noise::TRACKER_STEP_S),
             flatten_cell_diameter_px: dpx,
@@ -489,8 +489,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
         },
         motion: MotionView {
             max_shift: m.max_shift_px,
-            // Frame counts, not durations: see `Motion::template_tau_frames`.
-            template_tau: f64::from(m.template_tau_frames),
+            template_tau: lf(m.template_tau_s) as f64,
             template_refresh: u64::from(m.template_refresh_frames),
             warmup_frames: u64::from(m.warmup_frames),
             stats_rate: rate(crate::motion::corrector::STATS_TAU_S),
@@ -522,8 +521,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
             margin_px,
             frames_per_tile: dis.frames_per_tile,
             reservoir_max_bytes: u64::from(dis.reservoir_max_mb) << 20,
-            // Frames, not a duration: see `Discover::event_half_life_frames`.
-            event_half_life_frames: u64::from(dis.event_half_life_frames),
+            event_half_life_frames: lf(dis.event_half_life_s),
             accept_z: dis.accept_z,
             event_z: dis.event_z,
             min_events: dis.min_events,
@@ -588,7 +586,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
         },
         factors: FactorsView {
             mode: p.factors.mode,
-            window_frames: lf(p.factors.window_s),
+            window_frames: u64::from(p.factors.window_frames),
         },
     })
 }

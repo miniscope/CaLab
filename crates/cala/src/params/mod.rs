@@ -477,14 +477,15 @@ impl Default for Stages {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Preprocess {
-    /// Time at the start of the recording used for the calibration (field
-    /// of view, hot pixels, first noise map).
+    /// Frames at the start of the recording used for the calibration (field
+    /// of view, hot pixels, first noise map). A sample count: it sets how
+    /// reliable those estimates are, so it does not follow the frame rate.
     #[schemars(
-        title = "Calibration time",
-        range(min = 0.5, max = 600.0),
-        extend("x-unit" = "s", "x-level" = "advanced")
+        title = "Calibration frames",
+        range(min = 10, max = 12000),
+        extend("x-unit" = "frames", "x-level" = "advanced")
     )]
-    pub warmup_s: f64,
+    pub warmup_frames: u32,
     /// Which flicker components are removed from each frame.
     #[schemars(title = "Flicker", extend("x-unit" = "none", "x-level" = "advanced"))]
     pub flicker: Flicker,
@@ -513,7 +514,7 @@ pub struct Preprocess {
 impl Default for Preprocess {
     fn default() -> Preprocess {
         Preprocess {
-            warmup_s: 10.0,
+            warmup_frames: 200,
             flicker: Flicker::Both,
             lines: Lines::Both,
             fov: Fov::default(),
@@ -600,13 +601,15 @@ impl Default for Fov {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Background {
-    /// Length of the running-mean boxcar the floor is tracked on.
+    /// Frames in the running-mean boxcar the floor is tracked on. It averages
+    /// out per-frame sensor noise before the running minimum, so it is a
+    /// frame count and does not follow the frame rate.
     #[schemars(
         title = "Background boxcar",
-        range(min = 0.0, max = 10.0),
-        extend("x-unit" = "s", "x-level" = "internal")
+        range(min = 1, max = 256),
+        extend("x-unit" = "frames", "x-level" = "internal")
     )]
-    pub boxcar_s: f64,
+    pub boxcar_frames: u32,
     /// Time constant of the floor's upward relaxation.
     #[schemars(
         title = "Background relaxation",
@@ -619,7 +622,7 @@ pub struct Background {
 impl Default for Background {
     fn default() -> Background {
         Background {
-            boxcar_s: 0.25,
+            boxcar_frames: 5,
             relax_s: 120.0,
         }
     }
@@ -638,26 +641,24 @@ pub struct Motion {
         extend("x-unit" = "px", "x-level" = "advanced")
     )]
     pub max_shift_px: f64,
-    // The template's time constant, refresh and warm-up are counted in
-    // frames and do not follow the recording's frame rate (as
-    // `Discover::event_half_life_frames`). See
-    // tools/cala-eval/results/2026-11-28-durations-follow-fps.md.
-    /// Time constant of the registration template's running average, in
-    /// frames. 0 keeps the warm-up template.
+    /// Time constant of the registration template's running average (the
+    /// tissue's memory, so it follows the frame rate). 0 keeps the warm-up
+    /// template.
     #[schemars(
         title = "Template time constant",
-        range(min = 0, max = 72000),
-        extend("x-unit" = "frames", "x-level" = "advanced")
+        range(min = 0.0, max = 3600.0),
+        extend("x-unit" = "s", "x-level" = "advanced")
     )]
-    pub template_tau_frames: u32,
-    /// Frames between updates of the registration template.
+    pub template_tau_s: f64,
+    /// Frames between updates of the registration template: a compute
+    /// cadence, not a duration.
     #[schemars(
         title = "Template refresh",
         range(min = 1, max = 12000),
         extend("x-unit" = "frames", "x-level" = "internal")
     )]
     pub template_refresh_frames: u32,
-    /// Frames averaged into the first registration template.
+    /// Frames averaged into the first registration template: a sample count.
     #[schemars(
         title = "Template warm-up",
         range(min = 10, max = 12000),
@@ -680,7 +681,7 @@ impl Default for Motion {
     fn default() -> Motion {
         Motion {
             max_shift_px: 15.0,
-            template_tau_frames: 400,
+            template_tau_s: 20.0,
             template_refresh_frames: 20,
             warmup_frames: 200,
             nonrigid: NonRigid::default(),
@@ -837,17 +838,13 @@ pub struct Discover {
         extend("x-unit" = "s", "x-level" = "internal")
     )]
     pub reject_cooldown_s: f64,
-    // Counted in frames and does not follow the recording's frame rate:
-    // converted at the recording's rate it cost the 30 fps motion
-    // recordings precision. See
-    // tools/cala-eval/results/2026-11-28-durations-follow-fps.md.
-    /// Half-life of an event slot's priority in the reservoir, in frames.
+    /// Half-life of an event slot's priority in the reservoir.
     #[schemars(
         title = "Event-slot half-life",
-        range(min = 1, max = 720000),
-        extend("x-unit" = "frames", "x-level" = "internal")
+        range(min = 0.05, max = 36000.0),
+        extend("x-unit" = "s", "x-level" = "internal")
     )]
-    pub event_half_life_frames: u32,
+    pub event_half_life_s: f64,
     /// Shortest time between two keep-test probes of one cell.
     #[schemars(
         title = "Probe gap",
@@ -969,7 +966,7 @@ impl Default for Discover {
             probation_s: 240.0,
             stats_half_life_s: 300.0,
             reject_cooldown_s: 20.0,
-            event_half_life_frames: 2000,
+            event_half_life_s: 100.0,
             probe_gap_s: 5.0,
             reservoir_refine_s: 120.0,
             merge: Merge::default(),
@@ -1556,20 +1553,21 @@ pub struct Factors {
     /// Where factors come from and how they are used.
     #[schemars(title = "Factors", extend("x-unit" = "none", "x-level" = "advanced"))]
     pub mode: FactorsMode,
-    /// Length of one factor window.
+    /// Frames in one factor window: a compute block, so it does not follow
+    /// the frame rate.
     #[schemars(
         title = "Factor window",
-        range(min = 1.0, max = 3600.0),
-        extend("x-unit" = "s", "x-level" = "internal")
+        range(min = 20, max = 72000),
+        extend("x-unit" = "frames", "x-level" = "internal")
     )]
-    pub window_s: f64,
+    pub window_frames: u32,
 }
 
 impl Default for Factors {
     fn default() -> Factors {
         Factors {
             mode: FactorsMode::Auto,
-            window_s: 30.0,
+            window_frames: 600,
         }
     }
 }

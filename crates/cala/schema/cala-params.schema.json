@@ -67,7 +67,7 @@
       "title": "Preprocessing",
       "description": "Calibration, flicker, line and background corrections of each frame.",
       "default": {
-        "warmup_s": 10.0,
+        "warmup_frames": 200,
         "flicker": "both",
         "lines": "both",
         "fov": {
@@ -77,7 +77,7 @@
         },
         "hot_pixel_k_sigma": 5.0,
         "background": {
-          "boxcar_s": 0.25,
+          "boxcar_frames": 5,
           "relax_s": 120.0
         }
       }
@@ -88,7 +88,7 @@
       "description": "Motion correction.",
       "default": {
         "max_shift_px": 15.0,
-        "template_tau_frames": 400,
+        "template_tau_s": 20.0,
         "template_refresh_frames": 20,
         "warmup_frames": 200,
         "nonrigid": {
@@ -123,7 +123,7 @@
         "probation_s": 240.0,
         "stats_half_life_s": 300.0,
         "reject_cooldown_s": 20.0,
-        "event_half_life_frames": 2000,
+        "event_half_life_s": 100.0,
         "probe_gap_s": 5.0,
         "reservoir_refine_s": 120.0,
         "merge": {
@@ -226,7 +226,7 @@
       "description": "Windowed low-rank factors of the preprocessed frames.",
       "default": {
         "mode": "auto",
-        "window_s": 30.0
+        "window_frames": 600
       }
     },
     "export": {
@@ -625,15 +625,15 @@
     "Preprocess": {
       "type": "object",
       "properties": {
-        "warmup_s": {
-          "type": "number",
-          "format": "double",
-          "title": "Calibration time",
-          "description": "Time at the start of the recording used for the calibration (field of view, hot pixels, first noise map).",
-          "minimum": 0.5,
-          "maximum": 600.0,
-          "default": 10.0,
-          "x-unit": "s",
+        "warmup_frames": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 10,
+          "title": "Calibration frames",
+          "description": "Frames at the start of the recording used for the calibration (field of view, hot pixels, first noise map). A sample count: it sets how reliable those estimates are, so it does not follow the frame rate.",
+          "maximum": 12000,
+          "default": 200,
+          "x-unit": "frames",
           "x-level": "advanced",
           "x-scope": "run",
           "x-affects": "results"
@@ -686,7 +686,7 @@
           "title": "Background floor",
           "description": "The background floor subtracted from each pixel.",
           "default": {
-            "boxcar_s": 0.25,
+            "boxcar_frames": 5,
             "relax_s": 120.0
           }
         }
@@ -796,15 +796,15 @@
     "Background": {
       "type": "object",
       "properties": {
-        "boxcar_s": {
-          "type": "number",
-          "format": "double",
+        "boxcar_frames": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
           "title": "Background boxcar",
-          "description": "Length of the running-mean boxcar the floor is tracked on.",
-          "minimum": 0.0,
-          "maximum": 10.0,
-          "default": 0.25,
-          "x-unit": "s",
+          "description": "Frames in the running-mean boxcar the floor is tracked on. It averages out per-frame sensor noise before the running minimum, so it is a frame count and does not follow the frame rate.",
+          "maximum": 256,
+          "default": 5,
+          "x-unit": "frames",
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
@@ -841,15 +841,15 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "template_tau_frames": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0,
+        "template_tau_s": {
+          "type": "number",
+          "format": "double",
           "title": "Template time constant",
-          "description": "Time constant of the registration template's running average, in frames. 0 keeps the warm-up template.",
-          "maximum": 72000,
-          "default": 400,
-          "x-unit": "frames",
+          "description": "Time constant of the registration template's running average (the tissue's memory, so it follows the frame rate). 0 keeps the warm-up template.",
+          "minimum": 0.0,
+          "maximum": 3600.0,
+          "default": 20.0,
+          "x-unit": "s",
           "x-level": "advanced",
           "x-scope": "run",
           "x-affects": "results"
@@ -859,7 +859,7 @@
           "format": "uint32",
           "minimum": 1,
           "title": "Template refresh",
-          "description": "Frames between updates of the registration template.",
+          "description": "Frames between updates of the registration template: a compute cadence, not a duration.",
           "maximum": 12000,
           "default": 20,
           "x-unit": "frames",
@@ -872,7 +872,7 @@
           "format": "uint32",
           "minimum": 10,
           "title": "Template warm-up",
-          "description": "Frames averaged into the first registration template.",
+          "description": "Frames averaged into the first registration template: a sample count.",
           "maximum": 12000,
           "default": 200,
           "x-unit": "frames",
@@ -1108,15 +1108,15 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "event_half_life_frames": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
+        "event_half_life_s": {
+          "type": "number",
+          "format": "double",
           "title": "Event-slot half-life",
-          "description": "Half-life of an event slot's priority in the reservoir, in frames.",
-          "maximum": 720000,
-          "default": 2000,
-          "x-unit": "frames",
+          "description": "Half-life of an event slot's priority in the reservoir.",
+          "minimum": 0.05,
+          "maximum": 36000.0,
+          "default": 100.0,
+          "x-unit": "s",
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
@@ -2018,15 +2018,15 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "window_s": {
-          "type": "number",
-          "format": "double",
+        "window_frames": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 20,
           "title": "Factor window",
-          "description": "Length of one factor window.",
-          "minimum": 1.0,
-          "maximum": 3600.0,
-          "default": 30.0,
-          "x-unit": "s",
+          "description": "Frames in one factor window: a compute block, so it does not follow the frame rate.",
+          "maximum": 72000,
+          "default": 600,
+          "x-unit": "frames",
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"

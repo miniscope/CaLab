@@ -253,10 +253,10 @@ export interface Stages {
  */
 export interface Preprocess {
   /**
-   * Time at the start of the recording used for the calibration (field of view, hot pixels, first noise map).
-   * Unit: s.
+   * Frames at the start of the recording used for the calibration (field of view, hot pixels, first noise map). A sample count: it sets how reliable those estimates are, so it does not follow the frame rate.
+   * Unit: frames.
    */
-  warmup_s: number;
+  warmup_frames: number;
   /**
    * Which flicker components are removed from each frame.
    */
@@ -315,10 +315,10 @@ export interface Fov {
  */
 export interface Background {
   /**
-   * Length of the running-mean boxcar the floor is tracked on.
-   * Unit: s.
+   * Frames in the running-mean boxcar the floor is tracked on. It averages out per-frame sensor noise before the running minimum, so it is a frame count and does not follow the frame rate.
+   * Unit: frames.
    */
-  boxcar_s: number;
+  boxcar_frames: number;
   /**
    * Time constant of the floor's upward relaxation.
    * Unit: s.
@@ -336,17 +336,17 @@ export interface Motion {
    */
   max_shift_px: number;
   /**
-   * Time constant of the registration template's running average, in frames. 0 keeps the warm-up template.
-   * Unit: frames.
+   * Time constant of the registration template's running average (the tissue's memory, so it follows the frame rate). 0 keeps the warm-up template.
+   * Unit: s.
    */
-  template_tau_frames: number;
+  template_tau_s: number;
   /**
-   * Frames between updates of the registration template.
+   * Frames between updates of the registration template: a compute cadence, not a duration.
    * Unit: frames.
    */
   template_refresh_frames: number;
   /**
-   * Frames averaged into the first registration template.
+   * Frames averaged into the first registration template: a sample count.
    * Unit: frames.
    */
   warmup_frames: number;
@@ -450,10 +450,10 @@ export interface Discover {
    */
   reject_cooldown_s: number;
   /**
-   * Half-life of an event slot's priority in the reservoir, in frames.
-   * Unit: frames.
+   * Half-life of an event slot's priority in the reservoir.
+   * Unit: s.
    */
-  event_half_life_frames: number;
+  event_half_life_s: number;
   /**
    * Shortest time between two keep-test probes of one cell.
    * Unit: s.
@@ -841,10 +841,10 @@ export interface Factors {
    */
   mode: FactorsMode;
   /**
-   * Length of one factor window.
-   * Unit: s.
+   * Frames in one factor window: a compute block, so it does not follow the frame rate.
+   * Unit: frames.
    */
-  window_s: number;
+  window_frames: number;
 }
 
 /**

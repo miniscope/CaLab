@@ -17,8 +17,8 @@
  *
  * `--fps` is the send rate; it defaults to the recording's own frame rate (its
  * timestamps or metadata; a recording without one needs `--fps`). The hello
- * message reports the recording's frame rate when it has one, so a stream sent
- * faster than real time keeps its durations; else the send rate. `--start N`
+ * message reports the send rate: it is the rate frames arrive at, which a live
+ * run converts every duration at. `--start N`
  * begins at recording frame N, `--frames N` stops after N frames, and `--loop`
  * wraps from the last frame back to the first until stopped (the frame index
  * the app sees keeps counting up, as a real acquisition's does).
@@ -171,7 +171,7 @@ async function stream(socket, id) {
       width: info.width,
       height: info.height,
       bitDepth: info.bitDepth,
-      fps: info.fps ?? fps,
+      fps,
       fourcc: info.fourcc,
       bottomUp: info.bottomUp,
       name: recordingName,

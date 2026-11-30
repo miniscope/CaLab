@@ -40,45 +40,53 @@ pub const MIGRATIONS: &[Migration] = &[
     },
 ];
 
-/// Version 5 counts the motion template's time constant, refresh and
-/// warm-up (`motion.template_tau_frames`, `template_refresh_frames`,
-/// `warmup_frames`) and the event-slot half-life
-/// (`discover.event_half_life_frames`) in frames, and every other duration
-/// at the recording's frame rate. Version 4 stored these four in seconds
-/// but converted them, like every duration, at a fixed 20 fps whatever the
+/// The version 4 durations that version 5 counts in frames: (block path,
+/// seconds key, frames key).
+const V4_FRAME_FIELDS: &[(&[&str], &str, &str)] = &[
+    (&["preprocess"], "warmup_s", "warmup_frames"),
+    (&["preprocess", "background"], "boxcar_s", "boxcar_frames"),
+    (&["motion"], "template_refresh_s", "template_refresh_frames"),
+    (&["motion"], "warmup_s", "warmup_frames"),
+    (&["factors"], "window_s", "window_frames"),
+];
+
+/// Version 5 counts sample counts, compute blocks and per-frame sensor
+/// effects in frames: the calibration (`preprocess.warmup_frames`), the
+/// background boxcar (`preprocess.background.boxcar_frames`), the motion
+/// template's refresh and warm-up (`motion.template_refresh_frames`,
+/// `warmup_frames`) and the factor window (`factors.window_frames`). Every
+/// other duration stays in seconds and converts at the recording's frame
+/// rate. Version 4 converted all of them at a fixed 20 fps whatever the
 /// recording's rate, so `max(1, round(s × 20))` frames (0 stays 0) is what
-/// a version 4 run used.
+/// a version 4 run used for these.
 pub fn v4_to_v5(mut v: Value) -> Result<Value, String> {
-    let obj = v.as_object_mut().ok_or("params must be an object")?;
-    for (block, renames) in [
-        (
-            "motion",
-            &[
-                ("template_tau_s", "template_tau_frames"),
-                ("template_refresh_s", "template_refresh_frames"),
-                ("warmup_s", "warmup_frames"),
-            ][..],
-        ),
-        (
-            "discover",
-            &[("event_half_life_s", "event_half_life_frames")][..],
-        ),
-    ] {
-        let Some(b) = obj.get_mut(block) else {
-            continue;
-        };
-        let b = b
+    'fields: for &(path, old, new) in V4_FRAME_FIELDS {
+        let mut block = &mut v;
+        let mut parent = "params".to_string();
+        for key in path {
+            let obj = block
+                .as_object_mut()
+                .ok_or(format!("{parent} must be an object"))?;
+            let Some(b) = obj.get_mut(*key) else {
+                continue 'fields;
+            };
+            block = b;
+            parent = if parent == "params" {
+                (*key).to_string()
+            } else {
+                format!("{parent}.{key}")
+            };
+        }
+        let obj = block
             .as_object_mut()
-            .ok_or(format!("{block} must be an object"))?;
-        for &(old, new) in renames {
-            if let Some(s) = b.remove(old) {
-                let frames = match s.as_f64() {
-                    Some(x) => Value::from(super::resolve::frames(x, 20.0)),
-                    None if s.is_null() => continue,
-                    None => return Err(format!("{block}.{old} must be a number")),
-                };
-                b.insert(new.into(), frames);
-            }
+            .ok_or(format!("{parent} must be an object"))?;
+        if let Some(s) = obj.remove(old) {
+            let frames = match s.as_f64() {
+                Some(x) => Value::from(super::resolve::frames(x, 20.0)),
+                None if s.is_null() => continue,
+                None => return Err(format!("{parent}.{old} must be a number")),
+            };
+            obj.insert(new.into(), frames);
         }
     }
     Ok(v)

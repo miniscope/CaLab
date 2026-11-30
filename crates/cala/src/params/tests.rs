@@ -576,33 +576,43 @@ fn the_pixel_override_wins_and_unknown_optics_assume_a_v4() {
 }
 
 #[test]
-fn version_4_frame_held_seconds_become_the_frames_they_ran_at() {
+fn version_4_sample_counts_become_the_frames_they_ran_at() {
     let v4 = json!({
-        "preprocess": { "warmup_s": 10.0 },
+        "preprocess": { "warmup_s": 10.0, "background": { "boxcar_s": 0.25, "relax_s": 120.0 } },
         "motion": { "template_tau_s": 30.0, "template_refresh_s": 0.01, "warmup_s": 0.0, "max_shift_px": 9.0 },
-        "discover": { "event_half_life_s": 150.0, "probation_s": 240.0 },
+        "discover": { "event_half_life_s": 150.0 },
+        "factors": { "window_s": 30.0 },
         "time": { "fps_override": 30.0 }
     });
-    let v5 = migrate(v4, 4).unwrap();
     assert_eq!(
-        v5,
+        migrate(v4, 4).unwrap(),
         json!({
-            "preprocess": { "warmup_s": 10.0 },
-            "motion": { "template_tau_frames": 600, "template_refresh_frames": 1, "warmup_frames": 0, "max_shift_px": 9.0 },
-            "discover": { "event_half_life_frames": 3000, "probation_s": 240.0 },
+            "preprocess": { "warmup_frames": 200, "background": { "boxcar_frames": 5, "relax_s": 120.0 } },
+            "motion": { "template_tau_s": 30.0, "template_refresh_frames": 1, "warmup_frames": 0, "max_shift_px": 9.0 },
+            "discover": { "event_half_life_s": 150.0 },
+            "factors": { "window_frames": 600 },
             "time": { "fps_override": 30.0 }
         })
     );
     // The defaults of version 4 are this version's defaults.
     let d4 = json!({
+        "preprocess": { "warmup_s": 10.0, "background": { "boxcar_s": 0.25 } },
         "motion": { "template_tau_s": 20.0, "template_refresh_s": 1.0, "warmup_s": 10.0 },
-        "discover": { "event_half_life_s": 100.0 }
+        "factors": { "window_s": 30.0 }
     });
     let p = layer::params_from_layer(&migrate(d4, 4).unwrap()).unwrap();
-    assert_eq!(p.motion, CalaParams::default().motion);
-    assert_eq!(p.discover, CalaParams::default().discover);
+    let d = CalaParams::default();
+    assert_eq!(
+        (p.preprocess, p.motion, p.factors),
+        (d.preprocess, d.motion, d.factors)
+    );
     assert!(migrate(json!({ "motion": { "warmup_s": "x" } }), 4).is_err());
-    assert!(migrate(json!({ "discover": { "event_half_life_s": "x" } }), 4).is_err());
+    assert!(migrate(json!({ "preprocess": { "background": 3 } }), 4).is_err());
+    // A layer without the block is unchanged.
+    assert_eq!(
+        migrate(json!({ "scales": {} }), 4).unwrap(),
+        json!({ "scales": {} })
+    );
 }
 
 #[test]
@@ -657,24 +667,24 @@ fn a_missing_frame_rate_is_an_error_until_overridden() {
     assert_eq!(resolve(&p, file).unwrap().fps, 30.0);
 }
 
-/// Every duration converts at the recording's frame rate (the motion
-/// template's frame counts excepted), and every per-frame rate follows its
-/// time constant.
+/// Every duration in seconds converts at the recording's frame rate, every
+/// frame count (sample counts, compute blocks, per-frame sensor effects)
+/// stays, and every per-frame rate follows its time constant.
 #[test]
 fn durations_and_rates_follow_the_frame_rate() {
     for fps in [10.0, 20.0, 30.0, 60.0] {
         let v = view(fps);
         let k = fps / 20.0;
         let at = |frames20: f64| (frames20 * k).round() as u64;
-        assert_eq!(v.preprocess.warmup_frames, at(200.0), "{fps}");
-        assert_eq!(v.preprocess.background_boxcar, at(5.0), "{fps}");
-        // The motion template's counts are frames at every rate.
-        assert_eq!(v.motion.template_tau, 400.0, "{fps}");
+        // Frame counts at every rate.
+        assert_eq!(v.preprocess.warmup_frames, 200, "{fps}");
+        assert_eq!(v.preprocess.background_boxcar, 5, "{fps}");
         assert_eq!(v.motion.template_refresh, 20, "{fps}");
         assert_eq!(v.motion.warmup_frames, 200, "{fps}");
+        assert_eq!(v.factors.window_frames, 600, "{fps}");
+        assert_eq!(v.motion.template_tau, at(400.0) as f64, "{fps}");
         let s = &v.slow_loop;
-        // So is the event-slot half-life.
-        assert_eq!(s.event_half_life_frames, 2000, "{fps}");
+        assert_eq!(s.event_half_life_frames, at(2000.0), "{fps}");
         assert_eq!(s.reject_cooldown_frames, at(400.0), "{fps}");
         assert_eq!(s.probation_frames, at(4800.0), "{fps}");
         assert_eq!(s.probe_gap_frames, at(100.0), "{fps}");
@@ -685,7 +695,6 @@ fn durations_and_rates_follow_the_frame_rate() {
         assert_eq!(s.ledger_max_freeze_frames, at(100.0), "{fps}");
         assert_eq!(v.lookback.max_frames, at(3000.0), "{fps}");
         assert_eq!(v.settle.final_max_frames, at(18000.0), "{fps}");
-        assert_eq!(v.factors.window_frames, at(600.0), "{fps}");
         // A schedule, not a duration.
         assert_eq!(s.commit_interval_frames, 100, "{fps}");
         // Rates: per frame, inversely proportional to the frame rate.

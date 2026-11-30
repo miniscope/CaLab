@@ -159,9 +159,9 @@ describe('readConfig', () => {
     );
     expect(run.kind).toBe('run');
     expect(run.layer).toEqual({ scales: { cell_diameter_px: 12 } });
-    const bare = loaded(JSON.stringify({ params_version: 1, motion: { template_tau_frames: 30 } }));
+    const bare = loaded(JSON.stringify({ params_version: 1, motion: { template_tau_s: 30 } }));
     expect(bare.kind).toBe('params');
-    expect(bare.layer).toEqual({ motion: { template_tau_frames: 30 } });
+    expect(bare.layer).toEqual({ motion: { template_tau_s: 30 } });
   });
 
   it("the docs' example loads and resolves to its 16 px through the optics", () => {
@@ -322,7 +322,7 @@ describe('microscope presets', () => {
       // A file, then the preset: the preset's values win.
       p.load(
         loaded(
-          '{"params": {"optics": {"magnification": 5}, "motion": {"template_tau_frames": 30}}}',
+          '{"params": {"optics": {"magnification": 5}, "motion": {"template_tau_s": 30}}}',
           'f.json',
         ),
       );
@@ -331,7 +331,7 @@ describe('microscope presets', () => {
       expect(p.preset()?.id).toBe('miniscope-v4');
       expect([p.value(mag), p.source(mag)]).toEqual([3, 'preset:miniscope-v4']);
       expect(p.source('/optics/sensor_pixel_um')).toBe('preset:miniscope-v4');
-      expect(p.source('/motion/template_tau_frames')).toBe('file:f.json');
+      expect(p.source('/motion/template_tau_s')).toBe('file:f.json');
       // An edit, or a file loaded after it, wins over the preset.
       p.set(mag, 4);
       expect(p.source(mag)).toBe('ui');
@@ -539,13 +539,13 @@ describe('params migration', () => {
       { motion: { template_tau_s: 20, template_refresh_s: 1, warmup_s: 10, max_shift_px: 9 } },
       { motion: { template_tau_s: 0, template_refresh_s: 0.01, warmup_s: null } },
       { preprocess: { warmup_s: 10 }, motion: { template_tau_s: 13.37 } },
-      { discover: { event_half_life_s: 150, event_s: 0.15 } },
-      { discover: { event_half_life_s: 0.05, ring: { inner_per_d: 1 } } },
+      { preprocess: { warmup_s: 0.5, background: { boxcar_s: 0.25, relax_s: 120 } } },
+      { preprocess: { background: { boxcar_s: null } }, factors: { window_s: 30, mode: 'auto' } },
       {
         seed: { from: 'r1' },
         scales: { flatten_sigma_per_d: 2 },
-        motion: { warmup_s: 7.5 },
-        discover: { event_half_life_s: 33.3 },
+        motion: { warmup_s: 7.5, template_tau_s: 20 },
+        factors: { window_s: 12.34 },
         time: { fps_override: 30 },
       },
     ];
@@ -559,17 +559,26 @@ describe('params migration', () => {
         3,
       ),
     ).toEqual({ scales: { flatten_sigma_um: 32 }, discover: { ring: { inner_um: 1.2 * 16 } } });
-    expect(migrateParams({ motion: { template_tau_s: 30, warmup_s: 5 } }, 4)).toEqual({
-      motion: { template_tau_frames: 600, warmup_frames: 100 },
-    });
-    expect(migrateParams({ discover: { event_half_life_s: 150 } }, 4)).toEqual({
-      discover: { event_half_life_frames: 3000 },
+    expect(
+      migrateParams(
+        {
+          preprocess: { warmup_s: 10, background: { boxcar_s: 0.25 } },
+          motion: { template_tau_s: 30, warmup_s: 5 },
+          factors: { window_s: 30 },
+        },
+        4,
+      ),
+    ).toEqual({
+      preprocess: { warmup_frames: 200, background: { boxcar_frames: 5 } },
+      motion: { template_tau_s: 30, warmup_frames: 100 },
+      factors: { window_frames: 600 },
     });
     expect(() => migrateParams({}, 6)).toThrow(/newer/);
     expect(() => wasmMigrateParams('{}', 6)).toThrow(/newer/);
     expect(() => migrateParams({ scales: 3 }, 1)).toThrow(/scales/);
     expect(() => migrateParams({ motion: 3 }, 4)).toThrow(/motion/);
-    expect(() => migrateParams({ discover: { event_half_life_s: 'x' } }, 4)).toThrow(/discover/);
+    expect(() => migrateParams({ preprocess: { background: 'x' } }, 4)).toThrow(/background/);
+    expect(() => migrateParams({ factors: { window_s: 'x' } }, 4)).toThrow(/factors/);
   });
 });
 
@@ -655,16 +664,16 @@ describe('createParamLayers', () => {
         loaded(
           JSON.stringify({
             format: 'calab-config',
-            params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_frames: 30 }, x: 1 },
+            params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 30 }, x: 1 },
           }),
           'v4.json',
         ),
       );
-      p.set('/motion/template_tau_frames', 40);
+      p.set('/motion/template_tau_s', 40);
       expect(p.value('/scales/cell_diameter_px')).toBe(16);
       expect(p.sources()).toEqual({
         '/scales/cell_diameter_px': 'file:v4.json',
-        '/motion/template_tau_frames': 'ui',
+        '/motion/template_tau_s': 'ui',
       });
       const saved = JSON.parse(p.saveText());
       expect(saved).toEqual({
@@ -672,10 +681,10 @@ describe('createParamLayers', () => {
         version: 1,
         app: 'cala',
         params_version: 5,
-        params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_frames: 40 }, x: 1 },
+        params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 40 }, x: 1 },
         sources: {
           '/scales/cell_diameter_px': 'file:v4.json',
-          '/motion/template_tau_frames': 'ui',
+          '/motion/template_tau_s': 'ui',
         },
       });
       // A saved file loads back to the same request.
@@ -729,32 +738,32 @@ describe('createParamLayers', () => {
       p.setBase([
         {
           tag: 'project',
-          layer: { scales: { cell_diameter_px: 16 }, motion: { template_tau_frames: 30 } },
+          layer: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 30 } },
         },
-        { tag: 'step', layer: { motion: { template_tau_frames: 35 } } },
+        { tag: 'step', layer: { motion: { template_tau_s: 35 } } },
         { tag: 'stream', layer: { motion: { max_shift_px: 9 }, lookback: { enabled: false } } },
       ]);
       // A bound setting follows the layers.
       expect(on).toBe(false);
       expect(p.sources()).toEqual({
         '/scales/cell_diameter_px': 'project',
-        '/motion/template_tau_frames': 'step',
+        '/motion/template_tau_s': 'step',
         '/motion/max_shift_px': 'stream',
         '/lookback/enabled': 'stream',
       });
       expect(p.requested()).toEqual({
         scales: { cell_diameter_px: 16 },
-        motion: { template_tau_frames: 35, max_shift_px: 9 },
+        motion: { template_tau_s: 35, max_shift_px: 9 },
         lookback: { enabled: false },
       });
       // A file and an edit go over them.
-      p.load(loaded('{"params": {"motion": {"template_tau_frames": 50}}}', 'f.json'));
+      p.load(loaded('{"params": {"motion": {"template_tau_s": 50}}}', 'f.json'));
       p.set('/scales/cell_diameter_px', 12);
-      expect(p.source('/motion/template_tau_frames')).toBe('file:f.json');
+      expect(p.source('/motion/template_tau_s')).toBe('file:f.json');
       expect(p.source('/scales/cell_diameter_px')).toBe('ui');
       expect(p.edits()).toEqual({
         scales: { cell_diameter_px: 12 },
-        motion: { template_tau_frames: 50 },
+        motion: { template_tau_s: 50 },
       });
       // Reset of a field the project sets: the default, pinned over it.
       p.reset('/scales/cell_diameter_px');
@@ -766,14 +775,14 @@ describe('createParamLayers', () => {
       expect(on).toBe(false);
       // Changed elsewhere in the app, a bound setting is not taken back by new layers.
       on = true;
-      p.setBase([{ tag: 'project', layer: { motion: { template_tau_frames: 30 } } }]);
+      p.setBase([{ tag: 'project', layer: { motion: { template_tau_s: 30 } } }]);
       expect(on).toBe(true);
       // Saved into a layer: the edits go, the bound setting stays as it is.
       p.set('/lookback/enabled', false);
       p.setBase([
         {
           tag: 'project',
-          layer: { motion: { template_tau_frames: 30 }, lookback: { enabled: false } },
+          layer: { motion: { template_tau_s: 30 }, lookback: { enabled: false } },
         },
       ]);
       p.dropEdits();
@@ -826,7 +835,7 @@ describe('a config from a past run', () => {
       '/time/fps': { value: 30.02, source: 'data' },
       '/scales/cell_diameter_px': { seed: 16, value: 12.4, source: 'data' },
       '/not/a/setting': { value: 1 },
-      '/motion/template_tau_frames': { value: 'x' },
+      '/motion/template_tau_s': { value: 'x' },
     },
   };
 

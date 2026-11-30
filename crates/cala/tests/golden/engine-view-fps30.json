@@ -7,14 +7,14 @@
     "um_per_px": 1.5999999999999999
   },
   "preprocess": {
-    "warmup_frames": 300,
+    "warmup_frames": 200,
     "flicker": "both",
     "lines": "both",
     "fov_rel_threshold": 0.15,
     "fov_fit_disk": false,
     "fov_margin_px": 0,
     "hot_pixel_k_sigma": 5.0,
-    "background_boxcar": 8,
+    "background_boxcar": 5,
     "background_relax_frames": 3600.0,
     "noise_eta": 0.0013333333190530539,
     "flatten_cell_diameter_px": 10.0,
@@ -22,7 +22,7 @@
   },
   "motion": {
     "max_shift": 15.0,
-    "template_tau": 400.0,
+    "template_tau": 600.0,
     "template_refresh": 20,
     "warmup_frames": 200,
     "stats_rate": 0.013333333656191826,
@@ -45,7 +45,7 @@
     "margin_px": 24,
     "frames_per_tile": 128,
     "reservoir_max_bytes": 1610612736,
-    "event_half_life_frames": 2000,
+    "event_half_life_frames": 3000,
     "accept_z": 5.0,
     "event_z": 4.0,
     "min_events": 2,
@@ -110,6 +110,6 @@
   },
   "factors": {
     "mode": "auto",
-    "window_frames": 900
+    "window_frames": 600
   }
 }

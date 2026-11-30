@@ -87,42 +87,51 @@ function v3ToV4(params: Params): Params {
 /** `max(1, round(s × 20))` frames, 0 stays 0: `resolve::frames(s, 20)`. */
 const framesAt20 = (s: number): number => (s === 0 ? 0 : Math.max(1, Math.round(s * 20)));
 
-/** The version 4 duration fields, by block, that version 5 counts in frames. */
-const V4_FRAME_FIELDS = [
-  [
-    'motion',
-    [
-      ['template_tau_s', 'template_tau_frames'],
-      ['template_refresh_s', 'template_refresh_frames'],
-      ['warmup_s', 'warmup_frames'],
-    ],
-  ],
-  ['discover', [['event_half_life_s', 'event_half_life_frames']]],
-] as const;
+/** The version 4 durations that version 5 counts in frames: block path, seconds key, frames key. */
+const V4_FRAME_FIELDS: readonly (readonly [readonly string[], string, string])[] = [
+  [['preprocess'], 'warmup_s', 'warmup_frames'],
+  [['preprocess', 'background'], 'boxcar_s', 'boxcar_frames'],
+  [['motion'], 'template_refresh_s', 'template_refresh_frames'],
+  [['motion'], 'warmup_s', 'warmup_frames'],
+  [['factors'], 'window_s', 'window_frames'],
+];
+
+/** `params` with the block at `path` replaced by `f` of a copy of it; unchanged when it is absent. */
+function withBlock(
+  params: Params,
+  path: readonly string[],
+  f: (b: Params, name: string) => Params,
+): Params {
+  const go = (obj: Params, i: number, parent: string): Params => {
+    const key = path[i];
+    const b = obj[key];
+    if (b === undefined) return obj;
+    const name = parent === '' ? key : `${parent}.${key}`;
+    if (!isObject(b)) throw new Error(`${name} must be an object`);
+    return { ...obj, [key]: i + 1 === path.length ? f({ ...b }, name) : go(b, i + 1, name) };
+  };
+  return go(params, 0, '');
+}
 
 /**
- * Version 5 counts the motion template's time constant, refresh and warm-up and the event-slot
- * half-life in frames, and every other duration at the recording's frame rate. Version 4 stored
- * these four in seconds but converted them, like every duration, at a fixed 20 fps whatever the
- * recording's rate, so `max(1, round(s × 20))` frames is what a version 4 run used.
+ * Version 5 counts sample counts, compute blocks and per-frame sensor effects in frames: the
+ * calibration, the background boxcar, the motion template's refresh and warm-up and the factor
+ * window. Every other duration stays in seconds and converts at the recording's frame rate.
+ * Version 4 converted all of them at a fixed 20 fps whatever the recording's rate, so
+ * `max(1, round(s × 20))` frames is what a version 4 run used for these.
  */
 function v4ToV5(params: Params): Params {
   let out = params;
-  for (const [block, renames] of V4_FRAME_FIELDS) {
-    const b = params[block];
-    if (b === undefined) continue;
-    if (!isObject(b)) throw new Error(`${block} must be an object`);
-    const next: Params = { ...b };
-    for (const [old, now] of renames) {
-      if (!(old in next)) continue;
-      const s = next[old];
-      delete next[old];
-      if (s === null) continue;
-      if (typeof s !== 'number') throw new Error(`${block}.${old} must be a number`);
-      next[now] = framesAt20(s);
-    }
-    out = { ...out, [block]: next };
-  }
+  for (const [path, old, now] of V4_FRAME_FIELDS)
+    out = withBlock(out, path, (b, name) => {
+      if (!(old in b)) return b;
+      const s = b[old];
+      delete b[old];
+      if (s === null) return b;
+      if (typeof s !== 'number') throw new Error(`${name}.${old} must be a number`);
+      b[now] = framesAt20(s);
+      return b;
+    });
   return out;
 }
 

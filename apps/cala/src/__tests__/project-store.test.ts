@@ -610,7 +610,7 @@ describe('settings layers', () => {
     const proj = store.project()!;
     const withLayers: ProjectFile = {
       ...proj,
-      defaults: { cala: { params_version: 1, params: { motion: { template_tau_frames: 30 } } } },
+      defaults: { cala: { params_version: 1, params: { motion: { template_tau_s: 30 } } } },
       sessions: proj.sessions.map((s, i) =>
         i === 2
           ? {
@@ -629,11 +629,11 @@ describe('settings layers', () => {
     };
     const step = withLayers.plan.steps[0];
     expect(baseLayers(withLayers, step, [ids[0]])).toEqual([
-      { tag: 'project', layer: { motion: { template_tau_frames: 30 } } },
+      { tag: 'project', layer: { motion: { template_tau_s: 30 } } },
       { tag: 'step', layer: { motion: { max_shift_px: 9 } } },
     ]);
     expect(baseLayers(withLayers, step, [ids[2]])).toEqual([
-      { tag: 'project', layer: { motion: { template_tau_frames: 30 } } },
+      { tag: 'project', layer: { motion: { template_tau_s: 30 } } },
       { tag: 'step', layer: { motion: { max_shift_px: 9 } } },
       { tag: 'stream', layer: { scales: { cell_diameter_px: 14 } } },
     ]);
@@ -678,30 +678,30 @@ describe('settings layers', () => {
     expect(store.layersFor()).toEqual({ step: 'a', refs: ['.'] });
     expect(bases.at(-1)).toEqual([]);
     expect(await store.saveParams('project', { scales: { cell_diameter_px: 16 } })).toBe(true);
-    expect(await store.saveParams('stream', { motion: { template_tau_frames: 40 } })).toBe(true);
+    expect(await store.saveParams('stream', { motion: { template_tau_s: 40 } })).toBe(true);
     const saved = savedProject(root);
     expect(saved.defaults.cala).toEqual({
       params_version: 5,
       params: { scales: { cell_diameter_px: 16 } },
     });
     expect(saved.sessions[0].streams[0].overrides).toEqual({
-      cala: { motion: { template_tau_frames: 40 } },
+      cala: { motion: { template_tau_s: 40 } },
     });
     expect(bases.at(-1)).toEqual([
       { tag: 'project', layer: { scales: { cell_diameter_px: 16 } } },
-      { tag: 'stream', layer: { motion: { template_tau_frames: 40 } } },
+      { tag: 'stream', layer: { motion: { template_tau_s: 40 } } },
     ]);
     // A value saved as a project default leaves the stream's override (the override is gone).
-    await store.saveParams('project', { motion: { template_tau_frames: 50 } });
+    await store.saveParams('project', { motion: { template_tau_s: 50 } });
     expect(savedProject(root).sessions[0].streams[0].overrides).toBeUndefined();
     expect(bases.at(-1)!.map((l) => l.tag)).toEqual(['project']);
     // Hand-written defaults keep their keys this cala does not know; unreadable ones are not
     // written over.
     const keep = store.project()!;
-    expect(await store.saveParams('project', { motion: { template_tau_frames: 60 } })).toBe(true);
+    expect(await store.saveParams('project', { motion: { template_tau_s: 60 } })).toBe(true);
     expect(savedProject(root).defaults.cala.params).toEqual({
       scales: { cell_diameter_px: 16 },
-      motion: { template_tau_frames: 60 },
+      motion: { template_tau_s: 60 },
     });
     expect(keep.project.id).toBe(store.project()!.project.id);
     // Close: no layers.
