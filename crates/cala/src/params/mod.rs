@@ -1461,6 +1461,12 @@ pub struct OnFactors {
         extend("x-unit" = "d", "x-level" = "internal")
     )]
     pub guard_min_sep_d: Option<f64>,
+    /// How a Final settle on factors feeds the slow loop.
+    #[schemars(
+        title = "Settle engine on factors",
+        extend("x-unit" = "none", "x-level" = "internal")
+    )]
+    pub engine: SettleEngine,
 }
 
 impl Default for OnFactors {
@@ -1468,8 +1474,24 @@ impl Default for OnFactors {
         OnFactors {
             cluster_update: ClusterUpdate::Refine,
             guard_min_sep_d: None,
+            engine: SettleEngine::Frame,
         }
     }
+}
+
+/// How a Final settle on factors feeds the slow loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SettleEngine {
+    /// Frame by frame: each frame rebuilt and solved, through the slow
+    /// loop's ordinary per-frame input.
+    #[schemars(title = "Frame")]
+    Frame,
+    /// One factor window at a time: its traces solved together, and the
+    /// footprint statistics and cluster stores fed from the factors
+    /// without rebuilding a frame; the slow loop refines between windows.
+    #[schemars(title = "Window")]
+    Window,
 }
 
 // ---- trace ----

@@ -14,6 +14,7 @@ import type {
 } from '../workers/slow-types.ts';
 import { fakeLib, INIT, stubSlowLoop } from './slow-fixtures.ts';
 import { DEFAULT_RUN } from './params-fixtures.ts';
+import { factorWindows, WINDOW_PARAMS } from './settle-fixtures.ts';
 
 function frames(start: number, count = 2): Extract<FastToSlow, { type: 'frames' }> {
   return {
@@ -613,6 +614,56 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
     expect(reqs.length).toBeGreaterThan(1);
     for (const q of reqs) expect([q.final, q.hold]).toEqual([undefined, undefined]);
     expect(t.toLb.some((m) => m.type === 'solve' || m.type === 'drop')).toBe(false);
+  });
+
+  it('with the window engine it asks for whole windows of the factors named in `factors`', () => {
+    const t = setup(0);
+    t.r.handle({ ...FINIT, params: WINDOW_PARAMS });
+    t.r.handle(frames(0, 20));
+    t.r.handle(frames(20, 20));
+    t.r.handle({ type: 'end', session: 1 });
+    const observed: number[][] = [];
+    (t.loop.observeWindow as ReturnType<typeof vi.fn>).mockImplementation(
+      (f: Uint8Array, v: number, tr: Float32Array) => {
+        observed.push([f[0], v, tr.length]);
+        return tr.length;
+      },
+    );
+    t.r.factors({
+      ...ready(40),
+      source: { folder: 'f', windows: factorWindows(40, 16), width: 2, height: 1 },
+    });
+    // One window out at a time, answered with its traces; the next goes out after the publish.
+    for (let k = 0; k < 10; k++) {
+      const w = t.toLb.filter((m) => m.type === 'window').at(-1);
+      if (!w || w.type !== 'window' || observed.length > w.window.index) break;
+      const lib = t.toLb.filter((m) => m.type === 'library').at(-1)!;
+      t.r.handleLookback({
+        type: 'window',
+        session: 1,
+        id: w.id,
+        version: lib.type === 'library' ? lib.version : 0,
+        start: w.window.start,
+        count: w.window.frames,
+        cells: 1,
+        factors: Uint8Array.of(w.window.index),
+        traces: new Float32Array(w.window.frames),
+      });
+    }
+    expect(requests(t)).toHaveLength(0);
+    expect(observed.map(([i, , n]) => [i, n])).toEqual([
+      [0, 16],
+      [1, 16],
+      [2, 8],
+    ]);
+    expect(finals(t)).toHaveLength(1);
+    expect(statuses(t).at(-1)!.lookback!.settle).toMatchObject({
+      fed: 40,
+      total: 40,
+      engine: 'window',
+      source: 'factors',
+      done: true,
+    });
   });
 
   it("factors that cannot be read end the wait with Discover's library as the final one", () => {

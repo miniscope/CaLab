@@ -194,7 +194,8 @@
         },
         "on_factors": {
           "cluster_update": "refine",
-          "guard_min_sep_d": null
+          "guard_min_sep_d": null,
+          "engine": "frame"
         }
       }
     },
@@ -1794,7 +1795,8 @@
           "description": "The slow-loop options of a Final settle on factors.",
           "default": {
             "cluster_update": "refine",
-            "guard_min_sep_d": null
+            "guard_min_sep_d": null,
+            "engine": "frame"
           }
         }
       },
@@ -1898,9 +1900,36 @@
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
+        },
+        "engine": {
+          "$ref": "#/$defs/SettleEngine",
+          "title": "Settle engine on factors",
+          "description": "How a Final settle on factors feeds the slow loop.",
+          "default": "frame",
+          "x-unit": "none",
+          "x-level": "internal",
+          "x-scope": "run",
+          "x-affects": "results"
         }
       },
       "description": "The slow-loop options of a Final settle on factors."
+    },
+    "SettleEngine": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "frame",
+          "title": "Frame",
+          "description": "Frame by frame: each frame rebuilt and solved, through the slow loop's ordinary per-frame input."
+        },
+        {
+          "type": "string",
+          "const": "window",
+          "title": "Window",
+          "description": "One factor window at a time: its traces solved together, and the footprint statistics and cluster stores fed from the factors without rebuilding a frame; the slow loop refines between windows."
+        }
+      ],
+      "description": "How a Final settle on factors feeds the slow loop."
     },
     "Trace": {
       "type": "object",

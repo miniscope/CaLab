@@ -779,7 +779,16 @@ export interface OnFactors {
    * Unit: d.
    */
   guard_min_sep_d: number | null;
+  /**
+   * How a Final settle on factors feeds the slow loop.
+   */
+  engine: SettleEngine;
 }
+
+/**
+ * How a Final settle on factors feeds the slow loop.
+ */
+export type SettleEngine = 'frame' | 'window';
 
 /**
  * The per-frame trace solve.

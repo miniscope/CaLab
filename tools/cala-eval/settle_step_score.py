@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import re
 import sys
 from pathlib import Path
@@ -33,8 +34,10 @@ import demix_metrics as M
 import factors_default_score as F
 import settle_size as S
 
-# The scored arms (the rule as amended before scoring: results/2026-11-30-settle-step.md).
-ARMS = ["b16-full", "b600-full", "b600-frozen", "b600-stats"]
+# The scored arms (the rule as amended before scoring: results/2026-11-30-settle-step.md); `ARMS` in the
+# environment overrides them, as in `settle_step.sh` (results/2026-11-30-settle-window.md: `b16-full b600-stats
+# window`).
+ARMS = os.environ.get("ARMS", "b16-full b600-full b600-frozen b600-stats").split()
 # (key, label, margin, sign): sign +1 when larger is better.
 GATES = [
     ("recall", "S1 recall", 0.01, +1),
@@ -184,10 +187,11 @@ SETTLE = re.compile(
     r"settle: (\d+) frames in ([\d.]+) s \((\d+) frames/s\), (\d+) visits, (\d+) refines, (\d+) publishes, work ([\d.e+]+)"
 )
 SOURCE = re.compile(r"settle source: (.*)")
+ENGINE = re.compile(r"settle engine: (.*)")
 
 
 def cmd_cost(a) -> int:
-    print("| run | arm | frames | settle wall s | frames/s | visits / frame | refines / frame | publishes | work / frame | source |")  # fmt: skip
+    print("| run | arm | frames | settle wall s | frames/s | visits / frame | refines / frame | publishes | work / frame | source; engine |")  # fmt: skip
     print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
     for run in a.runs:
         run = Path(run)
@@ -196,7 +200,7 @@ def cmd_cost(a) -> int:
             if not log.exists():
                 continue
             txt = log.read_text()
-            m, src = SETTLE.search(txt), SOURCE.search(txt)
+            m, src, eng = SETTLE.search(txt), SOURCE.search(txt), ENGINE.search(txt)
             if not m:
                 continue
             fr, wall, fps, vis, ref, pub, work = m.groups()
@@ -204,7 +208,7 @@ def cmd_cost(a) -> int:
             label = f"{run.parent.name}/{run.name}" if run.parent.parent.name == "real" else run.name
             print(
                 f"| {label} | {arm} | {fr} | {float(wall):.1f} | {fps} | {int(vis) / fr:.3f} | {int(ref) / fr:.3f} | "
-                f"{pub} | {float(work) / fr:.3e} | {src.group(1) if src else '-'} |"
+                f"{pub} | {float(work) / fr:.3e} | {src.group(1) if src else '-'}; {eng.group(1) if eng else 'frame'} |"
             )
     return 0
 

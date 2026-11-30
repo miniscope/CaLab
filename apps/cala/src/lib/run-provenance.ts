@@ -26,6 +26,7 @@
 import type { RunParams } from './run-params.ts';
 import type { VisitRateSummary } from './visit-rate.ts';
 import type { SettleVisits } from '../workers/lookback-types.ts';
+import type { SettleEngine } from '../params/cala-params.d.ts';
 import { FINAL_SETTLE_LEVELS, type FinalSettleLevel } from './settle.ts';
 import type { GovernorStatus } from './settle-governor.ts';
 import type { StageRun } from './run-stages.ts';
@@ -488,6 +489,8 @@ export interface SettleSummary {
   source?: 'factors' | 'file' | null;
   /** Look-back workers that served it (absent: not reported). */
   workers?: number;
+  /** How it fed the slow loop: frame by frame, or one factor window at a time (absent: not reported). */
+  engine?: SettleEngine;
   /** Its tile visits on the visit workers (`SettleVisits`; absent without visit workers). */
   visits?: SettleVisits;
 }
@@ -753,6 +756,7 @@ export function buildRunRecord(i: RunRecordInput): Record<string, unknown> {
             done: i.settle.done,
             source: i.settle.source ?? null,
             lookback_workers: i.settle.workers ?? null,
+            engine: i.settle.engine ?? null,
             // Visits per settle frame: the rate (0: none, visits whenever a worker is free) and what the pass made.
             visit_rate: i.settle.visits?.rate ?? null,
             visits: i.settle.visits ? settleVisitsRecord(i.settle.visits, i.settle.fed) : null,
@@ -842,6 +846,7 @@ export interface RunRecordSources {
         done: boolean;
         source?: 'factors' | 'file';
         workers?: number;
+        engine?: SettleEngine;
         visits?: SettleVisits;
       };
       settling?: boolean;
@@ -1097,6 +1102,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
           done: settle.done,
           source: settle.source ?? null,
           ...(settle.workers !== undefined ? { workers: settle.workers } : {}),
+          ...(settle.engine !== undefined ? { engine: settle.engine } : {}),
           ...(settle.visits ? { visits: settle.visits } : {}),
         }
       : null,

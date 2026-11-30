@@ -12,6 +12,7 @@ import type {
   ClusterUpdate,
   FinalSettleLevel,
   Flicker,
+  SettleEngine,
   VisitMode,
 } from '../params/cala-params.d.ts';
 import { schemaDefaults } from '../params/schema.ts';
@@ -232,7 +233,8 @@ export interface EngineView {
   };
   visit: { auto: boolean; target: number };
   lookback: { enabled: boolean; rate: number; max_frames: number };
-  settle: { final_max_frames: number };
+  /** `on_factors_engine`: how a Final settle on factors feeds the slow loop (`settle.on_factors.engine`). */
+  settle: { final_max_frames: number; on_factors_engine: SettleEngine };
   qc: { enabled: boolean; min_snr: number; pair_r: number; motion_r2_flag: number };
   factors: { window_frames: number };
 }

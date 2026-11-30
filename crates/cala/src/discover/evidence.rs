@@ -120,9 +120,6 @@ impl SlowLoop {
         let w = self.stats_w;
         let ring = matches!(lib.background_model(), BackgroundModel::Ring { .. })
             && traces.background.len() == lib.len();
-        let margin = self.cfg.stats_margin_cells * self.cfg.cell_diameter_px;
-        let (width, height) = (self.dims.width, self.dims.height);
-        let version = lib.version();
         // A frame for every cell also goes into the shared field (after the
         // cells, so each cell sees the field before this frame).
         let field = self.lb_only.is_none();
@@ -132,36 +129,8 @@ impl SlowLoop {
             if self.lb_only.as_ref().is_some_and(|o| !o.contains(&id)) {
                 continue;
             }
-            let (center, radius) = lib.support(slot);
-            let want = radius + margin;
-            let st = self.fpstats.entry(id).or_insert_with(|| {
-                FpStats::new(
-                    center,
-                    want,
-                    width,
-                    height,
-                    &self.fov,
-                    parity_block(self.cfg.cell_diameter_px),
-                )
-            });
-            // The disk also shrinks with the support (one margin of slack),
-            // and pixels new to a moved disk start at the current model
-            // rather than at zero.
-            let mut old_pix = None;
-            if !st.covers(center, radius) || st.radius > radius + 2.0 * margin {
-                let moved = st
-                    .plain(&self.stats_p)
-                    .moved(center, want, width, height, &self.fov);
-                let old = std::mem::replace(st, moved);
-                old_pix = Some(old.pix);
-            }
-            if st.version != version || old_pix.is_some() {
-                st.set_col(column_on(lib, slot, &st.pix));
-                st.version = version;
-            }
-            if let Some(old) = &old_pix {
-                st.seed_new(&self.stats_p, old);
-            }
+            self.prep_fpstats(lib, slot);
+            let st = self.fpstats.get_mut(&id).expect("prepared");
             let c = traces.traces[slot];
             let level = if ring { traces.background[slot] } else { 0.0 };
             // A disk with a missing sample (non-finite `y`) takes the plain
@@ -220,6 +189,40 @@ impl SlowLoop {
         self.work += work;
         self.stats.work_stats += work;
         (per_cell_ms, clusters_ms)
+    }
+
+    /// The statistics of the cell in `slot` of `lib`, ready for a push under
+    /// `lib`: created on a disk around its support, moved when the support
+    /// leaves the disk or shrinks by more than a margin (pixels new to the
+    /// disk start at the current model rather than at zero), and the
+    /// column set for the library's version.
+    pub(super) fn prep_fpstats(&mut self, lib: &Library, slot: usize) -> &mut FpStats {
+        let margin = self.cfg.stats_margin_cells * self.cfg.cell_diameter_px;
+        let (width, height) = (self.dims.width, self.dims.height);
+        let version = lib.version();
+        let id = lib.ids()[slot];
+        let (center, radius) = lib.support(slot);
+        let want = radius + margin;
+        let blk = parity_block(self.cfg.cell_diameter_px);
+        let (fov, stats_p) = (&self.fov, &self.stats_p);
+        let st = self
+            .fpstats
+            .entry(id)
+            .or_insert_with(|| FpStats::new(center, want, width, height, fov, blk));
+        let mut old_pix = None;
+        if !st.covers(center, radius) || st.radius > radius + 2.0 * margin {
+            let moved = st.plain(stats_p).moved(center, want, width, height, fov);
+            let old = std::mem::replace(st, moved);
+            old_pix = Some(old.pix);
+        }
+        if st.version != version || old_pix.is_some() {
+            st.set_col(column_on(lib, slot, &st.pix));
+            st.version = version;
+        }
+        if let Some(old) = &old_pix {
+            st.seed_new(stats_p, old);
+        }
+        st
     }
 
     /// Cell `id`'s running statistics with plain sums (what every reader of

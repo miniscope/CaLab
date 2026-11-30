@@ -505,6 +505,71 @@ impl JsSlowLoop {
         Ok(fit)
     }
 
+    /// The Final settle's window engine (`settle.on_factors.engine`
+    /// `window`): one factor window of past frames, `factors` its file
+    /// bytes, solved with published library `version`: `traces` frame-major
+    /// (`frames x cells`) and `background` the ring levels the same way
+    /// (absent without a ring). Each frame keeps the held-out side
+    /// Discover's `observe` gave its stream index (`window start + t`); the
+    /// statistics and cluster stores take the fitting frames, the slow
+    /// loop's clocks do not move (`SlowLoop::observe_window`). Returns the
+    /// fitting frames taken; 0 when the version is no longer held.
+    #[wasm_bindgen(js_name = observeWindow)]
+    pub fn observe_window(
+        &mut self,
+        factors: &[u8],
+        version: f64,
+        traces: &[f32],
+        background: Option<Vec<f32>>,
+    ) -> Result<u32, JsError> {
+        const F: &str = "observeWindow";
+        let Some(lib) = self.lib(version) else {
+            self.lb.dropped += 1;
+            return Ok(0);
+        };
+        let wf = crate::compress::WindowFactors::from_bytes(factors)
+            .ok_or_else(|| js_err(F, "not a factor file"))?;
+        let (n, frames) = (lib.len(), wf.frames);
+        if traces.len() != n * frames {
+            return Err(js_err(
+                F,
+                format!("{} traces for {frames} frames of {n} cells", traces.len()),
+            ));
+        }
+        let nb = lib.background_len();
+        if let Some(bg) = &background {
+            if bg.len() != nb * frames {
+                return Err(js_err(
+                    F,
+                    format!("{} levels for {frames} frames of {nb}", bg.len()),
+                ));
+            }
+        }
+        let mut tr = crate::compress::moments::WindowTraces::new(n, frames);
+        let mut ft = crate::trace::FrameTraces {
+            library_version: lib.version(),
+            ..crate::trace::FrameTraces::default()
+        };
+        let mut held = Vec::with_capacity(frames);
+        for t in 0..frames {
+            ft.traces.clear();
+            ft.traces.extend_from_slice(&traces[t * n..(t + 1) * n]);
+            ft.background.clear();
+            if let Some(bg) = &background {
+                ft.background.extend_from_slice(&bg[t * nb..(t + 1) * nb]);
+            }
+            tr.set(t, &ft).map_err(|e| js_err(F, e))?;
+            held.push(self.held.held_out(wf.start + t as u64, &self.inner));
+        }
+        let step = self
+            .inner
+            .observe_window(&lib, &wf, &tr, &held)
+            .map_err(|e| js_err(F, e))?;
+        self.lb.pushed += step.fitting;
+        self.lb.held_out += step.held_out;
+        Ok(step.fitting as u32)
+    }
+
     // ---- concurrent settle (settling while Discover runs) ---------------
     //
     // qc_eval's `--csettle S` with visit workers: while Discover runs, a

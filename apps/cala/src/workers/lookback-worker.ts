@@ -93,7 +93,8 @@ const service = new LookbackService({
   },
   postSlow(msg: LookbackToSlow, transfer: Transferable[]) {
     // When the answer left (epoch ms): the slow worker's `?debug` relay timing reads it.
-    if (msg.type === 'frames') msg.postedAt = performance.timeOrigin + performance.now();
+    if (msg.type === 'frames' || msg.type === 'window')
+      msg.postedAt = performance.timeOrigin + performance.now();
     slow?.postMessage(msg, transfer);
   },
   postMain: (msg) => workerScope.postMessage(msg),

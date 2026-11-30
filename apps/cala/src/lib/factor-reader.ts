@@ -4,7 +4,8 @@
  * from the factor windows Discover wrote (`rebuildFrames`) and solved with
  * the newest published library, as `LookbackReader` does for a recording.
  * It reads only windows the compress worker reported done, whole, through
- * `FactorFiles` (no lock, no create, list or removal).
+ * `FactorFiles` (no lock, no create, list or removal). The Final settle's
+ * window engine asks for whole windows instead (`serveWindow`).
  */
 import { factorName } from './compress-runner.ts';
 import { rebuildFrames, type FactorWindowLike } from './factor-frames.ts';
@@ -21,7 +22,26 @@ export interface FrameServer {
     out: Float32Array,
     skip?: ArrayLike<number>,
   ): Promise<LookbackSolved>;
+  /** A whole factor window (the Final settle's window engine); absent: the server has no factors. */
+  serveWindow?(window: CompressedWindow): Promise<WindowSolved>;
   dispose(): void;
+}
+
+/** A factor window solved whole (`FrameServer.serveWindow`). */
+export interface WindowSolved {
+  /** Library version the traces were solved with (0: none yet, nothing solved). */
+  version: number;
+  /** Stream index of the window's first frame, and its frames. */
+  start: number;
+  count: number;
+  cells: number;
+  /** The window's factor file, a buffer of its own (the reader keeps no reference). */
+  factors: Uint8Array;
+  /** `count * cells`, frame-major. */
+  traces: Float32Array;
+  /** The background coefficients, frame-major (absent: no cells or nothing solved). */
+  background?: Float32Array;
+  timing: LookbackTiming;
 }
 
 /** A trace solver on one library (the WASM `TraceEngine`, or a fake). */
@@ -116,6 +136,69 @@ export class FactorReader implements FrameServer {
     };
   }
 
+  /**
+   * Every frame of `window` (one of the run's compressed windows), rebuilt and solved with the
+   * newest library in hand, one frame per solve (each frame's background is the solve's own).
+   * Reads the file afresh, outside the frame cache, and returns its bytes with the traces.
+   */
+  async serveWindow(window: CompressedWindow): Promise<WindowSolved> {
+    const t0 = performance.now();
+    const w = this.windows.find((x) => x.index === window.index);
+    if (!w || w.start !== window.start || w.frames !== window.frames)
+      throw new Error(
+        `factors: window ${window.index} (${window.start}+${window.frames}) is not a compressed window`,
+      );
+    this.applyLibrary();
+    const factors = await this.readWindow(w);
+    this.reads++;
+    const readMs = performance.now() - t0;
+    if (this.disposed) throw new Error('look-back stopped');
+    const win = this.deps.open(factors);
+    try {
+      if (win.start !== w.start || win.frames !== w.frames)
+        throw new Error(
+          `factors: ${factorName(w.index)} holds frames ${win.start}+${win.frames}, the compressor listed ${w.start}+${w.frames}`,
+        );
+      const never = win.neverValid?.() ?? null;
+      const cells = this.solver?.cells ?? 0;
+      const traces = new Float32Array(w.frames * cells);
+      let background: Float32Array | undefined;
+      const y = new Float32Array(this.px);
+      let preprocessMs = 0;
+      let solveMs = 0;
+      for (let t = 0; t < w.frames; t++) {
+        const p0 = performance.now();
+        rebuildFrames(win, never, t, 1, y);
+        preprocessMs += performance.now() - p0;
+        if (!this.solver || cells === 0) continue;
+        const s0 = performance.now();
+        traces.set(this.solver.processFrames(y, 1), t * cells);
+        const bg = this.solver.lastBackground();
+        background ??= new Float32Array(w.frames * bg.length);
+        background.set(bg, t * bg.length);
+        solveMs += performance.now() - s0;
+      }
+      return {
+        version: this.solver ? this.version : 0,
+        start: w.start,
+        count: w.frames,
+        cells,
+        factors,
+        traces,
+        ...(background ? { background } : {}),
+        timing: {
+          readMs,
+          preprocessMs,
+          solveMs,
+          otherMs: Math.max(0, performance.now() - t0 - readMs - preprocessMs - solveMs),
+          waitMs: 0,
+        },
+      };
+    } finally {
+      win.free();
+    }
+  }
+
   dispose(): void {
     this.disposed = true;
     for (const c of this.cache.splice(0)) c.win.free();
@@ -133,6 +216,11 @@ export class FactorReader implements FrameServer {
     this.version = p.version;
   }
 
+  /** Window `w`'s factor file. */
+  private readWindow(w: CompressedWindow): Promise<Uint8Array> {
+    return this.files.read(factorName(w.index));
+  }
+
   private async window(frame: number): Promise<Cached> {
     if (this.disposed) throw new Error('look-back stopped');
     const hit = this.cache.find((c) => frame >= c.start && frame < c.start + c.frames);
@@ -140,7 +228,7 @@ export class FactorReader implements FrameServer {
     const w = this.windows.find((x) => frame >= x.start && frame < x.start + x.frames);
     if (!w) throw new Error(`factors: frame ${frame} is in no compressed window`);
     const name = factorName(w.index);
-    const win = this.deps.open(await this.files.read(name));
+    const win = this.deps.open(await this.readWindow(w));
     if (win.start !== w.start || win.frames !== w.frames) {
       win.free();
       throw new Error(
