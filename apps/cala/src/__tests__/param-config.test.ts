@@ -34,8 +34,7 @@ import {
 } from '../params/presets.ts';
 import { schemaDefaults } from '../params/schema.ts';
 import { migrateParams as wasmMigrateParams } from '../lib/cala-wasm.ts';
-import { resolveRunParams } from '../lib/params-handle.ts';
-import { errMsg } from '../lib/errors.ts';
+import { ParamsRefusedError, resolveRunParams } from '../lib/params-handle.ts';
 import { runParams, runParamsLayer, type ParamsLayer } from '../lib/run-params.ts';
 import { extractAfterDiscover, setExtractAfterDiscover } from '../lib/run-stages.ts';
 import { SET_AT_START } from '../lib/sheet-fields.ts';
@@ -143,8 +142,8 @@ describe('readConfig', () => {
     expect(msg('{"format": "cala-run"}')).toMatch(/not a config file/);
     expect(msg('{"format": "calab-config", "app": "cadecon"}')).toMatch(/cadecon/);
     expect(msg('{"format": "calab-config", "version": 2}')).toMatch(/newer/);
-    expect(msg('{"format": "calab-config", "params_version": 5, "params": {}}')).toMatch(
-      /version 5/,
+    expect(msg('{"format": "calab-config", "params_version": 6, "params": {}}')).toMatch(
+      /version 6/,
     );
     expect(msg('{"hello": 1}')).toMatch(/No cala settings/);
     expect(msg('not json')).toMatch(/Not JSON/);
@@ -536,9 +535,21 @@ describe('params migration', () => {
         scales: { cell_body_diameter_um: 12, footprint_spread: 1.5, flatten_sigma_per_d: 2 },
         discover: { ring: { outer_per_d: 2 }, tile_px: 64 },
       },
+      { motion: { template_tau_s: 20, template_refresh_s: 1, warmup_s: 10, max_shift_px: 9 } },
+      { motion: { template_tau_s: 0, template_refresh_s: 0.01, warmup_s: null } },
+      { preprocess: { warmup_s: 10 }, motion: { template_tau_s: 13.37 } },
+      { preprocess: { warmup_s: 0.5, background: { boxcar_s: 0.25, relax_s: 120 } } },
+      { preprocess: { background: { boxcar_s: null } }, factors: { window_s: 30, mode: 'auto' } },
+      {
+        seed: { from: 'r1' },
+        scales: { flatten_sigma_per_d: 2 },
+        motion: { warmup_s: 7.5, template_tau_s: 20 },
+        factors: { window_s: 12.34 },
+        time: { fps_override: 30 },
+      },
     ];
     for (const c of cases)
-      for (const v of [1, 2, 3])
+      for (const v of [1, 2, 3, 4])
         expect(migrateParams(c, v)).toEqual(JSON.parse(wasmMigrateParams(JSON.stringify(c), v)));
     expect(migrateParams({ seed: { from: 'r1' } }, 2)).toEqual({ seed: { from: { run: 'r1' } } });
     expect(
@@ -547,9 +558,26 @@ describe('params migration', () => {
         3,
       ),
     ).toEqual({ scales: { flatten_sigma_um: 32 }, discover: { ring: { inner_um: 1.2 * 16 } } });
-    expect(() => migrateParams({}, 5)).toThrow(/newer/);
-    expect(() => wasmMigrateParams('{}', 5)).toThrow(/newer/);
+    expect(
+      migrateParams(
+        {
+          preprocess: { warmup_s: 10, background: { boxcar_s: 0.25 } },
+          motion: { template_tau_s: 30, warmup_s: 5 },
+          factors: { window_s: 30 },
+        },
+        4,
+      ),
+    ).toEqual({
+      preprocess: { warmup_frames: 200, background: { boxcar_frames: 5 } },
+      motion: { template_tau_s: 30, warmup_frames: 100 },
+      factors: { window_frames: 600 },
+    });
+    expect(() => migrateParams({}, 6)).toThrow(/newer/);
+    expect(() => wasmMigrateParams('{}', 6)).toThrow(/newer/);
     expect(() => migrateParams({ scales: 3 }, 1)).toThrow(/scales/);
+    expect(() => migrateParams({ motion: 3 }, 4)).toThrow(/motion/);
+    expect(() => migrateParams({ preprocess: { background: 'x' } }, 4)).toThrow(/background/);
+    expect(() => migrateParams({ factors: { window_s: 'x' } }, 4)).toThrow(/factors/);
   });
 });
 
@@ -560,7 +588,8 @@ describe('params ranges', () => {
       resolveRunParams(layer, { fps: 20, width: 600, height: 600 });
       return null;
     } catch (e) {
-      const [first] = JSON.parse(errMsg(e)) as { pointer: string; message: string }[];
+      if (!(e instanceof ParamsRefusedError)) throw e;
+      const [first] = e.refusals;
       return [first.pointer, first.message];
     }
   };
@@ -651,9 +680,12 @@ describe('createParamLayers', () => {
         format: 'calab-config',
         version: 1,
         app: 'cala',
-        params_version: 4,
+        params_version: 5,
         params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 40 }, x: 1 },
-        sources: { '/scales/cell_diameter_px': 'file:v4.json', '/motion/template_tau_s': 'ui' },
+        sources: {
+          '/scales/cell_diameter_px': 'file:v4.json',
+          '/motion/template_tau_s': 'ui',
+        },
       });
       // A saved file loads back to the same request.
       const again = createParamLayers();
@@ -748,7 +780,10 @@ describe('createParamLayers', () => {
       // Saved into a layer: the edits go, the bound setting stays as it is.
       p.set('/lookback/enabled', false);
       p.setBase([
-        { tag: 'project', layer: { motion: { template_tau_s: 30 }, lookback: { enabled: false } } },
+        {
+          tag: 'project',
+          layer: { motion: { template_tau_s: 30 }, lookback: { enabled: false } },
+        },
       ]);
       p.dropEdits();
       expect(on).toBe(false);
@@ -901,7 +936,8 @@ describe('layerIssue', () => {
       resolveRunParams(p.requested() as ParamsLayer, { fps: 30, width: 608, height: 608 });
       return [];
     } catch (e) {
-      return (JSON.parse(errMsg(e)) as { pointer: string }[]).map((x) => x.pointer);
+      if (!(e instanceof ParamsRefusedError)) throw e;
+      return e.refusals.map((x) => x.pointer);
     }
   };
 

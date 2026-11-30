@@ -593,7 +593,7 @@ fn render(spots: &[(f32, f32, f32)], side: usize, oy: f32, ox: f32) -> Vec<f32> 
 fn align_searches_the_runs_session_range() {
     let side = 256usize;
     let ctx = Context {
-        fps: 20.0,
+        fps: Some(20.0),
         frame: [752, 480],
     };
     let mut v3 = CalaParams::default();

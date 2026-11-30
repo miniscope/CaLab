@@ -21,7 +21,7 @@ export const SHEET_OMITS: Record<string, string> = {
   '/qc/enabled': "the page's QC switch",
   '/factors/mode': 'the factor run plan (`?factors`)',
   '/discover/merge/guard_min_sep_d': 'follows Look-back',
-  '/time/fps_override': "the app's clocks read the recording's frame rate",
+  '/time/fps_override': "its field beside the Data card's Frame rate tile (`FpsOverrideField`)",
   '/motion/nonrigid/': "the app's motion correction is rigid",
 };
 

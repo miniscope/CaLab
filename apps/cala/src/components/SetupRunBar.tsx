@@ -38,10 +38,15 @@ export interface SetupRunBarProps {
 
 const HOLD_ID = 'setup-run-hold';
 
-/** Scroll to the settings field at `pointer` (opening Advanced if it is in it) and focus it. */
+/**
+ * Scroll to the setup page's field at `pointer` (in the settings, opening Advanced if it is in
+ * it, or beside the Data card's facts) and focus it.
+ */
 function showField(pointer: string): void {
   const el = document.querySelector<HTMLElement>(
-    `[data-testid="setup-settings"] [data-pointer="${pointer}"]`,
+    ['setup-settings', 'setup-data']
+      .map((id) => `[data-testid="${id}"] [data-pointer="${pointer}"]`)
+      .join(', '),
   );
   if (!el) return;
   const fold = el.closest('details');
