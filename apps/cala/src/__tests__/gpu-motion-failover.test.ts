@@ -177,6 +177,25 @@ describe('GPU motion failover', () => {
     },
   );
 
+  it('a device lost during a warp readback that still resolves: the batch is redone on the CPU', async () => {
+    // Discover's 6th map is batch 3's warp readback: the device is lost as it is mapped, and the map resolves.
+    const fake = installFakeGpu({
+      lostMapsResolve: true,
+      mapError: (_, n) => {
+        if (n === 6) fake.lose('the GPU process crashed');
+        return null;
+      },
+    });
+    const gpu = await runMotion(true);
+    expect(gpu.length).toBe(cpu.length);
+    expect(gpu.slice(0, 2).map((b) => b.backend)).toEqual(['webgpu', 'webgpu']);
+    for (const b of gpu.slice(2)) {
+      expect(b.backend).toBe('wasm-failed');
+      expect(allFinite(b.corrected)).toBe(true);
+      expect(anyNonZero(b.corrected)).toBe(true);
+    }
+  });
+
   it('Extract: a failed warp readback is redone on the CPU with the recorded shifts', async () => {
     const replay = replayOf(cpu);
     const ref = await runMotion(false, replay);

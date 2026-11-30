@@ -660,8 +660,19 @@ describe('export of a ?factors=file recording', () => {
     ];
     const meta = await metaOf({ ...(await input()), stages, notes: fileFactorNotes(stages) });
     expect(meta.stages[1].source_reason).toContain('1,800');
+    expect(meta.stages[1]).not.toHaveProperty('motion_backend');
     expect(meta.notes[0]).toContain('Extract replayed the file');
     expect(meta.notes).toHaveLength(1);
+  });
+
+  it("records where Extract's motion correction ran", async () => {
+    const stages: StageRun[] = [
+      stage('discover'),
+      { ...stage('extract'), source: 'file', motionBackend: 'wasm-failed' },
+    ];
+    const meta = await metaOf({ ...(await input()), stages });
+    expect(meta.stages[1].motion_backend).toBe('wasm-failed');
+    expect(meta.stages[0]).not.toHaveProperty('motion_backend');
   });
 
   it('an export without stage sources is format 9 and has no notes', async () => {
