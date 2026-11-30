@@ -9,15 +9,15 @@ Answer: **on 1.6 µm/px frames nothing changes (byte-identical). On 1.0 µm/px f
 
 ## Setup
 
-`qc_eval`, the app arm (`2026-11-background-lengths` settings: fixed visit rate 0.25, batch 8, look-back 2,
+`qc_eval`, the app arm (settings of `2026-11-29-background-lengths.md`: fixed visit rate 0.25, batch 8, look-back 2,
 `--csettle 0.667`, `--settle-batch 16`), slow seed 1, `--motion` (and `--motion nonrigid`), 4,800 frames on sims, 6,000
 on the sessions sim, 2,000 on the demo. Base is `f6ee6b6b`, the branch is this change. Scripts and outputs:
 `~/Projects/cala-data/runs/um-part5/` (`scripts/gate.sh`, `score.py`, `compare.sh`).
 
 ## 1. Identity at 1.6 µm/px
 
-Six V4-pixel runs (`v3_motion` seeds 5 and 6, and `v3_motion_s5` non-rigid, which the sims folder gives V4 pixels;
-`motion_s5` and `motion_s6` of the 1.1 µm sims; the sessions sim): every output file is byte-identical to base after
+Six runs at V4 pixels, with no optics given (so the assumed V4 applies): `v3_motion` seeds 5 and 6 and seed 5
+non-rigid, `gt110` `motion` seeds 5 and 6, and the sessions sim (`motion_s5_off10`, 4,800 + 1,200 frames): every output file is byte-identical to base after
 removing wall-time fields (`compare.sh`; 18 to 20 files per run). The engine receives 15 px and 3 px as before.
 
 ## 2. V3 optics (1.0 µm/px), `msv3_motion` seeds 5 to 9
@@ -47,6 +47,5 @@ registration sd. One seed, so no interval; it is in line with the rigid table.
 
 ## 4. Left for the PI: the PSF sigma
 
-`scales.psf_sigma_px` stays in px. A PSF sigma in µm would tie it to the pixel size, but a PSF's width is set by the
-optics and the sensor sampling, not by the tissue length scale the other µm values describe, and the right unit and
-default need a decision. Migration converts only the two motion keys; `psf_sigma_px` is untouched.
+`scales.psf_sigma_px` stays in px. A PSF sigma in µm would follow the pixel size like the other lengths, but it is a
+property of the optics and the sampling rather than of the tissue, so its unit and default need a decision. Migration converts only the two motion keys; `psf_sigma_px` is untouched.
