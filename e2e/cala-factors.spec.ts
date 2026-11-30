@@ -70,6 +70,30 @@ test('Cala: with ?factors=file a recording settles and extracts on its factors',
   expect(meta).toContain('Extract read the factors');
 });
 
+test('Cala: with ?debug&settletraces=project the settle on factors projects its traces', async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await openAndExtract(page, '?factors=file&debug&settletraces=project');
+  const settle = await page.evaluate(() => {
+    const c = (
+      window as unknown as {
+        __cala: {
+          cells: {
+            status(): { lookback?: { settle?: { source?: string; done: boolean } } } | null;
+          };
+        };
+      }
+    ).__cala;
+    return c.cells.status()?.lookback?.settle;
+  });
+  expect(settle).toMatchObject({ source: 'factors', done: true });
+  const meta = metaText(await exportNpz(page));
+  expect(meta).toContain('"settle_source":"factors"');
+  expect(meta).toContain('"traces":"project"');
+  expect(meta).toContain('settletraces');
+});
+
 test('Cala: with ?factors=0 a recording has no factors', async ({ page }) => {
   test.setTimeout(300_000);
   await openAndExtract(page, '?factors=0&debug');
