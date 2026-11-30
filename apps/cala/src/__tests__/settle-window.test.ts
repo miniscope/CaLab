@@ -10,6 +10,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { SETTLE, windowPlan } from '../lib/settle.ts';
+import { LOOKBACK, lookbackTimeoutMs } from '../lib/slow-runner.ts';
 import { FRAMES, factorWindows, settleRun, type Schedule } from './settle-fixtures.ts';
 
 const WINDOW = 64;
@@ -83,10 +84,17 @@ describe('window engine Final settle', () => {
         carried = 0;
       }
     }
-    // Never more visits than the frames fed earned (the credit is carried, then paid at the end).
+    // Never more visits than the frames fed earned: what a window could not spend expired with
+    // it, so nothing is paid at the end.
     const v = st.visits!;
     expect(v.handed).toBeLessThanOrEqual(Math.floor(SETTLE.visitRate * FRAMES + 1e-9));
     expect(v.handed + v.unpaid).toBe(Math.floor(SETTLE.visitRate * FRAMES + 1e-9));
+    expect(v.paidAtEnd).toBe(0);
+    // The fake look-back worker solves even windows by projection, odd ones on rebuilt frames.
+    expect(st.windows).toEqual({
+      projected: Math.ceil(WINDOWS / 2),
+      rebuilt: Math.floor(WINDOWS / 2),
+    });
   }, 20_000);
 
   it('a repeatable run makes the same slow-loop calls in the same order under any timing', async () => {
@@ -139,5 +147,17 @@ describe('windowPlan', () => {
     expect(windowPlan([{ start: 0, end: 101 }], windows).map((w) => w.index)).toEqual([0, 1]);
     expect(windowPlan([{ start: 100, end: 100 }], windows)).toEqual([]);
     expect(windowPlan([], windows)).toEqual([]);
+  });
+});
+
+describe('lookbackTimeoutMs', () => {
+  it('gives a window request its frames times the per-frame allowance, never less than a frame request', () => {
+    expect(lookbackTimeoutMs({})).toBe(LOOKBACK.timeoutMs);
+    expect(lookbackTimeoutMs({ window: { index: 0, start: 0, frames: 600 } })).toBe(
+      600 * LOOKBACK.windowFrameMs,
+    );
+    expect(lookbackTimeoutMs({ window: { index: 0, start: 0, frames: 1 } })).toBe(
+      LOOKBACK.timeoutMs,
+    );
   });
 });

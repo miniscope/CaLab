@@ -19,6 +19,12 @@ import type { SessionTransform } from '../lib/session-boundary.ts';
 import type { CompressedWindow } from './compress-types.ts';
 import type { SettleEngine } from '../params/cala-params.d.ts';
 
+/** The window engine's windows observed, by the route of their trace solve (`SettleStatus.windows`). */
+export interface SettleWindows {
+  projected: number;
+  rebuilt: number;
+}
+
 /** Slow worker -> look-back worker. */
 export type SlowToLookback =
   /**
@@ -134,6 +140,8 @@ export type LookbackToSlow =
       traces: Float32Array;
       /** The background coefficients of the same solve, frame-major (absent: no cells). */
       background?: Float32Array;
+      /** Solved by projection (false: on rebuilt frames, a pixel without data under the library; or nothing solved). */
+      projected: boolean;
       /** What the worker spent on this answer (instrumentation only; absent: not reported). */
       timing?: LookbackTiming;
       /** When the worker posted it, epoch ms (instrumentation only: the `?debug` relay timing). */
@@ -281,7 +289,8 @@ export interface BgSettleStatus {
  * The Final settle's tile visits on the visit workers (`SETTLE.visitRate`). In the pass, each
  * frame fed earns `rate` visits and a visit is handed out only against that credit; what was
  * earned and not yet handed out is handed out before the last round. So with a rate the pass
- * makes `floor(rate x fed)` visits whatever the timing (`handed`), unless `unpaid` > 0.
+ * makes `floor(rate x fed)` visits whatever the timing (`handed`), less `unpaid`. The window
+ * engine pays no credit at the end: what a window could not spend expires with it (`unpaid`).
  */
 export interface SettleVisits {
   /** Visits per settle frame fed (0: no rate, visits whenever a visit worker is free). */
@@ -290,7 +299,10 @@ export interface SettleVisits {
   handed: number;
   /** Of those, handed out after the last frame was fed (credit the pass could not spend in time). */
   paidAtEnd: number;
-  /** Earned and never handed out (nothing could be visited even with every tile due; 0 normally). */
+  /**
+   * Earned and never handed out: nothing could be visited even with every tile due (the frame
+   * engine: at the end, 0 normally; the window engine: at each window's end).
+   */
   unpaid: number;
   /** The most visits owed at once (earned, not yet handed out). */
   owedMax: number;
@@ -333,6 +345,8 @@ export interface SettleStatus {
    * (`settle.on_factors.engine`, which applies only to a settle on factors). Absent: not reported.
    */
   engine?: SettleEngine;
+  /** The window engine: windows observed, solved by projection or on rebuilt frames. Absent: the frame engine. */
+  windows?: SettleWindows;
   /**
    * Look-back workers that answered the settle's requests (worker 0 alone, or on a
    * recording's factors the whole settle pool). Absent before the settle starts.

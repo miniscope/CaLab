@@ -49,8 +49,11 @@
  * settle feeds frames) steps one factor window at a time instead (`windowPump`): look-back worker
  * 0 solves every frame of the window with the newest library and sends the window back
  * (`sendWindow`); the slow loop takes it whole (`observeWindow`), every tile is made due
- * (`markAllDue`), the visits its frames earned are handed out and every one is back, and the
- * library is published (as a checkpoint when one is due) before the next window is asked for.
+ * (`markAllDue`), the visits its frames earned are handed out and every one is back (credit left
+ * when nothing is due expires with the window), and the library is published (as a checkpoint
+ * when one is due) before the next window is asked for. Worker 0 solves a window as Extract on
+ * factors does: by projection, or on rebuilt frames where a pixel without data lies under the
+ * library.
  * Under `Settle.bar` the visits go out in rounds: each handed out with every visit slot free,
  * then applied in hand-out order once all of it is back; otherwise each result is applied as it
  * comes and the next visit handed out at once. With one window out at a time, each solved with
@@ -63,6 +66,7 @@ import type {
   LookbackToSlow,
   SettleStatus,
   SettleVisits,
+  SettleWindows,
   SlowToLookback,
   FactorSource,
 } from '../workers/lookback-types.ts';
@@ -214,6 +218,8 @@ export interface WindowSettle {
   paying: boolean;
   /** Without a visit rate: this window's one round was handed out. */
   rounded: boolean;
+  /** Windows observed, by the route of their trace solve. */
+  routes: SettleWindows;
 }
 
 /** A settle answer observed in pieces (`Settle.answers`). */
@@ -351,7 +357,9 @@ export class FinalSettleDriver {
       holdOwed: false,
       ordered: this.r.repeatable,
       bar: null,
-      win: windows ? { windows, next: 0, paying: false, rounded: false } : null,
+      win: windows
+        ? { windows, next: 0, paying: false, rounded: false, routes: { projected: 0, rebuilt: 0 } }
+        : null,
     };
     if (this.r.repeatable && this.r.parallel) {
       this.r.setVisitDepth(SETTLE_VISIT_DEPTH);
@@ -546,6 +554,8 @@ export class FinalSettleDriver {
     if (msg.version !== 0) {
       const te = this.r.dt ? this.r.now() : 0;
       fit = loop.observeWindow(msg.factors, msg.version, msg.traces, msg.background);
+      if (msg.projected) w.routes.projected++;
+      else w.routes.rebuilt++;
       if (this.r.dt) {
         this.r.dt.add('end.observeWindow', this.r.now() - te);
         this.r.dt.add('end.observeWindow#', 1);
@@ -572,18 +582,22 @@ export class FinalSettleDriver {
 
   /**
    * The window's visits, one round more when every visit out is back and applied: true when
-   * the window is paid (nothing more owed, or nothing could go out with every slot free).
+   * the window is paid (nothing more owed, or nothing could go out with every slot free). Credit
+   * left when nothing is due expires with the window (`SettleVisits.unpaid`): every tile was made
+   * due for it, so the visits per frame never exceed the rate, and none is paid at the end.
    */
   private windowVisits(d: Settle, w: WindowSettle): boolean {
     if (!this.r.parallel || d.stop) return true;
     if (d.bar ? !this.drained(d) : this.r.busy.some((b) => b)) return false;
-    return this.windowRound(d, w) === 0;
+    if (this.windowRound(d, w) > 0) return false;
+    if (this.settleMetered(d)) d.v.unpaid += Math.max(0, this.settleOwed(d));
+    return true;
   }
 
   /**
    * A round of the window's visits, only with every slot free: what its credit allows
-   * (`settleDispatch`; credit that finds nothing due is carried, as in the frame engine), or
-   * without a visit rate one round per window. Returns the visits handed out.
+   * (`settleDispatch`; what finds nothing due expires in `windowVisits`), or without a visit
+   * rate one round per window. Returns the visits handed out.
    */
   private windowRound(d: Settle, w: WindowSettle): number {
     if (this.r.busy.some((b) => b)) return 0;
@@ -730,17 +744,18 @@ export class FinalSettleDriver {
     return d.v.rate > 0 && this.r.parallel;
   }
 
-  /** Visits the settle's frames earned and are not handed out yet (Infinity: no rate). */
+  /** Visits the settle's frames earned, not handed out and not expired (Infinity: no rate). */
   private settleOwed(d: Settle): number {
     if (!this.settleMetered(d)) return Infinity;
     // (The small slack keeps a product such as 0.4 x 160 from rounding down a whole visit.)
-    return Math.floor(d.v.rate * d.fed + 1e-9) - d.v.handed;
+    return Math.floor(d.v.rate * d.fed + 1e-9) - d.v.handed - d.v.unpaid;
   }
 
   /**
    * Hand out the settle's visits: to every idle visit worker, at most the visits owed. Credit
-   * that finds nothing due is kept for later frames (never dropped: the pass hands out
-   * `floor(rate x fed)` in all, `settlePaid`).
+   * that finds nothing due is kept for later frames: the frame engine's pass hands out
+   * `floor(rate x fed)` in all (`settlePaid`); the window engine's expires at the window's end
+   * (`windowVisits`).
    */
   settleDispatch(d: Settle): void {
     if (d.stop) return;
@@ -790,7 +805,7 @@ export class FinalSettleDriver {
       this.settleDispatch(d);
       if (this.r.busy.some((b) => b)) return false;
     }
-    d.v.unpaid = Math.max(0, this.settleOwed(d));
+    d.v.unpaid += Math.max(0, this.settleOwed(d));
     return done();
   }
 

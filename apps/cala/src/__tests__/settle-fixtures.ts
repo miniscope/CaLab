@@ -163,6 +163,7 @@ function fakeLookback(
         count: n,
         cells: 1,
         factors: Uint8Array.of(m.window.index),
+        projected: m.window.index % 2 === 0,
         traces,
         background: new Float32Array(n),
         timing: { readMs: 0, preprocessMs: 0, solveMs: 1, otherMs: 0, waitMs: 0 },

@@ -643,6 +643,7 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
         session: 1,
         id: w.id,
         version: lib.type === 'library' ? lib.version : 0,
+        projected: true,
         start: w.window.start,
         count: w.window.frames,
         cells: 1,

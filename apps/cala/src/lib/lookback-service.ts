@@ -339,6 +339,7 @@ export class LookbackService {
           factors,
           traces: solved.traces,
           ...(solved.background ? { background: solved.background } : {}),
+          projected: solved.projected,
           timing: solved.timing,
         },
         transfer,
