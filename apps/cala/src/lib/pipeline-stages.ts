@@ -371,22 +371,23 @@ export class FrontStage {
     const t1b = now();
     const frontView = front.subarray(0, s.count * this.px);
     if (s.phase === 'motion-warmup') {
+      // A live stream bounded on a calibration step boundary: calibrate on the frames pushed.
+      const calib = s.closes === 'calibrate' ? this.finishCalibration() : undefined;
       this.runFront(this.warmupPre ?? this.pre!, raw, s.count, frontView);
-      if (s.last) {
-        this.warmupPre?.free();
-        this.warmupPre = null;
-      }
+      if (s.last) this.freeWarmupPre();
       const t2 = now();
       timings.preprocessMs = t2 - t1b;
       return {
         step: s,
         total: this.plan.motionWarmupFrames,
         front,
+        ...(calib ? { calib } : {}),
         timings,
         busyMs: [t2 - t0 - (t1b - t1), 0, 0],
       };
     }
 
+    if (s.closes === 'motion-warmup') this.freeWarmupPre();
     const bs = boundariesInBatch(this.plan.boundaries, s.start, s.count);
     for (const b of bs) this.sessionHooks.onSessionBoundary(b.index, b.frame);
     // The plan starts every session with a batch (see `PipelinePlan.boundaries`).
@@ -615,6 +616,12 @@ export class FrontStage {
     this.warmup = this.pre = this.warmupPre = null;
   }
 
+  /** The motion warm-up is over: its front-half preprocessor is not used again. */
+  private freeWarmupPre(): void {
+    this.warmupPre?.free();
+    this.warmupPre = null;
+  }
+
   private finishCalibration(): StageCalibration {
     const pre = this.warmup!.finish();
     this.warmupPre = this.warmup!.finish();
@@ -778,6 +785,9 @@ export class MotionStage {
     if (!motion) throw new Error('The motion stage was not calibrated.');
     const n = s.count * this.px;
     const front = job.front!.subarray(0, n);
+    // A live stream bounded on a warm-up batch boundary: the template is built from the frames
+    // pushed, before the first processed batch.
+    if (s.closes === 'motion-warmup') motion.warmupFinish();
     if (s.phase === 'motion-warmup') {
       const t0 = now();
       if (s.start === 0) motion.warmupBegin();
