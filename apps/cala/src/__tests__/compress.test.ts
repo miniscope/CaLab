@@ -834,9 +834,9 @@ describe('Extract on the factor extractor (slice 6)', () => {
   /** A runner with the app's real engines; `extractor`: Extract through the `FactorExtractor`. */
   function realRunner(o: { extractor: boolean; windows?: WindowPool; store?: WindowStore }) {
     const toMain: CompressToMain[] = [];
-    const store = o.store ?? memoryStore();
+    const store = memoryStore();
     const r = new CompressRunner({
-      store,
+      store: o.store ?? store,
       quantize: quantizeTiles,
       layout: tileLayout,
       header: factorHeader,
