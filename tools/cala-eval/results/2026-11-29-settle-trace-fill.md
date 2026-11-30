@@ -93,3 +93,46 @@ revisiting only when PR B/D take the rebuild off the look-back worker.
    slots held). Order A B A B, A = `main` (`a16c23d0`, its own worktree), B = this branch. Passes when both B Final
    settles are shorter than both A settles, with settle visit jobs per frame within 2 % between the arms. Discover's
    and Extract's seconds are reported (they run the same code), not gated.
+
+## 3. Identity (gate 1)
+
+`cmp_runs.py` on each pair (`main` `a16c23d0` against the change, same load): every output file is identical after the
+wall-time mask; only `run.log` differs, in timings.
+
+| case                                      | files compared | settle wall, `main` | settle wall, change |
+| ----------------------------------------- | -------------: | ------------------: | ------------------: |
+| `v3_motion_s6`, 2,400 frames, factors     |             32 |              27.2 s |              26.6 s |
+| `v3_motion_s6`, 2,400 frames, file        |             29 |              32.2 s |              32.2 s |
+| workshop recording, 6,000 frames, factors |             35 |              72.6 s |              73.3 s |
+
+**Gate passes.** Natively the settle wall does not move: on real data the fill's bookkeeping is far smaller than in the
+synthetic bench (the probe's whole solve was 1.6 ms per frame). The bench's 3.5x on the solve does not transfer to
+`qc_eval`.
+
+## 4. Chrome (gate 2)
+
+Headed Chrome, real GPU, workshop recording, Max, factors, quiet machine (load 2.5-6), order A1 B1 A2 B2; A = `main`
+(wasm `3191b0b8`), B = the change (wasm `41865193`). `settle_ports.py`:
+
+| run | Discover s | settle s | settle fps | visit jobs per frame | cells | look-back solve, ms per frame | look-back rebuild, ms per frame | slow busy, ms per frame |
+| --- | ---------: | -------: | ---------: | -------------------: | ----: | ----------------------------: | ------------------------------: | ----------------------: |
+| A1  |        138 |      188 |       95.8 |                0.402 |   793 |                          5.02 |                            3.67 |                    7.13 |
+| B1  |        139 |      179 |      100.3 |                0.404 |   776 |                          4.89 |                            3.48 |                    6.61 |
+| A2  |        136 |      185 |       97.2 |                0.406 |   793 |                          5.13 |                            3.46 |                    6.80 |
+| B2  |        140 |      175 |      103.0 |                0.404 |   792 |                          4.54 |                            3.53 |                    6.69 |
+
+**Gate passes as written:** both B settles (179, 175 s) are shorter than both A settles (188, 185 s), about 5 %, and
+visit jobs per frame are within 1 %. Discover is unchanged. The effect is small: the look-back solve went from 5.0-5.1
+to 4.5-4.9 ms per frame. B1 ended Discover with 776 cells against 793 and Max runs do not repeat, so part of B1's gain
+is confounded; B2 (792 cells) shows the same direction. Extract's seconds were not scored. The look-back worker is
+still the limit (about 8.5 ms busy against the slow worker's 6.7).
+
+## Verdict
+
+- The change is bit-identical (three cases) and shortens the Final settle on factors by about 5 % in Chrome (four runs,
+  two per arm). It is a small, safe win; the synthetic bench's 3.5x on the solve is a ceiling for borders much wider
+  than the workshop recording's, not what the app sees.
+- It replaces the planned "PR C: settle traces by projection". Projection was built and measured (2.7e-5 agreement,
+  7 % cheaper solve) and dropped; branch `perf/settle-traces-project` is kept for the record, not for merge.
+- What would move the settle further: PR B/D (frames only where `observe` needs them, taking the rebuild off the
+  look-back worker) or a second look-back worker.
