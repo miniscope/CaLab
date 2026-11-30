@@ -49,6 +49,10 @@ test('Cala: a Miniscope folder opens, scrubs and plays from the worker', async (
   await expect(page.getByTestId('setup-settings')).toBeVisible();
   await expect(page.getByTestId('project-row')).toHaveCount(1);
   await expect(page.getByTestId('pipeline-status')).toHaveCount(0);
+  // The files' rate is shown; the override is offered, empty and unmarked.
+  await expect(page.getByTestId('fact-fps')).toContainText('from metaData.json');
+  await expect(page.getByTestId('fps-override-input')).toHaveValue('');
+  await expect(page.getByTestId('fps-override')).not.toHaveClass(/--needed/);
   // Run opens the run page, which starts at once.
   await startRun(page);
 
@@ -245,12 +249,15 @@ test("Cala: a recording whose files don't record the frame rate runs once the ov
   );
   const override = page.getByTestId('fps-override-input');
   await expect(override).toBeVisible();
+  await expect(page.getByTestId('fps-override')).toHaveClass(/cala-setup__fps-override--needed/);
   await page.getByTestId('run-hold-show').click();
   await expect(override).toBeFocused();
 
   await override.fill('30');
   await override.press('Tab');
   await expect(page.getByTestId('fact-fps')).toContainText('30');
+  await expect(page.getByTestId('fact-fps')).toContainText('override');
+  await expect(page.getByTestId('fps-override')).not.toHaveClass(/--needed/);
   await expect(page.getByTestId('run-hold')).toHaveCount(0);
   await expect(page.getByTestId('run-start')).toBeEnabled();
   await startRun(page);

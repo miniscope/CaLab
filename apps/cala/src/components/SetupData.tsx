@@ -3,8 +3,8 @@
  * first session (raw, on the full range of its bit depth, with a scale bar and the footprint's
  * size at the image's scale), then the sessions, frames, recording length, frame rate with its
  * source, field of view and microscope. A value that is assumed or not set is labelled so. The
- * frame rate override sits beside the Frame rate tile while a recording has no rate of its own,
- * while the override is set, and for a live stream (whose source may report none).
+ * frame rate override sits under the facts for every recording (a file's rate can be wrong, and
+ * rates vary between microscope setups), marked while a recording without a rate leaves it empty.
  */
 import { createEffect, createMemo, Show, type JSX } from 'solid-js';
 import { FactTile, ProvenanceBadge, SegmentedBar } from '@calab/ui';
@@ -274,7 +274,8 @@ export function SetupData(props: SetupDataProps): JSX.Element {
             testid="fact-scope"
           />
         </div>
-        <Show when={fpsMissing() || override() !== null || props.live}>
+        {/* Once the sessions are read: an edit made while the project opens is not kept. */}
+        <Show when={!props.loading || props.live}>
           <FpsOverrideField
             pipeline={props.pipeline}
             missing={fpsMissing()}

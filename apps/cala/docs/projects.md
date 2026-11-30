@@ -30,10 +30,13 @@ and no run is left going.
 Run is held, with the reason beside it, while the setup cannot start. A
 recording whose files record no frame rate (no usable `timeStamps.csv` or
 `metaData.json`) holds it ("Set the frame rate: the files don't record it")
-until the frame rate override (`time.fps_override`, shown beside the Frame rate
-tile) is set, on the setup page, in a loaded config file or in the session's
-own settings. A live stream is not held for it: its source reports the rate
-when it connects (the override is offered for one that reports none).
+until the frame rate override (`time.fps_override`) is set, on the setup page,
+in a loaded config file or in the session's own settings. The override field
+sits under the Data card's facts for every recording, since a file's rate can
+be wrong and rates vary between microscope setups: it is marked only while a
+recording without a rate leaves it empty, and once set the Frame rate tile
+shows it as the override. A live stream is not held for it: its source reports
+the rate when it connects (the override is used for one that reports none).
 
 The project files are app-neutral: `@calab/project` (`packages/project`) owns
 their schemas, reading, refusal, the index and the plan, so a later CaDecon,

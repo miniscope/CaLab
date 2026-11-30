@@ -304,8 +304,9 @@ export function FootprintGauge(props: {
 }
 
 /**
- * The frame rate override (`time.fps_override`), rendered from the schema beside the setup page's
- * Frame rate tile: what a recording whose files record no frame rate needs before Run.
+ * The frame rate override (`time.fps_override`), rendered from the schema under the setup page's
+ * Frame rate tile for every recording: it replaces the files' rate, and a recording whose files
+ * record none needs it before Run (marked while it is empty).
  */
 export function FpsOverrideField(props: {
   pipeline: PipelineStore;
