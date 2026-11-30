@@ -212,6 +212,8 @@ region that is a chain of visits one after another (58 of the 127 s with one slo
 | `window` 2 |       80 |      216.8 |     17,400 |  2,436 |        0.140 |                        29 |   774 |         4.87 |     32.5 |       7.12 |                            1.56 |                  25 |
 
 - **Window is 1.49–1.55× faster** (216 against 142 settle fps; part 2: 1.6–1.9× slower).
+- It is not the same work: 2,436 visits and 153,000 cell-visits against 7,120 and 210,000. The match is in visits
+  per tile with 100 or more cells (29 against 27).
 - What is left of its 80 s: about 52 s of visits (2,436 × 33 ms ÷ 1.6 slots) and 25–29 s with no visit out, which is
   `observeWindow` (22 s), the library publishes and the checkpoints, all on the slow worker.
 - **Agreement** (median cosine of matched footprints after the settle):
@@ -228,6 +230,9 @@ region that is a chain of visits one after another (58 of the 127 s with one slo
   also differs run to run. Not separated: the one-window-older library of the pipelining, the window statistics, and
   the 392 fewer frames fed.
 
+  Window against window is no higher than frame against window, so the gap looks like more run-to-run scatter in
+  the window engine's footprints rather than a fixed offset from the frame engine's.
+
 ### Motion sim `v3_motion_s5`, ABAB (runs `r-sim-*`)
 
 | run        | settle s | settle fps | visits | visits/frame | cells | peak RSS GiB | visit ms | MB per job | slots busy while a visit is out |
@@ -237,12 +242,19 @@ region that is a chain of visits one after another (58 of the 127 s with one slo
 | `frame` 2  |       40 |      239.0 |  3,811 |        0.397 |   787 |         4.19 |     20.8 |       4.80 |                            3.56 |
 | `window` 2 |       16 |      583.7 |  1,588 |        0.165 |   779 |         3.89 |     16.7 |       4.80 |                            2.87 |
 
-- **Window is 2.4× faster** (578 against 239 settle fps; part 2: 1.26–1.44×). No tile of the sim has 100 cells in
+- **Window is 2.4× faster** (578 against 239 settle fps; part 2: 1.26–1.44×).
+- **That is not a work-equal comparison.** The sim's cells are spread evenly, so the frame engine's visits land on
+  tiles with cells too: 3,820 visits and 181,000 cell-visits against the window engine's 1,588 and 78,000, about 39
+  refining visits per tile against 16. The sim was not scored against its ground truth here. No tile of the sim has 100 cells in
   its zone, so its visits pack well (3 of 4 slots busy).
 - Agreement: `frame` vs `frame` 0.9989, `window` vs `window` 0.9982, `frame` vs `window` 0.9982–0.9986, as in part 2.
 
 ### Not done
 
+- **The visit count is below what was validated.** 0.14–0.165 visits per frame is under the range that
+  `2026-11-25-settle-visits-and-pool.md` found to leave cells and footprints unchanged (0.4 was its low end, for the
+  frame engine's tile mix). Neither arm was scored against truth here; `SETTLE.windowSweeps` is the knob if more is
+  needed, and it is not yet in the run record (`handed` and `unpaid` are).
 - `observeWindow` was not overlapped with the visits. The slow worker both observes and hands out, so while it
   observes a window no visit goes out, whatever is due; overlapping would gain one round of visits per window. The
   window's sums would have to be built off the slow worker (on the look-back worker that solves it) to free those
