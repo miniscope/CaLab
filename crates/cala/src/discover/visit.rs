@@ -249,28 +249,34 @@ impl SlowLoop {
         }
         self.stats.work_keep += self.work - w0;
         self.stage_visit(0, &mut lap, &mut snap);
+        let refine = self.refines_on(self.tile_visits[ti]);
+        if !refine && !scope.merges() && !scope.grows() {
+            // Nothing this visit would use the tile's frames for.
+            return Ok(());
+        }
+        // Splits and adds read the model's fitting side, and merges solve
+        // the same model on the same frames, so a visit that grows or merges
+        // loads and solves it here. A visit that only refines (and prunes)
+        // reads it only on the reservoir path ([`SlowLoop::refine`]) and
+        // loads and solves it there.
+        let eager = scope.grows() || scope.merges();
         let w0 = self.work;
-        let fit_fr = self.load(ti, false);
+        let fit_fr = eager.then(|| self.load(ti, false));
         let test_fr = self.load(ti, true);
         self.stats.work_load += self.work - w0;
         self.stage_visit(1, &mut lap, &mut snap);
-        if fit_fr.len() < self.cfg.min_fit_frames || test_fr.len() < self.cfg.min_test_frames {
-            return Ok(());
-        }
-        let refine = self.refines_on(self.tile_visits[ti]);
-        if !refine && !scope.merges() && !scope.grows() {
-            // Nothing this visit would use the tile's solve for.
+        let n_fit = match &fit_fr {
+            Some(fr) => fr.len(),
+            None => self.load_len(ti, false),
+        };
+        if n_fit < self.cfg.min_fit_frames || test_fr.len() < self.cfg.min_test_frames {
             return Ok(());
         }
         // One model of the tile serves all three edits; refinements and
         // merges made on this visit leave its residual slightly stale for
         // the add proposals, but every edit is tested on the current model.
-        // Splits and adds read its fitting side, and merges solve the same
-        // model on the same frames, so a visit that grows or merges solves
-        // it here. A visit that only refines (and prunes) reads it only on
-        // the reservoir path ([`SlowLoop::refine`]) and solves it there.
         let w0 = self.work;
-        let mut solved = self.solve_tile(ti, fit_fr, scope.grows() || scope.merges());
+        let mut solved = self.solve_tile(ti, fit_fr, eager);
         self.stats.work_load += self.work - w0;
         self.stage_visit(2, &mut lap, &mut snap);
         let split = scope.grows()
@@ -292,7 +298,12 @@ impl SlowLoop {
         }
         if scope.merges() {
             let w0 = self.work;
-            self.merge(ti, &solved.fit.fr, &test_fr);
+            let fit_fr = solved
+                .fit
+                .fr
+                .as_ref()
+                .expect("loaded when the scope merges");
+            self.merge(ti, fit_fr, &test_fr);
             self.stats.work_merge += self.work - w0;
             self.stage_visit(5, &mut lap, &mut snap);
         }

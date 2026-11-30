@@ -213,11 +213,13 @@ impl SlowLoop {
         false
     }
 
-    /// The tile's current model on the fitting frames `fit_fr`; with
-    /// `eager` its fitting side is solved now, otherwise when first read
-    /// ([`SlowLoop::fitted`]). Either way the fits and residuals are the
-    /// same bits; only the `work` charged differs when nothing reads them.
-    pub(super) fn solve_tile(&mut self, ti: usize, fit_fr: Frames, eager: bool) -> Solved {
+    /// The tile's current model, with its fitting frames `fit_fr` if
+    /// loaded; with `eager` its fitting side is loaded and solved now,
+    /// otherwise when first read ([`SlowLoop::fitted`]). Either way the fits
+    /// and residuals are the same bits; when nothing reads them, the visit
+    /// charges less `work` and leaves the fitting slots' background
+    /// projections to a later visit.
+    pub(super) fn solve_tile(&mut self, ti: usize, fit_fr: Option<Frames>, eager: bool) -> Solved {
         let rect = self.tiles[ti].rect;
         let cols = self.columns(rect, &[], &[]);
         let base = self.problem(ti, cols);

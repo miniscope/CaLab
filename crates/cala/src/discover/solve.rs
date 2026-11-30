@@ -14,17 +14,18 @@ pub(super) struct Solved {
     pub(super) fit: FitSide,
 }
 
-/// `base`'s solves on the tile's fitting frames and their residuals, made
-/// when first read ([`SlowLoop::fitted`]). The fitting frames stay with
-/// them, so a re-solve after an edit reuses their column dots.
+/// The tile's fitting frames, `base`'s solves on them and their residuals,
+/// each made when first read ([`SlowLoop::fitted`]). The fitting frames
+/// stay with them, so a re-solve after an edit reuses their column dots.
 pub(super) struct FitSide {
-    pub(super) fr: Frames,
+    /// The fitting frames, if loaded.
+    pub(super) fr: Option<Frames>,
     solved: Option<(Vec<Fit>, Vec<Vec<f32>>)>,
 }
 
 impl FitSide {
-    /// The fitting frames `fr`, not yet solved.
-    pub(super) fn new(fr: Frames) -> FitSide {
+    /// The fitting frames `fr` (`None`: not loaded yet), not yet solved.
+    pub(super) fn new(fr: Option<Frames>) -> FitSide {
         FitSide { fr, solved: None }
     }
 
@@ -178,6 +179,16 @@ impl SlowLoop {
         self.bgs[ti] = Some(bg);
     }
 
+    /// The number of frames [`SlowLoop::load`] would load (without
+    /// loading them).
+    pub(super) fn load_len(&self, ti: usize, test: bool) -> usize {
+        let t = &self.tiles[ti];
+        t.slots()
+            .into_iter()
+            .filter(|&s| t.slot(s).test == test)
+            .count()
+    }
+
     pub(super) fn load(&mut self, ti: usize, test: bool) -> Frames {
         let ids: Vec<(bool, usize)> = self.tiles[ti]
             .slots()
@@ -258,7 +269,7 @@ impl SlowLoop {
     }
 
     /// `base`'s fitting side on tile `ti`: its solves on the fitting frames
-    /// and their residuals, solved on the first call.
+    /// and their residuals, loaded and solved on the first call.
     pub(super) fn fitted<'a>(
         &mut self,
         ti: usize,
@@ -266,8 +277,13 @@ impl SlowLoop {
         fit: &'a mut FitSide,
     ) -> (&'a [Fit], &'a [Vec<f32>]) {
         if fit.solved.is_none() {
-            let fits = self.solve_all(base, &fit.fr);
-            let resid = self.residuals(base, &fit.fr, &fits, ti);
+            let fr = match fit.fr.take() {
+                Some(fr) => fr,
+                None => self.load(ti, false),
+            };
+            let fits = self.solve_all(base, &fr);
+            let resid = self.residuals(base, &fr, &fits, ti);
+            fit.fr = Some(fr);
             fit.solved = Some((fits, resid));
         }
         let (fits, resid) = fit.solved.as_ref().expect("solved");
