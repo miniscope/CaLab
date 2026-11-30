@@ -8,9 +8,13 @@
   --accent-hover: #573182;
   --accent-muted: rgba(106, 61, 154, 0.1);
   /* Work kinds that are not a stage hue (`KIND_COLOR` in lib/work-meter.ts): Read frames a light
-     step of Discover blue, Look-back a teal, idle worker time a neutral. */
+     step of Discover blue, Look-back a teal, Compress an olive, Review an amber, idle worker time
+     a neutral. With the stage hues they pass the palette validator's colour-vision and
+     normal-vision checks, all pairs; Read frames sits above its lightness band. */
   --work-read: #84b9f3;
   --work-lookback: #00a888;
+  --work-compress: #7b6a00;
+  --work-review: #c99700;
   --work-idle: #e9e9e9;
   /* Joint-run id groups (project view): Okabe-Ito in its fixed order, each with the label ink
      that reaches 4.5:1 on it. Validated as a set (dataviz palette validator, all pairs). */
@@ -31,7 +35,7 @@
 /* Dark values of cala's own tokens, on the selectors of the shared dark set (tokens.css); the
    two blocks are identical. With the dark stage hues, the work steps pass the palette
    validator's colour-vision, normal-vision and contrast checks on the dark surface, all pairs;
-   Read frames and Look-back sit above its lightness band (lighter than a series step), and
+   Read frames, Look-back and Review sit above its lightness band (lighter than a series step), and
    Background settle is told apart from Final settle by its hatch or dash. Joint id 0 takes a
    lighter blue so the dark label ink reaches 4.5:1. The hidden themes (synthwave, lab notebook;
    `tokens.css`) get their own values after these two blocks. */
@@ -42,6 +46,8 @@
     --accent-muted: rgba(169, 139, 214, 0.16);
     --work-read: #86bcfa;
     --work-lookback: #40c99a;
+    --work-compress: #8a7f1c;
+    --work-review: #e0a81c;
     --work-idle: #3a3a3a;
     --ids-0: #2a8fd6;
   }
@@ -53,6 +59,8 @@
   --accent-muted: rgba(169, 139, 214, 0.16);
   --work-read: #86bcfa;
   --work-lookback: #40c99a;
+  --work-compress: #8a7f1c;
+  --work-review: #e0a81c;
   --work-idle: #3a3a3a;
   --ids-0: #2a8fd6;
 }
@@ -63,6 +71,8 @@
   --accent-muted: rgba(255, 106, 213, 0.16);
   --work-read: #8fdcff;
   --work-lookback: #4ef0c0;
+  --work-compress: #8a7f1c;
+  --work-review: #e0a81c;
   --work-idle: #3a2858;
   --ids-0: #2a8fd6;
 }
@@ -74,6 +84,8 @@
   --accent-muted: rgba(47, 79, 134, 0.1);
   --work-read: #7fa6d6;
   --work-lookback: #2f8a73;
+  --work-compress: #7b6a00;
+  --work-review: #c99700;
   --work-idle: #dcdfd5;
 }
 

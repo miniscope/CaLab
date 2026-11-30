@@ -84,12 +84,21 @@ export interface MachineContext {
 }
 
 let gpuCache: GpuInfo | null = null;
+/** WebGPU gave an adapter (its info may still be missing or blank). */
+let gpuFound = false;
+let gpuAsked: Promise<void> | null = null;
 
 /**
  * Ask once, early, for the GPU adapter's class (the record is built
- * synchronously). Best effort: no WebGPU leaves it null. Call at app start.
+ * synchronously). Best effort: no WebGPU leaves it null. Call at app start; later calls
+ * return the same answer.
  */
-export async function primeRunRecordContext(): Promise<void> {
+export function primeRunRecordContext(): Promise<void> {
+  gpuAsked ??= askGpu();
+  return gpuAsked;
+}
+
+async function askGpu(): Promise<void> {
   try {
     const gpu = (
       navigator as unknown as {
@@ -101,6 +110,7 @@ export async function primeRunRecordContext(): Promise<void> {
       }
     ).gpu;
     const adapter = gpu ? await gpu.requestAdapter({ powerPreference: 'high-performance' }) : null;
+    gpuFound = adapter !== null;
     const i = adapter?.info;
     if (i) gpuCache = { vendor: i.vendor ?? '', architecture: i.architecture ?? '' };
   } catch {
@@ -108,9 +118,20 @@ export async function primeRunRecordContext(): Promise<void> {
   }
 }
 
+/**
+ * The GPU adapter as the Compute block names it: whether WebGPU gave one, and its class
+ * (null: the browser gave none; blank strings: hidden by the browser). Resolves once asked.
+ */
+export async function gpuAdapterInfo(): Promise<{ found: boolean; info: GpuInfo | null }> {
+  await primeRunRecordContext();
+  return { found: gpuFound, info: gpuCache };
+}
+
 /** Test hook. */
 export function resetRunRecordContext(): void {
   gpuCache = null;
+  gpuFound = false;
+  gpuAsked = null;
 }
 
 /** Browser brands from `userAgentData`, else a coarse name and major version from the user agent. */

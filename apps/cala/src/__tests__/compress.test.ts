@@ -1330,7 +1330,10 @@ describe('a recording compressed on the GPU', () => {
     await tick();
     await tick();
     expect(store.files.has('f0.bin')).toBe(false);
-    expect(statuses(toMain).filter((m) => m.session === 7)).toEqual([]);
+    // Session 7 posted only while it ran (its start, idle): none of its window.
+    expect(
+      statuses(toMain).filter((m) => m.session === 7 && m.status.compressed.length > 0),
+    ).toEqual([]);
     await r.handle({ type: 'close', session: 8, final: true });
     const last = statuses(toMain).at(-1)!;
     expect(last.session).toBe(8);

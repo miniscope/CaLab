@@ -8,6 +8,8 @@
  * (Not the "History view" tab, which plots a run's metrics over time.)
  */
 
+import type { BusySnapshot } from '../lib/side-busy.ts';
+
 /** Compress worker -> review worker. */
 export type CompressToReview =
   /** A run starts. `params`: its resolved params (`run-params.ts`), whose cell diameter the review's distances follow. */
@@ -37,6 +39,11 @@ export interface ReviewStatus {
   /** Bytes of the factors the review worker holds, and of its WASM heap. */
   factorBytes: number;
   heapBytes: number;
+  /**
+   * The review worker's time in reviews, cumulative since the run began, open while a review
+   * runs (`SideBusyMeter`); absent from older builds.
+   */
+  busy?: BusySnapshot;
 }
 
 /** Review worker -> main thread. */

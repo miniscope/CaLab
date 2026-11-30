@@ -79,6 +79,8 @@ export class ReviewRunner {
   private candidates = 0;
   private windows = 0;
   private seconds = 0;
+  /** Wall time of the finished reviews since the run began, ms (a review yields only between scan steps). */
+  private busyMs = 0;
 
   constructor(private readonly deps: ReviewRunnerDeps) {
     this.yieldNow = deps.yieldNow ?? macrotask;
@@ -92,6 +94,8 @@ export class ReviewRunner {
       this.drop();
       this.session = msg.session;
       this.review = this.deps.create(msg.width, msg.height, msg.params);
+      // The worker is part of the run from its start (an idle square until its first review).
+      this.post(false);
       return;
     }
     if (msg.session !== this.session || !this.review) return;
@@ -163,6 +167,7 @@ export class ReviewRunner {
       }
     } finally {
       if (epoch === this.epoch) {
+        this.busyMs += this.now() - t0;
         review.cancel();
         for (const bytes of this.waiting.splice(0)) this.add(bytes);
         this.post(false);
@@ -180,6 +185,7 @@ export class ReviewRunner {
       seconds: this.seconds,
       factorBytes: this.review?.factorBytes ?? 0,
       heapBytes: this.deps.heapBytes?.() ?? 0,
+      busy: { ms: [this.busyMs], open: [running] },
     };
     this.deps.toMain.postMessage({ type: 'status', session: this.session, status });
   }
@@ -204,5 +210,6 @@ export class ReviewRunner {
     this.candidates = 0;
     this.windows = 0;
     this.seconds = 0;
+    this.busyMs = 0;
   }
 }

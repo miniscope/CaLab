@@ -47,7 +47,7 @@ import {
 import { createSampled } from '../lib/sampled.ts';
 import { achievedSpeed } from '../lib/speed-track.ts';
 import { fmtVisitRate, visitHoldText } from '../lib/visit-rate.ts';
-import { workByKind } from '../lib/work-meter.ts';
+import { squareWork } from '../lib/work-meter.ts';
 import { busyWorkers, plannedSettleFrames } from '../lib/work-display.ts';
 import { createSteps } from './Steps.tsx';
 import { createMilestoneTracker, delight, milestoneNote } from '../lib/delight.ts';
@@ -156,7 +156,7 @@ export function RunRail(props: RunRailProps): JSX.Element {
       ? achievedSpeed({ running, target, governor: gov, maxFps: s().workMaxFps() })
       : null;
     const work = s().work();
-    const by = work ? workByKind(work) : null;
+    const by = work ? squareWork(work) : null;
     const visitOn = discoverNow && s().visitMode() === 'on';
     const hold = s().visitHold();
     const lag = c().metrics().lag.at(-1);
@@ -704,7 +704,7 @@ function WorkersFigure(p: { snap: Snapshot; n: number }): JSX.Element {
           <span class="unit"> / {p.n > 0 ? p.n : '–'}</span>
         </>
       }
-      title={`${busy() !== null ? busy()!.toFixed(2) : 'not measured'} of ${p.n > 0 ? p.n : '–'} workers busy over the last second (their busy shares added up). Fixed range 0 to ${p.n > 0 ? p.n : '–'}: the most workers counted in this run.`}
+      title={`${busy() !== null ? busy()!.toFixed(2) : 'not measured'} of ${p.n > 0 ? p.n : '–'} workers busy over the last second (their busy shares added up; cala's own workers only, the worker squares). Fixed range 0 to ${p.n > 0 ? p.n : '–'}: the most workers counted in this run.`}
       testid="run-rail-workers"
     >
       <Meter

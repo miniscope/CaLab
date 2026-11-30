@@ -144,7 +144,8 @@ nothing moves.
   tick is the target (none at Max), the grey tick the floor (the slowest speed that still
   gains anything).
 - **Workers busy**: how many workers' worth of time was in use over the last second, of N,
-  the most workers counted so far in this run. N never drops during a run; it grows once
+  the most workers counted so far in this run (the worker squares' workers, compress and
+  review included). N never drops during a run; it grows once
   when the Final settle starts its pool of look-back workers.
 - **Visit rate**: Discover's visits per frame, on a fixed 0 to 0.5 scale, with
   the target tick and its allowed band (2/3 to 4/3 of the target) shaded. It turns amber
@@ -410,17 +411,34 @@ Discover or stop the live run, and the tab shows, in the order you use them:
 
 - **Compute**: where the run's machine time goes. The header shows where motion
   correction runs (**GPU motion** or **CPU motion**; amber with a warning icon if WebGPU
-  failed mid-run) and how many workers are busy. Under it **Speed** (see below) and
-  **Workers**: one 28 px square per worker (a browser thread), grouped as Frame loop,
-  Cell model, Footprint helpers and Look-back and settle. Each square fills from the
-  bottom with one colour per job (**Read frames** light blue and **Find cells** blue, the
-  Discover colour; **Look-back** teal; **Background settle** plum stripes and **Final
-  settle** plum, the Final settle colour; grey is **Idle**), each as tall as that job's
-  share of the last second; the figure under the square is how busy the worker was, in
-  percent. The **?** beside Workers explains the squares; hover a square for the split.
-  Read frames, Find cells, Look-back and Background settle are the jobs of Discover; while
-  the Final settle runs, all the work shown is Final settle. Extract runs after it and is
-  not in the grid.
+  failed mid-run) and how many workers are busy. Under it, what the machine has:
+  - **Your computer**: one outlined block per CPU thread the browser reports, the count
+    (`10 CPU threads`), and the GPU: the WebGPU adapter's vendor and architecture (**not
+    exposed** where the browser hides them; **no GPU available to the browser** without
+    WebGPU). cala sizes its worker pools from the thread count.
+  - **On the GPU**: which of cala's jobs run on it: **motion correction**, and **the window
+    compressor** when a recording's factors are compressed on the GPU (before a run: shows
+    once a run starts).
+
+  A browser cannot read the whole machine's CPU load or the GPU's utilisation, so the busy
+  figures and squares are cala's own workers only (the tooltips say so). Then **Speed**
+  (see below) and **Workers**, with how many run on your CPU threads (e.g. `11 on your 10 CPU
+threads`: there can be more workers than threads; the system shares the threads out, and
+  many workers wait for work most of the time): one 28 px square per worker (a browser thread), grouped as
+  Frame loop, Cell model, Footprint helpers, Look-back and settle, and, when the run
+  compresses its frames or reviews its history, **Compress** (the compress worker and its
+  helpers; their time waiting on the GPU does not count) and **Review** (the history
+  review). Each square fills from the bottom with one colour per job (**Read frames**
+  light blue and **Find cells** blue, the Discover colour; **Look-back** teal;
+  **Background settle** plum stripes and **Final settle** plum, the Final settle colour;
+  **Compress** olive; **Review** amber; grey is **Idle**), each as tall as that job's share
+  of the last second; the figure under the square is how busy the worker was, in percent.
+  The **?** beside Workers explains the squares; hover a square for the split. Read
+  frames, Find cells, Look-back and Background settle are the jobs of Discover; while the
+  Final settle runs, all the work of the Discover workers is Final settle. Compress and
+  Review are in the squares and the **Workers busy** figures only; the History and the
+  time strip plot Discover's jobs. Extract runs after it and is not in the grid.
+
 - **Speed** (in Compute, and on the setup page): **Max**, **Fixed**, **Curve** or
   **Auto**. Max and Fixed show the track, fixed 10 to 500 fps on a log scale: the hatched
   start is where going slower gains nothing, the **floor** tick is the slowest useful

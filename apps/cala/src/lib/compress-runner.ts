@@ -88,6 +88,7 @@ import {
   type WindowStatsLike,
 } from './gpu-compress.ts';
 import type { StoreFile, WindowStore } from './window-store.ts';
+import type { BusySnapshot } from './side-busy.ts';
 import { errMsg } from './errors.ts';
 
 /** `quantizeTiles` of the WASM module: `count` frames into `out`, in tile order. */
@@ -134,6 +135,8 @@ export type { FactorWindowLike } from './factor-frames.ts';
 
 /** Frames rebuilt and solved per step of the back-fill. */
 const BACKFILL_BATCH = 16;
+/** A status at most this often while the pool works, ms: the worker squares' busy time stays current. */
+export const BUSY_POST_MS = 1000;
 
 /** The most bytes of window files that may wait for compression. */
 export const BACKLOG_MAX_BYTES = 8 * 2 ** 30;
@@ -341,6 +344,10 @@ export class CompressRunner {
   private meanRank = 0;
   private msPerFrame = 0;
   private fps = 0;
+  /** The compress worker's compute outside its own tiles (quantising, GPU uploads, back-fill), ms. */
+  private ownMs = 0;
+  /** When the last status went out (`postBusy` throttles on it), ms. */
+  private postedAt = -Infinity;
   private widths: { discover: number; after: number; extract?: number } = { discover: 1, after: 1 };
   /** The cap on waiting window files, asked for once per run; past it the run's factors are given up. */
   private cap = BACKLOG_MAX_BYTES;
@@ -431,6 +438,8 @@ export class CompressRunner {
         return;
       }
       if (msg.gpu) await this.openGpuRun(msg);
+      // The pool is part of the run from its start: idle squares until its first window.
+      if (msg.session === this.session) this.post();
       return;
     }
     if (msg.session !== this.session || !this.init) return;
@@ -478,7 +487,10 @@ export class CompressRunner {
       const data = this.scratch.subarray(0, values);
       const t0 = this.now();
       this.deps.quantize(msg.data, msg.count, width, height, tile, tiling, quant, data);
-      w.quantMs += this.now() - t0;
+      const quantMs = this.now() - t0;
+      w.quantMs += quantMs;
+      this.ownMs += quantMs;
+      this.postBusy();
       w.file.write(data, w.bytes);
       w.bytes += data.byteLength;
       w.frames += msg.count;
@@ -691,8 +703,11 @@ export class CompressRunner {
           for (let t = 0; t < window.frames; t += BACKFILL_BATCH) {
             const n = Math.min(BACKFILL_BATCH, window.frames - t);
             const view = buf.subarray(0, n * px);
+            const b0 = this.now();
             window.reconstruct(t, n, view);
             traces.set(engine.processFrames(view, n), t * ids.length);
+            this.ownMs += this.now() - b0;
+            this.postBusy();
             await this.yieldNow();
             if (epoch !== this.epoch) return;
           }
@@ -961,6 +976,7 @@ export class CompressRunner {
           }
         },
         write: (tj, r) => {
+          this.postBusy();
           this.tileRanks[tj.tile] = r.rank;
           ms += r.ms;
           rank += r.rank;
@@ -1114,7 +1130,9 @@ export class CompressRunner {
     if (this.gwin.frames > 0 && msg.start !== next) this.closeGpuWindow();
     if (this.gwin.frames === 0) this.gwin.start = msg.start;
     const quantize = this.deps.quantizeFrames ?? wasmQuantizeFrames;
+    const c0 = this.now();
     const q = quantize(msg.data.subarray(0, msg.count * hw), init.quant);
+    this.ownMs += this.now() - c0;
     for (let done = 0; done < msg.count;) {
       const n = Math.min(msg.count - done, g.window - this.gwin.frames);
       const start = msg.start + done;
@@ -1125,9 +1143,12 @@ export class CompressRunner {
         return;
       }
       const frames = q.subarray(done * hw, (done + n) * hw);
+      const u0 = this.now();
       g.upload(frames, start, n);
       this.keepForCheck(frames);
       (this.gwin.stats ??= this.takeStats()).push(frames);
+      this.ownMs += this.now() - u0;
+      this.postBusy();
       this.gwin.frames += n;
       done += n;
       if (this.gwin.frames === g.window) this.closeGpuWindow();
@@ -1227,7 +1248,10 @@ export class CompressRunner {
         prevRanks: (i) => prev[i],
         // Each batch of tiles tells a waiting feed the GPU is at work (a slow window is no stall).
         progress: () => {
-          if (epoch === this.epoch) this.postRoom();
+          if (epoch === this.epoch) {
+            this.postRoom();
+            this.postBusy();
+          }
         },
       });
     } catch (err) {
@@ -1464,8 +1488,23 @@ export class CompressRunner {
       backend: this.gwindow > 0 ? 'gpu' : 'cpu',
       ...(this.init?.gpu ? { waitS: this.waitMs / 1000, waits: this.waits } : {}),
       ...(this.gcheck ? { check: { ...this.gcheck } } : {}),
+      ...this.busyField(),
     };
+    this.postedAt = this.now();
     this.deps.toMain.postMessage({ type: 'status', session: this.session, status });
+  }
+
+  /** The pool's busy time with the compress worker's own compute added to its slot. */
+  private busyField(): { busy?: BusySnapshot } {
+    const pool = this.pool.busy?.();
+    if (!pool || pool.ms.length === 0) return {};
+    return { busy: { ms: [pool.ms[0] + this.ownMs, ...pool.ms.slice(1)], open: pool.open } };
+  }
+
+  /** A status while the pool works, at most once per `BUSY_POST_MS` (the worker squares' busy time). */
+  private postBusy(): void {
+    if (this.session < 0 || this.now() - this.postedAt < BUSY_POST_MS) return;
+    this.post();
   }
 
   /** Frames compressed since the recording ended over the wall time since (null: none yet). */
@@ -1502,6 +1541,7 @@ export class CompressRunner {
     this.meanRank = 0;
     this.msPerFrame = 0;
     this.fps = 0;
+    this.ownMs = 0;
     this.cap = BACKLOG_MAX_BYTES;
     this.asked = false;
     this.gaveUp = false;

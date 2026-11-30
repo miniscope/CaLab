@@ -124,7 +124,11 @@ describe('ReviewRunner (fake review)', () => {
     t.r.handle(t.due());
     // The first rows are scanned at once; the rest after each yield.
     expect(t.calls.slice(-2)).toEqual(['begin 3', `scan ${REVIEW_ROWS_PER_STEP}`]);
-    expect(t.statuses().at(-1)).toMatchObject({ running: true, reviews: 0 });
+    expect(t.statuses().at(-1)).toMatchObject({
+      running: true,
+      reviews: 0,
+      busy: { ms: [0], open: [true] },
+    });
     await t.step();
     await t.step();
     await t.step();
@@ -143,6 +147,7 @@ describe('ReviewRunner (fake review)', () => {
       seconds: 0.5,
       factorBytes: 400,
       heapBytes: 4096,
+      busy: { ms: [1000], open: [false] },
     });
   });
 
@@ -152,7 +157,14 @@ describe('ReviewRunner (fake review)', () => {
     t.r.handle(t.due());
     await t.r.idle();
     expect(t.calls.at(-1)).toBe('begin 3');
-    expect(t.toMain).toEqual([]);
+    // Only the status the worker posts at its start: idle, nothing reviewed.
+    expect(t.toMain).toEqual([
+      {
+        type: 'status',
+        session: 3,
+        status: expect.objectContaining({ running: false, busy: { ms: [0], open: [false] } }),
+      },
+    ]);
   });
 
   it('reviews without a library before the first one is published', async () => {
