@@ -1568,6 +1568,46 @@ impl Library {
         )
     }
 
+    /// The same cells (same slots and ids) with every pixel where
+    /// `keep[q] == 0` out of the field of view and out of every support (a
+    /// new version): no functional of the result reads such a pixel (its
+    /// supports, moats and rings are those of this library restricted to
+    /// `keep`; the moat's block means are not taken again). A cell with no
+    /// support pixel left keeps its moat only. An error for a mask of
+    /// another size.
+    pub fn cropped(&self, keep: &[u8]) -> Result<Library, TraceError> {
+        let n_px = self.core.dims.pixels();
+        check_len("crop mask", n_px, keep.len())?;
+        let c = &self.core;
+        let mut core = c.clone();
+        for (f, &k) in core.fov.iter_mut().zip(keep) {
+            if k == 0 {
+                *f = 0;
+            }
+        }
+        core.pix.clear();
+        core.val.clear();
+        core.raw.clear();
+        core.col_start = vec![0];
+        for i in 0..c.ids.len() {
+            for k in c.col_start[i]..c.col_start[i + 1] {
+                if keep[c.pix[k] as usize] != 0 {
+                    core.pix.push(c.pix[k]);
+                    core.val.push(c.val[k]);
+                    core.raw.push(c.raw[k]);
+                }
+            }
+            core.col_start.push(core.pix.len());
+        }
+        Library::assemble(
+            core.finish(),
+            self.model.clone(),
+            NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
+            None,
+            &mut BuildTiming::default(),
+        )
+    }
+
     pub fn version(&self) -> u64 {
         self.version
     }

@@ -522,7 +522,9 @@ use std::time::Instant;
 
 use calab_cala::compress::blend::{BlendLayout, Tiling};
 use calab_cala::compress::moments::WindowTraces;
-use calab_cala::compress::project::{never_valid_under, FactorExtractor, WindowProjector};
+use calab_cala::compress::project::{
+    never_valid_reads, never_valid_under, FactorExtractor, WindowProjector,
+};
 use calab_cala::compress::WindowFactors;
 use calab_cala::discover::{
     EditScope, JointUpdate, LookBack as LbSched, LookbackConfig, LookbackNext, LookbackOrder,
@@ -855,6 +857,10 @@ struct SettleCfg {
     round: usize,
     observe: SettleObserve,
     engine: SettleEngine,
+    /// `--settle-crop` (window engine only): the solve leaves out, in every
+    /// window, the pixels without data in some window of the settle
+    /// ([`LookBack::settle_keep`]).
+    crop: bool,
     /// Slow-loop steps (of `--budget`) earned per frame fed.
     steps_per_frame: f64,
     /// `--settle-visit-rate R`: working tile visits per frame fed, counted
@@ -884,6 +890,7 @@ impl Default for SettleCfg {
             round: 0,
             observe: SettleObserve::Full,
             engine: SettleEngine::Frame,
+            crop: false,
             steps_per_frame: 1.0,
             visit_rate: None,
             batch: 1,
@@ -919,6 +926,7 @@ impl SettleCfg {
             round: num("--settle-round").map_or(d.round, |v| v as usize),
             observe,
             engine,
+            crop: args.iter().any(|a| a == "--settle-crop"),
             steps_per_frame: num("--settle-steps").unwrap_or(d.steps_per_frame),
             visit_rate: num("--settle-visit-rate"),
             batch: num("--settle-batch").map_or(d.batch, |v| (v as usize).max(1)),
@@ -1118,6 +1126,19 @@ struct LookBack {
     /// frames.
     settle_fx: Option<FactorExtractor>,
     settle_windows: [u64; 2],
+    /// `--settle-never-out DIR`: per window, the never-valid mask and the
+    /// cells whose functionals read it (diagnostic, no result changes).
+    settle_never_out: Option<PathBuf>,
+    /// `--settle-crop`: 1 for a pixel with data in every factor window of
+    /// the settle, 0 for one without data in some window (taken at the
+    /// settle's first window); the solve's library leaves the 0s out of its
+    /// field of view and supports ([`Library::cropped`]), so no window has a
+    /// pixel without data under it.
+    settle_keep: Option<Vec<u8>>,
+    /// The cropped library of the live library version it was cut from.
+    settle_crop_lib: Option<(u64, Arc<Library>)>,
+    /// Cropped libraries built, and the seconds they took (in the settle's wall).
+    settle_crops: (u64, f64),
     /// Raw frames the settle read and preprocessed (0 on factors).
     settle_raw: u64,
     /// `settle_checks.tsv` rows and the checkpoint libraries.
@@ -1241,6 +1262,10 @@ impl LookBack {
             settle_raw: 0,
             settle_fx: None,
             settle_windows: [0; 2],
+            settle_never_out: None,
+            settle_keep: None,
+            settle_crop_lib: None,
+            settle_crops: (0, 0.0),
             settle_out: String::new(),
             settle_libs: Vec::new(),
             by_tenth: [(0, 0); 11],
@@ -1655,6 +1680,10 @@ impl LookBack {
                 "--settle-engine window steps one factor window: --settle-batch {FACTOR_WINDOW}, no --settle-round"
             );
         }
+        assert!(
+            !cfg.crop || cfg.engine == SettleEngine::Window,
+            "--settle-crop needs --settle-engine window"
+        );
         // `--via-jobs`: every settle visit runs as a job, as without it.
         let step = |sl: &mut SlowLoop, via: &mut Option<&mut VisitRunner>, budget: u64| match via
             .as_deref_mut()
@@ -1839,8 +1868,17 @@ impl LookBack {
             match cfg.engine {
                 SettleEngine::Frame => "frame".to_string(),
                 SettleEngine::Window => format!(
-                    "window ({} windows by projection, {} on rebuilt frames)",
-                    self.settle_windows[0], self.settle_windows[1]
+                    "window ({} windows by projection, {} on rebuilt frames){}",
+                    self.settle_windows[0],
+                    self.settle_windows[1],
+                    if cfg.crop {
+                        format!(
+                            ", cropped: {} library builds in {:.2} s",
+                            self.settle_crops.0, self.settle_crops.1
+                        )
+                    } else {
+                        String::new()
+                    }
                 ),
             }
         );
@@ -1906,6 +1944,40 @@ impl LookBack {
                 .map(|t| sl.is_test(self.slow_index(f + t, start)))
                 .collect()
         };
+        if self.settle.crop && self.settle_keep.is_none() {
+            let union = self
+                .settle_src
+                .as_ref()
+                .unwrap()
+                .never_union(self.settle.frames)
+                .unwrap_or_else(|m| panic!("settle crop: {m}"));
+            let r = never_valid_reads(&lib, &union);
+            let lost: Vec<usize> = (0..lib.len())
+                .filter(|&i| lib.unfiltered(i).0.iter().all(|&q| union[q as usize]))
+                .collect();
+            println!(
+                "settle crop: {} px left out (without data in some window), {} cells lose support pixels ({} all of them), {} a moat block, {} ring pixels",
+                union.iter().filter(|&&u| u).count(),
+                r.cores.len(),
+                lost.len(),
+                r.moats.len(),
+                r.rings.len()
+            );
+            self.settle_keep = Some(union.iter().map(|&u| u8::from(!u)).collect());
+        }
+        let solve_lib = match &self.settle_keep {
+            Some(keep) => {
+                if self.settle_crop_lib.as_ref().map(|c| c.0) != Some(lib.version()) {
+                    let t0 = Instant::now();
+                    self.settle_crop_lib =
+                        Some((lib.version(), Arc::new(lib.cropped(keep).unwrap())));
+                    self.settle_crops.0 += 1;
+                    self.settle_crops.1 += t0.elapsed().as_secs_f64();
+                }
+                self.settle_crop_lib.as_ref().unwrap().1.clone()
+            }
+            None => lib.clone(),
+        };
         let LookBack {
             settle_src,
             settle_fx,
@@ -1915,11 +1987,14 @@ impl LookBack {
             ..
         } = self;
         let (wf, layout, never) = &settle_src.as_ref().unwrap().cache[at];
+        if let Some(d) = &self.settle_never_out {
+            write_never_valid(d, f, &lib, never);
+        }
         let mut tr = WindowTraces::new(lib.len(), wf.frames);
-        if never_valid_under(&lib, wf) {
+        if never_valid_under(&solve_lib, wf) {
             let eng = engine.get_or_insert_with(|| live.clone());
-            if eng.library().version() != lib.version() {
-                eng.set_library(lib.clone()).unwrap();
+            if eng.library().version() != solve_lib.version() {
+                eng.set_library(solve_lib.clone()).unwrap();
             }
             for t in 0..wf.frames {
                 match layout {
@@ -1935,12 +2010,13 @@ impl LookBack {
             }
             settle_windows[1] += 1;
         } else {
-            let fx = settle_fx
-                .get_or_insert_with(|| FactorExtractor::new(lib.clone(), *live.config()).unwrap());
-            if fx.library().version() != lib.version() {
-                fx.set_library(lib.clone()).unwrap();
+            let fx = settle_fx.get_or_insert_with(|| {
+                FactorExtractor::new(solve_lib.clone(), *live.config()).unwrap()
+            });
+            if fx.library().version() != solve_lib.version() {
+                fx.set_library(solve_lib.clone()).unwrap();
             }
-            let proj = WindowProjector::new(&lib, wf).unwrap();
+            let proj = WindowProjector::new(&solve_lib, wf).unwrap();
             let mut t = 0;
             fx.solve(wf, &proj, 0, wf.frames, |ft| {
                 tr.set(t, ft).unwrap();
@@ -4926,6 +5002,26 @@ impl FactorFrames {
         )
     }
 
+    /// Pixels without a valid sample in some factor window of frames
+    /// `0..frames` (the union of [`WindowFactors::never_valid`]); reads every
+    /// window file once, without caching it.
+    fn never_union(&self, frames: usize) -> Result<Vec<bool>, String> {
+        let mut union: Option<Vec<bool>> = None;
+        for start in (0..frames).step_by(self.window) {
+            let path = self.dir.join(format!("w{start:07}.fac"));
+            let bytes = std::fs::read(&path)
+                .map_err(|e| format!("{} cannot be read ({e})", path.display()))?;
+            let wf = WindowFactors::from_bytes(&bytes)
+                .ok_or_else(|| format!("{}: not a factor file", path.display()))?;
+            let never = wf.never_valid();
+            match union.as_mut() {
+                Some(u) => u.iter_mut().zip(&never).for_each(|(u, &n)| *u |= n),
+                None => union = Some(never),
+            }
+        }
+        union.ok_or_else(|| "no factor window".into())
+    }
+
     /// Write stream frame `f`, rebuilt from its window, to `y`.
     fn frame(&mut self, f: usize, y: &mut [f32]) -> Result<(), String> {
         let start = (f / self.window) * self.window;
@@ -4967,6 +5063,41 @@ struct FactorExtract {
     /// Windows solved from their factors, and on rebuilt frames.
     projected: usize,
     rebuilt: usize,
+}
+
+/// `--settle-never-out DIR`: window `f`'s never-valid mask (`never<f>.u8`, one
+/// byte per pixel: 1 never valid, 2 outside the library's field of view, 3
+/// both) and the cells whose functionals read it (`never<f>.tsv`: slot, id,
+/// centre, and which of support, moat, ring).
+fn write_never_valid(dir: &Path, f: usize, lib: &Library, never: &[bool]) {
+    std::fs::create_dir_all(dir).unwrap();
+    let fov = lib.fov_mask();
+    let mask: Vec<u8> = never
+        .iter()
+        .zip(fov)
+        .map(|(&n, &m)| u8::from(n) | if m == 0 { 2 } else { 0 })
+        .collect();
+    std::fs::write(dir.join(format!("never{f:07}.u8")), mask).unwrap();
+    let r = never_valid_reads(lib, never);
+    let mut rows = String::from("slot\tid\tcy\tcx\tcore\tmoat\tring\n");
+    for i in 0..lib.len() {
+        let (core, moat, ring) = (
+            r.cores.binary_search(&i).is_ok(),
+            r.moats.binary_search(&i).is_ok(),
+            r.rings.binary_search(&i).is_ok(),
+        );
+        if core || moat || ring {
+            let ((cy, cx), _) = lib.support(i);
+            rows += &format!(
+                "{i}\t{}\t{cy:.1}\t{cx:.1}\t{}\t{}\t{}\n",
+                lib.ids()[i],
+                u8::from(core),
+                u8::from(moat),
+                u8::from(ring)
+            );
+        }
+    }
+    std::fs::write(dir.join(format!("never{f:07}.tsv")), rows).unwrap();
 }
 
 /// `--extract-factors`: the traces of `lib` on the factor windows of `dir`
@@ -5253,6 +5384,7 @@ const TAIL_FLAGS: &[&str] = &[
     "--settle-round",
     "--settle-observe",
     "--settle-engine",
+    "--settle-crop",
     "--settle-steps",
     "--settle-visit-rate",
     "--settle-batch",
@@ -6048,6 +6180,7 @@ fn main() {
         if let SettleSource::Factors(d) = &settle_src {
             l.settle_src = Some(FactorFrames::new(d, FACTOR_WINDOW));
         }
+        l.settle_never_out = arg_value(&args, "--settle-never-out").map(PathBuf::from);
     }
     if lookback.is_some() && lb_rate == 0.0 && lb_catchup == 0 {
         println!("lookback: off (settle only)");
@@ -8531,7 +8664,7 @@ mod tests {
             full.push(point.into());
             full.extend(argv("--branch"));
             full.push(
-                "s:--settle-frames 9600 --settle-batch 16 --settle-libs --settle-engine window"
+                "s:--settle-frames 9600 --settle-batch 16 --settle-libs --settle-engine window --settle-crop"
                     .into(),
             );
             full.extend(argv("--branch plain:"));
@@ -8542,9 +8675,11 @@ mod tests {
                 (9600, 16, true)
             );
             assert_eq!(t.settle.engine, SettleEngine::Window);
+            assert!(t.settle.crop);
             let t0 = Tail::parse(&b.branch_args(&full, &b.branches[1].1));
             assert_eq!(t0.settle.frames, 0);
             assert_eq!(t0.settle.engine, SettleEngine::Frame);
+            assert!(!t0.settle.crop);
         }
     }
 

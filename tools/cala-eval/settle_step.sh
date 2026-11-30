@@ -22,7 +22,12 @@ BASE="--budget 249600000 --visit-rate fixed --batch 8 --passes 1 --joint-update 
 # advance the frame counter that publishes, so they mark every tile due (and `stats` publishes) once per batch,
 # at most every 64 (100) frames.
 arm_flags() {
-  # `window`: the `b600-stats` arm on the window engine (results/2026-11-30-settle-window.md).
+  # `window`: the `b600-stats` arm on the window engine (results/2026-11-30-settle-window.md); `window-crop`: the
+  # same with the settle crop (section 8 of that note).
+  if [ "$1" = window-crop ]; then
+    echo "$(arm_flags window) --settle-crop"
+    return
+  fi
   [ "$1" = window ] && set -- b600-window
   local b=${1%%-*} mode=${1#*-}
   b=${b#b}
