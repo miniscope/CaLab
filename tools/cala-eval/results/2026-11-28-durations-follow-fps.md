@@ -189,8 +189,8 @@ The ablation build passed the rule against main `0393c191`; the shipped config f
 Both moves are within noise on their own: main `98ba9582` − main `0393c191`, motion precision +0.0072
 [−0.0069, +0.0212]; shipped branch − ablation hold (different bases), motion precision −0.0041 [−0.0101, +0.0019]
 (`pr10/v5/score-mainbase-moved.txt`, `score-ehl-vs-v5branch.txt`). Together they take the motion arm from −0.0039 to
-−0.0152. The event-slot hold is therefore not a robust fix: with it the remaining motion precision gap is about one
-point and its sign holds across bases, but its size is not pinned down at n = 5.
+−0.0152 (both intervals include 0). The pass on the ablation build did not survive the move to main `98ba9582`;
+the hold's own effect (hold − unheld branch) was not re-measured at that base.
 
 The 20 fps identity gate at `8c4e6928` against main `98ba9582`: 14 and 19 files, none differ.
 
@@ -200,6 +200,6 @@ The motion template's time constant, refresh and warm-up (`motion.template_tau_f
 `template_refresh_frames` 20, `warmup_frames` 200) and the event-slot half-life (`discover.event_half_life_frames` 2000) are counted in frames; params version 5 migrates a version 4 file's seconds to `max(1, round(s × 20))`
 frames, which is what version 4 ran. Every other duration follows the recording's frame rate. The shipped config
 fails the rule at main `98ba9582`, so the PR stays a draft. The options, for the PI: go back to seconds for both
-holds (neither has evidence that survives a rebase); ship only the parts the static arm supports and leave the
+holds (the pass did not survive the rebase; the hold's effect was not re-measured at `98ba9582`); ship only the parts the static arm supports and leave the
 motion-relevant durations at frames tuned at 20 fps; measure more seeds before deciding (the motion interval is wide);
 or accept recall up and motion precision about 1–2 points down, which would amend a rule declared before scoring.
