@@ -133,9 +133,8 @@ test('Cala: a config file sets the Speed block; a field the app does not apply i
 /**
  * The Miniscope V4 preset on the setup page: it fills the optics and the cell body, the footprint
  * readout follows live, every value stays editable, and the run file records the values' source
- * as `preset:miniscope-v4`. The test movie is 96 px wide, so the V4's binning from its sensor
- * width (608 ÷ 96 → 6) makes the footprint too small; binning 1 (a crop of a full frame) gives
- * the V4's 1.6 µm per pixel.
+ * as `preset:miniscope-v4`. The test movie is 96 px wide, which is no whole fraction of the V4's 608 px
+ * sensor, so it is read as a crop (binning 1) at the V4's 1.6 µm per pixel.
  */
 test('Cala: the Miniscope V4 preset sets the footprint, and the run file records it', async ({
   page,
@@ -156,15 +155,9 @@ test('Cala: the Miniscope V4 preset sets the footprint, and the run file records
   await expect(sheet.getByTestId('param-source-optics-sensor_pixel_um')).toHaveText('preset');
   await expect(sheet.getByTestId('param-source-scales-cell_body_diameter_um')).toHaveText('preset');
   await expect(sheet.getByTestId('cell-body-diameter')).toHaveValue('10');
-  // 9.6 µm per pixel on these frames: a footprint out of range.
-  await expect(readout).toContainText('must be');
-  // Run is held, with the reason beside the button, until the footprint is in range.
-  await expect(page.getByTestId('run-start')).toBeDisabled();
-  await expect(page.getByTestId('run-hold')).toContainText('must be');
-  const binning = sheet.locator('#param-optics-binning');
-  await binning.fill('1');
-  await binning.press('Tab');
   await expect(readout).toHaveAttribute('data-source', 'optics');
+  await expect(readout).toContainText('binning 1');
+  await expect(readout).toContainText('crop of the 608 px sensor');
   await expect(page.getByTestId('run-hold')).toHaveCount(0);
   await expect(page.getByTestId('run-start')).toBeEnabled();
   await expect(readout).toContainText(/Footprint ≈ \d+(\.\d)? px \(\d+ µm\) at 1\.60 µm per pixel/);
@@ -180,7 +173,6 @@ test('Cala: the Miniscope V4 preset sets the footprint, and the run file records
     '/optics/sensor_pixel_um': 'preset:miniscope-v4',
     '/optics/magnification': 'preset:miniscope-v4',
     '/optics/sensor_width_px': 'preset:miniscope-v4',
-    '/optics/binning': 'ui',
     '/scales/cell_body_diameter_um': 'preset:miniscope-v4',
   });
   const d = run.config.resolved.scales;
