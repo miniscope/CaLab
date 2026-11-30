@@ -21,8 +21,10 @@ pub const OBS_PARTS: [&str; 9] = [
 ];
 
 /// The phases of a visit (`visit_tests`), in order. `load` reads the
-/// tile's reservoir frames, `solve` the tile's model solve (and its
-/// re-solve after a split).
+/// tile's reservoir frames, `solve` builds the tile's model and solves it
+/// on the fitting frames (and re-solves it after a split). A visit that
+/// neither grows nor merges loads and solves its fitting side on demand,
+/// inside `refine`.
 pub const VISIT_PARTS: [&str; 7] = ["keep", "load", "solve", "split", "refine", "merge", "add"];
 
 /// What a visit phase changed: adds, merges, refines, splits, deletes,

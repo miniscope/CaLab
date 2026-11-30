@@ -10,6 +10,7 @@ import { boundaryFlagJson } from './boundary-flags.ts';
 import type { FrameSourceInfo } from './frame-source.ts';
 import type { SessionRecord } from './session-export.ts';
 import { CALA_PARAMS_VERSION } from '../params/schema.ts';
+import { effectiveFps } from './run-params.ts';
 
 export const CALA_APP = 'cala';
 /** The `config.schema` name of cala's params. */
@@ -73,6 +74,18 @@ export function calaRunFile(i: CalaRunInput): RunFile {
   const { requested, sources, values, fingerprint, ignored, ...paramsRest } = params;
   const live = isObj(rec.input) && rec.input.live === true;
   const fpsSource = (s: RunFileSession) => (live ? 'live' : (s.info?.fpsSource ?? 'none'));
+  // The rate in force, from the config the file records: the override, else the first stream's.
+  const first = i.sessions[0];
+  const time = isObj(values) && isObj(values.time) ? values.time : {};
+  const fps = effectiveFps(
+    typeof time.fps_override === 'number' ? time.fps_override : null,
+    first?.record.fps,
+  );
+  const timeFps = !fps
+    ? null
+    : fps.origin === 'override'
+      ? { value: fps.fps, source: 'override', method: '/time/fps_override' }
+      : { value: fps.fps, source: 'data', method: fpsSource(first), stream: 0 };
   return {
     format: 'calab-run',
     version: 1,
@@ -114,17 +127,7 @@ export function calaRunFile(i: CalaRunInput): RunFile {
       resolved: isObj(values) ? values : {},
       fingerprint: typeof fingerprint === 'string' ? fingerprint : null,
     },
-    derived:
-      i.sessions.length > 0 && i.sessions[0].record.fps !== null
-        ? {
-            '/time/fps': {
-              value: i.sessions[0].record.fps,
-              source: 'data',
-              method: fpsSource(i.sessions[0]),
-              stream: 0,
-            },
-          }
-        : {},
+    derived: timeFps ? { '/time/fps': timeFps } : {},
     frame: null,
     stages: Array.isArray(stages) ? (stages.filter(isObj) as RunFile['stages']) : [],
     results: i.sessions.map((s) => {

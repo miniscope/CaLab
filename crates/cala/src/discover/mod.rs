@@ -482,6 +482,9 @@ pub struct SlowLoop {
     /// cleared when the visit ends).
     gram_memo: Option<GramRef>,
     grid_memo: std::cell::RefCell<Option<Arc<PatchGrid>>>,
+    /// Within a visit: the working set's columns on the moat grid
+    /// ([`SlowLoop::columns`]; cleared when the visit ends).
+    col_memo: std::cell::RefCell<solve::ColumnMemo>,
     /// Within a visit: the columns of the last problem on the tile's own
     /// background and its label ([`Problem::sig`]), and the per-frame
     /// solves of labelled problems: `(label, frames id, start key
@@ -498,6 +501,10 @@ pub struct SlowLoop {
     /// The visit memos above and the frames' dot cache (off only in tests,
     /// which compare against the plain computation).
     reuse: bool,
+    /// A visit that neither grows nor merges loads and solves its fitting
+    /// side on demand (off only in tests, which compare against solving it
+    /// up front).
+    fit_on_demand: bool,
     /// [`SlowLoop::set_reservoir_frozen`].
     res_frozen: bool,
     /// The concurrent settle ([`SlowLoop::observe_settle`]): on, and its
@@ -691,12 +698,14 @@ impl SlowLoop {
             noise_gen: 0,
             gram_memo: None,
             grid_memo: std::cell::RefCell::new(None),
+            col_memo: std::cell::RefCell::default(),
             tile_model: None,
             solve_memo: Vec::new(),
             resid_memo: None,
             model_seq: 0,
             frames_seq: 0,
             reuse: true,
+            fit_on_demand: true,
             skip_unused: true,
             vrate: visitrate::VisitRate::default(),
             cfg,
@@ -727,6 +736,7 @@ impl SlowLoop {
     pub fn set_noise(&mut self, noise: Vec<f32>) -> Result<(), TraceError> {
         // The patch grid's whitening comes from the noise map.
         *self.grid_memo.get_mut() = None;
+        self.col_memo.get_mut().clear();
         crate::trace::check_len("noise map", self.dims.pixels(), noise.len())?;
         if noise.iter().any(|v| !v.is_finite() || *v < 0.0) {
             return Err(TraceError::InvalidConfig(

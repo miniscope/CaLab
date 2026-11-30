@@ -199,6 +199,51 @@ describe('calaRunFile', () => {
   });
 });
 
+describe('the frame rate in the run file', () => {
+  /** A one-session run whose resolved config sets `time.fps_override` to `override`. */
+  const withOverride = (override: number | null, detected: number | null) => {
+    const base = input();
+    return calaRunFile(
+      input({
+        joint: false,
+        sessions: [
+          detected === null
+            ? { ...session(0, { fps: null }), info: { ...session(0).info!, fpsSource: 'none' } }
+            : session(0, { fps: detected }),
+        ],
+        record: {
+          ...base.record,
+          params: { values: { time: { fps_override: override } } },
+        },
+      }),
+    );
+  };
+
+  it('an override over a detected rate: inputs keep the detected rate, derived the override', () => {
+    const doc = withOverride(30, 19.79);
+    expect(doc.inputs[0].fps).toEqual({ value: 19.79, source: 'timestamps' });
+    expect(doc.derived).toEqual({
+      '/time/fps': { value: 30, source: 'override', method: '/time/fps_override' },
+    });
+    expect(checkFile('run', doc)).toEqual([]);
+  });
+
+  it('an override with no detected rate is the rate in force', () => {
+    const doc = withOverride(25, null);
+    expect(doc.inputs[0].fps).toEqual({ value: null, source: 'none' });
+    expect(doc.derived).toEqual({
+      '/time/fps': { value: 25, source: 'override', method: '/time/fps_override' },
+    });
+    expect(checkFile('run', doc)).toEqual([]);
+  });
+
+  it('no override: the detected rate is in force', () => {
+    expect(withOverride(null, 19.79).derived).toEqual({
+      '/time/fps': { value: 19.79, source: 'data', method: 'timestamps', stream: 0 },
+    });
+  });
+});
+
 describe('the run file of a Discover-only run', () => {
   it('says Extract was skipped and keeps stages.extract off in its config', () => {
     const base = input();

@@ -22,6 +22,7 @@ import type { QcSnapshot } from './qc.ts';
 import type { QcBasis } from './qc-view.ts';
 import { fileText, RUN_FILE, type RunFile, type RunPlanRef } from '@calab/project';
 import { calaRunFile, CALA_EXPORT_FILE, type RunFileSession } from './run-file.ts';
+import { effectiveFps } from './run-params.ts';
 import type { StageActivity, StageName, StageRun } from './run-stages.ts';
 import {
   autoStatusText,
@@ -133,6 +134,11 @@ export interface MultiRunDeps {
   ): Promise<{ qc: QcSnapshot; basis: QcBasis } | null>;
   /** The open recording. */
   info(): FrameSourceInfo | null;
+  /**
+   * The run's `time.fps_override` from its resolved params, Hz (null or absent: not set). When
+   * set, every session's export and QC use it instead of the session's detected rate.
+   */
+  fpsOverride?(): number | null;
   /** Joint: Discover's session-boundary flags (`boundary-flags.ts`), written with each session's results. */
   boundaryFlags?(): readonly BoundaryFlag[];
   /**
@@ -338,10 +344,13 @@ export function createMultiRun(deps: MultiRunDeps) {
     if (p.sessions[current()]?.live)
       patchRecord(current(), { frames: base.result.frames, fps: info?.fps ?? null });
     const which = isJoint ? records() : records().filter((x) => x.index === current());
+    // The override, else the session's detected rate, else the run's (`base.fps`).
+    const override = deps.fpsOverride?.() ?? null;
+    const fpsOf = (rec: SessionRecord) => effectiveFps(override, rec.fps)?.fps ?? base.fps;
     // Each file's QC first, so the run record can say which QC the files carry.
     const qcs: { qc: QcSnapshot | null; basis: QcBasis | null }[] = [];
     for (const rec of which) {
-      const fps = rec.fps ?? base.fps;
+      const fps = fpsOf(rec);
       const range = isJoint
         ? { start: rec.startFrame, end: rec.startFrame + rec.frames }
         : { start: 0, end: base.result.frames };
@@ -358,7 +367,7 @@ export function createMultiRun(deps: MultiRunDeps) {
       ) ?? lastRecord;
     const created = now().toISOString();
     for (const [k, rec] of which.entries()) {
-      const fps = rec.fps ?? base.fps;
+      const fps = fpsOf(rec);
       const { qc, basis } = qcs[k];
       const written = {
         cells: base.result.ids.length,

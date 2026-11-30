@@ -6,7 +6,7 @@ use super::local::{rank1, rank2_split, Rect};
 use super::math::{clip, corr, paired_z};
 use super::scales::{REFINE_DISK_GROWTH_PX, SPLIT_MIN_SEP_PER_D};
 use super::shard::Op;
-use super::solve::{Frames, Solved};
+use super::solve::{FitSide, Frames, Solved};
 use super::{EditKind, SlowLoop};
 
 impl SlowLoop {
@@ -21,10 +21,12 @@ impl SlowLoop {
     /// and each part needs its own held-out events with traces that do not
     /// move together (or the merge test would undo it). At most one split
     /// per visit. Returns whether the tile's cells changed.
-    pub(super) fn split(&mut self, ti: usize, solved: &Solved, test_fr: &Frames) -> bool {
+    pub(super) fn split(&mut self, ti: usize, solved: &mut Solved, test_fr: &Frames) -> bool {
         let core = self.tiles[ti].core;
         let rect = self.tiles[ti].rect;
-        let Solved { base, fits, resid } = solved;
+        let Solved { base, fit } = solved;
+        let base = &*base;
+        let (fits, resid) = self.fitted(ti, base, fit);
         let d = self.cfg.cell_diameter_px;
         for i in 0..base.len() {
             let id = base.cols[i].id;
@@ -211,14 +213,21 @@ impl SlowLoop {
         false
     }
 
-    /// The tile's current model solved on its fitting frames.
-    pub(super) fn solve_tile(&mut self, ti: usize, fit_fr: &Frames) -> Solved {
+    /// The tile's current model, with its fitting frames `fit_fr` if
+    /// loaded; with `eager` its fitting side is loaded and solved now,
+    /// otherwise when first read ([`SlowLoop::fitted`]). Either way the fits
+    /// and residuals are the same bits; when nothing reads them, the visit
+    /// charges less `work` and leaves the fitting slots' background
+    /// projections to a later visit.
+    pub(super) fn solve_tile(&mut self, ti: usize, fit_fr: Option<Frames>, eager: bool) -> Solved {
         let rect = self.tiles[ti].rect;
         let cols = self.columns(rect, &[], &[]);
         let base = self.problem(ti, cols);
-        let fits = self.solve_all(&base, fit_fr);
-        let resid = self.residuals(&base, fit_fr, &fits, ti);
-        Solved { base, fits, resid }
+        let mut fit = FitSide::new(fit_fr);
+        if eager {
+            self.fitted(ti, &base, &mut fit);
+        }
+        Solved { base, fit }
     }
 
     /// Refinement of the tile's cells. A cell whose running statistics are
@@ -232,10 +241,11 @@ impl SlowLoop {
     /// refinements do not die out in count: later passes keep accepting
     /// many small ones on a dense recording, each pass moving footprints
     /// less: `tools/cala-eval/results/2026-11-17-refine-gate-refill.md`.)
-    pub(super) fn refine(&mut self, ti: usize, solved: &Solved, test_fr: &Frames) {
+    pub(super) fn refine(&mut self, ti: usize, solved: &mut Solved, test_fr: &Frames) {
         let core = self.tiles[ti].core;
         let rect = self.tiles[ti].rect;
-        let Solved { base, fits, resid } = solved;
+        let Solved { base, fit } = solved;
+        let base = &*base;
         if base.len() == 0 {
             return;
         }
@@ -284,18 +294,21 @@ impl SlowLoop {
                 // frames is too noisy to keep replacing).
                 continue;
             } else {
-                let sig = self.coord_noise(base, i);
-                let active: Vec<usize> = (0..fits.len())
-                    .filter(|&t| fits[t].c[i] >= 2.0 * sig)
-                    .collect();
-                if active.len() < 3 {
-                    continue;
-                }
                 let r = cell.radius + REFINE_DISK_GROWTH_PX;
                 // A footprint the patch cannot hold whole is left to its
                 // running statistics (which see all of it).
                 let whole = Rect::around(cell.center.0, cell.center.1, r, self.dims);
                 if clip(whole, rect) != whole {
+                    continue;
+                }
+                // The one reader of the fitting side in a visit that only
+                // refines.
+                let (fits, resid) = self.fitted(ti, base, fit);
+                let sig = self.coord_noise(base, i);
+                let active: Vec<usize> = (0..fits.len())
+                    .filter(|&t| fits[t].c[i] >= 2.0 * sig)
+                    .collect();
+                if active.len() < 3 {
                     continue;
                 }
                 let dom = self.disk(rect, cell.center.0, cell.center.1, r);

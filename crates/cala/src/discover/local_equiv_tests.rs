@@ -394,6 +394,7 @@ fn reference_column(cell: &Cell, grid: &std::sync::Arc<PatchGrid>, width: usize)
         blk,
         low,
         width: rect.w as u32,
+        sums: None,
     }
 }
 
@@ -411,4 +412,104 @@ fn column_of_matches_the_reference_bitwise() {
         n += usize::from(!a.blk.is_empty() && !a.pix.is_empty());
     }
     assert!(n >= 10, "{n} columns with moats on the patch");
+}
+
+/// Two columns are the same bit for bit, block sums and their grid included.
+fn same_column(a: &Column, b: &Column) {
+    assert!(a.same(b), "cell {}", a.id);
+    let sums = |c: &Column| {
+        c.sums.as_ref().map(|(g, m)| {
+            let bits: Vec<(u32, u64)> = m.iter().map(|&(k, x)| (k, x.to_bits())).collect();
+            (std::sync::Arc::as_ptr(g), bits)
+        })
+    };
+    assert_eq!(sums(a), sums(b), "cell {}", a.id);
+}
+
+#[test]
+fn column_sums_are_the_problem_builders_sums() {
+    let (cells, grid) = scene(40);
+    for c in &cells {
+        let col = Column::of(c, &grid, 120);
+        let (g, m) = col.sums.as_ref().expect("a moat grid");
+        assert!(std::sync::Arc::ptr_eq(g, &grid));
+        let want = block_sums(&col.pix, &col.val, &grid);
+        let bits = |v: &[(u32, f64)]| v.iter().map(|&(k, x)| (k, x.to_bits())).collect::<Vec<_>>();
+        assert_eq!(bits(m), bits(&want));
+    }
+    // A problem from columns that carry their sums, and one from columns
+    // that do not, equal the reference (which sums them itself).
+    let bg = BgBasis::new(grid.rect);
+    let cols = columns(&cells, &grid, &[], &[]);
+    let bare: Vec<Column> = cols
+        .iter()
+        .map(|c| Column {
+            sums: None,
+            ..c.clone()
+        })
+        .collect();
+    let (mut w0, mut w1, mut w2) = (0, 0, 0);
+    let a = reference_new(cols.clone(), &bg, grid.rect.len(), &mut w0);
+    let b = Problem::new(cols, &bg, grid.rect.len(), &mut w1);
+    let c = Problem::new(bare, &bg, grid.rect.len(), &mut w2);
+    same(&a, &b);
+    same(&a, &c);
+    assert_eq!((w1, w2), (w0, w0), "work is counted as before");
+    // Sums made on another grid (same patch, another allocation) are not read.
+    let (_, other) = scene(40);
+    let moved: Vec<Column> = cells.iter().map(|c| Column::of(c, &other, 120)).collect();
+    let mut w3 = 0;
+    let mixed: Vec<Column> = moved
+        .into_iter()
+        .zip(columns(&cells, &grid, &[], &[]))
+        .map(|(o, c)| Column { sums: o.sums, ..c })
+        .collect();
+    let d = Problem::new(mixed, &bg, grid.rect.len(), &mut w3);
+    same(&a, &d);
+}
+
+#[test]
+fn column_memo_gives_column_of_bitwise() {
+    let (mut cells, grid) = scene(40);
+    let mut memo = crate::discover::solve::ColumnMemo::default();
+    // First build and hits.
+    for _ in 0..2 {
+        for c in &cells {
+            same_column(&memo.column(c, &grid, 120), &Column::of(c, &grid, 120));
+        }
+    }
+    // A cell whose values, support or moat change gets a fresh column.
+    cells[3].filt[0] += 1.0;
+    cells[5].pix.pop();
+    cells[5].filt.pop();
+    if let Some(l) = cells[7].low.first_mut() {
+        *l = -*l + 0.5;
+    }
+    cells[9].low_blk.clear();
+    cells[9].low.clear();
+    for c in &cells {
+        same_column(&memo.column(c, &grid, 120), &Column::of(c, &grid, 120));
+    }
+    // A proposal that takes an existing id gets its own column, and the
+    // cell its own again afterwards.
+    let mut prop = cells[11].clone();
+    prop.filt.iter_mut().for_each(|v| *v *= 0.5);
+    same_column(
+        &memo.column(&prop, &grid, 120),
+        &Column::of(&prop, &grid, 120),
+    );
+    same_column(
+        &memo.column(&cells[11], &grid, 120),
+        &Column::of(&cells[11], &grid, 120),
+    );
+    // Another grid: the columns (and their sums) are built on it.
+    let (_, other) = scene(40);
+    for c in &cells {
+        same_column(&memo.column(c, &other, 120), &Column::of(c, &other, 120));
+    }
+    memo.clear();
+    same_column(
+        &memo.column(&cells[0], &grid, 120),
+        &Column::of(&cells[0], &grid, 120),
+    );
 }

@@ -183,6 +183,25 @@ export function paramsContext(info: {
   return { fps, frame: [info.width, info.height] };
 }
 
+/** Where a frame rate in force came from: `time.fps_override`, or the recording's own files. */
+export type FpsOrigin = 'override' | 'data';
+
+/**
+ * The frame rate in force for a session's data, Hz: the run's `time.fps_override` when set (it
+ * replaces every session's rate, as the engine's `fps_override.or(fps)` does), else the session's
+ * detected rate. Null when neither is a positive finite number.
+ */
+export function effectiveFps(
+  override: number | null | undefined,
+  detected: number | null | undefined,
+): { fps: number; origin: FpsOrigin } | null {
+  const ok = (v: number | null | undefined): v is number =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0;
+  if (ok(override)) return { fps: override, origin: 'override' };
+  if (ok(detected)) return { fps: detected, origin: 'data' };
+  return null;
+}
+
 /**
  * The fields of the engine view (`params::resolve::EngineView`: every engine value the params
  * set, in frames and pixels) that the app's TS reads.
