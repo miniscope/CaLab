@@ -66,7 +66,23 @@ describe('stepViews', () => {
     });
     expect(d.fraction).toBeCloseTo(0.25, 10);
     expect(d.fps).toBe(100);
-    expect(d.secondsLeft).toBeCloseTo(7.5, 10);
+    // Discover's time left is the estimate it is given, in round words; none yet: "estimating…".
+    expect(d.secondsLeft).toBeNull();
+    expect(d.rough).toBe(true);
+    expect(stepNumbers(d, formatDuration)).toBe('25 % · 100 frames/s · estimating…');
+    const est = stepViews({
+      ...base,
+      discover: 'running',
+      processed: 250,
+      discoverFps: 100,
+      discoverLeft: 900,
+    })[0];
+    expect(stepNumbers(est, formatDuration)).toBe('25 % · 100 frames/s · about 15 min left');
+    const soon = stepViews({ ...base, discover: 'running', processed: 990, discoverLeft: 0 })[0];
+    expect(stepNumbers(soon, formatDuration)).toBe('99 % · under a minute left');
+    // Paused: no speed and no time left.
+    const paused = stepViews({ ...base, discover: 'paused', processed: 250, discoverLeft: 900 })[0];
+    expect(stepNumbers(paused, formatDuration)).toBe('25 %');
     // The cells waiting are a meter row of their own (one reading), not in the sub-line.
     expect(d.note).toBe('with look-back and Background settle');
     expect(s.fps).toBeNull();
@@ -94,6 +110,7 @@ describe('stepViews', () => {
     })[0];
     expect(d.fraction).toBeNull();
     expect(d.secondsLeft).toBeNull();
+    expect(d.rough).toBe(false);
     expect(stepNumbers(d, formatDuration)).toBe('30 frames/s');
   });
 });

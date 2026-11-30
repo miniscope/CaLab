@@ -35,6 +35,7 @@ import {
 import { createFactorExtract } from './lib/factor-extract.ts';
 import { FACTOR_STALL_TEXT, FactorSettle, FileSettleChoice } from './lib/factor-settle.ts';
 import { STOPPED_TEXT } from './lib/compress-runner.ts';
+import { fovKey, pageBuild, rememberRun } from './lib/discover-eta-run.ts';
 import { parsePageFlags } from './lib/page-flags.ts';
 import { createPass2Store, replayBlocked } from './lib/pass2-store.ts';
 import {
@@ -433,6 +434,23 @@ const App: Component = () => {
       (st) => {
         if (st === 'done' && untrack(pass2.result)?.source === 'factors')
           compressClient?.releaseHelpers();
+      },
+    ),
+  );
+  // A recording read to its end: keep what its frames cost, for the next run's time left (display only).
+  createEffect(
+    on(
+      () => pipeline.status(),
+      (st) => {
+        const run = untrack(pipeline.runParams);
+        if (st !== 'done' || !run || untrack(store.info)?.live) return;
+        rememberRun(pageBuild(), {
+          history: runHistory.history(),
+          fps: run.engine.fps,
+          processed: untrack(pipeline.processed),
+          target: 0,
+          fov: fovKey(run.context.frame[0], run.context.frame[1]),
+        });
       },
     ),
   );

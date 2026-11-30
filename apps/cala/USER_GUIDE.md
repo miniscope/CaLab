@@ -362,7 +362,13 @@ Discover or stop the live run, and the tab shows, in the order you use them:
   for and its source, **Find new cells**, and **Change settings and run again**.
 - **Progress**: one row per step, **Discover**, **Final settle** and **Extract**. The
   running step is a panel with its header (name, state, percent, frames per second, time
-  left), its bar and its meter rows, each on a fixed range:
+  left), its bar and its meter rows, each on a fixed range. Discover's time left is an
+  estimate in round words ("about 15 min left", "about 1½ h left", "under a minute left"),
+  and "estimating…" for the first 2,400 frames: Discover slows down as it finds cells, so
+  the estimate adds the slowdown still to come, from how this run's speed has followed its
+  cell count and from a finished run of the same app build and frame size in this
+  browser (a first run has only its own readings and says too little time in its first
+  tenth or so). It is display only. The step's rows:
   - Discover (with look-back): **Cells waiting for data** (of the cells found),
     **Look-back re-read** (frames) and **Background settle** (saved frames re-read per live
     frame, 0 to 2, the tick at the ceiling in force).

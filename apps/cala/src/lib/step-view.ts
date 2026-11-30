@@ -5,6 +5,8 @@
  * Discover and are its sub-line, not steps of their own.
  */
 
+import { formatRough } from './discover-eta.ts';
+
 /** The main steps of a run. */
 export type StepKey = 'discover' | 'settle' | 'extract';
 
@@ -20,8 +22,13 @@ export interface StepView {
   fraction: number | null;
   /** Frames per second while it runs (null otherwise or unknown). */
   fps: number | null;
-  /** Seconds left at the current rate (null when unknown or not running). */
+  /**
+   * Seconds left (null when unknown or not running): at the current rate for Final settle and
+   * Extract; for Discover the rounded estimate of `lib/discover-eta-run.ts`.
+   */
   secondsLeft: number | null;
+  /** The time left is an estimate in round words ("about 15 min left"), "estimating…" while it has none. */
+  rough: boolean;
   /** A short sub-line (e.g. look-back inside Discover, why a step is off). */
   note: string;
 }
@@ -42,6 +49,8 @@ export interface StepInput {
   processed: number;
   total: number;
   discoverFps: number;
+  /** Discover's estimated seconds left, rounded (`DiscoverEta.read`; null or absent: no estimate yet). */
+  discoverLeft?: number | null;
   /** Look-back is set (for the next start) and runs in this run. */
   lookback: boolean;
   lookbackRun: boolean;
@@ -91,7 +100,8 @@ export function stepViews(i: StepInput): StepView[] {
     state: dState,
     fraction: i.live ? null : dState === 'done' ? 1 : frac(i.processed, i.total),
     fps: dRun && i.discoverFps > 0 ? i.discoverFps : null,
-    secondsLeft: dRun && !i.live ? left(i.total - i.processed, i.discoverFps) : null,
+    secondsLeft: dRun && !i.live ? (i.discoverLeft ?? null) : null,
+    rough: dRun && !i.live,
     note: i.live
       ? 'live stream'
       : i.lookbackRun && busy
@@ -119,6 +129,7 @@ export function stepViews(i: StepInput): StepView[] {
       sState === 'done' ? 1 : sState === 'off' ? null : (frac(i.settleFed, i.settleTotal) ?? 0),
     fps: sState === 'running' && i.settleFps > 0 ? i.settleFps : null,
     secondsLeft: sState === 'running' ? left(i.settleTotal - i.settleFed, i.settleFps) : null,
+    rough: false,
     note: settleOn ? '' : i.live ? 'not for a live stream' : 'look-back off',
   };
 
@@ -136,6 +147,7 @@ export function stepViews(i: StepInput): StepView[] {
       eState === 'done' ? 1 : eState === 'off' ? null : (frac(i.extractDone, i.extractTotal) ?? 0),
     fps: eState === 'running' && i.extractFps > 0 ? i.extractFps : null,
     secondsLeft: eState === 'running' ? left(i.extractTotal - i.extractDone, i.extractFps) : null,
+    rough: false,
     note:
       i.live && !i.factorRun
         ? 'not for a live stream'
@@ -148,12 +160,17 @@ export function stepViews(i: StepInput): StepView[] {
   return [discover, settle, extract];
 }
 
-/** "45 % · 180 frames/s · 1 min 10 s left" for a step's header ('' parts left out). */
+/**
+ * A step's header figures ('' parts left out): "45 % · 180 frames/s · 1 min 10 s left", and for
+ * a rough time left "45 % · 180 frames/s · about 15 min left" or "… · estimating…".
+ */
 export function stepNumbers(v: StepView, fmtDuration: (s: number) => string): string {
   const parts: string[] = [];
   if (v.fraction !== null && v.state !== 'off') parts.push(`${Math.floor(100 * v.fraction)} %`);
   if (v.fps !== null) parts.push(`${Math.round(v.fps).toLocaleString('en-US')} frames/s`);
-  if (v.secondsLeft !== null) parts.push(`${fmtDuration(v.secondsLeft)} left`);
+  if (v.rough)
+    parts.push(v.secondsLeft === null ? 'estimating…' : `${formatRough(v.secondsLeft)} left`);
+  else if (v.secondsLeft !== null) parts.push(`${fmtDuration(v.secondsLeft)} left`);
   return parts.join(' · ');
 }
 

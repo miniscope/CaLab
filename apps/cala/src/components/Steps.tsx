@@ -20,6 +20,7 @@ import {
 } from '../lib/lookback-text.ts';
 import { RAIL_SPEED_RANGE } from '../lib/rail-view.ts';
 import { createSampled } from '../lib/sampled.ts';
+import { fovKey, type DiscoverEta } from '../lib/discover-eta-run.ts';
 import {
   STATE_WORD,
   stepNumbers,
@@ -52,6 +53,24 @@ export interface StepSources {
   cells: CellStore;
   pass2: Pass2Store;
   live?: boolean;
+  /** Discover's time left (absent: the header says "estimating…"; the rail shows no time left). */
+  eta?: DiscoverEta;
+}
+
+/** Discover's rounded seconds left for a running recording (null: no estimate, or nothing to estimate). */
+function discoverLeft(o: StepSources, total: number): number | null {
+  const s = o.pipeline;
+  const history = s.runHistory()?.history();
+  const run = s.runParams();
+  if (!o.eta || !history || !run || o.live === true || s.status() !== 'running') return null;
+  return o.eta.read({
+    history,
+    fps: run.engine.fps,
+    processed: s.processed(),
+    total,
+    target: s.gatePace(),
+    fov: fovKey(run.context.frame[0], run.context.frame[1]),
+  });
 }
 
 /** The three steps now, from the stores. */
@@ -73,6 +92,7 @@ export function createSteps(src: () => StepSources): () => StepView[] {
       processed: s.processed(),
       total,
       discoverFps: s.fps(),
+      discoverLeft: discoverLeft(o, total),
       lookback: s.lookback() && s.lookbackBlocked() === null,
       lookbackRun: s.lookbackRun(),
       settling: lb?.settling === true,

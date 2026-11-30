@@ -29,6 +29,7 @@ import { SettingsSummary } from './RunSettings.tsx';
 import { SidePanel } from './SidePanel.tsx';
 import { Compute } from './Compute.tsx';
 import { TimeStrip } from './TimeStrip.tsx';
+import { DiscoverEta, pageBuild } from '../lib/discover-eta-run.ts';
 import { parsePageFlags } from '../lib/page-flags.ts';
 import {
   createLookbackFacts,
@@ -223,12 +224,14 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
     return `${formatElapsed(t, span.t1 - span.t0)}${clock !== null ? ` · ${formatClock(clock)}` : ''} · frame ${Math.round(t * h().fps()).toLocaleString()}`;
   };
 
+  const eta = new DiscoverEta(pageBuild());
   /** The three main steps (Discover, Final settle, Extract), as the run rail shows them. */
   const steps3 = createSteps(() => ({
     pipeline: s(),
     cells: c(),
     pass2: p(),
     live: props.live,
+    eta,
   }));
   const step = (key: 'discover' | 'settle' | 'extract') => stepOf(steps3(), key);
 
