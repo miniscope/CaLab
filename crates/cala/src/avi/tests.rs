@@ -357,13 +357,7 @@ fn compressed_codecs_are_rejected() {
 }
 
 #[test]
-fn opendml_is_unsupported() {
-    let mut s = Synth::grey(8, 4, 2);
-    s.indx = true;
-    assert!(matches!(
-        AviHeader::parse(&s.build(), None),
-        Err(AviError::Unsupported(m)) if m.contains("OpenDML")
-    ));
+fn avix_at_file_start_is_unsupported() {
     let mut avix = b"RIFF\0\0\0\0AVIX".to_vec();
     avix.extend([0; 16]);
     assert!(is_avix_continuation(&avix));
@@ -372,6 +366,294 @@ fn opendml_is_unsupported() {
         AviHeader::parse(&avix, None),
         Err(AviError::Unsupported(_))
     ));
+}
+
+#[test]
+fn empty_super_index_leaves_the_plain_path() {
+    // An `indx` the writer reserved but never filled (all zeros: type 0, no
+    // entries) is not an error; idx1 decides as for a plain file.
+    let mut s = Synth::grey(8, 4, 3);
+    s.indx = true;
+    let file = s.build();
+    assert!(AviHeader::parse_header(&file)
+        .unwrap()
+        .super_index
+        .is_empty());
+    let h = parse_full(&s, &file).unwrap();
+    assert_eq!(h.frame_count(), 3);
+    expect_frames(&s, &file, &h, false);
+}
+
+// ---------------------------------------------------------------------------
+// OpenDML
+// ---------------------------------------------------------------------------
+
+fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut v = id.to_vec();
+    v.extend((body.len() as u32).to_le_bytes());
+    v.extend(body);
+    if body.len() % 2 == 1 {
+        v.push(0);
+    }
+    v
+}
+
+fn list(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut inner = kind.to_vec();
+    inner.extend(body);
+    chunk(b"LIST", &inner)
+}
+
+/// Options of [`build_opendml`] beyond the frame layout.
+#[derive(Default, Clone, Copy)]
+struct OdmlOpts {
+    /// Mark this global frame's standard index entry as dropped (size 0).
+    dropped: Option<u32>,
+    /// Set bit 31 (non-key frame) on every standard index entry.
+    delta_flags: bool,
+}
+
+/// An OpenDML file as ffmpeg writes it: `RIFF AVI ` (hdrl with an `indx`
+/// super index and `LIST odml`, a movi list ending in its `ix00`, a legacy
+/// idx1 of the first chunk), then one `RIFF AVIX` per further segment. 8-bit
+/// grey frames from `s` (its `frames` is ignored), `segments[k]` per chunk.
+fn build_opendml(s: &Synth, segments: &[u32], o: OdmlOpts) -> Vec<u8> {
+    let total: u32 = segments.iter().sum();
+    let fb = s.frame_bytes() as u32;
+
+    let mut avih = vec![0u8; 56];
+    avih[0..4].copy_from_slice(&s.usec.to_le_bytes());
+    avih[16..20].copy_from_slice(&segments[0].to_le_bytes());
+    let mut strh = vec![0u8; 56];
+    strh[0..4].copy_from_slice(b"vids");
+    strh[4..8].copy_from_slice(&s.compression);
+    let mut strf = vec![0u8; 40];
+    strf[0..4].copy_from_slice(&40u32.to_le_bytes());
+    strf[4..8].copy_from_slice(&s.width.to_le_bytes());
+    strf[8..12].copy_from_slice(&s.height.to_le_bytes());
+    strf[14..16].copy_from_slice(&s.bit_count.to_le_bytes());
+    strf[16..20].copy_from_slice(&s.compression);
+    // Super index with room for 4 entries (ffmpeg reserves more than it uses).
+    let mut indx = vec![0u8; 24 + 16 * 4];
+    indx[0..2].copy_from_slice(&4u16.to_le_bytes());
+    indx[4..8].copy_from_slice(&(segments.len() as u32).to_le_bytes());
+    indx[8..12].copy_from_slice(b"00dc");
+    let mut strl = chunk(b"strh", &strh);
+    strl.extend(chunk(b"strf", &strf));
+    let indx_body_at_in_strl = strl.len() + 8;
+    strl.extend(chunk(b"indx", &indx));
+    let mut dmlh = vec![0u8; 248];
+    dmlh[0..4].copy_from_slice(&total.to_le_bytes());
+    let mut hdrl_body = chunk(b"avih", &avih);
+    let strl_at = hdrl_body.len();
+    hdrl_body.extend(list(b"strl", &strl));
+    hdrl_body.extend(list(b"odml", &chunk(b"dmlh", &dmlh)));
+
+    let mut file = b"RIFF\0\0\0\0AVI ".to_vec();
+    // RIFF header 12 + LIST header 12 + strl LIST header 12.
+    let indx_body_at = 12 + 12 + strl_at + 12 + indx_body_at_in_strl;
+    file.extend(list(b"hdrl", &hdrl_body));
+    file.extend(chunk(b"JUNK", &[0u8; 13]));
+
+    let mut f = 0u32;
+    let mut riff_starts = vec![0usize];
+    let mut super_entries = Vec::new();
+    for (k, &n) in segments.iter().enumerate() {
+        if k > 0 {
+            riff_starts.push(file.len());
+            file.extend(b"RIFF\0\0\0\0AVIX");
+        }
+        let movi_list_at = file.len();
+        file.extend(b"LIST\0\0\0\0movi");
+        let base = (movi_list_at + 8) as u64;
+        let mut entries = Vec::new();
+        let mut idx1 = Vec::new();
+        for _ in 0..n {
+            let data_at = file.len() + 8;
+            file.extend(chunk(b"00dc", &s.payload(f)));
+            let size = if o.dropped == Some(f) { 0 } else { fb };
+            let flag = if o.delta_flags { 0x8000_0000 } else { 0 };
+            entries.extend(((data_at as u64 - base) as u32).to_le_bytes());
+            entries.extend((size | flag).to_le_bytes());
+            idx1.extend(b"00dc");
+            idx1.extend(0x10u32.to_le_bytes());
+            idx1.extend(((data_at - 8) as u64 - base).to_le_bytes()[..4].to_vec());
+            idx1.extend(fb.to_le_bytes());
+            f += 1;
+        }
+        let mut ix = vec![0u8; 24];
+        ix[0..2].copy_from_slice(&2u16.to_le_bytes());
+        ix[3] = 1;
+        ix[4..8].copy_from_slice(&n.to_le_bytes());
+        ix[8..12].copy_from_slice(b"00dc");
+        ix[12..20].copy_from_slice(&base.to_le_bytes());
+        ix.extend(entries);
+        super_entries.push((file.len() as u64, (ix.len() + 8) as u32, n));
+        file.extend(chunk(b"ix00", &ix));
+        let movi_size = (file.len() - movi_list_at - 8) as u32;
+        file[movi_list_at + 4..movi_list_at + 8].copy_from_slice(&movi_size.to_le_bytes());
+        if k == 0 {
+            file.extend(chunk(b"idx1", &idx1));
+        }
+        let start = riff_starts[k];
+        let riff = (file.len() - start - 8) as u32;
+        file[start + 4..start + 8].copy_from_slice(&riff.to_le_bytes());
+    }
+    for (k, (off, len, dur)) in super_entries.into_iter().enumerate() {
+        let e = indx_body_at + 24 + 16 * k;
+        file[e..e + 8].copy_from_slice(&off.to_le_bytes());
+        file[e + 8..e + 12].copy_from_slice(&len.to_le_bytes());
+        file[e + 12..e + 16].copy_from_slice(&dur.to_le_bytes());
+    }
+    file
+}
+
+/// Parse like the TS frame source does: the super index from the header,
+/// then each range plus 8 bytes, clamped to the file.
+fn parse_odml(file: &[u8], file_size: u64) -> Result<AviHeader, AviError> {
+    let layout = AviHeader::parse_header(file)?;
+    let mut all = Vec::new();
+    let mut lens = Vec::new();
+    for (off, len) in layout.super_index {
+        if off + 8 > file.len() as u64 {
+            continue;
+        }
+        let end = (off + len as u64 + 8).min(file.len() as u64);
+        all.extend(&file[off as usize..end as usize]);
+        lens.push((end - off) as u32);
+    }
+    AviHeader::parse_opendml(file, &all, &lens, file_size)
+}
+
+#[test]
+fn opendml_reads_every_riff_chunk() {
+    let s = Synth::grey(6, 3, 0);
+    let file = build_opendml(&s, &[5, 4, 3], OdmlOpts::default());
+    let layout = AviHeader::parse_header(&file).unwrap();
+    assert_eq!(layout.super_index.len(), 3);
+    assert_eq!(layout.odml_total_frames, 12);
+
+    let h = parse_odml(&file, file.len() as u64).unwrap();
+    let i = h.info();
+    assert!(i.odml_index && !i.has_idx1);
+    assert_eq!(i.frame_count, 12);
+    assert_eq!(i.declared_frames, 12);
+    expect_frames(
+        &Synth {
+            frames: 12,
+            ..s.clone()
+        },
+        &file,
+        &h,
+        false,
+    );
+    // Runs stop at a RIFF chunk boundary (the ix00 and AVIX headers between).
+    assert_eq!(h.contiguous_run(0, 64), 5);
+    assert_eq!(h.contiguous_run(3, 64), 2);
+    assert_eq!(h.contiguous_run(5, 64), 4);
+    let (a, b) = h.span_range(5, 4).unwrap();
+    let mut out = vec![0u8; 4 * h.pixel_bytes()];
+    h.decode_span_into(&file[a as usize..b as usize], 4, &mut out)
+        .unwrap();
+
+    // The legacy idx1 alone sees only the first RIFF chunk: why the super
+    // index must decide.
+    let plain = AviHeader::parse(&file, None).unwrap();
+    let idx1 = s.idx1_of(&file, &plain).unwrap();
+    assert_eq!(
+        AviHeader::parse(&file, Some(idx1)).unwrap().frame_count(),
+        5
+    );
+}
+
+#[test]
+fn opendml_flags_and_dropped_frames() {
+    let s = Synth::grey(8, 2, 0);
+    let o = OdmlOpts {
+        dropped: Some(6),
+        delta_flags: true,
+    };
+    let file = build_opendml(&s, &[4, 4], o);
+    let h = parse_odml(&file, 0).unwrap();
+    assert_eq!(h.frame_count(), 7);
+    assert_eq!(h.skipped_empty_frames(), 1);
+    // Frame 6 is gone: index 6 now holds stored frame 7.
+    let (a, b) = h.frame_range(6).unwrap();
+    let want = Synth::grey(8, 2, 0).payload(7);
+    let px = h.decode_frame(&file[a as usize..b as usize]).unwrap();
+    assert_eq!(px, want);
+}
+
+#[test]
+fn opendml_cut_short_keeps_its_complete_frames() {
+    let s = Synth::grey(8, 4, 0);
+    let file = build_opendml(&s, &[3, 5], OdmlOpts::default());
+    let full = parse_odml(&file, file.len() as u64).unwrap();
+    let (_, end) = full.frame_range(5).unwrap();
+    // Frames 0..=5 whole; the size cuts inside frame 6.
+    let h = parse_odml(&file, end + 10).unwrap();
+    assert_eq!(h.frame_count(), 6);
+    // A file cut before its last index chunk: the earlier chunks still work.
+    let cut = &file[..end as usize + 10];
+    let h = parse_odml(cut, cut.len() as u64).unwrap();
+    assert_eq!(h.frame_count(), 3);
+}
+
+#[test]
+fn opendml_index_inconsistencies_are_errors() {
+    let s = Synth::grey(8, 4, 0);
+    let file = build_opendml(&s, &[2, 2], OdmlOpts::default());
+    let layout = AviHeader::parse_header(&file).unwrap();
+    let parts: Vec<Vec<u8>> = layout
+        .super_index
+        .iter()
+        .map(|&(off, len)| file[off as usize..(off + len as u64) as usize].to_vec())
+        .collect();
+    let run = |parts: &[Vec<u8>]| {
+        let lens: Vec<u32> = parts.iter().map(|p| p.len() as u32).collect();
+        AviHeader::parse_opendml(&file, &parts.concat(), &lens, 0)
+    };
+    assert_eq!(run(&parts).unwrap().frame_count(), 4);
+
+    let mutate = |k: usize, at: usize, bytes: &[u8]| {
+        let mut p = parts.clone();
+        p[k][at..at + bytes.len()].copy_from_slice(bytes);
+        run(&p)
+    };
+    let invalid = |r: Result<AviHeader, AviError>| matches!(r, Err(AviError::InvalidIndex(_)));
+    assert!(invalid(mutate(1, 0, b"JUNK"))); // not an index chunk
+    assert!(invalid(mutate(0, 11, &[0]))); // index of indexes, not of chunks
+    assert!(invalid(mutate(0, 16, b"01wb"))); // another stream
+    assert!(invalid(mutate(1, 36, &7u32.to_le_bytes()))); // wrong frame size
+    assert!(invalid(mutate(0, 12, &99u32.to_le_bytes()))); // more entries than bytes
+    assert!(invalid(mutate(0, 20, &[0; 8]))); // base 0: points before movi
+                                              // Lengths that disagree with the bytes given.
+    assert!(invalid(AviHeader::parse_opendml(
+        &file,
+        &parts.concat(),
+        &[3],
+        0
+    )));
+    // A part cut inside its chunk.
+    let mut short = parts.clone();
+    short[1].truncate(20);
+    assert!(invalid(run(&short)));
+    // No index chunk at all.
+    assert!(invalid(AviHeader::parse_opendml(&file, &[], &[], 0)));
+}
+
+#[test]
+fn opendml_garbage_never_panics() {
+    let s = Synth::grey(6, 3, 0);
+    let file = build_opendml(&s, &[2, 3], OdmlOpts::default());
+    for i in 0..file.len() {
+        let mut bad = file.clone();
+        bad[i] ^= 0xFF;
+        let _ = parse_odml(&bad, bad.len() as u64);
+    }
+    for len in 0..file.len() {
+        let _ = parse_odml(&file[..len], len as u64);
+    }
 }
 
 #[test]

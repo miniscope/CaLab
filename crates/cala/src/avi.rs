@@ -7,6 +7,17 @@
 //! chunk offsets, and [`AviHeader::frame_range`] / [`AviHeader::decode_frame`]
 //! then let the caller fetch and decode one frame at a time.
 //!
+//! # OpenDML (files over 1 GB)
+//!
+//! A RIFF chunk holds at most 4 GB and writers start a new one near 1 GB, so
+//! longer recordings are OpenDML: a `RIFF AVI ` chunk followed by `RIFF AVIX`
+//! chunks, each with its own `movi` list. The legacy `idx1` (when present)
+//! covers only the first chunk. The frames of every chunk are listed by the
+//! standard indexes (`ix00`), which the super index (`indx`, in the video
+//! stream's `strl`) points to. [`HeaderLayout::super_index`] gives their byte
+//! ranges; the caller reads them and passes them to
+//! [`AviHeader::parse_opendml`].
+//!
 //! # Timing
 //!
 //! The declared frame rate (`dwMicroSecPerFrame`) is reported but must not be
@@ -26,14 +37,20 @@
 //! # Scope
 //!
 //! Supported: uncompressed 8-bit grayscale (`GREY`, `Y800`, `Y8  `, or `BI_RGB`
-//! at 8 bits per pixel) and 16-bit grayscale (`Y16 `). Compressed codecs and
-//! OpenDML (`indx`, `odml`, `AVIX`) return [`AviError::Unsupported`].
+//! at 8 bits per pixel) and 16-bit grayscale (`Y16 `), in plain RIFF or OpenDML
+//! files. Compressed codecs, and a file that starts with an `AVIX` chunk,
+//! return [`AviError::Unsupported`].
 
 use std::fmt;
 
 /// Upper bound on one decoded frame's chunk payload, so a corrupt header
 /// cannot make the caller allocate gigabytes.
 pub const MAX_FRAME_BYTES: u64 = 1 << 28;
+
+/// Upper bound on one OpenDML standard index chunk (`ix00`): 2M frames at 8
+/// bytes each, far above the ~1 GB a writer puts in one RIFF chunk, so a
+/// corrupt super index cannot make the caller read gigabytes.
+pub const MAX_INDEX_CHUNK_BYTES: u64 = 1 << 24;
 
 /// Error returned by every fallible AVI entry point.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,7 +60,7 @@ pub enum AviError {
     NeedMoreData { needed: u64 },
     /// Not a RIFF/AVI file, or the header structure is malformed.
     InvalidHeader(String),
-    /// A valid AVI this crate does not handle (compressed codec, OpenDML, ...).
+    /// A valid AVI this crate does not handle (compressed codec, ...).
     Unsupported(String),
     /// The `idx1` payload is inconsistent with the header.
     InvalidIndex(String),
@@ -127,6 +144,9 @@ pub struct AviInfo {
     /// The `idx1` offsets were absolute file offsets rather than relative to
     /// the `movi` fourcc. Both exist in the wild.
     pub idx1_absolute: bool,
+    /// Offsets came from the OpenDML standard indexes (`ix00`), covering
+    /// every RIFF chunk of the file.
+    pub odml_index: bool,
 }
 
 /// Where each frame's chunk header (8-byte tag + size) starts in the file.
@@ -154,6 +174,13 @@ pub struct HeaderLayout {
     pub declared_frames: u32,
     /// Size field of the movi LIST (0 when never written).
     pub movi_size: u64,
+    /// OpenDML super index of the video stream: `(file offset, size)` of each
+    /// standard index chunk, in frame order. Empty for a plain RIFF AVI, or
+    /// an OpenDML file whose writer never filled the super index in.
+    pub super_index: Vec<(u64, u32)>,
+    /// `dwTotalFrames` of the OpenDML `dmlh` header: the frames of all RIFF
+    /// chunks (0 when absent).
+    pub odml_total_frames: u32,
 }
 
 /// Parsed header plus the per-frame chunk offsets.
@@ -214,7 +241,8 @@ struct Hdrl {
     usec_per_frame: u32,
     total_frames: u32,
     stream: Option<Stream>,
-    opendml: bool,
+    /// `dwTotalFrames` of `LIST odml` / `dmlh`.
+    odml_total_frames: u32,
 }
 
 struct Stream {
@@ -224,6 +252,48 @@ struct Stream {
     bottom_up: bool,
     bit_count: u16,
     compression: u32,
+    super_index: Vec<(u64, u32)>,
+}
+
+/// `bIndexType` of an OpenDML index of indexes (the `indx` super index).
+const AVI_INDEX_OF_INDEXES: u8 = 0;
+/// `bIndexType` of an OpenDML index of chunks (an `ix00` standard index).
+const AVI_INDEX_OF_CHUNKS: u8 = 1;
+
+/// The entries of an `indx` super index body: `(qwOffset, dwSize)` per
+/// standard index chunk. Returns an empty list for an index of another kind
+/// (the caller then has no OpenDML index to use).
+fn parse_super_index(b: &[u8], body: usize, size: usize) -> Result<Vec<(u64, u32)>, AviError> {
+    let short_indx = || short("indx");
+    let longs = u16_at(b, body).ok_or_else(short_indx)?;
+    let index_type = *b.get(body + 3).ok_or_else(short_indx)?;
+    let n = u32_at(b, body + 4).ok_or_else(short_indx)? as usize;
+    if index_type != AVI_INDEX_OF_INDEXES || longs != 4 {
+        return Ok(Vec::new());
+    }
+    if size < 24 || n > (size - 24) / 16 {
+        return Err(AviError::InvalidHeader(format!(
+            "indx lists {n} entries but holds {size} bytes"
+        )));
+    }
+    let mut out = Vec::with_capacity(n);
+    for k in 0..n {
+        let e = body + 24 + 16 * k;
+        let lo = u32_at(b, e).ok_or_else(short_indx)? as u64;
+        let hi = u32_at(b, e + 4).ok_or_else(short_indx)? as u64;
+        let len = u32_at(b, e + 8).ok_or_else(short_indx)?;
+        let offset = lo | (hi << 32);
+        if offset == 0 || len == 0 {
+            continue; // a slot the writer reserved but never used
+        }
+        if len as u64 > MAX_INDEX_CHUNK_BYTES {
+            return Err(AviError::InvalidHeader(format!(
+                "indx entry {k} claims a {len}-byte index chunk"
+            )));
+        }
+        out.push((offset, len));
+    }
+    Ok(out)
 }
 
 /// Parse the children of a `strl` list into the stream it describes, if it is
@@ -233,10 +303,10 @@ fn parse_strl(
     mut pos: usize,
     end: usize,
     index: u32,
-    opendml: &mut bool,
 ) -> Result<Option<Stream>, AviError> {
     let mut is_video = false;
-    let mut out = None;
+    let mut out: Option<Stream> = None;
+    let mut super_index = Vec::new();
     while pos + 8 <= end {
         let id = tag_at(b, pos).ok_or_else(|| short("strl"))?;
         let size = u32_at(b, pos + 4).ok_or_else(|| short("strl"))? as usize;
@@ -271,14 +341,35 @@ fn parse_strl(
                     bottom_up: h > 0,
                     bit_count,
                     compression,
+                    super_index: Vec::new(),
                 });
             }
-            b"indx" => *opendml = true,
+            b"indx" if is_video => super_index = parse_super_index(b, body, size)?,
             _ => {}
         }
         pos = body_end + (size & 1);
     }
+    if let Some(s) = out.as_mut() {
+        s.super_index = super_index;
+    }
     Ok(out)
+}
+
+/// `dwTotalFrames` from the `dmlh` chunk of a `LIST odml` (0 when absent).
+fn parse_odml(b: &[u8], mut pos: usize, end: usize) -> u32 {
+    while pos + 8 <= end {
+        let (Some(id), Some(size)) = (tag_at(b, pos), u32_at(b, pos + 4)) else {
+            return 0;
+        };
+        if &id == b"dmlh" && size >= 4 {
+            return u32_at(b, pos + 8).unwrap_or(0);
+        }
+        pos = match (pos + 8).checked_add(pad2(size as u64) as usize) {
+            Some(p) => p,
+            None => return 0,
+        };
+    }
+    0
 }
 
 fn parse_hdrl(b: &[u8], mut pos: usize, end: usize) -> Result<Hdrl, AviError> {
@@ -301,13 +392,15 @@ fn parse_hdrl(b: &[u8], mut pos: usize, end: usize) -> Result<Hdrl, AviError> {
             }
             b"LIST" => match tag_at(b, body) {
                 Some(t) if &t == b"strl" => {
-                    let s = parse_strl(b, body + 4, body_end, strl_count, &mut h.opendml)?;
+                    let s = parse_strl(b, body + 4, body_end, strl_count)?;
                     strl_count += 1;
                     if h.stream.is_none() {
                         h.stream = s;
                     }
                 }
-                Some(t) if &t == b"odml" => h.opendml = true,
+                Some(t) if &t == b"odml" => {
+                    h.odml_total_frames = parse_odml(b, body + 4, body_end);
+                }
                 _ => {}
             },
             _ => {}
@@ -404,11 +497,6 @@ impl AviHeader {
 
         let hdrl =
             hdrl.ok_or_else(|| AviError::InvalidHeader("no hdrl list before movi".into()))?;
-        if hdrl.opendml {
-            return Err(AviError::Unsupported(
-                "OpenDML AVI (indx/odml): only plain RIFF AVI is supported".into(),
-            ));
-        }
         let s = hdrl.stream.ok_or_else(|| {
             AviError::InvalidHeader("no video stream (strh 'vids' + strf)".into())
         })?;
@@ -456,12 +544,67 @@ impl AviHeader {
             stream_index: s.index,
             has_idx1: false,
             idx1_absolute: false,
+            odml_index: false,
         };
 
         Ok(HeaderLayout {
             info,
             declared_frames: hdrl.total_frames,
             movi_size,
+            super_index: s.super_index,
+            odml_total_frames: hdrl.odml_total_frames,
+        })
+    }
+
+    /// Parse an OpenDML file from its header prefix and the standard index
+    /// chunks its super index points to ([`HeaderLayout::super_index`]).
+    ///
+    /// `index_chunks` holds the bytes read at each super index entry, back to
+    /// back, `chunk_lens[k]` bytes for entry `k`; each part must start with
+    /// the `ix##` chunk header and hold the whole chunk (extra bytes after it
+    /// are ignored). `file_size` (0 = unknown) drops frames past the end of a
+    /// file cut short. The declared frame count becomes the `dmlh` total, the
+    /// frames of every RIFF chunk.
+    pub fn parse_opendml(
+        prefix: &[u8],
+        index_chunks: &[u8],
+        chunk_lens: &[u32],
+        file_size: u64,
+    ) -> Result<AviHeader, AviError> {
+        let layout = Self::parse_header(prefix)?;
+        let mut info = layout.info;
+        let digits = stream_tag_prefix(info.stream_index);
+        let total: u64 = chunk_lens.iter().map(|&n| n as u64).sum();
+        if total != index_chunks.len() as u64 {
+            return Err(AviError::InvalidIndex(format!(
+                "index chunk lengths sum to {total} but {} bytes were given",
+                index_chunks.len()
+            )));
+        }
+        let mut offsets = Vec::new();
+        let mut skipped = 0u32;
+        let mut at = 0usize;
+        for (k, &len) in chunk_lens.iter().enumerate() {
+            let part = &index_chunks[at..at + len as usize];
+            at += len as usize;
+            skipped += offsets_from_std_index(part, k, &info, digits, file_size, &mut offsets)?;
+        }
+        if offsets.is_empty() && skipped == 0 {
+            return Err(AviError::InvalidIndex(
+                "the OpenDML indexes list no video frames".into(),
+            ));
+        }
+        info.frame_count = u32::try_from(offsets.len())
+            .map_err(|_| AviError::InvalidIndex("too many frames".into()))?;
+        info.odml_index = true;
+        if layout.odml_total_frames > 0 {
+            info.declared_frames = layout.odml_total_frames;
+        }
+        Ok(AviHeader {
+            info,
+            offsets: Offsets::List(offsets),
+            skipped_empty: skipped,
+            flip_bottom_up: false,
         })
     }
 
@@ -726,6 +869,87 @@ pub fn is_avix_continuation(bytes: &[u8]) -> bool {
         (tag_at(bytes, 0), tag_at(bytes, 8)),
         (Some(r), Some(f)) if &r == b"RIFF" && &f == b"AVIX"
     )
+}
+
+/// Append the frame chunk offsets listed by one OpenDML standard index chunk
+/// (`part`, starting at its `ix##` header) to `out`; returns how many
+/// zero-size entries (dropped frames) were skipped. Entry offsets point at the
+/// frame data, 8 bytes past the chunk header that `out` records.
+fn offsets_from_std_index(
+    part: &[u8],
+    k: usize,
+    info: &AviInfo,
+    digits: [u8; 2],
+    file_size: u64,
+    out: &mut Vec<u64>,
+) -> Result<u32, AviError> {
+    let bad = |m: String| AviError::InvalidIndex(format!("OpenDML index {k}: {m}"));
+    let (Some(id), Some(cb)) = (tag_at(part, 0), u32_at(part, 4)) else {
+        return Err(bad("truncated chunk header".into()));
+    };
+    // `ix00` (the spec, ffmpeg) or `00ix`.
+    let is_ix =
+        (&id[..2] == b"ix" && id[2..] == digits) || (id[..2] == digits && &id[2..] == b"ix");
+    if !is_ix {
+        return Err(bad(format!(
+            "chunk '{}' is not a standard index",
+            tag_str(id)
+        )));
+    }
+    let body = part
+        .get(8..8 + cb as usize)
+        .ok_or_else(|| bad(format!("chunk of {cb} bytes, {} read", part.len())))?;
+    let (Some(longs), Some(sub), Some(index_type), Some(n), Some(chunk_id)) = (
+        u16_at(body, 0),
+        body.get(2).copied(),
+        body.get(3).copied(),
+        u32_at(body, 4),
+        tag_at(body, 8),
+    ) else {
+        return Err(bad("truncated header".into()));
+    };
+    if index_type != AVI_INDEX_OF_CHUNKS || longs != 2 || sub != 0 {
+        return Err(bad(format!(
+            "unsupported index (type {index_type}, sub-type {sub}, {longs} longs per entry)"
+        )));
+    }
+    if chunk_id[..2] != digits || !(&chunk_id[2..] == b"dc" || &chunk_id[2..] == b"db") {
+        return Err(bad(format!(
+            "indexes '{}', not the video stream",
+            tag_str(chunk_id)
+        )));
+    }
+    let base = match (u32_at(body, 12), u32_at(body, 16)) {
+        (Some(lo), Some(hi)) => lo as u64 | ((hi as u64) << 32),
+        _ => return Err(bad("truncated header".into())),
+    };
+    let entries = body
+        .get(24..)
+        .and_then(|e| e.get(..(n as usize).checked_mul(8)?))
+        .ok_or_else(|| bad(format!("{n} entries do not fit in {cb} bytes")))?;
+    let size = info.frame_bytes as u64;
+    let mut skipped = 0u32;
+    for (i, e) in entries.as_chunks::<8>().0.iter().enumerate() {
+        let off = u32::from_le_bytes([e[0], e[1], e[2], e[3]]) as u64;
+        // Bit 31 marks a non-key frame; every frame of raw video is whole.
+        let len = (u32::from_le_bytes([e[4], e[5], e[6], e[7]]) & 0x7FFF_FFFF) as u64;
+        if len == 0 {
+            skipped += 1;
+            continue;
+        }
+        if len != size {
+            return Err(bad(format!("entry {i} has size {len}, expected {size}")));
+        }
+        let pos = base
+            .checked_add(off)
+            .and_then(|p| p.checked_sub(8))
+            .filter(|&p| p >= info.first_chunk_offset)
+            .ok_or_else(|| bad(format!("entry {i} points before the first movi chunk")))?;
+        if file_size == 0 || pos.saturating_add(8 + size) <= file_size {
+            out.push(pos);
+        }
+    }
+    Ok(skipped)
 }
 
 /// Frame offsets from an idx1 payload: `Ok(None)` if it lists no video frames
