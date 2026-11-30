@@ -81,7 +81,7 @@ use quantize_round as quantize;
 use quantize_trunc as quantize;
 
 /// `quantize_round` without `f32::round`, which WASM has no instruction
-/// for (a libm call per pixel; this is ~8x faster there, a little slower
+/// for (a libm call per pixel; this is faster there and a little slower
 /// natively): `x − trunc(x)` is exact, so the rounding (half away from
 /// zero) and the result are bit-identical.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]

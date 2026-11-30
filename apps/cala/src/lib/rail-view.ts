@@ -1,6 +1,6 @@
 /**
  * The run rail's view: the stage track (Discover, Final settle, Extract), the line under it,
- * and the live figures (Cells, Speed, Workers, Refinement, Memory), each on a declared range.
+ * and the live figures (Cells, Speed, Workers, Visit rate, Memory), each on a declared range.
  * Pure: numbers in, segments, words and figures out, so it is tested without a DOM. Stage
  * states come from `stepViews` (`lib/step-view.ts`), the same view as the Run tab's step
  * panels, so the rail and the panels always agree.
@@ -29,7 +29,7 @@ export const LEAD_IN_SHARE = 0.1;
 /** The Speed figure's declared range, fps (log); the Speed block's track uses the same. */
 export const RAIL_SPEED_RANGE = { min: 10, max: 500 } as const;
 
-/** The Refinement gauge's declared range, visits per frame. */
+/** The Visit rate gauge's declared range, visits per frame. */
 export const RAIL_VISIT_RANGE = { min: 0, max: 0.5 } as const;
 
 /** The visit rate's allowed band around its target, as factors of the target (`lib/visit-rate.ts`). */

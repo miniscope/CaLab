@@ -8,7 +8,7 @@ import { metaText } from './cala-helpers.ts';
 
 /**
  * Every folder opens as a project (`apps/cala/docs/projects.md`). A single recording is a project
- * of one session: it opens on its pre-run sheet, and Run writes its run into `calab-project/`.
+ * of one session: it opens on the setup page, and Run writes its run into `calab-project/`.
  *
  * An animal project of three sessions, run as a plan of a Joint step (sessions 1 and 2) and a
  * Separate step (session 3), without the File System Access API: each run downloads as a zip of

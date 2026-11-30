@@ -23,7 +23,7 @@ export type { AR2Coefficients } from './ar2.ts';
 export { PARAM_RANGES, CONVERGENCE_RANGES } from './param-config.ts';
 
 // Format utilities
-export { formatDuration } from './format-utils.ts';
+export { formatDuration, errMsg } from './format-utils.ts';
 
 // Metrics
 export type { SnrEvent, SnrReport } from './metrics/snr-events.ts';

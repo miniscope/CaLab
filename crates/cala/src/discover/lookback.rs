@@ -545,7 +545,7 @@ impl LookBack {
     }
 }
 
-/// The scheduler of the concurrent settle (experimental): how much settle
+/// The scheduler of the concurrent settle: how much settle
 /// work is due and which saved frames it re-reads.
 ///
 /// The settle gets a share of the slow loop's compute. Where the credit

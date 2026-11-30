@@ -535,12 +535,12 @@ describe('VisitRateGovernor with the target the engine reports (Auto)', () => {
     expect(visitRateText('off', null, null, null)).toBeNull();
     expect(visitRateText(null, 'auto', 0.15, null)).toBeNull();
     expect(visitRateText('on', 'auto', 0.15, 0.4)).toBe(
-      'Refinement 0.15 visits/frame (Auto: new cells still turning up, 40 new cells per 100 visits)',
+      'Visit rate 0.15 visits/frame (Auto: new cells still turning up, 40 new cells per 100 visits)',
     );
     expect(visitRateText('on', 'auto', 0.0375, 0.012)).toBe(
-      'Refinement 0.0375 visits/frame (Auto: fewer new cells lately, 1.2 new cells per 100 visits; back up when they turn up)',
+      'Visit rate 0.0375 visits/frame (Auto: fewer new cells lately, 1.2 new cells per 100 visits; back up when they turn up)',
     );
-    expect(visitRateText('on', 'fixed', 0.15, 0.1)).toBe('Refinement 0.15 visits/frame (fixed)');
+    expect(visitRateText('on', 'fixed', 0.15, 0.1)).toBe('Visit rate 0.15 visits/frame (fixed)');
     expect(visitHoldText(42.4, 0, 0.075)).toBe(
       'Held at 42 fps to keep refinement at 0.075 visits/frame',
     );

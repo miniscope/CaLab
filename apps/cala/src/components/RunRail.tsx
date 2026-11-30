@@ -1,7 +1,7 @@
 /**
  * The run rail: always in view, the one place for the run's live figures. A stage track
  * (Discover, Final settle, Extract) with the line under it and the stage controls, then Cells,
- * Speed, Workers, Refinement and Memory, each on a declared range. Exact numbers are in each
+ * Speed, Workers, Visit rate and Memory, each on a declared range. Exact numbers are in each
  * figure's tooltip. The figures are sampled at most twice a second and on every change of
  * stage, never per batch.
  */
@@ -493,7 +493,7 @@ export function RunRail(props: RunRailProps): JSX.Element {
         <CellsFigure snap={snap()} hist={hist()} moment={moment()} />
         <SpeedFigure snap={snap()} stepNow={stepNow()} recordingFps={props.fps ?? 0} />
         <WorkersFigure snap={snap()} n={hist().workers} />
-        <RefinementFigure snap={snap()} />
+        <VisitRateFigure snap={snap()} />
       </div>
       <div
         class="cala-rail__memory"
@@ -718,7 +718,7 @@ function WorkersFigure(p: { snap: Snapshot; n: number }): JSX.Element {
   );
 }
 
-function RefinementFigure(p: { snap: Snapshot }): JSX.Element {
+function VisitRateFigure(p: { snap: Snapshot }): JSX.Element {
   const v = () => p.snap.visits;
   const band = (): [number, number] | undefined => {
     const t = v().target;
@@ -727,8 +727,7 @@ function RefinementFigure(p: { snap: Snapshot }): JSX.Element {
   const title = () => {
     const a = v().achieved;
     const t = v().target;
-    if (a === null && t === null)
-      return 'Refinement visits per Discover frame: measured while Discover runs.';
+    if (a === null && t === null) return 'Discover visit rate: measured while Discover runs.';
     return [
       `${a !== null ? fmtVisitRate(a) : 'not measured'} visits per frame`,
       t !== null
@@ -746,7 +745,7 @@ function RefinementFigure(p: { snap: Snapshot }): JSX.Element {
     <Fig
       name={
         <>
-          Refinement
+          Visit rate
           <Show when={v().holding}>
             <span class="cala-fig__warn" data-testid="run-rail-visit-hold">
               <Icon name="warning" size={12} />
@@ -767,7 +766,7 @@ function RefinementFigure(p: { snap: Snapshot }): JSX.Element {
         target={v().target ?? undefined}
         band={band()}
         tone={v().holding ? 'warning' : 'discover'}
-        label="Refinement visits per frame"
+        label="Discover visit rate"
         format={(x) => `${x.toFixed(2)} visits per frame`}
       />
     </Fig>

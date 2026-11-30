@@ -1479,7 +1479,7 @@ fn a_refine_only_scope_freezes_the_cell_set() {
     );
 }
 
-// ---- S2.1: the support rule ------------------------------------------------
+// ---- the support rule ------------------------------------------------
 
 /// A library cell's filtered column at global pixel `g`: the support
 /// values, `−low` of the pixel's block off it, 0 beyond the moat.

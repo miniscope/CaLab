@@ -1,5 +1,5 @@
 //! Opt-in, target-only frozen inputs for keep-test diagnosis, and the
-//! support audit (S2.1).
+//! support audit.
 //!
 //! Compiled only with `diagnostics`; the keep-test capture is inactive unless
 //! both CALA_TRACE_CELL and CALA_TRACE_DIR are set, the support audit unless
@@ -460,7 +460,7 @@ pub(super) fn delete(slow: &SlowLoop, target: &Cell, reason: &str) {
     event(sequence, &path, slow, "delete", target.id, tile);
 }
 
-// ---- support audit (S2.1) -------------------------------------------------
+// ---- support audit -------------------------------------------------
 
 /// `CALA_SUPPORT_AUDIT=<file>`: one tab-separated row per footprint
 /// construction on the statistics path (`C`) and per

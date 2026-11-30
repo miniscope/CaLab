@@ -16,10 +16,10 @@ import { visitRateSetting, type VisitRateSetting } from './visit-rate.ts';
 // ---- What the flags do (App.tsx) ----
 
 /** `?csettle=yield` or `yieldN`: Background settle feeds each answer N frames at a time. */
-const CSETTLE_YIELD = /^yield(\d*)$/;
+const BG_SETTLE_YIELD = /^yield(\d*)$/;
 
 /** The URL's say on Background settle (null: the URL says nothing; the Speed block's saved cap holds). */
-export interface PageCsettle {
+export interface PageBgSettle {
   /** On unless `csettle=0`. */
   on: boolean;
   /** `csettle=yield` (1) or `csettle=yieldN` (N); null otherwise. */
@@ -59,7 +59,7 @@ export interface PageFlags {
   /** `?debug&gpucheck=N`: GPU factors of the first N windows against the CPU's (NaN: not set; applied only when > 0). */
   gpucheck: number;
   /** `?csettle`, `?csrate` (null: neither is present). */
-  csettle: PageCsettle | null;
+  csettle: PageBgSettle | null;
   /** `?debug&needfirst` (not `=0`): need-driven look-back goes first. */
   needFirst: boolean;
   /**
@@ -93,7 +93,7 @@ export function parsePageFlags(search: string | URLSearchParams): PageFlags {
   const debug = p.has('debug');
   const visits = p.get('visits');
   const cs = p.get('csettle');
-  const y = cs !== null && cs !== '0' ? CSETTLE_YIELD.exec(cs) : null;
+  const y = cs !== null && cs !== '0' ? BG_SETTLE_YIELD.exec(cs) : null;
   return {
     debug,
     gpu: p.get('gpu') !== '0',

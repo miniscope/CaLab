@@ -4,7 +4,7 @@
 //! Apply run traces those cells through a recording without changing them.
 //! Both read the export's arrays (`cala-export.npz`: the support of every
 //! cell as CSR pixels and unfiltered values, its support centre and radius,
-//! and, from export format version 8, its skirt) and rebuild the cells
+//! and, when the export carries them, its skirt) and rebuild the cells
 //! against the new run's own calibration: the library's filtered columns,
 //! Gram and background terms depend on the FOV mask and the noise map, so a
 //! library file from another session could not be reused as it is.
@@ -64,7 +64,7 @@ pub struct ExportFootprints<'a> {
     /// Support radius per cell (`radii_px`).
     pub radii: &'a [f32],
     /// Skirts in CSR (`footprint_skirt_*`); all empty for an export without
-    /// them (format version 7 and older).
+    /// them (an export from before skirts were written).
     pub skirt_starts: &'a [u32],
     pub skirt_blocks: &'a [u32],
     pub skirt_values: &'a [f32],

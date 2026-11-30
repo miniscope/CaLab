@@ -201,7 +201,7 @@ export interface LookbackStatus {
   /** The settle pass (absent until it starts). */
   settle?: SettleStatus;
   /** Settle during Discover (absent: off for this run). */
-  csettle?: CsettleStatus;
+  csettle?: BgSettleStatus;
   /** Look-back stopped by an error (Discover goes on without it). */
   error?: string;
 }
@@ -210,7 +210,7 @@ export interface LookbackStatus {
  * Settle during Discover (frames only; `SlowRunner`): saved
  * frames re-read while Discover runs, spread over the history seen so far.
  */
-export interface CsettleStatus {
+export interface BgSettleStatus {
   /** The ceiling: re-read frames per live frame the slow loop observes. */
   rate: number;
   /** Frames asked of the look-back worker. */

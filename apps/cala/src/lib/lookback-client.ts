@@ -8,7 +8,7 @@
  *
  * Look-back pool (`pool` = S, from the core count, `settlePoolSize`): S more
  * look-back workers, each with its own channel to the slow worker (index 0
- * need-driven look-back and the end settle, 1..S the settle's chunks). They
+ * need-driven look-back and the Final settle, 1..S the settle's chunks). They
  * start only when a run first goes below Max (`startPool`, possibly mid-run;
  * a run at Max never starts them) and then get their own copy of everything
  * above: what the run recorded so far (`begin`, every row, the newest flat
@@ -75,7 +75,7 @@ export interface LookbackFeed {
   session?(session: number, index: number, transform: SessionTransform): void;
   /**
    * Discover ended and what was fed above is final: its last back state
-   * went out, and the flat field's last map. The end settle reads nothing
+   * went out, and the flat field's last map. The Final settle reads nothing
    * before it (worker 0; `MainToLookback` `final`).
    */
   final?(session: number): void;

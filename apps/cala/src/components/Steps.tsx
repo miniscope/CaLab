@@ -10,7 +10,7 @@ import { createEffect, createSignal, For, on, Show, type JSX } from 'solid-js';
 import type { CellStore } from '../lib/cell-store.ts';
 import type { Pass2Store } from '../lib/pass2-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
-import { CSETTLE, SETTLE } from '../lib/settle.ts';
+import { BG_SETTLE, SETTLE } from '../lib/settle.ts';
 import {
   lookbackFacts,
   movingMeasured,
@@ -43,7 +43,7 @@ const SAMPLE_MS = 500;
 const SETTLE_VISIT_RANGE = { min: 0, max: 1 } as const;
 
 /** The Background settle row: re-read frames per live frame, up to the highest ceiling a user can pick. */
-const CSETTLE_RANGE = { min: 0, max: Math.max(...CSETTLE.rates) } as const;
+const CSETTLE_RANGE = { min: 0, max: Math.max(...BG_SETTLE.rates) } as const;
 
 const n0 = (v: number): string => Math.round(v).toLocaleString('en-US');
 

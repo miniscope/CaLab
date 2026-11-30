@@ -112,7 +112,7 @@ describe('look-back client', () => {
     expect(dy.length).toBe(2);
   });
 
-  it("`final` goes to worker 0 only (the end settle's), and only for the current run", () => {
+  it("`final` goes to worker 0 only (the Final settle's), and only for the current run", () => {
     const t = setup(null, 1);
     t.client.begin(3);
     t.client.startPool?.(3);

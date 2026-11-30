@@ -26,8 +26,7 @@ pub enum RefineGate {
 }
 
 /// Where footprints of overlapping cells are updated jointly from a
-/// replay of their stored history (`cluster.rs`, the Stage 1 design in
-/// `demix-bench/design_joint_update.md`): a cluster of cells whose
+/// replay of their stored history (`cluster.rs`): a cluster of cells whose
 /// normalised whitened overlap is at least `cluster_rho_min` keeps, per
 /// fitting frame, the K numbers of its residual in a K-dim basis; a refine
 /// visit re-solves the stored frames' traces with the current footprints

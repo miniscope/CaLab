@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The end settle's relay, the slow worker (`SlowRunner`) and look-back
+ * The Final settle's relay, the slow worker (`SlowRunner`) and look-back
  * worker 0 (`LookbackService`) wired by scripted ports: messages arrive in
  * order per port, each after a random delay, as between two threads. The
  * settle prepares the next request ahead and cues its solve; these tests
@@ -107,7 +107,7 @@ function fakeReader(rand: () => number) {
 
 const FRAMES = 6 * SETTLE.batch + 5;
 
-/** One Discover run of `FRAMES` frames and its end settle, under schedule `seed`. */
+/** One Discover run of `FRAMES` frames and its Final settle, under schedule `seed`. */
 async function settleRun(seed: number, finalDelayMs: number, visitWorkers = 0) {
   const rand = lcg(seed);
   const { loop, seen, nextVersion } = fakeLoop();
@@ -253,7 +253,7 @@ function librariesBeforeCues(sent: SlowToLookback[], arrivals: number[]): number
   return out;
 }
 
-describe('end settle relay (prepare ahead, solve on cue)', () => {
+describe('Final settle relay (prepare ahead, solve on cue)', () => {
   it('same frames in the same order, each solved with the library of the one-request relay', async () => {
     const runs = [];
     for (const [seed, finalDelay] of [

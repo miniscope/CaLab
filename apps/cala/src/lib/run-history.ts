@@ -301,7 +301,7 @@ const WORK_SERIES: SeriesSpec[] = [
       ['work_live', 'Slow worker: live batches', OKABE_ITO.blue],
       ['work_visit', 'Slow worker: visit hand-out and apply', OKABE_ITO.bluishGreen],
       ['work_need', 'Slow worker: need-driven look-back answers', OKABE_ITO.orange],
-      ['work_settle', 'Slow worker: settle answers and end settle', OKABE_ITO.reddishPurple],
+      ['work_settle', 'Slow worker: settle answers and Final settle', OKABE_ITO.reddishPurple],
       ['work_publish', 'Slow worker: publishing', OKABE_ITO.skyBlue],
       ['work_other', 'Slow worker: housekeeping, set-up and replay', OKABE_ITO.vermillion],
       ['work_idle', 'Slow worker: idle', INK_SERIES],

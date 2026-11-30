@@ -20,7 +20,7 @@ export const FUN_KEY = 'cala-fun';
 /** localStorage key of the unlocked hidden themes (JSON array of names). */
 export const UNLOCKED_KEY = 'cala-unlocked-themes';
 
-/** Milestones moved to `soul.ts` (the run's moments); re-exported for the rail. */
+/** The run's moments (`soul.ts`), re-exported for the rail. */
 export { createMilestoneTracker, crossMilestones, MILESTONES, milestoneNote } from './soul.ts';
 
 /** The Konami code, as `KeyboardEvent.key` values (letters lower-cased). */

@@ -6,6 +6,7 @@
  * request, sent down to the motion worker over the `link` port; the trace
  * worker answers the request.
  */
+import { errMsg } from '../lib/errors.ts';
 import { initCalaWasm } from '../lib/cala-wasm.ts';
 import { FLAT_FIELD_MAX_QUEUE } from '../lib/flat-field.ts';
 import type { FlatFieldBatch, FlatFieldSink, FlatFieldStart } from '../lib/flat-field-runner.ts';
@@ -96,10 +97,6 @@ function post(msg: FrameResponse, transfer: Transferable[] = []): void {
   workerScope.postMessage(msg, transfer);
 }
 
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
 /**
  * The setup page's thumbnail of `src`'s first frame; undefined for an empty recording or when the
  * frame cannot be read or reduced. Never throws and never logs: the thumbnail is display only, so
@@ -181,7 +178,7 @@ async function handle(req: FrameRequest): Promise<void> {
               probed.dispose();
             }
           } catch (err) {
-            results.push({ error: messageOf(err) });
+            results.push({ error: errMsg(err) });
           }
         }
         post({ type: 'probed', id: req.id, results }, transfer);
@@ -332,7 +329,7 @@ async function handle(req: FrameRequest): Promise<void> {
       }
     }
   } catch (err) {
-    post({ type: 'error', id: req.id, message: messageOf(err) });
+    post({ type: 'error', id: req.id, message: errMsg(err) });
   }
 }
 

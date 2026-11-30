@@ -65,7 +65,7 @@
  * end the visits out are applied in order and look-back answers not yet applied are dropped.
  */
 import type {
-  CsettleStatus,
+  BgSettleStatus,
   FactorSource,
   LookbackPins,
   LookbackStatus,
@@ -106,7 +106,7 @@ import {
   waitView,
   workStatus,
 } from './slow-status.ts';
-import { CSETTLE } from './settle.ts';
+import { BG_SETTLE } from './settle.ts';
 import {
   addLookbackAnswer,
   DetailTimer,
@@ -456,7 +456,7 @@ export class SlowRunner {
   /** Look-back stopped by an error or a timeout (Discover and settling go on without it). */
   private lbError: string | undefined;
   /** The settle's cap, re-read frames per live frame (0 = Off; `setCap`; kept across runs like `pace`). */
-  private cap: number = CSETTLE.rate;
+  private cap: number = BG_SETTLE.rate;
   /** The settle pool the main thread started for a session (`setSettlePool`; applied when that run is here). */
   private pool: { session: number; workers: number } | null = null;
   /** Per look-back worker 1..S: in this run's settle pool, and sent a library this run (it serves from then on). */
@@ -2017,7 +2017,7 @@ export class SlowRunner {
     });
   }
 
-  private bgSettleStatus(loop: SlowLoopLike, bgs: BgSettle): CsettleStatus {
+  private bgSettleStatus(loop: SlowLoopLike, bgs: BgSettle): BgSettleStatus {
     return bgSettleStatus(loop.settleStats(), bgs, this.settlePorts().length);
   }
 

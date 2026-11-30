@@ -8,8 +8,7 @@
 //!   --motion [M]       run the motion corrector upstream with the run's
 //!                      params (`/motion`; by default the app's rigid
 //!                      registration). `nonrigid` adds the patch refinement
-//!                      (what bare `--motion` ran before 28 Nov 2026; the
-//!                      legacy preset sets it too), `rigid` forces it off
+//!                      (the legacy preset sets it too), `rigid` forces it off
 //!   --rescore RUN      `sim` only, standalone: score an earlier run's
 //!                      checkpoint footprints (`RUN/fp_history.bin`, from
 //!                      `--churn-log`) against the GT in the tissue frame and

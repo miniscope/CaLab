@@ -1,4 +1,4 @@
-// An example cala config file (Load config... in the Run tab's pre-run sheet).
+// An example cala config file (Load config... in the setup page's Settings).
 // Only the values you list are set; every other setting keeps its default.
 // Comments like these are allowed when the file is read; Save config writes plain JSON.
 {

@@ -68,9 +68,9 @@ and the floor follow the target in force (the values below are the fixed rate's)
 
 The hold combines with the Speed setting: the frame loop gets the lower of the two
 (Max, Fixed, Curve and Auto keep their own target; the hold only lowers it). The Speed
-block shows the rate in force during Discover as a **Refinement** gauge (0 to 0.5 visits per frame,
+block shows the rate in force during Discover as a **Visit rate** gauge (0 to 0.5 visits per frame,
 the target ticked and its 2/3 to 4/3 band shaded; its tooltip names the schedule, for example
-"Refinement 0.075 visits/frame (Auto: fewer new cells lately, …)") and says when the hold binds
+"Visit rate 0.075 visits/frame (Auto: fewer new cells lately, …)") and says when the hold binds
 (the gauge turns amber, with "Held at N fps to keep refinement up"); the run log gets an entry
 each time the hold or the target moves. Background settle is told the user's target, not the hold, so a held Max
 run does not start it.

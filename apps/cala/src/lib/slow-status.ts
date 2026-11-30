@@ -4,7 +4,7 @@
  * clock or posts anything; the runner gathers their inputs.
  */
 import type {
-  CsettleStatus,
+  BgSettleStatus,
   LookbackStatus,
   SettleStatus,
   SettleVisits,
@@ -114,7 +114,7 @@ export function lookbackStatus(
   parts: {
     settling: boolean;
     settle: SettleStatus | undefined;
-    csettle: CsettleStatus | undefined;
+    csettle: BgSettleStatus | undefined;
     error: string | undefined;
   },
 ): LookbackStatus {
@@ -155,7 +155,7 @@ export function bgSettleStatus(
   s: ArrayLike<number>,
   bgs: BgSettleProgress,
   settleWorkers: number,
-): CsettleStatus {
+): BgSettleStatus {
   return {
     rate: bgs.gov.cap,
     requested: bgs.requested,

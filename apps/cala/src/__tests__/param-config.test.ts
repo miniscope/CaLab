@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * Config files (`calab-config`) and the pre-run sheet's params: load, validation, unknown keys,
+ * Config files (`calab-config`) and the setup page's params: load, validation, unknown keys,
  * save with sources, the bound settings, and the µm cell diameter against the engine's own rule.
  */
 import { readFileSync } from 'node:fs';

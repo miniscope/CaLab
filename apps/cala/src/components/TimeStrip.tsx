@@ -354,7 +354,7 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
     if (!armed && curve.normalize && n > 0 && Number.isFinite(n))
       points = normalizeCurve(curve.curve, {
         totalFrames: n,
-        cap: s().csettle() ? s().csettleCeiling() : 0,
+        cap: s().bgSettleOn() ? s().bgSettleCeiling() : 0,
         ...liveNow,
         maxFps: s().workMaxFps() > 0 ? s().workMaxFps() : null,
       }).curve.points;

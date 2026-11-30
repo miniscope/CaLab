@@ -26,7 +26,7 @@ export const SLOW_DUTIES = [
 ] as const;
 export type SlowDuty = (typeof SLOW_DUTIES)[number];
 
-/** The kinds of look-back request (`SlowRunner`): need-driven, settle during Discover, the end settle. */
+/** The kinds of look-back request (`SlowRunner`): need-driven, settle during Discover, the Final settle. */
 export const LOOKBACK_KINDS = ['need', 'csettle', 'end'] as const;
 export type LookbackKind = (typeof LOOKBACK_KINDS)[number];
 
@@ -200,7 +200,7 @@ export interface LookbackTiming {
   /** The rest of the worker's `serve` call: its total, less the waits and the three above. */
   otherMs: number;
   waitMs: number;
-  /** The end settle: the wait for the main thread's `final` (inputs final) before reading, ms. Not busy; not in `waitMs`. */
+  /** The Final settle: the wait for the main thread's `final` (inputs final) before reading, ms. Not busy; not in `waitMs`. */
   finalWaitMs?: number;
 }
 
@@ -243,7 +243,7 @@ export interface WorkStatus {
   /** Look-back answers that arrived for a request no longer waited for (their worker time still counts as busy). */
   discarded: LookbackWork;
   /**
-   * Per look-back worker (0: need-driven and the end settle; 1..S: the
+   * Per look-back worker (0: need-driven and the Final settle; 1..S: the
    * settle pool): busy ms of its answers, discarded ones included. Absent
    * from older builds.
    */
@@ -300,7 +300,7 @@ export interface WorkRates {
      * Discover's rows), all kinds, summed over the workers (up to their count).
      */
     busy: number;
-    /** Per look-back worker (0: need-driven and the end settle; 1..S: the settle pool), its busy share. */
+    /** Per look-back worker (0: need-driven and the Final settle; 1..S: the settle pool), its busy share. */
     workers: number[];
     /** Per look-back worker, the part of `workers[i]` on Final-settle (`end`) answers. */
     workersEnd: number[];

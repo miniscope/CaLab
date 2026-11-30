@@ -69,12 +69,12 @@ const MODE_TITLES: Record<SpeedMode, string> = {
 };
 
 /**
- * The Speed block of the Compute block (and the pre-run sheet). Max and Fixed: a fixed log track
+ * The Speed block of the Compute block (and the setup page). Max and Fixed: a fixed log track
  * from 10 to 500 fps with a separate Max stop (the thumb sits on it at Max), the floor and max
  * marks with collision-free labels, and the speed achieved. Curve: a preset (a step schedule of
  * the target over the recording, `lib/speed-schedule.ts`) and its plan drawn in place of the
  * track. Auto: a time budget (`lib/speed-auto.ts`), drawn as a bar before the run and as the
- * budget used during it. While Discover runs, a Refinement gauge on the rail's range and band.
+ * budget used during it. While Discover runs, a Visit rate gauge on the rail's range and band.
  * Live marks are sampled at most twice a second. Every change goes through the store
  * (`setPaceFps` logs the run-record event; the cap goes to the worker); the Background settle
  * cap is under Advanced.
@@ -182,7 +182,7 @@ export function SpeedControl(props: {
   /** Discover has read its last frame: the block shows the setting for the next run, not a pre-run promise. */
   const done = () => s().status() === 'done';
   const lookbackOn = () => s().lookback() && s().lookbackBlocked() === null;
-  const cap = () => (s().csettle() ? s().csettleCeiling() : 0);
+  const cap = () => (s().bgSettleOn() ? s().bgSettleCeiling() : 0);
   /** Frames in the recording (0 when unknown or a stream). */
   const total = () => {
     const n = s().plan()?.frameCount ?? 0;
@@ -251,10 +251,10 @@ export function SpeedControl(props: {
     holdDraft(next);
   }
   function setCap(v: number): void {
-    if (v === 0) s().setCsettle(false);
+    if (v === 0) s().setBgSettleOn(false);
     else {
-      s().setCsettleCeiling(v);
-      s().setCsettle(true);
+      s().setBgSettleCeiling(v);
+      s().setBgSettleOn(true);
     }
     save({ cap: v });
   }
@@ -743,11 +743,11 @@ export function SpeedControl(props: {
         </div>
       </Show>
 
-      {/* Refinement visits per Discover frame, on the rail's range and band. */}
+      {/* Discover visit rate, on the rail's range and band. */}
       <Show when={!props.live && live().visits.on}>
         <div class="cala-speed__refine" title={live().visits.text ?? undefined}>
           <MeterRow
-            label="Refinement"
+            label="Visit rate"
             value={live().visits.achieved}
             min={RAIL_VISIT_RANGE.min}
             max={RAIL_VISIT_RANGE.max}
@@ -819,7 +819,7 @@ export function SpeedControl(props: {
             data-testid="speed-visit-live"
             title={`On a recording, Discover keeps cell refinement at its target (${VISIT_RATE.target} visits per frame while new cells turn up, lower once they stop) and slows down when the workers fall behind. A live stream cannot slow down, so it keeps only the cap of 4/3 of the target: on a slow machine it may refine less than a recording would.`}
           >
-            Refinement capped at{' '}
+            Visit rate capped at{' '}
             {fmtVisitRate((visitTarget() * VISIT_RATE.cap) / VISIT_RATE.target)} visits/frame (no
             floor on a live stream
             {s().visitSchedule() === 'auto' ? '; Auto: follows the new cells' : ''}).

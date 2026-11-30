@@ -343,7 +343,7 @@ describe('look-back pool', () => {
     expect(t.status().lookback!.csettle!.settleWorkers).toBe(1);
   });
 
-  it('the end of Discover drops every request out; the end settle goes to worker 0 only', () => {
+  it('the end of Discover drops every request out; the Final settle goes to worker 0 only', () => {
     const t = setup({ need: 400, pool: 2, csettle: 2 });
     t.runUntil(() => t.pending(1) !== undefined && t.pending(2) !== undefined, [1, 2]);
     const n1 = t.requests(1).length;

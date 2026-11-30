@@ -575,7 +575,7 @@ export function visitRateText(
 ): string | null {
   if (mode === null || mode === 'off') return null;
   const t = target ?? k.target;
-  const rate = `Refinement ${fmtVisitRate(t)} visits/frame`;
+  const rate = `Visit rate ${fmtVisitRate(t)} visits/frame`;
   const live = mode === 'cap-only' ? ', at most' : '';
   if (schedule !== 'auto') return `${rate} (fixed${live})`;
   const per = yieldSlow !== null && Number.isFinite(yieldSlow) ? yieldSlow : null;

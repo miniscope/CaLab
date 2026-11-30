@@ -669,7 +669,7 @@ export function ConfigBar(props: {
 }
 
 /**
- * A labelled mount point in the pre-run sheet for one more pre-run choice. It is in the DOM
+ * A labelled mount point on the setup page for one more pre-run choice. It is in the DOM
  * (hidden) until it gets content, so the sheet's order and spacing do not depend on it.
  */
 export function SheetSlot(props: {

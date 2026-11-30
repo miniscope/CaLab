@@ -88,14 +88,15 @@ impl VisitSchedule {
     /// The app's opt-in Auto schedule (the fixed rate is the default).
     ///
     /// * `target` 0.15 and the cap at 4/3 of it: the fixed rate's values
-    ///   (PR #500: on full-length sims recall saturates by about 0.2 visits
-    ///   per frame while late duplicate false cells keep growing).
+    ///   (recall saturates well below the cap while late duplicate false
+    ///   cells keep growing).
     /// * Four rungs of 1/√2 below: 0.106, 0.075, 0.053 and the floor
     ///   0.0375 (a quarter of the target).
-    /// * `full_yield` 0.2 (one new cell per five visits): on the sims at
-    ///   0.15 the yield falls from above 1 in the first 2,000 frames to 0.23
-    ///   by 4,000 and 0.02-0.05 by 8,000-9,000 frames; on 15 min of real
-    ///   CA1 data it holds 0.18-0.21 to 5,000 frames, then 0.05-0.14.
+    /// * `full_yield` 0.2 (one new cell per five visits): the yield per
+    ///   visit starts above 1 and falls as the cells are found.
+    ///
+    /// The yield curves behind these values are in
+    /// `tools/cala-eval/results/2026-11-26-visit-rate-auto.md`.
     /// * Windows of 64 (down) and 24 (up) visits: about 400 and 160 frames
     ///   at the target, 1,700 and 640 at the floor.
     /// * Warm-up: 2 visits per tile.

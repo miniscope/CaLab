@@ -241,7 +241,7 @@ fn a_rebuild_one_pixel_off_fails_the_check() {
     }
 }
 
-/// Without the skirts (an export from before format version 8) the rebuild
+/// Without the skirts (an export from before skirts were written) the rebuild
 /// differs exactly when the run measured a skirt.
 #[test]
 fn a_rebuild_without_skirts_differs_only_where_skirts_were_measured() {
