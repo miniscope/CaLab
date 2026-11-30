@@ -289,7 +289,7 @@ describe("the app's params resolved", () => {
 
 describe('a params field set in the app reaches the engine', () => {
   it('cell_diameter_px: store -> frame worker -> worker inits -> WASM objects', async () => {
-    // The app: a layer under the settings (what a config file or the pre-run sheet will set).
+    // The app: a layer under the settings (what a config file or the setup page will set).
     const options = await startOptions({ paramsLayer: { scales: { cell_diameter_px: 16 } } });
     expect(options.paramsLayer?.scales?.cell_diameter_px).toBe(16);
 
@@ -401,7 +401,7 @@ function nonDefault(f: ParamField): unknown {
   return v;
 }
 
-describe('every field the pre-run sheet renders reaches the run', () => {
+describe('every field the setup page renders reaches the run', () => {
   it('a value set in the sheet is in the params the run resolves', async () => {
     // Extract after Discover (`/stages/extract`) is among them: off, the run is Discover only.
     const fields = schemaFields(PARAMS_SCHEMA).filter(

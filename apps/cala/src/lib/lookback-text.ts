@@ -2,16 +2,16 @@
  * A look-back run's figures for the Run tab, as data: the components draw them as meter rows
  * (`Steps.tsx`). Pure, so the figures are tested without a DOM.
  */
-import type { CsettleStatus, LookbackStatus, SettleStatus } from '../workers/lookback-types.ts';
+import type { BgSettleStatus, LookbackStatus, SettleStatus } from '../workers/lookback-types.ts';
 import { SETTLE } from './settle.ts';
 
 /** Frames the settle during Discover has re-read (fitted, held out or dropped: every frame that came back). */
-export function csettleReread(cs: CsettleStatus): number {
+export function bgSettleReread(cs: BgSettleStatus): number {
   return cs.fit + cs.heldOut + cs.dropped;
 }
 
 /** Background settle (settle during Discover). */
-export interface CsettleFacts {
+export interface BgSettleFacts {
   /** Saved frames re-read so far. */
   reread: number;
   /** Re-read frames per live frame so far (null before the first live frame). */
@@ -56,7 +56,7 @@ export interface LookbackFacts {
   /** Cells still waiting for look-back data. */
   inNeed: number;
   /** Null when Background settle is off. */
-  csettle: CsettleFacts | null;
+  csettle: BgSettleFacts | null;
   /** Null before the Final settle reports, and when it was skipped. */
   settle: SettleFacts | null;
   /** Why the Final settle was skipped (`phase` 'skipped'). */
@@ -65,11 +65,11 @@ export interface LookbackFacts {
   error: string | null;
 }
 
-function csettleFacts(cs: CsettleStatus | undefined): CsettleFacts | null {
+function bgSettleFacts(cs: BgSettleStatus | undefined): BgSettleFacts | null {
   if (!cs) return null;
   return {
-    reread: csettleReread(cs),
-    perLive: cs.live > 0 ? csettleReread(cs) / cs.live : null,
+    reread: bgSettleReread(cs),
+    perLive: cs.live > 0 ? bgSettleReread(cs) / cs.live : null,
     ceiling: cs.rate,
   };
 }
@@ -111,7 +111,7 @@ export function lookbackFacts(lb: LookbackStatus, final: boolean): LookbackFacts
     reread: lb.pushed,
     births: lb.births,
     inNeed: lb.inNeed,
-    csettle: csettleFacts(lb.csettle),
+    csettle: bgSettleFacts(lb.csettle),
     settle: st && phase !== 'skipped' ? settleFacts(st, phase === 'done') : null,
     skipped: phase === 'skipped' ? (st?.error ?? null) : null,
     error: lb.error ?? null,

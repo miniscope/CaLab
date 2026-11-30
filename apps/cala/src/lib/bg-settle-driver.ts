@@ -5,7 +5,7 @@
  * settle's state, its requests and how its answers are fed.
  *
  * Background settle (`SlowInit.csettle`, frames
- * only; `CSETTLE` in `settle.ts`): while a look-back Discover runs below Max,
+ * only; `BG_SETTLE` in `settle.ts`): while a look-back Discover runs below Max,
  * the look-back worker also re-reads saved frames spread over the history
  * seen so far (`settleTake`), at the settle governor's dose (`SettleGovernor`:
  * re-read frames per live frame, climbing to the cap; `setCap`, `setPace`).
@@ -23,7 +23,7 @@
  */
 import type { LookbackToSlow } from '../workers/lookback-types.ts';
 import type { SlowInit } from '../workers/slow-types.ts';
-import { CSETTLE } from './settle.ts';
+import { BG_SETTLE } from './settle.ts';
 import { SettleGovernor } from './settle-governor.ts';
 import type { LookbackItem, LookbackReq, SlowLoopLike } from './slow-runner.ts';
 import type { DutyClock, SlowDuty } from './work-meter.ts';
@@ -138,7 +138,7 @@ export class BgSettleDriver {
       !(this.r.cap > 0)
     )
       return;
-    loop.enableSettle(CSETTLE.chunk);
+    loop.enableSettle(BG_SETTLE.chunk);
     const gov = new SettleGovernor(this.r.cap, Math.max(1, this.r.settlePorts().length));
     gov.setTarget(this.r.pace.fps, this.r.pace.paused);
     this.bgs = {
@@ -185,7 +185,7 @@ export class BgSettleDriver {
     while (bgs.gov.ready) {
       // The frames forwarded so far are the saved history (stream index = file frame).
       const take = this.r.clock.span('csettle', () =>
-        loop.settleTake(this.r.consumed, CSETTLE.chunk),
+        loop.settleTake(this.r.consumed, BG_SETTLE.chunk),
       );
       // The current session only (as `needRequest`).
       const keep: number[] = [];

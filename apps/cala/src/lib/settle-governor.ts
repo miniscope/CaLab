@@ -3,7 +3,7 @@
  * frames, never in wall time, so a run read at the same target gives the same requests whatever
  * the machine's speed (`GOVERNOR`, `SettleGovernor`).
  */
-import { CSETTLE } from './settle.ts';
+import { BG_SETTLE } from './settle.ts';
 
 /**
  * The governor's settings. The dose, re-read frames per live frame, climbs with the live frames
@@ -31,9 +31,8 @@ export const GOVERNOR = {
  * What limits the settle (`SettleGovernor.limit`): `off` (the target is Max), `cap-off` (below
  * Max with the cap Off), `waiting` (no library yet: nothing is owed), `ramping` (the dose is
  * climbing), `cap` (the dose is at the cap), `look-back` or `slow-worker` (more than
- * `CSETTLE.bankChunks` chunks wait to be asked for: the settle workers, or the slow worker taking
- * their answers, fall behind). `backing-off` and `discover` are names of the speed readout and of run records that
- * older dose rules wrote.
+ * `BG_SETTLE.bankChunks` chunks wait to be asked for: the settle workers, or the slow worker taking
+ * their answers, fall behind). `backing-off` and `discover` appear in the speed readout and in stored run records.
  */
 export type GovernorLimit =
   | 'off'
@@ -59,7 +58,7 @@ export const GOVERNOR_LIMIT_TEXT: Record<GovernorLimit, string> = {
   discover: 'Discover is the limit',
 };
 
-/** The governor's readout (`CsettleStatus.governor`). */
+/** The governor's readout (`BgSettleStatus.governor`). */
 export interface GovernorStatus {
   /** The dose as a rate: re-read frames per live frame times the target, re-read frames per second. */
   rate: number;
@@ -125,12 +124,12 @@ export class SettleGovernor {
   private lastBusy = 0;
 
   constructor(
-    /** The cap, re-read frames per live frame (`CSETTLE.rates`; 0 = Off). Changes with `setCap`. */
+    /** The cap, re-read frames per live frame (`BG_SETTLE.rates`; 0 = Off). Changes with `setCap`. */
     private capNow: number,
     /** Settle look-back workers (1 when the settle takes turns with need-driven look-back). */
     private workers = 1,
-    readonly chunk: number = CSETTLE.chunk,
-    bankChunks: number = CSETTLE.bankChunks,
+    readonly chunk: number = BG_SETTLE.chunk,
+    bankChunks: number = BG_SETTLE.bankChunks,
   ) {
     this.bank = chunk * bankChunks;
   }

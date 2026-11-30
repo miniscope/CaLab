@@ -7,7 +7,7 @@
 import { createSignal, untrack, type Accessor } from 'solid-js';
 import type { LookbackFeed } from './lookback-client.ts';
 import type { RunHistory } from './run-history.ts';
-import { CSETTLE, csettleRate } from './settle.ts';
+import { BG_SETTLE, bgSettleRate } from './settle.ts';
 import type { FactorSource } from '../workers/lookback-types.ts';
 
 /** What the Background settle control reads from the pipeline store. */
@@ -37,14 +37,14 @@ export function createBgSettleControl(deps: BgSettleDeps) {
    * effect during a run too: the cap is 0 when off), and the frames per piece
    * of an answer (0: whole answers; a URL-only knob, for the next start).
    */
-  const [csettle, setCsettleSignal] = createSignal(true);
-  const [csettleCeiling, setCsettleCeilingSignal] = createSignal<number>(CSETTLE.rate);
-  const [csettleYield, setCsettleYield] = createSignal(0);
+  const [bgSettleOn, setBgSettleOnSignal] = createSignal(true);
+  const [bgSettleCeiling, setBgSettleCeilingSignal] = createSignal<number>(BG_SETTLE.rate);
+  const [bgSettleYield, setBgSettleYield] = createSignal(0);
   /** One look-back worker: need-driven look-back first (`?debug&needfirst`; measurement only, next start). */
-  const [csettleNeedFirst, setCsettleNeedFirst] = createSignal(false);
+  const [bgSettleNeedFirst, setBgSettleNeedFirst] = createSignal(false);
   /** The settle's cap now (0 = Off). */
   function settleCap(): number {
-    return untrack(csettle) ? csettleRate(untrack(csettleCeiling)) : 0;
+    return untrack(bgSettleOn) ? bgSettleRate(untrack(bgSettleCeiling)) : 0;
   }
   // `?debug&lbpoolmax`: the settle pool starts at Max too (measurement: the pooled Final settle at Max).
   let poolAtMax = false;
@@ -143,27 +143,27 @@ export function createBgSettleControl(deps: BgSettleDeps) {
   return {
     settleCap,
     tellSettlePace,
-    csettle,
+    bgSettleOn,
     /** Background settle on or off (off = cap 0); during a run too. */
-    setCsettle: (on: boolean, source = 'setting') => {
+    setBgSettleOn: (on: boolean, source = 'setting') => {
       const before = settleCap();
-      setCsettleSignal(on);
+      setBgSettleOnSignal(on);
       noteCap(before, source);
       tellSettleCap();
     },
-    csettleCeiling,
-    /** The cap, re-read frames per live frame (`CSETTLE.rates`); during a run too. */
-    setCsettleCeiling: (rate: number, source = 'setting') => {
+    bgSettleCeiling,
+    /** The cap, re-read frames per live frame (`BG_SETTLE.rates`); during a run too. */
+    setBgSettleCeiling: (rate: number, source = 'setting') => {
       const before = settleCap();
-      setCsettleCeilingSignal(csettleRate(rate));
+      setBgSettleCeilingSignal(bgSettleRate(rate));
       noteCap(before, source);
       tellSettleCap();
     },
-    csettleYield,
-    csettleNeedFirst,
-    setCsettleNeedFirst,
-    setCsettleYield: (frames: number) =>
-      setCsettleYield(Number.isFinite(frames) && frames > 0 ? Math.floor(frames) : 0),
+    bgSettleYield,
+    bgSettleNeedFirst,
+    setBgSettleNeedFirst,
+    setBgSettleYield: (frames: number) =>
+      setBgSettleYield(Number.isFinite(frames) && frames > 0 ? Math.floor(frames) : 0),
     /** The settle pool starts at Max too (measurement). */
     setPoolAtMax(on: boolean): void {
       poolAtMax = on;

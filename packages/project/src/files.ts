@@ -3,7 +3,7 @@
  * of an old format, of another format, of a newer version or that breaks its schema comes back
  * as a refusal with the reason. An older version is migrated in memory (`migrate.ts`).
  */
-import { parseJsonWithComments } from '@calab/core';
+import { errMsg, parseJsonWithComments } from '@calab/core';
 import type { IndexFile, ProjectFile, RunFile } from './generated/files';
 import {
   FILE_NAMES,
@@ -86,7 +86,7 @@ export function readDoc<K extends FileKind>(
       return {
         ok: false,
         reason: 'invalid',
-        error: err instanceof Error ? err.message : String(err),
+        error: errMsg(err),
       };
     }
   }
@@ -113,7 +113,7 @@ export function readText<K extends FileKind>(
     return {
       ok: false,
       reason: 'json',
-      error: `${FILE_NAMES[kind]} is not valid JSON (${err instanceof Error ? err.message : String(err)})`,
+      error: `${FILE_NAMES[kind]} is not valid JSON (${errMsg(err)})`,
     };
   }
   return readDoc(kind, json, migrations);

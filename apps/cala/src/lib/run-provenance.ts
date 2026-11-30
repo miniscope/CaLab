@@ -627,14 +627,14 @@ export interface RunRecordInput {
   search: string;
   /** User-facing settings and their values, defaults included. */
   settings: Record<string, unknown>;
-  /** Fixed engine tunables worth keeping (`CSETTLE`, `GOVERNOR`, `SETTLE`). */
+  /** Fixed engine tunables worth keeping (`BG_SETTLE`, `GOVERNOR`, `SETTLE`). */
   tunables?: Record<string, unknown>;
   /** The run's resolved params (`run-params.ts`; absent: no run started yet). */
   params?: {
     fingerprint: string;
     context: unknown;
     values: unknown;
-    /** The values the user asked for (pre-run sheet, config file); every other value is a default. */
+    /** The values the user asked for (setup page, config file); every other value is a default. */
     requested?: Record<string, unknown>;
     /** JSON pointer → where each requested value came from (`ui`, `file:<name>`). */
     sources?: Record<string, string>;
@@ -803,10 +803,10 @@ export interface RunRecordSources {
     repeatableRun?(): boolean;
     /** Where the current repeatable run lost its guarantee in the frame worker. */
     repeatableLost?(): readonly { cause: 'flat-field'; frame: number }[];
-    csettle(): boolean;
-    csettleCeiling(): number;
-    csettleYield(): number;
-    csettleNeedFirst(): boolean;
+    bgSettleOn(): boolean;
+    bgSettleCeiling(): number;
+    bgSettleYield(): number;
+    bgSettleNeedFirst(): boolean;
     finalSettleLevel(): string;
     paceFps(): number;
     smoothPlayback(): boolean;
@@ -980,17 +980,17 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       lookback_ran: p.lookbackRun ? p.lookbackRun() : p.lookback(),
       // Background settle: runs whenever the target is below Max, at most `settle_cap`
       // re-read frames per live frame; 'off' (the checkbox unticked, `csettle=0`) never.
-      background_settle: p.csettle() ? 'auto-below-max' : 'off',
+      background_settle: p.bgSettleOn() ? 'auto-below-max' : 'off',
       settle_cap:
         startCap !== undefined
           ? startCap > 0
             ? startCap
             : 'off'
-          : p.csettle()
-            ? p.csettleCeiling()
+          : p.bgSettleOn()
+            ? p.bgSettleCeiling()
             : 'off',
-      settle_yield_frames: p.csettleYield(),
-      need_first: p.csettleNeedFirst(),
+      settle_yield_frames: p.bgSettleYield(),
+      need_first: p.bgSettleNeedFirst(),
       ...(p.repeatableRun ? { repeatable: p.repeatableRun() } : {}),
       // Whether a run that started repeatable kept its guarantee to the end, and if not, why.
       ...(p.repeatableRun?.()
@@ -1081,7 +1081,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
     targetSpeed: src.trace.targetSpeedChanges(),
     capChanges: src.trace.capChanges(),
     work: {
-      cap: p.csettle() ? p.csettleCeiling() : 0,
+      cap: p.bgSettleOn() ? p.bgSettleCeiling() : 0,
       pool: 1 + (pool?.workers ?? 0),
       visit_workers: src.visitWorkers(),
     },
@@ -1129,10 +1129,10 @@ export interface AppliedSettings {
   discover?: boolean;
   lookback?: boolean;
   /** Background settle on (false: cap Off). */
-  csettle?: boolean;
-  csettleCeiling?: number;
-  csettleYield?: number;
-  csettleNeedFirst?: boolean;
+  bgSettleOn?: boolean;
+  bgSettleCeiling?: number;
+  bgSettleYield?: number;
+  bgSettleNeedFirst?: boolean;
   /** Repeatable runs (`RunCells.repeatable`; recordings only). */
   repeatable?: boolean;
   finalSettleLevel?: FinalSettleLevel;
@@ -1214,22 +1214,22 @@ export function settingsFromRecord(rec: unknown): AppliedSettings | null {
   if (v === 1) {
     // Record version 1: `settle_during_discover` false is the cap Off; true is Background settle
     // (the default), at the recorded ceiling. `settle_governor` is ignored.
-    bool('settle_during_discover', 'csettle');
-    num('settle_ceiling_per_live_frame', 'csettleCeiling');
+    bool('settle_during_discover', 'bgSettleOn');
+    num('settle_ceiling_per_live_frame', 'bgSettleCeiling');
   } else {
-    if (o.background_settle === 'off' || o.settle_cap === 'off') out.csettle = false;
-    else if (o.background_settle === 'auto-below-max') out.csettle = true;
+    if (o.background_settle === 'off' || o.settle_cap === 'off') out.bgSettleOn = false;
+    else if (o.background_settle === 'auto-below-max') out.bgSettleOn = true;
     if (finite(o.settle_cap) && o.settle_cap > 0) {
-      out.csettle ??= true;
-      out.csettleCeiling = o.settle_cap;
+      out.bgSettleOn ??= true;
+      out.bgSettleCeiling = o.settle_cap;
     }
-    bool('need_first', 'csettleNeedFirst');
+    bool('need_first', 'bgSettleNeedFirst');
     bool('repeatable', 'repeatable');
     const pool = o.lookback_pool as Record<string, unknown> | null | undefined;
     if (pool && typeof pool === 'object' && finite(pool.planned_S))
       out.lookbackPoolPlanned = pool.planned_S;
   }
-  num('settle_yield_frames', 'csettleYield');
+  num('settle_yield_frames', 'bgSettleYield');
   // Only a known level is restored (a record from a newer build with another name is left alone).
   if (
     typeof o.final_settle_level === 'string' &&

@@ -28,7 +28,7 @@ pub(super) fn column_on(lib: &Library, slot: usize, pix: &[u32]) -> Vec<f32> {
         .collect()
 }
 
-/// The single-peaked basin of the light `q` from `seed` (S1.6): a pixel
+/// The single-peaked basin of the light `q` from `seed`: a pixel
 /// `r` joins when a 4-neighbour `p` is in the basin, `q(r) > tol(r)` (it is
 /// significant) and `q(r) ≤ floor(p) + tol(r)` (it does not rise
 /// significantly above the lowest light on its way from the seed);

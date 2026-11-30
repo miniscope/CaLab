@@ -273,10 +273,10 @@ const gatherSources = (): RunRecordSources => ({
     discover: () => true,
     residual: () => false,
     lookback: () => true,
-    csettle: () => false,
-    csettleCeiling: () => 2,
-    csettleYield: () => 0,
-    csettleNeedFirst: () => false,
+    bgSettleOn: () => false,
+    bgSettleCeiling: () => 2,
+    bgSettleYield: () => 0,
+    bgSettleNeedFirst: () => false,
     finalSettleLevel: () => 'standard',
     paceFps: () => 0,
     smoothPlayback: () => true,
@@ -445,9 +445,9 @@ describe('gatherRunRecord', () => {
 
   it('records Background settle, its cap and the pool actually started', () => {
     const src = sources();
-    src.pipeline.csettle = () => true;
-    src.pipeline.csettleCeiling = () => 0.5;
-    src.pipeline.csettleNeedFirst = () => true;
+    src.pipeline.bgSettleOn = () => true;
+    src.pipeline.bgSettleCeiling = () => 0.5;
+    src.pipeline.bgSettleNeedFirst = () => true;
     // At Max all run: the pool never started.
     let r = gatherRunRecord(src) as Rec;
     expect(r.settings).toMatchObject({
@@ -654,9 +654,9 @@ describe('settingsFromRecord', () => {
       finalSettleLevel: 'quick',
       flatField: false,
       lookback: true,
-      csettle: true,
-      csettleCeiling: 0.5,
-      csettleNeedFirst: true,
+      bgSettleOn: true,
+      bgSettleCeiling: 0.5,
+      bgSettleNeedFirst: true,
       repeatable: false,
       lookbackPoolPlanned: 1,
       paceFps: 30,
@@ -701,7 +701,7 @@ describe('settingsFromRecord', () => {
     const rec = buildRunRecord(
       input({ settings: { lookback: true, background_settle: 'off', settle_cap: 'off' } }),
     );
-    expect(settingsFromRecord(rec)).toEqual({ lookback: true, csettle: false });
+    expect(settingsFromRecord(rec)).toEqual({ lookback: true, bgSettleOn: false });
   });
 
   it('still reads v1 records: settle during Discover false is the cap Off, true the default', () => {
@@ -717,7 +717,13 @@ describe('settingsFromRecord', () => {
           settle_governor: true,
         }),
       ),
-    ).toEqual({ lookback: true, csettle: false, csettleCeiling: 2, csettleYield: 0, paceFps: 60 });
+    ).toEqual({
+      lookback: true,
+      bgSettleOn: false,
+      bgSettleCeiling: 2,
+      bgSettleYield: 0,
+      paceFps: 60,
+    });
     expect(
       settingsFromRecord(
         v1({
@@ -726,7 +732,13 @@ describe('settingsFromRecord', () => {
           settle_governor: false,
         }),
       ),
-    ).toEqual({ lookback: true, csettle: true, csettleCeiling: 1, csettleYield: 0, paceFps: 60 });
+    ).toEqual({
+      lookback: true,
+      bgSettleOn: true,
+      bgSettleCeiling: 1,
+      bgSettleYield: 0,
+      paceFps: 60,
+    });
     expect(settingsFromRecord({ ...v1({}), record_version: 0 })).toBeNull();
   });
 });
@@ -1113,13 +1125,13 @@ describe('replaying a curve', () => {
     const r = gatherRunRecord({
       ...gatherSources(),
       trace,
-      pipeline: { ...gatherSources().pipeline, paceFps: () => 60, csettle: () => false },
+      pipeline: { ...gatherSources().pipeline, paceFps: () => 60, bgSettleOn: () => false },
     }) as Rec;
     expect(r.settings.target_speed_fps).toBe(0);
     expect(r.settings.settle_cap).toBe(1);
     expect(settingsFromRecord(JSON.parse(JSON.stringify(r)))).toMatchObject({
       paceFps: 0,
-      csettleCeiling: 1,
+      bgSettleCeiling: 1,
       capChangedDuringRun: true,
     });
   });

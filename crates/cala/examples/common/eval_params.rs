@@ -12,7 +12,7 @@
 //! keeps the meaning it had as a direct engine setting, except `--motion`:
 //! bare, it runs the motion corrector with the params' motion settings
 //! (rigid, as the app) and sets no field; `--motion nonrigid` turns on the
-//! non-rigid refinement (what bare `--motion` meant before 28 Nov 2026) and
+//! non-rigid refinement and
 //! `--motion rigid` turns it off over a params file. A params file is
 //! a partial params object (any subset of keys, at any depth, with an
 //! optional `params_version`); a key that is not a params field is an

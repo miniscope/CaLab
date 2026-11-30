@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { schemaDefaults, CALA_PARAMS_VERSION } from '../schema.ts';
-import { CSETTLE, FINAL_SETTLE_LEVEL_DEFAULT } from '../../lib/settle.ts';
+import { BG_SETTLE, FINAL_SETTLE_LEVEL_DEFAULT } from '../../lib/settle.ts';
 import { VISIT_RATE } from '../../lib/visit-rate.ts';
 import { SPEED_DEFAULTS, CAP_CHOICES, CURVE_PRESET_IDS } from '../../lib/speed-track.ts';
 
@@ -25,7 +25,7 @@ describe('cala params drift', () => {
   it('the schema defaults are the values the app ships', () => {
     const p = schemaDefaults();
     // Settle.
-    expect(p.settle.background.cap).toBe(CSETTLE.rate);
+    expect(p.settle.background.cap).toBe(BG_SETTLE.rate);
     expect(p.settle.background.cap).toBe(SPEED_DEFAULTS.cap);
     expect([...CAP_CHOICES].sort()).toEqual([0, 0.5, 1, 2]);
     expect(p.settle.final.level).toBe(FINAL_SETTLE_LEVEL_DEFAULT);

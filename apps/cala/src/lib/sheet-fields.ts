@@ -1,5 +1,5 @@
 /**
- * Which params fields the pre-run sheet renders (`components/RunSettings.tsx`). The rest stay
+ * Which params fields the setup page renders (`components/RunSettings.tsx`). The rest stay
  * settable in a config file; `SHEET_OMITS` says, per field, what sets it in the app instead.
  */
 import type { ParamField } from '@calab/core';

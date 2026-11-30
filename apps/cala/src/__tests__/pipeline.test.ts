@@ -262,7 +262,7 @@ describe('pipeline store backpressure', () => {
           .ofKind('setting')
           .filter((e) => e.key === 'settle_cap'),
       ).toHaveLength(0);
-      store.setCsettle(false);
+      store.setBgSettleOn(false);
       expect(store.capNow()).toBe(0);
       const ev = history
         .events()
@@ -272,14 +272,14 @@ describe('pipeline store backpressure', () => {
       expect(ev[0]).toMatchObject({ from: 2, to: 0, frame: 8 });
       expect(ev[0].detail).toBe('Settle cap 2 per live frame → Off');
       // Off to a lower cap in two calls is one change (the ceiling alone changes nothing while Off).
-      store.setCsettleCeiling(1);
-      store.setCsettle(true);
+      store.setBgSettleCeiling(1);
+      store.setBgSettleOn(true);
       expect(seen).toEqual([
         [0, 'setting'],
         [1, 'setting'],
       ]);
       // A repeat of the same value logs nothing.
-      store.setCsettle(true);
+      store.setBgSettleOn(true);
       expect(seen).toHaveLength(2);
       dispose();
     });
@@ -807,8 +807,8 @@ describe('pipeline store: Background settle and the settle pool', () => {
         client.startPipeline.mock.calls[0] as unknown as [unknown, { csettle?: boolean }]
       )[1];
       expect(cells.csettle).toBe(true);
-      store.setCsettleCeiling(1);
-      store.setCsettle(false);
+      store.setBgSettleCeiling(1);
+      store.setBgSettleOn(false);
       expect(calls.cap.slice(-2)).toEqual([1, 0]);
       expect(calls.pool).toEqual([]);
       dispose();
@@ -824,7 +824,7 @@ describe('pipeline store: Background settle and the settle pool', () => {
       const started: [number, number][] = [];
       store.onPoolStart((workers, frame) => started.push([workers, frame]));
       store.setLookback(true);
-      store.setCsettle(false);
+      store.setBgSettleOn(false);
       await store.start();
       const session = (
         client.startPipeline.mock.calls[0] as unknown as [unknown, { session: number }]
@@ -833,7 +833,7 @@ describe('pipeline store: Background settle and the settle pool', () => {
       // Cap Off: no pool yet.
       expect(calls.pool).toEqual([]);
       expect(started).toEqual([]);
-      store.setCsettle(true);
+      store.setBgSettleOn(true);
       expect(calls.pool).toEqual([session]);
       // The run record hears of the first start only.
       store.setPaceFps(45);
@@ -847,11 +847,11 @@ describe('pipeline store: Background settle and the settle pool', () => {
   });
 
   /**
-   * The end settle's `final`: after Discover's last back state (the `done`
+   * The Final settle's `final`: after Discover's last back state (the `done`
    * step) and after the flat field's last map (its `finished`), in whichever
    * order they come; without an estimator, at `done`.
    */
-  describe('final inputs for the end settle', () => {
+  describe('final inputs for the Final settle', () => {
     async function finalRun(order: ('done' | 'finished' | 'map')[], flat = true) {
       const log: string[] = [];
       const feed: LookbackFeed = {

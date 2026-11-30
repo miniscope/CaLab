@@ -19,6 +19,7 @@ import {
   type CellQcRow,
 } from './qc.ts';
 import { METRIC_SCALE } from './qc-colors.ts';
+import { median } from './stats.ts';
 
 /** A cell's QC status: three disjoint buckets that together hold every cell. */
 export type QcStatus = 'pass' | 'fail' | 'unmeasured';
@@ -314,9 +315,7 @@ export function qcMedian(
     if (Number.isFinite(x)) v.push(x);
   }
   if (v.length === 0) return null;
-  v.sort((a, b) => a - b);
-  const m = v.length >> 1;
-  const value = v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+  const value = median(v)!;
   return {
     value,
     n: v.length,

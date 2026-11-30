@@ -231,7 +231,7 @@ export function createPipelineStore(
   /** Final settle level (under look-back; the setting for the next Discover start). */
   const [finalSettleLevelSig, setFinalSettleLevelSig] = createSignal(FINAL_SETTLE_LEVEL_DEFAULT);
   /**
-   * The params the user asked for in the pre-run sheet or a config file. The fields with a
+   * The params the user asked for on the setup page or a config file. The fields with a
    * setting of their own here write through to it.
    */
   const params = createParamLayers(
@@ -275,7 +275,7 @@ export function createPipelineStore(
   /** Session of the current run with look-back (0: none). */
   let lookbackSession = 0;
   /**
-   * What the end settle waits for (`LookbackFeed.final`): Discover's last
+   * What the Final settle waits for (`LookbackFeed.final`): Discover's last
    * back state sent (`back`), and the flat field's last map (`flat`: its
    * estimator finished, failed, or does not run this session).
    */
@@ -778,8 +778,8 @@ export function createPipelineStore(
             lookback: lb,
             // Background settle may run whenever look-back does (below Max, `SlowRunner`).
             csettle: lb,
-            csettleYield: bgSettle.csettleYield(),
-            csettleNeedFirst: bgSettle.csettleNeedFirst(),
+            csettleYield: bgSettle.bgSettleYield(),
+            csettleNeedFirst: bgSettle.bgSettleNeedFirst(),
             factorSettle: runPlan.factorSettle,
             factorFile: runPlan.factorFile,
             settleFraction: FINAL_SETTLE_LEVELS[finalSettleLevelSig()].fraction,
@@ -936,7 +936,7 @@ export function createPipelineStore(
     status,
     discover,
     setDiscover,
-    /** The params asked for before a run (the pre-run sheet, a config file). */
+    /** The params asked for before a run (the setup page, a config file). */
     params,
     /** What the current run asked for and where each value came from (null: no run yet). */
     runRequest,
@@ -1003,12 +1003,12 @@ export function createPipelineStore(
     runFinalSettleLevel: () => runLevel ?? finalSettleLevelSig(),
     setFinalSettleLevel: (level: unknown) => setFinalSettleLevelSig(finalSettleLevel(level)),
     /** Settle during Discover (only with look-back): the settings for the next Discover start. */
-    csettle: bgSettle.csettle,
+    bgSettleOn: bgSettle.bgSettleOn,
     /** Background settle on or off (off = cap 0); during a run too. */
-    setCsettle: bgSettle.setCsettle,
-    csettleCeiling: bgSettle.csettleCeiling,
-    /** The cap, re-read frames per live frame (`CSETTLE.rates`); during a run too. */
-    setCsettleCeiling: bgSettle.setCsettleCeiling,
+    setBgSettleOn: bgSettle.setBgSettleOn,
+    bgSettleCeiling: bgSettle.bgSettleCeiling,
+    /** The cap, re-read frames per live frame (`BG_SETTLE.rates`); during a run too. */
+    setBgSettleCeiling: bgSettle.setBgSettleCeiling,
     /**
      * The frame worker's pacing readouts (gate wait, lateness dropped, re-anchors) of the newest
      * gate run; null before the first readout of a run (a run that never had a target has none).
@@ -1128,10 +1128,10 @@ export function createPipelineStore(
     endFactorPool: bgSettle.endFactorPool,
     onPoolStart: bgSettle.onPoolStart,
     smoothPlayback: playbackCtl.smoothPlayback,
-    csettleYield: bgSettle.csettleYield,
-    csettleNeedFirst: bgSettle.csettleNeedFirst,
-    setCsettleNeedFirst: bgSettle.setCsettleNeedFirst,
-    setCsettleYield: bgSettle.setCsettleYield,
+    bgSettleYield: bgSettle.bgSettleYield,
+    bgSettleNeedFirst: bgSettle.bgSettleNeedFirst,
+    setBgSettleNeedFirst: bgSettle.setBgSettleNeedFirst,
+    setBgSettleYield: bgSettle.setBgSettleYield,
     setResidual,
     /**
      * The view the FOV shows (null: none, or one that is not a frame of the batch, like the residual):

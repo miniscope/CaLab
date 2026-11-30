@@ -203,7 +203,7 @@ export function readConfig(
   try {
     json = parseJsonWithComments(text);
   } catch (e) {
-    return refuse(`Not JSON: ${e instanceof Error ? e.message : String(e)}`);
+    return refuse(`Not JSON: ${errMsg(e)}`);
   }
   return readConfigJson(json, name, opts);
 }

@@ -88,7 +88,7 @@ import { PACE_SLACK } from './lib/frame-pacer.ts';
 import { PACE_BATCH } from './lib/pipeline-plan.ts';
 import { FLOOR, TRACKER } from './lib/speed-floor.ts';
 import { LOOKBACK } from './lib/slow-runner.ts';
-import { CSETTLE, noiseMap, SETTLE, settleChange, unitFootprints } from './lib/settle.ts';
+import { BG_SETTLE, noiseMap, SETTLE, settleChange, unitFootprints } from './lib/settle.ts';
 import { GOVERNOR } from './lib/settle-governor.ts';
 import {
   gatherRunRecord,
@@ -154,7 +154,7 @@ const App: Component = () => {
   const reviewWindows = pageFactors.review ? reviewEvery(flags.review) : null;
   // The visit workers, the settle pool and the compress pool from one core count
   // (`lib/thread-budget.ts`). The settle pool: S more look-back workers that take only the
-  // settle's chunks (worker 0 keeps need-driven look-back and the end settle), started when a
+  // settle's chunks (worker 0 keeps need-driven look-back and the Final settle), started when a
   // run first goes below Max; `?debug&lbpool=S` overrides S (measurement). The compress pool: a
   // recording's windows are compressed by the compress worker and its helpers, few while
   // Discover reads and more after its last frame; `?debug&cpool=D,E` sets both (measurement).
@@ -321,8 +321,8 @@ const App: Component = () => {
   pipeline.setSpeedParam('curve', speed.preset, 'setting');
   pipeline.setSpeedParam('auto_budget', speed.autoBudget, 'setting');
   pipeline.setSpeedParam('mode', speed.mode, 'setting');
-  if (speed.cap === 0) pipeline.setCsettle(false);
-  else pipeline.setCsettleCeiling(speed.cap);
+  if (speed.cap === 0) pipeline.setBgSettleOn(false);
+  else pipeline.setBgSettleCeiling(speed.cap);
   // Look-back (with its Final settle) is on by default for recordings; `?lookback=0` turns it off.
   if (flags.lookbackOff) pipeline.setLookback(false);
   if (pageFactors.factors) pipeline.setFactors(true);
@@ -349,13 +349,13 @@ const App: Component = () => {
   // per live frame.
   // The URL decides the settle when it says anything about it, over the Speed block's saved cap.
   if (flags.csettle) {
-    pipeline.setCsettle(flags.csettle.on, 'url');
-    if (flags.csettle.yield !== null) pipeline.setCsettleYield(flags.csettle.yield);
-    if (flags.csettle.ceiling !== null) pipeline.setCsettleCeiling(flags.csettle.ceiling, 'url');
+    pipeline.setBgSettleOn(flags.csettle.on, 'url');
+    if (flags.csettle.yield !== null) pipeline.setBgSettleYield(flags.csettle.yield);
+    if (flags.csettle.ceiling !== null) pipeline.setBgSettleCeiling(flags.csettle.ceiling, 'url');
   }
   // `?debug&needfirst` (measurement only): with one look-back worker, need-driven look-back
   // goes first and Background settle asks only when it has nothing to ask.
-  if (flags.needFirst) pipeline.setCsettleNeedFirst(true);
+  if (flags.needFirst) pipeline.setBgSettleNeedFirst(true);
   // `?debug&repeatable=0|1` (measurement only): every start is not / is repeatable, whatever the
   // Repeatable setting says.
   if (flags.repeatable !== null) pipeline.setRepeatableDebug(flags.repeatable);
@@ -734,7 +734,7 @@ const App: Component = () => {
       lookbackOn: () => pipeline.lookbackRun(),
       /**
        * A look-back run's library at the end of Discover's frames, before the
-       * end settle (null: not there yet), and how far the end settle moved it
+       * Final settle (null: not there yet), and how far the Final settle moved it
        * against the final library's split-half noise (null until final).
        */
       discoverEnd: () => discoverEnd,
@@ -870,10 +870,10 @@ const App: Component = () => {
       lookbackRun: pipeline.lookbackRun,
       repeatableRun: pipeline.repeatableRun,
       repeatableLost: pipeline.repeatableLost,
-      csettle: pipeline.csettle,
-      csettleCeiling: pipeline.csettleCeiling,
-      csettleYield: pipeline.csettleYield,
-      csettleNeedFirst: pipeline.csettleNeedFirst,
+      bgSettleOn: pipeline.bgSettleOn,
+      bgSettleCeiling: pipeline.bgSettleCeiling,
+      bgSettleYield: pipeline.bgSettleYield,
+      bgSettleNeedFirst: pipeline.bgSettleNeedFirst,
       finalSettleLevel: pipeline.runFinalSettleLevel,
       paceFps: pipeline.paceFps,
       smoothPlayback: pipeline.smoothPlayback,
@@ -905,7 +905,7 @@ const App: Component = () => {
       const e = pipeline.runParams()?.engine;
       return {
         settle: { ...SETTLE, maxFrames: e?.settle.final_max_frames ?? null },
-        csettle: CSETTLE,
+        csettle: BG_SETTLE,
         governor: GOVERNOR,
         lookback: {
           ...LOOKBACK,
@@ -1297,10 +1297,10 @@ const App: Component = () => {
         if (a.flatField !== undefined) pipeline.setFlatEnabled(a.flatField);
         if (a.discover !== undefined) pipeline.setDiscover(a.discover);
         if (a.lookback !== undefined) pipeline.setLookback(a.lookback);
-        if (a.csettle !== undefined) pipeline.setCsettle(a.csettle);
-        if (a.csettleCeiling !== undefined) pipeline.setCsettleCeiling(a.csettleCeiling);
-        if (a.csettleYield !== undefined) pipeline.setCsettleYield(a.csettleYield);
-        if (a.csettleNeedFirst !== undefined) pipeline.setCsettleNeedFirst(a.csettleNeedFirst);
+        if (a.bgSettleOn !== undefined) pipeline.setBgSettleOn(a.bgSettleOn);
+        if (a.bgSettleCeiling !== undefined) pipeline.setBgSettleCeiling(a.bgSettleCeiling);
+        if (a.bgSettleYield !== undefined) pipeline.setBgSettleYield(a.bgSettleYield);
+        if (a.bgSettleNeedFirst !== undefined) pipeline.setBgSettleNeedFirst(a.bgSettleNeedFirst);
         if (a.repeatable !== undefined) pipeline.params.set('/compute/repeatable', a.repeatable);
         if (a.finalSettleLevel !== undefined) pipeline.setFinalSettleLevel(a.finalSettleLevel);
         if (a.paceFps !== undefined) pipeline.setPaceFps(a.paceFps, 'run record');

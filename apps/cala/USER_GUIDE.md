@@ -146,7 +146,7 @@ nothing moves.
 - **Workers busy**: how many workers' worth of time was in use over the last second, of N,
   the most workers counted so far in this run. N never drops during a run; it grows once
   when the Final settle starts its pool of look-back workers.
-- **Refinement**: Discover's refinement visits per frame, on a fixed 0 to 0.5 scale, with
+- **Visit rate**: Discover's visits per frame, on a fixed 0 to 0.5 scale, with
   the target tick and its allowed band (2/3 to 4/3 of the target) shaded. It turns amber
   with ⚠ while the run is held slower than your Speed setting to keep refinement up.
 - **Memory**: the WebAssembly memory of the page and its workers together, on a fixed
@@ -420,7 +420,7 @@ Discover or stop the live run, and the tab shows, in the order you use them:
   floor dotted, a line where Discover is now). **Auto** shows its time budget: before the
   run, a bar of a Max run's time plus the extra time you allow; during the run, **Budget
   used** in seconds of the budget (paused time does not count). While Discover runs the
-  **Refinement** gauge shows the visits per frame (see Discover, below).
+  **Visit rate** gauge shows the visits per frame (see Discover, below).
 
 - **Results**: **Extract** (or **Extract again**) and Extract's status line.
 
@@ -545,7 +545,7 @@ A run has two named stages: **Discover** and **Extract** (see
    (■) ends it at the frames read so far.
    How many cells Discover finds depends on how often it revisits each part of the
    field of view (its **visit rate**), so Discover keeps that rate fixed, not tied to how
-   fast the machine is: 0.15 refinement visits per frame. (An experimental **Auto** schedule,
+   fast the machine is: 0.15 visits per frame. (An experimental **Auto** schedule,
    opt in with `?debug&visitrate=auto`, instead keeps 0.15 while new cells keep turning up,
    slides down to about 0.04 as they stop, and goes back up if new cells appear later.
    Once the field is mapped it saves visits (about half on a
@@ -553,7 +553,7 @@ A run has two named stages: **Discover** and **Extract** (see
    recordings, little on short ones), and it finds a few fewer cells: the late,
    rarely active cells that extra visits still pick up (1–2 % of matched cells on
    simulations, about 5 % of cells on real data), so it is not the default.) The Speed block's
-   **Refinement** gauge shows the visits per frame achieved (0 to 0.5), the target in force
+   **Visit rate** gauge shows the visits per frame achieved (0 to 0.5), the target in force
    ticked and the allowed band shaded; its tooltip says which schedule runs.
    Within the rate, a run never makes more than 4/3 and, on a recording, never fewer
    than 2/3 of its visits per frame: on a fast Speed setting or at **Max**, when the

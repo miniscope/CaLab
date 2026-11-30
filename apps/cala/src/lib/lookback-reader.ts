@@ -24,7 +24,7 @@
  *  - The back half starts from the live state at the time the block is
  *    served (up to `LOOKBACK_SNAPSHOT_EVERY` frames old), not the state the
  *    live pipeline had at that frame: background and noise are those of a
- *    later time (qc_eval: the current state, exactly). The end settle reads
+ *    later time (qc_eval: the current state, exactly). The Final settle reads
  *    only after Discover's last state and flat-field map are in (`final`,
  *    `LookbackService`), so its blocks all start from the final state.
  *  - The flat field is the newest map for every frame; Discover corrected
@@ -102,7 +102,7 @@ function emptyTiming(): LookbackTiming {
   return { readMs: 0, preprocessMs: 0, solveMs: 0, otherMs: 0, waitMs: 0 };
 }
 
-/** Block seqs at or below this belong to the settle during Discover (`-(1e6 + k)`); the end settle's are above. */
+/** Block seqs at or below this belong to the settle during Discover (`-(1e6 + k)`); the Final settle's are above. */
 const SETTLE_BLOCK_MAX = -1_000_000;
 
 /**

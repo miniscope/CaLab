@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-  csettleReread,
+  bgSettleReread,
   lookbackFacts,
   movingMeasured,
   notSettled,
   settleNote,
 } from '../lib/lookback-text.ts';
 import { leaveWarning } from '../lib/export-state.ts';
-import type { CsettleStatus, LookbackStatus } from '../workers/lookback-types.ts';
+import type { BgSettleStatus, LookbackStatus } from '../workers/lookback-types.ts';
 
 const base: LookbackStatus = {
   requested: 10,
@@ -142,7 +142,7 @@ describe('lookbackFacts', () => {
 });
 
 describe('Background settle', () => {
-  const cs: CsettleStatus = {
+  const cs: BgSettleStatus = {
     rate: 2,
     requested: 4816,
     fit: 3200,
@@ -156,7 +156,7 @@ describe('Background settle', () => {
   };
 
   it('frames re-read so far, per live frame, against the ceiling', () => {
-    expect(csettleReread(cs)).toBe(4800);
+    expect(bgSettleReread(cs)).toBe(4800);
     expect(lookbackFacts({ ...base, csettle: cs }, false).csettle).toEqual({
       reread: 4800,
       perLive: 0.4,

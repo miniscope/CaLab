@@ -270,7 +270,7 @@ export function footprintChanges(
   return out;
 }
 
-/** How far a library moved between two points (the end settle of a look-back run, as a whole). */
+/** How far a library moved between two points (the Final settle of a look-back run, as a whole). */
 export interface SettleChange extends MovedAgainstNoise {
   /** Cells in the earlier and in the later library. */
   cellsBefore: number;
@@ -308,9 +308,9 @@ export function settleChange(
  * frames spread over the history seen so far; each is solved with the
  * current library and updates the footprint statistics, and Discover's
  * ordinary visits do the refining. No settle visits, no quiet rule; held-out
- * frames never reach fitting. The end settle still runs after the last frame.
+ * frames never reach fitting. The Final settle still runs after the last frame.
  */
-export const CSETTLE = {
+export const BG_SETTLE = {
   /** The default cap: re-read frames per live frame the slow loop observes (0 = Off). */
   rate: 2,
   /** The ceilings a user can pick (lower = less work beside the live frames). */
@@ -321,10 +321,10 @@ export const CSETTLE = {
   bankChunks: 4,
 } as const;
 
-/** A valid ceiling from a setting or URL value: one of `CSETTLE.rates`, else the default. */
-export function csettleRate(v: unknown): number {
+/** A valid ceiling from a setting or URL value: one of `BG_SETTLE.rates`, else the default. */
+export function bgSettleRate(v: unknown): number {
   const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
-  return (CSETTLE.rates as readonly unknown[]).includes(n) ? (n as number) : CSETTLE.rate;
+  return (BG_SETTLE.rates as readonly unknown[]).includes(n) ? (n as number) : BG_SETTLE.rate;
 }
 
 /**
@@ -340,7 +340,7 @@ export function csettleRate(v: unknown): number {
  * `settings.lookback_pool`), never on a measured speed, so the same machine
  * always runs the same settle shape. One worker is enough: with it the Final
  * settle on factors is bound by the slow worker, so a second would add memory,
- * not speed. Below the 12-core line the end settle's threads (slow worker,
+ * not speed. Below the 12-core line the Final settle's threads (slow worker,
  * two look-back workers and the visit workers) would outnumber the cores.
  * See tools/cala-eval/results/2026-11-25-settle-visits-and-pool.md.
  */

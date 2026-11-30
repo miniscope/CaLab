@@ -1,5 +1,5 @@
 /**
- * "Start from footprints of…" on the setup page (the pre-run sheet's `seed` slot): a past result
+ * "Start from footprints of…" on the setup page (the setup page's `seed` slot): a past result
  * of the project, or an export file, as the cells a run starts from (`lib/seed.ts`). The choice is
  * the params' `seed` block, so it is saved and loaded like every setting; the run file records
  * the link, and a seeded run writes the lineage match file.
