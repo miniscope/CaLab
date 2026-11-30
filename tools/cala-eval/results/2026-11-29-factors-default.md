@@ -195,7 +195,7 @@ of them is about speed, which is the reason factors exist:
    over all cells factors are equal (static) or better by 0.002–0.003 (motion).
 2. **Footprints differ slightly on real recordings, and repeat slightly less well.** Same Discover, the two settles
    end at cosine 0.992–0.994 of each other (0.9994 on sims). Seed-to-seed repeatability is lower on factors on all
-   four real recordings, by 0.003–0.004 (the margin was 0.02), with 3–5 % fewer cells shared. One Samara session
+   four real recordings, by 0.003–0.004 (the margin was 0.02), with 2–5 % fewer cells shared on three of them. One Samara session
    fails the close-pair gate on one seed. Held-out scores are equal.
 3. **The time gain is all in Extract, and it is smaller than believed.** Quiet machine, workshop recording, two runs
    each way: the run ends 10 % sooner on factors (380 s against 421 s). Extract takes 40 s instead of 145 s, but
@@ -236,8 +236,8 @@ file path's mean.
   sim, from cells at the match threshold. Recall of the dim third is 0.850 / 0.849 (static) and 0.809 / 0.807
   (motion): the factors do not decide which dim cells are found, because Discover works on pixels.
 - The factor settle leaves slightly more of the true light out (S3, 5 of 5 sims on both arms, 0.001–0.002), and more
-  in the dim third on the static arm (D2). This is the "less faint skirt" of the 24 Nov note, at a fortieth of the
-  share itself.
+  in the dim third on the static arm (D2). This is the "less faint skirt" of the 24 Nov note, at about 3 % of
+  the share itself.
 
 ### Where the trace difference comes from
 
@@ -349,7 +349,7 @@ this branch (the app is main's), `memory-measure.mjs --single --headed --lookbac
 Order D1, R1, D2, R2 (`D` the default, `R` `?factors=0`). The driver waited until no heavy slot was taken and
 free + inactive memory was ≥ 16 GB, then held `UI.lock` and all four heavy slots. Load average at the starts: 8.8
 (the last eval run had just ended), 18.1, 6.3, 4.7. So something outside the slots ran during D1 and R1; the pairs
-agree within 1 % on Discover and settle all the same. Times from the in-page probe (100 ms) and the export.
+agree within 2 % on Discover and within 1 % on the settle all the same. Times from the in-page probe (100 ms) and the export.
 
 | run | Discover s | Final settle s | Extract s | Discover's end to Extract done s | start to Extract done s | peak renderer RSS GiB | cells at Discover's end, final | frames dropped for the slow loop |
 | --- | ---------: | -------------: | --------: | -------------------------------: | ----------------------: | --------------------: | ------------------------------ | -------------------------------: |
