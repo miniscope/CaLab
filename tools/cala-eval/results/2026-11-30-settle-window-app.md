@@ -5,9 +5,20 @@ Question: with the three known gaps of #636 closed (projection, visit credit, ti
 
 ## Verdict
 
-**No: in the app the window engine is about 2.9× slower per settle frame than the frame engine** on the workshop
-recording (one clean pair so far). Every window goes by projection (the crop works), the visits per frame match
-(0.405 against 0.403), memory is lower, but the settle runs its phases one after another per window.
+**Still no.** After the cap, the pipelining and the sweep rule (part 2 below) the window engine is about **1.6–1.9×
+slower** per settle frame than the frame engine on the workshop recording (median 73 against 129 settle fps), from
+2.9×. The pipelining does what it should: the look-back solve is off the critical path. The window settle's wall is
+now nearly all visits: 6,960 visits × 44.6 ms ÷ 1.25 busy slots is about 248 s of 255 s. Two things make them slow,
+and neither is understood yet:
+
+- within a window about 1.25–1.31 of 4 visit slots are busy, because a free slot finds every tile left due blocked by
+  a visit out (about 5,000 times a run, from the first window on);
+- a window visit costs 41–45 ms on the visit worker against 24 ms, with jobs of 8.1–8.2 MB against 5.7–5.9 MB.
+
+The frame engine, under the same `takeJob` rule, keeps 3–4 visits in flight for most of its settle. Why the window
+engine's visits block each other and carry more is open; see "What is left" in part 2.
+
+Part 1 (below, first measurement): 2.9× slower, phases serial per window.
 
 ## Setup
 
@@ -41,14 +52,58 @@ per settle frame at rate 0.4 (1,331 handed out, 1,734 expired): one all-due roun
 frames' credit. The app now spends a window's credit within it (every tile made due again while credit is left),
 which gives the rate's visits per frame (0.405 above).
 
-## What would make the window engine fast in the app
+## Part 2: cap, pipelining, sweeps (commits 31cea4aa, aa73d277)
 
-1. Overlap the next window's solve with the current window's visits (look-back worker 0 is idle during visits). That
-   solves a window with the library published one window earlier than `qc_eval` does, so it needs its own eval.
-2. Keep the visit workers full within a window: re-mark tiles due before the workers drain, and find why the
-   effective visit concurrency is about 1.3 of 4 (it is about 1.1 in the frame arm too).
-3. Respect `settle.final.max_s` in `windowPlan` (whole windows up to the cap), so both engines feed the same frames.
+Changes:
 
-## Not covered yet
+1. `windowPlan` takes whole windows under the frame plan's cap and level: `floor(cap / window)` windows spread over
+   the recording. The workshop settle feeds 17,400 frames against the frame engine's 17,792.
+2. As window k is taken up, window k+1 goes out with the library published last, which is the one after window
+   k−1's visits (the start library for windows 0 and 1). The request carries the library, and the slow loop holds its
+   version (`SlowLoop.holdLibrary`). Which library solves which window is fixed by the plan.
+3. Without the repeatable barrier, the next sweep (`markAllDue`) starts once every tile was visited since the last
+   one (`SlowLoop.sweepLeft`), without waiting for the visits out.
 
-Pair 2 of the workshop recording and the motion sim (`v3_motion_s5`) pairs: queued in the same run folder.
+Setup: as part 1, `~/Projects/cala-data/runs/svd-app2/` (vite 5347), wasm 8f6fba93, commits aa73d277/e36075f2 (the
+same code), ABAB, machine shared (load 9–39).
+
+### Workshop recording, ABAB
+
+| run        | settle s | settle fps | frames fed | visits/frame | cells | peak RSS GiB | visit ms (worker) | MB per job | mean visit slots busy |
+| ---------- | -------: | ---------: | ---------: | -----------: | ----: | -----------: | ----------------: | ---------: | --------------------: |
+| `frame` 1  |      137 |      130.2 |     17,792 |        0.400 |   786 |         4.56 |              24.0 |       5.73 |                  2.72 |
+| `window` 1 |      255 |       68.1 |     17,400 |        0.400 |   776 |         4.25 |              44.6 |       8.17 |                  1.25 |
+| `frame` 2  |      140 |      127.1 |     17,792 |        0.400 |   804 |         4.54 |              24.0 |       5.92 |                  2.73 |
+| `window` 2 |      223 |       78.1 |     17,400 |        0.400 |   804 |         4.24 |              40.9 |       8.10 |                  1.31 |
+
+- **Window is 1.6–1.9× slower** (median settle fps 73 against 129); part 1 was 2.9×. All 29 windows went by projection.
+- An intermediate run (`p-ws-*-1`, commit 31cea4aa: changes 1 and 2, and a first re-mark rule, "every tile made due
+  again once none is due"): `frame` 142 s, `window` 261 s, `end.take.blocked` 5,383 with some tile always due. The
+  sweep rule (change 3) did not help either (255 and 223 s, about 5,000 blocked per run). It is kept because it does
+  not wait on blocked tiles, but it is not a fix.
+- **The pipelining works.** Look-back worker 0 solves a window in 1.56 s round trip while the window before is
+  observed and visited; nothing waits on it.
+- **What is left: the visits.**
+  - Concurrency: within a window, mean 1.25–1.31 visit slots are busy of 4 (time-weighted). About 5,000 times a run a
+    free slot finds every tile left due blocked by a visit out (the zones overlap), at an even rate from the first
+    window. The frame engine has 3–4 visits in flight for about 84 of its 137 s under the same `takeJob` rule; its
+    visit-worker utilisation is also about 1.25 (7,116 × 24.0 ms ÷ 137 s), limited by its credit, not by blocking.
+  - Cost: a window visit takes 41–45 ms on the visit worker against 24 ms, and its job is 8.1–8.2 MB against
+    5.7–5.9 MB. The window arm's jobs start at 6.9 MB in its first 720 visits (the frame arm: 5.4 MB) and grow to
+    9.4 MB; the frame arm's stay at 5.6–5.9 MB.
+  - Not measured: zone area and cells per job per `takeJob` in both arms. That is the first thing to measure next:
+    whether window zones are larger (more cells per zone, or larger cell boxes in the slow loop), or whether the
+    all-due sweep order packs the zones worse than the frame engine's evidence-driven due set.
+  - Serial per window on the slow worker: `observeWindow` 0.75–0.84 s (visit workers idle meanwhile), finalize and
+    checkpoint about 0.2 s.
+- **Quality proxy** (median cosine of matched footprints after the settle, run to run):
+  - frame vs frame: 0.9783 (671 matched);
+  - window vs window: 0.9633 (673);
+  - frame vs window: 0.9636–0.9674 (655–677).
+
+  So the window settle lands farther from the frame settle than two frame runs from each other, and its two runs
+  agree less with each other. Part 1's serial window run (23,711 frames fed) against the frame run: 0.9700. Fewer
+  frames fed and the one-window-older library are confounded here. A paired native `qc_eval` check of the library
+  rule was not run, so quality is not shown to be within the #636 margins.
+
+- Cells: `window` 776 and 804, `frame` 786 and 804.
