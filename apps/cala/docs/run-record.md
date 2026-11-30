@@ -113,9 +113,9 @@ The one list of the app's URL flags (the code reads them in `src/lib/page-flags.
 | `flatfield`    | `=0`: start with the sensor flat field off.                                                                                          | no             |
 | `noqc`         | No online quality control.                                                                                                           | no             |
 | `visits`       | That many visit workers; fixed when the page loads.                                                                                  | no             |
-| `compress`     | The compress worker runs; with `review`, the history review runs.                                                                    | no             |
+| `compress`     | The compress worker runs (plain tiles with `factors=0`).                                                                             | no             |
 | `factors`      | `=0` no factors, `=file` or `=gpu` a recording's factor run (the default is a GPU factor run; a stream is a factor run).             | no             |
-| `review`       | The history review (reads plain tiles only; needs `compress`, off with an explicit `factors`).                                       | no             |
+| `review`       | The history review of the run's factors (needs the compress worker: off with `factors=0` without `compress`).                        | no             |
 | `pass2`        | `=memory`: the pass-2 matrices stay in memory instead of OPFS.                                                                       | no             |
 | `live`         | Connect to a live stream at this URL; recorded as `(redacted)`.                                                                      | no             |
 

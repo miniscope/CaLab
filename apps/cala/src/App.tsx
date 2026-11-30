@@ -145,14 +145,13 @@ const App: Component = () => {
   // Cell discovery runs in a worker of its own, fed directly by the frame
   // worker, with its tile visits spread over the spare cores.
   // `?visits=N`: that many visit workers (0 = the slow worker visits itself).
-  // `?review` (with `?compress`): the history review, every 8 compressed windows
-  // (`?review=N`: every N), in a worker of its own. One core is left for it.
+  // `?review`: the history review of whatever the run compresses, every 8 compressed
+  // windows (`?review=N`: every N), in a worker of its own. One core is left for it.
   // A live stream settles and extracts on the factors Discover writes, and a recording
-  // on the factors the GPU compresses while Discover runs, by default (`?factors=0`: off;
-  // `?compress&review` turns it off for the review). On a recording `?factors` runs as
-  // with `?compress`, and `?factors=file` compresses on the CPU.
+  // on the factors the GPU compresses while Discover runs, by default (`?factors=0`: off).
+  // On a recording `?factors` runs as with `?compress`, and `?factors=file` compresses on
+  // the CPU.
   const pageFactors = flags.factors;
-  if (pageFactors.warn) console.warn(pageFactors.warn);
   const reviewWindows = pageFactors.review ? reviewEvery(flags.review) : null;
   // The visit workers, the settle pool and the compress pool from one core count
   // (`lib/thread-budget.ts`). The settle pool: S more look-back workers that take only the

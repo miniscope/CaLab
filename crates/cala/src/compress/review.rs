@@ -38,6 +38,12 @@
 //! Removing the model is a projection of `S` (`A = P⊥ S`), and every
 //! statistic needs only `A`, the small Gram matrix `G = Cᵀ C` and, for the
 //! event score, one time course `C (Aᵀ h)`.
+//!
+//! On a blended tiling (offset or overlap grids) the tiles under the patch
+//! overlap and a frame is their weighted sum (`super::blend`), so each
+//! tile's spatial factors enter `S` multiplied by its blending weights:
+//! `X = Σ_k C_k (diag(b_k) S_k)ᵀ`, still `C Sᵀ` with the tiles' columns side
+//! by side.
 
 // Index loops over factor columns read more clearly here.
 #![allow(clippy::needless_range_loop)]
@@ -261,16 +267,15 @@ pub fn scan(
 
 /// The grid rows [`scan`] visits, top to bottom. Empty when the history
 /// cannot be reviewed: fewer than `min_windows` windows, a frame smaller
-/// than a patch, windows with different tiles, or a window whose tiling is
-/// not plain (the review reads tiles side by side; on blended tilings it
-/// would stack overlapping tiles without their weights).
+/// than a patch, windows with different tiles or tilings, or blended tiles
+/// that do not fit their tiling's layout (their weights would be wrong).
 pub fn scan_rows(windows: &[WindowFactors], dims: Dims, cfg: &ReviewConfig) -> Vec<usize> {
     let size = 2 * cfg.patch_half + 1;
     if windows.len() < cfg.min_windows.max(4)
         || dims.height < size
         || dims.width < size
-        || windows.iter().any(|w| w.tiling != Tiling::Plain)
         || !same_layout(windows)
+        || !fits_layout(&windows[0])
     {
         return Vec::new();
     }
@@ -444,13 +449,31 @@ pub fn candidates(
     out
 }
 
-/// Every window has the same tiles in the same order.
+/// Every window has the same tiling and the same tiles in the same order.
 fn same_layout(windows: &[WindowFactors]) -> bool {
     let rect = |t: &TileFactors| (t.x0, t.y0, t.w, t.h);
     let first: Vec<_> = windows[0].tiles.iter().map(rect).collect();
-    windows
-        .iter()
-        .all(|w| w.tiles.len() == first.len() && w.tiles.iter().map(rect).eq(first.iter().copied()))
+    let (tiling, tile) = (windows[0].tiling, windows[0].tile);
+    windows.iter().all(|w| {
+        w.tiling == tiling
+            && (tiling == Tiling::Plain || w.tile == tile)
+            && w.tiles.len() == first.len()
+            && w.tiles.iter().map(rect).eq(first.iter().copied())
+    })
+}
+
+/// A blended window's tiles are its layout's (plain: always).
+fn fits_layout(win: &WindowFactors) -> bool {
+    if win.tiling == Tiling::Plain {
+        return true;
+    }
+    let layout = win.layout();
+    layout.grid().len() == win.tiles.len()
+        && layout
+            .grid()
+            .iter()
+            .zip(&win.tiles)
+            .all(|(g, t)| *g == (t.x0, t.y0, t.w, t.h))
 }
 
 fn centroid(c: &KnownCell, width: usize) -> (f32, f32) {
@@ -585,6 +608,9 @@ struct Context<'a> {
     disk: Vec<usize>,
     /// The background columns, `n_bg x size²`.
     bg: Vec<Vec<f32>>,
+    /// Blended tilings: each tile's blending weights (`w * h`, row-major);
+    /// `None` on plain tiles (weight 1).
+    weights: Option<Vec<Vec<f32>>>,
 }
 
 impl<'a> Context<'a> {
@@ -623,6 +649,10 @@ impl<'a> Context<'a> {
                 b
             })
             .collect();
+        let weights = windows
+            .first()
+            .filter(|w| w.tiling != Tiling::Plain)
+            .map(|w| w.layout().weights().to_vec());
         Context {
             windows,
             cells,
@@ -632,6 +662,7 @@ impl<'a> Context<'a> {
             size,
             disk,
             bg,
+            weights,
         }
     }
 
@@ -791,13 +822,25 @@ impl<'a> Context<'a> {
             for (k, &ti) in tiles.iter().enumerate() {
                 let t = &win.tiles[ti];
                 let off = gram.offsets[k];
+                let wt = self.weights.as_ref().map(|w| &w[ti]);
                 let (ya, yb) = (y0.max(t.y0), (y0 + size).min(t.y0 + t.h));
                 let (xa, xb) = (x0.max(t.x0), (x0 + size).min(t.x0 + t.w));
                 for yy in ya..yb {
                     for xx in xa..xb {
-                        let src = ((yy - t.y0) * t.w + (xx - t.x0)) * t.rank;
+                        let px = (yy - t.y0) * t.w + (xx - t.x0);
+                        let src = px * t.rank;
                         let dst = ((yy - y0) * size + (xx - x0)) * r + off;
-                        s_patch[dst..dst + t.rank].copy_from_slice(&t.spatial[src..src + t.rank]);
+                        let from = &t.spatial[src..src + t.rank];
+                        let to = &mut s_patch[dst..dst + t.rank];
+                        match wt {
+                            None => to.copy_from_slice(from),
+                            Some(w) => {
+                                let b = w[px];
+                                for (o, &v) in to.iter_mut().zip(from) {
+                                    *o = b * v;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1196,9 +1239,18 @@ mod tests {
     /// Unit noise plus the given cells, compressed in windows of 200 frames
     /// (64 px tiles: the 96 px frame has four, so patches cross tile edges).
     fn history(cells: &[(Soma, Vec<f32>)], windows: usize) -> Vec<WindowFactors> {
+        history_on(cells, windows, Tiling::Plain)
+    }
+
+    fn history_on(
+        cells: &[(Soma, Vec<f32>)],
+        windows: usize,
+        tiling: Tiling,
+    ) -> Vec<WindowFactors> {
         let dims = Dims::new(N, N).unwrap();
         let cfg = CompressConfig {
             window: WINDOW,
+            tiling,
             ..CompressConfig::default()
         };
         let mut wc = WindowCompressor::new(dims, cfg);
@@ -1220,6 +1272,10 @@ mod tests {
     }
 
     fn movie(windows: usize) -> (Vec<WindowFactors>, [Soma; 2]) {
+        movie_on(windows, Tiling::Plain)
+    }
+
+    fn movie_on(windows: usize, tiling: Tiling) -> (Vec<WindowFactors>, [Soma; 2]) {
         let mut rng = Lcg(3);
         let t = windows * WINDOW;
         // One bright cell the library has, one dimmer cell on a tile edge
@@ -1229,7 +1285,7 @@ mod tests {
             (known.clone(), trace(&mut rng, t, 8.0)),
             (hidden.clone(), trace(&mut rng, t, 4.0)),
         ];
-        (history(&cells, windows), [known, hidden])
+        (history_on(&cells, windows, tiling), [known, hidden])
     }
 
     fn known(cells: &[Soma]) -> Vec<KnownCell<'_>> {
@@ -1336,7 +1392,7 @@ mod tests {
     }
 
     #[test]
-    fn a_history_with_a_window_not_on_plain_tiles_is_not_reviewed() {
+    fn a_history_on_mixed_tilings_is_not_reviewed() {
         let (mut windows, cells) = movie(6);
         let dims = Dims::new(N, N).unwrap();
         let cfg = ReviewConfig::default();
@@ -1345,6 +1401,46 @@ mod tests {
             windows[2].tiling = tiling;
             assert!(scan_rows(&windows, dims, &cfg).is_empty(), "{tiling:?}");
             assert!(scan(&windows, &known(&cells[..1]), dims, &cfg).is_empty());
+        }
+    }
+
+    #[test]
+    fn blended_tiles_that_do_not_fit_their_layout_are_not_reviewed() {
+        let (mut windows, _) = movie_on(6, Tiling::Offset);
+        let dims = Dims::new(N, N).unwrap();
+        let cfg = ReviewConfig::default();
+        assert!(!scan_rows(&windows, dims, &cfg).is_empty());
+        // Plain tiles labelled offset: the weights would be the wrong ones.
+        let (plain, _) = movie(6);
+        for (w, p) in windows.iter_mut().zip(plain) {
+            w.tiles = p.tiles;
+        }
+        assert!(scan_rows(&windows, dims, &cfg).is_empty());
+    }
+
+    #[test]
+    fn on_blended_tilings_the_missed_cell_is_found_and_a_known_one_is_not() {
+        let dims = Dims::new(N, N).unwrap();
+        let cfg = ReviewConfig::default();
+        for tiling in [Tiling::Offset, Tiling::Overlap(8)] {
+            let (windows, cells) = movie_on(8, tiling);
+            assert_eq!(windows[0].tiling, tiling);
+            let found = review(&windows, &known(&cells[..1]), dims, &cfg);
+            assert_eq!(
+                found.len(),
+                1,
+                "{tiling:?}: {:?}",
+                found.iter().map(|c| c.center).collect::<Vec<_>>()
+            );
+            let c = found[0].center;
+            assert!(
+                (c.0 - 60.0).abs() <= 2.0 && (c.1 - 62.0).abs() <= 2.0,
+                "{tiling:?}: {c:?}"
+            );
+            assert!(
+                review(&windows, &known(&cells), dims, &cfg).is_empty(),
+                "{tiling:?}"
+            );
         }
     }
 

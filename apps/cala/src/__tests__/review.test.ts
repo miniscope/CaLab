@@ -344,26 +344,33 @@ describe('CompressRunner feeding the review worker', () => {
     expect(t.toReview.at(-1)).toEqual({ type: 'review', session: 7, version: 0, library: null });
   });
 
-  it('sends nothing to the review under the offset tiling', async () => {
+  it('sends the offset-grid windows to the review as well', async () => {
     const t = run(1, 'offset');
     t.feed.push(batch(0, 20), 0, 20);
     for (const m of t.sent) await t.r.handle(m);
     await t.r.idle();
     expect(t.store.files.size).toBe(2);
-    expect(t.toReview).toEqual([]);
+    expect(t.toReview.map((m) => m.type)).toEqual(['init', 'window', 'review', 'window', 'review']);
+    const windows = t.toReview.flatMap((m) => (m.type === 'window' ? [m.bytes] : []));
+    windows.forEach((bytes, k) => expect(bytes).toEqual(t.store.files.get(`f${k}.bin`)));
     await t.r.handle({ type: 'reset', session: 7 });
-    expect(t.toReview).toEqual([]);
+    expect(t.toReview.at(-1)).toEqual({ type: 'reset', session: 7 });
   });
 
-  it('refuses an offset window in the WASM review', async () => {
-    const t = run(1, 'offset');
-    t.feed.push(batch(0, 10), 0, 10);
-    for (const m of t.sent) await t.r.handle(m);
-    await t.r.idle();
+  it('the WASM review takes offset windows, one tiling per session', async () => {
+    const off = run(1, 'offset');
+    off.feed.push(batch(0, 10), 0, 10);
+    for (const m of off.sent) await off.r.handle(m);
+    await off.r.idle();
+    const plain = run(1);
+    plain.feed.push(batch(0, 10), 0, 10);
+    for (const m of plain.sent) await plain.r.handle(m);
+    await plain.r.idle();
     const review = new HistoryReview(W, H, paramsHandle(DEFAULT_PARAMS));
     try {
-      expect(() => review.addWindow(t.store.files.get('f0.bin')!)).toThrow(/plain/);
-      expect(review.windows).toBe(0);
+      expect(review.addWindow(off.store.files.get('f0.bin')!)).toBe(1);
+      expect(() => review.addWindow(plain.store.files.get('f0.bin')!)).toThrow(/offset/);
+      expect(review.windows).toBe(1);
     } finally {
       review.free();
     }
