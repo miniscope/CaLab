@@ -24,13 +24,14 @@ Only the harness smoke test (one sim cut to 2,400 frames, not scored) and the id
 - **Where the shortfall is.** Every workshop window was solved on rebuilt frames (a pixel without data lies under the
   library in every window), and there `window` is no faster than `b600-stats` (1.02×). Where the windows are solved
   by projection, the settle time outside visits, statistics and builds drops from about 30 s to 3–6 s. On rebuilt
-  frames it stays at 88 s (workshop) and 25 s (Samara `14_30_33`, 15 of 20 windows rebuilt); see section 5. A trace
-  solve by projection that handles pixels without data would remove most of it. That is a follow-up under a new
-  rule: nothing in the engine changed after the first scored run.
+  frames it stays at 88 s (workshop) and 25 s (Samara `14_30_33`, 15 of 20 windows rebuilt); see section 5. The
+  rest was not split further, so which part of the rebuilt-frame route costs the time is not measured. A trace solve
+  by projection that handles pixels without data is the candidate; it is a follow-up under a new rule, since nothing
+  in the engine changed after the first scored run.
 - **Tracked from PR A, none grows.** Light left out (S3) and close-pair crosstalk (S8) are the same as `b600-stats`
   on every family. Workshop repeatability (R3) is −0.0049 against `b16-full` (−0.0012 against `b600-stats`), and
-  workshop close-pair excess (R2) is +0.014 against a margin of 0.02. These two are the closest to their margins,
-  and both are inside twice PR A's `b600-stats` loss.
+  that is inside twice PR A's `b600-stats` loss. Workshop close-pair excess (R2, not a tracked measure) is +0.014
+  against a margin of 0.02 (`b600-stats`: +0.007). These two are the closest to their margins.
 
 ## 1. What is tested
 
@@ -215,15 +216,16 @@ One run per set, settle wall in seconds, from the `stage settle-start` / `settle
 
 On windows solved by projection, the window engine removes almost all of the per-frame cost outside the visits. On
 rebuilt frames the rest stays close to the frame engine's. On the workshop recording the statistics also cost more
-(13 s in plain form), because a pixel without data under a disk sends it to the plain form. The visits are then the
-largest part that is left. If the rest on rebuilt frames fell to the projection level, the workshop settle would be
-about 85–90 s (about 2.7×); that is an estimate, not a measurement.
+(13 s of `fpstats`; a disk with a pixel without data takes the plain form, which is the likely reason, not
+measured). The rest was not split into trace solve, frame rebuild and factor reads. If it fell to 3–6 s on the
+workshop recording, the settle would be about 85–90 s (about 2.7×); that assumes the workshop rest falls as far as
+on the other recordings, although its frame-engine rest is 3–4 times theirs, so it is an estimate only.
 
 ## 6. Follow-ups
 
 1. **Trace solve by projection with pixels without data** (the masked window that Extract also routes to rebuilt
-   frames). It is the measured blocker of the speed gate. Evaluate it under a new rule, with this run's arms as the
-   base.
+   frames). The rebuilt-frame route is where the workshop settle keeps its time (section 5); split the rest first,
+   then evaluate under a new rule, with this run's arms as the base.
 2. **Headed-Chrome timing** of the app's window settle, on a quiet machine only.
 3. **The app path's three known differences from `qc_eval`** (PR body): no projection in the app, unspent visit
    credit carried with one extra all-due round at the end, and one 60 s look-back timeout per window.
