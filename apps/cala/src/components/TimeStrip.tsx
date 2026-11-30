@@ -23,6 +23,7 @@ import {
 } from '@calab/ui/chart';
 import type { CellStore } from '../lib/cell-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
+import { CONVERGENCE_RULE, convergenceTargets } from '../lib/qc.ts';
 import { groupKeys, kindSeriesKey } from '../lib/run-history.ts';
 import { createSampled } from '../lib/sampled.ts';
 import { normalizeCurve, planLine } from '../lib/speed-schedule.ts';
@@ -50,6 +51,22 @@ const SAMPLE_MS = 500;
 
 /** Width drawn before the strip is measured (and where nothing can measure it), px. */
 const DEFAULT_WIDTH_PX = 520;
+
+/**
+ * The convergence chips: each shows its mean over the convergence rule's window and changes at
+ * most every 2 s, so a number and the rule's verdict on it never disagree. The cell count is a
+ * count, not a mean.
+ */
+const CONVERGENCE_READOUT = {
+  meanS: 60 * CONVERGENCE_RULE.windowMin,
+  holdMs: 2000,
+  latest: ['cells'],
+} as const;
+
+const CONVERGENCE_HELP = {
+  label: 'What the convergence numbers mean',
+  note: `✓ = target met over the last ${CONVERGENCE_RULE.windowMin} min of recording. With ✓ on both Stable and Churn, the cells found so far have settled.`,
+} as const;
 
 /** Height of the convergence plot, px (one small multiple of the strip). */
 const CONVERGENCE_PX = 96;
@@ -404,6 +421,22 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
   const compact = () => snap().width < 420;
   const N = () => snap().workers;
   const keys = createMemo(() => groupKeys('convergence', run().live()));
+  const targets = createMemo(() => convergenceTargets(c().convergenceHistory()));
+  const chipMark = (key: string): string | null => {
+    const t = targets();
+    if (!t) return null;
+    if (key === 'stable' && t.stable) return 'target met: 0.85 or more';
+    if (key === 'churn_per_min' && t.calm) return 'target met: under 3.5 % of the cell count';
+    return null;
+  };
+  const goal = (key: string): { lo: number; hi: number } | null => {
+    if (key === 'stable') return { lo: CONVERGENCE_RULE.stableFrac, hi: 1 };
+    if (key === 'churn_per_min') {
+      const cells = c().convergenceHistory().at(-1)?.cells ?? 0;
+      return cells > 0 ? { lo: 0, hi: CONVERGENCE_RULE.churn * cells } : null;
+    }
+    return null;
+  };
   const disc = () => snap().layout.discover;
   const fin = () => snap().layout.final;
 
@@ -459,6 +492,10 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
                 onResetWindow={() => win().setRun()}
                 compact
                 timeAxis={false}
+                readout={CONVERGENCE_READOUT}
+                chipMark={chipMark}
+                goal={goal}
+                help={CONVERGENCE_HELP}
                 label="Convergence"
                 testid="history-convergence"
                 onDraw={(ms) => (props.ui.drawMs['convergence-run'] = ms)}

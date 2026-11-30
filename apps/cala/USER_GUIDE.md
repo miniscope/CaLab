@@ -388,7 +388,12 @@ Discover or stop the live run, and the tab shows, in the order you use them:
   - The convergence plot: the overlaid metrics (cells at frame, new cells per minute,
     churn, stable, explained, residual). **Cells at frame** is the count at each QC
     snapshot (once per second of recording); it stops at the end of Discover, so
-    afterwards the rail's **Cells** is the current count.
+    afterwards the rail's **Cells** is the current count. The numbers on the chips are
+    means over the last 2 minutes of recording (the cell count is the current count) and
+    change at most every 2 seconds, so they can be read while the run is fast. **Stable**
+    and **Churn** get a ✓ when they meet their target (0.85 or more; under 3.5 % of the
+    cell count per minute), and the selected one shows its target zone shaded in the plot.
+    The **?** after the chips says in one line each what the six numbers mean.
   - **fps** on a fixed 10 to 500 log scale: the target dashed (Max at the top), the speed
     achieved solid, the floor dotted, and in Curve mode the plan in long dashes; a thin
     line marks each change of target.

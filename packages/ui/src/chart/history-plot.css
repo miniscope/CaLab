@@ -64,6 +64,39 @@
   height: 4px;
 }
 
+.history-chip__mark {
+  color: var(--status-ok);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.history-about {
+  top: 26px;
+  left: 40px;
+  max-width: min(420px, calc(100% - 48px));
+  line-height: 1.45;
+}
+
+.history-about__list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  margin: 0;
+}
+
+.history-about__list dt {
+  font-weight: 600;
+}
+
+.history-about__list dd {
+  margin: 0;
+}
+
+.history-about__note {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+}
+
 .history-legend {
   top: 26px;
   left: 40px;

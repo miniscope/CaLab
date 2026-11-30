@@ -3,7 +3,7 @@ import { render } from 'solid-js/web';
 import { createSignal, untrack } from 'solid-js';
 import { StreamHistory } from '@calab/compute';
 import { HistoryPlot } from '../chart/HistoryPlot.tsx';
-import { expansionMarks, normalise, rangeText } from '../chart/history-geometry.ts';
+import { expansionMarks, normalise, rangeText, windowMean } from '../chart/history-geometry.ts';
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -63,6 +63,70 @@ const base = {
   tick: () => 0,
   height: 130,
 };
+
+describe('windowMean', () => {
+  it('averages the last seconds before now and skips empty bins', () => {
+    const h = makeHistory();
+    // cells is 100 + t for t in 0..29: the last 10 s are 120..129.
+    expect(windowMean(h, 'cells', 30, 10)).toBeCloseTo(124.5, 6);
+    expect(windowMean(h, 'cells', 30, 1000)).toBeCloseTo(114.5, 6);
+    expect(windowMean(h, 'nope', 30, 10)).toBeNaN();
+  });
+});
+
+describe('HistoryPlot steady readout, marks and help', () => {
+  it('shows the window mean, holds it, and keeps `latest` keys on the newest sample', () => {
+    const h = makeHistory();
+    const [tick, setTick] = createSignal(0);
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(10_000);
+    const host = mount(() => (
+      <HistoryPlot
+        {...base}
+        tick={tick}
+        history={() => h}
+        keys={['cells', 'dy']}
+        readout={{ meanS: 10, holdMs: 2000, latest: ['cells'] }}
+      />
+    ));
+    const val = (i: number) => chips(host)[i].querySelector('.history-chip__val')!.textContent;
+    expect(val(0)).toBe('129');
+    // dy is 1.5 except 15 at t = 20, which is inside the last 10 s.
+    expect(val(1)).toBe('2.9');
+    for (let t = 30; t < 40; t++) h.push('dy', t, 9);
+    h.advance(40);
+    clock.mockReturnValue(11_000);
+    setTick(1);
+    expect(val(1)).toBe('2.9');
+    clock.mockRestore();
+  });
+
+  it('marks a chip whose target is met and lists every hint behind one "?"', () => {
+    const h = makeHistory();
+    const host = mount(() => (
+      <HistoryPlot
+        {...base}
+        history={() => h}
+        keys={['cells', 'dy']}
+        compact
+        chipMark={(k) => (k === 'cells' ? 'target met' : null)}
+        goal={(k) => (k === 'cells' ? { lo: 100, hi: 200 } : null)}
+        help={{ label: 'What the numbers mean', note: 'a note' }}
+        testid="hp"
+      />
+    ));
+    expect(chips(host)[0].querySelector('.history-chip__mark')?.getAttribute('aria-label')).toBe(
+      'target met',
+    );
+    expect(chips(host)[1].querySelector('.history-chip__mark')).toBeNull();
+    const q = host.querySelector<HTMLButtonElement>('[data-testid="hp-help"]')!;
+    expect(host.querySelectorAll('.help-tip')).toHaveLength(1);
+    q.click();
+    const pop = host.querySelector('.history-about')!;
+    expect(pop.textContent).toContain('Cells');
+    expect(pop.textContent).toContain('accepted cells');
+    expect(pop.textContent).toContain('a note');
+  });
+});
 
 describe('HistoryPlot DOM', () => {
   it('renders one chip per series with the latest value and aria-pressed', () => {

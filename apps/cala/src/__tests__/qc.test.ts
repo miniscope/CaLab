@@ -5,6 +5,7 @@ import {
   CONVERGENCE_RULE,
   ConvergenceHistory,
   convergenceStatus,
+  convergenceTargets,
   correlation,
   demixVerdict,
   EditRates,
@@ -258,6 +259,28 @@ describe('convergenceStatus', () => {
     expect(convergenceStatus(blip).state).toBe('converged');
     expect(churnPerMin(edits({}))).toBe(3);
     expect(CONVERGENCE_RULE.windowMin).toBe(2);
+  });
+});
+
+describe('convergenceTargets', () => {
+  it('is null until the rule can judge', () => {
+    expect(convergenceTargets([])).toBeNull();
+    expect(convergenceTargets([point(0), point(1)])).toBeNull();
+    expect(convergenceTargets(series(20, () => ({ stableCells: 100 })))).toBeNull();
+  });
+  it('reports the window means the status is decided on', () => {
+    const settled = convergenceTargets(series(20, () => ({})))!;
+    expect(settled.stable).toBe(true);
+    expect(settled.calm).toBe(true);
+    const churning = convergenceTargets(
+      series(20, () => ({ edits: edits({ reAdds: 6, churned: 6, establishedRemovals: 3 }) })),
+    )!;
+    expect(churning.churn).toBeCloseTo(0.05, 6);
+    expect(churning.calm).toBe(false);
+    expect(churning.stable).toBe(true);
+    const changing = convergenceTargets(series(20, () => ({ stableFrac: 0.7 })))!;
+    expect(changing.stableFrac).toBeCloseTo(0.7, 6);
+    expect(changing.stable).toBe(false);
   });
 });
 

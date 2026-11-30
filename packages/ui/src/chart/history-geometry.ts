@@ -1,6 +1,6 @@
 // Pure geometry and formatting helpers for HistoryPlot / WholeRunStrip.
 
-import type { BinValue, DisplayRange, SeriesKind } from '@calab/compute';
+import type { BinValue, DisplayRange, SeriesKind, StreamHistory } from '@calab/compute';
 import { formatElapsed } from './time-axis-format.ts';
 
 /** (v - lo) / (hi - lo); 0.5 for a degenerate range. Not clipped. */
@@ -64,4 +64,24 @@ export function binDisplayValue(kind: SeriesKind, b: BinValue): number {
 
 export function formatValue(v: number, digits: number): string {
   return Number.isFinite(v) ? v.toFixed(digits) : '–';
+}
+
+/**
+ * Mean of `key` over the last `meanS` stream seconds before `now`, each finest bin counting once
+ * (empty bins are skipped). NaN when the window holds no data.
+ */
+export function windowMean(h: StreamHistory, key: string, now: number, meanS: number): number {
+  const t0 = Math.max(0, now - meanS);
+  const v = h.view(key, t0, Math.max(now, t0 + 1e-6), Math.max(1, Math.ceil(meanS)));
+  if (!v) return NaN;
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i < v.n; i++) {
+    const m = v.mean[i];
+    if (m === m) {
+      sum += m;
+      n++;
+    }
+  }
+  return n > 0 ? sum / n : NaN;
 }

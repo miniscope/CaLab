@@ -579,6 +579,74 @@ export const CONVERGENCE_RULE = {
 
 const pct = (v: number) => `${(100 * v).toFixed(1)}%`;
 
+/** The two quantities the convergence rule judges, each a mean over the rule's window. */
+export interface ConvergenceTargets {
+  /** Stable share of the compared cells, in [0, 1]. */
+  stableFrac: number;
+  /** Churn per minute as a share of the library. */
+  churn: number;
+  /** `stableFrac` reaches the rule's `stableFrac`. */
+  stable: boolean;
+  /** `churn` is under the rule's `churn`. */
+  calm: boolean;
+}
+
+/** Either why the rule cannot judge yet, or what it judges (with the new-cell rate text). */
+type Judged = { early: ConvergenceStatus } | { targets: ConvergenceTargets; newRate: string };
+
+function judge(points: readonly ConvergencePoint[], rule: typeof CONVERGENCE_RULE): Judged {
+  const last = points.at(-1);
+  if (!last || !(last.cells > 0) || !Number.isFinite(last.explained)) {
+    return { early: { state: 'waiting', reason: 'waiting for the first cells and residuals' } };
+  }
+  const from = last.minutes - rule.windowMin;
+  const win = points.filter((p) => p.minutes >= from);
+  const newRate = Number.isFinite(last.edits.newAdds)
+    ? `; finding ${last.edits.newAdds.toFixed(1)} new cells/min`
+    : '';
+  if (points[0].minutes > from || win.length === 0) {
+    return { early: { state: 'discovering', reason: `needs ${rule.windowMin} min of history` } };
+  }
+  const compared = last.stableCells / last.cells;
+  if (!Number.isFinite(last.stableFrac) || !(compared >= rule.minCompared)) {
+    return {
+      early: { state: 'discovering', reason: `most cells are under a minute old${newRate}` },
+    };
+  }
+  const churns = win
+    .map((p) => churnPerMin(p.edits) / Math.max(1, p.cells))
+    .filter(Number.isFinite);
+  if (churns.length === 0) {
+    return { early: { state: 'discovering', reason: 'waiting for slow-loop counts' } };
+  }
+  const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
+  const churn = mean(churns);
+  // Averaged over the window: each cell is compared with a snapshot 1-2 min
+  // old, so single readings saw-tooth with the snapshot's age.
+  const stableFrac = mean(win.map((p) => p.stableFrac).filter(Number.isFinite));
+  return {
+    targets: {
+      stableFrac,
+      churn,
+      stable: stableFrac >= rule.stableFrac,
+      calm: churn < rule.churn,
+    },
+    newRate,
+  };
+}
+
+/**
+ * What the convergence rule judges, or null while it cannot judge (no cells, under a window of
+ * history, or most cells too young to compare).
+ */
+export function convergenceTargets(
+  points: readonly ConvergencePoint[],
+  rule = CONVERGENCE_RULE,
+): ConvergenceTargets | null {
+  const j = judge(points, rule);
+  return 'targets' in j ? j.targets : null;
+}
+
 /**
  * Where the run stands. "discovering" while most cells are too young to be
  * judged, "settling" while existing cells still change (footprint or trace
@@ -591,48 +659,18 @@ export function convergenceStatus(
   points: readonly ConvergencePoint[],
   rule = CONVERGENCE_RULE,
 ): ConvergenceStatus {
-  const last = points.at(-1);
-  if (!last || !(last.cells > 0) || !Number.isFinite(last.explained)) {
-    return { state: 'waiting', reason: 'waiting for the first cells and residuals' };
-  }
-  const from = last.minutes - rule.windowMin;
-  const win = points.filter((p) => p.minutes >= from);
-  const newRate = Number.isFinite(last.edits.newAdds)
-    ? `; finding ${last.edits.newAdds.toFixed(1)} new cells/min`
-    : '';
-  if (points[0].minutes > from || win.length === 0) {
-    return { state: 'discovering', reason: `needs ${rule.windowMin} min of history` };
-  }
-  const compared = last.stableCells / last.cells;
-  if (!Number.isFinite(last.stableFrac) || !(compared >= rule.minCompared)) {
-    return {
-      state: 'discovering',
-      reason: `most cells are under a minute old${newRate}`,
-    };
-  }
-  const churns = win
-    .map((p) => churnPerMin(p.edits) / Math.max(1, p.cells))
-    .filter(Number.isFinite);
-  if (churns.length === 0) {
-    return { state: 'discovering', reason: 'waiting for slow-loop counts' };
-  }
-  const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
-  const churn = mean(churns);
-  // Averaged over the window: each cell is compared with a snapshot 1-2 min
-  // old, so single readings saw-tooth with the snapshot's age.
-  const fracs = win.map((p) => p.stableFrac).filter(Number.isFinite);
-  const stableFrac = mean(fracs);
-  const stable = stableFrac >= rule.stableFrac;
-  const calm = churn < rule.churn;
+  const j = judge(points, rule);
+  if ('early' in j) return j.early;
+  const { stableFrac, churn, stable, calm } = j.targets;
   if (stable && calm) {
     return {
       state: 'converged',
-      reason: `${pct(stableFrac)} of cells stable, churn ${pct(churn)}/min${newRate}`,
+      reason: `${pct(stableFrac)} of cells stable, churn ${pct(churn)}/min${j.newRate}`,
     };
   }
   const moving = [
     !stable && `${pct(1 - stableFrac)} of cells still changing`,
     !calm && `churn ${pct(churn)} of cells/min`,
   ].filter(Boolean);
-  return { state: 'settling', reason: `${moving.join(', ')}${newRate}` };
+  return { state: 'settling', reason: `${moving.join(', ')}${j.newRate}` };
 }

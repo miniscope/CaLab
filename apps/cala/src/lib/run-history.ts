@@ -64,7 +64,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       rangeRule: 'ladder125',
       color: OKABE_ITO.blue,
       digits: 0,
-      hint: "Cells in the fast loop's library at each QC snapshot (once per second of recording). The Final settle takes none, so after Discover the run rail's Cells is the current count.",
+      hint: 'Cells found so far.',
     },
     {
       key: 'new_per_min',
@@ -75,8 +75,8 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       range: [0, 50],
       rangeRule: 'ladder125',
       color: OKABE_ITO.bluishGreen,
-      digits: 1,
-      hint: 'Cells added where nothing was just removed, per minute of stream (last minute). It slows but need not reach zero.',
+      digits: 0,
+      hint: 'New cells found per minute. Drops over time but rarely reaches 0.',
     },
     {
       key: 'churn_per_min',
@@ -88,7 +88,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       rangeRule: 'ladder125',
       color: OKABE_ITO.orange,
       digits: 1,
-      hint: 'Spurious edits per minute of stream: re-adds + adds removed again within 2 min + established cells merged or deleted (each also exported). Should die out; it feeds the status.',
+      hint: 'Cells added and then thrown out again, per minute. Lower is better. Good: under 3.5 % of the cell count.',
     },
     {
       key: 'stable',
@@ -100,7 +100,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       rangeRule: 'fixed',
       color: OKABE_ITO.reddishPurple,
       digits: 2,
-      hint: 'Share of cells older than 2 min whose footprint (cosine >= 0.95) and trace noise (within 10%) match 1-2 min ago. Should rise to a plateau; it feeds the status.',
+      hint: 'Share of cells whose shape has stopped changing. Good: 0.85 (85 %) or more.',
     },
     {
       key: 'explained',
@@ -112,7 +112,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       rangeRule: 'fixed',
       color: OKABE_ITO.skyBlue,
       digits: 2,
-      hint: 'Share of the signal variance above noise that the model explains.',
+      hint: 'Share of the signal that the found cells account for. Higher is better.',
     },
     {
       key: 'residual_excess',
@@ -123,8 +123,8 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       range: [0, 5],
       rangeRule: 'ladder125',
       color: OKABE_ITO.vermillion,
-      digits: 2,
-      hint: 'Residual variance above noise, averaged over the field of view. Falls as the model explains more.',
+      digits: 1,
+      hint: 'Signal left over that no cell accounts for. Lower is better; 0 means only noise is left.',
     },
   ],
   // Scale estimates (cell diameter, PSF, flatten σ) arrive with S2.4.

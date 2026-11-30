@@ -13,6 +13,7 @@ import {
   formatValue,
   normalise,
   rangeText,
+  windowMean,
 } from './history-geometry.ts';
 import { HelpTip } from '../HelpTip.tsx';
 import { onThemeChange, resolveCssColor } from '../theme.ts';
@@ -63,6 +64,18 @@ export interface HistoryPlotProps {
    * drawn below on the same x (`HISTORY_GUTTER_PX`, no right margin, `timeTicks`).
    */
   timeAxis?: boolean;
+  /**
+   * Steady chip readouts while no time is inspected: every chip keeps its text for `holdMs` of
+   * wall time, and shows the mean over the last `meanS` stream seconds (keys in `latest` show
+   * the newest sample instead). Default: the newest sample at every redraw.
+   */
+  readout?: { meanS: number; holdMs: number; latest?: readonly string[] };
+  /** A check mark on a series' chip, with the words it stands for (null: no mark). */
+  chipMark?: (key: string) => string | null;
+  /** Target zone of a series in its own units, shaded while that series is selected. */
+  goal?: (key: string) => { lo: number; hi: number } | null;
+  /** A "?" after the chips listing every series' short name and hint, then `note`. */
+  help?: { label: string; note?: string };
 }
 
 const LANE_H = 12;
@@ -124,6 +137,7 @@ export function HistoryPlot(props: HistoryPlotProps) {
   const [internalInsp, setInternalInsp] = createSignal<number | null>(null);
   const [frame, setFrame] = createSignal(0);
   const [helpOpen, setHelpOpen] = createSignal(false);
+  const [aboutOpen, setAboutOpen] = createSignal(false);
 
   const selectedKey = () => {
     const k = props.selected?.() ?? internalSel();
@@ -168,6 +182,12 @@ export function HistoryPlot(props: HistoryPlotProps) {
   const totalH = () => LANE_H + props.height + (props.timeAxis === false ? 0 : AXIS_H);
 
   // ---------- chips ----------
+  /** The chip texts of one `readout` hold period (all chips change together). */
+  const held: { h: StreamHistory | null; at: number; text: Map<string, string> } = {
+    h: null,
+    at: 0,
+    text: new Map(),
+  };
   function chipValue(key: string): string {
     frame();
     const h = props.history();
@@ -178,7 +198,23 @@ export function HistoryPlot(props: HistoryPlotProps) {
       const b = h.at(key, t);
       return b ? formatValue(binDisplayValue(spec.kind, b), spec.digits) : '–';
     }
-    return formatValue(h.latest(key), spec.digits);
+    const ro = props.readout;
+    if (!ro) return formatValue(h.latest(key), spec.digits);
+    const nowMs = performance.now();
+    if (held.h !== h || nowMs - held.at >= ro.holdMs) {
+      held.h = h;
+      held.at = nowMs;
+      held.text.clear();
+    }
+    let text = held.text.get(key);
+    if (text === undefined) {
+      const v = ro.latest?.includes(key)
+        ? h.latest(key)
+        : windowMean(h, key, props.now(), ro.meanS);
+      text = formatValue(v, spec.digits);
+      held.text.set(key, text);
+    }
+    return text;
   }
 
   /**
@@ -208,6 +244,8 @@ export function HistoryPlot(props: HistoryPlotProps) {
     const lines = [spec.label, `range ${rangeText(r.lo, r.hi, spec.unit)}`];
     if (spec.unit) lines.push(`unit: ${spec.unit}`);
     if (spec.hint) lines.push(spec.hint);
+    const mark = props.chipMark?.(key);
+    if (mark) lines.push(`✓ ${mark}`);
     for (const m of expansionMarks(r, spec.unit, h.end())) lines.push(m.label);
     if (r.clipped) lines.push('values beyond the fixed range are clipped');
     return lines.join('\n');
@@ -322,6 +360,21 @@ export function HistoryPlot(props: HistoryPlotProps) {
     ctx.beginPath();
     ctx.rect(AX, plotTop, pw, plotH);
     ctx.clip();
+
+    // target zone of the selected series
+    const goal = hist ? props.goal?.(sel) : null;
+    const goalSpec = hist?.spec(sel);
+    if (hist && goal && goalSpec) {
+      const r = hist.displayRange(sel);
+      const u0 = Math.min(1, Math.max(0, normalise(goal.lo, r)));
+      const u1 = Math.min(1, Math.max(0, normalise(goal.hi, r)));
+      if (u1 > u0) {
+        ctx.fillStyle = seriesColor(goalSpec.color);
+        ctx.globalAlpha = 0.13;
+        ctx.fillRect(AX, yTop + (1 - u1) * yH, pw, (u1 - u0) * yH);
+        ctx.globalAlpha = 1;
+      }
+    }
 
     glyphHits.length = 0;
     binTitle = '';
@@ -1011,11 +1064,47 @@ export function HistoryPlot(props: HistoryPlotProps) {
                   >
                     {chipValue(key)}
                   </b>
+                  <Show when={props.chipMark?.(key)}>
+                    {(mark) => (
+                      <span class="history-chip__mark" role="img" aria-label={mark()}>
+                        ✓
+                      </span>
+                    )}
+                  </Show>
                 </button>
               )}
             </Show>
           )}
         </For>
+        <Show when={props.help}>
+          {(help) => (
+            <HelpTip
+              label={help().label}
+              open={aboutOpen()}
+              onOpenChange={setAboutOpen}
+              popClass="history-about"
+              testid={props.testid ? `${props.testid}-help` : undefined}
+            >
+              <dl class="history-about__list">
+                <For each={props.keys}>
+                  {(key) => (
+                    <Show when={props.history()?.spec(key)}>
+                      {(spec) => (
+                        <>
+                          <dt>{spec().short ?? spec().label}</dt>
+                          <dd>{spec().hint}</dd>
+                        </>
+                      )}
+                    </Show>
+                  )}
+                </For>
+              </dl>
+              <Show when={help().note}>
+                <p class="history-about__note">{help().note}</p>
+              </Show>
+            </HelpTip>
+          )}
+        </Show>
         <Show when={!props.compact}>
           <HelpTip
             label="Legend"
