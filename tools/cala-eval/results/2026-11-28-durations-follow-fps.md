@@ -1,6 +1,6 @@
 # Durations follow the recording's frame rate
 
-28 Nov 2026. Branch `feat/cala-durations-fps` (non-rigid motion arm measured on main `e7484b5f`; rigid motion arm on main `0393c191` against the branch at `688f18e0`; rebased onto `6102f22f`). Design: params-audit `DESIGN.md` §4.3 and §8
+28 Nov 2026. Branch `feat/cala-durations-fps` (non-rigid motion arm measured on main `e7484b5f`; rigid motion arm on main `0393c191` against the branch at `688f18e0`; shipped config with the event-slot hold measured against main `98ba9582`). Design: params-audit `DESIGN.md` §4.3 and §8
 row 10. Raw data, scripts and logs: `~/Projects/cala-data/runs/params-audit/pr10/`.
 
 ## Question
@@ -165,14 +165,41 @@ motion precision:
   `pr10/abl2/score-all-motion.txt`, `score-ehl-pooled-vs-main.txt`.
 - Arm wall times are not comparable: the arms ran while other evaluations loaded the machine.
 
+### The shipped config at main `98ba9582`: fails the precision clause
+
+Following the ablation, the event-slot half-life became a frame count like the motion template
+(`discover.event_half_life_frames`, 2000; params version 5, a version 4 file's `event_half_life_s` migrates to
+`max(1, round(s × 20))` frames). The branch, rebased onto main `98ba9582` (#615, #616), was built at `8c4e6928` and
+main at `98ba9582`; `--dump-params` gives both `fps` 30, `nonrigid: null` on the motion sims and 2000 event-slot
+frames. All 20 runs are fresh (both arms, seeds 5–9, app arm, `--fps 30`, rigid `--motion`, the whole recording;
+`pr10/v5/run.sh`, labels `v5-main` / `v5-branch`); nothing is pooled from older runs. Scores:
+`pr10/v5/score.txt`. Branch − main:
+
+|                | recall                         | precision                      | cells               | wall s         |
+| -------------- | ------------------------------ | ------------------------------ | ------------------- | -------------- |
+| all (n = 10)   | **+0.0052** [+0.0001, +0.0104] | −0.0074 [−0.0161, +0.0013]     | +11.0 [+4.9, +17.1] | +18 [+7, +30]  |
+| static (n = 5) | +0.0074 [−0.0007, +0.0155]     | +0.0004 [−0.0021, +0.0029]     | +5.4 [−1.4, +12.2]  | +17 [+12, +23] |
+| motion (n = 5) | +0.0031 [−0.0068, +0.0129]     | **−0.0152** [−0.0318, +0.0014] | +16.6 [+7.4, +25.8] | +20 [−10, +49] |
+
+Against the rule, **fail**: the overall precision lower bound (−0.0161) and the motion arm's mean precision
+difference (−0.0152) are below −0.01. Motion precision falls on 4 of 5 recordings (s7 rises). Recall is better
+overall (lower bound +0.0001, at the edge). No wall time is more than 25 % longer (about +2.5 %).
+
+The ablation build passed the rule against main `0393c191`; the shipped config fails it against main `98ba9582`.
+Both moves are within noise on their own: main `98ba9582` − main `0393c191`, motion precision +0.0072
+[−0.0069, +0.0212]; shipped branch − ablation hold (different bases), motion precision −0.0041 [−0.0101, +0.0019]
+(`pr10/v5/score-mainbase-moved.txt`, `score-ehl-vs-v5branch.txt`). Together they take the motion arm from −0.0039 to
+−0.0152. The event-slot hold is therefore not a robust fix: with it the remaining motion precision gap is about one
+point and its sign holds across bases, but its size is not pinned down at n = 5.
+
+The 20 fps identity gate at `8c4e6928` against main `98ba9582`: 14 and 19 files, none differ.
+
 ## What the PR does about it
 
-As it stands the motion template's time constant, refresh and warm-up are held at the frame counts they always had:
-params version 3 renames them `motion.template_tau_frames` (400), `template_refresh_frames` (20) and `warmup_frames`
-(200), and a version 2 file's seconds migrate to `max(1, round(s × 20))` frames, which is what version 2 ran. Every
-other duration follows the recording's frame rate. The rigid re-run fails the rule with or without that hold, so the
-PR stays a draft. The options, for the PI: go back to seconds for the template (the hold's only evidence was the
-non-rigid ablation); hold `discover.event_half_life_s` at its 2000 frames as the template is held, the one change the
-ablation shows passes the rule (measured on the ablation build, not yet on a shipped config); ship only the parts the
-static arm supports and leave the motion durations at frames tuned at 20 fps; or accept recall up and motion precision
-about 2 points down, which would amend a rule declared before scoring.
+The motion template's time constant, refresh and warm-up (`motion.template_tau_frames` 400,
+`template_refresh_frames` 20, `warmup_frames` 200) and the event-slot half-life (`discover.event_half_life_frames` 2000) are counted in frames; params version 5 migrates a version 4 file's seconds to `max(1, round(s × 20))`
+frames, which is what version 4 ran. Every other duration follows the recording's frame rate. The shipped config
+fails the rule at main `98ba9582`, so the PR stays a draft. The options, for the PI: go back to seconds for both
+holds (neither has evidence that survives a rebase); ship only the parts the static arm supports and leave the
+motion-relevant durations at frames tuned at 20 fps; measure more seeds before deciding (the motion interval is wide);
+or accept recall up and motion precision about 1–2 points down, which would amend a rule declared before scoring.
