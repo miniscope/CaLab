@@ -627,7 +627,7 @@ const App: Component = () => {
     }
   });
   // A factor run: when the slow loop waits for the factors, begin the settle on them or end
-  // the wait; a watchdog gives up on a compressor that stopped.
+  // the wait; a watchdog gives up on a compressor that stopped while the settle or Extract waits.
   if (compress) {
     const factorSettle = new FactorSettle();
     const fileChoice = new FileSettleChoice();
@@ -643,7 +643,7 @@ const App: Component = () => {
       const frames = pipeline.processed();
       const waiting = st?.lookback?.settle?.waiting === true;
       const now = performance.now();
-      if (waiting) {
+      if (waiting || pass2.waiting() !== null) {
         watchdog.note(compress.status(), now);
         const stallState = pipeline.factorFileRun()
           ? compress.fileFactors(ended, frames)

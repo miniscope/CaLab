@@ -427,6 +427,73 @@ describe('WindowPool', () => {
     expect(x.emitted).toEqual([]);
   });
 
+  /** An `io` whose first read waits until the test calls `release`; later reads do not wait. */
+  function heldIO(): ReturnType<typeof io> & { held: () => boolean; release: () => void } {
+    const base = io();
+    let release: (() => void) | null = null;
+    let first = true;
+    return {
+      ...base,
+      held: () => release !== null,
+      release: () => release?.(),
+      read: (i) => {
+        if (!first) return Promise.resolve(Uint8Array.of(i));
+        first = false;
+        return new Promise((resolve) => {
+          release = () => resolve(Uint8Array.of(i));
+        });
+      },
+    };
+  }
+
+  it('returns false on a reset during a read for a helper, and runs the next job', async () => {
+    const { pool, windows } = windowPoolWith(2);
+    pool.setWidth(2);
+    const x = heldIO();
+    const done = pool.runJob(1, 4, x);
+    await tick();
+    expect(x.held()).toBe(true);
+    pool.reset();
+    x.release();
+    expect(await done).toBe(false);
+    expect(windows()).toEqual([]);
+    const y = io();
+    const next = pool.runJob(2, 2, y);
+    await tick();
+    for (const w of windows()) answer(pool, w);
+    expect(await next).toBe(true);
+    expect(y.emitted).toEqual([0, 1]);
+  });
+
+  it('gives the window to another helper when its helper is lost during the read', async () => {
+    const { pool, windows } = windowPoolWith(2);
+    pool.setWidth(2);
+    const x = heldIO();
+    const done = pool.runJob(1, 1, x);
+    await tick();
+    pool.lost(0);
+    x.release();
+    await tick();
+    expect(windows().map((w) => w.k)).toEqual([1]);
+    answer(pool, windows()[0]);
+    expect(await done).toBe(true);
+    expect(x.emitted).toEqual([0]);
+  });
+
+  it('solves the windows here when the last helper is lost during the read', async () => {
+    const { pool, windows } = windowPoolWith(1);
+    pool.setWidth(2);
+    const x = heldIO();
+    const done = pool.runJob(1, 2, x);
+    await tick();
+    pool.lost(0);
+    x.release();
+    expect(await done).toBe(true);
+    expect(windows()).toEqual([]);
+    expect(x.emitted).toEqual([0, 1]);
+    expect(x.here).toEqual([0, 1]);
+  });
+
   it('returns false on a reset and emits nothing of a late answer', async () => {
     const { pool, windows } = windowPoolWith(2);
     pool.setWidth(2);
