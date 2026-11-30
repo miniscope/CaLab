@@ -452,7 +452,8 @@ export function createMultiRun(deps: MultiRunDeps) {
       else await deps.openOne(p.sessions[i], i);
       return true;
     } catch (err) {
-      await stop(errMsg(err));
+      // The run file may sit on the same unreadable folder: the open's cause is what the run says.
+      await stop(errMsg(err)).catch(() => {});
       return false;
     }
   }
