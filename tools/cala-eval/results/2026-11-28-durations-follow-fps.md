@@ -1,6 +1,6 @@
 # Durations follow the recording's frame rate
 
-28 Nov 2026. Branch `feat/cala-durations-fps` (non-rigid motion arm measured on main `e7484b5f`; rigid motion arm on main `0393c191` against the branch at `688f18e0`; shipped config with the event-slot hold measured against main `98ba9582`). Design: params-audit `DESIGN.md` §4.3 and §8
+28 Nov 2026. Branch `feat/cala-durations-fps` (non-rigid motion arm measured on main `e7484b5f`; rigid motion arm on main `0393c191` against the branch at `688f18e0`; shipped config with the event-slot hold measured against main `98ba9582`; final config, seconds for tissue time, against main `e39b0bcf`). Design: params-audit `DESIGN.md` §4.3 and §8
 row 10. Raw data, scripts and logs: `~/Projects/cala-data/runs/params-audit/pr10/`.
 
 ## Question
@@ -194,12 +194,37 @@ the hold's own effect (hold − unheld branch) was not re-measured at that base.
 
 The 20 fps identity gate at `8c4e6928` against main `98ba9582`: 14 and 19 files, none differ.
 
-## What the PR does about it
+### Final config: seconds for tissue time, frames for sample counts (main `e39b0bcf`)
 
-The motion template's time constant, refresh and warm-up (`motion.template_tau_frames` 400,
-`template_refresh_frames` 20, `warmup_frames` 200) and the event-slot half-life (`discover.event_half_life_frames` 2000) are counted in frames; params version 5 migrates a version 4 file's seconds to `max(1, round(s × 20))`
-frames, which is what version 4 ran. Every other duration follows the recording's frame rate. The shipped config
-fails the rule at main `98ba9582`, so the PR stays a draft. The options, for the PI: go back to seconds for both
-holds (the pass did not survive the rebase; the hold's effect was not re-measured at `98ba9582`); ship only the parts the static arm supports and leave the
-motion-relevant durations at frames tuned at 20 fps; measure more seeds before deciding (the motion interval is wide);
-or accept recall up and motion precision about 1–2 points down, which would amend a rule declared before scoring.
+The PI's rule replaces the precision clause: durations are seconds at the recording's real frame rate, and frames
+only where the frame count is itself the quantity (estimator sample counts, compute blocks, per-frame sensor
+effects). Both frame-count holds above are gone: `motion.template_tau_s` and `discover.event_half_life_s` are
+seconds again. Five settings are frame counts: `preprocess.warmup_frames` (calibration sample count, 200),
+`preprocess.background.boxcar_frames` (per-frame noise boxcar, 5), `motion.template_refresh_frames` (cadence, 20),
+`motion.warmup_frames` (first-template sample count, 200) and `factors.window_frames` (compute block, 600). The
+paired runs are reported, not gated.
+
+Branch `54e945a1` against main `e39b0bcf`, both arms, seeds 5–9, app arm, `--fps 30`, rigid `--motion`, the whole
+recording, 20 fresh runs (`pr10/v6/run.sh`, labels `v6-main` / `v6-branch`; scores `pr10/v6/score.txt`).
+`--dump-params` shows only the seconds-valued settings differ. Branch − main:
+
+|                | recall                     | precision                  | cells               | wall s         |
+| -------------- | -------------------------- | -------------------------- | ------------------- | -------------- |
+| all (n = 10)   | +0.0031 [−0.0024, +0.0085] | −0.0053 [−0.0124, +0.0018] | +7.3 [+0.4, +14.2]  | −7 [−23, +9]   |
+| static (n = 5) | +0.0049 [−0.0068, +0.0166] | +0.0011 [−0.0019, +0.0042] | +3.0 [−5.9, +11.9]  | −2 [−6, +1]    |
+| motion (n = 5) | +0.0012 [−0.0059, +0.0083] | −0.0118 [−0.0248, +0.0012] | +11.6 [−1.6, +24.8] | −11 [−51, +29] |
+
+Motion precision is lower on all 5 recordings (−0.003 to −0.025), about one point on average; static is unchanged.
+Under the pre-declared rule the motion arm's mean (−0.0118) would fail by 0.002; that rule no longer decides the PR.
+Not measured on this config: which setting carries the remaining loss. The rigid ablation above (earlier base)
+put the motion loss on the event-slot half-life, 3000 frames at 30 fps against main's 2000; if the motion loss is
+to be recovered, a shorter `discover.event_half_life_s` (around 67 s, main's frame count at 30 fps) is the setting
+to measure; it is not retuned here.
+
+The 20 fps identity gate at `54e945a1` against main `e39b0bcf`: 14 and 19 files, none differ.
+
+## What the PR does
+
+Every duration that is tissue or activity time is in seconds and converts at the recording's frame rate (a live
+stream's is the rate frames arrive at); the five frame-count settings above stay frames, and params version 5
+migrates a version 4 file's seconds for them to `max(1, round(s × 20))` frames, which is what version 4 ran.
