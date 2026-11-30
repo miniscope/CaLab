@@ -1356,7 +1356,11 @@ const App: Component = () => {
       live: url,
     });
     if (!runNow) return;
-    await project.runStreams(['.']);
+    try {
+      await project.runStreams(['.']);
+    } catch (e) {
+      setRunRefused(errMsg(e));
+    }
     // Not connected (the error shows on the start screen): no run is going.
     if (!store.info()) {
       multiRun.stop();
