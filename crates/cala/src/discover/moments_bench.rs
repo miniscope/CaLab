@@ -4,14 +4,14 @@
 //!
 //! [`ShippedStats`] drives exactly the per-cell kernels of the slow loop's
 //! `update_fpstats` for a frame pushed to every cell (`Library::render`,
-//! `Residual::fill`, `FpStats::rebase` + `FpStats::push_mean`,
+//! `Residual::fill`, `FpStats::rebase` + `MeanCell::push_mean`,
 //! `Residual::add_to`). [`FactorAccum`] adds up the window sums of the same
 //! frames. Both start empty, so their plain sums must agree to rounding
 //! ([`ShippedStats::compare`]). `examples/fpstats_bench.rs --windows` drives
 //! [`window_bench`].
 
 use super::config::SlowLoopConfig;
-use super::fpstats::{parity_block, FpStats, Residual, SPLIT_BLOCK_FRAMES};
+use super::fpstats::{parity_block, FpStats, PlainSums, Residual, Sums, SPLIT_BLOCK_FRAMES};
 use super::math::column_on;
 use crate::compress::moments::{Disk, MomentPlan, WindowSums, WindowTraces};
 use crate::compress::project::{FactorExtractor, WindowProjector};
@@ -119,7 +119,14 @@ impl ShippedStats {
         let gen = self.gen + 1;
         for (st, &slot) in self.sts.iter_mut().zip(&self.slots) {
             st.rebase(&self.stats_p, self.gen);
-            st.push_mean(
+            // A factor window has no missing samples, so the cell has no
+            // per-pixel moments and takes the mean-field form.
+            let Some(mut mc) = st.mean_field() else {
+                return Err(TraceError::InvalidConfig(
+                    "statistics with per-pixel moments".into(),
+                ));
+            };
+            mc.push_mean(
                 &self.resid.d,
                 &self.stats_p,
                 level[slot],
@@ -138,17 +145,22 @@ impl ShippedStats {
     pub fn compare(&self, acc: &FactorAccum) -> Vec<Agreement> {
         let mut out = Vec::with_capacity(self.sts.len());
         for (i, st) in self.sts.iter().enumerate() {
-            let m = st.materialised(&self.stats_p).into_owned();
+            let m = st.plain(&self.stats_p);
             let s = &acc.sums[i];
-            let mut f = m.clone();
-            f.rc = s[0].iter().map(|&v| v as f32).collect();
-            f.r = s[1].iter().map(|&v| v as f32).collect();
-            f.half.0 = s[2].iter().map(|&v| v as f32).collect();
-            f.half.1 = s[3].iter().map(|&v| v as f32).collect();
+            let f32s = |v: &[f64]| v.iter().map(|&v| v as f32).collect();
+            let mut f = st.plain(&self.stats_p).into_stats();
+            f.sums = Sums::Plain(PlainSums {
+                rc: f32s(&s[0]),
+                r: f32s(&s[1]),
+                half_rc: f32s(&s[2]),
+                half_r: f32s(&s[3]),
+                pm: None,
+                half_pm: None,
+            });
             f.m = [acc.m[i]; 2];
-            f.half.2 = [acc.half_m[i]; 2];
+            f.half_m = [acc.half_m[i]; 2];
             let (mut estimate, mut cosine) = (f64::NAN, f64::NAN);
-            if let (Some(a), Some(b)) = (m.estimate(), f.estimate()) {
+            if let (Some(a), Some(b)) = (m.estimate(), f.plain(&self.stats_p).estimate()) {
                 let b: Vec<f64> = b.iter().map(|&v| f64::from(v)).collect();
                 estimate = rel(&a, &b);
                 let (mut ab, mut aa, mut bb) = (0.0, 0.0, 0.0);
@@ -165,16 +177,16 @@ impl ShippedStats {
                 for (x, y) in m.m[c]
                     .iter()
                     .zip(&acc.m[i])
-                    .chain(m.half.2[c].iter().zip(&acc.half_m[i]))
+                    .chain(m.half_m[c].iter().zip(&acc.half_m[i]))
                 {
                     moments = moments.max((x - y).abs() / x.abs().max(1e-300));
                 }
             }
             out.push(Agreement {
-                rc: rel(&m.rc, &s[0]),
-                r: rel(&m.r, &s[1]),
-                half_rc: rel(&m.half.0, &s[2]),
-                half_r: rel(&m.half.1, &s[3]),
+                rc: rel(&m.sums().rc, &s[0]),
+                r: rel(&m.sums().r, &s[1]),
+                half_rc: rel(&m.sums().half_rc, &s[2]),
+                half_r: rel(&m.sums().half_r, &s[3]),
                 estimate,
                 cosine,
                 moments,

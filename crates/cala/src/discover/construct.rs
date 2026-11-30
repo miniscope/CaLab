@@ -8,7 +8,7 @@ use super::math::{basin, local_max, norm_quantile, solve_dense};
 use super::SlowLoop;
 
 /// The split halves of a cell's running statistics on its disk pixels:
-/// `(pix, h_A, h_B, s_A, s_B)` ([`fpstats::FpStats::halves`]).
+/// `(pix, h_A, h_B, s_A, s_B)` ([`fpstats::Plain::halves`]).
 pub(super) type SplitHalves = (Vec<u32>, Vec<f32>, Vec<f32>, f64, f64);
 
 /// The measured support of one footprint construction (S2.1, basin

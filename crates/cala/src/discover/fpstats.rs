@@ -43,12 +43,20 @@
 //! meets a missing sample, and a non-finite ring level, turn the cell's sums
 //! plain for good ([`FpStats::push_frame`]).
 
+use std::borrow::Cow;
+
 /// Trace moments of one pixel class over the frames that pushed it:
 /// `[Σ w, Σ w², Σ w z, Σ w z², Σ w x, Σ w x z]` (`z` the instrument, `x`
 /// the regressor; both are the fast loop's trace).
 pub(crate) type Mom = [f64; 6];
 
 /// Statistics of one cell on a disk around its support.
+///
+/// The per-pixel sums are in one of two forms ([`Sums`]). Everything that
+/// reads or writes them as plain sums goes through the plain form: the
+/// readers through a [`Plain`] view ([`FpStats::plain`]), the plain pushes
+/// and [`FpStats::seed_new`] by taking the loop's field and turning the cell
+/// plain first. The mean-field pushes go through [`FpStats::mean_field`].
 #[derive(Debug, Clone)]
 pub(crate) struct FpStats {
     /// Disk centre and radius, px.
@@ -60,33 +68,64 @@ pub(crate) struct FpStats {
     /// block side it was computed with.
     pub cls: Vec<u8>,
     pub blk: u32,
-    /// `Σ w r(p) z` and `Σ w r(p)`.
-    pub rc: Vec<f32>,
-    pub r: Vec<f32>,
     /// Trace moments per pixel class.
     pub m: [Mom; 2],
+    /// The class moments over alternate blocks of [`SPLIT_BLOCK_FRAMES`]
+    /// frames only (split-half block A; see [`PlainSums::half_rc`]).
+    pub half_m: [Mom; 2],
     /// Library version the column below belongs to, and that version's
     /// filtered column on `pix` (moat included).
     pub version: u64,
     pub col: Vec<f32>,
-    /// Split-half: the same sums over alternate blocks of [`SPLIT_BLOCK_FRAMES`] frames only
-    /// (`rc`, `r`, the class moments), and the frame counter. The support
-    /// rule measures its standard error from them ([`FpStats::halves`]).
-    pub half: (Vec<f32>, Vec<f32>, [Mom; 2]),
+    /// Frames pushed (the split-half block counter).
     pub k: u64,
-    /// Per-pixel moments over the frames in which the pixel was valid:
-    /// `None` until a missing pixel has been pushed (a disk away from the
-    /// FOV edge never needs them, and keeps the class moments above).
-    pub pm: Option<PixMoments>,
-    /// The split-half sums' per-pixel moments.
-    pub half_pm: Option<PixMoments>,
     /// Cache of `pix` as contiguous row runs ([`pixel_runs`]; empty until
     /// a push first needs it).
     pub runs: Vec<(u32, u32)>,
-    /// The mean-field form of `rc`, `r` and the split-half sums ([`MeanField`]).
-    /// While it is `Some`, those four vectors are empty and the sums are read
-    /// through [`FpStats::materialised`]; `pm` is then `None`.
-    pub mf: Option<Box<MeanField>>,
+    /// The per-pixel sums.
+    pub sums: Sums,
+}
+
+/// The two forms of a cell's per-pixel sums.
+#[derive(Debug, Clone)]
+pub(crate) enum Sums {
+    /// The sums themselves.
+    Plain(PlainSums),
+    /// Their terms against the loop's shared field ([`MeanField`]). A cell
+    /// with per-pixel moments is never in this form.
+    MeanField(MeanField),
+}
+
+/// A cell's per-pixel sums in plain form.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PlainSums {
+    /// `Σ w r(p) z` and `Σ w r(p)`.
+    pub rc: Vec<f32>,
+    pub r: Vec<f32>,
+    /// Split-half: the same sums over split-half block A only. The support
+    /// rule measures its standard error from them ([`Plain::halves`]).
+    pub half_rc: Vec<f32>,
+    pub half_r: Vec<f32>,
+    /// Per-pixel moments over the frames in which the pixel was valid:
+    /// `None` until a missing pixel has been pushed (a disk away from the
+    /// FOV edge never needs them, and keeps the class moments).
+    pub pm: Option<PixMoments>,
+    /// The split-half sums' per-pixel moments.
+    pub half_pm: Option<PixMoments>,
+}
+
+impl PlainSums {
+    /// Zero sums on `n` pixels, without per-pixel moments.
+    fn zeros(n: usize) -> PlainSums {
+        PlainSums {
+            rc: vec![0.0; n],
+            r: vec![0.0; n],
+            half_rc: vec![0.0; n],
+            half_r: vec![0.0; n],
+            pm: None,
+            half_pm: None,
+        }
+    }
 }
 
 /// The per-pixel sums of one cell in mean-field form.
@@ -96,8 +135,8 @@ pub(crate) struct FpStats {
 ///
 /// - `r = P + rb − l[0] + col·s[0]`,
 /// - `rc = rcx − l[1] + col·s[1]`,
-/// - `half.1 = [in_a]·P + hb − hl[0] + col·hs[0]`,
-/// - `half.0 = hrcx − hl[1] + col·hs[1]`,
+/// - `half_r = [in_a]·P + hb − hl[0] + col·hs[0]`,
+/// - `half_rc = hrcx − hl[1] + col·hs[1]`,
 ///
 /// the same terms as the plain push, summed in a different order: the field
 /// carries the part every cell shares, `rb` cancels the field before the cell
@@ -119,8 +158,35 @@ pub(crate) struct MeanField {
     pub hs: [f64; 2],
     pub in_a: bool,
     /// Pushes of the field this cell's sums account for (the loop sweeps the
-    /// cells a field push did not reach; see [`FpStats::exclude`]).
+    /// cells a field push did not reach; see [`MeanCell::exclude`]).
     pub gen: u64,
+}
+
+impl MeanField {
+    /// The plain sums of a cell on `pix` with column `col` under the field
+    /// `p` (one value per frame pixel), rounded to f32 once.
+    fn plain_sums(&self, pix: &[u32], col: &[f32], p: &[f64]) -> PlainSums {
+        let n = pix.len();
+        let colv = |i: usize| col.get(i).map_or(0.0, |&v| f64::from(v));
+        let mut out = [(); 4].map(|_| Vec::with_capacity(n));
+        for (i, &q) in pix.iter().enumerate() {
+            let (pv, ci) = (p[q as usize], colv(i));
+            let ha = if self.in_a { pv } else { 0.0 };
+            out[0].push((f64::from(self.rcx[i]) - self.l[1] + ci * self.s[1]) as f32);
+            out[1].push((pv + self.rb[i] - self.l[0] + ci * self.s[0]) as f32);
+            out[2].push((f64::from(self.hrcx[i]) - self.hl[1] + ci * self.hs[1]) as f32);
+            out[3].push((ha + self.hb[i] - self.hl[0] + ci * self.hs[0]) as f32);
+        }
+        let [rc, r, half_rc, half_r] = out;
+        PlainSums {
+            rc,
+            r,
+            half_rc,
+            half_r,
+            pm: None,
+            half_pm: None,
+        }
+    }
 }
 
 /// The residual `d = y − model` of one frame (NaN where it is not finite: a
@@ -312,6 +378,16 @@ fn pixel_estimate(rc: f64, r: f64, m: [f64; 4], n_ref: f64) -> Option<(f32, f64)
     Some((h, se))
 }
 
+/// The estimate of pixel `i` from `rc`, `r` and its (or its class's)
+/// moments `m`, before `λ`, and its standard error.
+fn pixel(i: usize, rc: f64, r: f64, pm: Option<&PixMoments>, m: &Mom) -> Option<(f32, f64)> {
+    let mm = match pm {
+        Some(pm) => pm.get(i),
+        None => [m[0], m[1], m[2], m[3]],
+    };
+    pixel_estimate(rc, r, mm, m[0])
+}
+
 /// Median of the finite values (`INFINITY` when there are none).
 fn median_finite(mut v: Vec<f64>) -> f64 {
     v.retain(|x| x.is_finite());
@@ -320,6 +396,30 @@ fn median_finite(mut v: Vec<f64>) -> f64 {
     }
     let mid = v.len() / 2;
     *v.select_nth_unstable_by(mid, f64::total_cmp).1
+}
+
+/// The class moments and the frame counter, after the pixels of a frame.
+fn finish_push(
+    m: &mut [Mom; 2],
+    half_m: &mut [Mom; 2],
+    k: &mut u64,
+    z: [f32; 2],
+    x: f32,
+    w: f32,
+    in_half: bool,
+) {
+    let (wf, xf) = (f64::from(w), f64::from(x));
+    for c in 0..2 {
+        if z[c].is_nan() {
+            continue;
+        }
+        let zf = f64::from(z[c]);
+        add_mom(&mut m[c], wf, zf, xf);
+        if in_half {
+            add_mom(&mut half_m[c], wf, zf, xf);
+        }
+    }
+    *k += 1;
 }
 
 impl FpStats {
@@ -342,67 +442,77 @@ impl FpStats {
             pix,
             cls,
             blk,
-            rc: vec![0.0; n],
-            r: vec![0.0; n],
             m: [[0.0; 6]; 2],
+            half_m: [[0.0; 6]; 2],
             version: u64::MAX,
             col: Vec::new(),
-            half: (vec![0.0; n], vec![0.0; n], [[0.0; 6]; 2]),
             k: 0,
-            pm: None,
-            half_pm: None,
             runs: Vec::new(),
-            mf: None,
+            sums: Sums::Plain(PlainSums::zeros(n)),
         }
     }
 
-    /// Move to a new disk, keeping the sums of the pixels both disks share.
-    /// New pixels start at zero (no signal: what the current footprint, zero
-    /// outside its old support, says there).
-    pub fn moved(
-        &self,
-        center: (f32, f32),
-        radius: f32,
-        width: usize,
-        height: usize,
-        fov: &[u8],
-    ) -> FpStats {
-        debug_assert!(self.mf.is_none(), "move plain statistics");
-        let mut s = FpStats::new(center, radius, width, height, fov, self.blk);
-        s.m = self.m;
-        s.half.2 = self.half.2;
-        s.k = self.k;
-        if let Some(pm) = &self.pm {
-            s.pm = Some(pm.moved(&self.pix, &s.pix, &s.cls, &self.m));
+    /// These statistics with plain sums: a mean-field cell's sums are
+    /// computed under the field `p` (the loop's current one, one value per
+    /// frame pixel); a plain cell's are borrowed.
+    pub fn plain(&self, p: &[f64]) -> Plain<'_> {
+        let sums = match &self.sums {
+            Sums::Plain(s) => Cow::Borrowed(s),
+            Sums::MeanField(mf) => Cow::Owned(mf.plain_sums(&self.pix, &self.col, p)),
+        };
+        Plain { st: self, sums }
+    }
+
+    /// The plain view of a cell already in plain form (`None` for a
+    /// mean-field cell, whose sums need the loop's field).
+    pub fn as_plain(&self) -> Option<Plain<'_>> {
+        match &self.sums {
+            Sums::Plain(s) => Some(Plain {
+                st: self,
+                sums: Cow::Borrowed(s),
+            }),
+            Sums::MeanField(_) => None,
         }
-        if let Some(pm) = &self.half_pm {
-            s.half_pm = Some(pm.moved(&self.pix, &s.pix, &s.cls, &self.half.2));
+    }
+
+    /// The plain sums, taken out of `self.sums` (a mean-field cell's computed
+    /// under the field `p`); `self.sums` is left as empty plain sums until
+    /// the caller puts them back.
+    fn take_plain(&mut self, p: &[f64]) -> PlainSums {
+        match std::mem::replace(&mut self.sums, Sums::Plain(PlainSums::default())) {
+            Sums::Plain(s) => s,
+            Sums::MeanField(mf) => mf.plain_sums(&self.pix, &self.col, p),
         }
-        // Both pixel lists are sorted.
-        let mut j = 0;
-        for (i, &p) in s.pix.iter().enumerate() {
-            while j < self.pix.len() && self.pix[j] < p {
-                j += 1;
-            }
-            if j < self.pix.len() && self.pix[j] == p {
-                s.rc[i] = self.rc[j];
-                s.r[i] = self.r[j];
-                s.half.0[i] = self.half.0[j];
-                s.half.1[i] = self.half.1[j];
-            }
-        }
-        s
+    }
+
+    /// Turn a mean-field cell into a plain one under the field `p` (no-op
+    /// for a plain cell).
+    pub fn materialise(&mut self, p: &[f64]) {
+        let s = self.take_plain(p);
+        self.sums = Sums::Plain(s);
     }
 
     /// Whether the support disk `(center, radius)` lies inside this disk.
+    pub fn covers(&self, center: (f32, f32), radius: f32) -> bool {
+        let d = ((center.0 - self.center.0).powi(2) + (center.1 - self.center.1).powi(2)).sqrt();
+        d + radius <= self.radius + 0.5
+    }
+
     /// Start the pixels of this disk that are not in `old_pix` (sorted; the
-    /// disk before [`FpStats::moved`]) at the current model: after `col` is
-    /// set, their sums are made so that [`FpStats::estimate`] and both
-    /// [`FpStats::halves`] return exactly `col` there (a new pixel otherwise
+    /// disk before [`Plain::moved`]) at the current model: after `col` is
+    /// set, their sums are made so that [`Plain::estimate`] and both
+    /// [`Plain::halves`] return exactly `col` there (a new pixel otherwise
     /// starts at zero sums under the full trace moments, which dilutes its
     /// estimate toward 0 for about a half-life). Real frames then pull it
-    /// toward the truth. A class without a usable `λ` is left alone.
-    pub fn seed_new(&mut self, old_pix: &[u32]) {
+    /// toward the truth. A class without a usable `λ` is left alone. The
+    /// cell is plain afterwards (under the field `p`).
+    pub fn seed_new(&mut self, p: &[f64], old_pix: &[u32]) {
+        let mut s = self.take_plain(p);
+        self.seed_new_in(&mut s, old_pix);
+        self.sums = Sums::Plain(s);
+    }
+
+    fn seed_new_in(&self, s: &mut PlainSums, old_pix: &[u32]) {
         if self.col.len() != self.pix.len() {
             return;
         }
@@ -421,53 +531,53 @@ impl FpStats {
                 continue;
             };
             let v = f64::from(self.col[i]) * l;
-            let (full, half) = match (&self.pm, &self.half_pm) {
+            let (full, half) = match (&s.pm, &s.half_pm) {
                 (Some(pm), Some(hpm)) => ([pm.s1[i], pm.s2[i]], [hpm.s1[i], hpm.s2[i]]),
                 _ => (
                     [self.m[c][2], self.m[c][3]],
-                    [self.half.2[c][2], self.half.2[c][3]],
+                    [self.half_m[c][2], self.half_m[c][3]],
                 ),
             };
-            self.r[i] = (v * full[0]) as f32;
-            self.rc[i] = (v * full[1]) as f32;
-            self.half.1[i] = (v * half[0]) as f32;
-            self.half.0[i] = (v * half[1]) as f32;
+            s.r[i] = (v * full[0]) as f32;
+            s.rc[i] = (v * full[1]) as f32;
+            s.half_r[i] = (v * half[0]) as f32;
+            s.half_rc[i] = (v * half[1]) as f32;
         }
     }
 
-    pub fn covers(&self, center: (f32, f32), radius: f32) -> bool {
-        let d = ((center.0 - self.center.0).powi(2) + (center.1 - self.center.1).powi(2)).sqrt();
-        d + radius <= self.radius + 0.5
-    }
-
-    /// Scale all sums (renormalisation of the forgetting weights).
+    /// Scale all sums (renormalisation of the forgetting weights), in either
+    /// form.
     pub fn scale(&mut self, f: f32) {
-        self.rc.iter_mut().for_each(|v| *v *= f);
-        self.r.iter_mut().for_each(|v| *v *= f);
-        self.half.0.iter_mut().for_each(|v| *v *= f);
-        self.half.1.iter_mut().for_each(|v| *v *= f);
         let ff = f64::from(f);
-        if let Some(mf) = &mut self.mf {
-            mf.rcx.iter_mut().for_each(|v| *v *= f);
-            mf.hrcx.iter_mut().for_each(|v| *v *= f);
-            mf.rb.iter_mut().for_each(|v| *v *= ff);
-            mf.hb.iter_mut().for_each(|v| *v *= ff);
-            for v in
-                mf.l.iter_mut()
-                    .chain(&mut mf.hl)
-                    .chain(&mut mf.s)
-                    .chain(&mut mf.hs)
-            {
-                *v *= ff;
+        match &mut self.sums {
+            Sums::Plain(s) => {
+                s.rc.iter_mut().for_each(|v| *v *= f);
+                s.r.iter_mut().for_each(|v| *v *= f);
+                s.half_rc.iter_mut().for_each(|v| *v *= f);
+                s.half_r.iter_mut().for_each(|v| *v *= f);
+                if let Some(pm) = &mut s.pm {
+                    pm.scale(ff);
+                }
+                if let Some(pm) = &mut s.half_pm {
+                    pm.scale(ff);
+                }
+            }
+            Sums::MeanField(mf) => {
+                mf.rcx.iter_mut().for_each(|v| *v *= f);
+                mf.hrcx.iter_mut().for_each(|v| *v *= f);
+                mf.rb.iter_mut().for_each(|v| *v *= ff);
+                mf.hb.iter_mut().for_each(|v| *v *= ff);
+                for v in
+                    mf.l.iter_mut()
+                        .chain(&mut mf.hl)
+                        .chain(&mut mf.s)
+                        .chain(&mut mf.hs)
+                {
+                    *v *= ff;
+                }
             }
         }
-        if let Some(pm) = &mut self.pm {
-            pm.scale(ff);
-        }
-        if let Some(pm) = &mut self.half_pm {
-            pm.scale(ff);
-        }
-        for m in self.m.iter_mut().chain(self.half.2.iter_mut()) {
+        for m in self.m.iter_mut().chain(self.half_m.iter_mut()) {
             scale_mom(m, ff);
         }
     }
@@ -484,11 +594,21 @@ impl FpStats {
         (0..2).all(|c| !self.cls.contains(&(c as u8)) || lambda(&self.m[c]).is_some())
     }
 
+    /// The per-pixel moments (only a plain cell can have them).
+    pub fn pix_moments(&self) -> Option<&PixMoments> {
+        match &self.sums {
+            Sums::Plain(s) => s.pm.as_ref(),
+            Sums::MeanField(_) => None,
+        }
+    }
+
     /// Standard error of the estimate per unit pixel noise, the median over
     /// the disk's pixels of `1 / sqrt(n_eff var(z)) / λ`, `n_eff = (Σ w)² /
-    /// Σ w²` (over the frames that saw the pixel).
+    /// Σ w²` (over the frames that saw the pixel). Needs only the moments, so
+    /// it reads either form.
     pub fn std_err(&self) -> f64 {
         let lam = [0, 1].map(|c| lambda(&self.m[c]));
+        let pm = self.pix_moments();
         median_finite(
             (0..self.pix.len())
                 .map(|i| {
@@ -497,7 +617,7 @@ impl FpStats {
                         return f64::INFINITY;
                     };
                     let mm = &self.m[c];
-                    let [n, n2, s1, s2] = match &self.pm {
+                    let [n, n2, s1, s2] = match pm {
                         Some(pm) => pm.get(i),
                         None => [mm[0], mm[1], mm[2], mm[3]],
                     };
@@ -519,13 +639,20 @@ impl FpStats {
     /// class `c` (NaN: the class is not updated this frame), the regressor
     /// `x`, weight `w`. A NaN in `r` is a missing sample: it has zero
     /// weight in that pixel's moments (see [`PixMoments`]) rather than a
-    /// value. The slow loop passes `z = [c, c]` and `x = c`.
-    pub fn push(&mut self, r: &[f32], z: [f32; 2], x: f32, w: f32) {
-        debug_assert!(self.mf.is_none(), "push to plain statistics");
+    /// value. The slow loop passes `z = [c, c]` and `x = c`. The cell is
+    /// plain afterwards (under the field `p`).
+    pub fn push(&mut self, p: &[f64], r: &[f32], z: [f32; 2], x: f32, w: f32) {
+        let mut s = self.take_plain(p);
+        self.push_in(&mut s, r, z, x, w);
+        self.sums = Sums::Plain(s);
+    }
+
+    /// [`FpStats::push`] on the plain sums `s`.
+    fn push_in(&mut self, s: &mut PlainSums, r: &[f32], z: [f32; 2], x: f32, w: f32) {
         if x.is_nan() || z.iter().all(|v| v.is_nan()) {
             return;
         }
-        if self.pm.is_none() && !r.iter().any(|v| v.is_nan()) {
+        if s.pm.is_none() && !r.iter().any(|v| v.is_nan()) {
             let in_half = (self.k / SPLIT_BLOCK_FRAMES).is_multiple_of(2);
             for (i, &v) in r.iter().enumerate() {
                 let c = self.cls[i] as usize;
@@ -534,30 +661,31 @@ impl FpStats {
                     continue;
                 }
                 let wz = w * zc;
-                self.rc[i] += wz * v;
-                self.r[i] += w * v;
+                s.rc[i] += wz * v;
+                s.r[i] += w * v;
                 if in_half {
-                    self.half.0[i] += wz * v;
-                    self.half.1[i] += w * v;
+                    s.half_rc[i] += wz * v;
+                    s.half_r[i] += w * v;
                 }
             }
             self.finish_push(z, x, w, in_half);
             return;
         }
-        self.push_masked(r, z, x, w);
+        self.push_masked(s, r, z, x, w);
     }
 
     /// The plain push of one fitting frame (cells whose disk met a missing
     /// sample): the residual `r = y − model − level + col c` on the disk (a non-finite `y` is a
     /// missing sample), with `c` the instrument and regressor. The same
     /// arithmetic, element by element, as building `r` and calling
-    /// `push(r, [c, c], c, w)`, but read in contiguous row runs and, for a
+    /// `push(p, r, [c, c], c, w)`, but read in contiguous row runs and, for a
     /// complete disk, accumulated in vectorisable loops without per-pixel class lookups or branches.
     /// `buf` is scratch. `col` must be the column on `pix` (or empty with
-    /// `c == 0`).
+    /// `c == 0`). The cell is plain afterwards (under the field `p`).
     #[allow(clippy::too_many_arguments)]
     pub fn push_frame(
         &mut self,
+        p: &[f64],
         frame: &[f32],
         model: &[f32],
         level: f32,
@@ -565,7 +693,23 @@ impl FpStats {
         w: f32,
         buf: &mut Vec<f32>,
     ) {
-        debug_assert!(self.mf.is_none(), "push to plain statistics");
+        let mut s = self.take_plain(p);
+        self.push_frame_in(&mut s, frame, model, level, c, w, buf);
+        self.sums = Sums::Plain(s);
+    }
+
+    /// [`FpStats::push_frame`] on the plain sums `s`.
+    #[allow(clippy::too_many_arguments)]
+    fn push_frame_in(
+        &mut self,
+        s: &mut PlainSums,
+        frame: &[f32],
+        model: &[f32],
+        level: f32,
+        c: f32,
+        w: f32,
+        buf: &mut Vec<f32>,
+    ) {
         let n = self.pix.len();
         if self.runs.is_empty() && n > 0 {
             self.runs = pixel_runs(&self.pix);
@@ -579,9 +723,9 @@ impl FpStats {
         debug_assert!(!with_col || self.col.len() == n);
         let mut bad = false;
         let mut i = 0;
-        for &(s, len) in &self.runs {
-            let (s, len) = (s as usize, len as usize);
-            let (y, m) = (&frame[s..s + len], &model[s..s + len]);
+        for &(start, len) in &self.runs {
+            let (start, len) = (start as usize, len as usize);
+            let (y, m) = (&frame[start..start + len], &model[start..start + len]);
             let out = &mut buf[i..i + len];
             if with_col {
                 let col = &self.col[i..i + len];
@@ -611,19 +755,19 @@ impl FpStats {
             i += len;
         }
         assert_eq!(i, n, "runs cover the pixels");
-        if bad || c.is_nan() || self.pm.is_some() {
-            self.push(buf, [c, c], c, w);
+        if bad || c.is_nan() || s.pm.is_some() {
+            self.push_in(s, buf, [c, c], c, w);
             return;
         }
         // `push` for a complete disk, `z = [c, c]`.
         let in_half = (self.k / SPLIT_BLOCK_FRAMES).is_multiple_of(2);
         let wz = w * c;
-        for ((rc, r), &v) in self.rc.iter_mut().zip(self.r.iter_mut()).zip(buf.iter()) {
+        for ((rc, r), &v) in s.rc.iter_mut().zip(s.r.iter_mut()).zip(buf.iter()) {
             *rc += wz * v;
             *r += w * v;
         }
         if in_half {
-            let (h0, h1) = (&mut self.half.0, &mut self.half.1);
+            let (h0, h1) = (&mut s.half_rc, &mut s.half_r);
             for ((rc, r), &v) in h0.iter_mut().zip(h1.iter_mut()).zip(buf.iter()) {
                 *rc += wz * v;
                 *r += w * v;
@@ -634,34 +778,22 @@ impl FpStats {
 
     /// The class moments and the frame counter, after the pixels of a frame.
     fn finish_push(&mut self, z: [f32; 2], x: f32, w: f32, in_half: bool) {
-        let (wf, xf) = (f64::from(w), f64::from(x));
-        for c in 0..2 {
-            if z[c].is_nan() {
-                continue;
-            }
-            let zf = f64::from(z[c]);
-            add_mom(&mut self.m[c], wf, zf, xf);
-            if in_half {
-                add_mom(&mut self.half.2[c], wf, zf, xf);
-            }
-        }
-        self.k += 1;
+        finish_push(&mut self.m, &mut self.half_m, &mut self.k, z, x, w, in_half);
     }
 
     /// [`FpStats::push`] with missing (NaN) samples: the per-pixel sums skip
     /// them, and the per-pixel moments count only the frames that saw the
     /// pixel. The class moments still count every frame: they are the
     /// trace's own statistics.
-    fn push_masked(&mut self, r: &[f32], z: [f32; 2], x: f32, w: f32) {
-        if self.pm.is_none() {
-            // Every earlier frame saw every pixel.
-            self.pm = Some(PixMoments::filled(&self.cls, &self.m));
-            self.half_pm = Some(PixMoments::filled(&self.cls, &self.half.2));
-        }
+    fn push_masked(&mut self, s: &mut PlainSums, r: &[f32], z: [f32; 2], x: f32, w: f32) {
+        // Every earlier frame saw every pixel.
+        let pm =
+            s.pm.get_or_insert_with(|| PixMoments::filled(&self.cls, &self.m));
+        let hpm = s
+            .half_pm
+            .get_or_insert_with(|| PixMoments::filled(&self.cls, &self.half_m));
         let wf = f64::from(w);
         let in_half = (self.k / SPLIT_BLOCK_FRAMES).is_multiple_of(2);
-        let pm = self.pm.as_mut().expect("set");
-        let hpm = self.half_pm.as_mut().expect("set");
         for (i, &v) in r.iter().enumerate() {
             let c = self.cls[i] as usize;
             if v.is_nan() || z[c].is_nan() {
@@ -669,212 +801,51 @@ impl FpStats {
             }
             let zf = f64::from(z[c]);
             let wz = w * z[c];
-            self.rc[i] += wz * v;
-            self.r[i] += w * v;
+            s.rc[i] += wz * v;
+            s.r[i] += w * v;
             pm.add(i, wf, zf);
             if in_half {
-                self.half.0[i] += wz * v;
-                self.half.1[i] += w * v;
+                s.half_rc[i] += wz * v;
+                s.half_r[i] += w * v;
                 hpm.add(i, wf, zf);
             }
         }
         self.finish_push(z, x, w, in_half);
     }
 
-    /// The estimate of pixel `i` from `rc`, `r` and its (or its class's)
-    /// moments `m`, before `λ`, and its standard error.
-    fn pixel(
-        &self,
-        i: usize,
-        rc: f64,
-        r: f64,
-        pm: Option<&PixMoments>,
-        m: &Mom,
-    ) -> Option<(f32, f64)> {
-        let mm = match pm {
-            Some(pm) => pm.get(i),
-            None => [m[0], m[1], m[2], m[3]],
-        };
-        pixel_estimate(rc, r, mm, m[0])
-    }
-
-    /// DIAG: the two split-half estimates (block A, block B = total − A) and
-    /// their standard errors per unit pixel noise. Both are divided by the
-    /// full statistics' `λ`.
-    pub fn halves(&self) -> Option<(Vec<f32>, Vec<f32>, f64, f64)> {
-        debug_assert!(self.mf.is_none(), "read materialised statistics");
-        if !self.classes_ok() {
-            return None;
-        }
-        let lam = self.lambdas();
-        let len = self.pix.len();
-        let mb: [Mom; 2] = [0, 1].map(|c| {
-            let mut out = [0.0; 6];
-            for j in 0..6 {
-                out[j] = self.m[c][j] - self.half.2[c][j];
-            }
-            out
-        });
-        let (mut ha, mut hb) = (vec![0.0f32; len], vec![0.0f32; len]);
-        let (mut sa, mut sb) = (Vec::new(), Vec::new());
-        let pmb: Option<PixMoments> = match (&self.pm, &self.half_pm) {
-            (Some(pm), Some(hpm)) => {
-                let mut d = pm.clone();
-                for i in 0..len {
-                    let v = pm.minus(hpm, i);
-                    d.n[i] = v[0];
-                    d.n2[i] = v[1];
-                    d.s1[i] = v[2];
-                    d.s2[i] = v[3];
-                }
-                Some(d)
-            }
-            _ => None,
-        };
-        for i in 0..len {
-            let c = self.cls[i] as usize;
-            let l = lam[c];
-            let rca = f64::from(self.half.0[i]);
-            let ra = f64::from(self.half.1[i]);
-            let ma = self.half.2[c];
-            let est_a = match &self.half_pm {
-                Some(hpm) => self.pixel(i, rca, ra, Some(hpm), &ma),
-                None => self.pixel(i, rca, ra, None, &ma),
-            };
-            match est_a {
-                Some((h, se)) => {
-                    ha[i] = (f64::from(h) / l) as f32;
-                    sa.push(se / l);
-                }
-                None if self.pm.is_none() => return None,
-                None => {}
-            }
-            let rcb = f64::from(self.rc[i] - self.half.0[i]);
-            let rb = f64::from(self.r[i] - self.half.1[i]);
-            match self.pixel(i, rcb, rb, pmb.as_ref(), &mb[c]) {
-                Some((h, se)) => {
-                    hb[i] = (f64::from(h) / l) as f32;
-                    sb.push(se / l);
-                }
-                None if self.pm.is_none() => return None,
-                None => {}
-            }
-        }
-        let (sa, sb) = (median_finite(sa), median_finite(sb));
-        (sa.is_finite() && sb.is_finite()).then_some((ha, hb, sa, sb))
-    }
-
-    /// The footprint estimate `cov(r, z) / cov(x, z)` on `pix` (unwhitened,
-    /// filtered); `None` while a pixel class's instrument has no variance
-    /// or does not follow the trace.
-    pub fn estimate(&self) -> Option<Vec<f32>> {
-        debug_assert!(self.mf.is_none(), "read materialised statistics");
-        if !self.classes_ok() {
-            return None;
-        }
-        let lam = self.lambdas();
-        let mut out = Vec::with_capacity(self.pix.len());
-        for i in 0..self.pix.len() {
-            let c = self.cls[i] as usize;
-            let e = self.pixel(
-                i,
-                f64::from(self.rc[i]),
-                f64::from(self.r[i]),
-                self.pm.as_ref(),
-                &self.m[c],
-            );
-            match e {
-                Some((h, _)) => out.push((f64::from(h) / lam[c]) as f32),
-                // Scalar moments: the class has no variance (checked above
-                // through λ, so only a degenerate disk gets here).
-                None if self.pm.is_none() => return None,
-                // A pixel valid in too few frames keeps "no signal".
-                None => out.push(0.0),
-            }
-        }
-        Some(out)
-    }
-
-    /// The plain sums `(rc, r, half.0, half.1)` of a mean-field cell under
-    /// the field `p` (see [`MeanField`]), rounded to f32 once.
-    fn plain_sums(&self, mf: &MeanField, p: &[f64]) -> [Vec<f32>; 4] {
-        let n = self.pix.len();
-        let col = |i: usize| self.col.get(i).map_or(0.0, |&v| f64::from(v));
-        let mut out = [(); 4].map(|_| Vec::with_capacity(n));
-        for (i, &q) in self.pix.iter().enumerate() {
-            let (pv, ci) = (p[q as usize], col(i));
-            let ha = if mf.in_a { pv } else { 0.0 };
-            out[0].push((f64::from(mf.rcx[i]) - mf.l[1] + ci * mf.s[1]) as f32);
-            out[1].push((pv + mf.rb[i] - mf.l[0] + ci * mf.s[0]) as f32);
-            out[2].push((f64::from(mf.hrcx[i]) - mf.hl[1] + ci * mf.hs[1]) as f32);
-            out[3].push((ha + mf.hb[i] - mf.hl[0] + ci * mf.hs[0]) as f32);
-        }
-        out
-    }
-
-    /// These statistics with plain sums: a mean-field cell's sums are
-    /// computed under the field `p` (the loop's current one); a plain cell is
-    /// returned as it is. Every reader of `rc`, `r` or the split halves goes
-    /// through here.
-    pub fn materialised(&self, p: &[f64]) -> std::borrow::Cow<'_, FpStats> {
-        let Some(mf) = &self.mf else {
-            return std::borrow::Cow::Borrowed(self);
-        };
-        let [rc, r, h0, h1] = self.plain_sums(mf, p);
-        let mut out = FpStats {
-            mf: None,
-            rc,
-            r,
-            ..self.clone()
-        };
-        out.half.0 = h0;
-        out.half.1 = h1;
-        std::borrow::Cow::Owned(out)
-    }
-
-    /// Turn a mean-field cell into a plain one under the field `p` (no-op
-    /// for a plain cell).
-    pub fn materialise(&mut self, p: &[f64]) {
-        if let Some(mf) = self.mf.take() {
-            let [rc, r, h0, h1] = self.plain_sums(&mf, p);
-            self.rc = rc;
-            self.r = r;
-            self.half.0 = h0;
-            self.half.1 = h1;
-        }
-    }
-
     /// Turn a plain cell without per-pixel moments into a mean-field one
     /// whose sums under the field `p` are its plain sums (no-op otherwise).
     /// `gen`: the field pushes `p` holds.
     pub fn rebase(&mut self, p: &[f64], gen: u64) {
-        if self.mf.is_some() || self.pm.is_some() {
+        let Sums::Plain(s) = &mut self.sums else {
+            return;
+        };
+        if s.pm.is_some() {
             return;
         }
         let rb = self
             .pix
             .iter()
-            .zip(&self.r)
+            .zip(&s.r)
             .map(|(&q, &v)| f64::from(v) - p[q as usize])
             .collect();
-        let hb = self.half.1.iter().map(|&v| f64::from(v)).collect();
-        self.mf = Some(Box::new(MeanField {
+        let hb = s.half_r.iter().map(|&v| f64::from(v)).collect();
+        let mf = MeanField {
             rb,
-            rcx: std::mem::take(&mut self.rc),
+            rcx: std::mem::take(&mut s.rc),
             hb,
-            hrcx: std::mem::take(&mut self.half.0),
+            hrcx: std::mem::take(&mut s.half_rc),
             gen,
             ..MeanField::default()
-        }));
-        self.r = Vec::new();
-        self.half.1 = Vec::new();
+        };
+        self.sums = Sums::MeanField(mf);
     }
 
     /// Set the column on `pix` (a new library version): a mean-field cell
     /// first folds its own-signal sums under the old column into `rb` and
     /// `rcx`.
     pub fn set_col(&mut self, col: Vec<f32>) {
-        if let Some(mf) = &mut self.mf {
+        if let Sums::MeanField(mf) = &mut self.sums {
             if mf.s != [0.0; 2] || mf.hs != [0.0; 2] {
                 for (i, &v) in self.col.iter().enumerate() {
                     let v = f64::from(v);
@@ -898,12 +869,53 @@ impl FpStats {
         &self.runs
     }
 
+    /// The mean-field pushes of this cell; `None` for a plain cell.
+    pub fn mean_field(&mut self) -> Option<MeanCell<'_>> {
+        let FpStats {
+            pix,
+            m,
+            half_m,
+            k,
+            runs,
+            sums,
+            ..
+        } = self;
+        match sums {
+            Sums::MeanField(mf) => Some(MeanCell {
+                mf,
+                pix,
+                m,
+                half_m,
+                k,
+                runs,
+            }),
+            Sums::Plain(_) => None,
+        }
+    }
+}
+
+/// A mean-field cell's statistics, borrowed for a push ([`FpStats::mean_field`]).
+pub(crate) struct MeanCell<'a> {
+    mf: &'a mut MeanField,
+    pix: &'a [u32],
+    m: &'a mut [Mom; 2],
+    half_m: &'a mut [Mom; 2],
+    k: &'a mut u64,
+    runs: &'a mut Vec<(u32, u32)>,
+}
+
+impl MeanCell<'_> {
+    /// Pushes of the field the cell's sums account for ([`MeanField::gen`]).
+    pub fn gen(&self) -> u64 {
+        self.mf.gen
+    }
+
     /// The mean-field push of one fitting frame: the same statistics as
-    /// [`FpStats::push_frame`] with `y − model = d`, for a mean-field cell
-    /// whose disk has no missing sample in `d`, with finite `c` and `level`.
-    /// `p` is the field before this frame. `field`: the frame also goes into
-    /// the field (a push to every cell; the loop adds it after all cells),
-    /// so `w d` reaches `r` from there; otherwise it is added here.
+    /// [`FpStats::push_frame`] with `y − model = d`, for a cell whose disk
+    /// has no missing sample in `d`, with finite `c` and `level`. `p` is the
+    /// field before this frame. `field`: the frame also goes into the field
+    /// (a push to every cell; the loop adds it after all cells), so `w d`
+    /// reaches `r` from there; otherwise it is added here.
     #[allow(clippy::too_many_arguments)]
     pub fn push_mean(
         &mut self,
@@ -915,14 +927,16 @@ impl FpStats {
         field: bool,
         gen: u64,
     ) {
-        self.runs();
-        let in_a = (self.k / SPLIT_BLOCK_FRAMES).is_multiple_of(2);
-        let mf = self.mf.as_mut().expect("a mean-field cell");
+        if self.runs.is_empty() && !self.pix.is_empty() {
+            *self.runs = pixel_runs(self.pix);
+        }
+        let in_a = (*self.k / SPLIT_BLOCK_FRAMES).is_multiple_of(2);
+        let mf = &mut *self.mf;
         if in_a != mf.in_a {
             // Block A starts (hb −= P) or ends (hb += P) before this frame.
             let sign = if in_a { -1.0 } else { 1.0 };
             let mut i = 0;
-            for &(s, len) in &self.runs {
+            for &(s, len) in self.runs.iter() {
                 let (s, len) = (s as usize, len as usize);
                 for (h, &v) in mf.hb[i..i + len].iter_mut().zip(&p[s..s + len]) {
                     *h += sign * v;
@@ -934,7 +948,7 @@ impl FpStats {
         let wf = f64::from(w);
         let wc = w * c;
         let mut i = 0;
-        for &(s, len) in &self.runs {
+        for &(s, len) in self.runs.iter() {
             let (s, len) = (s as usize, len as usize);
             let dv = &d[s..s + len];
             if !field {
@@ -973,17 +987,14 @@ impl FpStats {
         if field {
             mf.gen = gen;
         }
-        self.finish_push([c, c], c, w, in_a);
+        finish_push(self.m, self.half_m, self.k, [c, c], c, w, in_a);
     }
 
-    /// A field push that must not reach this mean-field cell (it was not in
-    /// the frame's library, or its trace was not finite): cancel the frame's
-    /// `w d` before the loop adds it to the field. `gen`: the field pushes
-    /// after it.
+    /// A field push that must not reach this cell (it was not in the frame's
+    /// library, or its trace was not finite): cancel the frame's `w d` before
+    /// the loop adds it to the field. `gen`: the field pushes after it.
     pub fn exclude(&mut self, d: &[f32], w: f32, gen: u64) {
-        let Some(mf) = self.mf.as_mut() else {
-            return;
-        };
+        let mf = &mut *self.mf;
         let wf = f64::from(w);
         for (i, &q) in self.pix.iter().enumerate() {
             let v = d[q as usize];
@@ -995,6 +1006,181 @@ impl FpStats {
             }
         }
         mf.gen = gen;
+    }
+}
+
+/// A cell's statistics with plain sums ([`FpStats::plain`]): the readers of
+/// the sums and the estimates. Borrows the cell; owns the sums only when
+/// they were computed from the mean-field form.
+#[derive(Debug)]
+pub(crate) struct Plain<'a> {
+    st: &'a FpStats,
+    sums: Cow<'a, PlainSums>,
+}
+
+impl std::ops::Deref for Plain<'_> {
+    type Target = FpStats;
+    fn deref(&self) -> &FpStats {
+        self.st
+    }
+}
+
+impl Plain<'_> {
+    /// The plain sums.
+    pub fn sums(&self) -> &PlainSums {
+        &self.sums
+    }
+
+    /// Owned plain statistics (the cell's in plain form).
+    pub fn into_stats(self) -> FpStats {
+        let st = self.st;
+        FpStats {
+            center: st.center,
+            radius: st.radius,
+            pix: st.pix.clone(),
+            cls: st.cls.clone(),
+            blk: st.blk,
+            m: st.m,
+            half_m: st.half_m,
+            version: st.version,
+            col: st.col.clone(),
+            k: st.k,
+            runs: st.runs.clone(),
+            sums: Sums::Plain(self.sums.into_owned()),
+        }
+    }
+
+    /// Move to a new disk, keeping the sums of the pixels both disks share.
+    /// New pixels start at zero (no signal: what the current footprint, zero
+    /// outside its old support, says there).
+    pub fn moved(
+        &self,
+        center: (f32, f32),
+        radius: f32,
+        width: usize,
+        height: usize,
+        fov: &[u8],
+    ) -> FpStats {
+        let (st, sums) = (self.st, &*self.sums);
+        let mut s = FpStats::new(center, radius, width, height, fov, st.blk);
+        s.m = st.m;
+        s.half_m = st.half_m;
+        s.k = st.k;
+        let mut out = PlainSums::zeros(s.pix.len());
+        if let Some(pm) = &sums.pm {
+            out.pm = Some(pm.moved(&st.pix, &s.pix, &s.cls, &st.m));
+        }
+        if let Some(pm) = &sums.half_pm {
+            out.half_pm = Some(pm.moved(&st.pix, &s.pix, &s.cls, &st.half_m));
+        }
+        // Both pixel lists are sorted.
+        let mut j = 0;
+        for (i, &p) in s.pix.iter().enumerate() {
+            while j < st.pix.len() && st.pix[j] < p {
+                j += 1;
+            }
+            if j < st.pix.len() && st.pix[j] == p {
+                out.rc[i] = sums.rc[j];
+                out.r[i] = sums.r[j];
+                out.half_rc[i] = sums.half_rc[j];
+                out.half_r[i] = sums.half_r[j];
+            }
+        }
+        s.sums = Sums::Plain(out);
+        s
+    }
+
+    /// DIAG: the two split-half estimates (block A, block B = total − A) and
+    /// their standard errors per unit pixel noise. Both are divided by the
+    /// full statistics' `λ`.
+    pub fn halves(&self) -> Option<(Vec<f32>, Vec<f32>, f64, f64)> {
+        let (st, s) = (self.st, &*self.sums);
+        if !st.classes_ok() {
+            return None;
+        }
+        let lam = st.lambdas();
+        let len = st.pix.len();
+        let mb: [Mom; 2] = [0, 1].map(|c| {
+            let mut out = [0.0; 6];
+            for j in 0..6 {
+                out[j] = st.m[c][j] - st.half_m[c][j];
+            }
+            out
+        });
+        let (mut ha, mut hb) = (vec![0.0f32; len], vec![0.0f32; len]);
+        let (mut sa, mut sb) = (Vec::new(), Vec::new());
+        let pmb: Option<PixMoments> = match (&s.pm, &s.half_pm) {
+            (Some(pm), Some(hpm)) => {
+                let mut d = pm.clone();
+                for i in 0..len {
+                    let v = pm.minus(hpm, i);
+                    d.n[i] = v[0];
+                    d.n2[i] = v[1];
+                    d.s1[i] = v[2];
+                    d.s2[i] = v[3];
+                }
+                Some(d)
+            }
+            _ => None,
+        };
+        for i in 0..len {
+            let c = st.cls[i] as usize;
+            let l = lam[c];
+            let rca = f64::from(s.half_rc[i]);
+            let ra = f64::from(s.half_r[i]);
+            let ma = st.half_m[c];
+            match pixel(i, rca, ra, s.half_pm.as_ref(), &ma) {
+                Some((h, se)) => {
+                    ha[i] = (f64::from(h) / l) as f32;
+                    sa.push(se / l);
+                }
+                None if s.pm.is_none() => return None,
+                None => {}
+            }
+            let rcb = f64::from(s.rc[i] - s.half_rc[i]);
+            let rb = f64::from(s.r[i] - s.half_r[i]);
+            match pixel(i, rcb, rb, pmb.as_ref(), &mb[c]) {
+                Some((h, se)) => {
+                    hb[i] = (f64::from(h) / l) as f32;
+                    sb.push(se / l);
+                }
+                None if s.pm.is_none() => return None,
+                None => {}
+            }
+        }
+        let (sa, sb) = (median_finite(sa), median_finite(sb));
+        (sa.is_finite() && sb.is_finite()).then_some((ha, hb, sa, sb))
+    }
+
+    /// The footprint estimate `cov(r, z) / cov(x, z)` on `pix` (unwhitened,
+    /// filtered); `None` while a pixel class's instrument has no variance
+    /// or does not follow the trace.
+    pub fn estimate(&self) -> Option<Vec<f32>> {
+        let (st, s) = (self.st, &*self.sums);
+        if !st.classes_ok() {
+            return None;
+        }
+        let lam = st.lambdas();
+        let mut out = Vec::with_capacity(st.pix.len());
+        for i in 0..st.pix.len() {
+            let c = st.cls[i] as usize;
+            let e = pixel(
+                i,
+                f64::from(s.rc[i]),
+                f64::from(s.r[i]),
+                s.pm.as_ref(),
+                &st.m[c],
+            );
+            match e {
+                Some((h, _)) => out.push((f64::from(h) / lam[c]) as f32),
+                // Scalar moments: the class has no variance (checked above
+                // through λ, so only a degenerate disk gets here).
+                None if s.pm.is_none() => return None,
+                // A pixel valid in too few frames keeps "no signal".
+                None => out.push(0.0),
+            }
+        }
+        Some(out)
     }
 }
 
@@ -1053,13 +1239,19 @@ pub(crate) fn disk_pixels(
     out
 }
 
+/// The plain view of statistics that tests keep in plain form.
+#[cfg(test)]
+fn plain(st: &FpStats) -> Plain<'_> {
+    st.as_plain().expect("plain statistics")
+}
+
 #[cfg(test)]
 mod stats_tests {
     use super::*;
 
     /// Push as the slow loop does: the trace is instrument and regressor.
     fn push1(st: &mut FpStats, r: &[f32], c: f32, w: f32) {
-        st.push(r, [c, c], c, w);
+        st.push(&[], r, [c, c], c, w);
     }
 
     /// Uniform(-0.5, 0.5) from a counter (variance 1/12).
@@ -1104,9 +1296,9 @@ mod stats_tests {
             push1(&mut st, &r, c, 1.0);
             push1(&mut zero, &r0, c, 1.0);
         }
-        assert!(st.pm.is_some() && zero.pm.is_none());
-        let h = st.estimate().unwrap();
-        let hz = zero.estimate().unwrap();
+        assert!(st.pix_moments().is_some() && zero.pix_moments().is_none());
+        let h = plain(&st).estimate().unwrap();
+        let hz = plain(&zero).estimate().unwrap();
         let se = st.std_err();
         assert!(se.is_finite() && se > 0.0);
         let n_rim = rim.iter().filter(|&&r| r).count() as f32;
@@ -1127,7 +1319,7 @@ mod stats_tests {
         let (s, k) = inner.fold((0.0f32, 0.0f32), |(s, k), v| (s + v, k + 1.0));
         assert!((s / k - 1.0).abs() < 0.05);
         // The split halves too.
-        let (ha, hb, ..) = st.halves().unwrap();
+        let (ha, hb, ..) = plain(&st).halves().unwrap();
         assert!((mean(&ha) - 1.0).abs() < 0.3 && (mean(&hb) - 1.0).abs() < 0.3);
     }
 
@@ -1138,8 +1330,10 @@ mod stats_tests {
         let mut b = a.clone();
         let m = a.pix.len();
         // Per-pixel moments from the start: they must track the scalar ones.
-        b.pm = Some(PixMoments::filled(&b.cls, &[[0.0; 6]; 2]));
-        b.half_pm = Some(PixMoments::filled(&b.cls, &[[0.0; 6]; 2]));
+        if let Sums::Plain(s) = &mut b.sums {
+            s.pm = Some(PixMoments::filled(&b.cls, &[[0.0; 6]; 2]));
+            s.half_pm = Some(PixMoments::filled(&b.cls, &[[0.0; 6]; 2]));
+        }
         for t in 0..2000u64 {
             let r: Vec<f32> = (0..m)
                 .map(|i| u(t * 100 + i as u64) * 3.0 + i as f32 * 0.1)
@@ -1148,7 +1342,7 @@ mod stats_tests {
             push1(&mut a, &r, c, 0.99f32.powi((t % 50) as i32));
             push1(&mut b, &r, c, 0.99f32.powi((t % 50) as i32));
         }
-        let (ea, eb) = (a.estimate().unwrap(), b.estimate().unwrap());
+        let (ea, eb) = (plain(&a).estimate().unwrap(), plain(&b).estimate().unwrap());
         for (x, y) in ea.iter().zip(&eb) {
             assert!((x - y).abs() < 1e-4 * x.abs().max(1.0), "{x} vs {y}");
         }
@@ -1173,18 +1367,21 @@ mod stats_tests {
             push1(&mut st, &r, u(t) + 1.0, 1.0);
         }
         let mut w = crate::discover::wire::Writer::default();
-        w.fpstats(&st);
+        w.fpstats(&plain(&st));
         let back = crate::discover::wire::Reader::new(&w.buf)
             .fpstats()
             .unwrap();
-        assert_eq!(st.estimate(), back.estimate());
+        assert_eq!(plain(&st).estimate(), plain(&back).estimate());
         assert_eq!(st.std_err(), back.std_err());
         // A larger disk keeps the shared pixels' moments.
-        let big = st.moved((4.0, 4.0), 4.0, 9, 9, &[1u8; 81]);
-        assert_eq!(big.estimate(), st.estimate());
+        let big = plain(&st).moved((4.0, 4.0), 4.0, 9, 9, &[1u8; 81]);
+        assert_eq!(plain(&big).estimate(), plain(&st).estimate());
         let mut s2 = st.clone();
         s2.scale(0.5);
-        let (e1, e2) = (st.estimate().unwrap(), s2.estimate().unwrap());
+        let (e1, e2) = (
+            plain(&st).estimate().unwrap(),
+            plain(&s2).estimate().unwrap(),
+        );
         for (x, y) in e1.iter().zip(&e2) {
             assert!((x - y).abs() < 1e-3 * x.abs().max(1.0));
         }
@@ -1211,14 +1408,14 @@ mod stats_tests {
                     .collect();
                 push1(&mut st, &r, u(t) + 1.0, 1.0);
             }
-            assert_eq!(st.pm.is_some(), missing);
-            let before = st.estimate().unwrap();
+            assert_eq!(st.pix_moments().is_some(), missing);
+            let before = plain(&st).estimate().unwrap();
             let old = st.pix.clone();
-            let mut big = st.moved((8.0, 8.0), 6.0, 17, 17, &[1u8; 289]);
+            let mut big = plain(&st).moved((8.0, 8.0), 6.0, 17, 17, &[1u8; 289]);
             big.col = big.pix.iter().map(|&p| 0.25 + 0.01 * p as f32).collect();
-            big.seed_new(&old);
-            let est = big.estimate().unwrap();
-            let (ha, hb, _, _) = big.halves().unwrap();
+            big.seed_new(&[], &old);
+            let est = plain(&big).estimate().unwrap();
+            let (ha, hb, _, _) = plain(&big).halves().unwrap();
             let mut new = 0;
             for (i, p) in big.pix.iter().enumerate() {
                 match old.binary_search(p) {
@@ -1267,10 +1464,10 @@ mod parity_tests {
                 .map(|i| g(t * 1000 + i as u64) + i as f32 * 0.01)
                 .collect();
             let c = g(t + 9_000_000).abs();
-            a.push(&r, [c, c], c, 1.0);
-            b.push(&r, [c, c], c, 1.0);
+            a.push(&[], &r, [c, c], c, 1.0);
+            b.push(&[], &r, [c, c], c, 1.0);
         }
-        assert_eq!(a.estimate(), b.estimate());
+        assert_eq!(plain(&a).estimate(), plain(&b).estimate());
         assert_eq!(a.std_err(), b.std_err());
         assert_eq!(a.lambdas(), [1.0, 1.0]);
     }
@@ -1304,7 +1501,7 @@ mod push_frame_tests {
                 *r += v * c;
             }
         }
-        st.push(&r, [c, c], c, w);
+        st.push(&[], &r, [c, c], c, w);
     }
 
     fn state(st: &FpStats) -> String {
@@ -1349,21 +1546,21 @@ mod push_frame_tests {
                 let level = if t % 2 == 0 { 0.25 * u(t) } else { 0.0 };
                 let w = 1.0 + t as f32 * 1e-3;
                 if t == 500 {
-                    a = a.moved((16.0, 21.0), 10.0, wd, ht, &fov);
-                    b = b.moved((16.0, 21.0), 10.0, wd, ht, &fov);
+                    a = plain(&a).moved((16.0, 21.0), 10.0, wd, ht, &fov);
+                    b = plain(&b).moved((16.0, 21.0), 10.0, wd, ht, &fov);
                     a.col = col_of(&a, 2);
                     b.col = a.col.clone();
                 }
                 reference(&mut a, &frame, &model, level, c, w);
-                b.push_frame(&frame, &model, level, c, w, &mut buf);
+                b.push_frame(&[], &frame, &model, level, c, w, &mut buf);
                 assert_eq!(state(&a), state(&b), "masked {masked} t {t}");
             }
-            assert_eq!(a.pm.is_some(), masked);
+            assert_eq!(a.pix_moments().is_some(), masked);
             assert!(a.k > 600);
         }
     }
 
-    /// A field push followed by [`FpStats::exclude`] leaves the sums where
+    /// A field push followed by [`MeanCell::exclude`] leaves the sums where
     /// they were once the loop adds the frame to the field; a subset push
     /// (no field) adds the frame as the plain push does.
     #[test]
@@ -1384,28 +1581,33 @@ mod push_frame_tests {
             let (c, level, w) = (u(t + 77) + 0.6, 0.1 * u(t + 99), 1.0 + t as f32 * 1e-3);
             match t % 3 {
                 // A field push this cell must not take.
-                0 => mean.exclude(&res.d, w, gen + 1),
+                0 => mean.mean_field().unwrap().exclude(&res.d, w, gen + 1),
                 // A subset push: the field does not move.
                 1 => {
-                    plain.push_frame(&frame, &model, level, c, w, &mut buf);
-                    mean.push_mean(&res.d, &p, level, c, w, false, gen);
+                    plain.push_frame(&[], &frame, &model, level, c, w, &mut buf);
+                    mean.mean_field()
+                        .unwrap()
+                        .push_mean(&res.d, &p, level, c, w, false, gen);
                     continue;
                 }
                 _ => {
-                    plain.push_frame(&frame, &model, level, c, w, &mut buf);
-                    mean.push_mean(&res.d, &p, level, c, w, true, gen + 1);
+                    plain.push_frame(&[], &frame, &model, level, c, w, &mut buf);
+                    mean.mean_field()
+                        .unwrap()
+                        .push_mean(&res.d, &p, level, c, w, true, gen + 1);
                 }
             }
             res.add_to(&mut p, w);
             gen += 1;
         }
-        let got = mean.materialised(&p);
-        assert_eq!(got.k, plain.k);
+        let (got, want) = (mean.plain(&p), super::plain(&plain));
+        assert_eq!(got.k, want.k);
+        let (gs, ws) = (got.sums(), want.sums());
         for (a, b) in [
-            (&got.rc, &plain.rc),
-            (&got.r, &plain.r),
-            (&got.half.0, &plain.half.0),
-            (&got.half.1, &plain.half.1),
+            (&gs.rc, &ws.rc),
+            (&gs.r, &ws.r),
+            (&gs.half_rc, &ws.half_rc),
+            (&gs.half_r, &ws.half_r),
         ] {
             let top = b.iter().fold(0.0f32, |t, v| t.max(v.abs()));
             for (x, y) in a.iter().zip(b.iter()) {

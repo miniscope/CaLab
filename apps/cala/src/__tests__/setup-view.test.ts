@@ -3,6 +3,8 @@ import { schemaFields } from '@calab/core';
 import { PARAMS_SCHEMA } from '../lib/config-file.ts';
 import { sheetShows } from '../lib/sheet-fields.ts';
 import {
+  FPS_MISSING,
+  FPS_OVERRIDE_POINTER,
   fmtClock,
   runHold,
   runTitle,
@@ -29,6 +31,7 @@ const base: RunHoldInput = {
   footprintIssue: () => null,
   layerIssue: () => null,
   invalid: {},
+  fpsOverridden: () => false,
 };
 
 describe('settings sections', () => {
@@ -86,6 +89,30 @@ describe('runHold', () => {
   it('lets a ready page run', () => {
     expect(runHold(base)).toBeNull();
     expect(fmtClock(3725)).toBe('1:02:05');
+  });
+
+  it('holds a recording without a frame rate until an override applies to it', () => {
+    const unrated = { ...base, rows: [row('.', 600, 608, null)] };
+    expect(runHold(unrated)).toEqual({
+      kind: 'blocked',
+      message: FPS_MISSING,
+      pointer: FPS_OVERRIDE_POINTER,
+    });
+    expect(runHold({ ...unrated, fpsOverridden: () => true })).toBeNull();
+    // A live stream (no info before it connects) reports its own rate: never held for it.
+    expect(runHold({ ...base, rows: [{ stream: '.', info: null, error: null }] })).toBeNull();
+  });
+
+  it('holds a plan for the unrated session it runs, named, and not for one it leaves out', () => {
+    const rows = [row('a', 300), row('b', 300, 608, null)];
+    const plan = { ...base, rows, fpsOverridden: (ref: string) => ref === 'c' };
+    expect(runHold({ ...plan, plan: [{ streams: ['a', 'b'] }] })?.message).toBe(
+      `${FPS_MISSING} (b)`,
+    );
+    expect(runHold({ ...plan, plan: [{ streams: ['a'] }] })).toBeNull();
+    expect(
+      runHold({ ...plan, plan: [{ streams: ['b'] }], fpsOverridden: (ref) => ref === 'b' }),
+    ).toBeNull();
   });
 
   it('waits while reading or opening', () => {

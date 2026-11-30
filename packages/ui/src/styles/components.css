@@ -123,6 +123,8 @@
   padding: var(--space-md);
   margin-bottom: var(--space-sm);
   color: var(--text-primary);
+  /* Error text can hold long unbroken tokens (paths, JSON, URLs): it wraps inside the card. */
+  overflow-wrap: anywhere;
 }
 
 .error-card__icon {

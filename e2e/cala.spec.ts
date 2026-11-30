@@ -49,6 +49,10 @@ test('Cala: a Miniscope folder opens, scrubs and plays from the worker', async (
   await expect(page.getByTestId('setup-settings')).toBeVisible();
   await expect(page.getByTestId('project-row')).toHaveCount(1);
   await expect(page.getByTestId('pipeline-status')).toHaveCount(0);
+  // The files' rate is shown; the override is offered, empty and unmarked.
+  await expect(page.getByTestId('fact-fps')).toContainText('from metaData.json');
+  await expect(page.getByTestId('fps-override-input')).toHaveValue('');
+  await expect(page.getByTestId('fps-override')).not.toHaveClass(/--needed/);
   // Run opens the run page, which starts at once.
   await startRun(page);
 
@@ -182,6 +186,10 @@ test('Cala: a phone-wide window stacks the rail above the image, with no sideway
   mkdirSync(folder);
   writeFileSync(join(folder, '0.avi'), buildAvi({ width: 24, height: 16, frames: 3 }));
   await page.getByTestId('folder-input').setInputFiles(folder);
+  // The files record no frame rate: the override gives the run one.
+  await page.getByTestId('fps-override-input').fill('20');
+  await page.getByTestId('fps-override-input').press('Tab');
+  await expect(page.getByTestId('run-start')).toBeEnabled();
   // The setup page fits the phone width too, with Run reachable.
   await expect(page.getByTestId('setup-settings')).toBeVisible();
   const setup = await page.evaluate(() =>
@@ -194,6 +202,9 @@ test('Cala: a phone-wide window stacks the rail above the image, with no sideway
   await startRun(page);
 
   await expect(page.locator('.cala-main')).toHaveClass(/cala-main--narrow/);
+  // The run started: no refusal and no stopped-run error in the rail.
+  await expect(page.getByTestId('run-refused')).toHaveCount(0);
+  await expect(page.locator('.cala-run .error-card')).toHaveCount(0);
   const rail = (await page.locator('.cala-main__rail').boundingBox())!;
   const fov = (await page.locator('.cala-main__fov').boundingBox())!;
   expect(rail.y + rail.height).toBeLessThanOrEqual(fov.y);
@@ -215,8 +226,44 @@ test('Cala: a phone-wide window stacks the rail above the image, with no sideway
   await openMoreTab(page, 'Recording');
   await expect(page.getByTestId('tab-more')).toHaveText(/^Recording/);
   await expect(page.locator('[data-panel-id="info"]')).toContainText('24 × 16 px');
-  // The missing frame rate is a warning pair (tint, icon, text) above the facts.
+  // The frame rate missing from the files is a warning pair (tint, icon, text) above the facts.
   await expect(page.getByTestId('recording-warnings')).toContainText('No frame rate found');
+});
+
+test("Cala: a recording whose files don't record the frame rate runs once the override is set", async ({
+  page,
+}) => {
+  await page.goto('Cala/');
+  const dir = mkdtempSync(join(tmpdir(), 'cala-e2e-'));
+  const folder = join(dir, 'My_V4_Miniscope');
+  mkdirSync(folder);
+  writeFileSync(join(folder, '0.avi'), buildAvi({ width: 24, height: 16, frames: 3 }));
+  await page.getByTestId('folder-input').setInputFiles(folder);
+  await expect(page.getByTestId('setup-settings')).toBeVisible();
+
+  // Run is held, with the reason, and the override sits beside the Frame rate tile.
+  await expect(page.getByTestId('fact-fps')).toContainText('unknown');
+  await expect(page.getByTestId('run-start')).toBeDisabled();
+  await expect(page.getByTestId('run-hold')).toHaveText(
+    /Set the frame rate: the files don't record it/,
+  );
+  const override = page.getByTestId('fps-override-input');
+  await expect(override).toBeVisible();
+  await expect(page.getByTestId('fps-override')).toHaveClass(/cala-setup__fps-override--needed/);
+  await page.getByTestId('run-hold-show').click();
+  await expect(override).toBeFocused();
+
+  await override.fill('30');
+  await override.press('Tab');
+  await expect(page.getByTestId('fact-fps')).toContainText('30');
+  await expect(page.getByTestId('fact-fps')).toContainText('override');
+  await expect(page.getByTestId('fps-override')).not.toHaveClass(/--needed/);
+  await expect(page.getByTestId('run-hold')).toHaveCount(0);
+  await expect(page.getByTestId('run-start')).toBeEnabled();
+  await startRun(page);
+  await expect(page.locator('.cala-main')).toBeVisible();
+  await expect(page.getByTestId('run-refused')).toHaveCount(0);
+  await expect(page.locator('.cala-run .error-card')).toHaveCount(0);
 });
 
 test('Cala: a target speed chosen on the setup page is what the run starts with', async ({
