@@ -4,8 +4,9 @@ use super::reservoir::mix;
 use super::ChurnConfig;
 use crate::trace::{BackgroundModel, LibraryConfig, TraceError};
 
-/// The optics' point-spread σ, px (UCLA Miniscope at its native
-/// resolution): the default of [`SlowLoopConfig::psf_sigma_px`].
+/// The point-spread σ, px, of a config built by hand (tests): the
+/// Miniscope V4's 2.4 µm at full frame. Runs take theirs from the params
+/// (`scales.psf_sigma_um` through the optics).
 pub const PSF_SIGMA_PX: f32 = 1.5;
 
 /// When the statistics path proposes a refinement

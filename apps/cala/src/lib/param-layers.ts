@@ -37,7 +37,12 @@ import type { CalaParams } from '../params/cala-params.d.ts';
 import { schemaDefaults } from '../params/schema.ts';
 import { PARAMS_SCHEMA, configText, type LoadedConfig, type RequestSource } from './config-file.ts';
 import type { ParamsLayer } from './run-params.ts';
-import { assumedPreset, assumedUmPerPx, type ScopePreset } from '../params/presets.ts';
+import {
+  assumedPreset,
+  assumedPsfSigmaUm,
+  assumedUmPerPx,
+  type ScopePreset,
+} from '../params/presets.ts';
 import type { ScopeDetection } from './scope-detect.ts';
 
 /** A setting the app keeps elsewhere, read and written through for one params field. */
@@ -262,13 +267,15 @@ function sensorMismatch(frameWidth: number): string | null {
 }
 
 const RING_OUTER = '/discover/ring/outer_um';
+const PSF_UM = '/scales/psf_sigma_um';
 
 /**
  * The first request the run cannot start with other than a footprint out of range (`null`:
  * none), on frames `frameWidth` px wide (0: unknown): optics with a sensor pixel size or a
- * magnification but not both, which the run ignores; a background ring whose outer radius does
- * not exceed its inner one, or that the tile margin does not cover (`ring_and_margin` in
- * `crates/cala/src/params/resolve.rs`, same arithmetic).
+ * magnification but not both, which the run ignores; a point-spread σ in µm that comes to a
+ * pixel σ out of range (`psf_sigma` in `crates/cala/src/params/resolve.rs`); a background ring
+ * whose outer radius does not exceed its inner one, or that the tile margin does not cover
+ * (`ring_and_margin` there, same arithmetic).
  */
 export function layerIssue(requested: ParamsLayer, frameWidth: number): ParamIssue | null {
   const d = diameterPlan(requested, frameWidth);
@@ -283,9 +290,20 @@ export function layerIssue(requested: ParamsLayer, frameWidth: number): ParamIss
     schemaDefaults() as unknown as Record<string, unknown>,
     requested,
   ) as unknown as CalaParams;
+  const scale = pixelScale(p.optics, frameWidth);
+  if (p.scales.psf_sigma_px == null) {
+    const psf = umToPx(p.scales.psf_sigma_um ?? assumedPsfSigmaUm(), scale);
+    const f = PARAMS_SCHEMA.$defs?.Scales?.properties?.psf_sigma_px;
+    const min = f?.minimum ?? 0;
+    const max = f?.maximum ?? Infinity;
+    if (psf < min || psf > max)
+      return {
+        pointer: PSF_UM,
+        message: `The point-spread σ is ${psf.toFixed(2)} px at ${scale.umPerPx.toFixed(3)} µm per pixel; it must be ${min}–${max} px.`,
+      };
+  }
   const dis = p.discover;
   if (dis.background !== 'ring') return null;
-  const scale = pixelScale(p.optics, frameWidth);
   const inner = umToPx(dis.ring.inner_um, scale);
   const outer = umToPx(dis.ring.outer_um, scale);
   if (!(outer > inner))

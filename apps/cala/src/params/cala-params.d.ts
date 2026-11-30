@@ -105,7 +105,7 @@ export interface Optics {
 }
 
 /**
- * Spatial scales. The detection scales of the engine (detection blur, seed disk, same-spot radius, zone guard) follow the footprint diameter: the cell body diameter × the footprint spread, in pixels. The lengths that set a footprint's zero level and shape (the flattener σ, the background ring, the footprint smoothing) are lengths at the sample of their own, resolved through the same optics.
+ * Spatial scales. The detection scales of the engine (detection blur, seed disk, same-spot radius, zone guard) follow the footprint diameter: the cell body diameter × the footprint spread, in pixels. The lengths that set a footprint's zero level and shape (the flattener σ, the background ring, the footprint smoothing, the point-spread σ) are lengths at the sample of their own, resolved through the same optics.
  */
 export interface Scales {
   /**

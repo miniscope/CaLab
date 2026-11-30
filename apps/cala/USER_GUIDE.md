@@ -256,7 +256,8 @@ is not set); the **Stages** card shows the stages that will run, in order. The s
 grouped:
 
 - **Microscope preset** (above the fields): **Miniscope V4** or **Miniscope V3** fills the
-  optics and the cell body diameter (each stays editable; the field shows **preset**). With none
+  optics, the cell body diameter and the point-spread σ (each stays editable; the field shows
+  **preset**). With none
   picked, the recording picks it when it names its microscope: a Miniscope DAQ `metaData.json`
   whose `deviceType` (or `deviceName`) names a Miniscope V4 or V3 (`Miniscope_V4_BNO`,
   `Miniscope_V3`) or its sensor (Python480, MT9V032), or a live source whose hello does. The
@@ -294,7 +295,12 @@ grouped:
   (on by default; off, the run is **Discover only**: it writes the footprints with the traces
   Discover solved as it read, and skips Extract, for when you only want the footprints).
 - **Advanced** (folded): **Footprint diameter in pixels** set directly (it then overrides the
-  cell body, the spread and the optics, and the run record says so), motion correction (largest shift, in µm at
+  cell body, the spread and the optics, and the run record says so), **Point-spread σ** (µm at
+  the sample: the blur of the imaging, optics, scattering and defocus together; light is smoothed
+  at it before a footprint's outline is traced. The V4 preset gives 2.4 µm, 1.5 px at full frame;
+  the V3 preset 2.5 µm, an estimate from its optics. With no preset it is the V4's 2.4 µm through
+  your optics. A value you set overrides the preset; the run record states the σ used and whether
+  it came from the preset, an override or the V4's value scaled), motion correction (largest shift, in µm at
   the sample: 24 µm, 15 px on a V4; the template time constant), preprocessing, the cell finder's thresholds and memory, the look-back
   horizon and the QC pass rule. Each field's **?** explains it and gives its range; a value
   outside the range is refused with a message under the field.
