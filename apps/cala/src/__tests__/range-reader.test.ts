@@ -25,6 +25,15 @@ describe('RangeReader', () => {
     expect(host.requests).toEqual([{ url: URL_A, range: 'bytes=2000-4999' }]);
   });
 
+  it('bypasses the browser HTTP cache', async () => {
+    const { host } = setup();
+    const inits: (RequestInit | undefined)[] = [];
+    const spy: typeof fetch = (input, init) => (inits.push(init), host.fetch(input, init));
+    const spied = new RangeReader(URL_A, SIZE, '0.avi', { fetch: spy, minFetchBytes: 1000 });
+    await spied.read(0, 10);
+    expect(inits.map((i) => i?.cache)).toEqual(['no-store']);
+  });
+
   it('serves small reads from one block fetched ahead', async () => {
     const { data, host, reader } = setup();
     expect(await reader.read(0, 64)).toEqual(data.slice(0, 64));

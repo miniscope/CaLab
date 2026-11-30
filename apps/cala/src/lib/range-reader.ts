@@ -12,6 +12,10 @@
  * length in flight, up to `readAheadBytes` ahead, so a host with a long time to
  * first byte still streams. Both live in one cache bounded by `cacheBytes`.
  *
+ * Requests bypass the browser's HTTP cache (`cache: 'no-store'`): this cache
+ * holds what is reused, and Chrome makes concurrent requests for one URL wait
+ * on its cache entry, which stalls the read-ahead.
+ *
  * When the URL redirects (Hugging Face sends each request to a signed CDN
  * address), later requests go to the address it redirected to; when that fails
  * (signed addresses expire), the request is sent to the URL again.
@@ -208,7 +212,10 @@ export class RangeReader {
       let res: Response | null = null;
       let failure: unknown = null;
       try {
-        res = await this.fetchFn(target, { headers: { Range: `bytes=${start}-${end - 1}` } });
+        res = await this.fetchFn(target, {
+          headers: { Range: `bytes=${start}-${end - 1}` },
+          cache: 'no-store',
+        });
       } catch (err) {
         failure = err;
       }
