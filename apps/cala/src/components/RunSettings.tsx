@@ -123,8 +123,18 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
                   : ''
               }.`
             : ` at ${d.umPerPx!.toPrecision(3)} µm per pixel${
-                d.binningPending ? ' (binning 1 until a recording gives the frame width)' : ''
+                d.binningPending
+                  ? ' (binning 1 until a recording gives the frame width)'
+                  : d.binningNote
+                    ? ` (${d.binningNote})`
+                    : ''
               }.`}
+        <Show when={d.sensorMismatch}>
+          {' '}
+          <span class="cala-sheet__issue" data-testid="footprint-sensor-mismatch">
+            {d.sensorMismatch}
+          </span>
+        </Show>
       </span>
     );
   };
@@ -286,14 +296,22 @@ export function FootprintGauge(props: {
           <>
             <b>{num('/scales/cell_body_diameter_um')} µm</b> body × <b>{num(SPREAD)}</b> spread ÷{' '}
             <b>{d().umPerPx!.toPrecision(3)} µm/px</b>
-            {d().binningPending ? ' (binning 1 until a recording gives the frame width)' : ''}
+            {d().binningPending
+              ? ' (binning 1 until a recording gives the frame width)'
+              : d().binningNote
+                ? ` (${d().binningNote})`
+                : ''}
             <Show when={d().source === 'assumed'}>
               {' '}
               <Badge
                 tone="warning"
-                title="No microscope is named by the recording or set here: this one sizes the footprint."
+                title={
+                  d().sensorMismatch ??
+                  'No microscope is named by the recording or set here: this one sizes the footprint.'
+                }
               >
-                Assumed: {assumedScopeLabel()}
+                {d().sensorMismatch ? 'Check: ' : 'Assumed: '}
+                {assumedScopeLabel()}
               </Badge>
             </Show>
           </>

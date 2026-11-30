@@ -249,6 +249,8 @@ export function SetupData(props: SetupDataProps): JSX.Element {
                   ? `${Math.round(infos()[0].width * plan().umPerPx!)} × ${Math.round(infos()[0].height * plan().umPerPx!)} µm${assumed() ? ` (assumed ${assumedShort()})` : ''}`
                   : 'µm per pixel not set'
             }
+            tone={size() && plan().sensorMismatch ? 'warning' : undefined}
+            title={(size() && plan().sensorMismatch) || undefined}
             testid="fact-fov"
           />
           <FactTile

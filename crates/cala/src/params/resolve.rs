@@ -117,6 +117,7 @@ pub struct PreprocessView {
 /// `MotionConfig` values and the motion warm-up.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MotionView {
+    /// The rigid search, px.
     pub max_shift: f64,
     pub template_tau: f64,
     pub template_refresh: u64,
@@ -134,6 +135,7 @@ pub struct MotionView {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NonRigidView {
     pub grid: [u32; 2],
+    /// The patch search beyond the rigid shift, px.
     pub max_patch_shift: f64,
     /// Weight of the new residual in the temporal smoother, per frame.
     pub temporal_alpha: f64,
@@ -318,7 +320,7 @@ impl PixelScale {
 
 /// The pixel scale of frames `frame` px: the optics' µm per frame pixel
 /// when the sensor pixel size and the magnification are both set (binning
-/// given, else the sensor width over the frame width, else 1); else the
+/// given, else [`derived_binning`]); else the
 /// assumed microscope's at full frame ([`super::assumed_um_per_px`],
 /// binning 1 whatever the frame width).
 pub fn pixel_scale(p: &CalaParams, frame: [u32; 2]) -> PixelScale {
@@ -381,12 +383,29 @@ fn check_footprint(d: &CellDiameter) -> Result<(), ResolveError> {
 fn optics_um_per_px(p: &CalaParams, frame: [u32; 2]) -> Option<f64> {
     let o = &p.optics;
     let (pixel, mag) = (o.sensor_pixel_um?, o.magnification?);
-    let binning = match (o.binning, o.sensor_width_px) {
-        (Some(b), _) => f64::from(b),
-        (None, Some(w)) if frame[0] > 0 => (f64::from(w) / f64::from(frame[0])).round().max(1.0),
-        _ => 1.0,
+    let binning = match o.binning {
+        Some(b) => b,
+        None => o
+            .sensor_width_px
+            .map_or(1, |w| derived_binning(w, frame[0]).unwrap_or(1)),
     };
-    Some(pixel * binning / mag)
+    Some(pixel * f64::from(binning) / mag)
+}
+
+/// The binning a frame `frame_width` px wide of a sensor `sensor_width` px
+/// wide shows: `n` when the width ratio is within
+/// [`super::BINNING_RATIO_TOLERANCE`] of a whole number `n` ≥ 2; `None`
+/// otherwise (a full frame, a crop, or a frame wider than the sensor), and
+/// for an unknown (0) width. Only the width is compared: the optics do not
+/// give the sensor height. `binnedFraction` in
+/// `apps/cala/src/lib/param-layers.ts` is the same rule.
+pub fn derived_binning(sensor_width: u32, frame_width: u32) -> Option<u32> {
+    if frame_width == 0 {
+        return None;
+    }
+    let ratio = f64::from(sensor_width) / f64::from(frame_width);
+    let n = ratio.round();
+    (n >= 2.0 && (ratio / n - 1.0).abs() <= super::BINNING_RATIO_TOLERANCE).then_some(n as u32)
 }
 
 /// The slow loop's background ring (inner, outer radius, px) and tile
@@ -432,9 +451,38 @@ fn ring_and_margin(
     Ok((ring, margin))
 }
 
+/// The rigid and the non-rigid patch search (`motion.max_shift_um`,
+/// `motion.nonrigid.max_patch_shift_um`) in px at pixel scale `scale`.
+/// Fails where the motion corrector would: a rigid search under 1 px, or,
+/// with non-rigid registration on, a patch search under 0.5 px.
+fn motion_shifts(m: &super::Motion, scale: PixelScale) -> Result<(f64, f64), ResolveError> {
+    let max_shift = scale.px(m.max_shift_um);
+    if max_shift < 1.0 {
+        return Err(ResolveError {
+            pointer: "/motion/max_shift_um".into(),
+            message: format!(
+                "the largest shift is {max_shift:.2} px at {:.3} µm per pixel; it must be at least 1 px",
+                scale.um_per_px
+            ),
+        });
+    }
+    let max_patch_shift = scale.px(m.nonrigid.max_patch_shift_um);
+    if m.nonrigid.enabled && max_patch_shift < 0.5 {
+        return Err(ResolveError {
+            pointer: "/motion/nonrigid/max_patch_shift_um".into(),
+            message: format!(
+                "the largest patch shift is {max_patch_shift:.2} px at {:.3} µm per pixel; it must be at least 0.5 px",
+                scale.um_per_px
+            ),
+        });
+    }
+    Ok((max_shift, max_patch_shift))
+}
+
 /// `p` in the engine's units for a recording described by `ctx`.
-/// Fails on a field outside its schema range ([`check_ranges`]) or a
-/// footprint diameter outside the range of `scales.cell_diameter_px`, and
+/// Fails on a field outside its schema range ([`check_ranges`]), a
+/// footprint diameter outside the range of `scales.cell_diameter_px`, a
+/// motion search too small in px ([`motion_shifts`]), and
 /// at `/time/fps_override` when neither it nor the recording gives a
 /// positive frame rate.
 pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError> {
@@ -467,6 +515,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
     let ff = &p.flat_field;
     let dis = &p.discover;
     let (ring_px, margin_px) = ring_and_margin(dis, scale)?;
+    let (max_shift, max_patch_shift) = motion_shifts(m, scale)?;
     Ok(EngineView {
         fps,
         frame: ctx.frame,
@@ -488,7 +537,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
                 .unwrap_or_else(|| scale.px(s.flatten_sigma_um)),
         },
         motion: MotionView {
-            max_shift: m.max_shift_px,
+            max_shift,
             template_tau: lf(m.template_tau_s) as f64,
             template_refresh: u64::from(m.template_refresh_frames),
             warmup_frames: u64::from(m.warmup_frames),
@@ -496,7 +545,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
             weight_rate: rate(crate::motion::corrector::WEIGHT_TAU_S),
             nonrigid: m.nonrigid.enabled.then_some(NonRigidView {
                 grid: [m.nonrigid.grid, m.nonrigid.grid],
-                max_patch_shift: m.nonrigid.max_patch_shift_px,
+                max_patch_shift,
                 temporal_alpha: f64::from(half_life_weight(
                     crate::motion::corrector::TEMPORAL_HALF_LIFE_S,
                     fps32,

@@ -135,8 +135,64 @@ function v4ToV5(params: Params): Params {
   return out;
 }
 
+/** µm per frame pixel of the microscope version 5 assumed without optics (Miniscope V4, 4.8 µm ÷ 3). */
+const V5_ASSUMED_UM_PER_PX = 4.8 / 3;
+
+/** The version 5 motion searches that version 6 gives in µm: block path, px key, µm key. */
+const V5_PX_FIELDS: readonly (readonly [readonly string[], string, string])[] = [
+  [['motion'], 'max_shift_px', 'max_shift_um'],
+  [['motion', 'nonrigid'], 'max_patch_shift_px', 'max_patch_shift_um'],
+];
+
+/** µm per frame pixel of a version 5 layer: its own optics when it sets both the sensor pixel and the magnification, else the assumed V4's. */
+function v5LayerUmPerPx(params: Params): number {
+  const optics = params.optics;
+  if (optics === undefined) return V5_ASSUMED_UM_PER_PX;
+  if (!isObject(optics)) throw new Error('optics must be an object');
+  const num = (key: string): number | null => {
+    const x = optics[key];
+    if (x === undefined || x === null) return null;
+    if (typeof x !== 'number') throw new Error(`optics.${key} must be a number`);
+    return x;
+  };
+  const pixel = num('sensor_pixel_um');
+  const mag = num('magnification');
+  const binning = num('binning');
+  if (pixel === null || mag === null) return V5_ASSUMED_UM_PER_PX;
+  return (pixel * (binning ?? 1)) / mag;
+}
+
+/**
+ * Version 6 gives the motion searches at the sample: `motion.max_shift_px` becomes
+ * `motion.max_shift_um` and `motion.nonrigid.max_patch_shift_px` becomes `max_patch_shift_um`, each
+ * the px × the layer's µm per pixel (snapped to 1e-6 µm): its sensor pixel × binning (1 when unset)
+ * ÷ magnification when it sets both of those, else the Miniscope V4's 1.6 that version 5 assumed.
+ * A binning that followed the frame width, or optics set in another layer, are not seen.
+ */
+function v5ToV6(params: Params): Params {
+  const umPerPx = v5LayerUmPerPx(params);
+  let out = params;
+  for (const [path, old, now] of V5_PX_FIELDS)
+    out = withBlock(out, path, (b, name) => {
+      if (!(old in b)) return b;
+      const px = b[old];
+      delete b[old];
+      if (px === null) return b;
+      if (typeof px !== 'number') throw new Error(`${name}.${old} must be a number`);
+      b[now] = Math.round(px * umPerPx * 1e6) / 1e6;
+      return b;
+    });
+  return out;
+}
+
 /** Steps by the version they read. */
-const STEPS: Record<number, (p: Params) => Params> = { 1: v1ToV2, 2: v2ToV3, 3: v3ToV4, 4: v4ToV5 };
+const STEPS: Record<number, (p: Params) => Params> = {
+  1: v1ToV2,
+  2: v2ToV3,
+  3: v3ToV4,
+  4: v4ToV5,
+  5: v5ToV6,
+};
 
 /** `params`, stored at layout version `from`, at this build's version; throws when it cannot. */
 export function migrateParams(params: unknown, from: number): Params {

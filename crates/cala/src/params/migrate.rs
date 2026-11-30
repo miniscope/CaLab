@@ -38,7 +38,91 @@ pub const MIGRATIONS: &[Migration] = &[
         from: 4,
         step: v4_to_v5,
     },
+    Migration {
+        from: 5,
+        step: v5_to_v6,
+    },
 ];
+
+/// µm per frame pixel of the microscope version 5 assumed without optics
+/// (Miniscope V4 at full frame: 4.8 µm ÷ 3).
+const V5_ASSUMED_UM_PER_PX: f64 = 4.8 / 3.0;
+
+/// The version 5 motion searches that version 6 gives in µm: (block path,
+/// px key, µm key).
+const V5_PX_FIELDS: &[(&[&str], &str, &str)] = &[
+    (&["motion"], "max_shift_px", "max_shift_um"),
+    (
+        &["motion", "nonrigid"],
+        "max_patch_shift_px",
+        "max_patch_shift_um",
+    ),
+];
+
+/// Version 6 gives the motion searches at the sample: `motion.max_shift_px`
+/// becomes `motion.max_shift_um` and `motion.nonrigid.max_patch_shift_px`
+/// becomes `max_patch_shift_um`, each the px × the layer's µm per pixel
+/// (snapped to 1e-6 µm). The layer's µm per pixel is its
+/// `optics.sensor_pixel_um` × `optics.binning` (1 when it sets none) ÷
+/// `optics.magnification` when it sets both of those, else the Miniscope
+/// V4's 1.6 that version 5 assumed. A layer cannot know the frame width or
+/// the optics of the layers under it, so a binning that followed the frame
+/// width, or optics set in another layer, are not seen: a px value then
+/// converts at binning 1 or at the V4's scale.
+pub fn v5_to_v6(mut v: Value) -> Result<Value, String> {
+    let um_per_px = layer_um_per_px(&v)?;
+    'fields: for &(path, old, new) in V5_PX_FIELDS {
+        let mut block = &mut v;
+        let mut parent = "params".to_string();
+        for key in path {
+            let obj = block
+                .as_object_mut()
+                .ok_or(format!("{parent} must be an object"))?;
+            let Some(b) = obj.get_mut(*key) else {
+                continue 'fields;
+            };
+            block = b;
+            parent = if parent == "params" {
+                (*key).to_string()
+            } else {
+                format!("{parent}.{key}")
+            };
+        }
+        let obj = block
+            .as_object_mut()
+            .ok_or(format!("{parent} must be an object"))?;
+        if let Some(px) = obj.remove(old) {
+            let um = match px.as_f64() {
+                Some(x) => Value::from((x * um_per_px * 1e6).round() / 1e6),
+                None if px.is_null() => continue,
+                None => return Err(format!("{parent}.{old} must be a number")),
+            };
+            obj.insert(new.into(), um);
+        }
+    }
+    Ok(v)
+}
+
+/// µm per frame pixel of a version 5 layer for [`v5_to_v6`].
+fn layer_um_per_px(v: &Value) -> Result<f64, String> {
+    let Some(optics) = v.get("optics") else {
+        return Ok(V5_ASSUMED_UM_PER_PX);
+    };
+    let optics = optics.as_object().ok_or("optics must be an object")?;
+    let num = |key: &str| -> Result<Option<f64>, String> {
+        match optics.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(x) => x
+                .as_f64()
+                .map(Some)
+                .ok_or(format!("optics.{key} must be a number")),
+        }
+    };
+    Ok(match (num("sensor_pixel_um")?, num("magnification")?) {
+        (Some(pixel), Some(mag)) => pixel * num("binning")?.unwrap_or(1.0) / mag,
+        _ => V5_ASSUMED_UM_PER_PX,
+    })
+}
 
 /// The version 4 durations that version 5 counts in frames: (block path,
 /// seconds key, frames key).

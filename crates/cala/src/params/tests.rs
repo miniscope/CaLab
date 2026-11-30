@@ -483,6 +483,108 @@ fn pixel_scale_turns_any_physical_length_into_pixels() {
     assert_eq!((s.px(16.0), s.assumed), (5.0, false));
 }
 
+/// A frame is taken as binned only when the sensor width over its width is
+/// within 3 % of a whole number of at least 2; a crop is binning 1.
+#[test]
+fn binning_follows_only_a_near_whole_width_ratio() {
+    use resolve::derived_binning;
+    assert_eq!(derived_binning(608, 304), Some(2));
+    assert_eq!(derived_binning(608, 300), Some(2));
+    assert_eq!(derived_binning(608, 152), Some(4));
+    assert_eq!(derived_binning(752, 376), Some(2));
+    // Crops, the full frame, a wider frame and an unknown width.
+    for w in [400, 405, 290, 600, 608, 700, 0] {
+        assert_eq!(derived_binning(608, w), None, "{w} px");
+    }
+    // A Miniscope V4 picked by hand for a 400 px crop: binning 1, 1.6 µm/px.
+    let d = footprint(&preset("miniscope-v4"), 400);
+    assert_eq!((d.um_per_px, d.px), (Some(4.8 / 3.0), 10.0));
+    // A binning set by hand wins over the frame width.
+    let mut p = preset("miniscope-v4");
+    p.optics.binning = Some(2);
+    assert_eq!(footprint(&p, 400).px, 5.0);
+}
+
+/// The motion searches are µm; one too small for the corrector at the
+/// recording's pixel scale is an error at its pointer.
+#[test]
+fn a_motion_search_under_its_pixel_floor_is_an_error() {
+    let ctx = Context {
+        fps: Some(20.0),
+        frame: [608, 608],
+    };
+    let mut p = CalaParams::default();
+    p.motion.max_shift_um = 1.2;
+    assert_eq!(
+        resolve(&p, ctx).unwrap_err().pointer,
+        "/motion/max_shift_um"
+    );
+    p.motion.max_shift_um = 1.6;
+    assert_eq!(resolve(&p, ctx).unwrap().motion.max_shift, 1.0);
+    p.motion.nonrigid.max_patch_shift_um = 0.4;
+    assert!(
+        resolve(&p, ctx).is_ok(),
+        "rigid only: the patch search is unused"
+    );
+    p.motion.nonrigid.enabled = true;
+    assert_eq!(
+        resolve(&p, ctx).unwrap_err().pointer,
+        "/motion/nonrigid/max_patch_shift_um"
+    );
+}
+
+/// Version 5's px motion searches become µm at the layer's own optics,
+/// else at the Miniscope V4's 1.6 µm per pixel, so they resolve to the
+/// pixels version 5 ran with.
+#[test]
+fn version_5_motion_pixels_become_micrometres() {
+    let v5 = json!({
+        "motion": { "max_shift_px": 15.0, "nonrigid": { "enabled": true, "max_patch_shift_px": 3.0 } }
+    });
+    let v6 = migrate(v5, 5).unwrap();
+    assert_eq!(
+        v6["motion"],
+        json!({ "max_shift_um": 24.0, "nonrigid": { "enabled": true, "max_patch_shift_um": 4.8 } })
+    );
+    // The layer's optics: a V3 (1.0 µm/px) keeps its pixels as µm; an
+    // explicit binning counts.
+    let v3 = json!({
+        "optics": { "sensor_pixel_um": 6.0, "magnification": 6.0, "sensor_width_px": 752 },
+        "motion": { "max_shift_px": 9.0 }
+    });
+    assert_eq!(
+        migrate(v3, 5).unwrap()["motion"]["max_shift_um"],
+        json!(9.0)
+    );
+    let binned = json!({
+        "optics": { "sensor_pixel_um": 4.8, "magnification": 3.0, "binning": 2 },
+        "motion": { "max_shift_px": 10.0 }
+    });
+    let v6 = migrate(binned, 5).unwrap();
+    assert_eq!(v6["motion"]["max_shift_um"], json!(32.0));
+    let p = layer::params_from_layer(&v6).unwrap();
+    let ctx = Context {
+        fps: Some(20.0),
+        frame: [304, 304],
+    };
+    assert_eq!(resolve(&p, ctx).unwrap().motion.max_shift, 10.0);
+    // Partial optics: the assumed V4.
+    let partial = json!({ "optics": { "magnification": 6.0 }, "motion": { "max_shift_px": 5.0 } });
+    assert_eq!(
+        migrate(partial, 5).unwrap()["motion"]["max_shift_um"],
+        json!(8.0)
+    );
+    // Null, absent and malformed.
+    assert_eq!(
+        migrate(json!({ "motion": { "max_shift_px": null } }), 5).unwrap(),
+        json!({ "motion": {} })
+    );
+    assert_eq!(migrate(json!({}), 5).unwrap(), json!({}));
+    assert!(migrate(json!({ "motion": { "max_shift_px": "x" } }), 5).is_err());
+    assert!(migrate(json!({ "motion": { "nonrigid": 3 } }), 5).is_err());
+    assert!(migrate(json!({ "optics": { "magnification": "x" } }), 5).is_err());
+}
+
 #[test]
 fn miniscope_v4_resolves_like_the_assumed_microscope() {
     let p = preset("miniscope-v4");
@@ -588,7 +690,7 @@ fn version_4_sample_counts_become_the_frames_they_ran_at() {
         migrate(v4, 4).unwrap(),
         json!({
             "preprocess": { "warmup_frames": 200, "background": { "boxcar_frames": 5, "relax_s": 120.0 } },
-            "motion": { "template_tau_s": 30.0, "template_refresh_frames": 1, "warmup_frames": 0, "max_shift_px": 9.0 },
+            "motion": { "template_tau_s": 30.0, "template_refresh_frames": 1, "warmup_frames": 0, "max_shift_um": 14.4 },
             "discover": { "event_half_life_s": 150.0 },
             "factors": { "window_frames": 600 },
             "time": { "fps_override": 30.0 }
@@ -1450,10 +1552,10 @@ fn the_held_out_diameter_is_the_runs() {
     assert_eq!(engine_at(&p, 20.0).heldout.cell_diameter_px, 16.0);
 }
 
-/// The engine's internal tissue lengths are µm: at the assumed Miniscope V4
-/// they are exactly the configs' `Default`s, on a V3 (1.0 µm/px) they are
-/// 1.6 times as many pixels. The session step leaves to the corrector two
-/// thirds of the corrector's own rigid search.
+/// The engine's internal tissue lengths and the motion searches are µm: at
+/// the assumed Miniscope V4 they are exactly the configs' `Default`s, on a
+/// V3 (1.0 µm/px) they are 1.6 times as many pixels. The session step
+/// leaves to the corrector two thirds of the corrector's own rigid search.
 #[test]
 fn internal_lengths_follow_the_pixel_size() {
     use crate::motion::{MotionConfig, NonRigidConfig, SessionAlignConfig};
@@ -1463,10 +1565,18 @@ fn internal_lengths_follow_the_pixel_size() {
     let e = engine_at(&v4, 20.0);
     let (m, nr) = (MotionConfig::default(), NonRigidConfig::default());
     assert_eq!(
-        (e.motion.dog_sigma_large, e.motion.drift_search),
-        (m.dog_sigma_large, m.drift_search)
+        (
+            e.motion.dog_sigma_large,
+            e.motion.drift_search,
+            e.motion.max_shift
+        ),
+        (m.dog_sigma_large, m.drift_search, m.max_shift)
     );
-    assert_eq!(e.motion.nonrigid.unwrap().outlier_px, nr.outlier_px);
+    let n = e.motion.nonrigid.unwrap();
+    assert_eq!(
+        (n.outlier_px, n.max_patch_shift),
+        (nr.outlier_px, nr.max_patch_shift)
+    );
     assert_eq!(e.session_align, SessionAlignConfig::default());
     assert_eq!(e.session_align.min_translation_px, 10.0);
     assert_eq!(e.heldout.tile_px, HeldOutConfig::default().tile_px);
@@ -1482,17 +1592,22 @@ fn internal_lengths_follow_the_pixel_size() {
     )
     .unwrap();
     assert_eq!(
-        (e.motion.dog_sigma_large, e.motion.drift_search),
-        (24.0, 6.4)
+        (
+            e.motion.dog_sigma_large,
+            e.motion.drift_search,
+            e.motion.max_shift
+        ),
+        (24.0, 6.4, 24.0)
     );
-    assert_eq!(e.motion.nonrigid.unwrap().outlier_px, 1.6);
+    let n = e.motion.nonrigid.unwrap();
+    assert_eq!((n.outlier_px, n.max_patch_shift), (1.6, 4.8));
     assert_eq!(
         (
             e.session_align.max_shift,
             e.session_align.dog_sigma_large,
             e.session_align.min_translation_px
         ),
-        (64.0, 24.0, 10.0)
+        (64.0, 24.0, 16.0)
     );
     assert_eq!(e.heldout.tile_px, 205);
 }

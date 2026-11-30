@@ -81,22 +81,45 @@ const BODY_UM = '/scales/cell_body_diameter_um';
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+/** `BINNING_RATIO_TOLERANCE` in `crates/cala/src/params/mod.rs`: 3 %. */
+const BINNING_RATIO_TOLERANCE = 0.03;
+
+/**
+ * The binning a frame `frameWidth` px wide of a sensor `sensorWidth` px wide shows: `n` when the
+ * width ratio is within 3 % of a whole number `n` ≥ 2; null otherwise (a full frame, a crop, a
+ * frame wider than the sensor) and for an unknown (0) width. `derived_binning` in
+ * `crates/cala/src/params/resolve.rs`, the same rule.
+ */
+export function binnedFraction(sensorWidth: number, frameWidth: number): number | null {
+  if (!(frameWidth > 0)) return null;
+  const ratio = sensorWidth / frameWidth;
+  const n = Math.round(ratio);
+  return n >= 2 && Math.abs(ratio / n - 1) <= BINNING_RATIO_TOLERANCE ? n : null;
+}
+
+/**
+ * The binning in force: `optics.binning` when given, else `binnedFraction` of the sensor width
+ * when that is known, else 1. `derived`: it was not given.
+ */
+function binningOf(
+  optics: CalaParams['optics'],
+  frameWidth: number,
+): { value: number; derived: boolean } {
+  if (optics.binning != null) return { value: optics.binning, derived: false };
+  const w = optics.sensor_width_px;
+  return { value: (w != null ? binnedFraction(w, frameWidth) : null) ?? 1, derived: true };
+}
+
 /**
  * µm per frame pixel at the sample: `sensor_pixel_um × binning ÷ magnification`, null when the
- * sensor pixel size or the magnification is unknown. Binning, when not given, is the sensor width
- * over the frame width (rounded, at least 1) when the sensor width is known, else 1. The same
- * expression as `um_per_px` in `crates/cala/src/params/resolve.rs` (a vitest checks the two agree).
+ * sensor pixel size or the magnification is unknown. Binning, when not given, is `binnedFraction`
+ * of the sensor width when that is known, else 1. The same expression as `optics_um_per_px` in
+ * `crates/cala/src/params/resolve.rs` (a vitest checks the two agree).
  */
 export function umPerPx(optics: CalaParams['optics'], frameWidth: number): number | null {
   const { sensor_pixel_um: pixel, magnification: mag } = optics;
   if (pixel == null || mag == null) return null;
-  const binning =
-    optics.binning != null
-      ? optics.binning
-      : optics.sensor_width_px != null && frameWidth > 0
-        ? Math.max(1, Math.round(optics.sensor_width_px / frameWidth))
-        : 1;
-  return (pixel * binning) / mag;
+  return (pixel * binningOf(optics, frameWidth).value) / mag;
 }
 
 /**
@@ -141,6 +164,17 @@ export interface DiameterPlan {
   partialOptics: boolean;
   /** The binning follows the frame width, which is not known yet. */
   binningPending: boolean;
+  /**
+   * How the binning in force was taken from the frame width, for a note beside the µm per pixel
+   * (null: the optics are not known, the binning is given, or the frame width or the sensor width
+   * is not known).
+   */
+  binningNote: string | null;
+  /**
+   * The optics are assumed and the frame width does not fit the assumed microscope's sensor: the
+   * frame looks binned, or is wider than the sensor (null: it fits, or the width is not known).
+   */
+  sensorMismatch: string | null;
   /** The footprint is out of the engine's range (empty: fine). */
   issues: ParamIssue[];
 }
@@ -164,6 +198,10 @@ export function diameterPlan(requested: ParamsLayer, frameWidth: number): Diamet
       o.magnification != null ||
       o.binning != null ||
       o.sensor_width_px != null);
+  const notes = {
+    binningNote: per !== null ? binningNote(o, frameWidth) : null,
+    sensorMismatch: per === null ? sensorMismatch(frameWidth) : null,
+  };
   const issues: ParamIssue[] = [];
   const set = p.scales.cell_diameter_px;
   if (set != null)
@@ -173,6 +211,7 @@ export function diameterPlan(requested: ParamsLayer, frameWidth: number): Diamet
       umPerPx: per,
       um: per !== null ? set * per : null,
       binningPending,
+      ...notes,
       partialOptics,
       issues,
     };
@@ -194,9 +233,32 @@ export function diameterPlan(requested: ParamsLayer, frameWidth: number): Diamet
     umPerPx: scale.umPerPx,
     um,
     binningPending,
+    ...notes,
     partialOptics,
     issues,
   };
+}
+
+/** `DiameterPlan.binningNote` of known optics on frames `frameWidth` px wide. */
+function binningNote(optics: CalaParams['optics'], frameWidth: number): string | null {
+  const sensor = optics.sensor_width_px;
+  if (optics.binning != null || sensor == null || !(frameWidth > 0) || frameWidth === sensor)
+    return null;
+  const b = binningOf(optics, frameWidth).value;
+  return b > 1
+    ? `binning ${b}: the ${frameWidth} px frame is 1/${b} of the ${sensor} px sensor`
+    : `binning 1: the ${frameWidth} px frame is taken as a crop of the ${sensor} px sensor`;
+}
+
+/** `DiameterPlan.sensorMismatch` on frames `frameWidth` px wide. */
+function sensorMismatch(frameWidth: number): string | null {
+  const preset = assumedPreset();
+  const sensor = preset.layer.optics?.sensor_width_px;
+  if (typeof sensor !== 'number' || !(frameWidth > 0)) return null;
+  const binned = binnedFraction(sensor, frameWidth);
+  if (binned === null && frameWidth <= sensor * (1 + BINNING_RATIO_TOLERANCE)) return null;
+  const how = binned !== null ? `is 1/${binned} of` : 'is wider than';
+  return `The ${frameWidth} px frame ${how} the assumed ${preset.label}'s ${sensor} px sensor width, so the µm per pixel may be wrong: pick the microscope.`;
 }
 
 const RING_OUTER = '/discover/ring/outer_um';
