@@ -38,6 +38,11 @@ export function projectSessionId(dir: string): string {
   return slash < 0 ? '.' : dir.slice(slash + 1);
 }
 
+/** A session's name for display: a loose recording (id ".") is named after the picked folder. */
+export function sessionName(id: string, rootName: string): string {
+  return id === '.' ? rootName : id;
+}
+
 export type StageState = 'done' | 'error' | 'cancelled' | 'running' | 'skipped' | 'none';
 
 export interface SessionStatus {
