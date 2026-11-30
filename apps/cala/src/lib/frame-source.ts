@@ -7,7 +7,7 @@
  * Nothing here reads a whole video file. Per file it reads a byte prefix (the
  * AVI header) and the `idx1` region that follows the `movi` list, then parses
  * both with the wasm `AviHeader`; `readFrame` / `readFrames` later slice just
- * the frames asked for out of the owning `File`.
+ * the frames asked for out of the owning file.
  *
  * This module imports nothing from the UI, only the wasm adapter and pure
  * helpers, so a worker can drive it: the frame worker reads sequentially at
@@ -27,6 +27,9 @@ import {
   type MiniscopeMetadata,
 } from './miniscope-meta.ts';
 import { errMsg } from './errors.ts';
+import { reviveFile, type RecordingFile } from './url-file.ts';
+
+export type { RecordingFile } from './url-file.ts';
 
 /** First read of each file. The Miniscope header is a few KB; JUNK padding fits too. */
 export const HEADER_PREFIX_BYTES = 64 * 1024;
@@ -35,7 +38,7 @@ const MAX_HEADER_PREFIX_BYTES = 8 * 1024 * 1024;
 /** Relative frame-rate disagreement (timestamps vs metadata) that earns a warning. */
 const FPS_MISMATCH_TOLERANCE = 0.05;
 /**
- * Most frames fetched with one `File.slice`. The span is copied into wasm
+ * Most frames fetched with one `slice`. The span is copied into wasm
  * memory to decode, so this bounds peak memory to about twice the span
  * (64 x 600x600 frames = 23 MB).
  */
@@ -51,26 +54,30 @@ const MAX_PREFETCH_BYTES = 64 * 1048576;
 export type FramePixels = Uint8Array | Uint16Array;
 
 /**
- * A selected file with its path inside the picked or dropped folder. The path
- * travels as data (not as a `webkitRelativePath` property, which structured
+ * A selected file (a local `File` or a hosted `UrlFile`) with its path inside
+ * the picked or dropped folder. The path travels as data (not as a `webkitRelativePath` property, which structured
  * clone drops when the files are posted to a worker).
  */
 export interface FolderEntry {
-  file: File;
+  file: RecordingFile;
   /** Path relative to the selection root, `/`-separated; a bare name for loose files. */
   relPath: string;
 }
 
 /**
- * Entries whose File objects carry the name from `relPath`. Browsers keep a
- * File intact through postMessage, but some runtimes (Node 22's
+ * Entries as a worker can read them: a structured-cloned `UrlFile` is revived
+ * (`reviveFile`), and every file carries the name from `relPath`. Browsers
+ * keep a File intact through postMessage, but some runtimes (Node 22's
  * structuredClone) hand back a nameless Blob; the name in the entry is the
  * authority, and wrapping the Blob in a File is lazy (no bytes are copied).
  */
 function withNames(entries: FolderEntry[]): FolderEntry[] {
   return entries.map(({ file, relPath }) => {
     const name = relPath.slice(relPath.lastIndexOf('/') + 1);
-    return { file: file.name === name ? file : new File([file], name), relPath };
+    const f = reviveFile(file);
+    if (f.name === name) return { file: f, relPath };
+    if (f instanceof Blob) return { file: new File([f], name), relPath };
+    throw new Error(`${relPath}: the file is named ${f.name}.`);
   });
 }
 
@@ -164,16 +171,16 @@ export function sessionOfFrame(info: Pick<FrameSourceInfo, 'sessions'>, frame: n
 /** The files of the chosen video series, plus the sidecars next to it. */
 interface Group {
   dir: string;
-  avis: { file: File; index: number }[];
+  avis: { file: RecordingFile; index: number }[];
   /** Gaps or duplicate numbers among the numbered names. */
   numberingWarnings: string[];
   /** Files that might be metaData.json / timeStamps.csv (picked after the folder is chosen). */
-  sidecars: File[];
+  sidecars: RecordingFile[];
 }
 
 interface OpenedAvi {
   name: string;
-  file: File;
+  file: RecordingFile;
   header: AviHeader;
   start: number; // global index of this file's first frame
 }
@@ -194,7 +201,11 @@ const NEURAL_PREFIX = /^(?:neural|miniscope|ms)[_-]/i;
  * single prefixed copy (preferring a neural/miniscope prefix over, say,
  * behavior_). Ambiguous prefixed copies are ignored rather than guessed.
  */
-function pickSidecar(files: File[], pattern: RegExp, exactName: RegExp): File | undefined {
+function pickSidecar(
+  files: RecordingFile[],
+  pattern: RegExp,
+  exactName: RegExp,
+): RecordingFile | undefined {
   const exact = files.find((f) => exactName.test(f.name));
   if (exact) return exact;
   const prefixed = files.filter((f) => pattern.test(f.name));
@@ -205,8 +216,8 @@ function pickSidecar(files: File[], pattern: RegExp, exactName: RegExp): File | 
 
 function groupFiles(entries: FolderEntry[]): {
   group: Group;
-  metaData?: File;
-  timeStamps?: File;
+  metaData?: RecordingFile;
+  timeStamps?: RecordingFile;
   ignored: string[];
 } {
   // The video series: the clear choice, else the best-ranked one (the app asks
@@ -215,7 +226,7 @@ function groupFiles(entries: FolderEntry[]): {
   const { chosen, candidates } = chooseSeries(detectSeries(entries));
   const series = chosen ?? candidates[0];
   let dir: string;
-  let avis: { file: File; index: number }[];
+  let avis: { file: RecordingFile; index: number }[];
   let warnings: string[];
   if (series) {
     dir = series.dir;
@@ -238,7 +249,7 @@ function groupFiles(entries: FolderEntry[]): {
   const group: Group = { dir, avis, numberingWarnings: warnings, sidecars };
   const metaData = pickSidecar(sidecars, METADATA_NAME, /^metadata\.json$/i);
   const timeStamps = pickSidecar(sidecars, TIMESTAMPS_NAME, /^timestamps\.csv$/i);
-  const used = new Set<File>(avis.map((a) => a.file));
+  const used = new Set<RecordingFile>(avis.map((a) => a.file));
   const ignored = entries
     .filter((e) => !used.has(e.file) && e.file !== metaData && e.file !== timeStamps)
     .map((e) => e.relPath);
@@ -250,7 +261,10 @@ function groupFiles(entries: FolderEntry[]): {
  * for these entries (the same choice of folder and file). Throws
  * `NO_VIDEO_MESSAGE` when there is no video.
  */
-export function recordingSidecars(entries: FolderEntry[]): { metaData?: File; timeStamps?: File } {
+export function recordingSidecars(entries: FolderEntry[]): {
+  metaData?: RecordingFile;
+  timeStamps?: RecordingFile;
+} {
   const { metaData, timeStamps } = groupFiles(withNames(entries));
   return { metaData, timeStamps };
 }
@@ -282,12 +296,12 @@ export async function mapLimit<T, R>(
   return out;
 }
 
-async function readBytes(file: File, start: number, end: number): Promise<Uint8Array> {
+async function readBytes(file: RecordingFile, start: number, end: number): Promise<Uint8Array> {
   return new Uint8Array(await file.slice(start, end).arrayBuffer());
 }
 
 /** Parse one AVI file from a prefix and its idx1 region, never reading it whole. */
-async function openAvi(file: File): Promise<AviHeader> {
+async function openAvi(file: RecordingFile): Promise<AviHeader> {
   let prefix = await readBytes(file, 0, Math.min(file.size, HEADER_PREFIX_BYTES));
   let layout: Float64Array;
   for (;;) {
@@ -368,12 +382,12 @@ async function openAvi(file: File): Promise<AviHeader> {
   }
 }
 
-function withFile(file: File, err: unknown): Error {
+function withFile(file: RecordingFile, err: unknown): Error {
   const msg = errMsg(err);
   return new Error(`${file.name}: ${msg}`);
 }
 
-async function readText(file: File | undefined): Promise<string | null> {
+async function readText(file: RecordingFile | undefined): Promise<string | null> {
   if (!file) return null;
   try {
     return await file.text();
@@ -384,7 +398,7 @@ async function readText(file: File | undefined): Promise<string | null> {
 
 /** One recording's files opened: the headers of its non-empty videos, in order, and its info. */
 interface OpenedRecording {
-  opened: { file: File; header: AviHeader }[];
+  opened: { file: RecordingFile; header: AviHeader }[];
   info: FrameSourceInfo;
 }
 
@@ -711,7 +725,7 @@ export class FrameSource {
    * 16-bit video, little-endian host assumed), rows in stored order with
    * padding removed. Pass `out` (right length and type) to reuse a buffer.
    *
-   * Frames contiguous in a file are fetched with a single `File.slice`
+   * Frames contiguous in a file are fetched with a single `slice`
    * (at most `MAX_FRAMES_PER_READ` per slice), split across file boundaries,
    * and decoded by wasm straight into `out`, with no allocation per frame.
    * idx1 gaps fall back to shorter slices.

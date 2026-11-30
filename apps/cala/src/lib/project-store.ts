@@ -454,8 +454,9 @@ export function createProjectStore(deps: ProjectDeps) {
     return projectKey(
       o.live ? `${o.rootName}@${o.live}` : o.rootName,
       rows().map((r) => {
-        const f = (r.candidate.series.files[0]?.entry as { file?: File } | undefined)?.file;
-        return f ? `${r.planned.stream}:${f.size}:${f.lastModified}` : r.planned.stream;
+        const f = r.candidate.series.files[0]?.entry.file;
+        if (!f) return r.planned.stream;
+        return `${r.planned.stream}:${f.size}:${f instanceof File ? f.lastModified : 0}`;
       }),
     );
   };

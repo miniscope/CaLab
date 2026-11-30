@@ -77,6 +77,7 @@ export function fileInEntries(
   const want = `${rootName}/${PROJECT_DIR}/${path}`;
   const e = entries.find((x) => x.relPath === want);
   if (!e) throw new Error(`${path} is not among the files picked; pick the animal folder again.`);
+  if (!(e.file instanceof File)) throw new Error(`${path} is not a local file.`);
   return e.file;
 }
 

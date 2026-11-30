@@ -57,6 +57,7 @@ import { detailTabs, SideColumn } from './components/SideTabs.tsx';
 import { createQcTableState } from './components/QcTable.tsx';
 import { createSideTab, showPickedCell } from './lib/side-tab.ts';
 import { OpenFolder } from './components/OpenFolder.tsx';
+import { configuredExampleUrl } from './lib/example-recording.ts';
 import { RunPanel } from './components/RunPanel.tsx';
 import { ExportMenu } from './components/ExportMenu.tsx';
 import { createLiveResult } from './lib/live-export.ts';
@@ -1794,6 +1795,7 @@ const App: Component = () => {
               <>
                 <OpenFolder
                   onProject={(o) => void openProject(o)}
+                  exampleUrl={configuredExampleUrl()}
                   onAnimals={(handles) =>
                     void (async () => {
                       for (const h of handles)

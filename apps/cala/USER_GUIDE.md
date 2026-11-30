@@ -54,6 +54,13 @@ A **Miniscope recording folder**: a numbered series of `.avi` files, plus the si
   Chrome and Edge the picker asks permission to "view files" in the folder (read-only).
   Firefox and Safari show their own upload-worded confirmation, which is misleading:
   nothing is uploaded.
+- **No recording at hand?** Where the start page shows **Open the example recording**,
+  it opens a real UCLA Miniscope V4 recording of mouse hippocampal CA1 (CC0, from
+  [Dataverse](https://doi.org/10.25346/S6SGHPCZ)) straight from the web: nothing is
+  downloaded first, and frames are fetched as the run reads them. It runs like a folder
+  of your own, except that results download as zips (there is no folder to write to).
+  It streams about 7 MB per second of recording, more at Max speed, so use a fast
+  connection.
 - The start page also has an optional live-source field (a WebSocket address, see the
   README). Leave it empty to work from files.
 

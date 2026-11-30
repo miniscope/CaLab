@@ -10,6 +10,8 @@
  * - VITE_SUPABASE_* are blanked so a developer's local .env never points the
  *   suite at a real Supabase project (process env wins over .env in Vite and
  *   in combine-dist). That is the configuration CI and forks build in.
+ * - VITE_CALA_EXAMPLE_URL points cala's example recording at the local Range
+ *   server that cala-example.spec.ts starts.
  *
  * Usage: npm run build:e2e   (needs crates/solver/pkg; the npm script runs
  * ensure-wasm first)
@@ -28,6 +30,7 @@ const env = {
   VITE_DONATION_SUPABASE_ANON_KEY: '',
   VITE_DONATION_DANDISET: '',
   VITE_DONATION_DANDI_INSTANCE: '',
+  VITE_CALA_EXAMPLE_URL: 'http://127.0.0.1:4179/example/',
   VITE_APP_VERSION: process.env.VITE_APP_VERSION ?? 'e2e',
 };
 

@@ -9,6 +9,7 @@
  * or the user has to pick. Pure functions on names; nothing reads a file.
  */
 import { naturalCompare } from './natural-sort.ts';
+import type { RecordingFile } from './url-file.ts';
 
 /** `<prefix><number>.avi`: any non-digit prefix, the trailing digit run is the number. */
 const NUMBERED_AVI = /^(\D*)(\d+)\.(avi)$/i;
@@ -20,7 +21,7 @@ const MINISCOPE_DIR = /miniscope/i;
 
 /** A selected file with its path, structurally the same as `FolderEntry`. */
 export interface NamedEntry {
-  file: File;
+  file: RecordingFile;
   relPath: string;
 }
 

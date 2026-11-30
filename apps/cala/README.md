@@ -17,8 +17,9 @@ What is here:
   folder it finds the numbered `.avi` series (`0.avi` or `msCam0.avi`, optionally
   zero-padded; `src/lib/video-series.ts` groups, ranks and sorts them), parses each header from a 64 KB prefix and
   the `idx1` region with the wasm `AviHeader` (`crates/cala/src/avi.rs`), and
-  exposes `readFrame(globalIndex)` using `File.slice`; a whole video is never
-  loaded. The frame rate comes from `timeStamps.csv`, else `metaData.json`,
+  exposes `readFrame(globalIndex)` using `slice` on each file; a whole video is never
+  loaded. A file is a local `File` or a hosted `UrlFile` (`src/lib/url-file.ts`),
+  whose byte ranges `src/lib/range-reader.ts` fetches with HTTP `Range` requests. The frame rate comes from `timeStamps.csv`, else `metaData.json`,
   never from the AVI header (real 20 fps files declare 60).
 - `src/lib/cala-wasm.ts`: the only importer of `crates/cala/pkg/`.
 - `src/workers/frame-worker.ts` + `src/lib/frame-client.ts`: the worker that
@@ -69,6 +70,50 @@ What is here:
   headless on the first frames (`StageChain`, no flat field)
   (`--motion N`, `--motion-only`) and prints shift and flicker statistics and
   throughput (`--flicker-mode 0` turns the flicker stage off, for timing it).
+
+## The example recording
+
+The start page's **Open the example recording** opens a Miniscope folder served
+over HTTP, so people can try cala without data of their own. It is shown only
+when the build sets `VITE_CALA_EXAMPLE_URL` to the folder's base URL.
+
+- The folder holds the AVIs, a `metaData.json` (for its frame rate) and a
+  `manifest.json` listing each file's path and size in bytes
+  (`src/lib/example-recording.ts`). The files open as `UrlFile`s and run like a
+  picked folder: random access, look-back, Final settle and Extract read byte
+  ranges on demand. There is no folder handle, so runs download as zips.
+- The host must answer `Range: bytes=a-b` with `206` and allow it over CORS:
+  `Access-Control-Allow-Origin` for the app's origin, methods `GET, HEAD,
+OPTIONS`, `Access-Control-Allow-Headers: Range`. Any static bucket or server
+  that does this works (Cloudflare R2, S3, nginx). `src/lib/range-reader.ts`
+  reads small requests ahead to 1 MB blocks, starts the next range when reading
+  sequentially, retries network errors and 5xx twice, and names the file on a
+  `416` (the hosted file is shorter than listed) or a host that ignores `Range`.
+- Prepare a folder from a recording (the raw folder is only read):
+
+  ```sh
+  node apps/cala/scripts/example-manifest.mjs <raw-folder> <out-folder> --files 6 --fps 20 --name UCLA_V4_CA1_example
+  ```
+
+  `--files N` takes the first N numbered AVIs (all by default); `--fps` writes
+  the `metaData.json`. Upload the printed AVIs and `<out-folder>`'s files into
+  one directory of the host.
+
+- Try it locally: serve the raw folder and the prepared files together
+  (later folders shadow earlier ones; each needs the same subfolder name as the
+  URL path), then start the dev server pointed at it:
+
+  ```sh
+  node apps/cala/scripts/range-server.mjs <dir-with-raw-as-v4> <dir-with-out-as-v4> --port 8791
+  VITE_CALA_EXAMPLE_URL=http://127.0.0.1:8791/v4/ npm run dev cala
+  ```
+
+- Traffic: a 600 × 600 8-bit recording is about 7 MB per second of recording
+  at real time; Discover at Max and the look-back re-reads fetch more. A full
+  run of the 20-minute V4 recording (24 files, 8.0 GB) reads at least 8 GB; the
+  first 6 files (5 minutes, 2.2 GB) about a quarter of that.
+- The e2e test `e2e/cala-example.spec.ts` serves synthetic AVIs with
+  `range-server.mjs` and runs the example through Discover.
 
 ## Sensor flat field (on by default)
 
