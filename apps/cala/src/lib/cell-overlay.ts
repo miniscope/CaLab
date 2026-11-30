@@ -307,3 +307,24 @@ function drawGlow(g: CellGeometry, style: OverlayStyle, rgba: Uint8ClampedArray)
     }
   }
 }
+
+/**
+ * Draw the outline of a cell that left the library over the overlay: every other outline pixel
+ * (a dotted line, so it cannot be read as a cell that is there), at opacity `alpha` (0..1).
+ */
+export function drawDeparted(
+  rgba: Uint8ClampedArray,
+  contour: Uint32Array,
+  color: Rgb,
+  alpha: number,
+): void {
+  const a = Math.round(255 * Math.min(1, Math.max(0, alpha)));
+  for (let k = 0; k < contour.length; k += 2) {
+    const o = contour[k] * 4;
+    if (o + 3 >= rgba.length) continue;
+    rgba[o] = color[0];
+    rgba[o + 1] = color[1];
+    rgba[o + 2] = color[2];
+    rgba[o + 3] = a;
+  }
+}

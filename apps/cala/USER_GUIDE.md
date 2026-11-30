@@ -171,7 +171,12 @@ inside Discover.
 
 - **View** (toolbar): **Raw**, **Preprocessed** (hot pixels, flicker, glow and lines
   removed), **Motion-corrected**, **Bg removed** (motion-corrected with the background
-  floor removed, the default) and **Residual**. The residual is the background-removed
+  floor removed), **Max so far** (the default) and **Residual**. Max so far is the
+  brightest each pixel has been in Bg removed since the run started, so every cell that
+  has fired stays lit: with the footprints drawn over it, light that no footprint covers
+  is activity no cell has claimed yet. It is built from the frames shown (one per batch,
+  two averaged), skips frames that motion correction flagged, and is a display only: the
+  export's `fov_max` is built from every frame. The residual is the background-removed
   frame minus every footprint times its trace: light that no cell explains yet. It is
   computed only while you look at it, from the next batch of a running pass once the
   model has cells.
@@ -182,7 +187,7 @@ inside Discover.
   frames. Nothing else changes it.
 - **Overlay legend** (a chip in the image's top left: the colour mode's marks and
   name). Click it to open the card: **Off**, **Contours** (the outline at 35% of each
-  cell's peak, the default), **Footprints** (each footprint over its full extent,
+  cell's peak, the default over a frame), **Footprints** (the default over Max so far: each footprint over its full extent,
   opacity = value over its own peak, no threshold; with Live activity, lit by the light
   its cell adds, so a quiet cell is not drawn) or **Both**. **Colour by** picks
   the colouring (when found, slow-loop status, QC pass/fail, peak SNR, trace fidelity,
@@ -193,10 +198,12 @@ inside Discover.
   the **Bg removed** view, whatever view is shown (so a flash looks the same in every view,
   a dim cell looks dim, a bright one bright, and a cell whose transients shrink gets dimmer;
   Refit or a typed range on Bg removed changes it). It then fades and updates twice a second. Until you pick a colouring
-  yourself, Live activity is the colouring while Discover runs and QC pass/fail otherwise;
+  yourself, Live activity is the colouring while Discover runs (over Max so far: when found, since Live activity would hide the quiet cells) and QC pass/fail otherwise;
   your pick is remembered in this browser. **Rainbow by ID**,
   **Neon** (glowing outlines) and **Candy** give every cell its own colour; these three
   are hidden while Fun touches are off. They change only the overlay colours.
+  A cell that left the library (deleted, or merged into another) keeps a dotted orange
+  outline for 300 frames, and the legend counts the run's removed and merged cells.
   **Residual heat map** lays the per-block residual (noise units, log scale) over the
   image. Click the chip again to fold the card. On a narrow image (a phone-wide
   window) the card starts folded so it does not cover the cells.

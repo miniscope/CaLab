@@ -29,7 +29,8 @@ const MOTION_FLAG_ANOMALOUS = 2;
 const MOTION_FLAG_HELD = 4;
 const MOTION_FLAG_BRIGHTNESS_OUTLIER = 16;
 const MOTION_FLAG_LOW_QUALITY = 32;
-const FLAGGED =
+/** Motion-correction flags that mark a frame as not to be trusted. */
+export const MOTION_FLAGGED =
   MOTION_FLAG_ANOMALOUS |
   MOTION_FLAG_HELD |
   MOTION_FLAG_BRIGHTNESS_OUTLIER |
@@ -639,7 +640,7 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
   function batch(b: HistoryBatch, rate: number, fastMs: number, lagFrames: number | null): void {
     const f = b.flags;
     const flagged = new Float32Array(b.count);
-    for (let i = 0; i < b.count; i++) flagged[i] = f[i] & FLAGGED ? 100 : 0;
+    for (let i = 0; i < b.count; i++) flagged[i] = f[i] & MOTION_FLAGGED ? 100 : 0;
     history.pushFrames('shift_dy', b.start, b.dy, fps);
     history.pushFrames('shift_dx', b.start, b.dx, fps);
     history.pushFrames('motion_quality', b.start, b.quality, fps);

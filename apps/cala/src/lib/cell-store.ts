@@ -9,7 +9,7 @@
  * (`onBatch`), the slow worker's libraries and status arrive directly from it
  * (`onSlowMessage`). Both carry the pipeline session; stale ones are dropped.
  */
-import { createSignal } from 'solid-js';
+import { createSignal, untrack } from 'solid-js';
 import type { LibraryView, SeedReport, SlowStatus, SlowToMain } from '../workers/slow-types.ts';
 import { buildGeometry, type CellGeometry } from './cell-overlay.ts';
 import type { CellsBatch } from './fast-loop.ts';
@@ -168,6 +168,15 @@ export class CellMetrics {
 /** Frames a new cell stays highlighted. */
 export const NEW_CELL_FRAMES = 300;
 
+/** A cell that left the library (deleted, or merged into another): its last outline, and when. */
+export interface DepartedCell {
+  id: number;
+  /** Stream frame of the library that no longer held it. */
+  frame: number;
+  /** Outline pixels of its last footprint (`CellShape.contour`). */
+  contour: Uint32Array;
+}
+
 export function createCellStore(
   history = new TraceHistory(),
   footprints = new FootprintHistory(),
@@ -205,6 +214,8 @@ export function createCellStore(
   /** Newest published library as `TraceLibrary.toBytes()` (Extract solves with it). */
   let latestBytes: Uint8Array | null = null;
   let convHistory = new ConvergenceHistory();
+  /** Cells that left the library in the last `NEW_CELL_FRAMES` frames, oldest first. */
+  let departed: DepartedCell[] = [];
   let editRates = new EditRates();
   let firstSeen = new Map<number, number>();
   let events: LibraryEvent[] = [];
@@ -238,6 +249,7 @@ export function createCellStore(
     setConvergence(convergenceStatus([]));
     slowBatchMs = [];
     slowStepMs = [];
+    departed = [];
     setLibrary(null);
     setGeometry(null);
     setStatus(null);
@@ -253,6 +265,7 @@ export function createCellStore(
   function onLibrary(view: LibraryView, bytes?: Uint8Array): void {
     if (bytes) latestBytes = bytes;
     const prev = library();
+    const prevGeometry = geometry();
     const prevIds = new Set(prev ? prev.ids : []);
     let added = 0;
     for (const id of view.ids) {
@@ -267,6 +280,13 @@ export function createCellStore(
       added,
       removed: prevIds.size,
     });
+    const now = frame();
+    departed = departed.filter((d) => now - d.frame < NEW_CELL_FRAMES);
+    if (prevGeometry && prevIds.size > 0) {
+      for (const sh of prevGeometry.shapes) {
+        if (prevIds.has(sh.id)) departed.push({ id: sh.id, frame: now, contour: sh.contour });
+      }
+    }
     // Footprint snapshots: only cells whose footprint changed get a new one.
     footprints.retain(view.ids, selected());
     footprints.record(view);
@@ -477,6 +497,15 @@ export function createCellStore(
     select: (id: number | null) => setSelected(id),
     age,
     firstSeen: (id: number) => firstSeen.get(id),
+    /**
+     * Cells that left the library within the last `NEW_CELL_FRAMES` frames (tracks `library()`;
+     * read `frame()` for their age).
+     */
+    departed: (): readonly DepartedCell[] => {
+      library();
+      const now = untrack(frame);
+      return departed.filter((d) => now - d.frame < NEW_CELL_FRAMES);
+    },
     history: () => history,
     /** Per-cell footprint snapshots (changes with `library()`). */
     footprints: () => footprints,
