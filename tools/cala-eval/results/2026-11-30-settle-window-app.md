@@ -5,6 +5,11 @@ Question: with the three known gaps of #636 closed (projection, visit credit, ti
 
 ## Verdict
 
+**After the rebase onto main (part 4): the window engine is 1.71–1.74× faster than the frame engine on the
+workshop recording** (82 and 81 s against 140 s), with the budget as its own param
+(`settle.on_factors.window_refines`, default 1) and the same 2,436 visits as part 3. Main's frame engine is
+byte-identical in `qc_eval`.
+
 **Yes on speed, after part 3: the window engine is 1.5× faster than the frame engine on the workshop recording**
 (215 and 217 against 140 and 145 settle fps, headed Chrome, ABAB) **and 2.4× faster on the motion sim. Agreement with
 the frame engine is unchanged and still below frame against frame** (median footprint cosine 0.964–0.966 against
@@ -253,11 +258,48 @@ region that is a chain of visits one after another (58 of the 127 s with one slo
 
 - **The visit count is below what was validated.** 0.14–0.165 visits per frame is under the range that
   `2026-11-25-settle-visits-and-pool.md` found to leave cells and footprints unchanged (0.4 was its low end, for the
-  frame engine's tile mix). Neither arm was scored against truth here; `SETTLE.windowSweeps` is the knob if more is
-  needed, and it is not yet in the run record (`handed` and `unpaid` are).
+  frame engine's tile mix). Neither arm was scored against truth here; part 4 makes the budget a param
+  (`settle.on_factors.window_refines`) and puts it in the run record.
 - `observeWindow` was not overlapped with the visits. The slow worker both observes and hands out, so while it
   observes a window no visit goes out, whatever is due; overlapping would gain one round of visits per window. The
   window's sums would have to be built off the slow worker (on the look-back worker that solves it) to free those
   22 s.
 - No run with the pipelining off, and no `qc_eval` arm for the older library.
 - The repeatable path (`Settle.bar`) makes the same sweeps in rounds; it is covered by the fakes only.
+
+## Part 4: rebased onto main, the window budget as a param (commit 1d1fe080)
+
+Rebased onto `main` 479c5a40, which brings the visit speed-ups (#649, #654, #665), µm params v6 (#646) and the fps
+override (#659). The window engine's budget becomes `settle.on_factors.window_refines`: refining visits per tile per
+window (default 1). The resolved params give the sweeps per window (`window_refines` × `REFINE_EVERY_VISITS` = 2 at
+the default). The visit rate no longer caps the window engine; it is the frame engine's budget only. At the default
+the visits are those of part 3: the rate cap never bound there. Each RULE3 `qc_eval` run with `window-sweeps2`
+made 2 sweeps per window with credit left over.
+
+### Identity (`qc_eval`, `v3_motion_s5` cut to 2,400 frames, `--motion`, seed 1)
+
+- `b16-full` built from `main` 479c5a40, #636 934211e7 and this branch 1d1fe080: all 33 output files identical after
+  `cmp_runs.py`'s wall-time mask; `run.log` differs only in timings and the `settle engine: frame` line.
+- `window-crop`, #636 against this branch: identical; 4 of 4 windows by projection.
+
+### Workshop recording, headed Chrome (runs `s-ws-*`, wasm 4bf9cf10)
+
+Max, `memory-measure.mjs --single --headed --lookback --settle-engine frame|window`, vite 5361, one heavy slot then
+UI.lock. The machine was shared: 12–16 `qc_eval` processes of other agents ran throughout (load 7–11).
+
+| run        | settle s | settle fps | visits | visit ms | GB to visits | cells after the settle |
+| ---------- | -------: | ---------: | -----: | -------: | -----------: | ---------------------: |
+| `frame` 1  |    140.2 |      126.9 |  7,131 |     15.8 |         42.8 |                    778 |
+| `window` 1 |     82.2 |      211.6 |  2,436 |     28.3 |         18.0 |                    831 |
+| `window` 2 |     80.8 |      215.3 |  2,436 |     27.8 |         18.2 |                    821 |
+
+- **The speed-up holds on top of the visit speed-ups: 1.71–1.74×** (part 3: 1.49–1.55×). Settle wall times are
+  close to part 3's (frame 128 and 123 s, window 81 and 80 s) on a busier machine. Visits cost less in both
+  engines: frame 21.6 → 15.8 ms, window 33.5 → 28 ms.
+- The window engine made exactly part 3's 2,436 visits: 58 sweeps over 29 windows, all of them by projection.
+- `window` 1 shows a fault in the counter, not in the visits. Visits handed out by the runner as a result arrived
+  were not counted in `final_settle.visits.handed` (206 of 2,436), though they were the sweeps' own (the
+  `?debug` job count is 2,436). The fix (`settleDispatch` routes to the window's hand-out) is in 1d1fe080, and
+  `window` 2 counts 2,436. Its wasm is unchanged; the fix is TypeScript only.
+- The two arms' Discovers differ (778 against 831 cells after the settle; look-back pushed 9,097 against 20,855
+  frames). Max runs are not repeatable, so the cell counts are not a comparison of the engines.
