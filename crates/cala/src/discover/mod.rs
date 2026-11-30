@@ -598,7 +598,7 @@ impl SlowLoop {
             flattener,
             filter: LocalFilter::new(sigma),
             detect: LocalFilter::new(scales::detect_sigma_px(cfg.cell_diameter_px)),
-            smooth: LocalFilter::new(scales::smooth_sigma_px(cfg.cell_diameter_px)),
+            smooth: LocalFilter::new(scales::smooth_sigma_px(cfg.smooth_sigma_px)),
             psf: LocalFilter::new(cfg.psf_sigma_px),
             basin_diag: (0, 0),
             support_tmp: None,

@@ -38,8 +38,8 @@ export function resolvedParams(layer: ParamsLayer, fps = 20, width = 64, height 
 
 /**
  * The engine's own configuration (`params::loose::engine_params`) at a cell diameter of `d` px:
- * look-back, the cluster replay and the merge guard off, and the slow loop's ring and tile
- * margin at 12 / 20 px and 24 px whatever `d` (the defaults follow the diameter).
+ * look-back, the cluster replay and the merge guard off. The slow loop's ring and tile margin are
+ * the defaults, 12 / 20 px and 24 px at the assumed microscope whatever `d`.
  */
 export function engineLayer(d: number): ParamsLayer {
   return {
@@ -48,8 +48,6 @@ export function engineLayer(d: number): ParamsLayer {
     discover: {
       cluster: { update: 'off' },
       merge: { guard_min_sep_d: null },
-      ring: { inner_per_d: 12 / d, outer_per_d: 20 / d },
-      margin_px: 24,
     },
   };
 }

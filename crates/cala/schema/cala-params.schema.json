@@ -15,14 +15,15 @@
     "scales": {
       "$ref": "#/$defs/Scales",
       "title": "Scales",
-      "description": "Spatial scales: the footprint diameter and the sizes that follow it.",
+      "description": "Spatial scales: the footprint diameter, which sets the detection scales, and the background and smoothing lengths, which do not follow it.",
       "default": {
         "cell_body_diameter_um": 10.0,
         "footprint_spread": 1.6,
         "cell_diameter_px": null,
         "psf_sigma_px": 1.5,
-        "flatten_sigma_per_d": 2.0,
-        "flatten_sigma_px": null
+        "flatten_sigma_um": 32.0,
+        "flatten_sigma_px": null,
+        "smooth_sigma_um": 1.6
       }
     },
     "time": {
@@ -143,8 +144,8 @@
           "neighbours": false
         },
         "ring": {
-          "inner_per_d": 1.2,
-          "outer_per_d": 2.0
+          "inner_um": 19.2,
+          "outer_um": 32.0
         },
         "tile_px": 64,
         "margin_px": null,
@@ -351,7 +352,7 @@
           "type": ["number", "null"],
           "format": "double",
           "title": "Footprint diameter in pixels",
-          "description": "The footprint diameter in pixels, set directly. When set it overrides the diameter from the cell body, the spread and the optics. Flattening, detection and every cell-scale radius follow the resolved diameter. `null`: the cell body diameter × the spread ÷ µm per pixel, of the optics when they are known, else of the assumed microscope (Miniscope V4, `x-assumed-preset`).",
+          "description": "The footprint diameter in pixels, set directly. When set it overrides the diameter from the cell body, the spread and the optics. Detection and every cell-scale radius follow the resolved diameter. `null`: the cell body diameter × the spread ÷ µm per pixel, of the optics when they are known, else of the assumed microscope (Miniscope V4, `x-assumed-preset`).",
           "minimum": 4.0,
           "maximum": 64.0,
           "default": null,
@@ -375,35 +376,48 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "flatten_sigma_per_d": {
+        "flatten_sigma_um": {
           "type": "number",
           "format": "double",
-          "title": "Flatten σ per diameter",
-          "description": "σ of the flattening low-pass, in cell diameters.",
-          "minimum": 0.5,
-          "maximum": 8.0,
-          "default": 2.0,
-          "x-unit": "d",
-          "x-level": "internal",
+          "title": "Flatten σ",
+          "description": "σ of the flattening low-pass at the sample: the length beyond which light counts as background. It does not follow the cell diameter.",
+          "minimum": 1.0,
+          "maximum": 500.0,
+          "default": 32.0,
+          "x-unit": "um",
+          "x-level": "advanced",
           "x-scope": "run",
           "x-affects": "results"
         },
         "flatten_sigma_px": {
           "type": ["number", "null"],
           "format": "double",
-          "title": "Flatten σ",
-          "description": "σ of the flattening low-pass in pixels; overrides the rule above. `null`: `flatten_sigma_per_d` × the cell diameter.",
+          "title": "Flatten σ in pixels",
+          "description": "σ of the flattening low-pass in pixels; overrides the length above. `null`: `flatten_sigma_um` through the optics.",
           "minimum": 1.0,
           "maximum": 256.0,
           "default": null,
           "x-unit": "px",
           "x-level": "internal",
-          "x-derived": "scales.flatten_sigma_per_d × scales.cell_diameter_px",
+          "x-derived": "scales.flatten_sigma_um ÷ optics µm per pixel",
+          "x-scope": "run",
+          "x-affects": "results"
+        },
+        "smooth_sigma_um": {
+          "type": "number",
+          "format": "double",
+          "title": "Footprint smoothing σ",
+          "description": "σ of the blur a footprint estimated from few frames gets before it is published, at the sample: the scale of the optics, so the blur removes pixel noise and keeps the footprint's shape. It does not follow the cell diameter.",
+          "minimum": 0.1,
+          "maximum": 20.0,
+          "default": 1.6,
+          "x-unit": "um",
+          "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
         }
       },
-      "description": "Spatial scales. Every cell-scale pixel size in the engine follows the footprint diameter: the cell body diameter × the footprint spread, in pixels."
+      "description": "Spatial scales. The detection scales of the engine (detection blur, seed disk, same-spot radius, zone guard) follow the footprint diameter: the cell body diameter × the footprint spread, in pixels. The lengths that set a footprint's zero level and shape (the flattener σ, the background ring, the footprint smoothing) are lengths at the sample of their own, resolved through the same optics."
     },
     "Time": {
       "type": "object",
@@ -1178,8 +1192,8 @@
           "title": "Background ring",
           "description": "The local background ring of each footprint.",
           "default": {
-            "inner_per_d": 1.2,
-            "outer_per_d": 2.0
+            "inner_um": 19.2,
+            "outer_um": 32.0
           }
         },
         "tile_px": {
@@ -1200,12 +1214,12 @@
           "format": "uint32",
           "minimum": 0,
           "title": "Tile margin",
-          "description": "Margin stored around each tile. `null`: derived from the cell diameter.",
+          "description": "Margin stored around each tile; it must cover the background ring's outer radius. `null`: derived from that radius.",
           "maximum": 512,
           "default": null,
           "x-unit": "px",
           "x-level": "internal",
-          "x-derived": "max(24, ceil(2.4 × cell diameter in px))",
+          "x-derived": "max(24, ceil(1.2 × ring outer radius in px))",
           "x-scope": "run",
           "x-affects": "results"
         },
@@ -1553,34 +1567,34 @@
     "Ring": {
       "type": "object",
       "properties": {
-        "inner_per_d": {
+        "inner_um": {
           "type": "number",
           "format": "double",
           "title": "Ring inner radius",
-          "description": "Inner radius of the ring, in cell diameters.",
-          "minimum": 0.1,
-          "maximum": 10.0,
-          "default": 1.2,
-          "x-unit": "d",
-          "x-level": "internal",
+          "description": "Inner radius of the ring. A footprint whose support reaches past it gets its ring just outside the support.",
+          "minimum": 1.0,
+          "maximum": 500.0,
+          "default": 19.2,
+          "x-unit": "um",
+          "x-level": "advanced",
           "x-scope": "run",
           "x-affects": "results"
         },
-        "outer_per_d": {
+        "outer_um": {
           "type": "number",
           "format": "double",
           "title": "Ring outer radius",
-          "description": "Outer radius of the ring, in cell diameters.",
-          "minimum": 0.2,
-          "maximum": 20.0,
-          "default": 2.0,
-          "x-unit": "d",
-          "x-level": "internal",
+          "description": "Outer radius of the ring.",
+          "minimum": 2.0,
+          "maximum": 1000.0,
+          "default": 32.0,
+          "x-unit": "um",
+          "x-level": "advanced",
           "x-scope": "run",
           "x-affects": "results"
         }
       },
-      "description": "The local background ring of each footprint."
+      "description": "The local background ring of each footprint: its light is the level a footprint is measured above. The radii are lengths at the sample and do not follow the cell diameter."
     },
     "Visit": {
       "type": "object",
@@ -2242,5 +2256,5 @@
       "description": "The preset curves of Curve mode."
     }
   },
-  "x-params-version": 3
+  "x-params-version": 4
 }

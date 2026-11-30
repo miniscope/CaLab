@@ -156,7 +156,8 @@ impl EditScope {
     }
 }
 
-/// Settings of the slow loop. Pixel sizes follow the expected cell diameter.
+/// Settings of the slow loop. Detection sizes follow the expected cell
+/// diameter; the smoothing σ, the ring and the margin are set on their own.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlowLoopConfig {
     /// Expected soma diameter, px (the preprocessing's `cell_diameter_px`).
@@ -165,6 +166,9 @@ pub struct SlowLoopConfig {
     /// before its basins are traced, so a basin is not cut by single-pixel
     /// noise. Default [`PSF_SIGMA_PX`].
     pub psf_sigma_px: f32,
+    /// σ of the blur a footprint estimated from few frames gets before it
+    /// is published, px. At least `MIN_BLUR_SIGMA_PX` is used.
+    pub smooth_sigma_px: f32,
     /// Tile side, px.
     pub tile_px: usize,
     /// Extra margin stored around each tile, px. Supports have no upper
@@ -381,6 +385,7 @@ impl Default for SlowLoopConfig {
         SlowLoopConfig {
             cell_diameter_px: 10.0,
             psf_sigma_px: PSF_SIGMA_PX,
+            smooth_sigma_px: 1.0,
             tile_px: 64,
             margin_px: 24,
             frames_per_tile: 128,
@@ -462,6 +467,8 @@ impl SlowLoopConfig {
             && self.cell_diameter_px >= 2.0
             && self.psf_sigma_px.is_finite()
             && self.psf_sigma_px >= 0.6
+            && self.smooth_sigma_px.is_finite()
+            && self.smooth_sigma_px > 0.0
             && self.tile_px >= 8
             && self.frames_per_tile >= 2
             && self.random_share >= 0.0

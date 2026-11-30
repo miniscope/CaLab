@@ -38,6 +38,7 @@
   "slow_loop": {
     "cell_diameter_px": 10.0,
     "psf_sigma_px": 1.5,
+    "smooth_sigma_px": 1.0,
     "tile_px": 64,
     "margin_px": 24,
     "frames_per_tile": 128,

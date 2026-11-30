@@ -2,7 +2,7 @@
 // Do not edit: change the Rust structs in crates/cala/src/params and regenerate.
 
 /** The params layout version this file describes. */
-export type CalaParamsVersion = 3;
+export type CalaParamsVersion = 4;
 
 /**
  * All run parameters of cala.
@@ -13,7 +13,7 @@ export interface CalaParams {
    */
   optics: Optics;
   /**
-   * Spatial scales: the footprint diameter and the sizes that follow it.
+   * Spatial scales: the footprint diameter, which sets the detection scales, and the background and smoothing lengths, which do not follow it.
    */
   scales: Scales;
   /**
@@ -105,7 +105,7 @@ export interface Optics {
 }
 
 /**
- * Spatial scales. Every cell-scale pixel size in the engine follows the footprint diameter: the cell body diameter × the footprint spread, in pixels.
+ * Spatial scales. The detection scales of the engine (detection blur, seed disk, same-spot radius, zone guard) follow the footprint diameter: the cell body diameter × the footprint spread, in pixels. The lengths that set a footprint's zero level and shape (the flattener σ, the background ring, the footprint smoothing) are lengths at the sample of their own, resolved through the same optics.
  */
 export interface Scales {
   /**
@@ -119,7 +119,7 @@ export interface Scales {
    */
   footprint_spread: number;
   /**
-   * The footprint diameter in pixels, set directly. When set it overrides the diameter from the cell body, the spread and the optics. Flattening, detection and every cell-scale radius follow the resolved diameter. `null`: the cell body diameter × the spread ÷ µm per pixel, of the optics when they are known, else of the assumed microscope (Miniscope V4, `x-assumed-preset`).
+   * The footprint diameter in pixels, set directly. When set it overrides the diameter from the cell body, the spread and the optics. Detection and every cell-scale radius follow the resolved diameter. `null`: the cell body diameter × the spread ÷ µm per pixel, of the optics when they are known, else of the assumed microscope (Miniscope V4, `x-assumed-preset`).
    * Unit: px.
    */
   cell_diameter_px: number | null;
@@ -129,15 +129,20 @@ export interface Scales {
    */
   psf_sigma_px: number;
   /**
-   * σ of the flattening low-pass, in cell diameters.
-   * Unit: d.
+   * σ of the flattening low-pass at the sample: the length beyond which light counts as background. It does not follow the cell diameter.
+   * Unit: um.
    */
-  flatten_sigma_per_d: number;
+  flatten_sigma_um: number;
   /**
-   * σ of the flattening low-pass in pixels; overrides the rule above. `null`: `flatten_sigma_per_d` × the cell diameter.
+   * σ of the flattening low-pass in pixels; overrides the length above. `null`: `flatten_sigma_um` through the optics.
    * Unit: px.
    */
   flatten_sigma_px: number | null;
+  /**
+   * σ of the blur a footprint estimated from few frames gets before it is published, at the sample: the scale of the optics, so the blur removes pixel noise and keeps the footprint's shape. It does not follow the cell diameter.
+   * Unit: um.
+   */
+  smooth_sigma_um: number;
 }
 
 /**
@@ -482,7 +487,7 @@ export interface Discover {
    */
   tile_px: number;
   /**
-   * Margin stored around each tile. `null`: derived from the cell diameter.
+   * Margin stored around each tile; it must cover the background ring's outer radius. `null`: derived from that radius.
    * Unit: px.
    */
   margin_px: number | null;
@@ -621,19 +626,19 @@ export type ClusterUpdate = 'off' | 'refine' | 'all';
 export type ClusterSign = 'off' | 'all';
 
 /**
- * The local background ring of each footprint.
+ * The local background ring of each footprint: its light is the level a footprint is measured above. The radii are lengths at the sample and do not follow the cell diameter.
  */
 export interface Ring {
   /**
-   * Inner radius of the ring, in cell diameters.
-   * Unit: d.
+   * Inner radius of the ring. A footprint whose support reaches past it gets its ring just outside the support.
+   * Unit: um.
    */
-  inner_per_d: number;
+  inner_um: number;
   /**
-   * Outer radius of the ring, in cell diameters.
-   * Unit: d.
+   * Outer radius of the ring.
+   * Unit: um.
    */
-  outer_per_d: number;
+  outer_um: number;
 }
 
 /**

@@ -199,7 +199,7 @@ export function diameterPlan(requested: ParamsLayer, frameWidth: number): Diamet
   };
 }
 
-const RING_OUTER = '/discover/ring/outer_per_d';
+const RING_OUTER = '/discover/ring/outer_um';
 
 /**
  * The first request the run cannot start with other than a footprint out of range (`null`:
@@ -223,14 +223,15 @@ export function layerIssue(requested: ParamsLayer, frameWidth: number): ParamIss
   ) as unknown as CalaParams;
   const dis = p.discover;
   if (dis.background !== 'ring') return null;
-  const inner = dis.ring.inner_per_d * d.px;
-  const outer = dis.ring.outer_per_d * d.px;
+  const scale = pixelScale(p.optics, frameWidth);
+  const inner = umToPx(dis.ring.inner_um, scale);
+  const outer = umToPx(dis.ring.outer_um, scale);
   if (!(outer > inner))
     return {
       pointer: RING_OUTER,
       message: `The background ring's outer radius (${outer.toFixed(1)} px) must exceed its inner radius (${inner.toFixed(1)} px).`,
     };
-  const margin = dis.margin_px ?? Math.max(24, Math.ceil(2.4 * d.px));
+  const margin = dis.margin_px ?? Math.max(24, Math.ceil(Math.round(1.2 * outer * 1e6) / 1e6));
   if (margin < Math.ceil(outer))
     return {
       pointer: dis.margin_px != null ? '/discover/margin_px' : RING_OUTER,

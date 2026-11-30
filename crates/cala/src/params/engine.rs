@@ -31,7 +31,7 @@ use crate::discover::{
 };
 use crate::motion::{MotionConfig, NonRigidConfig, SessionAlignConfig};
 use crate::preprocess::flatfield::OnlineFlatFieldConfig;
-use crate::preprocess::flatten::{FlattenConfig, SIGMA_PER_DIAMETER};
+use crate::preprocess::flatten::FlattenConfig;
 use crate::preprocess::flicker::FlickerMode;
 use crate::preprocess::lines::LineMode;
 use crate::preprocess::PreprocessConfig;
@@ -92,7 +92,7 @@ impl Engine {
         let fps = view.fps as f32;
         let scale = pixel_scale(p, ctx.frame);
         Ok(Engine {
-            preprocess: preprocess(p, &view, fps),
+            preprocess: preprocess(&view, fps),
             motion: motion(&view, scale),
             motion_warmup_frames: view.motion.warmup_frames as usize,
             flat_field: flat_field(&view, fps),
@@ -129,25 +129,17 @@ impl Engine {
 }
 
 /// The flattening of the preprocessing (the slow loop builds its own copy
-/// from the same config).
-pub fn flatten(p: &CalaParams, view: &EngineView) -> FlattenConfig {
-    let d = view.cell_diameter.px as f32;
-    let s = &p.scales;
-    // The engine derives σ from the diameter itself when it is the default
-    // multiple; only another value is passed explicitly.
-    let sigma_px = match s.flatten_sigma_px {
-        Some(px) => Some(px as f32),
-        None if s.flatten_sigma_per_d as f32 == SIGMA_PER_DIAMETER => None,
-        None => Some(s.flatten_sigma_per_d as f32 * d),
-    };
+/// from the same config). σ is the view's, a length of its own that does
+/// not follow the cell diameter.
+pub fn flatten(view: &EngineView) -> FlattenConfig {
     FlattenConfig {
-        cell_diameter_px: d,
-        sigma_px,
+        cell_diameter_px: view.cell_diameter.px as f32,
+        sigma_px: Some(view.preprocess.flatten_sigma_px as f32),
         ..FlattenConfig::default()
     }
 }
 
-fn preprocess(p: &CalaParams, v: &EngineView, fps: f32) -> PreprocessConfig {
+fn preprocess(v: &EngineView, fps: f32) -> PreprocessConfig {
     let pv = &v.preprocess;
     let mut c = PreprocessConfig::for_fps(fps);
     c.warmup_frames = pv.warmup_frames as usize;
@@ -169,7 +161,7 @@ fn preprocess(p: &CalaParams, v: &EngineView, fps: f32) -> PreprocessConfig {
     c.hot.k_sigma = pv.hot_pixel_k_sigma as f32;
     c.background.boxcar = pv.background_boxcar as usize;
     c.background.relax_frames = pv.background_relax_frames as f32;
-    c.flatten = flatten(p, v);
+    c.flatten = flatten(v);
     c
 }
 
@@ -218,6 +210,7 @@ fn slow_loop(v: &EngineView, fp: &[u8; 32]) -> SlowLoopConfig {
     let mut c = SlowLoopConfig {
         cell_diameter_px: s.cell_diameter_px as f32,
         psf_sigma_px: s.psf_sigma_px as f32,
+        smooth_sigma_px: s.smooth_sigma_px as f32,
         tile_px: s.tile_px as usize,
         margin_px: s.margin_px as usize,
         frames_per_tile: s.frames_per_tile as usize,

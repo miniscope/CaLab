@@ -143,8 +143,8 @@ describe('readConfig', () => {
     expect(msg('{"format": "cala-run"}')).toMatch(/not a config file/);
     expect(msg('{"format": "calab-config", "app": "cadecon"}')).toMatch(/cadecon/);
     expect(msg('{"format": "calab-config", "version": 2}')).toMatch(/newer/);
-    expect(msg('{"format": "calab-config", "params_version": 4, "params": {}}')).toMatch(
-      /version 4/,
+    expect(msg('{"format": "calab-config", "params_version": 5, "params": {}}')).toMatch(
+      /version 5/,
     );
     expect(msg('{"hello": 1}')).toMatch(/No cala settings/);
     expect(msg('not json')).toMatch(/Not JSON/);
@@ -528,13 +528,27 @@ describe('params migration', () => {
       { scales: { expected_cell_diameter_um: null, psf_sigma_px: 2 } },
       { seed: { from: 'r1', select: 'qc_pass' } },
       { seed: { from: null } },
+      {
+        scales: { flatten_sigma_per_d: 3 },
+        discover: { ring: { inner_per_d: 1, outer_per_d: 2.5 } },
+      },
+      {
+        scales: { cell_body_diameter_um: 12, footprint_spread: 1.5, flatten_sigma_per_d: 2 },
+        discover: { ring: { outer_per_d: 2 }, tile_px: 64 },
+      },
     ];
     for (const c of cases)
-      for (const v of [1, 2])
+      for (const v of [1, 2, 3])
         expect(migrateParams(c, v)).toEqual(JSON.parse(wasmMigrateParams(JSON.stringify(c), v)));
     expect(migrateParams({ seed: { from: 'r1' } }, 2)).toEqual({ seed: { from: { run: 'r1' } } });
-    expect(() => migrateParams({}, 4)).toThrow(/newer/);
-    expect(() => wasmMigrateParams('{}', 4)).toThrow(/newer/);
+    expect(
+      migrateParams(
+        { scales: { flatten_sigma_per_d: 2 }, discover: { ring: { inner_per_d: 1.2 } } },
+        3,
+      ),
+    ).toEqual({ scales: { flatten_sigma_um: 32 }, discover: { ring: { inner_um: 1.2 * 16 } } });
+    expect(() => migrateParams({}, 5)).toThrow(/newer/);
+    expect(() => wasmMigrateParams('{}', 5)).toThrow(/newer/);
     expect(() => migrateParams({ scales: 3 }, 1)).toThrow(/scales/);
   });
 });
@@ -637,7 +651,7 @@ describe('createParamLayers', () => {
         format: 'calab-config',
         version: 1,
         app: 'cala',
-        params_version: 3,
+        params_version: 4,
         params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 40 }, x: 1 },
         sources: { '/scales/cell_diameter_px': 'file:v4.json', '/motion/template_tau_s': 'ui' },
       });
@@ -906,11 +920,11 @@ describe('layerIssue', () => {
   it('holds a background ring the engine refuses, at the pointer the engine names', () => {
     createRoot((dispose) => {
       const p = createParamLayers();
-      p.set('/discover/ring/outer_per_d', 0.5);
+      p.set('/discover/ring/outer_um', 10);
       const issue = p.layerIssue(608);
-      expect(issue?.pointer).toBe('/discover/ring/outer_per_d');
+      expect(issue?.pointer).toBe('/discover/ring/outer_um');
       expect(refused(p)).toContain(issue?.pointer);
-      p.reset('/discover/ring/outer_per_d');
+      p.reset('/discover/ring/outer_um');
       p.set('/discover/margin_px', 4);
       const margin = p.layerIssue(608);
       expect(margin?.pointer).toBe('/discover/margin_px');
