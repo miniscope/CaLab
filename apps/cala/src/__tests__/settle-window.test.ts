@@ -84,11 +84,11 @@ describe('window engine Final settle', () => {
         carried = 0;
       }
     }
-    // Never more visits than the frames fed earned: what a window could not spend expired with
-    // it, so nothing is paid at the end.
+    // The visits the frames earned, each window's spent within it (every tile made due again
+    // while credit is left): none expired, none paid at the end.
     const v = st.visits!;
-    expect(v.handed).toBeLessThanOrEqual(Math.floor(SETTLE.visitRate * FRAMES + 1e-9));
-    expect(v.handed + v.unpaid).toBe(Math.floor(SETTLE.visitRate * FRAMES + 1e-9));
+    expect(v.handed).toBe(Math.floor(SETTLE.visitRate * FRAMES + 1e-9));
+    expect(v.unpaid).toBe(0);
     expect(v.paidAtEnd).toBe(0);
     // The fake look-back worker solves even windows by projection, odd ones on rebuilt frames.
     expect(st.windows).toEqual({
