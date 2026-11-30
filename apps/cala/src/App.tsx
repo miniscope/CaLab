@@ -662,9 +662,7 @@ const App: Component = () => {
         height: i?.height ?? 0,
       });
       if (a.kind === 'begin') {
-        lookbackClient.beginFactors?.(a.session, a.factors);
-        const run = pipeline.runParams();
-        if (run) lookbackClient.params(a.session, run.json);
+        lookbackClient.beginFactors?.(a.session, a.factors, pipeline.runParams()?.json);
         slow.factorsReady(a.session, a.frames);
       } else if (a.kind === 'fail') slow.factorsFailed(a.session, a.reason);
       else if (a.kind === 'release') lookbackClient.reset(a.session);
