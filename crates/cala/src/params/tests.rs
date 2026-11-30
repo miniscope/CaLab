@@ -576,24 +576,33 @@ fn the_pixel_override_wins_and_unknown_optics_assume_a_v4() {
 }
 
 #[test]
-fn version_2_motion_seconds_become_the_frames_they_ran_at() {
-    let v2 = json!({
+fn version_4_frame_held_seconds_become_the_frames_they_ran_at() {
+    let v4 = json!({
         "preprocess": { "warmup_s": 10.0 },
-        "motion": { "template_tau_s": 30.0, "template_refresh_s": 0.01, "warmup_s": 0.0, "max_shift_px": 9.0 }
+        "motion": { "template_tau_s": 30.0, "template_refresh_s": 0.01, "warmup_s": 0.0, "max_shift_px": 9.0 },
+        "discover": { "event_half_life_s": 150.0, "probation_s": 240.0 },
+        "time": { "fps_override": 30.0 }
     });
-    let v3 = migrate(v2, 2).unwrap();
+    let v5 = migrate(v4, 4).unwrap();
     assert_eq!(
-        v3,
+        v5,
         json!({
             "preprocess": { "warmup_s": 10.0 },
-            "motion": { "template_tau_frames": 600, "template_refresh_frames": 1, "warmup_frames": 0, "max_shift_px": 9.0 }
+            "motion": { "template_tau_frames": 600, "template_refresh_frames": 1, "warmup_frames": 0, "max_shift_px": 9.0 },
+            "discover": { "event_half_life_frames": 3000, "probation_s": 240.0 },
+            "time": { "fps_override": 30.0 }
         })
     );
-    // The defaults of version 2 are this version's defaults.
-    let d2 = json!({ "motion": { "template_tau_s": 20.0, "template_refresh_s": 1.0, "warmup_s": 10.0 } });
-    let p = layer::params_from_layer(&migrate(d2, 2).unwrap()).unwrap();
+    // The defaults of version 4 are this version's defaults.
+    let d4 = json!({
+        "motion": { "template_tau_s": 20.0, "template_refresh_s": 1.0, "warmup_s": 10.0 },
+        "discover": { "event_half_life_s": 100.0 }
+    });
+    let p = layer::params_from_layer(&migrate(d4, 4).unwrap()).unwrap();
     assert_eq!(p.motion, CalaParams::default().motion);
-    assert!(migrate(json!({ "motion": { "warmup_s": "x" } }), 2).is_err());
+    assert_eq!(p.discover, CalaParams::default().discover);
+    assert!(migrate(json!({ "motion": { "warmup_s": "x" } }), 4).is_err());
+    assert!(migrate(json!({ "discover": { "event_half_life_s": "x" } }), 4).is_err());
 }
 
 #[test]
@@ -664,7 +673,8 @@ fn durations_and_rates_follow_the_frame_rate() {
         assert_eq!(v.motion.template_refresh, 20, "{fps}");
         assert_eq!(v.motion.warmup_frames, 200, "{fps}");
         let s = &v.slow_loop;
-        assert_eq!(s.event_half_life_frames, at(2000.0), "{fps}");
+        // So is the event-slot half-life.
+        assert_eq!(s.event_half_life_frames, 2000, "{fps}");
         assert_eq!(s.reject_cooldown_frames, at(400.0), "{fps}");
         assert_eq!(s.probation_frames, at(4800.0), "{fps}");
         assert_eq!(s.probe_gap_frames, at(100.0), "{fps}");
@@ -1248,7 +1258,7 @@ fn a_layer_names_its_unknown_keys() {
 fn resolve_refuses_values_outside_the_schema_ranges() {
     use super::layer::params_from_layer;
     let ctx = Context {
-        fps: 20.0,
+        fps: Some(20.0),
         frame: [600, 600],
     };
     let refused = |layer: Value| {

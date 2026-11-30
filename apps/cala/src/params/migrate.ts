@@ -87,29 +87,43 @@ function v3ToV4(params: Params): Params {
 /** `max(1, round(s × 20))` frames, 0 stays 0: `resolve::frames(s, 20)`. */
 const framesAt20 = (s: number): number => (s === 0 ? 0 : Math.max(1, Math.round(s * 20)));
 
+/** The version 4 duration fields, by block, that version 5 counts in frames. */
+const V4_FRAME_FIELDS = [
+  [
+    'motion',
+    [
+      ['template_tau_s', 'template_tau_frames'],
+      ['template_refresh_s', 'template_refresh_frames'],
+      ['warmup_s', 'warmup_frames'],
+    ],
+  ],
+  ['discover', [['event_half_life_s', 'event_half_life_frames']]],
+] as const;
+
 /**
- * Version 5 counts the motion template's time constant, refresh and warm-up in frames. Version 4
- * stored them in seconds but converted them at a fixed 20 fps whatever the recording's rate, so
- * `round(s × 20)` frames is what a version 4 run used.
+ * Version 5 counts the motion template's time constant, refresh and warm-up and the event-slot
+ * half-life in frames, and every other duration at the recording's frame rate. Version 4 stored
+ * these four in seconds but converted them, like every duration, at a fixed 20 fps whatever the
+ * recording's rate, so `max(1, round(s × 20))` frames is what a version 4 run used.
  */
 function v4ToV5(params: Params): Params {
-  const motion = params.motion;
-  if (motion === undefined) return params;
-  if (!isObject(motion)) throw new Error('motion must be an object');
-  const next: Params = { ...motion };
-  for (const [old, now] of [
-    ['template_tau_s', 'template_tau_frames'],
-    ['template_refresh_s', 'template_refresh_frames'],
-    ['warmup_s', 'warmup_frames'],
-  ] as const) {
-    if (!(old in next)) continue;
-    const s = next[old];
-    delete next[old];
-    if (s === null) continue;
-    if (typeof s !== 'number') throw new Error(`motion.${old} must be a number`);
-    next[now] = framesAt20(s);
+  let out = params;
+  for (const [block, renames] of V4_FRAME_FIELDS) {
+    const b = params[block];
+    if (b === undefined) continue;
+    if (!isObject(b)) throw new Error(`${block} must be an object`);
+    const next: Params = { ...b };
+    for (const [old, now] of renames) {
+      if (!(old in next)) continue;
+      const s = next[old];
+      delete next[old];
+      if (s === null) continue;
+      if (typeof s !== 'number') throw new Error(`${block}.${old} must be a number`);
+      next[now] = framesAt20(s);
+    }
+    out = { ...out, [block]: next };
   }
-  return { ...params, motion: next };
+  return out;
 }
 
 /** Steps by the version they read. */

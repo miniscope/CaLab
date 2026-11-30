@@ -450,10 +450,10 @@ export interface Discover {
    */
   reject_cooldown_s: number;
   /**
-   * Half-life of an event slot's priority in the reservoir.
-   * Unit: s.
+   * Half-life of an event slot's priority in the reservoir, in frames.
+   * Unit: frames.
    */
-  event_half_life_s: number;
+  event_half_life_frames: number;
   /**
    * Shortest time between two keep-test probes of one cell.
    * Unit: s.

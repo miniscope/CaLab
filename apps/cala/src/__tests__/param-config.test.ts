@@ -539,6 +539,15 @@ describe('params migration', () => {
       { motion: { template_tau_s: 20, template_refresh_s: 1, warmup_s: 10, max_shift_px: 9 } },
       { motion: { template_tau_s: 0, template_refresh_s: 0.01, warmup_s: null } },
       { preprocess: { warmup_s: 10 }, motion: { template_tau_s: 13.37 } },
+      { discover: { event_half_life_s: 150, event_s: 0.15 } },
+      { discover: { event_half_life_s: 0.05, ring: { inner_per_d: 1 } } },
+      {
+        seed: { from: 'r1' },
+        scales: { flatten_sigma_per_d: 2 },
+        motion: { warmup_s: 7.5 },
+        discover: { event_half_life_s: 33.3 },
+        time: { fps_override: 30 },
+      },
     ];
     for (const c of cases)
       for (const v of [1, 2, 3, 4])
@@ -553,10 +562,14 @@ describe('params migration', () => {
     expect(migrateParams({ motion: { template_tau_s: 30, warmup_s: 5 } }, 4)).toEqual({
       motion: { template_tau_frames: 600, warmup_frames: 100 },
     });
+    expect(migrateParams({ discover: { event_half_life_s: 150 } }, 4)).toEqual({
+      discover: { event_half_life_frames: 3000 },
+    });
     expect(() => migrateParams({}, 6)).toThrow(/newer/);
     expect(() => wasmMigrateParams('{}', 6)).toThrow(/newer/);
     expect(() => migrateParams({ scales: 3 }, 1)).toThrow(/scales/);
     expect(() => migrateParams({ motion: 3 }, 4)).toThrow(/motion/);
+    expect(() => migrateParams({ discover: { event_half_life_s: 'x' } }, 4)).toThrow(/discover/);
   });
 });
 

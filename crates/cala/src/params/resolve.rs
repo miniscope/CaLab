@@ -522,7 +522,8 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
             margin_px,
             frames_per_tile: dis.frames_per_tile,
             reservoir_max_bytes: u64::from(dis.reservoir_max_mb) << 20,
-            event_half_life_frames: lf(dis.event_half_life_s),
+            // Frames, not a duration: see `Discover::event_half_life_frames`.
+            event_half_life_frames: u64::from(dis.event_half_life_frames),
             accept_z: dis.accept_z,
             event_z: dis.event_z,
             min_events: dis.min_events,

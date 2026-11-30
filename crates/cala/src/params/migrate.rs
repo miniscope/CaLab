@@ -41,29 +41,44 @@ pub const MIGRATIONS: &[Migration] = &[
 ];
 
 /// Version 5 counts the motion template's time constant, refresh and
-/// warm-up in frames (`motion.template_tau_frames`,
-/// `template_refresh_frames`, `warmup_frames`). Version 4 stored them in
-/// seconds but converted them at a fixed 20 fps whatever the recording's
-/// rate, so `max(1, round(s × 20))` frames (0 stays 0) is what a version 4
-/// run used.
+/// warm-up (`motion.template_tau_frames`, `template_refresh_frames`,
+/// `warmup_frames`) and the event-slot half-life
+/// (`discover.event_half_life_frames`) in frames, and every other duration
+/// at the recording's frame rate. Version 4 stored these four in seconds
+/// but converted them, like every duration, at a fixed 20 fps whatever the
+/// recording's rate, so `max(1, round(s × 20))` frames (0 stays 0) is what
+/// a version 4 run used.
 pub fn v4_to_v5(mut v: Value) -> Result<Value, String> {
     let obj = v.as_object_mut().ok_or("params must be an object")?;
-    let Some(motion) = obj.get_mut("motion") else {
-        return Ok(v);
-    };
-    let motion = motion.as_object_mut().ok_or("motion must be an object")?;
-    for (old, new) in [
-        ("template_tau_s", "template_tau_frames"),
-        ("template_refresh_s", "template_refresh_frames"),
-        ("warmup_s", "warmup_frames"),
+    for (block, renames) in [
+        (
+            "motion",
+            &[
+                ("template_tau_s", "template_tau_frames"),
+                ("template_refresh_s", "template_refresh_frames"),
+                ("warmup_s", "warmup_frames"),
+            ][..],
+        ),
+        (
+            "discover",
+            &[("event_half_life_s", "event_half_life_frames")][..],
+        ),
     ] {
-        if let Some(s) = motion.remove(old) {
-            let frames = match s.as_f64() {
-                Some(x) => Value::from(super::resolve::frames(x, 20.0)),
-                None if s.is_null() => continue,
-                None => return Err(format!("motion.{old} must be a number")),
-            };
-            motion.insert(new.into(), frames);
+        let Some(b) = obj.get_mut(block) else {
+            continue;
+        };
+        let b = b
+            .as_object_mut()
+            .ok_or(format!("{block} must be an object"))?;
+        for &(old, new) in renames {
+            if let Some(s) = b.remove(old) {
+                let frames = match s.as_f64() {
+                    Some(x) => Value::from(super::resolve::frames(x, 20.0)),
+                    None if s.is_null() => continue,
+                    None => return Err(format!("{block}.{old} must be a number")),
+                };
+                b.insert(new.into(), frames);
+            }
         }
     }
     Ok(v)

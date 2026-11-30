@@ -123,7 +123,7 @@
         "probation_s": 240.0,
         "stats_half_life_s": 300.0,
         "reject_cooldown_s": 20.0,
-        "event_half_life_s": 100.0,
+        "event_half_life_frames": 2000,
         "probe_gap_s": 5.0,
         "reservoir_refine_s": 120.0,
         "merge": {
@@ -1108,15 +1108,15 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "event_half_life_s": {
-          "type": "number",
-          "format": "double",
+        "event_half_life_frames": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
           "title": "Event-slot half-life",
-          "description": "Half-life of an event slot's priority in the reservoir.",
-          "minimum": 0.05,
-          "maximum": 36000.0,
-          "default": 100.0,
-          "x-unit": "s",
+          "description": "Half-life of an event slot's priority in the reservoir, in frames.",
+          "maximum": 720000,
+          "default": 2000,
+          "x-unit": "frames",
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"

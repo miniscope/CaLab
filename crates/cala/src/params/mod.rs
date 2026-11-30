@@ -639,8 +639,8 @@ pub struct Motion {
     )]
     pub max_shift_px: f64,
     // The template's time constant, refresh and warm-up are counted in
-    // frames: the one group of durations that does not follow the
-    // recording's frame rate. Whether they should be seconds is open. See
+    // frames and do not follow the recording's frame rate (as
+    // `Discover::event_half_life_frames`). See
     // tools/cala-eval/results/2026-11-28-durations-follow-fps.md.
     /// Time constant of the registration template's running average, in
     /// frames. 0 keeps the warm-up template.
@@ -837,13 +837,17 @@ pub struct Discover {
         extend("x-unit" = "s", "x-level" = "internal")
     )]
     pub reject_cooldown_s: f64,
-    /// Half-life of an event slot's priority in the reservoir.
+    // Counted in frames and does not follow the recording's frame rate:
+    // converted at the recording's rate it cost the 30 fps motion
+    // recordings precision. See
+    // tools/cala-eval/results/2026-11-28-durations-follow-fps.md.
+    /// Half-life of an event slot's priority in the reservoir, in frames.
     #[schemars(
         title = "Event-slot half-life",
-        range(min = 0.05, max = 36000.0),
-        extend("x-unit" = "s", "x-level" = "internal")
+        range(min = 1, max = 720000),
+        extend("x-unit" = "frames", "x-level" = "internal")
     )]
-    pub event_half_life_s: f64,
+    pub event_half_life_frames: u32,
     /// Shortest time between two keep-test probes of one cell.
     #[schemars(
         title = "Probe gap",
@@ -965,7 +969,7 @@ impl Default for Discover {
             probation_s: 240.0,
             stats_half_life_s: 300.0,
             reject_cooldown_s: 20.0,
-            event_half_life_s: 100.0,
+            event_half_life_frames: 2000,
             probe_gap_s: 5.0,
             reservoir_refine_s: 120.0,
             merge: Merge::default(),
