@@ -1,5 +1,7 @@
 //! Extract on factors: the linear functionals of a frame that the trace
 //! solver reads, taken from a window's factors without rebuilding a frame.
+//! [`SeededProjection`] uses the same functionals for the Final settle on
+//! factors, which rebuilds its frames anyway (see there).
 //!
 //! With the frame model of [`super::blend`],
 //! `ŷ_t(p) = Σ_k b_k(p) (μ_k(p) + W_k(p, :) · v_k(t))`, a functional `f` (a
