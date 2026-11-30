@@ -5,23 +5,22 @@ Question: with the three known gaps of #636 closed (projection, visit credit, ti
 
 ## Verdict
 
-**Still no.** After the cap, the pipelining and the sweep rule (part 2 below) the window engine is about **1.6–1.9×
-slower** per settle frame than the frame engine on the workshop recording (median 73 against 129 settle fps), from
-2.9×. The pipelining does what it should: the look-back solve is off the critical path. The window settle's wall is
-now nearly all visits: 6,960 visits × 44.6 ms ÷ 1.25 busy slots is about 248 s of 255 s. Two things make them slow,
-and neither is understood yet:
+**Yes on speed, after part 3: the window engine is 1.5× faster than the frame engine on the workshop recording**
+(215 and 217 against 140 and 145 settle fps, headed Chrome, ABAB) **and 2.4× faster on the motion sim. Agreement with
+the frame engine is unchanged and still below frame against frame** (median footprint cosine 0.964–0.966 against
+0.973), so the PR stays a draft.
 
-- within a window about 1.25–1.31 of 4 visit slots are busy, because a free slot finds every tile left due blocked by
-  a visit out (about 5,000 times a run, from the first window on);
-- a window visit costs 41–45 ms on the visit worker against 24 ms, with jobs of 8.1–8.2 MB against 5.7–5.9 MB.
-
-The frame engine, under the same `takeJob` rule, keeps 3–4 visits in flight for most of its settle. Why the window
-engine's visits block each other and carry more is open; see "What is left" in part 2.
-
-On the motion sim (`v3_motion_s5`) the window engine is **1.26–1.44× faster**, so the workshop's slow visits are
-specific to that recording.
-
-Part 1 (below, first measurement): 2.9× slower, phases serial per window.
+- Parts 1 and 2 left the window engine 1.6–1.9× slower on the workshop recording, with slow, large and blocked
+  visits. Part 3 measures why: **the two engines visit different tiles.** The same tile carries the same job in
+  both. The frame engine makes half of its visits on tiles with fewer than 10 cells in their zone; the window
+  engine, which made every tile due again until the rate's credit was spent, put 3.7 times as many visits on the
+  tiles with the most cells. Those tiles' zones overlap each other, so their visits run one after another.
+- The fix is in what a window visits, not in the hand-out order: two sweeps per window, each tile handed out once
+  per sweep, the visit rate as a cap. A tile with 100 or more cells then gets 29 visits in the settle (frame engine:
+  27), and the settle makes 0.14 visits per frame under a rate of 0.4.
+- Not explained: the agreement gap. It is the same under every visit rule tried (2,436 to 6,960 visits), so it does
+  not come from the visits. The one-window-older library, the window statistics and the 392 fewer frames fed were
+  not separated.
 
 ## Setup
 
@@ -125,3 +124,128 @@ same code), ABAB, machine shared (load 9–39).
   run. So the workshop's slow, large and blocked visits are specific to that recording (denser, about 800 cells on
   600 × 600 px), which fits the open question above.
 - Agreement after the settle: frame vs frame 0.9989, window vs window 0.9982, frame vs window 0.9982–0.9984.
+
+## Part 3: which tiles are visited (commit c4d8dfc3)
+
+Question: why are the window engine's visits on the workshop recording larger (8.2 against 5.8 MB per job), slower
+(41–45 against 24 ms) and blocked (1.3 of 4 visit slots busy)?
+
+Setup: `~/Projects/cala-data/runs/svd-app3/` (vite 5351), headed Chrome, `memory-measure.mjs --single --lookback`
+with `?debug`. Each Final settle hand-out logs its tile, zone, cells and job bytes, and the tiles left free to go
+out (`SlowLoop.handOutDiag`, `end.h<k>.*`, `end.tile<i>.*`), and at two points every tile's zone (`end.z<k>.*`).
+Tables: `python3 tools/cala-eval/stage0/settle_handout.py RUN_DIR TAGS [--tiles] [--orders 20] [--agree]`. Agreement
+here is that script's (greedy one-to-one matching), which reads 0.002 lower than part 2's.
+
+### Diagnosis (runs `d-ws-*`, the part 2 code)
+
+| run      | visits | cell-visits | visits on tiles with < 10 cells | visits per tile with ≥ 100 cells | MB per job | visit ms | slots busy while a visit is out | s with no visit out |
+| -------- | -----: | ----------: | ------------------------------: | -------------------------------: | ---------: | -------: | ------------------------------: | ------------------: |
+| `frame`  |  7,124 |     220,922 |                            50 % |                               28 |       5.77 |     22.8 |                            2.81 |                   4 |
+| `window` |  6,960 |     510,802 |                            22 % |                              103 |       8.19 |     42.1 |                            1.55 |                  36 |
+
+(Cells are those in the visit's zone; cell-visits is their sum over the visits. The recording has 84 tiles.)
+
+- **The same tile carries the same job in both engines.** Per tile, the job bytes and the cells in the zone agree
+  within the run-to-run difference of the libraries (a tile of the densest region: 15–21 MB and 150–200 cells in
+  both). Zones are not larger in the window engine (mean 186 × 192 px against 211 × 217 px late in the settle), no
+  cell carries per-pixel moments in either, and the cells' boxes are not larger. So the window statistics, the
+  window-level observe and larger proposals are ruled out as causes.
+- **The engines visit different tiles.** The frame engine feeds `observe`, so a tile comes due as frames fill its
+  reservoir. Its nine top-row tiles, with no cell in their zone, got 224–278 visits each (2.9 MB jobs), and its
+  tiles with 100 or more cells 28 each. The window engine made every tile due again until the credit was spent
+  (about 4 sweeps per window), and tiles that edits made due again went out again at once: 54–83 visits per tile at the
+  rim, 100–195 in the densest region. Same visits per frame, 2.3 times the cell-visits.
+- **Those visits cannot run side by side.** A zone is the tile, grown by a cell diameter, plus the box of every cell
+  it touches: about 200 × 200 px on a 600 × 600 px field of view, so a zone overlaps 30–38 of the other 83. The
+  tiles of the dense region nearly all overlap each other.
+- **The hand-out order is not the lever.** One all-due sweep simulated on the logged zones with 4 slots (a visit's
+  time taken as proportional to its tile's job bytes), as a share of running it serially:
+
+  | order                                                         | `frame` run's zones | `window` run's zones |
+  | ------------------------------------------------------------- | ------------------: | -------------------: |
+  | tile index (the rule)                                         |                52 % |                 46 % |
+  | longest first                                                 |                48 % |                 39 % |
+  | most overlaps first                                           |                46 % |                 38 % |
+  | every 4th tile in rows and columns                            |                54 % |                 41 % |
+  | random                                                        |                53 % |                 44 % |
+  | lower bound (the heaviest overlapping set, one after another) |                45 % |                 38 % |
+
+  No order beats the bound set by the overlapping dense tiles, and the rule in use is within 7–8 points of it.
+  "Most overlaps first" reaches the bound; it would save about 15 % of a sweep and changes the order for Discover
+  too, so it is left for its own change with a paired check.
+
+- On the motion sim the cells are spread evenly and the zones are smaller, which is why the window engine was
+  already faster there (part 2).
+
+### Rules tried (one workshop run each, against `d-ws-frame-1`: 128 s)
+
+| rule                                                                  | visits | per tile with ≥ 100 cells | settle s | cosine vs `frame` |
+| --------------------------------------------------------------------- | -----: | ------------------------: | -------: | ----------------: |
+| part 2: every tile due again until the credit is spent                |  6,960 |                       103 |      231 |            0.9638 |
+| no re-mark: one all-due mark per window, then whatever edits make due |  2,609 |                        45 |      127 |            0.9651 |
+| the same, stopping once the mark's sweep reached every tile           |  2,955 |                        52 |      143 |            0.9627 |
+| **sweeps: each tile once per sweep, 2 sweeps per window** (kept)      |  2,436 |                        29 |       81 |            0.9656 |
+
+Without the sweep rule, a tile that an edit makes due again goes out again as soon as its zone is free. In the dense
+region that is a chain of visits one after another (58 of the 127 s with one slot busy), and it gives those tiles
+45–52 visits where the frame engine gives 28.
+
+### The rule kept
+
+- A sweep (`SlowLoop.sweepStart`) makes every tile due and hands each out once. A tile made due again waits for the
+  next sweep. `take_job` without a sweep is unchanged (Discover, the frame engine, `qc_eval`).
+- A window makes `SETTLE.windowSweeps` = 2 sweeps. A tile refines on every second visit and the others are passed
+  over without a job, so two sweeps give every tile one refining visit per window: 84 jobs per window here, 29 per
+  tile over the settle, where the frame engine gives its dense tiles 27–28.
+- **The settle visit rate becomes a cap in the window engine.** At 0.4 the workshop window settle makes 0.14 visits
+  per frame, and the status and the run record show the rest as `unpaid` (4,524 of 6,960). The count depends on the
+  tiles and the windows only, never on timing. This is a change to a user-visible budget and is the PI's call:
+  visits per frame no longer compare the engines; visits per tile that holds cells do.
+
+### Workshop recording, ABAB (runs `r-ws-*`)
+
+| run        | settle s | settle fps | frames fed | visits | visits/frame | per tile with ≥ 100 cells | cells | peak RSS GiB | visit ms | MB per job | slots busy while a visit is out | s with no visit out |
+| ---------- | -------: | ---------: | ---------: | -----: | -----------: | ------------------------: | ----: | -----------: | -------: | ---------: | ------------------------------: | ------------------: |
+| `frame` 1  |      128 |      139.5 |     17,792 |  7,116 |        0.400 |                        27 |   798 |         4.43 |     21.6 |       5.61 |                            2.75 |                   6 |
+| `window` 1 |       81 |      215.2 |     17,400 |  2,436 |        0.140 |                        29 |   778 |         4.10 |     33.5 |       7.12 |                            1.61 |                  29 |
+| `frame` 2  |      123 |      145.0 |     17,792 |  7,132 |        0.401 |                        27 |   784 |         5.09 |     21.6 |       5.57 |                            2.80 |                   4 |
+| `window` 2 |       80 |      216.8 |     17,400 |  2,436 |        0.140 |                        29 |   774 |         4.87 |     32.5 |       7.12 |                            1.56 |                  25 |
+
+- **Window is 1.49–1.55× faster** (216 against 142 settle fps; part 2: 1.6–1.9× slower).
+- What is left of its 80 s: about 52 s of visits (2,436 × 33 ms ÷ 1.6 slots) and 25–29 s with no visit out, which is
+  `observeWindow` (22 s), the library publishes and the checkpoints, all on the slow worker.
+- **Agreement** (median cosine of matched footprints after the settle):
+
+  | pair                 | median cosine |
+  | -------------------- | ------------: |
+  | `frame` vs `frame`   |        0.9734 |
+  | `window` vs `window` |        0.9619 |
+  | `frame` vs `window`  | 0.9642–0.9656 |
+
+  The same as in part 2 and under every rule above, so the number of visits is not what separates the engines.
+  Natively, #636 measured the window engine's seed-to-seed repeatability on this recording at 0.9741 against
+  0.9789 (inside its margin of 0.01); here the difference is 0.0115, on one pair of runs per engine whose Discover
+  also differs run to run. Not separated: the one-window-older library of the pipelining, the window statistics, and
+  the 392 fewer frames fed.
+
+### Motion sim `v3_motion_s5`, ABAB (runs `r-sim-*`)
+
+| run        | settle s | settle fps | visits | visits/frame | cells | peak RSS GiB | visit ms | MB per job | slots busy while a visit is out |
+| ---------- | -------: | ---------: | -----: | -----------: | ----: | -----------: | -------: | ---------: | ------------------------------: |
+| `frame` 1  |       40 |      239.8 |  3,827 |        0.399 |   794 |         4.21 |     20.8 |       4.82 |                            3.61 |
+| `window` 1 |       17 |      572.4 |  1,588 |        0.165 |   799 |         3.89 |     17.3 |       4.84 |                            2.99 |
+| `frame` 2  |       40 |      239.0 |  3,811 |        0.397 |   787 |         4.19 |     20.8 |       4.80 |                            3.56 |
+| `window` 2 |       16 |      583.7 |  1,588 |        0.165 |   779 |         3.89 |     16.7 |       4.80 |                            2.87 |
+
+- **Window is 2.4× faster** (578 against 239 settle fps; part 2: 1.26–1.44×). No tile of the sim has 100 cells in
+  its zone, so its visits pack well (3 of 4 slots busy).
+- Agreement: `frame` vs `frame` 0.9989, `window` vs `window` 0.9982, `frame` vs `window` 0.9982–0.9986, as in part 2.
+
+### Not done
+
+- `observeWindow` was not overlapped with the visits. The slow worker both observes and hands out, so while it
+  observes a window no visit goes out, whatever is due; overlapping would gain one round of visits per window. The
+  window's sums would have to be built off the slow worker (on the look-back worker that solves it) to free those
+  22 s.
+- No run with the pipelining off, and no `qc_eval` arm for the older library.
+- The repeatable path (`Settle.bar`) makes the same sweeps in rounds; it is covered by the fakes only.
