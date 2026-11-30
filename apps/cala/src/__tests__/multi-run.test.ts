@@ -65,6 +65,8 @@ function harness(
     runFps?: number;
     /** The run's `time.fps_override` (omit: the dep is absent). */
     fpsOverride?: number | null;
+    /** Discover never ends on its own (the test leaves or cancels it). */
+    discoverStays?: boolean;
   } = {},
 ) {
   const info = opts.info ?? INFO;
@@ -88,6 +90,7 @@ function harness(
         libraryVersion: 1,
       },
     ]);
+    if (stage === 'discover' && opts.discoverStays) return;
     setTimeout(() => {
       set('done');
       setRuns(runs().map((r) => (r.outcome === 'running' ? { ...r, outcome: 'done' } : r)));
@@ -162,7 +165,7 @@ function harness(
       planRef: (i: number) => ({ id: 'plan', step: String.fromCharCode(97 + i), kind: mode }),
       locationLabel: '',
     });
-  return { multi, start, done, dispose };
+  return { multi, start, done, dispose, setDiscover };
 }
 
 describe('multi-session run stages', () => {
@@ -599,6 +602,22 @@ describe('run files', () => {
     expect(h.multi.stopped()).toBe('Extract stopped with an error.');
     await vi.waitFor(() => expect(finished).toEqual([0]));
     expect(h.multi.progressError()).toBe('Download blocked.');
+    h.dispose();
+  });
+
+  it.each([
+    ['as it runs', false],
+    ['after the pipeline cancelled Discover', true],
+  ])('a run left mid-Discover (Back to project) writes stopped, %s', async (_, cancelledFirst) => {
+    const r = recording();
+    const h = harness('separate', 1, { sink: r.sinkFor, runRecord: record, discoverStays: true });
+    await h.start();
+    await vi.waitFor(() => expect(r.runFiles(0).map((f) => f.run.status)).toEqual(['planned']));
+    // As backToProject does: the pipeline stops first, then the runner is left.
+    if (cancelledFirst) h.setDiscover('cancelled');
+    h.multi.stop();
+    await vi.waitFor(() => expect(r.runFiles(0).at(-1)?.run.status).toBe('stopped'));
+    expect(r.runFiles(0)[0].run.status).toBe('planned');
     h.dispose();
   });
 

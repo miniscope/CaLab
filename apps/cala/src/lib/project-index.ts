@@ -7,6 +7,8 @@
 import {
   currentResult,
   idSpaceGroups,
+  INTERRUPTED_OUTCOME,
+  INTERRUPTED_REASON,
   resultsOf,
   type IndexFile,
   type IndexResult,
@@ -43,7 +45,9 @@ export function sessionName(id: string, rootName: string): string {
   return id === '.' ? rootName : id;
 }
 
-export type StageState = 'done' | 'error' | 'cancelled' | 'running' | 'skipped' | 'none';
+/** A stage's last outcome; `interrupted`: it was going when its run's page closed. */
+export type StageState =
+  'done' | 'error' | 'cancelled' | 'running' | 'interrupted' | 'skipped' | 'none';
 
 export interface SessionStatus {
   discover: StageState;
@@ -66,7 +70,12 @@ function lastOf(stages: readonly Record<string, unknown>[], name: string): Stage
   const runs = stages.filter((s) => s.stage === name);
   if (runs.length === 0) return 'none';
   const o = runs[runs.length - 1].outcome;
-  return o === 'done' || o === 'error' || o === 'cancelled' || o === 'running' || o === 'skipped'
+  return o === 'done' ||
+    o === 'error' ||
+    o === 'cancelled' ||
+    o === 'running' ||
+    o === INTERRUPTED_OUTCOME ||
+    o === 'skipped'
     ? o
     : 'none';
 }
@@ -113,9 +122,11 @@ export function sessionStatus(
   if (!cur && entry && entry.status !== 'written') {
     note =
       entry.status === 'pending'
-        ? from?.stopped
-          ? `stopped: ${from.stopped}`
-          : 'not finished'
+        ? from?.stopped === INTERRUPTED_REASON
+          ? 'interrupted: the page closed before the run ended'
+          : from?.stopped
+            ? `stopped: ${from.stopped}`
+            : 'not finished'
         : `${entry.status}${entry.note ? `: ${entry.note}` : ''}`;
   }
   return {
