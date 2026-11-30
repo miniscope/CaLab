@@ -17,6 +17,7 @@ import type {
   SeedWire,
   SlowReviewed,
   SlowSeed,
+  SlowLookbackFailed,
   SlowSettleCap,
   SlowSettlePace,
   SlowSettlePool,
@@ -45,6 +46,8 @@ export interface SlowClient {
   settleCap(cap: number): void;
   /** Look-back workers 1..`workers` were started for `session`'s run (the settle pool). */
   settlePool(session: number, workers: number): void;
+  /** Look-back worker 0 stopped outside any request of `session`'s run: the run goes on without look-back. */
+  lookbackFailed(session: number, message: string): void;
   /** Stop a look-back run's settling now: its final library is published with what was refined. */
   stopSettling(session: number): void;
   /** A `?factors` stream's factors are ready (`frames` covered), or not usable (`reason`). */
@@ -200,6 +203,10 @@ export function createSlowClient(
     },
     settlePool(session, workers) {
       const msg: SlowSettlePool = { type: 'settle-pool', session, workers };
+      live?.worker.postMessage(msg);
+    },
+    lookbackFailed(session, message) {
+      const msg: SlowLookbackFailed = { type: 'lookback-failed', session, message };
       live?.worker.postMessage(msg);
     },
     stopSettling(session) {

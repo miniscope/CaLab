@@ -411,3 +411,50 @@ describe('look-back client', () => {
     expect(stream.workers()).toBe(1);
   });
 });
+
+describe('look-back client: a crashed worker', () => {
+  function crashable(pool: number) {
+    const crashes: [number, string, number][] = [];
+    const told: [number, string][] = [];
+    const made: LookbackWorkerLike[] = [];
+    const client = createLookbackClient({
+      slow: {
+        connectLookback: () => {},
+        lookbackFailed: (session, message) => told.push([session, message]),
+      },
+      pool,
+      source: () => ({ entries: [] }),
+      blocked: () => null,
+      onError: (session, message, worker) => crashes.push([session, message, worker]),
+      makeWorker: () => {
+        const w = {
+          postMessage: () => {},
+          terminate: () => {},
+          onmessage: null,
+          onerror: null,
+        } as unknown as LookbackWorkerLike;
+        made.push(w);
+        return w;
+      },
+      makeChannel: () => ({ port1: {} as MessagePort, port2: {} as MessagePort }),
+    });
+    return { client, crashes, told, made };
+  }
+  const crash = (w: LookbackWorkerLike, message: string) =>
+    (w.onerror as (e: ErrorEvent) => void)({ message } as ErrorEvent);
+
+  it('worker 0 is told to the slow worker with the cause; a pool worker is only reported', () => {
+    const t = crashable(1);
+    t.client.begin(3);
+    t.client.startPool!(3);
+    expect(t.made).toHaveLength(2);
+    crash(t.made[1], 'pool gone');
+    expect(t.told).toEqual([]);
+    crash(t.made[0], 'wasm failed to load');
+    expect(t.told).toEqual([[3, 'wasm failed to load']]);
+    expect(t.crashes).toEqual([
+      [-1, 'pool gone', 1],
+      [-1, 'wasm failed to load', 0],
+    ]);
+  });
+});

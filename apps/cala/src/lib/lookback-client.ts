@@ -122,7 +122,7 @@ export type LookbackWorkerLike = Pick<
 /** What the look-back client is built from. */
 export interface LookbackClientOptions {
   slow: Pick<SlowClient, 'connectLookback'> &
-    Partial<Pick<SlowClient, 'settlePace' | 'settleCap' | 'settlePool'>>;
+    Partial<Pick<SlowClient, 'settlePace' | 'settleCap' | 'settlePool' | 'lookbackFailed'>>;
   /** The settle pool's size S: look-back workers besides worker 0 (default 0; `settlePoolSize`). */
   pool?: number;
   /** The open recording's files (null: none, or a live source). */
@@ -236,9 +236,14 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
     const w =
       o.makeWorker?.() ??
       new Worker(new URL('../workers/lookback-worker.ts', import.meta.url), { type: 'module' });
-    w.onmessage = (e: MessageEvent<LookbackToMain>) =>
-      o.onError?.(e.data.session, e.data.message, i);
-    w.onerror = (e) => o.onError?.(-1, e.message || `Look-back worker ${i} crashed.`, i);
+    // Worker 0's failure is told to the slow worker too, which would otherwise learn of it
+    // by the timeout of its next request; a pool worker's leaves need-driven look-back going.
+    const failed = (session: number, message: string): void => {
+      o.onError?.(session, message, i);
+      if (i === 0 && run) o.slow.lookbackFailed?.(run.session, message);
+    };
+    w.onmessage = (e: MessageEvent<LookbackToMain>) => failed(e.data.session, e.data.message);
+    w.onerror = (e) => failed(-1, e.message || `Look-back worker ${i} crashed.`);
     setup(w);
     const ch = o.makeChannel?.() ?? new MessageChannel();
     w.postMessage({ type: 'connect', port: ch.port2 } satisfies MainToLookback, [ch.port2]);

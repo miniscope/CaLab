@@ -219,9 +219,7 @@ export interface SlowStatus {
    * A repeatable run (`SlowInit.repeatable`): batch ends that waited at the apply barrier for a
    * late visit or answer and the time waited (ms), and the libraries the fast loop adopted after
    * their stamped frame (any above 0: this run was not repeatable), and the stream frame where a
-   * dropped batch ended the barrier (null: none; results apply as they arrive from there), and
-   * the look-back or settle requests given up after `LOOKBACK.timeoutMs` (`lookback-timeout`) or
-   * answered with an error (`worker-failed`), each with the stream frame the run had reached.
+   * dropped batch ended the barrier (null: none; results apply as they arrive from there).
    * Absent: not a repeatable run.
    */
   repeatable?: {
@@ -229,8 +227,13 @@ export interface SlowStatus {
     barrierWaitMs: number;
     lateLibraries: number;
     lostAt: number | null;
-    drops: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
   };
+  /**
+   * The look-back or settle requests given up after `LOOKBACK.timeoutMs` (`lookback-timeout`) or
+   * answered with an error or a crashed worker (`worker-failed`), each with the stream frame the
+   * run had reached, in every run.
+   */
+  drops: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
   /** Stream index after the last observed frame. */
   frame: number;
   /** Stream index after the last batch received, observed or not (a Refine run's backpressure). */
@@ -396,6 +399,16 @@ export interface SlowSettleCap {
 }
 
 /**
+ * Main thread -> slow worker: look-back worker 0 crashed or reported an error outside any
+ * request of `session`'s run; look-back is off for the rest of the run, with `message` as the cause.
+ */
+export interface SlowLookbackFailed {
+  type: 'lookback-failed';
+  session: number;
+  message: string;
+}
+
+/**
  * Main thread -> slow worker: look-back workers 1..`workers` were started
  * for `session`'s run (the settle pool; possibly mid-run) and have its back
  * state. The slow worker sends them the current library at once; they take
@@ -506,6 +519,7 @@ export type MainToSlow =
   | SlowStopSettling
   | SlowSettlePace
   | SlowSettleCap
+  | SlowLookbackFailed
   | SlowSettlePool;
 
 /** Main thread -> visit worker: the port to the slow worker. */

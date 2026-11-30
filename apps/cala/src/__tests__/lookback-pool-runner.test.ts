@@ -617,7 +617,7 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
           fed: 400,
           total: 400,
         });
-        expect(t.status().repeatable!.drops).toEqual([expect.objectContaining({ cause })]);
+        expect(t.status().drops).toEqual([expect.objectContaining({ cause })]);
       },
     );
 
@@ -634,9 +634,7 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
       const settle = t.status().lookback!.settle!;
       expect(settle).toMatchObject({ done: true, total: 400 });
       expect(settle.fed).toBeGreaterThan(0);
-      expect(t.status().repeatable!.drops).toEqual([
-        expect.objectContaining({ cause: 'worker-failed' }),
-      ]);
+      expect(t.status().drops).toEqual([expect.objectContaining({ cause: 'worker-failed' })]);
     });
   });
 

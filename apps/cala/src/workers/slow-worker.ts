@@ -112,6 +112,11 @@ workerScope.onmessage = (e) => {
     runner?.factors(data);
     return;
   }
+  // Not queued: the run's requests to worker 0 would only end by their timeout.
+  if (data.type === 'lookback-failed') {
+    runner?.lookbackWorkerFailed(data.session, data.message);
+    return;
+  }
   // Not queued: settling runs between the queued messages (see `FinalSettleDriver.settlePump`).
   if (data.type === 'stop-settling') {
     runner?.stopSettling(data.session);

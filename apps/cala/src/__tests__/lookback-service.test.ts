@@ -5,7 +5,12 @@ import type { LookbackPrepared } from '../lib/lookback-reader.ts';
 import { LookbackService, type LookbackReaderLike } from '../lib/lookback-service.ts';
 import { StagePool } from '../lib/stage-pool.ts';
 import type { FlatFieldMap } from '../lib/flat-field.ts';
-import type { LookbackToSlow, MainToLookback, SlowToLookback } from '../workers/lookback-types.ts';
+import type {
+  LookbackToMain,
+  LookbackToSlow,
+  MainToLookback,
+  SlowToLookback,
+} from '../workers/lookback-types.ts';
 
 /** A macrotask later (a message from another thread arriving later). */
 const later = (ms = 0) => new Promise<void>((r) => setTimeout(r, ms));
@@ -527,5 +532,64 @@ describe("LookbackService: the slow worker's messages before the run's begin", (
       }),
     ]);
     expect(t.f.prepared).toEqual([]);
+  });
+});
+
+describe('LookbackService: a throw in a handler is reported', () => {
+  async function throwing(opts: { applyLibrary?: boolean; pushRows?: boolean }) {
+    const f = fakeReader();
+    const reader: LookbackReaderLike = {
+      ...f.reader,
+      pushRows: () => {
+        if (opts.pushRows) throw new Error('rows are broken');
+      },
+      applyLibrary: (upTo) => {
+        if (opts.applyLibrary) throw new Error('library cannot be built');
+        f.reader.applyLibrary(upTo);
+      },
+    };
+    const toSlow: LookbackToSlow[] = [];
+    const toMain: LookbackToMain[] = [];
+    const s = new LookbackService({
+      open: () => Promise.resolve({ server: reader, reader, pool: new StagePool(2, 4) }),
+      factorServer: () => {
+        throw new Error('no factors here');
+      },
+      postSlow: (m) => toSlow.push(m),
+      postMain: (m) => toMain.push(m),
+    });
+    s.handleMain({ type: 'begin', session: 1, source: { entries: [] } });
+    await settle();
+    return { s, toSlow, toMain };
+  }
+
+  it('a throw in a main-thread message reaches the main thread with its cause', async () => {
+    const t = await throwing({ pushRows: true });
+    t.s.handleMain({
+      type: 'rows',
+      session: 1,
+      start: 0,
+      dy: new Float32Array(1),
+      dx: new Float32Array(1),
+      flags: new Uint8Array(1),
+      flickerOffset: new Float32Array(1),
+      flickerGain: new Float32Array(1),
+    });
+    await settle();
+    expect(t.toMain).toEqual([{ type: 'error', session: 1, message: 'rows are broken' }]);
+  });
+
+  it('a held request whose library cannot be applied is answered with the error at once', async () => {
+    const t = await throwing({ applyLibrary: true });
+    const items = Float64Array.from([0, -1, 0]);
+    t.s.handleSlow({ type: 'request', session: 1, id: 7, items, hold: true });
+    await settle();
+    t.s.handleSlow({ type: 'solve', session: 1, id: 7 });
+    await settle();
+    expect(t.toSlow).toEqual([
+      { type: 'error', session: 1, id: 7, message: 'library cannot be built' },
+    ]);
+    // The request carries the cause; nothing else is reported.
+    expect(t.toMain).toEqual([]);
   });
 });

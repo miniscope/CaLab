@@ -145,6 +145,8 @@ export interface BgSettleProgress {
   readonly answerMs: number;
   readonly maxBlockMs: number;
   readonly yieldFrames: number;
+  readonly error: string | null;
+  readonly workersLost: number;
 }
 
 /**
@@ -168,6 +170,8 @@ export function bgSettleStatus(
     maxBlockMs: bgs.maxBlockMs,
     yieldFrames: bgs.yieldFrames,
     settleWorkers,
+    ...(bgs.error !== null ? { error: bgs.error } : {}),
+    ...(bgs.workersLost > 0 ? { workersLost: bgs.workersLost } : {}),
     governor: bgs.gov.status(),
   };
 }
