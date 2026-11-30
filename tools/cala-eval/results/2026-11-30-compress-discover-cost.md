@@ -19,7 +19,7 @@ cheaply?
 - **Fix (this PR):** the two loops run in WASM (`FovAccumulator`, branchless so `+simd128` vectorizes them), with
   the same per-pixel rules and frame order. The images, and so every result, are bit-identical.
 - **Measured:** on the workshop recording Discover took 134 s with the fix, 149 s on main and 122 s with factors
-  off. Factors' cost falls from +22 % to +10 % of Discover. The FOV images fall from 0.90 to 0.25 ms per frame on the
+  off: factors' cost falls from +22 % to +10 % of Discover (on sim 6: from +22 % to +6 %). The FOV images fall from 0.90 to 0.25 ms per frame on the
   trace stage (0.99 to 0.29 on a sim).
 - **What is left** of factors' cost in Discover, about 0.4–0.5 ms per frame on the trace stage, takes design
   changes, not cheap fixes. In descending order: the FOV images' remaining 0.25 ms, mostly the two copies of each
@@ -48,6 +48,9 @@ ms per frame. A = frame read and front half, B = motion, C = the trace stage. "s
 
 | run   | arm | Discover s |    A |    B |    C | C: solve | C: FOV images | C: copy to compressor | C: rest |
 | ----- | --- | ---------: | ---: | ---: | ---: | -------: | ------------: | --------------------: | ------: |
+| sim 6 | D   |       44.3 | 2.91 | 2.98 | 4.40 |     3.02 |          0.92 |                  0.14 |    0.32 | 556 |
+| sim 6 | P   |       38.6 | 2.93 | 2.98 | 3.79 |     3.09 |          0.25 |                  0.13 |    0.32 | 563 |
+| sim 6 | R   |       36.4 | 3.01 | 3.12 | 3.52 |     3.21 |             – |                     – |    0.31 | 566 |
 | sim 5 | D   |       47.2 | 3.15 | 3.24 | 4.65 |     3.17 |          0.99 |                  0.15 |    0.34 |
 | sim 5 | R   |       40.5 | 3.46 | 3.51 | 3.89 |     3.54 |             – |                     – |    0.35 |
 | sim 6 | D   |       50.9 | 3.43 | 3.43 | 5.06 |     3.47 |          1.07 |                  0.16 |    0.36 |
@@ -85,11 +88,13 @@ the other under one `UI.lock` hold. The workshop triplet ran at load average 8�
 
 - **Workshop:** `P` is 10 % shorter than `D` (134.0 against 148.9 s). Against `R`, factors cost +22 % on main and
   +10 % with the fix. The trace stage's work apart from the solve falls from 1.36 to 0.73 ms per frame (`R`: 0.32).
+- **Sim 6:** `P` is 13 % shorter than `D` (38.6 against 44.3 s); factors cost +22 % of Discover on main and +6 %
+  with the fix.
 - **Sim 5:** the FOV images fall from 0.99 to 0.29 ms per frame. The wall time (45.4 against 47.2 s) understates
   it: load rose during `P`, and its stages A and B and its solve are each about 13 % slower than `D`'s. So read
   this triplet by its timers.
 - One triplet per recording, at Max under shared load. The timers are the evidence; the wall times are single
-  pairs, not a CI. More triplets (`motion_s6`, a second workshop run) are queued in the runs folder.
+  pairs, not a CI. A second workshop triplet was not run.
 - The same results by construction: the WASM accumulator follows the same per-pixel rules in the same frame order
   (the tests below compare bits), and nothing else in the run changed. The cell counts differ between runs because
   Max is not repeatable by design.
