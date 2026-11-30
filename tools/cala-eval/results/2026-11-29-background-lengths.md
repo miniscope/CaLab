@@ -54,7 +54,8 @@ fixed --batch 8 --passes 1 --joint-update all --joint-sign all --lookback 2 --me
   arm beyond noise.
 - **R4, the length itself (reported, no verdict; decided with the PI)**: on `msv3_halo` seeds 5–9, published
   d / d_gt for the arms d10, d13, d16, d20 at L = 32 µm, and for L = 20, 32 and 50 µm at d16. d_gt is reported
-  for both the full ground-truth footprint (with its halo) and the core footprint.
+  for both the full ground-truth footprint (with its halo) and the core footprint. Thresholds and the result:
+  section "R4, the length itself" below.
 - Cell counts per arm are reported, not gated.
 
 ### Halo sim acceptance (before it is used for R4)
@@ -103,7 +104,8 @@ within 16 px; demo 11 % and 35 %).
   neuropil at 20–40 µm, since part of the demo's tail may not be the cell's own light. With that, `msv3_halo`
   can be calibrated as declared above and R4 run.
 
-R4 is therefore not reported. The trial specs are not committed.
+The single-Gaussian trial specs are not committed. R4 was run later on a sim with an exponential wing (section
+"R4, the length itself", below).
 
 ### R1, size does not follow the guess: pass
 
@@ -145,6 +147,110 @@ No arm is worse beyond noise. Two arms need a reading: `v3_static` d16 ΔP8 = -0
 (5 of 5 seeds negative) but its mean is above -0.01, so it is not "beyond noise" by the rule (main's P8 there is
 0.992, the branch's 0.983); `msv3_static` d20 ΔP8 = -0.022 has a CI covering 0 (4 of 5 seeds negative).
 At d10 on a V3 the branch removes false positives (`fp_noise` 16.2 → 2.4) and about 20 cells; R8 is unchanged.
+
+### R4, the length itself: reported for the PI; on this sim the default is not beaten, and the sizes are far from ground truth
+
+Runs, params, scripts and logs: `~/Projects/cala-data/runs/r4halo/`. Thresholds were left open above; they were
+fixed in `runs/r4halo/PREREG.md` before any cala run on the sim, and amended once before scoring (below).
+
+> **Limit: the halo sim fails the declared exposure clause.** Its in-focus peak-SNR proxy (`sim_stats.py`) is
+> **0.60 against `msv3_static_s5`'s 2.62** (detectable units: 0.70 against 2.77), far outside the ±15 % band. With
+> 90 % of each cell's light in the wing the footprint peak falls about four-fold at any exposure, and raising the
+> exposure saturates the sensor before the proxy recovers (single-Gaussian trials above). The spec keeps the V3 sims'
+> exposure (`photons_per_unit` 1800). cala's median core event SNR on `msv3_halo_s5` (all cells of the d16 run,
+> `evsnr.py`) is 13.5, between the demo's 5.7 and `msv3_static_s5`'s 18. R4 is therefore a result about this
+> sim's model of the tail at this exposure, not a calibrated stand-in for the demo.
+
+**Sim** (`msv3_halo`, seeds 5–9): `tools/minisim-calibration/ca1_miniscope_v3_halo.spec.json`, minisim `729438a`
+(#37). It is `ca1_miniscope_v3_optics.spec.json` plus an exponential scatter wing (`scatter_halo_fraction` 0.9,
+`scatter_halo_blur_per_um` 0.06, `scatter_halo_profile` "exponential") and a `local_neuropil` step (σ 16 µm,
+amplitude 0.3, `process_ratio` 3: each cell's neurites glow with three times its somatic light, co-active with it
+but not part of its ground-truth footprint). Rendered with `make_trace_sim.py --dur 480 --npx 600 --seed S`.
+
+- **Acceptance, profile clause (amended to the exponential wing): met.** `raw_probe_gt.py` on seed 5 (3,000
+  frames, 151 cells): 0.95 / 0.81 / 0.66 / 0.52 / 0.39 at r = 4 / 8 / 12 / 16 / 20 px against the demo's 0.90 /
+  0.78 / 0.65 / 0.49 / 0.38 (max |Δ| 0.052, rule 0.06); slope 0.023–0.042 of peak per px over 2–18 px (rule
+  0.015–0.05); 13 % of the light within 8 px and 41 % within 16 px (demo 11 % and 35 %); event-light half-max
+  diameter 33.6 px (demo 31.9).
+- **Exposure clause: not met** (box above).
+- **Ground truth**: detectable units' half-max diameter **21.4 px for the full footprint** (core plus the cell's
+  own wing; 21.3–21.5 over seeds) and **16.8 px for the core** (the `msv3_static` cells: 16.8). The process light
+  is in neither.
+
+**Setup.** `qc_eval --release` from main `98ba9582` (#615 merged), this note's schedule at ratio 1, slow seed 1,
+`--frames 9600`, the `miniscope-v3` optics block on every arm. Arms: d10, d13, d16, d20 at L = 32 µm; L = 20 and
+50 µm at d16 (`--dump-params`: flatten σ 20 / 50 px, ring 12–20 / 30–50 px, margin 24 / 60 px; the d arms all
+32 px, 19.2–32 px, 39 px, smoothing 1.6 px). Per run: median over matched cells of the published half-max d over
+the matched unit's d_gt; per arm: mean over seeds ± 95 % t-half-width (n = 5). "Common units": GT units matched in
+every arm of the comparison, paired per unit.
+
+**Pre-registered readouts** (`PREREG.md`): full ground truth is the target, core is reported beside it.
+
+- R4a: each of d10, d13, d20 within ±0.3 px of d16 (common units, mean over seeds).
+- R4b: d / d_gt_full at the default (d16, L 32) within 0.90–1.10 = "tracks the ground-truth size".
+- R4c: L 20 or L 50 beats the default if Δ|d / d_gt_full − 1| (arm − d16) has mean below −0.02 with the CI
+  excluding 0, and neither P8 nor R8 is worse beyond noise (mean Δ below −0.01, CI excluding 0).
+- Amendment before scoring: two declared extra arms that varied the footprint smoothing (1.0 and 2.4 µm) were
+  dropped at the PI's request, since the question is the background length. Their runs are not scored.
+
+Per arm, mean over seeds 5–9 (± 95 % t-half-width):
+
+| arm (L, µm)  | matched | d, px        | d / d_gt full | d / d_gt core | cells | P8    | R8    |
+| ------------ | ------- | ------------ | ------------- | ------------- | ----- | ----- | ----- |
+| d10 (32)     | 162     | 30.91 ± 0.77 | 1.433 ± 0.035 | 1.826 ± 0.047 | 512   | 0.281 | 0.554 |
+| d13 (32)     | 182     | 30.72 ± 0.50 | 1.439 ± 0.027 | 1.829 ± 0.026 | 633   | 0.250 | 0.607 |
+| **d16 (32)** | 198     | 29.50 ± 0.39 | 1.377 ± 0.025 | 1.757 ± 0.025 | 830   | 0.212 | 0.676 |
+| d20 (32)     | 203     | 29.10 ± 0.28 | 1.356 ± 0.020 | 1.739 ± 0.029 | 873   | 0.206 | 0.693 |
+| d16 (20)     | 182     | 27.97 ± 0.31 | 1.304 ± 0.010 | 1.662 ± 0.024 | 834   | 0.198 | 0.634 |
+| d16 (50)     | 209     | 30.59 ± 0.38 | 1.427 ± 0.020 | 1.828 ± 0.041 | 772   | 0.235 | 0.697 |
+
+Paired against d16 (Δ = arm − d16; 104 common units for the d arms, 134 for the L arms, per seed on average):
+
+| arm     | Δd, common units, px | Δ abs(d / d_gt full − 1) | ΔP8            | ΔR8            | Δcells    |
+| ------- | -------------------- | ------------------------ | -------------- | -------------- | --------- |
+| d10     | +1.12 ± 0.70         | +0.056 ± 0.031           | +0.070 ± 0.016 | −0.121 ± 0.049 | −318 ± 39 |
+| d13     | +1.22 ± 0.55         | +0.062 ± 0.013           | +0.038 ± 0.018 | −0.068 ± 0.035 | −197 ± 16 |
+| d20     | −0.32 ± 0.37         | −0.021 ± 0.013           | −0.005 ± 0.009 | +0.017 ± 0.045 | +43 ± 32  |
+| L 20 µm | −1.19 ± 0.31         | −0.073 ± 0.024           | −0.014 ± 0.011 | −0.041 ± 0.051 | +4 ± 22   |
+| L 50 µm | +1.13 ± 0.44         | +0.050 ± 0.024           | +0.023 ± 0.008 | +0.021 ± 0.060 | −58 ± 47  |
+
+Verdicts:
+
+| readout                     | verdict    | reading                                                                                                                    |
+| --------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------- |
+| R4a, d10 vs d16             | fail       | +1.12 px (bound 0.3); the smaller guess publishes **larger** footprints, the opposite of the demo before #615              |
+| R4a, d13 vs d16             | fail       | +1.22 px                                                                                                                   |
+| R4a, d20 vs d16             | fail       | −0.32 px, just outside the bound, CI covers 0                                                                              |
+| R4b, size at the default    | fail       | d / d_gt 1.38 (full), 1.76 (core): a 38 % overestimate of the cell's own light, not "tracks"                               |
+| R4c, L 20 µm beats L 32     | no         | size moves toward ground truth beyond noise (−0.073 ± 0.024), but P8 is worse beyond noise (−0.014 ± 0.011, CI excludes 0) |
+| R4c, L 50 µm beats L 32     | no         | size moves away from ground truth (+0.050 ± 0.024); P8 better (+0.023 ± 0.008), R8 unchanged                               |
+| Default (32 µm) on this sim | not beaten |                                                                                                                            |
+
+Reading (not part of the rule):
+
+- **The sim does not behave like a recording cala handles well.** At d16 cala publishes 830 cells per sim against
+  about 270 detectable units, P8 0.21 and R8 0.68 (`msv3_static`, the R3 arms of the branch: 264–278 cells, P8
+  0.94–0.98, R8 0.92–0.94). Of the
+  false positives, 548 per sim are `fp_noise` (no ground-truth unit under them): the `local_neuropil` drift leg
+  (independent slow fluctuations correlated over 16 µm) is found as cells. Whether the demo's background has that
+  structure at that strength is not established, so this count is a property of the sim, not a prediction for
+  the demo.
+- **The published size sits between the cell's own light and all of its co-active light.** The matched footprints
+  (median best r 0.88 on seed 5) have half-max diameters of 28–31 px, against 21.4 px for the cell's own light
+  (core plus wing) and 33.6 px for the event-triggered light that includes the co-active process glow. The process
+  light is excluded from ground truth by definition but co-varies exactly with the cell, so no background length
+  separates it; a shorter L subtracts more of it and lowers the size, a longer L keeps more of it.
+- **On this sim the cell diameter still moves the size** of the same units (+1.1 to +1.2 px at d10 and d13, in the
+  direction opposite to the one #615 removed on the demo; at d20 within noise), and the cell count follows d (512
+  cells at d10, 873 at d20). Not isolated here.
+- **Nothing here argues for changing the 32 µm default.** L 20 µm gives sizes closer to ground truth at a small
+  but resolved P8 cost and with the size still 30 % too large; L 50 µm gives better P8 and worse sizes. Which
+  trade is right depends on how much of the demo's tail is the cell's own light and how much is co-active process
+  or neuropil light, which this sim fixes by assumption (`process_ratio` 3, σ 16 µm) and the demo alone cannot
+  answer. A decision on the length needs a ground truth for that split (for example a sim with `process_ratio` 0,
+  or data with independent footprint truth).
+- Main moved after these runs (#620 factors as the recording default, #621); sims go through `qc_eval sim`, and the
+  runs above used `98ba9582`.
 
 ### Rebase
 

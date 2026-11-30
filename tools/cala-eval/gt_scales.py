@@ -37,8 +37,13 @@ def quant(v: np.ndarray) -> str:
     return f"n={len(v):<5d} q10 {q[0]:.2f}  q25 {q[1]:.2f}  med {q[2]:.2f}  q75 {q[3]:.2f}  q90 {q[4]:.2f}"
 
 
-def iter_units(path: str):
-    """(frame dims, [(unit index, detectable, (cy, cx), full footprint patch)])."""
+def iter_units(path: str, footprint: str = "full"):
+    """(frame dims, [(unit index, detectable, (cy, cx), footprint patch)]).
+
+    `footprint` is `"full"` (core plus the cell's scattered wing) or `"core"` (core only); the two
+    are equal on a sim without a scatter halo.
+    """
+    assert footprint in ("full", "core"), footprint
     units = []
     with open(path, "rb") as f:
         assert f.read(8) == b"CALAORC1"
@@ -47,17 +52,17 @@ def iter_units(path: str):
             f.read(4)  # id
             flags = f.read(4)
             cy, cx = struct.unpack("<ff", f.read(8))
-            y0, x0, ph, pw = struct.unpack("<iiII", f.read(16))
-            a = np.frombuffer(f.read(4 * ph * pw), "<f4").reshape(ph, pw).clip(0)
-            y0, x0, ph, pw = struct.unpack("<iiII", f.read(16))  # core footprint, skipped
-            f.read(4 * ph * pw)
-            units.append((u, bool(flags[0]), (cy, cx), a))
+            patches = {}
+            for kind in ("full", "core"):
+                y0, x0, ph, pw = struct.unpack("<iiII", f.read(16))
+                patches[kind] = np.frombuffer(f.read(4 * ph * pw), "<f4").reshape(ph, pw).clip(0)
+            units.append((u, bool(flags[0]), (cy, cx), patches[footprint]))
     return (h, w), units
 
 
-def measure_units(path: str) -> dict[int, dict]:
-    """Per unit index (oracle order): d, edge, ring, centre, detectable."""
-    _, units = iter_units(path)
+def measure_units(path: str, footprint: str = "full") -> dict[int, dict]:
+    """Per unit index (oracle order): d, edge, ring, centre, detectable of the `footprint` (see `iter_units`)."""
+    _, units = iter_units(path, footprint)
     out = {}
     for u, det, (cy, cx), a in units:
         if not a.max() > 0:
