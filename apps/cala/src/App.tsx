@@ -158,15 +158,13 @@ const App: Component = () => {
   // run first goes below Max; `?debug&lbpool=S` overrides S (measurement). The compress pool: a
   // recording's windows are compressed by the compress worker and its helpers, few while
   // Discover reads and more after its last frame; `?debug&cpool=D,E` sets both (measurement).
-  const threads = threadBudget(
-    typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined,
-    {
-      visits: flags.visits,
-      review: reviewWindows !== null,
-      lbpool: flags.lbpool,
-      cpool: flags.cpool,
-    },
-  );
+  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined;
+  const threads = threadBudget(cores, {
+    visits: flags.visits,
+    review: reviewWindows !== null,
+    lbpool: flags.lbpool,
+    cpool: flags.cpool,
+  });
   const slow = createSlowClient(
     client,
     (msg) => cells.onSlowMessage(msg),
@@ -317,6 +315,21 @@ const App: Component = () => {
       send: (session, wire) => slow.seed(session, wire),
     },
   );
+  // The compress and review workers' busy time joins the work readings (the worker squares).
+  if (compress) {
+    createEffect(
+      on(compress.status, (st) => {
+        if (st?.busy) pipeline.noteSideBusy('compress', st.busy);
+      }),
+    );
+  }
+  if (review) {
+    createEffect(
+      on(review.status, (st) => {
+        if (st?.busy) pipeline.noteSideBusy('review', st.busy);
+      }),
+    );
+  }
   // The Speed block's saved settings (mode, last Fixed speed, Background settle cap); the URL
   // parameters below win for this page.
   const speed = loadSpeedSettings();
@@ -1611,6 +1624,7 @@ const App: Component = () => {
               factorRun={pipeline.factorRun()}
               compress={pipeline.compressRun() ? compress : undefined}
               review={review}
+              cores={cores}
               onStopSettling={() => slow.stopSettling(cells.session())}
               sessionMode={multiRun.plan()?.kind ?? null}
               sessions={multiRun.plan()?.sessions.length ?? 1}

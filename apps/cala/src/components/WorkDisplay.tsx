@@ -9,7 +9,14 @@ import { createMemo, Index, Show, untrack, type JSX } from 'solid-js';
 import { HelpTip, Icon, Legend, type LegendItem } from '@calab/ui';
 import type { CellStore } from '../lib/cell-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
-import { WORK_KIND_LABELS, WORK_KINDS, workByKind, type WorkKind } from '../lib/work-meter.ts';
+import { workersOnThreads } from '../lib/compute-summary.ts';
+import {
+  squareWork,
+  WORK_KIND_LABELS,
+  WORK_KINDS,
+  type SquareKind,
+  type WorkByKind,
+} from '../lib/work-meter.ts';
 import {
   BG_SETTLE_HATCH,
   displayState,
@@ -18,6 +25,7 @@ import {
   KIND_COLOR,
   rowAriaLabel,
   rowBusy,
+  sideKindsShown,
   squareStack,
   squareTitle,
   stoppedLookbackRows,
@@ -28,7 +36,7 @@ import {
  * from Final settle by more than lightness. In SVG the hatch is the `cala-work-hatch` pattern
  * the time strip defines.
  */
-export function kindFill(k: WorkKind, target: 'html' | 'svg'): string {
+export function kindFill(k: SquareKind, target: 'html' | 'svg'): string {
   if (k !== 'bgSettle') return KIND_COLOR[k];
   return target === 'svg' ? 'url(#cala-work-hatch)' : BG_SETTLE_HATCH;
 }
@@ -43,10 +51,23 @@ export const KIND_LEGEND: LegendItem[] = [
   { label: WORK_KIND_LABELS.spare, color: IDLE_COLOR },
 ];
 
+/** The squares' legend: Discover's kinds, then the side kinds that have squares in `by`, then Idle. */
+export function squareLegend(by: WorkByKind | null): LegendItem[] {
+  const side = sideKindsShown(by);
+  if (side.length === 0) return KIND_LEGEND;
+  return [
+    ...KIND_LEGEND.slice(0, -1),
+    ...side.map((k): LegendItem => ({ label: WORK_KIND_LABELS[k], color: KIND_COLOR[k] })),
+    KIND_LEGEND[KIND_LEGEND.length - 1],
+  ];
+}
+
 export interface WorkerSquaresProps {
   pipeline: PipelineStore;
   cells: CellStore;
   live?: boolean;
+  /** CPU threads as the browser reports them, for the heading (undefined: not reported). */
+  cores?: number;
 }
 
 export function WorkerSquares(props: WorkerSquaresProps): JSX.Element {
@@ -59,11 +80,11 @@ export function WorkerSquares(props: WorkerSquaresProps): JSX.Element {
       settling: lb()?.settling === true,
     });
   // Paused: the squares keep their last values (the workers go quiet, which is not a reading).
-  let lastBy: ReturnType<typeof workByKind> | null = null;
+  let lastBy: WorkByKind | null = null;
   const by = createMemo(() => {
     const r = s().work();
     if (untrack(() => s().status()) === 'paused' && lastBy) return lastBy;
-    lastBy = r ? workByKind(r) : null;
+    lastBy = r ? squareWork(r) : null;
     return lastBy;
   });
   const groups = () => gridGroups(by());
@@ -82,12 +103,29 @@ export function WorkerSquares(props: WorkerSquaresProps): JSX.Element {
     >
       <div class="cala-work__head">
         <span class="cala-work__title">Workers</span>
+        <Show when={by()}>
+          {(b) => (
+            <span class="cala-work__count" data-testid="work-count">
+              {workersOnThreads(b().count, props.cores)}
+            </span>
+          )}
+        </Show>
         <HelpTip label="About the worker squares" testid="work-help" popClass="cala-work__help">
+          <p>
+            cala splits its work over workers (browser threads) that run side by side. There can be
+            more workers than CPU threads: the system shares the threads out, and many workers wait
+            for work most of the time.
+          </p>
           <p data-testid="work-caption">
-            Each square is one worker (a browser thread). It fills from the bottom with one colour
-            per job, each as tall as that job's share of the last second; the figure under it is how
-            busy the worker was over that second (100: the whole second). Hover a square for its
-            split. Extract is not shown: it runs after Discover, on its own.
+            Each square is one worker. It fills from the bottom with one colour per job, each as
+            tall as that job's share of the last second; the figure under it is how busy the worker
+            was over that second (100: the whole second). Hover a square for its split. The compress
+            and review squares appear when the run compresses its frames or reviews its history.
+            Extract is not shown: it runs after Discover, on its own.
+          </p>
+          <p>
+            Only cala's own workers are measured: a browser cannot read the whole machine's CPU load
+            or the GPU's utilisation, so other programs' load and GPU work do not show here.
           </p>
         </HelpTip>
       </div>
@@ -153,7 +191,12 @@ export function WorkerSquares(props: WorkerSquaresProps): JSX.Element {
           <p class="cala-work__empty">The workers show once a run starts.</p>
         </Show>
       </div>
-      <Legend items={KIND_LEGEND} label="Jobs" class="cala-work__legend" testid="work-legend" />
+      <Legend
+        items={squareLegend(by())}
+        label="Jobs"
+        class="cala-work__legend"
+        testid="work-legend"
+      />
     </div>
   );
 }

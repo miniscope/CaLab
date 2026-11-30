@@ -15,6 +15,7 @@ import {
   rowBusy,
   rowLabel,
   settledSummary,
+  sideKindsShown,
   speedPos,
   settlednessFromHints,
   stackBands,
@@ -27,7 +28,16 @@ import {
   thinIndices,
   FINAL_SEGMENT_SHARE,
 } from '../lib/work-display.ts';
-import { workByKind, WORK_KINDS, type WorkKind, type WorkRates } from '../lib/work-meter.ts';
+import {
+  emptyWork,
+  SQUARE_KINDS,
+  squareWork,
+  workByKind,
+  workRates,
+  WORK_KINDS,
+  type WorkKind,
+  type WorkRates,
+} from '../lib/work-meter.ts';
 
 const vals = (o: Partial<Record<WorkKind, number>>): Record<WorkKind, number> => ({
   live: 0,
@@ -149,7 +159,7 @@ describe('rows', () => {
     });
     const st = squareStack(w({ discovery: 0.3, bgSettle: 0.36 }));
     // Every kind, in the fixed order (stable segments), zero where the worker did not do it.
-    expect(st.map((x) => x.kind)).toEqual([...WORK_KINDS]);
+    expect(st.map((x) => x.kind)).toEqual([...SQUARE_KINDS]);
     expect(st.find((x) => x.kind === 'discovery')!.pct).toBeCloseTo(30, 10);
     expect(st.find((x) => x.kind === 'bgSettle')!.pct).toBeCloseTo(36, 10);
     expect(st.find((x) => x.kind === 'live')!.pct).toBe(0);
@@ -368,5 +378,61 @@ describe('the plan line', () => {
 
   it('is empty for an empty plan', () => {
     expect(planPath([], { x0: 0, x1: 10 }, 0, 10)).toBe('');
+  });
+});
+
+describe('the compress and review squares', () => {
+  /** A reading of the slow worker alone (no visit or look-back workers), with the side shares. */
+  const reading = (side?: WorkRates['side']): WorkRates => {
+    const b = emptyWork();
+    b.wallMs = 1000;
+    b.busyMs.live = 300;
+    const r = workRates(emptyWork(), b)!;
+    if (side) r.side = side;
+    return r;
+  };
+
+  it('adds one row per compress worker and the review worker, after the Discover rows', () => {
+    const by = squareWork(reading({ compress: [0.75, 0.5], review: [1] }));
+    expect(by.workers.map((w) => [w.group, rowLabel(w)])).toEqual([
+      ['slow', 'cell model'],
+      ['compress', 'compress worker'],
+      ['compress', 'compress helper 1'],
+      ['review', 'review'],
+    ]);
+    expect(by.count).toBe(4);
+    expect(by.totals.compress).toBeCloseTo(1.25);
+    expect(by.totals.review).toBe(1);
+    // Spare is what no kind claims, over every row.
+    expect(by.totals.spare).toBeCloseTo(0.7 + 0.25 + 0.5 + 0);
+    expect(busyWorkers(by.totals, by.count)).toBeCloseTo(0.3 + 1.25 + 1);
+    expect(gridGroups(by).map((g) => g.label)).toEqual(['Cell model', 'Compress', 'Review']);
+    expect(sideKindsShown(by)).toEqual(['compress', 'review']);
+  });
+
+  it('fills a side square with its kind and names it in the hover text', () => {
+    const by = squareWork(reading({ compress: [0.6], review: [] }));
+    const row = by.workers[1];
+    expect(rowBusy(row)).toBeCloseTo(0.6);
+    expect(squareStack(row).filter((s) => s.pct > 0)).toEqual([{ kind: 'compress', pct: 60 }]);
+    expect(squareTitle('compress worker', row)).toMatch(
+      /Busy 60 % of the last second \(Compress 60 %\)/,
+    );
+    expect(rowAriaLabel('compress worker', row)).toBe('compress worker: 60% busy, Compress 60%');
+    expect(sideKindsShown(by)).toEqual(['compress']);
+  });
+
+  it('clamps a side share to [0, 1]', () => {
+    const by = squareWork(reading({ compress: [1.4, -0.2, Number.NaN], review: [] }));
+    expect(by.workers.slice(1).map((w) => w.shares.compress)).toEqual([1, 0, 0]);
+  });
+
+  it('is workByKind without side shares, so the History and time strip keep their kinds', () => {
+    const r = reading({ compress: [0.5], review: [0.5] });
+    expect(workByKind(r).count).toBe(1);
+    expect(workByKind(r).totals).not.toHaveProperty('compress');
+    expect(squareWork(reading())).toEqual(workByKind(reading()));
+    expect(squareWork(reading({ compress: [], review: [] }))).toEqual(workByKind(reading()));
+    expect(sideKindsShown(workByKind(r))).toEqual([]);
   });
 });

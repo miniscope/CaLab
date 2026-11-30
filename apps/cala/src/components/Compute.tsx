@@ -1,13 +1,23 @@
 /**
  * The Compute block of the Run tab: where the run's machine time goes. Its header names where
- * motion correction runs and how many workers are busy; under it the Speed control (the
- * user-set budget) and, once a run has started, the worker squares.
+ * motion correction runs and how many workers are busy; under it what the computer has (its CPU
+ * threads and GPU) and which of cala's jobs run on the GPU, the Speed control (the user-set
+ * budget) and, once a run has started, the worker squares.
  */
-import { Show, type JSX } from 'solid-js';
+import { createSignal, Index, onMount, Show, type JSX } from 'solid-js';
 import { Icon } from '@calab/ui';
 import type { CellStore } from '../lib/cell-store.ts';
+import type { CompressStore } from '../lib/compress-store.ts';
+import {
+  cpuThreads,
+  gpuJobs,
+  gpuJobsText,
+  gpuName,
+  type GpuAdapterView,
+} from '../lib/compute-summary.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
-import { workByKind } from '../lib/work-meter.ts';
+import { gpuAdapterInfo } from '../lib/run-provenance.ts';
+import { squareWork } from '../lib/work-meter.ts';
 import { busyWorkers, displayState } from '../lib/work-display.ts';
 import { SpeedControl } from './SpeedControl.tsx';
 import { WorkerSquares } from './WorkDisplay.tsx';
@@ -34,7 +44,21 @@ export interface ComputeProps {
   fps: number;
   /** Show the worker squares (false before the first run of a recording). */
   workers: boolean;
+  /** CPU threads as the browser reports them (`navigator.hardwareConcurrency`; undefined: not reported). */
+  cores?: number;
+  /** Present when the run compresses its frames: its GPU route. */
+  compress?: CompressStore;
 }
+
+/** Tooltip of the "Your computer" line. */
+const COMPUTER_TITLE =
+  'CPU threads: the logical processors the browser reports (navigator.hardwareConcurrency); cala sizes its worker pools from this number. ' +
+  'GPU: the WebGPU adapter cala asks for (high-performance); the browser may hide its vendor and architecture. ' +
+  "A browser cannot read the whole machine's CPU load or the GPU's utilisation: the busy figures are cala's own workers only.";
+
+/** Tooltip of the "On the GPU" line. */
+const GPU_JOBS_TITLE =
+  "Which of cala's jobs run on the GPU this run. Everything else runs on the CPU threads, in the workers below.";
 
 export function Compute(props: ComputeProps): JSX.Element {
   const s = () => props.pipeline;
@@ -48,8 +72,19 @@ export function Compute(props: ComputeProps): JSX.Element {
   const busy = () => {
     const r = s().work();
     if (!r) return null;
-    const by = workByKind(r);
+    const by = squareWork(r);
     return { busy: busyWorkers(by.totals, by.count), count: by.count };
+  };
+  const threads = () => cpuThreads(props.cores);
+  const [gpu, setGpu] = createSignal<GpuAdapterView | null>(null);
+  onMount(() => {
+    void gpuAdapterInfo().then(setGpu);
+  });
+  /** cala's jobs on the GPU; null before the run says where motion runs. */
+  const jobs = () => {
+    const motion = s().motionBackend();
+    if (!motion) return null;
+    return gpuJobs({ motionBackend: motion, compressBackend: props.compress?.status()?.backend });
   };
   /** A stage runs (Discover, or the Final settle after it): the reading is a measurement. */
   const running = () => {
@@ -91,7 +126,7 @@ export function Compute(props: ComputeProps): JSX.Element {
               <span
                 class="num"
                 data-testid="work-busy"
-                title="The workers' busy shares over the last second, added up: 2.5 means two and a half workers' worth of time was in use."
+                title="cala's workers' busy shares over the last second, added up: 2.5 means two and a half workers' worth of time was in use. Only cala's own workers are measured: a browser cannot read the whole machine's CPU load or the GPU's utilisation."
               >
                 {running() ? w().busy.toFixed(1) : '–'} of {w().count} workers busy
               </span>
@@ -99,9 +134,46 @@ export function Compute(props: ComputeProps): JSX.Element {
           </Show>
         </span>
       </div>
+      <dl class="cala-compute__machine" data-testid="compute-machine">
+        <div class="cala-compute__line">
+          <dt title={COMPUTER_TITLE}>Your computer</dt>
+          <dd data-testid="compute-computer" title={COMPUTER_TITLE}>
+            <Show when={threads()} fallback={<span>CPU threads not reported</span>}>
+              {(n) => (
+                <span class="cala-compute__threads" data-testid="compute-cores">
+                  <span class="cala-compute__blocks" aria-hidden="true">
+                    <Index each={Array.from({ length: n() })}>
+                      {() => <i class="cala-compute__core" />}
+                    </Index>
+                  </span>
+                  <span>
+                    <span class="num">{n()}</span> CPU threads
+                  </span>
+                </span>
+              )}
+            </Show>
+            <Show when={gpu()}>
+              {(a) => (
+                <>
+                  {' · '}
+                  <span data-testid="compute-gpu-name">{gpuName(a())}</span>
+                </>
+              )}
+            </Show>
+          </dd>
+        </div>
+        <Show when={gpu()?.found}>
+          <div class="cala-compute__line">
+            <dt title={GPU_JOBS_TITLE}>On the GPU</dt>
+            <dd data-testid="compute-gpu-jobs" title={GPU_JOBS_TITLE}>
+              {gpuJobsText(jobs())}
+            </dd>
+          </div>
+        </Show>
+      </dl>
       <SpeedControl pipeline={s()} cells={props.cells} live={props.live} fps={props.fps} />
       <Show when={props.workers}>
-        <WorkerSquares pipeline={s()} cells={props.cells} live={props.live} />
+        <WorkerSquares pipeline={s()} cells={props.cells} live={props.live} cores={props.cores} />
       </Show>
     </section>
   );
