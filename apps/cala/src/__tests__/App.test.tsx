@@ -5,6 +5,7 @@ import type { FrameClient } from '../lib/frame-client.ts';
 import type { PipelineStepResult } from '../lib/pipeline-types.ts';
 import type { PipelinePlan } from '../lib/pipeline-plan.ts';
 import { makeFile } from './synth-avi.ts';
+import { MemDir } from './mem-dir.ts';
 import { fileText } from '@calab/project';
 import { calaRunFile } from '../lib/run-file.ts';
 
@@ -490,6 +491,35 @@ describe('App', () => {
     expect(root.querySelector<HTMLButtonElement>('[data-testid="run-start"]')!.disabled).toBe(
       false,
     );
+  });
+
+  it('shows why a Run did not start when the project folder cannot be written', async () => {
+    fake.open.mockResolvedValue(INFO);
+    const root = new MemDir('rec');
+    await root.put('0.avi', 'avi');
+    Object.assign(root, {
+      queryPermission: async () => 'granted',
+      requestPermission: async () => 'granted',
+    });
+    (window as unknown as { showDirectoryPicker: unknown }).showDirectoryPicker = async () => root;
+    onTestFinished(() => {
+      delete (window as { showDirectoryPicker?: unknown }).showDirectoryPicker;
+    });
+    const app = mount();
+    app.querySelector<HTMLElement>('.drop-zone')!.click();
+    await vi.waitFor(() => expect(app.querySelector('[data-testid="run-start"]')).not.toBeNull());
+    // The folder went away after it was opened: the project file cannot be written.
+    root.getDirectoryHandle = async () => {
+      throw new DOMException('A requested file or directory could not be found.', 'NotFoundError');
+    };
+    run(app);
+    await vi.waitFor(() =>
+      expect(app.querySelector('[data-testid="run-refused"]')?.textContent).toContain(
+        'could not be found',
+      ),
+    );
+    expect(fake.open).not.toHaveBeenCalled();
+    expect(app.querySelector<HTMLButtonElement>('[data-testid="run-start"]')!.disabled).toBe(false);
   });
 
   it('returns to the picker from "Open another folder"', async () => {

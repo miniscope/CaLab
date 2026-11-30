@@ -181,7 +181,9 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   solved from them without rebuilding a frame (the factor extractor), on
   several helper workers at once; a window where a pixel without data lies
   under a cell is solved on rebuilt frames instead. The export (format
-  version 7) keeps the live traces (`traces_live`) beside Extract's. If the
+  version 7) keeps the live traces (`traces_live`) beside Extract's when they
+  are for the same cells; otherwise it leaves them out and says so in
+  `meta_json.notes`. If the
   factors cannot be read (a compression error, a failed OPFS write, a gap, or
   no progress from the compressor for 120 s), the stream ends at Discover's
   library.

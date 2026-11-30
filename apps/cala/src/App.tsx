@@ -774,6 +774,11 @@ const App: Component = () => {
 
   /** The session whose recording is open on its own (null: none, a Joint run's, or a stream). */
   let openCandidate: SessionCandidate | null = null;
+  /** After an open for a run: rejects with the store's cause when no recording is open. */
+  function openedOrThrow(): void {
+    if (!store.info()) throw new Error(store.error() ?? 'The recording could not be opened.');
+  }
+
   // Opening a session loads its recording (a run's session, from Run on the setup page). The
   // previous recording's Extract result, stage log, run history and export mark are dropped, so
   // nothing of it shows or exports under the new label.
@@ -972,7 +977,8 @@ const App: Component = () => {
         `${sessions[0].candidate.name} + ${n - 1} more (${n} sessions)`,
       );
       setDonationSource(store.info() ? { sessions: inputs } : null);
-      if (store.info()) void pipeline.start();
+      openedOrThrow();
+      void pipeline.start();
     },
     async openOne(session, index) {
       if (session.live) {
@@ -989,7 +995,8 @@ const App: Component = () => {
             ? (project.opened()?.rootName ?? session.candidate.name)
             : `Session ${index + 1} of ${n}: ${session.candidate.name}`,
         );
-      if (store.info()) void pipeline.start();
+      openedOrThrow();
+      void pipeline.start();
     },
     stages: () => ({
       discover: discoverActivity(),
@@ -1161,9 +1168,9 @@ const App: Component = () => {
   /** A Run was clicked and its first recording or stream is being opened. */
   const [starting, setStarting] = createSignal(false);
   /**
-   * After a Run on the setup page: the run page shows once its first recording or stream is
-   * open. When it could not be opened (or its run file not written), no run is left going and
-   * the setup page says why.
+   * After a Run on the setup page or a Restart: the run page shows once its first recording or
+   * stream is open. When it could not be opened (or its run file not written), no run is left
+   * going and the setup page says why.
    */
   function afterSetupRun(): void {
     setStarting(false);
@@ -1182,11 +1189,15 @@ const App: Component = () => {
       { defer: true },
     ),
   );
-  /** Start a run of `refs` through the project; when it cannot start, say why. */
+  /** Start a run of `refs` through the project; when it cannot start, say why. Never rejects. */
   async function runProject(refs: string[], kind: 'joint' | 'separate' = 'separate') {
     setRunRefused(null);
-    if (await project.runStreams(refs, kind)) return;
-    setRunRefused(project.startRefusal());
+    try {
+      if (await project.runStreams(refs, kind)) return;
+      setRunRefused(project.startRefusal());
+    } catch (err) {
+      setRunRefused(errMsg(err));
+    }
   }
   /** The setup page's Run (one session; inside the click): the run page opens and runs. */
   function runFromSetup(): void {
@@ -1229,7 +1240,8 @@ const App: Component = () => {
       : project.single()
         ? [project.single()!.planned.stream]
         : [];
-    if (refs.length > 0) void runProject(refs, p?.kind === 'joint' ? 'joint' : 'separate');
+    if (refs.length > 0)
+      void runProject(refs, p?.kind === 'joint' ? 'joint' : 'separate').finally(afterSetupRun);
   }
 
   // Joint: each session boundary goes into the run's event log as Discover reaches it.

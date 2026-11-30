@@ -106,9 +106,9 @@ export interface RunProgress {
 }
 
 export interface MultiRunDeps {
-  /** Joint: open every session as one recording and start Discover. */
+  /** Joint: open every session as one recording and start Discover; rejects with the cause when it cannot. */
   openJoint(sessions: PlannedSession[]): Promise<void>;
-  /** Separate: open one session and start Discover. */
+  /** Separate: open one session and start Discover; rejects with the cause when it cannot. */
   openOne(session: PlannedSession, index: number): Promise<void>;
   stages(): {
     discover: StageActivity;
@@ -439,8 +439,22 @@ export function createMultiRun(deps: MultiRunDeps) {
       setExported(false);
     });
     p.beforeSession?.(next);
-    await deps.openOne(p.sessions[next], next);
-    setSessionOpen(true);
+    if (await openSessions(p, next)) setSessionOpen(true);
+  }
+
+  /**
+   * Open the run's recording (Joint: every session; Separate: session `i`). A failed open stops
+   * the run with its cause and resolves false; it never rejects for the open itself.
+   */
+  async function openSessions(p: MultiRunPlan, i: number): Promise<boolean> {
+    try {
+      if (p.kind === 'joint') await deps.openJoint(p.sessions);
+      else await deps.openOne(p.sessions[i], i);
+      return true;
+    } catch (err) {
+      await stop(errMsg(err));
+      return false;
+    }
   }
 
   /** Run `job` once for `key`; failures stop the automatic run with a message. */
@@ -554,9 +568,7 @@ export function createMultiRun(deps: MultiRunDeps) {
       return;
     }
     p.beforeSession?.(0);
-    if (p.kind === 'joint') await deps.openJoint(p.sessions);
-    else await deps.openOne(p.sessions[0], 0);
-    setSessionOpen(true);
+    if (await openSessions(p, 0)) setSessionOpen(true);
   }
 
   /** Leave the run (Back to project, a new folder): an unfinished run's file says it stopped. */

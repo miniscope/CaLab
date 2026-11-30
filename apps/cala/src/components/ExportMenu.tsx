@@ -27,6 +27,7 @@ import {
   EXPORT_FORMAT_VERSION,
   factorTailNote,
   fileStem,
+  LIVE_TRACES_LEFT_OUT_NOTE,
   saveExport,
   writeCaDeconExport,
   writeCalaExport,
@@ -90,11 +91,13 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
     setExportError(null);
     setExporting(`Exporting ${name}`);
     try {
-      await saveExport(name, sizeHint, (sink) =>
+      const saved = await saveExport(name, sizeHint, (sink) =>
         write(sink, (done, all) =>
           setExporting(`Exporting ${name}: ${all > 0 ? Math.floor((100 * done) / all) : 0}%`),
         ),
       );
+      // A dismissed Save dialog wrote nothing: the result stays unexported (the leave warning holds).
+      if (saved === 'cancelled') return;
       reportResultsExported(1, formatVersion);
       markResultExported();
     } catch (err) {
@@ -106,7 +109,8 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
 
   /**
    * A `?factors` stream: Extract's traces are the export's, with the live traces beside them
-   * (when they are for the same cells), the notes, and the frames both cover.
+   * when they are for the same cells (otherwise a note says they are left out), the notes, and
+   * the frames both cover.
    */
   const factorExport = (
     r: Pass2Result,
@@ -123,12 +127,14 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
       live !== null &&
       live.ids.length === r.ids.length &&
       live.ids.every((id, i) => id === r.ids[i]);
-    if (live && !same)
-      console.warn('cala export: the live traces are for other cells than Extract; left out.');
     const tail = live !== null && r.frames < live.frames;
     return {
       ...(live && same ? { liveTraces: live.traces } : {}),
-      notes: [FACTORS_EXPORT_NOTE, ...(tail ? [factorTailNote(r.frames, live.frames)] : [])],
+      notes: [
+        FACTORS_EXPORT_NOTE,
+        ...(live && !same ? [LIVE_TRACES_LEFT_OUT_NOTE] : []),
+        ...(tail ? [factorTailNote(r.frames, live.frames)] : []),
+      ],
       ...(tail ? { frameRange: { start: 0, end: r.frames } } : {}),
     };
   };
