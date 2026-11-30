@@ -46,7 +46,26 @@ export interface WindowSolved {
   background?: Float32Array;
   /** Solved by projection (false: on rebuilt frames, or nothing solved). */
   projected: boolean;
+  /** Pixels the window solve leaves out (`SettleCrop`, over every window of the run). */
+  cropPx: number;
   timing: LookbackTiming;
+}
+
+/** The window solver: Extract's `FactorExtractor`, which can be cropped. */
+export interface WindowSolverLike extends FactorExtractorLike {
+  /** Solve with the library cropped to `keep` (1 keeps a pixel). */
+  crop(keep: Uint8Array): void;
+}
+
+/** The window settle's crop rule (the WASM `SettleCrop`). */
+export interface SettleCropLike {
+  /** Take one factor file's pixels without data into the crop. */
+  add(bytes: Uint8Array): void;
+  /** Pixels left out so far. */
+  leftOut(): number;
+  /** Per pixel, 1 to keep it, 0 to leave it out. */
+  keep(): Uint8Array;
+  free(): void;
 }
 
 /** A trace solver on one library (the WASM `TraceEngine`, or a fake). */
@@ -72,7 +91,12 @@ export class FactorReader implements FrameServer {
   /** The newest library in hand (null: none yet); its solver and extractor are built on first use. */
   private lib: { version: number; bytes: Uint8Array } | null = null;
   private solver: FactorSolver | null = null;
-  private extractor: FactorExtractorLike | null = null;
+  private extractor: WindowSolverLike | null = null;
+  /**
+   * The window solve's crop over every window of the run (undefined: not taken yet; null:
+   * nothing to leave out), taken at the first window served.
+   */
+  private keep: { mask: Uint8Array; px: number } | null | undefined = undefined;
   private pending: { version: number; bytes: Uint8Array } | null = null;
   private disposed = false;
   /** Window files read (each cache miss, and each whole window). */
@@ -86,7 +110,9 @@ export class FactorReader implements FrameServer {
       open(bytes: Uint8Array): FactorWindowLike;
       solver(library: Uint8Array): FactorSolver;
       /** The window engine's solver (`FactorExtractor`) on one library. */
-      extractor(library: Uint8Array): FactorExtractorLike;
+      extractor(library: Uint8Array): WindowSolverLike;
+      /** An empty crop (`SettleCrop`). */
+      crop(): SettleCropLike;
     },
   ) {}
 
@@ -149,8 +175,11 @@ export class FactorReader implements FrameServer {
   /**
    * Every frame of `window` (one of the run's compressed windows) solved with the newest library
    * in hand, cold, as Extract on factors solves a window (`solveWindow`): by projection, or on
-   * rebuilt frames when a pixel without data lies under the library. Reads the file afresh,
-   * outside the frame cache, and returns its bytes with the traces and background.
+   * rebuilt frames when a pixel without data lies under the library. The library is first
+   * cropped (`SettleCrop`): the pixels without data in any window of the run are left out of the
+   * solve, so no window takes the rebuilt route for them; the first window served reads every
+   * window's file for that. Reads the file afresh, outside the frame cache, and returns its bytes
+   * with the traces and background.
    */
   async serveWindow(window: CompressedWindow): Promise<WindowSolved> {
     const t0 = performance.now();
@@ -160,6 +189,7 @@ export class FactorReader implements FrameServer {
         `factors: window ${window.index} (${window.start}+${window.frames}) is not a compressed window`,
       );
     this.applyLibrary();
+    if (this.keep === undefined) await this.takeCrop();
     const factors = await this.readWindow(w);
     this.reads++;
     const readMs = performance.now() - t0;
@@ -197,6 +227,7 @@ export class FactorReader implements FrameServer {
       traces: solved.traces,
       ...(solved.background && cells > 0 ? { background: solved.background } : {}),
       projected: solved.projected,
+      cropPx: this.keep?.px ?? 0,
       timing: {
         readMs,
         preprocessMs: 0,
@@ -229,11 +260,40 @@ export class FactorReader implements FrameServer {
     return this.solver;
   }
 
-  /** The window solver on the library in hand (null: none yet). */
-  private windowSolver(): FactorExtractorLike | null {
+  /** The window solver on the library in hand, cropped (null: no library yet). */
+  private windowSolver(): WindowSolverLike | null {
     if (!this.lib) return null;
-    this.extractor ??= this.deps.extractor(this.lib.bytes);
+    if (!this.extractor) {
+      const x = this.deps.extractor(this.lib.bytes);
+      try {
+        if (this.keep) x.crop(this.keep.mask);
+      } catch (err) {
+        x.free();
+        throw err;
+      }
+      this.extractor = x;
+    }
     return this.extractor;
+  }
+
+  /** The crop over every window of the run (`SettleCrop`), once. */
+  private async takeCrop(): Promise<void> {
+    const crop = this.deps.crop();
+    try {
+      for (const w of this.windows) {
+        const bytes = await this.readWindow(w);
+        this.reads++;
+        if (this.disposed) throw new Error('look-back stopped');
+        crop.add(bytes);
+      }
+      const px = crop.leftOut();
+      this.keep = px > 0 ? { mask: crop.keep(), px } : null;
+    } finally {
+      crop.free();
+    }
+    // A solver built before the crop is not cropped.
+    this.extractor?.free();
+    this.extractor = null;
   }
 
   private dropSolvers(): void {

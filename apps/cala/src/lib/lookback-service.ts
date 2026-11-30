@@ -340,6 +340,7 @@ export class LookbackService {
           traces: solved.traces,
           ...(solved.background ? { background: solved.background } : {}),
           projected: solved.projected,
+          cropPx: solved.cropPx,
           timing: solved.timing,
         },
         transfer,

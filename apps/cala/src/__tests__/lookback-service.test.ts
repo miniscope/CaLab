@@ -335,6 +335,7 @@ function fakeFactorServer(tag: string) {
         factors: Uint8Array.of(w.index),
         traces: new Float32Array(w.frames),
         projected: true,
+        cropPx: 0,
         timing: { readMs: 0, preprocessMs: 0, solveMs: 0, otherMs: 0, waitMs: 0 },
       };
     },

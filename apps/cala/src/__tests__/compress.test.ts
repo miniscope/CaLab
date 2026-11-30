@@ -5,6 +5,7 @@ import {
   FactorWindow,
   factorHeader,
   quantizeTiles,
+  SettleCrop,
   SlowLoop,
   tileLayout,
   TileCompressor,
@@ -989,6 +990,36 @@ describe('Extract on the factor extractor (slice 6)', () => {
       expect(gap(bg, got.background!)).toBeLessThan(2e-4);
     }
     expect(routes).toEqual([true, false, true]);
+  });
+
+  it('a library cropped to the settle crop solves every window by projection', async () => {
+    const pixel = CELLS[0].cy * W + CELLS[0].cx;
+    const run = realRunner({ extractor: true });
+    await feedCells(run.r, 1, { pixel, from: 50, to: 100 });
+    const lib = ringLibrary();
+    const names = [...run.store.files.keys()].filter((n) => /^f\d+\.bin$/.test(n)).sort();
+    const crop = new SettleCrop();
+    for (const n of names) crop.add(run.store.files.get(n)!);
+    expect(crop.leftOut()).toBe(1);
+    const keep = crop.keep();
+    crop.free();
+    expect(keep[pixel]).toBe(0);
+    const x = new FactorExtractor(lib, paramsHandle(DEFAULT_PARAMS));
+    x.crop(keep);
+    for (const n of names) {
+      const got = solveWindow(
+        x,
+        run.store.files.get(n)!,
+        (b) => FactorWindow.fromBytes(b),
+        PX,
+        false,
+        true,
+      );
+      expect(got.projected).toBe(true);
+      expect(got.traces.every((v) => Number.isFinite(v))).toBe(true);
+      expect(got.background!.length).toBeGreaterThan(0);
+    }
+    x.free();
   });
 
   it('gives the same traces with three helpers answering out of order as with none', async () => {

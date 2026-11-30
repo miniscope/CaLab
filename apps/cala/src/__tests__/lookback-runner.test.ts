@@ -644,6 +644,7 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
         id: w.id,
         version: lib.type === 'library' ? lib.version : 0,
         projected: true,
+        cropPx: 0,
         start: w.window.start,
         count: w.window.frames,
         cells: 1,
