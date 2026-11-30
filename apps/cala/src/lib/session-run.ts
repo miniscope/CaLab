@@ -26,6 +26,9 @@ import type { StageActivity, StageName } from './run-stages.ts';
 /** How a plan step's run shares the cell library. */
 export type LibraryMode = 'separate' | 'joint' | 'apply';
 
+/** The library modes a run executes: a plan's `apply` step runs as `separate` (seeded). */
+export type RunKind = Exclude<LibraryMode, 'apply'>;
+
 /** Short name of each library mode. */
 export const LIBRARY_MODE_LABEL: Record<LibraryMode, string> = {
   separate: 'Separate',
@@ -43,7 +46,7 @@ export type LiveResultState = 'ready' | 'empty' | 'waiting' | 'failed';
 /** What the automatic run looks at. */
 export interface AutoInput {
   /** The plan step's kind (one session: `separate`). */
-  mode: LibraryMode;
+  mode: RunKind;
   /**
    * Discover's traces (null: not used): a live stream's stand in for Extract's when it cannot
    * run, a Discover-only run's always.
@@ -83,7 +86,6 @@ const NO_CELLS = 'No cells were found.';
 
 /** The next step of an automatic run. */
 export function nextAutoAction(i: AutoInput): AutoAction {
-  if (i.mode === 'apply') return { kind: 'stopped', reason: 'Apply is not available yet.' };
   const running = [i.discover, i.extract].includes('running');
   if (running || i.exporting) return { kind: 'wait' };
   for (const [name, stage, st] of [

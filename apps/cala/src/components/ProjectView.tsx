@@ -1,7 +1,12 @@
 import { createEffect, createMemo, createSignal, For, Show, type JSX } from 'solid-js';
 import { ThemeMenu } from './ThemeMenu.tsx';
 import type { ProjectStore } from '../lib/project-store.ts';
-import { type IdGroup, type SessionStatus, type StageState } from '../lib/project-index.ts';
+import {
+  sessionName,
+  type IdGroup,
+  type SessionStatus,
+  type StageState,
+} from '../lib/project-index.ts';
 import { planSummary } from '@calab/project';
 import { LIBRARY_MODE_LABEL } from '../lib/session-run.ts';
 import { isPickerAbort, showPicker, supportsDirectoryPicker } from '../lib/directory-picker.ts';
@@ -305,14 +310,14 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
                         <input
                           type="checkbox"
                           data-testid="row-select"
-                          aria-label={`Select ${r.session.id}`}
+                          aria-label={`Select ${sessionName(r.session.id, p().opened()?.rootName ?? '')}`}
                           disabled={r.row === null}
                           checked={p().selected().has(r.session.id)}
                           onChange={(e) => p().toggle(r.session.id, e.currentTarget.checked)}
                         />
                       </td>
                       <td class="cala-project__session">
-                        {r.session.id}
+                        {sessionName(r.session.id, p().opened()?.rootName ?? '')}
                         <Show when={p().hasOwnParams(r.session.id)}>
                           <span
                             class="cala-muted"

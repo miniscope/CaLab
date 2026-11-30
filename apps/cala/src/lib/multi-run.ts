@@ -27,7 +27,7 @@ import {
   autoStatusText,
   nextAutoAction,
   type AutoAction,
-  type LibraryMode,
+  type RunKind,
   type LiveResultState,
 } from './session-run.ts';
 import { exportSessionBlock, type ResultsSink, type SessionRecord } from './session-export.ts';
@@ -68,7 +68,7 @@ export interface OpenedRun {
 export interface MultiRunPlan {
   sessions: PlannedSession[];
   /** The plan step's kind (one session: `separate`). */
-  kind: LibraryMode;
+  kind: RunKind;
   /**
    * Opens the folder of run `index` (Joint: one run, 0; Separate: one per session), when that
    * run starts. Write permission is already granted.
@@ -140,7 +140,7 @@ export interface MultiRunDeps {
    * which QC the exports written with it carry (undefined: not known).
    */
   runRecord?(
-    kind: LibraryMode,
+    kind: RunKind,
     sessionIndex?: number,
     qcBasis?: QcBasis | null,
   ): Record<string, unknown>;

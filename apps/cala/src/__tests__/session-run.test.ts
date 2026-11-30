@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { StageActivity, StageName } from '../lib/run-stages.ts';
-import {
-  autoStatusText,
-  nextAutoAction,
-  type AutoInput,
-  type LibraryMode,
-} from '../lib/session-run.ts';
+import { autoStatusText, nextAutoAction, type AutoInput } from '../lib/session-run.ts';
 
-function input(over: Partial<AutoInput> & { mode?: LibraryMode } = {}): AutoInput {
+function input(over: Partial<AutoInput> = {}): AutoInput {
   const { mode, ...rest } = over;
   const availability: Record<StageName, string | null> = {
     discover: null,
@@ -75,13 +70,6 @@ describe('nextAutoAction', () => {
     expect(nextAutoAction(input({ extract: 'error', errors }))).toEqual({
       kind: 'stopped',
       reason: 'Extract stopped with an error.',
-    });
-  });
-
-  it('stops in apply mode', () => {
-    expect(nextAutoAction(input({ mode: 'apply' }))).toEqual({
-      kind: 'stopped',
-      reason: 'Apply is not available yet.',
     });
   });
 

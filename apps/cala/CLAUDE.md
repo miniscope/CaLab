@@ -58,7 +58,8 @@ Pipeline wiring: `src/lib/pipeline-stages.ts`. Message conventions:
   cap, visit rate, pool sizes) is user-visible or a fixed constant, and is recorded in the run
   record. Schedules key on frames or data (e.g. new cells per visit), never wall time.
 - **Real fps for time-based parameters.** Convert seconds to frames with the recording's fps;
-  `ASSUMED_FPS` (`src/lib/miniscope-meta.ts`) is only the declared fallback when the file has none.
+  a recording with no fps fails to resolve unless `time.fps_override` gives the rate; there is no
+  assumed rate.
 - **Footprints have no size caps, spatial penalties or sparsity penalties.** A footprint is a
   contiguous single-peaked somatic blob by definition, not by penalty.
 - **Converge, don't gate.** Early false cells are tolerated and pruned with accumulating evidence;
