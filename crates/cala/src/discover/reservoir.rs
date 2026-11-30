@@ -21,28 +21,28 @@ pub(crate) const QUANT: f32 = 16.0;
 /// same marker as the compressor's ([`crate::compress::MISSING`]).
 pub(crate) use crate::compress::MISSING;
 
-/// Decode a stored value: NaN for [`MISSING`].
-#[inline]
-fn decode(v: i16) -> f32 {
-    if v == MISSING {
-        f32::NAN
-    } else {
-        f32::from(v) / QUANT
-    }
-}
-
-/// Zero the NaN (missing) samples of a decoded patch and return their
-/// indices: the patch solves give those pixels zero weight instead of a
-/// value.
-pub(crate) fn take_missing(v: &mut [f32]) -> Vec<u32> {
-    let mut miss = Vec::new();
-    for (i, x) in v.iter_mut().enumerate() {
-        if x.is_nan() {
-            *x = 0.0;
-            miss.push(i as u32);
+/// Decode stored values (σ units) onto the end of `out`, a missing sample
+/// ([`MISSING`]) as `0.0`, and push the index in `out` of each missing
+/// sample onto `miss`, in order: the patch solves give those pixels zero
+/// weight instead of a value.
+fn decode_into(src: &[i16], out: &mut Vec<f32>, miss: &mut Vec<u32>) {
+    let at = out.len();
+    out.extend(src.iter().map(|&v| {
+        if v == MISSING {
+            0.0
+        } else {
+            f32::from(v) / QUANT
         }
+    }));
+    // One branch-free scan; the index pass only on a patch with a gap.
+    if src.contains(&MISSING) {
+        miss.extend(
+            src.iter()
+                .enumerate()
+                .filter(|&(_, &v)| v == MISSING)
+                .map(|(i, _)| (at + i) as u32),
+        );
     }
-    miss
 }
 
 #[derive(Debug, Clone)]
@@ -60,9 +60,13 @@ pub(crate) struct Slot {
 }
 
 impl Slot {
-    pub fn values(&self, out: &mut Vec<f32>) {
+    /// The patch (σ units) into `out`, missing samples as `0.0`; returns
+    /// their indices.
+    pub fn values(&self, out: &mut Vec<f32>) -> Vec<u32> {
         out.clear();
-        out.extend(self.data.iter().map(|&v| decode(v)));
+        let mut miss = Vec::new();
+        decode_into(&self.data, out, &mut miss);
+        miss
     }
 }
 
@@ -208,16 +212,19 @@ impl SharedFrames {
         (0..r.h).map(move |y| &src[o + y * w..o + y * w + r.w])
     }
 
-    /// The patch `r` of stored frame `j`, in σ units.
-    pub fn values(&self, j: usize, r: Rect, out: &mut Vec<f32>) {
+    /// The patch `r` of stored frame `j` (σ units) into `out`, missing
+    /// samples as `0.0`; returns their indices.
+    pub fn values(&self, j: usize, r: Rect, out: &mut Vec<f32>) -> Vec<u32> {
         let src = &self.frames[j].data;
         let o = self.origin(r);
         out.clear();
         out.reserve(r.len());
+        let mut miss = Vec::new();
         for y in 0..r.h {
             let a = o + y * self.rect.w;
-            out.extend(src[a..a + r.w].iter().map(|&v| decode(v)));
+            decode_into(&src[a..a + r.w], out, &mut miss);
         }
+        miss
     }
 
     pub fn bytes(&self) -> usize {
@@ -412,15 +419,21 @@ impl Tile {
         }
     }
 
-    /// The pixels of a slot (σ units): its own patch, or, for a random slot
-    /// without one, its patch of the shared store.
-    pub fn slot_values(&self, which: (bool, usize), shared: &SharedFrames, out: &mut Vec<f32>) {
+    /// The pixels of a slot (σ units) into `out`: its own patch, or, for a
+    /// random slot without one, its patch of the shared store. Missing
+    /// samples are `0.0`; returns their indices.
+    pub fn slot_values(
+        &self,
+        which: (bool, usize),
+        shared: &SharedFrames,
+        out: &mut Vec<f32>,
+    ) -> Vec<u32> {
         let s = self.slot(which);
         if !which.0 && s.data.is_empty() {
             debug_assert_eq!(shared.frames[which.1].frame, s.frame);
-            shared.values(which.1, self.rect, out);
+            shared.values(which.1, self.rect, out)
         } else {
-            s.values(out);
+            s.values(out)
         }
     }
 

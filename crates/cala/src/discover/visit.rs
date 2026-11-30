@@ -2,7 +2,7 @@
 
 #[cfg(feature = "diagnostics")]
 use super::diagnostics;
-use super::local::{BgBasis, Cell, Rect};
+use super::local::{Cell, Rect};
 use super::shard::Op;
 use super::solve::Solved;
 use super::{timing, SlowLoop, SlowStats};
@@ -237,9 +237,7 @@ impl SlowLoop {
     }
 
     fn visit_tests(&mut self, ti: usize) -> Result<(), TraceError> {
-        if self.bgs[ti].is_none() {
-            self.bgs[ti] = Some(BgBasis::new(self.tiles[ti].rect));
-        }
+        self.ensure_basis(ti);
         self.stage.visit_calls += u64::from(timing::ON);
         let mut lap = timing::Lap::start();
         let mut snap = self.stats;

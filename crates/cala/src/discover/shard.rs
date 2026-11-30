@@ -1093,10 +1093,10 @@ impl VisitRunner {
             .filter(|&w| s.tiles[ti].slot(w).proj.is_none())
             .collect();
         let out = s.visit_body(ti);
-        // The tile's background basis is a pure function of its rectangle
-        // (rebuilt by the next visit that needs it). Kept, every runner would
-        // end up holding the bases of all tiles (about 40 MB at 600 x 600)
-        // on top of the owning loop's copy.
+        // The tile's background basis is copied back from the runner's
+        // per-shape table by the next visit that needs it. Kept, every runner
+        // would end up holding the bases of all tiles (about 40 MB at
+        // 600 x 600) on top of the owning loop's copy.
         s.bgs[ti] = None;
         let ops = s.journal.take().unwrap_or_default();
         let (clusters, replay) = s.take_cluster_outs();

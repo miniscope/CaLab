@@ -551,13 +551,36 @@ impl BgBasis {
     }
 
     /// Projections `g_kᵀ y` and `yᵀy` of a patch.
+    ///
+    /// Bitwise equal to one `Iterator::sum` per map and one for `yᵀy`: each
+    /// accumulator starts at `-0.0`, as `sum` does, and adds its own `f32`
+    /// products in pixel order. Nine maps (a tile basis) share one pass over
+    /// `y` with `yᵀy`; further maps, or maps not the length of `y`, take
+    /// their own pass.
     pub fn project(&self, y: &[f32]) -> (Vec<f64>, f64) {
-        let q = self
-            .maps
-            .iter()
-            .map(|m| m.iter().zip(y).map(|(&a, &b)| f64::from(a * b)).sum())
-            .collect();
-        let yy = y.iter().map(|&v| f64::from(v * v)).sum();
+        const LANES: usize = 9;
+        let dot = |m: &[f32]| {
+            m.iter()
+                .zip(y)
+                .map(|(&a, &b)| f64::from(a * b))
+                .sum::<f64>()
+        };
+        let energy = || y.iter().map(|&v| f64::from(v * v)).sum::<f64>();
+        let n = y.len();
+        if self.maps.len() < LANES || self.maps[..LANES].iter().any(|m| m.len() != n) {
+            return (self.maps.iter().map(|m| dot(m)).collect(), energy());
+        }
+        let m: [&[f32]; LANES] = std::array::from_fn(|a| &self.maps[a][..n]);
+        let mut acc = [-0.0f64; LANES];
+        let mut yy = -0.0f64;
+        for (p, &v) in y.iter().enumerate() {
+            for a in 0..LANES {
+                acc[a] += f64::from(m[a][p] * v);
+            }
+            yy += f64::from(v * v);
+        }
+        let mut q = acc.to_vec();
+        q.extend(self.maps[LANES..].iter().map(|m| dot(m)));
         (q, yy)
     }
 }
@@ -1836,6 +1859,46 @@ mod equiv_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `BgBasis::project` is bitwise one `sum` per map and one for `yᵀy`, for
+    /// a tile basis, a basis with an extra map, signed zeros and a patch
+    /// with a gap.
+    #[test]
+    fn projections_equal_one_sum_per_map() {
+        let rect = Rect {
+            y0: 3,
+            x0: 5,
+            h: 17,
+            w: 13,
+        };
+        let bg = BgBasis::new(rect);
+        let mut rng = crate::test_rng::Lcg(11);
+        let mut y: Vec<f32> = (0..rect.len()).map(|_| 20.0 * rng.normal()).collect();
+        y[4] = 0.0;
+        y[9] = -0.0;
+        let bump: Vec<f32> = (0..rect.len()).map(|_| rng.next()).collect();
+        let ext = bg.with_extra(&bump);
+        let zeros = vec![-0.0f32; rect.len()];
+        for b in [&bg, &ext] {
+            for v in [&y, &zeros] {
+                let (q, yy) = b.project(v);
+                let want: Vec<f64> = b
+                    .maps
+                    .iter()
+                    .map(|m| {
+                        m.iter()
+                            .zip(v.iter())
+                            .map(|(&a, &c)| f64::from(a * c))
+                            .sum()
+                    })
+                    .collect();
+                let want_yy: f64 = v.iter().map(|&c| f64::from(c * c)).sum();
+                assert_eq!(q.len(), want.len());
+                assert!(q.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits()));
+                assert_eq!(yy.to_bits(), want_yy.to_bits());
+            }
+        }
+    }
 
     #[test]
     fn invert_recovers_a_footprint_through_the_highpass() {
