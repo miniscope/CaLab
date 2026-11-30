@@ -4,7 +4,7 @@
  * While Extract's QC of the result is computing the data exports wait for it; after it fails
  * they write the provisional live QC and say so. The .npz names its QC basis (`qc_basis`).
  */
-import { createSignal, Match, Show, Switch, type JSX } from 'solid-js';
+import { createResource, createSignal, Match, Show, Switch, type JSX } from 'solid-js';
 import type { ByteSink } from '@calab/io';
 import { Icon } from '@calab/ui';
 import type { CellStore } from '../lib/cell-store.ts';
@@ -20,6 +20,7 @@ import { runConfigText } from '../lib/config-file.ts';
 import {
   cadeconCells,
   cadeconIsClassic,
+  cadeconUsableCells,
   calaExportBytes,
   downloadBlob,
   DISCOVER_ONLY_EXPORT_NOTE,
@@ -171,6 +172,28 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
       version: import.meta.env.VITE_APP_VERSION || 'dev',
     };
   };
+  /**
+   * Of the kept cells, how many CaDecon can use: live traces have NaN gaps it skips cells for
+   * (null until counted; for traces with no gaps, the kept cells).
+   */
+  const [usable] = createResource(
+    () => {
+      const r = exportResult();
+      return r && r.signed === null ? { r, passOnly: passOnly(), qc: props.cells.qc() } : false;
+    },
+    async () => {
+      const input = exportInput();
+      return input ? cadeconUsableCells(input, passOnly()).catch(() => null) : null;
+    },
+  );
+  const gaps = () =>
+    exportResult()?.signed === null && usable.state === 'ready' ? usable() : null;
+  const cadeconLabel = () => {
+    if (!exportResult()) return '';
+    const kept = keptForCaDecon();
+    const n = gaps();
+    return n != null && n < kept ? ` (${n} of ${kept} cells usable)` : ` (${kept} cells)`;
+  };
   const keptForCaDecon = () => {
     const input = exportInput();
     return input ? cadeconCells(input, passOnly()).length : 0;
@@ -212,7 +235,11 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
               class="btn-secondary btn-small"
               data-testid="export-cadecon"
               disabled={blocked()}
-              title={`Traces for CaDecon (open the file there, sampling rate ${props.fps > 0 ? `${props.fps} Hz` : 'of your recording'}).`}
+              title={`Traces for CaDecon (open the file there, sampling rate ${props.fps > 0 ? `${props.fps} Hz` : 'of your recording'}).${
+                exportResult()?.signed === null
+                  ? ' These are live traces (non-negative, no zero-baseline signed ones). CaDecon skips every cell with a gap in them, such as the frames before the cell was found; run Extract for complete traces.'
+                  : ''
+              }`}
               onClick={() => {
                 const input = exportInput(true);
                 if (input)
@@ -224,7 +251,7 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
                   );
               }}
             >
-              Export for CaDecon{exportResult() ? ` (${keptForCaDecon()} cells)` : ''}
+              Export for CaDecon{cadeconLabel()}
             </button>
             <button
               type="button"

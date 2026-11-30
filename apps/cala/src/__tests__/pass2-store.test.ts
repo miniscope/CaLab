@@ -153,14 +153,13 @@ describe('Extract (pass 2) store', () => {
     expect(store.processed()).toBe(8);
   });
 
-  it('keeps the clipped traces only when the solver returns no signed ones', async () => {
+  it('is an Extract error when the solver returns no signed traces', async () => {
     const { store } = setup({ noSigned: true });
     await store.run();
     await settle();
-    expect(store.status()).toBe('done');
-    const r = store.result()!;
-    expect(r.signed).toBeNull();
-    expect([...(await r.traces.readFrames(5, 6))]).toEqual([50, 51]);
+    expect(store.status()).toBe('error');
+    expect(store.error()).toContain('no signed traces');
+    expect(store.result()).toBeNull();
   });
 
   it('replays with the flat-field map of pass 1 (applied from frame 0), or none', async () => {
@@ -218,7 +217,7 @@ function factorSetup(
   };
   const calls = { runs: 0, cancels: 0, changed: 0 };
   let onWindow: Parameters<FactorExtractPort['run']>[2] = () => {};
-  let finish: () => void = () => {};
+  let finish: (frames?: number) => void = () => {};
   const port: FactorExtractPort = {
     active: () => mode === 'stream',
     mode: () => mode,
@@ -238,7 +237,9 @@ function factorSetup(
       calls.runs++;
       onWindow = on;
       return {
-        done: new Promise((resolve) => (finish = () => resolve({ frames: 8, msPerFrame: 1 }))),
+        done: new Promise(
+          (resolve) => (finish = (frames = 8) => resolve({ frames, msPerFrame: 1 })),
+        ),
         cancel: () => void calls.cancels++,
       };
     },
@@ -266,7 +267,9 @@ function factorSetup(
         traces.map((v) => v - 1000),
       );
     },
-    finish: () => finish(),
+    finish: (frames?: number) => finish(frames),
+    noSignedWindow: (start: number, count: number) =>
+      onWindow(start, count, IDS, new Float32Array(count * 2), undefined as never),
   };
 }
 
@@ -291,6 +294,28 @@ describe("Extract on a stream's factors", () => {
     expect([...(await r.traces.readFrames(5, 6))]).toEqual([50, 51]);
     expect([...(await r.signed!.readFrames(5, 6))]).toEqual([-950, -949]);
     expect(r.projection).toBeUndefined();
+  });
+
+  it('ends with an error and cancels the job when a window has no signed traces, or the frame count differs', async () => {
+    const t = factorSetup();
+    const done = t.store.run();
+    await settle();
+    t.noSignedWindow(0, 4);
+    expect(t.calls.cancels).toBe(1);
+    t.finish();
+    await done;
+    expect(t.store.status()).toBe('error');
+    expect(t.store.error()).toContain('no signed traces');
+    expect(t.store.result()).toBeNull();
+
+    const short = factorSetup();
+    const d2 = short.store.run();
+    await settle();
+    short.window(0, 4);
+    short.finish(4);
+    await d2;
+    expect(short.store.status()).toBe('error');
+    expect(short.store.error()).toContain('4 of 8 frames');
   });
 
   it("carries Discover's FOV images, as the factors hold no frames before the floor", async () => {

@@ -165,12 +165,7 @@ export function createPass2Store(
           if (c.signed && c.signed.length === c.traces.length) {
             ctx.signed.append(step.start, c.signed);
           } else {
-            // A solver without signed traces: the export keeps the clipped ones only.
-            console.warn('Extract: the solver returned no signed traces; exporting clipped only.');
-            const s = ctx.signed;
-            ctx.signed = null;
-            signedFile = null;
-            void s.dispose().catch(() => {});
+            throw new Error('Extract: the solver returned no signed traces.');
           }
         }
         ctx.done = step.start + step.count;
@@ -410,15 +405,18 @@ export function createPass2Store(
         factorJob?.cancel();
         return;
       }
-      traces.append(start, tr);
-      if (signed && sg && sg.length === tr.length) signed.append(start, sg);
-      else if (signed) {
-        // A solver without signed traces: the export keeps the clipped ones only.
-        console.warn('Extract: the solver returned no signed traces; exporting clipped only.');
-        const s = signed;
-        signed = null;
-        signedFile = null;
-        void s.dispose().catch(() => {});
+      // Thrown here it would land in the compress store's message handler: end the job instead.
+      try {
+        traces.append(start, tr);
+        if (signed) {
+          if (!sg || sg.length !== tr.length)
+            throw new Error('Extract: the solver returned no signed traces.');
+          signed.append(start, sg);
+        }
+      } catch (err) {
+        failure = err instanceof Error ? err : new Error(errMsg(err));
+        factorJob?.cancel();
+        return;
       }
       setProcessed(start + count);
     });
@@ -427,6 +425,9 @@ export function createPass2Store(
       const ended = await job.done.catch((err: unknown) => {
         throw failure ?? err;
       });
+      if (failure) throw failure;
+      if (ended.frames !== info.frames)
+        throw new Error(`Extract ended after ${ended.frames} of ${info.frames} frames.`);
       await traces.finish();
       if (signed) await signed.finish();
       if (gen !== generation) return;
