@@ -189,7 +189,7 @@ describe('movingMeasured', () => {
 });
 
 describe('Background settle stopped', () => {
-  const cs: CsettleStatus = {
+  const cs: BgSettleStatus = {
     rate: 2,
     requested: 10,
     fit: 4,
