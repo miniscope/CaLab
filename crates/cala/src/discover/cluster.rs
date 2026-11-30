@@ -390,7 +390,7 @@ fn owner_cover(
 }
 
 /// What a replay gives each member, on the cluster's pixels: the estimate
-/// (unwhitened filtered footprint, as `FpStats::estimate`), its split
+/// (unwhitened filtered footprint, as `Plain::estimate`), its split
 /// halves, and their standard errors per unit pixel noise (joint
 /// coefficients: the sandwich `M⁻¹ Q M⁻¹` of the weighted fit).
 #[derive(Debug, Clone)]

@@ -1660,12 +1660,14 @@ fn wire_round_trips_halves_and_skirt() {
                     }
                 })
                 .collect();
-            st.push(&r, [c, c], c, 1.0);
+            st.push(&[], &r, [c, c], c, 1.0);
         }
+        let st = st.as_plain().unwrap();
         let mut w = wire::Writer::default();
         w.fpstats(&st);
         let back = wire::Reader::new(&w.buf).fpstats().unwrap();
-        assert_eq!(back.half_pm.is_some(), missing);
+        let back = back.as_plain().unwrap();
+        assert_eq!(back.sums().half_pm.is_some(), missing);
         assert_eq!(
             format!("{:?}", st.halves()),
             format!("{:?}", back.halves()),
@@ -3824,11 +3826,12 @@ fn mean_field_statistics_match_the_plain_sums() {
             sm.fpstats.keys().collect::<std::collections::BTreeSet<_>>(),
             sp.fpstats.keys().collect::<std::collections::BTreeSet<_>>()
         );
-        for (id, want) in &sp.fpstats {
-            let got = sm.stats_of(*id).unwrap();
+        for id in sp.fpstats.keys() {
+            let (got, want) = (sm.stats_of(*id).unwrap(), sp.stats_of(*id).unwrap());
             assert_eq!(got.pix, want.pix, "cell {id} frame {at}");
             assert_eq!(got.k, want.k);
-            assert_eq!(got.pm.is_some(), want.pm.is_some());
+            let (gs, ws) = (got.sums(), want.sums());
+            assert_eq!(gs.pm.is_some(), ws.pm.is_some());
             let close_tol = |a: &[f32], b: &[f32], what: &str, tol: f32| {
                 let top = b.iter().fold(0.0f32, |t, v| t.max(v.abs())).max(1e-6);
                 for (x, y) in a.iter().zip(b) {
@@ -3839,10 +3842,10 @@ fn mean_field_statistics_match_the_plain_sums() {
                 }
             };
             let close = |a: &[f32], b: &[f32], what: &str| close_tol(a, b, what, 1e-5);
-            close(&got.rc, &want.rc, "rc");
-            close(&got.r, &want.r, "r");
-            close(&got.half.0, &want.half.0, "half rc");
-            close(&got.half.1, &want.half.1, "half r");
+            close(&gs.rc, &ws.rc, "rc");
+            close(&gs.r, &ws.r, "r");
+            close(&gs.half_rc, &ws.half_rc, "half rc");
+            close(&gs.half_r, &ws.half_r, "half r");
             if want.k < 100 {
                 // Too few frames: the estimates are ill-conditioned.
                 continue;
@@ -3885,15 +3888,15 @@ fn mean_field_statistics_match_the_plain_sums() {
             sp.observe_lookback(frame(j), &back, &tr, j as u64, only)
                 .unwrap();
         }
-        plain_seen |= sm.fpstats.get(&2).is_some_and(|s| s.mf.is_none());
+        plain_seen |= sm.fpstats.get(&2).is_some_and(|s| s.as_plain().is_some());
         if k % 100 == 99 {
             check(&sm, &sp, k);
         }
     }
     check(&sm, &sp, t);
     // The paths the test is meant to cover were taken.
-    assert!(plain_seen && sm.fpstats[&2].pm.is_some());
-    assert!(sm.fpstats[&1].mf.is_some());
+    assert!(plain_seen && sm.fpstats[&2].pix_moments().is_some());
+    assert!(sm.fpstats[&1].as_plain().is_none());
     assert!(sm.stats_gen > 0 && sm.fpstats[&1].k > 600);
 }
 

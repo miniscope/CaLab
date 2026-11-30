@@ -6,7 +6,7 @@
 //! Per candidate: the current rule's statistic and overlap, and for each
 //! cell its support (pixels, filtered values), its footprint statistics'
 //! disk, full estimate and split halves (`h`, `h_A`, `h_B`, same units as
-//! [`super::fpstats::FpStats::halves`]), the inverse pixel noise on the
+//! [`super::fpstats::Plain::halves`]), the inverse pixel noise on the
 //! disk, and (with ground truth registered) its best-matching GT unit.
 
 use std::collections::HashMap;
@@ -175,7 +175,7 @@ fn cell_json(sl: &SlowLoop, c: &Cell, gt: Option<&Gt>) -> String {
     }
     arr(&mut s, "pix", c.pix.iter());
     arr(&mut s, "filt", f32s(&c.filt));
-    if let Some(st) = sl.fpstats.get(&c.id) {
+    if let Some(st) = sl.stats_of(c.id) {
         let _ = write!(
             s,
             ",\"st_k\":{},\"st_se\":{},\"st_version\":{}",
