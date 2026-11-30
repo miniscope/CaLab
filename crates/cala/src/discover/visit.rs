@@ -231,6 +231,7 @@ impl SlowLoop {
     fn clear_visit_memos(&mut self) {
         self.gram_memo = None;
         *self.grid_memo.get_mut() = None;
+        self.col_memo.get_mut().clear();
         self.tile_model = None;
         self.solve_memo.clear();
         self.resid_memo = None;

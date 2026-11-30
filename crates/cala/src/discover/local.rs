@@ -807,6 +807,26 @@ pub(crate) struct Column {
     pub low: Vec<f32>,
     /// Width of the patch `pix` index (0: unknown).
     pub width: u32,
+    /// The support summed per block of a moat grid ([`block_sums`] on that
+    /// grid), computed once with the column; [`Problem::new_reusing`] reads
+    /// it when the problem's grid is this same grid and computes the sums
+    /// itself otherwise.
+    pub sums: Option<(Arc<PatchGrid>, Arc<Vec<(u32, f64)>>)>,
+}
+
+/// A column's support summed per block of `g` (`Σ_{p∈S∩B} val_p s_p`), in
+/// the order the blocks are first met along `pix`.
+pub(crate) fn block_sums(pix: &[u32], val: &[f32], g: &PatchGrid) -> Vec<(u32, f64)> {
+    let mut m: Vec<(u32, f64)> = Vec::new();
+    for (&p, &v) in pix.iter().zip(val) {
+        let b = g.of[p as usize];
+        let x = f64::from(v * g.s[p as usize]);
+        match m.iter_mut().rev().find(|e| e.0 == b) {
+            Some(e) => e.1 += x,
+            None => m.push((b, x)),
+        }
+    }
+    m
 }
 
 impl Column {
@@ -858,6 +878,7 @@ impl Column {
                 val.push(u * grid.s[l]);
             }
         }
+        let sums = (grid.block > 0).then(|| (grid.clone(), Arc::new(block_sums(&pix, &val, grid))));
         Column {
             id: cell.id,
             pix,
@@ -866,6 +887,7 @@ impl Column {
             blk,
             low,
             width: rect.w as u32,
+            sums,
         }
     }
 
@@ -880,6 +902,7 @@ impl Column {
             blk: Vec::new(),
             low: Vec::new(),
             width: 0,
+            sums: None,
         }
     }
 
@@ -1095,24 +1118,19 @@ impl Problem {
             }
         };
         // Per column: its moat as a dense block vector, and its support
-        // part summed per block (`Σ_{p∈S∩B} val_p s_p`).
+        // part summed per block ([`block_sums`]; the column's own when it
+        // was summed on this grid). `work` counts the sums either way.
         let mut lo_i = vec![0.0f64; nb];
         let mut cs_i = vec![0.0f64; nb];
-        let cs: Vec<Vec<(u32, f64)>> = match &grid {
+        let cs: Vec<Arc<Vec<(u32, f64)>>> = match &grid {
             Some(g) => cols
                 .iter()
                 .map(|c| {
-                    let mut m: Vec<(u32, f64)> = Vec::new();
-                    for (&p, &v) in c.pix.iter().zip(&c.val) {
-                        let b = g.of[p as usize];
-                        let x = f64::from(v * g.s[p as usize]);
-                        match m.iter_mut().rev().find(|e| e.0 == b) {
-                            Some(e) => e.1 += x,
-                            None => m.push((b, x)),
-                        }
-                    }
                     *work += c.pix.len() as u64;
-                    m
+                    match &c.sums {
+                        Some((sg, m)) if Arc::ptr_eq(sg, g) => m.clone(),
+                        _ => Arc::new(block_sums(&c.pix, &c.val, g)),
+                    }
                 })
                 .collect(),
             None => Vec::new(),
@@ -1160,7 +1178,7 @@ impl Problem {
                 for (&b, &l) in cols[i].blk.iter().zip(&cols[i].low) {
                     lo_i[b as usize] = f64::from(l);
                 }
-                for &(b, x) in &cs[i] {
+                for &(b, x) in cs[i].iter() {
                     cs_i[b as usize] = x;
                 }
             }
@@ -1194,7 +1212,7 @@ impl Problem {
                 {
                     // − Σ_{S_j} val_j s low_i − Σ_{B_j} low_j cs_i + Σ low_i low_j V.
                     if !cols[i].blk.is_empty() {
-                        for &(b, x) in &cs[j] {
+                        for &(b, x) in cs[j].iter() {
                             d -= x * lo_i[b as usize];
                         }
                     }
