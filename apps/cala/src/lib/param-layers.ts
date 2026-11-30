@@ -248,6 +248,11 @@ export function assumedScopeLabel(): string {
 /**
  * The sheet's params: the project's layers (`setBase`), a loaded file over them, the edits over
  * that, and where each value comes from.
+ *
+ * Edit-wins rule: a value that arrives from the project's layers (`setBase`), the detected
+ * microscope (`setDetected`) or a preset may only update a field the user has not touched; an
+ * edit (`set`) stays whatever arrives later. The same rule holds for the text of a field being
+ * typed (`ParamForm`).
  */
 export function createParamLayers(bindings: Bindings = {}, opts: ParamLayersOptions = {}) {
   const [file, setFile] = createSignal<LoadedConfig | null>(null);
