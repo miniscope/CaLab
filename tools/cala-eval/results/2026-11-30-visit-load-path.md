@@ -5,7 +5,8 @@ Question: step C1 of the visits speed plan (`~/Projects/cala-data/runs/visits-sp
 basis, and building that basis. Can the load be made cheaper without changing a bit?
 
 Answer: **yes.** Three changes, each bitwise equal by construction, measured on 2,463 captured visit jobs:
-result hashes and `work` equal on every job, the visit 9–26 % faster natively depending on the job set, and
+result hashes and `work` equal on every job, the replayed jobs 5–26 % faster natively depending on the job set
+(4–16 % on the visits that do work), and
 `qc_eval` outputs identical on a motion sim and the workshop recording.
 
 ## 1. The change
@@ -25,7 +26,7 @@ result hashes and `work` equal on every job, the visit 9–26 % faster natively 
 
 ## 2. Gates
 
-Written before the runs: (1) the six captured job sets of the plan (`jobs/sim_s5`, `jobs/ws`: Discover, today's
+The gates are the plan's (section 6) for this step: (1) the six captured job sets of the plan (`jobs/sim_s5`, `jobs/ws`: Discover, today's
 settle `b16-full`, the window-sized settle `b600-stats`) give equal result hashes and `work` per job on `main` and
 the branch; (2) `qc_eval` of `main` and the branch, plain step (no jobs, so the owner's shared-frame decode runs),
 the app's shipped arm with look-back and the settle on factors, `--motion`, gives identical output files after
@@ -40,8 +41,9 @@ the noise map of its file name); it is not in this change.
 
 `replay_ab.sh` runs `main` and the branch alternately (A B A B), each process three repetitions per job, one
 process at a time on one heavy slot (load average 7–13). Per job the fastest of the six timings of each arm is
-taken, then summed. "Working visits" are the jobs the plan's counters marked as doing work (idle settle visits
-return before the load; the app does not ship them).
+taken, then summed. "Working visits" are the jobs the plan's counters marked as doing work. An idle settle visit (a refine-only
+visit that is not a refinement visit) loads its tile and then returns, so it gains too; the app makes those visits
+on the owner without a job.
 
 | job set               | jobs | hashes and `work` equal | `main`, ms | branch, ms | branch / `main` | working visits | branch / `main`, working |
 | --------------------- | ---: | ----------------------- | ---------: | ---------: | --------------: | -------------: | -----------------------: |
@@ -69,14 +71,16 @@ directories.
 In both pairs only `run.log` (elapsed seconds, frames per second, QC cost percentiles) and the `/usr/bin/time`
 output differ. **Gate passes.** The settle walls are single sequential runs on a loaded machine (load average
 7–13, other agents' runs on the other slots); they are not a timing measure, and the workshop pair ran the branch
-under heavier load. Section 2.1 is the timing.
+under heavier load: its look-back and Background settle, which this change does not touch, were 16 % slower
+too, and its compressor 23 %. Section 2.1 is the timing.
 
 ### 2.3 Chrome (gate 3)
 
-Not run. `UI.lock` was held by other measurements through this work (taken at 08:58, 09:35 and 09:58) and the
-heavy slots were never all free, so a quiet-machine A B A B pair could not be made. The plan's estimate stands:
-the WASM kernels gain less on projections than native code, so expect somewhat less than section 2.1 in Chrome.
-This is the open gate before merging.
+Not done. Both arms were built (`npm run build:wasm` in a `main` and a branch worktree) and an A B A B driver
+(`scripts/chrome_quiet.sh`, the settle trace-fill note's procedure) was queued for 60 minutes. It needs `UI.lock`, all
+four heavy slots and 16 GB free at once, and the machine was never quiet in that time; nothing ran. The plan's
+kernel bench says the WASM kernels gain less on projections than native code, so expect less than section 2.1 in
+Chrome. This gate is still open.
 
 ## 3. Limits
 
@@ -85,4 +89,4 @@ This is the open gate before merging.
 - One sim and one real recording, one seed each; the change is bitwise, so more seeds would only repeat gate 1.
 
 Files: `~/Projects/cala-data/runs/visit-load-path/` (`scripts/replay_ab.sh`, `scripts/ab_cmp.py`,
-`scripts/identity.sh`, `rp/`, `identity/`).
+`scripts/identity.sh`, `rp/`, `identity/`); `python3 scripts/ab_cmp.py` prints the table of 2.1.
