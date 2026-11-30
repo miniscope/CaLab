@@ -1065,8 +1065,10 @@ describe('pipeline store: the Discover visit hold', () => {
       const statusCbs: ((st: never) => void)[] = [];
       const cells = {
         onStatus: (cb: (st: never) => void) => statusCbs.push(cb),
+        onError: () => {},
         reset: () => {},
         fps: () => 20,
+        setFps: () => {},
       };
       const store = createPipelineStore(
         { ...client, setPace },
@@ -1140,8 +1142,10 @@ describe('pipeline store: the Discover visit hold', () => {
       const statusCbs: ((st: never) => void)[] = [];
       const cells = {
         onStatus: (cb: (st: never) => void) => statusCbs.push(cb),
+        onError: () => {},
         reset: () => {},
         fps: () => 20,
+        setFps: () => {},
       };
       const store = createPipelineStore(
         { ...client, setPace: vi.fn(async () => {}) },
@@ -1186,8 +1190,10 @@ describe('pipeline store: the Discover visit hold', () => {
         const statusCbs: ((st: never) => void)[] = [];
         const cells = {
           onStatus: (cb: (st: never) => void) => statusCbs.push(cb),
+          onError: () => {},
           reset: () => {},
           fps: () => 20,
+          setFps: () => {},
         };
         const store = createPipelineStore(
           { ...client, setPace: vi.fn(async () => {}) },

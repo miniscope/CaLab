@@ -192,13 +192,16 @@ export function createCellStore(
   /** "Still moving" hint by cell id, in multiples of the cell's split-half noise (information only). */
   const [stillMoving, setStillMoving] = createSignal<ReadonlyMap<number, number>>(new Map());
   const [convergence, setConvergence] = createSignal<ConvergenceStatus>(convergenceStatus([]));
-  const [fps, setFps] = createSignal(20);
+  /** The run's frame rate, Hz (NaN until a run or a loaded result gives one). */
+  const [fps, setFps] = createSignal(Number.NaN);
   /** Showing a saved result (`loadResult`), not a run. */
   const [saved, setSaved] = createSignal(false);
 
   let session = -1;
   /** Told every slow-loop status of the current session (`onStatus`). */
   const statusListeners: ((st: SlowStatus) => void)[] = [];
+  /** Told every slow-worker error that counts (`onError`). */
+  const errorListeners: ((message: string) => void)[] = [];
   /** Newest published library as `TraceLibrary.toBytes()` (Extract solves with it). */
   let latestBytes: Uint8Array | null = null;
   let convHistory = new ConvergenceHistory();
@@ -306,7 +309,10 @@ export function createCellStore(
       setStatus(st);
       for (const fn of statusListeners) fn(st);
     } else if (msg.type === 'seeded') setSeedReport(msg.report);
-    else if (msg.type === 'error') setError(msg.message);
+    else if (msg.type === 'error') {
+      setError(msg.message);
+      for (const fn of errorListeners) fn(msg.message);
+    }
   }
 
   /**
@@ -421,7 +427,7 @@ export function createCellStore(
       added: o.library.ids.length,
       removed: 0,
     });
-    setFps(o.fps > 0 ? o.fps : 20);
+    if (o.fps > 0) setFps(o.fps);
     setFrame(o.frames);
     setVersion(o.library.version);
     setLibrary(o.library);
@@ -454,6 +460,11 @@ export function createCellStore(
     status,
     /** Be told every slow-loop status of the current session (the boundary flags count its adds). */
     onStatus: (fn: (st: SlowStatus) => void) => statusListeners.push(fn),
+    /**
+     * Be told each slow-worker error of the current session, and each crash of the slow worker or
+     * a visit worker (session -1): after one, the run's final library may never come.
+     */
+    onError: (fn: (message: string) => void) => errorListeners.push(fn),
     error,
     /** Fast-loop frames read, and the library version being solved. */
     frame,
@@ -523,7 +534,9 @@ export function createCellStore(
     },
     convergence,
     fps,
-    setFps: (v: number) => setFps(v > 0 ? v : 20),
+    setFps: (v: number) => {
+      if (v > 0) setFps(v);
+    },
     slowTiming: () => ({ batchMs: slowBatchMs, stepMs: slowStepMs }),
   };
 }

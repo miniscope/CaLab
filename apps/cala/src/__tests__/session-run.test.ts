@@ -66,6 +66,18 @@ describe('nextAutoAction', () => {
     expect(nextAutoAction(input({ [stage]: st }))).toEqual({ kind: 'stopped', reason });
   });
 
+  it("a stopped stage's reason carries its error message", () => {
+    const errors = { discover: 'Cell discovery failed: out of memory', extract: null };
+    expect(nextAutoAction(input({ discover: 'error', errors }))).toEqual({
+      kind: 'stopped',
+      reason: 'Discover stopped with an error: Cell discovery failed: out of memory',
+    });
+    expect(nextAutoAction(input({ extract: 'error', errors }))).toEqual({
+      kind: 'stopped',
+      reason: 'Extract stopped with an error.',
+    });
+  });
+
   it('stops in apply mode', () => {
     expect(nextAutoAction(input({ mode: 'apply' }))).toEqual({
       kind: 'stopped',

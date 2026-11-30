@@ -7,7 +7,10 @@ use super::seed::{
     Placement, REBUILD_TOLERANCE,
 };
 use super::*;
-use crate::motion::session::SessionTransform;
+use crate::motion::session::{SessionAlignConfig, SessionTransform};
+use crate::params::engine::Engine;
+use crate::params::resolve::Context;
+use crate::params::CalaParams;
 use crate::preprocess::flatten::{FlattenConfig, GlowFlattener};
 use crate::preprocess::fov::FovMask;
 use crate::test_rng::Lcg;
@@ -318,24 +321,6 @@ fn a_whole_pixel_shift_moves_footprints_exactly() {
     assert!((iy - cy).abs() < 1e-4 && (ix - cx).abs() < 1e-4);
 }
 
-/// Crop origins enter as a shift: a cell at `p` of a run cropped at `o1`
-/// is at `p + o1 - o2` in a run cropped at `o2`.
-#[test]
-fn crop_origins_shift_the_cells() {
-    let lib = given(&[blob(5, 40.0, 40.0)]);
-    let mut buf = ExportBuffers::default();
-    let src = one_cell_export(&lib, &mut buf);
-    let at = Placement {
-        source_origin: (10.0, 20.0),
-        origin: (6.0, 24.0),
-        ..Placement::identity(dims())
-    };
-    assert_eq!(at.whole_shift(), Some((4, -4)));
-    let p = place(&src, |_| true, &at, dims(), &vec![1; N * N], lib.block_px()).unwrap();
-    let ((cy, cx), _) = lib.support(0);
-    assert_eq!(p.cells[0].center, (cy + 4.0, cx - 4.0));
-}
-
 /// A cell whose centre leaves the frame, or lands outside the FOV, is
 /// dropped and counted; a cell not selected is neither kept nor dropped.
 #[test]
@@ -501,11 +486,12 @@ fn align_finds_the_shift_and_the_identity() {
     };
     let reference = img(0.0, 0.0);
     let fov = vec![1u8; h * w];
-    let same = align(&reference, &reference, h, w, &fov).unwrap();
+    let v4 = SessionAlignConfig::default();
+    let same = align(&reference, &reference, h, w, &fov, &v4).unwrap();
     assert_eq!(same.method, AlignMethod::Shift);
     assert_eq!(same.transform, SessionTransform::IDENTITY);
     let moved = img(3.0, 5.0);
-    let a = align(&reference, &moved, h, w, &fov).unwrap();
+    let a = align(&reference, &moved, h, w, &fov, &v4).unwrap();
     assert_eq!(a.method, AlignMethod::Shift);
     assert_eq!(
         a.transform,
@@ -518,7 +504,7 @@ fn align_finds_the_shift_and_the_identity() {
     // Unrelated content is no better than chance: no transform.
     let mut noise = Lcg(11);
     let other: Vec<f32> = (0..h * w).map(|_| noise.normal()).collect();
-    let none = align(&reference, &other, h, w, &fov).unwrap();
+    let none = align(&reference, &other, h, w, &fov, &v4).unwrap();
     assert_eq!(none.method, AlignMethod::Failed);
     assert_eq!(none.transform, SessionTransform::IDENTITY);
     let d = Dims::new(w, h).unwrap();
@@ -559,4 +545,199 @@ fn a_far_cell_does_not_change_a_moat() {
     let apart = lib_of(&[40.0, 200.0], Some(Arc::new(alone)));
     let check = check_rebuild(&both, &apart).unwrap();
     assert!(check.passes() && check.max_relative == 0.0, "{check:?}");
+}
+
+/// Spots (centre y, centre x, amplitude) over `[-pad, side + pad)`, so a
+/// shifted view of the texture is textured to its edges.
+fn texture(side: usize, pad: f32, n: usize, seed: u64) -> Vec<(f32, f32, f32)> {
+    let mut rng = Lcg(seed);
+    let span = side as f32 + 2.0 * pad;
+    (0..n)
+        .map(|_| {
+            (
+                rng.next() * span - pad,
+                rng.next() * span - pad,
+                0.5 + rng.next(),
+            )
+        })
+        .collect()
+}
+
+/// `spots` rendered on a `side x side` frame with its content at `+(oy, ox)`.
+fn render(spots: &[(f32, f32, f32)], side: usize, oy: f32, ox: f32) -> Vec<f32> {
+    let mut v = vec![0.0f32; side * side];
+    for &(cy, cx, a) in spots {
+        let (cy, cx) = (cy + oy, cx + ox);
+        let (y0, y1) = (
+            (cy - 9.0).max(0.0) as usize,
+            ((cy + 10.0).max(0.0) as usize).min(side),
+        );
+        let (x0, x1) = (
+            (cx - 9.0).max(0.0) as usize,
+            ((cx + 10.0).max(0.0) as usize).min(side),
+        );
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (dy, dx) = (y as f32 - cy, x as f32 - cx);
+                v[y * side + x] += a * (-(dy * dy + dx * dx) / 18.0).exp();
+            }
+        }
+    }
+    v
+}
+
+/// [`align`] searches as far as the run's session settings say. On a V3
+/// (1.0 µm/px) the params' search is 64 µm = 64 px, so a 50 px re-implant
+/// offset is found; the V4 pixel defaults (40 px) would miss it.
+#[test]
+fn align_searches_the_runs_session_range() {
+    let side = 256usize;
+    let ctx = Context {
+        fps: Some(20.0),
+        frame: [752, 480],
+    };
+    let mut v3 = CalaParams::default();
+    v3.optics.sensor_pixel_um = Some(6.0);
+    v3.optics.magnification = Some(6.0);
+    v3.optics.sensor_width_px = Some(752);
+    let session = Engine::build(&v3, ctx).unwrap().session_align;
+    assert_eq!(session.max_shift, 64.0);
+    let spots = texture(side, 64.0, 700, 5);
+    let reference = render(&spots, side, 0.0, 0.0);
+    let moved = render(&spots, side, 50.0, -12.0);
+    let fov = vec![1u8; side * side];
+    let found = align(&reference, &moved, side, side, &fov, &session).unwrap();
+    assert_eq!(found.method, AlignMethod::Shift);
+    assert_eq!(
+        found.transform,
+        SessionTransform {
+            rotation_deg: 0.0,
+            dy: -50.0,
+            dx: 12.0
+        }
+    );
+    let v4 = align(
+        &reference,
+        &moved,
+        side,
+        side,
+        &fov,
+        &SessionAlignConfig::default(),
+    )
+    .unwrap();
+    assert_ne!(v4.transform, found.transform);
+}
+
+/// A seed source with one cell on a `10 x 9` frame and one skirt on a grid
+/// of 4 px blocks (3 x 3 blocks: the last row and column are partial).
+struct OneCell {
+    centers: Vec<f32>,
+    radii: Vec<f32>,
+    skirt_blocks: Vec<u32>,
+    skirt_values: Vec<f32>,
+}
+
+impl OneCell {
+    fn ok() -> OneCell {
+        OneCell {
+            centers: vec![4.0, 5.0],
+            radii: vec![2.0],
+            skirt_blocks: vec![8],
+            skirt_values: vec![0.5],
+        }
+    }
+
+    fn validate(&self) -> Result<(), crate::trace::TraceError> {
+        ExportFootprints {
+            width: 10,
+            height: 9,
+            ids: &[1],
+            starts: &[0, 1],
+            pixels: &[45],
+            values: &[1.0],
+            centers: &self.centers,
+            radii: &self.radii,
+            skirt_starts: &[0, self.skirt_blocks.len() as u32],
+            skirt_blocks: &self.skirt_blocks,
+            skirt_values: &self.skirt_values,
+            skirt_block_px: 4,
+        }
+        .validate()
+    }
+}
+
+/// `validate` refuses non-finite centres, radii outside `[0, the frame's
+/// diagonal]`, skirt blocks outside the source grid and non-finite skirt
+/// values, before anything is placed.
+#[test]
+fn validate_checks_centres_radii_and_skirt_blocks() {
+    use crate::trace::TraceError;
+    assert!(OneCell::ok().validate().is_ok());
+    let diagonal = 10f32.hypot(9.0);
+    for r in [0.0, diagonal] {
+        let c = OneCell {
+            radii: vec![r],
+            ..OneCell::ok()
+        };
+        assert!(c.validate().is_ok(), "radius {r}");
+    }
+    let refused = |c: OneCell, what: &str| {
+        assert!(
+            matches!(c.validate(), Err(TraceError::InvalidFootprint(_))),
+            "{what}"
+        );
+    };
+    for r in [-1.0, diagonal + 1.0, f32::NAN, f32::INFINITY, 1e30] {
+        refused(
+            OneCell {
+                radii: vec![r],
+                ..OneCell::ok()
+            },
+            "radius",
+        );
+    }
+    for c in [f32::NAN, f32::INFINITY] {
+        refused(
+            OneCell {
+                centers: vec![4.0, c],
+                ..OneCell::ok()
+            },
+            "centre",
+        );
+    }
+    refused(
+        OneCell {
+            skirt_blocks: vec![9],
+            ..OneCell::ok()
+        },
+        "skirt block",
+    );
+    refused(
+        OneCell {
+            skirt_values: vec![f32::NAN],
+            ..OneCell::ok()
+        },
+        "skirt value",
+    );
+}
+
+/// The arrays of a library on a frame that is not a whole number of moat
+/// blocks, skirts included, pass `validate`.
+#[test]
+fn export_arrays_of_a_partial_block_frame_validate() {
+    let d = Dims::new(N - 3, N - 5).unwrap();
+    let mut b = LibraryBuilder::new(d).fov(vec![1; d.pixels()]);
+    let fp = blob(5, 70.0, 72.0);
+    b.push_disk_skirt(fp, (70.0, 72.0), 12.0, vec![(0, 0.25)]);
+    let cfg = FlattenConfig {
+        cell_diameter_px: 10.0,
+        ..FlattenConfig::default()
+    };
+    let mut f = GlowFlattener::new(&FovMask::full(d), &cfg).unwrap();
+    let lib = b.build(&mut f).unwrap();
+    assert!(lib.block_px() > 0 && !(N - 3).is_multiple_of(lib.block_px()));
+    let mut buf = ExportBuffers::default();
+    let src = ExportFootprints::of_library(&lib, &mut buf);
+    assert!(!src.skirt_blocks.is_empty());
+    src.validate().unwrap();
 }

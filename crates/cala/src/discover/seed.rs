@@ -11,8 +11,8 @@
 //!
 //! # Where the cells go
 //!
-//! The past run's footprints are in its registered (and cropped) frame. The
-//! new session is registered onto the past run's mean image with the
+//! The past run's footprints are in its registered frame, which has the new
+//! run's size whenever there is a reference to register onto. The new session is registered onto the past run's mean image with the
 //! session aligner of Joint runs ([`crate::motion::session::estimate`]):
 //! the mean of the new run's first registered frames before the background
 //! floor is the moving image, the past run's `fov_mean` (the same domain,
@@ -49,7 +49,7 @@ use crate::trace::{Footprint, Library, LibraryBuilder, TraceError};
 /// Slices index cells in the export's row order.
 #[derive(Debug, Clone, Copy)]
 pub struct ExportFootprints<'a> {
-    /// The past run's frame (after its crop), px.
+    /// The past run's frame, px.
     pub width: usize,
     pub height: usize,
     /// Cell ids (`cell_ids`).
@@ -82,7 +82,10 @@ impl ExportFootprints<'_> {
         self.ids.is_empty()
     }
 
-    /// Lengths agree and every index is in range.
+    /// Lengths agree, every index is in range (pixels in the frame, skirt
+    /// blocks in the moat grid of side `skirt_block_px` over the frame),
+    /// values and skirt values are finite, centres are finite and radii are
+    /// in `[0, hypot(width, height)]`.
     pub fn validate(&self) -> Result<(), TraceError> {
         let n = self.ids.len();
         let bad = |what: &str| Err(TraceError::InvalidFootprint(format!("seed arrays: {what}")));
@@ -106,6 +109,13 @@ impl ExportFootprints<'_> {
         if self.values.iter().any(|v| !v.is_finite() || *v < 0.0) {
             return bad("values must be finite and >= 0");
         }
+        if self.centers.iter().any(|c| !c.is_finite()) {
+            return bad("centres must be finite");
+        }
+        let max_r = (self.width as f32).hypot(self.height as f32);
+        if self.radii.iter().any(|&r| !(0.0..=max_r).contains(&r)) {
+            return bad("radii must be in [0, the frame's diagonal]");
+        }
         if self.skirt_starts.is_empty() {
             if !self.skirt_blocks.is_empty() || !self.skirt_values.is_empty() {
                 return bad("skirt without offsets");
@@ -118,6 +128,16 @@ impl ExportFootprints<'_> {
             || self.skirt_block_px == 0
         {
             return bad("skirt offsets");
+        }
+        if !self.skirt_starts.is_empty() {
+            let b = self.skirt_block_px;
+            let grid = self.width.div_ceil(b) * self.height.div_ceil(b);
+            if self.skirt_blocks.iter().any(|&q| q as usize >= grid) {
+                return bad("skirt block outside the grid");
+            }
+            if self.skirt_values.iter().any(|v| !v.is_finite()) {
+                return bad("skirt values must be finite");
+            }
         }
         Ok(())
     }
@@ -206,30 +226,23 @@ pub struct Placement {
     /// run's registered frame at `p` shows the new session's frame at
     /// `centre + R (p − t − centre)`.
     pub transform: SessionTransform,
-    /// Rotation centre `(y, x)`, in the uncropped registered frame.
+    /// Rotation centre `(y, x)`, in the new run's frame.
     pub centre: (f32, f32),
-    /// Crop origins `(y, x)` of the past run and of the new run in the
-    /// uncropped frame (`(0, 0)` without a crop).
-    pub source_origin: (f32, f32),
-    pub origin: (f32, f32),
 }
 
 impl Placement {
-    /// No transform and no crop: the cells stay where they are.
+    /// No transform: the cells stay where they are.
     pub fn identity(dims: Dims) -> Placement {
         Placement {
             transform: SessionTransform::IDENTITY,
             centre: centre_of(dims),
-            source_origin: (0.0, 0.0),
-            origin: (0.0, 0.0),
         }
     }
 
     /// The whole-pixel shift `(dy, dx)` this placement is, if it is one.
     pub fn whole_shift(&self) -> Option<(i64, i64)> {
         let t = self.transform;
-        let dy = self.source_origin.0 - t.dy - self.origin.0;
-        let dx = self.source_origin.1 - t.dx - self.origin.1;
+        let (dy, dx) = (-t.dy, -t.dx);
         (t.rotation_deg == 0.0 && dy.fract() == 0.0 && dx.fract() == 0.0)
             .then_some((dy as i64, dx as i64))
     }
@@ -239,11 +252,11 @@ impl Placement {
         let (c, s) = self.trig();
         let (cy, cx) = self.centre;
         let t = self.transform;
-        let py = f64::from(y + self.source_origin.0 - t.dy - cy);
-        let px = f64::from(x + self.source_origin.1 - t.dx - cx);
+        let py = f64::from(y - t.dy - cy);
+        let px = f64::from(x - t.dx - cx);
         let qy = f64::from(cy) + c * py + s * px;
         let qx = f64::from(cx) - s * py + c * px;
-        (qy as f32 - self.origin.0, qx as f32 - self.origin.1)
+        (qy as f32, qx as f32)
     }
 
     /// New-run frame `(y, x)` to past-run frame.
@@ -251,13 +264,13 @@ impl Placement {
         let (c, s) = self.trig();
         let (cy, cx) = self.centre;
         let t = self.transform;
-        let qy = f64::from(y + self.origin.0 - cy);
-        let qx = f64::from(x + self.origin.1 - cx);
+        let qy = f64::from(y - cy);
+        let qx = f64::from(x - cx);
         let py = c * qy - s * qx;
         let px = s * qy + c * qx;
         (
-            (py + f64::from(t.dy + cy)) as f32 - self.source_origin.0,
-            (px + f64::from(t.dx + cx)) as f32 - self.source_origin.1,
+            (py + f64::from(t.dy + cy)) as f32,
+            (px + f64::from(t.dx + cx)) as f32,
         )
     }
 
@@ -330,7 +343,9 @@ pub const ALIGN_MARGIN: f32 = 0.1;
 
 /// Register the new run's mean image `moving` onto the past run's
 /// `reference` (both `h x w`, in their registered frames; `fov` is the new
-/// run's FOV mask). The session aligner's search and rotation rule, but every
+/// run's FOV mask) with the run's session settings `session` (its
+/// `params::engine` `session_align`, whose lengths follow the pixel scale).
+/// The session aligner's search and rotation rule, but every
 /// translation is kept: in a Separate run no per-frame corrector takes up a
 /// small offset, so the best shift is rounded to whole pixels (an exact
 /// move); a rotation the data ask for moves the footprints by the fitted
@@ -342,10 +357,11 @@ pub fn align(
     h: usize,
     w: usize,
     fov: &[u8],
+    session: &SessionAlignConfig,
 ) -> Result<SeedAlignment, MotionError> {
     let cfg = SessionAlignConfig {
         min_translation_px: 0.0,
-        ..SessionAlignConfig::default()
+        ..session.clone()
     };
     let e = estimate(reference, moving, h, w, fov, &cfg)?;
     let beat_chance =
@@ -424,7 +440,7 @@ pub fn place(
             && cy <= (dims.height - 1) as f32
             && cx <= (dims.width - 1) as f32
             && fov[cy.round() as usize * dims.width + cx.round() as usize] != 0;
-        if !inside || !(r.is_finite() && r > 0.0) {
+        if !inside || r == 0.0 {
             out.dropped.push(u64::from(id));
             continue;
         }

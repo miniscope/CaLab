@@ -114,7 +114,7 @@ async function settle() {
 describe('LookbackService: the run params', () => {
   it('reach the reader of the run that began and the factor servers', async () => {
     const f = fakeReader();
-    const seen: string[] = [];
+    const seen: (string | null)[] = [];
     const s = new LookbackService({
       open: () =>
         Promise.resolve({ server: f.reader, reader: f.reader, pool: new StagePool(1, 4) }),
@@ -132,7 +132,27 @@ describe('LookbackService: the run params', () => {
     s.handleMain({ type: 'params', session: 0, params: 'old' });
     await settle();
     expect(f.events).toEqual(['params:P1']);
+    // Cleared at the begin (it carried none), then the run's own.
+    expect(seen).toEqual([null, 'P1']);
+  });
+
+  it("a begin that carries the run's params puts them in force before its first request", async () => {
+    const f = fakeReader();
+    const seen: (string | null)[] = [];
+    const s = new LookbackService({
+      open: () =>
+        Promise.resolve({ server: f.reader, reader: f.reader, pool: new StagePool(1, 4) }),
+      factorServer: () => {
+        throw new Error('no factors here');
+      },
+      params: (p) => seen.push(p),
+      postSlow: () => {},
+      postMain: () => {},
+    });
+    s.handleMain({ type: 'begin', session: 1, source: { entries: [] }, params: 'P1' });
+    await settle();
     expect(seen).toEqual(['P1']);
+    expect(f.events).toEqual(['params:P1']);
   });
 });
 
@@ -416,5 +436,96 @@ describe('LookbackService on factors', () => {
     await settle();
     expect(readerDisposed).toBe(true);
     expect(t.swapped.disposed()).toBe(true);
+  });
+});
+
+describe("LookbackService: the slow worker's messages before the run's begin", () => {
+  /**
+   * The slow worker's port and the main thread's channel are two channels:
+   * a request of a run can arrive before that run's `begin` does.
+   */
+  function bare() {
+    const f = fakeReader();
+    const toSlow: LookbackToSlow[] = [];
+    const s: LookbackService = new LookbackService({
+      open: () =>
+        Promise.resolve({ server: f.reader, reader: f.reader, pool: new StagePool(2, 4) }),
+      factorServer: () => {
+        throw new Error('no factors here');
+      },
+      postSlow: (m) => toSlow.push(m),
+      postMain: () => {},
+    });
+    const request = (session: number, id: number): SlowToLookback => ({
+      type: 'request',
+      session,
+      id,
+      items: Float64Array.of(0, -1, 0),
+    });
+    return { s, f, toSlow, request };
+  }
+
+  it('a request (and its library) that comes before its begin waits for it and is served', async () => {
+    const t = bare();
+    t.s.handleSlow({ type: 'library', session: 1, version: 5, bytes: new Uint8Array(0) });
+    t.s.handleSlow(t.request(1, 1));
+    await settle();
+    expect(t.toSlow).toEqual([]);
+    t.s.handleMain({ type: 'begin', session: 1, source: { entries: [] } });
+    await settle();
+    expect(t.toSlow).toEqual([
+      expect.objectContaining({ type: 'frames', session: 1, id: 1, version: 5 }),
+    ]);
+  });
+
+  it("a reused worker: the next run's request before its begin waits; a stale one is refused at once", async () => {
+    const t = bare();
+    t.s.handleMain({ type: 'begin', session: 1, source: { entries: [] } });
+    t.s.handleMain({ type: 'reset', session: 1 });
+    await settle();
+    t.s.handleSlow(t.request(2, 1));
+    // Run 1 is over: its late request is refused, not kept.
+    t.s.handleSlow(t.request(1, 2));
+    await settle();
+    expect(t.toSlow).toEqual([
+      expect.objectContaining({
+        type: 'error',
+        session: 1,
+        id: 2,
+        message: expect.stringMatching(/not set up/),
+      }),
+    ]);
+    t.s.handleMain({ type: 'begin', session: 2, source: { entries: [] } });
+    await settle();
+    expect(t.toSlow.slice(1)).toEqual([
+      expect.objectContaining({ type: 'frames', session: 2, id: 1 }),
+    ]);
+  });
+
+  it('a waiting request whose run never began is refused once a later run begins or resets', async () => {
+    const t = bare();
+    t.s.handleSlow(t.request(3, 1));
+    t.s.handleSlow(t.request(5, 2));
+    t.s.handleMain({ type: 'begin', session: 4, source: { entries: [] } });
+    await settle();
+    expect(t.toSlow).toEqual([
+      expect.objectContaining({
+        type: 'error',
+        session: 3,
+        id: 1,
+        message: expect.stringMatching(/not set up/),
+      }),
+    ]);
+    t.s.handleMain({ type: 'reset', session: 5 });
+    await settle();
+    expect(t.toSlow.slice(1)).toEqual([
+      expect.objectContaining({
+        type: 'error',
+        session: 5,
+        id: 2,
+        message: expect.stringMatching(/not set up/),
+      }),
+    ]);
+    expect(t.f.prepared).toEqual([]);
   });
 });

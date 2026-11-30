@@ -94,7 +94,7 @@ describe('look-back client release', () => {
     expect(client.begin(2)).toBe(true);
     expect(lb.made).toHaveLength(2);
     expect(connected).toEqual([0, 0]);
-    expect(lb.types(1)).toEqual(['connect', 'begin']);
+    expect(lb.types(1)).toEqual(['begin', 'connect']);
   });
 });
 

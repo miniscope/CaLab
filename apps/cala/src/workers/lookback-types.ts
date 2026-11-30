@@ -122,9 +122,17 @@ export type MainToLookback =
    * A Discover run with look-back starts: open the recording. `prune`: a
    * settle-pool worker, which serves the current session only, keeps the
    * back states of the newest two sessions only (worker 0 keeps every
-   * session's, for the Final settle).
+   * session's, for the Final settle). `params`: the run's resolved params
+   * when they are known at the start (as a later `params`); a run begun
+   * without them has none until its `params` arrives, never an earlier run's.
    */
-  | { type: 'begin'; session: number; source: LookbackSource | FactorSource; prune?: boolean }
+  | {
+      type: 'begin';
+      session: number;
+      source: LookbackSource | FactorSource;
+      prune?: boolean;
+      params?: string;
+    }
   /** What the live pipeline recorded for frames `start..start + dy.length` (copies; transferred). */
   | {
       type: 'rows';

@@ -27,6 +27,17 @@ or **Change settings and run again** return to the setup page with the settings
 kept. When the recording or stream cannot be opened, the setup page says why
 and no run is left going.
 
+Run is held, with the reason beside it, while the setup cannot start. A
+recording whose files record no frame rate (no usable `timeStamps.csv` or
+`metaData.json`) holds it ("Set the frame rate: the files don't record it")
+until the frame rate override (`time.fps_override`) is set, on the setup page,
+in a loaded config file or in the session's own settings. The override field
+sits under the Data card's facts for every recording, since a file's rate can
+be wrong and rates vary between microscope setups: it is marked only while a
+recording without a rate leaves it empty, and once set the Frame rate tile
+shows it as the override. A live stream is not held for it: its source reports
+the rate when it connects (the override is used for one that reports none).
+
 The project files are app-neutral: `@calab/project` (`packages/project`) owns
 their schemas, reading, refusal, the index and the plan, so a later CaDecon,
 CaBaNA or behaviour run writes into the same tree. Code on the cala side:
@@ -206,7 +217,8 @@ library: a Joint chain is one run whatever its length, and each Separate
 session is a run of its own. It is written **before the run's first frame**
 (`status: "planned"`, its config complete), after each result is written
 (`running`), and when the run ends (`finished`, or `stopped` with the reason,
-also when the run is left or fails).
+also when the run is left or fails; a failed stage's reason carries its error
+message).
 
 | Key       | What                                                                                                                                                                                                                                                                                |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -221,6 +233,10 @@ also when the run is left or fails).
 
 Every `cala-export.npz` carries the run file as it was when the export was
 written, as `meta_json.run`, so a lone export still says how it was made.
+
+A result is `written`, with a `path`, only once its file is on disk. When a
+write fails, the run stops: the session whose file failed, and in a Joint run
+the sessions after it, are `failed` with the cause in `note` and no `path`.
 
 ### `calab-index.json`: the cache
 
@@ -349,7 +365,9 @@ Joint step of one session is a Separate step. Steps can be reordered and
 removed. **Run plan** asks for permission to write, writes the plan, then
 runs the steps one after another; each step is one run (its run file's
 `run.plan` names the plan and step), and each session's current result updates
-as its results are written. If a stage fails or is cancelled the plan stops:
+as its results are written. If a stage fails or is cancelled, or a session's
+recording cannot be opened, the plan stops (the setup page and the run file say
+why):
 results already written stay, and the steps not finished stay in the plan to
 start again. **Back to setup** in the viewer's header returns to the table
 (stopping a running plan).

@@ -16,7 +16,7 @@ import type { ProjectParams } from './RunSettings.tsx';
 import { SetupSettings } from './SetupSettings.tsx';
 import { errMsg } from '../lib/errors.ts';
 import { cluesOf, sharedScope } from '../lib/scope-detect.ts';
-import { runHold, runScope, type StagePlan } from '../lib/setup-view.ts';
+import { FPS_OVERRIDE_POINTER, runHold, runScope, type StagePlan } from '../lib/setup-view.ts';
 import { PARAMS_SCHEMA } from '../lib/config-file.ts';
 import { schemaFields } from '@calab/core';
 import { SetupData } from './SetupData.tsx';
@@ -164,6 +164,9 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
       footprintIssue: (w) => props.pipeline.params.diameter(w).issues[0]?.message ?? null,
       layerIssue: (w) => props.pipeline.params.layerIssue(w),
       invalid: invalid(),
+      fpsOverridden: (ref) =>
+        props.pipeline.params.value(FPS_OVERRIDE_POINTER) != null ||
+        p().ownParam(ref, FPS_OVERRIDE_POINTER) != null,
     }),
   );
   const [details, setDetails] = createSignal<string | null>(null);
@@ -211,6 +214,7 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
         loading={p().loading()}
         live={live()}
         pipeline={props.pipeline}
+        onInvalid={onInvalid}
       />
 
       <section class="cala-sessions__card cala-project__card" aria-labelledby="project-sessions">

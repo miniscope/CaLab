@@ -118,6 +118,11 @@ export function lookbackFacts(lb: LookbackStatus, final: boolean): LookbackFacts
   };
 }
 
+/** Whether any cell had a noise estimate to judge movement against; 0 cells is "not measured". */
+export function movingMeasured(m: { cells: number } | null | undefined): boolean {
+  return !!m && m.cells > 0;
+}
+
 /** More than `SETTLE.movingShare` of the cells still move: not settled yet. */
 export function notSettled(m: { above: number; cells: number }): boolean {
   return m.cells > 0 && m.above / m.cells > SETTLE.movingShare;

@@ -423,7 +423,10 @@ export class FinalSettleDriver {
         d.finalJobs0 = this.r.jobs;
         loop.markAllDue();
         this.r.status(0, 0);
-      } else return;
+      } else {
+        this.resumeHead(loop, d);
+        return;
+      }
     }
     // The last round of visits.
     if (!this.drained(d)) return;
@@ -552,6 +555,18 @@ export class FinalSettleDriver {
     if (!head.begun && d.holdSince === null) this.settleObserve(loop, d);
   }
 
+  /**
+   * The head answer waits for an earlier request (`headReady`) that is no longer out: that request
+   * failed (an error or a timeout), so no arrival will begin the head; begin it here. A no-op
+   * otherwise: in a run without failures the head that becomes ready is begun by the arrival that
+   * made it ready (`settleAnswer`, `settleObserve`).
+   */
+  private resumeHead(loop: SlowLoopLike, d: Settle): void {
+    const head = d.answers[0];
+    if (head && !head.begun && d.holdSince === null && this.headReady(head))
+      this.settleObserve(loop, d);
+  }
+
   /** The settle counts its visits against a rate (`SETTLE.visitRate`; visit workers only). */
   private settleMetered(d: Settle): boolean {
     return d.v.rate > 0 && this.r.parallel;
@@ -671,7 +686,8 @@ export class FinalSettleDriver {
         return;
       }
       if (!a.begun) {
-        // (A later request's answer waits for the earlier one; its arrival resumes here.)
+        // (A later request's answer waits for the earlier one: its arrival resumes here, or its
+        // failure, through `settlePump`'s `resumeHead`.)
         if (!this.headReady(a)) return;
         a.begun = true;
         if (d.ordered) this.r.detAnswer(a.req, a.msg);

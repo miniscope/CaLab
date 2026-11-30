@@ -120,6 +120,7 @@ pub struct VisitJob {
     /// Cells with an evidence record (the visit only needs to know which).
     ledger: Vec<u64>,
     lives: Vec<(u64, u32)>,
+    /// The cells' running statistics, in plain form.
     fpstats: Vec<(u64, FpStats)>,
     merge_rejected: Vec<(u64, u64, u64)>,
     forced: Vec<(u64, u64)>,
@@ -223,8 +224,16 @@ impl VisitJob {
             w.u64(id);
             w.u32(n);
         }
-        w.usize(self.fpstats.len());
-        for (id, s) in &self.fpstats {
+        // The job's statistics are plain (`build_job`); a mean-field one
+        // would need the owner's field and is left out (the visit then sees
+        // no statistics for that cell).
+        let plain: Vec<_> = self
+            .fpstats
+            .iter()
+            .filter_map(|(id, s)| Some((*id, s.as_plain()?)))
+            .collect();
+        w.usize(plain.len());
+        for (id, s) in &plain {
             w.u64(*id);
             w.fpstats(s);
         }
@@ -705,7 +714,7 @@ impl SlowLoop {
             .collect();
         let fpstats = ids
             .iter()
-            .filter_map(|id| self.stats_of(*id).map(|s| (*id, s.into_owned())))
+            .filter_map(|id| self.stats_of(*id).map(|s| (*id, s.into_stats())))
             .collect();
         // (Only a refining visit reads the clusters.)
         let clusters = if self.refines_on(self.tile_visits[ti]) {

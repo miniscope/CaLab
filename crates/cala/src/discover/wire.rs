@@ -7,7 +7,7 @@ use super::ledger::{EditCounts, EditEvent, EditKind};
 use super::local::{Cell, Rect};
 use super::reservoir::{Probe, SharedFrames, Slot, Tile};
 use super::SlowStats;
-use crate::discover::fpstats::{FpStats, PixMoments};
+use crate::discover::fpstats::{FpStats, PixMoments, Plain, PlainSums, Sums};
 
 /// Format tag at the start of every buffer (bump on any layout change).
 pub(crate) const MAGIC: u32 = 0x5649_5341; // "VISA"
@@ -209,16 +209,17 @@ impl Writer {
         }
         self.u64(t.last_visit);
     }
-    pub fn fpstats(&mut self, s: &FpStats) {
-        debug_assert!(s.mf.is_none(), "write materialised statistics");
+    /// Statistics with plain sums (the only form the wire carries).
+    pub fn fpstats(&mut self, s: &Plain<'_>) {
+        let sums = s.sums();
         self.f32(s.center.0);
         self.f32(s.center.1);
         self.f32(s.radius);
         self.u32s(&s.pix);
         self.u32(s.blk);
         self.put_all(&s.cls, |c| u32::from(c).to_le_bytes());
-        self.f32s(&s.rc);
-        self.f32s(&s.r);
+        self.f32s(&sums.rc);
+        self.f32s(&sums.r);
         for m in &s.m {
             self.f64s(m);
         }
@@ -227,25 +228,25 @@ impl Writer {
         // The layout's transient-band slot: always absent.
         self.bool(false);
         // Per-pixel moments (cells whose disk has seen missing samples).
-        self.bool(s.pm.is_some());
-        if let Some(pm) = &s.pm {
+        self.bool(sums.pm.is_some());
+        if let Some(pm) = &sums.pm {
             for v in [&pm.n, &pm.n2, &pm.s1, &pm.s2] {
                 self.f64s(v);
             }
         }
         // Split-half sums (the measured standard error of the support
         // rule), with their per-pixel moments when the full sums have them.
-        self.f32s(&s.half.0);
-        self.f32s(&s.half.1);
-        for m in &s.half.2 {
+        self.f32s(&sums.half_rc);
+        self.f32s(&sums.half_r);
+        for m in &s.half_m {
             self.f64s(m);
         }
-        if s.pm.is_some() {
+        if sums.pm.is_some() {
             let filled;
-            let hpm = match &s.half_pm {
+            let hpm = match &sums.half_pm {
                 Some(h) => h,
                 None => {
-                    filled = PixMoments::filled(&s.cls, &s.half.2);
+                    filled = PixMoments::filled(&s.cls, &s.half_m);
                     &filled
                 }
             };
@@ -433,75 +434,79 @@ impl<'a> Reader<'a> {
         t.last_visit = self.u64()?;
         Some(t)
     }
+    /// Statistics in plain form, as [`Writer::fpstats`] wrote them (the
+    /// frame counter is not carried: 0).
     pub fn fpstats(&mut self) -> Option<FpStats> {
         let mom = |r: &mut Self| -> Option<[f64; 6]> { r.f64s()?.try_into().ok() };
+        let pix_moments = |r: &mut Self, n: usize| -> Option<PixMoments> {
+            let pm = PixMoments {
+                n: r.f64s()?,
+                n2: r.f64s()?,
+                s1: r.f64s()?,
+                s2: r.f64s()?,
+            };
+            [&pm.n, &pm.n2, &pm.s1, &pm.s2]
+                .iter()
+                .all(|v| v.len() == n)
+                .then_some(pm)
+        };
+        let center = (self.f32()?, self.f32()?);
+        let radius = self.f32()?;
+        let pix = self.u32s()?;
+        let blk = self.u32()?;
+        let cls = self
+            .u32s()?
+            .into_iter()
+            .map(|c| u8::try_from(c).ok().filter(|&c| c < 2))
+            .collect::<Option<Vec<u8>>>()?;
+        let (rc, r) = (self.f32s()?, self.f32s()?);
+        let m = [mom(self)?, mom(self)?];
+        let version = self.u64()?;
+        let col = self.f32s()?;
+        let n = pix.len();
+        if cls.len() != n {
+            return None;
+        }
+        // The layout's transient-band slot: a buffer that sets it is
+        // malformed.
+        if self.bool()? {
+            return None;
+        }
+        let pm = if self.bool()? {
+            Some(pix_moments(self, n)?)
+        } else {
+            None
+        };
+        let (half_rc, half_r) = (self.f32s()?, self.f32s()?);
+        if half_rc.len() != n || half_r.len() != n {
+            return None;
+        }
+        let half_m = [mom(self)?, mom(self)?];
+        let half_pm = if pm.is_some() {
+            Some(pix_moments(self, n)?)
+        } else {
+            None
+        };
         Some(FpStats {
-            center: (self.f32()?, self.f32()?),
-            radius: self.f32()?,
-            pix: self.u32s()?,
-            blk: self.u32()?,
-            cls: self
-                .u32s()?
-                .into_iter()
-                .map(|c| u8::try_from(c).ok().filter(|&c| c < 2))
-                .collect::<Option<Vec<u8>>>()?,
-            rc: self.f32s()?,
-            r: self.f32s()?,
-            m: [mom(self)?, mom(self)?],
-            version: self.u64()?,
-            col: self.f32s()?,
-            half: (Vec::new(), Vec::new(), [[0.0; 6]; 2]),
+            center,
+            radius,
+            pix,
+            cls,
+            blk,
+            m,
+            half_m,
+            version,
+            col,
             k: 0,
-            pm: None,
-            half_pm: None,
             runs: Vec::new(),
-            mf: None,
-        })
-        .and_then(|mut s: FpStats| {
-            if s.cls.len() != s.pix.len() {
-                return None;
-            }
-            // The layout's transient-band slot: a buffer that sets it is
-            // malformed.
-            if self.bool()? {
-                return None;
-            }
-            if self.bool()? {
-                let pm = PixMoments {
-                    n: self.f64s()?,
-                    n2: self.f64s()?,
-                    s1: self.f64s()?,
-                    s2: self.f64s()?,
-                };
-                if [&pm.n, &pm.n2, &pm.s1, &pm.s2]
-                    .iter()
-                    .any(|v| v.len() != s.pix.len())
-                {
-                    return None;
-                }
-                s.pm = Some(pm);
-            }
-            let (h0, h1) = (self.f32s()?, self.f32s()?);
-            if h0.len() != s.pix.len() || h1.len() != s.pix.len() {
-                return None;
-            }
-            s.half = (h0, h1, [mom(self)?, mom(self)?]);
-            if s.pm.is_some() {
-                let pm = PixMoments {
-                    n: self.f64s()?,
-                    n2: self.f64s()?,
-                    s1: self.f64s()?,
-                    s2: self.f64s()?,
-                };
-                if [&pm.n, &pm.n2, &pm.s1, &pm.s2]
-                    .iter()
-                    .any(|v| v.len() != s.pix.len())
-                {
-                    return None;
-                }
-                s.half_pm = Some(pm);
-            }
-            Some(s)
+            sums: Sums::Plain(PlainSums {
+                rc,
+                r,
+                half_rc,
+                half_r,
+                pm,
+                half_pm,
+            }),
         })
     }
     pub fn stats(&mut self) -> Option<SlowStats> {

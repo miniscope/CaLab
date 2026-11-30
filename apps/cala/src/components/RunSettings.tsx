@@ -19,7 +19,7 @@ import {
 } from '../lib/config-file.ts';
 import { NOT_APPLIED, type ParamsLayer } from '../lib/run-params.ts';
 import { SET_AT_START, sheetShows } from '../lib/sheet-fields.ts';
-import { sectionOfBlock, type SetupSection } from '../lib/setup-view.ts';
+import { FPS_OVERRIDE_POINTER, sectionOfBlock, type SetupSection } from '../lib/setup-view.ts';
 import { assumedPreset, SCOPE_PRESETS, scopePreset } from '../params/presets.ts';
 import { assumedScopeLabel, pixelScale } from '../lib/param-layers.ts';
 import type { CalaParams } from '../params/cala-params.d.ts';
@@ -300,6 +300,56 @@ export function FootprintGauge(props: {
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The frame rate override (`time.fps_override`), rendered from the schema under the setup page's
+ * Frame rate tile for every recording: it replaces the files' rate, and a recording whose files
+ * record none needs it before Run (marked while it is empty).
+ */
+export function FpsOverrideField(props: {
+  pipeline: PipelineStore;
+  /** A recording in the project has no frame rate of its own: marked until the override is set. */
+  missing: boolean;
+  /** The project is a live stream: its source reports the rate when it connects. */
+  live?: boolean;
+  onInvalid?: (pointer: string, message: string | null) => void;
+}): JSX.Element {
+  const params = () => props.pipeline.params;
+  const needed = () => props.missing && params().value(FPS_OVERRIDE_POINTER) == null;
+  return (
+    <section
+      class="cala-setup__fps-override"
+      classList={{ 'cala-setup__fps-override--needed': needed() }}
+      aria-label="Frame rate override"
+      data-testid="fps-override"
+    >
+      <ParamForm
+        schema={PARAMS_SCHEMA}
+        level="advanced"
+        value={(ptr) => params().value(ptr)}
+        source={(ptr) => params().source(ptr)}
+        onChange={(ptr, v) => params().set(ptr, v)}
+        onReset={(ptr) => params().reset(ptr)}
+        onInvalid={(ptr, m) => props.onInvalid?.(ptr, m)}
+        include={(f) => f.pointer === FPS_OVERRIDE_POINTER}
+        groupTitles={{ time: 'Frame rate' }}
+        extras={(f) =>
+          f.pointer === FPS_OVERRIDE_POINTER
+            ? {
+                testid: 'fps-override-input',
+                note: props.missing
+                  ? "The files don't record the frame rate: set the rate the recording was made at."
+                  : props.live
+                    ? 'Only needed when the live source reports no frame rate; used instead of its rate when set.'
+                    : 'Used instead of the frame rate the files record.',
+              }
+            : undefined
+        }
+        flat
+      />
+    </section>
   );
 }
 

@@ -3,7 +3,7 @@
 
 #[cfg(feature = "diagnostics")]
 use super::diagnostics;
-use super::fpstats::{parity_block, pixel_runs, FpStats};
+use super::fpstats::{parity_block, pixel_runs, FpStats, Plain};
 use super::ledger::Evidence;
 use super::math::column_on;
 use super::{timing, SlowLoop};
@@ -42,7 +42,7 @@ impl SlowLoop {
         }
         let ring = matches!(lib.background_model(), BackgroundModel::Ring { .. })
             && traces.background.len() == lib.len();
-        let (ez, ef) = (self.cfg.event_z, self.cfg.event_frames);
+        let rule = super::ledger::LedgerRule::of(&self.cfg);
         let lp = &self.lproj;
         let d = &self.resid.d;
         let mut work = 0u64;
@@ -78,7 +78,7 @@ impl SlowLoop {
             self.ledger
                 .entry(id)
                 .or_insert_with(Evidence::new)
-                .update(u, lp.floor[slot], ez, ef);
+                .update(u, lp.floor[slot], &rule);
         }
         self.work += work;
     }
@@ -149,8 +149,9 @@ impl SlowLoop {
             // rather than at zero.
             let mut old_pix = None;
             if !st.covers(center, radius) || st.radius > radius + 2.0 * margin {
-                st.materialise(&self.stats_p);
-                let moved = st.moved(center, want, width, height, &self.fov);
+                let moved = st
+                    .plain(&self.stats_p)
+                    .moved(center, want, width, height, &self.fov);
                 let old = std::mem::replace(st, moved);
                 old_pix = Some(old.pix);
             }
@@ -159,7 +160,7 @@ impl SlowLoop {
                 st.version = version;
             }
             if let Some(old) = &old_pix {
-                st.seed_new(old);
+                st.seed_new(&self.stats_p, old);
             }
             let c = traces.traces[slot];
             let level = if ring { traces.background[slot] } else { 0.0 };
@@ -174,23 +175,33 @@ impl SlowLoop {
             } else {
                 st.materialise(&self.stats_p);
             }
-            if st.mf.is_none() {
-                st.push_frame(frame, &self.model, level, c, w, &mut self.rbuf);
-            } else if c.is_nan() {
+            match st.mean_field() {
                 // No push (as `FpStats::push`), so not the field's frame either.
-                if field {
-                    st.exclude(&self.resid.d, w, gen);
+                Some(mut mc) if c.is_nan() => {
+                    if field {
+                        mc.exclude(&self.resid.d, w, gen);
+                    }
                 }
-            } else {
-                st.push_mean(&self.resid.d, &self.stats_p, level, c, w, field, gen);
+                Some(mut mc) => mc.push_mean(&self.resid.d, &self.stats_p, level, c, w, field, gen),
+                None => st.push_frame(
+                    &self.stats_p,
+                    frame,
+                    &self.model,
+                    level,
+                    c,
+                    w,
+                    &mut self.rbuf,
+                ),
             }
             work += st.pix.len() as u64 * 3;
         }
         if field {
             // Cells with statistics that are not in this frame's library.
             for st in self.fpstats.values_mut() {
-                if st.mf.as_ref().is_some_and(|m| m.gen != gen) {
-                    st.exclude(&self.resid.d, w, gen);
+                if let Some(mut mc) = st.mean_field() {
+                    if mc.gen() != gen {
+                        mc.exclude(&self.resid.d, w, gen);
+                    }
                 }
             }
             self.resid.add_to(&mut self.stats_p, w);
@@ -212,9 +223,9 @@ impl SlowLoop {
     }
 
     /// Cell `id`'s running statistics with plain sums (what every reader of
-    /// the sums or the estimates uses; see `FpStats::materialised`).
-    pub(super) fn stats_of(&self, id: u64) -> Option<std::borrow::Cow<'_, FpStats>> {
-        self.fpstats.get(&id).map(|s| s.materialised(&self.stats_p))
+    /// the sums or the estimates uses; see `FpStats::plain`).
+    pub(super) fn stats_of(&self, id: u64) -> Option<Plain<'_>> {
+        self.fpstats.get(&id).map(|s| s.plain(&self.stats_p))
     }
 
     /// The cell `id`'s running statistics start over with its next column

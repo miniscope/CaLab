@@ -2,19 +2,21 @@
  * The setup page's Data card: what is open, as a picture and a few facts. The first frame of the
  * first session (raw, on the full range of its bit depth, with a scale bar and the footprint's
  * size at the image's scale), then the sessions, frames, recording length, frame rate with its
- * source, field of view and microscope. A value that is assumed or not set is labelled so.
+ * source, field of view and microscope. A value that is assumed or not set is labelled so. The
+ * frame rate override sits under the facts for every recording (a file's rate can be wrong, and
+ * rates vary between microscope setups), marked while a recording without a rate leaves it empty.
  */
 import { createEffect, createMemo, Show, type JSX } from 'solid-js';
 import { FactTile, ProvenanceBadge, SegmentedBar } from '@calab/ui';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
-import { ASSUMED_FPS } from '../lib/miniscope-meta.ts';
 import type { PlannedSession } from '../lib/multi-run.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import { assumedScopeLabel } from '../lib/param-layers.ts';
 import { assumedPreset } from '../params/presets.ts';
 import { assumedShort, scaleBar } from '../lib/scale-bar.ts';
-import { fmtClock } from '../lib/setup-view.ts';
+import { FPS_OVERRIDE_POINTER, fmtClock } from '../lib/setup-view.ts';
 import { NeuronSketch } from './NeuronSketch.tsx';
+import { FpsOverrideField } from './RunSettings.tsx';
 
 export interface SetupDataProps {
   /** The project's sessions, in table order. */
@@ -24,6 +26,8 @@ export interface SetupDataProps {
   /** The project is a live stream. */
   live: boolean;
   pipeline: PipelineStore;
+  /** A field starts or stops holding text that is not a valid value (`ParamForm.onInvalid`). */
+  onInvalid?: (pointer: string, message: string | null) => void;
 }
 
 const FPS_SOURCE: Record<FrameSourceInfo['fpsSource'], string> = {
@@ -54,10 +58,27 @@ export function SetupData(props: SetupDataProps): JSX.Element {
   const size = () => shared(infos().map((i) => `${i.width} × ${i.height}`));
   const width = () => shared(infos().map((i) => i.width)) ?? 0;
   const frames = () => infos().reduce((a, i) => a + i.frameCount, 0);
-  const fps = () => shared(infos().map((i) => i.fps));
+  /** The frame rate override in force, Hz (null: none). */
+  const override = (): number | null => {
+    const v = props.pipeline.params.value(FPS_OVERRIDE_POINTER);
+    return typeof v === 'number' && v > 0 ? v : null;
+  };
+  /** A session's frame rate for the run: the override, else its files'. */
+  const rateOf = (i: FrameSourceInfo): number | null => override() ?? i.fps;
+  const fps = () => shared(infos().map((i) => rateOf(i)));
   const fpsSource = () => shared(infos().map((i) => i.fpsSource));
-  const seconds = () =>
-    infos().every((i) => i.fps) ? infos().reduce((a, i) => a + i.frameCount / i.fps!, 0) : null;
+  /** A session's files record no frame rate (a live source reports its own when it connects). */
+  const fpsMissing = () => !props.live && infos().some((i) => !(i.fps && i.fps > 0));
+  /** The recording's length, s (null: a session has no frame rate). */
+  const seconds = (): number | null => {
+    let total = 0;
+    for (const i of infos()) {
+      const rate = rateOf(i);
+      if (!rate) return null;
+      total += i.frameCount / rate;
+    }
+    return total;
+  };
   const allRead = () => infos().length === props.sessions.length && infos().length > 0;
   const plan = () => props.pipeline.params.diameter(width());
   const preset = () => props.pipeline.params.preset();
@@ -193,21 +214,21 @@ export function SetupData(props: SetupDataProps): JSX.Element {
                   {Number(fps()!.toFixed(2))} <small>Hz</small>
                 </>
               ) : fpsSource() === 'none' ? (
-                <>
-                  {ASSUMED_FPS} <small>Hz</small>
-                </>
+                'unknown'
               ) : undefined
             }
             note={
-              fpsSource() === 'none'
-                ? 'assumed: none in the files'
-                : fps()
-                  ? FPS_SOURCE[fpsSource() ?? 'none']
-                  : infos().length > 1
-                    ? 'differs between sessions'
-                    : undefined
+              override() !== null
+                ? 'override, set below'
+                : fpsSource() === 'none'
+                  ? "the files don't record it"
+                  : fps()
+                    ? FPS_SOURCE[fpsSource() ?? 'none']
+                    : infos().length > 1
+                      ? 'differs between sessions'
+                      : undefined
             }
-            tone={fpsSource() === 'none' ? 'warning' : undefined}
+            tone={fpsMissing() && override() === null ? 'critical' : undefined}
             testid="fact-fps"
           />
           <FactTile
@@ -253,6 +274,15 @@ export function SetupData(props: SetupDataProps): JSX.Element {
             testid="fact-scope"
           />
         </div>
+        {/* Once the sessions are read: an edit made while the project opens is not kept. */}
+        <Show when={!props.loading || props.live}>
+          <FpsOverrideField
+            pipeline={props.pipeline}
+            missing={fpsMissing()}
+            live={props.live}
+            onInvalid={(ptr, m) => props.onInvalid?.(ptr, m)}
+          />
+        </Show>
         <Show when={props.sessions.length > 1 && allRead()}>
           <div class="cala-setup__share">
             <SegmentedBar

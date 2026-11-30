@@ -181,7 +181,9 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   solved from them without rebuilding a frame (the factor extractor), on
   several helper workers at once; a window where a pixel without data lies
   under a cell is solved on rebuilt frames instead. The export (format
-  version 7) keeps the live traces (`traces_live`) beside Extract's. If the
+  version 7) keeps the live traces (`traces_live`) beside Extract's when they
+  are for the same cells; otherwise it leaves them out and says so in
+  `meta_json.notes`. If the
   factors cannot be read (a compression error, a failed OPFS write, a gap, or
   no progress from the compressor for 120 s), the stream ends at Discover's
   library.
@@ -272,8 +274,14 @@ compose with the sessions. It is the kind of a plan step, chosen in the project 
   Final settle) it runs Extract, then writes the results into its run folder
   ([projects.md](projects.md)); a Discover-only run (Extract after Discover
   off) writes Discover's traces instead and never Extracts. In Separate mode it then opens the next session.
-  A failed or cancelled stage stops the automatic run. A session where Discover
-  finds no cells is skipped and marked so in the run file.
+  A failed or cancelled stage stops the automatic run; the run file says
+  `stopped` with the stage's error message. An error of the slow worker (a throw
+  it caught or a crash, before its first status too) fails Discover until the
+  final library is in, since Discover cannot finish without it: the run stops
+  with "Cell discovery failed: …" and a History error line. A flat-field
+  estimator error does not stop the run: it goes on without new maps, with a
+  History warning. A session where Discover finds no cells is skipped and
+  marked so in the run file.
 - A single recording is a project of one session: its run is a Separate step
   of one, automatic like any other. A live stream is the same with a live
   stream as its one session; when it has no Extract (no factors) its run writes

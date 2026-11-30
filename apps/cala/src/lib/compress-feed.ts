@@ -36,7 +36,7 @@ export interface CompressFeedOptions {
   tiling?: CompressTiling;
   /** Which frames these are (default Discover's). */
   source?: CompressSource;
-  /** Frames per window (the run's `factors.window_s`, frames). */
+  /** Frames per window (the run's `factors.window_frames`). */
   window: number;
   /** The run's resolved params (`run-params.ts`), for the compress worker's trace solver. */
   params: string;

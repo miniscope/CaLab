@@ -54,15 +54,18 @@ const POWER_ITERATIONS: usize = 60;
 /// Values before a candidate's footprint in the wire format.
 const WIRE_HEADER: usize = 6;
 
-/// Settings of the review. Every distance but `stride` follows the footprint
-/// diameter d ([`ReviewConfig::for_cell_diameter`]); [`Default`] is d = 10 px.
+/// Settings of the review. The distances follow the footprint diameter d and
+/// `stride` follows `max_shift_px` ([`ReviewConfig::for_cell_diameter`]);
+/// [`Default`] is d = 10 px.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReviewConfig {
     /// Half the patch edge, px (patch: `2 * patch_half + 1`): 1.4 d.
     pub patch_half: usize,
     /// The pattern is looked for within this radius of the spot, px: 0.7 d.
     pub disk_px: f32,
-    /// Grid step of the scan, px (a cost setting; not scaled with d).
+    /// Grid step of the scan, px. A candidate needs its pattern's peak within
+    /// `max_shift_px` of a spot, so the grid must cover every pixel: see
+    /// [`stride_for_shift`].
     pub stride: usize,
     /// Spots stay within this share of the frame's short side from its
     /// centre.
@@ -99,6 +102,31 @@ const ON_CELL_PER_D: f64 = 0.4;
 const BACKGROUND_PER_D: f64 = 1.0;
 const CLUSTER_PER_D: f64 = 0.6;
 
+/// Largest scan step: the cost cap, reached from d ≈ 9.43 px up.
+const MAX_STRIDE: usize = 4;
+
+/// The largest grid step, at most [`MAX_STRIDE`], at which every pixel is
+/// within `max_shift` px of a grid spot, so no pixel position is excluded
+/// from passing the shape test.
+///
+/// A spot's pattern peak is a pixel and its shift is that pixel's distance
+/// from the spot, so on a grid of step `s` the farthest pixel from every spot
+/// is `(s / 2, s / 2)` (integer division) away along the axes. Covering
+/// condition: `hypot(s / 2, s / 2) <= max_shift`, compared as the shape test
+/// compares (f32). Steps 2 and 3 have the same worst case, so the result is
+/// never 2: 1 for `max_shift < √2`, 3 up to `2√2`, then [`MAX_STRIDE`].
+/// Interior spots only: at the frame's edge the patch is clamped and the
+/// shift is measured from its centre, not from the spot.
+pub fn stride_for_shift(max_shift: f32) -> usize {
+    (1..=MAX_STRIDE)
+        .rev()
+        .find(|&s| {
+            let h = (s / 2) as f64;
+            h.hypot(h) as f32 <= max_shift
+        })
+        .unwrap_or(1)
+}
+
 /// `per_d × d` in px, computed in f64 and snapped to a 1e-6 px grid, so the
 /// product at d = 10 is the decimal it reads as (0.33 × 10 is 3.3, not the
 /// f32 product 3.3000002).
@@ -108,15 +136,17 @@ fn d_multiple(per_d: f64, d: f64) -> f64 {
 
 impl ReviewConfig {
     /// The settings for footprints of diameter `d` px: the distances follow d
-    /// (field docs), `patch_half` rounded to the nearest pixel, and every
-    /// other field is the [`Default`]. `for_cell_diameter(10.0)` equals
-    /// `ReviewConfig::default()`.
+    /// (field docs), `patch_half` rounded to the nearest pixel, `stride` is
+    /// [`stride_for_shift`] of `max_shift_px`, and every other field is the
+    /// [`Default`]. `for_cell_diameter(10.0)` equals `ReviewConfig::default()`.
     pub fn for_cell_diameter(d: f64) -> ReviewConfig {
+        let max_shift_px = d_multiple(MAX_SHIFT_PER_D, d) as f32;
         ReviewConfig {
             patch_half: d_multiple(PATCH_HALF_PER_D, d).round().max(1.0) as usize,
             disk_px: d_multiple(DISK_PER_D, d) as f32,
             max_width_px: d_multiple(MAX_WIDTH_PER_D, d) as f32,
-            max_shift_px: d_multiple(MAX_SHIFT_PER_D, d) as f32,
+            max_shift_px,
+            stride: stride_for_shift(max_shift_px),
             on_cell_px: d_multiple(ON_CELL_PER_D, d) as f32,
             background_px: d_multiple(BACKGROUND_PER_D, d) as f32,
             cluster_px: d_multiple(CLUSTER_PER_D, d) as f32,
@@ -130,7 +160,7 @@ impl Default for ReviewConfig {
         ReviewConfig {
             patch_half: 14,
             disk_px: 7.0,
-            stride: 4,
+            stride: MAX_STRIDE,
             fov_share: 0.44,
             min_cos: 0.9,
             max_width_px: 3.3,
@@ -1121,6 +1151,49 @@ mod tests {
         );
         assert_eq!(c.stride, ReviewConfig::default().stride);
         assert_eq!(ReviewConfig::for_cell_diameter(5.0).patch_half, 7);
+    }
+
+    /// Whether every pixel offset in a grid cell of step `stride` is within
+    /// `max_shift` of one of the cell's four corner spots (the shape test's
+    /// f32 comparison).
+    fn grid_covers(stride: usize, max_shift: f32) -> bool {
+        (0..stride).all(|oy| {
+            (0..stride).all(|ox| {
+                [0, stride].iter().any(|&gy| {
+                    [0, stride].iter().any(|&gx| {
+                        let (dy, dx) = (oy as f64 - gy as f64, ox as f64 - gx as f64);
+                        dy.hypot(dx) as f32 <= max_shift
+                    })
+                })
+            })
+        })
+    }
+
+    #[test]
+    fn scan_grid_reaches_every_pixel() {
+        for d10 in 40..=200 {
+            let d = f64::from(d10) / 10.0;
+            let c = ReviewConfig::for_cell_diameter(d);
+            assert!(grid_covers(c.stride, c.max_shift_px), "d = {d}: {c:?}");
+            // The largest covering step up to the cost cap.
+            let best = (1..=4)
+                .rev()
+                .find(|&s| grid_covers(s, c.max_shift_px))
+                .unwrap();
+            assert_eq!(c.stride, best, "d = {d}");
+        }
+        // A fixed step of 4 leaves pixels out below d ≈ 9.43 px.
+        assert!(!grid_covers(
+            4,
+            ReviewConfig::for_cell_diameter(5.0).max_shift_px
+        ));
+        assert!(!grid_covers(
+            4,
+            ReviewConfig::for_cell_diameter(9.4).max_shift_px
+        ));
+        for (d, stride) in [(4.0, 1), (5.0, 3), (9.4, 3), (9.5, 4), (10.0, 4), (16.0, 4)] {
+            assert_eq!(ReviewConfig::for_cell_diameter(d).stride, stride, "d = {d}");
+        }
     }
 
     struct Lcg(u64);

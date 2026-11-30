@@ -57,6 +57,8 @@ export interface AutoInput {
   extract: StageActivity;
   /** Why each stage cannot start now (`stageAvailability`). */
   availability: Record<StageName, string | null>;
+  /** Each stage's error message, when it stopped with one (the reason of a `stopped`). */
+  errors?: Partial<Record<StageName, string | null>>;
   /** The results of the current Extract are written. */
   exported: boolean;
   /** The results are being written. */
@@ -84,11 +86,17 @@ export function nextAutoAction(i: AutoInput): AutoAction {
   if (i.mode === 'apply') return { kind: 'stopped', reason: 'Apply is not available yet.' };
   const running = [i.discover, i.extract].includes('running');
   if (running || i.exporting) return { kind: 'wait' };
-  for (const [name, st] of [
-    ['Discover', i.discover],
-    ['Extract', i.extract],
+  for (const [name, stage, st] of [
+    ['Discover', 'discover', i.discover],
+    ['Extract', 'extract', i.extract],
   ] as const) {
-    if (st === 'error') return { kind: 'stopped', reason: `${name} stopped with an error.` };
+    if (st === 'error') {
+      const cause = i.errors?.[stage];
+      return {
+        kind: 'stopped',
+        reason: `${name} stopped with an error${cause ? `: ${cause}` : '.'}`,
+      };
+    }
     if (st === 'cancelled') return { kind: 'stopped', reason: `${name} was cancelled.` };
   }
   if (i.discover !== 'done') return { kind: 'wait' };

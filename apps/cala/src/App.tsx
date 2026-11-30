@@ -415,6 +415,12 @@ const App: Component = () => {
     lookbackClient.release?.();
     slow.release();
   });
+  // A slow-worker error ends the run (`pipeline-store`); the workers that raised it are not reused,
+  // so the next start brings up fresh ones.
+  cells.onError(() => {
+    lookbackClient.release?.();
+    slow.release();
+  });
   // A finished Extract on factors leaves the compress helpers nothing to do until the next run,
   // back-fill or Extract (`helpersReady`).
   createEffect(
@@ -603,7 +609,12 @@ const App: Component = () => {
       },
     ),
   );
-  createEffect(() => cells.setFps(store.info()?.fps ?? FALLBACK_PLAYBACK_FPS));
+  /** The run's frame rate (the recording's, or the override); null before either is known. */
+  const runFps = (): number | null => pipeline.runParams()?.engine.fps ?? store.info()?.fps ?? null;
+  createEffect(() => {
+    const f = runFps();
+    if (f !== null) cells.setFps(f);
+  });
   // Recording read, final library out, every window compressed: solve the
   // traces of the whole recording again from the factors, with that library.
   createEffect(() => {
@@ -656,9 +667,7 @@ const App: Component = () => {
         height: i?.height ?? 0,
       });
       if (a.kind === 'begin') {
-        lookbackClient.beginFactors?.(a.session, a.factors);
-        const run = pipeline.runParams();
-        if (run) lookbackClient.params(a.session, run.json);
+        lookbackClient.beginFactors?.(a.session, a.factors, pipeline.runParams()?.json);
         slow.factorsReady(a.session, a.frames);
       } else if (a.kind === 'fail') slow.factorsFailed(a.session, a.reason);
       else if (a.kind === 'release') lookbackClient.reset(a.session);
@@ -774,6 +783,11 @@ const App: Component = () => {
 
   /** The session whose recording is open on its own (null: none, a Joint run's, or a stream). */
   let openCandidate: SessionCandidate | null = null;
+  /** After an open for a run: rejects with the store's cause when no recording is open. */
+  function openedOrThrow(): void {
+    if (!store.info()) throw new Error(store.error() ?? 'The recording could not be opened.');
+  }
+
   // Opening a session loads its recording (a run's session, from Run on the setup page). The
   // previous recording's Extract result, stage log, run history and export mark are dropped, so
   // nothing of it shows or exports under the new label.
@@ -972,7 +986,8 @@ const App: Component = () => {
         `${sessions[0].candidate.name} + ${n - 1} more (${n} sessions)`,
       );
       setDonationSource(store.info() ? { sessions: inputs } : null);
-      if (store.info()) void pipeline.start();
+      openedOrThrow();
+      void pipeline.start();
     },
     async openOne(session, index) {
       if (session.live) {
@@ -989,13 +1004,15 @@ const App: Component = () => {
             ? (project.opened()?.rootName ?? session.candidate.name)
             : `Session ${index + 1} of ${n}: ${session.candidate.name}`,
         );
-      if (store.info()) void pipeline.start();
+      openedOrThrow();
+      void pipeline.start();
     },
     stages: () => ({
       discover: discoverActivity(),
       extract: pass2.status(),
       availability: availability(),
       runs: stageLog.runs(),
+      errors: { discover: pipeline.error(), extract: pass2.error() },
     }),
     runExtract: () => void pass2.run(),
     sessionQc: async (range, fps) => {
@@ -1161,9 +1178,9 @@ const App: Component = () => {
   /** A Run was clicked and its first recording or stream is being opened. */
   const [starting, setStarting] = createSignal(false);
   /**
-   * After a Run on the setup page: the run page shows once its first recording or stream is
-   * open. When it could not be opened (or its run file not written), no run is left going and
-   * the setup page says why.
+   * After a Run on the setup page or a Restart: the run page shows once its first recording or
+   * stream is open. When it could not be opened (or its run file not written), no run is left
+   * going and the setup page says why.
    */
   function afterSetupRun(): void {
     setStarting(false);
@@ -1182,11 +1199,15 @@ const App: Component = () => {
       { defer: true },
     ),
   );
-  /** Start a run of `refs` through the project; when it cannot start, say why. */
+  /** Start a run of `refs` through the project; when it cannot start, say why. Never rejects. */
   async function runProject(refs: string[], kind: 'joint' | 'separate' = 'separate') {
     setRunRefused(null);
-    if (await project.runStreams(refs, kind)) return;
-    setRunRefused(project.startRefusal());
+    try {
+      if (await project.runStreams(refs, kind)) return;
+      setRunRefused(project.startRefusal());
+    } catch (err) {
+      setRunRefused(errMsg(err));
+    }
   }
   /** The setup page's Run (one session; inside the click): the run page opens and runs. */
   function runFromSetup(): void {
@@ -1229,7 +1250,8 @@ const App: Component = () => {
       : project.single()
         ? [project.single()!.planned.stream]
         : [];
-    if (refs.length > 0) void runProject(refs, p?.kind === 'joint' ? 'joint' : 'separate');
+    if (refs.length > 0)
+      void runProject(refs, p?.kind === 'joint' ? 'joint' : 'separate').finally(afterSetupRun);
   }
 
   // Joint: each session boundary goes into the run's event log as Discover reaches it.
@@ -1425,6 +1447,15 @@ const App: Component = () => {
                   {multiRun.statusText()}
                 </span>
               </div>
+              <Show when={multiRun.progressError()}>
+                {(message) => (
+                  <div class="error-card" role="alert" data-testid="session-run-progress-error">
+                    <span>
+                      The project files could not be updated; the run goes on: {message()}
+                    </span>
+                  </div>
+                )}
+              </Show>
               <MeterRow
                 label="Results written"
                 value={written()}
@@ -1528,7 +1559,7 @@ const App: Component = () => {
         cells={cells}
         width={lp.info.width}
         height={lp.info.height}
-        fps={lp.info.fps ?? FALLBACK_PLAYBACK_FPS}
+        fps={runFps() ?? FALLBACK_PLAYBACK_FPS}
         name={store.label()}
       />
     );
@@ -1587,7 +1618,7 @@ const App: Component = () => {
             boundaries={boundaries()}
             boundaryFlags={pipeline.boundaryFlags()}
             displayedFrame={pipeline.displayedFrame}
-            fps={lp.info.fps ?? FALLBACK_PLAYBACK_FPS}
+            fps={runFps() ?? FALLBACK_PLAYBACK_FPS}
           />
         ),
       },
@@ -1655,7 +1686,7 @@ const App: Component = () => {
                 label={store.label()}
                 width={lp.info.width}
                 height={lp.info.height}
-                fps={lp.info.fps ?? 0}
+                fps={runFps() ?? 0}
                 bitDepth={lp.info.bitDepth}
                 runFile={exportRunFile}
                 extractQc={extractQcRun}

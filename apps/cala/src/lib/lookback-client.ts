@@ -20,8 +20,14 @@
  *
  * A run at Max (or one whose pool never started) gets the pool at Discover's
  * end when its Final settle reads the recording's factors
- * (`startFactorPool`): those workers open the factors, need nothing Discover
- * recorded, and are announced to the slow worker at once.
+ * (`startFactorPool`): those workers open the factors with the run's params,
+ * need nothing Discover recorded, and are announced to the slow worker at once.
+ *
+ * Wiring order: a worker started for a run gets that run's `begin` (and
+ * whatever else of the run is known then) before its port to the slow worker
+ * (`setUp`), so no request of the run reaches it first. A running worker given
+ * a new run has its port already; `LookbackService` holds what comes on the
+ * port for a run whose `begin` has not arrived yet.
  */
 import type { FlatFieldMap } from './flat-field.ts';
 import type { BackStateSnapshot } from './pipeline-types.ts';
@@ -42,9 +48,10 @@ export interface LookbackFeed {
   begin(session: number): boolean;
   /**
    * A live stream with `?factors` ends and its factors are ready: start
-   * look-back worker 0 on them (no pool, nothing recorded is fed).
+   * look-back worker 0 on them (no pool, nothing recorded is fed), with the
+   * run's resolved params (undefined: none yet; `params` sends them later).
    */
-  beginFactors?(session: number, factors: FactorSource['factors']): void;
+  beginFactors?(session: number, factors: FactorSource['factors'], params?: string): void;
   /** Discover recorded frames `start..start + dy.length` (the arrays are copied). */
   rows(
     session: number,
@@ -212,22 +219,31 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
   }
 
   /**
-   * At least `count` workers, each wired to the slow worker by its index (which starts the slow
-   * worker if it was released).
+   * Give worker `i` its run's setup (`setup` posts it): to the running worker, or to a worker
+   * started now, which only then gets its port and is wired to the slow worker by its index
+   * (which starts the slow worker if it was released). Workers start in index order.
+   *
+   * A started worker hears of its run before anything can reach it from the slow worker: the
+   * setup and the `connect` that carries the port go on the worker's own channel, whose
+   * messages arrive in order, and the slow worker has the other end only after both are posted.
    */
-  function ensureWorkers(count: number): void {
-    for (let i = workers.length; i < count; i++) {
-      const w =
-        o.makeWorker?.() ??
-        new Worker(new URL('../workers/lookback-worker.ts', import.meta.url), { type: 'module' });
-      w.onmessage = (e: MessageEvent<LookbackToMain>) =>
-        o.onError?.(e.data.session, e.data.message, i);
-      w.onerror = (e) => o.onError?.(-1, e.message || `Look-back worker ${i} crashed.`, i);
-      const ch = o.makeChannel?.() ?? new MessageChannel();
-      w.postMessage({ type: 'connect', port: ch.port2 } satisfies MainToLookback, [ch.port2]);
-      o.slow.connectLookback(ch.port1, i);
-      workers.push(w);
+  function setUp(i: number, setup: (w: LookbackWorkerLike) => void): void {
+    if (i < workers.length) {
+      setup(workers[i]);
+      return;
     }
+    if (i !== workers.length) throw new Error(`look-back worker ${i} started out of order`);
+    const w =
+      o.makeWorker?.() ??
+      new Worker(new URL('../workers/lookback-worker.ts', import.meta.url), { type: 'module' });
+    w.onmessage = (e: MessageEvent<LookbackToMain>) =>
+      o.onError?.(e.data.session, e.data.message, i);
+    w.onerror = (e) => o.onError?.(-1, e.message || `Look-back worker ${i} crashed.`, i);
+    setup(w);
+    const ch = o.makeChannel?.() ?? new MessageChannel();
+    w.postMessage({ type: 'connect', port: ch.port2 } satisfies MainToLookback, [ch.port2]);
+    o.slow.connectLookback(ch.port1, i);
+    workers.push(w);
   }
 
   function release(): void {
@@ -243,7 +259,6 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
     begin(session) {
       const source = o.source();
       if (!source || o.blocked() !== null) return false;
-      ensureWorkers(1);
       run = {
         session,
         active: 1,
@@ -255,27 +270,29 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
         newest: null,
         joining: 0,
       };
-      postAll(() => [{ type: 'begin', session, source }, []]);
+      setUp(0, (w) => w.postMessage({ type: 'begin', session, source } satisfies MainToLookback));
       return true;
     },
-    beginFactors(session, factors) {
-      ensureWorkers(1);
+    beginFactors(session, factors, params) {
       run = {
         session,
         active: 1,
         source: { factors },
         rows: [],
         flats: [],
-        params: undefined,
+        params,
         sessions: [],
         newest: null,
         joining: 0,
       };
-      workers[0].postMessage({
-        type: 'begin',
-        session,
-        source: { factors },
-      } satisfies MainToLookback);
+      setUp(0, (w) =>
+        w.postMessage({
+          type: 'begin',
+          session,
+          source: { factors },
+          ...(params !== undefined ? { params } : {}),
+        } satisfies MainToLookback),
+      );
     },
     rows(session, start, dy, dx, flags, flickerOffset, flickerGain) {
       // Kept for a pool worker that joins later (a few bytes a frame), while the pool may still start.
@@ -368,46 +385,44 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
       if (!r || r.session !== session) return 0;
       if ('factors' in r.source) return 0;
       if (r.active > 1 || poolSize === 0) return r.active - 1;
-      ensureWorkers(1 + poolSize);
       const rows = joinRows(r.rows);
       r.rows = [];
-      for (let i = 1; i <= poolSize; i++) {
-        const w = workers[i];
-        // A pool worker serves the settle during Discover only: it keeps the newest sessions' states.
-        w.postMessage({
-          type: 'begin',
-          session,
-          source: r.source,
-          prune: true,
-        } satisfies MainToLookback);
-        if (r.params !== undefined)
-          w.postMessage({ type: 'params', session, params: r.params } satisfies MainToLookback);
-        // The session warps before the rows (a frame is never served without its own).
-        for (const st of r.sessions)
-          w.postMessage({ type: 'session', session, ...st } satisfies MainToLookback);
-        for (const c of rows) {
-          // The last worker takes the joined arrays; the others get copies.
-          const a = i === poolSize ? c : joinRows([c])[0];
-          w.postMessage({ type: 'rows', session, ...a } satisfies MainToLookback, [
-            a.dy.buffer,
-            a.dx.buffer,
-            a.flags.buffer,
-            a.flickerOffset.buffer,
-            a.flickerGain.buffer,
-          ]);
-        }
-        for (const f of r.flats)
-          w.postMessage({ type: 'flat', session, ...f } satisfies MainToLookback);
-        // The newest back state so far (its session may still be asked for after the next one starts).
-        const st = r.newest;
-        if (st) {
-          const state = i === poolSize ? st.state : st.state.slice();
-          w.postMessage(
-            { type: 'back-state', session, frame: st.frame, state } satisfies MainToLookback,
-            [state.buffer as ArrayBuffer],
-          );
-        }
-      }
+      for (let i = 1; i <= poolSize; i++)
+        setUp(i, (w) => {
+          // A pool worker serves the settle during Discover only: it keeps the newest sessions' states.
+          w.postMessage({
+            type: 'begin',
+            session,
+            source: r.source,
+            prune: true,
+            ...(r.params !== undefined ? { params: r.params } : {}),
+          } satisfies MainToLookback);
+          // The session warps before the rows (a frame is never served without its own).
+          for (const st of r.sessions)
+            w.postMessage({ type: 'session', session, ...st } satisfies MainToLookback);
+          for (const c of rows) {
+            // The last worker takes the joined arrays; the others get copies.
+            const a = i === poolSize ? c : joinRows([c])[0];
+            w.postMessage({ type: 'rows', session, ...a } satisfies MainToLookback, [
+              a.dy.buffer,
+              a.dx.buffer,
+              a.flags.buffer,
+              a.flickerOffset.buffer,
+              a.flickerGain.buffer,
+            ]);
+          }
+          for (const f of r.flats)
+            w.postMessage({ type: 'flat', session, ...f } satisfies MainToLookback);
+          // The newest back state so far (its session may still be asked for after the next one starts).
+          const st = r.newest;
+          if (st) {
+            const state = i === poolSize ? st.state : st.state.slice();
+            w.postMessage(
+              { type: 'back-state', session, frame: st.frame, state } satisfies MainToLookback,
+              [state.buffer as ArrayBuffer],
+            );
+          }
+        });
       r.newest = null;
       r.active = 1 + poolSize;
       // Announced at the next back state (`backState`), when they can serve.
@@ -419,17 +434,20 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
       if (!r || r.session !== session) return 0;
       if ('factors' in r.source) return 0;
       if (r.active > 1 || poolSize === 0) return r.active - 1;
-      ensureWorkers(1 + poolSize);
       // Nothing recorded is needed now: the rows kept for a late pool go.
       r.rows = [];
       r.newest = null;
       for (let i = 1; i <= poolSize; i++)
-        workers[i].postMessage({
-          type: 'begin',
-          session,
-          source: { factors },
-          prune: true,
-        } satisfies MainToLookback);
+        setUp(i, (w) => {
+          // With the run's params: the factor servers' solvers are built from them.
+          w.postMessage({
+            type: 'begin',
+            session,
+            source: { factors },
+            prune: true,
+            ...(r.params !== undefined ? { params: r.params } : {}),
+          } satisfies MainToLookback);
+        });
       r.active = 1 + poolSize;
       r.joining = 0;
       // On the factors from their begin: they serve at once (no back state to wait for). The slow

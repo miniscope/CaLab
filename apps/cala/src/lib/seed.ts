@@ -52,15 +52,9 @@ export function selectSeedIds(
 
 /**
  * The seed of a run from an opened export: the cells `keep` (all when it lists every cell),
- * the export's `fov_mean` as the reference, crop origins from the export's run file `frame`
- * block (none: the full frame).
+ * the export's `fov_mean` as the reference.
  */
-export function seedWire(
-  result: LoadedResult,
-  keep: Uint32Array,
-  apply: boolean,
-  origin: [number, number] = [0, 0],
-): SeedWire {
+export function seedWire(result: LoadedResult, keep: Uint32Array, apply: boolean): SeedWire {
   const lib = result.library;
   const mean = result.images.find((i) => i.key === 'fov_mean');
   return {
@@ -84,19 +78,8 @@ export function seedWire(
         }
       : {}),
     reference: mean ? mean.data.slice() : null,
-    sourceOrigin: cropOrigin(result.meta),
-    origin,
     keep: keep.length === lib.ids.length ? new Uint32Array(0) : keep.slice(),
   };
-}
-
-/** The crop origin `(y, x)` of an export's run (`meta_json.run.frame.crop_origin_yx`; none: 0, 0). */
-export function cropOrigin(meta: Record<string, unknown>): [number, number] {
-  const run = meta.run as { frame?: { crop_origin_yx?: unknown } } | undefined;
-  const o = run?.frame?.crop_origin_yx;
-  return Array.isArray(o) && o.length === 2 && o.every((v) => typeof v === 'number')
-    ? [o[0] as number, o[1] as number]
-    : [0, 0];
 }
 
 /** What an export says about where it came from (`meta_json.run`), for a link. */

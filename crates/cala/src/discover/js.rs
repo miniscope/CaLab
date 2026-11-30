@@ -30,6 +30,7 @@ use super::{
 };
 use crate::compress::review::footprints_from_wire;
 use crate::js_util::{init_panic_hook, js_err};
+use crate::motion::SessionAlignConfig;
 use crate::params::js::ResolvedParams;
 use crate::preprocess::flatten::GlowFlattener;
 use crate::preprocess::fov::FovMask;
@@ -65,6 +66,9 @@ pub struct JsSlowLoop {
     /// Feature `timing`: ms inside the Rust side of `observe` (all of it,
     /// lookup and trace copy included), summed. Measurement only.
     observe_rust_ms: f64,
+    /// The params' session registration settings (`seedFrom` registers the
+    /// new session onto the seed's reference with them).
+    session_align: SessionAlignConfig,
 }
 
 /// Counters of the concurrent settle's JS surface (`settleStats`).
@@ -106,8 +110,6 @@ pub struct JsSeedSource {
     skirt_values: Vec<f32>,
     skirt_block_px: usize,
     reference: Vec<f32>,
-    /// Crop origin `(y, x)` of the past run.
-    origin: (f32, f32),
 }
 
 #[wasm_bindgen(js_class = SeedSource)]
@@ -142,7 +144,6 @@ impl JsSeedSource {
             skirt_values: Vec::new(),
             skirt_block_px: 0,
             reference: Vec::new(),
-            origin: (0.0, 0.0),
         };
         s.arrays().validate().map_err(|e| js_err("SeedSource", e))?;
         Ok(s)
@@ -185,12 +186,6 @@ impl JsSeedSource {
         }
         self.reference = image;
         Ok(())
-    }
-
-    /// The past run's crop origin `(y, x)` in its uncropped frame.
-    #[wasm_bindgen(js_name = setOrigin)]
-    pub fn set_origin(&mut self, y: f32, x: f32) {
-        self.origin = (y, x);
     }
 
     /// Cells in the source.
@@ -239,7 +234,7 @@ impl JsSlowLoop {
     ) -> Result<JsSlowLoop, JsError> {
         let (inner, empty) = build("SlowLoop", width, height, fov, noise, params)?;
         let e = params.engine();
-        let mut out = JsSlowLoop::wrap(inner, Arc::new(empty), e.visit);
+        let mut out = JsSlowLoop::wrap(inner, Arc::new(empty), e.visit, e.session_align.clone());
         out.lookback = e.lookback.clone().map(LookBack::new);
         Ok(out)
     }
@@ -767,7 +762,7 @@ impl JsSlowLoop {
     /// run's first registered frames before the background floor (whole
     /// frames, the reference's domain; the app sends their mean): their mean is
     /// registered onto the source's reference (none, or no frames: no
-    /// transform). `origin` is this run's crop origin `(y, x)`. Call it
+    /// transform) with the session settings of this run's params. Call it
     /// before the first `observe`; the cells are published with the next
     /// commit. Returns `[method (0 shift, 1 rotation, 2 failed, 3 none),
     /// applied rotation°, dy, dx, fitted rotation°, dy, dx, ncc, chance ncc,
@@ -778,8 +773,6 @@ impl JsSlowLoop {
         source: &JsSeedSource,
         keep: &[u32],
         moving: &[f32],
-        origin_y: f32,
-        origin_x: f32,
     ) -> Result<Vec<f64>, JsError> {
         let dims = self.inner.dims();
         let (h, w) = (dims.height, dims.width);
@@ -790,7 +783,7 @@ impl JsSlowLoop {
         } else {
             if source.width != w || source.height != h {
                 return Err(JsError::new(
-                    "seedFrom: the source frame differs from this run's; a crop is needed",
+                    "seedFrom: the source frame differs from this run's",
                 ));
             }
             if !moving.len().is_multiple_of(px) {
@@ -798,13 +791,18 @@ impl JsSlowLoop {
             }
             let mean = crate::motion::session::frames_mean(moving, px);
             Some(
-                align(&source.reference, &mean, h, w, self.inner.fov_mask())
-                    .map_err(|e| js_err("seedFrom", e))?,
+                align(
+                    &source.reference,
+                    &mean,
+                    h,
+                    w,
+                    self.inner.fov_mask(),
+                    &self.session_align,
+                )
+                .map_err(|e| js_err("seedFrom", e))?,
             )
         };
         let mut at = Placement::identity(dims);
-        at.source_origin = source.origin;
-        at.origin = (origin_y, origin_x);
         if let Some(a) = aligned {
             at.transform = a.transform;
         }
@@ -1005,7 +1003,12 @@ impl JsVisitWorker {
 }
 
 impl JsSlowLoop {
-    fn wrap(inner: SlowLoop, start: Arc<Library>, visit: VisitSchedule) -> JsSlowLoop {
+    fn wrap(
+        inner: SlowLoop,
+        start: Arc<Library>,
+        visit: VisitSchedule,
+        session_align: SessionAlignConfig,
+    ) -> JsSlowLoop {
         JsSlowLoop {
             inner,
             libs: vec![start],
@@ -1017,6 +1020,7 @@ impl JsSlowLoop {
             settle: None,
             cs: CsCounts::default(),
             observe_rust_ms: 0.0,
+            session_align,
         }
     }
 
@@ -1034,7 +1038,12 @@ impl JsSlowLoop {
         start: Arc<Library>,
         lookback: Option<super::LookbackConfig>,
     ) -> JsSlowLoop {
-        let mut out = JsSlowLoop::wrap(inner, start, VisitSchedule::fixed());
+        let mut out = JsSlowLoop::wrap(
+            inner,
+            start,
+            VisitSchedule::fixed(),
+            SessionAlignConfig::default(),
+        );
         out.lookback = lookback.map(LookBack::new);
         out
     }

@@ -49,7 +49,6 @@ function result(over: Partial<LoadedResult> = {}): LoadedResult {
         config: { fingerprint: 'sha256:ab', resolved: { scales: { cell_diameter_px: 10 } } },
         derived: { '/scales/cell_diameter_px': { value: 12.5 } },
         results: [{ stream: 's1', id_space: 'cala:r-src' }],
-        frame: { crop_origin_yx: [4, 8] },
       },
     },
     label: 's1',
@@ -141,12 +140,11 @@ describe('selectSeedIds and seedWire', () => {
     expect([...selectSeedIds(result({ qc: null }), 'qc_pass')]).toEqual([]);
   });
 
-  it('carries the arrays, skirts, mean image and crop origin; every cell is an empty keep', () => {
+  it('carries the arrays, skirts and mean image; every cell is an empty keep', () => {
     const w = seedWire(result(), Uint32Array.of(3, 5, 9), false);
     expect(w.keep.length).toBe(0);
     expect(w.reference?.length).toBe(8);
     expect(w.skirt?.blockPx).toBe(8);
-    expect(w.sourceOrigin).toEqual([4, 8]);
     expect(seedWire(result(), Uint32Array.of(9), true).keep).toEqual(Uint32Array.of(9));
     expect(seedWire(result({ images: [] }), Uint32Array.of(9), true).reference).toBeNull();
   });
@@ -314,7 +312,7 @@ describe('SlowRunner seeding', () => {
       timer: () => () => {},
     });
     const wire = {
-      ...(seedWire(result(), Uint32Array.of(3, 9), apply, [0, 0]) as SeedWire),
+      ...(seedWire(result(), Uint32Array.of(3, 9), apply) as SeedWire),
       frozenSet,
     };
     runner.setSeed(seedSession, wire);
@@ -329,10 +327,9 @@ describe('SlowRunner seeding', () => {
   it('places the seed with the first batch only, reports it and publishes', () => {
     const { loop, toMain, free } = run(false);
     expect(loop.seedFrom).toHaveBeenCalledTimes(1);
-    const [, keep, moving, oy, ox] = (loop.seedFrom as ReturnType<typeof vi.fn>).mock.calls[0];
+    const [, keep, moving] = (loop.seedFrom as ReturnType<typeof vi.fn>).mock.calls[0];
     expect([...keep]).toEqual([3, 9]);
     expect([...moving]).toEqual([1, 2, 3, 4]);
-    expect([oy, ox]).toEqual([0, 0]);
     expect(free).toHaveBeenCalled();
     const seeded = toMain.find((m) => m.type === 'seeded');
     expect(seeded && seeded.type === 'seeded' && seeded.report.kept).toBe(2);

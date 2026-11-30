@@ -3,8 +3,10 @@
  * its thin shell): one run at a time, the main thread's messages in order,
  * and the slow worker's requests one after another on a chain of their own
  * (a request may wait for rows the main thread has not sent yet, which must
- * not hold up those rows). Pure apart from the frame servers it is given, so
- * it is unit-tested with fakes and scripted ports.
+ * not hold up those rows). The two come on separate channels, in no fixed
+ * order between them: what the slow worker sends for a run whose `begin` has
+ * not been handled yet waits for it. Pure apart from the frame servers it is
+ * given, so it is unit-tested with fakes and scripted ports.
  *
  * Requests are served by the run's frame server (`ServerSlot`): the
  * recording's `LookbackReader`, or a `FactorReader` on a run's factors (a
@@ -89,8 +91,11 @@ export interface LookbackServiceDeps {
   }>;
   /** A frame server on a run's factors (`factors` from the slow worker). */
   factorServer(f: FactorSource['factors']): FrameServer;
-  /** The run's resolved params arrived (the factor servers' solvers are built from them). */
-  params?(params: string): void;
+  /**
+   * The run's resolved params (the factor servers' solvers are built from them); null at a
+   * `begin` without them, so no request of that run is solved with an earlier run's.
+   */
+  params?(params: string | null): void;
   postSlow(msg: LookbackToSlow, transfer: Transferable[]): void;
   postMain(msg: LookbackToMain): void;
   now?: () => number;
@@ -131,6 +136,13 @@ export class LookbackService {
   private mainQueue: Promise<void> = Promise.resolve();
   /** Requests, one after another. */
   private requests: Promise<void> = Promise.resolve();
+  /** The newest session a `begin` or `reset` named (pipeline sessions only grow). */
+  private known = 0;
+  /**
+   * The slow worker's messages of a session newer than `known`, in arrival order: they came on
+   * the port before the main thread's `begin` of their run (another channel) was handled.
+   */
+  private early: SlowToLookback[] = [];
   private readonly now: () => number;
 
   constructor(private readonly deps: LookbackServiceDeps) {
@@ -155,6 +167,7 @@ export class LookbackService {
     switch (msg.type) {
       case 'begin':
         this.begin(msg);
+        this.caughtUp(msg.session);
         return;
       case 'rows':
         this.withReader(msg.session, (reader) =>
@@ -185,12 +198,34 @@ export class LookbackService {
         return;
       case 'reset':
         if (this.run && msg.session >= this.run.session) this.stop();
+        this.caughtUp(msg.session);
         return;
     }
   }
 
-  /** A message from the slow worker. */
+  /**
+   * The main thread's messages up to session `session` are handled: the slow worker's messages
+   * held for it go on in arrival order (its own to its run; an older session's request is
+   * refused, as one that came late).
+   */
+  private caughtUp(session: number): void {
+    this.known = Math.max(this.known, session);
+    if (!this.early.some((m) => m.session <= this.known)) return;
+    const due = this.early.filter((m) => m.session <= this.known);
+    this.early = this.early.filter((m) => m.session > this.known);
+    for (const m of due) this.slow(m);
+  }
+
+  /**
+   * A message from the slow worker. One of a session the main thread has not begun yet waits for
+   * that `begin` (`caughtUp`), so a run's first request is never refused for arriving first.
+   */
   handleSlow(msg: SlowToLookback): void {
+    if (msg.session > this.known) this.early.push(msg);
+    else this.slow(msg);
+  }
+
+  private slow(msg: SlowToLookback): void {
     switch (msg.type) {
       case 'library':
         this.withRun(msg.session, (_, o) => o.slot.setLibrary(msg.version, msg.bytes));
@@ -222,8 +257,8 @@ export class LookbackService {
       }
       case 'request': {
         const r = this.run;
-        // Not set up for this run (before its `begin`, or after a reset): say so now, never stay
-        // silent (the slow worker would wait for the request's timeout).
+        // Not set up for this run (a reset ended it, or a later run began first): say so now,
+        // never stay silent (the slow worker would wait for the request's timeout).
         if (!r || r.session !== msg.session) {
           this.deps.postSlow(
             {
@@ -244,6 +279,9 @@ export class LookbackService {
 
   private begin(msg: Extract<MainToLookback, { type: 'begin' }>): void {
     this.stop();
+    // In force before any request of the run is taken in (a request held for this `begin` is
+    // replayed right after it, ahead of any later `params`).
+    this.deps.params?.(msg.params ?? null);
     const r: Run = {
       session: msg.session,
       ready: null as unknown as Run['ready'],
@@ -262,6 +300,7 @@ export class LookbackService {
         throw new Error('look-back stopped');
       }
       r.dispose = o.dispose;
+      if (msg.params !== undefined) o.reader?.setParams(msg.params);
       r.opened = { slot: new ServerSlot(o.server), reader: o.reader, pool: o.pool };
       return r.opened;
     });

@@ -431,7 +431,7 @@ export type SlowFactors = { type: 'factors'; session: number } & (
 /**
  * The footprints a run starts from (`lib/seed.ts`): a past run's export arrays (its frame
  * `width` x `height`), the cells taken (`keep`; empty: all), its `fov_mean` as the reference
- * the new session is registered onto (null: no alignment) and both runs' crop origins.
+ * the new session is registered onto (null: no alignment).
  * `apply`: an Apply run, which traces these cells unchanged (no Discover edits) and rebuilds
  * their library against the newest noise map at the end.
  */
@@ -449,9 +449,6 @@ export interface SeedWire {
   radii: Float32Array;
   skirt?: LibrarySkirts;
   reference: Float32Array | null;
-  /** Crop origins `(y, x)` of the past run and of this run. */
-  sourceOrigin: [number, number];
-  origin: [number, number];
   keep: Uint32Array;
 }
 
