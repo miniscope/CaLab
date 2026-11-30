@@ -84,6 +84,18 @@ describe('time window store', () => {
     expect(w.state.mode).toBe('run');
     expect(w.resolve(100, 300)).toEqual({ t0: 0, t1: 300 });
   });
+  it('never resolves a zero-width span, so callers can divide by its width', () => {
+    const w = createTimeWindow();
+    w.setLast(60);
+    const atStart = w.resolve(0, 300);
+    expect(atStart.t1 - atStart.t0).toBeGreaterThan(0);
+    w.setBrush(20, 20);
+    const click = w.resolve(100, 300);
+    expect(click.t0).toBe(20);
+    expect(click.t1 - click.t0).toBeGreaterThan(0);
+    w.setRun();
+    expect(w.resolve(0, 0).t1).toBeGreaterThan(0);
+  });
   it('tracks the inspected time', () => {
     const w = createTimeWindow();
     expect(w.inspected()).toBeNull();

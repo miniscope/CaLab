@@ -30,6 +30,9 @@ export interface TimeWindow {
   clearInspected(): void;
 }
 
+/** Smallest span `resolve` returns, in stream seconds: callers divide by `t1 - t0`. */
+const MIN_SPAN_S = 1e-6;
+
 export function createTimeWindow(initial: TimeWindowState = { mode: 'run' }): TimeWindow {
   const [state, setState] = createStore<TimeWindowState>({ ...initial });
   const [inspected, setInspectedSignal] = createSignal<number | null>(null);
@@ -37,12 +40,13 @@ export function createTimeWindow(initial: TimeWindowState = { mode: 'run' }): Ti
     state,
     resolve(end, runEnd) {
       if (state.mode === 'last' && state.lastS !== undefined) {
-        return { t0: Math.max(0, end - state.lastS), t1: end };
+        const t0 = Math.max(0, end - state.lastS);
+        return { t0, t1: Math.max(end, t0 + MIN_SPAN_S) };
       }
       if (state.mode === 'brush' && state.t0 !== undefined && state.t1 !== undefined) {
-        return { t0: state.t0, t1: state.t1 };
+        return { t0: state.t0, t1: Math.max(state.t1, state.t0 + MIN_SPAN_S) };
       }
-      return { t0: 0, t1: Math.max(runEnd, 1e-6) };
+      return { t0: 0, t1: Math.max(runEnd, MIN_SPAN_S) };
     },
     setRun() {
       setState({ mode: 'run', lastS: undefined, t0: undefined, t1: undefined });

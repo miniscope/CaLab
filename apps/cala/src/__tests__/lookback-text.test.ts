@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { csettleReread, lookbackFacts, notSettled, settleNote } from '../lib/lookback-text.ts';
+import {
+  csettleReread,
+  lookbackFacts,
+  movingMeasured,
+  notSettled,
+  settleNote,
+} from '../lib/lookback-text.ts';
 import { leaveWarning } from '../lib/export-state.ts';
 import type { CsettleStatus, LookbackStatus } from '../workers/lookback-types.ts';
 
@@ -170,5 +176,13 @@ describe('leaving a result', () => {
     expect(leaveWarning({ ...o, exported: true })).toBeNull();
     expect(leaveWarning({ ...o, written: true })).toBeNull();
     expect(leaveWarning({ ...o, extractDone: false })).toBeNull();
+  });
+});
+
+describe('movingMeasured', () => {
+  it('is false with no cell measured, so the row shows a dash and not 0 / 0 settled', () => {
+    expect(movingMeasured({ cells: 0 })).toBe(false);
+    expect(movingMeasured(null)).toBe(false);
+    expect(movingMeasured({ cells: 3 })).toBe(true);
   });
 });

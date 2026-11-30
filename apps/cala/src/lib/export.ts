@@ -260,7 +260,7 @@ export interface ExportInput {
   createdAt?: string;
   /**
    * Write only frames `[start, end)` of the result (one session of a Joint
-   * run): traces, motion and flicker are sliced; frame numbers elsewhere
+   * run): traces (both files), motion and flicker are sliced; frame numbers elsewhere
    * (`first_seen_frame`, stages, history) stay on the run's axis.
    */
   frameRange?: { start: number; end: number };
@@ -699,7 +699,10 @@ export async function writeCaDeconExport(
   options: ExportWriteOptions = {},
 ): Promise<void> {
   const { result } = input;
-  const T = result.frames;
+  const range = input.frameRange ?? { start: 0, end: result.frames };
+  if (range.start < 0 || range.end > result.frames || range.end <= range.start)
+    throw new RangeError(`Frames ${range.start}..${range.end} are not in the result.`);
+  const T = range.end - range.start;
   // CaDecon wants a zero baseline with symmetric noise: the signed traces when there are any.
   const source = result.signed ?? result.traces;
   const keep = cadeconCells(input, passOnly);
@@ -712,7 +715,7 @@ export async function writeCaDeconExport(
     const step = Math.max(1, Math.floor(CHUNK_BYTES / (4 * Math.max(result.cells, 1))));
     for (let f = 0; f < T; f += step) {
       const to = Math.min(T, f + step);
-      const block = await source.readFrames(f, to);
+      const block = await source.readFrames(range.start + f, range.start + to);
       for (let k = 0; k < to - f; k++)
         for (let j = 0; j < keep.length; j++)
           traces[j * T + f + k] = block[k * result.cells + keep[j]];
@@ -720,7 +723,7 @@ export async function writeCaDeconExport(
     }
     await zip.addFile('traces.npy', npy(traces, [keep.length, T]));
   } else {
-    await addTraces(zip, 'traces.npy', source, keep, options);
+    await addTraces(zip, 'traces.npy', source, keep, options, range);
   }
   await zip.addFile('cell_ids.npy', npy(ids, [keep.length]));
   await zip.addFile(
