@@ -72,7 +72,14 @@ Every output file byte-identical after removing wall-time fields (`compare.sh`):
 - The `px15` arm (all five `msv3_motion` seeds and the demo) against #646's V3 outputs: a σ set in pixels reproduces
   the runs made before the σ was in µm.
 
-Not identical by design: a V4 at 2 × 2 subsampling (3.2 µm/px) gets 0.75 px instead of 1.5 px. Not measured here.
+Not identical by design, and not measured here:
+
+- A V4 at 2 × 2 subsampling (3.2 µm/px) gets 0.75 px instead of 1.5 px.
+- Optics without a σ (hand-set optics, or a config or project default saved from the V3 preset before the preset
+  carried a σ) resolve as `scaled`: the V4's 2.4 µm through those optics, 2.4 px on a V3 rather than the preset's 2.5,
+  until the preset is picked again.
+- An earlier note's V3-optics arm (an optics-only params file, e.g. #646's `v3.json`) needs `--psf-sigma 1.5` to
+  reproduce; the `px15` identity above shows that it then does.
 
 ## 5. V3 optics, `msv3_motion` seeds 5–9: σ 1.5 px against the preset's 2.5 µm (2.5 px)
 
@@ -90,11 +97,19 @@ Every interval contains zero.
 
 ## 6. Minian demo (V3 optics, 6 fps, 2,000 frames)
 
-205 cells (px15) and 206 (preset); QC pass fraction 0.695 and 0.645 (about 10 fewer cells pass). Median half-max
-footprint diameter 20.6 px in both. No ground truth.
+| slow seed | cells px15 / preset | QC pass fraction px15 / preset |
+| --------: | ------------------: | -----------------------------: |
+|         1 |           205 / 206 |                  0.695 / 0.645 |
+|         2 |           196 / 205 |                  0.673 / 0.650 |
+
+The pass fraction drops on both seeds (by 0.05 and 0.02): the one adverse signal on real data, small and from two
+seeds. Median half-max footprint diameter 20.6 px in both arms (seed 1). No ground truth.
 
 ## 7. For the PI
 
 - V3 2.5 µm is an optics estimate, not a measurement; the demo's footprints do not show a V3 blurrier than the V4.
   A measured V3 σ (beads or a sharp edge through the scope) would replace it.
-- The QC pass fraction on the demo drops by 0.05 at 2.5 px; on the sims precision and recall do not move beyond noise.
+- The QC pass fraction on the demo drops by 0.02–0.05 at 2.5 px (two slow seeds); on the sims precision and recall do
+  not move beyond noise.
+- The 0.1 µm between the V3 (2.5) and the V4 (2.4) comes only from the assumed GRIN aberration term; 2.4 for both is
+  as defensible from the data.

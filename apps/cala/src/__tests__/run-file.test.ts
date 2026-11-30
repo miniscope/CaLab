@@ -58,6 +58,7 @@ const input = (over: Partial<CalaRunInput> = {}): CalaRunInput => ({
       },
       ignored: ['/discover/acept_z', 3],
       context: { fps: 30 },
+      psf_sigma: { px: 1.5, um: 2.4, source: 'preset', set_by: 'preset:miniscope-v4' },
     },
     stages: [{ stage: 'discover', outcome: 'done' }, 'not a stage'],
     input: { live: false },
@@ -100,7 +101,10 @@ describe('calaRunFile', () => {
     expect(doc.record).toEqual({
       record_version: 2,
       machine: { cores: 8 },
-      params: { context: { fps: 30 } },
+      params: {
+        context: { fps: 30 },
+        psf_sigma: { px: 1.5, um: 2.4, source: 'preset', set_by: 'preset:miniscope-v4' },
+      },
     });
     expect(doc.derived).toEqual({
       '/time/fps': { value: 30, source: 'data', method: 'timestamps', stream: 0 },

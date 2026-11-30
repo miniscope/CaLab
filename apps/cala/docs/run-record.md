@@ -11,13 +11,13 @@ to know exactly what happened and to repeat it. It is versioned by its own
 
 The record is folded into the run file, not written as a file of its own:
 
-| Record block                                                               | In `calab-run.json`                                                                             |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `software`                                                                 | the `run` header: `app_version`, `engine_version`, `git_commit`                                 |
-| `params.requested`, `sources`, `values`, `fingerprint`, `ignored`          | `config.requested`, `config.sources`, `config.resolved`, `config.fingerprint`, `config.ignored` |
-| `stages`                                                                   | `stages`                                                                                        |
-| `input`                                                                    | `inputs` (one per stream)                                                                       |
-| everything else (`params.context`, `cell_diameter`, `overridden` included) | `record`                                                                                        |
+| Record block                                                                            | In `calab-run.json`                                                                             |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `software`                                                                              | the `run` header: `app_version`, `engine_version`, `git_commit`                                 |
+| `params.requested`, `sources`, `values`, `fingerprint`, `ignored`                       | `config.requested`, `config.sources`, `config.resolved`, `config.fingerprint`, `config.ignored` |
+| `stages`                                                                                | `stages`                                                                                        |
+| `input`                                                                                 | `inputs` (one per stream)                                                                       |
+| everything else (`params.context`, `cell_diameter`, `psf_sigma`, `overridden` included) | `record`                                                                                        |
 
 The frame rate is in two places: `inputs[].fps` is what each stream's files say
 (`source` `timestamps`, `metadata`, `live`, or `none` with a null `value`), and
