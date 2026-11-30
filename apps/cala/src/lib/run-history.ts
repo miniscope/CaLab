@@ -543,6 +543,8 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
   let events = new RunEvents();
   /** The run's frame rate, Hz (NaN until `reset` or `load` gives one). */
   let fps = Number.NaN;
+  /** The recording's frame count `reset` was given (undefined: live, or not known). */
+  let frameCount: number | undefined;
   let live = false;
   let wall0 = clock();
   let processedS = 0;
@@ -592,8 +594,8 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
       if (spec) flag(spec.group);
     };
     setAttention(new Set<string>());
-    const n = o.frameCount;
-    setRunEnd(n !== undefined && Number.isFinite(n) && n > 0 ? n / fps : null);
+    frameCount = o.frameCount;
+    setRunEnd(lengthS());
     events.push({
       frame: 0,
       t: 0,
@@ -605,6 +607,24 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
     bump();
   }
 
+  /** The recording's length in stream seconds at the current rate (null: not known). */
+  function lengthS(): number | null {
+    const n = frameCount;
+    return n !== undefined && Number.isFinite(n) && n > 0 && fps > 0 ? n / fps : null;
+  }
+
+  /**
+   * The run's frame rate in force, Hz, once its params resolve (`time.fps_override` when set,
+   * which `reset` at open cannot know): stream times from here on, and the recording's length,
+   * use it. A non-positive rate is ignored.
+   */
+  function setFps(f: number): void {
+    if (!(f > 0) || f === fps) return;
+    fps = f;
+    if (frameCount !== undefined) setRunEnd(lengthS());
+    bump();
+  }
+
   /**
    * Show a saved run (read-only viewer): its history bins and event log as
    * exported (`StreamHistory.toExport`, `RunEvents.toJSON`), or an empty
@@ -612,6 +632,7 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
    */
   function load(o: { bins: HistoryExport | null; events: readonly RunEvent[]; fps: number }): void {
     fps = o.fps > 0 ? o.fps : Number.NaN;
+    frameCount = undefined;
     live = false;
     lastDropped = 0;
     gapPending = 0;
@@ -800,6 +821,7 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
 
   return {
     reset,
+    setFps,
     load,
     batch,
     liveCounters,

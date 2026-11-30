@@ -15,10 +15,10 @@ import type { ExportInput } from '../lib/export.ts';
  */
 const INFO = { frameCount: 100, fps: 20, sessions: undefined } as unknown as FrameSourceInfo;
 
-function session(i: number): PlannedSession {
+function session(i: number, info: FrameSourceInfo = INFO): PlannedSession {
   return {
     candidate: { name: `s${i}`, dir: `s${i}`, entries: [] } as never,
-    info: INFO,
+    info,
     error: null,
     startMs: i,
     resultsPath: `s${i}`,
@@ -59,8 +59,15 @@ function harness(
     extractRefused?: boolean;
     /** Separate: opening this session rejects (an unreadable folder). */
     openFails?: number;
+    /** Each session's recording as probed (omit: `INFO`). */
+    info?: FrameSourceInfo;
+    /** The run's rate in force, the export's `fps` as the app gives it (omit: 20). */
+    runFps?: number;
+    /** The run's `time.fps_override` (omit: the dep is absent). */
+    fpsOverride?: number | null;
   } = {},
 ) {
+  const info = opts.info ?? INFO;
   const [discover, setDiscover] = createSignal<StageActivity>('idle');
   const [extract, setExtract] = createSignal<StageActivity>('idle');
   const [runs, setRuns] = createSignal<readonly StageRun[]>([]);
@@ -124,11 +131,12 @@ function harness(
       exportInput: () =>
         ({
           result: { frames: 100, ids: new Uint32Array(3), version: 1 },
-          fps: 20,
+          fps: opts.runFps ?? 20,
           qc: null,
           qcBasis: null,
         }) as unknown as ExportInput,
-      info: () => INFO,
+      info: () => info,
+      ...(opts.fpsOverride !== undefined ? { fpsOverride: () => opts.fpsOverride ?? null } : {}),
       ...(opts.runRecord ? { runRecord: opts.runRecord } : {}),
       ...(opts.sessionQc ? { sessionQc: opts.sessionQc } : {}),
       version: 'test',
@@ -143,7 +151,7 @@ function harness(
   };
   const start = () =>
     multi.start({
-      sessions: Array.from({ length: n }, (_, i) => session(i)),
+      sessions: Array.from({ length: n }, (_, i) => session(i, info)),
       kind: mode,
       openRun: async (i: number) => ({
         id: `r${i}_cala`,
@@ -385,6 +393,88 @@ describe('run files', () => {
     expect(got[0].runFile?.record).toMatchObject({ qc_basis: 'extract' });
     writeSpy.mockRestore();
     h.dispose();
+  });
+
+  describe('the frame rate override', () => {
+    /** A Joint run of two sessions whose files give `detected`, run at `override`. */
+    async function runAt(detected: number | null, override: number) {
+      const exports: ExportInput[] = [];
+      const qcFps: number[] = [];
+      const texts: { path: string; text: string }[] = [];
+      const s = sinkWith({
+        writeFile: async (
+          _p: string,
+          write: (b: { write: (c: Uint8Array) => Promise<void> }) => Promise<void>,
+        ) => {
+          await write({ write: async () => {} });
+        },
+        writeText: async (path: string, text: string) => {
+          texts.push({ path, text });
+        },
+      });
+      const writeSpy = vi
+        .spyOn(await import('../lib/export.ts'), 'writeCalaExport')
+        .mockImplementation(async (input) => {
+          exports.push(input);
+        });
+      const h = harness('joint', 2, {
+        sink: () => s,
+        info: {
+          ...INFO,
+          fps: detected,
+          fpsSource: detected === null ? 'none' : 'timestamps',
+        } as FrameSourceInfo,
+        // The app's export fps is the engine's rate, which the override already is.
+        runFps: override,
+        fpsOverride: override,
+        runRecord: (kind, index) => {
+          const r = record(kind, index);
+          return {
+            ...r,
+            params: {
+              ...r.params,
+              values: { time: { fps_override: override } },
+              context: { fps: detected },
+            },
+          };
+        },
+        sessionQc: async (_range, fps) => {
+          qcFps.push(fps);
+          return null;
+        },
+      });
+      await h.start();
+      await h.done();
+      writeSpy.mockRestore();
+      h.dispose();
+      const runFile = JSON.parse(texts.filter((t) => t.path === 'calab-run.json').at(-1)!.text);
+      return { exports, qcFps, runFile };
+    }
+
+    it('replaces a detected rate in the exports, their QC and the run file', async () => {
+      const { exports, qcFps, runFile } = await runAt(19.79, 30);
+      expect(exports.map((e) => e.fps)).toEqual([30, 30]);
+      expect(qcFps).toEqual([30, 30]);
+      // The run file keeps what the files said, and records the rate in force with its source.
+      expect(runFile.inputs.map((i: { fps: unknown }) => i.fps)).toEqual([
+        { value: 19.79, source: 'timestamps' },
+        { value: 19.79, source: 'timestamps' },
+      ]);
+      expect(runFile.derived).toEqual({
+        '/time/fps': { value: 30, source: 'override', method: '/time/fps_override' },
+      });
+      expect(exports[0].runFile?.derived).toEqual(runFile.derived);
+    });
+
+    it('gives the rate when the files have none', async () => {
+      const { exports, qcFps, runFile } = await runAt(null, 25);
+      expect(exports.map((e) => e.fps)).toEqual([25, 25]);
+      expect(qcFps).toEqual([25, 25]);
+      expect(runFile.inputs[0].fps).toEqual({ value: null, source: 'none' });
+      expect(runFile.derived).toEqual({
+        '/time/fps': { value: 25, source: 'override', method: '/time/fps_override' },
+      });
+    });
   });
 
   it('switching Separate sessions neither reuses the last Extract nor writes a run file twice', async () => {
