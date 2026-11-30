@@ -12,6 +12,7 @@
 
 use super::fpstats::Sums;
 use super::SlowLoop;
+use crate::trace::TraceError;
 
 /// Values per visit of [`SlowLoop::hand_out_diag`].
 pub const HAND_OUT_DIAG: usize = 12;
@@ -36,6 +37,24 @@ impl SlowLoop {
         (0..self.tiles.len())
             .filter(|&i| self.sweep_from.is_some() && self.in_sweep(i))
             .count()
+    }
+
+    /// The next visit [`SlowLoop::take_job`] would hand out (in a sweep, a
+    /// tile the sweep has not reached; idle visits are made at the hand-out
+    /// and not returned), made here at once: the in-process form of
+    /// `take_job`, [`super::VisitRunner::run`] and `apply_job` with nothing
+    /// in flight, as [`SlowLoop::step`] is of [`SlowLoop::step_via`].
+    /// Returns false when nothing is handed out (nothing due, or the visit
+    /// cap holds it). For `qc_eval`'s mirror of the app's window settle.
+    pub fn visit_next(&mut self) -> Result<bool, TraceError> {
+        let Some(ti) = self.next_job_tile() else {
+            return Ok(false);
+        };
+        let new0 = self.churn.counts().adds_new;
+        self.visit_begin(ti);
+        self.visit_body(ti)?;
+        self.visit_rate_done(new0);
+        Ok(true)
     }
 
     /// Whether `take_job` may hand out tile `i`: always without a sweep;

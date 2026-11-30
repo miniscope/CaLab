@@ -149,7 +149,9 @@
 //!                      K x their split-half noise since the last checkpoint;
 //!                      --settle-stop-checks M in a row; not before
 //!                      --settle-min-frames), --settle-libs (write the
-//!                      checkpoint libraries)
+//!                      checkpoint libraries); the window engine's
+//!                      --settle-engine, --settle-crop, --settle-sweeps and
+//!                      --settle-lag are documented on `SettleCfg`
 //!   --lookback-drain-rate F  look-back frames per drain step instead of
 //!                      R (bigger batches once Discover has ended)
 //!   --catchup X        reference arm: every X Discover frames give all
@@ -861,6 +863,19 @@ struct SettleCfg {
     /// window, the pixels without data in some window of the settle
     /// ([`LookBack::settle_keep`]).
     crop: bool,
+    /// `--settle-sweeps` (window engine only): the app's window visits.
+    /// After each window, the params' `on_factors_window_sweeps` sweeps
+    /// (`settle.on_factors.window_refines` × `REFINE_EVERY_VISITS`), each
+    /// handing every tile out once (`SlowLoop::begin_sweep`,
+    /// `SlowLoop::visit_next`, one visit at a time); no visit rate caps
+    /// them. Replaces the `--settle-due` marking and the `--settle-steps`
+    /// work budget of the window's step.
+    sweeps: bool,
+    /// `--settle-lag` (window engine only): window k is solved and observed
+    /// with the library that was live when window k-1 was taken up (windows
+    /// 0 and 1: the settle's first library), as the app's pipelined windows
+    /// are.
+    lag: bool,
     /// Slow-loop steps (of `--budget`) earned per frame fed.
     steps_per_frame: f64,
     /// `--settle-visit-rate R`: working tile visits per frame fed, counted
@@ -891,6 +906,8 @@ impl Default for SettleCfg {
             observe: SettleObserve::Full,
             engine: SettleEngine::Frame,
             crop: false,
+            sweeps: false,
+            lag: false,
             steps_per_frame: 1.0,
             visit_rate: None,
             batch: 1,
@@ -927,6 +944,8 @@ impl SettleCfg {
             observe,
             engine,
             crop: args.iter().any(|a| a == "--settle-crop"),
+            sweeps: args.iter().any(|a| a == "--settle-sweeps"),
+            lag: args.iter().any(|a| a == "--settle-lag"),
             steps_per_frame: num("--settle-steps").unwrap_or(d.steps_per_frame),
             visit_rate: num("--settle-visit-rate"),
             batch: num("--settle-batch").map_or(d.batch, |v| (v as usize).max(1)),
@@ -1139,6 +1158,12 @@ struct LookBack {
     settle_crop_lib: Option<(u64, Arc<Library>)>,
     /// Cropped libraries built, and the seconds they took (in the settle's wall).
     settle_crops: (u64, f64),
+    /// `--settle-lag`: the library live when the last window was taken up,
+    /// which solves the next one.
+    settle_lag_lib: Option<Arc<Library>>,
+    /// `--settle-sweeps`: sweeps per window (the resolved params'
+    /// `on_factors_window_sweeps`).
+    window_sweeps: u32,
     /// Raw frames the settle read and preprocessed (0 on factors).
     settle_raw: u64,
     /// `settle_checks.tsv` rows and the checkpoint libraries.
@@ -1266,6 +1291,8 @@ impl LookBack {
             settle_keep: None,
             settle_crop_lib: None,
             settle_crops: (0, 0.0),
+            settle_lag_lib: None,
+            window_sweeps: 0,
             settle_out: String::new(),
             settle_libs: Vec::new(),
             by_tenth: [(0, 0); 11],
@@ -1684,6 +1711,16 @@ impl LookBack {
             !cfg.crop || cfg.engine == SettleEngine::Window,
             "--settle-crop needs --settle-engine window"
         );
+        assert!(
+            !cfg.sweeps && !cfg.lag || cfg.engine == SettleEngine::Window,
+            "--settle-sweeps and --settle-lag need --settle-engine window"
+        );
+        assert!(
+            !(cfg.sweeps && cfg.visit_rate.is_some()),
+            "--settle-sweeps is the window engine's whole budget: no --settle-visit-rate"
+        );
+        // `--settle-sweeps`: sweeps made.
+        let mut sweeps_made = 0usize;
         // `--via-jobs`: every settle visit runs as a job, as without it.
         let step = |sl: &mut SlowLoop, via: &mut Option<&mut VisitRunner>, budget: u64| match via
             .as_deref_mut()
@@ -1764,13 +1801,33 @@ impl LookBack {
                         continue;
                     }
                     in_batch = 0;
-                    if cfg.due_every > 0 && fed >= next_due {
+                    if !cfg.sweeps && cfg.due_every > 0 && fed >= next_due {
                         sl.mark_all_due();
                         next_due += cfg.due_every;
                     }
                     // The steps this request's frames earn, as one visit
                     // round at their summed budget.
-                    if let (Some(rate), Some(runner)) = (cfg.visit_rate, via.as_deref_mut()) {
+                    if cfg.sweeps {
+                        // The app's window visits (`windowVisits`), one
+                        // visit out at a time.
+                        if let Some(l) = sl.housekeep().unwrap() {
+                            engine.set_library(l).unwrap();
+                        }
+                        for _ in 0..self.window_sweeps {
+                            sl.begin_sweep();
+                            sweeps_made += 1;
+                            while sl.visit_next().unwrap() {
+                                handed += 1;
+                            }
+                            assert_eq!(
+                                sl.sweep_left(),
+                                0,
+                                "settle sweep: tiles left with nothing handed out"
+                            );
+                        }
+                        sl.end_sweep();
+                    } else if let (Some(rate), Some(runner)) = (cfg.visit_rate, via.as_deref_mut())
+                    {
                         // The visits owed: `floor(rate x fed)` in all (the
                         // slack keeps 0.4 x 160 from rounding down).
                         let owed =
@@ -1883,14 +1940,23 @@ impl LookBack {
             }
         );
         println!(
-            "settle: {fed} frames in {wall:.1} s ({:.0} frames/s), {} visits, {} refines, {} publishes, work {:.3e}{}",
+            "settle: {fed} frames in {wall:.1} s ({:.0} frames/s), {} visits, {} refines, {} publishes, work {:.3e}{}{}",
             fed as f64 / wall.max(1e-9),
             st.visits - s0.visits,
             st.refines - s0.refines,
             st.commits - s0.commits,
             (sl.work() - w0) as f64,
-            if stopped { ", stopped by the rule" } else { ", stopped at the frame cap" }
+            if stopped { ", stopped by the rule" } else { ", stopped at the frame cap" },
+            if cfg.lag { ", library one window older" } else { "" }
         );
+        if cfg.sweeps {
+            println!(
+                "settle sweeps: {sweeps_made} sweeps ({} per window) in {} windows, {handed} working visits ({:.4} per frame), before the last round",
+                self.window_sweeps,
+                self.settle_windows[0] + self.settle_windows[1],
+                handed as f64 / fed.max(1) as f64
+            );
+        }
         if let Some(rate) = cfg.visit_rate {
             println!(
                 "settle visit rate: {handed} working visits in {fed} frames = {:.4} per frame (requested {rate}), before the last round",
@@ -1931,7 +1997,12 @@ impl LookBack {
         if !f.is_multiple_of(FACTOR_WINDOW) {
             return None;
         }
-        let lib = live.library().clone();
+        let lib = if self.settle.lag {
+            let now = live.library().clone();
+            self.settle_lag_lib.replace(now.clone()).unwrap_or(now)
+        } else {
+            live.library().clone()
+        };
         let at = self
             .settle_src
             .as_mut()
@@ -5381,6 +5452,8 @@ const TAIL_FLAGS: &[&str] = &[
     "--settle-observe",
     "--settle-engine",
     "--settle-crop",
+    "--settle-sweeps",
+    "--settle-lag",
     "--settle-steps",
     "--settle-visit-rate",
     "--settle-batch",
@@ -6173,6 +6246,8 @@ fn main() {
         l.drain_rate = tail.drain_rate;
         l.settle_all = tail.settle_all;
         l.settle = tail.settle.clone();
+        l.window_sweeps =
+            params.settle.on_factors.window_refines * calab_cala::discover::REFINE_EVERY_VISITS;
         if let SettleSource::Factors(d) = &settle_src {
             l.settle_src = Some(FactorFrames::new(d, FACTOR_WINDOW));
         }

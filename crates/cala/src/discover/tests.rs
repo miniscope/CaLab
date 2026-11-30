@@ -4491,3 +4491,66 @@ fn window_sweeps_give_each_tile_its_refining_visits() {
     }
     assert!(held_back > 0, "no visit made a tile due again");
 }
+
+/// `visit_next` is the in-process form of the hand-out: Refine in sweeps,
+/// every visit through `visit_next` or through `take_job_bytes`, a runner
+/// and `apply_job` one at a time, gives the same libraries bit for bit and
+/// the same visits, and a sweep reaches every tile.
+#[test]
+fn visit_next_in_sweeps_matches_the_job_path() {
+    let t = 2400;
+    let (m, seed) = busy_movie(t);
+    let cfg = shard_config();
+    let n_px = N * N;
+    let run = |jobs: bool| -> (Vec<Vec<u8>>, u64) {
+        let (mut s, mut eng) = start(cfg.clone(), &seed);
+        drive(&m, 0..t, &mut s, &mut eng, &mut Vec::new());
+        let lib = s.finalize().unwrap();
+        let mut out = vec![lib.to_bytes()[16..].to_vec()];
+        eng.set_library(lib).unwrap();
+        s.set_edit_scope(EditScope::Refine);
+        let mut runner = VisitRunner::new(new_loop(&cfg));
+        let visits0 = s.stats().visits;
+        for k in 0..t {
+            let f = &m[k * n_px..(k + 1) * n_px];
+            let tr = eng.process(f).unwrap();
+            let lib = eng.library().clone();
+            s.observe(f, &lib, &tr).unwrap();
+            if (k + 1) % 600 != 0 {
+                continue;
+            }
+            if let Some(l) = s.housekeep().unwrap() {
+                eng.set_library(l).unwrap();
+            }
+            for _ in 0..2 {
+                s.begin_sweep();
+                if jobs {
+                    while let Some(b) = s.take_job_bytes() {
+                        let r = runner.run(VisitJob::from_bytes(&b).unwrap()).unwrap();
+                        s.apply_job(VisitResult::from_bytes(&r.to_bytes()).unwrap())
+                            .unwrap();
+                    }
+                } else {
+                    while s.visit_next().unwrap() {}
+                }
+                assert_eq!(s.sweep_left(), 0);
+            }
+            s.end_sweep();
+            let l = s.finalize().unwrap();
+            out.push(l.to_bytes()[16..].to_vec());
+            eng.set_library(l).unwrap();
+        }
+        (out, s.stats().visits - visits0)
+    };
+    let (a, visits_a) = run(false);
+    let (b, visits_b) = run(true);
+    assert!(
+        a[1..].iter().any(|x| *x != a[0]),
+        "Refine changed no footprint"
+    );
+    assert_eq!(a.len(), b.len());
+    for (k, (x, y)) in a.iter().zip(&b).enumerate() {
+        assert!(x == y, "library {k} differs between the two paths");
+    }
+    assert_eq!(visits_a, visits_b);
+}
