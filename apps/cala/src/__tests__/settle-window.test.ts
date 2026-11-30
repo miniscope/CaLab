@@ -99,6 +99,27 @@ describe('window engine Final settle', () => {
     });
   }, 20_000);
 
+  it('starts the next sweep of a window with visits still out once every tile was in the last', async () => {
+    const { st, log } = await settleRun({
+      seed: 64,
+      visitWorkers: 4,
+      visitMs: 6,
+      answerMs: 2,
+      pool: true,
+      window: WINDOW,
+    });
+    const first = log.findIndex((c) => c.startsWith('w'));
+    let out = 0;
+    let markedWithVisitsOut = 0;
+    for (const c of log.slice(first)) {
+      if (c.startsWith('t')) out++;
+      else if (c.startsWith('a')) out--;
+      else if (c === 'due' && out > 0) markedWithVisitsOut++;
+    }
+    expect(markedWithVisitsOut).toBeGreaterThan(0);
+    expect(st.visits!.handed).toBe(Math.floor(SETTLE.visitRate * FRAMES + 1e-9));
+  }, 20_000);
+
   it('a repeatable run makes the same slow-loop calls in the same order under any timing', async () => {
     for (const visitWorkers of [1, 4]) {
       const runs = [];

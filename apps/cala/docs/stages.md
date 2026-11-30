@@ -203,27 +203,32 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   settle on factors (a live stream's, or a recording's with `?factors=file`)
   feeds the slow loop frame by frame by default (`settle.on_factors.engine`
   `frame`). With `window` (set it in a config file) it steps one factor
-  window at a time: look-back worker 0 solves every frame of the window with
-  the newest library, as Extract on factors solves a window (by projection
-  from the factors, or on frames rebuilt from them where a pixel without data
-  lies under the library). The settle's solve first leaves out every pixel
-  without data in some factor window of the run (`SettleCrop`: rim pixels of
-  the field of view that registration had not yet sampled), so every window
-  goes by projection; the footprints and statistics keep every pixel. The
-  slow loop takes the window whole into its
-  footprint statistics and cluster stores (`SlowLoop.observeWindow`, no
-  frame rebuilt on the slow worker), makes every tile due, hands out the
-  visits the window's frames earned (the settle visit rate) in rounds, and
-  publishes the library before the next window is asked for. A window's
-  visit credit is spent within it: while credit is left and no tile is due,
-  every tile is made due again, so the settle makes the visit rate's visits
-  per frame, window by window, and pays none at the end. A window's request may take `LOOKBACK.windowFrameMs` per frame
-  (at least the request timeout) before look-back is given up. It feeds every
-  window the settle's plan touches, whole: on a recording longer than
-  `settle.final.max_s` the plan's spread blocks touch most windows, so the
-  frames fed can exceed that cap. One window is out at a time, so a
-  repeatable run stays repeatable. A settle that reads the file feeds
-  frames whatever the param says. The run record names the engine that ran
+  window at a time: look-back worker 0 solves every frame of a window, as
+  Extract on factors solves a window (by projection from the factors, or on
+  frames rebuilt from them where a pixel without data lies under the
+  library). The settle's solve first leaves out every pixel without data in
+  some factor window of the run (`SettleCrop`: rim pixels of the field of view
+  that registration had not yet sampled), so every window goes by projection;
+  the footprints and statistics keep every pixel. The slow loop takes the
+  window whole into its footprint statistics and cluster stores
+  (`SlowLoop.observeWindow`, no frame rebuilt on the slow worker), makes every
+  tile due, hands out the visits the window's frames earned (the settle visit
+  rate), and publishes the library once they are all back. The windows are
+  pipelined: as one window is taken up, the next goes out to worker 0, so its
+  solve runs while this one is observed and visited. That next window is
+  solved with the library published after the window before this one (the
+  settle's first library for the first two windows): one window older than if
+  each waited for the one before, and fixed by the plan, never by timing. A
+  window's visit credit is spent within it: while credit is left, every free
+  visit slot gets a visit, and when no tile is left due every tile is made due
+  again, so the settle makes the visit rate's visits per frame, window by
+  window, and pays none at the end (in a repeatable run the visits go out in
+  rounds). A window's request may take `LOOKBACK.windowFrameMs` per frame (at
+  least the request timeout) before look-back is given up. It feeds whole
+  windows under the same `settle.final.max_s` cap and level as the frame
+  engine: every window when they fit, else `floor(cap / window)` windows spread
+  over the recording. A settle that reads the file feeds frames whatever the
+  param says. The run record names the engine that ran
   (`final_settle.engine`) and how many windows went by projection and on
   rebuilt frames.
 
