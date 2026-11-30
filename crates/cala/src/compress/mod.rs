@@ -1,4 +1,4 @@
-//! Windowed low-rank compression of a frame stream (prototype).
+//! Windowed low-rank compression of a frame stream.
 //!
 //! A window of `T` frames is cut into square tiles; each tile's movie
 //! `Y` (`P` pixels x `T` frames) is stored as
@@ -30,6 +30,7 @@
 pub mod blend;
 pub mod gpu;
 mod linalg;
+pub mod moments;
 pub mod project;
 pub mod review;
 

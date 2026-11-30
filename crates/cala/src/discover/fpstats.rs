@@ -69,7 +69,7 @@ pub(crate) struct FpStats {
     /// filtered column on `pix` (moat included).
     pub version: u64,
     pub col: Vec<f32>,
-    /// Split-half: the same sums over alternate 256-frame blocks only
+    /// Split-half: the same sums over alternate blocks of [`SPLIT_BLOCK_FRAMES`] frames only
     /// (`rc`, `r`, the class moments), and the frame counter. The support
     /// rule measures its standard error from them ([`FpStats::halves`]).
     pub half: (Vec<f32>, Vec<f32>, [Mom; 2]),
@@ -181,6 +181,11 @@ impl Residual {
         }
     }
 }
+
+/// Frames per split-half block: a push with counter `k` goes to block A when
+/// `k / SPLIT_BLOCK_FRAMES` is even (the statistics' and the cluster
+/// stores' split halves).
+pub(crate) const SPLIT_BLOCK_FRAMES: u64 = 256;
 
 /// A pixel is trusted only when it was valid in at least this share of the
 /// (forgetting-weighted) frames: below it the estimate rests on too few
@@ -521,7 +526,7 @@ impl FpStats {
             return;
         }
         if self.pm.is_none() && !r.iter().any(|v| v.is_nan()) {
-            let in_half = (self.k / 256).is_multiple_of(2);
+            let in_half = (self.k / SPLIT_BLOCK_FRAMES).is_multiple_of(2);
             for (i, &v) in r.iter().enumerate() {
                 let c = self.cls[i] as usize;
                 let zc = z[c];
@@ -611,7 +616,7 @@ impl FpStats {
             return;
         }
         // `push` for a complete disk, `z = [c, c]`.
-        let in_half = (self.k / 256).is_multiple_of(2);
+        let in_half = (self.k / SPLIT_BLOCK_FRAMES).is_multiple_of(2);
         let wz = w * c;
         for ((rc, r), &v) in self.rc.iter_mut().zip(self.r.iter_mut()).zip(buf.iter()) {
             *rc += wz * v;
@@ -654,7 +659,7 @@ impl FpStats {
             self.half_pm = Some(PixMoments::filled(&self.cls, &self.half.2));
         }
         let wf = f64::from(w);
-        let in_half = (self.k / 256).is_multiple_of(2);
+        let in_half = (self.k / SPLIT_BLOCK_FRAMES).is_multiple_of(2);
         let pm = self.pm.as_mut().expect("set");
         let hpm = self.half_pm.as_mut().expect("set");
         for (i, &v) in r.iter().enumerate() {
@@ -911,7 +916,7 @@ impl FpStats {
         gen: u64,
     ) {
         self.runs();
-        let in_a = (self.k / 256).is_multiple_of(2);
+        let in_a = (self.k / SPLIT_BLOCK_FRAMES).is_multiple_of(2);
         let mf = self.mf.as_mut().expect("a mean-field cell");
         if in_a != mf.in_a {
             // Block A starts (hb −= P) or ends (hb += P) before this frame.

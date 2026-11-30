@@ -244,6 +244,11 @@ mod math;
 mod merge;
 #[cfg(feature = "diagnostics")]
 mod mergelog;
+/// The window moments on factors against the statistics' per-frame kernels
+/// (feature `timing` or tests; measurement only).
+#[cfg(any(test, feature = "timing"))]
+#[doc(hidden)]
+pub mod moments_bench;
 mod noisecorr;
 mod observe;
 mod prune;
@@ -1104,6 +1109,8 @@ impl SlowLoop {
     }
 }
 
+#[cfg(test)]
+mod moments_tests;
 #[cfg(test)]
 mod seed_tests;
 #[cfg(test)]

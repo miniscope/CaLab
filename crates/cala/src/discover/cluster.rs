@@ -29,7 +29,7 @@
 
 use std::collections::HashMap;
 
-use super::fpstats::disk_pixels;
+use super::fpstats::{disk_pixels, SPLIT_BLOCK_FRAMES};
 use super::local::{Cell, Fit, Problem};
 use super::wire::{Reader, Writer};
 use super::{
@@ -735,7 +735,7 @@ impl ClusterStore {
             })
             .collect();
         self.hist
-            .append(&v, self.k, (self.k / 256).is_multiple_of(2));
+            .append(&v, self.k, (self.k / SPLIT_BLOCK_FRAMES).is_multiple_of(2));
         self.k += 1;
         true
     }
@@ -772,7 +772,7 @@ impl ClusterStore {
             .map(|j| dot_lanes(&self.ut[j * n..(j + 1) * n], r))
             .collect();
         self.hist
-            .append(&v, self.k, (self.k / 256).is_multiple_of(2));
+            .append(&v, self.k, (self.k / SPLIT_BLOCK_FRAMES).is_multiple_of(2));
         self.k += 1;
     }
 
