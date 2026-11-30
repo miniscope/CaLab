@@ -1113,6 +1113,8 @@ fn a_result_from_elsewhere_or_a_bad_buffer_is_an_error() {
     }
     let job = job.expect("a tile became due");
     let bytes = job.to_bytes();
+    // A decoded job encodes to the same bytes.
+    assert!(VisitJob::from_bytes(&bytes).unwrap().to_bytes() == bytes);
     for cut in [0, 3, bytes.len() / 2, bytes.len() - 1] {
         assert!(VisitJob::from_bytes(&bytes[..cut]).is_err());
     }
