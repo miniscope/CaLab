@@ -118,10 +118,12 @@ test('Cala: a params file with the window settle engine settles window by window
   // The recording is one factor window: the settle fed it whole.
   expect(settle).toMatchObject({ source: 'factors', engine: 'window', done: true, fed: FRAMES });
   expect(settle!.total).toBe(FRAMES);
-  // The window's visits: what its frames earned, handed out or (nothing due) left unpaid.
-  const v = settle!.visits!;
-  test.info().annotations.push({ type: 'settle-visits', description: JSON.stringify(v) });
-  expect(v.handed + v.unpaid).toBe(Math.floor(v.rate * FRAMES + 1e-9));
+  // With visit workers, the window's visits: what its frames earned, handed out or (nothing due)
+  // left unpaid. Without them (a machine with few cores, as on CI) the settle steps the slow loop
+  // by budget and the status has no visit count.
+  const v = settle!.visits;
+  test.info().annotations.push({ type: 'settle-visits', description: JSON.stringify(v ?? null) });
+  if (v) expect(v.handed + v.unpaid).toBe(Math.floor(v.rate * FRAMES + 1e-9));
   const run = JSON.parse(metaText(await exportNpz(page))).run;
   expect(run.config.resolved.settle.on_factors.engine).toBe('window');
   expect(run.record.final_settle).toMatchObject({ engine: 'window', frames_fed: FRAMES });
