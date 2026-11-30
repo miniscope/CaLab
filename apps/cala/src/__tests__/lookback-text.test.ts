@@ -103,6 +103,16 @@ describe('lookbackFacts', () => {
     const f = lookbackFacts({ ...base, settle }, true);
     expect(f.settle?.visitsPerFrame).toBeNull();
     expect(f.settle?.refinesPerWindow).toEqual({ set: 2, made: 1.75 });
+    // Before the first window (or without visit workers): the window row, nothing made yet.
+    const early = lookbackFacts(
+      {
+        ...base,
+        settle: { ...settle, windows: { ...settle.windows, sweeps: 0, sweepsPlanned: 0 } },
+      },
+      false,
+    );
+    expect(early.settle?.refinesPerWindow).toEqual({ set: 2, made: null });
+    expect(early.settle?.visitsPerFrame).toBeNull();
     const frame = lookbackFacts({ ...base, settle: { ...settle, windows: undefined } }, true);
     expect(frame.settle?.refinesPerWindow).toBeNull();
   });

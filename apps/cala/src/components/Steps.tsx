@@ -458,7 +458,7 @@ export function SettleBody(props: {
             value={r().made}
             min={0}
             max={r().set}
-            display={`${r().made.toFixed(2)} / ${r().set}`}
+            display={r().made != null ? `${r().made!.toFixed(2)} / ${r().set}` : undefined}
             tone="settle"
             size="sm"
             format={(v) =>
