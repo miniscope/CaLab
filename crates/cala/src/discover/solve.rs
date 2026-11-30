@@ -8,11 +8,30 @@ use super::{local, SlowLoop};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// A tile's model solved on its fitting frames.
+/// A tile's model and its fitting side.
 pub(super) struct Solved {
     pub(super) base: Problem,
-    pub(super) fits: Vec<Fit>,
-    pub(super) resid: Vec<Vec<f32>>,
+    pub(super) fit: FitSide,
+}
+
+/// `base`'s solves on the tile's fitting frames and their residuals, made
+/// when first read ([`SlowLoop::fitted`]). The fitting frames stay with
+/// them, so a re-solve after an edit reuses their column dots.
+pub(super) struct FitSide {
+    pub(super) fr: Frames,
+    solved: Option<(Vec<Fit>, Vec<Vec<f32>>)>,
+}
+
+impl FitSide {
+    /// The fitting frames `fr`, not yet solved.
+    pub(super) fn new(fr: Frames) -> FitSide {
+        FitSide { fr, solved: None }
+    }
+
+    /// The fits and residuals, if solved.
+    pub(super) fn into_solved(self) -> Option<(Vec<Fit>, Vec<Vec<f32>>)> {
+        self.solved
+    }
 }
 
 /// Where the per-frame solves of a comparison start
@@ -236,6 +255,23 @@ impl SlowLoop {
             cols.push(Column::of(c, &grid, w));
         }
         cols
+    }
+
+    /// `base`'s fitting side on tile `ti`: its solves on the fitting frames
+    /// and their residuals, solved on the first call.
+    pub(super) fn fitted<'a>(
+        &mut self,
+        ti: usize,
+        base: &Problem,
+        fit: &'a mut FitSide,
+    ) -> (&'a [Fit], &'a [Vec<f32>]) {
+        if fit.solved.is_none() {
+            let fits = self.solve_all(base, &fit.fr);
+            let resid = self.residuals(base, &fit.fr, &fits, ti);
+            fit.solved = Some((fits, resid));
+        }
+        let (fits, resid) = fit.solved.as_ref().expect("solved");
+        (fits, resid)
     }
 
     pub(super) fn solve_all(&mut self, pr: &Problem, fr: &Frames) -> Vec<Fit> {
