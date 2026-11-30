@@ -531,6 +531,34 @@ windows. Back-filled traces match the live ones closely for
 cells that pass QC; for low-SNR cells they differ, because the factors drop
 most of the noise such a live trace consists of.
 
+## The Compute block: cores, GPU and worker busy time
+
+The Run tab's Compute block puts the machine against what cala runs on it
+(`src/components/Compute.tsx`, `src/components/WorkDisplay.tsx`):
+
+- `src/lib/compute-summary.ts`: the **Machine** line (logical cores from
+  `navigator.hardwareConcurrency` against cala's workers by square group; before
+  a reading, the workers a run starts from `threadBudget`) and the **GPU** line
+  (the adapter's vendor and architecture from `GPUAdapter.info`, primed once in
+  `primeRunRecordContext`, and which jobs run on it: motion when
+  `motionBackend` is `webgpu`, the window compressor when the compress
+  status's `backend` is `gpu`).
+- Busy time: the slow, visit and look-back workers report through the slow
+  worker's accounting (`SlowStatus.accounting`, `lib/work-meter.ts`), the frame
+  loop's stages per batch (`StageBusyMeter`). The compress pool (tile compute
+  per slot in `TilePool.busy`, plus the compress worker's own quantising, GPU
+  uploads and back-fill) and the review worker (wall time of its reviews) send a
+  cumulative `BusySnapshot` with their statuses (the compress worker at most
+  once a second while it works); `SideBusyMeter` (`lib/side-busy.ts`) rates
+  them into `WorkRates.side` at each work reading, counting an open span (a
+  helper holding a tile, a review running) as busy until the next snapshot.
+- `squareWork` adds those rows (kinds **Compress** and **Review**) for the
+  worker squares and the Workers busy figures; `workByKind`, the History and the
+  time strip keep Discover's kinds only.
+
+A browser exposes neither whole-machine CPU load nor GPU utilisation: every
+figure here is cala's own workers' busy time.
+
 ## Long-recording display limits
 
 The motion and flicker charts keep the latest 32,768 frames at full resolution

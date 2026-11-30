@@ -9,7 +9,13 @@ import { createMemo, Index, Show, untrack, type JSX } from 'solid-js';
 import { HelpTip, Icon, Legend, type LegendItem } from '@calab/ui';
 import type { CellStore } from '../lib/cell-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
-import { WORK_KIND_LABELS, WORK_KINDS, workByKind, type WorkKind } from '../lib/work-meter.ts';
+import {
+  squareWork,
+  WORK_KIND_LABELS,
+  WORK_KINDS,
+  type SquareKind,
+  type WorkByKind,
+} from '../lib/work-meter.ts';
 import {
   BG_SETTLE_HATCH,
   displayState,
@@ -18,6 +24,7 @@ import {
   KIND_COLOR,
   rowAriaLabel,
   rowBusy,
+  sideKindsShown,
   squareStack,
   squareTitle,
   stoppedLookbackRows,
@@ -28,7 +35,7 @@ import {
  * from Final settle by more than lightness. In SVG the hatch is the `cala-work-hatch` pattern
  * the time strip defines.
  */
-export function kindFill(k: WorkKind, target: 'html' | 'svg'): string {
+export function kindFill(k: SquareKind, target: 'html' | 'svg'): string {
   if (k !== 'bgSettle') return KIND_COLOR[k];
   return target === 'svg' ? 'url(#cala-work-hatch)' : BG_SETTLE_HATCH;
 }
@@ -42,6 +49,17 @@ export const KIND_LEGEND: LegendItem[] = [
   })),
   { label: WORK_KIND_LABELS.spare, color: IDLE_COLOR },
 ];
+
+/** The squares' legend: Discover's kinds, then the side kinds that have squares in `by`, then Idle. */
+export function squareLegend(by: WorkByKind | null): LegendItem[] {
+  const side = sideKindsShown(by);
+  if (side.length === 0) return KIND_LEGEND;
+  return [
+    ...KIND_LEGEND.slice(0, -1),
+    ...side.map((k): LegendItem => ({ label: WORK_KIND_LABELS[k], color: KIND_COLOR[k] })),
+    KIND_LEGEND[KIND_LEGEND.length - 1],
+  ];
+}
 
 export interface WorkerSquaresProps {
   pipeline: PipelineStore;
@@ -59,11 +77,11 @@ export function WorkerSquares(props: WorkerSquaresProps): JSX.Element {
       settling: lb()?.settling === true,
     });
   // Paused: the squares keep their last values (the workers go quiet, which is not a reading).
-  let lastBy: ReturnType<typeof workByKind> | null = null;
+  let lastBy: WorkByKind | null = null;
   const by = createMemo(() => {
     const r = s().work();
     if (untrack(() => s().status()) === 'paused' && lastBy) return lastBy;
-    lastBy = r ? workByKind(r) : null;
+    lastBy = r ? squareWork(r) : null;
     return lastBy;
   });
   const groups = () => gridGroups(by());
@@ -87,7 +105,12 @@ export function WorkerSquares(props: WorkerSquaresProps): JSX.Element {
             Each square is one worker (a browser thread). It fills from the bottom with one colour
             per job, each as tall as that job's share of the last second; the figure under it is how
             busy the worker was over that second (100: the whole second). Hover a square for its
-            split. Extract is not shown: it runs after Discover, on its own.
+            split. The compress and review squares appear when the run compresses its frames or
+            reviews its history. Extract is not shown: it runs after Discover, on its own.
+          </p>
+          <p>
+            Only cala's own workers are measured: a browser cannot read the whole machine's CPU load
+            or the GPU's utilisation, so other programs' load and GPU work do not show here.
           </p>
         </HelpTip>
       </div>
@@ -153,7 +176,12 @@ export function WorkerSquares(props: WorkerSquaresProps): JSX.Element {
           <p class="cala-work__empty">The workers show once a run starts.</p>
         </Show>
       </div>
-      <Legend items={KIND_LEGEND} label="Jobs" class="cala-work__legend" testid="work-legend" />
+      <Legend
+        items={squareLegend(by())}
+        label="Jobs"
+        class="cala-work__legend"
+        testid="work-legend"
+      />
     </div>
   );
 }

@@ -6,6 +6,7 @@ import type { CellStore } from '../lib/cell-store.ts';
 import { compressReadout, type CompressStore } from '../lib/compress-store.ts';
 import { reviewReadout, type ReviewStore } from '../lib/review-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
+import type { ThreadBudget } from '../lib/thread-budget.ts';
 import { clearResultExported } from '../lib/export-state.ts';
 import { settleNote } from '../lib/lookback-text.ts';
 import type { LibraryMode } from '../lib/session-run.ts';
@@ -75,6 +76,10 @@ export interface RunPanelProps {
   compress?: CompressStore;
   /** Present when the run reviews its compressed history (`?compress&review`). */
   review?: ReviewStore;
+  /** The page's thread budget, for the Compute block's cores line. */
+  threads?: ThreadBudget;
+  /** Logical cores as the browser reports them (undefined: not reported). */
+  cores?: number;
   /** False while its tab is hidden: the plots stop drawing (the panel stays mounted for its state). Default true. */
   visible?: boolean;
   /** Stop a look-back run's settling: the footprints refined so far become the final library. */
@@ -431,7 +436,17 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
         </div>
       </section>
       <TimeStrip pipeline={s()} cells={c()} ui={props.ui} live={props.live} visible={shown()} />
-      <Compute pipeline={s()} cells={c()} live={props.live} fps={props.fps} workers={true} />
+      <Compute
+        pipeline={s()}
+        cells={c()}
+        live={props.live}
+        fps={props.fps}
+        workers={true}
+        threads={props.threads}
+        cores={props.cores}
+        compress={props.compress}
+        review={props.review !== undefined}
+      />
       <div class="cala-run__footer">
         <Show when={props.compress}>
           {(compress) => (

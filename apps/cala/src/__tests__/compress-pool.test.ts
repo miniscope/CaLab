@@ -290,6 +290,54 @@ describe('TilePool', () => {
 
 // ---- the window pool, with fake helpers ----
 
+describe('TilePool busy time', () => {
+  it('reports the coordinator and the helpers in use, helpers open while they hold a tile', async () => {
+    let t = 0;
+    const h = fakeHelpers(3);
+    const pool = new TilePool({ helpers: h.ports, now: () => (t += 5) });
+    pool.begin(64);
+    pool.setWidth(2);
+    expect(pool.busy()).toEqual({ ms: [0, 0], open: [false, false] });
+    const w = io();
+    const done = pool.compressWindow(jobsOf(0, 3), w);
+    await tick();
+    // Helper 0 holds a tile; the coordinator compressed its own (5 ms on this clock).
+    expect(pool.busy().open).toEqual([false, true]);
+    const [tile] = h.tiles();
+    if (tile.msg.type !== 'tile') return;
+    const m = tile.msg;
+    pool.onHelper(0, {
+      type: 'tile-done',
+      epoch: m.epoch,
+      window: m.window,
+      tile: m.tile,
+      rank: 1,
+      ms: 40,
+      bytes: fakeBytes(m.raw.subarray(0, m.frames * m.w * m.h), m.x0, m.y0, m.seed),
+      raw: m.raw,
+    });
+    await answerReversed(pool, h, done);
+    expect(await done).toBe(true);
+    const b = pool.busy();
+    expect(b.ms[1]).toBe(40);
+    expect(b.ms[0]).toBeGreaterThan(0);
+    expect(b.open).toEqual([false, false]);
+    // A new run starts from zero.
+    pool.begin(64);
+    expect(pool.busy().ms).toEqual([0, 0]);
+  });
+
+  it('lists only the slots of the width', () => {
+    const { pool } = poolWith(3);
+    pool.setWidth(1);
+    expect(pool.busy().ms).toHaveLength(1);
+    pool.setWidth(4);
+    expect(pool.busy().ms).toHaveLength(4);
+    pool.lost(2);
+    expect(pool.busy().ms).toHaveLength(3);
+  });
+});
+
 describe('WindowPool', () => {
   const result = (index: number, projected = true): WindowResult => ({
     start: index * 10,
