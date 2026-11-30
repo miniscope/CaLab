@@ -1,10 +1,10 @@
 /**
  * The Compute block of the Run tab: where the run's machine time goes. Its header names where
- * motion correction runs and how many workers are busy; under it what the machine has (logical
- * cores against cala's workers, the GPU and what runs on it), the Speed control (the user-set
+ * motion correction runs and how many workers are busy; under it what the machine has (a block
+ * per logical core against a block per cala worker, grouped; the GPU and what runs on it), the Speed control (the user-set
  * budget) and, once a run has started, the worker squares.
  */
-import { createSignal, For, onMount, Show, type JSX } from 'solid-js';
+import { createSignal, For, Index, onMount, Show, type JSX } from 'solid-js';
 import { Icon } from '@calab/ui';
 import type { CellStore } from '../lib/cell-store.ts';
 import type { CompressStore } from '../lib/compress-store.ts';
@@ -156,33 +156,52 @@ export function Compute(props: ComputeProps): JSX.Element {
       </div>
       <dl class="cala-compute__machine" data-testid="compute-machine">
         <div class="cala-compute__line">
-          <dt title={CORES_TITLE}>Machine</dt>
+          <dt title={CORES_TITLE}>Cores</dt>
           <dd
             data-testid="compute-cores"
+            role="img"
             title={CORES_TITLE}
             aria-label={coresText(props.cores, workerCounts())}
           >
-            <span class="num">
-              {cores().cores === null
-                ? 'Logical cores not reported'
-                : `${cores().cores} logical cores`}
-            </span>
-            <Show when={cores().workers > 0}>
-              {' · '}
-              <span class="num">{cores().workers}</span> workers:{' '}
-              <For each={cores().groups}>
-                {(g, i) => (
-                  <>
-                    <span class="cala-compute__group">
-                      {g.label} <span class="num">{g.count}</span>
-                      {i() < cores().groups.length - 1 ? ',' : ''}
-                    </span>{' '}
-                  </>
-                )}
-              </For>
+            <Show when={cores().cores} fallback="not reported">
+              {(n) => (
+                <>
+                  <span class="cala-compute__blocks">
+                    <Index each={Array.from({ length: n() })}>
+                      {() => <i class="cala-compute__core" />}
+                    </Index>
+                  </span>
+                  <span class="cala-compute__count num">{n()}</span>
+                </>
+              )}
             </Show>
           </dd>
         </div>
+        <Show when={cores().workers > 0}>
+          <div class="cala-compute__line">
+            <dt title={CORES_TITLE}>Workers</dt>
+            <dd data-testid="compute-workers">
+              <span class="cala-compute__blocks">
+                <For each={cores().groups}>
+                  {(g) => (
+                    <span
+                      class="cala-compute__wgroup"
+                      role="img"
+                      aria-label={g.title}
+                      title={g.title}
+                      data-group={g.group}
+                    >
+                      <Index each={Array.from({ length: g.count })}>
+                        {() => <i class="cala-compute__worker" />}
+                      </Index>
+                    </span>
+                  )}
+                </For>
+              </span>
+              <span class="cala-compute__count num">{cores().workers}</span>
+            </dd>
+          </div>
+        </Show>
         <div class="cala-compute__line">
           <dt title={GPU_TITLE}>GPU</dt>
           <dd data-testid="compute-gpu" title={GPU_TITLE}>

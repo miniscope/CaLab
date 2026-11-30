@@ -405,12 +405,14 @@ Discover or stop the live run, and the tab shows, in the order you use them:
 - **Compute**: where the run's machine time goes. The header shows where motion
   correction runs (**GPU motion** or **CPU motion**; amber with a warning icon if WebGPU
   failed mid-run) and how many workers are busy. Under it, what the machine has:
-  - **Machine**: the logical cores the browser reports, and cala's workers by group, e.g.
-    `10 logical cores · 11 workers: frame loop 3, cell model 1, footprint helpers 4,
-look-back and settle 1, compress 1, review 1`. Before a run these are the workers a run
-    of this page starts (sized from the core count); during a run, the workers in the
-    squares. Workers may outnumber cores; the system shares the cores out. The main thread
-    and small one-job workers (flat field, file writer) are not counted.
+  - **Cores** and **Workers**: one outlined block per logical core the browser reports,
+    and under it one filled block per cala worker, in groups (frame loop, cell model,
+    footprint helpers, look-back and settle, compress, review) with a gap between groups;
+    hover a group for its name and count. The figure at the end of each row is the count.
+    Before a run the workers are those a run of this page starts (sized from the core
+    count); during a run, the workers in the squares. Workers may outnumber cores; the
+    system shares the cores out. The main thread and small one-job workers (flat field,
+    file writer) are not counted.
   - **GPU**: the WebGPU adapter's vendor and architecture (**not exposed** where the
     browser hides them; **none available** without WebGPU), and which of cala's jobs run on
     it: **motion correction**, and the **window compressor** when a recording's factors are

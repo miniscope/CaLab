@@ -54,20 +54,32 @@ export function readingWorkers(by: WorkByKind): WorkerCount[] {
   }));
 }
 
-/** The cores line's parts: the core count (null: not reported), the worker total and each group. */
+/**
+ * The Cores and Workers rows: the core count (null: not reported), the worker total, and each
+ * group with its block count and hover title.
+ */
 export function coresSummary(
   cores: number | undefined,
   counts: readonly WorkerCount[],
-): { cores: number | null; workers: number; groups: { label: string; count: number }[] } {
+): {
+  cores: number | null;
+  workers: number;
+  groups: { group: WorkerGroup; label: string; count: number; title: string }[];
+} {
   const known = cores !== undefined && Number.isFinite(cores) && cores > 0;
   return {
     cores: known ? Math.floor(cores) : null,
     workers: counts.reduce((s, c) => s + c.count, 0),
-    groups: counts.map((c) => ({ label: GRID_GROUP_LABEL[c.group].toLowerCase(), count: c.count })),
+    groups: counts.map((c) => ({
+      group: c.group,
+      label: GRID_GROUP_LABEL[c.group].toLowerCase(),
+      count: c.count,
+      title: `${GRID_GROUP_LABEL[c.group]}: ${c.count} ${c.count === 1 ? 'worker' : 'workers'}`,
+    })),
   };
 }
 
-/** The cores line as one sentence (the accessible name and tests): `10 logical cores · 13 workers: frame loop 3, …`. */
+/** The two rows as one sentence (their accessible name): `10 logical cores · 13 workers: frame loop 3, …`. */
 export function coresText(cores: number | undefined, counts: readonly WorkerCount[]): string {
   const s = coresSummary(cores, counts);
   const head = s.cores === null ? 'Logical cores not reported' : `${s.cores} logical cores`;

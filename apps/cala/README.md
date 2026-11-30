@@ -536,8 +536,9 @@ most of the noise such a live trace consists of.
 The Run tab's Compute block puts the machine against what cala runs on it
 (`src/components/Compute.tsx`, `src/components/WorkDisplay.tsx`):
 
-- `src/lib/compute-summary.ts`: the **Machine** line (logical cores from
-  `navigator.hardwareConcurrency` against cala's workers by square group; before
+- `src/lib/compute-summary.ts`: the **Cores** and **Workers** rows (a block per
+  logical core from `navigator.hardwareConcurrency` against a block per cala
+  worker, grouped as the squares are; before
   a reading, the workers a run starts from `threadBudget`) and the **GPU** line
   (the adapter's vendor and architecture from `GPUAdapter.info`, primed once in
   `primeRunRecordContext`, and which jobs run on it: motion when

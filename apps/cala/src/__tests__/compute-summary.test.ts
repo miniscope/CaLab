@@ -81,7 +81,16 @@ describe('coresText', () => {
     expect(coresText(10, counts)).toBe(
       '10 logical cores · 10 workers: frame loop 3, cell model 1, footprint helpers 4, compress 2',
     );
-    expect(coresSummary(10, counts).workers).toBe(10);
+    const s = coresSummary(10, counts);
+    expect(s.cores).toBe(10);
+    expect(s.workers).toBe(10);
+    // One block per worker, a hover title per group.
+    expect(s.groups.map((g) => [g.group, g.count, g.title])).toEqual([
+      ['fast', 3, 'Frame loop: 3 workers'],
+      ['slow', 1, 'Cell model: 1 worker'],
+      ['visit', 4, 'Footprint helpers: 4 workers'],
+      ['compress', 2, 'Compress: 2 workers'],
+    ]);
   });
 
   it('says when the browser reports no core count', () => {
