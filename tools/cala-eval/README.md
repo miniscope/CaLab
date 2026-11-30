@@ -511,6 +511,13 @@ are in the header of `qc_eval.rs` (`--settle-batch`, `--settle-round`, `--settle
 It writes `settle_checks.tsv` (per checkpoint: footprint change since the last checkpoint against split-half noise)
 and with `--settle-libs` the checkpoint libraries `footprints_settle{k}.bin` / `final_settle{k}.tsv`.
 
+`--settle-visit-rate R` (with `--via-jobs`, instead of `--settle-steps`) is the app's settle schedule: after each
+request the settle makes `floor(R x frames fed)` working tile visits in all (the app's `SETTLE.visitRate` is 0.4),
+each as a job applied at once. Without it the settle pays visits in `work` credit (`--settle-steps` x `--budget` per
+frame), so the number of visits depends on what a visit costs and changes with any change to the `work` counter; the
+flag makes the count independent of it. The settle prints the working visits made and the rate reached (before the
+last round of visits, which is unchanged).
+
 Settle on Discover's own factors, and a settle without look-back:
 
 - `--factors-tiling plain|offset` (default `plain`; needs `--factors-out DIR`) cuts the factor dump's windows. The

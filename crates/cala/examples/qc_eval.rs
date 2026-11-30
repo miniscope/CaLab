@@ -132,7 +132,14 @@
 //!                      --settle-observe full|frozen|stats (the ordinary
 //!                      observe; the same with the reservoir frozen; the
 //!                      look-back path), --settle-steps S (slow-loop steps
-//!                      per frame, default 1), --settle-batch B (frames per
+//!                      per frame, default 1; paid in `work`, so it makes
+//!                      other visit counts as `work` changes),
+//!                      --settle-visit-rate R (instead of --settle-steps:
+//!                      the app's Final settle schedule, R working tile
+//!                      visits per frame fed, `floor(R x fed)` in all, each
+//!                      run as a job and applied at once; needs --via-jobs
+//!                      and excludes --settle-steps; the app's R is
+//!                      `SETTLE.visitRate`, 0.4), --settle-batch B (frames per
 //!                      request, default 1), --settle-due D / --settle-publish P
 //!                      (mark all tiles due / publish every so many frames;
 //!                      default 0: by new reservoir slots / by `step`),
@@ -832,6 +839,9 @@ struct SettleCfg {
     observe: SettleObserve,
     /// Slow-loop steps (of `--budget`) earned per frame fed.
     steps_per_frame: f64,
+    /// `--settle-visit-rate R`: working tile visits per frame fed, counted
+    /// instead of paid in `work` (`None`: `steps_per_frame` pays).
+    visit_rate: Option<f64>,
     /// Frames per request.
     batch: usize,
     /// Mark every tile due / publish every this many frames (0: left to
@@ -856,6 +866,7 @@ impl Default for SettleCfg {
             round: 0,
             observe: SettleObserve::Full,
             steps_per_frame: 1.0,
+            visit_rate: None,
             batch: 1,
             due_every: 0,
             publish_every: 0,
@@ -884,6 +895,7 @@ impl SettleCfg {
             round: num("--settle-round").map_or(d.round, |v| v as usize),
             observe,
             steps_per_frame: num("--settle-steps").unwrap_or(d.steps_per_frame),
+            visit_rate: num("--settle-visit-rate"),
             batch: num("--settle-batch").map_or(d.batch, |v| (v as usize).max(1)),
             due_every: num("--settle-due").map_or(d.due_every, |v| v as usize),
             publish_every: num("--settle-publish").map_or(d.publish_every, |v| v as usize),
@@ -895,6 +907,16 @@ impl SettleCfg {
             libs: args.iter().any(|a| a == "--settle-libs"),
         };
         assert!(c.steps_per_frame >= 0.0, "--settle-steps must be >= 0");
+        if let Some(r) = c.visit_rate {
+            assert!(
+                r.is_finite() && r >= 0.0,
+                "--settle-visit-rate must be a finite rate >= 0"
+            );
+            assert!(
+                arg_value(args, "--settle-steps").is_none(),
+                "--settle-visit-rate replaces --settle-steps: give one"
+            );
+        }
         c
     }
 }
@@ -1594,6 +1616,12 @@ impl LookBack {
             Some(r) => sl.step_via(budget, r).unwrap(),
             None => sl.step(budget).unwrap(),
         };
+        if cfg.visit_rate.is_some() {
+            assert!(
+                via.is_some(),
+                "--settle-visit-rate runs its visits as jobs: add --via-jobs"
+            );
+        }
         let t0 = Instant::now();
         // The frames Discover read (`--frames` may stop short of the file).
         let t_len = t_len.min(rec.total as usize);
@@ -1617,6 +1645,8 @@ impl LookBack {
             self.settle_libs.push((0, engine.library().clone()));
         }
         let (mut fed, mut steps_owed, mut check, mut in_batch) = (0usize, 0.0f64, 0usize, 0usize);
+        // `--settle-visit-rate`: working visits made so far.
+        let mut handed = 0usize;
         let (mut next_due, mut next_pub, mut next_check) =
             (cfg.due_every, cfg.publish_every, cfg.check);
         let mut pre = pipe.pre.clone();
@@ -1665,12 +1695,23 @@ impl LookBack {
                     }
                     // The steps this request's frames earn, as one visit
                     // round at their summed budget.
-                    let n = steps_owed.floor();
-                    steps_owed -= n;
-                    if n >= 1.0 {
-                        let got = step(sl, &mut via, budget.saturating_mul(n as u64));
-                        if let Some(l) = got {
+                    if let (Some(rate), Some(runner)) = (cfg.visit_rate, via.as_deref_mut()) {
+                        // The visits owed: `floor(rate x fed)` in all (the
+                        // slack keeps 0.4 x 160 from rounding down).
+                        let owed =
+                            ((rate * fed as f64 + 1e-9).floor() as usize).saturating_sub(handed);
+                        handed += sl.visits_via(owed, runner).unwrap();
+                        if let Some(l) = sl.housekeep().unwrap() {
                             engine.set_library(l).unwrap();
+                        }
+                    } else {
+                        let n = steps_owed.floor();
+                        steps_owed -= n;
+                        if n >= 1.0 {
+                            let got = step(sl, &mut via, budget.saturating_mul(n as u64));
+                            if let Some(l) = got {
+                                engine.set_library(l).unwrap();
+                            }
                         }
                     }
                     if cfg.publish_every > 0 && fed >= next_pub {
@@ -1756,6 +1797,12 @@ impl LookBack {
             (sl.work() - w0) as f64,
             if stopped { ", stopped by the rule" } else { ", stopped at the frame cap" }
         );
+        if let Some(rate) = cfg.visit_rate {
+            println!(
+                "settle visit rate: {handed} working visits in {fed} frames = {:.4} per frame (requested {rate}), before the last round",
+                handed as f64 / fed.max(1) as f64
+            );
+        }
         fed
     }
 
@@ -5055,6 +5102,7 @@ const TAIL_FLAGS: &[&str] = &[
     "--settle-round",
     "--settle-observe",
     "--settle-steps",
+    "--settle-visit-rate",
     "--settle-batch",
     "--settle-due",
     "--settle-publish",
@@ -8341,6 +8389,22 @@ mod tests {
             let t0 = Tail::parse(&b.branch_args(&full, &b.branches[1].1));
             assert_eq!(t0.settle.frames, 0);
         }
+    }
+
+    #[test]
+    fn settle_visit_rate_is_a_tail_flag_and_excludes_steps() {
+        let t = Tail::parse(&argv(
+            "sim in out --settle-frames 100 --settle-visit-rate 0.4",
+        ));
+        assert_eq!(t.settle.visit_rate, Some(0.4));
+        assert_eq!(
+            Tail::parse(&argv("sim in out --settle-frames 100"))
+                .settle
+                .visit_rate,
+            None
+        );
+        let both = argv("sim in out --settle-visit-rate 0.4 --settle-steps 1");
+        assert!(std::panic::catch_unwind(|| Tail::parse(&both)).is_err());
     }
 
     #[test]

@@ -934,6 +934,48 @@ impl SlowLoop {
         Ok(None)
     }
 
+    /// Run the job `bytes` on `runner` and apply its result, both through the
+    /// byte encoding, as the parallel protocol does. Returns the visit's work.
+    fn run_and_apply(&mut self, bytes: &[u8], runner: &mut VisitRunner) -> Result<u64, TraceError> {
+        let job = VisitJob::from_bytes(bytes)?;
+        let res = runner.run(job)?;
+        // The test log is not on the wire; this in-process round trip
+        // keeps it.
+        #[cfg(feature = "diagnostics")]
+        let tests = res.tests.clone();
+        #[allow(unused_mut)]
+        let mut res = VisitResult::from_bytes(&res.to_bytes())?;
+        #[cfg(feature = "diagnostics")]
+        {
+            res.tests = tests;
+        }
+        let w = res.work;
+        self.apply_job(res)?;
+        Ok(w)
+    }
+
+    /// Hand out, run on `runner` and apply up to `visits` working tile visits
+    /// one after another (idle due visits are made without a job and are not
+    /// counted, as in [`SlowLoop::take_job`]). Returns the number run: fewer
+    /// than `visits` when nothing more is due. Publishing is left to
+    /// [`SlowLoop::housekeep`]. Visits are counted, not paid for in work, so
+    /// the number made does not depend on what a visit costs.
+    pub fn visits_via(
+        &mut self,
+        visits: usize,
+        runner: &mut VisitRunner,
+    ) -> Result<usize, TraceError> {
+        let mut made = 0;
+        while made < visits {
+            let Some(bytes) = self.take_job_bytes() else {
+                break;
+            };
+            self.run_and_apply(&bytes, runner)?;
+            made += 1;
+        }
+        Ok(made)
+    }
+
     /// `step(budget)` with every visit run as a job by `runner` (through
     /// the byte encoding) and applied at once: the single-worker case of
     /// the parallel protocol, identical to `step`.
@@ -968,20 +1010,7 @@ impl SlowLoop {
             let job = self.make_job(ti, false);
             let bytes = job.encode(&self.tiles[ti], &self.shared);
             tap(&bytes);
-            let job = VisitJob::from_bytes(&bytes)?;
-            let res = runner.run(job)?;
-            // The test log is not on the wire; this in-process round trip
-            // keeps it.
-            #[cfg(feature = "diagnostics")]
-            let tests = res.tests.clone();
-            #[allow(unused_mut)]
-            let mut res = VisitResult::from_bytes(&res.to_bytes())?;
-            #[cfg(feature = "diagnostics")]
-            {
-                res.tests = tests;
-            }
-            let w = res.work;
-            self.apply_job(res)?;
+            let w = self.run_and_apply(&bytes, runner)?;
             self.credit -= w as i64;
         }
         if self.pending && self.frames >= self.last_commit + self.cfg.commit_interval_frames {
