@@ -195,6 +195,10 @@ function harness(opts: { discoverOnly?: boolean } = {}) {
     const files = runFiles();
     expect(files.map((f) => f.run.status)).toEqual(['planned', 'stopped']);
     expect(files.at(-1).run.stopped).toBe(`Discover stopped with an error: ${cause}`);
+    // The run file's session entry says it failed, and why.
+    expect(files.at(-1).results).toHaveLength(1);
+    expect(files.at(-1).results[0]).toMatchObject({ stream: 'day0/scope', status: 'failed' });
+    expect(files.at(-1).results[0].note).toContain(message);
     expect(multi.records()[0]).toMatchObject({ status: 'failed' });
     expect(multi.records()[0].note).toContain(message);
     const errors = history.events().ofKind('error');

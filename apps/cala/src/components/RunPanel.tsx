@@ -473,7 +473,7 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
       <Show when={s().error() ? null : c().error()}>
         {(message) => (
           <div class="error-card" role="alert">
-            <span>Cell discovery stopped: {message()}</span>
+            <span>Cell discovery failed: {message()}</span>
           </div>
         )}
       </Show>
