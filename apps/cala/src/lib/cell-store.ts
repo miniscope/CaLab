@@ -199,6 +199,8 @@ export function createCellStore(
   let session = -1;
   /** Told every slow-loop status of the current session (`onStatus`). */
   const statusListeners: ((st: SlowStatus) => void)[] = [];
+  /** Told every slow-worker error that counts (`onError`). */
+  const errorListeners: ((message: string) => void)[] = [];
   /** Newest published library as `TraceLibrary.toBytes()` (Extract solves with it). */
   let latestBytes: Uint8Array | null = null;
   let convHistory = new ConvergenceHistory();
@@ -306,7 +308,10 @@ export function createCellStore(
       setStatus(st);
       for (const fn of statusListeners) fn(st);
     } else if (msg.type === 'seeded') setSeedReport(msg.report);
-    else if (msg.type === 'error') setError(msg.message);
+    else if (msg.type === 'error') {
+      setError(msg.message);
+      for (const fn of errorListeners) fn(msg.message);
+    }
   }
 
   /**
@@ -454,6 +459,11 @@ export function createCellStore(
     status,
     /** Be told every slow-loop status of the current session (the boundary flags count its adds). */
     onStatus: (fn: (st: SlowStatus) => void) => statusListeners.push(fn),
+    /**
+     * Be told each slow-worker error of the current session, and each crash of the slow worker or
+     * a visit worker (session -1): after one, the run's final library may never come.
+     */
+    onError: (fn: (message: string) => void) => errorListeners.push(fn),
     error,
     /** Fast-loop frames read, and the library version being solved. */
     frame,

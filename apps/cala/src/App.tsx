@@ -415,6 +415,12 @@ const App: Component = () => {
     lookbackClient.release?.();
     slow.release();
   });
+  // A slow-worker error ends the run (`pipeline-store`); the workers that raised it are not reused,
+  // so the next start brings up fresh ones.
+  cells.onError(() => {
+    lookbackClient.release?.();
+    slow.release();
+  });
   // A finished Extract on factors leaves the compress helpers nothing to do until the next run,
   // back-fill or Extract (`helpersReady`).
   createEffect(
@@ -1003,6 +1009,7 @@ const App: Component = () => {
       extract: pass2.status(),
       availability: availability(),
       runs: stageLog.runs(),
+      errors: { discover: pipeline.error(), extract: pass2.error() },
     }),
     runExtract: () => void pass2.run(),
     sessionQc: async (range, fps) => {

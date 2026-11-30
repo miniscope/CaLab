@@ -1065,6 +1065,7 @@ describe('pipeline store: the Discover visit hold', () => {
       const statusCbs: ((st: never) => void)[] = [];
       const cells = {
         onStatus: (cb: (st: never) => void) => statusCbs.push(cb),
+        onError: () => {},
         reset: () => {},
         fps: () => 20,
       };
@@ -1140,6 +1141,7 @@ describe('pipeline store: the Discover visit hold', () => {
       const statusCbs: ((st: never) => void)[] = [];
       const cells = {
         onStatus: (cb: (st: never) => void) => statusCbs.push(cb),
+        onError: () => {},
         reset: () => {},
         fps: () => 20,
       };
@@ -1186,6 +1188,7 @@ describe('pipeline store: the Discover visit hold', () => {
         const statusCbs: ((st: never) => void)[] = [];
         const cells = {
           onStatus: (cb: (st: never) => void) => statusCbs.push(cb),
+          onError: () => {},
           reset: () => {},
           fps: () => 20,
         };

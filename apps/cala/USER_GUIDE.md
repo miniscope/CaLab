@@ -635,7 +635,8 @@ The project's table:
   once for permission to save into the animal folder. The steps run one after another;
   each session's results are written, and its current result updated, as soon as it is
   done. If a stage fails or is cancelled the plan stops, keeps what is written, and
-  leaves the unfinished steps in the plan. **Back to setup** in the header returns to
+  leaves the unfinished steps in the plan; the run file and History give the error (a
+  failed cell-discovery worker reads "Cell discovery failed: …"). **Back to setup** in the header returns to
   the setup page. A rig with two Miniscopes gives one session per Miniscope; run those as
   **Separate**.
 - **Current result.** A session's newest result is its current one. Older results are

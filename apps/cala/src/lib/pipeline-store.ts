@@ -296,6 +296,7 @@ export function createPipelineStore(
     flat,
     runHistory,
     record: () => record,
+    processed,
     onFinal: () => noteFinalInputs({ flat: true }),
     onMap: (map: FlatFieldMap, seq: number) => {
       if (lookbackSession) lookbackFeed?.flatField(lookbackSession, map, seq);
@@ -319,6 +320,25 @@ export function createPipelineStore(
   const [boundaryFlags, setBoundaryFlags] = createSignal<BoundaryFlag[]>([]);
   /** What History was last told about each boundary (severity, pending), by session index. */
   let boundaryLogged = new Map<number, string>();
+  /**
+   * A slow-worker error ends the run: Discover cannot finish without the final library, so the
+   * run takes status `error` with the worker's message and one History line. Ignored when no run
+   * is under way, when the run already failed, and once the final library is in (Discover's
+   * result is complete and the slow worker has no further part in the run).
+   */
+  cells?.onError((message) =>
+    untrack(() => {
+      const st = status();
+      if (st === 'idle' || st === 'error') return;
+      if (st === 'done' && cells.status()?.final === true) return;
+      // Late step answers and a start still under way must not move the status off `error`.
+      generation++;
+      const detail = `Cell discovery failed: ${message}`;
+      setError(detail);
+      setStatus('error');
+      runHistory?.log({ frame: processed(), kind: 'error', detail });
+    }),
+  );
   cells?.onStatus((st) => {
     if (!boundaryMonitor) return;
     boundaryMonitor.onAdds(st.frame, st.counters.adds);
