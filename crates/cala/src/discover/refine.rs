@@ -112,7 +112,7 @@ impl SlowLoop {
                 c1.born = cell.born;
                 singles.push(c1);
             }
-            if let Some(c1) = self.stats_proposal(&cell, false) {
+            if let Ok(Some(c1)) = self.stats_proposal(&cell, false) {
                 singles.push(c1);
             }
             let mut best_single = 0.0f64;
@@ -271,9 +271,10 @@ impl SlowLoop {
             {
                 continue;
             }
-            let from_stats = self.stats_estimate(id).is_some();
-            let new = if from_stats {
-                match self.stats_proposal(&cell, true) {
+            let proposal = self.stats_proposal(&cell, true);
+            let from_stats = proposal.is_ok();
+            let new = if let Ok(proposal) = proposal {
+                match proposal {
                     Some(n) => n,
                     None => continue,
                 }

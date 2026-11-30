@@ -701,7 +701,7 @@ impl SlowLoop {
             let Some(cell) = self.cells.iter().find(|c| c.id == id).cloned() else {
                 continue;
             };
-            if let Some(new) = self.stats_proposal(&cell, false) {
+            if let Ok(Some(new)) = self.stats_proposal(&cell, false) {
                 out.push(new);
                 kinds.push(1);
             }
