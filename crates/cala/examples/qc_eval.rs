@@ -187,6 +187,11 @@
 //!                      rebuilt from the --factors-out windows (no raw read)
 //!   --factors-tiling T plain (default) | offset: how --factors-out cuts the
 //!                      frame (the dump is complete when Discover ends)
+//!   --frames-out FILE  with --factors-out: also write the frames the
+//!                      compressor gets, quantized as it buffers them, in
+//!                      `discover_eval --compress-dump`'s format (`CALAWIN1`),
+//!                      the input of the `basis_probe` and `compress_bench`
+//!                      examples
 //!   --extract-factors DIR  Extract on factors, as the app runs it on a
 //!                      recording's factors: the final library's traces from
 //!                      the factor windows in DIR (this run's --factors-out,
@@ -4565,6 +4570,8 @@ fn settle_source(args: &[String]) -> Result<SettleSource, String> {
 struct FactorDump {
     dir: PathBuf,
     wc: calab_cala::compress::WindowCompressor,
+    /// `--frames-out`: the pushed frames, quantized as the compressor buffers them.
+    frames_out: Option<std::io::BufWriter<std::fs::File>>,
     /// Frames pushed, and the seconds spent in the compressor (speed report).
     frames: u64,
     secs: f64,
@@ -4583,6 +4590,7 @@ impl FactorDump {
         FactorDump {
             dir: dir.to_path_buf(),
             wc: calab_cala::compress::WindowCompressor::new(dims, cfg),
+            frames_out: None,
             frames: 0,
             secs: 0.0,
             reported: false,
@@ -4594,7 +4602,31 @@ impl FactorDump {
         std::fs::write(self.dir.join(name), wf.to_bytes()).unwrap();
     }
 
+    /// Also write every pushed frame to `path` (`--frames-out`).
+    fn with_frames_out(mut self, path: &Path, dims: Dims) -> FactorDump {
+        use std::io::Write;
+        let mut f = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+        f.write_all(b"CALAWIN1").unwrap();
+        f.write_all(&(dims.width as u32).to_le_bytes()).unwrap();
+        f.write_all(&(dims.height as u32).to_le_bytes()).unwrap();
+        // The frame count, written by `finish`.
+        f.write_all(&0u32.to_le_bytes()).unwrap();
+        let quant = calab_cala::compress::CompressConfig::default().quant;
+        f.write_all(&quant.to_le_bytes()).unwrap();
+        self.frames_out = Some(f);
+        self
+    }
+
     fn push(&mut self, frame: &[f32]) {
+        if let Some(f) = self.frames_out.as_mut() {
+            use std::io::Write;
+            let quant = calab_cala::compress::CompressConfig::default().quant;
+            let b: Vec<u8> = frame
+                .iter()
+                .flat_map(|&v| calab_cala::compress::quantize(v, quant).to_le_bytes())
+                .collect();
+            f.write_all(&b).unwrap();
+        }
         let t0 = Instant::now();
         let done = self.wc.push(frame);
         self.secs += t0.elapsed().as_secs_f64();
@@ -4613,6 +4645,13 @@ impl FactorDump {
         self.secs += t0.elapsed().as_secs_f64();
         if let Some(wf) = done {
             self.write(wf);
+        }
+        if let Some(f) = self.frames_out.as_mut() {
+            use std::io::{Seek, SeekFrom, Write};
+            f.seek(SeekFrom::Start(16)).unwrap();
+            f.write_all(&(self.frames as u32).to_le_bytes()).unwrap();
+            f.seek(SeekFrom::End(0)).unwrap();
+            f.flush().unwrap();
         }
         if !self.reported {
             self.reported = true;
@@ -5132,6 +5171,7 @@ impl Branching {
             "--churn-log",
             "--merge-log",
             "--factors-out",
+            "--frames-out",
             "--visit-workers",
         ] {
             assert!(
@@ -5887,9 +5927,18 @@ fn main() {
         factors_out.is_some() || arg_value(&args, "--factors-tiling").is_none(),
         "--factors-tiling needs --factors-out DIR"
     );
-    let mut factors = factors_out
-        .as_deref()
-        .map(|d| FactorDump::new(d, dims, factors_tiling));
+    let frames_out: Option<PathBuf> = arg_value(&args, "--frames-out").map(PathBuf::from);
+    assert!(
+        factors_out.is_some() || frames_out.is_none(),
+        "--frames-out needs --factors-out DIR"
+    );
+    let mut factors = factors_out.as_deref().map(|d| {
+        let fd = FactorDump::new(d, dims, factors_tiling);
+        match frames_out.as_deref() {
+            Some(f) => fd.with_frames_out(f, dims),
+            None => fd,
+        }
+    });
     for pass in 0.. {
         // `passes` can change at a branch point (the child applies its tail).
         if pass >= passes {
