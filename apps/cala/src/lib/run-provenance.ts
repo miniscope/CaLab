@@ -761,6 +761,7 @@ export function buildRunRecord(i: RunRecordInput): Record<string, unknown> {
             engine: i.settle.engine ?? null,
             windows_projected: i.settle.windows?.projected ?? null,
             windows_rebuilt: i.settle.windows?.rebuilt ?? null,
+            crop_px: i.settle.windows?.cropPx ?? null,
             // Visits per settle frame: the rate (0: none, visits whenever a worker is free) and what the pass made.
             visit_rate: i.settle.visits?.rate ?? null,
             visits: i.settle.visits ? settleVisitsRecord(i.settle.visits, i.settle.fed) : null,

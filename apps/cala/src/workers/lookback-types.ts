@@ -23,6 +23,8 @@ import type { SettleEngine } from '../params/cala-params.d.ts';
 export interface SettleWindows {
   projected: number;
   rebuilt: number;
+  /** Pixels the window solve left out (`SettleCrop`: without data in some window of the run). */
+  cropPx: number;
 }
 
 /** Slow worker -> look-back worker. */
@@ -142,6 +144,8 @@ export type LookbackToSlow =
       background?: Float32Array;
       /** Solved by projection (false: on rebuilt frames, a pixel without data under the library; or nothing solved). */
       projected: boolean;
+      /** Pixels the solve left out (`SettleCrop`). */
+      cropPx: number;
       /** What the worker spent on this answer (instrumentation only; absent: not reported). */
       timing?: LookbackTiming;
       /** When the worker posted it, epoch ms (instrumentation only: the `?debug` relay timing). */

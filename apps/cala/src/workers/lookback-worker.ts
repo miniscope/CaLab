@@ -12,7 +12,13 @@
 import { initCalaWasm } from '../lib/cala-wasm.ts';
 import { FrameSource } from '../lib/frame-source.ts';
 import { FactorReader } from '../lib/factor-reader.ts';
-import { FactorExtractor, FactorWindow, TraceEngine, TraceLibrary } from '../lib/cala-wasm.ts';
+import {
+  FactorExtractor,
+  FactorWindow,
+  SettleCrop,
+  TraceEngine,
+  TraceLibrary,
+} from '../lib/cala-wasm.ts';
 import { LookbackReader } from '../lib/lookback-reader.ts';
 import { LookbackService } from '../lib/lookback-service.ts';
 import { paramsHandle } from '../lib/params-handle.ts';
@@ -67,6 +73,7 @@ function factorServer(f: FactorSource['factors']): FactorReader {
       if (runParams === null) throw new Error("look-back: the run's params have not arrived.");
       return new FactorExtractor(bytes, paramsHandle(runParams));
     },
+    crop: () => new SettleCrop(),
   });
 }
 

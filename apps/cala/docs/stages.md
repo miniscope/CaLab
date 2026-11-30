@@ -206,7 +206,11 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   window at a time: look-back worker 0 solves every frame of the window with
   the newest library, as Extract on factors solves a window (by projection
   from the factors, or on frames rebuilt from them where a pixel without data
-  lies under the library); the slow loop takes the window whole into its
+  lies under the library). The settle's solve first leaves out every pixel
+  without data in some factor window of the run (`SettleCrop`: rim pixels of
+  the field of view that registration had not yet sampled), so every window
+  goes by projection; the footprints and statistics keep every pixel. The
+  slow loop takes the window whole into its
   footprint statistics and cluster stores (`SlowLoop.observeWindow`, no
   frame rebuilt on the slow worker), makes every tile due, hands out the
   visits the window's frames earned (the settle visit rate) in rounds, and

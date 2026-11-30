@@ -94,6 +94,7 @@ describe('window engine Final settle', () => {
     expect(st.windows).toEqual({
       projected: Math.ceil(WINDOWS / 2),
       rebuilt: Math.floor(WINDOWS / 2),
+      cropPx: 4,
     });
   }, 20_000);
 

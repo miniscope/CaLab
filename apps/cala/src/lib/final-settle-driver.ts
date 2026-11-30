@@ -52,8 +52,9 @@
  * (`markAllDue`), the visits its frames earned are handed out and every one is back (credit left
  * when nothing is due expires with the window), and the library is published (as a checkpoint
  * when one is due) before the next window is asked for. Worker 0 solves a window as Extract on
- * factors does: by projection, or on rebuilt frames where a pixel without data lies under the
- * library.
+ * factors does (by projection, or on rebuilt frames where a pixel without data lies under the
+ * library), with the library cropped to leave out the pixels without data in any window
+ * (`FactorReader.serveWindow`).
  * Under `Settle.bar` the visits go out in rounds: each handed out with every visit slot free,
  * then applied in hand-out order once all of it is back; otherwise each result is applied as it
  * comes and the next visit handed out at once. With one window out at a time, each solved with
@@ -358,7 +359,13 @@ export class FinalSettleDriver {
       ordered: this.r.repeatable,
       bar: null,
       win: windows
-        ? { windows, next: 0, paying: false, rounded: false, routes: { projected: 0, rebuilt: 0 } }
+        ? {
+            windows,
+            next: 0,
+            paying: false,
+            rounded: false,
+            routes: { projected: 0, rebuilt: 0, cropPx: 0 },
+          }
         : null,
     };
     if (this.r.repeatable && this.r.parallel) {
@@ -556,6 +563,7 @@ export class FinalSettleDriver {
       fit = loop.observeWindow(msg.factors, msg.version, msg.traces, msg.background);
       if (msg.projected) w.routes.projected++;
       else w.routes.rebuilt++;
+      w.routes.cropPx = msg.cropPx;
       if (this.r.dt) {
         this.r.dt.add('end.observeWindow', this.r.now() - te);
         this.r.dt.add('end.observeWindow#', 1);

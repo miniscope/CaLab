@@ -19,7 +19,7 @@ use wasm_bindgen::prelude::*;
 
 use super::blend::{grid_of, BlendLayout, Tiling};
 use super::gpu::GpuTile;
-use super::project::{never_valid_under, FactorExtractor, WindowProjector};
+use super::project::{never_valid_under, FactorExtractor, SettleCrop, WindowProjector};
 use super::review::{
     candidates, candidates_to_wire, scan_band, scan_rows, KnownCell, ReviewConfig, SpotStats,
 };
@@ -594,6 +594,22 @@ impl JsFactorExtractor {
             .map_err(|e| js_err("FactorExtractor.coldStart", e))
     }
 
+    /// Solve with the library cropped to `keep` (`SettleCrop.keep`; 1 keeps a
+    /// pixel): the same cells in the same slots, no functional reading a
+    /// pixel left out (`Library::cropped`). Closes the open window. The
+    /// traces keep the uncropped library's id order.
+    pub fn crop(&mut self, keep: &[u8]) -> Result<(), JsError> {
+        self.window = None;
+        let lib = self
+            .inner
+            .library()
+            .cropped(keep)
+            .map_err(|e| js_err("FactorExtractor.crop", e))?;
+        self.inner
+            .set_library(Arc::new(lib))
+            .map_err(|e| js_err("FactorExtractor.crop", e))
+    }
+
     /// Read a factor file and prepare its solve; returns the window's frames.
     pub fn open(&mut self, bytes: &[u8]) -> Result<u32, JsError> {
         // A failed open leaves no window behind: `solve` then says so.
@@ -702,6 +718,51 @@ impl JsFactorExtractor {
     #[wasm_bindgen(js_name = lastBackground)]
     pub fn last_background(&self) -> Vec<f32> {
         self.background.clone()
+    }
+}
+
+/// The window settle's crop (`compress::project::SettleCrop`): the pixels
+/// without data in some window of the settle, which a library cropped to
+/// `keep` (`FactorExtractor.crop`) never reads, so every window added is
+/// solved by projection.
+#[wasm_bindgen(js_name = SettleCrop)]
+pub struct JsSettleCrop {
+    inner: SettleCrop,
+}
+
+#[wasm_bindgen(js_class = SettleCrop)]
+impl JsSettleCrop {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> JsSettleCrop {
+        JsSettleCrop {
+            inner: SettleCrop::new(),
+        }
+    }
+
+    /// Take one factor file's pixels without data into the crop.
+    pub fn add(&mut self, bytes: &[u8]) -> Result<(), JsError> {
+        let wf = WindowFactors::from_bytes(bytes)
+            .ok_or_else(|| js_err("SettleCrop.add", "truncated or corrupt factor file"))?;
+        self.inner
+            .add(&wf)
+            .map_err(|e| js_err("SettleCrop.add", format!("{e:?}")))
+    }
+
+    /// Pixels left out so far.
+    #[wasm_bindgen(js_name = leftOut)]
+    pub fn left_out(&self) -> u32 {
+        self.inner.left_out().iter().filter(|&&n| n).count() as u32
+    }
+
+    /// Per pixel, 1 to keep it, 0 to leave it out (empty before any `add`).
+    pub fn keep(&self) -> Vec<u8> {
+        self.inner.keep()
+    }
+}
+
+impl Default for JsSettleCrop {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
