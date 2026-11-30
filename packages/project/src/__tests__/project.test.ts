@@ -5,7 +5,11 @@ import {
   findRunFiles,
   idSpaceGroups,
   indexRun,
+  interruptedRun,
+  INTERRUPTED_OUTCOME,
+  INTERRUPTED_REASON,
   rebuildIndex,
+  runIsGoing,
   resultsOf,
   runFolder,
   withRun,
@@ -164,6 +168,33 @@ describe('the index', () => {
     const again = withRun(idx, { ...r2, results: [] }, runFolder(r2.run.id), T0);
     expect(again.runs).toHaveLength(2);
     expect(again.results).toHaveLength(2);
+  });
+
+  it('marks a run file that still says it is going as interrupted', () => {
+    const going = {
+      ...r2,
+      run: { ...r2.run, status: 'planned' as const },
+      stages: [{ stage: 'discover', outcome: 'running', index: 1, ended_at: null }],
+      results: [],
+    };
+    const t = new Date('2026-11-30T08:00:00.000Z');
+    const out = interruptedRun(going, t);
+    expect(runIsGoing(going)).toBe(true);
+    expect(runIsGoing(out)).toBe(false);
+    expect(out.run).toMatchObject({
+      status: 'stopped',
+      stopped: INTERRUPTED_REASON,
+      updated: t.toISOString(),
+    });
+    expect(out.stages).toEqual([
+      { stage: 'discover', outcome: INTERRUPTED_OUTCOME, index: 1, ended_at: null },
+    ]);
+    const running = { ...going, run: { ...going.run, status: 'running' as const } };
+    expect(interruptedRun(running, t).run.status).toBe('stopped');
+    // An ended run is left as it is.
+    expect(interruptedRun(r1, t)).toBe(r1);
+    const stopped = { ...going, run: { ...going.run, status: 'stopped' as const, stopped: 'x' } };
+    expect(interruptedRun(stopped, t)).toBe(stopped);
   });
 
   it('picks the newest result, unless the project picked one by hand', () => {

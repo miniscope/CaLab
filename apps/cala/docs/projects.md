@@ -218,7 +218,11 @@ session is a run of its own. It is written **before the run's first frame**
 (`status: "planned"`, its config complete), after each result is written
 (`running`), and when the run ends (`finished`, or `stopped` with the reason,
 also when the run is left or fails; a failed stage's reason carries its error
-message).
+message). A run whose page closed, reloaded or crashed never writes its end: the
+next open of the project reads a run file still `planned` or `running` as
+`stopped` (reason `Interrupted: …`, the stage that was going `interrupted`), and
+the session table says **interrupted**. When the browser may already write to
+the folder, the open writes that into the run file too.
 
 | Key       | What                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

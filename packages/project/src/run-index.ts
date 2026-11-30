@@ -141,6 +141,34 @@ export function findRunFiles(files: readonly ProjectTextFile[]): FoundRuns {
   return { runs, refused };
 }
 
+/** The `stopped` reason of a run file that still said its run was going when no page ran it. */
+export const INTERRUPTED_REASON =
+  'Interrupted: the page was closed or reloaded, or the browser stopped, before the run ended.';
+
+/** The outcome of a stage that was still going when its run was interrupted. */
+export const INTERRUPTED_OUTCOME = 'interrupted';
+
+/** Whether a run file says its run is going (`planned` or `running`). */
+export function runIsGoing(run: RunFile): boolean {
+  return run.run.status === 'planned' || run.run.status === 'running';
+}
+
+/**
+ * A run file that says its run is going, as it reads once no page runs it: `stopped` with
+ * `INTERRUPTED_REASON`, each stage still `running` given `INTERRUPTED_OUTCOME` (its end time
+ * stays unknown), `updated` set to `now`. A run file of an ended run is returned as it is.
+ */
+export function interruptedRun(run: RunFile, now: Date): RunFile {
+  if (!runIsGoing(run)) return run;
+  return {
+    ...run,
+    run: { ...run.run, status: 'stopped', stopped: INTERRUPTED_REASON, updated: now.toISOString() },
+    stages: run.stages.map((s) =>
+      s.outcome === 'running' ? { ...s, outcome: INTERRUPTED_OUTCOME } : s,
+    ),
+  };
+}
+
 /** The index made again from the run files and the scanned streams. */
 export function rebuildIndex(
   runs: readonly FoundRun[],
