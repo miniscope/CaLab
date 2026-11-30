@@ -13,7 +13,7 @@
 # RUNNER (optional) is put in front of every qc_eval call, e.g. the machine's heavy-slot wrapper.
 set -eu
 
-# The shipped app arm of the results notes of 22-28 Nov 2026, with the library at the settle's start
+# The shipped app arm (results/2026-11-29-factors-default.md), with the library at the settle's start
 # and Extract on the file written.
 ARM="--budget 249600000 --visit-rate fixed --batch 8 --passes 1 --joint-update all --joint-sign all --lookback 2
   --merge-guard-sep 0.6 --csettle 0.667 --csettle-mode frames --lookback-drain 0 --settle-batch 16

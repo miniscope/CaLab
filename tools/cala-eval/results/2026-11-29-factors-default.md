@@ -65,7 +65,7 @@ there are four cells, named settle source then Extract source: **`RR`** (the fil
   be byte-identical in both arms of every pair. A pair that fails the check is reported and left out.
 - **Fidelity to the app.** Offset grids, 600-frame windows and the CPU compressor's default rank rule, which the GPU
   route reproduces to rounding. The factor settle rebuilds frames as the app's `FactorReader` does. `F`'s log must
-  say `raw frames read 0` for Extract. As in the app, Extract on factors runs without the solver's consolidated ring
+  say `raw frames read 0` for Extract. The app's window is 30 s at the params' legacy rate of 20 fps, so 600 frames at every frame rate (`--dump-params` at `--fps 30`: `window_frames` 600; the app's compressor status on the workshop recording: 600). As in the app, Extract on factors runs without the solver's consolidated ring
   gradient and Extract on the file with it (the same equations and stopping rule; the sums differ in rounding). Not
   modelled: the app's settle pool (a second look-back worker at Max on 12
   or more cores, factors only), and whatever the GPU route does to Discover's timing. Those are covered by the app
@@ -184,21 +184,19 @@ Extract read: the compressed frames (faster) / the recording (re-read)", a param
 
 ## 3. Verdict
 
-**Factors work as the default for recordings. Keep them on, with three measured caveats.** By the rule of section 2
-the result is "default": every sim gate passes on both primary arms, the dim-cell gates pass, and each real gate
+**By the rule of section 2 the result is "default", for 600 px recordings: factors work as the default, and can stay on. Three measured caveats come with it.** every sim gate passes on both primary arms, the dim-cell gates pass, and each real gate
 passes on at least two of the three recordings. The caveats are smaller than the margins, but they are real, and one
 of them is about speed, which is the reason factors exist:
 
 1. **Dim cells lose a little trace accuracy when the recording does not move.** `v3_static`, dimmest third: median
    trace r 0.906 on the file, 0.893 on factors (−0.013 ± 0.004, 5 of 5 sims; 8 % of the dim cells lose more than
-   0.05). It comes from Extract, not from the settle. On the three motion arms the same cells gain 0.003–0.004, and
-   over all cells factors are equal (static) or better by 0.002–0.003 (motion).
+   0.05). It comes from Extract, not from the settle. With motion the same cells do not lose (`v3_motion` +0.004 ± 0.002; `size16_motion` +0.003 ± 0.004), and over all cells factors are equal (static) or better by 0.002–0.003 (motion).
 2. **Footprints differ slightly on real recordings, and repeat slightly less well.** Same Discover, the two settles
-   end at cosine 0.992–0.994 of each other (0.9994 on sims). Seed-to-seed repeatability is lower on factors on all
+   end at cosine 0.992–0.994 of each other (0.9994 on a sim in `2026-11-24-settle-factors.md`). Seed-to-seed repeatability is lower on factors on all
    four real recordings, by 0.003–0.004 (the margin was 0.02), with 2–5 % fewer cells shared on three of them. One Samara session
    fails the close-pair gate on one seed. Held-out scores are equal.
 3. **The time gain is all in Extract, and it is smaller than believed.** Quiet machine, workshop recording, two runs
-   each way: the run ends 10 % sooner on factors (380 s against 421 s). Extract takes 40 s instead of 145 s, but
+   each way: the run ends 10 % sooner on factors (380 s against 420 s). Extract takes 40 s instead of 145 s, but
    Discover is 26 % slower (141 s against 112 s) and the Final settle 22 % slower (197 s against 162 s). Peak memory
    is 0.4 GiB higher.
 
@@ -211,8 +209,7 @@ beyond one sim, and the sensor-pattern sims.
 ## 4. Sims
 
 Binary: this branch at `55d66bf2` (identical output to main `eeb4b61c` on the `R` command without
-`--extract-factors`, section 7). All 21 sim pairs had the same Discover (`footprints_settle0.bin` byte-identical).
-Every Extract on factors read 0 raw frames and solved all 16 windows from the factors (none rebuilt).
+`--extract-factors`, section 7). All 16 sim pairs had the same Discover (`footprints_settle0.bin` byte-identical). Every Extract on factors read 0 raw frames. 12 of the 16 sims had all 16 windows solved from the factors; four motion sims had 1 to 5 windows on rebuilt frames.
 
 Δ is `F − R` (footprints) or `FF − RR` (traces): mean of the per-sim differences ± 95 % t-CI, n = 5. "base" is the
 file path's mean.
@@ -286,6 +283,12 @@ Recall −0.0015 ± 0.0020, unmatched share +0.0015 ± 0.0020, light left out 0.
 that excludes 0: excess on a neighbour's core in the dim third, 0.0585 → 0.0617 (+0.0032 ± 0.0013, margin 0.005).
 Nothing beyond noise at the S margins.
 
+### `size6_motion`, one sim (`s5`, `cell_diameter_px` 6; no CI)
+
+Recall 0.914 → 0.913, unmatched share 0.126 → 0.128, light left out 0.182 → 0.188 (+0.006), core error unchanged,
+trace r 0.928 → 0.934 (dim third 0.847 → 0.861), crosstalk +0.005. Same direction as the other motion arms; one sim
+is not a result.
+
 ## 5. Real recordings
 
 Runs on the first 12,000 frames (Samara, 30 fps) and 16,000 (workshop); held-out measures on the frames after, with
@@ -332,6 +335,8 @@ Extract on factors gives visibly different traces (r 0.91 on the sparse sessions
 carry less per-frame noise. The sims say this difference is neutral to good for most cells and a small loss for dim
 cells of a still recording; on real data there is no truth to say which.
 
+**Early frames (post hoc).** Extract on factors solves Discover's frames, which have no flat field before the first map (frame 4,500 on Samara, 3,000 on the workshop recording); Extract on the file applies the final map from frame 0. If that mattered, `FF` and `RR` would agree less before the first map than after. They do not: median r before / after is 0.92 / 0.88 and 0.91–0.92 / 0.91 on the Samara sessions and 0.96 / 0.96 on the workshop recording.
+
 **Which route Extract takes.** A window with a pixel without data under the library is solved on rebuilt frames.
 That was 0 of 20 windows on Samara `14_57_02`, 15 of 20 on `14_30_33`, and every window of the workshop recording
 (27 of 27) and of the Minian demo (4 of 4). So on recordings with registration borders under cells the fast
@@ -362,17 +367,13 @@ agree within 2 % on Discover and within 1 % on the settle all the same. Times fr
   direction of `2026-11-25-factors-settle-attribution.md` (203 s against 181 s). A settle that feels slower with
   `?factors=0` is not what a quiet machine shows. Both settles ran on one look-back worker and fed the whole plan
   (17,984 frames, 7,193 visits each).
-- **Extract: 40 s on factors, 145 s on the file** (3.6 times faster), although every window took the rebuilt route.
+- **Extract: 40 s on factors, 145 s on the file** (3.6 times faster). In `qc_eval` every window of this recording takes the rebuilt route (section 5); the app's export does not say which route its windows took.
 - **Discover: 141 s with the GPU compressor, 112 s without (+26 %).** The earlier gate measured +4–5 % at 600 px.
-  The slow loop did the same work in both (3,790–3,812 against 3,766–3,794 visits, the same drops), so the GPU
-  route costs Discover throughput here, not attention. Why the cost is now five times the earlier figure was not
-  investigated.
+  The slow loop did the same work in both (3,790–3,812 against 3,766–3,794 visits, the same drops), so the GPU route costs Discover throughput here, not attention. The work samples say it is contention, not waiting: the compressor never held Discover back (no window pending, no backlog, 680–770 frames/s), and the trace stage is 99 % busy in both arms, so it is Discover's limit and does more per frame with the route on (the two stages before it fall from 0.57–0.61 busy to 0.47–0.49). Why the cost is five times the earlier figure was not investigated further.
 - **End to end: 380 s against 420 s (−10 %).** After Discover: 238 s against 307 s (−23 %). The 25 Nov gate had
   −34 % and −55 % on an hour of V4, where Extract on the file took 16 minutes; the gain grows with the length of the
   recording, because only Extract scales well.
-- **Memory:** peak renderer RSS 4.2–4.5 GiB against 3.8–4.1 GiB; the GPU process 0.35 against 0.27 GiB. Disk: the
-  factors of this recording take about 1.3 GB of browser storage during the run (55 MB per 1,000 frames; not
-  measured here).
+- **Memory:** peak renderer RSS 4.2–4.5 GiB against 3.8–4.1 GiB; the GPU process 0.35 against 0.27 GiB. Disk: the factors of this recording take 1.45 GB of browser storage (62 MB per 1,000 frames, from the compressor's status).
 - **Does Discover differ between the app's arms?** The default runs ended Discover with 779 and 799 cells, the file
   runs with 766 and 764. Two runs each at Max, which is not repeatable by design, cannot settle that. If it is real,
   the `qc_eval` pairing (identical Discover) leaves it out.
@@ -405,12 +406,12 @@ about as much as the run-to-run spread at Max.
 
 - **200 px recordings** (`wl24`, `wl200`): the SSD was not mounted. This is where the earlier gates failed
   (repeatability, cell counts in the app, Discover's slowdown). The verdict above is for 600 px.
-- **`size6_motion`**: one sim finished before the cut-off; not scored as an arm. **`fpn`** (sensor pattern, the
+- **`size6_motion`**: one sim finished before the cut-off (below, no CI); four were not run. **`fpn`** (sensor pattern, the
   early-frame case): not run.
 - **Agreement with Minian** on the demo and the workshop recording: not scored.
 - **Seeds on real data**: two per recording; each repeatability figure is one number per arm.
 - **The settle pool and paced runs**: every app run was at Max on one look-back worker.
-- **Disk** was taken from the changelog's figure, not measured.
+- **Why Discover's cost of the GPU route rose** from +4–5 % to +26 %: located (the trace stage), not explained.
 - **Long look-back**: a recording's factors serve the settle and Extract only. Nothing here measures look-back on
   factors, because a recording does not use it.
 
