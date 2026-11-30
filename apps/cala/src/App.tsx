@@ -547,6 +547,11 @@ const App: Component = () => {
     const rate = fps > 0 ? fps : run.engine.fps;
     return extractQc(r.traces, r.ids, range, rate, QC_SCOPE_DEFAULT, qcBase, backend);
   }
+  /** Extract's motion backend for its stage-log entry (none: Extract did not correct motion). */
+  const extractMotionBackend = () => {
+    const b = pass2.motionBackend();
+    return b ? { motionBackend: b } : {};
+  };
   // Extract: its store's status, into the stage log.
   createEffect(
     on(
@@ -572,6 +577,7 @@ const App: Component = () => {
             ...(r?.source === 'file'
               ? { source: 'file' as const, sourceReason: r.sourceReason }
               : {}),
+            ...extractMotionBackend(),
           });
           logStage('extract', 'Extract done');
           const result = r;
@@ -594,7 +600,7 @@ const App: Component = () => {
               });
           }
         } else if (st === 'error' || st === 'cancelled') {
-          stageLog.end('extract', st, { frames: pass2.processed() });
+          stageLog.end('extract', st, { frames: pass2.processed(), ...extractMotionBackend() });
           logStage('extract', `Extract ${st === 'error' ? 'stopped by an error' : 'cancelled'}`);
         }
       },

@@ -20,6 +20,8 @@
  * separable Catmull-Rom warp), so differences are float round-off only.
  */
 
+import { errMsg } from './errors.ts';
+
 const WG = 8;
 /** Largest small-sigma kernel (taps) the shader supports. */
 const MAX_TAPS = 33;
@@ -280,6 +282,10 @@ export class GpuMotion {
   private pipes: Record<string, GPUComputePipeline> = {};
   private warpPipes: Record<string, GPUComputePipeline> = {};
   private readonly px: number;
+  /** Set once the device is lost; every later readback is refused. */
+  private lostReason: string | null = null;
+  /** Resolves with a reason when the device is lost (`destroy` keeps the device). */
+  readonly lost: Promise<string>;
 
   private constructor(
     private readonly device: GPUDevice,
@@ -288,6 +294,10 @@ export class GpuMotion {
     private readonly batch: number,
   ) {
     this.px = width * height;
+    this.lost = device.lost.then((info) => {
+      this.lostReason = info.message || 'The GPU device was lost.';
+      return this.lostReason;
+    });
   }
 
   /** `null` when WebGPU is unavailable or the device cannot be created. */
@@ -314,14 +324,58 @@ export class GpuMotion {
   }
 
   /**
-   * Build the pipelines and buffers for the prefilter of the corrector the
-   * params came from. Returns false when the settings are outside what the
-   * shaders support (the caller then stays on the CPU path).
+   * Run `fn` inside a validation and an out-of-memory error scope, both popped
+   * before this returns (so the scopes of overlapping batches never nest).
+   * Resolves with the error's message, or null. WebGPU reports a failed
+   * object or pass only here: the object is invalid, every pass that uses it
+   * does nothing, and a readback of it still resolves (with stale or zero data).
    */
-  setup(params: Float32Array): boolean {
+  private scoped(fn: () => void): Promise<string | null> {
+    const d = this.device;
+    d.pushErrorScope('validation');
+    d.pushErrorScope('out-of-memory');
+    let thrown: string | null = null;
+    try {
+      fn();
+    } catch (e) {
+      thrown = errMsg(e); // e.g. a RangeError for a size the browser refuses outright
+    }
+    const pop = (): Promise<string | null> =>
+      d.popErrorScope().then(
+        (e) => e?.message ?? null,
+        (e: unknown) => errMsg(e),
+      );
+    const oom = pop();
+    const invalid = pop();
+    return Promise.all([oom, invalid]).then(([a, b]) => thrown ?? a ?? b);
+  }
+
+  /** Throws when the scope found an error or the device is lost: the readback is not the result. */
+  private check(err: string | null, what: string): void {
+    const why = err ?? this.lostReason;
+    if (why !== null) throw new Error(`WebGPU motion ${what} failed: ${why}`);
+  }
+
+  /**
+   * Build the pipelines and buffers for the prefilter of the corrector the
+   * params came from. Resolves false when the settings are outside what the
+   * shaders support (the caller then stays on the CPU path); rejects when the
+   * GPU refuses an object (out of memory, a limit, a pipeline that does not
+   * build), with nothing left allocated.
+   */
+  async setup(params: Float32Array): Promise<boolean> {
     const geo = parsePrefilterParams(params);
     if (!geo || geo.sigmaLarge <= 4 || geo.kernel.length > MAX_TAPS) return false;
     this.destroy();
+    const err = await this.scoped(() => this.build(geo));
+    if (err !== null || this.lostReason !== null) {
+      this.destroy();
+      this.check(err, 'setup');
+    }
+    return true;
+  }
+
+  private build(geo: PrefilterGeometry): void {
     this.geo = geo;
     const d = this.device;
     const { extH, extW } = geo;
@@ -472,7 +526,6 @@ export class GpuMotion {
       return { pipeline: pipe, bg, gx: gridX, gy: gridY, uniformOffset: i * UB };
     });
     this.next = 0;
-    return true;
   }
 
   private async takeSlot(): Promise<Slot> {
@@ -487,31 +540,55 @@ export class GpuMotion {
    * `warp`) and the filtered extended regions, back to back, in `out`.
    */
   async prefilter(frames: Float32Array, count: number, out: Float32Array): Promise<{ slot: Slot }> {
-    const geo = this.geo!;
+    const geo = this.geo;
+    if (!geo) throw new Error('WebGPU motion is not set up.');
     const slot = await this.takeSlot();
     const d = this.device;
-    d.queue.writeBuffer(
-      slot.frames,
-      0,
-      frames.buffer as ArrayBuffer,
-      frames.byteOffset,
-      count * this.px * f32Bytes,
-    );
-    const enc = d.createCommandEncoder();
-    const pass = enc.beginComputePass();
-    for (const p of this.passes) {
-      pass.setPipeline(p.pipeline);
-      pass.setBindGroup(0, p.bg === 'first' ? slot.bgFirst : p.bg === 'last' ? slot.bgLast : p.bg);
-      pass.dispatchWorkgroups(p.gx, p.gy, count);
-    }
-    pass.end();
     const bytes = count * geo.extH * geo.extW * f32Bytes;
-    enc.copyBufferToBuffer(slot.filt, 0, slot.stageFilt, 0, bytes);
-    d.queue.submit([enc.finish()]);
-    await slot.stageFilt.mapAsync(GPUMapMode.READ, 0, bytes);
-    out.set(new Float32Array(slot.stageFilt.getMappedRange(0, bytes)));
-    slot.stageFilt.unmap();
+    const err = this.scoped(() => {
+      d.queue.writeBuffer(
+        slot.frames,
+        0,
+        frames.buffer as ArrayBuffer,
+        frames.byteOffset,
+        count * this.px * f32Bytes,
+      );
+      const enc = d.createCommandEncoder();
+      const pass = enc.beginComputePass();
+      for (const p of this.passes) {
+        pass.setPipeline(p.pipeline);
+        pass.setBindGroup(
+          0,
+          p.bg === 'first' ? slot.bgFirst : p.bg === 'last' ? slot.bgLast : p.bg,
+        );
+        pass.dispatchWorkgroups(p.gx, p.gy, count);
+      }
+      pass.end();
+      enc.copyBufferToBuffer(slot.filt, 0, slot.stageFilt, 0, bytes);
+      d.queue.submit([enc.finish()]);
+    });
+    await this.readback(slot.stageFilt, bytes, err, 'prefilter', out);
     return { slot };
+  }
+
+  /**
+   * Map `stage`, and copy its first `bytes` into `out` only when `err` is null
+   * and the device is not lost; else reject with `out` untouched.
+   */
+  private async readback(
+    stage: GPUBuffer,
+    bytes: number,
+    err: Promise<string | null>,
+    what: string,
+    out: Float32Array,
+  ): Promise<void> {
+    const [, e] = await Promise.all([stage.mapAsync(GPUMapMode.READ, 0, bytes), err]);
+    try {
+      this.check(e, what);
+      out.set(new Float32Array(stage.getMappedRange(0, bytes)));
+    } finally {
+      stage.unmap();
+    }
   }
 
   /**
@@ -528,19 +605,21 @@ export class GpuMotion {
     out: Float32Array,
   ): Promise<{ done: Promise<void> }> {
     const slot = await this.takeSlot();
-    this.device.queue.writeBuffer(
-      slot.frames,
-      0,
-      frames.buffer as ArrayBuffer,
-      frames.byteOffset,
-      count * this.px * f32Bytes,
-    );
-    return { done: this.warp(slot, dy, dx, count, out) };
+    const upload = () =>
+      this.device.queue.writeBuffer(
+        slot.frames,
+        0,
+        frames.buffer as ArrayBuffer,
+        frames.byteOffset,
+        count * this.px * f32Bytes,
+      );
+    return { done: this.warpSlot(slot, dy, dx, count, out, upload) };
   }
 
   /**
    * Warp the frames still resident in `slot` by the rigid shifts and read the
    * corrected frames into `out`. The slot is busy until the readback is done.
+   * Rejects, with `out` untouched, on a GPU error or a lost device.
    */
   warp(
     slot: Slot,
@@ -548,6 +627,18 @@ export class GpuMotion {
     dx: Float32Array,
     count: number,
     out: Float32Array,
+  ): Promise<void> {
+    return this.warpSlot(slot, dy, dx, count, out, () => {});
+  }
+
+  /** `warp`, with `upload` run first inside the same error scope. */
+  private warpSlot(
+    slot: Slot,
+    dy: Float32Array,
+    dx: Float32Array,
+    count: number,
+    out: Float32Array,
+    upload: () => void,
   ): Promise<void> {
     const d = this.device;
     const fpData = new Float32Array(count * 12);
@@ -558,24 +649,23 @@ export class GpuMotion {
       const wx = cubicWeights(Math.fround(Math.fround(-dx[i]) - bx));
       fpData.set([by, bx, 0, 0, ...wy, ...wx], i * 12);
     }
-    d.queue.writeBuffer(slot.fp, 0, fpData);
-    const enc = d.createCommandEncoder();
-    const pass = enc.beginComputePass();
-    pass.setPipeline(this.warpPipes.vertical);
-    pass.setBindGroup(0, slot.bgV);
-    pass.dispatchWorkgroups(Math.ceil(this.width / WG), Math.ceil(this.height / WG), count);
-    pass.setPipeline(this.warpPipes.horizontal);
-    pass.setBindGroup(0, slot.bgH);
-    pass.dispatchWorkgroups(Math.ceil(this.width / WG), Math.ceil(this.height / WG), count);
-    pass.end();
     const bytes = count * this.px * f32Bytes;
-    enc.copyBufferToBuffer(slot.out, 0, slot.stageOut, 0, bytes);
-    d.queue.submit([enc.finish()]);
-    const done = (async () => {
-      await slot.stageOut.mapAsync(GPUMapMode.READ, 0, bytes);
-      out.set(new Float32Array(slot.stageOut.getMappedRange(0, bytes)));
-      slot.stageOut.unmap();
-    })();
+    const err = this.scoped(() => {
+      upload();
+      d.queue.writeBuffer(slot.fp, 0, fpData);
+      const enc = d.createCommandEncoder();
+      const pass = enc.beginComputePass();
+      pass.setPipeline(this.warpPipes.vertical);
+      pass.setBindGroup(0, slot.bgV);
+      pass.dispatchWorkgroups(Math.ceil(this.width / WG), Math.ceil(this.height / WG), count);
+      pass.setPipeline(this.warpPipes.horizontal);
+      pass.setBindGroup(0, slot.bgH);
+      pass.dispatchWorkgroups(Math.ceil(this.width / WG), Math.ceil(this.height / WG), count);
+      pass.end();
+      enc.copyBufferToBuffer(slot.out, 0, slot.stageOut, 0, bytes);
+      d.queue.submit([enc.finish()]);
+    });
+    const done = this.readback(slot.stageOut, bytes, err, 'warp', out);
     slot.busy = done.catch(() => {});
     return done;
   }
