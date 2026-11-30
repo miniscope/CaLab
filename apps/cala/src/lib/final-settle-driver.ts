@@ -1095,6 +1095,8 @@ export class FinalSettleDriver {
   }
 
   private finishFinalSettle(): void {
+    // (A Stop inside a window leaves its sweep on; nothing after the settle is held back by it.)
+    this.r.loop?.sweepEnd();
     const d = this.state;
     if (d) this.r.settleStatus = this.r.settleView(d, true);
     if (d?.win) this.r.loop?.holdLibrary(0);
