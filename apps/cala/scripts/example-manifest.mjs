@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /**
  * Prepare the hosted example recording: write `manifest.json` (and a
- * `metaData.json` when `--fps` is given) into an output folder, and print the
- * AVIs to upload beside them. The raw folder is only read.
+ * `metaData.json` when `--fps` or `--device-type` is given) into an output
+ * folder, and print the AVIs to upload beside them. The raw folder is only read.
  *
  *   node apps/cala/scripts/example-manifest.mjs <raw-folder> <out-folder>
- *     [--files N] [--fps HZ] [--name NAME]
+ *     [--files N] [--fps HZ] [--device-type TYPE] [--name NAME]
  *
  * `--files N` lists the first N numbered AVIs (`0.avi` ..), the whole series
- * by default; `--fps HZ` writes a `metaData.json` with that frame rate, for a
+ * by default; `--fps HZ` and `--device-type TYPE` (e.g. `Miniscope_V4_BNO`)
+ * write a `metaData.json` with that `frameRate` and `deviceType`, for a
  * recording without one; `--name` is the folder name the example opens under
  * (default: the raw folder's name). Upload the printed AVIs and the files in
  * `<out-folder>` to one directory of the host; that directory's URL is
@@ -27,10 +28,11 @@ const opt = (key) => {
 };
 const fileCount = opt('--files');
 const fps = opt('--fps');
+const deviceType = opt('--device-type');
 const nameOpt = opt('--name');
 if (args.length !== 2) {
   console.error(
-    'usage: example-manifest.mjs <raw-folder> <out-folder> [--files N] [--fps HZ] [--name NAME]',
+    'usage: example-manifest.mjs <raw-folder> <out-folder> [--files N] [--fps HZ] [--device-type TYPE] [--name NAME]',
   );
   process.exit(2);
 }
@@ -49,13 +51,13 @@ const chosen = fileCount === undefined ? avis : avis.slice(0, Number(fileCount))
 
 mkdirSync(outDir, { recursive: true });
 const files = [];
-if (fps !== undefined) {
-  const hz = Number(fps);
-  if (!(hz > 0)) {
+if (fps !== undefined || deviceType !== undefined) {
+  const hz = fps === undefined ? undefined : Number(fps);
+  if (hz !== undefined && !(hz > 0)) {
     console.error(`bad --fps ${fps}`);
     process.exit(2);
   }
-  const meta = `${JSON.stringify({ frameRate: hz }, null, 2)}\n`;
+  const meta = `${JSON.stringify({ frameRate: hz, deviceType }, null, 2)}\n`;
   writeFileSync(join(outDir, 'metaData.json'), meta);
   files.push({ path: 'metaData.json', size: Buffer.byteLength(meta) });
 }

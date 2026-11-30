@@ -92,11 +92,11 @@ OPTIONS`, `Access-Control-Allow-Headers: Range`. Any static bucket or server
 - Prepare a folder from a recording (the raw folder is only read):
 
   ```sh
-  node apps/cala/scripts/example-manifest.mjs <raw-folder> <out-folder> --files 6 --fps 20 --name UCLA_V4_CA1_example
+  node apps/cala/scripts/example-manifest.mjs <raw-folder> <out-folder> --fps 20 --device-type Miniscope_V4_BNO --name UCLA_V4_CA1_example
   ```
 
-  `--files N` takes the first N numbered AVIs (all by default); `--fps` writes
-  the `metaData.json`. Upload the printed AVIs and `<out-folder>`'s files into
+  `--files N` takes the first N numbered AVIs (all by default); `--fps` and
+  `--device-type` write the `metaData.json`. Upload the printed AVIs and `<out-folder>`'s files into
   one directory of the host.
 
 - Try it locally: serve the raw folder and the prepared files together
