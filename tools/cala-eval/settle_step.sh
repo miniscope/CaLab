@@ -1,6 +1,6 @@
 #!/bin/bash
 # The Final settle in window-sized steps: settle batch x observe mode, one Discover per recording and seed
-# (plan and rule: results/2026-11-29-settle-step.md).
+# (plan and rule: results/2026-11-30-settle-step.md).
 #
 #   settle_step.sh run QC_EVAL sim|real RECORDING OUT SEED FRAMES ROT [FLAGS...]
 #       One Discover, compressed to factors (`--factors-out`, offset grids), then one `--branch-after drain` child
@@ -33,7 +33,7 @@ arm_flags() {
   esac
 }
 
-ALL="b16-full b64-full b256-full b600-full b16-frozen b64-frozen b256-frozen b600-frozen b16-stats b64-stats b256-stats b600-stats"
+ALL="b16-full b600-full b600-frozen b600-stats"
 
 case ${1:-} in
 run)
@@ -73,7 +73,7 @@ hold)
     --no-signed "$@" > "$RUN/hold/run.log" 2>&1
   ;;
 *)
-  sed -n 2,14p "$0"
+  sed -n 2,13p "$0"
   exit 2
   ;;
 esac

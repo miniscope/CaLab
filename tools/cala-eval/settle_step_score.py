@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Score the runs of `settle_step.sh` (results/2026-11-29-settle-step.md): every arm against `b16-full`.
+"""Score the runs of `settle_step.sh` (results/2026-11-30-settle-step.md): every arm against `b16-full`.
 
     settle_step_score.py sims RUN_ROOT SIM_ROOT FAMILY [FAMILY ...] [--seeds 5-9] [--base b16-full]
     settle_step_score.py real RUN_ROOT REC [REC ...] --cut 12000 [--diam 10] [--base b16-full]
@@ -33,7 +33,8 @@ import demix_metrics as M
 import factors_default_score as F
 import settle_size as S
 
-ARMS = [f"b{b}-{m}" for m in ("full", "frozen", "stats") for b in (16, 64, 256, 600)]
+# The scored arms (the rule as amended before scoring: results/2026-11-30-settle-step.md).
+ARMS = ["b16-full", "b600-full", "b600-frozen", "b600-stats"]
 # (key, label, margin, sign): sign +1 when larger is better.
 GATES = [
     ("recall", "S1 recall", 0.01, +1),
@@ -200,8 +201,9 @@ def cmd_cost(a) -> int:
                 continue
             fr, wall, fps, vis, ref, pub, work = m.groups()
             fr = int(fr)
+            label = f"{run.parent.name}/{run.name}" if run.parent.parent.name == "real" else run.name
             print(
-                f"| {run.name} | {arm} | {fr} | {float(wall):.1f} | {fps} | {int(vis) / fr:.3f} | {int(ref) / fr:.3f} | "
+                f"| {label} | {arm} | {fr} | {float(wall):.1f} | {fps} | {int(vis) / fr:.3f} | {int(ref) / fr:.3f} | "
                 f"{pub} | {float(work) / fr:.3e} | {src.group(1) if src else '-'} |"
             )
     return 0
