@@ -8,8 +8,13 @@
  *
  * Small reads (AVI headers, idx1, sidecars) fetch at least `minFetchBytes`
  * from their start and keep the block for the reads that follow; large reads
- * that continue where the last one ended start reading the next range of the
- * same length ahead. Both live in one cache bounded by `cacheBytes`.
+ * that continue where the last one ended keep the next ranges of the same
+ * length in flight, up to `readAheadBytes` ahead, so a host with a long time to
+ * first byte still streams. Both live in one cache bounded by `cacheBytes`.
+ *
+ * When the URL redirects (Hugging Face sends each request to a signed CDN
+ * address), later requests go to the address it redirected to; when that fails
+ * (signed addresses expire), the request is sent to the URL again.
  */
 import { errMsg } from './errors.ts';
 
@@ -17,6 +22,8 @@ import { errMsg } from './errors.ts';
 export const MIN_FETCH_BYTES = 1 << 20;
 /** Bytes of fetched blocks and read-aheads kept per file. */
 export const RANGE_CACHE_BYTES = 64 << 20;
+/** How far sequential reading is read ahead, bytes (at most half the cache). */
+export const READ_AHEAD_BYTES = 32 << 20;
 /** Retries of a request that failed on the network or with a 5xx. */
 export const RANGE_RETRIES = 2;
 /** Delay before the first retry, ms; it doubles for each further one. */
@@ -26,6 +33,7 @@ export interface RangeReaderOptions {
   fetch?: typeof fetch;
   minFetchBytes?: number;
   cacheBytes?: number;
+  readAheadBytes?: number;
   retries?: number;
   retryDelayMs?: number;
   /** Waits between retries (tests pass one that resolves at once). */
@@ -50,6 +58,7 @@ export class RangeReader {
   private readonly fetchFn: typeof fetch;
   private readonly minFetch: number;
   private readonly cacheBytes: number;
+  private readonly readAhead: number;
   private readonly retries: number;
   private readonly retryDelayMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -58,15 +67,19 @@ export class RangeReader {
   private cached = 0;
   /** End of the last read, to spot sequential reading. */
   private lastEnd = -1;
+  /** Where requests go: `url`, or the address its last redirect led to. */
+  private target: string;
 
   constructor(url: string, size: number, name: string, options: RangeReaderOptions = {}) {
     if (!Number.isInteger(size) || size < 0) throw new RangeError(`${name}: bad size ${size}.`);
     this.url = url;
+    this.target = url;
     this.size = size;
     this.name = name;
     this.fetchFn = options.fetch ?? ((input, init) => fetch(input, init));
     this.minFetch = options.minFetchBytes ?? MIN_FETCH_BYTES;
     this.cacheBytes = options.cacheBytes ?? RANGE_CACHE_BYTES;
+    this.readAhead = Math.min(options.readAheadBytes ?? READ_AHEAD_BYTES, this.cacheBytes / 2);
     this.retries = options.retries ?? RANGE_RETRIES;
     this.retryDelayMs = options.retryDelayMs ?? RANGE_RETRY_DELAY_MS;
     this.sleep = options.sleep ?? defaultSleep;
@@ -89,7 +102,11 @@ export class RangeReader {
     const sequential = start === this.lastEnd;
     this.lastEnd = end;
     if (sequential && len >= this.minFetch) {
-      this.prefetch(end, Math.min(this.size, end + len));
+      // At least the next range, then as many as fit in the read-ahead window.
+      const window = Math.max(len, this.readAhead);
+      for (let at = end; at < this.size && at + len - end <= window; at += len) {
+        this.prefetch(at, Math.min(this.size, at + len));
+      }
     }
 
     const hit = this.find(start, end);
@@ -178,52 +195,60 @@ export class RangeReader {
     return out;
   }
 
-  /** One `Range` request for [start, end), retried on network errors and 5xx. */
+  /**
+   * One `Range` request for [start, end), retried on network errors and 5xx.
+   * A failure at a remembered redirect address is first retried at `url`.
+   */
   private async fetchOnce(start: number, end: number): Promise<Uint8Array> {
     const range = `bytes ${start}..${end}`;
-    for (let attempt = 0; ; attempt++) {
-      const retry = attempt < this.retries;
-      let res: Response;
+    let attempt = 0;
+    let askedUrlAgain = false;
+    for (;;) {
+      const target = this.target;
+      let res: Response | null = null;
+      let failure: unknown = null;
       try {
-        res = await this.fetchFn(this.url, { headers: { Range: `bytes=${start}-${end - 1}` } });
+        res = await this.fetchFn(target, { headers: { Range: `bytes=${start}-${end - 1}` } });
       } catch (err) {
-        if (retry) {
-          await this.sleep(this.retryDelayMs * 2 ** attempt);
-          continue;
-        }
-        throw new Error(`${this.name}: network error reading ${range}: ${errMsg(err)}`, {
-          cause: err,
-        });
+        failure = err;
       }
-      if (res.status === 206 || (res.status === 200 && start === 0 && end === this.size)) {
+      if (res && (res.status === 206 || (res.status === 200 && start === 0 && end === this.size))) {
         try {
-          return new Uint8Array(await res.arrayBuffer());
+          const body = new Uint8Array(await res.arrayBuffer());
+          if (res.redirected && res.url) this.target = res.url;
+          return body;
         } catch (err) {
-          if (retry) {
-            await this.sleep(this.retryDelayMs * 2 ** attempt);
-            continue;
-          }
-          throw new Error(`${this.name}: network error reading ${range}: ${errMsg(err)}`, {
-            cause: err,
-          });
+          failure = err;
         }
+      } else if (res) {
+        void res.body?.cancel().catch(() => {});
       }
-      void res.body?.cancel().catch(() => {});
-      if (res.status === 200) {
-        throw new Error(
-          `${this.name}: the host ignored the Range request (HTTP 200); it must serve byte ranges.`,
-        );
-      }
-      if (res.status === 416) {
-        throw new Error(
-          `${this.name}: ${range} are past the end of the hosted file (HTTP 416); the hosted copy does not match its listed size.`,
-        );
-      }
-      if (res.status >= 500 && retry) {
-        await this.sleep(this.retryDelayMs * 2 ** attempt);
+      if (target !== this.url && !askedUrlAgain) {
+        askedUrlAgain = true;
+        if (this.target === target) this.target = this.url;
         continue;
       }
-      throw new Error(`${this.name}: HTTP ${res.status} reading ${range}.`);
+      if (res && failure === null) {
+        if (res.status === 200) {
+          throw new Error(
+            `${this.name}: the host ignored the Range request (HTTP 200); it must serve byte ranges.`,
+          );
+        }
+        if (res.status === 416) {
+          throw new Error(
+            `${this.name}: ${range} are past the end of the hosted file (HTTP 416); the hosted copy does not match its listed size.`,
+          );
+        }
+        if (res.status < 500 || attempt >= this.retries) {
+          throw new Error(`${this.name}: HTTP ${res.status} reading ${range}.`);
+        }
+      } else if (attempt >= this.retries) {
+        throw new Error(`${this.name}: network error reading ${range}: ${errMsg(failure)}`, {
+          cause: failure,
+        });
+      }
+      await this.sleep(this.retryDelayMs * 2 ** attempt);
+      attempt++;
     }
   }
 }

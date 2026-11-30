@@ -41,7 +41,7 @@ describe('RangeReader', () => {
   });
 
   it('reads the next range ahead when reading sequentially', async () => {
-    const { data, host, reader } = setup();
+    const { data, host, reader } = setup({ readAheadBytes: 1500 });
     await reader.read(0, 1500);
     await reader.read(1500, 3000); // sequential: also starts 3000..4500
     expect(await reader.read(3000, 4500)).toEqual(data.slice(3000, 4500));
@@ -51,6 +51,51 @@ describe('RangeReader', () => {
       'bytes=1500-2999',
       'bytes=4500-5999',
     ]);
+  });
+
+  it('keeps the read-ahead window of ranges in flight', async () => {
+    const { host, reader } = setup({ readAheadBytes: 3000 });
+    await reader.read(0, 1000);
+    await reader.read(1000, 2000); // sequential: starts 2000..3000, 3000..4000, 4000..5000
+    await reader.read(2000, 3000); // served ahead; starts 5000..6000
+    expect(host.requests.map((r) => r.range)).toEqual([
+      'bytes=0-999',
+      'bytes=2000-2999',
+      'bytes=3000-3999',
+      'bytes=4000-4999',
+      'bytes=1000-1999',
+      'bytes=5000-5999',
+    ]);
+  });
+
+  it('sends later requests to the address the URL redirected to', async () => {
+    const cdn = 'https://cdn.test/signed/0.avi?sig=1';
+    const data = pattern(SIZE);
+    const host = fakeHost({ [cdn]: data }, { [URL_A]: cdn });
+    const reader = new RangeReader(URL_A, SIZE, '0.avi', {
+      fetch: host.fetch,
+      minFetchBytes: 1000,
+    });
+    expect(await reader.read(0, 2000)).toEqual(data.slice(0, 2000));
+    expect(await reader.read(5000, 7000)).toEqual(data.slice(5000, 7000));
+    expect(host.requests.map((r) => r.url)).toEqual([URL_A, cdn]);
+  });
+
+  it('asks the URL again when the redirect address fails', async () => {
+    const cdn = 'https://cdn.test/signed/0.avi?sig=1';
+    const data = pattern(SIZE);
+    const host = fakeHost({ [cdn]: data }, { [URL_A]: cdn });
+    const waits: number[] = [];
+    const reader = new RangeReader(URL_A, SIZE, '0.avi', {
+      fetch: host.fetch,
+      minFetchBytes: 1000,
+      sleep: async (ms) => void waits.push(ms),
+    });
+    await reader.read(0, 2000);
+    host.faults.push({ kind: 'status', status: 403 }); // the signed address expired
+    expect(await reader.read(5000, 7000)).toEqual(data.slice(5000, 7000));
+    expect(host.requests.map((r) => r.url)).toEqual([URL_A, cdn, URL_A]);
+    expect(waits).toEqual([]);
   });
 
   it('completes a short read with further requests', async () => {
