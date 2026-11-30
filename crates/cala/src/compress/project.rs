@@ -471,10 +471,34 @@ impl FactorExtractor {
 /// rebuilt frames instead. A window of another frame size counts as such a
 /// window (the projector refuses it anyway).
 pub fn never_valid_under(lib: &Library, wf: &WindowFactors) -> bool {
-    if lib.dims() != wf.dims {
-        return true;
+    lib.dims() != wf.dims || !never_valid_reads(lib, &wf.never_valid()).is_empty()
+}
+
+/// The functionals of a library that read a pixel marked in a mask
+/// ([`never_valid_reads`]); cells by slot, ascending.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NeverValidReads {
+    /// Cells whose support holds a marked pixel.
+    pub cores: Vec<usize>,
+    /// Cells whose moat holds a block with a marked pixel of the field of view.
+    pub moats: Vec<usize>,
+    /// Cells whose background ring holds a marked pixel.
+    pub rings: Vec<usize>,
+    /// A basis map is non-zero on a marked pixel.
+    pub basis: bool,
+}
+
+impl NeverValidReads {
+    /// No functional reads a marked pixel.
+    pub fn is_empty(&self) -> bool {
+        self.cores.is_empty() && self.moats.is_empty() && self.rings.is_empty() && !self.basis
     }
-    let never = wf.never_valid();
+}
+
+/// Which of `lib`'s functionals read a pixel with `never[q]` set (`never`
+/// has one entry per frame pixel).
+pub fn never_valid_reads(lib: &Library, never: &[bool]) -> NeverValidReads {
+    let mut out = NeverValidReads::default();
     let pix: Vec<u32> = never
         .iter()
         .enumerate()
@@ -482,12 +506,12 @@ pub fn never_valid_under(lib: &Library, wf: &WindowFactors) -> bool {
         .map(|(q, _)| q as u32)
         .collect();
     if pix.is_empty() {
-        return false;
+        return out;
     }
     let n = lib.len();
-    if (0..n).any(|i| lib.core_col(i).0.iter().any(|&q| never[q as usize])) {
-        return true;
-    }
+    out.cores = (0..n)
+        .filter(|&i| lib.core_col(i).0.iter().any(|&q| never[q as usize]))
+        .collect();
     if lib.grid_len() > 0 {
         let fov = lib.fov();
         let mut hit = vec![false; lib.grid_len()];
@@ -496,18 +520,33 @@ pub fn never_valid_under(lib: &Library, wf: &WindowFactors) -> bool {
                 hit[lib.block_of(q)] = true;
             }
         }
-        if (0..n).any(|i| lib.lowpass(i).0.iter().any(|&b| hit[b as usize])) {
-            return true;
-        }
+        out.moats = (0..n)
+            .filter(|&i| lib.lowpass(i).0.iter().any(|&b| hit[b as usize]))
+            .collect();
     }
-    let n_px = wf.dims.pixels();
+    let n_px = never.len();
     match &lib.bg {
-        BgTerms::Basis { k, maps, .. } => pix
-            .iter()
-            .any(|&q| (0..*k).any(|a| maps[a * n_px + q as usize] != 0.0)),
-        BgTerms::Ring { ring_pix, .. } => ring_pix.iter().any(|&q| never[q as usize]),
-        BgTerms::None => false,
+        BgTerms::Basis { k, maps, .. } => {
+            out.basis = pix
+                .iter()
+                .any(|&q| (0..*k).any(|a| maps[a * n_px + q as usize] != 0.0));
+        }
+        BgTerms::Ring {
+            ring_start,
+            ring_pix,
+            ..
+        } => {
+            out.rings = (0..n)
+                .filter(|&i| {
+                    ring_pix[ring_start[i]..ring_start[i + 1]]
+                        .iter()
+                        .any(|&q| never[q as usize])
+                })
+                .collect();
+        }
+        BgTerms::None => {}
     }
+    out
 }
 
 /// Fixtures shared with the window-moment tests (`discover::moments_tests`).
@@ -1234,5 +1273,113 @@ pub(crate) mod tests {
             .unwrap();
         let mut b = FactorExtractor::new(lib, SolverConfig::default()).unwrap();
         assert_eq!(solve(&mut a), solve(&mut b));
+    }
+
+    #[test]
+    fn a_cropped_library_reads_no_pixel_outside_the_crop() {
+        // Everything right of x = 84 cropped: cell 4 (centre x 80, radius 6)
+        // loses part of its support, and rings and moats reach there.
+        let keep: Vec<u8> = (0..W * H).map(|q| u8::from(q % W < 84)).collect();
+        let out: Vec<bool> = keep.iter().map(|&k| k == 0).collect();
+        for model in [models()[0].clone(), models()[2].clone()] {
+            let lib = library(model, 5);
+            assert!(!never_valid_reads(&lib, &out).cores.is_empty());
+            let crop = lib.cropped(&keep).unwrap();
+            assert_eq!(crop.ids(), lib.ids());
+            assert!(never_valid_reads(&crop, &out).is_empty());
+            // Cells away from the crop keep their columns.
+            assert_eq!(crop.core_col(0), lib.core_col(0));
+            assert_eq!(crop.lowpass(0), lib.lowpass(0));
+            assert!(crop.core_col(4).0.len() < lib.core_col(4).0.len());
+            // Cropping nothing changes no functional.
+            let same = lib.cropped(&vec![1; W * H]).unwrap();
+            for i in 0..lib.len() {
+                assert_eq!(same.core_col(i), lib.core_col(i));
+                assert_eq!(same.lowpass(i), lib.lowpass(i));
+            }
+            assert_ne!(same.version(), lib.version());
+        }
+        assert!(library(models()[0].clone(), 5).cropped(&[1; 4]).is_err());
+    }
+
+    #[test]
+    fn a_cropped_library_solves_by_projection_what_it_solves_on_rebuilt_frames() {
+        // The trigger seen on recordings: a pixel without data in the window
+        // in a moat block of the field of view, in no support.
+        let frames = 60;
+        for model in [models()[0].clone(), models()[2].clone()] {
+            let lib = Arc::new(library(model, 5));
+            let support: std::collections::HashSet<u32> = (0..lib.len())
+                .flat_map(|i| lib.core_col(i).0.to_vec())
+                .collect();
+            let moat: std::collections::HashSet<u32> = (0..lib.len())
+                .flat_map(|i| lib.lowpass(i).0.to_vec())
+                .collect();
+            let q = (0..W * H)
+                .find(|&q| {
+                    !support.contains(&(q as u32))
+                        && moat.contains(&(lib.block_of(q as u32) as u32))
+                })
+                .expect("a moat pixel off every support");
+            let wf = window(Tiling::Offset, frames, Some((q, frames)));
+            assert!(never_valid_under(&lib, &wf));
+            let keep: Vec<u8> = (0..W * H).map(|p| u8::from(p != q)).collect();
+            let crop = Arc::new(lib.cropped(&keep).unwrap());
+            assert!(!never_valid_under(&crop, &wf));
+            // By projection and on rebuilt frames the cropped library gives
+            // the same traces: it reads nothing at the pixel, whether the
+            // rebuilt frame holds a value there or none (a missing pixel
+            // costs the frame engine extra sweeps, not other traces).
+            let gap = compare_arms(&wf, &crop, true, None);
+            assert_arms_agree("cropped", &gap, None);
+            let gap = compare_arms(&wf, &crop, true, Some((q, frames)));
+            assert!(gap.worst.iter().all(|&w| w <= ARM_TOL), "{:?}", gap.worst);
+            // And close to the uncropped library on rebuilt frames, which
+            // fills the pixel from its model: one pixel of a moat block.
+            let mut full = TraceEngine::new(lib.clone(), tight()).unwrap();
+            let mut ex = FactorExtractor::new(crop.clone(), tight()).unwrap();
+            let proj = WindowProjector::new(&crop, &wf).unwrap();
+            let mut by_proj = Vec::new();
+            ex.solve(&wf, &proj, 0, frames, |t| by_proj.push(t.traces.clone()))
+                .unwrap();
+            let (mut frame, mut out) = (vec![0.0f32; W * H], FrameTraces::default());
+            let mut worst = 0.0f32;
+            let peak = by_proj.iter().flatten().fold(0.0f32, |m, v| m.max(v.abs()));
+            for (t, c) in by_proj.iter().enumerate() {
+                wf.reconstruct(t, &mut frame);
+                frame[q] = f32::NAN;
+                full.process_into(&frame, &mut out).unwrap();
+                for (a, b) in out.traces.iter().zip(c) {
+                    worst = worst.max((a - b).abs() / peak);
+                }
+            }
+            assert!(
+                worst < 0.01,
+                "cropped vs filled: {worst:e} of the largest trace"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cell_cropped_out_entirely_keeps_its_moat_and_a_finite_trace() {
+        let frames = 40;
+        let lib = library(models()[2].clone(), 5);
+        // Cell 4 (centre (50, 80), radius 6): every support pixel out.
+        let keep: Vec<u8> = (0..W * H).map(|p| u8::from(p % W < 73)).collect();
+        assert!(lib.core_col(4).0.iter().all(|&q| keep[q as usize] == 0));
+        let crop = Arc::new(lib.cropped(&keep).unwrap());
+        assert!(crop.core_col(4).0.is_empty());
+        assert_eq!(crop.lowpass(4).0, lib.lowpass(4).0);
+        let wf = window(Tiling::Offset, frames, None);
+        let proj = WindowProjector::new(&crop, &wf).unwrap();
+        let mut x = FactorExtractor::new(crop, SolverConfig::default()).unwrap();
+        let mut traces = Vec::new();
+        x.solve(&wf, &proj, 0, frames, |t| {
+            traces.extend_from_slice(&t.traces);
+            assert!(t.background.iter().all(|v| v.is_finite()));
+        })
+        .unwrap();
+        assert_eq!(traces.len(), 5 * frames);
+        assert!(traces.iter().all(|v| v.is_finite()), "{traces:?}");
     }
 }
