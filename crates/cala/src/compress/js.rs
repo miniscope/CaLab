@@ -548,6 +548,8 @@ pub struct JsFactorExtractor {
     never: bool,
     /// The signed traces of the last solve (empty unless `setSigned(true)`).
     signed: Vec<f32>,
+    /// The background coefficients of the last solve, frame after frame.
+    background: Vec<f32>,
 }
 
 #[wasm_bindgen(js_class = FactorExtractor)]
@@ -568,6 +570,7 @@ impl JsFactorExtractor {
             window: None,
             never: false,
             signed: Vec::new(),
+            background: Vec::new(),
         })
     }
 
@@ -642,11 +645,14 @@ impl JsFactorExtractor {
         };
         let mut out = Vec::with_capacity(len);
         let signed = &mut self.signed;
+        let background = &mut self.background;
         signed.clear();
+        background.clear();
         self.inner
             .solve(wf, proj, t0 as usize, count as usize, |tr| {
                 out.extend_from_slice(&tr.traces);
                 signed.extend_from_slice(&tr.signed);
+                background.extend_from_slice(&tr.background);
             })
             .map_err(|e| js_err("FactorExtractor.solve", e))?;
         Ok(out)
@@ -668,6 +674,7 @@ impl JsFactorExtractor {
         };
         let mut out = Vec::with_capacity((count as usize).saturating_mul(self.ids.len()));
         self.signed.clear();
+        self.background.clear();
         let mut tr = FrameTraces::default();
         for frame in frames[..n].chunks(px) {
             self.inner
@@ -676,6 +683,7 @@ impl JsFactorExtractor {
                 .map_err(|e| js_err("FactorExtractor.solveFrames", e))?;
             out.extend_from_slice(&tr.traces);
             self.signed.extend_from_slice(&tr.signed);
+            self.background.extend_from_slice(&tr.background);
         }
         Ok(out)
     }
@@ -685,6 +693,15 @@ impl JsFactorExtractor {
     #[wasm_bindgen(js_name = lastSigned)]
     pub fn last_signed(&self) -> Vec<f32> {
         self.signed.clone()
+    }
+
+    /// The background coefficients of the last `solve` or `solveFrames`,
+    /// frame after frame: `count x` the library's background length (one
+    /// local level per cell under the ring model, in slot order), as
+    /// `TraceEngine.lastBackground` lays them out.
+    #[wasm_bindgen(js_name = lastBackground)]
+    pub fn last_background(&self) -> Vec<f32> {
+        self.background.clone()
     }
 }
 

@@ -47,6 +47,9 @@
  *   once Discover has settled (`scripts/detlog-diff.mjs` names where two runs first differ).
  *   Every run prints the page URL it opened and fails when `--pacefps`, `visits=` or `--lbpool`
  *   did not take effect (`FLAGS_CHECK`).
+ *   `--settle-engine frame|window` (with `--single`): loads a config file setting
+ *   `settle.on_factors.engine` on the setup page before Run, and fails unless the Final settle
+ *   reports that engine.
  *   `--headed` runs system Chrome with a real GPU (headless SwiftShader hides memory behaviour).
  *   `--profile-slow d20:10,s5:10` (measurement): CPU profiles of the slow worker, each
  *   `d<start>:<len>` seconds after Discover started or `s<start>:<len>` seconds after its last
@@ -117,6 +120,10 @@ const csQuery0 = csettle
 // `--smooth 0`: smooth playback off (the comparison run).
 const smoothOpt = opt('--smooth', '');
 const lbPool = opt('--lbpool', '');
+// `--settle-engine frame|window`: the Final settle's engine on factors, set by a config file.
+const settleEngine = opt('--settle-engine', '');
+if (settleEngine && !['frame', 'window'].includes(settleEngine))
+  throw new Error(`--settle-engine ${settleEngine}: frame or window`);
 // `--detlog`: the slow worker's determinism log (`?debug&detlog`), saved as `<tag>-detlog.json`
 // once Discover has settled; `scripts/detlog-diff.mjs` compares two of them.
 const detlog = args.includes('--detlog');
@@ -623,6 +630,21 @@ await page.evaluate((withRelease) => {
 }, Boolean(paceFps));
 const single = args.includes('--single');
 await page.setInputFiles('[data-testid=folder-input]', data);
+if (single && settleEngine) {
+  // `settle.on_factors.engine` is an internal param: a config file sets it.
+  const cfg = join(out, `${tag}-settle-engine.json`);
+  writeFileSync(
+    cfg,
+    JSON.stringify({ params: { settle: { on_factors: { engine: settleEngine } } } }),
+  );
+  const sheet = page.getByTestId('setup-settings');
+  await sheet.getByTestId('config-load-input').setInputFiles(cfg, { timeout: 120000 });
+  await sheet
+    .getByTestId('config-file')
+    .filter({ hasText: `${tag}-settle-engine.json` })
+    .waitFor({ timeout: 30000 });
+  L(`CONFIG settle.on_factors.engine = ${settleEngine}`);
+}
 if (single) {
   // One recording folder: it opens on its setup page; Run opens the run page and starts.
   if (lookback && toggle) {
@@ -934,6 +956,10 @@ while (!stop) {
     if (settled && discoverDoneAt === null) {
       discoverDoneAt = r.t;
       L(`DISCOVER_SETTLED ${r.t.toFixed(1)}s ${JSON.stringify(r.st.lb)}`);
+      if (settleEngine && r.st.lb?.settle?.engine !== settleEngine)
+        throw new Error(
+          `--settle-engine ${settleEngine} asked, the Final settle ran ${r.st.lb?.settle?.engine}`,
+        );
       // `--lbpool S`: the Final settle runs on worker 0 and the S pool workers.
       const settleWorkers = r.st.lb?.settle?.workers;
       if (lbPool !== '' && round === 1 && settleWorkers !== Number(lbPool) + 1)

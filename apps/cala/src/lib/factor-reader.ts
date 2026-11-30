@@ -5,10 +5,13 @@
  * the newest published library, as `LookbackReader` does for a recording.
  * It reads only windows the compress worker reported done, whole, through
  * `FactorFiles` (no lock, no create, list or removal). The Final settle's
- * window engine asks for whole windows instead (`serveWindow`).
+ * window engine asks for whole windows instead (`serveWindow`), solved as
+ * Extract on factors solves a window (`solveWindow`: by projection, or on
+ * rebuilt frames where a pixel without data lies under the library).
  */
 import { factorName } from './compress-runner.ts';
 import { rebuildFrames, type FactorWindowLike } from './factor-frames.ts';
+import { solveWindow, type FactorExtractorLike } from './factor-solve.ts';
 import type { LookbackFrame, LookbackSolved } from './lookback-reader.ts';
 import type { FactorFiles } from './window-store.ts';
 import type { CompressedWindow } from '../workers/compress-types.ts';
@@ -41,6 +44,8 @@ export interface WindowSolved {
   traces: Float32Array;
   /** The background coefficients, frame-major (absent: no cells or nothing solved). */
   background?: Float32Array;
+  /** Solved by projection (false: on rebuilt frames, or nothing solved). */
+  projected: boolean;
   timing: LookbackTiming;
 }
 
@@ -64,11 +69,13 @@ interface Cached {
 
 export class FactorReader implements FrameServer {
   private cache: Cached[] = [];
+  /** The newest library in hand (null: none yet); its solver and extractor are built on first use. */
+  private lib: { version: number; bytes: Uint8Array } | null = null;
   private solver: FactorSolver | null = null;
-  private version = 0;
+  private extractor: FactorExtractorLike | null = null;
   private pending: { version: number; bytes: Uint8Array } | null = null;
   private disposed = false;
-  /** Window files read (each cache miss). */
+  /** Window files read (each cache miss, and each whole window). */
   reads = 0;
 
   constructor(
@@ -78,11 +85,13 @@ export class FactorReader implements FrameServer {
     private readonly deps: {
       open(bytes: Uint8Array): FactorWindowLike;
       solver(library: Uint8Array): FactorSolver;
+      /** The window engine's solver (`FactorExtractor`) on one library. */
+      extractor(library: Uint8Array): FactorExtractorLike;
     },
   ) {}
 
   setLibrary(version: number, bytes: Uint8Array): void {
-    if (version > this.version && version > (this.pending?.version ?? 0))
+    if (version > (this.lib?.version ?? 0) && version > (this.pending?.version ?? 0))
       this.pending = { version, bytes };
   }
 
@@ -102,7 +111,8 @@ export class FactorReader implements FrameServer {
       waitMs: 0,
     };
     this.applyLibrary();
-    const cells = this.solver?.cells ?? 0;
+    const solver = this.frameSolver();
+    const cells = solver?.cells ?? 0;
     const traces = new Float32Array(frames.length * cells);
     let background: Float32Array | undefined;
     for (let i = 0; i < frames.length; i++) {
@@ -115,10 +125,10 @@ export class FactorReader implements FrameServer {
       const p0 = performance.now();
       rebuildFrames(w.win, w.never, f - w.start, 1, y);
       timing.preprocessMs += performance.now() - p0;
-      if (!this.solver || cells === 0 || skip?.[i]) continue;
+      if (!solver || cells === 0 || skip?.[i]) continue;
       const s0 = performance.now();
-      traces.set(this.solver.processFrames(y, 1), i * cells);
-      const bg = this.solver.lastBackground();
+      traces.set(solver.processFrames(y, 1), i * cells);
+      const bg = solver.lastBackground();
       background ??= new Float32Array(frames.length * bg.length);
       background.set(bg, i * bg.length);
       timing.solveMs += performance.now() - s0;
@@ -128,7 +138,7 @@ export class FactorReader implements FrameServer {
       performance.now() - t0 - timing.readMs - timing.preprocessMs - timing.solveMs,
     );
     return {
-      version: this.solver ? this.version : 0,
+      version: solver ? this.lib!.version : 0,
       cells,
       traces,
       ...(background ? { background } : {}),
@@ -137,9 +147,10 @@ export class FactorReader implements FrameServer {
   }
 
   /**
-   * Every frame of `window` (one of the run's compressed windows), rebuilt and solved with the
-   * newest library in hand, one frame per solve (each frame's background is the solve's own).
-   * Reads the file afresh, outside the frame cache, and returns its bytes with the traces.
+   * Every frame of `window` (one of the run's compressed windows) solved with the newest library
+   * in hand, cold, as Extract on factors solves a window (`solveWindow`): by projection, or on
+   * rebuilt frames when a pixel without data lies under the library. Reads the file afresh,
+   * outside the frame cache, and returns its bytes with the traces and background.
    */
   async serveWindow(window: CompressedWindow): Promise<WindowSolved> {
     const t0 = performance.now();
@@ -153,67 +164,83 @@ export class FactorReader implements FrameServer {
     this.reads++;
     const readMs = performance.now() - t0;
     if (this.disposed) throw new Error('look-back stopped');
-    const win = this.deps.open(factors);
-    try {
-      if (win.start !== w.start || win.frames !== w.frames)
-        throw new Error(
-          `factors: ${factorName(w.index)} holds frames ${win.start}+${win.frames}, the compressor listed ${w.start}+${w.frames}`,
-        );
-      const never = win.neverValid?.() ?? null;
-      const cells = this.solver?.cells ?? 0;
-      const traces = new Float32Array(w.frames * cells);
-      let background: Float32Array | undefined;
-      const y = new Float32Array(this.px);
-      let preprocessMs = 0;
-      let solveMs = 0;
-      for (let t = 0; t < w.frames; t++) {
-        const p0 = performance.now();
-        rebuildFrames(win, never, t, 1, y);
-        preprocessMs += performance.now() - p0;
-        if (!this.solver || cells === 0) continue;
-        const s0 = performance.now();
-        traces.set(this.solver.processFrames(y, 1), t * cells);
-        const bg = this.solver.lastBackground();
-        background ??= new Float32Array(w.frames * bg.length);
-        background.set(bg, t * bg.length);
-        solveMs += performance.now() - s0;
+    const mismatch = (start: number, frames: number) =>
+      new Error(
+        `factors: ${factorName(w.index)} holds frames ${start}+${frames}, the compressor listed ${w.start}+${w.frames}`,
+      );
+    const x = this.windowSolver();
+    const s0 = performance.now();
+    let solved: { traces: Float32Array; background?: Float32Array; projected: boolean };
+    let cells = 0;
+    if (x) {
+      const r = solveWindow(x, factors, (b) => this.deps.open(b), this.px, false, true);
+      if (r.start !== w.start || r.count !== w.frames) throw mismatch(r.start, r.count);
+      cells = x.ids().length;
+      solved = r;
+    } else {
+      // No library yet: nothing to solve; the file is still checked against the listing.
+      const win = this.deps.open(factors);
+      try {
+        if (win.start !== w.start || win.frames !== w.frames) throw mismatch(win.start, win.frames);
+      } finally {
+        win.free();
       }
-      return {
-        version: this.solver ? this.version : 0,
-        start: w.start,
-        count: w.frames,
-        cells,
-        factors,
-        traces,
-        ...(background ? { background } : {}),
-        timing: {
-          readMs,
-          preprocessMs,
-          solveMs,
-          otherMs: Math.max(0, performance.now() - t0 - readMs - preprocessMs - solveMs),
-          waitMs: 0,
-        },
-      };
-    } finally {
-      win.free();
+      solved = { traces: new Float32Array(0), projected: false };
     }
+    const solveMs = performance.now() - s0;
+    return {
+      version: x ? this.lib!.version : 0,
+      start: w.start,
+      count: w.frames,
+      cells,
+      factors,
+      traces: solved.traces,
+      ...(solved.background && cells > 0 ? { background: solved.background } : {}),
+      projected: solved.projected,
+      timing: {
+        readMs,
+        preprocessMs: 0,
+        solveMs,
+        otherMs: Math.max(0, performance.now() - t0 - readMs - solveMs),
+        waitMs: 0,
+      },
+    };
   }
 
   dispose(): void {
     this.disposed = true;
     for (const c of this.cache.splice(0)) c.win.free();
-    this.solver?.free();
-    this.solver = null;
+    this.dropSolvers();
   }
 
+  /** The pending library becomes the one in hand (its solvers are built on first use). */
   private applyLibrary(): void {
     const p = this.pending;
     if (!p) return;
     this.pending = null;
-    const next = this.deps.solver(p.bytes);
+    this.dropSolvers();
+    this.lib = p;
+  }
+
+  /** The frame solver on the library in hand (null: none yet). */
+  private frameSolver(): FactorSolver | null {
+    if (!this.lib) return null;
+    this.solver ??= this.deps.solver(this.lib.bytes);
+    return this.solver;
+  }
+
+  /** The window solver on the library in hand (null: none yet). */
+  private windowSolver(): FactorExtractorLike | null {
+    if (!this.lib) return null;
+    this.extractor ??= this.deps.extractor(this.lib.bytes);
+    return this.extractor;
+  }
+
+  private dropSolvers(): void {
     this.solver?.free();
-    this.solver = next;
-    this.version = p.version;
+    this.solver = null;
+    this.extractor?.free();
+    this.extractor = null;
   }
 
   /** Window `w`'s factor file. */

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { FACTOR_CACHE, FactorReader, type FactorSolver } from '../lib/factor-reader.ts';
 import type { FactorWindowLike } from '../lib/factor-frames.ts';
+import type { FactorExtractorLike } from '../lib/factor-solve.ts';
 
 const PX = 3;
 /** Window files whose byte 0 is the window index; window i holds frames 100*i.. (10 frames). */
@@ -32,8 +33,38 @@ function setup() {
     lastBackground: () => Float32Array.of(0.5),
     free: vi.fn(),
   });
-  const r = new FactorReader(files, windows, PX, { open, solver });
-  return { r, reads, freed };
+  // The window solver: window 2 has a pixel without data under the library (rebuilt route).
+  // Projection gives 100 * lib + frame, rebuilt frames 200 * lib + the frame's first pixel.
+  const extractors: { lib: number; freed: boolean }[] = [];
+  const extractor = (lib: Uint8Array): FactorExtractorLike => {
+    const me = { lib: lib[0], freed: false };
+    extractors.push(me);
+    let win = -1;
+    let last = new Float32Array(0);
+    const bg = (k: number) => new Float32Array(k).fill(0.25);
+    return {
+      ids: () => Uint32Array.of(7),
+      get start() {
+        return 10 * win;
+      },
+      open: (bytes) => ((win = bytes[0]), 10),
+      neverValidUnder: () => win === 2,
+      coldStart: () => {},
+      solve: (t0, k) => {
+        last = bg(k);
+        return Float32Array.from({ length: k }, (_, j) => 100 * me.lib + t0 + j);
+      },
+      solveFrames: (y, k) => {
+        last = bg(k);
+        return Float32Array.from({ length: k }, (_, j) => 200 * me.lib + y[j * PX]);
+      },
+      lastSigned: () => new Float32Array(0),
+      lastBackground: () => last,
+      free: () => void (me.freed = true),
+    };
+  };
+  const r = new FactorReader(files, windows, PX, { open, solver, extractor });
+  return { r, reads, freed, extractors };
 }
 const F = (frame: number) => ({ frame, block: -1 });
 
@@ -80,6 +111,9 @@ describe('FactorReader', () => {
         solver: () => {
           throw new Error();
         },
+        extractor: () => {
+          throw new Error();
+        },
       },
     );
     await expect(bad.serve([F(0)], new Float32Array(PX))).rejects.toThrow('f0.bin');
@@ -89,18 +123,44 @@ describe('FactorReader', () => {
     t.r.dispose();
     await expect(t.r.serve([F(0)], new Float32Array(PX))).rejects.toThrow('look-back stopped');
   });
-  it('serves a whole window: its file bytes and every frame solved, frame-major', async () => {
+  it('serves a whole window by projection: its file bytes, traces and background, frame-major', async () => {
     const t = setup();
     t.r.setLibrary(2, Uint8Array.of(2));
     const s = await t.r.serveWindow({ index: 1, start: 10, frames: 10 });
     expect(s.version).toBe(2);
+    expect(s.projected).toBe(true);
     expect([s.start, s.count, s.cells]).toEqual([10, 10, 1]);
     expect([...s.factors]).toEqual([1]);
-    expect([...s.traces]).toEqual(Array.from({ length: 10 }, (_, k) => 2010 + k));
-    expect([...s.background!]).toEqual(new Array(10).fill(0.5));
-    // Read afresh and freed at once (outside the frame cache).
+    expect([...s.traces]).toEqual(Array.from({ length: 10 }, (_, k) => 200 + k));
+    expect([...s.background!]).toEqual(new Array(10).fill(0.25));
+    // Read afresh, outside the frame cache; the frame solver is not built for it.
     expect(t.reads).toEqual(['f1.bin']);
-    expect(t.freed).toEqual([1]);
+    expect(t.extractors.map((x) => x.lib)).toEqual([2]);
+  });
+  it('a window with a pixel without data under the library is solved on rebuilt frames', async () => {
+    const t = setup();
+    t.r.setLibrary(3, Uint8Array.of(3));
+    const s = await t.r.serveWindow({ index: 2, start: 20, frames: 10 });
+    expect(s.projected).toBe(false);
+    expect([...s.traces]).toEqual(Array.from({ length: 10 }, (_, k) => 600 + 20 + k));
+    expect([...s.background!]).toEqual(new Array(10).fill(0.25));
+    // The rebuilt route opened the window for its frames and freed it.
+    expect(t.freed).toEqual([2]);
+  });
+  it('a new library replaces the window solver (the old one is freed)', async () => {
+    const t = setup();
+    t.r.setLibrary(1, Uint8Array.of(1));
+    await t.r.serveWindow({ index: 0, start: 0, frames: 10 });
+    await t.r.serveWindow({ index: 1, start: 10, frames: 10 });
+    t.r.setLibrary(2, Uint8Array.of(2));
+    const s = await t.r.serveWindow({ index: 1, start: 10, frames: 10 });
+    expect(s.version).toBe(2);
+    expect(t.extractors).toEqual([
+      { lib: 1, freed: true },
+      { lib: 2, freed: false },
+    ]);
+    t.r.dispose();
+    expect(t.extractors[1].freed).toBe(true);
   });
   it('a whole window before a library solves nothing (version 0); a window not listed is refused', async () => {
     const t = setup();

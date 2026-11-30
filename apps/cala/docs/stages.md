@@ -204,17 +204,24 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   feeds the slow loop frame by frame by default (`settle.on_factors.engine`
   `frame`). With `window` (set it in a config file) it steps one factor
   window at a time: look-back worker 0 solves every frame of the window with
-  the newest library; the slow loop takes the window whole into its
+  the newest library, as Extract on factors solves a window (by projection
+  from the factors, or on frames rebuilt from them where a pixel without data
+  lies under the library); the slow loop takes the window whole into its
   footprint statistics and cluster stores (`SlowLoop.observeWindow`, no
   frame rebuilt on the slow worker), makes every tile due, hands out the
   visits the window's frames earned (the settle visit rate) in rounds, and
-  publishes the library before the next window is asked for. It feeds every
+  publishes the library before the next window is asked for. Credit a window
+  cannot spend (no tile left due) expires with it, so the settle's visits
+  per frame are at most the rate and no visit is paid at the end beyond the
+  last round. A window's request may take `LOOKBACK.windowFrameMs` per frame
+  (at least the request timeout) before look-back is given up. It feeds every
   window the settle's plan touches, whole: on a recording longer than
   `settle.final.max_s` the plan's spread blocks touch most windows, so the
   frames fed can exceed that cap. One window is out at a time, so a
   repeatable run stays repeatable. A settle that reads the file feeds
   frames whatever the param says. The run record names the engine that ran
-  (`final_settle.engine`).
+  (`final_settle.engine`) and how many windows went by projection and on
+  rebuilt frames.
 
 ## What carries over from Discover to Extract
 

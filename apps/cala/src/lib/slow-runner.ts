@@ -267,7 +267,20 @@ export const LOOKBACK = {
   takeMax: 16,
   /** A request unanswered this long stops look-back for the run (settling must end). */
   timeoutMs: 60_000,
+  /**
+   * A window request (the Final settle's window engine) may take this long per frame of its
+   * window, and at least `timeoutMs`: its work grows with the window. Generous on purpose: a
+   * timeout ends the settle early, so a slow machine must not reach it.
+   */
+  windowFrameMs: 1_000,
 } as const;
+
+/** How long look-back waits for the answer to `req` before giving up, ms. */
+export function lookbackTimeoutMs(req: Pick<LookbackReq, 'window'>): number {
+  return req.window
+    ? Math.max(LOOKBACK.timeoutMs, req.window.frames * LOOKBACK.windowFrameMs)
+    : LOOKBACK.timeoutMs;
+}
 
 /** The constructor of `SlowLoop` or `VisitWorker` (the WASM classes, or fakes). */
 export interface SlowLoopCtor<T> {
@@ -1564,7 +1577,7 @@ export class SlowRunner {
     this.lbPorts[req.port]?.postMessage({ type: 'drop', session: this.session, id: req.id });
   }
 
-  /** `req` is the request out on its port: wait for its answer, at most `LOOKBACK.timeoutMs`. */
+  /** `req` is the request out on its port: wait for its answer, at most `lookbackTimeoutMs`. */
   private awaitAnswer(req: LookbackReq): void {
     const { port, id } = req;
     this.lbReqs[port] = req;
@@ -1575,12 +1588,12 @@ export class SlowRunner {
       this.lbTimers[port] = null;
       this.lbReqs[port] = null;
       this.timedOut(failed);
-    }, LOOKBACK.timeoutMs);
+    }, lookbackTimeoutMs(req));
   }
 
   /** `failed` got no answer in time (its late answer is ignored). */
   private timedOut(failed: LookbackReq): void {
-    const why = `no answer within ${LOOKBACK.timeoutMs / 1000} s`;
+    const why = `no answer within ${lookbackTimeoutMs(failed) / 1000} s`;
     this.recordDrop('lookback-timeout', failed);
     // The settle's own request only turns the settle off; look-back and the Final settle go on.
     if (failed.kind === 'csettle') this.bgSettle.bgSettleFailed(failed, why);

@@ -25,6 +25,8 @@ export interface FactorExtractorLike {
   solveFrames(frames: Float32Array, count: number): Float32Array;
   /** The signed traces of the last solve (empty unless signed). */
   lastSigned(): Float32Array;
+  /** The background coefficients of the last solve, frame-major (empty without a background). */
+  lastBackground(): Float32Array;
   free(): void;
 }
 
@@ -35,6 +37,8 @@ export interface WindowResult {
   projected: boolean;
   traces: Float32Array;
   signed?: Float32Array;
+  /** With `background`: the coefficients, frame-major (`count x` the library's background length). */
+  background?: Float32Array;
 }
 
 /** Frames solved per call. */
@@ -42,7 +46,8 @@ export const SOLVE_BATCH = 16;
 
 /**
  * Solve the window in `bytes` on `x`, cold. `openFactors` reads it as a
- * `FactorWindow` for the rebuilt route; `px` is pixels per frame.
+ * `FactorWindow` for the rebuilt route; `px` is pixels per frame. With
+ * `background`, the solve's background coefficients come back too.
  */
 export function solveWindow(
   x: FactorExtractorLike,
@@ -50,17 +55,35 @@ export function solveWindow(
   openFactors: (bytes: Uint8Array) => FactorWindowLike,
   px: number,
   signed: boolean,
+  background = false,
 ): WindowResult {
   const frames = x.open(bytes);
   const n = x.ids().length;
   x.coldStart();
   const traces = new Float32Array(frames * n);
   const sg = signed ? new Float32Array(frames * n) : undefined;
+  let bg: Float32Array | undefined;
   const keep = (t: number): void => {
-    if (!sg) return;
-    const s = x.lastSigned();
-    if (s.length > 0) sg.set(s, t * n);
+    if (sg) {
+      const s = x.lastSigned();
+      if (s.length > 0) sg.set(s, t * n);
+    }
+    if (background) {
+      const b = x.lastBackground();
+      if (b.length === 0) return;
+      const k = Math.min(SOLVE_BATCH, frames - t);
+      bg ??= new Float32Array(frames * (b.length / k));
+      bg.set(b, t * (b.length / k));
+    }
   };
+  const done = (projected: boolean): WindowResult => ({
+    start: x.start,
+    count: frames,
+    projected,
+    traces,
+    signed: sg,
+    ...(bg ? { background: bg } : {}),
+  });
   const projected = !x.neverValidUnder();
   if (projected) {
     for (let t = 0; t < frames; t += SOLVE_BATCH) {
@@ -68,7 +91,7 @@ export function solveWindow(
       traces.set(x.solve(t, k), t * n);
       keep(t);
     }
-    return { start: x.start, count: frames, projected, traces, signed: sg };
+    return done(true);
   }
   const w = openFactors(bytes);
   try {
@@ -81,7 +104,7 @@ export function solveWindow(
       traces.set(x.solveFrames(view, k), t * n);
       keep(t);
     }
-    return { start: x.start, count: frames, projected, traces, signed: sg };
+    return done(false);
   } finally {
     w.free();
   }
