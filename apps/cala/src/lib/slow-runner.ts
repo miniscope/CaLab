@@ -500,7 +500,7 @@ export class SlowRunner {
    * any more, and waiting at the barrier would only drop more).
    */
   private barrierLostAt: number | null = null;
-  /** A repeatable run's look-back and settle work that was dropped (`SlowStatus.repeatable.drops`). */
+  /** Look-back and settle work that was dropped (`SlowStatus.drops`). */
   private drops: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[] = [];
   private readonly defer: (fn: () => void) => void;
   private readonly timer: (fn: () => void, ms: number) => () => void;
@@ -1552,6 +1552,24 @@ export class SlowRunner {
   }
 
   /**
+   * Look-back worker 0 stopped outside any request of `session`'s run (the main thread saw it
+   * crash): the request out on it is given up now, with the worker's own message as the cause,
+   * instead of at its timeout.
+   */
+  lookbackWorkerFailed(session: number, message: string): void {
+    if (session !== this.session || !this.loop || !this.lbOn || this.lbError !== undefined) return;
+    const req = this.lbReqs[0];
+    this.lbTimers[0]?.();
+    this.lbTimers[0] = null;
+    this.lbReqs[0] = null;
+    if (req) this.recordDrop('worker-failed', req);
+    if (req?.kind === 'csettle') this.bgSettle.bgSettleFailed(req, message);
+    // The worker serves need-driven look-back and the Final settle too: all of it is off.
+    this.lookbackFailed(message);
+    if (this.finalSettle.state) this.finalSettle.settlePump();
+  }
+
+  /**
    * A Joint run: the batch from stream frame `start` is in the session that
    * starts at the last session start at or before it (not only at it: the
    * forward pool may have dropped the session's first batches). Look-back
@@ -1578,7 +1596,7 @@ export class SlowRunner {
 
   /**
    * A look-back or settle request of `failed` was given up (timeout) or answered with an error:
-   * a repeatable run notes it at the current stream frame, since the work it carried is lost
+   * the run notes it at the current stream frame, since the work it carried is lost
    * (look-back or one settle worker is off) or moved to another worker. A second failure of the
    * look-back that is already off adds nothing.
    */
@@ -2082,6 +2100,7 @@ export class SlowRunner {
       editScope: this.scope,
       ...(this.lbOn || this.factorOn ? { lookback: this.lookbackStatus(loop) } : {}),
       visitRate: visitRateCounters(loop.visitRateStats(), loop.visitSchedule()),
+      drops: [...this.drops],
       ...(this.init?.repeatable
         ? {
             repeatable: {
@@ -2089,7 +2108,6 @@ export class SlowRunner {
               barrierWaitMs: this.barrierWaitMs,
               lateLibraries: this.lateLibraries,
               lostAt: this.barrierLostAt,
-              drops: [...this.drops],
             },
           }
         : {}),

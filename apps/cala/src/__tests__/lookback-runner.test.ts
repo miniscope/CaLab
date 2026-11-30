@@ -415,17 +415,15 @@ describe('SlowRunner look-back (fake loop)', () => {
     expect(statuses(t).at(-1)!.lookback?.error).toBe('no file');
   });
 
-  it('a repeatable run records a look-back error and a look-back timeout as dropped work', () => {
+  it('a look-back error and a look-back timeout are recorded as dropped work, in a repeatable run or not', () => {
     const errored = setup(50);
-    errored.r.handle({ ...INIT, lookback: true, repeatable: true });
+    errored.r.handle({ ...INIT, lookback: true });
     errored.r.handle(frames(0, 1));
     const req = errored.toLb.find((m) => m.type === 'request')!;
     const id = req.type === 'request' ? req.id : 0;
     errored.r.handleLookback({ type: 'error', session: 1, id, message: 'no file' });
     errored.r.handle(frames(1, 1));
-    expect(statuses(errored).at(-1)!.repeatable?.drops).toEqual([
-      { cause: 'worker-failed', frame: 1 },
-    ]);
+    expect(statuses(errored).at(-1)!.drops).toEqual([{ cause: 'worker-failed', frame: 1 }]);
 
     const fns: (() => void)[] = [];
     const slow = setup(50, { timer: (fn) => (fns.push(fn), () => {}) });
@@ -435,15 +433,33 @@ describe('SlowRunner look-back (fake loop)', () => {
     // The request goes unanswered for the timeout: the last timer armed is its.
     fns.at(-1)!();
     slow.r.handle(frames(1, 1));
-    expect(statuses(slow).at(-1)!.repeatable?.drops).toEqual([
-      { cause: 'lookback-timeout', frame: 1 },
-    ]);
+    expect(statuses(slow).at(-1)!.drops).toEqual([{ cause: 'lookback-timeout', frame: 1 }]);
 
     // Not a repeatable run: no repeatable block.
     const plain = setup(50);
     plain.r.handle({ ...INIT, lookback: true });
     plain.r.handle(frames(0, 1));
     expect(statuses(plain).every((s) => s.repeatable === undefined)).toBe(true);
+    expect(statuses(plain).every((s) => s.drops.length === 0)).toBe(true);
+  });
+
+  it('a crash of look-back worker 0 told to the slow worker ends look-back with its cause at once', () => {
+    const fns: (() => void)[] = [];
+    const t = setup(50, { timer: (fn) => (fns.push(fn), () => {}) });
+    t.r.handle({ ...INIT, lookback: true });
+    t.r.handle(frames(0, 1));
+    expect(t.toLb.some((m) => m.type === 'request')).toBe(true);
+    // A crash of another session's worker is not this run's.
+    t.r.lookbackWorkerFailed(99, 'stale');
+    t.r.handle(frames(1, 1));
+    expect(statuses(t).at(-1)!.lookback?.error).toBeUndefined();
+    t.r.lookbackWorkerFailed(1, 'script failed to load');
+    t.r.handle(frames(2, 1));
+    const last = statuses(t).at(-1)!;
+    expect(last.lookback?.error).toBe('script failed to load');
+    expect(last.drops).toEqual([{ cause: 'worker-failed', frame: expect.any(Number) }]);
+    // The request out on it does not wait for its timeout: no more requests go out.
+    expect(t.toLb.filter((m) => m.type === 'request')).toHaveLength(1);
   });
 
   it('without a look-back worker the run still settles and ends', () => {

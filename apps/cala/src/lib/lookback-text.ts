@@ -18,6 +18,8 @@ export interface BgSettleFacts {
   perLive: number | null;
   /** The ceiling on `perLive` in force (re-read frames per live frame). */
   ceiling: number;
+  /** The cause the settle stopped with (a worker lost or off for the rest of Discover; null: none). */
+  stopped: string | null;
 }
 
 /** Where the Final settle reads its frames: the factors, or the file (and why). Null: the recording, as usual. */
@@ -71,6 +73,7 @@ function bgSettleFacts(cs: BgSettleStatus | undefined): BgSettleFacts | null {
     reread: bgSettleReread(cs),
     perLive: cs.live > 0 ? bgSettleReread(cs) / cs.live : null,
     ceiling: cs.rate,
+    stopped: cs.error ?? null,
   };
 }
 
@@ -130,7 +133,7 @@ export function notSettled(m: { above: number; cells: number }): boolean {
 
 /**
  * The one short note beside the Final settle's figures: where it reads and why, a wait, a stop
- * or an error ('' when there is nothing to say).
+ * or an error, Background settle's included ('' when there is nothing to say).
  */
 export function settleNote(f: LookbackFacts): string {
   const parts: string[] = [];
@@ -142,6 +145,7 @@ export function settleNote(f: LookbackFacts): string {
   if (s && s.total > 0 && s.total < s.recording)
     parts.push(`spread over ${s.recording.toLocaleString('en-US')} frames`);
   if (s?.stopped) parts.push('stopped by you');
+  if (f.csettle?.stopped) parts.push(`Background settle stopped: ${f.csettle.stopped}`);
   if (f.error) parts.push(`look-back stopped: ${f.error}`);
   return parts.join(' · ');
 }

@@ -101,8 +101,8 @@ export interface LookbackServiceDeps {
   now?: () => number;
 }
 
-/** A `hold` request's cue: solve it, or drop it unanswered. */
-type Cue = 'solve' | 'drop';
+/** A `hold` request's cue: solve it, drop it unanswered, or answer it with the error that stopped its cue (`Run.cueErrors`). */
+type Cue = 'solve' | 'drop' | 'fail';
 
 interface Opened {
   slot: ServerSlot;
@@ -123,6 +123,8 @@ interface Run {
   finalWaiters: (() => void)[];
   /** Cues that came before their request was waiting for one, and the waits. */
   cues: Map<number, Cue>;
+  /** The error a `fail` cue of request `id` answers with. */
+  cueErrors: Map<number, unknown>;
   cueWaiters: Map<number, (c: Cue) => void>;
 }
 
@@ -248,9 +250,16 @@ export class LookbackService {
       case 'drop': {
         // In order with the libraries (the same chain): a `solve` takes the newest that came
         // before it. No solve runs meanwhile (`solve` is synchronous), and preparing reads no library.
-        const cue: Cue = msg.type;
+        const cue = msg.type;
         this.withRun(msg.session, (r, o) => {
-          if (cue === 'solve' && o.reader && o.slot.server === o.reader) o.reader.applyLibrary();
+          // A throw while applying the library still cues the request, as a failure it answers at once.
+          try {
+            if (cue === 'solve' && o.reader && o.slot.server === o.reader) o.reader.applyLibrary();
+          } catch (err) {
+            r.cueErrors.set(msg.id, err);
+            this.cue(r, msg.id, 'fail');
+            return;
+          }
           this.cue(r, msg.id, cue);
         });
         return;
@@ -291,6 +300,7 @@ export class LookbackService {
       final: false,
       finalWaiters: [],
       cues: new Map(),
+      cueErrors: new Map(),
       cueWaiters: new Map(),
     };
     r.ready = this.deps.open(msg).then((o) => {
@@ -336,7 +346,13 @@ export class LookbackService {
     if (!r || r.session !== session) return;
     r.ready.then(
       (o) => {
-        if (this.run === r) fn(r, o);
+        if (this.run !== r) return;
+        try {
+          fn(r, o);
+        } catch (err) {
+          // Reported at once: a rejected promise in a worker does not reach `Worker.onerror`.
+          this.deps.postMain({ type: 'error', session, message: messageOf(err) });
+        }
       },
       () => {},
     );
@@ -413,9 +429,13 @@ export class LookbackService {
           failed = err;
         }
         // A held request answers (even its failure) only on its cue: the slow worker waits for it then.
-        if (msg.hold && (await this.waitCue(r, id)) === 'drop') {
-          pool.release(out);
-          return;
+        if (msg.hold) {
+          const cue = await this.waitCue(r, id);
+          if (cue === 'drop') {
+            pool.release(out);
+            return;
+          }
+          if (cue === 'fail') failed = r.cueErrors.get(id) ?? new Error('look-back failed');
         }
         if (failed !== null) throw failed;
         if (this.run !== r) {
@@ -425,7 +445,11 @@ export class LookbackService {
         solved = reader.solve(prepared!, msg.skip);
       } else {
         // A factor server: nothing to prepare ahead; a held request is served whole on its cue.
-        if (msg.hold && (await this.waitCue(r, id)) === 'drop') return;
+        if (msg.hold) {
+          const cue = await this.waitCue(r, id);
+          if (cue === 'drop') return;
+          if (cue === 'fail') throw r.cueErrors.get(id) ?? new Error('look-back failed');
+        }
         out = await pool.acquire();
         solved = await server.serve(frames, out, msg.skip);
         if (this.run !== r) {

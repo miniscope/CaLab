@@ -161,11 +161,12 @@ describe('Background settle', () => {
       reread: 4800,
       perLive: 0.4,
       ceiling: 2,
+      stopped: null,
     });
     expect(
       lookbackFacts({ ...base, csettle: { ...cs, live: 0, fit: 0, heldOut: 0, dropped: 0 } }, false)
         .csettle,
-    ).toEqual({ reread: 0, perLive: null, ceiling: 2 });
+    ).toEqual({ reread: 0, perLive: null, ceiling: 2, stopped: null });
   });
 });
 
@@ -184,5 +185,30 @@ describe('movingMeasured', () => {
     expect(movingMeasured({ cells: 0 })).toBe(false);
     expect(movingMeasured(null)).toBe(false);
     expect(movingMeasured({ cells: 3 })).toBe(true);
+  });
+});
+
+describe('Background settle stopped', () => {
+  const cs: BgSettleStatus = {
+    rate: 2,
+    requested: 10,
+    fit: 4,
+    heldOut: 2,
+    dropped: 4,
+    live: 100,
+    answers: 3,
+    answerMs: 10,
+    maxBlockMs: 5,
+    yieldFrames: 0,
+  };
+
+  it('its cause is in the note beside the look-back figures', () => {
+    expect(lookbackFacts({ ...base, csettle: cs }, false).csettle?.stopped).toBeNull();
+    const stopped = lookbackFacts(
+      { ...base, csettle: { ...cs, error: 'no answer within 60 s' } },
+      false,
+    );
+    expect(stopped.csettle?.stopped).toBe('no answer within 60 s');
+    expect(settleNote(stopped)).toBe('Background settle stopped: no answer within 60 s');
   });
 });

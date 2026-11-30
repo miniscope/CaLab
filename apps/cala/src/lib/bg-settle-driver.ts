@@ -84,6 +84,10 @@ export interface BgSettle {
   turn: boolean;
   /** The settle's own request on worker 0 failed or timed out: no more settle requests there this run (need-driven look-back goes on). */
   off: boolean;
+  /** Why the settle stopped on worker 0 (`off`), or the cause of the latest pool worker lost (null: none stopped). */
+  error: string | null;
+  /** Pool workers left out of the settle this run after a failed request. */
+  workersLost: number;
   /** The answers in hand, when they are handled in pieces (at most one per look-back worker). */
   works: BgSettleWork[];
   /** Re-read frames taken into the queue (asked for, or dropped while queued). */
@@ -148,6 +152,8 @@ export class BgSettleDriver {
       needFirst: arm.needFirst,
       turn: false,
       off: false,
+      error: null,
+      workersLost: 0,
       works: [],
       requested: 0,
       dropped: 0,
@@ -244,10 +250,13 @@ export class BgSettleDriver {
     bgs.dropped += req.items.length;
     if (req.port > 0) {
       this.r.lbPortOff[req.port] = true;
+      bgs.workersLost++;
+      bgs.error = message;
       bgs.gov.setWorkers(this.r.settlePorts().length);
       console.warn(`cala settle look-back worker ${req.port} stopped: ${message}`);
     } else {
       bgs.off = true;
+      bgs.error = message;
       console.warn(`cala settle during Discover stopped: ${message}`);
     }
     this.r.status(0, 0);

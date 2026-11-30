@@ -231,6 +231,13 @@ export interface BgSettleStatus {
   yieldFrames: number;
   /** Pool look-back workers serving the settle now (0: it takes turns on worker 0). Absent: not reported. */
   settleWorkers?: number;
+  /**
+   * Why the settle stopped: on worker 0 it is off for the rest of Discover; for a pool worker
+   * (see `workersLost`) it is the cause of the latest one lost. Absent: nothing stopped.
+   */
+  error?: string;
+  /** Pool workers left out of the settle after a failed request (absent: none). */
+  workersLost?: number;
   /** The settle governor's state (absent: governor off, the per-live-frame dose). */
   governor?: GovernorStatus;
 }

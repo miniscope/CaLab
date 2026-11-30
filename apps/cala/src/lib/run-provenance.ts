@@ -531,6 +531,10 @@ export interface RealisedWork {
   max_fps_median: number | null;
   /** Median of the fast loop's own top-speed estimate, fps (equal to `max_fps_median` with the visit rate off). */
   fast_max_fps_median?: number | null;
+  /** Look-back and settle requests given up or failed, each with the stream frame the run had reached (every run, empty: none). */
+  lookback_drops: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
+  /** Why Background settle stopped (a worker lost or off for the rest of Discover); null: it did not. */
+  background_settle_stopped: string | null;
 }
 
 /** The Speed block's mode for a run: `stream` for a live source, else what was set. */
@@ -818,8 +822,9 @@ export interface RunRecordSources {
     repeatable?: {
       lateLibraries: number;
       lostAt: number | null;
-      drops?: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
     };
+    /** Look-back and settle work dropped (`SlowStatus.drops`). */
+    drops?: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
     lookback?: {
       settle?: {
         fed: number;
@@ -832,7 +837,7 @@ export interface RunRecordSources {
         visits?: SettleVisits;
       };
       settling?: boolean;
-      csettle?: { governor?: GovernorStatus };
+      csettle?: { governor?: GovernorStatus; error?: string };
     };
   } | null;
   stageRuns(): readonly StageRun[];
@@ -1000,7 +1005,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
               targetSpeed: src.trace.targetSpeedChanges().length
                 ? src.trace.targetSpeedChanges()
                 : [{ frame: 0, fps: startFps }],
-              slow: st?.repeatable ?? null,
+              slow: st?.repeatable ? { ...st.repeatable, drops: st.drops } : null,
               frameWorker: p.repeatableLost?.() ?? [],
             }),
           }
@@ -1101,6 +1106,8 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       pace_reanchors: n?.paceReanchors ?? null,
       max_fps_median: src.trace.maxFpsMedian(),
       fast_max_fps_median: src.trace.fastMaxFpsMedian(),
+      lookback_drops: st?.drops ?? [],
+      background_settle_stopped: st?.lookback?.csettle?.error ?? null,
     },
     achievedFps: achieved,
     machine: machineContext(),
