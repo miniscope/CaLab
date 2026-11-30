@@ -440,6 +440,20 @@ describe('export', () => {
     expect([...c.traces.data]).toEqual([0, 1, 2, 3, 4, 5, 6]);
   });
 
+  it('writes one session of a Joint run as a CaDecon file: only its frames', async () => {
+    const inp = { ...(await input()), frameRange: { start: 3, end: 6 } };
+    for (const opts of [{}, { cadeconMemoryBytes: 0 }]) {
+      const z = parseNpz(await buildCaDeconExport(inp, true, opts));
+      expect(z.arrays.traces.shape).toEqual([1, 3]);
+      expect([...processNpyResult(z.arrays.traces).data]).toEqual(
+        [3, 4, 5].map((v) => v + SIGNED_OFFSET),
+      );
+    }
+    await expect(
+      buildCaDeconExport({ ...inp, frameRange: { start: 5, end: T + 1 } }, true),
+    ).rejects.toThrow(RangeError);
+  });
+
   it('reports progress over both trace matrices, ending at the total', async () => {
     const seen: [number, number][] = [];
     await buildCalaExport(await input(), { onProgress: (d, t) => seen.push([d, t]) });

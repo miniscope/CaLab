@@ -11,7 +11,13 @@ import type { CellStore } from '../lib/cell-store.ts';
 import type { Pass2Store } from '../lib/pass2-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import { CSETTLE, SETTLE } from '../lib/settle.ts';
-import { lookbackFacts, notSettled, settleNote, type LookbackFacts } from '../lib/lookback-text.ts';
+import {
+  lookbackFacts,
+  movingMeasured,
+  notSettled,
+  settleNote,
+  type LookbackFacts,
+} from '../lib/lookback-text.ts';
 import { RAIL_SPEED_RANGE } from '../lib/rail-view.ts';
 import { ASSUMED_FPS } from '../lib/miniscope-meta.ts';
 import { createSampled } from '../lib/sampled.ts';
@@ -405,12 +411,12 @@ export function SettleBody(props: {
       />
       <MeterRow
         label="Cells still moving"
-        value={moving()?.above ?? null}
+        value={movingMeasured(moving()) ? moving()!.above : null}
         min={0}
         max={Math.max(1, moving()?.cells ?? 1)}
-        target={moving() ? SETTLE.movingShare * moving()!.cells : undefined}
+        target={movingMeasured(moving()) ? SETTLE.movingShare * moving()!.cells : undefined}
         display={
-          moving()
+          movingMeasured(moving())
             ? `${n0(moving()!.above)} / ${n0(moving()!.cells)}${notSettled(moving()!) ? '' : ' ✓'}`
             : undefined
         }
