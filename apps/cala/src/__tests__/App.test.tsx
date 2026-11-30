@@ -98,6 +98,7 @@ import { resolveRunParams } from '../lib/params-handle.ts';
 import { runParams, type ParamsLayer } from '../lib/run-params.ts';
 import { initTestWasm } from './wasm-test.ts';
 import { DEFAULT_PARAMS } from './params-fixtures.ts';
+import { ProjectWriter } from '../lib/project-store.ts';
 
 HTMLCanvasElement.prototype.getContext = (() =>
   null) as typeof HTMLCanvasElement.prototype.getContext;
@@ -689,6 +690,23 @@ describe('App: one open path', () => {
       ),
     );
     expect(root.querySelector('[data-testid="multi-session"]')).toBeNull();
+  });
+
+  it('shows a failed project update beside the run status', async () => {
+    const record = vi
+      .spyOn(ProjectWriter.prototype, 'record')
+      .mockRejectedValue(new Error('Index locked.'));
+    onTestFinished(() => record.mockRestore());
+    fake.open.mockResolvedValue(INFO);
+    fake.readFrame.mockImplementation(async () => new Uint8Array(12));
+    const root = mount();
+    await pickSetup(root, v4('day1', 2));
+    run(root);
+    await vi.waitFor(() =>
+      expect(
+        root.querySelector('[data-testid="session-run-progress-error"]')?.textContent,
+      ).toContain('Index locked.'),
+    );
   });
 });
 

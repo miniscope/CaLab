@@ -365,6 +365,78 @@ describe('run files', () => {
     h.dispose();
   });
 
+  describe('a failed export', () => {
+    /** A sink that records run files and fails the export of session `failAt`'s folder. */
+    const failing = (failAt: number) => {
+      const r = recording();
+      const files: string[] = [];
+      const sinkFor = (i: number) => ({
+        ...r.sinkFor(i),
+        writeFile: async (path: string) => {
+          if (path.startsWith(`s${failAt}/`)) throw new Error('Quota exceeded.');
+          files.push(path);
+        },
+      });
+      return { ...r, files, sinkFor };
+    };
+    type Result = { stream: string; status: string; path: string | null; note?: string };
+    const results = (doc: { results: Result[] }) =>
+      doc.results.map((x) => [x.stream, x.status, x.path, x.note ?? null]);
+
+    it('Joint: the sessions on disk are written, the failing one and those after it failed', async () => {
+      const f = failing(1);
+      const h = harness('joint', 3, { sink: f.sinkFor, runRecord: record });
+      await h.start();
+      await h.done();
+      expect(h.multi.stopped()).toBe('Quota exceeded.');
+      expect(f.files).toEqual(['s0/cala-export.npz']);
+      const last = f.runFiles(0).at(-1);
+      expect(last.run).toMatchObject({ status: 'stopped', stopped: 'Quota exceeded.' });
+      expect(results(last)).toEqual([
+        ['day0/scope', 'written', 's0/cala-export.npz', null],
+        ['day1/scope', 'failed', null, 'Quota exceeded.'],
+        ['day2/scope', 'failed', null, 'Quota exceeded.'],
+      ]);
+      expect(last.results.map((x: { cells: number | null }) => x.cells)).toEqual([3, null, null]);
+      h.dispose();
+    });
+
+    it('Separate: the failing session is failed; the sessions before it stay written', async () => {
+      const f = failing(1);
+      const h = harness('separate', 3, { sink: f.sinkFor, runRecord: record });
+      await h.start();
+      await h.done();
+      expect(h.multi.stopped()).toBe('Quota exceeded.');
+      expect(results(f.runFiles(0).at(-1))).toEqual([
+        ['day0/scope', 'written', 's0/cala-export.npz', null],
+      ]);
+      const last = f.runFiles(1).at(-1);
+      expect(last.run.status).toBe('stopped');
+      expect(results(last)).toEqual([['day1/scope', 'failed', null, 'Quota exceeded.']]);
+      expect(last.results[0]).toMatchObject({ cells: null, library_version: null, created: null });
+      expect(f.texts.has(2)).toBe(false);
+      h.dispose();
+    });
+  });
+
+  it('a project update that fails is kept as the progress error, and the run goes on', async () => {
+    const h = harness('separate', 1);
+    const onProgress = vi.fn(async () => {
+      throw new Error('Index locked.');
+    });
+    await h.multi.start({
+      sessions: [session(0)],
+      kind: 'separate',
+      openRun: async () => ({ id: 'r0_cala', sink, folder: 'runs/r0_cala', project: 'p-1' }),
+      locationLabel: '',
+      onProgress,
+    });
+    await h.done();
+    expect(h.multi.finished()).toBe(true);
+    expect(h.multi.progressError()).toBe('Index locked.');
+    h.dispose();
+  });
+
   it('an Extract refused before it starts stops the run, and its file says so', async () => {
     const r = recording();
     const h = harness('separate', 2, {

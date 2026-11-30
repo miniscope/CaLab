@@ -1425,6 +1425,15 @@ const App: Component = () => {
                   {multiRun.statusText()}
                 </span>
               </div>
+              <Show when={multiRun.progressError()}>
+                {(message) => (
+                  <div class="error-card" role="alert" data-testid="session-run-progress-error">
+                    <span>
+                      The project files could not be updated; the run goes on: {message()}
+                    </span>
+                  </div>
+                )}
+              </Show>
               <MeterRow
                 label="Results written"
                 value={written()}
