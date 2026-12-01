@@ -131,7 +131,7 @@ registerApp({
 | App       | Step kinds                             | Artifacts (scope)                         |
 | --------- | -------------------------------------- | ----------------------------------------- |
 | cala      | `separate`, `joint`, `apply`           | `cala-export` (stream)                    |
-| CaDecon   | `session` (planned)                    | activity per stream (planned)             |
+| CaDecon   | `session`                              | `cadecon-activity` (stream)               |
 | CaBaNA    | `session`, `across-sessions` (planned) | results per session or sessions (planned) |
 | behaviour | `import` (planned)                     | `calab-behavior` per session (planned)    |
 
