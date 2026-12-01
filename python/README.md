@@ -48,7 +48,9 @@ run.place.is_place, run.place.information_p_adj, run.table()
 cabana.write_results(project, run)               # a new cabana run of the project
 ```
 
-The same from a shell: `calab cabana place data/mouse-1 session-1 --params params.json`. The parameters are CaBaNA's `CabanaParams` (a partial object takes the defaults, see `crates/cabana/schema/cabana-params.schema.json`). The same data, parameters and seed give bit-identical null plans, p-values and place-cell calls in Python, in the browser and in native Rust. `calab.cabana.PLACE_ANALYSIS_ID` is the id that keys the place null plan. Files of any other version than the current ones (project files 2, cala export 10, CaDecon activity 1, `calab-behavior` 1) are refused, never converted.
+The same from a shell: `calab cabana place data/mouse-1 session-1 --params params.json`. The parameters are CaBaNA's `CabanaParams` (a partial object takes the defaults, see `crates/cabana/schema/cabana-params.schema.json`). The same data, parameters and seed give bit-identical null plans, p-values and place-cell calls in Python, in the browser and in native Rust. `calab.cabana.PLACE_ANALYSIS_ID` is the id that keys the place null plan.
+
+The auROC of behaviour states runs the same way: `states = cabana.states_from_bouts(frame_t, ["other", "social"], bouts)` (or `states_from_labels`, from labels per sample; camera times are converted with the params' clock) and `cabana.auroc(activity, fs_hz, states, speed, params)` give, per comparison (each state vs the rest, and the `auroc.pairs`), the auROC, p-values, corrected p-values and selective cells, bit-identical to the browser. Each comparison also carries `speed_ks` (the KS distance between its two groups' speeds) and `speed_confound_warn`; `params={"auroc": {"speed_strata": True}}` compares only frames of similar speed. `calab.cabana.AUROC_ANALYSIS_ID` keys its null plans. Files of any other version than the current ones (project files 2, cala export 10, CaDecon activity 1, `calab-behavior` 1) are refused, never converted.
 
 ## CaTune: Interactive Parameter Tuning
 

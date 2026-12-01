@@ -14,8 +14,9 @@
 //!
 //! Blocks: the null test, inference, the behaviour preprocessing
 //! ([`preprocess`]), the position checks ([`qc`]) and one block per analysis
-//! (`place`).
+//! (`place`, [`auroc`]).
 
+pub mod auroc;
 pub mod meta;
 pub mod preprocess;
 pub mod qc;
@@ -53,6 +54,9 @@ pub struct CabanaParams {
     /// The place-cell analysis.
     #[schemars(title = "Place cells")]
     pub place: Place,
+    /// The auROC analysis of behaviour states.
+    #[schemars(title = "auROC")]
+    pub auroc: auroc::Auroc,
 }
 
 impl CabanaParams {
