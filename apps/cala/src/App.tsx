@@ -47,12 +47,13 @@ import {
 } from './lib/run-stages.ts';
 import { createPeriodicReview, reviewWorkers } from './lib/review-pool.ts';
 import type { CompressToReview } from './workers/review-types.ts';
-import { createReviewStore, reviewEvery } from './lib/review-store.ts';
+import { createReviewStore, REVIEW_EVERY_WINDOWS, reviewEvery } from './lib/review-store.ts';
 import { createFinalReview, finalBands } from './lib/final-review.ts';
 import {
   candidateCentres,
   historyFrames,
   recentWindows,
+  reviewOn,
   type CandidateCentre,
 } from './lib/review-history.ts';
 import { createIndexedDbFlatFieldCache } from './lib/flat-field-cache.ts';
@@ -160,7 +161,12 @@ const App: Component = () => {
   // On a recording `?factors` runs as with `?compress`, and `?factors=file` compresses on
   // the CPU.
   const pageFactors = flags.factors;
-  const reviewWindows = pageFactors.review ? reviewEvery(flags.review) : null;
+  // The history review: each run's `factors.history_review` (Advanced, off by default) decides;
+  // `?review` turns it on for every run and `?review=N` reviews every N windows, `?review=0` off.
+  const reviewForce = pageFactors.review ? true : pageFactors.reviewOff ? false : undefined;
+  const reviewWindows = reviewEvery(flags.review) ?? REVIEW_EVERY_WINDOWS;
+  const runReviews = (params: string | undefined): boolean =>
+    reviewForce ?? (params !== undefined && reviewOn(params));
   // The visit workers, the settle pool and the compress pool from one core count
   // (`lib/thread-budget.ts`). The settle pool: S more look-back workers that take only the
   // settle's chunks (worker 0 keeps need-driven look-back and the Final settle), started when a
@@ -170,7 +176,9 @@ const App: Component = () => {
   const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined;
   const threads = threadBudget(cores, {
     visits: flags.visits,
-    review: reviewWindows !== null,
+    // A core is left for the review only when the URL turns it on for every run: the counts are
+    // fixed when the page loads, before any run's settings are known.
+    review: reviewForce === true,
     lbpool: flags.lbpool,
     cpool: flags.cpool,
   });
@@ -196,10 +204,9 @@ const App: Component = () => {
       reviewedLog?.push(...candidateCentres(candidates).map((c) => ({ source, ...c })));
       slow.addReviewed(session, candidates);
     };
-  const review =
-    reviewWindows === null
-      ? undefined
-      : createReviewStore(reviewWindows, applyReviewed('periodic'));
+  const review = pageFactors.compressWorker
+    ? createReviewStore(reviewWindows, applyReviewed('periodic'))
+    : undefined;
   const bandWorker = () =>
     new Worker(new URL('./workers/review-band-worker.ts', import.meta.url), { type: 'module' });
   const periodic = review
@@ -229,7 +236,13 @@ const App: Component = () => {
         client,
         (msg) => compress.onMessage(msg),
         undefined,
-        review && reviewChannel ? { port: reviewChannel.port1, every: review.every } : undefined,
+        review && reviewChannel
+          ? {
+              port: reviewChannel.port1,
+              every: review.every,
+              ...(reviewForce !== undefined ? { force: reviewForce } : {}),
+            }
+          : undefined,
         compressHelpers > 0 ? { count: compressHelpers } : undefined,
       )
     : undefined;
@@ -744,7 +757,8 @@ const App: Component = () => {
         finalReview?.gate(session, waiting, st?.final === true, () => {
           const info = compress.factorInfo();
           const params = pipeline.runParams()?.json;
-          if (!info || !i || !params || info.windows.length === 0) return null;
+          if (!info || !i || !params || info.windows.length === 0 || !runReviews(params))
+            return null;
           // A periodic review still running stops: the final review covers the same history.
           periodic?.stop(session);
           return {
@@ -1747,7 +1761,7 @@ const App: Component = () => {
             fps={runFps() ?? 0}
             cores={cores}
             compress={pipeline.compressRun() ? compress : undefined}
-            review={review}
+            review={review && runReviews(pipeline.runParams()?.json) ? review : undefined}
           />
         ),
         settings: () => (

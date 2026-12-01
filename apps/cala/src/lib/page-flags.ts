@@ -233,7 +233,7 @@ function inEffect(name: string, p: URLSearchParams): boolean {
     case 'factors':
       return JSON.stringify(f.factors) !== DEFAULT_FACTORS;
     case 'review':
-      return f.factors.review;
+      return f.factors.review || f.factors.reviewOff;
     case 'pass2':
       return f.pass2Memory;
     case 'live':

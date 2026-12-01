@@ -132,6 +132,9 @@ describe('factorsFromPage: the stream default and its switches', () => {
     expect(plan('review', true)).toEqual(settle);
     expect(plan('review', false)).toEqual(gpu);
     expect(page('compress&review')).toMatchObject({ factorsDefault: true, review: true });
+    // `?review=0` forces it off for every run; no switch leaves it to each run's setting.
+    expect(page('review=0')).toMatchObject({ review: false, reviewOff: true });
+    expect(page('')).toMatchObject({ review: false, reviewOff: false });
     expect(plan('compress&review', false)).toEqual(gpu);
   });
   it('?review goes with an explicit ?factors route', () => {

@@ -89,7 +89,7 @@ import {
 } from './gpu-compress.ts';
 import type { StoreFile, WindowStore } from './window-store.ts';
 import type { BusySnapshot } from './side-busy.ts';
-import { historyFrames, recentWindows } from './review-history.ts';
+import { historyFrames, recentWindows, reviewOn } from './review-history.ts';
 import { errMsg } from './errors.ts';
 
 /** `quantizeTiles` of the WASM module: `count` frames into `out`, in tile order. */
@@ -222,8 +222,11 @@ export interface CompressRunnerDeps {
   windows?: WindowPool;
   /** What the origin may store (`navigator.storage.estimate`; absent: the cap is `BACKLOG_MAX_BYTES`). */
   estimate?: () => Promise<{ quota?: number; usage?: number }>;
-  /** The review worker, and the compressed windows between two reviews (absent: no review). */
-  review?: { port: PortLike<CompressToReview>; every: number };
+  /**
+   * The review pool's port, the compressed windows between two reviews, and `force` (true or
+   * false: the URL decides; absent: each run's `factors.history_review`). Absent: no review.
+   */
+  review?: { port: PortLike<CompressToReview>; every: number; force?: boolean };
   /** Open the GPU compressor of a `gpu` run (absent: such a run has no factors). */
   openGpu?: (init: CompressInit) => Promise<GpuCompressorLike | { reason: string }>;
   /** A GPU window's pixel statistics (default: the WASM `WindowStats`). */
@@ -1004,9 +1007,11 @@ export class CompressRunner {
     if (epoch === this.epoch) this.feedReview();
   }
 
-  /** The review worker's port, if there is one and a run is set up. */
+  /** The review pool's port, if there is one, a run is set up and that run reviews its history. */
   private reviewOf(init: CompressInit | null): CompressRunnerDeps['review'] {
-    return init ? this.deps.review : undefined;
+    const review = this.deps.review;
+    if (!init || !review) return undefined;
+    return (review.force ?? reviewOn(init.params)) ? review : undefined;
   }
 
   /**

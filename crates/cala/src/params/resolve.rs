@@ -287,6 +287,8 @@ pub struct QcView {
 pub struct FactorsView {
     pub mode: FactorsMode,
     pub window_frames: u64,
+    /// The history review runs (`factors.history_review`).
+    pub history_review: bool,
 }
 
 /// `seconds` at `fps` as a whole number of frames: `max(1, round(s × fps))`,
@@ -715,6 +717,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
         factors: FactorsView {
             mode: p.factors.mode,
             window_frames: u64::from(p.factors.window_frames),
+            history_review: p.factors.history_review,
         },
     })
 }

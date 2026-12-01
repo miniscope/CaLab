@@ -64,7 +64,7 @@ export interface BandOutcome {
  * after `cancel`, the returned function, which ends every worker); `progress`
  * after each band's statistics come in; `busy` whenever a worker starts or ends
  * a band or the merge: each worker slot's busy ms in this review (slots 0 to
- * `concurrency` − 1, reused as workers end).
+ * `concurrency` − 1, held while a worker works).
  */
 export function runBands(
   job: BandJob,
@@ -97,7 +97,13 @@ export function runBands(
     for (const w of since.keys()) open[slotOf.get(w)!] = true;
     on.busy({ ms: busyMs.slice(), open });
   };
+  // A slot is held while its worker works (a band or the merge), so band 0's worker, idle until
+  // the merge, holds none: at most `limit` workers work at a time.
   const startWork = (w: BandWorkerLike): void => {
+    const used = new Set(slotOf.values());
+    let slot = 0;
+    while (used.has(slot)) slot++;
+    slotOf.set(w, Math.min(slot, limit - 1));
     since.set(w, now());
     tellBusy();
   };
@@ -106,6 +112,7 @@ export function runBands(
     if (t === undefined) return;
     busyMs[slotOf.get(w)!] += now() - t;
     since.delete(w);
+    slotOf.delete(w);
     tellBusy();
   };
 
@@ -141,10 +148,6 @@ export function runBands(
   const spawn = (): BandWorkerLike => {
     const w = makeWorker();
     workers.add(w);
-    const used = new Set(slotOf.values());
-    let slot = 0;
-    while (used.has(slot)) slot++;
-    slotOf.set(w, Math.min(slot, limit - 1));
     w.onmessage = (e: MessageEvent<BandToMain>) => onMessage(w, e.data);
     w.onerror = (e: ErrorEvent) => fail(e.message || 'a review worker crashed.');
     return w;
@@ -178,7 +181,6 @@ export function runBands(
         else {
           w.terminate();
           workers.delete(w);
-          slotOf.delete(w);
         }
       }
       while (active < limit && next < parts) give(spawn(), next++);

@@ -502,19 +502,26 @@ marks the factors unusable and both stages re-read the file. A Joint run
 with `?factors=file` runs as with `?compress`. `?factors=file` on a live
 stream means `?factors`.
 
-### History review (`?review`)
+### History review (Advanced: **History review**, off by default)
 
-With `?review` (`review=N`: every N windows, default 8), the run looks
-through the last 10 minutes of its compressed history (`REVIEW_HISTORY_S`)
-for cells the slow loop missed
+With **History review** on (`factors.history_review`, under Advanced ›
+Factors), the run looks every 8 compressed windows, and once more before the
+Final settle, through the last 10 minutes of its compressed history
+(`REVIEW_HISTORY_S`) for cells the slow loop missed
 (`crates/cala/src/compress/review.rs`; not the History tab, which plots a
 run's metrics). It reviews whatever the run compresses: the offset-grid
 factors of a stream or a recording by default (each tile's spatial factors
 weighted by its blending weights), plain tiles with `?factors=0&compress`.
-It is off on a page without the compress worker (`?factors=0` alone). One
-core is left for it: below 10 cores Discover has one visit worker fewer
-(8 cores: 2 instead of 3, never fewer than `MIN_VISIT_WORKERS`); from 10
-cores on the visit workers stay at their cap of 4.
+It is off on a page without the compress worker (`?factors=0` alone).
+`?review` turns it on for every run of the page (`review=N`: every N
+windows) and `?review=0` off, whatever the setting (measurements). It is off
+by default because on sims its candidates are real cells but the final
+library does not change beyond run-to-run noise
+(`tools/cala-eval/results/2026-12-01-history-review-quality.md`). With
+`?review` one core is left for it: below 10 cores Discover has one visit
+worker fewer (8 cores: 2 instead of 3, never fewer than
+`MIN_VISIT_WORKERS`); the setting leaves the counts alone (they are fixed
+when the page loads).
 
 - `src/lib/compress-runner.ts`: every N compressed windows (on the CPU or the
   GPU) asks for a review of the factor files covering the last 10 minutes

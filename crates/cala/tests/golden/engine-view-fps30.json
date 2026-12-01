@@ -118,6 +118,7 @@
   },
   "factors": {
     "mode": "auto",
-    "window_frames": 600
+    "window_frames": 600,
+    "history_review": false
   }
 }

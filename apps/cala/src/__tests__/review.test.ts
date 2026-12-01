@@ -288,8 +288,19 @@ function batch(start: number, count: number): Float32Array {
   return out;
 }
 
+/** `DEFAULT_PARAMS` with the history review on (`factors.history_review`). */
+const REVIEW_PARAMS = (() => {
+  const p = JSON.parse(DEFAULT_PARAMS) as { engine: { factors: Record<string, unknown> } };
+  p.engine.factors.history_review = true;
+  return JSON.stringify(p);
+})();
+
 describe('CompressRunner feeding the review worker', () => {
-  function run(every: number, tiling: 'plain' | 'offset' = 'plain') {
+  function run(
+    every: number,
+    tiling: 'plain' | 'offset' = 'plain',
+    o: { params?: string; force?: boolean } = {},
+  ) {
     const sent: FastToCompress[] = [];
     const feed = new CompressFeed(
       {
@@ -299,7 +310,7 @@ describe('CompressRunner feeding the review worker', () => {
         tile: 16,
         window: 10,
         quant: 64,
-        params: DEFAULT_PARAMS,
+        params: o.params ?? REVIEW_PARAMS,
         tiling,
       },
       { postMessage: (m) => sent.push(m) },
@@ -314,11 +325,29 @@ describe('CompressRunner feeding the review worker', () => {
       header: factorHeader,
       create: (quant) => new TileCompressor(quant),
       toMain: { postMessage: (m) => toMain.push(m) },
-      review: { port: { postMessage: (m) => toReview.push(m) }, every },
+      review: {
+        port: { postMessage: (m) => toReview.push(m) },
+        every,
+        ...(o.force !== undefined ? { force: o.force } : {}),
+      },
       yieldNow: () => Promise.resolve(),
     });
     return { feed, sent, toReview, store, r };
   }
+
+  it("each run's factors.history_review decides; the URL's force wins", async () => {
+    const asked = async (o: { params?: string; force?: boolean }) => {
+      const t = run(1, 'plain', o);
+      t.feed.push(batch(0, 20), 0, 20);
+      for (const m of t.sent) await t.r.handle(m);
+      await t.r.idle();
+      return t.toReview.filter((m) => m.type === 'review').length;
+    };
+    expect(await asked({ params: DEFAULT_PARAMS })).toBe(0);
+    expect(await asked({ params: REVIEW_PARAMS })).toBe(2);
+    expect(await asked({ params: DEFAULT_PARAMS, force: true })).toBe(2);
+    expect(await asked({ params: REVIEW_PARAMS, force: false })).toBe(0);
+  });
 
   it('every few windows asks for a review of the recent factor files, with the newest library', async () => {
     const t = run(2);
@@ -334,7 +363,7 @@ describe('CompressRunner feeding the review worker', () => {
       session: 7,
       width: W,
       height: H,
-      params: DEFAULT_PARAMS,
+      params: REVIEW_PARAMS,
     });
     const reviews = t.toReview.flatMap((m) => (m.type === 'review' ? [m] : []));
     expect(reviews.map((m) => m.names)).toEqual([
@@ -837,7 +866,7 @@ describe('history review on real factors (WASM)', () => {
       header: factorHeader,
       create: (quant) => new TileCompressor(quant),
       toMain: { postMessage: () => {} },
-      review: { port: { postMessage: (m) => review.handle(m) }, every: WINDOWS },
+      review: { port: { postMessage: (m) => review.handle(m) }, every: WINDOWS, force: true },
       yieldNow: () => Promise.resolve(),
     });
     const builder = new TraceLibraryBuilder(N, N);

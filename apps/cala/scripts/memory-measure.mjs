@@ -122,6 +122,8 @@ const smoothOpt = opt('--smooth', '');
 const lbPool = opt('--lbpool', '');
 // `--settle-engine frame|window`: the Final settle's engine on factors, set by a config file.
 const settleEngine = opt('--settle-engine', '');
+/** `--params '{"factors":{"history_review":true}}'`: params a config file sets on the setup page (with `--single`). */
+const paramsOpt = opt('--params', '');
 if (settleEngine && !['frame', 'window'].includes(settleEngine))
   throw new Error(`--settle-engine ${settleEngine}: frame or window`);
 // `--detlog`: the slow worker's determinism log (`?debug&detlog`), saved as `<tag>-detlog.json`
@@ -663,20 +665,20 @@ await page.evaluate((withRelease) => {
 }, Boolean(paceFps));
 const single = args.includes('--single');
 await page.setInputFiles('[data-testid=folder-input]', data);
-if (single && settleEngine) {
-  // `settle.on_factors.engine` is an internal param: a config file sets it.
-  const cfg = join(out, `${tag}-settle-engine.json`);
-  writeFileSync(
-    cfg,
-    JSON.stringify({ params: { settle: { on_factors: { engine: settleEngine } } } }),
-  );
+if (single && (settleEngine || paramsOpt)) {
+  // Settings the URL has no flag for (`settle.on_factors.engine`, `factors.history_review`, ...):
+  // a config file sets them, as Load config does.
+  const params = paramsOpt ? JSON.parse(paramsOpt) : {};
+  if (settleEngine) params.settle = { ...params.settle, on_factors: { engine: settleEngine } };
+  const cfg = join(out, `${tag}-config.json`);
+  writeFileSync(cfg, JSON.stringify({ params }));
   const sheet = page.getByTestId('setup-settings');
   await sheet.getByTestId('config-load-input').setInputFiles(cfg, { timeout: 120000 });
   await sheet
     .getByTestId('config-file')
-    .filter({ hasText: `${tag}-settle-engine.json` })
+    .filter({ hasText: `${tag}-config.json` })
     .waitFor({ timeout: 30000 });
-  L(`CONFIG settle.on_factors.engine = ${settleEngine}`);
+  L(`CONFIG ${JSON.stringify(params)}`);
 }
 if (single) {
   // One recording folder: it opens on its setup page; Run opens the run page and starts.

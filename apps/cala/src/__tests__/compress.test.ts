@@ -1347,7 +1347,11 @@ describe('a recording compressed on the GPU', () => {
 
   it('a GPU run asks the history review to read its offset-grid factor files', async () => {
     const toReview: CompressToReview[] = [];
-    const review = { port: { postMessage: (m: CompressToReview) => toReview.push(m) }, every: 1 };
+    const review = {
+      port: { postMessage: (m: CompressToReview) => toReview.push(m) },
+      every: 1,
+      force: true,
+    };
     const { r, store, fakes } = gpuRunner(undefined, undefined, undefined, review);
     await feedAnswering(r, fakes, gpuFeed(120, 7, false));
     expect(toReview.map((m) => m.type)).toEqual(['init', 'review', 'review']);

@@ -52,6 +52,16 @@ export function candidateCentres(wire: Float32Array): CandidateCentre[] {
   return out;
 }
 
+/** The run's resolved params (`run-params.ts`) ask for the history review (`factors.history_review`). */
+export function reviewOn(params: string): boolean {
+  try {
+    const p = JSON.parse(params) as { engine?: { factors?: { history_review?: unknown } } };
+    return p.engine?.factors?.history_review === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Frames of `REVIEW_HISTORY_S` at the frame rate of the run's resolved params (`engine.fps`). */
 export function historyFrames(params: string): number {
   let fps = FALLBACK_FPS;

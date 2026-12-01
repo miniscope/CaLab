@@ -177,6 +177,7 @@ workerScope.onmessage = (e) => {
           review: {
             port: { postMessage: (m: CompressToReview, t) => toReview.postMessage(m, t ?? []) },
             every: data.review.every,
+            ...(data.review.force !== undefined ? { force: data.review.force } : {}),
           },
         }
       : {}),

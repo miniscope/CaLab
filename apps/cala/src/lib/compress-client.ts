@@ -39,8 +39,8 @@ export function createCompressClient(
   onMessage: (msg: CompressToMain) => void,
   makeWorker: () => CompressWorkerLike = () =>
     new Worker(new URL('../workers/compress-worker.ts', import.meta.url), { type: 'module' }),
-  /** History review: the port to the review worker and the windows between two reviews. */
-  review?: { port: MessagePort; every: number },
+  /** History review: the port to the review pool, the windows between two reviews, the URL's `force`. */
+  review?: { port: MessagePort; every: number; force?: boolean },
   /** Compress helpers to start (`compress-helper-worker.ts`; default none). */
   helpers?: { count: number; make?: () => CompressWorkerLike },
 ): CompressClient {

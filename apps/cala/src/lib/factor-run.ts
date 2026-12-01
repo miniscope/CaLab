@@ -82,15 +82,21 @@ export interface PageFactors {
   compressAsked: boolean;
   /** The page needs the compress worker (every page but `?factors=0` without `?compress`). */
   compressWorker: boolean;
-  /** The history review runs (`?review` on a page that compresses: every page but `?factors=0` without `?compress`). */
+  /**
+   * `?review` (not `=0`) on a page that compresses (every page but `?factors=0` without
+   * `?compress`): every run reviews its history, whatever its `factors.history_review`.
+   */
   review: boolean;
+  /** `?review=0` on a page that compresses: no run reviews its history. */
+  reviewOff: boolean;
 }
 
 /**
  * Read the page's switches once. A stream is a factor run and a recording a GPU
- * factor run unless `?factors=0`. `?review` adds the history review to
- * whatever the run compresses (offset grids on the factor routes, plain tiles
- * with `?factors=0&compress`).
+ * factor run unless `?factors=0`. The history review (a run's
+ * `factors.history_review`, off by default) reads whatever the run compresses
+ * (offset grids on the factor routes, plain tiles with `?factors=0&compress`);
+ * `?review` turns it on for every run of the page, `?review=0` off.
  */
 export function factorsFromPage(p: URLSearchParams): PageFactors {
   const off = p.get('factors') === '0';
@@ -105,7 +111,8 @@ export function factorsFromPage(p: URLSearchParams): PageFactors {
     factorsDefault,
     compressAsked,
     compressWorker,
-    review: compressWorker && p.has('review'),
+    review: compressWorker && p.has('review') && p.get('review') !== '0',
+    reviewOff: compressWorker && p.get('review') === '0',
   };
 }
 
