@@ -12,10 +12,11 @@
 //! text; every block is `#[serde(default)]`, so a partial object deserialises
 //! to the defaults plus what it sets.
 //!
-//! This is the null-test block only: each analysis adds its own block next
-//! to it.
+//! Blocks: the null test, inference and the behaviour preprocessing
+//! ([`preprocess`]); each analysis adds its own block next to them.
 
 pub mod meta;
+pub mod preprocess;
 #[cfg(test)]
 mod tests;
 
@@ -39,6 +40,10 @@ pub struct CabanaParams {
     /// How p-values are read.
     #[schemars(title = "Inference")]
     pub inference: Inference,
+    /// How behaviour becomes position, speed, bins and masks on the neural
+    /// clock.
+    #[schemars(title = "Behaviour preprocessing")]
+    pub preprocess: preprocess::Preprocess,
 }
 
 /// How null values are drawn.

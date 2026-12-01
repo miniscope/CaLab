@@ -41,6 +41,10 @@ name = "params_schema"
 [[example]]
 name = "parity_fixture"
 
+# Writes the native reference of the preprocessing parity case set.
+[[example]]
+name = "preprocess_fixture"
+
 [profile.test]
 opt-level = 2
 

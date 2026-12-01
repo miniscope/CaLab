@@ -9,6 +9,8 @@
 //!   permutations a shuffle test uses.
 //! * [`stats`]: p-values from null counts and corrections across a family.
 //! * [`params`]: the run parameters and their JSON Schema.
+//! * [`preprocess`]: behaviour onto the neural frame clock: alignment, gaps,
+//!   smoothing, speed, arena units, grid bins and masks.
 //!
 //! Determinism contract: a result depends only on the input, the parameters
 //! and the seed. Random draws are pure functions of their coordinates, so
@@ -18,6 +20,7 @@
 
 pub mod nullplan;
 pub mod params;
+pub mod preprocess;
 pub mod rng;
 pub mod stats;
 
@@ -26,6 +29,8 @@ pub const CABANA_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(feature = "jsbindings")]
 mod js;
+#[cfg(feature = "jsbindings")]
+mod js_preprocess;
 #[cfg(feature = "jsbindings")]
 mod js_util;
 

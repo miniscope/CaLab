@@ -61,3 +61,5 @@ export type {
   CalarawMeta,
   CalarawPredictor,
 } from './calaraw.ts';
+
+export * from './behavior/index.ts';
