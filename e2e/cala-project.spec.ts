@@ -40,6 +40,12 @@ function writeAnimal(root: string): void {
     mkdirSync(scope, { recursive: true });
     writeFileSync(join(scope, '0.avi'), avi);
     writeFileSync(join(scope, 'metaData.json'), `{"frameRate":"20FPS","framesPerFile":${FRAMES}}`);
+    // Each frame's time as the DAQ writes it (50 ms apart, 3 ms late from frame 100 on).
+    const rows = Array.from({ length: FRAMES }, (_, f) => `${f},${f * 50 + (f >= 100 ? 3 : 0)},0`);
+    writeFileSync(
+      join(scope, 'timeStamps.csv'),
+      `Frame Number,Time Stamp (ms),Buffer Index\n${rows.join('\n')}\n`,
+    );
     writeFileSync(
       join(time, 'metaData.json'),
       JSON.stringify({ recordingStartTime: { msecSinceEpoch: Date.UTC(2026, 10, 10 + i, 9) } }),
@@ -369,8 +375,11 @@ test('Cala: a 3-session project runs a Joint step and a Separate step into calab
     );
     for (const res of run.results as { path: string }[]) {
       const meta = JSON.parse(metaText(readFileSync(join(tree, r.folder, res.path))));
-      expect(meta.format_version).toBe(9);
+      expect(meta.format_version).toBe(10);
       expect(meta.run.run.id).toBe(r.id);
+      // Each session's export carries its timeStamps.csv times, and the pixel scale it used.
+      expect(meta.frame_times.source).toBe('timestamps');
+      expect(meta.um_per_pixel_source).toBe('assumed:miniscope-v4');
     }
   }
 
