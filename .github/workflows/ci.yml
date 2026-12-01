@@ -56,6 +56,7 @@ jobs:
             crates/solver -> target
             crates/cala -> target
             crates/cabana -> target
+            crates/pyext -> target
             crates/numerics -> target
 
       - name: Install wasm-pack
@@ -179,6 +180,7 @@ jobs:
             crates/solver -> target
             crates/cala -> target
             crates/cabana -> target
+            crates/pyext -> target
             crates/numerics -> target
 
       - name: Install wasm-pack
@@ -243,6 +245,7 @@ jobs:
             crates/solver -> target
             crates/cala -> target
             crates/cabana -> target
+            crates/pyext -> target
             crates/numerics -> target
 
       - name: Format check
@@ -322,6 +325,16 @@ jobs:
         working-directory: crates/numerics
         run: cargo test
 
+      # crates/pyext builds the wheel's one extension module from the solver and
+      # cabana pybindings; maturin never runs clippy, so it is linted here.
+      - name: Pyext - format check
+        working-directory: crates/pyext
+        run: cargo fmt --all --check
+
+      - name: Pyext - clippy
+        working-directory: crates/pyext
+        run: cargo clippy --all-targets -- -D warnings
+
   python:
     runs-on: ubuntu-latest
     strategy:
@@ -344,7 +357,7 @@ jobs:
         working-directory: python
 
       - name: Build and install (dev)
-        run: .venv/bin/maturin develop --features pybindings
+        run: .venv/bin/maturin develop
         working-directory: python
 
       - name: Ruff

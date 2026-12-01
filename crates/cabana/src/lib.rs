@@ -46,4 +46,4 @@ mod js_preprocess;
 mod js_util;
 
 #[cfg(feature = "pybindings")]
-mod py_api;
+pub mod py_api;

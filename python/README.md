@@ -26,6 +26,30 @@ playwright install chromium
 
 Requires **Python 3.10+**. Pre-built wheels include the compiled Rust solver for Linux, macOS, and Windows -- no Rust toolchain needed.
 
+## CaBaNA and CaLab projects
+
+`calab` reads what the CaLab apps write and runs CaBaNA's analyses headless through the same Rust core as the browser (one wheel holds the solver and the CaBaNA core: `calab._native`).
+
+```python
+import numpy as np
+from calab import behavior, cabana
+from calab.io import load_cala_export, load_cadecon_result, load_behavior
+from calab.project import Project
+
+# Behaviour processed in Python becomes a calab-behavior artifact (positions NaN where lost):
+behavior.write("behavior/", "session-1", position=xy, rate_hz=30.0, units="px", clock="camera")
+
+project = Project.open("data/mouse-1")          # the folder holding calab-project/
+behavior.register(project, "session-1", behavior.build("session-1", position=xy, rate_hz=30.0, units="px"))
+
+session = cabana.load_session(project, "session-1")   # CaDecon activity if present, else cala traces
+run = cabana.analyze_session(session, {"null": {"seed": 7, "n_shuffles": 1000}, "preprocess": {"arena": {"cm_per_px": 0.1}}})
+run.place.is_place, run.place.information_p_adj, run.table()
+cabana.write_results(project, run)               # a new cabana run of the project
+```
+
+The same from a shell: `calab cabana place data/mouse-1 session-1 --params params.json`. The parameters are CaBaNA's `CabanaParams` (a partial object takes the defaults, see `crates/cabana/schema/cabana-params.schema.json`). The same data, parameters and seed give bit-identical null plans, p-values and place-cell calls in Python, in the browser and in native Rust. `calab.cabana.PLACE_ANALYSIS_ID` is the id that keys the place null plan. Files of any other version than the current ones (project files 2, cala export 10, CaDecon activity 1, `calab-behavior` 1) are refused, never converted.
+
 ## CaTune: Interactive Parameter Tuning
 
 Choose your deconvolution parameters visually in the browser, then apply them in batch.

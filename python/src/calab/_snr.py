@@ -28,7 +28,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike
 
-from ._native import _solver
+from ._ext import _solver
 
 #: Default top slice of :func:`peak_snr` / :func:`measured_snr` (top 1 % of samples).
 DEFAULT_TOP_FRACTION: float = float(_solver.SNR_DEFAULT_TOP_FRACTION)

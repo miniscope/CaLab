@@ -361,12 +361,13 @@ file allowed to import `crates/cala/pkg/` (ESLint boundary).
 wheel per platform for CPython ≥ 3.11). `npm run build:wasm` runs
 `wasm-pack build --target web --release` into `crates/solver/pkg/`, which is
 build-only and gitignored (`scripts/ensure-wasm.mjs` builds it before `dev`,
-`build:apps`, `test` and `typecheck`). maturin builds `calab._solver` with
-`--features pybindings`.
+`build:apps`, `test` and `typecheck`). maturin builds the wheel from `crates/pyext`, one extension module
+`calab._native` that registers the solver's `pybindings` surface as `_solver` and
+`crates/cabana`'s as `_cabana`.
 
 **Version.** `SOLVER_VERSION` in `lib.rs` is `CARGO_PKG_VERSION`, i.e. `version`
 in `Cargo.toml`. It is exported as `solver_version()` to WASM and as
-`calab._solver.__version__` / `calab._solver.protocol_version()` to Python; Rust
+`calab._native._solver.__version__` / `protocol_version()` to Python; Rust
 tests pin it to Cargo.toml.
 
 **Validation.** `src/validate.rs` holds every check that guards a public entry

@@ -22,8 +22,8 @@ WASM for `apps/cabana`. Repo-wide rules (comment policy, PRs) are in `/CLAUDE.md
 Examples: `params_schema`, `parity_fixture`, `preprocess_fixture`, `cabana_eval` (calibration and power, read by
 `tools/cabana-eval`; results notes in `tools/cabana-eval/results/`).
 
-Bindings: `js.rs` and `js_preprocess.rs` (WASM, `jsbindings`, default) and `py_api.rs` (`pybindings`, a version-only stub
-until one wheel holds both crates). Tests: unit tests beside the code, `tests/parity.rs` and
+Bindings: `js.rs` and `js_preprocess.rs` (WASM, `jsbindings`, default) and `py_api.rs` (`pybindings`: numpy in and out, the same calls as the WASM surface;
+`crates/pyext` builds it into the `calab` wheel as `calab._native._cabana`, read by `python/src/calab/cabana.py`). Tests: unit tests beside the code, `tests/parity.rs` and
 `tests/wasm-parity.mjs` for the native-vs-WASM harness (preprocessing has its own case set:
 `tests/fixtures/preprocess.json`, `tests/preprocess_parity.rs`, `tests/wasm-preprocess-parity.mjs`;
 `cargo run --example preprocess_fixture` rewrites its outputs).
