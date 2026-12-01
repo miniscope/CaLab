@@ -34,6 +34,14 @@ describe('RangeReader', () => {
     expect(inits.map((i) => i?.cache)).toEqual(['no-store']);
   });
 
+  it('reports the bytes of every response body', async () => {
+    const got: number[] = [];
+    const { reader } = setup({ onBytes: (n) => got.push(n) });
+    await reader.read(0, 10);
+    await reader.read(2500, 2600);
+    expect(got).toEqual([1000, 1000]);
+  });
+
   it('serves small reads from one block fetched ahead', async () => {
     const { data, host, reader } = setup();
     expect(await reader.read(0, 64)).toEqual(data.slice(0, 64));

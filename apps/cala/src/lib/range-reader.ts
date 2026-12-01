@@ -42,6 +42,8 @@ export interface RangeReaderOptions {
   retryDelayMs?: number;
   /** Waits between retries (tests pass one that resolves at once). */
   sleep?: (ms: number) => Promise<void>;
+  /** Called with the byte count of every response body received (the download rate). */
+  onBytes?: (bytes: number) => void;
 }
 
 /** A cached byte range [start, end) of the file; `readAhead` blocks leave the cache once read. */
@@ -66,6 +68,7 @@ export class RangeReader {
   private readonly retries: number;
   private readonly retryDelayMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly onBytes: (bytes: number) => void;
   /** Insertion order is eviction order (a hit moves a block to the end). */
   private readonly blocks = new Map<string, Block>();
   private cached = 0;
@@ -87,6 +90,7 @@ export class RangeReader {
     this.retries = options.retries ?? RANGE_RETRIES;
     this.retryDelayMs = options.retryDelayMs ?? RANGE_RETRY_DELAY_MS;
     this.sleep = options.sleep ?? defaultSleep;
+    this.onBytes = options.onBytes ?? (() => {});
   }
 
   /**
@@ -222,6 +226,7 @@ export class RangeReader {
       if (res && (res.status === 206 || (res.status === 200 && start === 0 && end === this.size))) {
         try {
           const body = new Uint8Array(await res.arrayBuffer());
+          this.onBytes(body.byteLength);
           if (res.redirected && res.url) this.target = res.url;
           return body;
         } catch (err) {

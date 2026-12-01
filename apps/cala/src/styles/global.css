@@ -1354,6 +1354,14 @@
   margin: 0;
 }
 
+.cala-streamed__help p + p {
+  margin-top: var(--space-1);
+}
+
+.cala-streamed__rate {
+  font-variant-numeric: tabular-nums;
+}
+
 .cala-flatfield__frame .cala-flat__canvas {
   display: block;
 }

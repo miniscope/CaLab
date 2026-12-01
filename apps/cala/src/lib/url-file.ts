@@ -9,6 +9,7 @@
  * realm keeps one `RangeReader` per URL, so the cache is per worker.
  */
 import { RangeReader } from './range-reader.ts';
+import { noteRangeBytes } from './range-traffic.ts';
 
 /** What every reader of a recording's files uses; a `File` is one. */
 export interface RecordingFile {
@@ -36,7 +37,7 @@ const readers = new Map<string, RangeReader>();
 function readerFor(f: UrlFile): RangeReader {
   let r = readers.get(f.url);
   if (!r || r.size !== f.size) {
-    r = new RangeReader(f.url, f.size, f.name);
+    r = new RangeReader(f.url, f.size, f.name, { onBytes: noteRangeBytes });
     readers.set(f.url, r);
   }
   return r;

@@ -59,6 +59,7 @@ import { createSideTab, showPickedCell } from './lib/side-tab.ts';
 import { OpenFolder } from './components/OpenFolder.tsx';
 import { configuredExampleUrl } from './lib/example-recording.ts';
 import { UrlFile } from './lib/url-file.ts';
+import { startTrafficMeter } from './lib/range-traffic.ts';
 import { RunPanel } from './components/RunPanel.tsx';
 import { Compute } from './components/Compute.tsx';
 import { SettingsTab } from './components/SettingsTab.tsx';
@@ -822,6 +823,25 @@ const App: Component = () => {
   const [streamed, setStreamed] = createSignal(false);
   const isStreamed = (entries: readonly { file: unknown }[]) =>
     entries.some((e) => e.file instanceof UrlFile);
+  /** Download rate of a streamed recording, MB/s (1e6 bytes); null when not measured. */
+  const [netMBps, setNetMBps] = createSignal<number | null>(null);
+  createEffect(() => {
+    if (!streamed()) {
+      setNetMBps(null);
+      return;
+    }
+    const meter = startTrafficMeter();
+    // Twice a second: live figures update at most at 2 Hz.
+    const timer = setInterval(() => {
+      const r = meter.bytesPerSecond();
+      setNetMBps(r === null ? null : r / 1e6);
+    }, 500);
+    onCleanup(() => {
+      clearInterval(timer);
+      meter.stop();
+    });
+  });
+  const formatMBps = (v: number) => (v < 10 ? v.toFixed(1) : Math.round(v).toString());
 
   /** The session whose recording is open on its own (null: none, a Joint run's, or a stream). */
   let openCandidate: SessionCandidate | null = null;
@@ -1932,7 +1952,12 @@ const App: Component = () => {
                   <>
                     <Show when={streamed()}>
                       <span class="cala-streamed" data-testid="streamed-note">
-                        Streamed from the web
+                        Streamed from the web &middot;{' '}
+                        <span class="cala-streamed__rate" data-testid="streamed-rate">
+                          <Show when={netMBps()} fallback={<span class="cala-muted">–</span>}>
+                            {(v) => <>{formatMBps(v())} MB/s</>}
+                          </Show>
+                        </span>
                         <HelpTip
                           label="About streaming"
                           testid="streamed-help"
@@ -1942,6 +1967,13 @@ const App: Component = () => {
                             This recording is downloaded from a server while it runs, so it runs
                             slower than files on your computer. How much slower depends on your
                             connection and where you are.
+                          </p>
+                          <p>
+                            The rate is the download speed over the last 3 s. One frame is{' '}
+                            {((info().width * info().height) / 1e6).toFixed(2)} MB, so each MB/s
+                            feeds about {Math.round(1e6 / (info().width * info().height))} frames
+                            per second; Final settle and Extract read the recording again unless the
+                            run kept its factors.
                           </p>
                         </HelpTip>
                       </span>
