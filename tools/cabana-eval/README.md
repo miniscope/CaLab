@@ -20,6 +20,12 @@ report. Modelled on `tools/cala-eval`.
   state-tuned, speed-following and untuned cells), behind `results/2026-12-01-auroc.md`. The report
   splits the false-positive rate into untuned cells and cells that follow speed only (the null of the
   speed-confounded arms) and reports the speed confound (KS distance between the groups' speeds).
+- PETH: `crates/cabana/examples/peth_eval.rs` (event sessions from `crates/cabana/src/simulate_events.rs`,
+  one row per cell, seed and variant), `run_peth.sh OUTDIR` (the runs behind
+  `results/2026-12-01-peth.md`), `summarize_peth.py RUN.tsv ...` (false-positive rates of the response
+  test, the BH call, the Wilcoxon test and the latency on unresponsive cells; power, sign and latency
+  error per planted gain; paired differences against `default`). It imports the interval helpers of
+  `summarize.py`.
 
 - `shift_orbit.py`, `shift_calibrated.py` (need numpy) and `summarize_shift.py`: the smallest shift of
   the circular-shift null, its false-positive excess and a calibrated p-value, behind

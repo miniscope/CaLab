@@ -84,12 +84,18 @@ pub struct PlanSlice<'a> {
     pub first: u32,
 }
 
-/// How often a run reports.
+/// What a run keeps and how often it reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunOptions {
     /// Surrogates between two progress reports (at least 1). It changes
     /// nothing in the results.
     pub batch: u32,
+    /// Keep every surrogate's value of every statistic of every cell, for
+    /// analyses that read the whole null distribution (the PETH's simulation
+    /// band, threshold and latency). Off by default: it costs
+    /// `cells x statistics x surrogates` `f64`s of memory, where the counts
+    /// alone cost a constant per cell and statistic.
+    pub keep_null: bool,
 }
 
 /// The outcome of a run over a range of cells and a slice of the plan.
@@ -105,6 +111,8 @@ pub struct ShuffleRun {
     pub observed: Vec<f64>,
     /// Null counts against the observed values, `[cell][stat]`.
     pub counts: Vec<NullCounts>,
+    /// Null values, `[cell][stat][surrogate]`, when `keep_null` was set.
+    pub null: Option<Vec<f64>>,
 }
 
 /// Runs the surrogates of `plan` for `cells` of `stat`.
@@ -124,6 +132,9 @@ pub fn run<S: ShiftStatistic>(
         stat.eval(c, 0, &mut scratch, &mut observed[i * k..(i + 1) * k]);
     }
     let mut counts = vec![NullCounts::default(); n_cells * k];
+    let mut null = options
+        .keep_null
+        .then(|| vec![f64::NAN; n_cells * k * n_sur]);
     let mut values = vec![0.0; k];
     let batch = options.batch.max(1) as usize;
     let total = n_sur as u32;
@@ -134,10 +145,13 @@ pub fn run<S: ShiftStatistic>(
     while start < n_sur {
         let end = (start + batch).min(n_sur);
         for (i, c) in cells.clone().enumerate() {
-            for &shift in &plan.shifts[start..end] {
+            for (s, &shift) in plan.shifts[start..end].iter().enumerate() {
                 stat.eval(c, shift, &mut scratch, &mut values);
                 for (j, &v) in values.iter().enumerate() {
                     counts[i * k + j].push(observed[i * k + j], v);
+                    if let Some(null) = null.as_mut() {
+                        null[(i * k + j) * n_sur + start + s] = v;
+                    }
                 }
             }
         }
@@ -156,10 +170,15 @@ pub fn run<S: ShiftStatistic>(
         n_stats: k,
         observed,
         counts,
+        null,
     })
 }
 
 impl ShuffleRun {
+    fn n_sur(&self) -> usize {
+        self.surrogates.len()
+    }
+
     /// The p-values of statistic `stat`, one per cell.
     pub fn p_values(&self, stat: usize, tail: Tail) -> Vec<f64> {
         self.counts
@@ -168,6 +187,14 @@ impl ShuffleRun {
             .step_by(self.n_stats)
             .map(|&c| p_value(c, tail))
             .collect()
+    }
+
+    /// The kept null values of `stat` for the run's `i`-th cell, one per
+    /// surrogate in plan order; `None` unless the run set `keep_null`.
+    pub fn null_of(&self, i: usize, stat: usize) -> Option<&[f64]> {
+        let n = self.n_sur();
+        let at = (i * self.n_stats + stat) * n;
+        self.null.as_ref().map(|v| &v[at..at + n])
     }
 
     /// The observed values of statistic `stat`, one per cell.
@@ -197,6 +224,20 @@ impl ShuffleRun {
         if !same_obs {
             return Err(MergeError("different observed values".into()));
         }
+        let null = match (&self.null, &next.null) {
+            (Some(a), Some(b)) => {
+                let (na, nb) = (self.n_sur(), next.n_sur());
+                let tests = self.observed.len();
+                let mut v = Vec::with_capacity(tests * (na + nb));
+                for t in 0..tests {
+                    v.extend_from_slice(&a[t * na..(t + 1) * na]);
+                    v.extend_from_slice(&b[t * nb..(t + 1) * nb]);
+                }
+                Some(v)
+            }
+            (None, None) => None,
+            _ => return Err(MergeError("only one run kept its null".into())),
+        };
         let counts = self
             .counts
             .iter()
@@ -209,6 +250,7 @@ impl ShuffleRun {
             n_stats: self.n_stats,
             observed: self.observed,
             counts,
+            null,
         })
     }
 
@@ -222,6 +264,11 @@ impl ShuffleRun {
             }
             if p.cells.start != acc.cells.end {
                 return Err(MergeError("the cell ranges are not consecutive".into()));
+            }
+            match (acc.null.as_mut(), p.null) {
+                (Some(a), Some(b)) => a.extend(b),
+                (None, None) => {}
+                _ => return Err(MergeError("only one run kept its null".into())),
             }
             acc.cells.end = p.cells.end;
             acc.observed.extend(p.observed);
@@ -260,11 +307,24 @@ mod tests {
     }
 
     fn go(p: &Probe, cells: Range<usize>, shifts: &[u32], first: u32) -> ShuffleRun {
+        go_with(p, cells, shifts, first, false)
+    }
+
+    fn go_with(
+        p: &Probe,
+        cells: Range<usize>,
+        shifts: &[u32],
+        first: u32,
+        keep_null: bool,
+    ) -> ShuffleRun {
         run(
             p,
             cells,
             PlanSlice { shifts, first },
-            RunOptions { batch: 3 },
+            RunOptions {
+                batch: 3,
+                keep_null,
+            },
             &mut |_| Control::Continue,
         )
         .unwrap()
@@ -276,7 +336,7 @@ mod tests {
             x: vec![vec![5.0, 1.0, 9.0, 5.0, f64::NAN]],
         };
         // Shifts 1..=4 put x[4], x[3], x[2], x[1] at frame 0: NaN, 5, 9, 1.
-        let r = go(&p, 0..1, &[1, 2, 3, 4], 0);
+        let r = go_with(&p, 0..1, &[1, 2, 3, 4], 0, true);
         assert_eq!(r.observed, vec![5.0, -5.0]);
         assert_eq!(
             r.counts[0],
@@ -287,6 +347,8 @@ mod tests {
             }
         );
         assert_eq!(r.p_values(0, Tail::Upper), vec![0.75]);
+        assert_eq!(r.null_of(0, 0).unwrap()[2], 9.0);
+        assert!(go(&p, 0..1, &[1, 2, 3, 4], 0).null_of(0, 0).is_none());
     }
 
     #[test]
@@ -302,7 +364,10 @@ mod tests {
                 shifts: &[1, 2, 3, 4, 5, 6, 7],
                 first: 0,
             },
-            RunOptions { batch: 3 },
+            RunOptions {
+                batch: 3,
+                keep_null: false,
+            },
             &mut |pr| {
                 seen.push(pr.done);
                 if pr.done >= 3 {

@@ -1,6 +1,7 @@
 //! The Python surface (`pybindings`): the same calls as the WASM surface
 //! (`js.rs`, `js_preprocess.rs`), over numpy arrays. Nothing is computed here:
-//! the analysis is [`crate::place`] and [`crate::preprocess`], so a Python run
+//! the analysis is [`crate::place`] and [`crate::preprocess`] (the PETH calls
+//! are in `py_peth.rs`), so a Python run
 //! and a browser run of the same input, parameters and seed give the same bits.
 //! `calab-pyext` creates the module `calab._native._cabana` and calls
 //! [`register`]. Seeds and hashes cross as Python integers.
@@ -22,11 +23,11 @@ use crate::stats::{p_value, NullCounts, Tail};
 
 const CONTIGUOUS: &str = "array must be C-contiguous; call numpy.ascontiguousarray() first";
 
-fn value_err(func: &str, e: impl std::fmt::Display) -> PyErr {
+pub(crate) fn value_err(func: &str, e: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(format!("{func}: {e}"))
 }
 
-fn slice<'a, T: numpy::Element>(
+pub(crate) fn slice<'a, T: numpy::Element>(
     func: &str,
     name: &str,
     a: &'a PyReadonlyArray1<'_, T>,
@@ -35,7 +36,7 @@ fn slice<'a, T: numpy::Element>(
         .map_err(|_| value_err(func, format!("{name}: {CONTIGUOUS}")))
 }
 
-fn json_err(func: &str, e: serde_json::Error) -> PyErr {
+pub(crate) fn json_err(func: &str, e: serde_json::Error) -> PyErr {
     value_err(func, e)
 }
 
@@ -496,6 +497,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(place_cells, m)?)?;
     m.add_function(wrap_pyfunction!(place_analysis_id, m)?)?;
     crate::py_auroc::register(m)?;
+    crate::py_peth::register(m)?;
     m.add("__version__", crate::CABANA_VERSION)?;
     Ok(())
 }

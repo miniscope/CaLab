@@ -32,6 +32,10 @@ export interface CabanaParams {
    * The auROC analysis of behaviour states.
    */
   auroc: Auroc;
+  /**
+   * The peri-event time histogram (PETH) analysis.
+   */
+  peth: Peth;
 }
 
 /**
@@ -372,3 +376,77 @@ export type AurocTail = 'two_sided' | 'higher' | 'lower';
  * What a time bin partly in a state becomes.
  */
 export type MixedBinsPolicy = 'drop_mixed' | 'majority';
+
+/**
+ * The peri-event time histogram (PETH) analysis: each cell's mean activity around events, and a test of its response.
+ */
+export interface Peth {
+  /**
+   * Seconds of the curve before each event.
+   * Unit: s.
+   */
+  pre_s: number;
+  /**
+   * Seconds of the curve after each event.
+   * Unit: s.
+   */
+  post_s: number;
+  /**
+   * Start of the baseline window, relative to the event. Each event's response is measured against its own baseline, so slow changes of the activity cancel.
+   * Unit: s.
+   */
+  baseline_start_s: number;
+  /**
+   * End of the baseline window (excluded), relative to the event.
+   * Unit: s.
+   */
+  baseline_end_s: number;
+  /**
+   * Start of the response window, relative to the event.
+   * Unit: s.
+   */
+  response_start_s: number;
+  /**
+   * End of the response window (excluded), relative to the event.
+   * Unit: s.
+   */
+  response_end_s: number;
+  /**
+   * Width of a curve bin. It sets the resolution of the curve, its null band and the latency; the response test does not depend on it.
+   * Unit: s.
+   */
+  bin_s: number;
+  /**
+   * Which responses the test looks for.
+   */
+  direction: Direction;
+  /**
+   * Fewer events than this leave every result of the event set undefined.
+   * Unit: count.
+   */
+  min_events: number;
+  /**
+   * What happens to an event whose window overlaps the window of the event before it.
+   */
+  overlap: Overlap;
+  /**
+   * The curve must stay outside the simultaneous null band this long for a latency to count.
+   * Unit: s.
+   */
+  latency_hold_s: number;
+  /**
+   * Epochs shorter than this give no onset or offset event. Marker events are not filtered.
+   * Unit: s.
+   */
+  min_epoch_s: number;
+}
+
+/**
+ * Which responses a test looks for.
+ */
+export type Direction = 'two' | 'excited' | 'inhibited';
+
+/**
+ * What happens to events whose windows overlap.
+ */
+export type Overlap = 'drop' | 'keep';

@@ -54,6 +54,17 @@ The same from a shell: `calab cabana place data/mouse-1 session-1 --params param
 
 The auROC of behaviour states runs the same way: `states = cabana.states_from_bouts(frame_t, ["other", "social"], bouts)` (or `states_from_labels`, from labels per sample; camera times are converted with the params' clock) and `cabana.auroc(activity, fs_hz, states, speed, params)` give, per comparison (each state vs the rest, and the `auroc.pairs`), the auROC, p-values, corrected p-values and selective cells, bit-identical to the browser. Each comparison also carries `speed_ks` (the KS distance between its two groups' speeds) and `speed_confound_warn`; `params={"auroc": {"speed_strata": True}}` compares only frames of similar speed. `calab.cabana.AUROC_ANALYSIS_ID` keys its null plans. Files of any other version than the current ones (project files 2, cala export 10, CaDecon activity 1, `calab-behavior` 2) are refused, never converted.
 
+Peri-event responses (PETH) of one event set, on arrays:
+
+```python
+onsets, n_short = cabana.epoch_events(starts_s, stops_s, "onset", min_epoch_s=0.5)
+events = cabana.camera_to_neural(onsets, params)   # when the epochs were scored on the camera clock
+r = cabana.peth(activity, neural_t, events, {"peth": {"direction": "excited"}})
+r.response, r.response_p_adj, r.curve, r.latency_s, (r.n_outside, r.n_edge, r.n_overlap)
+```
+
+`cabana.label_events` gives the onsets or offsets of a per-neural-frame label. The test, the bands and the latency are defined in `crates/cabana/src/peth.rs`; `calab.cabana.PETH_ANALYSIS_ID` keys the PETH null plan, and results are bit-identical to the browser's.
+
 ## CaTune: Interactive Parameter Tuning
 
 Choose your deconvolution parameters visually in the browser, then apply them in batch.

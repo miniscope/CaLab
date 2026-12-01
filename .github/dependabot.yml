@@ -40,6 +40,10 @@ updates:
         update-types: ['version-update:semver-major']
       - dependency-name: 'typescript'
         update-types: ['version-update:semver-major']
+      # SolidJS 2 changes the JSX types and control-flow components that every
+      # app and @calab/ui use: a migration of its own, not a bump.
+      - dependency-name: 'solid-js'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: cargo
     directory: /crates/solver
@@ -67,6 +71,14 @@ updates:
 
   - package-ecosystem: cargo
     directory: /crates/numerics
+    schedule:
+      interval: weekly
+    groups:
+      cargo-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: cargo
+    directory: /crates/pyext
     schedule:
       interval: weekly
     groups:
