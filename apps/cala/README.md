@@ -101,7 +101,8 @@ OPTIONS`, `Access-Control-Allow-Headers: Range`. Any static bucket or server
   that does this works (Cloudflare R2, S3, nginx), if it is fast over few
   connections: browsers send every request to one host over one HTTP/2
   connection (six with HTTP/1.1). `src/lib/range-reader.ts` reads small
-  requests ahead to 1 MB blocks, keeps up to 32 MB of sequential reads in
+  requests ahead to 1 MB blocks (except a file's header at byte 0, so opening a
+  recording downloads a few MB), keeps up to 32 MB of sequential reads in
   flight, sends later requests to the address a redirect led to, bypasses the
   browser's HTTP cache, retries network errors and 5xx twice, and names the
   file on a `416` (the hosted file is shorter than listed) or a host that

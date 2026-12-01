@@ -37,17 +37,24 @@ describe('RangeReader', () => {
   it('reports the bytes of every response body', async () => {
     const got: number[] = [];
     const { reader } = setup({ onBytes: (n) => got.push(n) });
-    await reader.read(0, 10);
+    await reader.read(5, 15);
     await reader.read(2500, 2600);
     expect(got).toEqual([1000, 1000]);
   });
 
   it('serves small reads from one block fetched ahead', async () => {
     const { data, host, reader } = setup();
-    expect(await reader.read(0, 64)).toEqual(data.slice(0, 64));
+    expect(await reader.read(10, 64)).toEqual(data.slice(10, 64));
     expect(await reader.read(100, 108)).toEqual(data.slice(100, 108));
     expect(await reader.read(900, 1000)).toEqual(data.slice(900, 1000));
-    expect(host.requests.map((r) => r.range)).toEqual(['bytes=0-999']);
+    expect(host.requests.map((r) => r.range)).toEqual(['bytes=10-1009']);
+  });
+
+  it('fetches a header read at byte 0 as asked, and keeps it', async () => {
+    const { data, host, reader } = setup();
+    expect(await reader.read(0, 64)).toEqual(data.slice(0, 64));
+    expect(await reader.read(8, 16)).toEqual(data.slice(8, 16));
+    expect(host.requests.map((r) => r.range)).toEqual(['bytes=0-63']);
   });
 
   it('returns bytes the caller owns', async () => {

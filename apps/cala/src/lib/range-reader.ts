@@ -6,8 +6,11 @@
  * it by default): the body's length is the authority, and a body shorter than
  * asked for is completed with further requests.
  *
- * Small reads (AVI headers, idx1, sidecars) fetch at least `minFetchBytes`
- * from their start and keep the block for the reads that follow; large reads
+ * Small reads (idx1, sidecars, single frames) fetch at least `minFetchBytes`
+ * from their start and keep the block for the reads that follow. A small read
+ * at byte 0 is a file's header and fetches just what it asks for: opening a
+ * recording reads the header of every file, and the block would multiply what
+ * that downloads by the number of files. Large reads
  * that continue where the last one ended keep the next ranges of the same
  * length in flight, up to `readAheadBytes` ahead, so a host with a long time to
  * first byte still streams. Both live in one cache bounded by `cacheBytes`.
@@ -22,7 +25,7 @@
  */
 import { errMsg } from './errors.ts';
 
-/** Reads below this size fetch this much from their start, bytes. */
+/** Reads below this size fetch this much from their start (except at byte 0), bytes. */
 export const MIN_FETCH_BYTES = 1 << 20;
 /** Bytes of fetched blocks and read-aheads kept per file. */
 export const RANGE_CACHE_BYTES = 64 << 20;
@@ -126,7 +129,8 @@ export class RangeReader {
       }
     }
     if (len < this.minFetch) {
-      const block = this.add(start, Math.min(this.size, start + this.minFetch), false);
+      const blockEnd = start === 0 ? end : Math.min(this.size, start + this.minFetch);
+      const block = this.add(start, blockEnd, false);
       return this.serve(block, start, end);
     }
     return this.fetchRange(start, end);
