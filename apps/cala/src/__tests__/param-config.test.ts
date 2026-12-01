@@ -138,6 +138,29 @@ describe('readConfig', () => {
     ]);
   });
 
+  it('refuses a field-of-view threshold of 0 or 1 in a config file, before any run starts', () => {
+    for (const [value, message] of [
+      [0, 'must be greater than 0'],
+      [1, 'must be less than 1'],
+    ] as const) {
+      const r = readConfig(
+        JSON.stringify({ params: { preprocess: { fov: { rel_threshold: value } } } }),
+        'fov.json',
+      );
+      expect(isRefusal(r)).toBe(true);
+      if (!isRefusal(r)) return;
+      expect(r.errors).toEqual([{ pointer: '/preprocess/fov/rel_threshold', message }]);
+    }
+    expect(
+      isRefusal(
+        readConfig(
+          JSON.stringify({ params: { preprocess: { fov: { rel_threshold: 0.01 } } } }),
+          'fov.json',
+        ),
+      ),
+    ).toBe(false);
+  });
+
   it('refuses other formats, other apps, newer versions and files with no settings', () => {
     const msg = (t: string) => {
       const r = readConfig(t, 'x.json');
@@ -703,6 +726,11 @@ describe('params ranges', () => {
       { compute: { visit_workers: 65 } },
       { motion: { max_shift_um: -1 } },
       { settle: { background: { cap: 0.667 } } },
+      { preprocess: { fov: { rel_threshold: 0 } } },
+      { preprocess: { fov: { rel_threshold: 1 } } },
+      { discover: { support_alpha: 0 } },
+      { discover: { cluster: { rho_min: 1 } } },
+      { time: { fps_override: 3 } },
     ];
     for (const layer of cases) {
       const ts = checkLayer(PARAMS_SCHEMA, layer).errors;

@@ -243,6 +243,31 @@ describe('edge cases', () => {
     ]);
   });
 
+  it('refuses the excluded ends of an open interval and reads them as field bounds', () => {
+    const open: ParamSchema = {
+      type: 'object',
+      properties: {
+        share: {
+          type: 'number',
+          title: 'Share',
+          exclusiveMinimum: 0,
+          exclusiveMaximum: 1,
+          default: 0.15,
+          'x-level': 'advanced',
+        },
+      },
+    };
+    const msg = (v: number) => checkField(open, '/share', v).map((e) => e.message);
+    expect(msg(0)).toEqual(['must be greater than 0']);
+    expect(msg(1)).toEqual(['must be less than 1']);
+    expect(msg(-0.5)).toEqual(['must be greater than 0']);
+    expect(msg(1e-9)).toEqual([]);
+    expect(msg(0.15)).toEqual([]);
+    const [field] = schemaFields(open);
+    expect([field.exclusiveMinimum, field.exclusiveMaximum]).toEqual([0, 1]);
+    expect(field.minimum).toBeUndefined();
+  });
+
   it('keeps an unterminated block comment from eating the parser', () => {
     expect(() => parseJsonWithComments('{"a": 1} /* open')).not.toThrow();
   });

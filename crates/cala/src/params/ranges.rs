@@ -1,5 +1,6 @@
-//! Range checks of [`CalaParams`] against the `minimum` / `maximum` and the
-//! numeric `enum` choices of its own schema ([`params_schema`]): the bounds
+//! Range checks of [`CalaParams`] against the `minimum` / `maximum`,
+//! `exclusiveMinimum` / `exclusiveMaximum` and the numeric `enum` choices of
+//! its own schema ([`params_schema`]): the bounds
 //! the app's form and config loader enforce (`checkLayer` in
 //! `packages/core/src/params-schema.ts`), enforced in the engine too, so a
 //! `qc_eval --params` file or flag cannot run what the app would refuse.
@@ -142,6 +143,16 @@ fn walk(node: &Value, v: &Value, ptr: &str, defs: &Map<String, Value>) -> Result
             if let Some(max) = node.get("maximum").and_then(Value::as_f64) {
                 if x > max {
                     return Err(err(format!("must be at most {max}")));
+                }
+            }
+            if let Some(min) = node.get("exclusiveMinimum").and_then(Value::as_f64) {
+                if x <= min {
+                    return Err(err(format!("must be greater than {min}")));
+                }
+            }
+            if let Some(max) = node.get("exclusiveMaximum").and_then(Value::as_f64) {
+                if x >= max {
+                    return Err(err(format!("must be less than {max}")));
                 }
             }
         }

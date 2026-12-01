@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Fixed
+
+- Cala: **settings the engine refuses are refused on the setup page and in config files.** The **Field-of-view threshold** accepted 0 and 1, and the run then failed at start; it now needs a value above 0 and below 1, with a message in the form and when a config file is loaded. Two internal settings (`discover.support_alpha`, `discover.cluster.rho_min`) had the same open interval, and the **Frame rate override** (`time.fps_override`) now starts at 4 Hz, the lowest rate the QC can run at. A test now builds the engine's configs at every bound of the schema.
+
 ## [2.24.0] - 2026-11-30
 
 The Cala beta. The two headline changes: the Final settle runs window by window from the compressed data by default, about 1.7× faster, and close pairs of cells come out slightly more correlated; and the run screen is redesigned, with a rail, **Run**, **Compute** and **Settings** tabs, and one scroll region. Settings move to a setup page that shows the data before anything runs. The cell size is set in µm for your microscope (detected from the recording, or picked from presets). Durations are seconds at the recording's own frame rate. Settings can be saved and loaded as config files and kept as project defaults, and a run can start from the cells of a past run. Runs at a target speed can be made repeatable. Live acquisition from a streaming source is in beta, as is the rest of Cala. There is a dark theme. Every folder you open is a project, written to `calab-project/` beside the data; **folders of the older `cala-results/` layout are not read**, so run their sessions again. The Python package `calab` is unchanged (`py/v0.6.0`), and the database needs no migration.

@@ -389,9 +389,11 @@ impl Default for Scales {
 pub struct Time {
     /// The frame rate to use instead of the one read from the file; for a
     /// file that has none or a wrong one. `null`: the file's frame rate.
+    // The floor keeps the QC's history of `MIN_HISTORY_S` seconds at or above
+    // its 16-frame minimum (`QcConfig::validate`).
     #[schemars(
         title = "Frame rate override",
-        range(min = 1.0, max = 1000.0),
+        range(min = 4.0, max = 1000.0),
         extend("x-unit" = "Hz", "x-level" = "advanced", "x-scope" = "stream")
     )]
     pub fps_override: Option<f64>,
@@ -620,8 +622,12 @@ pub struct Fov {
     /// least this share of the bright end of the frame.
     #[schemars(
         title = "Field-of-view threshold",
-        range(min = 0.0, max = 1.0),
-        extend("x-unit" = "ratio", "x-level" = "advanced")
+        extend(
+            "exclusiveMinimum" = 0.0,
+            "exclusiveMaximum" = 1.0,
+            "x-unit" = "ratio",
+            "x-level" = "advanced"
+        )
     )]
     pub rel_threshold: f64,
     /// Fit a disk to the field of view instead of keeping its traced shape.
@@ -986,8 +992,12 @@ pub struct Discover {
     /// it admits at least one pixel without light.
     #[schemars(
         title = "Support error rate",
-        range(min = 0.0, max = 1.0),
-        extend("x-unit" = "ratio", "x-level" = "internal")
+        extend(
+            "exclusiveMinimum" = 0.0,
+            "exclusiveMaximum" = 1.0,
+            "x-unit" = "ratio",
+            "x-level" = "internal"
+        )
     )]
     pub support_alpha: f64,
     /// Refinements from the running statistics.
@@ -1134,8 +1144,12 @@ pub struct Cluster {
     /// Cells join a cluster along whitened overlaps of at least this.
     #[schemars(
         title = "Cluster overlap",
-        range(min = 0.0, max = 1.0),
-        extend("x-unit" = "r", "x-level" = "internal")
+        extend(
+            "exclusiveMinimum" = 0.0,
+            "exclusiveMaximum" = 1.0,
+            "x-unit" = "r",
+            "x-level" = "internal"
+        )
     )]
     pub rho_min: f64,
     /// Most cells per cluster.

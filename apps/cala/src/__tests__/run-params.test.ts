@@ -394,8 +394,8 @@ function sizeValue(f: ParamField): unknown {
 function nonDefault(f: ParamField): unknown {
   if (f.kind === 'boolean') return f.default !== true;
   if (f.kind === 'enum') return f.choices!.find((c) => c.value !== f.default)!.value;
-  const min = f.minimum ?? 0;
-  const max = f.maximum ?? min + 100;
+  const min = f.minimum ?? f.exclusiveMinimum ?? 0;
+  const max = f.maximum ?? f.exclusiveMaximum ?? min + 100;
   const d = typeof f.default === 'number' ? f.default : null;
   let v = d === null ? min + (max - min) / 4 : d < max ? d + (max - d) / 2 : (min + d) / 2;
   if (f.kind === 'integer') v = Math.round(v);
