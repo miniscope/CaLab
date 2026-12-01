@@ -319,6 +319,8 @@ const App: Component = () => {
       prepare: (request) => prepareSeed(request, openSeedSource),
       send: (session, wire) => slow.seed(session, wire),
     },
+    // Read at each run's start (`streamed` is set as a recording opens).
+    () => streamed(),
   );
   // The compress and review workers' busy time joins the work readings (the worker squares).
   if (compress) {

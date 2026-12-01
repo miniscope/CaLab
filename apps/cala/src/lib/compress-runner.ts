@@ -50,7 +50,8 @@
  * that makes Discover wait too much: after each window written while the
  * recording runs, from the `GPU_WAIT_MIN_WINDOWS`th on, Discover's waits (the
  * one running included) over its time since the run's first chunk above
- * `GPU_WAIT_SHARE_MAX` (`GPU_TEXT.slow`).
+ * `GPU_WAIT_SHARE_MAX` (`GPU_TEXT.slow`), unless the run keeps its factors on
+ * a slow GPU (`CompressInit.gpuKeepOnWait`, a streamed recording).
  *
  * The GPU check (`CompressInit.gpuCheck`, `?debug&gpucheck=N`): the quantized
  * frames of the first N windows (at most `GPU_CHECK_MAX`) stay in memory;
@@ -1194,7 +1195,7 @@ export class CompressRunner {
       const w = this.gpending[0];
       const ok = await this.compressGpu(g, w, epoch);
       if (!ok || epoch !== this.epoch) return;
-      const share = this.waitShare();
+      const share = this.init?.gpuKeepOnWait ? null : this.waitShare();
       if (share !== null) {
         // Not awaited: the give-up waits for this loop to end.
         void this.gpuFail(GPU_TEXT.slow(share * 100), epoch);

@@ -22,6 +22,11 @@ export interface FactorRunPlan {
   factorFile: boolean;
   /** A factor file run compressed on the GPU (the default, `?factors=gpu`; absent: on the CPU, `?factors=file`). */
   gpu?: boolean;
+  /**
+   * With `gpu`: the factors are kept however long Discover waits for the GPU (a streamed
+   * recording, whose re-read is a download; `CompressInit.gpuKeepOnWait`).
+   */
+  gpuKeepOnWait?: boolean;
 }
 
 export function factorRunPlan(o: {
@@ -38,6 +43,8 @@ export function factorRunPlan(o: {
   compress: boolean;
   discover: boolean;
   joint?: boolean;
+  /** The recording is read from a web host (`UrlFile`s), not from local files. */
+  streamed?: boolean;
 }): FactorRunPlan {
   const none = { factorSettle: false, factorFile: false };
   if ((o.factors || o.factorsDefault) && o.live && o.discover)
@@ -48,6 +55,7 @@ export function factorRunPlan(o: {
       factorSettle: false,
       factorFile: true,
       ...(o.factorsGpu ? { gpu: true } : {}),
+      ...(o.factorsGpu && o.streamed ? { gpuKeepOnWait: true } : {}),
     };
   if (o.factors || o.compress) return { compress: 'plain', ...none };
   return { compress: null, ...none };

@@ -51,6 +51,8 @@ export interface CellsSettings extends Omit<RunCells, 'sessionStarts'> {
   compressGpu?: boolean;
   /** With `compressGpu`: windows the CPU compresses too, to check the GPU's factors (`?debug&gpucheck=N`). */
   compressGpuCheck?: number;
+  /** With `compressGpu`: keep the factors however long Discover waits for the GPU (`CompressInit.gpuKeepOnWait`). */
+  compressGpuKeepOnWait?: boolean;
   /** Return a residual preview with each batch (the residual view is shown). */
   residual?: boolean;
   /** Return the signed (unclipped) traces with each batch (Extract; `CellsBatch.signed`). */

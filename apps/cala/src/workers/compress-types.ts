@@ -53,6 +53,12 @@ export interface CompressInit {
    * the GPU's factors are from the CPU's (`CompressStatus.check`; `?debug&gpucheck=N`).
    */
   gpuCheck?: number;
+  /**
+   * With `gpu`: Discover's waits for the GPU never give the factors up (`GPU_WAIT_SHARE_MAX` does
+   * not apply). Set for a streamed recording, whose re-read for the Final settle and Extract is a
+   * download.
+   */
+  gpuKeepOnWait?: boolean;
 }
 
 /**
