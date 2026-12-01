@@ -233,7 +233,11 @@ export function currentResultFor(
   target: ResultTarget,
 ): IndexResult | null {
   const all = resultsFor(index, app, target);
-  const picked = current.find((c) => c.app === app && covers(index, c, target))?.run;
+  // A pick of exactly this target wins over one under a stream's previous ref.
+  const mine = current.filter((c) => c.app === app);
+  const picked = (
+    mine.find((c) => sameTarget(c, target)) ?? mine.find((c) => covers(index, c, target))
+  )?.run;
   return all.find((r) => r.run === picked) ?? all[0] ?? null;
 }
 

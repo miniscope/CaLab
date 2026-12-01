@@ -85,7 +85,7 @@ import {
   type SessionCandidate,
 } from './sessions.ts';
 import { rememberProject, type RecentStore } from './recent-projects.ts';
-import { addCalaSteps, CALA_APP, CALA_SPEC } from './cala-app.ts';
+import { addCalaSteps, CALA_APP, CALA_SPEC, isCalaStepKind } from './cala-app.ts';
 import { errMsg } from './errors.ts';
 import { downloadBlob } from './export.ts';
 
@@ -224,7 +224,7 @@ export function layerWarnings(p: ProjectFile): string[] {
   const d = projectDefaults(p, CALA_SPEC);
   if ('error' in d) out.push(`${d.error} They are not used.`);
   else if (p.defaults[CALA_APP]) check(d.params, 'Project defaults');
-  for (const s of p.plan.steps) check(s.params, `Plan step ${s.id}`);
+  for (const s of p.plan.steps) if (s.app === CALA_APP) check(s.params, `Plan step ${s.id}`);
   for (const s of p.sessions)
     for (const x of s.streams) check(x.overrides?.[CALA_APP], `${streamRef(s.id, x.id)} overrides`);
   return out;
@@ -640,7 +640,7 @@ export function createProjectStore(deps: ProjectDeps) {
     // At an open no run is going: a step left running (a crash, a closed tab) has stopped.
     if (fresh && !readOnly()) {
       for (const st of p.plan.steps)
-        if (st.status === 'running') {
+        if (st.app === CALA_APP && st.status === 'running') {
           p = { ...p, plan: stepStopped(p.plan, st.id) };
           changed = true;
         }
@@ -1026,7 +1026,8 @@ export function createProjectStore(deps: ProjectDeps) {
 
   // ---- Plan ----
 
-  const plan = () => project()?.plan.steps ?? [];
+  /** cala's steps of the plan (another app's steps are kept in the file, never shown or run here). */
+  const plan = () => (project()?.plan.steps ?? []).filter((s) => s.app === CALA_APP);
   const order = () => tableRows().map((r) => r.session.id);
   function addToPlan(kind: 'joint' | 'separate'): void {
     const ids = [...selected()].filter((id) =>
@@ -1055,6 +1056,10 @@ export function createProjectStore(deps: ProjectDeps) {
     if (readOnly()) out.push(`${PROJECT_FILE} could not be read; nothing can be run here.`);
     const byId = new Map(rows().map((r) => [r.planned.stream, r]));
     plan().forEach((g, gi) => {
+      if (!isCalaStepKind(g.kind))
+        out.push(
+          `Step ${gi + 1}: "${g.kind}" is not a kind of cala step (separate, joint, apply).`,
+        );
       const list = g.streams.map((id) => byId.get(id));
       for (const [i, r] of list.entries()) {
         if (!r) out.push(`Step ${gi + 1}: ${g.streams[i]} is missing.`);
@@ -1237,12 +1242,20 @@ export function createProjectStore(deps: ProjectDeps) {
     },
     moveGroup: (from: number, to: number) => {
       const id = plan()[from]?.id;
-      if (id) void edit((p) => ({ ...p, plan: moveStep(p.plan, id, to) }));
+      const target = plan()[to]?.id;
+      if (!id) return;
+      void edit((p) => {
+        const at = p.plan.steps.findIndex((s) => s.id === target);
+        return { ...p, plan: moveStep(p.plan, id, at < 0 ? to : at) };
+      });
     },
     clearPlan: () =>
       void edit((p) => ({
         ...p,
-        plan: { ...p.plan, steps: p.plan.steps.filter((s) => s.status === 'running') },
+        plan: {
+          ...p.plan,
+          steps: p.plan.steps.filter((s) => s.app !== CALA_APP || s.status === 'running'),
+        },
       })),
     planErrors,
     startRefusal,

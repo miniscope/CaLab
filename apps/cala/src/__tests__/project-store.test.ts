@@ -861,6 +861,36 @@ describe('settings layers', () => {
     expect(again.store.warnings().join(' ')).toContain('browser storage');
   });
 
+  it("shows and runs only cala's steps, and refuses a step kind cala does not run", async () => {
+    const p = emptyProject('mouse1', new Date('2026-11-28T09:00:00Z'), 'p-1');
+    const step = (id: string, app: string, kind: string, ref: string) => ({
+      id,
+      app,
+      kind,
+      streams: [ref],
+      status: 'pending' as const,
+      runs: [],
+    });
+    const plan = {
+      id: null,
+      steps: [step('a', 'cabana', 'session', ids[0]), step('b', 'cala', 'sideways', ids[1])],
+    };
+    const { store, root } = await setup({
+      prepare: async (r) => {
+        await r.put('calab-project/calab-project.json', fileText('project', { ...p, plan }));
+      },
+    });
+    expect(store.plan().map((s) => s.id)).toEqual(['b']);
+    expect(store.planErrors()[0]).toContain('"sideways" is not a kind of cala step');
+    expect(await store.startPlan()).toBe(false);
+    store.clearPlan();
+    await vi.waitFor(() => expect(store.plan()).toEqual([]));
+    // Another app's step stays in the file.
+    await vi.waitFor(() =>
+      expect(savedProject(root).plan.steps.map((s: { id: string }) => s.id)).toEqual(['a']),
+    );
+  });
+
   it('drops a draft of another version instead of reading it', async () => {
     const drafts = createMemoryDraftStore();
     const files = animal();

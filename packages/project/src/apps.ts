@@ -1,8 +1,9 @@
 /**
  * What each CaLab app declares to the shared project layer (`registerApp`): its params schema,
  * the plan-step kinds it runs and the artifacts its runs write. The shared layer never looks
- * inside a params block or an artifact; it stores an app's partial params by app id and checks
- * steps and results against what the app declared.
+ * inside a params block or an artifact; it stores an app's partial params by app id, migrates
+ * them through the app's hook, and names plan steps of a kind their app does not declare
+ * (`unknownStepKinds`).
  *
  * An app registers itself when its bundle loads. Another app's entries in a project file are
  * kept as they are when that app is not registered in this bundle (cala never registers CaBaNA).

@@ -272,6 +272,9 @@ describe('the index', () => {
     );
     expect(resultsOf(idx, 'cala', 'new')).toHaveLength(2);
     expect(currentResult(idx, pick(DAY1, r1.run.id), 'cala', 'new')?.run).toBe(r1.run.id);
+    // A pick under the stream's own ref wins over one under its previous ref.
+    const both = withCurrent(pick(DAY1, r1.run.id), 'cala', streamTarget('new'), r2.run.id);
+    expect(currentResult(idx, both, 'cala', 'new')?.run).toBe(r2.run.id);
   });
 
   it('indexes another app run the same way, through its link', () => {
