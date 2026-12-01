@@ -6,14 +6,16 @@ use realfft::num_complex::Complex32;
 use super::fft2d::fft_friendly_size;
 use super::filter::{difference_of_gaussians, gaussian_blur, median3x3, DogScratch};
 use super::warp::{Interpolation, Warper};
-use super::xcorr::Correlator;
+use super::xcorr::{Correlator, Search};
 use super::MotionError;
 
 /// The record's template was updated with this frame.
 pub const FLAG_TEMPLATE_UPDATED: u32 = 1;
 /// Brightness or peak quality was anomalous; the template was not updated.
 pub const FLAG_ANOMALOUS: u32 = 2;
-/// The frame had nothing to register (blank or flat); the previous shift was held.
+/// The frame had nothing to register (blank or flat) or its correlation peak
+/// could be a chance one ([`MotionConfig::false_peak_chance`]); the previous
+/// shift was held and the template was not updated.
 pub const FLAG_HELD: u32 = 4;
 /// No warm-up was run; this frame became the template.
 pub const FLAG_BOOTSTRAP: u32 = 8;
@@ -121,9 +123,16 @@ pub enum TemplateStrategy {
 /// its first data.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MotionConfig {
-    /// Largest rigid shift searched, px (default 15; clamped to a quarter of
-    /// the registration region).
+    /// Largest rigid shift, px (default 15; clamped to a quarter of the
+    /// registration region): every recorded shift lies within it on both
+    /// axes, measured from the warm-up template's position.
     pub max_shift: f32,
+    /// Largest [`Peak::chance`](super::Peak::chance) at which a frame's
+    /// correlation peak counts as evidence of its shift, in (0, 1] (default
+    /// 1e-6). The level is nominal: it assumes a Gaussian surface. A frame
+    /// above it keeps the previous shift ([`FLAG_HELD`]); 1 accepts every
+    /// peak.
+    pub false_peak_chance: f32,
     /// Registration region. `None` (default) picks the largest square inside
     /// the lit field of view (from [`MotionCorrector::set_fov_mask`] or the
     /// warm-up mean), trimmed to an FFT-friendly side.
@@ -185,6 +194,7 @@ impl Default for MotionConfig {
     fn default() -> Self {
         MotionConfig {
             max_shift: 15.0,
+            false_peak_chance: 1e-6,
             roi: None,
             roi_max_side: 384,
             median_prefilter: true,
@@ -213,6 +223,9 @@ impl MotionConfig {
         let bad = |m: &str| Err(MotionError::InvalidConfig(m.into()));
         if !(self.max_shift.is_finite() && self.max_shift >= 1.0) {
             return bad("max_shift must be at least 1 px");
+        }
+        if !(self.false_peak_chance > 0.0 && self.false_peak_chance <= 1.0) {
+            return bad("false_peak_chance must be in (0, 1]");
         }
         if !(self.dog_sigma_small >= 0.0 && self.dog_sigma_large > self.dog_sigma_small) {
             return bad("need 0 <= dog_sigma_small < dog_sigma_large");
@@ -715,11 +728,15 @@ struct Engine {
     /// Integer offset of `crop`.
     offset: (isize, isize),
     max_shift: f32,
+    /// [`MotionConfig::false_peak_chance`].
+    false_peak_chance: f32,
     pre: Prefilter,
     corr: Correlator,
     template: Vec<f32>,
     t_spec: Vec<Complex32>,
     t_energy: f64,
+    /// Autocorrelation surface of the template as `t_spec` holds it.
+    t_auto: Vec<f32>,
     filtered: Vec<f32>,
     f_spec: Vec<Complex32>,
     prev_spec: Vec<Complex32>,
@@ -766,6 +783,8 @@ struct Registration {
     rel: (f32, f32),
     ncc: f32,
     energy: f64,
+    /// The peak was no evidence of a shift; `rel` is the predicted shift.
+    held: bool,
 }
 
 /// Residual (crop-relative) shift beyond which the crop is re-cut at the
@@ -790,49 +809,99 @@ impl Engine {
         }
     }
 
+    /// Range, per axis, of the shift relative to the current crop for which
+    /// the recorded shift (crop offset + relative shift + template drift)
+    /// stays within ±`max_shift`.
+    fn rel_range(&self) -> ((f32, f32), (f32, f32)) {
+        let axis = |offset: isize, drift: f32| {
+            let o = offset as f32 + drift;
+            (-self.max_shift - o, self.max_shift - o)
+        };
+        (
+            axis(self.offset.0, self.drift.0),
+            axis(self.offset.1, self.drift.1),
+        )
+    }
+
+    /// The integer lags within `radius` of the current crop and inside
+    /// [`rel_range`](Self::rel_range).
+    fn search(&self, radius: f32) -> Search {
+        let r = radius.max(0.0).floor() as isize;
+        let lags =
+            |(lo, hi): (f32, f32)| ((lo.ceil() as isize).max(-r), (hi.floor() as isize).min(r));
+        let (y, x) = self.rel_range();
+        Search {
+            y: lags(y),
+            x: lags(x),
+        }
+    }
+
     /// Register the filtered frame: cut at the predicted integer shift,
-    /// correlate, and if the residual exceeds [`RECROP_PX`] cut again at the
-    /// new estimate, so the final crop is aligned to within a fraction of a
-    /// pixel and window-edge effects are negligible.
+    /// correlate over the shifts within `max_shift`, and if the residual
+    /// exceeds [`RECROP_PX`] cut again at the new estimate, so the final crop
+    /// is aligned to within a fraction of a pixel and window-edge effects are
+    /// negligible. A peak that could be a chance one
+    /// ([`MotionConfig::false_peak_chance`]) returns the predicted shift,
+    /// marked `held`.
     fn register(
         &mut self,
         predicted: (f32, f32),
-        max_shift: f32,
         upsample: u32,
     ) -> Result<Registration, MotionError> {
         let round = |v: (f32, f32)| (v.0.round() as isize, v.1.round() as isize);
         self.cut(round(predicted));
         let mut energy = self.crop_spectrum()?;
-        let mut peak = self.corr.register(
+        let mut peak = self.corr.register_within(
             &self.t_spec,
             self.t_energy,
             &self.f_spec,
             energy,
-            max_shift,
+            self.search(self.max_shift),
+            Some(&self.t_auto),
             upsample,
         )?;
+        if peak.chance > self.false_peak_chance {
+            let rel = (
+                predicted.0 - self.offset.0 as f32,
+                predicted.1 - self.offset.1 as f32,
+            );
+            return Ok(Registration {
+                rel: self.bound(rel),
+                ncc: peak.ncc,
+                energy,
+                held: true,
+            });
+        }
         if peak.dy.abs() > RECROP_PX || peak.dx.abs() > RECROP_PX {
             let first = self.offset;
             let total = (first.0 as f32 + peak.dy, first.1 as f32 + peak.dx);
             self.cut(round(total));
             if self.offset != first {
                 energy = self.crop_spectrum()?;
-                peak = self.corr.register(
+                peak = self.corr.register_within(
                     &self.t_spec,
                     self.t_energy,
                     &self.f_spec,
                     energy,
-                    2.0 * RECROP_PX + 1.0,
+                    self.search(2.0 * RECROP_PX + 1.0),
+                    None,
                     upsample,
                 )?;
             }
         }
-        let rel = (peak.dy, peak.dx);
         Ok(Registration {
-            rel,
+            rel: self.bound((peak.dy, peak.dx)),
             ncc: peak.ncc,
             energy,
+            held: false,
         })
+    }
+
+    /// `rel` clamped into [`rel_range`](Self::rel_range): the sub-pixel part
+    /// of a peak at the edge of the search may leave it.
+    fn bound(&self, rel: (f32, f32)) -> (f32, f32) {
+        let (y, x) = self.rel_range();
+        (rel.0.clamp(y.0, y.1), rel.1.clamp(x.0, x.1))
     }
 
     /// Spectrum of the current crop (weighted when enabled) into `f_spec`.
@@ -907,6 +976,7 @@ impl Engine {
     fn refresh_spectra(&mut self) -> Result<(), MotionError> {
         self.refresh_weights();
         self.t_energy = self.image_spectrum(Image::Template, Out::Template)?;
+        self.corr.autocorrelation(&self.t_spec, &mut self.t_auto)?;
         if let Some(p) = &mut self.patches {
             p.refresh(&self.template, self.roi.width)?;
         }
@@ -989,7 +1059,7 @@ fn refine_template(
         quality.clear();
         for i in 0..n {
             load(eng, i)?;
-            let reg = eng.register((0.0, 0.0), eng.max_shift, cfg.upsample)?;
+            let reg = eng.register((0.0, 0.0), cfg.upsample)?;
             quality.push(reg.ncc);
             eng.roi_warper
                 .warp(&eng.crop, reg.rel, &[], &mut eng.warped_roi, None)?;
@@ -1525,6 +1595,7 @@ impl MotionCorrector {
             crop: vec![0.0; rh * rw],
             offset: (0, 0),
             max_shift,
+            false_peak_chance: self.cfg.false_peak_chance,
             pre: Prefilter {
                 roi,
                 ext,
@@ -1539,6 +1610,7 @@ impl MotionCorrector {
             template: vec![0.0; rh * rw],
             t_spec: corr.make_spectrum(),
             t_energy: 0.0,
+            t_auto: Vec::new(),
             filtered: vec![0.0; epx],
             f_spec: corr.make_spectrum(),
             prev_spec: corr.make_spectrum(),
@@ -1769,7 +1841,7 @@ impl MotionCorrector {
                 );
             }
         }
-        let reg = eng.register(predicted, eng.max_shift, cfg.upsample)?;
+        let reg = eng.register(predicted, cfg.upsample)?;
 
         // Nothing to register: hold the previous correction.
         let rpx = (eng.roi.height * eng.roi.width) as f64;
@@ -1810,6 +1882,10 @@ impl MotionCorrector {
             }
             std::mem::swap(&mut eng.prev_spec, &mut eng.f_spec);
             eng.prev_energy = reg.energy;
+            rel = eng.bound(rel);
+        }
+        if reg.held {
+            flags |= FLAG_HELD;
         }
         let shift = (eng.offset.0 as f32 + rel.0, eng.offset.1 as f32 + rel.1);
         eng.prev_shift = Some(shift);
@@ -1844,7 +1920,7 @@ impl MotionCorrector {
             .update(brightness, cfg.anomaly_threshold, cfg.stats_rate);
         eng.quality
             .update(reg.ncc, cfg.anomaly_threshold, cfg.stats_rate);
-        if !anomalous && eng.strategy != TemplateStrategy::Frozen {
+        if !anomalous && !reg.held && eng.strategy != TemplateStrategy::Frozen {
             // The crop is aligned to within `rel`; finish with the sub-pixel
             // part. The non-rigid field is deliberately left out: folding the
             // (noisier) patch estimates into the template measurably degraded
@@ -1891,9 +1967,12 @@ impl MotionCorrector {
             }
         }
 
+        // A template refresh above may have moved `drift` since the search
+        // was bounded.
+        let m = eng.max_shift;
         Ok(MotionRecord {
-            dy: shift.0 + eng.drift.0,
-            dx: shift.1 + eng.drift.1,
+            dy: (shift.0 + eng.drift.0).clamp(-m, m),
+            dx: (shift.1 + eng.drift.1).clamp(-m, m),
             quality: reg.ncc,
             flags,
             residual,

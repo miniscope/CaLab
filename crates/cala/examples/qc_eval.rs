@@ -9,6 +9,10 @@
 //!                      params (`/motion`; by default the app's rigid
 //!                      registration). `nonrigid` adds the patch refinement
 //!                      (the legacy preset sets it too), `rigid` forces it off
+//!   --false-peak-chance P  `/motion/false_peak_chance`: a frame whose
+//!                      correlation peak could be a chance one with a
+//!                      probability above P keeps the previous shift (1
+//!                      accepts every peak)
 //!   --rescore RUN      `sim` only, standalone: score an earlier run's
 //!                      checkpoint footprints (`RUN/fp_history.bin`, from
 //!                      `--churn-log`) against the GT in the tissue frame and
@@ -433,6 +437,9 @@
 //! `motion_offset.tsv` holds the applied estimate, the same estimate over
 //! the whole run and per 1200-frame block (constancy check; robust sd =
 //! registration error), and `motion.tsv` cala's rigid shift of every frame.
+//! Every motion run also writes `motion_flags.tsv`: each frame's peak quality
+//! and its motion record flags (`FLAG_*` in `motion/corrector.rs`), rows as
+//! in `motion.tsv`.
 //! The non-rigid part of the template's position (the sim's patch field
 //! averaged over the warm-up, a few tenths of a px) is not modelled.
 //!
@@ -6200,8 +6207,10 @@ fn main() {
     pipe.null_on = session_fix.register && !sessions.is_empty();
     pipe.null_ref = session_ref_frames;
     pipe.null_fit = session_fit_frames;
-    // Pass 1's rigid shift of every frame (motion runs).
+    // Pass 1's rigid shift of every frame (motion runs), and its record's
+    // (quality, flags).
     let mut rigid: Vec<(f32, f32)> = Vec::new();
+    let mut rigid_flags: Vec<(f32, u32)> = Vec::new();
     let empty = LibraryBuilder::new(dims)
         .fov(fov.clone())
         .background(scfg.background.clone())
@@ -6477,6 +6486,7 @@ fn main() {
                     .is_some_and(|w| !w.transform().is_translation());
                 if let (Some(d), 0) = (shift_total, pass) {
                     rigid.push(d);
+                    rigid_flags.push(pipe.last_motion);
                 }
                 // The online flat field learns in pass 1 only; its last map
                 // stays applied.
@@ -7671,6 +7681,11 @@ fn main() {
             let _ = writeln!(t, "{k}\t{:.4}\t{:.4}", d.0, d.1);
         }
         std::fs::write(out_dir.join("motion.tsv"), t).unwrap();
+        let mut t = String::from("frame\tquality\tflags\n");
+        for (k, (q, f)) in rigid_flags.iter().enumerate() {
+            let _ = writeln!(t, "{k}\t{q:.4}\t{f}");
+        }
+        std::fs::write(out_dir.join("motion_flags.tsv"), t).unwrap();
     }
     if let Some(m) = &gt_shifts {
         // The offset applied to the GT, the same estimate over the whole run
