@@ -8,7 +8,7 @@ use super::{CabanaParams, PARAMS_VERSION};
 
 /// Values of `x-unit`.
 pub const UNITS: &[&str] = &[
-    "s", "frames", "count", "ratio", "r", "none", "cm", "cm/s", "cm/px", "px", "deg",
+    "s", "frames", "count", "ratio", "r", "none", "cm", "cm2", "cm/s", "cm/px", "px", "deg",
 ];
 
 /// Values of `x-level`: `main` (the setup page), `advanced` (its Advanced

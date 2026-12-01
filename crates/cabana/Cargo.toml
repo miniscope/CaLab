@@ -19,6 +19,9 @@ pybindings = ["pyo3"]
 
 [dependencies]
 calab-numerics = { path = "../numerics" }
+# Pure-Rust transcendentals (log2, exp, ln, cos): the same bits on every
+# target, which the platform libm does not promise.
+libm = "0.2"
 # The run parameters (`src/params`): serde for their JSON, schemars for the
 # JSON Schema generated from the structs. The schema is built only by the
 # generator example and the tests.
@@ -44,6 +47,10 @@ name = "parity_fixture"
 # Writes the native reference of the preprocessing parity case set.
 [[example]]
 name = "preprocess_fixture"
+
+# Calibration and power of the place-cell analysis (tools/cabana-eval).
+[[example]]
+name = "cabana_eval"
 
 [profile.test]
 opt-level = 2
