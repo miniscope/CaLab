@@ -60,7 +60,7 @@ Nothing here is sent anywhere; no analytics field was added.
 ### Speed fields
 
 - `settings.speed_mode`: `max`, `fixed`, `curve`, `auto` or `stream` (a live source). `settings.target_speed_fps` is the target at the start of the run (0: Max; `settings.settle_cap` is likewise the cap at the start); what the run actually did is `target_speed.changes`, whose `source` says who changed it (`run start`, `setting`, `url`, `curve`, `auto`, ...).
-- `work.realised` (null where a number is not known). The counts are read from the slow worker about once a second during Discover's own run and kept, so a Refine or Extract that follows does not change them (the last second of Discover may be missing). `achieved_fps_mean` is the whole Discover stage's frames over its wall time, pauses and the Final settle included:
+- `work.realised` (null where a number is not known). The counts are read from the slow worker about once a second during Discover's own run and kept, so the Final settle or an Extract that follows does not change them (the last second of Discover may be missing). `achieved_fps_mean` is the whole Discover stage's frames over its wall time, pauses and the Final settle included:
 
   | Field                            | Meaning                                                                                                                                                                                                                              |
   | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

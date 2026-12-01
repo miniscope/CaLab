@@ -43,9 +43,10 @@ A **Miniscope recording folder**: a numbered series of `.avi` files, plus the si
 - The frame rate comes from `timeStamps.csv`, else from `metaData.json`. The frame
   rate in the AVI header is ignored (real 20 fps files declare 60). The Settings tab's
   Recording section shows which source was used.
-- With neither sidecar, the recording still opens and plays back at an assumed 20 fps,
-  but time-based settings and the exported sampling rate then rest on that assumption.
-  Keep the metadata with your recordings.
+- With neither sidecar, the recording still opens, but Run is held until you set the
+  **Frame rate override** (under the Data card's facts on the setup page, or in a config
+  file): every duration in seconds is converted at that rate. Keep the metadata with your
+  recordings.
 - Files with a prefix (`neural_metaData.json`, `neural_timestamp.csv`) are recognised.
 - Open the folder with the picker, or drop it on the page. **Choose individual files**
   is there for odd layouts: those files open in natural order (`clip 2` before `clip 10`)
@@ -260,8 +261,9 @@ to a live stream does not start a run. It shows the **setup page**, from top to 
 - **The data**: the first frame of the recording (raw, on the full range of its bit depth,
   with a scale bar and a ring the size of the footprint), and the sessions, frames, recording
   length, frame rate, field of view and microscope. Each fact says where it comes from: a
-  frame rate that is not in the files reads "assumed", a microscope that is not set reads
-  "not set", and the scale bar is then in pixels.
+  frame rate that is not in the files is marked until you set the override, and a
+  microscope the recording does not name reads "assumed" (a Miniscope V4). The scale bar
+  is in pixels only when the footprint is set in pixels and no optics are set.
 - **Sessions** (one or many) with their results.
 - **Settings**, read when Discover starts, as cards: **Microscope and cell size**, **Stages**,
   **Speed** (with **Repeatable**) and **Advanced** (folded). A value that is not the default
@@ -308,8 +310,8 @@ grouped:
 - **Cell size**: **Cell body diameter** in µm at the sample (default 10 µm), what you would
   measure, and **Footprint spread**, how much larger a cell's footprint looks than its body
   (mostly scattering: deeper or blurrier imaging spreads more). The engine works on the
-  footprint, and the page shows it live under them ("Footprint ≈ 16 px (26 µm) at 1.60 µm per
-  pixel"). The defaults are physical: 10 µm bodies and a spread of 1.6, so a Miniscope V4
+  footprint, and the page shows it live under them ("Footprint ≈ 10 px (16 µm) at 1.60 µm per
+  pixel" at the defaults). The defaults are physical: 10 µm bodies and a spread of 1.6, so a Miniscope V4
   (1.6 µm per pixel) gives a 10 px footprint and a V3 (1.0 µm per pixel) 16 px. When unsure, err large: a footprint set too small loses far more cells than one too large.
 - **Microscope**: **Sensor pixel size** (µm), **Magnification**, **Binning** and **Sensor
   width** (px). One frame pixel is sensor pixel size × binning ÷ magnification at the
@@ -333,6 +335,13 @@ grouped:
   the sample: 24 µm, 15 px on a V4; the template time constant), preprocessing, the cell finder's thresholds and memory, the look-back
   horizon and the QC pass rule. Each field's **?** explains it and gives its range; a value
   outside the range is refused with a message under the field.
+- **Start from footprints of a past run** (in the **Stages** card): pick a result of the project or an export file,
+  which cells (**All**, **Pass QC** or **Listed ids**) and what the run does with them:
+  **Refine + find new** (Discover starts with those cells, refines them and finds new ones,
+  which get ids above theirs) or **Apply unchanged** (the cells are traced through the
+  recording as they are, with their ids, then Extract). The cells are aligned to the new
+  session first; cells that leave the frame are dropped and counted, and the run page shows
+  the source, the cells kept and the shift.
 - **Repeatable runs** (under **Speed**; off by default): **Repeatable** on makes two runs of
   the same recording with the same settings at a target speed give identical results. The
   run applies its results at fixed points in the frames and waits there for a late one, so
@@ -660,7 +669,9 @@ A run has two named stages: **Discover** and **Extract** (see
    and `traces_signed`, the same traces without that clip, so a quiet cell's noise
    is centred on 0 and can go negative. **Export for CaDecon (N cells)** writes just
    the signed traces of the cells that pass QC (untick **QC-passing cells only** to include
-   every cell), for CaDecon, which needs the zero baseline. Both wait ("QC finishing…") for
+   every cell), for CaDecon, which needs the zero baseline. On live traces (a live stream or a
+   Discover-only run) it reads **(k of N cells usable)**: CaDecon skips a cell with gaps,
+   and Extract gives complete traces. Both wait ("QC finishing…") for
    Extract's QC of the whole recording, which follows Extract by a moment; if that QC
    fails, the run rail says so and the export carries the provisional live QC. The
    `.npz` names its QC in `meta_json.qc_basis` (`extract`, `discover` for a run with no
@@ -757,8 +768,9 @@ The project's table:
   the next open of the project offers **Download run file**, and the step it was running
   stays in the plan.
 
-Saved libraries (applying one session's cells to another) and matching cells across
-Separate runs come in later versions. Details:
+A run can start from the footprints of a past run (**Start from footprints of a past
+run** on the setup page, see above). Matching cells across Separate runs comes in a later
+version. Details:
 [docs/projects.md](docs/projects.md).
 
 ### Joint runs: session boundaries
@@ -911,13 +923,13 @@ published versions are permanent.
   available. On an Apple-silicon laptop, Chrome with WebGPU ran roughly 175 to 215
   frames/s on a 600 x 600 recording and CPU-only runs about 110 to 160. Extract
   repeats the walk, so a long recording takes a while.
-- **Live acquisition is experimental.** The live-source field on the start page
+- **Live acquisition is in beta.** The live-source field on the start page
   streams frames from a WebSocket (see the README). Apart from
   [testing with a simulated stream](#testing-with-a-simulated-stream), it is not
   covered by this guide. A stream keeps its factors in the browser's storage, about
   55 MB per 1,000 frames at 600 x 600 (about 2 GB for 30 minutes at 20 fps), with no
   check of free space; if a write fails, the stream ends with Discover's cells and
-  traces, without the Final settle and Extract. Its export is format version 7 and
+  traces, without the Final settle and Extract. Its export (format version 9)
   holds the live traces as `traces_live` beside Extract's `traces`.
 - **Everything stays in the tab.** Closing the page discards a run that was not
   exported.

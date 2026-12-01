@@ -132,8 +132,8 @@ late have traces from frame 0.
   checkpoints are needed while the whole recording is replayed.
 - **End Discover** ends the stream at the frames read so far (the slow
   loop publishes its final library and Extract covers those frames).
-  Extract runs automatically after Discover (checkbox, off by default)
-  or with **Extract**, shows progress and frames/s, and the UI stays live (the
+  Extract runs after Discover by default (**Extract after Discover**,
+  `stages.extract`; off, the run is Discover only) or with **Extract**, shows progress and frames/s, and the UI stays live (the
   work is in workers).
 - Extract streams its traces (frames x cells float32, frame-major) into a file in
   the browser's origin private file system (OPFS) as it runs, so memory stays at
@@ -154,7 +154,7 @@ Safari build the file in OPFS and hand it to the download (disk-backed, no RAM).
 Extract's file, no transpose): `np.load` still returns the (cells, frames) array.
 `meta_json.stages` lists the stages that ran, with counts and timestamps.
 
-- `<folder>_cala.npz`, self-describing (format version 5): `traces` (cells x
+- `<folder>_cala.npz`, self-describing (format version 9, `EXPORT_FORMAT_VERSION`): `traces` (cells x
   frames, float32), `traces_signed` (the same, unclipped; absent from a live
   run, which has no Extract), `cell_ids`, `centroids_yx`, `radii_px`, sparse footprints
   (`footprint_starts` / `footprint_pixels` / `footprint_values`, CSR over the
@@ -201,14 +201,15 @@ meta = json.loads(z["meta_json"].tobytes().decode())
 ## Animal projects
 
 An animal folder of sessions as one project (design and index schema:
-[docs/projects.md](docs/projects.md)). **Open animal project** scans the sessions
-(`discoverSessions`), probes them, and reads `cala-results/cala-project.json`
-(`lib/project-index.ts`: validated, schema version 1) or rebuilds it from the run
-folders (every `cala-run.json` and `cala-session.json`, including #377 trees). The
+[docs/projects.md](docs/projects.md)). **Open a Miniscope folder** scans the sessions
+(`discoverSessions`), probes them, and reads the project from
+`<animal>/calab-project/` (`lib/project-io.ts`; the index `calab-index.json` is a cache
+rebuilt from the run files). A folder of the older `cala-results/` layout is
+named in a warning and not read. The
 session table (`components/ProjectView.tsx`) shows each session's stage status, shared
 cell ids (`id_space`) and current result. Selected rows go into a run plan
 (`lib/run-plan.ts`) of Joint chains and Separate sets that `lib/project-store.ts` runs
-group by group through `lib/multi-run.ts`, writing each to `cala-results/runs/<id>/`
+group by group through `lib/multi-run.ts`, writing each to `calab-project/runs/<id>/`
 and updating the index from `MultiRunPlan.onProgress` as sessions finish. Recent
 projects keep directory handles in IndexedDB (`lib/recent-projects.ts`). An experiment
 folder of several animals is offered as one project per animal (`suggestSplit`).
@@ -257,7 +258,7 @@ opens its own `FrameSource` and encodes CALARAW1 chunks (`lib/donation-encode.ts
 every file's exact size, uploads each file with a presigned PUT (3 retries) and
 finishes; `lib/donation-store.ts` and `components/DonatePanel.tsx` are the UI.
 
-## Live source (experimental)
+## Live source (beta)
 
 Cala's target is a recording in progress: frames arriving from the
 acquisition board while the mouse is on the wheel, analysed as they come. A
@@ -449,8 +450,7 @@ the stream ends:
   against 24 s on rebuilt frames
   (`tools/cala-eval/results/2026-11-24-factor-extractor-speed.md`).
   The back-fill does not run, so the live traces stay.
-- The export (format version 7 only with these fields, so every stream whose
-  factors were usable) keeps `traces_live` beside Extract's `traces` and
+- The export of a stream whose factors were usable keeps `traces_live` beside Extract's `traces` and
   `traces_signed`, names the stage sources and says so in `meta_json.notes`.
 
 The look-back worker reads the factor files read-only through `getFile()`
@@ -465,14 +465,15 @@ The switches on a stream: `?factors=0` runs it on Discover only, as before
 factor run. `?compress&review` turns the default off and keeps the review
 (it reads plain tiles only); an explicit `?factors` with `?review` drops the
 review with a console warning. The compress worker exists on every page
-but `?factors=0` (idle on a recording that does not compress). Recordings do
-not change: they re-read the file; `?factors` on a recording runs as with
-`?compress`.
+but `?factors=0`. A recording compresses on the GPU by default (`?factors=gpu`;
+see `src/lib/factor-run.ts`): its Final settle and Extract read those factors
+when they are complete, and `?factors=0` makes them re-read the file.
+`?factors` alone on a recording runs as with `?compress`.
 
-### A recording's settle and Extract on its factors (`?factors=file`)
+### A recording's settle and Extract on factors compressed on the CPU (`?factors=file`)
 
-With `?factors=file` (experimental) a recording's Discover also compresses
-its frames on the offset grids. Discover and its look-back are unchanged
+With `?factors=file` (experimental) a recording's Discover compresses its
+frames on the CPU, on the offset grids, instead of on the GPU (the default). Discover and its look-back are unchanged
 (look-back keeps re-reading the file). Nothing ever waits for the
 compressor beyond the last window:
 
@@ -488,8 +489,7 @@ compressor beyond the last window:
   the file. It never waits.
 - The Run tab and the export say which source each stage read and why
   (`settle_source`, `settle_source_reason`, `source`, `source_reason`,
-  a note in `meta_json.notes`; format version 7). Without the switch
-  nothing changes.
+  a note in `meta_json.notes`).
 
 At 600 px one compress worker (about 40 frames/s) is slower than Discover
 reads a file, so the settle and often Extract re-read the file there; see
