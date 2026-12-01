@@ -1,0 +1,139 @@
+1-discover-light-1440: rail 224.5
+  
+1-discover-light-1280: rail 224.5
+  
+1-discover-light-400: rail 268.5
+  clip pipeline-readout [220<346] "frame 616 / 2,000 · Discover 46 s left · whole run about 2 min"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+2-settle-light-1440: rail 224.5
+  
+2-settle-light-1280: rail 224.5
+  
+2-settle-light-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+3-extract-light-1440: rail 224.5
+  
+3-extract-light-1280: rail 224.5
+  
+3-extract-light-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip pipeline-readout [199<204] "frame 2,000 / 2,000 · finished · 5:48"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+4-done-run-light-1440: rail 224.5
+  
+4-done-run-light-1280: rail 224.5
+  
+4-done-run-light-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip pipeline-readout [199<204] "frame 2,000 / 2,000 · finished · 5:48"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+4-done-cell-light-1440: rail 224.5
+  
+4-done-cell-light-1280: rail 224.5
+  
+4-done-cell-light-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip pipeline-readout [199<204] "frame 2,000 / 2,000 · finished · 5:48"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+4-done-qc-light-1440: rail 224.5
+  
+4-done-qc-light-1280: rail 224.5
+  
+4-done-qc-light-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip pipeline-readout [199<204] "frame 2,000 / 2,000 · finished · 5:48"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+4-done-history-light-1440: rail 224.5
+  
+4-done-history-light-1280: rail 224.5
+  
+4-done-history-light-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip pipeline-readout [199<204] "frame 2,000 / 2,000 · finished · 5:48"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+4-done-compute-light-1440: rail 224.5
+  
+4-done-compute-light-1280: rail 224.5
+  
+4-done-compute-light-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip pipeline-readout [199<204] "frame 2,000 / 2,000 · finished · 5:48"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+4-done-settings-light-1440: rail 224.5
+  
+4-done-settings-light-1280: rail 224.5
+  
+4-done-settings-light-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip pipeline-readout [199<204] "frame 2,000 / 2,000 · finished · 5:48"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+1-discover-dark-1440: rail 224.5
+  
+1-discover-dark-1280: rail 224.5
+  
+1-discover-dark-400: rail 268.5
+  clip pipeline-readout [220<348] "frame 640 / 2,000 · Discover 42 s left · whole run about 2 min"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+2-settle-dark-1440: rail 224.5
+  
+2-settle-dark-1280: rail 224.5
+  
+2-settle-dark-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+3-extract-dark-1440: rail 224.5
+  
+3-extract-dark-1280: rail 224.5
+  
+3-extract-dark-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+4-done-run-dark-1440: rail 224.5
+  
+4-done-run-dark-1280: rail 224.5
+  
+4-done-run-dark-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip pipeline-readout [199<204] "frame 2,000 / 2,000 · finished · 6:55"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+4-done-cell-dark-1440: rail 224.5
+  
+4-done-cell-dark-1280: rail 224.5
+  
+4-done-cell-dark-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip pipeline-readout [199<204] "frame 2,000 / 2,000 · finished · 6:55"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+4-done-qc-dark-1440: rail 224.5
+  
+4-done-qc-dark-1280: rail 224.5
+  
+4-done-qc-dark-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip pipeline-readout [199<204] "frame 2,000 / 2,000 · finished · 6:55"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+4-done-history-dark-1440: rail 224.5
+  
+4-done-history-dark-1280: rail 224.5
+  
+4-done-history-dark-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip pipeline-readout [199<204] "frame 2,000 / 2,000 · finished · 6:55"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+4-done-compute-dark-1440: rail 224.5
+  
+4-done-compute-dark-1280: rail 224.5
+  
+4-done-compute-dark-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip pipeline-readout [199<204] "frame 2,000 / 2,000 · finished · 6:55"
+  clip compute-gpu-name [89<115] "google · swiftshader"
+4-done-settings-dark-1440: rail 224.5
+  
+4-done-settings-dark-1280: rail 224.5
+  
+4-done-settings-dark-400: rail 268.5
+  clip activity-ribbon-caption [188<197] "Many cells at once: a burst, or motion"
+  clip pipeline-readout [199<204] "frame 2,000 / 2,000 · finished · 6:55"
+  clip compute-gpu-name [89<115] "google · swiftshader"
