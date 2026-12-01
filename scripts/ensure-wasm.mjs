@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Ensure the wasm-pack output of every wasm crate (crates/solver/pkg/ and
- * crates/cala/pkg/) exists and is not stale.
+ * Ensure the wasm-pack output of every wasm crate (crates/solver/pkg/,
+ * crates/cala/pkg/ and crates/cabana/pkg/) exists and is not stale.
  *
  * The pkg/ directories are build-only and gitignored — it is NOT committed (the
  * binary previously was, and went silently stale because gitignored rebuilds
@@ -11,7 +11,8 @@
  *
  * Rebuilds a crate only when:
  *   - its pkg/<name>_bg.wasm is missing, OR
- *   - any tracked source of the crate (src/**, Cargo.toml) is newer than the binary.
+ *   - any tracked source of the crate (src/**, Cargo.toml, and the src/ of the
+ *     path dependencies listed in `deps`) is newer than the binary.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, statSync, readdirSync } from 'node:fs';
@@ -21,8 +22,17 @@ import { dirname, join } from 'node:path';
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 /** The wasm crates `npm run build:wasm` builds. Keep in sync with that script. */
 const crates = [
-  { dir: join(repoRoot, 'crates', 'solver'), wasm: 'calab_solver_bg.wasm' },
-  { dir: join(repoRoot, 'crates', 'cala'), wasm: 'calab_cala_bg.wasm' },
+  { dir: join(repoRoot, 'crates', 'solver'), wasm: 'calab_solver_bg.wasm', deps: [] },
+  {
+    dir: join(repoRoot, 'crates', 'cala'),
+    wasm: 'calab_cala_bg.wasm',
+    deps: [join(repoRoot, 'crates', 'numerics')],
+  },
+  {
+    dir: join(repoRoot, 'crates', 'cabana'),
+    wasm: 'calab_cabana_bg.wasm',
+    deps: [join(repoRoot, 'crates', 'numerics')],
+  },
 ];
 
 /** Latest mtime (ms) across a directory tree, recursively. */
@@ -39,13 +49,14 @@ function newestMtime(dir) {
   return newest;
 }
 
-function needsRebuild({ dir, wasm }) {
+function needsRebuild({ dir, wasm, deps }) {
   const wasmFile = join(dir, 'pkg', wasm);
   if (!existsSync(wasmFile)) return 'pkg/ missing';
   const wasmMtime = statSync(wasmFile).mtimeMs;
   const srcMtime = Math.max(
     newestMtime(join(dir, 'src')),
     statSync(join(dir, 'Cargo.toml')).mtimeMs,
+    ...deps.map((dep) => newestMtime(join(dep, 'src'))),
   );
   return srcMtime > wasmMtime ? 'crate source changed' : null;
 }

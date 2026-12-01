@@ -65,6 +65,11 @@ file.
 │   │                              # trace (fast loop), compress, qc, ...
 │   ├── examples/                  # eval binaries (qc_eval, discover_eval, ...)
 │   └── pkg/                       # wasm-pack output (build-only, gitignored)
+├── crates/cabana/                 # Rust core of CaBaNA (wasm-bindgen; PyO3 stub):
+│   │                              # null plans, p-values, params schema
+│   └── pkg/                       # wasm-pack output (build-only, gitignored)
+├── crates/numerics/               # rlib shared by cala and cabana: linear algebra,
+│                                  # counter-based RNG (Philox), quantiles
 ├── python/                        # `calab` package (maturin), tests, docs: a bridge
 │   │                              # between Python and the browser apps, not an
 │   │                              # algorithm home

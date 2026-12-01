@@ -1,0 +1,51 @@
+[package]
+name = "calab-cabana"
+version = "0.1.0"
+edition = "2021"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-simd"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["jsbindings"]
+jsbindings = ["wasm-bindgen", "console_error_panic_hook"]
+# Version-only stub, as in crates/cala: it keeps the feature set aligned with
+# crates/solver and lets CI lint the Python surface until one wheel holds the
+# crates.
+pybindings = ["pyo3"]
+
+[dependencies]
+calab-numerics = { path = "../numerics" }
+# The run parameters (`src/params`): serde for their JSON, schemars for the
+# JSON Schema generated from the structs. The schema is built only by the
+# generator example and the tests.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = { version = "1", features = ["preserve_order"] }
+wasm-bindgen = { version = "0.2", optional = true }
+console_error_panic_hook = { version = "0.1", optional = true }
+# Same pyo3 pin and abi3 rationale as crates/cala/Cargo.toml.
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py311"], optional = true }
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+# Writes the checked-in params schema (`npm run gen:params`).
+[[example]]
+name = "params_schema"
+
+# Writes the native reference of the native-vs-WASM parity harness.
+[[example]]
+name = "parity_fixture"
+
+[profile.test]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

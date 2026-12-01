@@ -42,6 +42,8 @@
 // Index loops over factor columns read more clearly here.
 #![allow(clippy::needless_range_loop)]
 
+use calab_numerics::linalg::{chol_solve, cholesky};
+
 use super::blend::Tiling;
 use super::{TileFactors, WindowFactors};
 use crate::preprocess::Dims;
@@ -541,59 +543,6 @@ fn pattern_shape(h: &[f32], size: usize) -> (f32, f32) {
     }
     let sigma = if m > 0.0 { (s / (2.0 * m)).sqrt() } else { 0.0 };
     (sigma as f32, (py - half).hypot(px - half) as f32)
-}
-
-/// Cholesky factor (lower, row-major) of a symmetric positive matrix with a
-/// small ridge; the ridge grows until the factorisation succeeds.
-fn cholesky(a: &[f64], n: usize) -> Vec<f64> {
-    let top = (0..n)
-        .map(|i| a[i * n + i])
-        .fold(0.0f64, f64::max)
-        .max(1e-30);
-    let mut ridge = 1e-10 * top;
-    loop {
-        let mut l = vec![0.0f64; n * n];
-        let mut ok = true;
-        'rows: for i in 0..n {
-            for j in 0..=i {
-                let mut s = a[i * n + j] + if i == j { ridge } else { 0.0 };
-                for k in 0..j {
-                    s -= l[i * n + k] * l[j * n + k];
-                }
-                if i == j {
-                    if s <= 0.0 {
-                        ok = false;
-                        break 'rows;
-                    }
-                    l[i * n + i] = s.sqrt();
-                } else {
-                    l[i * n + j] = s / l[j * n + j];
-                }
-            }
-        }
-        if ok {
-            return l;
-        }
-        ridge *= 100.0;
-    }
-}
-
-/// Solve `L Lᵀ x = b` in place.
-fn chol_solve(l: &[f64], n: usize, b: &mut [f64]) {
-    for i in 0..n {
-        let mut s = b[i];
-        for k in 0..i {
-            s -= l[i * n + k] * b[k];
-        }
-        b[i] = s / l[i * n + i];
-    }
-    for i in (0..n).rev() {
-        let mut s = b[i];
-        for k in i + 1..n {
-            s -= l[k * n + i] * b[k];
-        }
-        b[i] = s / l[i * n + i];
-    }
 }
 
 /// `Cᵀ C` and the column sums of the time courses of a group of tiles, per
