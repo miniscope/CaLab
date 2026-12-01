@@ -142,6 +142,10 @@ recordings. Runs and `score.py`: `~/Projects/cala-data/runs/motion-static/real67
 is nothing to localise; main never comes near the 15 px bound, so the bounded search does not bind either. Peak
 RSS 1.2 to 1.65 GB per run.
 
+Positive control for the flags file: run a of `generic_1p` (FOV threshold 0.15) with the rebased build. The shift is
+exactly 0 on all 6,000 frames. `motion_flags.tsv` has 5,959 frames with flag 4 (held only) and 41 with 22 (held,
+anomalous, brightness outlier), so the app's History reads 100 % held and 0.7 % flagged.
+
 ## Open
 
 - **FOV threshold 0.01 (region about 160 px, inferred) still wanders**, sd 13 px, within the 40 px search. There the frames do
