@@ -25,7 +25,7 @@
  */
 import { psfRecord, type RunParams } from './run-params.ts';
 import type { VisitRateSummary } from './visit-rate.ts';
-import type { SettleVisits } from '../workers/lookback-types.ts';
+import type { SettleVisits, SettleWindows } from '../workers/lookback-types.ts';
 import type { SettleEngine } from '../params/cala-params.d.ts';
 import { FINAL_SETTLE_LEVELS, type FinalSettleLevel } from './settle.ts';
 import type { GovernorStatus } from './settle-governor.ts';
@@ -512,6 +512,8 @@ export interface SettleSummary {
   workers?: number;
   /** How it fed the slow loop: frame by frame, or one factor window at a time (absent: not reported). */
   engine?: SettleEngine;
+  /** The window engine's windows by the route of their trace solve, and its sweeps (absent: the frame engine). */
+  windows?: SettleWindows;
   /** Its tile visits on the visit workers (`SettleVisits`; absent without visit workers). */
   visits?: SettleVisits;
 }
@@ -571,7 +573,7 @@ export interface RepeatableLoss {
    * worker's apply barrier ended; `late-libraries`: the fast loop adopted libraries after their
    * stamped frame; `flat-field`: the flat-field estimator stopped answering, so its maps applied
    * as they arrived; `lookback-timeout`: a look-back or settle request got no answer within
-   * `LOOKBACK.timeoutMs` and was given up; `worker-failed`: a look-back or settle worker answered
+   * `lookbackTimeoutMs` and was given up; `worker-failed`: a look-back or settle worker answered
    * with an error (look-back or that settle worker is off for the rest of the run).
    */
   cause:
@@ -780,8 +782,15 @@ export function buildRunRecord(i: RunRecordInput): Record<string, unknown> {
             source: i.settle.source ?? null,
             lookback_workers: i.settle.workers ?? null,
             engine: i.settle.engine ?? null,
-            // Visits per settle frame: the rate (0: none, visits whenever a worker is free) and what the pass made.
-            visit_rate: i.settle.visits?.rate ?? null,
+            windows_projected: i.settle.windows?.projected ?? null,
+            windows_rebuilt: i.settle.windows?.rebuilt ?? null,
+            crop_px: i.settle.windows?.cropPx ?? null,
+            // The window engine's budget, made: sweeps over every tile after its windows, of those planned.
+            window_sweeps: i.settle.windows?.sweeps ?? null,
+            window_sweeps_planned: i.settle.windows?.sweepsPlanned ?? null,
+            // The frame engine's visits per settle frame (0: none, visits whenever a worker is free;
+            // null under the window engine, which has no rate) and what the pass made.
+            visit_rate: i.settle.windows ? null : (i.settle.visits?.rate ?? null),
             visits: i.settle.visits ? settleVisitsRecord(i.settle.visits, i.settle.fed) : null,
           }
         : { frames_fed: null, stopped_early_by_user: null, done: false }),
@@ -870,6 +879,7 @@ export interface RunRecordSources {
         source?: 'factors' | 'file';
         workers?: number;
         engine?: SettleEngine;
+        windows?: SettleWindows;
         visits?: SettleVisits;
       };
       settling?: boolean;
@@ -1127,6 +1137,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
           source: settle.source ?? null,
           ...(settle.workers !== undefined ? { workers: settle.workers } : {}),
           ...(settle.engine !== undefined ? { engine: settle.engine } : {}),
+          ...(settle.windows ? { windows: settle.windows } : {}),
           ...(settle.visits ? { visits: settle.visits } : {}),
         }
       : null,

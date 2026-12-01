@@ -5,6 +5,8 @@ import {
   FactorWindow,
   factorHeader,
   quantizeTiles,
+  SettleCrop,
+  SlowLoop,
   tileLayout,
   TileCompressor,
   TraceEngine,
@@ -31,6 +33,7 @@ import {
 } from '../lib/compress-runner.ts';
 import { compressReadout, createCompressStore } from '../lib/compress-store.ts';
 import { cutTile } from '../lib/factor-check.ts';
+import { rebuildFrames } from '../lib/factor-frames.ts';
 import {
   GpuSketchTooLarge,
   type GpuCompressorLike,
@@ -627,6 +630,32 @@ function cellLibrary(): { version: number; bytes: Uint8Array } {
   return out;
 }
 
+/** The two cells as the slow loop publishes them: with the params' background model. */
+function ringLibrary(): Uint8Array {
+  const slow = new SlowLoop(
+    W,
+    H,
+    new Uint8Array(PX).fill(1),
+    new Float32Array(PX).fill(1),
+    paramsHandle(DEFAULT_PARAMS),
+  );
+  try {
+    for (const c of CELLS) {
+      const cand = new Float32Array(6 + PATCH * PATCH);
+      cand.set([c.cy - 4, c.cx - 4, PATCH, PATCH, 10, 10]);
+      for (let y = 0; y < PATCH; y++)
+        for (let x = 0; x < PATCH; x++) cand[6 + y * PATCH + x] = blob(y - 4, x - 4);
+      slow.addReviewed(cand);
+    }
+    const lib = slow.finalize();
+    const bytes = lib.toBytes();
+    lib.free();
+    return bytes;
+  } finally {
+    slow.free();
+  }
+}
+
 describe('back-fill from the factors', () => {
   it('solves the traces of every window with the library it is given', async () => {
     const lib = cellLibrary();
@@ -805,8 +834,9 @@ describe('Extract on the factor extractor (slice 6)', () => {
   /** A runner with the app's real engines; `extractor`: Extract through the `FactorExtractor`. */
   function realRunner(o: { extractor: boolean; windows?: WindowPool; store?: WindowStore }) {
     const toMain: CompressToMain[] = [];
+    const store = memoryStore();
     const r = new CompressRunner({
-      store: o.store ?? memoryStore(),
+      store: o.store ?? store,
       quantize: quantizeTiles,
       layout: tileLayout,
       header: factorHeader,
@@ -838,7 +868,7 @@ describe('Extract on the factor extractor (slice 6)', () => {
       toMain: { postMessage: (m) => toMain.push(m) },
       yieldNow: () => Promise.resolve(),
     });
-    return { r, toMain };
+    return { r, toMain, store };
   }
 
   /** 150 frames of the two cells in 50-frame windows on the offset grids; `nan`: a pixel missing in frames `from..to`. */
@@ -927,6 +957,69 @@ describe('Extract on the factor extractor (slice 6)', () => {
     // The same rebuilt frames, from a cold start instead of the last window's.
     expect(gap(a[1].traces, b[1].traces)).toBeLessThan(5e-3);
     expect(gap(a[1].traces, b[1].traces, 20)).toBeLessThan(2e-4);
+  });
+
+  it('gives the background of a window as the frame engine does, by projection and on rebuilt frames', async () => {
+    const pixel = CELLS[0].cy * W + CELLS[0].cx;
+    const run = realRunner({ extractor: true });
+    await feedCells(run.r, 1, { pixel, from: 50, to: 100 });
+    const lib = ringLibrary();
+    const names = [...run.store.files.keys()].filter((n) => /^f\d+\.bin$/.test(n)).sort();
+    expect(names).toHaveLength(3);
+    const routes: boolean[] = [];
+    for (const name of names) {
+      const bytes = run.store.files.get(name)!;
+      const x = new FactorExtractor(lib, paramsHandle(DEFAULT_PARAMS));
+      const got = solveWindow(x, bytes, (b) => FactorWindow.fromBytes(b), PX, false, true);
+      x.free();
+      routes.push(got.projected);
+      // The frame engine, cold, on the window's rebuilt frames (NaN where never valid).
+      const w = FactorWindow.fromBytes(bytes);
+      const frames = new Float32Array(got.count * PX);
+      rebuildFrames(w, w.neverValid(), 0, got.count, frames);
+      w.free();
+      const tl = TraceLibrary.fromBytes(lib);
+      const e = new TraceEngine(tl, paramsHandle(DEFAULT_PARAMS));
+      tl.free();
+      const traces = e.processFrames(frames, got.count);
+      const bg = e.lastBackground();
+      e.free();
+      expect(bg.length).toBeGreaterThan(0);
+      expect(got.background).toHaveLength(bg.length);
+      expect(gap(traces, got.traces)).toBeLessThan(2e-4);
+      expect(gap(bg, got.background!)).toBeLessThan(2e-4);
+    }
+    expect(routes).toEqual([true, false, true]);
+  });
+
+  it('a library cropped to the settle crop solves every window by projection', async () => {
+    const pixel = CELLS[0].cy * W + CELLS[0].cx;
+    const run = realRunner({ extractor: true });
+    await feedCells(run.r, 1, { pixel, from: 50, to: 100 });
+    const lib = ringLibrary();
+    const names = [...run.store.files.keys()].filter((n) => /^f\d+\.bin$/.test(n)).sort();
+    const crop = new SettleCrop();
+    for (const n of names) crop.add(run.store.files.get(n)!);
+    expect(crop.leftOut()).toBe(1);
+    const keep = crop.keep();
+    crop.free();
+    expect(keep[pixel]).toBe(0);
+    const x = new FactorExtractor(lib, paramsHandle(DEFAULT_PARAMS));
+    x.crop(keep);
+    for (const n of names) {
+      const got = solveWindow(
+        x,
+        run.store.files.get(n)!,
+        (b) => FactorWindow.fromBytes(b),
+        PX,
+        false,
+        true,
+      );
+      expect(got.projected).toBe(true);
+      expect(got.traces.every((v) => Number.isFinite(v))).toBe(true);
+      expect(got.background!.length).toBeGreaterThan(0);
+    }
+    x.free();
   });
 
   it('gives the same traces with three helpers answering out of order as with none', async () => {

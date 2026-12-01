@@ -38,6 +38,9 @@ const TILES = 24;
 function fakeLoop(due: number, log: string[]) {
   let version = 10;
   const fresh = new Array<number>(TILES).fill(0);
+  /** A sweep is on (`sweepStart`), and per tile whether it reached it (`sweepLeft`). */
+  let sweeping = false;
+  const swept = new Array<boolean>(TILES).fill(false);
   const out = new Set<number>();
   let observed = 0;
   /** Settle frames observed, and visits handed out in the pass (before any tile was made due at once). */
@@ -68,10 +71,12 @@ function fakeLoop(due: number, log: string[]) {
       let best = -1;
       for (let t = 0; t < TILES; t++) {
         if (fresh[t] < due || out.has(t) || out.has(t - 1) || out.has(t + 1)) continue;
+        if (sweeping && swept[t]) continue;
         if (best < 0 || fresh[t] > fresh[best]) best = t;
       }
       if (best < 0) return undefined;
       fresh[best] = 0;
+      swept[best] = true;
       out.add(best);
       log.push(`t${best}`);
       if (pass.settling && !pass.allDue) {
@@ -89,6 +94,21 @@ function fakeLoop(due: number, log: string[]) {
       log.push('due');
       pass.allDue = true;
       fresh.fill(due);
+    },
+    sweepStart: () => {
+      log.push('due');
+      pass.allDue = true;
+      fresh.fill(due);
+      sweeping = true;
+      swept.fill(false);
+    },
+    sweepEnd: () => {
+      sweeping = false;
+    },
+    sweepLeft: () => (sweeping ? swept.filter((v) => !v).length : 0),
+    holdLibrary: (v) => {
+      log.push(`hold${v}`);
+      return v <= version;
     },
     observeWindow: (factors, v, traces) => {
       const frames = traces.length;
@@ -158,11 +178,13 @@ function fakeLookback(
         type: 'window',
         session: m.session,
         id: m.id,
-        version: library,
+        version: m.library?.version ?? 0,
         start: m.window.start,
         count: n,
         cells: 1,
         factors: Uint8Array.of(m.window.index),
+        projected: m.window.index % 2 === 0,
+        cropPx: 4,
         traces,
         background: new Float32Array(n),
         timing: { readMs: 0, preprocessMs: 0, solveMs: 1, otherMs: 0, waitMs: 0 },
@@ -198,18 +220,30 @@ export interface Schedule {
   repeatable?: boolean;
   /** The window engine on factor windows of this many frames (needs `pool`, the factors). */
   window?: number;
+  /**
+   * The window engine's budget: `settle.on_factors.window_refines` and the sweeps per window the
+   * engine resolves it to (absent: the defaults).
+   */
+  windowBudget?: { refines: number; sweeps: number };
 }
 
-/** `DEFAULT_PARAMS` with `settle.on_factors.engine` `window`. */
-export const WINDOW_PARAMS: string = (() => {
+/**
+ * `DEFAULT_PARAMS` with `settle.on_factors.engine` `window`, and with `budget` its
+ * `window_refines` and the resolved `on_factors_window_sweeps` (absent: the defaults).
+ */
+export function windowParams(budget?: { refines: number; sweeps: number }): string {
   const v = JSON.parse(DEFAULT_PARAMS) as {
-    params: { settle: { on_factors: { engine: string } } };
-    engine: { settle: { on_factors_engine: string } };
+    params: { settle: { on_factors: { engine: string; window_refines: number } } };
+    engine: { settle: { on_factors_engine: string; on_factors_window_sweeps: number } };
   };
   v.params.settle.on_factors.engine = 'window';
   v.engine.settle.on_factors_engine = 'window';
+  if (budget) {
+    v.params.settle.on_factors.window_refines = budget.refines;
+    v.engine.settle.on_factors_window_sweeps = budget.sweeps;
+  }
   return JSON.stringify(v);
-})();
+}
 
 /** Factor windows of `size` frames over `frames` frames (the last one short). */
 export function factorWindows(frames: number, size: number) {
@@ -280,7 +314,7 @@ export async function settleRun(sch: Schedule) {
     height: 1,
     fov: Uint8Array.of(1, 1),
     noise: Float32Array.of(1, 1),
-    params: sch.window ? WINDOW_PARAMS : DEFAULT_PARAMS,
+    params: sch.window ? windowParams(sch.windowBudget) : DEFAULT_PARAMS,
     budget: 1,
     lookback: true,
     ...(sch.pool ? { factorFile: true } : {}),

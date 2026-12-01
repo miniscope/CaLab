@@ -526,7 +526,7 @@ export function createPipelineStore(
   }
 
   /**
-   * The Final settle's visit rate, visits per settle frame (`SETTLE.visitRate`; 0: none, visits
+   * The frame engine's Final settle visit rate, visits per settle frame (`SETTLE.visitRate`; 0: none, visits
    * whenever a visit worker is free): `?debug&settlevisits=` sets it (measurement).
    */
   let settleVisits: number = SETTLE.visitRate;

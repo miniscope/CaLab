@@ -31,7 +31,8 @@ export const SETTLE = {
   /** With visit workers: at most this many visits in the last round (besides the work cap). */
   finalVisitsMax: 4096,
   /**
-   * With visit workers: tile visits per settle frame fed (`SlowInit.settleVisitRate`). Each
+   * The frame engine, with visit workers: tile visits per settle frame fed
+   * (`SlowInit.settleVisitRate`; the window engine's budget is `settle.on_factors.window_refines`). Each
    * observed frame earns this much credit and a visit is handed out only against it, so the
    * settle makes the same number of visits however fast it runs. 0.4 is at the low end of the
    * rates that leave cells and footprints unchanged, so the settle spends little slow-worker
@@ -54,7 +55,7 @@ export const SETTLE = {
 } as const;
 
 /**
- * The settle's visit rate from a `?debug&settlevisits=` value: `off` (or 0) is no rate (visits
+ * The frame engine's settle visit rate from a `?debug&settlevisits=` value: `off` (or 0) is no rate (visits
  * whenever a visit worker is free), a positive number is that rate, and
  * anything else the default (`SETTLE.visitRate`).
  */
@@ -422,21 +423,38 @@ export interface SettleWindow {
 }
 
 /**
- * The window engine's plan (`settle.on_factors.engine` `window`): the factor windows that hold
- * at least one frame of `runs` (the frame plan, `settlePlan` then `truncatePlan`), in stream
- * order, each whole. So the engine feeds every frame of a window the frame plan touches: on a
- * recording within `settle.final.max_s` that is the frame plan itself (to the end of its last
- * window); on a longer one the plan's spread blocks touch most windows, so the cap bounds this
- * engine far less than the frame engine; a level below Thorough ends at the window holding the
- * plan's last frame.
+ * The window engine's plan (`settle.on_factors.engine` `window`): whole factor windows, in stream
+ * order, under the same cap and level as the frame engine's plan (`settlePlan` then
+ * `truncatePlan`). Every window when their frames fit in `cap` (the run's `settle.final.max_s` in
+ * frames); else `floor(cap / w)` windows, `w` the largest window, spread evenly over the
+ * recording as `settlePlan` spreads its blocks. So the plan never feeds more than the cap, and at
+ * most one window's frames fewer. A level (`fraction` below 1) keeps the windows that start
+ * before that share of the plan's frames, so it ends at the window holding the share's last frame.
  */
 export function windowPlan<W extends SettleWindow>(
-  runs: readonly FrameRun[],
   windows: readonly W[],
+  cap: number,
+  fraction = 1,
 ): W[] {
-  return [...windows]
-    .sort((a, b) => a.start - b.start)
-    .filter((w) => runs.some((r) => r.start < w.start + w.frames && w.start < r.end));
+  const sorted = [...windows].sort((a, b) => a.start - b.start);
+  const total = sorted.reduce((n, w) => n + w.frames, 0);
+  let plan = sorted;
+  if (total > cap && sorted.length > 0) {
+    const biggest = Math.max(...sorted.map((w) => w.frames));
+    const want = Math.max(1, Math.min(sorted.length, Math.floor(cap / biggest)));
+    plan = [];
+    for (let j = 0; j < want; j++) plan.push(sorted[Math.floor((j * sorted.length) / want)]);
+  }
+  if (!(fraction < 1)) return plan;
+  const keep = Math.round(plan.reduce((n, w) => n + w.frames, 0) * Math.max(0, fraction));
+  const out: W[] = [];
+  let before = 0;
+  for (const w of plan) {
+    if (before >= keep) break;
+    out.push(w);
+    before += w.frames;
+  }
+  return out;
 }
 
 // ---- Per-footprint "still moving" hint (information only) ----

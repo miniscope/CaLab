@@ -237,6 +237,7 @@ mod diagnostics;
 mod estimate;
 mod evidence;
 mod fpstats;
+mod handout;
 mod ledger;
 mod local;
 mod lookback;
@@ -269,6 +270,7 @@ pub use crate::timing;
 pub use churn::{AddClass, AddRecord, ChurnConfig, ChurnCounts, RemovalKind, RemovalRecord};
 pub use config::{
     EditScope, JointSign, JointUpdate, MergeRule, RefineGate, SlowLoopConfig, PSF_SIGMA_PX,
+    REFINE_EVERY_VISITS,
 };
 #[cfg(feature = "diagnostics")]
 pub use counters::VisitRecord;
@@ -477,6 +479,9 @@ pub struct SlowLoop {
     journal: Option<Vec<Op>>,
     inflight: Vec<InFlight>,
     job_seq: u64,
+    /// A sweep ([`SlowLoop::begin_sweep`]): per tile, its visits when the
+    /// sweep began. `None`: no sweep.
+    sweep_from: Option<Vec<u32>>,
     /// Bumped by every `set_noise` (a visit must run on the same map).
     noise_gen: u64,
     /// Within a visit: the last problem's Gram terms
@@ -697,6 +702,7 @@ impl SlowLoop {
             journal: None,
             inflight: Vec::new(),
             job_seq: 0,
+            sweep_from: None,
             noise_gen: 0,
             gram_memo: None,
             grid_memo: std::cell::RefCell::new(None),

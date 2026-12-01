@@ -201,6 +201,28 @@ export interface SlowLoopLike {
   ): boolean;
   markAllDue(): void;
   /**
+   * Start a sweep: every tile is made due and, until `sweepEnd` or the next `sweepStart`,
+   * `takeJob` hands each tile out once (a tile that a visit's edits make due again waits).
+   */
+  sweepStart(): void;
+  /** End the sweep: `takeJob` hands out any due tile again. */
+  sweepEnd(): void;
+  /** Tiles the sweep has not reached (a visit passed over as idle counts as reached); 0 without a sweep. */
+  sweepLeft(): number;
+  /**
+   * `?debug`: of the visit handed out last, `[tile, zone px, cells, support px, longest box side,
+   * statistics px, cells with per-pixel moments, cluster store bytes, visits out, tiles due and
+   * not out, those free of every visit out, px of the union box of the zones out]`.
+   */
+  handOutDiag?(): Float64Array;
+  /** `?debug`: every tile's zone, `[y0, x0, h, w]` per tile. */
+  tileZones?(): Float64Array;
+  /**
+   * Keep published library `version` for `observeWindow` however many are published after it,
+   * until another is held (0: none). False, holding none, when it is no longer kept.
+   */
+  holdLibrary(version: number): boolean;
+  /**
    * The Final settle's window engine: one factor window (`factors`, its file bytes) solved with
    * library `version`, `traces` (`frames x cells`) and `background` frame-major, into the footprint
    * statistics and cluster stores. Returns the fitting frames taken (0: the version is gone).
@@ -267,7 +289,20 @@ export const LOOKBACK = {
   takeMax: 16,
   /** A request unanswered this long stops look-back for the run (settling must end). */
   timeoutMs: 60_000,
+  /**
+   * A window request (the Final settle's window engine) may take this long per frame of its
+   * window, and at least `timeoutMs`: its work grows with the window. Generous on purpose: a
+   * timeout ends the settle early, so a slow machine must not reach it.
+   */
+  windowFrameMs: 1_000,
 } as const;
+
+/** How long look-back waits for the answer to `req` before giving up, ms. */
+export function lookbackTimeoutMs(req: Pick<LookbackReq, 'window'>): number {
+  return req.window
+    ? Math.max(LOOKBACK.timeoutMs, req.window.frames * LOOKBACK.windowFrameMs)
+    : LOOKBACK.timeoutMs;
+}
 
 /** The constructor of `SlowLoop` or `VisitWorker` (the WASM classes, or fakes). */
 export interface SlowLoopCtor<T> {
@@ -329,6 +364,8 @@ export interface LookbackReq {
   skip?: Uint8Array;
   /** `end` under the window engine: the factor window asked for (`items` is then empty). */
   window?: SettleWindow;
+  /** `end` under the window engine: the library version sent with it (0: none published yet). */
+  libVersion?: number;
 }
 
 /** A look-back answer's busy ms (its `serve` time less the waits for Discover's rows). */
@@ -365,6 +402,12 @@ type BarrierResult = VisitToOwner | LookbackToSlow;
 /** Wall time between cell-status updates to the main thread, ms. */
 export const CELL_STATUS_EVERY_MS = 1000;
 
+/** `?debug`: settle frames per stretch of the frame engine's hand-out detail (a factor window's frames). */
+const HAND_OUT_STRETCH = 600;
+
+/** `?debug`: the stretches of the settle at whose first hand-out every tile's zone is logged. */
+const HAND_OUT_ZONES: readonly number[] = [0, 20];
+
 /** The slow loop's driver inside the slow worker. */
 export class SlowRunner {
   private readonly deps: SlowRunnerDeps;
@@ -400,6 +443,9 @@ export class SlowRunner {
   private settleRate = 0;
   private jobs = 0;
   private visitMsSum = 0;
+  /** `?debug` (`busyDetail`): when the visit slots busy last changed in the Final settle, and how many were. */
+  private busyAt = 0;
+  private busyN = 0;
   private visitMsN = 0;
   private visitMs = 0;
   /** Wall time this worker spent handing out and applying visits, ms. */
@@ -958,6 +1004,7 @@ export class SlowRunner {
       this.drop();
       this.flushDetlog();
       this.session = msg.session;
+      this.zonesLogged.clear();
       this.takeSeq = 0;
       this.seedDue = false;
       this.applyRun = false;
@@ -1101,13 +1148,15 @@ export class SlowRunner {
       if (this.bar.arrive('visit', i, msg)) return;
       if (this.finalSettle.visitArrived(i, msg)) return;
       this.busy[i] = false;
+      this.busyDetail();
       this.applyVisit(i, msg);
       // (A visit handed out before a repeatable run's barrier began: nothing more on arrival.)
       if (this.barrierOn) return;
       this.housekeep();
       if (this.finalSettle.state) {
-        // The settle keeps its visit workers busy, within the visits its frames earned; a request
-        // held back for the visits owed may go out now. The last round and a Stop wait for them.
+        // The settle keeps its visit workers busy (the frame engine within the visits its frames
+        // earned, the window engine within its window's sweep); a request held back for the visits
+        // owed may go out now. The last round and a Stop wait for them.
         if (this.finalSettle.state.phase === 'sweep' && !this.finalSettle.state.stop) {
           const d = this.finalSettle.state;
           this.finalSettle.settleDispatch(d);
@@ -1152,7 +1201,10 @@ export class SlowRunner {
     this.visitMsN++;
     const w = i % this.visits.length;
     this.visitBusy[w] = (this.visitBusy[w] ?? 0) + msg.ms;
-    if (this.jobSettle[i]) this.settleVisitBusy[w] = (this.settleVisitBusy[w] ?? 0) + msg.ms;
+    if (this.jobSettle[i]) {
+      this.settleVisitBusy[w] = (this.settleVisitBusy[w] ?? 0) + msg.ms;
+      if (this.dt) this.visitDetail('ms', msg.ms);
+    }
   }
 
   private fail(err: unknown): void {
@@ -1362,6 +1414,8 @@ export class SlowRunner {
         }
         this.busy[i] = true;
         this.jobSettle[i] = settling;
+        if (settling && this.dt) this.visitDetail('bytes', bytes.byteLength);
+        if (settling && this.dt) this.handOutDetail(loop, bytes.byteLength);
         if (this.barrierOn) this.bar.issue('visit', i, this.batchEnd);
         handed++;
         const tp = this.now();
@@ -1372,8 +1426,74 @@ export class SlowRunner {
         this.dt?.add('visit.post', this.now() - tp);
         this.jobOwnerMs += this.now() - t0;
       }
+      if (handed > 0) this.busyDetail();
       return handed;
     });
+  }
+
+  /**
+   * `?debug`: a Final settle visit's `what` (`bytes` handed out, `ms` of its worker), summed in
+   * `end.visit.<what>`, and under the window engine also per window (`end.w<k>.<what>`).
+   */
+  private visitDetail(what: 'bytes' | 'ms', v: number): void {
+    const dt = this.dt;
+    if (!dt) return;
+    dt.add(`end.visit.${what}`, v);
+    dt.add(`end.visit.${what}#`, 1);
+    const k = this.finalSettle.windowAt();
+    if (k !== null) {
+      dt.add(`end.w${k}.${what}`, v);
+      dt.add(`end.w${k}.${what}#`, 1);
+    }
+  }
+
+  /**
+   * `?debug`: what a Final settle visit carries and what its hand-out left free
+   * (`SlowLoop.handOutDiag`). Summed per stretch of the settle in `end.h<k>.<what>` (`k`: the
+   * window engine's window, or the frame engine's frames fed over `HAND_OUT_STRETCH`) and per
+   * tile in `end.tile<i>.<what>`; `end.free<n>` counts the hand-outs that left `n` tiles free
+   * to go out (4: or more). At the first hand-out of each stretch in `HAND_OUT_ZONES`, every
+   * tile's zone goes to `end.z<k>.<tile>.<0..3>` (`y0, x0, h, w`). Read by
+   * `tools/cala-eval/stage0/settle_handout.py`.
+   */
+  private handOutDetail(loop: SlowLoopLike, bytes: number): void {
+    const dt = this.dt;
+    const d = loop.handOutDiag?.();
+    const st = this.finalSettle.state;
+    if (!dt || !d || d.length === 0 || !st) return;
+    const k = this.finalSettle.windowAt() ?? Math.floor(st.fed / HAND_OUT_STRETCH);
+    const names = ['zonePx', 'cells', 'supportPx', 'boxSide', 'statPx', 'pmCells', 'clusterBytes'];
+    names.forEach((n, i) => dt.add(`end.h${k}.${n}`, d[i + 1]));
+    dt.add(`end.h${k}.out`, d[8]);
+    dt.add(`end.h${k}.due`, d[9]);
+    dt.add(`end.h${k}.free`, d[10]);
+    dt.add(`end.h${k}.hullPx`, d[11]);
+    dt.add(`end.h${k}.bytes`, bytes);
+    dt.add(`end.h${k}.n`, 1);
+    dt.add(`end.free${Math.min(d[10], 4)}`, 1);
+    dt.add(`end.tile${d[0]}.n`, 1);
+    dt.add(`end.tile${d[0]}.bytes`, bytes);
+    dt.add(`end.tile${d[0]}.cells`, d[2]);
+    if (HAND_OUT_ZONES.includes(k) && !this.zonesLogged.has(k)) {
+      this.zonesLogged.add(k);
+      const z = loop.tileZones?.() ?? new Float64Array(0);
+      for (let i = 0; i < z.length; i++) dt.add(`end.z${k}.${i >> 2}.${i & 3}`, z[i]);
+    }
+  }
+
+  /** `?debug`: the stretches of `HAND_OUT_ZONES` whose zones were logged in this run. */
+  private readonly zonesLogged = new Set<number>();
+
+  /**
+   * `?debug`: in the Final settle, the time spent with each number of visit slots busy
+   * (`end.busy<n>`, ms), counted up to now and from now with the current number.
+   */
+  private busyDetail(): void {
+    if (!this.dt || !this.finalSettle.state) return;
+    const now = this.now();
+    if (this.busyAt > 0) this.dt.add(`end.busy${this.busyN}`, now - this.busyAt);
+    this.busyAt = now;
+    this.busyN = this.busy.filter((b) => b).length;
   }
 
   // ---- look-back ----
@@ -1485,16 +1605,33 @@ export class SlowRunner {
   }
 
   /**
-   * The Final settle's window engine: factor window `w` to look-back worker `port`, answered by
-   * one `window` (or `error`); waited for as any request out (`awaitAnswer`).
+   * The Final settle's window engine: factor window `w` to look-back worker `port` with the
+   * library published last (a copy; none before the first publish), whose version the slow loop
+   * holds until the next window goes out; answered by one `window` (or `error`); waited for as
+   * any request out (`awaitAnswer`).
    */
   private sendWindow(port: number, w: SettleWindow): void {
+    const loop = this.loop!;
+    let library: { version: number; bytes: Uint8Array } | null = null;
+    const lib = loop.publishedLibrary();
+    if (lib)
+      try {
+        library = { version: lib.version, bytes: lib.toBytes() };
+      } finally {
+        lib.free();
+      }
+    const libVersion = library?.version ?? 0;
+    if (!loop.holdLibrary(libVersion))
+      throw new Error(`settle: library ${libVersion} is no longer kept for window ${w.start}`);
     const id = this.lbNextId++;
-    const req: LookbackReq = { id, port, kind: 'end', items: [], window: w };
-    this.det?.row('req', this.detAt, id, port, 'window', w.frames, w.start, -1, -1);
+    const req: LookbackReq = { id, port, kind: 'end', items: [], window: w, libVersion };
+    this.det?.row('req', this.detAt, id, port, 'window', w.frames, w.start, libVersion, -1);
     const window = { index: w.index, start: w.start, frames: w.frames };
     this.clock.span('end', () =>
-      this.lbPorts[port]!.postMessage({ type: 'window', session: this.session, id, window }),
+      this.lbPorts[port]!.postMessage(
+        { type: 'window', session: this.session, id, window, library },
+        library ? [library.bytes.buffer as ArrayBuffer] : [],
+      ),
     );
     this.awaitAnswer(req);
   }
@@ -1564,7 +1701,7 @@ export class SlowRunner {
     this.lbPorts[req.port]?.postMessage({ type: 'drop', session: this.session, id: req.id });
   }
 
-  /** `req` is the request out on its port: wait for its answer, at most `LOOKBACK.timeoutMs`. */
+  /** `req` is the request out on its port: wait for its answer, at most `lookbackTimeoutMs`. */
   private awaitAnswer(req: LookbackReq): void {
     const { port, id } = req;
     this.lbReqs[port] = req;
@@ -1575,12 +1712,12 @@ export class SlowRunner {
       this.lbTimers[port] = null;
       this.lbReqs[port] = null;
       this.timedOut(failed);
-    }, LOOKBACK.timeoutMs);
+    }, lookbackTimeoutMs(req));
   }
 
   /** `failed` got no answer in time (its late answer is ignored). */
   private timedOut(failed: LookbackReq): void {
-    const why = `no answer within ${LOOKBACK.timeoutMs / 1000} s`;
+    const why = `no answer within ${lookbackTimeoutMs(failed) / 1000} s`;
     this.recordDrop('lookback-timeout', failed);
     // The settle's own request only turns the settle off; look-back and the Final settle go on.
     if (failed.kind === 'csettle') this.bgSettle.bgSettleFailed(failed, why);

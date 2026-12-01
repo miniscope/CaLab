@@ -320,7 +320,7 @@ export class LookbackService {
       const opened = await r.ready;
       const server = opened.slot.server;
       if (!server.serveWindow) throw new Error('the window engine reads factors only');
-      const solved = await server.serveWindow(msg.window);
+      const solved = await server.serveWindow(msg.window, msg.library);
       if (this.run !== r) return;
       const f = solved.factors;
       // The file's own buffer when the view spans it, else a copy: either way transferred whole.
@@ -339,6 +339,8 @@ export class LookbackService {
           factors,
           traces: solved.traces,
           ...(solved.background ? { background: solved.background } : {}),
+          projected: solved.projected,
+          cropPx: solved.cropPx,
           timing: solved.timing,
         },
         transfer,

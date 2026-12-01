@@ -1500,6 +1500,16 @@ pub struct OnFactors {
         extend("x-unit" = "none", "x-level" = "internal")
     )]
     pub engine: SettleEngine,
+    /// The window engine's budget: refining visits each tile gets per
+    /// factor window, in sweeps over every tile after the window is
+    /// observed. Applies with visit workers; the frame engine is budgeted
+    /// per frame instead.
+    #[schemars(
+        title = "Refining visits per window",
+        range(min = 1, max = 8),
+        extend("x-unit" = "count", "x-level" = "internal")
+    )]
+    pub window_refines: u32,
 }
 
 impl Default for OnFactors {
@@ -1508,6 +1518,7 @@ impl Default for OnFactors {
             cluster_update: ClusterUpdate::Refine,
             guard_min_sep_d: None,
             engine: SettleEngine::Frame,
+            window_refines: 1,
         }
     }
 }

@@ -65,7 +65,7 @@ export interface RunCells {
    */
   visitSchedule?: 'auto' | 'fixed';
   /**
-   * The Final settle's visit rate (`SETTLE.visitRate`), visits per settle frame fed: with visit
+   * The frame engine's Final settle visit rate (`SETTLE.visitRate`), visits per settle frame fed: with visit
    * workers, a fixed count however fast the settle runs. Absent: visits whenever a visit worker
    * is free (`?debug&settlevisits=off`).
    */

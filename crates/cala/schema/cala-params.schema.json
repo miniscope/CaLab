@@ -196,7 +196,8 @@
         "on_factors": {
           "cluster_update": "refine",
           "guard_min_sep_d": null,
-          "engine": "frame"
+          "engine": "frame",
+          "window_refines": 1
         }
       }
     },
@@ -1812,7 +1813,8 @@
           "default": {
             "cluster_update": "refine",
             "guard_min_sep_d": null,
-            "engine": "frame"
+            "engine": "frame",
+            "window_refines": 1
           }
         }
       },
@@ -1923,6 +1925,19 @@
           "description": "How a Final settle on factors feeds the slow loop.",
           "default": "frame",
           "x-unit": "none",
+          "x-level": "internal",
+          "x-scope": "run",
+          "x-affects": "results"
+        },
+        "window_refines": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "title": "Refining visits per window",
+          "description": "The window engine's budget: refining visits each tile gets per factor window, in sweeps over every tile after the window is observed. Applies with visit workers; the frame engine is budgeted per frame instead.",
+          "maximum": 8,
+          "default": 1,
+          "x-unit": "count",
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"

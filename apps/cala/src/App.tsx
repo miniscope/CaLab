@@ -379,7 +379,7 @@ const App: Component = () => {
   // `?debug&visitrate=off|auto` (measurement only): no Discover visit cap and no hold (the
   // behaviour before the fixed visit rate), or the opt-in Auto schedule instead of the fixed rate (`lib/visit-rate.ts`).
   if (flags.visitRate !== null) pipeline.setVisitRateSetting(flags.visitRate);
-  // `?debug&settlevisits=R` (measurement only): the Final settle's visit rate, visits per settle
+  // `?debug&settlevisits=R` (measurement only): the frame engine's Final settle visit rate, visits per settle
   // frame; `off` hands out visits whenever a visit worker is free (the behaviour before).
   if (flags.settleVisits !== null) pipeline.setSettleVisitRate(flags.settleVisits);
   // `?debug&pacefps=30` (measurement only): read the recording at a stream's rate.

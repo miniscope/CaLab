@@ -8,6 +8,7 @@ import type {
   LookbackStatus,
   SettleStatus,
   SettleVisits,
+  SettleWindows,
 } from '../workers/lookback-types.ts';
 import type { CellStatusView, SlowCounters } from '../workers/slow-types.ts';
 import type { SettleGovernor } from './settle-governor.ts';
@@ -67,7 +68,7 @@ export interface SettleProgress {
   readonly served: ReadonlySet<number>;
   readonly v: SettleVisits;
   /** The window engine's state (null or absent: the settle feeds frame by frame). */
-  readonly win?: object | null;
+  readonly win?: { readonly routes: SettleWindows } | null;
 }
 
 /** The Final settle's status; `parallel`: visit workers (the settle's visits are reported). */
@@ -85,6 +86,7 @@ export function settleView(
     done,
     workers: d.served.size,
     engine: d.win ? 'window' : 'frame',
+    ...(d.win ? { windows: { ...d.win.routes } } : {}),
     ...(run.parallel ? { visits: { ...d.v } } : {}),
     ...(run.factorLive
       ? { source: 'factors' as const }
