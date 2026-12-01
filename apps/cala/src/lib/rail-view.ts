@@ -244,7 +244,7 @@ export function stageTime(sec: number): string {
 export type RailLabelInput = RailTrackInput & {
   /** The pipeline's status: idle, starting, running, paused, done, error. */
   discover: string;
-  /** Wall seconds the run's stages took, once it ended (null or absent: not timed). */
+  /** Wall seconds the run's stages took, once it ended (null, absent or under 1 s: not shown). */
   runSeconds?: number | null;
 };
 
@@ -284,7 +284,7 @@ export function railLabel(i: RailLabelInput): string {
     return `frame ${n0(i.settleFed)} / ${n0(i.settleTotal)}${timeWords(i, s)}`;
   if (e.state === 'running')
     return `frame ${n0(i.extractDone)} / ${n0(i.extractTotal)}${timeWords(i, e)}`;
-  const time = i.runSeconds != null && i.runSeconds > 0 ? ` · ${clock(i.runSeconds)}` : '';
+  const time = i.runSeconds != null && i.runSeconds >= 1 ? ` · ${clock(i.runSeconds)}` : '';
   if (e.state === 'done') return `${frames} · finished${time}`;
   if (e.state === 'error') return `${frames} · Extract ${e.note || 'stopped'}`;
   return `${frames} · ${STEP_LABEL.discover} done${time}`;
