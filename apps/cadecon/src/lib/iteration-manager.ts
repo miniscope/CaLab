@@ -579,7 +579,7 @@ export async function startRun(): Promise<void> {
 
   setRunError(null);
   setFailedJobs(0);
-  snapshotRunStart();
+  snapshotRunStart(data);
   const runPool = createCaDeconWorkerPool(undefined, {
     onFatal(message) {
       console.error('[CaDecon] solver workers failed:', message);

@@ -58,8 +58,9 @@ export interface ActivityRows {
 }
 
 /**
- * The artifact rows of `cells` x `frames`: row `c` is cell `c`'s result in `solved`, or a NaN row
- * with `non_finite_samples` (its trace has NaN or Inf samples, `nonFinite`) or `not_solved`.
+ * The artifact rows of `cells` x `frames`: row `c` is cell `c`'s result in `solved` (the final
+ * pass's, over all `frames`), or a NaN row with `non_finite_samples` (its trace has NaN or Inf
+ * samples, `nonFinite`) or `not_solved` (no result, or one that does not span every frame).
  */
 export function activityRows(
   cells: number,
@@ -76,13 +77,13 @@ export function activityRows(
   };
   for (let c = 0; c < cells; c++) {
     const r = solved.get(c);
-    if (!r) {
+    if (!r || r.sCounts.length !== frames) {
       out.skippedReason.push(
         isNonFiniteCell(nonFinite, c) ? NON_FINITE_SKIP_REASON : NOT_SOLVED_REASON,
       );
       continue;
     }
-    out.activity.set(r.sCounts.subarray(0, frames), c * frames);
+    out.activity.set(r.sCounts, c * frames);
     out.alpha[c] = r.alpha;
     out.baseline[c] = r.baseline;
     out.pve[c] = r.pve;

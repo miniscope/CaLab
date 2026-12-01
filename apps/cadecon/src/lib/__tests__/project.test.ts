@@ -7,6 +7,7 @@ import {
   emptyIndex,
   rebuildIndex,
   readRunFile,
+  runIdFor,
   withCurrent,
   streamTarget,
   type PickedFile,
@@ -24,11 +25,13 @@ import {
   animalFiles,
   calaRunFile,
   fixtureProject,
+  fixtureTraces,
   CALA_RUN,
   CELL_IDS,
   FRAMES,
   REF,
 } from './project-fixture.ts';
+import { MemDir } from '../../../../../packages/project/src/__tests__/mem-dir.ts';
 import { bytesSource } from '../../../../../packages/io/src/__fixtures__/cala-export-fixture.ts';
 
 const NOW = new Date('2026-11-30T12:00:00.000Z');
@@ -96,8 +99,8 @@ describe('CaDecon reads an animal project', () => {
     expect(s.fps).toBe(20);
     expect(s.idSpace).toBe(`cala:${CALA_RUN}`);
     expect(s.traces.length).toBe(CELL_IDS.length * FRAMES);
-    // Cell 1, frame 10 of the ramp (1 + 10/1000), minus the signed offset.
-    expect(s.traces[FRAMES + 10]).toBeCloseTo(1.01 - 0.5, 5);
+    // Row 1 is cell id 17's signed trace: the fixture's trace minus 0.5.
+    expect(s.traces[FRAMES + 10]).toBeCloseTo(fixtureTraces()[FRAMES + 10] - 0.5, 5);
   });
 
   it('reads plain traces when the export has no signed ones, and a 0 rate as unknown', async () => {
@@ -193,5 +196,58 @@ describe('a CaDecon result made from an older cala result', () => {
     // Without the newer run it is not stale either.
     const before = rebuildIndex(runs.slice(0, 2), [], NOW);
     expect(isStale({ index: before, project }, 'r_cadecon', REF)).toBe(false);
+  });
+});
+
+describe('a project opened through its folder handle', () => {
+  /** The fixture animal folder in memory (the export's bytes are not read here). */
+  async function animalDir(): Promise<MemDir> {
+    const root = new MemDir('mouse1');
+    for (const [path, bytes] of await animalFiles())
+      if (path.endsWith('.json')) await root.put(path, new TextDecoder().decode(bytes));
+    return root;
+  }
+
+  it('lists the streams', async () => {
+    const p = await openProject(
+      { rootName: 'mouse1', handle: await animalDir(), entries: [] },
+      NOW,
+    );
+    expect(streamRows(p).map((r) => [r.ref, r.cala?.run ?? null])).toEqual([
+      [REF, CALA_RUN],
+      ['2026_11_10/09_00_00/BehavCam_0', null],
+    ]);
+  });
+
+  it('writes the run folder and the index in place, never the project file', async () => {
+    const root = await animalDir();
+    const p = await openProject(await folder(), NOW);
+    const input = runInput(p, await readStreamTraces(p, REF));
+    const dir = await root.getDirectoryHandle('calab-project');
+    const wanted = runIdFor(NOW, 'cadecon', new Set(p.index.runs.map((r) => r.id)));
+    await dir.put(`runs/${wanted}/keep.txt`, 'taken');
+    const projectText = dir.files.get('calab-project.json');
+    const out = await writeProjectRun({ kind: 'folder', dir, label: 'mouse1' }, input, NOW);
+    expect(out.run.run.id).toBe(`${wanted}_2`);
+    expect(out.folder).toBe(`runs/${wanted}_2`);
+    const runDir = dir.dirs.get('runs')!.dirs.get(`${wanted}_2`)!;
+    expect(readRunFile(runDir.files.get('calab-run.json')!).ok).toBe(true);
+    const streamDir = REF.split('/').reduce((d, p) => d.dirs.get(p)!, runDir);
+    expect(streamDir.files.has('cadecon-activity.npz')).toBe(true);
+    expect(dir.writes).toEqual(['calab-index.json']);
+    expect(dir.files.get('calab-project.json')).toBe(projectText);
+  });
+});
+
+describe('activityRows', () => {
+  it('keeps only results that span every frame', () => {
+    const solved = new Map([
+      [0, { sCounts: new Float32Array(4).fill(2), alpha: 1, baseline: 0, pve: 0.5 }],
+      [1, { sCounts: new Float32Array(2).fill(2), alpha: 1, baseline: 0, pve: 0.5 }],
+    ]);
+    const r = activityRows(2, 4, solved, null);
+    expect(r.skippedReason).toEqual([null, NOT_SOLVED_REASON]);
+    expect(Array.from(r.activity.subarray(0, 4))).toEqual([2, 2, 2, 2]);
+    expect(r.activity.subarray(4).every(Number.isNaN)).toBe(true);
   });
 });

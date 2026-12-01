@@ -94,6 +94,8 @@ export function paramSources(params: CadeconParams): Record<string, string> {
 /** What the run on screen was started with; null before any run. */
 export interface RunSnapshot {
   params: CadeconParams;
+  /** The trace matrix the run was started on (identity: results belong to this data only). */
+  data: unknown;
   /** When it started, ISO time. */
   started: string;
   /** Set when the user stopped it before it ended. */
@@ -106,8 +108,13 @@ const [runSnapshot, setRunSnapshot] = createSignal<RunSnapshot | null>(null);
 export { runSnapshot };
 
 /** Record the settings a run starts with (called by `startRun`). */
-export function snapshotRunStart(now: Date = new Date()): void {
-  setRunSnapshot({ params: currentParams(), started: now.toISOString(), stoppedByUser: false });
+export function snapshotRunStart(data: unknown, now: Date = new Date()): void {
+  setRunSnapshot({
+    params: currentParams(),
+    data,
+    started: now.toISOString(),
+    stoppedByUser: false,
+  });
 }
 
 /** Record that the user stopped the run on screen (called by `stopRun`). */

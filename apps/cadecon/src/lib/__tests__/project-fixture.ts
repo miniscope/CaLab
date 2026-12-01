@@ -4,10 +4,7 @@
  */
 import { emptyProject } from '../../../../../packages/project/src/model.ts';
 import type { ProjectFile, RunFile } from '../../../../../packages/project/src/generated/files';
-import {
-  buildCalaExport,
-  rampTraces,
-} from '../../../../../packages/io/src/__fixtures__/cala-export-fixture.ts';
+import { buildCalaExport } from '../../../../../packages/io/src/__fixtures__/cala-export-fixture.ts';
 
 /** The session of the fixture project. */
 export const SESSION = '2026_11_10/09_00_00';
@@ -89,6 +86,37 @@ export function calaRunFile(id: string, ref: string, created: string, cells: num
   };
 }
 
+/**
+ * Cell-major traces of the fixture export at 20 Hz: per cell, calcium transients (rise 0.05 s,
+ * decay 0.5 s, peak 1) at a cell-specific spacing, plus deterministic noise of SD about 0.03.
+ */
+export function fixtureTraces(): Float32Array {
+  const n = CELL_IDS.length;
+  const out = new Float32Array(n * FRAMES);
+  const dt = 1 / 20;
+  const rise = Math.exp(-dt / 0.05);
+  const decay = Math.exp(-dt / 0.5);
+  let seed = 12345;
+  const noise = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return (seed / 2147483648 - 0.5) * 0.1;
+  };
+  for (let c = 0; c < n; c++) {
+    let a = 0;
+    let b = 0;
+    for (let f = 0; f < FRAMES; f++) {
+      if (f % (37 + 11 * c) === 5) {
+        a += 1;
+        b += 1;
+      }
+      a *= decay;
+      b *= rise;
+      out[c * FRAMES + f] = (a - b) * 1.6 + noise();
+    }
+  }
+  return out;
+}
+
 /** Options of `animalFiles`. */
 export interface AnimalOptions {
   /** Frames per second of the export (0: unknown). */
@@ -99,14 +127,14 @@ export interface AnimalOptions {
 
 /**
  * The files of the fixture animal folder, by path below it: the project file, one cala run file
- * and its export (`traces` = `rampTraces`, `traces_signed` = `traces - 0.5`).
+ * and its export (`traces` = `fixtureTraces()`, `traces_signed` = `traces - 0.5`).
  */
 export async function animalFiles(
   o: AnimalOptions = {},
 ): Promise<Map<string, Uint8Array<ArrayBuffer>>> {
   const enc = (s: string) => new TextEncoder().encode(s);
   const run = calaRunFile(CALA_RUN, REF, '2026-11-28T10:00:00.000Z', CELL_IDS.length);
-  const traces = rampTraces(CELL_IDS.length, FRAMES);
+  const traces = fixtureTraces();
   const exportBytes = await buildCalaExport({
     ids: CELL_IDS,
     frames: FRAMES,

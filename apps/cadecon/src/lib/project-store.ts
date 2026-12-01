@@ -22,6 +22,7 @@ import {
   convergenceHistory,
   convergedAtIteration,
   runState,
+  type TraceResultEntry,
 } from './iteration-store.ts';
 import { currentParams, paramSources, runSnapshot } from './cadecon-app.ts';
 import {
@@ -52,7 +53,12 @@ const [openError, setOpenError] = createSignal<string | null>(null);
 const [busy, setBusy] = createSignal<string | null>(null);
 const [loaded, setLoaded] = createSignal<LoadedStream | null>(null);
 /** The run id and where the last save went, for the save button's message. */
-const [lastSave, setLastSave] = createSignal<{ run: string; where: string } | null>(null);
+const [lastSave, setLastSave] = createSignal<{
+  run: string;
+  where: string;
+  /** The saved run's start (`RunSnapshot.started`). */
+  started: string | undefined;
+} | null>(null);
 
 /** The open project's streams, with their current cala and CaDecon results. */
 const rows = createMemo(() => {
@@ -165,13 +171,26 @@ function kernelSummary(): KernelSummary {
   };
 }
 
+/** Each cell's result of the run's final pass (over every frame), by row. */
+const finalCells = createMemo(() => {
+  const out = new Map<number, TraceResultEntry>();
+  for (const [c, r] of cellResultLookup()) if (r.subsetIdx === -1) out.set(c, r);
+  return out;
+});
+
 /** Why the run on screen cannot be saved into the project, or null when it can. */
 export function saveBlocker(): string | null {
+  const src = projectSource();
   if (!opened()) return 'No project is open.';
-  if (!projectSource()) return 'The data on screen is not a project stream.';
+  if (!src) return 'The data on screen is not a project stream.';
   if (runState() !== 'complete') return 'Run the solver first.';
+  if (runSnapshot()?.data !== src.data) return 'The results on screen were made from other data.';
+  if (finalCells().size === 0)
+    return 'The run stopped before its final pass: there are no final results to save.';
   const fs = samplingRate();
   if (!fs || !(fs > 0)) return 'The sampling rate is not known.';
+  const saved = lastSave();
+  if (saved && saved.started === runSnapshot()?.started) return `Saved as run ${saved.run}.`;
   return null;
 }
 
@@ -216,7 +235,7 @@ export async function saveToProject(): Promise<void> {
         rows: activityRows(
           src.source.ids.length,
           src.source.frames,
-          cellResultLookup(),
+          finalCells(),
           nonFiniteCounts(),
         ),
         fs,
@@ -238,6 +257,7 @@ export async function saveToProject(): Promise<void> {
     setOpened({ ...p, index: out.index });
     setLastSave({
       run: out.run.run.id,
+      started: snap?.started,
       where: dir
         ? `${p.folder.rootName}/${PROJECT_DIR}/${out.folder}`
         : `a zip to unpack into ${p.folder.rootName}/`,
