@@ -1732,6 +1732,7 @@ const App: Component = () => {
             onRestart={restart}
             cores={cores}
             compress={pipeline.compressRun() ? compress : undefined}
+            warnings={lp.info.warnings}
             export={
               <ExportMenu
                 pipeline={pipeline}
