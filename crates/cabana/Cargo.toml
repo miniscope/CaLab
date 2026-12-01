@@ -49,10 +49,17 @@ name = "parity_fixture"
 [[example]]
 name = "preprocess_fixture"
 
+# Writes the native reference of the auROC parity cases.
+[[example]]
+name = "auroc_fixture"
+
 # Calibration and power of the place-cell analysis (tools/cabana-eval).
 [[example]]
 name = "cabana_eval"
 
+# Calibration and power of the auROC analysis (tools/cabana-eval).
+[[example]]
+name = "auroc_eval"
 # Calibration and power of the PETH analysis (tools/cabana-eval).
 [[example]]
 name = "peth_eval"

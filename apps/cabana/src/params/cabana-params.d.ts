@@ -29,6 +29,10 @@ export interface CabanaParams {
    */
   place: Place;
   /**
+   * The auROC analysis of behaviour states.
+   */
+  auroc: Auroc;
+  /**
    * The peri-event time histogram (PETH) analysis.
    */
   peth: Peth;
@@ -302,6 +306,76 @@ export type StabilitySplit = 'interleaved' | 'first_second_half';
  * Which tests a place cell must pass, each on its corrected p-value.
  */
 export type PlaceRule = 'information_and_stability' | 'information';
+
+/**
+ * The auROC analysis: how well each cell's activity separates a behaviour state from the rest, or from another state.
+ */
+export interface Auroc {
+  /**
+   * Compare every state with the rest of the scored time.
+   */
+  each_vs_rest: boolean;
+  /**
+   * Pairs of states compared with each other, by name: the first state's time against the second's, so higher activity in the first gives an auROC above 0.5.
+   */
+  pairs: string[][];
+  /**
+   * What happens to time in more than one state.
+   */
+  overlap: OverlapPolicy;
+  /**
+   * A comparison is made only when each of its two groups holds at least this much time; a shorter group gives no auROC.
+   * Unit: s.
+   */
+  min_group_s: number;
+  /**
+   * Which departures from chance count.
+   */
+  tail: AurocTail;
+  /**
+   * Speed-stratified auROC, the control for a speed confound: only samples in the same speed band are compared, so a cell that follows speed does not look state-selective because the states differ in speed. It compares fewer pairs and so costs power. Calcium traces lag speed: to be calibrated under a confound they also need a time bin of 2 to 4 s (longer for a stronger confound). Off, every pair is compared.
+   */
+  speed_strata: boolean;
+  /**
+   * Width of the speed bands of the speed-stratified auROC. Narrower bands remove more of the speed effect and compare fewer pairs.
+   * Unit: cm/s.
+   */
+  speed_stratum_cm_s: number;
+  /**
+   * A comparison is flagged as speed-confounded when the Kolmogorov-Smirnov distance between its two groups' speeds exceeds this; the app then suggests speed bands. The distance is reported for every comparison whatever this is set to.
+   * Unit: ratio.
+   */
+  speed_confound_ks: number;
+  /**
+   * Activity is summed over bins of this length before the auROC, and states are read per bin; 0 keeps the frames.
+   * Unit: s.
+   */
+  time_bin_s: number;
+  /**
+   * What a time bin partly in a state becomes.
+   */
+  mixed_bins: MixedBinsPolicy;
+  /**
+   * A per-frame behaviour label holds until the next one, but at most this long; later frames are unscored.
+   * Unit: s.
+   */
+  label_max_gap_s: number;
+}
+
+/**
+ * What happens to time in more than one state.
+ */
+export type OverlapPolicy = 'allow' | 'exclude' | 'error';
+
+/**
+ * Which departures of the auROC from its null count.
+ */
+export type AurocTail = 'two_sided' | 'higher' | 'lower';
+
+/**
+ * What a time bin partly in a state becomes.
+ */
+export type MixedBinsPolicy = 'drop_mixed' | 'majority';
 
 /**
  * The peri-event time histogram (PETH) analysis: each cell's mean activity around events, and a test of its response.

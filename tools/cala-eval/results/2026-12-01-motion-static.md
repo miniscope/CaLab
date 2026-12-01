@@ -154,8 +154,9 @@ anomalous, brightness outlier), so the app's History reads 100 % held and 0.7 % 
   variant that takes the sd over the whole surface (lobe included) held every frame of all four runs (shift exactly 0;
   g: 20 cells, 7 matched, footprint r .86 to .96, checkpoint P / R / fp r .350 / .875 / .976), but it cannot pass a
   small region even with a perfect match (z 4.2 to 5.1 on a 60 px crop of motion_s5, 6.2 to 7.4 on 128 px), and it
-  failed three motion fixture tests, so it is not in this PR. What is missing is the uncertainty of the peak position
-  (lobe curvature against the noise), and an estimate that leans on the previous shift by that uncertainty.
+  failed three motion fixture tests, so it is not in this PR. Follow-up (`2026-12-01-motion-precision.md`): position
+  uncertainty does not fix it either; the wander is consistent with registration onto neighbouring cells when one is
+  active, whose peaks are strong and well located.
 - A held frame keeps the previous shift, so a single accepted chance peak persists (run d). The Gaussian tail is
   optimistic for this recording: one acceptance in 6,000 frames at a nominal 1e-6 per frame.
 - A frame that is part of the warm-up template does register onto it (its own noise is in the template), at zero

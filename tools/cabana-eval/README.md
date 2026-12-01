@@ -15,6 +15,11 @@ report. Modelled on `tools/cala-eval`.
   interval over seeds (cells of one session share the trajectory and the shifts, so they are not
   independent samples). Standard library only.
 - `test_summarize.py`: `python3 -m unittest discover tools/cabana-eval`.
+- `crates/cabana/examples/auroc_eval.rs`, `run_auroc.sh OUTDIR` and `summarize_auroc.py`: the same for
+  the auROC (`crates/cabana/src/sim_states.rs`: planted states, a speed that may differ between them,
+  state-tuned, speed-following and untuned cells), behind `results/2026-12-01-auroc.md`. The report
+  splits the false-positive rate into untuned cells and cells that follow speed only (the null of the
+  speed-confounded arms) and reports the speed confound (KS distance between the groups' speeds).
 - PETH: `crates/cabana/examples/peth_eval.rs` (event sessions from `crates/cabana/src/simulate_events.rs`,
   one row per cell, seed and variant), `run_peth.sh OUTDIR` (the runs behind
   `results/2026-12-01-peth.md`), `summarize_peth.py RUN.tsv ...` (false-positive rates of the response

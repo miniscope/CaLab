@@ -14,8 +14,9 @@
 //!
 //! Blocks: the null test, inference, the behaviour preprocessing
 //! ([`preprocess`]), the position checks ([`qc`]) and one block per analysis
-//! (`place`, [`peth`]).
+//! (`place`, [`auroc`], [`peth`]).
 
+pub mod auroc;
 pub mod meta;
 pub mod peth;
 pub mod preprocess;
@@ -54,6 +55,9 @@ pub struct CabanaParams {
     /// The place-cell analysis.
     #[schemars(title = "Place cells")]
     pub place: Place,
+    /// The auROC analysis of behaviour states.
+    #[schemars(title = "auROC")]
+    pub auroc: auroc::Auroc,
     /// The peri-event time histogram (PETH) analysis.
     #[schemars(title = "Peri-event responses")]
     pub peth: peth::Peth,
