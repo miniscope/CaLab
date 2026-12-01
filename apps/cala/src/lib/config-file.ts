@@ -15,7 +15,7 @@ import {
 import type { ParamSchema } from '@calab/core';
 import { CALA_SPEC } from './cala-app.ts';
 import type { ParamsLayer } from './run-params.ts';
-import { exportRunFile } from './result-file.ts';
+import { calaExportRunFile } from '@calab/io';
 import { errMsg } from './errors.ts';
 
 export { isRefusal, type ConfigRefusal } from '@calab/project';
@@ -84,14 +84,11 @@ export async function readConfigFile(
   }
   let run: Record<string, unknown> | null;
   try {
-    run = await exportRunFile(file);
+    run = await calaExportRunFile(file);
   } catch (e) {
     return refuse(errMsg(e));
   }
-  if (!run)
-    return refuse(
-      'This export is older than the run file (format 8): it does not carry its settings.',
-    );
+  if (!run) return refuse('This export carries no run file, so it does not carry its settings.');
   return readConfigJson(run, file.name, opts);
 }
 

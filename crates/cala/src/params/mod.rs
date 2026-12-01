@@ -35,7 +35,6 @@ pub mod js;
 pub mod layer;
 pub mod loose;
 pub mod meta;
-pub mod migrate;
 pub mod ranges;
 pub mod resolve;
 
@@ -45,8 +44,8 @@ mod tests;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The version of the [`CalaParams`] layout. A file whose `params_version`
-/// is older is migrated by [`migrate::migrate`]; a newer one is refused.
+/// The version of the [`CalaParams`] layout. A params file of any other
+/// `params_version` is refused: params are never migrated.
 pub const PARAMS_VERSION: u32 = 6;
 
 /// The default footprint spread: a footprint appears about 1.6 × as wide

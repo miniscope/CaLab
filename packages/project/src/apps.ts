@@ -1,14 +1,14 @@
 /**
  * What each CaLab app declares to the shared project layer (`registerApp`): its params schema,
  * the plan-step kinds it runs and the artifacts its runs write. The shared layer never looks
- * inside a params block or an artifact; it stores an app's partial params by app id, migrates
- * them through the app's hook, and names plan steps of a kind their app does not declare
- * (`unknownStepKinds`).
+ * inside a params block or an artifact; it stores an app's partial params by app id, reads them
+ * only at the app's params version (never migrated), and names plan steps of a kind their app
+ * does not declare (`unknownStepKinds`).
  *
  * An app registers itself when its bundle loads. Another app's entries in a project file are
  * kept as they are when that app is not registered in this bundle (cala never registers CaBaNA).
  */
-import { errMsg, type ParamSchema } from '@calab/core';
+import type { ParamSchema } from '@calab/core';
 import type { ProjectFile } from './generated/files';
 
 /** What a result covers: one stream, one session, several sessions, or the whole project. */
@@ -31,11 +31,6 @@ export interface AppParamsSpec {
   /** The `config.schema` name written into run files, e.g. `cala-params`. */
   schemaName: string;
   schema: ParamSchema;
-  /**
-   * `params` of layout version `from` (< `version`) brought to `version`; throws when it cannot.
-   * The app owns its params layout, so it owns this step.
-   */
-  migrate(params: unknown, from: number): unknown;
   /**
    * A run file's `config.requested` as the app loads it as a config (the shared reader has
    * already dropped the values the recording named, `detected:<id>`). Absent: taken as it is.
@@ -85,9 +80,8 @@ export function appArtifact(spec: AppSpec, name: string): AppArtifact {
 }
 
 /**
- * A project's default params for an app, at the app's layout version: `{}` when the project sets
- * none, an older layout migrated by the app. A layout newer than the app's, or one the app
- * cannot migrate, is an error: it cannot be read safely.
+ * A project's default params for an app: `{}` when the project sets none. Params of any other
+ * layout version than the app's are an error: they are never migrated.
  */
 export function projectDefaults(
   project: Pick<ProjectFile, 'defaults'>,
@@ -96,16 +90,9 @@ export function projectDefaults(
   const d = project.defaults[spec.app];
   if (!d) return { params: {} };
   const v = spec.params.version;
-  if (d.params_version > v)
+  if (d.params_version !== v)
     return {
-      error: `The project's ${spec.app} defaults are params version ${d.params_version}; this ${spec.app} reads ${v}.`,
+      error: `The project's ${spec.app} defaults are params version ${d.params_version}; this ${spec.app} reads version ${v} only.`,
     };
-  if (d.params_version === v) return { params: d.params };
-  try {
-    return { params: spec.params.migrate(d.params, d.params_version) as Record<string, unknown> };
-  } catch (e) {
-    return {
-      error: `The project's ${spec.app} defaults (params version ${d.params_version}) cannot be brought to version ${v}: ${errMsg(e)}`,
-    };
-  }
+  return { params: d.params };
 }

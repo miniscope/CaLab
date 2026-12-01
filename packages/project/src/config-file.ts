@@ -171,17 +171,10 @@ export function readConfigJson<L extends object = Record<string, unknown>>(
   if ('message' in got) return got;
   const app = spec.app;
   const p = spec.params;
-  if (got.version !== undefined && got.version !== p.version) {
-    if (typeof got.version !== 'number' || got.version > p.version)
-      return refuse(
-        `Params version ${String(got.version)}; this ${app} reads version ${p.version}.`,
-      );
-    try {
-      got.params = p.migrate(got.params, got.version);
-    } catch (e) {
-      return refuse(`Params version ${got.version}: ${errMsg(e)}`);
-    }
-  }
+  if (got.version !== undefined && got.version !== p.version)
+    return refuse(
+      `Params version ${String(got.version)}; this ${app} reads version ${p.version} only.`,
+    );
   if (!isObject(got.params)) return refuse('Its params are not an object.');
   const derived = got.kind === 'run' ? derivedSettings(json, spec) : {};
   const pinned = opts.pinDerived ? Object.keys(derived) : [];

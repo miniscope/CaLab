@@ -101,7 +101,7 @@ import {
   type RunRecordSources,
 } from './lib/run-provenance.ts';
 import type { LibraryView } from './workers/slow-types.ts';
-import { DISCOVER_ONLY_EXPORT_NOTE, type ExportInput } from './lib/export.ts';
+import { DISCOVER_ONLY_EXPORT_NOTE, pixelScaleOf, type ExportInput } from './lib/export.ts';
 import type { ProjectResult } from './lib/project-index.ts';
 import { openResult, type LoadedResult } from './lib/result-file.ts';
 import { plannedSeedLink, prepareSeed, seedLink, type SeedRequest } from './lib/seed.ts';
@@ -1070,6 +1070,8 @@ const App: Component = () => {
         width: i.width,
         height: i.height,
         fps: runFps() ?? 0,
+        frameTimesMs: i.frameTimesMs,
+        umPerPixel: pixelScaleOf(pipeline.runParams()?.engine.cell_diameter),
         result: r,
         run: pipeline.record().snapshot(),
         flatField: pipeline.record().flatFieldApplied,

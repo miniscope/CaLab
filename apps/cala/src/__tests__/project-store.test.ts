@@ -12,6 +12,7 @@ import {
   type ProjectFile,
 } from '@calab/project';
 import { baseLayers, createProjectStore, layerWarnings } from '../lib/project-store.ts';
+import { CALA_PARAMS_VERSION } from '../params/schema.ts';
 import type { BaseLayer } from '../lib/param-layers.ts';
 import {
   createIdbDraftStore,
@@ -49,6 +50,7 @@ const INFO: FrameSourceInfo = {
   fpsFromTimestamps: 20,
   aviDeclaredFps: null,
   timestampCount: 800,
+  frameTimesMs: null,
   files: [{ name: '0.avi', frames: 800 }],
   ignoredFiles: [],
   warnings: [],
@@ -696,7 +698,9 @@ describe('settings layers', () => {
     const proj = store.project()!;
     const withLayers: ProjectFile = {
       ...proj,
-      defaults: { cala: { params_version: 1, params: { motion: { template_tau_s: 30 } } } },
+      defaults: {
+        cala: { params_version: CALA_PARAMS_VERSION, params: { motion: { template_tau_s: 30 } } },
+      },
       sessions: proj.sessions.map((s, i) =>
         i === 2
           ? {
@@ -801,7 +805,10 @@ describe('settings layers', () => {
     const bad: ProjectFile = {
       ...proj,
       defaults: {
-        cala: { params_version: 1, params: { scales: { cell_diameter_px: -3 }, zz: 1 } },
+        cala: {
+          params_version: CALA_PARAMS_VERSION,
+          params: { scales: { cell_diameter_px: -3 }, zz: 1 },
+        },
       },
     };
     expect(baseLayers(bad, null, [])).toEqual([]);
@@ -810,27 +817,28 @@ describe('settings layers', () => {
     expect(layerWarnings(newer)[0]).toContain('params version 9');
     const unknown: ProjectFile = {
       ...proj,
-      defaults: { cala: { params_version: 1, params: { zz: 1 } } },
+      defaults: { cala: { params_version: CALA_PARAMS_VERSION, params: { zz: 1 } } },
     };
     expect(layerWarnings(unknown)[0]).toContain('/zz is not a cala setting');
-    // Version 1 defaults are migrated as they are read: the µm diameter becomes the cell body.
+    // Defaults of an older params version are never migrated: none of them is used.
     const v1: ProjectFile = {
       ...proj,
       defaults: {
         cala: { params_version: 1, params: { scales: { expected_cell_diameter_um: 24 } } },
       },
     };
-    expect(baseLayers(v1, null, [])).toEqual([
-      { tag: 'project', layer: { scales: { cell_body_diameter_um: 24, footprint_spread: 1 } } },
-    ]);
-    expect(layerWarnings(v1)).toEqual([]);
+    expect(baseLayers(v1, null, [])).toEqual([]);
+    expect(layerWarnings(v1)[0]).toContain('params version 1');
     // Defaults that set a removed field keep the rest; the field is named as unknown.
     const removed: ProjectFile = {
       ...proj,
       defaults: {
         cala: {
-          params_version: 2,
-          params: { discover: { cluster: { carry: false, max: 4 } }, motion: { max_shift_px: 9 } },
+          params_version: CALA_PARAMS_VERSION,
+          params: {
+            discover: { cluster: { carry: false, max: 4 } },
+            motion: { max_shift_um: 14.4 },
+          },
         },
       },
     };

@@ -39,6 +39,18 @@ export {
 } from './bridge.ts';
 export type { BridgeMetadata, BridgeConfig, BridgeProgress } from './bridge.ts';
 export { ZipArchive } from './zip-reader.ts';
+export {
+  CALA_EXPORT_FORMAT,
+  CALA_EXPORT_FORMAT_VERSION,
+  calaExportRunFile,
+  openCalaExport,
+} from './cala-export.ts';
+export type {
+  CalaExport,
+  CalaTraceKind,
+  FrameTimeSource,
+  PixelScaleSource,
+} from './cala-export.ts';
 export type { ZipEntry, ZipSource } from './zip-reader.ts';
 export {
   CALARAW_CHUNK_BYTES,

@@ -383,7 +383,7 @@ describe('the plan', () => {
   it('names steps whose kind their app does not register', () => {
     registerApp({
       app: 'kinds',
-      params: { version: 1, schemaName: 'k', schema: {} as never, migrate: (p) => p },
+      params: { version: 1, schemaName: 'k', schema: {} as never },
       stepKinds: ['session'],
       artifacts: [],
     });
@@ -460,7 +460,6 @@ describe('app registry', () => {
       version: 2,
       schemaName: 'demo-params',
       schema: { type: 'object', properties: {} } as never,
-      migrate: (p, from) => ({ ...(p as object), migratedFrom: from }),
     },
     stepKinds: ['session'],
     artifacts: [{ name: 'demo-result', file: 'demo.npz', scope: 'session' }],
@@ -475,30 +474,18 @@ describe('app registry', () => {
     expect(() => appArtifact(demo, 'other')).toThrow(/declares no artifact/);
   });
 
-  it('migrates a project default block through the app hook', () => {
+  it("reads a project default block only at the app's params version, never migrated", () => {
     const p = threeSessionProject();
     expect(projectDefaults(p, demo)).toEqual({ params: {} });
     const withDefaults = (params_version: number) => ({
       ...p,
       defaults: { demo: { params_version, params: { a: 1 } } },
     });
-    expect(projectDefaults(withDefaults(1), demo)).toEqual({ params: { a: 1, migratedFrom: 1 } });
     expect(projectDefaults(withDefaults(2), demo)).toEqual({ params: { a: 1 } });
-    expect(projectDefaults(withDefaults(3), demo)).toEqual({
-      error: expect.stringMatching(/version 3/),
-    });
-    const broken = {
-      ...demo,
-      params: {
-        ...demo.params,
-        migrate: () => {
-          throw new Error('no');
-        },
-      },
-    };
-    expect(projectDefaults(withDefaults(1), broken)).toEqual({
-      error: expect.stringMatching(/no$/),
-    });
+    for (const v of [1, 3])
+      expect(projectDefaults(withDefaults(v), demo)).toEqual({
+        error: expect.stringMatching(new RegExp(`version ${v};.*version 2 only`)),
+      });
   });
 });
 

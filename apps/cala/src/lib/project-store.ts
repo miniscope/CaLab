@@ -148,8 +148,8 @@ function knownLayer(v: unknown): ParamsLayer | null {
 }
 
 /**
- * The project's cala defaults at this build's params version (an older version migrated; `{}`
- * when it sets none); null when they are newer than this cala or cannot be migrated.
+ * The project's cala defaults (`{}` when it sets none); null when they are of another params
+ * version than this cala's (never migrated).
  */
 function currentDefaults(p: ProjectFile): Record<string, unknown> | null {
   const d = projectDefaults(p, CALA_SPEC);
@@ -994,7 +994,6 @@ export function createProjectStore(deps: ProjectDeps) {
     });
     await edit((p) => {
       if (scope === 'stream') return withOverride(p, (o) => mergeLayer(o, layer));
-      // Older defaults are written back migrated, at this build's version.
       const merged = mergeLayer(currentDefaults(p) ?? {}, layer);
       const next: ProjectFile = {
         ...p,
