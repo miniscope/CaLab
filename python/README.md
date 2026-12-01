@@ -65,6 +65,16 @@ r.response, r.response_p_adj, r.curve, r.latency_s, (r.n_outside, r.n_edge, r.n_
 
 `cabana.label_events` gives the onsets or offsets of a per-neural-frame label. The test, the bands and the latency are defined in `crates/cabana/src/peth.rs`; `calab.cabana.PETH_ANALYSIS_ID` keys the PETH null plan, and results are bit-identical to the browser's.
 
+**How far to trust the p-values of short sessions.** Place cells and the auROC test each cell against circular shifts at least `null.min_shift_s` (20 s) away from the observed alignment. Leaving out those near shifts makes the raw p-value run somewhat low in short sessions. Measured on simulated untuned cells, at α = 0.05 and 1000 shuffles (Markov-burst firing, 10 s behaviour states for the auROC):
+
+| Test                | 5 min, events | 5 min, calcium | 20 min, events | 20 min, calcium |
+| ------------------- | ------------- | -------------- | -------------- | --------------- |
+| auROC (two-sided)   | 0.061–0.068   | 0.076–0.078    | 0.051–0.055    | 0.054           |
+| Spatial information | 0.058         | 0.059          | 0.048–0.054    |                 |
+| Map stability       | 0.046         | 0.054          | 0.052          |                 |
+
+The default place call needs both tests, each corrected across cells, and stays far below α. With 30 s states the 20-minute auROC rate is 0.057–0.060. In short sessions the observed alignment also lands beyond every shift more often than the p-value's floor implies. In 5-minute sessions where every cell is untuned, Benjamini-Hochberg made at least one auROC discovery in 19 % of calcium sessions (1 % on events). Treat auROC discoveries in short calcium sessions where all cells may be untuned as unreliable. Sources: `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md` and `2026-12-01-calibrated-p.md`.
+
 ## CaTune: Interactive Parameter Tuning
 
 Choose your deconvolution parameters visually in the browser, then apply them in batch.

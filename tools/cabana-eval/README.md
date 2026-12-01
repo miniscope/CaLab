@@ -30,6 +30,8 @@ report. Modelled on `tools/cala-eval`.
 - `shift_orbit.py`, `shift_calibrated.py` (need numpy) and `summarize_shift.py`: the smallest shift of
   the circular-shift null, its false-positive excess and a calibrated p-value, behind
   `results/2026-12-01-shift-null-bursts.md`.
+- `results/2026-12-01-calibrated-p.md`: the calibrated p-value of that note, measured in the Rust
+  engine and not shipped; the plain test's false-positive rates by session length and activity.
 
 Results notes go in `results/`, one per question, named by date, stating the primary metric before
 the numbers.
