@@ -53,6 +53,13 @@ export type {
 } from './cala-export.ts';
 export type { ZipEntry, ZipSource } from './zip-reader.ts';
 export {
+  CADECON_ACTIVITY_FORMAT,
+  CADECON_ACTIVITY_FORMAT_VERSION,
+  openCadeconActivity,
+  writeCadeconActivity,
+} from './cadecon-activity.ts';
+export type { CadeconActivity, CadeconActivityInput } from './cadecon-activity.ts';
+export {
   CALARAW_CHUNK_BYTES,
   CALARAW_HEADER_BYTES,
   CALARAW_MAGIC,
