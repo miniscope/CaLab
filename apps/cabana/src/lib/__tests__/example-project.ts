@@ -14,6 +14,8 @@ import { buildCalaExport } from '../../../../../packages/io/src/__fixtures__/cal
 import { writeCadeconActivity } from '../../../../../packages/io/src/cadecon-activity.ts';
 import { memorySink } from '../../../../../packages/io/src/memory-sink.ts';
 import { sha256Hex } from '../../../../../packages/io/src/behavior/hash.ts';
+import { writeNpy } from '../../../../../packages/io/src/npy-writer.ts';
+import { zipFiles } from '../../../../../packages/io/src/zip.ts';
 import { parseMiniscopeTimestamps } from '../../../../../packages/io/src/behavior/timestamps.ts';
 import {
   parseEpochsCsv,
@@ -21,7 +23,11 @@ import {
   parsePositionCsv,
 } from '../../../../../packages/io/src/behavior/tables.ts';
 import { emptyProject } from '../../../../../packages/project/src/model.ts';
-import type { ProjectFile, RunFile } from '../../../../../packages/project/src/generated/files';
+import type {
+  BehaviorFile,
+  ProjectFile,
+  RunFile,
+} from '../../../../../packages/project/src/generated/files';
 import { behaviorRunFile } from '../behavior-run.ts';
 
 /** Session A (cala, CaDecon, imported behaviour). */
@@ -491,45 +497,97 @@ export async function exampleAnimalFiles(): Promise<Map<string, Uint8Array<Array
     const [role, format] = roles[i.path.split('/').pop() as string];
     return { path: i.path, role, format, bytes: i.bytes, sha256: i.sha256 };
   });
-  const imported = {
-    warnings: [] as string[],
-    doc: {
-      format: 'calab-behavior' as const,
-      version: 1 as const,
-      created: when,
-      session: SESSION_A,
-      stream: camRef,
-      sources,
-      camera: { frames: camera.frames, t_s: camera.t_s },
-      position: {
-        units: 'px' as const,
-        clock: 'camera' as const,
-        frames: table.frames,
-        t_s: (table.frames as number[]).map((f) => at.get(f) as number),
-        x: table.x,
-        y: table.y,
-      },
-      head_orientation: null,
-      epochs: [
-        {
-          name: 'zone_annotations',
-          clock: 'camera' as const,
-          exclusive: true,
-          source: `${SESSION_A}/zone_annotations.csv`,
-          bouts: parseEpochsCsv(a.zones),
-        },
-      ],
-      markers: [
-        {
-          name: 'tones',
-          clock: 'camera' as const,
-          source: `${SESSION_A}/tones.csv`,
-          events: parseMarkersCsv(a.tones),
-        },
-      ],
-      frame_labels: null,
+  const provenance = (method: string) => ({
+    run: null,
+    method,
+    params_fingerprint: null,
+    causal: false,
+    edited: false,
+  });
+  // The arrays in the order, dtypes and npz layout `buildBehavior` writes them.
+  const nan = (v: number | null) => (v === null ? Number.NaN : v);
+  const arrays: [string, Float64Array | Int32Array][] = [
+    ['camera.frames', Int32Array.from(camera.frames)],
+    ['camera.t_s', Float64Array.from(camera.t_s)],
+    ['position.frames', Int32Array.from(table.frames as number[])],
+    ['position.t_s', Float64Array.from(table.frames as number[], (f) => at.get(f) as number)],
+    ['position.x_px', Float64Array.from(table.x, nan)],
+    ['position.y_px', Float64Array.from(table.y, nan)],
+  ];
+  const npz = new Uint8Array(
+    zipFiles(
+      Object.fromEntries(
+        arrays.map(([n, d]) => [`${n}.npy`, new Uint8Array(writeNpy(d, [d.length]))]),
+      ),
+      { level: 0, mtime: new Date(1980, 0, 1) },
+    ),
+  );
+  const doc: BehaviorFile = {
+    format: 'calab-behavior',
+    version: 2,
+    created: when,
+    session: SESSION_A,
+    stream: camRef,
+    sources,
+    individuals: ['animal'],
+    clocks: [{ id: 'camera', kind: 'camera', stream: camRef }],
+    sync: [],
+    arrays: {
+      file: 'calab-behavior.npz',
+      sha256: await sha256Hex(npz),
+      entries: arrays.map(([name, d]) => ({
+        name,
+        dtype: d instanceof Int32Array ? '<i4' : '<f8',
+        shape: [d.length],
+      })),
     },
+    camera: {
+      clock: 'camera',
+      frames: 'camera.frames',
+      t_s: 'camera.t_s',
+      provenance: provenance('miniscope-timestamps'),
+    },
+    position: {
+      individual: 0,
+      point: 'centroid',
+      clock: 'camera',
+      frames: 'position.frames',
+      t_s: 'position.t_s',
+      x_px: 'position.x_px',
+      y_px: 'position.y_px',
+      x_cm: null,
+      y_cm: null,
+      confidence: null,
+      provenance: provenance('position-csv'),
+    },
+    pose: null,
+    head_orientation: null,
+    arena: null,
+    zones: [],
+    epochs: [
+      {
+        name: 'zone_annotations',
+        clock: 'camera',
+        exclusive: true,
+        source: `${SESSION_A}/zone_annotations.csv`,
+        origin: 'imported',
+        scorer: null,
+        provenance: provenance('epochs-csv'),
+        bouts: parseEpochsCsv(a.zones),
+      },
+    ],
+    markers: [
+      {
+        name: 'tones',
+        clock: 'camera',
+        source: `${SESSION_A}/tones.csv`,
+        provenance: provenance('markers-csv'),
+        events: parseMarkersCsv(a.tones),
+      },
+    ],
+    frame_labels: null,
   };
+  const imported = { warnings: [] as string[], doc };
   project = {
     ...project,
     sessions: project.sessions.map((s) =>
@@ -558,6 +616,7 @@ export async function exampleAnimalFiles(): Promise<Map<string, Uint8Array<Array
     `calab-project/runs/${BEHAVIOR_RUN_A}/${SESSION_A}/calab-behavior.json`,
     enc(JSON.stringify(imported.doc)),
   );
+  put(`calab-project/runs/${BEHAVIOR_RUN_A}/${SESSION_A}/calab-behavior.npz`, npz);
   put('calab-project/calab-project.json', enc(JSON.stringify(project, null, 2)));
   put(`${SESSION_B}/arena_frame.png`, arenaFramePng());
   return files;

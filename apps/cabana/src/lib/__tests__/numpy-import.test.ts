@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { writeNpy, zipFiles } from '@calab/io';
-import { readBehaviorText, behaviorText } from '@calab/project';
+import { behaviorF64, behaviorText, readBehavior } from '@calab/project';
 import {
   buildNumpyBehavior,
   emptyMapping,
@@ -74,18 +74,26 @@ describe('NumPy behaviour import', () => {
   });
 
   it('normalises x, y, times, labels, epochs and markers into a valid artifact', async () => {
-    const { doc, warnings } = buildNumpyBehavior(await fixture(), full(), opts);
-    expect(doc.position?.units).toBe('cm');
-    expect(doc.position?.clock).toBe('camera');
-    expect(doc.position?.t_s).toEqual([0, 0.1, 0.2, 0.3, 0.4, 0.5]);
-    expect(doc.position?.x).toEqual([1, 2, null, 4, 5, 6]);
-    expect(doc.position?.y[2]).toBeNull();
+    const { behavior, warnings } = await buildNumpyBehavior(await fixture(), full(), opts);
+    const { doc } = behavior;
+    const p = doc.position!;
+    expect([p.x_px, p.clock, p.provenance.method]).toEqual([null, 'camera', 'numpy-array']);
+    expect(Array.from(behaviorF64(behavior, p.t_s))).toEqual([0, 0.1, 0.2, 0.3, 0.4, 0.5]);
+    expect(Array.from(behaviorF64(behavior, p.x_cm!))).toEqual([1, 2, NaN, 4, 5, 6]);
+    expect(behaviorF64(behavior, p.y_cm!)[2]).toBeNaN();
     expect(doc.epochs[0].bouts).toEqual([
       { label: 'center', start_s: 0, stop_s: 0.2 },
       { label: 'center', start_s: 0.3, stop_s: 0.5 },
     ]);
     expect(doc.markers[0].events.map((e) => e.time_s)).toEqual([0.15, 0.45]);
     expect(doc.frame_labels?.frames).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(doc.frame_labels?.clock).toBe('camera');
+    const neural = (await buildNumpyBehavior(await fixture(), full(), { ...opts, clock: 'neural' }))
+      .behavior.doc;
+    expect([neural.frame_labels?.clock, neural.clocks.map((c) => c.id)]).toEqual([
+      'neural',
+      ['neural'],
+    ]);
     expect(doc.frame_labels?.columns[1].values).toEqual(['1', '1', '2', '2', '1', '1']);
     expect(warnings[0]).toMatch(/1 of 6/);
     expect(doc.sources.every((s) => s.format === 'numpy-array' && s.path === 's/behav.npz')).toBe(
@@ -100,17 +108,19 @@ describe('NumPy behaviour import', () => {
       ]),
     );
     // The artifact survives its own writer and reader.
-    expect(readBehaviorText(behaviorText(doc)).ok).toBe(true);
+    expect((await readBehavior(behaviorText(behavior), async () => behavior.npz)).ok).toBe(true);
   });
 
   it('an N x 2 array and a sample rate give the same position as x, y and times', async () => {
     const a = await fixture();
-    const byArrays = buildNumpyBehavior(
-      a,
-      { ...emptyMapping(), position: full().position, time: full().time },
-      opts,
-    ).doc;
-    const byXy2 = buildNumpyBehavior(
+    const byArrays = (
+      await buildNumpyBehavior(
+        a,
+        { ...emptyMapping(), position: full().position, time: full().time },
+        opts,
+      )
+    ).behavior;
+    const byXy2 = await buildNumpyBehavior(
       a,
       {
         ...emptyMapping(),
@@ -118,12 +128,13 @@ describe('NumPy behaviour import', () => {
         time: { kind: 'rate', hz: 10, t0_s: 0 },
       },
       opts,
-    ).doc;
-    expect(byXy2.position?.x).toEqual(byArrays.position?.x);
-    expect(byXy2.position?.y).toEqual(byArrays.position?.y);
-    expect(byXy2.position?.t_s.map((t) => Math.round(t * 1e6) / 1e6)).toEqual(
-      byArrays.position?.t_s,
     );
+    const b = byXy2.behavior;
+    const at = (x: typeof b, k: 'x_cm' | 'y_cm' | 't_s') =>
+      Array.from(behaviorF64(x, x.doc.position![k]!));
+    expect(at(b, 'x_cm')).toEqual(at(byArrays, 'x_cm'));
+    expect(at(b, 'y_cm')).toEqual(at(byArrays, 'y_cm'));
+    expect(at(b, 't_s').map((t) => Math.round(t * 1e6) / 1e6)).toEqual(at(byArrays, 't_s'));
   });
 
   it('checks lengths and shapes and says what differs', async () => {
@@ -152,7 +163,7 @@ describe('NumPy behaviour import', () => {
 
   it('refuses to import without the units, never defaulting them', async () => {
     const a = await fixture();
-    expect(() => buildNumpyBehavior(a, full(), { ...opts, units: undefined })).toThrow(
+    await expect(buildNumpyBehavior(a, full(), { ...opts, units: undefined })).rejects.toThrow(
       /pixels \(px\) or centimetres/,
     );
   });
@@ -161,7 +172,7 @@ describe('NumPy behaviour import', () => {
     const a = await fixture();
     const t = a.get(ref('t')) as NumpyArray;
     const back = { ...t, data: Float64Array.from([0, 0.2, 0.1, 0.3, 0.4, 0.5]) };
-    expect(() => buildNumpyBehavior(new Map(a).set(ref('t'), back), full(), opts)).toThrow(
+    await expect(buildNumpyBehavior(new Map(a).set(ref('t'), back), full(), opts)).rejects.toThrow(
       /times do not increase/,
     );
   });

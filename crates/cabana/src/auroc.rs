@@ -384,7 +384,10 @@ pub fn analyze(
     let st = stream(params.null.seed, analysis, StreamKind::ShiftPlan);
     let tail: Tail = a.tail.into();
     let correction = params.inference.correction;
-    let options = RunOptions { batch: 50 };
+    let options = RunOptions {
+        batch: 50,
+        keep_null: false,
+    };
     let spec = CircularSpec {
         n_frames: ns as u32,
         min_shift,

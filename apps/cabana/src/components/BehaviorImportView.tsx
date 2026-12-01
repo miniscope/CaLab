@@ -7,6 +7,7 @@ import { opened, keepImported, session } from '../lib/project-store.ts';
 import {
   findCandidates,
   openQuestions,
+  importSummary,
   runImport,
   unanswered,
   type Answers,
@@ -134,7 +135,7 @@ export const BehaviorImportView: Component = () => {
     return sess && cam ? streamRef(sess.id, cam.id) : null;
   };
 
-  const doImport = () => {
+  const doImport = async () => {
     const s = session();
     if (!s) return;
     setMessage(null);
@@ -142,7 +143,7 @@ export const BehaviorImportView: Component = () => {
     const now = new Date();
     try {
       if (mode() === 'csv') {
-        const r = runImport(picked(), answers(), s.session, cameraRef(), now);
+        const r = await runImport(picked(), answers(), s.session, cameraRef(), now);
         if (r.ok) setResult(r.value);
         else {
           setResult(null);
@@ -150,7 +151,7 @@ export const BehaviorImportView: Component = () => {
         }
       } else {
         setResult(
-          buildNumpyBehavior(arrays(), mapping(), {
+          await buildNumpyBehavior(arrays(), mapping(), {
             session: s.session,
             stream: cameraRef(),
             created: now,
@@ -167,7 +168,7 @@ export const BehaviorImportView: Component = () => {
   const useHere = () => {
     const r = result();
     const s = session();
-    if (r && s) keepImported(s.session, r.doc);
+    if (r && s) keepImported(s.session, r.behavior);
   };
   const save = async () => {
     const r = result();
@@ -302,7 +303,7 @@ export const BehaviorImportView: Component = () => {
           class="btn-primary"
           data-testid="import-run"
           disabled={blockers().length > 0 || (mode() === 'csv' && picked().length === 0)}
-          onClick={doImport}
+          onClick={() => void doImport()}
         >
           Import
         </button>
@@ -312,16 +313,7 @@ export const BehaviorImportView: Component = () => {
         {(r) => (
           <div class="import__result" data-testid="import-result">
             <h3 class="import__h">Result</h3>
-            <p>
-              {r().doc.position
-                ? `${r().doc.position!.t_s.length} position samples (${r().doc.position!.units}), `
-                : ''}
-              {r().doc.epochs.length} epoch sets, {r().doc.markers.length} marker sets
-              {r().doc.frame_labels
-                ? `, ${r().doc.frame_labels!.columns.length} label columns`
-                : ''}
-              .
-            </p>
+            <p>{importSummary(r().behavior)}.</p>
             <For each={r().warnings}>{(w) => <StatusNote tone="warning">{w}</StatusNote>}</For>
             <div class="import__actions">
               <button

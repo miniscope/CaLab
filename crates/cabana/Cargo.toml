@@ -60,6 +60,9 @@ name = "cabana_eval"
 # Calibration and power of the auROC analysis (tools/cabana-eval).
 [[example]]
 name = "auroc_eval"
+# Calibration and power of the PETH analysis (tools/cabana-eval).
+[[example]]
+name = "peth_eval"
 
 [profile.test]
 opt-level = 2

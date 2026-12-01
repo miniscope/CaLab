@@ -169,12 +169,12 @@ def simulated_project(root: Path, seed: int = 5, duration_s: float = 1200.0) -> 
         ),
     )
     write_cala_export(run_dir / "cala-export.npz", act, sim.fs_hz, np.arange(100, 100 + sim.n_cells, dtype=np.uint32))
-    doc = behavior.build(
+    artifact = behavior.build(
         SESSION,
         position=np.column_stack([sim.x_cm, sim.y_cm]),
         rate_hz=sim.fs_hz,
         units="cm",
         clock="neural",
     )
-    behavior.register(project, SESSION, doc)
+    behavior.register(project, SESSION, artifact)
     return project, sim

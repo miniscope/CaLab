@@ -658,14 +658,14 @@ export interface CohortProject {
 }
 
 /**
- * `calab-behavior`: one session's behaviour, normalised from the files it was imported from (Miniscope DAQ files, tracking, scored epochs, markers, per-frame labels). Every series carries the clock its times are on (`camera`: the behaviour camera's own clock, `neural`: the miniscope's); aligning them to the neural frames is preprocessing, not part of the artifact. Times are seconds, positions are in the units named by `position.units`, and a lost position sample is `null`. Arrays of one series have equal length (checked by `behaviorProblems`).
+ * `calab-behavior` (version 2): one session's behaviour. Two files: this JSON (metadata, clocks, geometry, epochs, markers, per-frame labels) and, when any per-sample series is present, the `calab-behavior.npz` beside it that `arrays` describes. A per-sample array is named here by its entry in that npz (an `ArrayRef`); times are seconds on the clock its series names, distances are centimetres or pixels as each field says, and a lost sample is `NaN`. The neural side is optional: an artifact with no `neural` clock is a behaviour-only session. Lengths, shapes, increasing times and references between parts are checked by `behaviorProblems` (TS) and `behavior_problems` (Python).
  */
 export interface BehaviorFile {
   format: 'calab-behavior';
   /**
    * Artifact version.
    */
-  version: 1;
+  version: 2;
   /**
    * ISO time.
    */
@@ -683,19 +683,47 @@ export interface BehaviorFile {
    */
   sources: BehaviorSource[];
   /**
+   * The animals in view, by name; the `individuals` axis of `pose` and the `individual` index of `position` refer to it. One name for a single animal; no analysis uses more than the first.
+   */
+  individuals: string[];
+  /**
+   * Every clock a series' times are on, by id. At most one is of kind `neural`.
+   */
+  clocks: BehaviorClock[];
+  /**
+   * How one clock's times map onto another's; at most one entry per (`from`, `to`). Empty when no clock was synchronised (a series on a clock with no sync to the neural clock is aligned by the consumer's own setting).
+   */
+  sync: BehaviorSync[];
+  /**
+   * The npz side file and the arrays it holds, or null when no series needs one.
+   */
+  arrays: BehaviorArrays | null;
+  /**
    * The behaviour camera's frame times, or null when none were given.
    */
   camera: BehaviorFrameTimes | null;
   /**
-   * Tracked position, or null.
+   * The tracked position analyses use, or null.
    */
   position: BehaviorPosition | null;
+  /**
+   * Keypoints per frame, or null.
+   */
+  pose: BehaviorPose | null;
   /**
    * The miniscope IMU's head orientation, or null.
    */
   head_orientation: BehaviorHeadOrientation | null;
   /**
-   * Labelled stretches of time, one set per file (zones, investigation, freezing, ...).
+   * The arena's outline in centimetres and the pixel-to-centimetre calibration it came from, or null.
+   */
+  arena: BehaviorArena | null;
+  /**
+   * Zones and objects in the arena's centimetres; empty without an `arena`.
+   */
+  zones: BehaviorZone[];
+  /**
+   * Labelled stretches of time, one set per file or scorer (zones, investigation, freezing, ...).
    */
   epochs: BehaviorEpochSet[];
   /**
@@ -709,9 +737,14 @@ export interface BehaviorFile {
 }
 
 /**
- * The clock a series' times are on: the behaviour `camera`'s or the miniscope's (`neural`).
+ * The name of an entry of `arrays.entries` (its npz key, without `.npy`).
  */
-export type BehaviorClock = 'camera' | 'neural';
+export type ArrayRef = string;
+
+/**
+ * The `id` of an entry of `clocks`.
+ */
+export type ClockRef = string;
 
 export interface BehaviorSource {
   /**
@@ -730,60 +763,291 @@ export interface BehaviorSource {
   sha256: string | null;
 }
 
+export interface BehaviorClock {
+  /**
+   * Unique among `clocks`; what series name in their `clock`.
+   */
+  id: string;
+  /**
+   * `neural`: the clock of the session's neural frames (the miniscope's time stamps), what analyses align to. `camera`: a behaviour camera's own frame times. `daq`: an acquisition board's clock. `node`: a lab node's clock. `wall`: wall time. `media`: a video file's presentation times.
+   */
+  kind: 'neural' | 'camera' | 'daq' | 'node' | 'wall' | 'media';
+  /**
+   * The stream ref whose frames this clock times, when it is one stream's.
+   */
+  stream: string | null;
+}
+
+export interface BehaviorSync {
+  from: ClockRef;
+  to: ClockRef;
+  /**
+   * `shared`: both clocks are one acquisition board's (offset a measured grab delay or 0, scale 1). `ttl`: TTL or LED edges seen on both, paired and fitted by least squares. `fit`: fitted from other paired events. `manual`: given by the user.
+   */
+  method: 'shared' | 'ttl' | 'fit' | 'manual';
+  /**
+   * A `to` time is `scale × (t − offset_s)` of a `from` time `t`; seconds on the `from` clock.
+   */
+  offset_s: number;
+  /**
+   * `to` seconds per `from` second; above 0.
+   */
+  scale: number;
+  /**
+   * Root-mean-square residual of the fit, seconds; null for `shared` and `manual`.
+   */
+  residual_s: number | null;
+  /**
+   * The paired points the fit used; null for `shared` and `manual`.
+   */
+  n_points: number | null;
+}
+
+export interface BehaviorArrays {
+  /**
+   * The npz's file name, in the folder of this JSON (`calab-behavior.npz`).
+   */
+  file: string;
+  /**
+   * SHA-256 of the npz's bytes, 64 lower-case hex digits; a side file that does not match is refused.
+   */
+  sha256: string;
+  /**
+   * Every array of the npz, each referenced at least once.
+   */
+  entries: BehaviorArrayEntry[];
+}
+
+export interface BehaviorArrayEntry {
+  /**
+   * The npz key (the `.npy` entry without its extension).
+   */
+  name: string;
+  /**
+   * `<f8` for times, coordinates and values (`NaN` is lost), `<i4` for frame numbers.
+   */
+  dtype: '<f8' | '<i4';
+  /**
+   * C order.
+   */
+  shape: number[];
+}
+
+export interface BehaviorProvenance {
+  /**
+   * The id of the run that made the series, when it is not the run holding this artifact (a series carried forward from an earlier run); null for this run.
+   */
+  run: string | null;
+  /**
+   * How the series was made: the reader for an import (`position-csv`, `numpy-array`, ...), else the tracker or scorer.
+   */
+  method: string;
+  /**
+   * The fingerprint of the settings that made it, or null when it took none.
+   */
+  params_fingerprint: string | null;
+  /**
+   * True when every value used only samples at or before its own time: what a live run would have produced. An import is not causal unless its source says so.
+   */
+  causal: boolean;
+  /**
+   * True when a person changed values by hand after the method made them.
+   */
+  edited: boolean;
+}
+
 export interface BehaviorFrameTimes {
+  clock: ClockRef;
   /**
-   * The frame number of each row, as the DAQ counted them.
+   * `<i4` (n,): the frame number of each row, as the DAQ counted them.
    */
-  frames: number[];
+  frames: ArrayRef;
   /**
-   * Seconds on the camera's clock; strictly increasing; may start below zero.
+   * `<f8` (n,): seconds, strictly increasing; may start below zero.
    */
-  t_s: number[];
+  t_s: ArrayRef;
+  provenance: BehaviorProvenance;
 }
 
 export interface BehaviorPosition {
   /**
-   * The units of `x` and `y`: image pixels or centimetres. Pixels become centimetres through the arena scale, which is set at preprocessing.
+   * Index into `individuals`.
+   */
+  individual: number;
+  /**
+   * What was tracked: `centroid`, or a keypoint name of `pose`.
+   */
+  point: string;
+  clock: ClockRef;
+  /**
+   * `<i4` (n,): the camera frame of each row, when the source had frame numbers.
+   */
+  frames: ArrayRef | null;
+  /**
+   * `<f8` (n,): the time of each row, strictly increasing.
+   */
+  t_s: ArrayRef;
+  /**
+   * `<f8` (n,): image pixels as measured; `NaN` is lost (in `y_px` too). Null when the source was in centimetres.
+   */
+  x_px: ArrayRef | null;
+  /**
+   * Null exactly when `x_px` is.
+   */
+  y_px: ArrayRef | null;
+  /**
+   * `<f8` (n,): centimetres in the arena's frame, unsmoothed; `NaN` is lost. Null when no calibration was known; at least one of the px and cm pairs is given.
+   */
+  x_cm: ArrayRef | null;
+  /**
+   * Null exactly when `x_cm` is.
+   */
+  y_cm: ArrayRef | null;
+  /**
+   * `<f8` (n,): the tracker's confidence in [0, 1], or null.
+   */
+  confidence: ArrayRef | null;
+  provenance: BehaviorProvenance;
+}
+
+export interface BehaviorPoseModel {
+  name: string;
+  /**
+   * Of the model's weights file.
+   */
+  sha256: string | null;
+  /**
+   * Where it came from (a path or URL).
+   */
+  source: string | null;
+}
+
+export interface BehaviorPose {
+  /**
+   * Keypoint names, unique; the K axis.
+   */
+  keypoints: string[];
+  /**
+   * Edges between keypoints, as index pairs into `keypoints`.
+   */
+  skeleton: number[][];
+  /**
+   * The units of `xy`.
    */
   units: 'px' | 'cm';
-  clock: BehaviorClock;
+  clock: ClockRef;
   /**
-   * The camera frame of each row, when the file had frame numbers.
+   * `<i4` (T,): the camera frame of each row, when known.
    */
-  frames: number[] | null;
+  frames: ArrayRef | null;
   /**
-   * The time of each row in seconds; strictly increasing.
+   * `<f8` (T,): strictly increasing.
    */
-  t_s: number[];
+  t_s: ArrayRef;
   /**
-   * `null` is a lost sample.
+   * `<f8` (T, I, K, 2): x and y per frame, individual and keypoint; `NaN` is not found (in both).
    */
-  x: (number | null)[];
+  xy: ArrayRef;
   /**
-   * `null` exactly where `x` is.
+   * `<f8` (T, I, K): the model's likelihood, in [0, 1].
    */
-  y: (number | null)[];
+  confidence: ArrayRef;
+  /**
+   * The network that made it, when known.
+   */
+  model: BehaviorPoseModel | null;
+  provenance: BehaviorProvenance;
 }
 
 export interface BehaviorHeadOrientation {
-  clock: BehaviorClock;
+  clock: ClockRef;
   /**
-   * Seconds; strictly increasing.
+   * `<f8` (n,): strictly increasing.
    */
-  t_s: number[];
-  qw: number[];
-  qx: number[];
-  qy: number[];
-  qz: number[];
+  t_s: ArrayRef;
+  /**
+   * `<f8` (n,), as `qx`, `qy`, `qz`.
+   */
+  qw: ArrayRef;
+  qx: ArrayRef;
+  qy: ArrayRef;
+  qz: ArrayRef;
+  provenance: BehaviorProvenance;
+}
+
+export interface BehaviorCalibration {
+  /**
+   * `scale`: centimetres are `cm_per_px` × pixels from the image's top-left corner, y downwards. `homography`: the 3×3 `homography` maps homogeneous pixels to centimetres (corrects a tilted camera).
+   */
+  method: 'scale' | 'homography';
+  image_width_px: number;
+  image_height_px: number;
+  /**
+   * Above 0; given exactly for `scale`.
+   */
+  cm_per_px: number | null;
+  /**
+   * Row-major 3×3; given exactly for `homography`.
+   */
+  homography: number[][] | null;
+}
+
+export interface BehaviorArena {
+  calibration: BehaviorCalibration;
+  /**
+   * The arena's boundary as a closed polygon (the last point joins the first), centimetres.
+   */
+  outline_cm: PointCm[];
+  /**
+   * Raised by every edit of the arena or its zones, so a live subscriber can tell which geometry a zone id refers to.
+   */
+  version: number;
+}
+
+/**
+ * [x, y] in centimetres.
+ */
+export type PointCm = number[];
+
+export interface BehaviorZone {
+  /**
+   * Unique among `zones`.
+   */
+  id: string;
+  name: string;
+  /**
+   * A region the animal enters, or an object it investigates.
+   */
+  kind: 'zone' | 'object';
+  /**
+   * `polygon`: `points_cm` are its corners (three or more). `circle`: `points_cm` is its centre alone and `radius_cm` its radius.
+   */
+  shape: 'polygon' | 'circle';
+  points_cm: PointCm[];
+  /**
+   * Above 0 for a circle; null for a polygon.
+   */
+  radius_cm: number | null;
+  /**
+   * Zones of one group do not overlap: the animal is in at most one at a time.
+   */
+  exclusive_group: string | null;
 }
 
 export interface BehaviorEpoch {
   label: string;
+  /**
+   * The onset: when the bout began.
+   */
   start_s: number;
   /**
    * At or after `start_s`.
    */
   stop_s: number;
+  /**
+   * When a live run could first know of the bout, at or after `start_s`; absent or null when not known (a scored or imported bout).
+   */
+  emit_s?: number | null;
 }
 
 export interface BehaviorEpochSet {
@@ -791,7 +1055,7 @@ export interface BehaviorEpochSet {
    * The set's name (the file's name without its extension unless the importer was told another).
    */
   name: string;
-  clock: BehaviorClock;
+  clock: ClockRef;
   /**
    * True when at most one label holds at a time (zones), false when labels may overlap, null when not said.
    */
@@ -801,6 +1065,15 @@ export interface BehaviorEpochSet {
    */
   source: string | null;
   /**
+   * Scored by a person in CaLab, detected by an algorithm, or read from another tool's file.
+   */
+  origin: 'manual' | 'auto' | 'imported';
+  /**
+   * Who scored a manual set, when said.
+   */
+  scorer: string | null;
+  provenance: BehaviorProvenance;
+  /**
    * In the file's order. Overlapping, very short and out-of-session epochs are kept.
    */
   bouts: BehaviorEpoch[];
@@ -808,13 +1081,21 @@ export interface BehaviorEpochSet {
 
 export interface BehaviorMarker {
   label: string;
+  /**
+   * The onset.
+   */
   time_s: number;
+  /**
+   * When a live run could first know of it, at or after `time_s`; absent or null when not known.
+   */
+  emit_s?: number | null;
 }
 
 export interface BehaviorMarkerSet {
   name: string;
-  clock: BehaviorClock;
+  clock: ClockRef;
   source: string | null;
+  provenance: BehaviorProvenance;
   /**
    * In the file's order.
    */
@@ -834,9 +1115,11 @@ export interface BehaviorFrameLabelColumn {
 }
 
 export interface BehaviorFrameLabels {
+  clock: ClockRef;
   /**
-   * The camera frames the file scored, strictly increasing. A frame not listed is unscored.
+   * The camera frames the file scored, strictly increasing. A frame not listed is unscored. Kept in this JSON, like the values, because categorical values are text.
    */
   frames: number[];
   columns: BehaviorFrameLabelColumn[];
+  provenance: BehaviorProvenance;
 }
