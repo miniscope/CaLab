@@ -228,6 +228,24 @@ mod tests {
         }
     }
 
+    /// The shifts of one plan are spread evenly over the admissible range.
+    #[test]
+    fn one_plan_covers_the_range_evenly() {
+        let plan = circular_shift_plan(&s(11), &spec(20_000, 1_000, 3_000)).unwrap();
+        let (lo, size) = (1_000u32, plan.n_admissible);
+        let mut bins = [0u32; 10];
+        for &k in &plan.shifts {
+            bins[((k - lo) as u64 * 10 / u64::from(size)) as usize] += 1;
+        }
+        // 3000 distinct shifts of 18001: each tenth holds 300 +- 5 sd of a
+        // hypergeometric count.
+        let expect: f64 = 300.0;
+        let sd = (expect * 0.9 * (1.0 - 3000.0 / 18001.0)).sqrt();
+        for b in bins {
+            assert!((f64::from(b) - expect).abs() < 5.0 * sd, "{bins:?}");
+        }
+    }
+
     proptest::proptest! {
         #[test]
         fn plans_stay_in_range(

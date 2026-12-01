@@ -282,6 +282,16 @@ jobs:
         working-directory: crates/cala
         run: cargo test --no-default-features --features jsbindings
 
+      # Compile and test the opt-in native capture surface without enabling it
+      # in normal bindings or deployment builds.
+      - name: Cala - clippy (diagnostics)
+        working-directory: crates/cala
+        run: cargo clippy --all-targets --no-default-features --features diagnostics -- -D warnings
+
+      - name: Cala - diagnostic capture tests
+        working-directory: crates/cala
+        run: cargo test --no-default-features --features diagnostics --lib discover::diagnostics
+
       # crates/cabana (behavioural and neural analysis) and crates/numerics
       # (shared linear algebra, counter-based RNG, quantiles): the same checks.
       - name: Cabana - format check
@@ -311,16 +321,6 @@ jobs:
       - name: Numerics - tests
         working-directory: crates/numerics
         run: cargo test
-
-      # Compile and test the opt-in native capture surface without enabling it
-      # in normal bindings or deployment builds.
-      - name: Cala - clippy (diagnostics)
-        working-directory: crates/cala
-        run: cargo clippy --all-targets --no-default-features --features diagnostics -- -D warnings
-
-      - name: Cala - diagnostic capture tests
-        working-directory: crates/cala
-        run: cargo test --no-default-features --features diagnostics --lib discover::diagnostics
 
   python:
     runs-on: ubuntu-latest

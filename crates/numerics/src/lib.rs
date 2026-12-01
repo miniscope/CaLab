@@ -7,8 +7,11 @@
 //! * [`quantile`]: linear-interpolation quantiles with a stated NaN contract.
 //!
 //! Everything is deterministic: no threads, no clocks, no fused
-//! multiply-add, so a result does not depend on the target or on how a
-//! caller schedules its work. Nothing here panics on valid input.
+//! multiply-add, so a result does not depend on how a caller schedules its
+//! work. [`rng`] is also pinned across targets (integer arithmetic only);
+//! the float routines call `sqrt`, `hypot` and `signum` and are pinned by
+//! the bit-identity gate of the crates that use them, not across targets.
+//! Nothing here panics on valid input.
 
 pub mod linalg;
 pub mod quantile;

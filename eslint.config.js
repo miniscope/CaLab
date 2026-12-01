@@ -101,6 +101,7 @@ export default tseslint.config(
     ignores: [
       'packages/core/src/wasm-adapter.ts',
       'apps/cala/src/lib/cala-wasm.ts',
+      'apps/cabana/src/lib/cabana-wasm.ts',
       'packages/community/src/supabase.ts',
       'packages/community/src/auth.ts',
       'packages/community/src/donation-auth.ts',

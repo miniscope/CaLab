@@ -5,8 +5,9 @@
 //! `minime-core` (`compress.rs`, `linalg.rs`).
 //!
 //! Matrices are row-major slices. The routines are deterministic and use no
-//! fused multiply-add or reassociation, so a result is the same on every
-//! target.
+//! fused multiply-add or reassociation. `hypot` in the QR may round
+//! differently under another libm, so bit equality is only promised for one
+//! target and toolchain.
 
 /// Columns of a register block in the QR's trailing updates.
 const QR_W: usize = 8;

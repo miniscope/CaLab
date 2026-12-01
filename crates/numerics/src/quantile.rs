@@ -4,10 +4,9 @@
 //!
 //! The contract: `NaN` values are ignored, an empty (or all-`NaN`) input and
 //! a `NaN` `q` give `NaN`, and `q` outside `[0, 1]` is clamped to it.
-//! Infinite values are ordered like any other value, so a quantile whose
-//! interpolation straddles one infinity and a finite value is infinite, and
-//! one straddling both infinities is `NaN`. Results are not promised to equal
-//! numpy's bit for bit; they are the same on every target.
+//! Infinite values are ordered like any other value: an interpolation that
+//! involves one infinity is that infinity, and one between `−inf` and `+inf`
+//! is `NaN`. Results are not promised to equal numpy's bit for bit.
 
 /// The quantile `q` of `sorted`, which must be ascending and free of `NaN`.
 pub fn quantile_sorted(sorted: &[f64], q: f64) -> f64 {
@@ -19,10 +18,13 @@ pub fn quantile_sorted(sorted: &[f64], q: f64) -> f64 {
     let lo = pos.floor() as usize;
     let hi = (lo + 1).min(n - 1);
     let frac = pos - lo as f64;
+    let (a, b) = (sorted[lo], sorted[hi]);
     if frac == 0.0 {
-        sorted[lo]
+        a
+    } else if a.is_finite() && b.is_finite() {
+        a + (b - a) * frac
     } else {
-        sorted[lo] + (sorted[hi] - sorted[lo]) * frac
+        a * (1.0 - frac) + b * frac
     }
 }
 
@@ -62,6 +64,10 @@ mod tests {
         assert_eq!(quantile(&[1.0, 2.0, 3.0], -1.0), 1.0);
         assert_eq!(quantile(&[1.0, 2.0, 3.0], 2.0), 3.0);
         assert_eq!(quantile(&[1.0, f64::INFINITY], 1.0), f64::INFINITY);
+        assert_eq!(quantile(&[1.0, f64::INFINITY], 0.5), f64::INFINITY);
+        assert_eq!(quantile(&[f64::NEG_INFINITY, 1.0], 0.25), f64::NEG_INFINITY);
+        assert_eq!(quantile(&[f64::NEG_INFINITY, 1.0, 2.0], 0.5), 1.0);
+        assert!(quantile(&[f64::NEG_INFINITY, f64::INFINITY], 0.5).is_nan());
     }
 
     #[test]
