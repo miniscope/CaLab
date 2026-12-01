@@ -34,6 +34,7 @@ const OPTIONS = {
   session: DAY1.split('/').slice(0, 2).join('/'),
   created: T0,
   positionUnits: 'cm' as const,
+  eventClock: 'neural' as const,
 };
 
 describe('importing the example sessions', () => {
@@ -103,6 +104,32 @@ describe('importing the example sessions', () => {
 });
 
 describe('import refusals say what to do', () => {
+  it('asks which clock epochs and markers were scored on, and records the answer', () => {
+    const { eventClock: _omitted, ...withoutClock } = OPTIONS;
+    expect(() => importBehavior(threeChamber(), withoutClock)).toThrow(
+      /which clock the epochs and markers/,
+    );
+    const { doc } = importBehavior(threeChamber(), { ...OPTIONS, eventClock: 'camera' });
+    expect(doc.epochs.every((e) => e.clock === 'camera')).toBe(true);
+    expect(doc.markers.every((m) => m.clock === 'camera')).toBe(true);
+    // Files with no events need no answer.
+    expect(() =>
+      importBehavior(
+        [input('p.csv', 'position.csv'), input('c.csv', 'camera_timestamps.csv')],
+        withoutClock,
+      ),
+    ).not.toThrow();
+  });
+
+  it('takes a position from a labels file only when it has x and y, and reports a bad value in them', () => {
+    const noXy = { path: 'l.csv', text: 'frame,rear\n0,1\n1,0\n' };
+    expect(importBehavior([noXy], OPTIONS).doc.position).toBeNull();
+    const bad = { path: 'l.csv', text: 'frame,x,y,rear\n0,1,abc,1\n' };
+    expect(() => importBehavior([bad, input('c.csv', 'camera_timestamps.csv')], OPTIONS)).toThrow(
+      /l\.csv: line 2.*not a number/,
+    );
+  });
+
   it('asks for the position units, never assumes them', () => {
     expect(() => importBehavior(threeChamber(), { session: 's', created: T0 })).toThrow(
       /pixels \(px\) or centimetres \(cm\)/,

@@ -35,8 +35,8 @@
         },
         "arena": {
           "cm_per_px": null,
-          "origin_x": 0.0,
-          "origin_y": 0.0,
+          "origin_x_px": 0.0,
+          "origin_y_px": 0.0,
           "flip_y": false,
           "rotation_deg": 0.0,
           "offset_x_cm": 0.0,
@@ -142,8 +142,8 @@
           "description": "How positions become centimetres in the arena frame.",
           "default": {
             "cm_per_px": null,
-            "origin_x": 0.0,
-            "origin_y": 0.0,
+            "origin_x_px": 0.0,
+            "origin_y_px": 0.0,
             "flip_y": false,
             "rotation_deg": 0.0,
             "offset_x_cm": 0.0,
@@ -225,7 +225,7 @@
           "type": "number",
           "format": "double",
           "title": "Smoothing window",
-          "description": "The width of the smoothing window. It becomes an odd number of neural frames, at least one; one frame leaves the positions unchanged.",
+          "description": "The span of frames that enter each smoothed position. It becomes an odd number of neural frames, at least one; one frame leaves the positions unchanged. The Gaussian weights fall to two standard deviations at the span's ends.",
           "minimum": 0.0,
           "default": 0.25,
           "x-unit": "s",
@@ -252,7 +252,7 @@
           "type": "string",
           "const": "gaussian",
           "title": "Gaussian",
-          "description": "Gaussian weights over the window; the window is four standard deviations wide."
+          "description": "Gaussian weights over the window, which is four standard deviations wide."
         }
       ],
       "description": "How a position series is smoothed."
@@ -270,20 +270,20 @@
           "x-unit": "cm/px",
           "x-level": "main"
         },
-        "origin_x": {
+        "origin_x_px": {
           "type": "number",
           "format": "double",
           "title": "Origin x",
-          "description": "The file coordinate of the arena origin, `x`.",
+          "description": "The pixel of the arena origin, `x`. Pixel positions only.",
           "default": 0.0,
           "x-unit": "px",
           "x-level": "main"
         },
-        "origin_y": {
+        "origin_y_px": {
           "type": "number",
           "format": "double",
           "title": "Origin y",
-          "description": "The file coordinate of the arena origin, `y`.",
+          "description": "The pixel of the arena origin, `y`. Pixel positions only.",
           "default": 0.0,
           "x-unit": "px",
           "x-level": "main"
@@ -291,7 +291,7 @@
         "flip_y": {
           "type": "boolean",
           "title": "Flip y",
-          "description": "Image rows grow downward, arena `y` upward: set this for positions tracked on an image, so that `y` is measured upward from the origin.",
+          "description": "Image rows grow downward, arena `y` upward: set this for positions tracked on an image, so that `y` is measured upward from the origin. For positions in cm it negates `y` before the offset is added.",
           "default": false,
           "x-unit": "none",
           "x-level": "main"
@@ -346,7 +346,7 @@
           "x-level": "main"
         }
       },
-      "description": "How positions become centimetres in the arena frame.  A position `(x, y)` in the file's units maps to arena centimetres by: subtract the origin, flip `y` if asked, multiply by the scale, rotate counterclockwise by the rotation, add the offset."
+      "description": "How positions become centimetres in the arena frame.  A position `(x, y)` in the file's units maps to arena centimetres by: subtract the origin (pixel positions only), flip `y` if asked, multiply by the scale (pixel positions only), rotate counterclockwise by the rotation, add the offset. Positions already in cm start from the arena origin."
     },
     "Speed": {
       "type": "object",
@@ -391,7 +391,7 @@
           "type": "number",
           "format": "double",
           "title": "Bin size",
-          "description": "The side of a square bin. The last bin along an axis absorbs the remainder of the arena's extent.",
+          "description": "The side of a square bin. The grid covers the arena from its lower-left corner; the last bin along an axis may reach past the arena's far edge.",
           "minimum": 0.001,
           "default": 3.0,
           "x-unit": "cm",

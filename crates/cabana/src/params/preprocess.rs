@@ -73,8 +73,8 @@ pub enum Smoothing {
     #[default]
     #[schemars(title = "Median")]
     Median,
-    /// Gaussian weights over the window; the window is four standard
-    /// deviations wide.
+    /// Gaussian weights over the window, which is four standard deviations
+    /// wide.
     #[schemars(title = "Gaussian")]
     Gaussian,
 }
@@ -95,8 +95,10 @@ pub struct Tracking {
     /// How positions are smoothed after gaps are bridged.
     #[schemars(title = "Smoothing", extend("x-unit" = "none", "x-level" = "main"))]
     pub smoothing: Smoothing,
-    /// The width of the smoothing window. It becomes an odd number of neural
-    /// frames, at least one; one frame leaves the positions unchanged.
+    /// The span of frames that enter each smoothed position. It becomes an
+    /// odd number of neural frames, at least one; one frame leaves the
+    /// positions unchanged. The Gaussian weights fall to two standard
+    /// deviations at the span's ends.
     #[schemars(
         title = "Smoothing window",
         range(min = 0.0),
@@ -118,8 +120,9 @@ impl Default for Tracking {
 /// How positions become centimetres in the arena frame.
 ///
 /// A position `(x, y)` in the file's units maps to arena centimetres by:
-/// subtract the origin, flip `y` if asked, multiply by the scale, rotate
-/// counterclockwise by the rotation, add the offset.
+/// subtract the origin (pixel positions only), flip `y` if asked, multiply by
+/// the scale (pixel positions only), rotate counterclockwise by the rotation,
+/// add the offset. Positions already in cm start from the arena origin.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Arena {
@@ -132,14 +135,15 @@ pub struct Arena {
         extend("x-unit" = "cm/px", "x-level" = "main")
     )]
     pub cm_per_px: Option<f64>,
-    /// The file coordinate of the arena origin, `x`.
+    /// The pixel of the arena origin, `x`. Pixel positions only.
     #[schemars(title = "Origin x", extend("x-unit" = "px", "x-level" = "main"))]
-    pub origin_x: f64,
-    /// The file coordinate of the arena origin, `y`.
+    pub origin_x_px: f64,
+    /// The pixel of the arena origin, `y`. Pixel positions only.
     #[schemars(title = "Origin y", extend("x-unit" = "px", "x-level" = "main"))]
-    pub origin_y: f64,
+    pub origin_y_px: f64,
     /// Image rows grow downward, arena `y` upward: set this for positions
     /// tracked on an image, so that `y` is measured upward from the origin.
+    /// For positions in cm it negates `y` before the offset is added.
     #[schemars(title = "Flip y", extend("x-unit" = "none", "x-level" = "main"))]
     pub flip_y: bool,
     /// Counterclockwise rotation of the arena frame.
@@ -177,8 +181,8 @@ impl Default for Arena {
     fn default() -> Self {
         Self {
             cm_per_px: None,
-            origin_x: 0.0,
-            origin_y: 0.0,
+            origin_x_px: 0.0,
+            origin_y_px: 0.0,
             flip_y: false,
             rotation_deg: 0.0,
             offset_x_cm: 0.0,
@@ -233,8 +237,9 @@ impl Default for Speed {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Grid {
-    /// The side of a square bin. The last bin along an axis absorbs the
-    /// remainder of the arena's extent.
+    /// The side of a square bin. The grid covers the arena from its
+    /// lower-left corner; the last bin along an axis may reach past the
+    /// arena's far edge.
     #[schemars(
         title = "Bin size",
         range(min = 0.001),
@@ -282,8 +287,8 @@ impl Preprocess {
                 return Err("arena.cm_per_px: must be a number above 0".into());
             }
         }
-        finite("arena.origin_x", self.arena.origin_x)?;
-        finite("arena.origin_y", self.arena.origin_y)?;
+        finite("arena.origin_x_px", self.arena.origin_x_px)?;
+        finite("arena.origin_y_px", self.arena.origin_y_px)?;
         finite("arena.rotation_deg", self.arena.rotation_deg)?;
         finite("arena.offset_x_cm", self.arena.offset_x_cm)?;
         finite("arena.offset_y_cm", self.arena.offset_y_cm)?;

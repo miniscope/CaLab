@@ -43,3 +43,14 @@ export function detectBehaviorFormat(text: string): BehaviorFormat | null {
   if (has('frame') && h.size > 1) return 'frame-labels-csv';
   return null;
 }
+
+/** True when the CSV's header has every one of `names` (whole names, case aside); false for a broken header. */
+export function hasColumns(text: string, ...names: string[]): boolean {
+  try {
+    const h = headerOf(text);
+    return names.every((n) => h.has(normalizeHeader(n)));
+  } catch (e) {
+    if (e instanceof CsvError) return false;
+    throw e;
+  }
+}

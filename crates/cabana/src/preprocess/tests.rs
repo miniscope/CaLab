@@ -34,7 +34,7 @@ fn a_constant_velocity_path_in_pixels_comes_out_in_cm_and_cm_per_s() {
     let nt = neural(200);
     let mut p = no_smoothing(100.0, 100.0);
     p.arena.cm_per_px = Some(0.1);
-    p.arena.origin_y = 600.0;
+    p.arena.origin_y_px = 600.0;
     p.arena.flip_y = true;
     p.speed.min_cm_s = 2.0;
     let out = preprocess_behavior(
@@ -198,9 +198,16 @@ fn bins_use_the_arena_extent_and_masks_follow() {
         &p,
     )
     .unwrap();
-    assert_eq!((out.info.bins_x, out.info.bins_y), (5, 2));
-    // First column, second row of two: 0 × 2 + 1.
-    assert_eq!(out.bin[0], 1);
+    assert_eq!((out.info.bins_x, out.info.bins_y), (5, 3));
+    // x = 1 cm is column 0 and y = 2 cm is row 1 of 5 columns: 1 × 5 + 0.
+    assert_eq!(out.bin[0], 5);
+    assert_eq!(
+        (
+            out.info.smoothing_window_frames,
+            out.info.speed_window_frames
+        ),
+        (1, 8)
+    );
     assert_eq!(out.info.extent_cm, [0.0, 10.0, 0.0, 5.0]);
     let outside = nt
         .iter()

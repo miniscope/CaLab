@@ -8,7 +8,7 @@ export {
   parseMarkersCsv,
   parsePositionCsv,
 } from './tables.ts';
-export { detectBehaviorFormat } from './detect.ts';
+export { detectBehaviorFormat, hasColumns } from './detect.ts';
 export { sha256Hex } from './hash.ts';
 export { BEHAVIOR_FORMATS, BEHAVIOR_ROLES } from './types.ts';
 export type {

@@ -13,6 +13,7 @@ import {
   BEHAVIOR_ROLES,
   CsvError,
   detectBehaviorFormat,
+  hasColumns,
   parseEpochsCsv,
   parseFrameLabels,
   parseHeadOrientation,
@@ -167,14 +168,14 @@ export interface BehaviorParts {
   epochs?: {
     name: string;
     bouts: Epoch[];
-    clock?: BehaviorClock;
+    clock: BehaviorClock;
     exclusive?: boolean | null;
     source?: string | null;
   }[];
   markers?: {
     name: string;
     events: Marker[];
-    clock?: BehaviorClock;
+    clock: BehaviorClock;
     source?: string | null;
   }[];
   frameLabels?: FrameLabelsTable | null;
@@ -229,14 +230,14 @@ export function buildBehavior(parts: BehaviorParts): BehaviorFile {
       : null,
     epochs: (parts.epochs ?? []).map((e) => ({
       name: e.name,
-      clock: e.clock ?? 'neural',
+      clock: e.clock,
       exclusive: e.exclusive ?? null,
       source: e.source ?? null,
       bouts: e.bouts,
     })),
     markers: (parts.markers ?? []).map((m) => ({
       name: m.name,
-      clock: m.clock ?? 'neural',
+      clock: m.clock,
       source: m.source ?? null,
       events: m.events,
     })),
@@ -265,7 +266,10 @@ export interface BehaviorImportOptions {
   positionUnits?: 'px' | 'cm';
   /** Which of several Miniscope-format time-stamp files is the behaviour camera's, by path. */
   cameraTimestamps?: string;
-  /** The clock epochs and markers were scored on. Default `neural`. */
+  /**
+   * The clock epochs and markers were scored on: the behaviour camera's or the miniscope's. Required
+   * when epochs or markers are imported; a file does not say.
+   */
   eventClock?: BehaviorClock;
   /** Names of epoch sets whose labels exclude each other (zones). */
   exclusiveEpochs?: string[];
@@ -348,20 +352,10 @@ export function importBehavior(
   let position: PositionTable | null = null;
   let positionSource = positionFile;
   if (positionFile) position = readWith(positionFile, parsePositionCsv);
-  else if (labelsFile) {
-    const fromLabels = readWith(labelsFile, (t) => {
-      try {
-        return parsePositionCsv(t);
-      } catch (e) {
-        if (e instanceof CsvError) return null;
-        throw e;
-      }
-    });
-    if (fromLabels) {
-      position = fromLabels;
-      positionSource = labelsFile;
-      warnings.push(`${labelsFile.path} also gives the position.`);
-    }
+  else if (labelsFile && hasColumns(labelsFile.text, 'x', 'y')) {
+    position = readWith(labelsFile, parsePositionCsv);
+    positionSource = labelsFile;
+    warnings.push(`${labelsFile.path} also gives the position.`);
   }
   if (position && !options.positionUnits)
     throw new BehaviorImportError(
@@ -382,13 +376,18 @@ export function importBehavior(
   if (headFile) source(headFile, 'miniscope-head-orientation');
   if (labelsFile) source(labelsFile, 'frame-labels-csv');
 
+  const eventClock = options.eventClock;
+  if (!eventClock && (kinds.has('epochs-csv') || kinds.has('markers-csv')))
+    throw new BehaviorImportError(
+      "Say which clock the epochs and markers were scored on: the behaviour camera's (camera) or the miniscope's (neural).",
+    );
   const epochs = (kinds.get('epochs-csv') ?? []).map((f) => {
     source(f, 'epochs-csv');
     const name = baseName(f.path);
     return {
       name,
       bouts: readWith(f, parseEpochsCsv),
-      clock: options.eventClock,
+      clock: eventClock as BehaviorClock,
       exclusive: options.exclusiveEpochs ? options.exclusiveEpochs.includes(name) : null,
       source: f.path,
     };
@@ -398,7 +397,7 @@ export function importBehavior(
     return {
       name: baseName(f.path),
       events: readWith(f, parseMarkersCsv),
-      clock: options.eventClock,
+      clock: eventClock as BehaviorClock,
       source: f.path,
     };
   });

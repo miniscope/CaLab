@@ -15,20 +15,22 @@ pub struct Extent {
     pub y1: f64,
 }
 
-/// The bins of a run: `nx × ny` squares of side `bin_cm` over an extent.
+/// The bins of a run: `nx × ny` squares of side `bin_cm` from the extent's
+/// lower-left corner.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GridBins {
     pub nx: u32,
     pub ny: u32,
-    /// The bin of each frame: `ix × ny + iy` (row-major over `x`), or
+    /// The bin of each frame: `iy × nx + ix` (row-major, `x` fastest), or
     /// [`NO_BIN`].
     pub bins: Vec<i32>,
 }
 
-/// Bins per axis: whole bins that fit in `length`, at least one. A relative
-/// tolerance of `1e-9` keeps `30 / 0.1` from losing its last bin to rounding.
+/// Bins per axis: `ceil(length / bin)`, at least one, so the whole extent is
+/// covered. A relative tolerance of `1e-9` keeps `30 / 0.1` from gaining a
+/// bin through rounding.
 fn count(length: f64, bin: f64) -> u32 {
-    ((length / bin * (1.0 + 1e-9)).floor() as u32).max(1)
+    ((length / bin * (1.0 - 1e-9)).ceil() as u32).max(1)
 }
 
 fn index(v: f64, lo: f64, hi: f64, bin: f64, n: u32) -> Option<u32> {
@@ -39,8 +41,9 @@ fn index(v: f64, lo: f64, hi: f64, bin: f64, n: u32) -> Option<u32> {
 }
 
 /// Bins the positions `(x, y)` (cm) on a grid of `bin_cm` squares over
-/// `extent`. The last bin of an axis absorbs the remainder of the extent; a
-/// position on the extent's far edge is inside. A frame outside the extent or
+/// `extent`, numbered row-major from the lower-left corner. The last bin of
+/// an axis may reach past the extent, but a position outside the extent is
+/// not binned; one on its far edge is inside. A frame outside the extent or
 /// with a missing position is [`NO_BIN`]. The extent must have positive
 /// width and height.
 pub fn bin_grid(
@@ -72,7 +75,7 @@ pub fn bin_grid(
                 index(px, extent.x0, extent.x1, bin_cm, nx),
                 index(py, extent.y0, extent.y1, bin_cm, ny),
             ) {
-                (Some(ix), Some(iy)) => (ix * ny + iy) as i32,
+                (Some(ix), Some(iy)) => (iy * nx + ix) as i32,
                 _ => NO_BIN,
             }
         })
@@ -100,10 +103,11 @@ mod tests {
             3.0,
         )
         .unwrap();
-        // 10 / 3 -> 3 columns (the last is 4 wide); 6 / 3 -> 2 rows.
-        assert_eq!((g.nx, g.ny), (3, 2));
-        // ix × 2 + iy: the far edge (10, 6) and 9.99 fall in the last column.
-        assert_eq!(g.bins, [0, 0, 3, 5, NO_BIN, NO_BIN, NO_BIN, 5]);
+        // 10 / 3 -> 4 columns (the last reaches 12); 6 / 3 -> 2 rows.
+        assert_eq!((g.nx, g.ny), (4, 2));
+        // iy × 4 + ix: (3.0, 5.9) is column 1, row 1; the far edge (10, 6) and
+        // 9.99 are in the last column and row.
+        assert_eq!(g.bins, [0, 0, 5, 7, NO_BIN, NO_BIN, NO_BIN, 7]);
     }
 
     #[test]
@@ -115,6 +119,7 @@ mod tests {
             y1: 30.0,
         };
         assert_eq!(bin_grid(&[], &[], e, 0.1).unwrap().nx, 300);
+        assert_eq!(bin_grid(&[], &[], e, 7.0).unwrap().ny, 5);
     }
 
     #[test]
@@ -128,7 +133,7 @@ mod tests {
                 ((x[i] / 2.0) as u32).min(g.nx - 1),
                 ((y[i] / 2.0) as u32).min(g.ny - 1),
             );
-            assert_eq!(g.bins[i], (ix * g.ny + iy) as i32);
+            assert_eq!(g.bins[i], (iy * g.nx + ix) as i32);
         }
     }
 

@@ -28,7 +28,7 @@ use std::fmt;
 
 use serde::Serialize;
 
-use crate::params::preprocess::Preprocess;
+use crate::params::preprocess::{Preprocess, Smoothing};
 
 pub use arena::ArenaTransform;
 pub use clock::{frame_rate_hz, Clock};
@@ -36,7 +36,7 @@ pub use gaps::interpolate_gaps;
 pub use grid::{bin_grid, Extent, GridBins, NO_BIN};
 pub use resample::{resample_labels, resample_linear, NO_LABEL};
 pub use smooth::smooth;
-pub use speed::{speed, speed_mask};
+pub use speed::{speed, speed_mask, window_frames};
 
 /// Slack, in seconds, when a span is compared with the maximum gap: a span
 /// that is the maximum up to the rounding of its timestamps is within it.
@@ -106,6 +106,10 @@ pub struct PreprocessInfo {
     /// The neural frame rate the durations were converted with (Hz).
     pub fs_hz: f64,
     pub n_frames: usize,
+    /// The smoothing window in frames (odd; 1 leaves positions unchanged).
+    pub smoothing_window_frames: usize,
+    /// The speed window in frames.
+    pub speed_window_frames: usize,
     /// Frames with a position after alignment, bridging and smoothing.
     pub n_positioned: usize,
     /// Frames whose position was filled by gap bridging.
@@ -124,9 +128,10 @@ pub struct Preprocessed {
     /// Smoothed position (cm); `NaN` where untracked.
     pub x_cm: Vec<f64>,
     pub y_cm: Vec<f64>,
-    /// Speed (cm/s); `NaN` where the position pair of its window is missing.
+    /// Speed (cm/s); `NaN` where its window holds a missing position.
     pub speed_cm_s: Vec<f64>,
-    /// The grid bin ([`NO_BIN`] outside the arena or untracked).
+    /// The grid bin, `iy × bins_x + ix` ([`NO_BIN`] outside the arena or
+    /// untracked).
     pub bin: Vec<i32>,
     /// 1 where the position is tracked and inside the arena extent.
     pub tracked: Vec<u8>,
@@ -182,9 +187,13 @@ pub fn preprocess_behavior(
         (PositionUnits::Px, Some(s)) => s,
         (PositionUnits::Px, None) => return Err(PreprocessError::PixelsNeedScale),
     };
+    let origin = match input.units {
+        PositionUnits::Px => (p.arena.origin_x_px, p.arena.origin_y_px),
+        PositionUnits::Cm => (0.0, 0.0),
+    };
     let to_cm = ArenaTransform {
         scale,
-        origin: (p.arena.origin_x, p.arena.origin_y),
+        origin,
         flip_y: p.arena.flip_y,
         rotation_deg: p.arena.rotation_deg,
         offset_cm: (p.arena.offset_x_cm, p.arena.offset_y_cm),
@@ -235,6 +244,11 @@ pub fn preprocess_behavior(
     let info = PreprocessInfo {
         fs_hz: fs,
         n_frames: n,
+        smoothing_window_frames: match p.tracking.smoothing {
+            Smoothing::None => 1,
+            _ => smooth::odd_frames(p.tracking.smoothing_window_s, fs),
+        },
+        speed_window_frames: speed::window_frames(p.speed.window_s, fs, n),
         n_positioned: x.iter().filter(|v| v.is_finite()).count(),
         n_bridged,
         n_moving: moving.iter().filter(|&&m| m == 1).count(),

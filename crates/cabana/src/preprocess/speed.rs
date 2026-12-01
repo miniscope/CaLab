@@ -2,12 +2,19 @@
 
 use super::PreprocessError;
 
+/// The speed window of `window_s` seconds at `fs` frames per second as a
+/// whole number of frames, between 1 and `n_frames − 1` (0 for fewer than two
+/// frames).
+pub fn window_frames(window_s: f64, fs: f64, n_frames: usize) -> usize {
+    ((window_s * fs).round_ties_even().max(1.0) as usize).min(n_frames.saturating_sub(1))
+}
+
 /// Speed in position units per second: the distance between the positions
-/// `w` frames apart, divided by the real time between those frames, where `w`
-/// is `window_s` at `fs` as a whole number of frames, between 1 and
-/// `n − 1`. Frame `i` uses the pair centred on it; near the ends the pair
-/// moves inward. A frame is `NaN` when either position of its pair is.
-/// A series of fewer than two frames has no speed.
+/// `w` frames apart ([`window_frames`]), divided by the real time between
+/// those frames. Frame `i` uses the pair centred on it; near the ends the
+/// pair moves inward. A frame is `NaN` when any position in its window is
+/// missing, so a speed never spans a stretch that was not bridged. A series
+/// of fewer than two frames has no speed.
 pub fn speed(
     x: &[f64],
     y: &[f64],
@@ -22,11 +29,19 @@ pub fn speed(
     if n < 2 {
         return Ok(vec![f64::NAN; n]);
     }
-    let w = ((window_s * fs).round_ties_even().max(1.0) as usize).min(n - 1);
+    let w = window_frames(window_s, fs, n);
+    // missing[i] = how many of the first i frames lack a position.
+    let mut missing = vec![0usize; n + 1];
+    for i in 0..n {
+        missing[i + 1] = missing[i] + usize::from(!(x[i].is_finite() && y[i].is_finite()));
+    }
     Ok((0..n)
         .map(|i| {
             let lo = i.saturating_sub(w / 2).min(n - 1 - w);
             let hi = lo + w;
+            if missing[hi + 1] != missing[lo] {
+                return f64::NAN;
+            }
             let (dx, dy) = (x[hi] - x[lo], y[hi] - y[lo]);
             (dx * dx + dy * dy).sqrt() / (t[hi] - t[lo])
         })
@@ -81,13 +96,13 @@ mod tests {
 
     #[test]
     fn missing_positions_give_missing_speed_and_short_series_are_safe() {
-        let t = [0.0, 0.1, 0.2, 0.3, 0.4];
-        let x = [0.0, 0.1, f64::NAN, 0.3, 0.4];
-        let y = [0.0; 5];
+        let t = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
+        let x = [0.0, 0.1, f64::NAN, 0.3, 0.4, 0.5, 0.6];
+        let y = [0.0; 7];
+        // A two-frame window: every frame whose window holds frame 2 is missing.
         let s = speed(&x, &y, &t, 10.0, 0.2).unwrap();
-        // With a two-frame window only the pair centred on frame 2 avoids frame 2.
-        assert!(s[2].is_finite());
-        assert!([0, 1, 3, 4].iter().all(|&i| s[i].is_nan()));
+        assert!([0, 1, 2, 3].iter().all(|&i| s[i].is_nan()));
+        assert!([4, 5, 6].iter().all(|&i| (s[i] - 1.0).abs() < 1e-12));
         assert!(speed(&[1.0], &[1.0], &[0.0], 10.0, 0.2).unwrap()[0].is_nan());
         assert!(speed(&[], &[], &[], 10.0, 0.2).unwrap().is_empty());
         assert!(speed(&[1.0, 2.0], &[1.0], &[0.0, 1.0], 10.0, 0.2).is_err());
