@@ -50,23 +50,3 @@ export function createReviewStore(
 }
 
 export type ReviewStore = ReturnType<typeof createReviewStore>;
-
-const plural = (n: number, word: string): string =>
-  `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
-
-/**
- * `History review: 3 reviews · 14 candidates · 6 cells added · last 38.2 s`.
- * `added`: the slow loop's count of cells it took from reviews.
- */
-export function reviewReadout(s: ReviewStatus | null, added: number, every: number): string {
-  if (!s || (s.reviews === 0 && !s.running)) {
-    return `History review: every ${plural(every, 'window')}, none yet`;
-  }
-  const running = s.running ? ' · reviewing' : '';
-  if (s.reviews === 0) return `History review: first review${running}`;
-  const skipped = s.skipped > 0 ? ` · ${s.skipped} skipped` : '';
-  return (
-    `History review: ${plural(s.reviews, 'review')} · ${plural(s.candidates, 'candidate')} · ` +
-    `${plural(added, 'cell')} added · last ${s.seconds.toFixed(1)} s${skipped}${running}`
-  );
-}

@@ -58,11 +58,6 @@ export interface RunPanelProps {
   factorRun?: boolean;
   /** False while its tab is hidden: the plots stop drawing (the panel stays mounted for its state). Default true. */
   visible?: boolean;
-  /**
-   * Stop a look-back run's settling. The Run tab draws no stop button (the rail's
-   * `strip-settle-stop` is the one); the prop is accepted so `App.tsx`'s call needs no change.
-   */
-  onStopSettling?: () => void;
 }
 
 /**

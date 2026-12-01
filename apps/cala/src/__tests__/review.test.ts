@@ -23,7 +23,6 @@ import {
   createReviewStore,
   REVIEW_EVERY_WINDOWS,
   reviewEvery,
-  reviewReadout,
 } from '../lib/review-store.ts';
 import { createSlowClient } from '../lib/slow-client.ts';
 import { SlowRunner } from '../lib/slow-runner.ts';
@@ -509,25 +508,6 @@ describe('review store and readout', () => {
     store.reset(5);
     expect(store.status()).toBeNull();
     expect(store.error()).toBeNull();
-  });
-
-  it('says what the reviews did', () => {
-    expect(reviewReadout(null, 0, 8)).toBe('History review: every 8 windows, none yet');
-    expect(reviewReadout(status({ running: true }), 0, 8)).toBe(
-      'History review: first review · reviewing',
-    );
-    expect(reviewReadout(status({ reviews: 1, candidates: 1, seconds: 12.34 }), 1, 8)).toBe(
-      'History review: 1 review · 1 candidate · 1 cell added · last 12.3 s',
-    );
-    expect(
-      reviewReadout(
-        status({ reviews: 3, candidates: 14, seconds: 38.2, skipped: 2, running: true }),
-        6,
-        8,
-      ),
-    ).toBe(
-      'History review: 3 reviews · 14 candidates · 6 cells added · last 38.2 s · 2 skipped · reviewing',
-    );
   });
 });
 
