@@ -7,7 +7,7 @@ import { batch, createEffect, createMemo, createRoot, createSignal, on } from 's
 import { errMsg } from '@calab/core';
 import {
   openProject,
-  type BehaviorFile,
+  type Behavior,
   type OpenedProject,
   type PickedFile,
   type ProjectFolder,
@@ -30,7 +30,7 @@ const [loose, setLoose] = createSignal<
   ReadonlyMap<string, LooseActivity & { file: File; fs: number | null }>
 >(new Map());
 /** Behaviour imported in this page and not yet saved into the project (session id → artifact). */
-const [unsaved, setUnsaved] = createSignal<ReadonlyMap<string, BehaviorFile>>(new Map());
+const [unsaved, setUnsaved] = createSignal<ReadonlyMap<string, Behavior>>(new Map());
 
 export { opened, openError, busy, selected, unsaved };
 
@@ -57,7 +57,7 @@ export type SessionLoad =
       state: 'ready';
       activity: SessionActivity | null;
       activityError: string | null;
-      behavior: BehaviorFile | null;
+      behavior: Behavior | null;
       behaviorError: string | null;
     };
 
@@ -150,8 +150,8 @@ export async function attachActivity(
 }
 
 /** Keep behaviour imported in this page, so the views use it before it is saved. */
-export function keepImported(sessionId: string, doc: BehaviorFile): void {
-  setUnsaved((m) => new Map(m).set(sessionId, doc));
+export function keepImported(sessionId: string, behavior: Behavior): void {
+  setUnsaved((m) => new Map(m).set(sessionId, behavior));
 }
 
 /** Select a session (null: back to the table). */
@@ -192,7 +192,7 @@ createRoot(() => {
         void (async () => {
           let activity: SessionActivity | null = null;
           let activityError: string | null = null;
-          let behavior: BehaviorFile | null = null;
+          let behavior: Behavior | null = null;
           let behaviorError: string | null = null;
           try {
             const l = loose().get(s.session);

@@ -13,8 +13,8 @@ import {
 } from '@calab/io';
 import {
   projectFile,
-  readBehaviorText,
-  type BehaviorFile,
+  readBehavior as readBehaviorFiles,
+  type Behavior,
   type ProjectFolder,
 } from '@calab/project';
 import type { LooseActivity, ResolvedSession } from './resolve-inputs.ts';
@@ -161,15 +161,22 @@ export async function describeLoose(file: File): Promise<LooseActivity> {
   return { name: file.name, bytes: file.size, sha256: await sha256Hex(await file.arrayBuffer()) };
 }
 
-/** The session's behaviour artifact. Throws when it is missing or cannot be read. */
-export async function readBehavior(
-  folder: ProjectFolder,
-  r: ResolvedSession,
-): Promise<BehaviorFile> {
+/**
+ * The session's behaviour artifact: its JSON and the npz beside it. Throws when either is missing
+ * or cannot be read.
+ */
+export async function readBehavior(folder: ProjectFolder, r: ResolvedSession): Promise<Behavior> {
   const res = r.behavior.result;
   if (!res) throw new SessionInputError('The session has no behaviour artifact.');
   const text = await (await projectFile(folder, res.path)).text();
-  const read = readBehaviorText(text);
+  const dir = res.path.slice(0, res.path.lastIndexOf('/') + 1);
+  const read = await readBehaviorFiles(text, async (name) => {
+    try {
+      return new Uint8Array(await (await projectFile(folder, dir + name)).arrayBuffer());
+    } catch {
+      return null;
+    }
+  });
   if (!read.ok) throw new SessionInputError(`${res.path} could not be read: ${read.error}`);
   return read.value;
 }

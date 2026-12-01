@@ -34,6 +34,7 @@ from ._auroc import states_from_bouts as states_from_bouts
 from ._auroc import states_from_labels as states_from_labels
 from ._ext import _cabana
 from .io import (
+    Behavior,
     CadeconActivity,
     CalaExport,
     load_behavior,
@@ -489,6 +490,27 @@ class PlaceRun:
         ]
 
 
+def clock_params(params: dict[str, Any], behavior: Behavior, clock: str) -> dict[str, float]:
+    """The camera-to-neural map (``{"offset_s", "scale"}``, neural time ``scale × (t − offset_s)``)
+    for times on clock ``clock`` of ``behavior``, given resolved ``params``: identity for the
+    neural clock, the artifact's sync to it when there is one, else ``preprocess.clock``. Raises
+    ``ValueError`` when the artifact has a sync and ``preprocess.clock`` is set as well (not
+    identity): one of them would be ignored. The rule is ``clockFor`` in
+    ``apps/cabana/src/lib/prepare-behavior.ts``."""
+    route = behavior.clock_to_neural(clock)
+    set_clock = {k: float(v) for k, v in params["preprocess"]["clock"].items()}
+    if route is None:
+        return set_clock
+    if behavior.is_neural_clock(clock):
+        return route
+    if set_clock["offset_s"] != 0 or set_clock["scale"] != 1:
+        raise ValueError(
+            f'The behaviour artifact maps clock "{clock}" to the neural clock (its sync), and '
+            "preprocess.clock is set too: clear preprocess.clock to use the artifact's sync."
+        )
+    return route
+
+
 def analyze_session(
     session: SessionData,
     params: dict[str, Any] | None = None,
@@ -497,16 +519,13 @@ def analyze_session(
 ) -> PlaceRun:
     """Preprocess the session's behaviour and run the place-cell analysis.
 
-    Position given on the neural clock is aligned with the identity clock (the ``preprocess.clock``
-    parameters map a camera clock and are ignored for it).
+    The position's clock maps to the neural clock by :func:`clock_params`.
     """
     full = resolve_params(params)
     pos = session.behavior.position
     if pos is None:
         raise ValueError(f"session {session.session!r}: the behaviour artifact has no position")
-    pre_params = dict(full["preprocess"])
-    if pos.clock == "neural":
-        pre_params["clock"] = {"offset_s": 0.0, "scale": 1.0}
+    pre_params = {**full["preprocess"], "clock": clock_params(full, session.behavior, pos.clock)}
     pre = preprocess_behavior(session.frame_times_s, pos.t_s, pos.x, pos.y, pos.units, pre_params)
     result = place_cells(
         session.activity, session.fs_hz, pre.x_cm, pre.y_cm, pre.moving, pre.arena, full, analysis

@@ -32,7 +32,9 @@ export async function sessionInputs() {
     id: 0,
     neuralT: activity.frameTimes,
     series,
-    params: JSON.stringify(behaviorParams(params, behavior.position!.clock).preprocess),
+    params: JSON.stringify(
+      behaviorParams(params, behavior.doc, behavior.doc.position!.clock).preprocess,
+    ),
   });
   return { p, r, activity, params, pre };
 }

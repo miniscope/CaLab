@@ -36,8 +36,10 @@ from calab import behavior, cabana
 from calab.io import load_cala_export, load_cadecon_result, load_behavior
 from calab.project import Project
 
-# Behaviour processed in Python becomes a calab-behavior artifact (positions NaN where lost):
+# Behaviour processed in Python becomes a calab-behavior artifact: calab-behavior.json and the npz of
+# its arrays (positions NaN where lost). Pose, arena and zones, clocks and their sync are optional:
 behavior.write("behavior/", "session-1", position=xy, rate_hz=30.0, units="px", clock="camera")
+b = load_behavior("behavior/")                   # b.position, b.pose, b.clocks, b.clock_to_neural("camera")
 
 project = Project.open("data/mouse-1")          # the folder holding calab-project/
 behavior.register(project, "session-1", behavior.build("session-1", position=xy, rate_hz=30.0, units="px"))
@@ -50,7 +52,7 @@ cabana.write_results(project, run)               # a new cabana run of the proje
 
 The same from a shell: `calab cabana place data/mouse-1 session-1 --params params.json`. The parameters are CaBaNA's `CabanaParams` (a partial object takes the defaults, see `crates/cabana/schema/cabana-params.schema.json`). The same data, parameters and seed give bit-identical null plans, p-values and place-cell calls in Python, in the browser and in native Rust. `calab.cabana.PLACE_ANALYSIS_ID` is the id that keys the place null plan.
 
-The auROC of behaviour states runs the same way: `states = cabana.states_from_bouts(frame_t, ["other", "social"], bouts)` (or `states_from_labels`, from labels per sample; camera times are converted with the params' clock) and `cabana.auroc(activity, fs_hz, states, speed, params)` give, per comparison (each state vs the rest, and the `auroc.pairs`), the auROC, p-values, corrected p-values and selective cells, bit-identical to the browser. Each comparison also carries `speed_ks` (the KS distance between its two groups' speeds) and `speed_confound_warn`; `params={"auroc": {"speed_strata": True}}` compares only frames of similar speed. `calab.cabana.AUROC_ANALYSIS_ID` keys its null plans. Files of any other version than the current ones (project files 2, cala export 10, CaDecon activity 1, `calab-behavior` 1) are refused, never converted.
+The auROC of behaviour states runs the same way: `states = cabana.states_from_bouts(frame_t, ["other", "social"], bouts)` (or `states_from_labels`, from labels per sample; camera times are converted with the params' clock) and `cabana.auroc(activity, fs_hz, states, speed, params)` give, per comparison (each state vs the rest, and the `auroc.pairs`), the auROC, p-values, corrected p-values and selective cells, bit-identical to the browser. Each comparison also carries `speed_ks` (the KS distance between its two groups' speeds) and `speed_confound_warn`; `params={"auroc": {"speed_strata": True}}` compares only frames of similar speed. `calab.cabana.AUROC_ANALYSIS_ID` keys its null plans. Files of any other version than the current ones (project files 2, cala export 10, CaDecon activity 1, `calab-behavior` 2) are refused, never converted.
 
 Peri-event responses (PETH) of one event set, on arrays:
 

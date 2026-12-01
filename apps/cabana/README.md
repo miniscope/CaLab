@@ -12,7 +12,10 @@ made by cala; the session table resolves each session's inputs (`src/lib/resolve
 CaDecon activity, else cala traces, else an attached file; footprints from the cala run the activity
 was made from; the `calab-behavior` artifact), marks stale and blocked ones, and prepares behaviour
 on the neural clock in a worker (`src/lib/cabana-client.ts`, `src/workers/cabana-worker.ts`; the
-only WASM import is `src/lib/cabana-wasm.ts`).
+only WASM import is `src/lib/cabana-wasm.ts`). A behaviour series on the artifact's neural clock is
+used as is, one with the artifact's sync to it takes that sync, and any other maps through
+`preprocess.clock`; a sync and a non-identity `preprocess.clock` together are refused
+(`src/lib/prepare-behavior.ts`).
 
 A session opens in six tabs (`src/components`): Timeline (fixed value ranges, changed only by the
 explicit Fit; the speed lane starts at ten times the moving threshold), Position QC, Arena (scale, origin and outline over an image or a decodable video
