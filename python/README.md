@@ -50,6 +50,17 @@ cabana.write_results(project, run)               # a new cabana run of the proje
 
 The same from a shell: `calab cabana place data/mouse-1 session-1 --params params.json`. The parameters are CaBaNA's `CabanaParams` (a partial object takes the defaults, see `crates/cabana/schema/cabana-params.schema.json`). The same data, parameters and seed give bit-identical null plans, p-values and place-cell calls in Python, in the browser and in native Rust. `calab.cabana.PLACE_ANALYSIS_ID` is the id that keys the place null plan. Files of any other version than the current ones (project files 2, cala export 10, CaDecon activity 1, `calab-behavior` 1) are refused, never converted.
 
+Peri-event responses (PETH) of one event set, on arrays:
+
+```python
+onsets, n_short = cabana.epoch_events(starts_s, stops_s, "onset", min_epoch_s=0.5)
+events = cabana.camera_to_neural(onsets, params)   # when the epochs were scored on the camera clock
+r = cabana.peth(activity, neural_t, events, {"peth": {"direction": "excited"}})
+r.response, r.response_p_adj, r.curve, r.latency_s, (r.n_outside, r.n_edge, r.n_overlap)
+```
+
+`cabana.label_events` gives the onsets or offsets of a per-neural-frame label. The test, the bands and the latency are defined in `crates/cabana/src/peth.rs`; `calab.cabana.PETH_ANALYSIS_ID` keys the PETH null plan, and results are bit-identical to the browser's.
+
 ## CaTune: Interactive Parameter Tuning
 
 Choose your deconvolution parameters visually in the browser, then apply them in batch.
