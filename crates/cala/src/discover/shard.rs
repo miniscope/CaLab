@@ -642,7 +642,7 @@ impl SlowLoop {
     /// The footprints are the same: the visit would have edited nothing,
     /// and the reservoir projections it would have cached are computed by
     /// the tile's next job instead.
-    fn next_job_tile(&mut self) -> Option<usize> {
+    pub(super) fn next_job_tile(&mut self) -> Option<usize> {
         loop {
             let ti = self.next_free_tile()?;
             if !(self.skip_unused && self.idle_visit(ti)) {

@@ -23,9 +23,19 @@ BASE="--budget 249600000 --visit-rate fixed --batch 8 --passes 1 --joint-update 
 # at most every 64 (100) frames.
 arm_flags() {
   # `window`: the `b600-stats` arm on the window engine (results/2026-11-30-settle-window.md); `window-crop`: the
-  # same with the settle crop (section 8 of that note).
+  # same with the settle crop (section 8 of that note). `window-sweeps2`: `window-crop` with the app's visit rule
+  # (the params' sweeps per window, 2 at `settle.on_factors.window_refines` 1); `window-sweeps2-lag`: the same with
+  # the app's pipelined library, one window older (results/2026-11-30-settle-window-app.md, part 5).
   if [ "$1" = window-crop ]; then
     echo "$(arm_flags window) --settle-crop"
+    return
+  fi
+  if [ "$1" = window-sweeps2 ]; then
+    echo "$(arm_flags window-crop) --settle-sweeps"
+    return
+  fi
+  if [ "$1" = window-sweeps2-lag ]; then
+    echo "$(arm_flags window-sweeps2) --settle-lag"
     return
   fi
   [ "$1" = window ] && set -- b600-window

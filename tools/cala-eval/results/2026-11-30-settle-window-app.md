@@ -5,6 +5,24 @@ Question: with the three known gaps of #636 closed (projection, visit credit, ti
 
 ## Verdict
 
+**Native quality check (part 5, `qc_eval` with the app's rule): fail, by one margin on one recording.** The app's
+rule (`window-sweeps2-lag`: two sweeps per window, the one-window-older library) passes every sim gate, passes
+every gate on Samara, and passes held-out share and repeatability on the workshop recording. It misses close-pair
+excess (R2) there: +0.025 above the frame engine against a 0.02 margin.
+
+- Most of that excess comes from the window engine's statistics, which the app takes from #636:
+  `window-crop` alone is +0.019.
+- The sweeps and the older library add +0.003 and +0.003. Each is smaller than one arm's seed-to-seed spread
+  (about 0.01).
+- **The workshop agreement gap: the visit rule and the library age are ruled out; the window statistics explain
+  about half of it natively.** In one Discover, every window arm agrees with the frame engine at 0.988 (median
+  cosine). The ladder's only rung that drops agreement is the window statistics (0.987); the visits rung gives
+  0.999 and the library-age rung 0.998. Across Discovers, the native twin of the app's numbers is frame seed 1
+  against window seed 2 and the reverse: 0.971 and 0.978 (mean 0.975), against frame against frame at 0.979. That
+  is a 0.004 deficit against the app's 0.008–0.009 (0.964–0.966 against 0.973). The rest sits in what `qc_eval`
+  does not mirror (concurrent visit slots, the cold extractor per window, `windowPlan`) or in the app's own
+  scatter: its numbers come from one or two pairs.
+
 **After the rebase onto main (part 4): the window engine stays faster than the frame engine on the workshop
 recording, about 1.7× in one pair on a busy machine** (82 and 81 s against 140 s), with the budget as its own param
 (`settle.on_factors.window_refines`, default 1) and the same 2,436 visits as part 3. Main's frame engine is
@@ -304,3 +322,96 @@ UI.lock. The machine was shared: 12–16 `qc_eval` processes of other agents ran
   `window` 2 counts 2,436. Its wasm is unchanged; the fix is TypeScript only.
 - The two arms' Discovers differ (778 against 831 cells after the settle; look-back pushed 9,097 against 20,855
   frames). Max runs are not repeatable, so the cell counts are not a comparison of the engines.
+
+## Part 5: native quality check of the app's rule (`qc_eval`, branch `eval/window-sweeps-qc`)
+
+The rule was written before the runs: `~/Projects/cala-data/runs/svd-prD/RULE3.md`, with an amendment after the
+rebase. The first set of runs, on the pre-rebase code, was stopped and is not scored. The data, logs and scores are
+in `runs3b/` and `score3b/`.
+
+- **What it mirrors.**
+  - `--settle-sweeps`: after each window, the resolved params' `on_factors_window_sweeps` sweeps (2 at
+    `window_refines` 1), each tile handed out once per sweep, no rate cap.
+  - `--settle-lag`: window k is solved and observed with the library live when window k−1 was taken up.
+  - The visits run one at a time through `SlowLoop::visit_next`. A unit test shows it is bit-identical to
+    `take_job` → `VisitRunner::run` → `apply_job`.
+  - Not mirrored:
+    - concurrent visit slots; native has one visit out at a time, so nothing is blocked;
+    - the app's cold extractor per window;
+    - `windowPlan`'s spread of windows; native feeds the first N frames.
+- **Arms** (one Discover per run, `--branch-after drain`): `b16-full` (the frame engine), `window-crop` (#636's window
+  engine with the crop), `window-sweeps2` (+ the app's sweeps), `window-sweeps2-lag` (+ the older library; gated).
+- **Data:**
+  - Sims `v3_static_s5`, `v3_motion_s5`, `static_s5` and `motion_s5`, slow seed 1. This is the trim declared in the
+    rule.
+  - The workshop recording, 16,000 frames, `--motion --fps 20`, slow seeds 1 and 2.
+  - Samara `14_30_33`, 12,000 frames, slow seeds 1 and 2.
+- **Checks** (all hold):
+  - `footprints_settle0.bin` is identical in the four arms of every run.
+  - Every window is solved by projection; no raw frame is read.
+  - Sweeps = 2 × windows.
+  - The workshop recording gets 2,268 working visits in 27 windows: 84 per window, the app's 84 (2,436 in 29).
+  - Without the flags, `qc_eval` is byte-identical to 570018ed (`b16-full`, `window-crop`, 2,400 frames).
+
+### Sims, pooled over four runs (Δ arm − `b16-full`, mean ± 95 % t-CI; a gate fails when the mean is worse than its margin)
+
+| arm                      | S1 recall (0.01) | S2 unmatched (0.01) | S3 light left out (0.01) | S4 core error (0.005) | S5 excess on neighbour (0.005) | S6 footprint r (0.002) | S7 signed trace r (0.01) | S8 close-pair crosstalk (0.02) | gates    |
+| ------------------------ | ---------------: | ------------------: | -----------------------: | --------------------: | -----------------------------: | ---------------------: | -----------------------: | -----------------------------: | -------- |
+| `window-crop`            | −0.0016 ± 0.0032 |    +0.0017 ± 0.0035 |         +0.0040 ± 0.0023 |      +0.0008 ± 0.0010 |               −0.0014 ± 0.0021 |       −0.0003 ± 0.0004 |         −0.0008 ± 0.0011 |               +0.0120 ± 0.0025 | pass     |
+| `window-sweeps2`         | −0.0016 ± 0.0032 |    +0.0017 ± 0.0035 |         +0.0043 ± 0.0023 |      +0.0008 ± 0.0009 |               −0.0013 ± 0.0019 |       −0.0003 ± 0.0004 |         −0.0008 ± 0.0010 |               +0.0117 ± 0.0021 | pass     |
+| **`window-sweeps2-lag`** | −0.0012 ± 0.0035 |    +0.0013 ± 0.0038 |         +0.0042 ± 0.0020 |      +0.0009 ± 0.0010 |               −0.0013 ± 0.0017 |       −0.0004 ± 0.0006 |         −0.0007 ± 0.0010 |               +0.0117 ± 0.0025 | **pass** |
+
+- The sweeps against `window-crop`, and the older library against the sweeps, are within ±0.0005 on every measure
+  (S8 ±0.004).
+- The S8 crosstalk loss (+0.012) belongs to the window statistics.
+
+### Real recordings (mean of slow seeds 1 and 2; R1 held-out share, R2 close-pair excess > 0.02 fails, R3 repeatability)
+
+| recording | arm                      | held-out share s1, s2 | close-pair excess s1, s2 | repeatability | R1   | R2                | R3             |
+| --------- | ------------------------ | --------------------- | ------------------------ | ------------: | ---- | ----------------- | -------------- |
+| workshop  | `b16-full`               | 0.03561, 0.03527      | +0.033, +0.024           |        0.9787 |      |                   |                |
+| workshop  | `window-crop`            | 0.03537, 0.03527      | +0.053, +0.043           |        0.9742 | pass | pass (+0.019)     | pass (−0.0046) |
+| workshop  | `window-sweeps2`         | 0.03537, 0.03539      | +0.048, +0.053           |        0.9758 | pass | FAIL (+0.022)     | pass (−0.0029) |
+| workshop  | **`window-sweeps2-lag`** | 0.03529, 0.03544      | +0.052, +0.054           |        0.9771 | pass | **FAIL (+0.025)** | pass (−0.0016) |
+| Samara    | `b16-full`               | 0.00537, 0.00526      | +0.036, +0.040           |        0.9933 |      |                   |                |
+| Samara    | `window-crop`            | 0.00540, 0.00525      | +0.041, +0.042           |        0.9927 | pass | pass (+0.003)     | pass (−0.0007) |
+| Samara    | `window-sweeps2`         | 0.00540, 0.00525      | +0.042, +0.043           |        0.9928 | pass | pass (+0.004)     | pass (−0.0006) |
+| Samara    | **`window-sweeps2-lag`** | 0.00540, 0.00524      | +0.041, +0.044           |        0.9922 | pass | pass (+0.004)     | pass (−0.0011) |
+
+The cell count is the same in every arm (workshop 738 and 753, Samara 273 and 285), because the cell set is frozen
+in the settle. Before the rebase, #636's `window-crop` passed R2 on the workshop recording at +0.015 (RULE2).
+
+### Agreement ladder (median cosine of final footprints matched one to one at ≥ 0.7, same Discover)
+
+| run         | `window-crop` vs `b16-full` | `window-sweeps2` vs `window-crop` | `-lag` vs `window-sweeps2` | `-lag` vs `b16-full` |
+| ----------- | --------------------------: | --------------------------------: | -------------------------: | -------------------: |
+| workshop s1 |                      0.9869 |                            0.9994 |                     0.9991 |               0.9883 |
+| workshop s2 |                      0.9883 |                            0.9985 |                     0.9981 |               0.9877 |
+| Samara s1   |                      0.9979 |                            1.0000 |                     0.9998 |               0.9980 |
+| Samara s2   |                      0.9969 |                            1.0000 |                     0.9999 |               0.9966 |
+| sims (4)    |               0.9988–0.9998 |                            1.0000 |                     1.0000 |        0.9988–0.9998 |
+
+Across Discovers (seed 1 against seed 2): `b16-full` against itself, workshop 0.9787 and Samara 0.9933;
+`window-sweeps2-lag` against itself, 0.9771 and 0.9922; `b16-full` s1 against `window-sweeps2-lag` s2, 0.9713 and
+0.9918; and the reverse, 0.9778 and 0.9928. On the workshop recording, frame against window across Discovers averages
+0.975 against frame against frame at 0.979. The app measured 0.964–0.966 against 0.973.
+
+### Native settle wall (one thread, shared machine; headed Chrome remains the speed measure)
+
+| run             | `b16-full` s | `window-crop` s | `window-sweeps2` s | `window-sweeps2-lag` s |
+| --------------- | -----------: | --------------: | -----------------: | ---------------------: |
+| workshop s1, s2 |     226, 236 |        122, 124 |           125, 128 |               116, 127 |
+| Samara s1, s2   |      97, 101 |          29, 27 |             18, 20 |                 18, 20 |
+| sims (4)        |        83–94 |           32–48 |              24–33 |                  24–32 |
+
+### Reading
+
+- **The rule itself costs almost nothing in quality.** The sweeps and the older library each move every measure by
+  less than the seed spread, and footprint agreement by at most 0.002.
+- **The window statistics carry the costs that exist:** sim crosstalk (+0.012), workshop close-pair excess
+  (+0.019 of the +0.025) and the workshop agreement drop (0.987 in one Discover, 0.975 against 0.979 across
+  Discovers, about half the app's gap). That is #636's engine; its own rule (RULE2) passed
+  it at +0.015 before the rebase.
+- By the letter of the rule the app's rule fails on R2 by 0.005, on one recording, with a two-seed n. Whether the
+  window statistics' crosstalk is acceptable for the beta is the PI's call; the visit rule and the pipelining are
+  not the cause.

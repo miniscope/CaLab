@@ -6,6 +6,7 @@
     settle_step_score.py cost RUN_DIR [RUN_DIR ...]
     settle_step_score.py pooled RUN_DIR:SIM_DIR [...] [--base b16-full]
     settle_step_score.py band-real RUN_ROOT REC --fov MASK [--diam 10] [--base b16-full]
+    settle_step_score.py agree RUN_DIR [RUN_DIR ...] [--base b16-full]
 
 A sim run tree is `RUN_ROOT/<FAMILY>_s<seed>/<arm>/` (slow seed 1); a real one `RUN_ROOT/<REC>/s<seed>/<arm>/`
 with `hold/` (`settle_step.sh hold`), slow seeds 1 and 2.
@@ -23,6 +24,11 @@ within one cell diameter of the field of view's edge (FOV mask from the run's `n
 `--settle-never-out`), their recall and, on the units matched in both, light left out, core shape error and
 footprint r. `band-real`: cells centred in the band per arm and seed, and the median cosine of the band cells matched
 one to one with the base of the same seed; MASK is a `--settle-never-out` mask of the recording.
+
+`agree` (results/2026-11-30-settle-window-app.md, part 4): per run dir (one Discover), the median cosine of the
+final footprints matched one to one at ≥ 0.7 of each arm against the base and against the arm before it in `ARMS`
+(the ladder), with the cells matched; for two run dirs of one recording (`.../s1`, `.../s2`) also the base's seed 1
+vs seed 2.
 
 Needs numpy and scipy (the minisim venv).
 """
@@ -321,6 +327,31 @@ def cmd_band_real(a) -> int:
     return 0
 
 
+def agree_cell(a: Path, b: Path) -> str:
+    """Median cosine of the one-to-one matches of two final libraries, and how many of the cells of `a` match."""
+    if not (a.exists() and b.exists()):
+        return "-"
+    m = F.match_libs(a, b)
+    n = len(M.read_footprints(a)[2])
+    return f"{np.median([c for *_, c in m]):.4f} ({len(m)}/{n})" if m else "-"
+
+
+def cmd_agree(a) -> int:
+    print(f"| run | arm | vs {a.base} | vs the arm before |")
+    print("| --- | --- | ---: | ---: |")
+    for run in map(Path, a.runs):
+        for k, arm in enumerate(ARMS):
+            if arm == a.base:
+                continue
+            lib = run / arm / "footprints.bin"
+            prev = agree_cell(lib, run / ARMS[k - 1] / "footprints.bin") if k > 0 else "-"
+            print(f"| {run.parent.name}/{run.name} | {arm} | {agree_cell(lib, run / a.base / 'footprints.bin')} | {prev} |")
+    pairs = [(r, r.parent / "s2") for r in map(Path, a.runs) if r.name == "s1" and (r.parent / "s2").exists()]
+    for s1, s2 in pairs:
+        print(f"\n{s1.parent.name}: {a.base} seed 1 vs seed 2: {agree_cell(s1 / a.base / 'footprints.bin', s2 / a.base / 'footprints.bin')}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -345,6 +376,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("pairs", nargs="+")
     p.add_argument("--base", default="b16-full")
     p.set_defaults(fn=cmd_pooled)
+    ag = sub.add_parser("agree")
+    ag.add_argument("runs", nargs="+")
+    ag.add_argument("--base", default="b16-full")
+    ag.set_defaults(fn=cmd_agree)
+
     br = sub.add_parser("band-real")
     br.add_argument("runs")
     br.add_argument("rec")
