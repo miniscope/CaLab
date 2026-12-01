@@ -11,12 +11,22 @@ import {
 import { FeedbackMenu, CommunityAuthMenu } from '@calab/community-ui';
 import { TutorialLauncher } from './TutorialLauncher.tsx';
 import { formatDuration } from '@calab/core';
+import { opened, projectSource } from '../../lib/project-store.ts';
+import type { CellSelection } from '../../lib/project-source.ts';
 
 export interface CaDeconHeaderProps {
   sidebarOpen?: boolean;
   onToggleSidebar?: () => void;
   tutorialOpen?: boolean;
   onTutorialToggle?: () => void;
+}
+
+/** The cells a project load took, in words: "QC-passing cells (2 of 4)", "all 4 cells". */
+function cellsLoaded(s: CellSelection): string {
+  if (s.pass_qc_only && s.qc_judged) return `QC-passing cells (${s.loaded} of ${s.in_export})`;
+  return s.pass_qc_only
+    ? `all ${s.loaded} cells (cala has no QC verdicts)`
+    : `all ${s.loaded} cells (QC ignored)`;
 }
 
 export function CaDeconHeader(props: CaDeconHeaderProps): JSX.Element {
@@ -33,6 +43,27 @@ export function CaDeconHeader(props: CaDeconHeaderProps): JSX.Element {
           <>
             <Show when={rawFile()}>
               {(file) => <span class="compact-header__file">{file().name}</span>}
+            </Show>
+            <Show when={projectSource()}>
+              {(src) => (
+                <>
+                  <span
+                    class="compact-header__file"
+                    data-testid="project-source"
+                    title={`cala run ${src().source.calaRun}, ${src().source.array}; cell ids from ${src().source.idSpace}`}
+                  >
+                    {opened()?.project.project.name} &middot; {src().source.ref}
+                  </span>
+                  <span class="compact-header__sep">&middot;</span>
+                  <span
+                    class="compact-header__file"
+                    data-testid="project-loaded"
+                    title="Which of cala's cells were loaded (the choice is in the run file)"
+                  >
+                    {cellsLoaded(src().source.selection)}
+                  </span>
+                </>
+              )}
             </Show>
             <Show when={effectiveShape()}>
               {(shape) => (

@@ -11,6 +11,7 @@ export { writeMat } from './mat-writer.ts';
 export { zipFiles } from './zip.ts';
 export { ZipStreamWriter, crc32 } from './zip-stream.ts';
 export type { ByteSink, ZipStreamOptions } from './zip-stream.ts';
+export { memorySink } from './memory-sink.ts';
 export { validateTraceData, validateParsedData } from './validation.ts';
 export { extractCellTrace, processNpyResult, dataIndex } from './array-utils.ts';
 export { traceCandidates } from './trace-candidates.ts';
@@ -38,7 +39,27 @@ export {
 } from './bridge.ts';
 export type { BridgeMetadata, BridgeConfig, BridgeProgress } from './bridge.ts';
 export { ZipArchive } from './zip-reader.ts';
+export {
+  CALA_EXPORT_FORMAT,
+  CALA_EXPORT_FORMAT_VERSION,
+  calaExportRunFile,
+  openCalaExport,
+  qcPassRows,
+} from './cala-export.ts';
+export type {
+  CalaExport,
+  CalaTraceKind,
+  FrameTimeSource,
+  PixelScaleSource,
+} from './cala-export.ts';
 export type { ZipEntry, ZipSource } from './zip-reader.ts';
+export {
+  CADECON_ACTIVITY_FORMAT,
+  CADECON_ACTIVITY_FORMAT_VERSION,
+  openCadeconActivity,
+  writeCadeconActivity,
+} from './cadecon-activity.ts';
+export type { CadeconActivity, CadeconActivityInput } from './cadecon-activity.ts';
 export {
   CALARAW_CHUNK_BYTES,
   CALARAW_HEADER_BYTES,
@@ -60,3 +81,6 @@ export type {
   CalarawMeta,
   CalarawPredictor,
 } from './calaraw.ts';
+
+export * from './behavior/index.ts';
+export * from './download.ts';

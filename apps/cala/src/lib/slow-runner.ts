@@ -424,6 +424,8 @@ export class SlowRunner {
   private applyRun = false;
   private frame = 0;
   private consumed = 0;
+  /** Stream frames Discover read, set by `end` (see `FinalSettleHost.streamFrames`). */
+  private streamFrames = 0;
   private observed = 0;
   private skipped = 0;
   private version = 0;
@@ -612,6 +614,9 @@ export class SlowRunner {
       },
       get consumed() {
         return r.consumed;
+      },
+      get streamFrames() {
+        return r.streamFrames;
       },
       get settleRate() {
         return r.settleRate;
@@ -1061,7 +1066,10 @@ export class SlowRunner {
     if (msg.session !== this.session) return;
     try {
       if (msg.type === 'frames') this.frames(msg);
-      else if (msg.type === 'end') this.end();
+      else if (msg.type === 'end') {
+        this.streamFrames = Math.max(this.consumed, msg.frames ?? 0);
+        this.end();
+      }
     } catch (err) {
       this.fail(err);
     }
@@ -2063,7 +2071,7 @@ export class SlowRunner {
             if (this.lbFactors[i]) this.sendLibrary(i);
           }
           this.clock.span('end', () =>
-            this.finalSettle.startFinalSettle(Math.min(this.consumed, msg.frames)),
+            this.finalSettle.startFinalSettle(Math.min(this.streamFrames, msg.frames)),
           );
         } else {
           this.fileReason = msg.ready ? 'No factor source was given.' : msg.reason;
@@ -2087,7 +2095,7 @@ export class SlowRunner {
       // The worker began this run just now: it has no library yet.
       this.sendLibrary(0);
       this.clock.span('end', () =>
-        this.finalSettle.startFinalSettle(Math.min(this.consumed, msg.frames)),
+        this.finalSettle.startFinalSettle(Math.min(this.streamFrames, msg.frames)),
       );
     } catch (err) {
       this.fail(err);
@@ -2110,7 +2118,7 @@ export class SlowRunner {
   }
 
   private waitView(): SettleStatus {
-    return waitView(this.consumed, this.factorWait?.file === true);
+    return waitView(this.streamFrames, this.factorWait?.file === true);
   }
 
   private finish(): void {
@@ -2328,6 +2336,7 @@ export class SlowRunner {
     this.init = null;
     this.frame = 0;
     this.consumed = 0;
+    this.streamFrames = 0;
     this.observed = 0;
     this.skipped = 0;
     this.version = 0;

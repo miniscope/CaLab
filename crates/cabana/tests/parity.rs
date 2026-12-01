@@ -29,7 +29,7 @@ fn native_code_reproduces_the_checked_in_fixture() {
 #[test]
 fn the_fixture_covers_every_section() {
     let f = fixture();
-    for key in ["draws", "permute", "plans", "pvalues"] {
+    for key in ["draws", "permute", "plans", "pvalues", "place"] {
         assert!(!f[key].as_array().expect(key).is_empty(), "{key}");
     }
 }

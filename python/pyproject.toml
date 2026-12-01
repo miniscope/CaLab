@@ -50,9 +50,8 @@ docs = ["sphinx>=7.0", "sphinx-autoapi>=3.0", "myst-parser>=3.0", "furo>=2024.0"
 dev = ["pytest>=7.0", "h5py>=3.0", "zarr>=2.12", "playwright>=1.40", "pynwb>=2.8", "nwbinspector>=0.6"]
 
 [tool.maturin]
-manifest-path = "../crates/solver/Cargo.toml"
-features = ["pybindings"]
-module-name = "calab._solver"
+manifest-path = "../crates/pyext/Cargo.toml"
+module-name = "calab._native"
 python-source = "src"
 
 [tool.pytest.ini_options]

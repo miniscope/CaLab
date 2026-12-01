@@ -5,7 +5,7 @@ import type { QcSnapshot } from '../lib/qc.ts';
 import type { QcBasis } from '../lib/qc-view.ts';
 import type { StageActivity, StageName, StageRun } from '../lib/run-stages.ts';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
-import type { ResultsSink } from '../lib/session-export.ts';
+import type { ResultsSink } from '@calab/project';
 import type { ExportInput } from '../lib/export.ts';
 
 /**

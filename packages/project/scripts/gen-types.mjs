@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Writes `packages/project/src/generated/files.d.ts` from the envelope schemas
- * (`src/schema/calab-{project,run,index}.schema.json`): `npm run gen:types -w packages/project`.
+ * (`src/schema/calab-*.schema.json`): `npm run gen:types -w packages/project`.
  *
  * `--stdout` prints the file instead of writing it (the vitest drift test compares that with
  * the checked-in file).
@@ -16,9 +16,15 @@ import { fileURLToPath } from 'node:url';
 import * as prettier from 'prettier';
 
 const pkg = join(dirname(fileURLToPath(import.meta.url)), '..');
-export const SCHEMAS = ['calab-project', 'calab-run', 'calab-index'].map((n) =>
-  join(pkg, 'src/schema', `${n}.schema.json`),
-);
+export const SCHEMAS = [
+  'calab-project',
+  'calab-run',
+  'calab-index',
+  'calab-config',
+  'calab-cell-match',
+  'calab-cohort',
+  'calab-behavior',
+].map((n) => join(pkg, 'src/schema', `${n}.schema.json`));
 const OUT = join(pkg, 'src/generated/files.d.ts');
 
 function doc(s, indent = '') {
@@ -37,6 +43,9 @@ function objectType(s, indent) {
     return `Record<string, ${typeOf(s.additionalProperties, indent)}>`;
   return 'Record<string, unknown>';
 }
+
+/** An element type as it must be written before `[]`: a union needs parentheses. */
+const arrayOf = (t) => (t.includes(' | ') && !t.startsWith('{') ? `(${t})` : t);
 
 function typeOf(s, indent = '') {
   if (s.$ref) return s.$ref.replace('#/$defs/', '');
@@ -59,7 +68,7 @@ function typeOf(s, indent = '') {
         case 'object':
           return objectType(s, indent);
         case 'array':
-          return `${typeOf(s.items, indent)}[]`;
+          return `${arrayOf(typeOf(s.items, indent))}[]`;
         default:
           throw new Error(`unsupported schema type ${JSON.stringify(t)}`);
       }

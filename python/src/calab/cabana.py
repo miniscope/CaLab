@@ -1,0 +1,481 @@
+"""CaBaNA from Python: place cells through the Rust core, headless.
+
+The analysis is ``crates/cabana`` (``calab._native._cabana``), the same code the browser app
+runs; this module reads a session's inputs from a project, calls it and writes the results.
+The same data, parameters and seed give the same plans and p-values (bit for bit) here, in the
+browser and in native Rust. No algorithm is written in Python.
+
+Inputs of a session (:func:`load_session`): the traces (CaDecon activity when the stream has
+it, else the cala export's traces), the frame times of the neural clock and the session's
+``calab-behavior`` artifact. Parameters are the ``CabanaParams`` JSON object (a partial one
+takes the defaults).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+
+from ._ext import _cabana
+from .io import (
+    CadeconActivity,
+    CalaExport,
+    load_behavior,
+    load_cadecon_result,
+    load_cala_export,
+)
+from .project import (
+    FILE_VERSION,
+    Project,
+    Result,
+    Target,
+    now_iso,
+    write_run_file,
+)
+
+#: The analysis id that keys the place-cell null plan: ``crates/cabana``'s ``PLACE_ANALYSIS_ID``,
+#: the one the browser app uses too, so the two give the same p-values.
+PLACE_ANALYSIS_ID: int = _cabana.place_analysis_id()
+BEHAVIOR_ARTIFACT = "calab-behavior"
+RESULTS_FILE = "cabana-results.npz"
+RESULTS_ARTIFACT = "cabana-results"
+
+F64 = NDArray[np.float64]
+
+
+def resolve_params(params: dict[str, Any] | None = None) -> dict[str, Any]:
+    """``params`` (a partial ``CabanaParams`` object) with every default filled in."""
+    resolved: dict[str, Any] = json.loads(_cabana.resolve_params(json.dumps(params or {})))
+    return resolved
+
+
+@dataclass
+class PlaceResult:
+    """The place-cell results of one session: one entry per cell, in the row order of the activity."""
+
+    #: Smoothing width used, cm.
+    sigma_cm: float
+    #: Smallest shift of the null plan, frames.
+    min_shift_frames: int
+    n_shuffles: int
+    #: Hash of the null plan (what a run record keeps).
+    plan_hash: int
+    #: Spatial information, bits per unit of activity; its p-values and corrected p-values.
+    information: F64
+    information_p: F64
+    information_p_adj: F64
+    #: Map stability; its p-values and corrected p-values.
+    stability: F64
+    stability_p: F64
+    stability_p_adj: F64
+    #: 1 for a place cell, 0 otherwise.
+    is_place: NDArray[np.uint8]
+    n_fields: NDArray[np.uint32]
+    #: Bin size (cm) and the grid: a map is ``grid_ny`` rows of ``grid_nx`` bins.
+    bin_cm: float = 0.0
+    grid_nx: int = 0
+    grid_ny: int = 0
+    #: Negative activity samples read as 0, and cells with a non-finite sample.
+    negative_samples_clipped: int = 0
+    cells_nonfinite: int = 0
+    #: Seconds in each bin, (grid_ny, grid_nx).
+    occupancy_s: F64 = field(default_factory=lambda: np.empty(0))
+    #: Observed rate maps (cells, grid_ny, grid_nx): the whole session and the two stability halves.
+    rate_maps: F64 = field(default_factory=lambda: np.empty(0))
+    rate_maps_a: F64 = field(default_factory=lambda: np.empty(0))
+    rate_maps_b: F64 = field(default_factory=lambda: np.empty(0))
+    #: Place fields, one row per field: cell, area (cm2), peak rate, centre x, centre y (cm).
+    fields: F64 = field(default_factory=lambda: np.empty(0))
+
+
+def _f64(a: Any) -> F64:
+    return np.ascontiguousarray(a, dtype=np.float64).ravel()
+
+
+def place_cells(
+    activity: Any,
+    fs_hz: float,
+    x_cm: Any,
+    y_cm: Any,
+    moving: Any,
+    arena: tuple[float, float, float, float] | list[float],
+    params: dict[str, Any] | None = None,
+    analysis: int = PLACE_ANALYSIS_ID,
+) -> PlaceResult:
+    """The place-cell analysis of one session (``crates/cabana`` ``place::analyze``).
+
+    ``activity`` is (cells, frames); position (cm, ``NaN`` when lost) and ``moving`` (1 where
+    the speed mask holds) are per frame; ``arena`` is ``(x_min, x_max, y_min, y_max)`` in cm.
+    Negative activity counts as 0. A cell with a non-finite sample gets ``NaN`` statistics and
+    is never a place cell.
+    """
+    a = np.atleast_2d(np.asarray(activity))
+    n_cells = a.shape[0]
+    r = _cabana.place_cells(
+        _f64(a),
+        n_cells,
+        float(fs_hz),
+        _f64(x_cm),
+        _f64(y_cm),
+        np.ascontiguousarray(moving, dtype=np.uint8).ravel(),
+        [float(v) for v in arena],
+        json.dumps(params or {}),
+        int(analysis),
+    )
+    return PlaceResult(
+        sigma_cm=r.sigma_cm,
+        min_shift_frames=r.min_shift_frames,
+        n_shuffles=r.n_shuffles,
+        plan_hash=r.plan_hash,
+        information=r.information,
+        information_p=r.information_p,
+        information_p_adj=r.information_p_adj,
+        stability=r.stability,
+        stability_p=r.stability_p,
+        stability_p_adj=r.stability_p_adj,
+        is_place=r.is_place,
+        n_fields=r.n_fields,
+        bin_cm=r.bin_cm,
+        grid_nx=r.grid_nx,
+        grid_ny=r.grid_ny,
+        negative_samples_clipped=int(r.negative_samples_clipped),
+        cells_nonfinite=int(r.cells_nonfinite),
+        occupancy_s=np.asarray(r.occupancy_s).reshape(r.grid_ny, r.grid_nx),
+        rate_maps=np.asarray(r.rate_maps).reshape(n_cells, r.grid_ny, r.grid_nx),
+        rate_maps_a=np.asarray(r.rate_maps_a).reshape(n_cells, r.grid_ny, r.grid_nx),
+        rate_maps_b=np.asarray(r.rate_maps_b).reshape(n_cells, r.grid_ny, r.grid_nx),
+        fields=np.asarray(r.fields).reshape(-1, 5),
+    )
+
+
+@dataclass
+class Preprocessed:
+    """Behaviour on the neural frame clock (``preprocess::preprocess_behavior``)."""
+
+    x_cm: F64
+    y_cm: F64
+    speed_cm_s: F64
+    bin: NDArray[np.int32]
+    tracked: NDArray[np.uint8]
+    moving: NDArray[np.uint8]
+    #: Frame rate, counts, bin counts and ``extent_cm`` (``[x0, x1, y0, y1]``).
+    info: dict[str, Any]
+
+    @property
+    def arena(self) -> tuple[float, float, float, float]:
+        """The extent the bins cover, as the place analysis' arena."""
+        e = self.info["extent_cm"]
+        return (e[0], e[1], e[2], e[3])
+
+
+def preprocess_behavior(
+    neural_t: Any,
+    camera_t: Any,
+    x: Any,
+    y: Any,
+    units: str,
+    params: dict[str, Any] | None = None,
+) -> Preprocessed:
+    """Align one position series to the neural frames and derive speed, bins and masks.
+
+    ``params`` is a (partial) ``preprocess`` block. A lost sample is ``NaN`` in ``x`` or ``y``.
+    """
+    p = _cabana.preprocess_behavior(
+        _f64(neural_t), _f64(camera_t), _f64(x), _f64(y), units, json.dumps(params or {})
+    )
+    return Preprocessed(
+        x_cm=p.x_cm,
+        y_cm=p.y_cm,
+        speed_cm_s=p.speed_cm_s,
+        bin=p.bin,
+        tracked=p.tracked,
+        moving=p.moving,
+        info=json.loads(p.info_json()),
+    )
+
+
+@dataclass
+class SessionData:
+    """What a place run reads from one session of a project."""
+
+    session: str
+    stream: str
+    #: Library cell ids, the row order of ``activity``.
+    cell_ids: NDArray[np.uint32]
+    #: Activity (cells, frames), float64.
+    activity: F64
+    #: ``cadecon`` or ``cala:<trace kind>``.
+    activity_source: str
+    #: Frame times of the neural clock, seconds, and the frame rate, Hz.
+    frame_times_s: F64
+    fs_hz: float
+    behavior: Any
+    #: The project results read, by role (``traces``, ``activity``, ``behavior``).
+    links: dict[str, Result] = field(default_factory=dict)
+    cala: CalaExport | None = None
+    cadecon: CadeconActivity | None = None
+
+
+def load_session(
+    project: Project | str | os.PathLike[str],
+    session: str,
+    *,
+    activity: str = "auto",
+    stream: str | None = None,
+    behavior: str | os.PathLike[str] | None = None,
+) -> SessionData:
+    """Read a session's inputs from ``project`` (a :class:`Project` or its folder).
+
+    ``activity``: ``"cadecon"``, ``"cala"`` or ``"auto"`` (CaDecon's activity when the stream has
+    a CaDecon result, else the cala export's traces). ``stream`` names the miniscope stream
+    (``<session id>/<stream id>``) when the session has several. ``behavior`` is a behaviour
+    artifact to use in place of the session's current one.
+    """
+    if activity not in ("auto", "cadecon", "cala"):
+        raise ValueError("activity must be 'auto', 'cadecon' or 'cala'")
+    proj = project if isinstance(project, Project) else Project.open(project)
+    refs = proj.stream_refs(session, "miniscope")
+    if stream is None:
+        if len(refs) != 1:
+            raise ValueError(
+                f"session {session!r} has {len(refs)} miniscope streams {refs}: name one with stream="
+            )
+        stream = refs[0]
+    target = Target.of_stream(stream)
+    links: dict[str, Result] = {}
+    cala_res = proj.current_result("cala", target, "cala-export")
+    if cala_res is None:
+        raise LookupError(f"stream {stream!r} has no cala export: run cala on it first")
+    links["traces"] = cala_res
+    cala = load_cala_export(cala_res.path)
+    dec_res = None if activity == "cala" else proj.current_result("cadecon", target, "cadecon-activity")
+    if activity == "cadecon" and dec_res is None:
+        raise LookupError(f"stream {stream!r} has no CaDecon result")
+    cadecon = None
+    if dec_res is not None:
+        cadecon = load_cadecon_result(dec_res.path)
+        links["activity"] = dec_res
+        data = cadecon.activity.astype(np.float64)
+        ids = cadecon.cell_ids
+        source = "cadecon"
+    else:
+        data = cala.traces("traces").astype(np.float64)
+        ids = cala.cell_ids
+        source = "cala:traces"
+    beh_path: Path
+    if behavior is not None:
+        beh_path = Path(behavior)
+    else:
+        found = [
+            r
+            for r in proj.results()
+            if r.artifact == BEHAVIOR_ARTIFACT and r.target == Target.of_session(session)
+        ]
+        if not found:
+            raise LookupError(f"session {session!r} has no behaviour artifact")
+        newest = max(found, key=lambda r: (r.created, r.run))
+        links["behavior"] = newest
+        beh_path = newest.path
+    times = cala.frame_times_s
+    if data.shape[1] != len(times):
+        raise ValueError(f"activity has {data.shape[1]} frames, the frame times {len(times)}")
+    fs = cala.fps if cala.fps > 0 else float((len(times) - 1) / (times[-1] - times[0]))
+    return SessionData(
+        session=session,
+        stream=stream,
+        cell_ids=ids,
+        activity=data,
+        activity_source=source,
+        frame_times_s=times,
+        fs_hz=fs,
+        behavior=load_behavior(beh_path),
+        links=links,
+        cala=cala,
+        cadecon=cadecon,
+    )
+
+
+@dataclass
+class PlaceRun:
+    """One place run of a session: the preprocessed behaviour, the results and the run record."""
+
+    session: SessionData
+    #: The full parameters the run used (defaults filled in).
+    params: dict[str, Any]
+    behavior: Preprocessed
+    place: PlaceResult
+    #: What the run record keeps: seed, ids, hashes, counts, warnings.
+    record: dict[str, Any]
+    #: The folder of the written results, once :func:`write_results` ran.
+    folder: Path | None = None
+
+    def table(self) -> list[dict[str, Any]]:
+        """One row per cell: id, the statistics, their p-values and the call."""
+        p = self.place
+        return [
+            {
+                "cell_id": int(self.session.cell_ids[i]),
+                "information": float(p.information[i]),
+                "information_p": float(p.information_p[i]),
+                "information_p_adj": float(p.information_p_adj[i]),
+                "stability": float(p.stability[i]),
+                "stability_p": float(p.stability_p[i]),
+                "stability_p_adj": float(p.stability_p_adj[i]),
+                "n_fields": int(p.n_fields[i]),
+                "is_place": bool(p.is_place[i]),
+            }
+            for i in range(len(p.is_place))
+        ]
+
+
+def analyze_session(
+    session: SessionData,
+    params: dict[str, Any] | None = None,
+    *,
+    analysis: int = PLACE_ANALYSIS_ID,
+) -> PlaceRun:
+    """Preprocess the session's behaviour and run the place-cell analysis.
+
+    Position given on the neural clock is aligned with the identity clock (the ``preprocess.clock``
+    parameters map a camera clock and are ignored for it).
+    """
+    full = resolve_params(params)
+    pos = session.behavior.position
+    if pos is None:
+        raise ValueError(f"session {session.session!r}: the behaviour artifact has no position")
+    pre_params = dict(full["preprocess"])
+    if pos.clock == "neural":
+        pre_params["clock"] = {"offset_s": 0.0, "scale": 1.0}
+    pre = preprocess_behavior(session.frame_times_s, pos.t_s, pos.x, pos.y, pos.units, pre_params)
+    result = place_cells(
+        session.activity, session.fs_hz, pre.x_cm, pre.y_cm, pre.moving, pre.arena, full, analysis
+    )
+    act = session.activity
+    warnings = []
+    if result.negative_samples_clipped:
+        warnings.append(
+            f"{result.negative_samples_clipped} negative activity samples were read as 0 "
+            "(noise below a trace's baseline)."
+        )
+    if result.cells_nonfinite:
+        warnings.append(
+            f"{result.cells_nonfinite} cells have a non-finite sample and are never called place cells."
+        )
+    record = {
+        "seed": full["null"]["seed"],
+        "rng_version": _cabana.rng_version(),
+        "core_version": _cabana.cabana_version(),
+        "analysis_id": analysis,
+        "plan_hash": str(result.plan_hash),
+        "n_shuffles": result.n_shuffles,
+        "min_shift_frames": result.min_shift_frames,
+        "sigma_cm": result.sigma_cm,
+        "activity_source": session.activity_source,
+        "cells": int(act.shape[0]),
+        "cells_nonfinite": result.cells_nonfinite,
+        "bin_cm": result.bin_cm,
+        "frames": int(act.shape[1]),
+        "frames_moving": int(pre.moving.sum()),
+        "negative_samples_clipped": result.negative_samples_clipped,
+        "place_cells": int(result.is_place.sum()),
+        "preprocess": pre.info,
+        "warnings": warnings,
+    }
+    return PlaceRun(session, full, pre, result, record)
+
+
+def _safe(session: str) -> str:
+    return "_root" if session == "." else session.replace("/", "__")
+
+
+def write_results(project: Project, run: PlaceRun) -> Path:
+    """Write the run as a new ``cabana`` run of ``project``: ``cabana-results.npz`` (arrays: the
+    statistics, their p-values, ``is_place``, ``cell_ids``, the rate maps; the same keys as the app's) and a ``calab-run.json`` with the
+    parameters, the links to the inputs and the record. Returns the run folder."""
+    s, p = run.session, run.place
+    run_id, folder = project.new_run_folder("cabana")
+    out = folder / _safe(s.session)
+    out.mkdir(parents=True)
+    np.savez(
+        out / RESULTS_FILE,
+        cell_ids=s.cell_ids,
+        information=p.information,
+        information_p=p.information_p,
+        information_p_adj=p.information_p_adj,
+        stability=p.stability,
+        stability_p=p.stability_p,
+        stability_p_adj=p.stability_p_adj,
+        is_place=p.is_place,
+        n_fields=p.n_fields,
+        rate_maps=p.rate_maps,
+        rate_maps_a=p.rate_maps_a,
+        rate_maps_b=p.rate_maps_b,
+        occupancy_s=p.occupancy_s,
+        fields=p.fields,
+        grid=np.array([p.grid_nx, p.grid_ny], dtype=np.int32),
+        bin_cm=np.array([p.bin_cm]),
+    )
+    now = now_iso()
+    resolved = run.params
+    id_space = next((r.id_space for r in (s.links.get("traces"),) if r), None)
+    links = [
+        {"role": role, "run": r.run, "stream": r.target.stream, "sessions": list(r.target.sessions)}
+        for role, r in s.links.items()
+    ]
+    doc = {
+        "format": "calab-run",
+        "version": FILE_VERSION,
+        "run": {
+            "id": run_id,
+            "app": "cabana",
+            "app_version": "python",
+            "engine_version": run.record["core_version"],
+            "git_commit": None,
+            "project": project.data["project"]["id"],
+            "plan": None,
+            "status": "finished",
+            "stopped": None,
+            "created": now,
+            "updated": now,
+        },
+        "inputs": [],
+        "links": links,
+        "config": {
+            "schema": "cabana-params",
+            "params_version": 1,
+            "requested": resolved,
+            "sources": {},
+            "ignored": [],
+            "resolved": resolved,
+            "fingerprint": hashlib.sha256(
+                json.dumps(resolved, sort_keys=True).encode()
+            ).hexdigest()[:16],
+        },
+        "derived": {},
+        "frame": None,
+        "stages": [],
+        "results": [
+            {
+                "scope": "session",
+                "stream": None,
+                "sessions": [s.session],
+                "status": "written",
+                "artifact": RESULTS_ARTIFACT,
+                "path": f"{_safe(s.session)}/{RESULTS_FILE}",
+                "id_space": id_space,
+                "cells": int(len(s.cell_ids)),
+                "created": now,
+            }
+        ],
+        "record": {"analysis": "place", **run.record},
+    }
+    write_run_file(folder / "calab-run.json", doc)
+    run.folder = folder
+    return folder

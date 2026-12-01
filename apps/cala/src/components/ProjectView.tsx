@@ -10,7 +10,7 @@ import {
 import { planSummary } from '@calab/project';
 import { LIBRARY_MODE_LABEL } from '../lib/session-run.ts';
 import { isPickerAbort, showPicker, supportsDirectoryPicker } from '../lib/directory-picker.ts';
-import type { ReadDirLike } from '../lib/project-io.ts';
+import type { ReadDirLike } from '@calab/project';
 import type { ProjectResult } from '../lib/project-index.ts';
 import type { SeedPickerSource } from './SeedPicker.tsx';
 import { SavedRuns } from './SavedRuns.tsx';
@@ -259,6 +259,40 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
             </p>
           )}
         </For>
+        <Show when={p().olderVersion()}>
+          {(v) => (
+            <div class="cala-sessions__warning" data-testid="project-start-fresh">
+              <p>
+                This project was made by an older CaLab (project file version {v()}), so it opens
+                read-only. Start fresh sets its <code>calab-project</code> folder aside, renamed
+                with its version and the time, and starts a new project here. Nothing is deleted.
+              </p>
+              <button
+                type="button"
+                class="btn-secondary btn-small"
+                disabled={!p().canStartFresh()}
+                onClick={() => {
+                  const ok = window.confirm(
+                    `Set the version ${v()} project folder aside and start a new project?\n\n` +
+                      'Nothing is deleted: the old folder keeps its runs and exports under a new name. ' +
+                      'Where the browser cannot rename a folder, it is copied (exports can be large), ' +
+                      'the copy is checked, and only then is the old folder removed.',
+                  );
+                  if (ok) void p().startFresh();
+                }}
+              >
+                Start fresh...
+              </button>
+              <Show when={!p().canStartFresh()}>
+                <span class="cala-muted">
+                  {' '}
+                  Needs a folder this browser can write, opened from its own folder (not a results
+                  folder chosen elsewhere).
+                </span>
+              </Show>
+            </div>
+          )}
+        </Show>
         <Show when={p().error()}>
           {(m) => (
             <div class="error-card" role="alert" data-testid="project-error">

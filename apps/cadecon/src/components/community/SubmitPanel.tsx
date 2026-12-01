@@ -55,6 +55,7 @@ import {
   createSubmitFormFields,
 } from '@calab/community-ui';
 import { ExportButton } from './ExportButton.tsx';
+import { SaveToProject } from '../project/SaveToProject.tsx';
 import { isBridgeAutorun } from '../../lib/bridge-effects.ts';
 import '../../styles/community.css';
 
@@ -168,6 +169,7 @@ export function SubmitPanel() {
 
       {/* Action buttons */}
       <div class="submit-panel__actions">
+        <SaveToProject />
         <ExportButton />
         <GroundTruthControls state={importStore} />
 

@@ -173,6 +173,7 @@ fn motion(v: &EngineView, scale: PixelScale) -> MotionConfig {
     let m = &v.motion;
     MotionConfig {
         max_shift: m.max_shift as f32,
+        false_peak_chance: m.false_peak_chance as f32,
         dog_sigma_large: scale.px(DOG_SIGMA_LARGE_UM) as f32,
         drift_search: scale.px(DRIFT_SEARCH_UM) as f32,
         template_tau: m.template_tau as f32,

@@ -206,7 +206,7 @@ inside Discover.
   brightest each pixel has been in Bg removed since the run started, so every cell that
   has fired stays lit: with the footprints drawn over it, light that no footprint covers
   is activity no cell has claimed yet. It is built from the frames shown (one per batch,
-  two averaged), skips frames that motion correction flagged, and is a display only: the
+  two averaged), skips frames that motion correction flagged (held frames are kept), and is a display only: the
   export's `fov_max` is built from every frame. The residual is the background-removed
   frame minus every footprint times its trace: light that no cell explains yet. It is
   computed only while you look at it, from the next batch of a running pass once the
@@ -587,7 +587,9 @@ Every quantity the run tracks is kept over the whole run, from a 5-minute file t
   at a time: **Scales** (cell diameter, PSF and flatten σ, once the scale estimator
   lands), **Imaging** (noise σ and background, both the median over the field of
   view; flicker gain and offset; flat-field updates as stems), **Motion** (dy, dx,
-  share of frames flagged, registration quality) and **Throughput** (processing rate,
+  share of frames flagged, share of frames held, registration quality; a held frame kept
+  the previous shift because it had no reliable motion signal, which is not a fault: a recording
+  without motion holds most of its frames) and **Throughput** (processing rate,
   slow-loop lag, and for a live stream frames dropped per minute and live lag).
 - **One plot per group.** Every series is drawn against its own fixed range, so they
   share one plot. The chips above it are the legend and the readout: click a chip (or
@@ -754,7 +756,8 @@ The project's table:
 
   **Choose another folder...** saves the results elsewhere. A renamed session folder is
   recognised by its start time and frame count; a folder that is gone is marked missing.
-  Results of older Cala versions (`cala-results/`) are named in a warning and not read.
+  Project files of an older version are not read: such a project opens read-only. Move its
+  `calab-project/` folder away and run the sessions again.
 
 - **Reopening.** Chrome and Edge list **Recent projects** on the start screen: one click
   (and a permission prompt) reopens one. Other browsers pick the folder again; there each

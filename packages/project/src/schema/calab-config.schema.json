@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "calab-config.schema.json",
+  "title": "ConfigFile",
+  "description": "A config file (`calab-config`): the partial params of one app a user asked for, without session ids, so one file moves between recordings and animals. Read leniently (`config-file.ts`: a run file or a bare params object also reads as a config); written checked against this schema.",
+  "type": "object",
+  "required": ["format", "version", "app", "params_version", "params", "sources"],
+  "properties": {
+    "format": {
+      "const": "calab-config"
+    },
+    "version": {
+      "type": "integer",
+      "const": 2,
+      "description": "Envelope version."
+    },
+    "app": {
+      "type": "string",
+      "description": "The app whose params these are (`cala`, `cadecon`, ...)."
+    },
+    "params_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The app's params layout version."
+    },
+    "note": {
+      "type": "string"
+    },
+    "params": {
+      "type": "object",
+      "description": "Partial params of the app's schema (unknown keys kept as they were loaded)."
+    },
+    "sources": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "JSON pointer -> where the value came from when it was saved (`ui`, `file:<name>`, `preset:<id>`, ...)."
+    }
+  }
+}

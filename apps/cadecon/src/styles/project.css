@@ -1,0 +1,111 @@
+/* Animal project panel (import screen) and the save button's message */
+.project-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto var(--space-lg);
+  padding: var(--space-md);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.project-panel__toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+  font-size: 0.85rem;
+}
+
+.project-panel__text {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.project-panel__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-sm);
+}
+
+.project-panel__folder {
+  color: var(--text-tertiary);
+  font-size: 0.8125rem;
+}
+
+.project-panel__note {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.project-panel__input {
+  display: none;
+}
+
+.project-session__name {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.project-session__streams {
+  list-style: none;
+  margin: var(--space-xs) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.project-stream {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  font-size: 0.8125rem;
+}
+
+.project-stream__name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-stream__role,
+.project-stream__none {
+  color: var(--text-tertiary);
+}
+
+.project-stream__results {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-stream__stale {
+  margin-left: var(--space-xs);
+  color: var(--warning);
+  font-weight: var(--font-weight-medium);
+}
+
+.submit-panel__saved {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .project-stream {
+    grid-template-columns: 1fr;
+  }
+}

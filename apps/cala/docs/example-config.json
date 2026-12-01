@@ -3,7 +3,7 @@
 // Comments like these are allowed when the file is read; Save config writes plain JSON.
 {
   "format": "calab-config",
-  "version": 1,
+  "version": 2,
   "app": "cala",
   "params_version": 6,
   "note": "Example optics, not a specific microscope: use your sensor and lens.",

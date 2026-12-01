@@ -1,13 +1,40 @@
 /**
- * Links: typed edges from a run to what earlier runs made (`seed`, `library`, `traces`,
- * `config`). They are stored in the consuming run's file, so provenance reads backwards from any
- * run; the index answers the forward questions (who used this run, which links went stale).
+ * Links: typed edges from a run to what earlier runs made. They are stored in the consuming
+ * run's file, so provenance reads backwards from any run; the index answers the forward
+ * questions (who used this run, which links went stale). Inputs that are other runs' results are
+ * always links, never `inputs`.
  */
 import type { IndexFile, ProjectFile, RunLink, StepLink } from './generated/files';
-import { currentResult } from './run-index.ts';
+import { currentResultFor, streamTarget, type ResultTarget } from './run-index.ts';
 
 export type LinkRole = RunLink['role'];
-export const LINK_ROLES: readonly LinkRole[] = ['seed', 'library', 'traces', 'config'];
+/**
+ * Every link role: `seed` (cells a run starts from), `library` (a library applied as it is),
+ * `traces` and `footprints` (a cala run's), `config` (settings taken from a run), `activity` (a
+ * CaDecon run's), `behavior` (a behaviour import's artifact), `results` (an analysis run's
+ * results read by a later run, e.g. a cohort run).
+ */
+export const LINK_ROLES: readonly LinkRole[] = [
+  'seed',
+  'library',
+  'traces',
+  'config',
+  'activity',
+  'footprints',
+  'behavior',
+  'results',
+];
+
+/** The result a link points at, or null when it names neither a stream nor sessions. */
+function linkTarget(l: { stream: string | null; sessions?: string[] }): ResultTarget | null {
+  if (l.stream !== null) return streamTarget(l.stream);
+  if (!l.sessions || l.sessions.length === 0) return null;
+  return {
+    scope: l.sessions.length === 1 ? 'session' : 'sessions',
+    stream: null,
+    sessions: l.sessions,
+  };
+}
 
 /**
  * A plan step's link as a run link: a pointer to an earlier step becomes that step's run once
@@ -39,8 +66,9 @@ export function linkedFrom(index: IndexFile, id: string): string[] {
 }
 
 /**
- * Links of run `id` to a result that is no longer the current result of its app for that stream
- * (e.g. a CaDecon run made from a cala result that a newer cala run replaced).
+ * Links of run `id` to a result that is no longer the current result of its app for that target
+ * (e.g. a CaDecon run made from a cala result that a newer cala run replaced). Links to another
+ * project (`project` set) are not judged here.
  */
 export function staleLinks(
   index: IndexFile,
@@ -50,9 +78,10 @@ export function staleLinks(
   const run = index.runs.find((r) => r.id === id);
   if (!run) return [];
   return run.links.filter((l) => {
-    const target = index.runs.find((r) => r.id === l.run);
-    if (l.stream === null || !target) return false;
-    const cur = currentResult(index, current, target.app, l.stream);
+    const run = index.runs.find((r) => r.id === l.run);
+    const target = linkTarget(l);
+    if (!run || !target || l.project !== undefined) return false;
+    const cur = currentResultFor(index, current, run.app, target);
     return cur !== null && cur.run !== l.run;
   });
 }

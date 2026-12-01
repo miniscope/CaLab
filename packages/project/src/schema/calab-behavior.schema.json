@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "calab-behavior.schema.json",
+  "title": "BehaviorFile",
+  "description": "`calab-behavior`: one session's behaviour, normalised from the files it was imported from (Miniscope DAQ files, tracking, scored epochs, markers, per-frame labels). Every series carries the clock its times are on (`camera`: the behaviour camera's own clock, `neural`: the miniscope's); aligning them to the neural frames is preprocessing, not part of the artifact. Times are seconds, positions are in the units named by `position.units`, and a lost position sample is `null`. Arrays of one series have equal length (checked by `behaviorProblems`).",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "created",
+    "session",
+    "stream",
+    "sources",
+    "camera",
+    "position",
+    "head_orientation",
+    "epochs",
+    "markers",
+    "frame_labels"
+  ],
+  "properties": {
+    "format": {
+      "const": "calab-behavior"
+    },
+    "version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Artifact version."
+    },
+    "created": {
+      "type": "string",
+      "description": "ISO time."
+    },
+    "session": {
+      "type": "string",
+      "description": "The session id this behaviour belongs to."
+    },
+    "stream": {
+      "type": ["string", "null"],
+      "description": "The behaviour camera's stream ref (`<session id>/<stream id>`) when the tracking was made from a registered camera, or null."
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/BehaviorSource"
+      },
+      "description": "The files this artifact was made from, as they are registered on the session."
+    },
+    "camera": {
+      "anyOf": [{ "$ref": "#/$defs/BehaviorFrameTimes" }, { "type": "null" }],
+      "description": "The behaviour camera's frame times, or null when none were given."
+    },
+    "position": {
+      "anyOf": [{ "$ref": "#/$defs/BehaviorPosition" }, { "type": "null" }],
+      "description": "Tracked position, or null."
+    },
+    "head_orientation": {
+      "anyOf": [{ "$ref": "#/$defs/BehaviorHeadOrientation" }, { "type": "null" }],
+      "description": "The miniscope IMU's head orientation, or null."
+    },
+    "epochs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/BehaviorEpochSet"
+      },
+      "description": "Labelled stretches of time, one set per file (zones, investigation, freezing, ...)."
+    },
+    "markers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/BehaviorMarkerSet"
+      },
+      "description": "Labelled instants, one set per file (tones, TTLs, ...)."
+    },
+    "frame_labels": {
+      "anyOf": [{ "$ref": "#/$defs/BehaviorFrameLabels" }, { "type": "null" }],
+      "description": "Labels per behaviour-camera frame, or null."
+    }
+  },
+  "$defs": {
+    "BehaviorClock": {
+      "type": "string",
+      "enum": ["camera", "neural"],
+      "description": "The clock a series' times are on: the behaviour `camera`'s or the miniscope's (`neural`)."
+    },
+    "BehaviorSource": {
+      "type": "object",
+      "required": ["path", "role", "format", "bytes", "sha256"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative to the data root, as in the session's file list."
+        },
+        "role": {
+          "type": "string",
+          "description": "The session-file role (`behavior-position`, ...)."
+        },
+        "format": {
+          "type": "string",
+          "description": "The reader (`position-csv`, ...)."
+        },
+        "bytes": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "sha256": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "BehaviorFrameTimes": {
+      "type": "object",
+      "required": ["frames", "t_s"],
+      "properties": {
+        "frames": {
+          "type": "array",
+          "items": { "type": "integer" },
+          "description": "The frame number of each row, as the DAQ counted them."
+        },
+        "t_s": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "Seconds on the camera's clock; strictly increasing; may start below zero."
+        }
+      }
+    },
+    "BehaviorPosition": {
+      "type": "object",
+      "required": ["units", "clock", "frames", "t_s", "x", "y"],
+      "properties": {
+        "units": {
+          "type": "string",
+          "enum": ["px", "cm"],
+          "description": "The units of `x` and `y`: image pixels or centimetres. Pixels become centimetres through the arena scale, which is set at preprocessing."
+        },
+        "clock": {
+          "$ref": "#/$defs/BehaviorClock"
+        },
+        "frames": {
+          "type": ["array", "null"],
+          "items": { "type": "integer" },
+          "description": "The camera frame of each row, when the file had frame numbers."
+        },
+        "t_s": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "The time of each row in seconds; strictly increasing."
+        },
+        "x": {
+          "type": "array",
+          "items": { "type": ["number", "null"] },
+          "description": "`null` is a lost sample."
+        },
+        "y": {
+          "type": "array",
+          "items": { "type": ["number", "null"] },
+          "description": "`null` exactly where `x` is."
+        }
+      }
+    },
+    "BehaviorHeadOrientation": {
+      "type": "object",
+      "required": ["clock", "t_s", "qw", "qx", "qy", "qz"],
+      "properties": {
+        "clock": {
+          "$ref": "#/$defs/BehaviorClock"
+        },
+        "t_s": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "Seconds; strictly increasing."
+        },
+        "qw": { "type": "array", "items": { "type": "number" } },
+        "qx": { "type": "array", "items": { "type": "number" } },
+        "qy": { "type": "array", "items": { "type": "number" } },
+        "qz": { "type": "array", "items": { "type": "number" } }
+      }
+    },
+    "BehaviorEpoch": {
+      "type": "object",
+      "required": ["label", "start_s", "stop_s"],
+      "properties": {
+        "label": { "type": "string" },
+        "start_s": { "type": "number" },
+        "stop_s": {
+          "type": "number",
+          "description": "At or after `start_s`."
+        }
+      }
+    },
+    "BehaviorEpochSet": {
+      "type": "object",
+      "required": ["name", "clock", "exclusive", "source", "bouts"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The set's name (the file's name without its extension unless the importer was told another)."
+        },
+        "clock": {
+          "$ref": "#/$defs/BehaviorClock"
+        },
+        "exclusive": {
+          "type": ["boolean", "null"],
+          "description": "True when at most one label holds at a time (zones), false when labels may overlap, null when not said."
+        },
+        "source": {
+          "type": ["string", "null"],
+          "description": "The file's path, when the set came from one."
+        },
+        "bouts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/BehaviorEpoch" },
+          "description": "In the file's order. Overlapping, very short and out-of-session epochs are kept."
+        }
+      }
+    },
+    "BehaviorMarker": {
+      "type": "object",
+      "required": ["label", "time_s"],
+      "properties": {
+        "label": { "type": "string" },
+        "time_s": { "type": "number" }
+      }
+    },
+    "BehaviorMarkerSet": {
+      "type": "object",
+      "required": ["name", "clock", "source", "events"],
+      "properties": {
+        "name": { "type": "string" },
+        "clock": {
+          "$ref": "#/$defs/BehaviorClock"
+        },
+        "source": {
+          "type": ["string", "null"]
+        },
+        "events": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/BehaviorMarker" },
+          "description": "In the file's order."
+        }
+      }
+    },
+    "BehaviorFrameLabelColumn": {
+      "type": "object",
+      "required": ["name", "kind", "values"],
+      "properties": {
+        "name": { "type": "string" },
+        "kind": {
+          "type": "string",
+          "enum": ["binary", "categorical", "signal"],
+          "description": "How the values read: 0 or 1, text, or a number."
+        },
+        "values": {
+          "type": "array",
+          "items": { "type": ["number", "string", "null"] },
+          "description": "One per row of `frames`; `null` is missing, never 0 or an empty label."
+        }
+      }
+    },
+    "BehaviorFrameLabels": {
+      "type": "object",
+      "required": ["frames", "columns"],
+      "properties": {
+        "frames": {
+          "type": "array",
+          "items": { "type": "integer" },
+          "description": "The camera frames the file scored, strictly increasing. A frame not listed is unscored."
+        },
+        "columns": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/BehaviorFrameLabelColumn" }
+        }
+      }
+    }
+  }
+}

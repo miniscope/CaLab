@@ -12,10 +12,13 @@
 //! text; every block is `#[serde(default)]`, so a partial object deserialises
 //! to the defaults plus what it sets.
 //!
-//! This is the null-test block only: each analysis adds its own block next
-//! to it.
+//! Blocks: the null test, inference, the behaviour preprocessing
+//! ([`preprocess`]), the position checks ([`qc`]) and one block per analysis
+//! (`place`).
 
 pub mod meta;
+pub mod preprocess;
+pub mod qc;
 #[cfg(test)]
 mod tests;
 
@@ -39,6 +42,26 @@ pub struct CabanaParams {
     /// How p-values are read.
     #[schemars(title = "Inference")]
     pub inference: Inference,
+    /// How behaviour becomes position, speed, bins and masks on the neural
+    /// clock.
+    #[schemars(title = "Behaviour preprocessing")]
+    pub preprocess: preprocess::Preprocess,
+    /// What counts as a problem in the tracked position (lost samples, gaps,
+    /// jumps, speed outliers, dropped camera frames).
+    #[schemars(title = "Position checks")]
+    pub qc: qc::PositionQc,
+    /// The place-cell analysis.
+    #[schemars(title = "Place cells")]
+    pub place: Place,
+}
+
+impl CabanaParams {
+    /// The first value of the behaviour preprocessing or the position checks
+    /// that is out of range, as `"<path>: <reason>"`.
+    pub fn check_behavior(&self) -> Result<(), String> {
+        self.preprocess.check()?;
+        self.qc.check()
+    }
 }
 
 /// How null values are drawn.
@@ -93,10 +116,134 @@ pub struct Inference {
         extend("x-unit" = "ratio", "x-level" = "main")
     )]
     pub alpha: f64,
+    /// The correction across cells applied to each statistic's p-values
+    /// before a cell is classified.
+    #[schemars(
+        title = "Correction across cells",
+        extend("x-unit" = "none", "x-level" = "main")
+    )]
+    pub correction: Correction,
 }
 
 impl Default for Inference {
     fn default() -> Self {
-        Self { alpha: 0.05 }
+        Self {
+            alpha: 0.05,
+            correction: Correction::BenjaminiHochberg,
+        }
     }
+}
+
+/// A correction of p-values across the cells of a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Correction {
+    /// No correction: each cell is tested at the significance level.
+    #[schemars(title = "None")]
+    None,
+    /// Bonferroni: controls the chance of any false positive among the cells.
+    #[schemars(title = "Bonferroni")]
+    Bonferroni,
+    /// Benjamini-Hochberg: controls the expected fraction of false positives
+    /// among the cells called significant.
+    #[schemars(title = "Benjamini-Hochberg (false discovery rate)")]
+    BenjaminiHochberg,
+}
+
+/// The place-cell analysis: spatial information and map stability, each
+/// tested against the circular-shift null.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Place {
+    /// A bin counts in a map only when the animal spent at least this long in
+    /// it (in each half, for stability); rates from shorter visits are too noisy.
+    #[schemars(
+        title = "Minimum occupancy per bin",
+        range(min = 0.0),
+        extend("x-unit" = "s", "x-level" = "advanced")
+    )]
+    pub min_occupancy_s: f64,
+    /// Standard deviation of the Gaussian that smooths every rate map, in
+    /// cm (the bins are `preprocess.grid.bin_cm` wide); 0 means no smoothing.
+    #[schemars(
+        title = "Smoothing width",
+        range(min = 0.0),
+        extend("x-unit" = "cm", "x-level" = "main")
+    )]
+    pub smooth_sigma_cm: f64,
+    /// How the session is cut into the two halves whose maps the stability
+    /// test correlates.
+    #[schemars(
+        title = "Stability split",
+        extend("x-unit" = "none", "x-level" = "advanced")
+    )]
+    pub stability_split: StabilitySplit,
+    /// Length of each block of the interleaved split: consecutive blocks
+    /// alternate between the two halves.
+    #[schemars(
+        title = "Stability block length",
+        range(min = 0.0),
+        extend("x-unit" = "s", "x-level" = "advanced")
+    )]
+    pub stability_block_s: f64,
+    /// Which tests a place cell must pass.
+    #[schemars(
+        title = "Place-cell rule",
+        extend("x-unit" = "none", "x-level" = "main")
+    )]
+    pub rule: PlaceRule,
+    /// A place field is a connected set of bins at or above this fraction of
+    /// the map's peak rate.
+    #[schemars(
+        title = "Field threshold",
+        range(min = 0.0, max = 1.0),
+        extend("x-unit" = "ratio", "x-level" = "advanced")
+    )]
+    pub field_threshold: f64,
+    /// Smaller connected sets of bins are not fields.
+    #[schemars(
+        title = "Minimum field area",
+        range(min = 0.0),
+        extend("x-unit" = "cm2", "x-level" = "advanced")
+    )]
+    pub min_field_area_cm2: f64,
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self {
+            min_occupancy_s: 0.2,
+            smooth_sigma_cm: 3.0,
+            stability_split: StabilitySplit::Interleaved,
+            stability_block_s: 30.0,
+            rule: PlaceRule::InformationAndStability,
+            field_threshold: 0.5,
+            min_field_area_cm2: 12.5,
+        }
+    }
+}
+
+/// How the session is cut into two halves for the stability test.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StabilitySplit {
+    /// Blocks of `stability_block_s` alternate between the halves, so both
+    /// halves sample the whole session.
+    #[schemars(title = "Interleaved blocks")]
+    Interleaved,
+    /// The first half of the session against the second.
+    #[schemars(title = "First vs second half")]
+    FirstSecondHalf,
+}
+
+/// Which tests a place cell must pass, each on its corrected p-value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceRule {
+    /// Significant spatial information and significant map stability.
+    #[schemars(title = "Information and stability")]
+    InformationAndStability,
+    /// Significant spatial information only.
+    #[schemars(title = "Information only")]
+    Information,
 }

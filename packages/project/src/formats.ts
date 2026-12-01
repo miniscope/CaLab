@@ -1,7 +1,12 @@
 /**
- * Names, format strings and versions of the CaLab project files (`apps/cala/docs/projects.md`).
- * A project folder holds `calab-project.json` (intent), `calab-index.json` (a cache) and one
- * folder per run under `runs/`, each with its `calab-run.json`.
+ * Names, format strings and versions of the CaLab files (`packages/project/README.md`). A project
+ * folder holds `calab-project.json` (intent), `calab-index.json` (a cache), one folder per run
+ * under `runs/`, each with its `calab-run.json`, and cell-match files under `identity/`. Config
+ * files (`calab-config`) live wherever the user keeps them; a cohort file (`calab-cohort.json`)
+ * lists several project folders.
+ *
+ * Every file carries `format` and an integer `version`, and is read only at this build's
+ * version: an older or newer file is refused, never migrated.
  */
 
 /** The results folder of a project, inside the data folder by default. */
@@ -9,51 +14,54 @@ export const PROJECT_DIR = 'calab-project';
 export const PROJECT_FILE = 'calab-project.json';
 export const RUN_FILE = 'calab-run.json';
 export const INDEX_FILE = 'calab-index.json';
-/** Run folders: `<project folder>/runs/<run id>/`. */
+export const COHORT_FILE = 'calab-cohort.json';
+/** Run folders: `<project folder>/runs/<run id>/` (a cohort's: `<cohort folder>/runs/<run id>/`). */
 export const RUNS_DIR = 'runs';
 /** Cell-match files: `<project folder>/identity/`. */
 export const IDENTITY_DIR = 'identity';
 
-/** The three envelope files. */
-export type FileKind = 'project' | 'run' | 'index';
+/** The kinds of CaLab file. */
+export type FileKind = 'project' | 'run' | 'index' | 'config' | 'cell-match' | 'cohort';
+
+/** Every file kind, in a fixed order. */
+export const FILE_KINDS: readonly FileKind[] = [
+  'project',
+  'run',
+  'index',
+  'config',
+  'cell-match',
+  'cohort',
+];
 
 /** The `format` string of each file. */
 export const FORMATS = {
   project: 'calab-project',
   run: 'calab-run',
   index: 'calab-index',
+  config: 'calab-config',
+  'cell-match': 'calab-cell-match',
+  cohort: 'calab-cohort',
 } as const satisfies Record<FileKind, string>;
 
-/** The envelope version this build writes, per file. */
-export const VERSIONS: Record<FileKind, number> = { project: 1, run: 1, index: 1 };
+/** The version this build reads and writes, per file. */
+export const VERSIONS = {
+  project: 2,
+  run: 2,
+  index: 2,
+  config: 2,
+  'cell-match': 2,
+  cohort: 2,
+} as const satisfies Record<FileKind, number>;
 
-/** The file name of each kind. */
-export const FILE_NAMES: Record<FileKind, string> = {
+/** The fixed file name of the kinds that have one (a config or cell-match file is named by its maker). */
+export const FILE_NAMES: Partial<Record<FileKind, string>> = {
   project: PROJECT_FILE,
   run: RUN_FILE,
   index: INDEX_FILE,
+  cohort: COHORT_FILE,
 };
 
-/**
- * Formats written by cala before the CaLab project files. They are never read (there is no
- * migration from them); a reader names them so the user knows why a tree looks empty.
- */
-export const OLD_FORMATS: readonly string[] = [
-  'cala-project',
-  'cala-run',
-  'cala-session',
-  'cala-run-record',
-];
-/** The file names of those formats, and the results folder they were written to. */
-export const OLD_FILES: readonly string[] = [
-  'cala-project.json',
-  'cala-run.json',
-  'cala-session.json',
-  'cala-run-record.json',
-];
-export const OLD_RESULTS_DIR = 'cala-results';
-
-/** What the user is told about a file or folder of an old format. */
-export function oldFormatMessage(what: string): string {
-  return `${what} was made by an older cala and is not read. Results now go to ${PROJECT_DIR}/; run the sessions again to make them.`;
+/** How a file of `kind` is named in a message. */
+export function fileLabel(kind: FileKind): string {
+  return FILE_NAMES[kind] ?? `This ${FORMATS[kind]} file`;
 }

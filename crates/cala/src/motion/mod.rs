@@ -22,6 +22,15 @@
 //!    the pull of the fixed window towards zero shift, which on a smooth
 //!    texture is a sizeable fraction of the shift. The peak is refined to a
 //!    fraction of a pixel with an upsampled DFT (Guizar-Sicairos 2008).
+//!    The search covers the shifts within `max_shift` of the warm-up
+//!    template's position, so no recorded shift exceeds it. A peak that the
+//!    largest of that many lags of a correlation surface without a common
+//!    image could reach by chance ([`Peak::chance`] above
+//!    [`MotionConfig::false_peak_chance`]) is no evidence of a shift: the
+//!    frame keeps the previous frame's shift and stays out of the template.
+//!    Without this rule a recording with nothing to register (no structure
+//!    in the pass-band, or a region too small for it) follows the noise
+//!    (`tools/cala-eval/results/2026-12-01-motion-static.md`).
 //!    *Phase* correlation (whitening the cross-power spectrum) is
 //!    deliberately not used: on Miniscope data it lets noise-only frequencies
 //!    dominate and the shift reads (0, 0); plain
@@ -80,7 +89,7 @@ pub use corrector::{
 pub use fft2d::Fft2d;
 pub use session::{SessionAlignConfig, SessionEstimate, SessionTransform, SessionWarp};
 pub use warp::{Interpolation, SourceMask, Warper};
-pub use xcorr::{Correlator, Peak};
+pub use xcorr::{Correlator, Peak, Search};
 
 /// Error returned by every fallible motion-correction entry point.
 #[derive(Debug, Clone, PartialEq)]

@@ -159,7 +159,9 @@ Extract's file, no transpose): `np.load` still returns the (cells, frames) array
   run, which has no Extract), `cell_ids`, `centroids_yx`, `radii_px`, sparse footprints
   (`footprint_starts` / `footprint_pixels` / `footprint_values`, CSR over the
   flat pixel index `row * W + column`) with `fov_shape`, per-frame
-  `motion_shift_yx`, `motion_flags`, `flicker_offset`, `flicker_gain`, per-cell
+  `motion_shift_yx`, `motion_flags` (bits: 1 template updated, 2 anomalous, 4 held (the
+  previous shift kept: no reliable motion signal; a blank frame is also anomalous), 8 bootstrap,
+  16 brightness outlier, 32 low peak quality), `flicker_offset`, `flicker_gain`, per-cell
   `first_seen_frame`, `qc_peak_snr`, `qc_pass` (1 / 0 / -1 not measured),
   `qc_flags` (trace statistics recomputed on the extracted traces over all of the
   file's own frames, the whole session; `src/lib/extract-qc.ts`; `meta_json.qc_basis`
@@ -203,9 +205,9 @@ meta = json.loads(z["meta_json"].tobytes().decode())
 An animal folder of sessions as one project (design and index schema:
 [docs/projects.md](docs/projects.md)). **Open a Miniscope folder** scans the sessions
 (`discoverSessions`), probes them, and reads the project from
-`<animal>/calab-project/` (`lib/project-io.ts`; the index `calab-index.json` is a cache
-rebuilt from the run files). A folder of the older `cala-results/` layout is
-named in a warning and not read. The
+`<animal>/calab-project/` (folder I/O in `@calab/project`; the index `calab-index.json` is
+a cache rebuilt from the run files). Project files of another version are named in a
+warning and not read. The
 session table (`components/ProjectView.tsx`) shows each session's stage status, shared
 cell ids (`id_space`) and current result. Selected rows go into a run plan
 (`lib/run-plan.ts`) of Joint chains and Separate sets that `lib/project-store.ts` runs
@@ -241,7 +243,7 @@ Every run is the run of a plan step (`lib/multi-run.ts`, `nextAutoAction` in
 - The run's folder is `calab-project/runs/<run id>/` with `calab-run.json`
   (written before the first frame) and each session's `cala-export.npz` at its
   stream ref, through the File System Access API (`readwrite` on the picked
-  folder), or as one zip elsewhere (`lib/session-export.ts`).
+  folder), or as one zip elsewhere (`ResultsSink` in `@calab/project`).
 - Boundaries: `onSessionBoundary` in `lib/session-boundary.ts` is called by both
   engines and does nothing yet; `session` events go to the run's event log.
 
@@ -514,7 +516,8 @@ run's metrics). It needs `?compress` and is off without it.
   of every window in memory (`HistoryReview`) and scan them a few grid rows at
   a time. One review at a time: one that comes due meanwhile is skipped. A
   review takes seconds to minutes, which is why it has a worker to itself;
-  one core is left free for it when the visit workers are counted.
+  one core is left free for it when the visit workers are counted (there is
+  always at least one visit worker: `MIN_VISIT_WORKERS`).
 - `src/lib/review-store.ts`: passes the candidates to the slow worker
   (`SlowClient.addReviewed`) and counts the cells added; the Compute tab's
   History review row (`reviewRow` in `src/lib/compute-summary.ts`) shows how often,

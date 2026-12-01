@@ -16,3 +16,4 @@ python/.venv/
 python/docs/_build/
 python/docs/autoapi/
 tools/minisim-calibration/*.spec.json
+python/tests/fixtures/ts/cabana-app/

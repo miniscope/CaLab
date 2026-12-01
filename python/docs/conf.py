@@ -24,7 +24,7 @@ extensions = [
 # -- sphinx-autoapi (static analysis, no Rust build required) ----------------
 autoapi_dirs = ["../src/calab"]
 autoapi_type = "python"
-autoapi_ignore = ["*/_solver*"]  # Rust extension — not introspectable
+autoapi_ignore = ["*/_native*"]  # Rust extension — not introspectable
 autoapi_options = [
     "members",
     "undoc-members",

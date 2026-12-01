@@ -16,6 +16,7 @@
  * because it depends on the cala WASM module, which `@calab/core` must not
  * import.
  */
+import { frameTimesFallbackText } from './frame-times-fallback.ts';
 import { AviHeader, aviIdx1PayloadLen, aviIsAvixContinuation } from './cala-wasm.ts';
 import type { DeviceIdentity } from './flat-field.ts';
 import { chooseSeries, detectSeries, dirOf, looseAvis, numberingWarnings } from './video-series.ts';
@@ -108,6 +109,12 @@ export interface FrameSourceInfo {
   aviDeclaredFps: number | null;
   /** Rows in timeStamps.csv, if the file was present. */
   timestampCount: number | null;
+  /**
+   * Each frame's time from timeStamps.csv, ms as recorded (the session's clock), on the frame
+   * axis; null when no session has one time per frame. Several sessions: NaN over a session
+   * whose file is missing or whose rows do not match its frames.
+   */
+  frameTimesMs: Float64Array | null;
   files: FrameSourceFileInfo[];
   /** Files in the selection that were not used (other folders, other names). */
   ignoredFiles: string[];
@@ -459,7 +466,12 @@ async function openRecording(
   }
   if (stamps && stamps.ms.length !== start) {
     warnings.push(
-      `timeStamps.csv has ${stamps.ms.length} rows but the videos have ${start} frames.`,
+      frameTimesFallbackText({
+        session: null,
+        timestamp_rows: stamps.ms.length,
+        frames: start,
+        times: 'rate',
+      }),
     );
   }
   if (fps === null) {
@@ -503,12 +515,25 @@ async function openRecording(
     fpsFromTimestamps: fpsStamps,
     aviDeclaredFps: declaredUsec > 0 ? 1e6 / declaredUsec : null,
     timestampCount: stamps ? stamps.ms.length : null,
+    frameTimesMs: stamps && stamps.ms.length === start ? stamps.ms : null,
     files: avis.map((a) => ({ name: a.name, frames: a.header.frameCount })),
     ignoredFiles: ignored,
     warnings,
     ...(device ? { device } : {}),
   };
   return { opened, info };
+}
+
+/** The frame times of recordings opened one after another; NaN over one without them. */
+function joinFrameTimes(infos: readonly FrameSourceInfo[]): Float64Array | null {
+  if (infos.every((i) => i.frameTimesMs === null)) return null;
+  const out = new Float64Array(infos.reduce((a, i) => a + i.frameCount, 0)).fill(NaN);
+  let at = 0;
+  for (const i of infos) {
+    if (i.frameTimesMs) out.set(i.frameTimesMs, at);
+    at += i.frameCount;
+  }
+  return out;
 }
 
 /** One file read: `run` frames of `avi` at bytes [from, to). */
@@ -617,6 +642,7 @@ export class FrameSource {
       timestampCount: opened.every((o) => o.r.info.timestampCount !== null)
         ? opened.reduce((a, o) => a + (o.r.info.timestampCount ?? 0), 0)
         : null,
+      frameTimesMs: joinFrameTimes(opened.map((o) => o.r.info)),
       files: opened.flatMap((o) => o.r.info.files),
       ignoredFiles: opened.flatMap((o) => o.r.info.ignoredFiles),
       warnings,

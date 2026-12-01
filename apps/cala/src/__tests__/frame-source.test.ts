@@ -225,6 +225,16 @@ describe('FrameSource', () => {
     ]);
   });
 
+  it("keeps timeStamps.csv's time of every frame, as recorded", async () => {
+    const { files } = recording([3, 3]);
+    // Irregular: USB jitter and a dropped frame (the gap after frame 3).
+    const times = [12, 61, 113, 162, 263, 311];
+    const csv = TS_HEADER + times.map((t, i) => `${i},${t},0\n`).join('');
+    const src = await open([...files, makeFile('timeStamps.csv', csv, 'rec')]);
+    expect([...src.info.frameTimesMs!]).toEqual(times);
+    expect((await open(files)).info.frameTimesMs).toBeNull();
+  });
+
   it('warns when timestamps disagree with metadata or the frame count', async () => {
     const { files } = recording([5]);
     const src = await open([
@@ -235,7 +245,10 @@ describe('FrameSource', () => {
     const w = src.info.warnings.join(' | ');
     expect(w).toContain('using the timestamps');
     expect(w).toContain('8 rows but the videos have 5 frames');
+    expect(w).toContain('frame times come from the frame rate');
     expect(src.info.timestampCount).toBe(8);
+    // Rows that do not match the frames give no per-frame times.
+    expect(src.info.frameTimesMs).toBeNull();
   });
 
   it('picks the miniscope folder when a parent holds several devices', async () => {
@@ -686,6 +699,8 @@ describe('FrameSource.openSessions', () => {
       },
     ]);
     expect(sessionBoundaries(src.info)).toEqual([5]);
+    // Per-frame times on the run's axis: day1's file, NaN over day2 (no file).
+    expect([...src.info.frameTimesMs!]).toEqual([0, 50, 100, 150, 200, NaN, NaN, NaN, NaN]);
     expect(sessionOfFrame(src.info, 4)).toBe(0);
     expect(sessionOfFrame(src.info, 5)).toBe(1);
     // Frame 5 is day2's first frame.

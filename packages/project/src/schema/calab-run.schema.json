@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "calab-run.schema.json",
   "title": "RunFile",
-  "description": "`calab-run.json`: the truth of one run of one app (one config, one library). Written before the first frame and at each change; never edited by hand. `run`, `inputs`, `links`, `config`, `stages` and `results` are app-neutral; `derived`, `frame` and `record` belong to the app.",
+  "description": "`calab-run.json`: the truth of one run of one app (one config). Written before the run starts and at each change; never edited by hand. `run`, `inputs`, `links`, `config`, `stages` and `results` are app-neutral; `derived`, `frame` and `record` belong to the app, as do any keys an app adds to an input, link, stage or result.",
   "type": "object",
   "required": [
     "format",
@@ -17,12 +17,32 @@
     "record"
   ],
   "properties": {
-    "format": { "const": "calab-run" },
-    "version": { "type": "integer", "minimum": 1, "description": "Envelope version." },
-    "run": { "$ref": "#/$defs/RunHeader" },
-    "inputs": { "type": "array", "items": { "$ref": "#/$defs/RunInput" } },
-    "links": { "type": "array", "items": { "$ref": "#/$defs/RunLink" } },
-    "config": { "$ref": "#/$defs/RunConfig" },
+    "format": {
+      "const": "calab-run"
+    },
+    "version": {
+      "type": "integer",
+      "const": 2,
+      "description": "Envelope version."
+    },
+    "run": {
+      "$ref": "#/$defs/RunHeader"
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RunInput"
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RunLink"
+      }
+    },
+    "config": {
+      "$ref": "#/$defs/RunConfig"
+    },
     "derived": {
       "type": "object",
       "description": "JSON pointer -> what the data set for that param during the run (app-specific)."
@@ -31,8 +51,18 @@
       "type": ["object", "null"],
       "description": "The frame the results are stored in (app-specific; cala: sensor size and crop)."
     },
-    "stages": { "type": "array", "items": { "$ref": "#/$defs/RunStage" } },
-    "results": { "type": "array", "items": { "$ref": "#/$defs/RunResult" } },
+    "stages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RunStage"
+      }
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RunResult"
+      }
+    },
     "record": {
       "type": "object",
       "description": "How the run was made beyond its config: machine, flags, speed, work (app-specific)."
@@ -59,71 +89,138 @@
           "type": "string",
           "description": "`<local time>_<app>`, e.g. `2026-11-28_09-14-03_cala`; the run folder's name."
         },
-        "app": { "type": "string" },
-        "app_version": { "type": "string" },
-        "engine_version": { "type": ["string", "null"] },
-        "git_commit": { "type": ["string", "null"] },
+        "app": {
+          "type": "string"
+        },
+        "app_version": {
+          "type": "string"
+        },
+        "engine_version": {
+          "type": ["string", "null"]
+        },
+        "git_commit": {
+          "type": ["string", "null"]
+        },
         "project": {
           "type": ["string", "null"],
           "description": "The project's id; null outside a project."
         },
         "plan": {
-          "anyOf": [{ "$ref": "#/$defs/RunPlanRef" }, { "type": "null" }],
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunPlanRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "description": "The plan step the run was made for."
         },
-        "status": { "enum": ["planned", "running", "finished", "stopped"] },
-        "stopped": { "type": ["string", "null"], "description": "Why the run stopped." },
-        "created": { "type": "string", "description": "ISO time." },
-        "updated": { "type": "string", "description": "ISO time." }
+        "status": {
+          "enum": ["planned", "running", "finished", "stopped"]
+        },
+        "stopped": {
+          "type": ["string", "null"],
+          "description": "Why the run stopped."
+        },
+        "created": {
+          "type": "string",
+          "description": "ISO time."
+        },
+        "updated": {
+          "type": "string",
+          "description": "ISO time."
+        }
       }
     },
     "RunPlanRef": {
       "type": "object",
       "required": ["id", "step", "kind"],
       "properties": {
-        "id": { "type": "string" },
-        "step": { "type": "string" },
-        "kind": { "enum": ["separate", "joint", "apply"] }
+        "id": {
+          "type": "string"
+        },
+        "step": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "description": "The step's kind (one its app registers)."
+        }
       }
     },
     "RunInput": {
       "type": "object",
-      "required": [
-        "role",
-        "stream",
-        "recording_start",
-        "frames",
-        "width",
-        "height",
-        "bit_depth",
-        "fps",
-        "start_frame"
-      ],
+      "required": ["role", "stream"],
       "properties": {
-        "role": { "type": "string", "description": "`video`, `live`, ..." },
-        "stream": { "type": "string", "description": "Stream ref, relative to the data root." },
-        "recording_start": { "type": ["string", "null"] },
-        "frames": { "type": ["integer", "null"] },
-        "files": { "type": ["integer", "null"] },
-        "width": { "type": ["integer", "null"] },
-        "height": { "type": ["integer", "null"] },
-        "bit_depth": { "type": ["integer", "null"] },
+        "role": {
+          "type": "string",
+          "description": "`video`, `live`, or `behavior-` and a kind for a session file."
+        },
+        "stream": {
+          "type": ["string", "null"],
+          "description": "Stream ref, relative to the data root; null for a session file."
+        },
+        "path": {
+          "type": "string",
+          "description": "A session file: its path relative to the data root."
+        },
+        "bytes": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "sha256": {
+          "type": ["string", "null"]
+        },
+        "recording_start": {
+          "type": ["string", "null"]
+        },
+        "frames": {
+          "type": ["integer", "null"]
+        },
+        "files": {
+          "type": ["integer", "null"]
+        },
+        "width": {
+          "type": ["integer", "null"]
+        },
+        "height": {
+          "type": ["integer", "null"]
+        },
+        "bit_depth": {
+          "type": ["integer", "null"]
+        },
         "fps": {
-          "anyOf": [{ "$ref": "#/$defs/RunFps" }, { "type": "null" }]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunFps"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "start_frame": {
           "type": "integer",
           "minimum": 0,
-          "description": "First frame of this stream on the run's frame axis."
+          "description": "A video: its first frame on the run's frame axis."
         }
-      }
+      },
+      "description": "What the run read that is not another run (those are `links`): a stream's video, or a file registered on a session.",
+      "additionalProperties": true
     },
     "RunFps": {
       "type": "object",
       "required": ["value", "source"],
       "properties": {
-        "value": { "type": ["number", "null"], "description": "Unit: Hz." },
-        "source": { "type": "string", "description": "`timestamps`, `metadata`, `none`, `live`." }
+        "value": {
+          "type": ["number", "null"],
+          "description": "Unit: Hz."
+        },
+        "source": {
+          "type": "string",
+          "description": "`timestamps`, `metadata`, `none`, `live`."
+        }
       }
     },
     "RunLink": {
@@ -132,12 +229,46 @@
       "required": ["role", "run", "stream"],
       "description": "A typed edge to something an earlier run made. Apps may add fields (`select`, `alignment`, ...).",
       "properties": {
-        "role": { "enum": ["seed", "library", "traces", "config"] },
-        "run": { "type": "string" },
-        "stream": { "type": ["string", "null"] },
-        "artifact": { "type": "string" },
-        "id_space": { "type": "string" },
-        "source_fingerprint": { "type": ["string", "null"] }
+        "role": {
+          "enum": [
+            "seed",
+            "library",
+            "traces",
+            "config",
+            "activity",
+            "footprints",
+            "behavior",
+            "results"
+          ],
+          "description": "seed: cells to start from; library: a library applied as it is; traces: a cala run's traces; config: settings taken from a run; activity: a CaDecon run's activity; footprints: a cala run's footprints; behavior: a behaviour import's artifact; results: an analysis run's results (a cohort run reading a project's)."
+        },
+        "run": {
+          "type": "string"
+        },
+        "stream": {
+          "type": ["string", "null"],
+          "description": "The stream of the target's result, when it is a stream result."
+        },
+        "artifact": {
+          "type": "string"
+        },
+        "id_space": {
+          "type": "string"
+        },
+        "source_fingerprint": {
+          "type": ["string", "null"]
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The sessions of the target's result, when it is a session or sessions result."
+        },
+        "project": {
+          "type": "string",
+          "description": "The target run's project id, when it is not this run's project (a cohort run)."
+        }
       }
     },
     "RunConfig": {
@@ -156,19 +287,26 @@
           "type": "string",
           "description": "The app's params schema, e.g. `cala-params`."
         },
-        "params_version": { "type": "integer", "minimum": 1 },
+        "params_version": {
+          "type": "integer",
+          "minimum": 1
+        },
         "requested": {
           "type": "object",
           "description": "Every value any layer set (partial params), including values equal to their default."
         },
         "sources": {
           "type": "object",
-          "additionalProperties": { "type": "string" },
+          "additionalProperties": {
+            "type": "string"
+          },
           "description": "JSON pointer -> the layer that set it (`default`, `project`, `step`, `stream`, `preset:<id>`, `detected:<id>` (the microscope the recording names), `file:<name>`, `ui`, `url`)."
         },
         "ignored": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "JSON pointers of requested keys that are not params of the schema."
         },
         "resolved": {
@@ -186,51 +324,91 @@
       "additionalProperties": true,
       "required": ["stage", "outcome"],
       "properties": {
-        "stage": { "type": "string" },
-        "outcome": { "type": "string" },
-        "started_at": { "type": ["string", "null"] },
-        "ended_at": { "type": ["string", "null"] }
+        "stage": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": ["string", "null"]
+        },
+        "ended_at": {
+          "type": ["string", "null"]
+        }
       }
     },
     "RunResult": {
       "type": "object",
-      "required": [
-        "stream",
-        "status",
-        "path",
-        "id_space",
-        "cells",
-        "library_version",
-        "frame_range",
-        "boundary"
-      ],
+      "required": ["scope", "stream", "sessions", "status", "artifact", "path", "id_space"],
       "properties": {
-        "stream": { "type": "string" },
-        "status": { "enum": ["pending", "written", "skipped", "failed"] },
-        "note": { "type": "string", "description": "Why it was skipped or failed." },
+        "scope": {
+          "enum": ["stream", "session", "sessions", "project"],
+          "description": "What the result covers: one stream (`stream`), one session or several (`sessions`), or the whole project."
+        },
+        "stream": {
+          "type": ["string", "null"],
+          "description": "The stream ref of a `stream` result; null otherwise."
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The session ids of a `session` or `sessions` result; empty otherwise."
+        },
+        "status": {
+          "enum": ["pending", "written", "skipped", "failed"]
+        },
+        "note": {
+          "type": "string",
+          "description": "Why it was skipped or failed."
+        },
+        "artifact": {
+          "type": "string",
+          "description": "The artifact kind (one its app registers, e.g. `cala-export`)."
+        },
         "path": {
           "type": ["string", "null"],
           "description": "The artifact, relative to the run folder; null until written."
         },
         "id_space": {
-          "type": "string",
-          "description": "Where the result's cell ids come from: `<app>:<run id>` for the run's own ids."
+          "type": ["string", "null"],
+          "description": "Where the result's cell ids come from: `<app>:<run id>` of the run that made them; null for a result without cells."
         },
-        "cells": { "type": ["integer", "null"] },
-        "library_version": { "type": ["integer", "null"] },
+        "cells": {
+          "type": ["integer", "null"]
+        },
+        "library_version": {
+          "type": ["integer", "null"],
+          "description": "cala: the library version the result was written with."
+        },
         "frame_range": {
           "anyOf": [
-            { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 },
-            { "type": "null" }
+            {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "[start, end) on the run's frame axis."
         },
         "boundary": {
           "type": ["object", "null"],
-          "description": "Joint, streams 2..: the health flag of the boundary the stream starts with."
+          "description": "cala, Joint, streams 2..: the health flag of the boundary the stream starts with."
         },
-        "created": { "type": ["string", "null"], "description": "When it was written, ISO." }
-      }
+        "created": {
+          "type": ["string", "null"],
+          "description": "When it was written, ISO."
+        }
+      },
+      "additionalProperties": true
     }
   }
 }

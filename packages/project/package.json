@@ -11,6 +11,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@calab/core": "*"
+    "@calab/core": "*",
+    "@calab/io": "*"
   }
 }

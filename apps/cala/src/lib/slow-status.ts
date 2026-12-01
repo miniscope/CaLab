@@ -98,7 +98,7 @@ export function settleView(
 
 /**
  * The Final settle's status while it waits for the factors (`recording`: the
- * frames Discover consumed; `file`: a recording's `?factors=file` ask).
+ * frames Discover read; `file`: a recording's `?factors=file` ask).
  */
 export function waitView(recording: number, file: boolean): SettleStatus {
   return {

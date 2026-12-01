@@ -4,6 +4,8 @@ import { ImportFeedbackLinks } from '@calab/community-ui';
 import { startTutorial } from '@calab/tutorials';
 import { importStore } from '../../lib/data-store.ts';
 import { getTutorialById } from '../../lib/tutorial/content/index.ts';
+import { projectSource } from '../../lib/project-store.ts';
+import { ProjectPanel } from '../project/ProjectPanel.tsx';
 
 export interface ImportOverlayProps {
   hasFile: boolean;
@@ -28,8 +30,9 @@ export function ImportOverlay(props: ImportOverlayProps): JSX.Element {
           if (theory) startTutorial(theory);
         },
       }}
+      entry={<ProjectPanel />}
       footer={<ImportFeedbackLinks appId={__APP_ID__} />}
-      hasFile={props.hasFile}
+      hasFile={props.hasFile || projectSource() !== null}
       onReset={props.onReset}
       onLoadDemo={props.onLoadDemo}
     />

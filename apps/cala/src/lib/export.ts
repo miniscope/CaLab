@@ -25,8 +25,8 @@
  * downloaded (Firefox, Safari: disk-backed, no RAM), else memory for small
  * archives.
  *
- * Format of `calaExport.npz` (N cells, T frames, H x W field of view). Keys,
- * dtypes and shapes are the same in every format version; `traces` is stored in
+ * Format of `cala-export.npz`, format version 10 (N cells, T frames, H x W field of view);
+ * `openCalaExport` in `@calab/io` reads it, and no other version. `traces` is stored in
  * Fortran memory order (see above):
  *
  *   traces              float32 [N, T]   Extract's traces, one row per cell (preprocessed grey levels);
@@ -48,9 +48,20 @@
  *   qc_pass             int8    [N]      1 pass, 0 fail, -1 not measured
  *   qc_flags            uint32  [N]      QC flag bits (1 low SNR, 2 correlated pair, 4 likely duplicate, 8 unmeasured)
  *   sampling_rate_hz    float32 [1]      frame rate (0: unknown)
+ *   frame_times_s       float64 [T]      time of each frame, seconds on the session clock
+ *   um_per_pixel        float64 [1]      size of one frame pixel at the sample, µm (NaN: unknown)
  *   meta_json           uint8   [bytes]  UTF-8 JSON: provenance and the cell table
  *
- * Run history (format version 2; optional to readers, absent when the run kept none):
+ * Frame times. `frame_times_s` is the recording's `timeStamps.csv` (ms ÷ 1000, as recorded:
+ * a behaviour camera's `timeStamps.csv` in the same session is on the same clock), or the
+ * acquisition side's times for a live stream; when the session gave no time per frame (no
+ * file, or its rows do not match its frames) it is frame index ÷ the frame rate, from the
+ * session's first frame, and NaN without a rate. `meta_json.frame_times.source` says which
+ * (`timestamps`, `stream`, `rate`, `none`). `meta_json.um_per_pixel_source` says where
+ * `um_per_pixel` comes from: the run's optics (`optics`) or the Miniscope V4 assumed without
+ * them (`assumed:miniscope-v4`); null when unknown (a pixel diameter set without the optics).
+ *
+ * Run history (absent when the run kept none):
  *
  *   history_L{k}        float32 [S, n_k, 4]   level-k bins of every series over stream time:
  *                                           min, max, mean, last (NaN: empty bin)
@@ -62,20 +73,16 @@
  * and each series' key, label, unit, kind, group, initial and final display
  * range (see `StreamHistory.toExport`).
  *
- * Run stages (format version 3): `meta_json.stages` lists the runs of the
+ * Run stages: `meta_json.stages` lists the runs of the
  * stages (docs/stages.md) since Discover started, in order: `stage`
- * (discover, extract; older exports may also carry `refine`),
+ * (discover, extract),
  * `index` (1-based per stage), `started_at`,
  * `ended_at` (ISO), `outcome`, `frames`, `cells`, `library_version`, and
  * Discover's counts (refines, refines_per_min, adds, merges, deletes, splits).
- * Older exports may also carry Refine's footprint-change
- * fields (footprints_refined, median_footprint_change, change_p90, refined_share,
- * series); readers ignore them.
  * The stage's duration is `extract_seconds`; the flat field's entries are
  * `extract` / `discover_maps`.
  *
- * Field-of-view images (format version 5; optional to readers, absent when the
- * run kept none). Both are projections over every frame of the export's span
+ * Field-of-view images (absent when the run kept none). Both are projections over every frame of the export's span
  * (`fov-projection.ts`), at full resolution in preprocessed grey levels, NaN
  * where a pixel never had data. Their frames are Extract's (the final flat
  * field and Discover's motion) when Extract replayed the recording, and
@@ -108,15 +115,14 @@
  * 4000 cells x 270k frames) get ZIP64 records, which Python's `zipfile`,
  * `np.load`, `unzip` and 7-zip read.
  *
- * Signed traces (format version 4; absent from live runs, which have no Extract):
+ * Signed traces (absent from live runs, which have no Extract):
  *
  *   traces_signed       float32 [N, T]   Extract's signed (unclipped) traces, same layout and units
  *                                        as `traces`: each trace plus the residual's projection on
  *                                        the cell (CNMF's C + YrA), so a quiet cell sits at 0 with
  *                                        symmetric noise where `traces` is clipped at 0
  *
- * Both trace sets of a `?factors` stream (format version 7, written only when these fields
- * are present; every other export stays at 6): `traces` and `traces_signed` are Extract's,
+ * Both trace sets of a `?factors` stream: `traces` and `traces_signed` are Extract's,
  * which solved frames rebuilt from the stream's own factors; `traces_live` (same cells x
  * frames layout) holds the traces Discover solved as the frames came in. `meta_json.notes`
  * says so, and the stage records carry `settle_source` (Discover's Final settle read the
@@ -133,8 +139,7 @@
  * `factor_windows_projected` (solved from the factors), `factor_windows_rebuilt` (on rebuilt
  * frames: a pixel without data lay under a cell) and `extract_workers`.
  *
- * Footprint skirts (format version 9; absent when the library carried none, and in older
- * exports, which readers take as "no skirt"): the block means of the light a cell's column
+ * Footprint skirts (absent when the library carried none): the block means of the light a cell's column
  * carries outside its support, on the moat grid of side `footprint_skirt_block_px` (block index
  * `by * ceil(W / side) + bx`). With them the footprint arrays rebuild the run's final library
  * exactly against the same calibration, which seeding and Apply rely on
@@ -145,7 +150,7 @@
  *   footprint_skirt_values    float32 [m]    block mean
  *   footprint_skirt_block_px  int32   [1]    block side, px
  *
- * Session-boundary flags (format version 6; Joint runs, sessions 2..):
+ * Session-boundary flags (Joint runs, sessions 2..):
  * `meta_json.session.boundary` is the health flag of the boundary the session
  * starts with (`boundary-flags.ts`, docs/stages.md "Boundary flags"):
  * `session_index`, `frame` (on the run's axis), `severity` (ok, warning,
@@ -169,11 +174,17 @@
  * long recordings, or export fewer cells (QC-passing only).
  */
 import {
+  CALA_EXPORT_FORMAT,
+  CALA_EXPORT_FORMAT_VERSION,
+  memorySink,
+  qcPassRows,
   writeNpy,
   writeNpyHeader,
   ZipStreamWriter,
   type ByteSink,
+  type FrameTimeSource,
   type NpyWritable,
+  type PixelScaleSource,
 } from '@calab/io';
 import { verdict, type QcSnapshot } from './qc.ts';
 import type { QcBasis } from './qc-view.ts';
@@ -192,12 +203,8 @@ import type { StageRun } from './run-stages.ts';
 import type { HistoryExport } from '@calab/compute';
 import type { RunFile } from '@calab/project';
 
-/**
- * The export format this build writes. Version 9 adds the footprints' skirts; version 8 carries
- * the run file as `meta_json.run`; the optional fields of version 7 (`traces_live`, `notes`, the
- * stages' sources) stay optional.
- */
-export const EXPORT_FORMAT_VERSION = 9;
+/** The export format this build writes (the only one `openCalaExport` in `@calab/io` reads). */
+export const EXPORT_FORMAT_VERSION = CALA_EXPORT_FORMAT_VERSION;
 
 export const FACTORS_EXPORT_NOTE =
   "Settle and Extract read the factors Discover wrote during the stream; there was no file to re-read. Extract's traces (traces, traces_signed) are solved on low-rank frames and carry less per-frame noise than the live traces (traces_live).";
@@ -227,6 +234,17 @@ export interface ExportInput {
   height: number;
   /** Frame rate, Hz (0 or undefined: unknown). */
   fps: number;
+  /**
+   * Per-frame times on the run's frame axis, ms on each session's clock (`timeStamps.csv`, or
+   * the acquisition side of a live stream); NaN where a session gave no time per frame (no
+   * file, or its rows did not match its frames). Omit: none. Those frames get frame index ÷
+   * `fps` on the session's own axis.
+   */
+  frameTimesMs?: Float64Array | null;
+  /** Where `frameTimesMs` comes from (default `timestamps`). */
+  frameTimesSource?: Extract<FrameTimeSource, 'timestamps' | 'stream'>;
+  /** Size of one frame pixel at the sample, µm, and where it comes from (omit or null: unknown). */
+  umPerPixel?: { value: number; source: PixelScaleSource } | null;
   result: Pass2Result;
   /** A `?factors` stream: the traces Discover solved live, written as `traces_live` beside Extract's. */
   liveTraces?: TraceFile;
@@ -334,6 +352,49 @@ export function stageMeta(r: StageRun): Record<string, unknown> {
     if (r.compress.waits !== undefined) out.compress_waits = r.compress.waits;
   }
   return out;
+}
+
+/**
+ * The export's per-frame times, seconds, for frames `[F0, F0 + T)` of the run: the recorded
+ * times when every one of them is known, else frame index (from the slice's start) ÷ the frame
+ * rate, else NaN.
+ */
+export function frameTimes(
+  input: Pick<ExportInput, 'frameTimesMs' | 'frameTimesSource' | 'fps'>,
+  F0: number,
+  T: number,
+): { seconds: Float64Array; source: FrameTimeSource } {
+  const ms = input.frameTimesMs;
+  const seconds = new Float64Array(T);
+  if (ms && ms.length >= F0 + T) {
+    let all = true;
+    for (let t = 0; t < T && all; t++) all = Number.isFinite(ms[F0 + t]);
+    if (all) {
+      for (let t = 0; t < T; t++) seconds[t] = ms[F0 + t] / 1000;
+      return { seconds, source: input.frameTimesSource ?? 'timestamps' };
+    }
+  }
+  if (input.fps > 0) {
+    for (let t = 0; t < T; t++) seconds[t] = t / input.fps;
+    return { seconds, source: 'rate' };
+  }
+  seconds.fill(NaN);
+  return { seconds, source: 'none' };
+}
+
+/**
+ * The export's pixel scale from the run's resolved footprint diameter: the optics' µm per
+ * pixel, or the assumed Miniscope V4's when the diameter came through it; null when the run set
+ * a pixel diameter without the optics (no scale was used).
+ */
+export function pixelScaleOf(
+  d: { source: 'px' | 'optics' | 'assumed:miniscope-v4'; um_per_px: number | null } | undefined,
+): ExportInput['umPerPixel'] {
+  if (!d || d.um_per_px === null) return null;
+  return {
+    value: d.um_per_px,
+    source: d.source === 'assumed:miniscope-v4' ? 'assumed:miniscope-v4' : 'optics',
+  };
 }
 
 /** One cell's row in `meta_json`. */
@@ -497,6 +558,7 @@ export async function writeCalaExport(
   }
   const seen = new Int32Array(n);
   for (let i = 0; i < n; i++) seen[i] = input.firstSeen(ids[i]) ?? -1;
+  const times = frameTimes(input, F0, T);
   const { snr, pass, flags } = qcColumns(ids, input.qc);
   const fovImages = projectionFor(result.projection, range);
   const gain =
@@ -505,7 +567,7 @@ export async function writeCalaExport(
       : null;
   const ranges = fovDisplayRanges(input.bitDepth ?? 8);
   const meta = {
-    format: 'cala-export',
+    format: CALA_EXPORT_FORMAT,
     format_version: EXPORT_FORMAT_VERSION,
     app: 'cala',
     app_version: input.version,
@@ -516,6 +578,16 @@ export async function writeCalaExport(
     fov_height: height,
     fov_width: width,
     sampling_rate_hz: input.fps > 0 ? input.fps : null,
+    frame_times: {
+      source: times.source,
+      unit: 's',
+      clock:
+        times.source === 'stream'
+          ? "the acquisition side's"
+          : 'the session (timeStamps.csv; frame 0 of the session when from the rate)',
+    },
+    um_per_pixel: input.umPerPixel?.value ?? null,
+    um_per_pixel_source: input.umPerPixel?.source ?? null,
     library_version: result.version,
     trace_units:
       'preprocessed grey levels (flicker removed, flattened, background floor subtracted)',
@@ -610,6 +682,8 @@ export async function writeCalaExport(
     'qc_pass.npy': npy(pass, [n]),
     'qc_flags.npy': npy(flags, [n]),
     'sampling_rate_hz.npy': npy(Float32Array.of(input.fps > 0 ? input.fps : 0), [1]),
+    'frame_times_s.npy': npy(times.seconds, [T]),
+    'um_per_pixel.npy': npy(Float64Array.of(input.umPerPixel?.value ?? NaN), [1]),
     'meta_json.npy': npy(metaBytes, [metaBytes.length]),
     ...historyEntries(input.history),
     ...(fovImages
@@ -668,12 +742,7 @@ async function addTraces(
 
 /** The cells a CaDecon export keeps: those that pass QC, or all when QC has not judged any. */
 export function cadeconCells(input: ExportInput, passOnly: boolean): number[] {
-  const n = input.result.ids.length;
-  const all = Array.from({ length: n }, (_, i) => i);
-  if (!passOnly) return all;
-  const { pass } = qcColumns(input.result.ids, input.qc);
-  const kept = all.filter((i) => pass[i] === 1);
-  return pass.some((p) => p >= 0) ? kept : all;
+  return qcPassRows(qcColumns(input.result.ids, input.qc).pass, passOnly).rows;
 }
 
 /**
@@ -759,30 +828,6 @@ export async function writeCaDeconExport(
     await zip.addFile('run_json.npy', npy(rec, [rec.length]));
   }
   await zip.finish();
-}
-
-/** A sink that collects everything in memory. */
-export function memorySink(): ByteSink & { toArrayBuffer(): ArrayBuffer; readonly size: number } {
-  const parts: Uint8Array[] = [];
-  let size = 0;
-  return {
-    write(chunk) {
-      parts.push(chunk);
-      size += chunk.length;
-    },
-    get size() {
-      return size;
-    },
-    toArrayBuffer() {
-      const out = new Uint8Array(size);
-      let at = 0;
-      for (const p of parts) {
-        out.set(p, at);
-        at += p.length;
-      }
-      return out.buffer;
-    },
-  };
 }
 
 /** The archive as one buffer (small runs, tests). */

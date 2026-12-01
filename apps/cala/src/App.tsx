@@ -77,7 +77,7 @@ import { ProjectView } from './components/ProjectView.tsx';
 import { createProjectStore, type ProjectOpen } from './lib/project-store.ts';
 import { createIdbDraftStore, createOpfsRunCopyStore } from './lib/browser-store.ts';
 import { SavedRuns } from './components/SavedRuns.tsx';
-import type { RunFile } from '@calab/project';
+import type { RunFile, StreamResult } from '@calab/project';
 import {
   createIndexedDbRecentStore,
   rememberProject,
@@ -101,12 +101,12 @@ import {
   type RunRecordSources,
 } from './lib/run-provenance.ts';
 import type { LibraryView } from './workers/slow-types.ts';
-import { DISCOVER_ONLY_EXPORT_NOTE, type ExportInput } from './lib/export.ts';
+import { DISCOVER_ONLY_EXPORT_NOTE, pixelScaleOf, type ExportInput } from './lib/export.ts';
 import type { ProjectResult } from './lib/project-index.ts';
 import { openResult, type LoadedResult } from './lib/result-file.ts';
 import { plannedSeedLink, prepareSeed, seedLink, type SeedRequest } from './lib/seed.ts';
 import type { SeedPickerSource } from './components/SeedPicker.tsx';
-import { CALA_APP, CALA_EXPORT_FILE } from './lib/run-file.ts';
+import { CALA_APP, CALA_EXPORT_FILE } from './lib/cala-app.ts';
 import { isRefusal, readConfigFile } from './lib/config-file.ts';
 import { ResultView, type ResultOrigin } from './components/ResultView.tsx';
 import { DonatePanel, MyDonationsEntry } from './components/DonatePanel.tsx';
@@ -245,13 +245,13 @@ const App: Component = () => {
       );
     if (!r) throw new Error(`The seed run ${from.run} has no result in this project.`);
     const file = await project.resultFile({ export_path: r.path });
-    return { result: await openResult(file, r.stream), artifact: CALA_EXPORT_FILE };
+    return { result: await openResult(file, r.stream ?? undefined), artifact: CALA_EXPORT_FILE };
   }
   /** The setup page's seed picker: the project's results, picked files, and a look at each. */
   const seedPicker: SeedPickerSource = {
     results: () =>
       [...(project.index()?.results ?? [])]
-        .filter((r) => r.app === CALA_APP)
+        .filter((r): r is StreamResult => r.app === CALA_APP && r.stream !== null)
         .sort((a, b) => (a.created < b.created ? 1 : -1))
         .map((r) => ({ run: r.run, stream: r.stream, cells: r.cells, created: r.created })),
     unlistedNote: () =>
@@ -1070,6 +1070,8 @@ const App: Component = () => {
         width: i.width,
         height: i.height,
         fps: runFps() ?? 0,
+        frameTimesMs: i.frameTimesMs,
+        umPerPixel: pixelScaleOf(pipeline.runParams()?.engine.cell_diameter),
         result: r,
         run: pipeline.record().snapshot(),
         flatField: pipeline.record().flatFieldApplied,

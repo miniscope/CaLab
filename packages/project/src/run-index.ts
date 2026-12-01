@@ -5,6 +5,7 @@
  * project file (`current`), not here.
  */
 import type {
+  CurrentPick,
   IndexFile,
   IndexResult,
   IndexRun,
@@ -12,7 +13,7 @@ import type {
   ProjectFile,
   RunFile,
 } from './generated/files';
-import { FORMATS, OLD_FILES, RUN_FILE, RUNS_DIR, oldFormatMessage } from './formats.ts';
+import { FORMATS, RUN_FILE, RUNS_DIR, VERSIONS } from './formats.ts';
 import { readRunFile } from './files.ts';
 
 /** A text file below the project folder; `path` is relative to it. */
@@ -39,7 +40,7 @@ const isoMs = (s: string | null | undefined): number => {
 export function emptyIndex(now: Date): IndexFile {
   return {
     format: FORMATS.index,
-    version: 1,
+    version: VERSIONS.index,
     built: now.toISOString(),
     streams: [],
     runs: [],
@@ -47,21 +48,16 @@ export function emptyIndex(now: Date): IndexFile {
   };
 }
 
-/** The run's plan kind, else read off its content: several inputs are a Joint run. */
-function kindOf(run: RunFile): IndexRun['kind'] {
-  if (run.run.plan) return run.run.plan.kind;
-  if (run.links.some((l) => l.role === 'library')) return 'apply';
-  return run.inputs.length > 1 ? 'joint' : 'separate';
-}
-
 /** A run file as an index entry. */
 export function indexRun(run: RunFile, folder: string): IndexRun {
   const byStream = new Map(run.results.map((r) => [r.stream, r]));
-  const refs = [...run.inputs.map((i) => i.stream), ...run.results.map((r) => r.stream)];
+  const refs = [...run.inputs.map((i) => i.stream), ...run.results.map((r) => r.stream)].filter(
+    (r): r is string => r !== null,
+  );
   return {
     id: run.run.id,
     app: run.run.app,
-    kind: kindOf(run),
+    kind: run.run.plan?.kind ?? null,
     status: run.run.status,
     folder,
     plan: run.run.plan ? { id: run.run.plan.id, step: run.run.plan.step } : null,
@@ -69,14 +65,20 @@ export function indexRun(run: RunFile, folder: string): IndexRun {
     created: run.run.created,
     updated: run.run.updated,
     stopped: run.run.stopped,
-    links: run.links.map((l) => ({ role: l.role, run: l.run, stream: l.stream })),
+    links: run.links.map((l) => ({
+      role: l.role,
+      run: l.run,
+      stream: l.stream,
+      ...(l.sessions ? { sessions: l.sessions } : {}),
+      ...(l.project !== undefined ? { project: l.project } : {}),
+    })),
     streams: [...new Set(refs)].map((stream) => {
       const r = byStream.get(stream);
       return {
         stream,
         status: r?.status ?? 'pending',
         ...(r?.note ? { note: r.note } : {}),
-        boundary: r?.boundary ?? null,
+        boundary: (r?.boundary as Record<string, unknown> | null | undefined) ?? null,
       };
     }),
     stages: run.stages.map((s) => ({ ...s })),
@@ -90,11 +92,14 @@ export function indexResults(run: RunFile, folder: string): IndexResult[] {
     .map((r) => ({
       run: run.run.id,
       app: run.run.app,
+      scope: r.scope,
       stream: r.stream,
+      sessions: [...r.sessions],
+      artifact: r.artifact,
       path: join(folder, r.path!),
       id_space: r.id_space,
-      cells: r.cells,
-      library_version: r.library_version,
+      cells: r.cells ?? null,
+      library_version: r.library_version ?? null,
       created: r.created ?? run.run.updated,
     }));
 }
@@ -121,19 +126,14 @@ export interface FoundRuns {
 }
 
 /**
- * The run files among the files of a project folder. A run file is read where it is
- * (`runs/<id>/calab-run.json`); a file of an older cala's format is reported, never read.
+ * The run files among the files of a project folder, read where they are
+ * (`runs/<id>/calab-run.json`). A run file that cannot be read is reported with the reason.
  */
 export function findRunFiles(files: readonly ProjectTextFile[]): FoundRuns {
   const runs: FoundRun[] = [];
   const refused: FoundRuns['refused'] = [];
   for (const f of files) {
-    const name = baseOf(f.path);
-    if (OLD_FILES.includes(name)) {
-      refused.push({ path: f.path, error: oldFormatMessage(f.path) });
-      continue;
-    }
-    if (name !== RUN_FILE) continue;
+    if (baseOf(f.path) !== RUN_FILE) continue;
     const r = readRunFile(f.text);
     if (!r.ok) refused.push({ path: f.path, error: r.error });
     else runs.push({ folder: dirOf(f.path), run: r.value });
@@ -185,34 +185,91 @@ export function runFolder(id: string): string {
   return `${RUNS_DIR}/${id}`;
 }
 
+/** What a result covers, as results, links and current picks name it. */
+export type ResultTarget = Pick<CurrentPick, 'scope' | 'stream' | 'sessions'>;
+
+/** The target of a stream result. */
+export function streamTarget(ref: string): ResultTarget {
+  return { scope: 'stream', stream: ref, sessions: [] };
+}
+
+/** Whether two targets are the same (session lists compare in order). */
+export function sameTarget(a: ResultTarget, b: ResultTarget): boolean {
+  return (
+    a.scope === b.scope &&
+    a.stream === b.stream &&
+    a.sessions.length === b.sessions.length &&
+    a.sessions.every((s, i) => s === b.sessions[i])
+  );
+}
+
 /** The refs a stream is known by: its own and those it had before a rename. */
 function refsOf(index: IndexFile, ref: string): Set<string> {
   const s = index.streams.find((x) => x.ref === ref);
   return new Set([ref, ...(s?.previous_refs ?? [])]);
 }
 
-/** Every result of `app` for a stream (under its ref or a previous one), newest first. */
-export function resultsOf(index: IndexFile, app: string, ref: string): IndexResult[] {
-  const refs = refsOf(index, ref);
+/** Whether `r` is a result for `target` (a stream result also under a previous ref of its stream). */
+function covers(index: IndexFile, r: ResultTarget, target: ResultTarget): boolean {
+  if (target.scope !== 'stream' || r.scope !== 'stream') return sameTarget(r, target);
+  return r.stream !== null && target.stream !== null && refsOf(index, target.stream).has(r.stream);
+}
+
+/** Every result of `app` for `target`, newest first. */
+export function resultsFor(index: IndexFile, app: string, target: ResultTarget): IndexResult[] {
   return index.results
-    .filter((r) => r.app === app && refs.has(r.stream))
+    .filter((r) => r.app === app && covers(index, r, target))
     .sort((a, b) => isoMs(b.created) - isoMs(a.created) || (a.run < b.run ? 1 : -1));
 }
 
 /**
- * The current result of `app` for a stream: the one the project's `current` picks by hand when
+ * The current result of `app` for `target`: the one the project's `current` picks by hand when
  * that run still has a result for it, else the app's newest. Each app has its own.
  */
+export function currentResultFor(
+  index: IndexFile,
+  current: ProjectFile['current'],
+  app: string,
+  target: ResultTarget,
+): IndexResult | null {
+  const all = resultsFor(index, app, target);
+  // A pick of exactly this target wins over one under a stream's previous ref.
+  const mine = current.filter((c) => c.app === app);
+  const picked = (
+    mine.find((c) => sameTarget(c, target)) ?? mine.find((c) => covers(index, c, target))
+  )?.run;
+  return all.find((r) => r.run === picked) ?? all[0] ?? null;
+}
+
+/** A result of one stream. */
+export type StreamResult = IndexResult & { scope: 'stream'; stream: string };
+
+/** Every result of `app` for a stream (under its ref or a previous one), newest first. */
+export function resultsOf(index: IndexFile, app: string, ref: string): StreamResult[] {
+  return resultsFor(index, app, streamTarget(ref)) as StreamResult[];
+}
+
+/** The current result of `app` for a stream (`currentResultFor` of a stream target). */
 export function currentResult(
   index: IndexFile,
   current: ProjectFile['current'],
   app: string,
   ref: string,
-): IndexResult | null {
-  const all = resultsOf(index, app, ref);
-  const refs = refsOf(index, ref);
-  const picked = [...refs].map((r) => current[app]?.[r]).find((id) => id !== undefined);
-  return all.find((r) => r.run === picked) ?? all[0] ?? null;
+): StreamResult | null {
+  return currentResultFor(index, current, app, streamTarget(ref)) as StreamResult | null;
+}
+
+/** `current` with run `run` picked for `app` and `target` (replacing that target's pick). */
+export function withCurrent(
+  current: ProjectFile['current'],
+  app: string,
+  target: ResultTarget,
+  run: string,
+): ProjectFile['current'] {
+  return [
+    ...current.filter((c) => !(c.app === app && sameTarget(c, target))),
+    { app, scope: target.scope, stream: target.stream, sessions: [...target.sessions], run },
+  ];
 }
 
 /** A group of streams whose current results share an id space. */
@@ -234,7 +291,7 @@ export function idSpaceGroups(
   const bySpace = new Map<string, string[]>();
   for (const s of index.streams) {
     const cur = currentResult(index, current, app, s.ref);
-    if (cur) bySpace.set(cur.id_space, [...(bySpace.get(cur.id_space) ?? []), s.ref]);
+    if (cur?.id_space) bySpace.set(cur.id_space, [...(bySpace.get(cur.id_space) ?? []), s.ref]);
   }
   const out = new Map<string, IdGroup>();
   let n = 0;

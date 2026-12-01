@@ -9,6 +9,7 @@
  * noise is damped before it can stick. Display only: the export's `fov_max` is built from every
  * frame at full resolution (`fov-projection.ts`).
  */
+import { MOTION_FLAGGED } from './motion-flags.ts';
 import type { PreviewImage } from './preview.ts';
 
 /** Accumulates the max over a run's Bg-removed previews. */
@@ -25,10 +26,13 @@ export class MaxSoFar {
   }
 
   /**
-   * Fold in the next preview. Non-finite pixels (no data in that frame) are skipped. A preview of
+   * Fold in the next preview, of a frame with these motion record flags (`motion-flags.ts`). A
+   * frame motion correction flagged is skipped: it would stay in the max for the rest of the run.
+   * A held frame is folded in. Non-finite pixels (no data in that frame) are skipped. A preview of
    * another size starts over.
    */
-  add(img: PreviewImage): void {
+  add(img: PreviewImage, motionFlags = 0): void {
+    if (motionFlags & MOTION_FLAGGED) return;
     if (img.width !== this.width || img.height !== this.height) {
       this.reset();
       this.width = img.width;

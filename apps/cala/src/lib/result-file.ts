@@ -1,23 +1,13 @@
 /**
- * Reading a saved cala export (`cala-export.npz`, see the header of
- * `export.ts`) back for the read-only result viewer (docs/projects.md,
- * "View results").
- *
- * The archive is opened lazily (`ZipArchive` in `@calab/io`: its directory
- * only, ZIP64-aware), so a file of any size opens without being read whole.
- * The small arrays are read and parsed; `traces.npy` is not: `readFrames`
- * reads a block of frames from it when asked. The matrix is stored Fortran
- * order (cells x frames), which is frame-major on disk, so a block of frames
- * is one contiguous byte range (C-order files, e.g. re-saved by NumPy, are
- * read whole once and transposed per block).
- *
- * Every format version opens: 1 to 8 lack the footprints' skirts (9), 1 to 4 lack the FOV images and the flat-field
- * map (5), 1 to 3 the signed traces (4), 1 the history and events (2), and 1
- * and 2 the stage list (3). What is
- * missing is listed in `missing` so the viewer can say "not in this export".
+ * A saved cala export (`cala-export.npz`) as the read-only result viewer shows it
+ * (docs/projects.md, "View results"): `openCalaExport` in `@calab/io` reads the file (format
+ * version 10 only; any other is refused with the reason), and this module turns its columns into
+ * the viewer's library, QC, stages, images and history. Parts a run legitimately leaves out (QC,
+ * the FOV images, the flat field, the history, the signed traces) are listed in `missing` so the
+ * viewer can say "not in this export".
  */
 import { parseBoundaryFlag, type BoundaryFlag } from './boundary-flags.ts';
-import { parseNpy, parseNpyHeader, ZipArchive, type ZipSource } from '@calab/io';
+import { openCalaExport, type CalaExport, type ZipSource } from '@calab/io';
 import type { HistoryExport } from '@calab/compute';
 import type { NumericTypedArray } from '@calab/core';
 import type { LibraryView } from '../workers/slow-types.ts';
@@ -71,18 +61,6 @@ export interface LoadedResult {
 
 const asF32 = (a: NumericTypedArray): Float32Array =>
   a instanceof Float32Array ? a : Float32Array.from(a);
-const asU32 = (a: NumericTypedArray): Uint32Array =>
-  a instanceof Uint32Array ? a : Uint32Array.from(a);
-
-async function readNpy(zip: ZipArchive, name: string) {
-  return parseNpy((await zip.read(`${name}.npy`)).slice().buffer);
-}
-
-async function readJson(zip: ZipArchive, name: string): Promise<unknown> {
-  const a = await readNpy(zip, name);
-  const bytes = new Uint8Array(a.data.buffer, a.data.byteOffset, a.data.byteLength);
-  return JSON.parse(new TextDecoder().decode(bytes));
-}
 
 const num = (v: unknown, fallback: number): number =>
   typeof v === 'number' && Number.isFinite(v) ? v : fallback;
@@ -192,117 +170,35 @@ export function qcFromColumns(
 }
 
 /** The history arrays (format 2+), or null when the export has none. */
-async function readHistory(
-  zip: ZipArchive,
-  meta: Record<string, unknown>,
-): Promise<LoadedResult['history']> {
-  const hm = meta.history as Record<string, unknown> | undefined;
+async function readHistory(x: CalaExport): Promise<LoadedResult['history']> {
+  const hm = x.meta.history as Record<string, unknown> | undefined;
   if (!hm || !Array.isArray(hm.levels)) return null;
   const levels: HistoryExport['levels'] = [];
   const bands: { k: number; data: Float32Array }[] = [];
   for (const l of hm.levels as { k: number; bin_s: number; t0_s: number; n: number }[]) {
-    if (!zip.has(`history_L${l.k}.npy`)) return null;
-    const data = asF32((await readNpy(zip, `history_L${l.k}`)).data);
+    if (!x.has(`history_L${l.k}`)) return null;
+    const data = asF32(await x.array(`history_L${l.k}`));
     levels.push({ k: l.k, binS: l.bin_s, t0: l.t0_s, n: l.n, data });
-    if (zip.has(`history_band_L${l.k}.npy`))
-      bands.push({ k: l.k, data: asF32((await readNpy(zip, `history_band_L${l.k}`)).data) });
+    if (x.has(`history_band_L${l.k}`))
+      bands.push({ k: l.k, data: asF32(await x.array(`history_band_L${l.k}`)) });
   }
-  const events = zip.has('run_events_json.npy')
-    ? ((await readJson(zip, 'run_events_json')) as RunEvent[])
-    : [];
+  const events = x.has('run_events_json') ? ((await x.json('run_events_json')) as RunEvent[]) : [];
   return { bins: { levels, bands: bands.length ? bands : null, meta: hm }, events };
 }
 
 /** A float32 [H, W] image of the export, or null when absent or the wrong size. */
-async function readImage(zip: ZipArchive, key: string, width: number, height: number) {
-  if (!zip.has(`${key}.npy`)) return null;
-  const a = await readNpy(zip, key);
-  if (a.data.length !== width * height) return null;
-  return asF32(a.data);
+async function readImage(x: CalaExport, key: string) {
+  if (!x.has(key)) return null;
+  const a = await x.array(key);
+  if (a.length !== x.width * x.height) return null;
+  return asF32(a);
 }
 
-/** The trace reader over `traces.npy` (Fortran order: ranges; C order: read once). */
-async function traceReader(
-  zip: ZipArchive,
-  cells: number,
-  frames: number,
-  name = 'traces.npy',
-): Promise<LoadedResult['readFrames']> {
-  if (!zip.has(name) || cells === 0)
-    return async (from, to) => new Float32Array((to - from) * cells);
-  const head = parseNpyHeader(await zip.readRange(name, 0, Math.min(zip.entry(name).size, 65536)));
-  if (head.dtype !== '<f4') throw new Error(`${name} is ${head.dtype}; float32 is expected.`);
-  if (head.shape.length !== 2 || head.shape[0] !== cells || head.shape[1] !== frames)
-    throw new Error(`${name} has shape (${head.shape.join(', ')}), not (${cells}, ${frames}).`);
-  const check = (from: number, to: number) => {
-    if (from < 0 || to > frames || to < from)
-      throw new RangeError(`Frames ${from}..${to} are not in the traces.`);
-  };
-  if (head.fortranOrder) {
-    return async (from, to) => {
-      check(from, to);
-      const bytes = await zip.readRange(
-        name,
-        head.dataOffset + from * cells * 4,
-        head.dataOffset + to * cells * 4,
-      );
-      return new Float32Array(bytes.slice().buffer);
-    };
-  }
-  // C order (cells x frames, row after row): read once, transpose per block.
-  let whole: Float32Array | null = null;
-  return async (from, to) => {
-    check(from, to);
-    if (!whole) {
-      const bytes = await zip.readRange(
-        name,
-        head.dataOffset,
-        head.dataOffset + cells * frames * 4,
-      );
-      whole = new Float32Array(bytes.slice().buffer);
-    }
-    const out = new Float32Array((to - from) * cells);
-    for (let f = from; f < to; f++)
-      for (let j = 0; j < cells; j++) out[(f - from) * cells + j] = whole[j * frames + f];
-    return out;
-  };
-}
-
-/**
- * The run file a saved export carries (`meta_json.run`, format 8 on), or null when it is an
- * older export. Throws with a readable message when the file is not a cala export.
- */
-export async function exportRunFile(src: ZipSource): Promise<Record<string, unknown> | null> {
-  let zip: ZipArchive;
-  try {
-    zip = await ZipArchive.open(src);
-  } catch {
-    throw new Error('This is not a cala export (not an .npz file).');
-  }
-  if (!zip.has('meta_json.npy')) throw new Error('This is not a cala export (no meta_json).');
-  const meta = (await readJson(zip, 'meta_json')) as Record<string, unknown>;
-  const run = meta.run;
-  return typeof run === 'object' && run !== null && !Array.isArray(run)
-    ? (run as Record<string, unknown>)
-    : null;
-}
-
-/** Open a saved export (any format version). Throws with a readable message when it is not one. */
+/** Open a saved export. Throws with a readable message when it is not a cala export of format 10. */
 export async function openResult(src: ZipSource, label = ''): Promise<LoadedResult> {
-  const zip = await ZipArchive.open(src);
-  for (const k of ['meta_json', 'cell_ids', 'fov_shape', 'footprint_starts'])
-    if (!zip.has(`${k}.npy`)) throw new Error(`This is not a cala export (no ${k}).`);
-  const meta = (await readJson(zip, 'meta_json')) as Record<string, unknown>;
-  const formatVersion = num(meta.format_version, 1);
-  const shape = (await readNpy(zip, 'fov_shape')).data;
-  const height = Number(shape[0]);
-  const width = Number(shape[1]);
-  const ids = asU32((await readNpy(zip, 'cell_ids')).data);
+  const x = await openCalaExport(src, label);
+  const { meta, ids, width, height, frames } = x;
   const n = ids.length;
-  const frames = num(meta.frames, 0);
-  const rate = zip.has('sampling_rate_hz.npy')
-    ? Number((await readNpy(zip, 'sampling_rate_hz')).data[0])
-    : num(meta.sampling_rate_hz, 0);
   const libraryVersion = num(meta.library_version, 0);
   const library: LibraryView = {
     version: libraryVersion,
@@ -310,55 +206,40 @@ export async function openResult(src: ZipSource, label = ''): Promise<LoadedResu
     width,
     height,
     ids,
-    centers: asF32((await readNpy(zip, 'centroids_yx')).data),
-    radii: asF32((await readNpy(zip, 'radii_px')).data),
-    starts: asU32((await readNpy(zip, 'footprint_starts')).data),
-    pixels: asU32((await readNpy(zip, 'footprint_pixels')).data),
-    values: asF32((await readNpy(zip, 'footprint_values')).data),
-    // Skirts (format 9); an older export has none (taken as "no skirt").
-    ...(zip.has('footprint_skirt_starts.npy')
-      ? {
-          skirt: {
-            starts: asU32((await readNpy(zip, 'footprint_skirt_starts')).data),
-            blocks: asU32((await readNpy(zip, 'footprint_skirt_blocks')).data),
-            values: asF32((await readNpy(zip, 'footprint_skirt_values')).data),
-            blockPx: Number((await readNpy(zip, 'footprint_skirt_block_px')).data[0]),
-          },
-        }
-      : {}),
+    centers: x.centroidsYx,
+    radii: x.radiiPx,
+    starts: x.footprints.starts,
+    pixels: x.footprints.pixels,
+    values: x.footprints.values,
+    ...(x.skirt ? { skirt: x.skirt } : {}),
   };
   const missing = new Set<ResultPart>();
 
   const firstSeen = new Map<number, number>();
-  if (zip.has('first_seen_frame.npy')) {
-    const seen = (await readNpy(zip, 'first_seen_frame')).data;
-    for (let i = 0; i < n; i++) if (seen[i] >= 0) firstSeen.set(ids[i], Number(seen[i]));
-  }
+  for (let i = 0; i < n; i++)
+    if (x.firstSeenFrame[i] >= 0) firstSeen.set(ids[i], x.firstSeenFrame[i]);
 
-  let qc: QcSnapshot | null = null;
-  if (zip.has('qc_pass.npy') && zip.has('qc_peak_snr.npy') && zip.has('qc_flags.npy')) {
-    qc = qcFromColumns(
-      ids,
-      (await readNpy(zip, 'qc_peak_snr')).data,
-      (await readNpy(zip, 'qc_pass')).data,
-      (await readNpy(zip, 'qc_flags')).data,
-      frames,
-      libraryVersion,
-    );
-  } else missing.add('qc');
+  const qc: QcSnapshot | null = qcFromColumns(
+    ids,
+    x.qc.peakSnr,
+    x.qc.pass,
+    x.qc.flags,
+    frames,
+    libraryVersion,
+  );
 
   const stages = stagesFromMeta(meta.stages);
   if (!Array.isArray(meta.stages)) missing.add('stages');
 
-  // FOV images (format 5): drawn with the range stored with them, else the fixed rule.
+  // The FOV images are drawn with the range stored with them, else the fixed rule.
   const fov = meta.fov_images as
     { images?: { key: string; domain?: string; display_range?: unknown }[] } | undefined;
   const rule = fovDisplayRanges(num(meta.bit_depth, 8));
   const images: ResultImage[] = [];
   for (const key of ['fov_mean', 'fov_max']) {
-    const data = await readImage(zip, key, width, height);
+    const data = await readImage(x, key);
     if (!data) continue;
-    const m = fov?.images?.find((x) => x.key === key);
+    const m = fov?.images?.find((i) => i.key === key);
     const fallback = key === 'fov_mean' ? rule.mean : rule.max;
     images.push({
       key,
@@ -372,7 +253,7 @@ export async function openResult(src: ZipSource, label = ''): Promise<LoadedResu
   if (images.length === 0) missing.add('fov');
 
   const ffMeta = meta.flat_field as Record<string, unknown> | undefined;
-  const gain = await readImage(zip, 'flat_field_gain', width, height);
+  const gain = await readImage(x, 'flat_field_gain');
   const flatField = gain
     ? {
         key: 'flat_field_gain',
@@ -389,17 +270,17 @@ export async function openResult(src: ZipSource, label = ''): Promise<LoadedResu
     : null;
   if (!flatField) missing.add('flatfield');
 
-  const history = await readHistory(zip, meta);
+  const history = await readHistory(x);
   if (!history) missing.add('history');
 
   return {
-    formatVersion,
+    formatVersion: x.formatVersion,
     meta,
-    label: typeof meta.recording === 'string' && meta.recording ? meta.recording : label,
+    label: x.label,
     width,
     height,
     frames,
-    fps: rate > 0 ? rate : 0,
+    fps: x.fps,
     ids,
     library,
     firstSeen,
@@ -409,9 +290,9 @@ export async function openResult(src: ZipSource, label = ''): Promise<LoadedResu
     flatField,
     history,
     missing,
-    readFrames: await traceReader(zip, n, frames),
-    readSignedFrames: zip.has('traces_signed.npy')
-      ? await traceReader(zip, n, frames, 'traces_signed.npy')
+    readFrames: (from, to) => x.readFrames(from, to),
+    readSignedFrames: x.traceKinds.includes('traces_signed')
+      ? (from, to) => x.readFrames(from, to, 'traces_signed')
       : null,
     boundary: parseBoundaryFlag((meta.session as Record<string, unknown> | undefined)?.boundary),
   };

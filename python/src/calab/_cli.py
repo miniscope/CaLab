@@ -5,6 +5,7 @@ Usage:
     calab deconvolve <file.npy> --params params.json -o output.npy
     calab convert <file> --format caiman --fs 30.0 -o output
     calab info <file>
+    calab cabana place <project> <session> [--params file.json]
 """
 
 from __future__ import annotations
@@ -213,6 +214,34 @@ def cmd_info(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def cmd_cabana_place(args: argparse.Namespace) -> None:
+    """Place cells of one session of a project, headless."""
+    from . import cabana
+    from .project import Project
+
+    params: dict = {}
+    if args.params:
+        with open(args.params) as f:
+            params = json.load(f)
+    if args.seed is not None:
+        params.setdefault("null", {})["seed"] = args.seed
+    if args.shuffles is not None:
+        params.setdefault("null", {})["n_shuffles"] = args.shuffles
+    project = Project.open(args.project)
+    session = cabana.load_session(
+        project, args.session, activity=args.activity, stream=args.stream, behavior=args.behavior
+    )
+    run = cabana.analyze_session(session, params)
+    rec = run.record
+    print(
+        f"{rec['place_cells']} place cells of {rec['cells']} "
+        f"(activity {rec['activity_source']}, seed {rec['seed']}, "
+        f"{rec['n_shuffles']} shuffles, plan hash {rec['plan_hash']})"
+    )
+    if not args.no_write:
+        print(f"Wrote {cabana.write_results(project, run)}")
+
+
 def main() -> None:
     """CLI entry point."""
     parser = argparse.ArgumentParser(
@@ -262,6 +291,21 @@ def main() -> None:
     p_info = subparsers.add_parser("info", help="Show file info")
     p_info.add_argument("file", help="Input file (.npy or .json)")
     p_info.set_defaults(func=cmd_info)
+
+    # cabana
+    p_cabana = subparsers.add_parser("cabana", help="CaBaNA analyses, headless")
+    cabana_sub = p_cabana.add_subparsers(dest="analysis", required=True)
+    p_place = cabana_sub.add_parser("place", help="Place cells of one session of a project")
+    p_place.add_argument("project", help="Data folder (holding calab-project/) or project folder")
+    p_place.add_argument("session", help="Session id ('.' for the data root)")
+    p_place.add_argument("--params", "-p", default=None, help="CabanaParams JSON (partial)")
+    p_place.add_argument("--seed", type=int, default=None, help="Seed of the null plan")
+    p_place.add_argument("--shuffles", type=int, default=None, help="Shuffles per test")
+    p_place.add_argument("--activity", choices=["auto", "cadecon", "cala"], default="auto")
+    p_place.add_argument("--stream", default=None, help="Miniscope stream ref, if several")
+    p_place.add_argument("--behavior", default=None, help="calab-behavior file to use")
+    p_place.add_argument("--no-write", action="store_true", help="Do not write a run")
+    p_place.set_defaults(func=cmd_cabana_place)
 
     args = parser.parse_args()
     args.func(args)
