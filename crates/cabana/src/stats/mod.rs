@@ -4,5 +4,5 @@
 pub mod correction;
 pub mod pvalue;
 
-pub use correction::{benjamini_hochberg, bonferroni, min_p, ShapeError};
+pub use correction::{benjamini_hochberg, bonferroni};
 pub use pvalue::{p_value, NullCounts, Tail};

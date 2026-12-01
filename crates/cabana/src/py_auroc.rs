@@ -362,6 +362,12 @@ fn simulate_state_session(
     })))
 }
 
+/// The analysis id the auROC null plans are keyed with ([`AUROC_ANALYSIS_ID`]).
+#[pyfunction]
+fn auroc_analysis_id() -> u32 {
+    AUROC_ANALYSIS_ID
+}
+
 /// Adds the auROC calls to `calab._native._cabana`.
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<BehaviorStates>()?;
@@ -371,6 +377,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(states_from_labels, m)?)?;
     m.add_function(wrap_pyfunction!(auroc_cells, m)?)?;
     m.add_function(wrap_pyfunction!(simulate_state_session, m)?)?;
-    m.add("AUROC_ANALYSIS_ID", AUROC_ANALYSIS_ID)?;
+    m.add_function(wrap_pyfunction!(auroc_analysis_id, m)?)?;
     Ok(())
 }

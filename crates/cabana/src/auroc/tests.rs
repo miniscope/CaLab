@@ -442,14 +442,12 @@ fn every_correction_runs() {
         Correction::None,
         Correction::BenjaminiHochberg,
         Correction::Bonferroni,
-        Correction::MinP,
     ] {
         p.inference.correction = c;
         out.push(go(&s, &[Comparison::VsRest(1)], &p).comparisons.remove(0));
     }
-    assert_eq!(out[0].p, out[3].p);
+    assert_eq!(out[0].p, out[2].p);
     for c in 0..10 {
         assert!(out[1].p_adj[c] >= out[0].p_adj[c]);
-        assert!(out[3].p_adj[c] <= out[2].p_adj[c] + 1e-12);
     }
 }

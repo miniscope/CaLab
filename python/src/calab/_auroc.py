@@ -19,7 +19,7 @@ from numpy.typing import NDArray
 from ._ext import _cabana
 
 #: The analysis id that keys the auROC null plans; the browser app keys its runs with the same id.
-AUROC_ANALYSIS_ID: int = _cabana.AUROC_ANALYSIS_ID
+AUROC_ANALYSIS_ID: int = _cabana.auroc_analysis_id()
 
 F64 = NDArray[np.float64]
 

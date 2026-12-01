@@ -39,9 +39,7 @@ use crate::nullplan::{circular_shift_plan, CircularSpec, PlanError};
 use crate::params::{CabanaParams, Correction};
 use crate::rebin::{bin_states, frames_per_bin, mean_bins, sum_bins, RebinError};
 use crate::rng::{stream, StreamKind};
-use crate::shuffle::{
-    run, Cancelled, Control, PlanSlice, Progress, RunOptions, ShiftStatistic, ShuffleRun,
-};
+use crate::shuffle::{run, Cancelled, Control, PlanSlice, Progress, RunOptions, ShiftStatistic};
 use crate::states::{groups, Comparison, States, StatesError};
 use crate::stats::{benjamini_hochberg, bonferroni, Tail};
 
@@ -285,23 +283,13 @@ fn check(input: &AurocInput<'_>) -> Result<usize, AurocError> {
     Ok(n)
 }
 
-/// `p` corrected across cells by `correction`; min-p reads the kept null of
-/// statistic `stat` of `shuffled`.
-fn correct(
-    correction: Correction,
-    p: &[f64],
-    shuffled: &ShuffleRun,
-    stat: usize,
-    tail: Tail,
-) -> Result<Vec<f64>, AurocError> {
-    Ok(match correction {
+/// `p` corrected across cells by `correction`.
+fn correct(correction: Correction, p: &[f64]) -> Vec<f64> {
+    match correction {
         Correction::None => p.to_vec(),
         Correction::Bonferroni => bonferroni(p),
         Correction::BenjaminiHochberg => benjamini_hochberg(p),
-        Correction::MinP => shuffled
-            .min_p_adjusted(stat, tail)
-            .ok_or_else(|| AurocError::Input("min-p needs the kept null".into()))?,
-    })
+    }
 }
 
 /// The speed band of every sample: `0` for an unknown speed, `1 + ⌊v / w⌋`
@@ -392,10 +380,7 @@ pub fn analyze(
     let st = stream(params.null.seed, analysis, StreamKind::ShiftPlan);
     let tail: Tail = a.tail.into();
     let correction = params.inference.correction;
-    let options = RunOptions {
-        batch: 50,
-        keep_null: correction == Correction::MinP,
-    };
+    let options = RunOptions { batch: 50 };
     let spec = CircularSpec {
         n_frames: ns as u32,
         min_shift,
@@ -420,7 +405,7 @@ pub fn analyze(
     for j in 0..comparisons.len() {
         let auroc = r.observed_of(j);
         let p = r.p_values(j, tail);
-        let p_adj = correct(correction, &p, &r, j, tail)?;
+        let p_adj = correct(correction, &p);
         let selective = auroc
             .iter()
             .zip(&p_adj)
