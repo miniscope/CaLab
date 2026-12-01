@@ -21,5 +21,9 @@ report. Modelled on `tools/cala-eval`.
   splits the false-positive rate into untuned cells and cells that follow speed only (the null of the
   speed-confounded arms) and reports the speed confound (KS distance between the groups' speeds).
 
+- `shift_orbit.py`, `shift_calibrated.py` (need numpy) and `summarize_shift.py`: the smallest shift of
+  the circular-shift null, its false-positive excess and a calibrated p-value, behind
+  `results/2026-12-01-shift-null-bursts.md`.
+
 Results notes go in `results/`, one per question, named by date, stating the primary metric before
 the numbers.
