@@ -109,11 +109,6 @@
   text-overflow: ellipsis;
 }
 
-/* Chart, facts and one control row: the room is kept before the first status arrives. */
-.cala-step__body {
-  min-height: 86px;
-}
-
 .cala-step__body .cala-run__footer {
   min-height: 26px;
   flex-wrap: nowrap;
@@ -128,9 +123,18 @@
   color: var(--text-secondary);
 }
 
-/* The inspected time: violet (UI state), click to return to now. */
+/* A held speed in the step's note: amber, with the warning icon. */
+.cala-step__note--warn {
+  color: var(--status-warning);
+}
+
+.cala-step__note--warn .icon {
+  color: var(--status-warning-mark);
+  vertical-align: -0.15em;
+}
+
+/* The inspected time, in the time strip's header: violet (UI state), click to return to now. */
 .cala-inspected {
-  margin-left: auto;
   padding: 1px 8px;
   border: 1px solid var(--accent);
   border-radius: 999px;
@@ -153,9 +157,11 @@
 
 .cala-tstrip__head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+  /* The chip's height, so the header keeps one height with or without a pinned time. */
+  min-height: 22px;
 }
 
 .cala-tstrip__title {
@@ -166,8 +172,8 @@
 }
 
 .cala-tstrip__aside {
-  font-size: var(--font-size-sm);
-  color: var(--ink-2);
+  font-size: 0.75rem;
+  color: var(--ink-3);
 }
 
 .cala-tstrip__body {
@@ -299,7 +305,7 @@
 
 .cala-stepline {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2);
   min-height: 24px;
   padding: 0 var(--space-2);
@@ -343,11 +349,13 @@
   color: var(--status-critical);
 }
 
+/* Inline facts: a long note wraps as running text under the line's first row. */
 .cala-stepline__facts {
-  display: flex;
-  flex-wrap: wrap;
   min-width: 0;
-  gap: 0 var(--space-1);
+}
+
+.cala-stepline__fact {
+  margin-right: var(--space-1);
 }
 
 .cala-stepline__fact + .cala-stepline__fact::before {
@@ -355,12 +363,32 @@
   color: var(--ink-3);
 }
 
-/* Discover's rows have no chart: no room is kept for one. */
-.cala-step__body.cala-step__rows--discover {
-  min-height: 0;
-}
-
 /* A note that may wrap (the Final settle's footer) keeps wrapping. */
 .cala-step__note.cala-wrap {
   white-space: normal;
+}
+
+/* A control at a step line's end (Extract's button). */
+.cala-stepline__action {
+  flex: none;
+  margin-left: auto;
+}
+
+/* Extract's block: its line or panel, then its status and the hints, under the name. */
+.cala-run__extract {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cala-run__sub {
+  margin: 0;
+  padding-left: calc(2 * var(--space-2) + 14px);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+/* While Extract's panel is open its status lines sit under the panel, not indented. */
+.cala-step + .cala-run__sub {
+  padding-left: var(--space-2);
 }

@@ -940,7 +940,7 @@ while (!stop) {
   ) {
     settleStopped = true;
     L(`STOP_SETTLE ${r.t.toFixed(1)}s ${JSON.stringify(r.st.lb.settle ?? null)}`);
-    await page.click('[data-testid=lookback-stop-settling]');
+    await page.click('[data-testid=strip-settle-stop]');
   }
   if (r.rendererFoot > 6000 || r.rendererRss > 6000) stop = 'cap';
   const key = `${r.st?.pst}|${r.st?.extract}`;
