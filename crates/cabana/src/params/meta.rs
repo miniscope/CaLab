@@ -7,7 +7,9 @@ use serde_json::{json, Value};
 use super::{CabanaParams, PARAMS_VERSION};
 
 /// Values of `x-unit`.
-pub const UNITS: &[&str] = &["s", "frames", "count", "ratio", "r", "none"];
+pub const UNITS: &[&str] = &[
+    "s", "frames", "count", "ratio", "r", "none", "cm", "cm/s", "cm/px", "px", "deg",
+];
 
 /// Values of `x-level`: `main` (the setup page), `advanced` (its Advanced
 /// section), `internal` (config files and debug only).

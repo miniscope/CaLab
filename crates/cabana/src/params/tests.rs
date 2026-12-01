@@ -6,15 +6,41 @@ use serde_json::Value;
 use super::meta::{params_schema, LEVELS, REQUIRED, SCHEMA_PATH, UNITS};
 use super::{CabanaParams, MAX_SEED, PARAMS_VERSION};
 
+/// True when `field` refers to a block of fields (an enum refers to a def too).
+fn is_block(schema: &Value, field: &Value) -> bool {
+    field["$ref"].as_str().is_some_and(|r| {
+        schema["$defs"][r.trim_start_matches("#/$defs/")]["properties"].is_object()
+    })
+}
+
 /// Every leaf field of every block, as (block name, field name, field schema).
 fn leaves(schema: &Value) -> Vec<(String, String, Value)> {
     let defs = schema["$defs"].as_object().cloned().unwrap_or_default();
     let mut out = Vec::new();
     for (block, def) in &defs {
         for (name, field) in def["properties"].as_object().into_iter().flatten() {
-            out.push((block.clone(), name.clone(), field.clone()));
+            if !is_block(schema, field) {
+                out.push((block.clone(), name.clone(), field.clone()));
+            }
         }
     }
+    out
+}
+
+/// The JSON pointer of each block (`$defs` name) inside a params object.
+fn block_paths(schema: &Value) -> Vec<(String, String)> {
+    fn walk(schema: &Value, node: &Value, path: &str, out: &mut Vec<(String, String)>) {
+        for (name, field) in node["properties"].as_object().into_iter().flatten() {
+            if let (true, Some(r)) = (is_block(schema, field), field["$ref"].as_str()) {
+                let def = r.trim_start_matches("#/$defs/");
+                let p = format!("{path}/{name}");
+                out.push((def.to_string(), p.clone()));
+                walk(schema, &schema["$defs"][def], &p, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(schema, schema, "", &mut out);
     out
 }
 
@@ -53,13 +79,17 @@ fn every_field_states_its_keywords() {
 fn schema_defaults_are_the_rust_defaults() {
     let schema = params_schema();
     let defaults = serde_json::to_value(CabanaParams::default()).unwrap();
+    let paths = block_paths(&schema);
     for (block, name, f) in leaves(&schema) {
-        let key = match block.as_str() {
-            "Null" => "null",
-            "Inference" => "inference",
-            other => panic!("unexpected block {other}"),
-        };
-        assert_eq!(f["default"], defaults[key][&name], "{block}.{name}");
+        let (_, path) = paths
+            .iter()
+            .find(|(def, _)| *def == block)
+            .unwrap_or_else(|| panic!("block {block} is not reachable from the root"));
+        assert_eq!(
+            f["default"],
+            defaults.pointer(path).unwrap()[&name],
+            "{block}.{name}"
+        );
     }
     assert_eq!(schema["x-params-version"], PARAMS_VERSION);
 }

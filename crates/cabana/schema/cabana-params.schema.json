@@ -18,6 +18,41 @@
       "default": {
         "alpha": 0.05
       }
+    },
+    "preprocess": {
+      "$ref": "#/$defs/Preprocess",
+      "title": "Behaviour preprocessing",
+      "description": "How behaviour becomes position, speed, bins and masks on the neural clock.",
+      "default": {
+        "clock": {
+          "offset_s": 0.0,
+          "scale": 1.0
+        },
+        "tracking": {
+          "max_gap_s": 0.5,
+          "smoothing": "median",
+          "smoothing_window_s": 0.25
+        },
+        "arena": {
+          "cm_per_px": null,
+          "origin_x": 0.0,
+          "origin_y": 0.0,
+          "flip_y": false,
+          "rotation_deg": 0.0,
+          "offset_x_cm": 0.0,
+          "offset_y_cm": 0.0,
+          "width_cm": null,
+          "height_cm": null
+        },
+        "speed": {
+          "window_s": 0.25,
+          "min_cm_s": 2.0,
+          "max_cm_s": null
+        },
+        "grid": {
+          "bin_cm": 3.0
+        }
+      }
     }
   },
   "title": "CaBaNA parameters",
@@ -78,6 +113,292 @@
         }
       },
       "description": "How p-values are read."
+    },
+    "Preprocess": {
+      "type": "object",
+      "properties": {
+        "clock": {
+          "$ref": "#/$defs/ClockParams",
+          "title": "Clock",
+          "description": "How the behaviour camera's clock maps to the neural clock.",
+          "default": {
+            "offset_s": 0.0,
+            "scale": 1.0
+          }
+        },
+        "tracking": {
+          "$ref": "#/$defs/Tracking",
+          "title": "Tracking",
+          "description": "How lost tracking is bridged and positions are smoothed.",
+          "default": {
+            "max_gap_s": 0.5,
+            "smoothing": "median",
+            "smoothing_window_s": 0.25
+          }
+        },
+        "arena": {
+          "$ref": "#/$defs/Arena",
+          "title": "Arena",
+          "description": "How positions become centimetres in the arena frame.",
+          "default": {
+            "cm_per_px": null,
+            "origin_x": 0.0,
+            "origin_y": 0.0,
+            "flip_y": false,
+            "rotation_deg": 0.0,
+            "offset_x_cm": 0.0,
+            "offset_y_cm": 0.0,
+            "width_cm": null,
+            "height_cm": null
+          }
+        },
+        "speed": {
+          "$ref": "#/$defs/Speed",
+          "title": "Speed",
+          "description": "How speed is measured and which frames count as moving.",
+          "default": {
+            "window_s": 0.25,
+            "min_cm_s": 2.0,
+            "max_cm_s": null
+          }
+        },
+        "grid": {
+          "$ref": "#/$defs/Grid",
+          "title": "Grid",
+          "description": "The grid of position bins.",
+          "default": {
+            "bin_cm": 3.0
+          }
+        }
+      },
+      "title": "Behaviour preprocessing",
+      "description": "All behaviour preprocessing parameters."
+    },
+    "ClockParams": {
+      "type": "object",
+      "properties": {
+        "offset_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Clock offset",
+          "description": "The camera time that is neural time zero: neural time is `scale × (camera time − offset)`.",
+          "default": 0.0,
+          "x-unit": "s",
+          "x-level": "advanced"
+        },
+        "scale": {
+          "type": "number",
+          "format": "double",
+          "title": "Clock scale",
+          "description": "Neural seconds per camera second: 1 when the clocks run at the same speed, `1.0004` when the camera clock runs 0.04 % slow.",
+          "minimum": 0.5,
+          "maximum": 2.0,
+          "default": 1.0,
+          "x-unit": "ratio",
+          "x-level": "advanced"
+        }
+      },
+      "description": "How the behaviour camera's clock maps to the neural clock."
+    },
+    "Tracking": {
+      "type": "object",
+      "properties": {
+        "max_gap_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Longest gap bridged",
+          "description": "The longest stretch of missing position that is bridged by a straight line, measured in time between the last and the next tracked sample. A longer stretch, a dropped-camera-frame gap included, stays missing.",
+          "minimum": 0.0,
+          "default": 0.5,
+          "x-unit": "s",
+          "x-level": "main"
+        },
+        "smoothing": {
+          "$ref": "#/$defs/Smoothing",
+          "title": "Smoothing",
+          "description": "How positions are smoothed after gaps are bridged.",
+          "default": "median",
+          "x-unit": "none",
+          "x-level": "main"
+        },
+        "smoothing_window_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Smoothing window",
+          "description": "The width of the smoothing window. It becomes an odd number of neural frames, at least one; one frame leaves the positions unchanged.",
+          "minimum": 0.0,
+          "default": 0.25,
+          "x-unit": "s",
+          "x-level": "main"
+        }
+      },
+      "description": "How lost tracking is bridged and positions are smoothed."
+    },
+    "Smoothing": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "none",
+          "title": "None",
+          "description": "Positions are used as tracked."
+        },
+        {
+          "type": "string",
+          "const": "median",
+          "title": "Median",
+          "description": "Running median over the window: it removes isolated tracking jumps."
+        },
+        {
+          "type": "string",
+          "const": "gaussian",
+          "title": "Gaussian",
+          "description": "Gaussian weights over the window; the window is four standard deviations wide."
+        }
+      ],
+      "description": "How a position series is smoothed."
+    },
+    "Arena": {
+      "type": "object",
+      "properties": {
+        "cm_per_px": {
+          "type": ["number", "null"],
+          "format": "double",
+          "title": "Scale",
+          "description": "Centimetres per pixel, for positions in pixels. There is no default scale: positions in pixels without one are an error. Positions already in cm ignore it.",
+          "minimum": 0.0,
+          "default": null,
+          "x-unit": "cm/px",
+          "x-level": "main"
+        },
+        "origin_x": {
+          "type": "number",
+          "format": "double",
+          "title": "Origin x",
+          "description": "The file coordinate of the arena origin, `x`.",
+          "default": 0.0,
+          "x-unit": "px",
+          "x-level": "main"
+        },
+        "origin_y": {
+          "type": "number",
+          "format": "double",
+          "title": "Origin y",
+          "description": "The file coordinate of the arena origin, `y`.",
+          "default": 0.0,
+          "x-unit": "px",
+          "x-level": "main"
+        },
+        "flip_y": {
+          "type": "boolean",
+          "title": "Flip y",
+          "description": "Image rows grow downward, arena `y` upward: set this for positions tracked on an image, so that `y` is measured upward from the origin.",
+          "default": false,
+          "x-unit": "none",
+          "x-level": "main"
+        },
+        "rotation_deg": {
+          "type": "number",
+          "format": "double",
+          "title": "Rotation",
+          "description": "Counterclockwise rotation of the arena frame.",
+          "minimum": -360.0,
+          "maximum": 360.0,
+          "default": 0.0,
+          "x-unit": "deg",
+          "x-level": "advanced"
+        },
+        "offset_x_cm": {
+          "type": "number",
+          "format": "double",
+          "title": "Offset x",
+          "description": "Added to `x` after the rotation.",
+          "default": 0.0,
+          "x-unit": "cm",
+          "x-level": "advanced"
+        },
+        "offset_y_cm": {
+          "type": "number",
+          "format": "double",
+          "title": "Offset y",
+          "description": "Added to `y` after the rotation.",
+          "default": 0.0,
+          "x-unit": "cm",
+          "x-level": "advanced"
+        },
+        "width_cm": {
+          "type": ["number", "null"],
+          "format": "double",
+          "title": "Arena width",
+          "description": "The arena's extent along `x`, from 0. Unset: the range of the tracked positions.",
+          "minimum": 0.0,
+          "default": null,
+          "x-unit": "cm",
+          "x-level": "main"
+        },
+        "height_cm": {
+          "type": ["number", "null"],
+          "format": "double",
+          "title": "Arena height",
+          "description": "The arena's extent along `y`, from 0. Unset: the range of the tracked positions.",
+          "minimum": 0.0,
+          "default": null,
+          "x-unit": "cm",
+          "x-level": "main"
+        }
+      },
+      "description": "How positions become centimetres in the arena frame.  A position `(x, y)` in the file's units maps to arena centimetres by: subtract the origin, flip `y` if asked, multiply by the scale, rotate counterclockwise by the rotation, add the offset."
+    },
+    "Speed": {
+      "type": "object",
+      "properties": {
+        "window_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Speed window",
+          "description": "The span of the position difference that gives the speed. It becomes a whole number of neural frames, at least one.",
+          "minimum": 0.0,
+          "default": 0.25,
+          "x-unit": "s",
+          "x-level": "main"
+        },
+        "min_cm_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Slowest speed",
+          "description": "Frames slower than this are not moving. 0 keeps every frame with a speed.",
+          "minimum": 0.0,
+          "default": 2.0,
+          "x-unit": "cm/s",
+          "x-level": "main"
+        },
+        "max_cm_s": {
+          "type": ["number", "null"],
+          "format": "double",
+          "title": "Fastest speed",
+          "description": "Frames faster than this are not moving (tracking jumps). Unset: no ceiling.",
+          "minimum": 0.0,
+          "default": null,
+          "x-unit": "cm/s",
+          "x-level": "advanced"
+        }
+      },
+      "description": "How speed is measured and which frames count as moving."
+    },
+    "Grid": {
+      "type": "object",
+      "properties": {
+        "bin_cm": {
+          "type": "number",
+          "format": "double",
+          "title": "Bin size",
+          "description": "The side of a square bin. The last bin along an axis absorbs the remainder of the arena's extent.",
+          "minimum": 0.001,
+          "default": 3.0,
+          "x-unit": "cm",
+          "x-level": "main"
+        }
+      },
+      "description": "The grid of position bins."
     }
   },
   "x-params-version": 1

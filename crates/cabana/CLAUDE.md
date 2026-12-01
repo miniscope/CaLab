@@ -6,16 +6,19 @@ WASM for `apps/cabana`. Repo-wide rules (comment policy, PRs) are in `/CLAUDE.md
 
 ## Layout (`src/`)
 
-| Module     | Role                                                                                      |
-| ---------- | ----------------------------------------------------------------------------------------- |
-| `rng`      | `StreamKind` and `stream(seed, analysis, kind)` over `calab_numerics::rng`; `RNG_VERSION` |
-| `nullplan` | null plans (integer arrays): `circular` shifts, `plan_hash`                               |
-| `stats`    | `pvalue` (null counts to p-values), `correction` (Bonferroni, BH, min-p)                  |
-| `params`   | `CabanaParams` and its JSON Schema (`schema/cabana-params.schema.json`)                   |
+| Module       | Role                                                                                                                                            |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rng`        | `StreamKind` and `stream(seed, analysis, kind)` over `calab_numerics::rng`; `RNG_VERSION`                                                       |
+| `nullplan`   | null plans (integer arrays): `circular` shifts, `plan_hash`                                                                                     |
+| `stats`      | `pvalue` (null counts to p-values), `correction` (Bonferroni, BH, min-p)                                                                        |
+| `params`     | `CabanaParams` and its JSON Schema (`schema/cabana-params.schema.json`)                                                                         |
+| `preprocess` | behaviour onto the neural frame clock: clock, resample, gaps, smoothing, speed, arena, grid, masks; `detmath` (`exp`, `sin`/`cos` without libm) |
 
-Bindings: `js.rs` (WASM, `jsbindings`, default) and `py_api.rs` (`pybindings`, a version-only stub
+Bindings: `js.rs` and `js_preprocess.rs` (WASM, `jsbindings`, default) and `py_api.rs` (`pybindings`, a version-only stub
 until one wheel holds both crates). Tests: unit tests beside the code, `tests/parity.rs` and
-`tests/wasm-parity.mjs` for the native-vs-WASM harness.
+`tests/wasm-parity.mjs` for the native-vs-WASM harness (preprocessing has its own case set:
+`tests/fixtures/preprocess.json`, `tests/preprocess_parity.rs`, `tests/wasm-preprocess-parity.mjs`;
+`cargo run --example preprocess_fixture` rewrites its outputs).
 
 ## Features and CI
 
@@ -38,6 +41,9 @@ until one wheel holds both crates). Tests: unit tests beside the code, `tests/pa
 - Float results that feed a comparison (observed value against null values) must come from the same
   kernel in the same summation order, so ties are exact on every target.
 - No `rand`, no clock, no thread-count-dependent reduction in the core.
+- `exp`, `sin`, `cos`, `hypot` and `atan2` differ in the last bit between the system library and wasm32.
+  Code whose results are compared across targets uses `preprocess::detmath` or field operations and
+  `sqrt` only.
 
 ## WASM bindings
 
