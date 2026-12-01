@@ -438,7 +438,6 @@ the flag of the result's session.
   defaults.
 - A live stream's results folder cannot be picked before it starts: its run is
   always a zip.
-- Saved library files, **Apply**, extending a Joint run from its library, the
-  **Library** column.
+- Extending a Joint run from its library, the **Library** column.
 - Cross-session cell matching (`identity/`).
 - Opening a single `.npz` export outside a project.
