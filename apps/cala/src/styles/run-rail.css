@@ -1,0 +1,242 @@
+/* The run rail: RunRail.tsx and the export on it. Loaded after layout.css, before delight.css. */
+
+/* ---- Run rail: the stage track, its line, and the live figures, always in view ---- */
+.cala-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--panel-radius);
+  background: var(--surface);
+  font-size: var(--font-size-sm);
+  color: var(--ink-1);
+}
+
+.cala-rail__sessions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cala-rail__session-label {
+  flex: none;
+  color: var(--ink-2);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.cala-rail__ribbon.stage-track {
+  flex: 1;
+  height: 14px;
+  font-size: var(--font-size-xs);
+}
+
+.cala-rail__ribbon .stage-track__label {
+  padding: 0 var(--space-1);
+}
+
+.cala-rail__line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 22px;
+}
+
+.cala-rail__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+
+.cala-rail__controls {
+  flex: none;
+  display: flex;
+  gap: var(--space-1);
+}
+
+.cala-rail__controls .cala-icon-btn {
+  margin-left: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Four figures in one row, each a name, a number and its mark on a fixed range. */
+.cala-rail__figs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-2);
+}
+
+.cala-fig {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 var(--space-2);
+  container-type: inline-size;
+}
+
+/* A narrow figure drops its sub-label (the tooltip keeps it) rather than truncate it. */
+@container (max-width: 120px) {
+  .cala-fig__sub {
+    display: none;
+  }
+}
+
+.cala-fig:first-child {
+  padding-left: 0;
+}
+
+.cala-fig + .cala-fig {
+  border-left: 1px solid var(--line);
+}
+
+/* A phone-wide rail puts the four figures in two rows of two. */
+@container rail (max-width: 400px) {
+  .cala-rail__figs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: var(--space-2);
+  }
+
+  .cala-fig:nth-child(odd) {
+    padding-left: 0;
+    border-left: none;
+  }
+}
+
+.cala-fig__name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+
+.cala-fig__sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-3);
+  font-size: var(--font-size-xs);
+}
+
+.cala-fig__value {
+  font-size: var(--font-size-figure);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.cala-fig__value .unit {
+  font-size: var(--font-size-sm);
+}
+
+.cala-fig__dash {
+  color: var(--ink-3);
+}
+
+.cala-fig__mark {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 22px;
+}
+
+.cala-fig__mark .meter {
+  flex: 1;
+  min-width: 0;
+}
+
+.cala-fig__spark {
+  position: relative;
+  display: block;
+}
+
+/* The Cells sparkline's range, printed at the right of the name because its end steps
+   (1, 2, 5 x 10^k). */
+.cala-fig__axis {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: var(--font-size-xs);
+  line-height: 1;
+}
+
+/* Convergence: a dot in the stage hue while cells change; the ok check once converged. */
+.cala-fig__status {
+  display: inline-flex;
+  align-items: center;
+}
+
+.cala-fig__status i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mark-neutral);
+}
+
+.cala-fig__status--discovering i,
+.cala-fig__status--settling i {
+  background: var(--stage-discover);
+}
+
+.cala-fig__status--converged {
+  color: var(--status-ok);
+}
+
+.cala-fig__warn {
+  display: inline-flex;
+  color: var(--status-warning);
+}
+
+.cala-rail__memory {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cala-rail__memory .meter-row {
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: 4.5rem minmax(64px, 1fr) 4.5rem;
+  font-size: var(--font-size-sm);
+  min-height: 18px;
+}
+
+.cala-rail__memory .meter-row__label {
+  color: var(--ink-2);
+}
+
+.cala-rail__info {
+  color: var(--ink-3);
+}
+
+/* ---- Export on the run rail ---- */
+.cala-rail__export:empty {
+  display: none;
+}
+
+.cala-export {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.cala-export__note {
+  min-width: 0;
+  font-size: var(--font-size-xs);
+  color: var(--ink-2);
+}
+
+/* On the rail the menu opens downward, over the tabs. */
+.cala-rail .cala-menu__body {
+  top: calc(100% + 4px);
+  bottom: auto;
+  z-index: 20;
+}
