@@ -95,6 +95,20 @@
         "rule": "information_and_stability",
         "field_threshold": 0.5,
         "min_field_area_cm2": 12.5
+      },
+      "peth": {
+        "pre_s": 5,
+        "post_s": 5,
+        "baseline_start_s": -2,
+        "baseline_end_s": 0,
+        "response_start_s": 0,
+        "response_end_s": 2,
+        "bin_s": 0.1,
+        "direction": "two",
+        "min_events": 5,
+        "overlap": "drop",
+        "latency_hold_s": 0.2,
+        "min_epoch_s": 0
       }
     },
     "sources": {},
@@ -154,6 +168,20 @@
         "rule": "information_and_stability",
         "field_threshold": 0.5,
         "min_field_area_cm2": 12.5
+      },
+      "peth": {
+        "pre_s": 5,
+        "post_s": 5,
+        "baseline_start_s": -2,
+        "baseline_end_s": 0,
+        "response_start_s": 0,
+        "response_end_s": 2,
+        "bin_s": 0.1,
+        "direction": "two",
+        "min_events": 5,
+        "overlap": "drop",
+        "latency_hold_s": 0.2,
+        "min_epoch_s": 0
       }
     },
     "fingerprint": null
