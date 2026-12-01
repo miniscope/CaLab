@@ -16,9 +16,11 @@ import {
 import { folderWritable, saveProjectDefaults } from '../lib/project-write.ts';
 import { opened } from '../lib/project-store.ts';
 
-/** Blocks the data views read; the analyses' own settings come with their workspaces. */
-const BLOCKS = new Set(['preprocess', 'qc']);
-const inBlocks = (pointer: string) => BLOCKS.has(pointer.split('/')[1]);
+/** Blocks of the Settings tab: what the data views read. */
+const DATA_BLOCKS = ['preprocess', 'qc'] as const;
+/** Blocks of the place-cell run builder, and the one setting of `preprocess` its maps depend on. */
+export const PLACE_BLOCKS = ['null', 'inference', 'place'] as const;
+export const PLACE_EXTRA_POINTERS = ['/preprocess/grid/bin_cm'] as const;
 
 /** The value of `params` at a JSON pointer. */
 const valueAt = (pointer: string): unknown =>
@@ -27,12 +29,23 @@ const valueAt = (pointer: string): unknown =>
     .slice(1)
     .reduce<unknown>((o, k) => (o as Record<string, unknown>)[k], params());
 
+/** Which settings a form shows: whole blocks, and single pointers outside them. */
+export interface SettingsScope {
+  blocks: readonly string[];
+  pointers?: readonly string[];
+  title: string;
+}
+
 /**
- * The settings the data views use (`preprocess`, `qc`), rendered from the params schema: each value
- * shows its source and can be reset. The set is saved as a downloaded config file or, when the
- * project folder is writable, as the project's defaults.
+ * The settings of `scope` (default: what the data views use, `preprocess` and `qc`), rendered from
+ * the params schema: each value shows its source and can be reset. The set is saved as a downloaded
+ * config file or, when the project folder is writable, as the project's defaults. A config file
+ * and the defaults always hold every block, whatever the scope shows.
  */
-export const SettingsView: Component = () => {
+export const SettingsView: Component<{ scope?: SettingsScope }> = (props) => {
+  const scope = (): SettingsScope => props.scope ?? { blocks: DATA_BLOCKS, title: 'Settings' };
+  const inScope = (pointer: string) =>
+    scope().blocks.includes(pointer.split('/')[1]) || (scope().pointers ?? []).includes(pointer);
   const [note, setNote] = createSignal<{ tone: 'ok' | 'critical'; text: string } | null>(null);
   const common = {
     schema: CABANA_PARAMS_SCHEMA,
@@ -40,8 +53,14 @@ export const SettingsView: Component = () => {
     source: sourceAt,
     onChange: setParam,
     onReset: resetParam,
-    include: (f: { pointer: string; kind: string }) => inBlocks(f.pointer) && f.kind !== 'other',
-    groupTitles: { preprocess: 'Behaviour on the neural frames', qc: 'Position checks' },
+    include: (f: { pointer: string; kind: string }) => inScope(f.pointer) && f.kind !== 'other',
+    groupTitles: {
+      preprocess: 'Behaviour on the neural frames',
+      qc: 'Position checks',
+      null: 'Shuffles',
+      inference: 'Inference',
+      place: 'Place cells',
+    },
   };
   const download = () => {
     downloadText('cabana-config.json', currentConfigText());
@@ -112,7 +131,7 @@ export const SettingsView: Component = () => {
       </div>
       <Show when={defaultsNote()}>{(m) => <StatusNote tone="warning">{m()}</StatusNote>}</Show>
       <Show when={note()}>{(n) => <StatusNote tone={n().tone}>{n().text}</StatusNote>}</Show>
-      <SettingsSection title="Settings" wide>
+      <SettingsSection title={scope().title} wide>
         <ParamForm {...common} level="main" testid="param-form-main" />
       </SettingsSection>
       <SettingsSection title="Advanced" collapsible wide>

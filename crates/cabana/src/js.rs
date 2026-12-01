@@ -196,6 +196,11 @@ impl PlaceCells {
     pub fn sigma_cm(&self) -> f64 {
         self.0.sigma_cm
     }
+    /// Shuffles run.
+    #[wasm_bindgen(getter, js_name = nShuffles)]
+    pub fn n_shuffles(&self) -> u32 {
+        self.0.n_shuffles
+    }
     /// Bin size, cm.
     #[wasm_bindgen(getter, js_name = binCm)]
     pub fn bin_cm(&self) -> f64 {

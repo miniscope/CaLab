@@ -6,6 +6,7 @@ import { Timeline } from './Timeline.tsx';
 import { PositionQcView } from './PositionQcView.tsx';
 import { ArenaView } from './ArenaView.tsx';
 import { BehaviorImportView } from './BehaviorImportView.tsx';
+import { PlaceView } from './PlaceView.tsx';
 import { SettingsView } from './SettingsView.tsx';
 
 const TABS = [
@@ -13,6 +14,7 @@ const TABS = [
   { id: 'qc', label: 'Position QC', testid: 'tab-qc' },
   { id: 'arena', label: 'Arena', testid: 'tab-arena' },
   { id: 'behavior', label: 'Behaviour', testid: 'tab-behavior' },
+  { id: 'place', label: 'Place cells', testid: 'tab-place' },
   { id: 'settings', label: 'Settings', testid: 'tab-settings' },
 ] as const;
 
@@ -67,6 +69,9 @@ export const SessionView: Component = () => {
           </Match>
           <Match when={tab() === 'behavior'}>
             <BehaviorImportView />
+          </Match>
+          <Match when={tab() === 'place'}>
+            <PlaceView />
           </Match>
           <Match when={tab() === 'settings'}>
             <SettingsView />

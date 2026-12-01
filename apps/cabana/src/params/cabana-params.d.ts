@@ -68,7 +68,7 @@ export interface Inference {
 /**
  * A correction of p-values across the cells of a session.
  */
-export type Correction = 'none' | 'bonferroni' | 'benjamini_hochberg' | 'min_p';
+export type Correction = 'none' | 'bonferroni' | 'benjamini_hochberg';
 
 /**
  * All behaviour preprocessing parameters.
@@ -255,34 +255,15 @@ export interface PositionQc {
  */
 export interface Place {
   /**
-   * Side of a square spatial bin.
-   * Unit: cm.
-   */
-  bin_cm: number;
-  /**
    * A bin counts in a map only when the animal spent at least this long in it (in each half, for stability); rates from shorter visits are too noisy.
    * Unit: s.
    */
   min_occupancy_s: number;
   /**
-   * How the smoothing width is chosen.
-   */
-  smoothing: Smoothing2;
-  /**
-   * Standard deviation of the Gaussian that smooths every rate map when the smoothing is fixed; 0 means no smoothing.
+   * Standard deviation of the Gaussian that smooths every rate map, in cm (the bins are `preprocess.grid.bin_cm` wide); 0 means no smoothing.
    * Unit: cm.
    */
   smooth_sigma_cm: number;
-  /**
-   * The widths the cross-validated smoothing chooses from.
-   * Unit: cm.
-   */
-  smooth_sigma_candidates_cm: number[];
-  /**
-   * Contiguous folds of the session for the cross-validated smoothing.
-   * Unit: count.
-   */
-  cv_folds: number;
   /**
    * How the session is cut into the two halves whose maps the stability test correlates.
    */
@@ -307,11 +288,6 @@ export interface Place {
    */
   min_field_area_cm2: number;
 }
-
-/**
- * How the smoothing width of the rate maps is chosen.
- */
-export type Smoothing2 = 'fixed' | 'cross_validated';
 
 /**
  * How the session is cut into two halves for the stability test.
