@@ -9,20 +9,19 @@
 //! cargo run --release --example cabana_eval -- \
 //!   --regime markov --activity events --duration-s 600 --seeds 0-9 \
 //!   --groups 0:60,0.5:15,1:15,2:15,4:15 --shuffles 500 \
-//!   --variants default,halves,cv,null_seed --threads 4 --out runs/x.tsv
+//!   --variants default,halves,null_seed --threads 4 --out runs/x.tsv
 //! ```
 //!
 //! Variants: `default` (the shipped parameters), `halves` (first vs second
-//! half stability), `block<S>` (interleaved blocks of S seconds), `cv`
-//! (cross-validated smoothing), `nosmooth` (no smoothing), `null_seed` (the
-//! default with another null seed: paired against `default`, its
-//! differences must cover zero), `minp` (Westfall-Young min-p correction),
-//! `shift<S>` (smallest shift of S seconds).
+//! half stability), `block<S>` (interleaved blocks of S seconds), `nosmooth`
+//! (no smoothing), `null_seed` (the default with another null seed: paired
+//! against `default`, its differences must cover zero), `shift<S>` (smallest
+//! shift of S seconds).
 
 use std::io::Write;
 
-use calab_cabana::params::{CabanaParams, Correction, Smoothing, StabilitySplit};
-use calab_cabana::place::{analyze, PlaceInput};
+use calab_cabana::params::{CabanaParams, StabilitySplit};
+use calab_cabana::place::{analyze, PlaceInput, PLACE_ANALYSIS_ID};
 use calab_cabana::shuffle::Control;
 use calab_cabana::simulate::{simulate, ActivityKind, CellGroup, Regime, SimSpec};
 
@@ -128,10 +127,8 @@ fn params(a: &Args, variant: &str) -> Result<CabanaParams, String> {
     match variant {
         "default" => {}
         "halves" => p.place.stability_split = StabilitySplit::FirstSecondHalf,
-        "cv" => p.place.smoothing = Smoothing::CrossValidated,
         "nosmooth" => p.place.smooth_sigma_cm = 0.0,
         "null_seed" => p.null.seed = 1,
-        "minp" => p.inference.correction = Correction::MinP,
         v if v.starts_with("shift") => {
             p.null.min_shift_s = v[5..].parse().map_err(|e| format!("{v}: {e}"))?
         }
@@ -159,8 +156,10 @@ fn rows_of_seed(a: &Args, seed: u64) -> Result<String, String> {
     };
     let mut out = String::new();
     for v in &a.variants {
-        let r = analyze(&input, &params(a, v)?, 1, &mut |_| Control::Continue)
-            .map_err(|e| e.to_string())?;
+        let r = analyze(&input, &params(a, v)?, PLACE_ANALYSIS_ID, &mut |_| {
+            Control::Continue
+        })
+        .map_err(|e| e.to_string())?;
         for c in 0..s.n_cells {
             out.push_str(&format!(
                 "{}\t{}\t{}\t{seed}\t{v}\t{c}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",

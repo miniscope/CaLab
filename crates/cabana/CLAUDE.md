@@ -10,13 +10,13 @@ WASM for `apps/cabana`. Repo-wide rules (comment policy, PRs) are in `/CLAUDE.md
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `rng`        | `StreamKind` and `stream(seed, analysis, kind)` over `calab_numerics::rng`; `RNG_VERSION`                                                       |
 | `nullplan`   | null plans (integer arrays): `circular` shifts, `plan_hash`                                                                                     |
-| `stats`      | `pvalue` (null counts to p-values), `correction` (Bonferroni, BH, min-p)                                                                        |
+| `stats`      | `pvalue` (null counts to p-values), `correction` (Bonferroni, BH, min-p for other analyses)                                                     |
 | `params`     | `CabanaParams` and its JSON Schema (`schema/cabana-params.schema.json`)                                                                         |
 | `preprocess` | behaviour onto the neural frame clock: clock, resample, gaps, smoothing, speed, arena, grid, masks; `detmath` (`exp`, `sin`/`cos` without libm) |
 | `kernels`    | arena `grid` and frame labels, shifted binned `sums`, `ratemap`, `smooth`, `label`, `folds`                                                     |
 | `shuffle`    | the streaming shift-null engine (`ShiftStatistic`, plan and cell slices, min-p)                                                                 |
 | `metrics`    | spatial information, map correlation, place `fields`                                                                                            |
-| `place`      | the place-cell analysis (`analyze`, `PlaceStatistic`, cross-validated smoothing)                                                                |
+| `place`      | the place-cell analysis (`analyze`, `PlaceStatistic`, `PLACE_ANALYSIS_ID`)                                                                      |
 | `simulate`   | planted-tuning simulator (trajectory, place cells, Markov-burst or Poisson firing)                                                              |
 
 Examples: `params_schema`, `parity_fixture`, `preprocess_fixture`, `cabana_eval` (calibration and power, read by

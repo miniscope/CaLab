@@ -9,9 +9,9 @@ use crate::js_util::js_err;
 use crate::kernels::grid::Arena;
 use crate::nullplan::{circular_shift_plan, plan_hash, CircularSpec};
 use crate::params::CabanaParams;
-use crate::place::{analyze, PlaceInput, PlaceResult};
+use crate::place::{analyze, PlaceInput, PlaceResult, PLACE_ANALYSIS_ID};
 use crate::rng::{stream, StreamKind, RNG_VERSION};
-use crate::shuffle::Control;
+use crate::shuffle::{Control, Progress};
 use crate::simulate::{simulate, ActivityKind, CellGroup, Regime, SimSession, SimSpec};
 use crate::stats::{p_value, NullCounts, Tail};
 
@@ -19,6 +19,12 @@ use crate::stats::{p_value, NullCounts, Tail};
 #[wasm_bindgen(js_name = cabanaVersion)]
 pub fn cabana_version() -> String {
     crate::CABANA_VERSION.to_string()
+}
+
+/// The analysis id the app keys its place-cell run with ([`PLACE_ANALYSIS_ID`]).
+#[wasm_bindgen(js_name = placeAnalysisId)]
+pub fn place_analysis_id() -> u32 {
+    PLACE_ANALYSIS_ID
 }
 
 /// The version of the random stream layout ([`RNG_VERSION`]).
@@ -190,6 +196,68 @@ impl PlaceCells {
     pub fn sigma_cm(&self) -> f64 {
         self.0.sigma_cm
     }
+    /// Bin size, cm.
+    #[wasm_bindgen(getter, js_name = binCm)]
+    pub fn bin_cm(&self) -> f64 {
+        self.0.bin_cm
+    }
+    /// Bins along x.
+    #[wasm_bindgen(getter, js_name = gridNx)]
+    pub fn grid_nx(&self) -> u32 {
+        self.0.grid_nx as u32
+    }
+    /// Bins along y.
+    #[wasm_bindgen(getter, js_name = gridNy)]
+    pub fn grid_ny(&self) -> u32 {
+        self.0.grid_ny as u32
+    }
+    /// Negative activity samples read as 0.
+    #[wasm_bindgen(getter, js_name = negativeSamplesClipped)]
+    pub fn negative_samples_clipped(&self) -> f64 {
+        self.0.negative_samples_clipped as f64
+    }
+    /// Cells with a non-finite sample.
+    #[wasm_bindgen(getter, js_name = cellsNonfinite)]
+    pub fn cells_nonfinite(&self) -> u32 {
+        self.0.cells_nonfinite
+    }
+    /// Seconds in each bin.
+    #[wasm_bindgen(getter, js_name = occupancyS)]
+    pub fn occupancy_s(&self) -> Vec<f64> {
+        self.0.occupancy_s.clone()
+    }
+    /// Observed rate maps of the full session, cells × bins, `NaN` at invalid bins.
+    #[wasm_bindgen(getter, js_name = rateMaps)]
+    pub fn rate_maps(&self) -> Vec<f64> {
+        self.0.rate_maps.clone()
+    }
+    /// Observed rate maps of the first stability half, cells × bins.
+    #[wasm_bindgen(getter, js_name = rateMapsA)]
+    pub fn rate_maps_a(&self) -> Vec<f64> {
+        self.0.rate_maps_a.clone()
+    }
+    /// Observed rate maps of the second stability half, cells × bins.
+    #[wasm_bindgen(getter, js_name = rateMapsB)]
+    pub fn rate_maps_b(&self) -> Vec<f64> {
+        self.0.rate_maps_b.clone()
+    }
+    /// Place fields, flattened: per field `[cell, area_cm2, peak_rate, centre_x_cm, centre_y_cm]`.
+    #[wasm_bindgen(getter)]
+    pub fn fields(&self) -> Vec<f64> {
+        let mut out = Vec::new();
+        for (c, fields) in self.0.fields.iter().enumerate() {
+            for f in fields {
+                out.extend([
+                    c as f64,
+                    f.area_cm2,
+                    f.peak_rate,
+                    f.center_x_cm,
+                    f.center_y_cm,
+                ]);
+            }
+        }
+        out
+    }
     /// Smallest shift of the null plan, frames.
     #[wasm_bindgen(getter, js_name = minShiftFrames)]
     pub fn min_shift_frames(&self) -> u32 {
@@ -246,7 +314,9 @@ impl PlaceCells {
 /// frame the animal moves (the preprocessing speed mask); `arena` is
 /// `[x_min, x_max, y_min, y_max]` cm; `paramsJson` a partial
 /// `CabanaParams` object (missing fields take their defaults); `analysis` the
-/// stable id keying the null plan.
+/// stable id keying the null plan (the app passes [`place_analysis_id`]).
+/// `onProgress(done, total)` is called between batches of shuffles; when it
+/// returns `false` the run stops with an error.
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = placeCells)]
 pub fn place_cells(
@@ -259,6 +329,7 @@ pub fn place_cells(
     arena: &[f64],
     params_json: &str,
     analysis: u32,
+    on_progress: Option<js_sys::Function>,
 ) -> Result<PlaceCells, JsError> {
     let f = "placeCells";
     let params: CabanaParams = serde_json::from_str(params_json).map_err(|e| js_err(f, e))?;
@@ -279,7 +350,20 @@ pub fn place_cells(
             y_max_cm,
         },
     };
-    analyze(&input, &params, analysis, &mut |_| Control::Continue)
+    let mut on_batch = |p: Progress| {
+        let Some(cb) = &on_progress else {
+            return Control::Continue;
+        };
+        let keep_going = cb
+            .call2(&JsValue::NULL, &p.done.into(), &p.total.into())
+            .map_or(true, |v| v.as_bool() != Some(false));
+        if keep_going {
+            Control::Continue
+        } else {
+            Control::Cancel
+        }
+    };
+    analyze(&input, &params, analysis, &mut on_batch)
         .map(PlaceCells)
         .map_err(|e| js_err(f, e))
 }
