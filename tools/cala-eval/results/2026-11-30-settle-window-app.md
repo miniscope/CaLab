@@ -14,11 +14,14 @@ excess (R2) there: +0.025 above the frame engine against a 0.02 margin.
   `window-crop` alone is +0.019.
 - The sweeps and the older library add +0.003 and +0.003. Each is smaller than one arm's seed-to-seed spread
   (about 0.01).
-- **The workshop agreement gap is not the rule.** In native runs from one Discover, every window arm agrees with
-  the frame engine at 0.988 (median cosine), above the frame engine's own seed 1 against seed 2 (0.979).
-  The only rung of the ladder that drops agreement is the window statistics (0.987). The visits rung gives 0.999
-  and the library-age rung 0.998. The app's 0.964 compares runs with separate Discovers, so it measures
-  run-to-run scatter in the app, not the window rule.
+- **The workshop agreement gap: the visit rule and the library age are ruled out; the window statistics explain
+  about half of it natively.** In one Discover, every window arm agrees with the frame engine at 0.988 (median
+  cosine). The ladder's only rung that drops agreement is the window statistics (0.987); the visits rung gives
+  0.999 and the library-age rung 0.998. Across Discovers, the native twin of the app's numbers is frame seed 1
+  against window seed 2 and the reverse: 0.971 and 0.978 (mean 0.975), against frame against frame at 0.979. That
+  is a 0.004 deficit against the app's 0.008–0.009 (0.964–0.966 against 0.973). The rest sits in what `qc_eval`
+  does not mirror (concurrent visit slots, the cold extractor per window, `windowPlan`) or in the app's own
+  scatter: its numbers come from one or two pairs.
 
 **After the rebase onto main (part 4): the window engine stays faster than the frame engine on the workshop
 recording, about 1.7× in one pair on a busy machine** (82 and 81 s against 140 s), with the budget as its own param
@@ -388,7 +391,10 @@ in the settle. Before the rebase, #636's `window-crop` passed R2 on the workshop
 | Samara s2   |                      0.9969 |                            1.0000 |                     0.9999 |               0.9966 |
 | sims (4)    |               0.9988–0.9998 |                            1.0000 |                     1.0000 |        0.9988–0.9998 |
 
-`b16-full` seed 1 vs seed 2: workshop 0.9787, Samara 0.9933.
+Across Discovers (seed 1 against seed 2): `b16-full` against itself, workshop 0.9787 and Samara 0.9933;
+`window-sweeps2-lag` against itself, 0.9771 and 0.9922; `b16-full` s1 against `window-sweeps2-lag` s2, 0.9713 and
+0.9918; and the reverse, 0.9778 and 0.9928. On the workshop recording, frame against window across Discovers averages
+0.975 against frame against frame at 0.979. The app measured 0.964–0.966 against 0.973.
 
 ### Native settle wall (one thread, shared machine; headed Chrome remains the speed measure)
 
@@ -403,7 +409,8 @@ in the settle. Before the rebase, #636's `window-crop` passed R2 on the workshop
 - **The rule itself costs almost nothing in quality.** The sweeps and the older library each move every measure by
   less than the seed spread, and footprint agreement by at most 0.002.
 - **The window statistics carry the costs that exist:** sim crosstalk (+0.012), workshop close-pair excess
-  (+0.019 of the +0.025) and the workshop agreement drop (0.987). That is #636's engine; its own rule (RULE2) passed
+  (+0.019 of the +0.025) and the workshop agreement drop (0.987 in one Discover, 0.975 against 0.979 across
+  Discovers, about half the app's gap). That is #636's engine; its own rule (RULE2) passed
   it at +0.015 before the rebase.
 - By the letter of the rule the app's rule fails on R2 by 0.005, on one recording, with a two-seed n. Whether the
   window statistics' crosstalk is acceptable for the beta is the PI's call; the visit rule and the pipelining are
