@@ -3,25 +3,8 @@
  * name the same cell in two id spaces (`model.ts` `idSpaceOf`). The project file lists them in
  * `identity`.
  */
-import { IDENTITY_DIR } from './formats.ts';
-
-/** A cell-match file. */
-export interface CellMatchFile {
-  format: 'calab-cell-match';
-  version: 1;
-  /** `m-NNNN`, the file's name without `.json`. */
-  id: string;
-  /** `seed`: the lineage of a seeded run; `registration`: matched by footprint registration. */
-  method: 'seed' | 'registration';
-  /** The run that made the match. */
-  made_by: string;
-  /** The two id spaces; each pair is `[id in a, id in b]`. */
-  a: string;
-  b: string;
-  pairs: [number, number][];
-  /** One score per pair, or null when the method has none. */
-  scores: number[] | null;
-}
+import type { CellMatchFile } from './generated/files';
+import { FORMATS, IDENTITY_DIR, VERSIONS } from './formats.ts';
 
 /** The next unused match id among the project's identity files (`identity/m-0001.json` ..). */
 export function nextMatchId(identity: readonly string[]): string {
@@ -52,13 +35,13 @@ export function seedMatch(
   finalIds: ArrayLike<number>,
 ): CellMatchFile {
   const final = new Set(Array.from(finalIds));
-  const pairs: [number, number][] = Array.from(seedIds)
+  const pairs = Array.from(seedIds)
     .filter((i) => final.has(i))
     .sort((a, b) => a - b)
     .map((i) => [i, i]);
   return {
-    format: 'calab-cell-match',
-    version: 1,
+    format: FORMATS['cell-match'],
+    version: VERSIONS['cell-match'],
     id,
     method: 'seed',
     made_by: runId,

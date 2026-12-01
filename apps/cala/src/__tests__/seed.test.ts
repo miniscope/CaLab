@@ -207,7 +207,7 @@ describe('links and the match file', () => {
     const m = seedMatch('m-0002', 'r-new', 'cala:r-src', 'cala:r-new', [9, 3, 5], [3, 9, 12]);
     expect(m).toEqual({
       format: 'calab-cell-match',
-      version: 1,
+      version: 2,
       id: 'm-0002',
       method: 'seed',
       made_by: 'r-new',

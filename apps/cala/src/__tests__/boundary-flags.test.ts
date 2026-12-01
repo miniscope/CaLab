@@ -325,7 +325,7 @@ describe('persistence', () => {
     const run = calaRunFile({
       id: 'r1_cala',
       project: null,
-      plan: null,
+      plan: { id: 'plan-1', step: 'a', kind: 'joint' },
       status: 'finished',
       stopped: null,
       created: '2026-11-13T00:00:00.000Z',
@@ -346,7 +346,7 @@ describe('persistence', () => {
     ]);
     expect(found.refused).toEqual([]);
     const idx = rebuildIndex(found.runs, [], new Date(0));
-    const st = sessionStatus(idx, {}, 's2');
+    const st = sessionStatus(idx, [], 's2');
     expect(st.boundary?.severity).toBe('failed');
     expect(st.boundary?.checks[0].value).toBeCloseTo(0.4, 6);
     expect(st.runMode).toBe('joint');

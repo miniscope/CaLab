@@ -754,7 +754,8 @@ The project's table:
 
   **Choose another folder...** saves the results elsewhere. A renamed session folder is
   recognised by its start time and frame count; a folder that is gone is marked missing.
-  Results of older Cala versions (`cala-results/`) are named in a warning and not read.
+  Project files of an older version are not read: such a project opens read-only. Move its
+  `calab-project/` folder away and run the sessions again.
 
 - **Reopening.** Chrome and Edge list **Recent projects** on the start screen: one click
   (and a permission prompt) reopens one. Other browsers pick the folder again; there each

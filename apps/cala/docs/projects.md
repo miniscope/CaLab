@@ -39,8 +39,12 @@ shows it as the override. A live stream is not held for it: its source reports
 the rate when it connects (the override is used for one that reports none).
 
 The project files are app-neutral: `@calab/project` (`packages/project`) owns
-their schemas, reading, refusal, the index and the plan, so a later CaDecon,
-CaBaNA or behaviour run writes into the same tree. Code on the cala side:
+their schemas, reading, refusal, the folder I/O, config and cell-match files,
+the index and the plan, so a CaDecon, CaBaNA or behaviour run writes into the
+same tree. The shared model (every file, link roles, result scope, session
+files, cohorts, `registerApp`) is described in
+[`packages/project/README.md`](../../../packages/project/README.md); this page is
+what cala does with it. Code on the cala side:
 `src/lib/run-file.ts` (cala's run file), `src/lib/project-index.ts` (what the
 table shows), `src/lib/cala-app.ts` (what cala registers with `@calab/project`),
 `src/lib/project-store.ts` (the open project, its plan and `ProjectWriter`),
@@ -123,19 +127,19 @@ plus the stream id. Refs are how every file names a recording.
 Small and hand-editable. It holds what the user decided, which nothing else can
 rebuild:
 
-| Key        | What                                                                                                                                       |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `project`  | `id` (`p-` and 8 hex), `name` (the animal folder), `subject` (`id`, `species`, `notes`), `created`, `updated`                              |
-| `sessions` | one per session: `id`, `start`, `label`, `streams[]` (`id`, `role`, `frames`, `previous_ids` after a rename, `overrides` per app)          |
-| `defaults` | per-app default params (`{cala: {params_version, params}}`)                                                                                |
-| `plan`     | `id` (set at Start) and `steps[]`: `id`, `app`, `kind` (`joint`, `separate`, `apply`), `streams`, `params`, `status`, `runs` (its run ids) |
-| `current`  | hand-set current results, per app: `{cala: {<stream ref>: <run id>}}`                                                                      |
-| `identity` | the list of cell-identity files (reserved)                                                                                                 |
+| Key        | What                                                                                                                                         |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project`  | `id` (`p-` and 8 hex), `name` (the animal folder), `subject` (`id`, `species`, `notes`), `created`, `updated`                                |
+| `sessions` | one per session: `id`, `start`, `label`, `streams[]` (`id`, `role`, `frames`, `previous_ids` after a rename, `overrides` per app), `files[]` |
+| `defaults` | per-app default params (`{cala: {params_version, params}}`)                                                                                  |
+| `plan`     | `id` (set at Start) and `steps[]`: `id`, `app`, `kind` (cala: `joint`, `separate`, `apply`), `streams`, `params`, `status`, `runs`           |
+| `current`  | hand-set current results: `[{app, scope, stream, sessions, run}]` (cala's are `scope: "stream"`)                                             |
+| `identity` | the cell-match files (`identity/m-NNNN.json`)                                                                                                |
 
 ```json
 {
   "format": "calab-project",
-  "version": 1,
+  "version": 2,
   "project": {
     "id": "p-7f3a9c21",
     "name": "mouse1",
@@ -150,7 +154,8 @@ rebuild:
       "label": null,
       "streams": [
         { "id": "My_V4_Miniscope", "role": "miniscope", "frames": 18000, "previous_ids": [] }
-      ]
+      ],
+      "files": []
     },
     {
       "id": "2026_11_11/09_05_12",
@@ -158,7 +163,8 @@ rebuild:
       "label": null,
       "streams": [
         { "id": "My_V4_Miniscope", "role": "miniscope", "frames": 18000, "previous_ids": [] }
-      ]
+      ],
+      "files": []
     }
   ],
   "defaults": {},
@@ -175,7 +181,7 @@ rebuild:
       }
     ]
   },
-  "current": {},
+  "current": [],
   "identity": []
 }
 ```
@@ -228,11 +234,11 @@ the folder, the open writes that into the run file too.
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `run`     | `id` (`<local time>_cala`, its folder name), `app`, `app_version`, `engine_version`, `git_commit`, `project`, `plan` (`{id, step, kind}`), `status`, `stopped`, `created`, `updated`                                                                                                                                                                                                                                          |
 | `inputs`  | one per stream read: `role` (`video`, `live`), `stream`, `recording_start`, `frames`, `files`, `width`, `height`, `bit_depth`, `fps` (`{value, source}`), `start_frame` on the run's frame axis                                                                                                                                                                                                                               |
-| `links`   | other runs this one reads (empty for cala today)                                                                                                                                                                                                                                                                                                                                                                              |
+| `links`   | other runs this one reads: a seeded run's `seed`, an Apply run's `library` (`src/lib/seed.ts`); empty otherwise                                                                                                                                                                                                                                                                                                               |
 | `config`  | `schema` (`cala-params`), `params_version`, `requested` (what the setup page or a config file asked for), `sources` (pointer → `ui`, `file:<name>`, `preset:<id>`, `project`, `step`, `stream`), `ignored` (unknown keys of a config file), `resolved` (every param), `fingerprint`                                                                                                                                           |
 | `derived` | the frame rate in force (`/time/fps`), which every export's `sampling_rate_hz`, its QC and its history use: `{value, source: 'override', method: '/time/fps_override'}` when the config sets `time.fps_override`, else `{value, source: 'data', method, stream: 0}` from the first stream's files (`method` as that input's `fps.source`); empty when neither gives a rate. `inputs[].fps` stays what each stream's files say |
 | `stages`  | the stage log (Discover, Extract) with outcomes and times; a Discover-only run ends it with Extract `skipped`                                                                                                                                                                                                                                                                                                                 |
-| `results` | one per stream: `status` (`pending`, `written`, `skipped`, `failed`), `note`, `path` (below the run folder), `id_space`, `cells`, `library_version`, `frame_range`, `boundary`, `created`                                                                                                                                                                                                                                     |
+| `results` | one per stream, `scope: "stream"`, `sessions: []`: `stream`, `status` (`pending`, `written`, `skipped`, `failed`), `note`, `artifact` (`cala-export`), `path` (below the run folder), `id_space`, `cells`, `library_version`, `frame_range`, `boundary`, `created`                                                                                                                                                            |
 | `record`  | the rest of the run record ([run-record.md](run-record.md))                                                                                                                                                                                                                                                                                                                                                                   |
 
 Every `cala-export.npz` carries the run file as it was when the export was
@@ -246,10 +252,10 @@ the sessions after it, are `failed` with the cause in `note` and no `path`.
 
 The streams the scan found (`ref`, `role`, `start`, `frames`, `fps`, size, bit
 depth, `missing`, `previous_refs`), a summary of every run (`id`, `app`,
-`kind`, `status`, `folder`, `plan`, `fingerprint`, `streams` with their status
-and boundary, `stages`, `links`) and every written result (`run`, `app`,
-`stream`, `path` relative to the project folder, `id_space`, `cells`,
-`library_version`, `created`). It is rebuilt from the run files and the scan on
+`kind` (its plan step's), `status`, `folder`, `plan`, `fingerprint`, `streams`
+with their status and boundary, `stages`, `links`) and every written result
+(`run`, `app`, `scope`, `stream`, `sessions`, `artifact`, `path` relative to the
+project folder, `id_space`, `cells`, `library_version`, `created`). It is rebuilt from the run files and the scan on
 every open (`rebuildIndex`), and updated after each run-file write; deleting it
 loses nothing.
 
@@ -258,8 +264,10 @@ loses nothing.
 `id_space` says where a result's cell ids come from: `cala:<run id>`. A run is
 one library, so all its results share one id space; a Joint chain's sessions
 share cell ids (cell 7 is the same neuron in each), and each Separate session
-has its own. Matching cells across id spaces is not built; `identity/` in the
-project folder is where it will go.
+has its own. A seeded run that finishes writes its lineage match,
+`identity/m-NNNN.json` (`calab-cell-match`): every seed id still among its
+cells pairs with the same id in the source run's id space. Matching by
+registration is not built.
 
 The session table's **Cell IDs** column letters the id spaces that several
 sessions' current results share (`A`, `B`, ...) and colours those rows'
@@ -285,15 +293,12 @@ edges; `own` marks a session with ids of its own.
 - **Written whole, then swapped in.** A writable stream writes to a swap file
   that replaces the file only on `close()`, so a reader sees the old file or
   the new one, never half.
-- **Refusal, never migration of old formats.** A file of an older cala
-  (`cala-project.json`, `cala-run.json`, `cala-session.json`,
-  `cala-run-record.json`) and an old `<animal>/cala-results/` tree are named in
-  a warning and not read; run the sessions again to make new results. A
-  `calab-project.json` that cannot be read (bad JSON, a schema error, a newer
-  `version`) opens the project read-only: the table shows the runs, nothing
-  runs, and the file is never written over. A run file that cannot be read is
-  named and left out of the index. Version upgrades of the new files go
-  through the migration table in `@calab/project` (empty in version 1).
+- **Refusal, never migration.** Every project file is version 2 and is read
+  only at that version. A `calab-project.json` that cannot be read (bad JSON, a
+  schema error, an older or newer `version`) opens the project read-only: the
+  table shows the runs, nothing runs, and the file is never written over; move
+  it away to start the project anew. A run file that cannot be read is named
+  and left out of the index; run the sessions again to make new results.
 - **Renamed folders.** A session whose folder is gone is matched to a new
   folder with the same start time and frame count (exactly one candidate); its
   results follow it and the old id goes to `previous_ids`. Unmatched, it stays
@@ -439,5 +444,8 @@ the flag of the result's session.
 - A live stream's results folder cannot be picked before it starts: its run is
   always a zip.
 - Extending a Joint run from its library, the **Library** column.
-- Cross-session cell matching (`identity/`).
+- Cross-session cell matching by registration (`identity/`).
+- Behaviour cameras registered as streams (`role: "behavior-camera"`) and
+  behaviour files on sessions: the schema has them; cala's scan still leaves
+  cameras out.
 - Opening a single `.npz` export outside a project.

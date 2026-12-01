@@ -77,7 +77,7 @@ import { ProjectView } from './components/ProjectView.tsx';
 import { createProjectStore, type ProjectOpen } from './lib/project-store.ts';
 import { createIdbDraftStore, createOpfsRunCopyStore } from './lib/browser-store.ts';
 import { SavedRuns } from './components/SavedRuns.tsx';
-import type { RunFile } from '@calab/project';
+import type { RunFile, StreamResult } from '@calab/project';
 import {
   createIndexedDbRecentStore,
   rememberProject,
@@ -245,13 +245,13 @@ const App: Component = () => {
       );
     if (!r) throw new Error(`The seed run ${from.run} has no result in this project.`);
     const file = await project.resultFile({ export_path: r.path });
-    return { result: await openResult(file, r.stream), artifact: CALA_EXPORT_FILE };
+    return { result: await openResult(file, r.stream ?? undefined), artifact: CALA_EXPORT_FILE };
   }
   /** The setup page's seed picker: the project's results, picked files, and a look at each. */
   const seedPicker: SeedPickerSource = {
     results: () =>
       [...(project.index()?.results ?? [])]
-        .filter((r) => r.app === CALA_APP)
+        .filter((r): r is StreamResult => r.app === CALA_APP && r.stream !== null)
         .sort((a, b) => (a.created < b.created ? 1 : -1))
         .map((r) => ({ run: r.run, stream: r.stream, cells: r.cells, created: r.created })),
     unlistedNote: () =>

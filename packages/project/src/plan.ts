@@ -1,12 +1,11 @@
 /**
  * The plan of a project file: steps of intent ("run this app on these streams this way"), run
- * one after another. Each step becomes one run, with one library. A step leaves the plan when its
+ * one after another. Each step becomes one run; its `kind` is one its app registers (`apps.ts`). A step leaves the plan when its
  * run finishes (the run file keeps a copy of it); a stopped plan keeps its remaining steps, so a
  * reload does not lose them.
  */
+import { registeredApp } from './apps.ts';
 import type { Plan, PlanStep } from './generated/files';
-
-export type StepKind = PlanStep['kind'];
 
 /** The next unused step id: `a` .. `z`, then `aa`, `ab`, ... */
 export function nextStepId(steps: readonly Pick<PlanStep, 'id'>[]): string {
@@ -21,42 +20,45 @@ export function nextStepId(steps: readonly Pick<PlanStep, 'id'>[]): string {
   }
 }
 
+/** A step to add: its kind and its streams, in run order. */
+export interface NewStep {
+  kind: string;
+  streams: readonly string[];
+}
+
 /**
- * Add steps for `refs` (ordered as in `order`, the table's order). `separate` makes one step per
- * stream; `joint` makes one step through all of them (a single stream is a Separate step). A
- * stream is in one pending step at most: it leaves the step it was in, and steps left empty go.
- * Steps that are running are not touched.
+ * Add a pending step of `app` per entry of `add`. A stream is in one pending step of an app at
+ * most: it leaves the app's other pending steps, steps left empty go, and `rekind` names the kind
+ * of a kept step from what is left of it (unchanged by default). Running steps and other apps'
+ * steps are not touched.
  */
 export function addSteps(
   plan: Plan,
   app: string,
-  kind: Exclude<StepKind, 'apply'>,
-  refs: readonly string[],
-  order: readonly string[],
+  add: readonly NewStep[],
+  rekind: (step: PlanStep) => string = (s) => s.kind,
 ): Plan {
-  const pick = new Set(refs);
+  const pick = new Set(add.flatMap((g) => g.streams));
   if (pick.size === 0) return plan;
-  const streams = order.filter((r) => pick.has(r));
-  for (const r of refs) if (!streams.includes(r)) streams.push(r);
   const kept = plan.steps
     .map((s) =>
-      s.status === 'running' ? s : { ...s, streams: s.streams.filter((r) => !pick.has(r)) },
+      s.app !== app || s.status === 'running'
+        ? s
+        : { ...s, streams: s.streams.filter((r) => !pick.has(r)) },
     )
     .filter((s) => s.streams.length > 0)
-    .map((s) =>
-      s.kind === 'joint' && s.streams.length === 1 ? { ...s, kind: 'separate' as const } : s,
-    );
+    .map((s) => (s.app === app && s.status !== 'running' ? { ...s, kind: rekind(s) } : s));
   const out = [...kept];
-  const groups = kind === 'joint' && streams.length > 1 ? [streams] : streams.map((r) => [r]);
-  for (const g of groups)
-    out.push({
-      id: nextStepId(out),
-      app,
-      kind: g.length > 1 ? 'joint' : 'separate',
-      streams: g,
-      status: 'pending',
-      runs: [],
-    });
+  for (const g of add)
+    if (g.streams.length > 0)
+      out.push({
+        id: nextStepId(out),
+        app,
+        kind: g.kind,
+        streams: [...g.streams],
+        status: 'pending',
+        runs: [],
+      });
   return { ...plan, steps: out };
 }
 
@@ -75,9 +77,9 @@ export function moveStep(plan: Plan, id: string, to: number): Plan {
   return { ...plan, steps };
 }
 
-/** The steps that can start: those not running, in order. */
-export function runnableSteps(plan: Plan): PlanStep[] {
-  return plan.steps.filter((s) => s.status !== 'running');
+/** The steps of `app` that can start: those not running, in order. */
+export function runnableSteps(plan: Plan, app: string): PlanStep[] {
+  return plan.steps.filter((s) => s.app === app && s.status !== 'running');
 }
 
 /** Step `id` has started run `runId`. */
@@ -124,4 +126,15 @@ export function afterStep(
 export function planSummary(steps: readonly PlanStep[]): string {
   const n = steps.reduce((k, s) => k + s.streams.length, 0);
   return `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}, ${n} ${n === 1 ? 'session' : 'sessions'}`;
+}
+
+/**
+ * Steps whose kind their app does not register (`registerApp`). A step of an app this bundle
+ * did not register is not judged: it belongs to another app.
+ */
+export function unknownStepKinds(plan: Plan): PlanStep[] {
+  return plan.steps.filter((s) => {
+    const spec = registeredApp(s.app);
+    return spec !== null && !spec.stepKinds.includes(s.kind);
+  });
 }

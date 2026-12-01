@@ -6,12 +6,36 @@
   "type": "object",
   "required": ["format", "version", "built", "streams", "runs", "results"],
   "properties": {
-    "format": { "const": "calab-index" },
-    "version": { "type": "integer", "minimum": 1 },
-    "built": { "type": "string", "description": "ISO time." },
-    "streams": { "type": "array", "items": { "$ref": "#/$defs/IndexStream" } },
-    "runs": { "type": "array", "items": { "$ref": "#/$defs/IndexRun" } },
-    "results": { "type": "array", "items": { "$ref": "#/$defs/IndexResult" } }
+    "format": {
+      "const": "calab-index"
+    },
+    "version": {
+      "type": "integer",
+      "const": 2,
+      "description": "Envelope version."
+    },
+    "built": {
+      "type": "string",
+      "description": "ISO time."
+    },
+    "streams": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/IndexStream"
+      }
+    },
+    "runs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/IndexRun"
+      }
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/IndexResult"
+      }
+    }
   },
   "$defs": {
     "IndexStream": {
@@ -29,19 +53,40 @@
         "previous_refs"
       ],
       "properties": {
-        "ref": { "type": "string" },
-        "role": { "type": "string" },
-        "start": { "type": ["string", "null"] },
-        "frames": { "type": ["integer", "null"] },
-        "fps": { "type": ["number", "null"] },
-        "width": { "type": ["integer", "null"] },
-        "height": { "type": ["integer", "null"] },
-        "bit_depth": { "type": ["integer", "null"] },
+        "ref": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "start": {
+          "type": ["string", "null"]
+        },
+        "frames": {
+          "type": ["integer", "null"]
+        },
+        "fps": {
+          "type": ["number", "null"]
+        },
+        "width": {
+          "type": ["integer", "null"]
+        },
+        "height": {
+          "type": ["integer", "null"]
+        },
+        "bit_depth": {
+          "type": ["integer", "null"]
+        },
         "missing": {
           "type": "boolean",
           "description": "Its folder is gone and no renamed folder matched it."
         },
-        "previous_refs": { "type": "array", "items": { "type": "string" } }
+        "previous_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       }
     },
     "IndexRun": {
@@ -62,45 +107,93 @@
         "stages"
       ],
       "properties": {
-        "id": { "type": "string" },
-        "app": { "type": "string" },
-        "kind": { "enum": ["separate", "joint", "apply"] },
-        "status": { "enum": ["planned", "running", "finished", "stopped"] },
-        "folder": { "type": "string", "description": "Relative to the project folder." },
+        "id": {
+          "type": "string"
+        },
+        "app": {
+          "type": "string"
+        },
+        "kind": {
+          "type": ["string", "null"],
+          "description": "The plan step's kind; null for a run made outside a plan."
+        },
+        "status": {
+          "enum": ["planned", "running", "finished", "stopped"]
+        },
+        "folder": {
+          "type": "string",
+          "description": "Relative to the project folder."
+        },
         "plan": {
           "anyOf": [
             {
               "type": "object",
               "required": ["id", "step"],
-              "properties": { "id": { "type": "string" }, "step": { "type": "string" } }
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "step": {
+                  "type": "string"
+                }
+              }
             },
-            { "type": "null" }
+            {
+              "type": "null"
+            }
           ]
         },
-        "fingerprint": { "type": ["string", "null"] },
-        "created": { "type": "string" },
-        "updated": { "type": "string" },
-        "stopped": { "type": ["string", "null"] },
+        "fingerprint": {
+          "type": ["string", "null"]
+        },
+        "created": {
+          "type": "string"
+        },
+        "updated": {
+          "type": "string"
+        },
+        "stopped": {
+          "type": ["string", "null"]
+        },
         "links": {
           "type": "array",
           "items": {
             "type": "object",
             "required": ["role", "run", "stream"],
             "properties": {
-              "role": { "type": "string" },
-              "run": { "type": "string" },
-              "stream": { "type": ["string", "null"] }
+              "role": {
+                "type": "string"
+              },
+              "run": {
+                "type": "string"
+              },
+              "stream": {
+                "type": ["string", "null"]
+              },
+              "sessions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "project": {
+                "type": "string"
+              }
             }
           }
         },
         "streams": {
           "type": "array",
-          "items": { "$ref": "#/$defs/IndexRunStream" },
+          "items": {
+            "$ref": "#/$defs/IndexRunStream"
+          },
           "description": "The run's inputs with what became of each."
         },
         "stages": {
           "type": "array",
-          "items": { "type": "object" },
+          "items": {
+            "type": "object"
+          },
           "description": "The run's stage log, as its run file has it."
         }
       }
@@ -109,10 +202,18 @@
       "type": "object",
       "required": ["stream", "status"],
       "properties": {
-        "stream": { "type": "string" },
-        "status": { "enum": ["pending", "written", "skipped", "failed"] },
-        "note": { "type": "string" },
-        "boundary": { "type": ["object", "null"] }
+        "stream": {
+          "type": "string"
+        },
+        "status": {
+          "enum": ["pending", "written", "skipped", "failed"]
+        },
+        "note": {
+          "type": "string"
+        },
+        "boundary": {
+          "type": ["object", "null"]
+        }
       }
     },
     "IndexResult": {
@@ -120,7 +221,10 @@
       "required": [
         "run",
         "app",
+        "scope",
         "stream",
+        "sessions",
+        "artifact",
         "path",
         "id_space",
         "cells",
@@ -128,17 +232,44 @@
         "created"
       ],
       "properties": {
-        "run": { "type": "string" },
-        "app": { "type": "string", "description": "The app of the run that wrote it." },
-        "stream": { "type": "string" },
+        "run": {
+          "type": "string"
+        },
+        "app": {
+          "type": "string",
+          "description": "The app of the run that wrote it."
+        },
+        "scope": {
+          "enum": ["stream", "session", "sessions", "project"]
+        },
+        "stream": {
+          "type": ["string", "null"]
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "artifact": {
+          "type": "string"
+        },
         "path": {
           "type": "string",
           "description": "The artifact, relative to the project folder."
         },
-        "id_space": { "type": "string" },
-        "cells": { "type": ["integer", "null"] },
-        "library_version": { "type": ["integer", "null"] },
-        "created": { "type": "string" }
+        "id_space": {
+          "type": ["string", "null"]
+        },
+        "cells": {
+          "type": ["integer", "null"]
+        },
+        "library_version": {
+          "type": ["integer", "null"]
+        },
+        "created": {
+          "type": "string"
+        }
       }
     }
   }

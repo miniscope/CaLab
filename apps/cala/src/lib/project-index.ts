@@ -11,13 +11,13 @@ import {
   INTERRUPTED_REASON,
   resultsOf,
   type IndexFile,
-  type IndexResult,
+  type StreamResult,
   type IndexRun,
   type ProjectFile,
 } from '@calab/project';
 import { parseBoundaryFlag, type BoundaryFlag } from './boundary-flags.ts';
 import type { LibraryMode } from './session-run.ts';
-import { CALA_APP } from './cala-app.ts';
+import { CALA_APP, isCalaStepKind } from './cala-app.ts';
 
 /** A cala result of a stream, as the session table lists it. */
 export interface ProjectResult {
@@ -28,7 +28,7 @@ export interface ProjectResult {
   export_path: string;
   cells: number | null;
   /** Results with the same id space share cell ids: cell 7 is the same neuron in each. */
-  id_space: string;
+  id_space: string | null;
   library_version: number | null;
   created: string;
   current: boolean;
@@ -85,7 +85,7 @@ const isoMs = (s: string): number => {
   return Number.isNaN(t) ? 0 : t;
 };
 
-function asResult(r: IndexResult, current: IndexResult | null): ProjectResult {
+function asResult(r: StreamResult, current: StreamResult | null): ProjectResult {
   return {
     session: r.stream,
     run: r.run,
@@ -137,7 +137,7 @@ export function sessionStatus(
     results,
     note,
     boundary: entry?.boundary ? parseBoundaryFlag(entry.boundary) : null,
-    runMode: from?.kind ?? null,
+    runMode: isCalaStepKind(from?.kind) ? from.kind : null,
     runSessions: from?.streams.map((x) => x.stream) ?? [],
   };
 }

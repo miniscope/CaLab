@@ -24,12 +24,12 @@ import {
   type UnknownParam,
 } from '@calab/core';
 import type { AppSpec } from './apps.ts';
-import { FORMATS } from './formats.ts';
+import { fileText } from './files.ts';
+import { FORMATS, VERSIONS } from './formats.ts';
+import type { ConfigFile } from './generated/files';
 
-/** The `format` string of a config file. */
-export const CONFIG_FORMAT = 'calab-config';
-/** The envelope version of the config files this build writes and reads. */
-export const CONFIG_VERSION = 1;
+const CONFIG_FORMAT = FORMATS.config;
+const CONFIG_VERSION = VERSIONS.config;
 
 /** The source tag of a value the recording named (the app's lowest layer), `detected:<id>`. */
 export const DETECTED_PREFIX = 'detected:';
@@ -62,20 +62,6 @@ export interface ConfigRefusal {
   message: string;
   /** Values that break the schema, by pointer. */
   errors: ParamIssue[];
-}
-
-/** The written form of a config file. */
-export interface ConfigFile {
-  format: typeof CONFIG_FORMAT;
-  version: number;
-  /** The app whose params these are. */
-  app: string;
-  params_version: number;
-  note?: string;
-  /** Every requested value (and any kept unknown key). */
-  params: Record<string, unknown>;
-  /** JSON pointer → where the value came from when it was saved (`ui`, `file:<name>`, ...). */
-  sources: Record<string, string>;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -268,7 +254,7 @@ export function configText(
     params: mergeIgnored(params as Record<string, unknown>, opts.ignored ?? {}),
     sources: kept,
   };
-  return JSON.stringify(file, null, 2) + '\n';
+  return fileText('config', file);
 }
 
 /**

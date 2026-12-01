@@ -10,7 +10,6 @@
 import { createEffect, createSignal, on, untrack } from 'solid-js';
 import { checkLayer, deleteAt, getAt, layerEntries, mergeLayer } from '@calab/core';
 import {
-  addSteps,
   afterStep,
   emptyProject,
   existingDir,
@@ -22,8 +21,6 @@ import {
   INDEX_FILE,
   interruptedRun,
   moveStep,
-  OLD_RESULTS_DIR,
-  oldFormatMessage,
   PROJECT_DIR,
   PROJECT_FILE,
   projectDefaults,
@@ -34,6 +31,7 @@ import {
   matchPath,
   nextMatchId,
   readProjectFiles,
+  readDoc,
   readProjectFile,
   rebuildIndex,
   reconcileStreams,
@@ -47,6 +45,8 @@ import {
   stepStopped,
   streamRef,
   timeId,
+  streamTarget,
+  withCurrent,
   withRun,
   writeProject,
   writeProjectDoc,
@@ -57,6 +57,7 @@ import {
   type PlanState,
   type PlanStep,
   type ProjectFile,
+  type ProjectStream,
   type ProjectTextFile,
   type ReadDirLike,
   type ScannedStream,
@@ -84,9 +85,12 @@ import {
   type SessionCandidate,
 } from './sessions.ts';
 import { rememberProject, type RecentStore } from './recent-projects.ts';
-import { CALA_APP, CALA_SPEC } from './cala-app.ts';
+import { addCalaSteps, CALA_APP, CALA_SPEC } from './cala-app.ts';
 import { errMsg } from './errors.ts';
 import { downloadBlob } from './export.ts';
+
+/** The stream roles cala's folder scan looks for; a stream of another role is kept as it is. */
+const SCANNED_ROLES: ReadonlySet<ProjectStream['role']> = new Set(['miniscope', 'live']);
 
 /** What `openProject` opens: a picked folder (or files), or a live stream. */
 export interface ProjectOpen {
@@ -307,7 +311,7 @@ export class ProjectWriter {
       p.lineage.final,
     );
     const path = matchPath(id);
-    const text = `${JSON.stringify(doc, null, 2)}\n`;
+    const text = fileText('cell-match', doc);
     if (p.sink.writeProjectText) await p.sink.writeProjectText(path, text);
     else if (this.o.dir)
       await writeTextFile(
@@ -499,13 +503,6 @@ export function createProjectStore(deps: ProjectDeps) {
     return projectFilesFromEntries(o.entries, o.rootName);
   }
 
-  /** Whether the animal folder holds a results tree of an older cala. */
-  async function hasOldTree(): Promise<boolean> {
-    const o = opened()!;
-    if (o.handle) return (await existingDir(o.handle, OLD_RESULTS_DIR)) !== null;
-    return o.entries.some((e) => e.relPath.startsWith(`${o.rootName}/${OLD_RESULTS_DIR}/`));
-  }
-
   /** The export file of a result (for View results). */
   async function resultFile(r: Pick<ProjectResult, 'export_path'>): Promise<File> {
     const o = opened();
@@ -556,6 +553,7 @@ export function createProjectStore(deps: ProjectDeps) {
   /**
    * The draft of this project kept in browser storage, when it is newer than `p` (the folder's
    * file, or a new one): it holds a plan, defaults or overrides not yet written to the folder.
+   * A draft this build cannot read (another version, a schema error) is dropped.
    */
   async function newerDraft(p: ProjectFile, inFolder: boolean): Promise<ProjectFile | null> {
     const key = storeKey();
@@ -567,6 +565,10 @@ export function createProjectStore(deps: ProjectDeps) {
       return null;
     }
     if (!d) return null;
+    if (!readDoc('project', d).ok) {
+      await deps.drafts.remove(key).catch(() => {});
+      return null;
+    }
     if (!inFolder) return d;
     return d.project.id === p.project.id && d.project.updated > p.project.updated ? d : null;
   }
@@ -604,7 +606,6 @@ export function createProjectStore(deps: ProjectDeps) {
     const t = now();
     let changed = false;
     setReadOnly(false);
-    if (await hasOldTree()) notes.push(oldFormatMessage(`${o.rootName}/${OLD_RESULTS_DIR}/`));
     const pf = files.find((f) => f.path === PROJECT_FILE);
     let p: ProjectFile;
     if (!pf) {
@@ -614,7 +615,6 @@ export function createProjectStore(deps: ProjectDeps) {
       const r = readProjectFile(pf.text);
       if (r.ok) {
         p = r.value;
-        if (r.migratedFrom !== null) changed = true;
       } else {
         // Intent is never replaced by a fresh file: the project opens read-only.
         p = emptyProject(o.rootName, t);
@@ -645,7 +645,7 @@ export function createProjectStore(deps: ProjectDeps) {
           changed = true;
         }
     }
-    const rec = reconcileStreams(p, scanned());
+    const rec = reconcileStreams(p, scanned(), SCANNED_ROLES);
     if (JSON.stringify(rec.project.sessions) !== JSON.stringify(p.sessions)) changed = true;
     p = rec.project;
     for (const [a, b] of rec.renamed)
@@ -1020,7 +1020,7 @@ export function createProjectStore(deps: ProjectDeps) {
     }
     await edit((p) => ({
       ...p,
-      current: { ...p.current, [CALA_APP]: { ...(p.current[CALA_APP] ?? {}), [session]: run } },
+      current: withCurrent(p.current, CALA_APP, streamTarget(session), run),
     }));
   }
 
@@ -1034,7 +1034,7 @@ export function createProjectStore(deps: ProjectDeps) {
     );
     if (ids.length === 0) return;
     const rowOrder = order();
-    void edit((p) => ({ ...p, plan: addSteps(p.plan, CALA_APP, kind, ids, rowOrder) }));
+    void edit((p) => ({ ...p, plan: addCalaSteps(p.plan, kind, ids, rowOrder) }));
     setSelected(new Set<string>());
   }
 
@@ -1046,7 +1046,7 @@ export function createProjectStore(deps: ProjectDeps) {
     const keep = ids.filter((id) => tableRows().some((r) => r.session.id === id && r.row));
     if (keep.length === 0) return;
     const rowOrder = order();
-    void edit((p) => ({ ...p, plan: addSteps(p.plan, CALA_APP, 'separate', keep, rowOrder) }));
+    void edit((p) => ({ ...p, plan: addCalaSteps(p.plan, 'separate', keep, rowOrder) }));
   }
 
   /** Problems that keep the plan from starting, per step. */
@@ -1099,7 +1099,7 @@ export function createProjectStore(deps: ProjectDeps) {
     return (
       planErrors()[0] ??
       error() ??
-      (runnableSteps(project()?.plan ?? { id: null, steps: [] }).length === 0
+      (runnableSteps(project()?.plan ?? { id: null, steps: [] }, CALA_APP).length === 0
         ? 'The plan has no step to run.'
         : 'The run could not start.')
     );
@@ -1112,7 +1112,7 @@ export function createProjectStore(deps: ProjectDeps) {
     kind: 'joint' | 'separate',
   ): PlanStep | undefined {
     const want = refs.length > 1 ? kind : 'separate';
-    return runnableSteps(plan).find(
+    return runnableSteps(plan, CALA_APP).find(
       (s) =>
         s.kind === want &&
         s.streams.length === refs.length &&
@@ -1127,7 +1127,7 @@ export function createProjectStore(deps: ProjectDeps) {
     kind: 'joint' | 'separate' = 'separate',
   ): ProjectFile['plan'] {
     if (stepFor(refs, plan, kind)) return plan;
-    return addSteps(plan, CALA_APP, refs.length > 1 ? kind : 'separate', refs, refs);
+    return addCalaSteps(plan, refs.length > 1 ? kind : 'separate', refs, refs);
   }
 
   /**
@@ -1169,7 +1169,7 @@ export function createProjectStore(deps: ProjectDeps) {
    * `only`: run just these steps (by id), in plan order.
    */
   async function startPlan(only?: readonly string[]): Promise<boolean> {
-    const steps = runnableSteps(project()?.plan ?? { id: null, steps: [] }).filter(
+    const steps = runnableSteps(project()?.plan ?? { id: null, steps: [] }, CALA_APP).filter(
       (s) => !only || only.includes(s.id),
     );
     if (!writer || steps.length === 0 || planErrors().length > 0) return false;

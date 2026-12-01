@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Writes `packages/project/src/generated/files.d.ts` from the envelope schemas
- * (`src/schema/calab-{project,run,index}.schema.json`): `npm run gen:types -w packages/project`.
+ * (`src/schema/calab-*.schema.json`): `npm run gen:types -w packages/project`.
  *
  * `--stdout` prints the file instead of writing it (the vitest drift test compares that with
  * the checked-in file).
@@ -16,9 +16,14 @@ import { fileURLToPath } from 'node:url';
 import * as prettier from 'prettier';
 
 const pkg = join(dirname(fileURLToPath(import.meta.url)), '..');
-export const SCHEMAS = ['calab-project', 'calab-run', 'calab-index'].map((n) =>
-  join(pkg, 'src/schema', `${n}.schema.json`),
-);
+export const SCHEMAS = [
+  'calab-project',
+  'calab-run',
+  'calab-index',
+  'calab-config',
+  'calab-cell-match',
+  'calab-cohort',
+].map((n) => join(pkg, 'src/schema', `${n}.schema.json`));
 const OUT = join(pkg, 'src/generated/files.d.ts');
 
 function doc(s, indent = '') {
