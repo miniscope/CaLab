@@ -12,6 +12,7 @@ import type {
   ClusterUpdate,
   FinalSettleLevel,
   Flicker,
+  SettleEngine,
   VisitMode,
 } from '../params/cala-params.d.ts';
 import { schemaDefaults } from '../params/schema.ts';
@@ -183,6 +184,25 @@ export function paramsContext(info: {
   return { fps, frame: [info.width, info.height] };
 }
 
+/** Where a frame rate in force came from: `time.fps_override`, or the recording's own files. */
+export type FpsOrigin = 'override' | 'data';
+
+/**
+ * The frame rate in force for a session's data, Hz: the run's `time.fps_override` when set (it
+ * replaces every session's rate, as the engine's `fps_override.or(fps)` does), else the session's
+ * detected rate. Null when neither is a positive finite number.
+ */
+export function effectiveFps(
+  override: number | null | undefined,
+  detected: number | null | undefined,
+): { fps: number; origin: FpsOrigin } | null {
+  const ok = (v: number | null | undefined): v is number =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0;
+  if (ok(override)) return { fps: override, origin: 'override' };
+  if (ok(detected)) return { fps: detected, origin: 'data' };
+  return null;
+}
+
 /**
  * The fields of the engine view (`params::resolve::EngineView`: every engine value the params
  * set, in frames and pixels) that the app's TS reads.
@@ -201,6 +221,11 @@ export interface EngineView {
     source: 'px' | 'optics' | 'assumed:miniscope-v4';
     um_per_px: number | null;
   };
+  /**
+   * The point-spread σ in force: `scales.psf_sigma_px` (`px`; `um` null), `scales.psf_sigma_um`
+   * through the optics (`um`), or the assumed Miniscope V4's 2.4 µm through them (`scaled`).
+   */
+  psf_sigma: { px: number; um: number | null; source: 'px' | 'um' | 'scaled' };
   preprocess: { warmup_frames: number; flatten_cell_diameter_px: number };
   motion: { warmup_frames: number; session_fix: boolean };
   flat_field: { enabled: boolean; first_frames: number; refine_every_frames: number };
@@ -213,7 +238,16 @@ export interface EngineView {
   };
   visit: { auto: boolean; target: number };
   lookback: { enabled: boolean; rate: number; max_frames: number };
-  settle: { final_max_frames: number };
+  /**
+   * `on_factors_engine`: how a Final settle on factors feeds the slow loop (`settle.on_factors.engine`);
+   * `on_factors_window_sweeps`: the window engine's sweeps per window, which give every tile
+   * `settle.on_factors.window_refines` refining visits.
+   */
+  settle: {
+    final_max_frames: number;
+    on_factors_engine: SettleEngine;
+    on_factors_window_sweeps: number;
+  };
   qc: { enabled: boolean; min_snr: number; pair_r: number; motion_r2_flag: number };
   factors: { window_frames: number };
 }
@@ -239,4 +273,32 @@ export function runParams(json: string): RunParams {
     fingerprint: v.fingerprint,
     engine: v.engine,
   };
+}
+
+/**
+ * The run record's `psf_sigma`: the point-spread σ in force (`px`, and `um` unless it was set in
+ * pixels) and its `source`: `preset` when a microscope preset or the detected microscope set
+ * `scales.psf_sigma_um`, `override` when anything else set it (an edit, a config file, a project
+ * layer) or a pixel σ was set, `scaled` when nothing did (the assumed Miniscope V4's 2.4 µm
+ * through the run's optics). `set_by` is the layer tag of the field that decided it (null for
+ * `scaled`, or when the run has no request).
+ */
+export function psfRecord(
+  psf: EngineView['psf_sigma'],
+  sources: Record<string, string> | undefined,
+): {
+  px: number;
+  um: number | null;
+  source: 'preset' | 'override' | 'scaled';
+  set_by: string | null;
+} {
+  const { px, um } = psf;
+  if (psf.source === 'scaled') return { px, um, source: 'scaled', set_by: null };
+  const ptr = psf.source === 'px' ? '/scales/psf_sigma_px' : '/scales/psf_sigma_um';
+  const tag = sources?.[ptr] ?? null;
+  const fromPreset =
+    psf.source === 'um' &&
+    tag !== null &&
+    (tag.startsWith('preset:') || tag.startsWith('detected:'));
+  return { px, um, source: fromPreset ? 'preset' : 'override', set_by: tag };
 }

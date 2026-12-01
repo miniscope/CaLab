@@ -151,7 +151,8 @@ nothing moves.
   tick is the target (none at Max), the grey tick the floor (the slowest speed that still
   gains anything).
 - **Workers busy**: how many workers' worth of time was in use over the last second, of N,
-  the most workers counted so far in this run. N never drops during a run; it grows once
+  the most workers counted so far in this run (the worker squares' workers, compress and
+  review included). N never drops during a run; it grows once
   when the Final settle starts its pool of look-back workers.
 - **Visit rate**: Discover's visits per frame, on a fixed 0 to 0.5 scale, with
   the target tick and its allowed band (2/3 to 4/3 of the target) shaded. It turns amber
@@ -178,7 +179,12 @@ inside Discover.
 
 - **View** (toolbar): **Raw**, **Preprocessed** (hot pixels, flicker, glow and lines
   removed), **Motion-corrected**, **Bg removed** (motion-corrected with the background
-  floor removed, the default) and **Residual**. The residual is the background-removed
+  floor removed, the default), **Max so far** and **Residual**. Max so far is the
+  brightest each pixel has been in Bg removed since the run started, so every cell that
+  has fired stays lit: with the footprints drawn over it, light that no footprint covers
+  is activity no cell has claimed yet. It is built from the frames shown (one per batch,
+  two averaged), skips frames that motion correction flagged, and is a display only: the
+  export's `fov_max` is built from every frame. The residual is the background-removed
   frame minus every footprint times its trace: light that no cell explains yet. It is
   computed only while you look at it, from the next batch of a running pass once the
   model has cells.
@@ -189,7 +195,7 @@ inside Discover.
   frames. Nothing else changes it.
 - **Overlay legend** (a chip in the image's top left: the colour mode's marks and
   name). Click it to open the card: **Off**, **Contours** (the outline at 35% of each
-  cell's peak, the default), **Footprints** (each footprint over its full extent,
+  cell's peak, the default over a frame), **Footprints** (the default over Max so far: each footprint over its full extent,
   opacity = value over its own peak, no threshold; with Live activity, lit by the light
   its cell adds, so a quiet cell is not drawn) or **Both**. **Colour by** picks
   the colouring (when found, slow-loop status, QC pass/fail, peak SNR, trace fidelity,
@@ -200,10 +206,12 @@ inside Discover.
   the **Bg removed** view, whatever view is shown (so a flash looks the same in every view,
   a dim cell looks dim, a bright one bright, and a cell whose transients shrink gets dimmer;
   Refit or a typed range on Bg removed changes it). It then fades and updates twice a second. Until you pick a colouring
-  yourself, Live activity is the colouring while Discover runs and QC pass/fail otherwise;
+  yourself, Live activity is the colouring while Discover runs (over Max so far: when found, since Live activity would hide the quiet cells) and QC pass/fail otherwise;
   your pick is remembered in this browser. **Rainbow by ID**,
   **Neon** (glowing outlines) and **Candy** give every cell its own colour; these three
   are hidden while Fun touches are off. They change only the overlay colours.
+  A cell that left the library (deleted, or merged into another) keeps a dotted orange
+  outline for 300 frames, and the legend counts the run's removed and merged cells.
   **Residual heat map** lays the per-block residual (noise units, log scale) over the
   image. Click the chip again to fold the card. On a narrow image (a phone-wide
   window) the card starts folded so it does not cover the cells.
@@ -255,7 +263,8 @@ is not set); the **Stages** card shows the stages that will run, in order. The s
 grouped:
 
 - **Microscope preset** (above the fields): **Miniscope V4** or **Miniscope V3** fills the
-  optics and the cell body diameter (each stays editable; the field shows **preset**). With none
+  optics, the cell body diameter and the point-spread σ (each stays editable; the field shows
+  **preset**). With none
   picked, the recording picks it when it names its microscope: a Miniscope DAQ `metaData.json`
   whose `deviceType` (or `deviceName`) names a Miniscope V4 or V3 (`Miniscope_V4_BNO`,
   `Miniscope_V3`) or its sensor (Python480, MT9V032), or a live source whose hello does. The
@@ -293,7 +302,12 @@ grouped:
   (on by default; off, the run is **Discover only**: it writes the footprints with the traces
   Discover solved as it read, and skips Extract, for when you only want the footprints).
 - **Advanced** (folded): **Footprint diameter in pixels** set directly (it then overrides the
-  cell body, the spread and the optics, and the run record says so), motion correction (largest shift, in µm at
+  cell body, the spread and the optics, and the run record says so), **Point-spread σ** (µm at
+  the sample: the blur of the imaging, optics, scattering and defocus together; light is smoothed
+  at it before a footprint's outline is traced. The V4 preset gives 2.4 µm, 1.5 px at full frame;
+  the V3 preset 2.5 µm, an estimate from its optics. With no preset it is the V4's 2.4 µm through
+  your optics. A value you set overrides the preset; the run record states the σ used and whether
+  it came from the preset, an override or the V4's value scaled), motion correction (largest shift, in µm at
   the sample: 24 µm, 15 px on a V4; the template time constant), preprocessing, the cell finder's thresholds and memory, the look-back
   horizon and the QC pass rule. Each field's **?** explains it and gives its range; a value
   outside the range is refused with a message under the field.
@@ -374,7 +388,8 @@ Discover or stop the live run, and the tab shows, in the order you use them:
     **Look-back re-read** (frames) and **Background settle** (saved frames re-read per live
     frame, 0 to 2, the tick at the ceiling in force).
   - Final settle: **Frames re-read** (of its plan), **Cells still moving** (the tick marks where the
-    footprints count as settled), **Footprints settled** and **Visits per frame** (0 to 1),
+    footprints count as settled), **Footprints settled** and **Visits per frame** (0 to 1; on factors,
+    where the settle goes window by window, **Refining visits per window**),
     with a note when it reads the factors or re-reads the file (and why), and **Stop Final
     settle**.
   - Extract: its frames-per-second trace, **Frames solved**, **Speed** (10 to 500 fps,
@@ -410,17 +425,34 @@ Discover or stop the live run, and the tab shows, in the order you use them:
 
 - **Compute**: where the run's machine time goes. The header shows where motion
   correction runs (**GPU motion** or **CPU motion**; amber with a warning icon if WebGPU
-  failed mid-run) and how many workers are busy. Under it **Speed** (see below) and
-  **Workers**: one 28 px square per worker (a browser thread), grouped as Frame loop,
-  Cell model, Footprint helpers and Look-back and settle. Each square fills from the
-  bottom with one colour per job (**Read frames** light blue and **Find cells** blue, the
-  Discover colour; **Look-back** teal; **Background settle** plum stripes and **Final
-  settle** plum, the Final settle colour; grey is **Idle**), each as tall as that job's
-  share of the last second; the figure under the square is how busy the worker was, in
-  percent. The **?** beside Workers explains the squares; hover a square for the split.
-  Read frames, Find cells, Look-back and Background settle are the jobs of Discover; while
-  the Final settle runs, all the work shown is Final settle. Extract runs after it and is
-  not in the grid.
+  failed mid-run) and how many workers are busy. Under it, what the machine has:
+  - **Your computer**: one outlined block per CPU thread the browser reports, the count
+    (`10 CPU threads`), and the GPU: the WebGPU adapter's vendor and architecture (**not
+    exposed** where the browser hides them; **no GPU available to the browser** without
+    WebGPU). cala sizes its worker pools from the thread count.
+  - **On the GPU**: which of cala's jobs run on it: **motion correction**, and **the window
+    compressor** when a recording's factors are compressed on the GPU (before a run: shows
+    once a run starts).
+
+  A browser cannot read the whole machine's CPU load or the GPU's utilisation, so the busy
+  figures and squares are cala's own workers only (the tooltips say so). Then **Speed**
+  (see below) and **Workers**, with how many run on your CPU threads (e.g. `11 on your 10 CPU
+threads`: there can be more workers than threads; the system shares the threads out, and
+  many workers wait for work most of the time): one 28 px square per worker (a browser thread), grouped as
+  Frame loop, Cell model, Footprint helpers, Look-back and settle, and, when the run
+  compresses its frames or reviews its history, **Compress** (the compress worker and its
+  helpers; their time waiting on the GPU does not count) and **Review** (the history
+  review). Each square fills from the bottom with one colour per job (**Read frames**
+  light blue and **Find cells** blue, the Discover colour; **Look-back** teal;
+  **Background settle** plum stripes and **Final settle** plum, the Final settle colour;
+  **Compress** olive; **Review** amber; grey is **Idle**), each as tall as that job's share
+  of the last second; the figure under the square is how busy the worker was, in percent.
+  The **?** beside Workers explains the squares; hover a square for the split. Read
+  frames, Find cells, Look-back and Background settle are the jobs of Discover; while the
+  Final settle runs, all the work of the Discover workers is Final settle. Compress and
+  Review are in the squares and the **Workers busy** figures only; the History and the
+  time strip plot Discover's jobs. Extract runs after it and is not in the grid.
+
 - **Speed** (in Compute, and on the setup page): **Max**, **Fixed**, **Curve** or
   **Auto**. Max and Fixed show the track, fixed 10 to 500 fps on a log scale: the hatched
   start is where going slower gains nothing, the **floor** tick is the slowest useful

@@ -6,6 +6,11 @@
     "source": "assumed:miniscope-v4",
     "um_per_px": 1.5999999999999999
   },
+  "psf_sigma": {
+    "px": 1.5,
+    "um": 2.4,
+    "source": "scaled"
+  },
   "preprocess": {
     "warmup_frames": 200,
     "flicker": "both",
@@ -96,7 +101,9 @@
     "final_level": "thorough",
     "final_max_frames": 18000,
     "on_factors_joint_update": "refine",
-    "on_factors_merge_guard_min_sep": null
+    "on_factors_merge_guard_min_sep": null,
+    "on_factors_engine": "window",
+    "on_factors_window_sweeps": 2
   },
   "trace": {
     "tol": 0.05,

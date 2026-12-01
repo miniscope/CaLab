@@ -21,6 +21,7 @@ import {
   binnedFraction,
   createParamLayers,
   diameterPlan,
+  layerIssue,
   pixelScale,
   umPerPx,
   umToPx,
@@ -327,7 +328,7 @@ describe('microscope presets', () => {
     ]);
     expect(scopePreset('miniscope-v4')!.layer).toEqual({
       optics: { sensor_pixel_um: 4.8, magnification: 3, sensor_width_px: 608 },
-      scales: { cell_body_diameter_um: 10 },
+      scales: { cell_body_diameter_um: 10, psf_sigma_um: 2.4 },
     });
   });
 
@@ -346,6 +347,30 @@ describe('microscope presets', () => {
     const e = engineOf(v3, 752).engine.cell_diameter;
     expect(e).toEqual({ px: 10 * spread, source: 'optics', um_per_px: 1 });
     expect(diameterPlan(v3, 752)).toMatchObject({ px: 10 * spread, um: 10 * spread });
+  });
+
+  it('the point-spread σ is the preset µm through the optics; V4 is 1.5 px at full frame', () => {
+    const v4 = scopePreset('miniscope-v4')!.layer;
+    expect(engineOf(v4, 608).engine.psf_sigma).toEqual({ px: 1.5, um: 2.4, source: 'um' });
+    expect(engineOf({}, 600).engine.psf_sigma).toEqual({ px: 1.5, um: 2.4, source: 'scaled' });
+    const v3 = scopePreset('miniscope-v3')!.layer;
+    const um = v3.scales!.psf_sigma_um!;
+    expect(engineOf(v3, 752).engine.psf_sigma).toEqual({ px: um, um, source: 'um' });
+    // Optics without a σ: the V4's 2.4 µm through them.
+    const hand = { optics: v3.optics };
+    expect(engineOf(hand, 752).engine.psf_sigma).toEqual({ px: 2.4, um: 2.4, source: 'scaled' });
+    // A pixel σ wins over the optics.
+    const px = { ...v3, scales: { psf_sigma_px: 1.5 } };
+    expect(engineOf(px, 752).engine.psf_sigma).toEqual({ px: 1.5, um: null, source: 'px' });
+  });
+
+  it('a µm σ under the pixel floor is a layer issue at its pointer, as resolve refuses it', () => {
+    // A V4 binned 4 × 4 (152 px frames): 6.4 µm per pixel, so 2.4 µm is 0.375 px.
+    const binned = { ...scopePreset('miniscope-v4')!.layer, scales: { cell_body_diameter_um: 20 } };
+    expect(layerIssue(binned, 152)?.pointer).toBe('/scales/psf_sigma_um');
+    const wider = { ...binned, scales: { cell_body_diameter_um: 20, psf_sigma_um: 4 } };
+    expect(layerIssue(wider, 152)).toBeNull();
+    expect(engineOf(wider, 152).engine.psf_sigma.px).toBe(0.625);
   });
 
   it('refuses a preset whose id is not its file name, or with a value out of range', () => {
@@ -400,13 +425,14 @@ describe('microscope presets', () => {
       const saved = JSON.parse(p.saveText());
       expect(saved.params).toEqual({
         optics: { sensor_pixel_um: 4.8, magnification: 3, sensor_width_px: 608 },
-        scales: { cell_body_diameter_um: 10, footprint_spread: 2 },
+        scales: { cell_body_diameter_um: 10, psf_sigma_um: 2.4, footprint_spread: 2 },
       });
       expect(saved.sources).toEqual({
         '/optics/sensor_pixel_um': 'preset:miniscope-v4',
         '/optics/magnification': 'preset:miniscope-v4',
         '/optics/sensor_width_px': 'preset:miniscope-v4',
         '/scales/cell_body_diameter_um': 'preset:miniscope-v4',
+        '/scales/psf_sigma_um': 'preset:miniscope-v4',
         '/scales/footprint_spread': 'ui',
       });
       expect(p.edits()).toEqual(saved.params);
@@ -538,7 +564,12 @@ describe('the microscope the recording names', () => {
         const e = engineOf(p.requested(), w).engine;
         const a = engineOf({}, w).engine;
         expect(e.cell_diameter).toEqual({ px: 10, source: 'optics', um_per_px: 4.8 / 3 });
-        expect({ ...e, cell_diameter: null }).toEqual({ ...a, cell_diameter: null });
+        expect(e.psf_sigma).toEqual({ ...a.psf_sigma, source: 'um' });
+        expect({ ...e, cell_diameter: null, psf_sigma: null }).toEqual({
+          ...a,
+          cell_diameter: null,
+          psf_sigma: null,
+        });
       }
       // A config file with a pixel diameter resolves to it.
       p.load(loaded('{"params": {"scales": {"cell_diameter_px": 14}}}', 'px.json'));

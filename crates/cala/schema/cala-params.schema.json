@@ -20,7 +20,8 @@
         "cell_body_diameter_um": 10.0,
         "footprint_spread": 1.6,
         "cell_diameter_px": null,
-        "psf_sigma_px": 1.5,
+        "psf_sigma_um": null,
+        "psf_sigma_px": null,
         "flatten_sigma_um": 32.0,
         "flatten_sigma_px": null,
         "smooth_sigma_um": 1.6
@@ -194,7 +195,9 @@
         },
         "on_factors": {
           "cluster_update": "refine",
-          "guard_min_sep_d": null
+          "guard_min_sep_d": null,
+          "engine": "window",
+          "window_refines": 1
         }
       }
     },
@@ -362,16 +365,31 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "psf_sigma_px": {
-          "type": "number",
+        "psf_sigma_um": {
+          "type": ["number", "null"],
           "format": "double",
           "title": "Point-spread σ",
-          "description": "The point-spread σ in frame pixels, whatever the optics: light is smoothed at this scale before a footprint's support is traced, and the smallest support is a multiple of it. It is not converted through the optics because the support tracing is measured only at this pixel value.",
+          "description": "The point-spread σ at the sample: the blur of the imaging (optics, scattering and defocus in the tissue) as a Gaussian σ. Light is smoothed at this scale before a footprint's support is traced, and the smallest support is a multiple of it. A microscope preset sets its own. `null`: the assumed microscope's 2.4 µm (Miniscope V4) through the optics.",
+          "minimum": 0.5,
+          "maximum": 20.0,
+          "default": null,
+          "x-unit": "um",
+          "x-level": "advanced",
+          "x-derived": "the Miniscope V4's 2.4 µm when no preset gives one",
+          "x-scope": "run",
+          "x-affects": "results"
+        },
+        "psf_sigma_px": {
+          "type": ["number", "null"],
+          "format": "double",
+          "title": "Point-spread σ in pixels",
+          "description": "The point-spread σ in frame pixels, set directly; overrides `psf_sigma_um` and the optics. A params file of layout version 6 or older that sets it keeps its value, so it reproduces its runs. `null`: `psf_sigma_um` through the optics.",
           "minimum": 0.6,
           "maximum": 8.0,
-          "default": 1.5,
+          "default": null,
           "x-unit": "px",
           "x-level": "internal",
+          "x-derived": "scales.psf_sigma_um ÷ optics µm per pixel",
           "x-scope": "run",
           "x-affects": "results"
         },
@@ -416,7 +434,7 @@
           "x-affects": "results"
         }
       },
-      "description": "Spatial scales. The detection scales of the engine (detection blur, seed disk, same-spot radius, zone guard) follow the footprint diameter: the cell body diameter × the footprint spread, in pixels. The lengths that set a footprint's zero level and shape (the flattener σ, the background ring, the footprint smoothing) are lengths at the sample of their own, resolved through the same optics."
+      "description": "Spatial scales. The detection scales of the engine (detection blur, seed disk, same-spot radius, zone guard) follow the footprint diameter: the cell body diameter × the footprint spread, in pixels. The lengths that set a footprint's zero level and shape (the flattener σ, the background ring, the footprint smoothing, the point-spread σ) are lengths at the sample of their own, resolved through the same optics."
     },
     "Time": {
       "type": "object",
@@ -1794,7 +1812,9 @@
           "description": "The slow-loop options of a Final settle on factors.",
           "default": {
             "cluster_update": "refine",
-            "guard_min_sep_d": null
+            "guard_min_sep_d": null,
+            "engine": "window",
+            "window_refines": 1
           }
         }
       },
@@ -1898,9 +1918,49 @@
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
+        },
+        "engine": {
+          "$ref": "#/$defs/SettleEngine",
+          "title": "Settle engine on factors",
+          "description": "How a Final settle on factors feeds the slow loop (default: window; frame stays selectable).",
+          "default": "window",
+          "x-unit": "none",
+          "x-level": "internal",
+          "x-scope": "run",
+          "x-affects": "results"
+        },
+        "window_refines": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "title": "Refining visits per window",
+          "description": "The window engine's budget: refining visits each tile gets per factor window, in sweeps over every tile after the window is observed. Applies with visit workers; the frame engine is budgeted per frame instead.",
+          "maximum": 8,
+          "default": 1,
+          "x-unit": "count",
+          "x-level": "internal",
+          "x-scope": "run",
+          "x-affects": "results"
         }
       },
       "description": "The slow-loop options of a Final settle on factors."
+    },
+    "SettleEngine": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "frame",
+          "title": "Frame",
+          "description": "Frame by frame: each frame rebuilt and solved, through the slow loop's ordinary per-frame input."
+        },
+        {
+          "type": "string",
+          "const": "window",
+          "title": "Window",
+          "description": "One factor window at a time: its traces solved together, and the footprint statistics and cluster stores fed from the factors without rebuilding a frame; the slow loop refines between windows."
+        }
+      ],
+      "description": "How a Final settle on factors feeds the slow loop."
     },
     "Trace": {
       "type": "object",

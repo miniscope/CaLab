@@ -228,9 +228,17 @@ impl SlowLoop {
         self.reuse = on;
     }
 
+    /// Load and solve every visit's fitting side up front (tests: the
+    /// reference for the on-demand solve).
+    #[cfg(test)]
+    pub(crate) fn set_fit_on_demand(&mut self, on: bool) {
+        self.fit_on_demand = on;
+    }
+
     fn clear_visit_memos(&mut self) {
         self.gram_memo = None;
         *self.grid_memo.get_mut() = None;
+        self.col_memo.get_mut().clear();
         self.tile_model = None;
         self.solve_memo.clear();
         self.resid_memo = None;
@@ -248,24 +256,34 @@ impl SlowLoop {
         }
         self.stats.work_keep += self.work - w0;
         self.stage_visit(0, &mut lap, &mut snap);
+        let refine = self.refines_on(self.tile_visits[ti]);
+        if !refine && !scope.merges() && !scope.grows() {
+            // Nothing this visit would use the tile's frames for.
+            return Ok(());
+        }
+        // Splits and adds read the model's fitting side, and merges solve
+        // the same model on the same frames, so a visit that grows or merges
+        // loads and solves it here. A visit that only refines (and prunes)
+        // reads it only on the reservoir path ([`SlowLoop::refine`]) and
+        // loads and solves it there.
+        let eager = scope.grows() || scope.merges() || !self.fit_on_demand;
         let w0 = self.work;
-        let fit_fr = self.load(ti, false);
+        let fit_fr = eager.then(|| self.load(ti, false));
         let test_fr = self.load(ti, true);
         self.stats.work_load += self.work - w0;
         self.stage_visit(1, &mut lap, &mut snap);
-        if fit_fr.len() < self.cfg.min_fit_frames || test_fr.len() < self.cfg.min_test_frames {
+        let n_fit = match &fit_fr {
+            Some(fr) => fr.len(),
+            None => self.load_len(ti, false),
+        };
+        if n_fit < self.cfg.min_fit_frames || test_fr.len() < self.cfg.min_test_frames {
             return Ok(());
         }
-        let refine = self.refines_on(self.tile_visits[ti]);
-        if !refine && !scope.merges() && !scope.grows() {
-            // Nothing this visit would use the tile's solve for.
-            return Ok(());
-        }
-        // One solve of the tile's model serves all three edits; refinements
-        // and merges made on this visit leave its residual slightly stale for
+        // One model of the tile serves all three edits; refinements and
+        // merges made on this visit leave its residual slightly stale for
         // the add proposals, but every edit is tested on the current model.
         let w0 = self.work;
-        let mut solved = self.solve_tile(ti, &fit_fr);
+        let mut solved = self.solve_tile(ti, fit_fr, eager);
         self.stats.work_load += self.work - w0;
         self.stage_visit(2, &mut lap, &mut snap);
         let split = scope.grows()
@@ -273,27 +291,33 @@ impl SlowLoop {
             && self.tile_visits[ti].is_multiple_of(self.cfg.split_every_visits);
         if split {
             let w0 = self.work;
-            if self.split(ti, &solved, &test_fr) {
-                solved = self.solve_tile(ti, &fit_fr);
+            if self.split(ti, &mut solved, &test_fr) {
+                solved = self.solve_tile(ti, solved.fit.fr, true);
             }
             self.stats.work_split += self.work - w0;
             self.stage_visit(3, &mut lap, &mut snap);
         }
         if refine {
             let w0 = self.work;
-            self.refine(ti, &solved, &test_fr);
+            self.refine(ti, &mut solved, &test_fr);
             self.stats.work_refine += self.work - w0;
             self.stage_visit(4, &mut lap, &mut snap);
         }
         if scope.merges() {
             let w0 = self.work;
-            self.merge(ti, &fit_fr, &test_fr);
+            let fit_fr = solved
+                .fit
+                .fr
+                .as_ref()
+                .expect("loaded when the scope merges");
+            self.merge(ti, fit_fr, &test_fr);
             self.stats.work_merge += self.work - w0;
             self.stage_visit(5, &mut lap, &mut snap);
         }
         if scope.grows() {
             let w0 = self.work;
-            let Solved { base, fits, resid } = solved;
+            let Solved { base, fit } = solved;
+            let (fits, resid) = fit.into_solved().expect("solved when the scope grows");
             self.add(ti, resid, &base, &fits, &test_fr);
             self.stats.work_add += self.work - w0;
             self.stage_visit(6, &mut lap, &mut snap);

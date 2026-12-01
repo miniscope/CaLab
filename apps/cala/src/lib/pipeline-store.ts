@@ -48,7 +48,9 @@ import type { RequestSource } from './config-file.ts';
 import { extractAfterDiscover, setExtractAfterDiscover } from './run-stages.ts';
 import { BoundaryMonitor, severityLabel, type BoundaryFlag } from './boundary-flags.ts';
 import type { SessionStart } from './session-boundary.ts';
-import type { RunHistory } from './run-history.ts';
+import { MOTION_FLAGGED, type RunHistory } from './run-history.ts';
+import { MaxSoFar } from './max-so-far.ts';
+import type { PreviewImage } from './preview.ts';
 import type { LookbackFeed } from './lookback-client.ts';
 import {
   FINAL_SETTLE_LEVEL_DEFAULT,
@@ -63,6 +65,9 @@ import { visitRateCap, visitRateMode } from './visit-rate.ts';
 
 /** Step requests kept outstanding: one running, one queued so the worker never idles. */
 export const MAX_IN_FLIGHT = 2;
+
+/** The "Max so far" image is republished at most this often, ms (live figures update at 2 Hz). */
+const MAX_SHOW_MS = 500;
 
 export type PipelineStatus = 'idle' | 'starting' | 'running' | 'paused' | 'done' | 'error';
 
@@ -168,6 +173,14 @@ export function createPipelineStore(
     rate: () => meter.rate(),
   });
   const { previews, offerPreviews, syncFramePreview } = playbackCtl;
+  /** The run's "Max so far" image (`max-so-far.ts`), published at most every `MAX_SHOW_MS`. */
+  const maxAcc = new MaxSoFar();
+  const [maxSoFar, setMaxSoFar] = createSignal<PreviewImage | null>(null);
+  let maxShownAt = -Infinity;
+  const showMax = (): void => {
+    maxShownAt = clock();
+    setMaxSoFar(maxAcc.image());
+  };
   /** Mean wall time per processed frame and stage, ms. */
   const [stageMs, setStageMs] = createSignal<StageTimings>(ZERO_TIMINGS);
   /** Mean busy time per processed frame of each pipeline stage (A, B, C), ms; empty before the first batch. */
@@ -440,6 +453,9 @@ export function createPipelineStore(
         speed.driveCurve(step.start + step.count);
         const rate = meter.record(clock(), step.count);
         offerPreviews(step.previews, rate);
+        // A frame motion correction flagged would stay in the max for the rest of the run.
+        if (!(step.flags[step.count - 1] & MOTION_FLAGGED)) maxAcc.add(step.previews.output);
+        if (clock() - maxShownAt >= MAX_SHOW_MS) showMax();
         setFps(rate);
         const t = step.timings;
         framesDone += step.count;
@@ -491,6 +507,7 @@ export function createPipelineStore(
         return;
       }
       case 'done':
+        showMax();
         if (step.projection) setDiscoverProjection({ ...step.projection, pass: 'discover' });
         if (lookbackSession && step.backState)
           lookbackFeed?.backState(lookbackSession, step.backState);
@@ -509,7 +526,7 @@ export function createPipelineStore(
   }
 
   /**
-   * The Final settle's visit rate, visits per settle frame (`SETTLE.visitRate`; 0: none, visits
+   * The frame engine's Final settle visit rate, visits per settle frame (`SETTLE.visitRate`; 0: none, visits
    * whenever a visit worker is free): `?debug&settlevisits=` sets it (measurement).
    */
   let settleVisits: number = SETTLE.visitRate;
@@ -611,6 +628,9 @@ export function createPipelineStore(
     setSetup(null);
     setProcessed(0);
     playbackCtl.reset();
+    maxAcc.reset();
+    maxShownAt = -Infinity;
+    setMaxSoFar(null);
     setFps(0);
     setStageMs(ZERO_TIMINGS);
     busyTotals = [];
@@ -1015,8 +1035,13 @@ export function createPipelineStore(
      * The stopped run's final readout stays until the next start.
      */
     paceStats: speed.paceStats,
-    /** Who is doing what, over the last second or so (the slow, visit and look-back workers); null until a second of data. */
+    /**
+     * Who is doing what, over the last second or so (the slow, visit and look-back workers, and in
+     * `side` the compress and review workers); null until a second of data.
+     */
     work: workReadout.work,
+    /** A compress or review status's busy snapshot (`SideBusyMeter`), as it arrives. */
+    noteSideBusy: workReadout.noteSideBusy,
     /** The open interval's work since the last reading (`WorkReadout.workPeek`; read it, don't track it). */
     workPeek: workReadout.workPeek,
     /** Measurement only: the slow worker's newest raw cumulative accounting (`?debug` adds `detail`, `stage`). */
@@ -1161,6 +1186,8 @@ export function createPipelineStore(
     setup,
     processed,
     previews,
+    /** The brightest each pixel has been in the run's Bg-removed previews (null: none yet). */
+    maxSoFar,
     fps,
     stageMs,
     stageBusy,

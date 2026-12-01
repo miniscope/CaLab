@@ -4,9 +4,14 @@ use super::reservoir::mix;
 use super::ChurnConfig;
 use crate::trace::{BackgroundModel, LibraryConfig, TraceError};
 
-/// The optics' point-spread σ, px (UCLA Miniscope at its native
-/// resolution): the default of [`SlowLoopConfig::psf_sigma_px`].
+/// The point-spread σ, px, of a config built by hand (tests): the
+/// Miniscope V4's 2.4 µm at full frame. Runs take theirs from the params
+/// (`scales.psf_sigma_um` through the optics).
 pub const PSF_SIGMA_PX: f32 = 1.5;
+
+/// A tile refines its footprints on every this-many-th visit: the default
+/// of [`SlowLoopConfig::refine_every_visits`].
+pub const REFINE_EVERY_VISITS: u32 = 2;
 
 /// When the statistics path proposes a refinement
 /// (`tools/cala-eval/results/2026-11-12-refine-gate.md`). Absorptions,
@@ -405,7 +410,7 @@ impl Default for SlowLoopConfig {
             merge_corr: 0.6,
             max_adds_per_visit: 4,
             max_rejects_per_visit: 3,
-            refine_every_visits: 2,
+            refine_every_visits: REFINE_EVERY_VISITS,
             commit_interval_frames: 100,
             reject_cooldown_frames: 400,
             min_fit_frames: 16,

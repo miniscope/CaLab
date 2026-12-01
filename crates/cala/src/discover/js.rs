@@ -51,6 +51,8 @@ pub struct JsSlowLoop {
     inner: SlowLoop,
     /// Version 0 (empty) and the most recent published versions.
     libs: Vec<Arc<Library>>,
+    /// A published version kept in `libs` however many are published after it (`holdLibrary`).
+    held_version: Option<u64>,
     traces: FrameTraces,
     /// Held-out decision per stream frame (`observe` with `stream`).
     held: HeldOutRecord,
@@ -505,6 +507,71 @@ impl JsSlowLoop {
         Ok(fit)
     }
 
+    /// The Final settle's window engine (`settle.on_factors.engine`
+    /// `window`): one factor window of past frames, `factors` its file
+    /// bytes, solved with published library `version`: `traces` frame-major
+    /// (`frames x cells`) and `background` the ring levels the same way
+    /// (absent without a ring). Each frame keeps the held-out side
+    /// Discover's `observe` gave its stream index (`window start + t`); the
+    /// statistics and cluster stores take the fitting frames, the slow
+    /// loop's clocks do not move (`SlowLoop::observe_window`). Returns the
+    /// fitting frames taken; 0 when the version is no longer held.
+    #[wasm_bindgen(js_name = observeWindow)]
+    pub fn observe_window(
+        &mut self,
+        factors: &[u8],
+        version: f64,
+        traces: &[f32],
+        background: Option<Vec<f32>>,
+    ) -> Result<u32, JsError> {
+        const F: &str = "observeWindow";
+        let Some(lib) = self.lib(version) else {
+            self.lb.dropped += 1;
+            return Ok(0);
+        };
+        let wf = crate::compress::WindowFactors::from_bytes(factors)
+            .ok_or_else(|| js_err(F, "not a factor file"))?;
+        let (n, frames) = (lib.len(), wf.frames);
+        if traces.len() != n * frames {
+            return Err(js_err(
+                F,
+                format!("{} traces for {frames} frames of {n} cells", traces.len()),
+            ));
+        }
+        let nb = lib.background_len();
+        if let Some(bg) = &background {
+            if bg.len() != nb * frames {
+                return Err(js_err(
+                    F,
+                    format!("{} levels for {frames} frames of {nb}", bg.len()),
+                ));
+            }
+        }
+        let mut tr = crate::compress::moments::WindowTraces::new(n, frames);
+        let mut ft = crate::trace::FrameTraces {
+            library_version: lib.version(),
+            ..crate::trace::FrameTraces::default()
+        };
+        let mut held = Vec::with_capacity(frames);
+        for t in 0..frames {
+            ft.traces.clear();
+            ft.traces.extend_from_slice(&traces[t * n..(t + 1) * n]);
+            ft.background.clear();
+            if let Some(bg) = &background {
+                ft.background.extend_from_slice(&bg[t * nb..(t + 1) * nb]);
+            }
+            tr.set(t, &ft).map_err(|e| js_err(F, e))?;
+            held.push(self.held.held_out(wf.start + t as u64, &self.inner));
+        }
+        let step = self
+            .inner
+            .observe_window(&lib, &wf, &tr, &held)
+            .map_err(|e| js_err(F, e))?;
+        self.lb.pushed += step.fitting;
+        self.lb.held_out += step.held_out;
+        Ok(step.fitting as u32)
+    }
+
     // ---- concurrent settle (settling while Discover runs) ---------------
     //
     // qc_eval's `--csettle S` with visit workers: while Discover runs, a
@@ -661,6 +728,43 @@ impl JsSlowLoop {
         self.inner.mark_all_due();
     }
 
+    /// Start a sweep: every tile is made due and, until `sweepEnd` or the
+    /// next `sweepStart`, `takeJob` hands each tile out once (a tile that a
+    /// visit's edits make due again waits). See `SlowLoop::begin_sweep`.
+    #[wasm_bindgen(js_name = sweepStart)]
+    pub fn sweep_start(&mut self) {
+        self.inner.begin_sweep();
+    }
+
+    /// End the sweep: `takeJob` hands out any due tile again.
+    #[wasm_bindgen(js_name = sweepEnd)]
+    pub fn sweep_end(&mut self) {
+        self.inner.end_sweep();
+    }
+
+    /// Tiles the sweep has not reached (a visit handed out counts, and so
+    /// does one passed over as idle); 0 without a sweep.
+    #[wasm_bindgen(js_name = sweepLeft)]
+    pub fn sweep_left(&self) -> u32 {
+        self.inner.sweep_left() as u32
+    }
+
+    /// `?debug`: of the visit handed out last, `[tile, zone px, cells, support
+    /// px, longest box side, statistics px, cells with per-pixel moments,
+    /// cluster store bytes, visits out, tiles due and not out, those free of
+    /// every visit out, px of the union box of the zones out]`
+    /// (`SlowLoop::hand_out_diag`); empty with no visit out.
+    #[wasm_bindgen(js_name = handOutDiag)]
+    pub fn hand_out_diag(&self) -> Vec<f64> {
+        self.inner.hand_out_diag()
+    }
+
+    /// `?debug`: every tile's zone now, `[y0, x0, h, w]` per tile.
+    #[wasm_bindgen(js_name = tileZones)]
+    pub fn tile_zones(&self) -> Vec<f64> {
+        self.inner.tile_zones()
+    }
+
     /// `[requested, pushed, heldOut, dropped, births, inNeed, recordBytes]`:
     /// look-back frames handed out, observed, held out, dropped (library
     /// version gone), births noted, cells still in need, held-out record
@@ -701,6 +805,24 @@ impl JsSlowLoop {
         self.inner
             .library()
             .map(|l| JsTraceLibrary::from_arc(l.clone()))
+    }
+
+    /// Keep published library `version` for `observeWindow` however many
+    /// libraries are published after it, until another version is held
+    /// (0: hold none). The window engine of the Final settle holds the
+    /// version a window request out is solved with. Returns false, holding
+    /// none, when the version is no longer kept.
+    #[wasm_bindgen(js_name = holdLibrary)]
+    pub fn hold_library(&mut self, version: f64) -> bool {
+        self.held_version = None;
+        if version == 0.0 {
+            return true;
+        }
+        let Some(lib) = self.lib(version) else {
+            return false;
+        };
+        self.held_version = Some(lib.version());
+        true
     }
 
     /// Publish any accepted edits now (end of the recording).
@@ -1012,6 +1134,7 @@ impl JsSlowLoop {
         JsSlowLoop {
             inner,
             libs: vec![start],
+            held_version: None,
             traces: FrameTraces::default(),
             held: HeldOutRecord::default(),
             lookback: None,
@@ -1091,13 +1214,74 @@ impl JsSlowLoop {
     }
 
     fn keep(&mut self, lib: Arc<Library>) -> JsTraceLibrary {
-        if !self.libs.iter().any(|l| l.version() == lib.version()) {
-            self.libs.push(lib.clone());
-            // Keep version 0 and the newest ones.
-            while self.libs.len() > KEEP_VERSIONS + 1 {
-                self.libs.remove(1);
-            }
-        }
+        keep_version(&mut self.libs, &lib, self.held_version);
         JsTraceLibrary::from_arc(lib)
+    }
+}
+
+/// Add `lib` to `libs` (its first entry is version 0) unless its version is
+/// there, then drop the oldest entries but the first and `held` until at
+/// most `KEEP_VERSIONS` others are left besides `held`.
+fn keep_version(libs: &mut Vec<Arc<Library>>, lib: &Arc<Library>, held: Option<u64>) {
+    if libs.iter().any(|l| l.version() == lib.version()) {
+        return;
+    }
+    libs.push(lib.clone());
+    let held_in = held.is_some_and(|v| libs[1..].iter().any(|l| l.version() == v));
+    while libs.len() > KEEP_VERSIONS + 1 + usize::from(held_in) {
+        let Some(k) = (1..libs.len()).find(|&k| Some(libs[k].version()) != held) else {
+            break;
+        };
+        libs.remove(k);
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+    use crate::trace::IdentityFilter;
+
+    fn lib(v: u64) -> Arc<Library> {
+        let dims = Dims::new(4, 4).unwrap();
+        Arc::new(
+            LibraryBuilder::new(dims)
+                .version(v)
+                .build(&mut IdentityFilter(dims))
+                .unwrap(),
+        )
+    }
+
+    fn versions(libs: &[Arc<Library>]) -> Vec<u64> {
+        libs.iter().map(|l| l.version()).collect()
+    }
+
+    #[test]
+    fn a_held_version_outlives_the_newest_ones() {
+        let mut libs = vec![lib(0)];
+        for v in 1..=3 {
+            keep_version(&mut libs, &lib(v), None);
+        }
+        for v in 4..=20 {
+            keep_version(&mut libs, &lib(v), Some(2));
+        }
+        let mut want = vec![0, 2];
+        want.extend(20 - KEEP_VERSIONS as u64 + 1..=20);
+        assert_eq!(versions(&libs), want);
+        // Released: it goes as the oldest.
+        keep_version(&mut libs, &lib(21), None);
+        let mut want = vec![0];
+        want.extend(21 - KEEP_VERSIONS as u64 + 1..=21);
+        assert_eq!(versions(&libs), want);
+    }
+
+    #[test]
+    fn a_held_version_already_gone_keeps_the_plain_count() {
+        let mut libs = vec![lib(0)];
+        for v in 1..=20 {
+            keep_version(&mut libs, &lib(v), Some(99));
+        }
+        assert_eq!(libs.len(), KEEP_VERSIONS + 1);
+        keep_version(&mut libs, &lib(20), Some(99));
+        assert_eq!(libs.len(), KEEP_VERSIONS + 1);
     }
 }

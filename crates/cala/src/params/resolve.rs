@@ -17,8 +17,9 @@ use serde::{Deserialize, Serialize};
 use super::ranges::{check_ranges, field_range};
 use super::{
     BackgroundModel, CalaParams, ClusterSign, ClusterUpdate, FactorsMode, FinalSettleLevel,
-    Flicker, Lines, MergeRule, RefineGate,
+    Flicker, Lines, MergeRule, RefineGate, SettleEngine,
 };
+use crate::discover::REFINE_EVERY_VISITS;
 
 /// What [`resolve`] needs to know of the recording.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -76,6 +77,33 @@ pub struct CellDiameter {
     pub um_per_px: Option<f64>,
 }
 
+/// Where the point-spread σ in pixels came from. Persisted in run records:
+/// never rename a tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PsfSource {
+    /// `scales.psf_sigma_px`, set directly.
+    Px,
+    /// `scales.psf_sigma_um` through the pixel scale. The app tells a
+    /// preset's value from the user's by the layer that set it.
+    Um,
+    /// Neither is set: the assumed microscope's σ
+    /// ([`super::DEFAULT_PSF_SIGMA_UM`]) through the pixel scale, 1.5 px
+    /// when the optics are not known either.
+    Scaled,
+}
+
+/// The resolved point-spread σ.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PsfSigma {
+    /// σ, px of the frame.
+    pub px: f64,
+    /// σ at the sample, µm; None for a pixel σ (`source` `Px`).
+    pub um: Option<f64>,
+    /// Where `px` came from.
+    pub source: PsfSource,
+}
+
 /// Every engine value the params set, in frames and pixels.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EngineView {
@@ -83,6 +111,7 @@ pub struct EngineView {
     pub fps: f64,
     pub frame: [u32; 2],
     pub cell_diameter: CellDiameter,
+    pub psf_sigma: PsfSigma,
     pub preprocess: PreprocessView,
     pub motion: MotionView,
     pub flat_field: FlatFieldView,
@@ -230,6 +259,10 @@ pub struct SettleView {
     pub final_max_frames: u64,
     pub on_factors_joint_update: ClusterUpdate,
     pub on_factors_merge_guard_min_sep: Option<f64>,
+    pub on_factors_engine: SettleEngine,
+    /// The window engine's sweeps per window: `settle.on_factors.window_refines`
+    /// x [`REFINE_EVERY_VISITS`], so each tile gets that many refining visits.
+    pub on_factors_window_sweeps: u32,
 }
 
 /// `SolverConfig` values.
@@ -378,6 +411,45 @@ fn check_footprint(d: &CellDiameter) -> Result<(), ResolveError> {
     })
 }
 
+/// The point-spread σ in pixels at pixel scale `scale`:
+/// `scales.psf_sigma_px` when set, else `scales.psf_sigma_um`, else
+/// [`super::DEFAULT_PSF_SIGMA_UM`], through the scale. Fails when the
+/// σ is outside the range of `scales.psf_sigma_px` (the slow loop's limits),
+/// as a coarse pixel can make a σ in µm.
+fn psf_sigma(s: &super::Scales, scale: PixelScale) -> Result<PsfSigma, ResolveError> {
+    let psf = match (s.psf_sigma_px, s.psf_sigma_um) {
+        (Some(px), _) => PsfSigma {
+            px,
+            um: None,
+            source: PsfSource::Px,
+        },
+        (None, um) => {
+            let um_val = um.unwrap_or(super::DEFAULT_PSF_SIGMA_UM);
+            PsfSigma {
+                px: scale.px(um_val),
+                um: Some(um_val),
+                source: if um.is_some() {
+                    PsfSource::Um
+                } else {
+                    PsfSource::Scaled
+                },
+            }
+        }
+    };
+    let (min, max) = field_range("/scales/psf_sigma_px");
+    let (min, max) = (min.unwrap_or(0.0), max.unwrap_or(f64::INFINITY));
+    if psf.px >= min && psf.px <= max {
+        return Ok(psf);
+    }
+    Err(ResolveError {
+        pointer: "/scales/psf_sigma_um".into(),
+        message: format!(
+            "the point-spread σ is {:.2} px at {:.3} µm per pixel; it must be {min}–{max} px",
+            psf.px, scale.um_per_px
+        ),
+    })
+}
+
 /// µm per frame pixel at the sample, when the sensor pixel size and the
 /// magnification are known.
 fn optics_um_per_px(p: &CalaParams, frame: [u32; 2]) -> Option<f64> {
@@ -482,7 +554,8 @@ fn motion_shifts(m: &super::Motion, scale: PixelScale) -> Result<(f64, f64), Res
 /// `p` in the engine's units for a recording described by `ctx`.
 /// Fails on a field outside its schema range ([`check_ranges`]), a
 /// footprint diameter outside the range of `scales.cell_diameter_px`, a
-/// motion search too small in px ([`motion_shifts`]), and
+/// motion search too small in px ([`motion_shifts`]), a point-spread σ
+/// outside the range of `scales.psf_sigma_px` ([`psf_sigma`]), and
 /// at `/time/fps_override` when neither it nor the recording gives a
 /// positive frame rate.
 pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError> {
@@ -516,10 +589,12 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
     let dis = &p.discover;
     let (ring_px, margin_px) = ring_and_margin(dis, scale)?;
     let (max_shift, max_patch_shift) = motion_shifts(m, scale)?;
+    let psf = psf_sigma(s, scale)?;
     Ok(EngineView {
         fps,
         frame: ctx.frame,
         cell_diameter: d,
+        psf_sigma: psf,
         preprocess: PreprocessView {
             warmup_frames: u64::from(pre.warmup_frames),
             flicker: pre.flicker,
@@ -564,7 +639,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
         },
         slow_loop: SlowLoopView {
             cell_diameter_px: dpx,
-            psf_sigma_px: s.psf_sigma_px,
+            psf_sigma_px: psf.px,
             smooth_sigma_px: scale.px(s.smooth_sigma_um),
             tile_px: dis.tile_px,
             margin_px,
@@ -622,6 +697,8 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
             final_max_frames: lf(p.settle.final_.max_s.unwrap_or(3.0 * dis.stats_half_life_s)),
             on_factors_joint_update: p.settle.on_factors.cluster_update,
             on_factors_merge_guard_min_sep: p.settle.on_factors.guard_min_sep_d,
+            on_factors_engine: p.settle.on_factors.engine,
+            on_factors_window_sweeps: p.settle.on_factors.window_refines * REFINE_EVERY_VISITS,
         },
         trace: TraceView {
             tol: p.trace.tol,

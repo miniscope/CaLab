@@ -43,6 +43,7 @@
 //! meets a missing sample, and a non-finite ring level, turn the cell's sums
 //! plain for good ([`FpStats::push_frame`]).
 
+use crate::compress::moments::CellSums;
 use std::borrow::Cow;
 
 /// Trace moments of one pixel class over the frames that pushed it:
@@ -1006,6 +1007,127 @@ impl MeanCell<'_> {
             }
         }
         mf.gen = gen;
+    }
+
+    /// The pushes of one window at once: the same statistics, to rounding,
+    /// as one [`MeanCell::push_mean`] per fitting frame of the window, each
+    /// with `field` true. `cs` holds the disk's window sums (counted from
+    /// this cell's push counter), `p0` and `p1` the field before and after
+    /// the window, `gen` the field pushes after it.
+    ///
+    /// `hb` carries the open block A: with `a0`, `a1` the cell's `in_a`
+    /// before and after the window, `half_r` grows by the window's `Σ w^A d`
+    /// when `hb₁ = hb₀ + half_d + a0·P₀ − a1·P₁` on the disk.
+    pub fn add_window(&mut self, cs: &CellSums, p0: &[f64], p1: &[f64], gen: u64) {
+        let mf = &mut *self.mf;
+        let a0 = mf.in_a;
+        let a1 = if cs.pushes > 0 {
+            ((*self.k + cs.pushes - 1) / SPLIT_BLOCK_FRAMES).is_multiple_of(2)
+        } else {
+            a0
+        };
+        for (i, &q) in self.pix.iter().enumerate() {
+            let q = q as usize;
+            mf.rcx[i] = (f64::from(mf.rcx[i]) + cs.rcx[i]) as f32;
+            mf.hrcx[i] = (f64::from(mf.hrcx[i]) + cs.half_rcx[i]) as f32;
+            let mut h = mf.hb[i] + cs.half_d[i];
+            if a0 {
+                h += p0[q];
+            }
+            if a1 {
+                h -= p1[q];
+            }
+            mf.hb[i] = h;
+        }
+        mf.in_a = a1;
+        for (x, y) in mf.l.iter_mut().zip(cs.l) {
+            *x += y;
+        }
+        for (x, y) in mf.hl.iter_mut().zip(cs.hl) {
+            *x += y;
+        }
+        for (x, y) in mf.s.iter_mut().zip(cs.s) {
+            *x += y;
+        }
+        for (x, y) in mf.hs.iter_mut().zip(cs.hs) {
+            *x += y;
+        }
+        mf.gen = gen;
+        add_window_moments(self.m, self.half_m, cs);
+        *self.k += cs.pushes;
+    }
+
+    /// A window of field pushes that must not reach this cell (it is not in
+    /// the window's library): [`MeanCell::exclude`] of every frame at once,
+    /// `field` the window's `Σ w d` (0 where a sample is missing).
+    pub fn exclude_window(&mut self, field: &[f64], gen: u64) {
+        let mf = &mut *self.mf;
+        for (i, &q) in self.pix.iter().enumerate() {
+            let v = field[q as usize];
+            mf.rb[i] -= v;
+            if mf.in_a {
+                mf.hb[i] -= v;
+            }
+        }
+        mf.gen = gen;
+    }
+}
+
+/// The class moments of a window's pushes, `[Σ w, Σ w², Σ w c, Σ w c², Σ w
+/// c, Σ w c²]` (instrument and regressor are the trace), added to both
+/// pixel classes as `finish_push` adds each frame's.
+fn add_window_moments(m: &mut [Mom; 2], half_m: &mut [Mom; 2], cs: &CellSums) {
+    for c in 0..2 {
+        for j in 0..6 {
+            m[c][j] += cs.m[j];
+            half_m[c][j] += cs.half_m[j];
+        }
+    }
+}
+
+impl FpStats {
+    /// The pushes of one window at once for a cell in plain form (it has
+    /// per-pixel moments, or its disk holds a pixel without a sample in the
+    /// window): the same statistics, to rounding, as one
+    /// [`FpStats::push_frame`] per fitting frame. `p` is the loop's field
+    /// before the window, `cs` the disk's window sums, `field` the window's
+    /// `Σ w d` (0 where a sample is missing) and `never[q]` whether frame
+    /// pixel `q` has no sample in the window (it adds nothing, as a missing
+    /// sample in every frame).
+    pub fn add_window_plain(&mut self, p: &[f64], cs: &CellSums, field: &[f64], never: &[bool]) {
+        let mut s = self.take_plain(p);
+        let missing = self.pix.iter().any(|&q| never[q as usize]);
+        if missing || s.pm.is_some() {
+            // `push_masked`: every earlier frame saw every pixel.
+            s.pm.get_or_insert_with(|| PixMoments::filled(&self.cls, &self.m));
+            s.half_pm
+                .get_or_insert_with(|| PixMoments::filled(&self.cls, &self.half_m));
+        }
+        let [rc, r, hrc, hr] = cs.plain(&self.pix, &self.col, field);
+        for (i, &q) in self.pix.iter().enumerate() {
+            if never[q as usize] {
+                continue;
+            }
+            s.rc[i] = (f64::from(s.rc[i]) + rc[i]) as f32;
+            s.r[i] = (f64::from(s.r[i]) + r[i]) as f32;
+            s.half_rc[i] = (f64::from(s.half_rc[i]) + hrc[i]) as f32;
+            s.half_r[i] = (f64::from(s.half_r[i]) + hr[i]) as f32;
+            if let Some(pm) = &mut s.pm {
+                pm.n[i] += cs.m[0];
+                pm.n2[i] += cs.m[1];
+                pm.s1[i] += cs.m[2];
+                pm.s2[i] += cs.m[3];
+            }
+            if let Some(pm) = &mut s.half_pm {
+                pm.n[i] += cs.half_m[0];
+                pm.n2[i] += cs.half_m[1];
+                pm.s1[i] += cs.half_m[2];
+                pm.s2[i] += cs.half_m[3];
+            }
+        }
+        self.sums = Sums::Plain(s);
+        add_window_moments(&mut self.m, &mut self.half_m, cs);
+        self.k += cs.pushes;
     }
 }
 

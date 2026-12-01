@@ -14,6 +14,7 @@ import { createThemeVersion, DashboardPanel, SegmentedControl } from '@calab/ui'
 import { OKABE_ITO, viridisRGB } from '@calab/ui/chart';
 import {
   pickCell,
+  drawDeparted,
   renderOverlay,
   type CellGeometry,
   type OverlayMode,
@@ -114,6 +115,9 @@ function writeScheme(m: Scheme): void {
   }
 }
 
+/** The view of the run's max image (`PipelineStore.maxSoFar`). */
+const MAX_VIEW = 'max';
+
 const PLAYABLE: ReadonlySet<string> = new Set(['raw', 'preprocessed', 'corrected', 'output']);
 
 export type FovViewName = keyof Omit<BatchPreviews, 'frame' | 'frames' | 'fit'>;
@@ -130,6 +134,12 @@ const VIEWS: FovViewOption[] = [
     value: 'output',
     label: 'Bg removed',
     title: 'Motion-corrected with the background floor removed: what the cell model fits.',
+  },
+  {
+    value: MAX_VIEW,
+    label: 'Max so far',
+    title:
+      'The brightest each pixel has been in Bg removed since the run started: every cell that has fired so far stays lit. Light without a footprint over it is activity no cell has claimed yet.',
   },
   {
     value: 'residual',
@@ -190,9 +200,12 @@ export function pipelineFovSource(store: PipelineStore, frameWidth = 0): FovSour
     },
     views: VIEWS,
     initial: 'output',
-    image: (v) => store.previews()?.[v as FovViewName] ?? null,
+    image: (v) =>
+      v === MAX_VIEW ? store.maxSoFar() : (store.previews()?.[v as FovViewName] ?? null),
     fitImage: (v) =>
-      store.previews()?.fit?.[v as FrameView] ?? store.previews()?.[v as FovViewName] ?? null,
+      v === MAX_VIEW
+        ? store.maxSoFar()
+        : (store.previews()?.fit?.[v as FrameView] ?? store.previews()?.[v as FovViewName] ?? null),
     frame: () => store.previews()?.frame ?? null,
     setResidual: (on) => store.setResidual(on),
     setPlayView: (v) => store.setPlayView(v),
@@ -203,7 +216,9 @@ export function pipelineFovSource(store: PipelineStore, frameWidth = 0): FovSour
           ? 'Warming up: the first frames show in a moment.'
           : v === 'residual'
             ? 'The residual comes with the frames processed while the model has cells: it shows from the next batch of a running pass.'
-            : null,
+            : v === MAX_VIEW && store.status() !== 'done'
+              ? 'The max builds up from the first frames: it shows in a moment.'
+              : null,
   };
 }
 
@@ -220,6 +235,8 @@ const OVERLAYS: { value: OverlayMode; label: string; title: string }[] = [
 ];
 
 const NEW_COLOR: Rgb = [0xf0, 0xe4, 0x42]; // Okabe-Ito yellow
+/** Dotted outline of a cell that just left the library (deleted or merged). */
+const DEPARTED_COLOR: Rgb = [0xd5, 0x5e, 0x00]; // Okabe-Ito vermillion
 const WHEEL_ZOOM = 0.0015;
 /** A press that moves less than this (px) is a click, not a drag. */
 const CLICK_SLOP = 4;
@@ -284,6 +301,11 @@ function ColorLegend(props: { cells: CellStore; mode: Scheme; residual: boolean 
   const residualTop = createMemo(() => {
     const m = props.cells.qc()?.residual;
     return m ? residualMax(m) : 1;
+  });
+  /** The run's removals so far (null: none, so the legend line is not shown). */
+  const gone = createMemo(() => {
+    const c = props.cells.status()?.counters;
+    return c && c.deletes + c.merges > 0 ? { deletes: c.deletes, merges: c.merges } : null;
   });
   return (
     <div class="cala-legend cala-legend--row" data-testid="color-legend">
@@ -355,6 +377,22 @@ function ColorLegend(props: { cells: CellStore; mode: Scheme; residual: boolean 
       <Show when={schemeInfo(props.mode).note}>
         <span class="cala-legend__note">({schemeInfo(props.mode).note})</span>
       </Show>
+      <Show when={gone()}>
+        {(g) => (
+          <span
+            class="cala-legend__break"
+            data-testid="legend-departed"
+            title={`A dotted outline marks a cell that left the library in the last ${NEW_CELL_FRAMES} frames: deleted, or merged into another cell. The counts are the run's totals.`}
+          >
+            <span
+              class="cala-legend__swatch"
+              style={{ height: '0', 'border-top': `3px dotted ${rgbCss(DEPARTED_COLOR)}` }}
+            />
+            just removed or merged ({g().deletes.toLocaleString('en-US')} removed,{' '}
+            {g().merges.toLocaleString('en-US')} merged so far)
+          </span>
+        )}
+      </Show>
       <Show when={props.residual}>
         <span class="cala-legend__break">
           residual map 0
@@ -394,16 +432,25 @@ export function FovPanel(props: {
   const src = props.source;
   const label = (v: string) => src.views.find((x) => x.value === v)?.label ?? v;
   const [view, setView] = createSignal<string>(src.initial);
-  const [overlay, setOverlay] = createSignal<OverlayMode>('contours');
+  /**
+   * How the cells are drawn: the user's pick, else whole footprints over the max image (where the
+   * question is which light a cell covers) and outlines over a frame.
+   */
+  const [overlayPick, setOverlay] = createSignal<OverlayMode | null>(null);
+  const overlay = (): OverlayMode =>
+    overlayPick() ?? (view() === MAX_VIEW ? 'footprints' : 'contours');
   const fun = delight();
   const life = soul();
   /**
-   * The colour scheme: the user's own pick (kept in this browser), else Live activity while
-   * Discover runs and QC pass / fail otherwise (Live activity has nothing to show once playback
-   * stops).
+   * The colour scheme: the user's own pick (kept in this browser), else by when each cell was
+   * found over the max image (Live activity would hide the quiet cells there), Live activity over
+   * a frame while Discover runs and QC pass / fail otherwise (Live activity has nothing to show
+   * once playback stops).
    */
   const [chosen, setChosen] = createSignal<Scheme | null>(readScheme());
-  const mode = (): Scheme => chosen() ?? (life.stage() === 'discover' ? 'activity' : 'pass');
+  const mode = (): Scheme =>
+    chosen() ??
+    (life.stage() === 'discover' ? (view() === MAX_VIEW ? 'found' : 'activity') : 'pass');
   const setMode = (m: Scheme) => {
     setChosen(m);
     writeScheme(m);
@@ -458,7 +505,7 @@ export function FovPanel(props: {
   const held = Object.fromEntries(
     src.views.map((v) => [
       v.value,
-      createHeldRange(v.value === 'output' ? BG_REMOVED_HEADROOM : 1),
+      createHeldRange(v.value === 'output' || v.value === MAX_VIEW ? BG_REMOVED_HEADROOM : 1),
     ]),
   ) as Record<string, HeldRange>;
   const applyFixed = () => {
@@ -652,6 +699,17 @@ export function FovPanel(props: {
     }
     const style = schemeStyle();
     const rgba = renderOverlay(g, { selected, mode: show, ...style });
+    if (show !== 'off') {
+      const now = untrack(props.cells.frame);
+      for (const d of props.cells.departed()) {
+        drawDeparted(
+          rgba,
+          d.contour,
+          DEPARTED_COLOR,
+          1 - 0.7 * ((now - d.frame) / NEW_CELL_FRAMES),
+        );
+      }
+    }
     ctx.putImageData(
       new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, g.width, g.height),
       0,

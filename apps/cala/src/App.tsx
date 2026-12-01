@@ -22,7 +22,7 @@ import { createPipelineStore } from './lib/pipeline-store.ts';
 import { createCellStore } from './lib/cell-store.ts';
 import { extractQc, QC_SCOPE_DEFAULT } from './lib/extract-qc.ts';
 import { loadSpanStats } from './lib/extract-qc-wasm.ts';
-import type { RunParams } from './lib/run-params.ts';
+import { effectiveFps, type RunParams } from './lib/run-params.ts';
 import type { QcSnapshot } from './lib/qc.ts';
 import { createCompressClient } from './lib/compress-client.ts';
 import { helpersFor } from './lib/compress-pool.ts';
@@ -159,15 +159,13 @@ const App: Component = () => {
   // run first goes below Max; `?debug&lbpool=S` overrides S (measurement). The compress pool: a
   // recording's windows are compressed by the compress worker and its helpers, few while
   // Discover reads and more after its last frame; `?debug&cpool=D,E` sets both (measurement).
-  const threads = threadBudget(
-    typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined,
-    {
-      visits: flags.visits,
-      review: reviewWindows !== null,
-      lbpool: flags.lbpool,
-      cpool: flags.cpool,
-    },
-  );
+  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined;
+  const threads = threadBudget(cores, {
+    visits: flags.visits,
+    review: reviewWindows !== null,
+    lbpool: flags.lbpool,
+    cpool: flags.cpool,
+  });
   const slow = createSlowClient(
     client,
     (msg) => cells.onSlowMessage(msg),
@@ -318,6 +316,21 @@ const App: Component = () => {
       send: (session, wire) => slow.seed(session, wire),
     },
   );
+  // The compress and review workers' busy time joins the work readings (the worker squares).
+  if (compress) {
+    createEffect(
+      on(compress.status, (st) => {
+        if (st?.busy) pipeline.noteSideBusy('compress', st.busy);
+      }),
+    );
+  }
+  if (review) {
+    createEffect(
+      on(review.status, (st) => {
+        if (st?.busy) pipeline.noteSideBusy('review', st.busy);
+      }),
+    );
+  }
   // The Speed block's saved settings (mode, last Fixed speed, Background settle cap); the URL
   // parameters below win for this page.
   const speed = loadSpeedSettings();
@@ -367,7 +380,7 @@ const App: Component = () => {
   // `?debug&visitrate=off|auto` (measurement only): no Discover visit cap and no hold (the
   // behaviour before the fixed visit rate), or the opt-in Auto schedule instead of the fixed rate (`lib/visit-rate.ts`).
   if (flags.visitRate !== null) pipeline.setVisitRateSetting(flags.visitRate);
-  // `?debug&settlevisits=R` (measurement only): the Final settle's visit rate, visits per settle
+  // `?debug&settlevisits=R` (measurement only): the frame engine's Final settle visit rate, visits per settle
   // frame; `off` hands out visits whenever a visit worker is free (the behaviour before).
   if (flags.settleVisits !== null) pipeline.setSettleVisitRate(flags.settleVisits);
   // `?debug&pacefps=30` (measurement only): read the recording at a stream's rate.
@@ -504,6 +517,8 @@ const App: Component = () => {
     stageLog.end('discover', 'done', data);
     logStage('discover', `Discover done: ${data.cells} cells`);
   });
+  /** The run's frame rate (the recording's, or the override); null before either is known. */
+  const runFps = (): number | null => pipeline.runParams()?.engine.fps ?? store.info()?.fps ?? null;
   // Live QC: peak SNR on the current session so far, the Extract definition on
   // Discover's traces (live-qc.ts). The statistics function (and with it the
   // main thread's wasm module) is loaded at the run's first QC snapshot, not
@@ -525,8 +540,8 @@ const App: Component = () => {
             sessionAt: (frame) => {
               const info = store.info();
               const span = info?.sessions?.[sessionOfFrame(info, frame)];
-              const fps = span?.fps ?? info?.fps ?? run.engine.fps;
-              return { start: span?.startFrame ?? 0, fps: fps > 0 ? fps : run.engine.fps };
+              const fps = effectiveFps(run.params.time.fps_override, span?.fps ?? info?.fps);
+              return { start: span?.startFrame ?? 0, fps: fps?.fps ?? run.engine.fps };
             },
           });
         })
@@ -548,7 +563,7 @@ const App: Component = () => {
     const run = pipeline.runParams();
     if (!r || !run) return null;
     const backend = await loadSpanStats(run.json);
-    // A session's own rate when its file has one, else the run's (the params' fallback).
+    // The span's rate in force (the override, else its session's own), else the run's.
     const rate = fps > 0 ? fps : run.engine.fps;
     return extractQc(r.traces, r.ids, range, rate, QC_SCOPE_DEFAULT, qcBase, backend);
   }
@@ -588,7 +603,7 @@ const App: Component = () => {
           const result = r;
           if (result) {
             setExtractQcRun({ of: result, state: 'pending' });
-            void extractQcFor({ start: 0, end: result.frames }, store.info()?.fps ?? 0)
+            void extractQcFor({ start: 0, end: result.frames }, runFps() ?? 0)
               .then((snap) => {
                 if (pass2.result() !== result) return;
                 if (snap) cells.replaceQc(snap);
@@ -620,12 +635,20 @@ const App: Component = () => {
       },
     ),
   );
-  /** The run's frame rate (the recording's, or the override); null before either is known. */
-  const runFps = (): number | null => pipeline.runParams()?.engine.fps ?? store.info()?.fps ?? null;
   createEffect(() => {
     const f = runFps();
     if (f !== null) cells.setFps(f);
   });
+  // The history opens at the recording's detected rate; its stream times follow the run's rate
+  // in force (the override, when set) once the run's params resolve, before its first frame.
+  createEffect(
+    on(
+      () => pipeline.runParams(),
+      (run) => {
+        if (run) runHistory.setFps(run.engine.fps);
+      },
+    ),
+  );
   // Recording read, final library out, every window compressed: solve the
   // traces of the whole recording again from the factors, with that library.
   createEffect(() => {
@@ -679,7 +702,8 @@ const App: Component = () => {
       });
       if (a.kind === 'begin') {
         lookbackClient.beginFactors?.(a.session, a.factors, pipeline.runParams()?.json);
-        slow.factorsReady(a.session, a.frames);
+        // With the factors' windows: the window engine's plan is taken from them.
+        slow.factorsReady(a.session, a.frames, a.factors);
       } else if (a.kind === 'fail') slow.factorsFailed(a.session, a.reason);
       else if (a.kind === 'release') lookbackClient.reset(a.session);
       const fileState = compress.fileFactors(ended, frames);
@@ -1044,7 +1068,7 @@ const App: Component = () => {
         label: store.label(),
         width: i.width,
         height: i.height,
-        fps: i.fps ?? 0,
+        fps: runFps() ?? 0,
         result: r,
         run: pipeline.record().snapshot(),
         flatField: pipeline.record().flatFieldApplied,
@@ -1063,6 +1087,7 @@ const App: Component = () => {
       };
     },
     info: () => store.info(),
+    fpsOverride: () => pipeline.runParams()?.params.time.fps_override ?? null,
     version,
   });
   // Anonymous usage analytics (docs/analytics.md): aggregate events only.
@@ -1595,12 +1620,13 @@ const App: Component = () => {
               cells={cells}
               live={lp.info.live !== undefined}
               liveResult={liveResult.result}
-              fps={lp.info.fps ?? 0}
+              fps={runFps() ?? 0}
               frameWidth={lp.info.width}
               ui={historyUi}
               factorRun={pipeline.factorRun()}
               compress={pipeline.compressRun() ? compress : undefined}
               review={review}
+              cores={cores}
               onStopSettling={() => slow.stopSettling(cells.session())}
               sessionMode={multiRun.plan()?.kind ?? null}
               sessions={multiRun.plan()?.sessions.length ?? 1}
@@ -1684,7 +1710,7 @@ const App: Component = () => {
             pass2={pass2}
             cells={cells}
             live={lp.info.live !== undefined}
-            fps={lp.info.fps ?? 0}
+            fps={runFps() ?? 0}
             sessions={railSessions()}
             onStopSettling={() => slow.stopSettling(cells.session())}
             export={

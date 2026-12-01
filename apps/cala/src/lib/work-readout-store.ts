@@ -11,6 +11,7 @@ import type { RunHistory } from './run-history.ts';
 import type { WorkSample } from './run-provenance.ts';
 import { FloorMeter, NEED_RATE, floorText, type FloorDisplay } from './speed-floor.ts';
 import { heldMaxFps } from './visit-rate.ts';
+import { SideBusyMeter, type BusySnapshot, type SideSource } from './side-busy.ts';
 import {
   BirthRate,
   MaxFpsEstimator,
@@ -56,6 +57,7 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
     return heldMaxFps(maxFpsEstimator.estimate(), deps.visitMaxFps());
   }
   const stageBusyMeter = new StageBusyMeter();
+  const sideBusyMeter = new SideBusyMeter();
   const birthRate = new BirthRate();
   const [work, setWork] = createSignal<WorkRates | null>(null);
   const [maxFps, setMaxFps] = createSignal(0);
@@ -156,6 +158,8 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
     if (!rates) return;
     const stages = stageBusyMeter.take(clock());
     if (stages) rates.fast = { stages };
+    const side = sideBusyMeter.take(clock());
+    if (side && side.compress.length + side.review.length > 0) rates.side = side;
     setWork(rates);
     // Likewise "max now": the fast loop is idle after the last frame, so the estimate only decays.
     if (untrack(status) !== 'done') {
@@ -217,6 +221,7 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
     floorMeter.reset();
     setFloor(floorMeter.display());
     stageBusyMeter.reset();
+    sideBusyMeter.reset();
     birthRate.reset();
     maxFpsEstimator.reset();
     setWork(null);
@@ -235,9 +240,14 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
     noteForwardDrops(n: number): void {
       forwardDrops = n;
     },
-    /** The run's stages begin: the stage busy meter's clock starts now. */
+    /** The run's stages begin: the stage and side busy meters' clocks start now. */
     start(): void {
       stageBusyMeter.start(clock());
+      sideBusyMeter.start(clock());
+    },
+    /** A compress or review status's busy snapshot, as it arrives. */
+    noteSideBusy(source: SideSource, snap: BusySnapshot): void {
+      sideBusyMeter.push(source, snap, clock());
     },
     work,
     workPeek,

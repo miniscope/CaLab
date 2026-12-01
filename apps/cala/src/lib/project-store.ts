@@ -16,6 +16,7 @@ import {
   fileText,
   findRunFiles,
   INDEX_FILE,
+  interruptedRun,
   moveStep,
   OLD_RESULTS_DIR,
   oldFormatMessage,
@@ -27,6 +28,7 @@ import {
   reconcileStreams,
   removeStep,
   runIdFor,
+  runIsGoing,
   runnableSteps,
   stepFinished,
   stepStarted,
@@ -34,6 +36,7 @@ import {
   streamRef,
   timeId,
   withRun,
+  writeProjectDoc,
   writeTextFile,
   type FoundRun,
   type IndexFile,
@@ -668,12 +671,22 @@ export function createProjectStore(deps: ProjectDeps) {
     notes.push(...layerWarnings(p));
     const found = findRunFiles(files);
     for (const f of found.refused) notes.push(`${f.path}: ${f.error}`);
+    // At an open no run is going either: a run file still `planned` or `running` was interrupted
+    // (a closed tab, a reload, a crash). It is read as `stopped`, and written so below when the
+    // folder may be written. Never on a refresh: this page's own run may be going.
+    const interrupted = fresh
+      ? found.runs
+          .filter((f) => runIsGoing(f.run))
+          .map((f) => ({ ...f, run: interruptedRun(f.run, t) }))
+      : [];
+    const byFolder = new Map(interrupted.map((f) => [f.folder, f]));
+    const foundRuns = found.runs.map((f) => byFolder.get(f.folder) ?? f);
     // Only at an open: on a refresh a zip run of this page may be going, its copy current.
-    if (fresh) await loadSavedRuns(new Set(found.runs.map((r) => r.run.run.id)));
+    if (fresh) await loadSavedRuns(new Set(foundRuns.map((r) => r.run.run.id)));
     // Runs this page wrote into zips are in no folder it can read: a refresh keeps them.
     if (fresh) zipRuns.clear();
-    const onDisk = new Set(found.runs.map((r) => r.run.run.id));
-    const runs = [...found.runs, ...[...zipRuns.values()].filter((r) => !onDisk.has(r.run.run.id))];
+    const onDisk = new Set(foundRuns.map((r) => r.run.run.id));
+    const runs = [...foundRuns, ...[...zipRuns.values()].filter((r) => !onDisk.has(r.run.run.id))];
     const idx = rebuildIndex(runs, indexStreams(p, rows()), t);
     if (changed) p = { ...p, project: { ...p.project, updated: t.toISOString() } };
     writer = makeWriter(p, idx);
@@ -692,8 +705,36 @@ export function createProjectStore(deps: ProjectDeps) {
       }
     }
     // Saved at once when writing is already allowed (a reopened project), else at the next change.
-    if (canWrite() && (await hasReadwrite(resultsHandle() ?? o.handle))) await persist();
+    if (canWrite() && (await hasReadwrite(resultsHandle() ?? o.handle))) {
+      if (!readOnly()) await writeInterrupted(interrupted);
+      await persist();
+    }
     return pf !== undefined;
+  }
+
+  /**
+   * Write the run files of interrupted runs (`interruptedRun`) back to their folders. A file that
+   * cannot be written stays as it was on disk (the index still says `stopped`); a warning names it.
+   */
+  async function writeInterrupted(runs: readonly FoundRun[]): Promise<void> {
+    if (runs.length === 0) return;
+    const failed: string[] = [];
+    const dir = await projectDirForWrite();
+    for (const f of runs) {
+      try {
+        let d = dir;
+        for (const part of f.folder.split('/').filter(Boolean))
+          d = await d.getDirectoryHandle(part);
+        await writeProjectDoc(d, 'run', f.run);
+      } catch (err) {
+        failed.push(`${f.folder}: ${errMsg(err)}`);
+      }
+    }
+    if (failed.length > 0)
+      setWarnings([
+        ...warnings(),
+        `Interrupted runs could not be marked stopped in their run files (${failed.join('; ')}).`,
+      ]);
   }
 
   /** Write the files now if this browser may, else keep them for the next write. */

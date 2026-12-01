@@ -96,6 +96,7 @@ const STATE_TEXT: Record<StageState, string> = {
   error: 'error',
   cancelled: 'cancelled',
   running: 'not finished',
+  interrupted: 'interrupted',
   skipped: 'skipped (Discover only)',
   none: '—',
 };

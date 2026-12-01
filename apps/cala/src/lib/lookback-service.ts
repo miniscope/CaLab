@@ -31,6 +31,9 @@
  *    worker's work on the preceding answer. (The slow worker
  *    holds only recording requests; were a factor server's request held, it
  *    would wait for its cue and then be served whole, with the same library.)
+ *
+ * The Final settle's window engine sends `window` requests instead: a whole
+ * factor window, solved by a factor server on the same request chain.
  */
 import { lookbackFrames, type LookbackPrepared, type LookbackSolved } from './lookback-reader.ts';
 import type { FrameServer } from './factor-reader.ts';
@@ -283,6 +286,68 @@ export class LookbackService {
         this.requests = this.requests.then(() => this.serve(r, msg));
         return;
       }
+      case 'window': {
+        const r = this.run;
+        if (!r || r.session !== msg.session) {
+          this.deps.postSlow(
+            {
+              type: 'error',
+              session: msg.session,
+              id: msg.id,
+              message: 'look-back is not set up for this run',
+            },
+            [],
+          );
+          return;
+        }
+        this.requests = this.requests.then(() => this.serveWindow(r, msg));
+        return;
+      }
+    }
+  }
+
+  /**
+   * A whole factor window (the Final settle's window engine), on the request chain: solved by the
+   * run's server at its turn, which must be a factor server. Answered with the window's own file
+   * bytes and traces; no pooled buffer is used.
+   */
+  private async serveWindow(
+    r: Run,
+    msg: Extract<SlowToLookback, { type: 'window' }>,
+  ): Promise<void> {
+    const { session, id } = msg;
+    try {
+      const opened = await r.ready;
+      const server = opened.slot.server;
+      if (!server.serveWindow) throw new Error('the window engine reads factors only');
+      const solved = await server.serveWindow(msg.window, msg.library);
+      if (this.run !== r) return;
+      const f = solved.factors;
+      // The file's own buffer when the view spans it, else a copy: either way transferred whole.
+      const factors = f.byteOffset === 0 && f.byteLength === f.buffer.byteLength ? f : f.slice();
+      const transfer: Transferable[] = [factors.buffer, solved.traces.buffer];
+      if (solved.background) transfer.push(solved.background.buffer);
+      this.deps.postSlow(
+        {
+          type: 'window',
+          session,
+          id,
+          version: solved.version,
+          start: solved.start,
+          count: solved.count,
+          cells: solved.cells,
+          factors,
+          traces: solved.traces,
+          ...(solved.background ? { background: solved.background } : {}),
+          projected: solved.projected,
+          cropPx: solved.cropPx,
+          timing: solved.timing,
+        },
+        transfer,
+      );
+    } catch (err) {
+      if (this.run !== r) return;
+      this.deps.postSlow({ type: 'error', session, id, message: messageOf(err) }, []);
     }
   }
 

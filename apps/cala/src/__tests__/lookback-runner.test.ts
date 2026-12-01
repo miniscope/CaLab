@@ -14,6 +14,7 @@ import type {
 } from '../workers/slow-types.ts';
 import { fakeLib, INIT, stubSlowLoop } from './slow-fixtures.ts';
 import { DEFAULT_RUN } from './params-fixtures.ts';
+import { factorWindows, frameParams, windowParams } from './settle-fixtures.ts';
 
 function frames(start: number, count = 2): Extract<FastToSlow, { type: 'frames' }> {
   return {
@@ -562,7 +563,7 @@ describe('SlowRunner look-back (fake loop)', () => {
 });
 
 describe("SlowRunner settle on a stream's factors (fake loop)", () => {
-  const FINIT = { ...INIT, factorSettle: true } as const;
+  const FINIT = { ...INIT, factorSettle: true, params: frameParams() } as const;
   const ready = (n: number) => ({ type: 'factors', session: 1, ready: true, frames: n }) as const;
   const requests = (t: { toLb: SlowToLookback[] }) => t.toLb.filter((m) => m.type === 'request');
 
@@ -615,6 +616,69 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
     expect(t.toLb.some((m) => m.type === 'solve' || m.type === 'drop')).toBe(false);
   });
 
+  it('with the window engine it asks for whole windows of the factors named in `factors`', () => {
+    const t = setup(0);
+    t.r.handle({ ...FINIT, params: windowParams() });
+    t.r.handle(frames(0, 20));
+    t.r.handle(frames(20, 20));
+    t.r.handle({ type: 'end', session: 1 });
+    const observed: number[][] = [];
+    (t.loop.observeWindow as ReturnType<typeof vi.fn>).mockImplementation(
+      (f: Uint8Array, v: number, tr: Float32Array) => {
+        observed.push([f[0], v, tr.length]);
+        return tr.length;
+      },
+    );
+    let published = 0;
+    (t.loop.finalize as ReturnType<typeof vi.fn>).mockImplementation(() => fakeLib(++published));
+    (t.loop.publishedLibrary as ReturnType<typeof vi.fn>).mockImplementation(() =>
+      published > 0 ? fakeLib(published) : undefined,
+    );
+    t.r.factors({
+      ...ready(40),
+      source: { folder: 'f', windows: factorWindows(40, 16), width: 2, height: 1 },
+    });
+    // One window out at a time, answered with its traces, solved with the library it carries;
+    // the next goes out as the one before is taken up.
+    for (let k = 0; k < 10; k++) {
+      const w = t.toLb.filter((m) => m.type === 'window').at(-1);
+      if (!w || w.type !== 'window' || observed.length > w.window.index) break;
+      t.r.handleLookback({
+        type: 'window',
+        session: 1,
+        id: w.id,
+        version: w.library?.version ?? 0,
+        projected: true,
+        cropPx: 0,
+        start: w.window.start,
+        count: w.window.frames,
+        cells: 1,
+        factors: Uint8Array.of(w.window.index),
+        traces: new Float32Array(w.window.frames),
+      });
+    }
+    expect(requests(t)).toHaveLength(0);
+    expect(observed.map(([i, , n]) => [i, n])).toEqual([
+      [0, 16],
+      [1, 16],
+      [2, 8],
+    ]);
+    // Windows 0 and 1 with the library the settle started from, window 2 with the one published
+    // after window 0's visits.
+    const v = observed.map(([, ver]) => ver);
+    expect(v[0]).toBe(v[1]);
+    expect(v[2]).toBeGreaterThan(v[1]);
+    expect(t.loop.holdLibrary).toHaveBeenLastCalledWith(0);
+    expect(finals(t)).toHaveLength(1);
+    expect(statuses(t).at(-1)!.lookback!.settle).toMatchObject({
+      fed: 40,
+      total: 40,
+      engine: 'window',
+      source: 'factors',
+      done: true,
+    });
+  });
+
   it("factors that cannot be read end the wait with Discover's library as the final one", () => {
     const t = setup(0);
     t.r.handle(FINIT);
@@ -663,7 +727,7 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
 });
 
 describe("SlowRunner settle on a recording's factors (?factors=file, fake loop)", () => {
-  const FINIT = { ...INIT, lookback: true, factorFile: true } as const;
+  const FINIT = { ...INIT, lookback: true, factorFile: true, params: frameParams() } as const;
   const SRC = {
     folder: 'run-a',
     windows: [{ index: 0, start: 0, frames: 40 }],

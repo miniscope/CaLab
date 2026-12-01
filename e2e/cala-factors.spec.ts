@@ -70,6 +70,102 @@ test('Cala: with ?factors=file a recording settles and extracts on its factors',
   expect(meta).toContain('Extract read the factors');
 });
 
+test('Cala: the settle on the factors goes window by window by default', async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.addInitScript(() => {
+    delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+  });
+  await page.goto('Cala/?factors=file&debug');
+  await page.getByTestId('folder-input').setInputFiles(writeMovie());
+  await startRun(page);
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors', {
+    timeout: 180_000,
+  });
+  const settle = await page.evaluate(() => {
+    const c = (
+      window as unknown as {
+        __cala: {
+          cells: {
+            status(): {
+              lookback?: {
+                settle?: {
+                  source?: string;
+                  engine?: string;
+                  fed: number;
+                  total: number;
+                  done: boolean;
+                  visits?: { rate: number; handed: number; unpaid: number; starved: number };
+                  windows?: { refines: number; sweeps: number; sweepsPlanned: number };
+                };
+              };
+            } | null;
+          };
+        };
+      }
+    ).__cala;
+    return c.cells.status()?.lookback?.settle;
+  });
+  // The recording is one factor window: the settle fed it whole.
+  expect(settle).toMatchObject({ source: 'factors', engine: 'window', done: true, fed: FRAMES });
+  expect(settle!.total).toBe(FRAMES);
+  // With visit workers, the window's visits: every sweep its budget calls for (the default, one
+  // refining visit per tile), no visit rate. Without them (a machine with few cores) the settle
+  // steps the slow loop by budget and makes no sweep.
+  const v = settle!.visits;
+  const w = settle!.windows!;
+  test.info().annotations.push({
+    type: 'settle-visits',
+    description: JSON.stringify({ visits: v ?? null, windows: w }),
+  });
+  expect(w.refines).toBe(1);
+  expect(w.sweeps).toBe(w.sweepsPlanned);
+  if (v) {
+    expect(v.rate).toBe(0);
+    expect(v.unpaid).toBe(0);
+    expect(w.sweepsPlanned).toBeGreaterThan(0);
+  }
+  const run = JSON.parse(metaText(await exportNpz(page))).run;
+  expect(run.config.resolved.settle.on_factors.engine).toBe('window');
+  expect(run.record.final_settle).toMatchObject({
+    engine: 'window',
+    frames_fed: FRAMES,
+    visit_rate: null,
+    window_sweeps: w.sweeps,
+    window_sweeps_planned: w.sweepsPlanned,
+  });
+});
+
+test('Cala: a params file with the frame settle engine settles frame by frame on the factors', async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  // `settle.on_factors.engine` is an internal param: a config file sets it.
+  const config = join(mkdtempSync(join(tmpdir(), 'cala-factors-frame-e2e-')), 'frame.json');
+  writeFileSync(
+    config,
+    JSON.stringify({ params: { settle: { on_factors: { engine: 'frame' } } } }),
+  );
+  await page.addInitScript(() => {
+    delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+  });
+  await page.goto('Cala/?factors=file&debug');
+  await page.getByTestId('folder-input').setInputFiles(writeMovie());
+  const sheet = page.getByTestId('setup-settings');
+  await sheet.getByTestId('config-load-input').setInputFiles(config);
+  await expect(sheet.getByTestId('config-file')).toContainText('frame.json');
+  await startRun(page);
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors', {
+    timeout: 180_000,
+  });
+  const run = JSON.parse(metaText(await exportNpz(page))).run;
+  expect(run.config.resolved.settle.on_factors.engine).toBe('frame');
+  expect(run.record.final_settle).toMatchObject({
+    engine: 'frame',
+    frames_fed: FRAMES,
+    window_sweeps: null,
+  });
+});
+
 test('Cala: with ?factors=0 a recording has no factors', async ({ page }) => {
   test.setTimeout(300_000);
   await openAndExtract(page, '?factors=0&debug');

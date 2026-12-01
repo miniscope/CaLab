@@ -23,9 +23,10 @@
  * `null` until its feature fills it; add fields under the slot, and bump
  * `RUN_RECORD_VERSION` only when an existing field changes meaning.
  */
-import type { RunParams } from './run-params.ts';
+import { psfRecord, type RunParams } from './run-params.ts';
 import type { VisitRateSummary } from './visit-rate.ts';
-import type { SettleVisits } from '../workers/lookback-types.ts';
+import type { SettleVisits, SettleWindows } from '../workers/lookback-types.ts';
+import type { SettleEngine } from '../params/cala-params.d.ts';
 import { FINAL_SETTLE_LEVELS, type FinalSettleLevel } from './settle.ts';
 import type { GovernorStatus } from './settle-governor.ts';
 import type { StageRun } from './run-stages.ts';
@@ -84,12 +85,21 @@ export interface MachineContext {
 }
 
 let gpuCache: GpuInfo | null = null;
+/** WebGPU gave an adapter (its info may still be missing or blank). */
+let gpuFound = false;
+let gpuAsked: Promise<void> | null = null;
 
 /**
  * Ask once, early, for the GPU adapter's class (the record is built
- * synchronously). Best effort: no WebGPU leaves it null. Call at app start.
+ * synchronously). Best effort: no WebGPU leaves it null. Call at app start; later calls
+ * return the same answer.
  */
-export async function primeRunRecordContext(): Promise<void> {
+export function primeRunRecordContext(): Promise<void> {
+  gpuAsked ??= askGpu();
+  return gpuAsked;
+}
+
+async function askGpu(): Promise<void> {
   try {
     const gpu = (
       navigator as unknown as {
@@ -101,6 +111,7 @@ export async function primeRunRecordContext(): Promise<void> {
       }
     ).gpu;
     const adapter = gpu ? await gpu.requestAdapter({ powerPreference: 'high-performance' }) : null;
+    gpuFound = adapter !== null;
     const i = adapter?.info;
     if (i) gpuCache = { vendor: i.vendor ?? '', architecture: i.architecture ?? '' };
   } catch {
@@ -108,9 +119,20 @@ export async function primeRunRecordContext(): Promise<void> {
   }
 }
 
+/**
+ * The GPU adapter as the Compute block names it: whether WebGPU gave one, and its class
+ * (null: the browser gave none; blank strings: hidden by the browser). Resolves once asked.
+ */
+export async function gpuAdapterInfo(): Promise<{ found: boolean; info: GpuInfo | null }> {
+  await primeRunRecordContext();
+  return { found: gpuFound, info: gpuCache };
+}
+
 /** Test hook. */
 export function resetRunRecordContext(): void {
   gpuCache = null;
+  gpuFound = false;
+  gpuAsked = null;
 }
 
 /** Browser brands from `userAgentData`, else a coarse name and major version from the user agent. */
@@ -488,6 +510,10 @@ export interface SettleSummary {
   source?: 'factors' | 'file' | null;
   /** Look-back workers that served it (absent: not reported). */
   workers?: number;
+  /** How it fed the slow loop: frame by frame, or one factor window at a time (absent: not reported). */
+  engine?: SettleEngine;
+  /** The window engine's windows by the route of their trace solve, and its sweeps (absent: the frame engine). */
+  windows?: SettleWindows;
   /** Its tile visits on the visit workers (`SettleVisits`; absent without visit workers). */
   visits?: SettleVisits;
 }
@@ -547,7 +573,7 @@ export interface RepeatableLoss {
    * worker's apply barrier ended; `late-libraries`: the fast loop adopted libraries after their
    * stamped frame; `flat-field`: the flat-field estimator stopped answering, so its maps applied
    * as they arrived; `lookback-timeout`: a look-back or settle request got no answer within
-   * `LOOKBACK.timeoutMs` and was given up; `worker-failed`: a look-back or settle worker answered
+   * `lookbackTimeoutMs` and was given up; `worker-failed`: a look-back or settle worker answered
    * with an error (look-back or that settle worker is off for the rest of the run).
    */
   cause:
@@ -648,6 +674,8 @@ export interface RunRecordInput {
     ignored?: string[];
     /** The cell diameter in force: px, and whether it came from µm through the optics. */
     cell_diameter: unknown;
+    /** The point-spread σ in force and its source (`psfRecord` in `run-params.ts`). */
+    psf_sigma: unknown;
   };
   input: {
     label: string;
@@ -753,8 +781,16 @@ export function buildRunRecord(i: RunRecordInput): Record<string, unknown> {
             done: i.settle.done,
             source: i.settle.source ?? null,
             lookback_workers: i.settle.workers ?? null,
-            // Visits per settle frame: the rate (0: none, visits whenever a worker is free) and what the pass made.
-            visit_rate: i.settle.visits?.rate ?? null,
+            engine: i.settle.engine ?? null,
+            windows_projected: i.settle.windows?.projected ?? null,
+            windows_rebuilt: i.settle.windows?.rebuilt ?? null,
+            crop_px: i.settle.windows?.cropPx ?? null,
+            // The window engine's budget, made: sweeps over every tile after its windows, of those planned.
+            window_sweeps: i.settle.windows?.sweeps ?? null,
+            window_sweeps_planned: i.settle.windows?.sweepsPlanned ?? null,
+            // The frame engine's visits per settle frame (0: none, visits whenever a worker is free;
+            // null under the window engine, which has no rate) and what the pass made.
+            visit_rate: i.settle.windows ? null : (i.settle.visits?.rate ?? null),
             visits: i.settle.visits ? settleVisitsRecord(i.settle.visits, i.settle.fed) : null,
           }
         : { frames_fed: null, stopped_early_by_user: null, done: false }),
@@ -842,6 +878,8 @@ export interface RunRecordSources {
         done: boolean;
         source?: 'factors' | 'file';
         workers?: number;
+        engine?: SettleEngine;
+        windows?: SettleWindows;
         visits?: SettleVisits;
       };
       settling?: boolean;
@@ -921,6 +959,7 @@ function paramsOf(
               }
             : {}),
           cell_diameter: run.engine.cell_diameter,
+          psf_sigma: psfRecord(run.engine.psf_sigma, request?.sources),
         },
       }
     : {};
@@ -1097,6 +1136,8 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
           done: settle.done,
           source: settle.source ?? null,
           ...(settle.workers !== undefined ? { workers: settle.workers } : {}),
+          ...(settle.engine !== undefined ? { engine: settle.engine } : {}),
+          ...(settle.windows ? { windows: settle.windows } : {}),
           ...(settle.visits ? { visits: settle.visits } : {}),
         }
       : null,

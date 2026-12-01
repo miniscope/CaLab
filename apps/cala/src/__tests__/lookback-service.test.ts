@@ -322,6 +322,22 @@ function fakeFactorServer(tag: string) {
         timing: { readMs: 0, preprocessMs: 0, solveMs: 0, otherMs: 0, waitMs: 0 },
       };
     },
+    async serveWindow(w, library) {
+      await later();
+      const v = library?.version ?? 0;
+      served.push({ tag: `${tag}:window`, frames: [w.start], version: v });
+      return {
+        version: v,
+        start: w.start,
+        count: w.frames,
+        cells: 1,
+        factors: Uint8Array.of(w.index),
+        traces: new Float32Array(w.frames),
+        projected: true,
+        cropPx: 0,
+        timing: { readMs: 0, preprocessMs: 0, solveMs: 0, otherMs: 0, waitMs: 0 },
+      };
+    },
     dispose: () => {
       disposed = true;
     },
@@ -427,6 +443,49 @@ describe('LookbackService on factors', () => {
     u.request([5], { final: true });
     await settle();
     expect(u.toSlow.map((m) => m.type)).toEqual(['frames']);
+  });
+
+  it('a window request is served whole by the factor server, in turn with the frame requests', async () => {
+    const t = await factorSetup(false);
+    t.s.handleSlow({ type: 'library', session: 1, version: 5, bytes: new Uint8Array(0) });
+    // On the recording's reader: refused (the window engine reads factors only).
+    t.s.handleSlow({
+      type: 'window',
+      session: 1,
+      id: 50,
+      window: { index: 0, start: 0, frames: 8 },
+      library: null,
+    });
+    await settle();
+    expect(t.toSlow.map((m) => [m.id, m.type])).toEqual([[50, 'error']]);
+    t.s.handleSlow({ type: 'factors', session: 1, factors: SRC });
+    t.s.handleSlow({ type: 'library', session: 1, version: 7, bytes: new Uint8Array(0) });
+    // Solved with the request's own library, not the newest that came on its own.
+    t.s.handleSlow({
+      type: 'window',
+      session: 1,
+      id: 51,
+      window: { index: 2, start: 16, frames: 8 },
+      library: { version: 6, bytes: new Uint8Array(0) },
+    });
+    await settle();
+    const m = t.toSlow.at(-1)!;
+    expect(m.type).toBe('window');
+    if (m.type !== 'window') return;
+    expect([m.id, m.version, m.start, m.count, m.cells, m.factors[0]]).toEqual([
+      51, 6, 16, 8, 1, 2,
+    ]);
+    expect(m.traces).toHaveLength(8);
+    expect(t.swapped.served).toEqual([{ tag: 'swap:window', frames: [16], version: 6 }]);
+    // A window request of a run that is not here is refused at once.
+    t.s.handleSlow({
+      type: 'window',
+      session: 0,
+      id: 52,
+      window: { index: 0, start: 0, frames: 8 },
+      library: null,
+    });
+    expect(t.toSlow.at(-1)).toMatchObject({ type: 'error', id: 52 });
   });
 
   it('a reset disposes the recording and the server the switch put in its place', async () => {

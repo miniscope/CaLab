@@ -740,6 +740,104 @@ impl ClusterStore {
         true
     }
 
+    /// The basis applied to the residual, `uis` (`rank x pix.len()`, row
+    /// `j` = `u_j / σ` per pixel), refreshed if stale: the weights of the
+    /// per-frame projection [`ClusterStore::push_window`] takes.
+    pub fn residual_weights(&mut self) -> &[f32] {
+        self.ensure_runs();
+        if !self.proj.ok {
+            self.refresh_proj();
+        }
+        &self.proj.uis
+    }
+
+    /// The pushes of one window at once: the same statistics, to rounding,
+    /// as one [`ClusterStore::push_mean`] per frame of weight `w[t] > 0`.
+    /// Per member `k`: `c[k]` its trace over the window and `lv[k]` its ring
+    /// level (`None` without a ring background). `srx` and `cyx[k]` are the
+    /// window's `Σ w d` and `Σ w c_k d` on `pix`, `dots[t · rank + j]` frame
+    /// `t`'s `Σ uis_j d` (weights from [`ClusterStore::residual_weights`]).
+    /// The caller has checked that every weighted frame's traces, owning
+    /// levels and samples on the store are finite.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_window(
+        &mut self,
+        w: &[f32],
+        c: &[&[f32]],
+        lv: Option<&[&[f32]]>,
+        srx: &[f64],
+        cyx: &[&[f64]],
+        dots: &[f64],
+    ) {
+        let (n, kk, rank) = (self.pix.len(), self.ids.len(), self.rank);
+        self.ensure_runs();
+        if !self.proj.ok {
+            self.refresh_proj();
+        }
+        let owned = self.owned;
+        let owns = |l: usize| owned & (1 << l) != 0;
+        let mut any = false;
+        for (t, &wt) in w.iter().enumerate() {
+            if wt == 0.0 {
+                continue;
+            }
+            any = true;
+            let w = f64::from(wt);
+            let p = &mut self.pend;
+            for k in 0..kk {
+                let ck = f64::from(c[k][t]);
+                self.sc[k] += w * ck;
+                p.sc[k] += w * ck;
+                for l in 0..kk {
+                    let x = w * ck * f64::from(c[l][t]);
+                    self.scc[k * kk + l] += x;
+                    p.scc[k * kk + l] += x;
+                }
+            }
+            if let Some(lv) = lv {
+                for l in (0..kk).filter(|&l| owns(l)) {
+                    let x = f64::from(lv[l][t]);
+                    p.lv[l] += w * x;
+                    for k in 0..kk {
+                        p.clv[k * kk + l] += w * f64::from(c[k][t]) * x;
+                    }
+                }
+            }
+            self.sw += w;
+            let pj = &self.proj;
+            let v: Vec<f32> = (0..rank)
+                .map(|j| {
+                    let mut x = dots[t * rank + j];
+                    if let Some(lv) = lv {
+                        for l in (0..kk).filter(|&l| owns(l)) {
+                            x -= f64::from(lv[l][t]) * pj.own[j * kk + l];
+                        }
+                    }
+                    for k in 0..kk {
+                        x += f64::from(c[k][t]) * pj.col[j * kk + k];
+                    }
+                    x as f32
+                })
+                .collect();
+            self.hist
+                .append(&v, self.k, (self.k / SPLIT_BLOCK_FRAMES).is_multiple_of(2));
+            self.k += 1;
+        }
+        if !any {
+            return;
+        }
+        let p = &mut self.pend;
+        p.any = true;
+        for (a, &x) in p.srx.iter_mut().zip(srx) {
+            *a = (f64::from(*a) + x) as f32;
+        }
+        for k in 0..kk {
+            for (a, &x) in p.cyx[k * n..(k + 1) * n].iter_mut().zip(cyx[k]) {
+                *a = (f64::from(*a) + x) as f32;
+            }
+        }
+    }
+
     /// Add one fitting frame: `r` the whitened cluster residual on `pix`
     /// (finite), `c` the members' fast-loop traces, `w` the forgetting
     /// weight of the running statistics.
@@ -1242,7 +1340,7 @@ impl SlowLoop {
 
     /// Clusters of the library's cells (greedy, `cluster_rho_min`,
     /// `cluster_max`). A store whose member set is unchanged is kept.
-    fn build_clusters(&mut self, lib: &Library) {
+    pub(super) fn build_clusters(&mut self, lib: &Library) {
         let edges = overlap_edges(lib);
         let (groups, _) = greedy_clusters(
             lib.len(),
@@ -1281,6 +1379,60 @@ impl SlowLoop {
         self.cluster_ids.sort_unstable();
     }
 
+    /// Cluster `ci` ready for a push under `lib`: the slots of its members
+    /// (`None` when one is not in the library), the store moved to the
+    /// members' current statistics disks (or started over when that is
+    /// degenerate), and the members' columns set for the library's version.
+    pub(super) fn prep_cluster(&mut self, ci: usize, lib: &Library) -> Option<Vec<usize>> {
+        let version = lib.version();
+        let slots: Option<Vec<usize>> = self.clusters[ci]
+            .ids
+            .iter()
+            .map(|&id| lib.slot(id))
+            .collect();
+        let slots = slots?;
+        // A member's statistics disk outside the cluster's pixels:
+        // start the store over on the current disks.
+        let covered = self.clusters[ci].ids.iter().enumerate().all(|(k, id)| {
+            self.fpstats
+                .get(id)
+                .is_some_and(|st| self.clusters[ci].covers(k, st.center, st.radius))
+        });
+        if !covered {
+            // Move the store to the members' current disks, keeping
+            // its history; start over only when that is degenerate.
+            let ids = self.clusters[ci].ids.clone();
+            if let Some((disks, pix, is, cols)) = self.store_geometry(lib, &ids) {
+                let w = self.dims.width;
+                if self.clusters[ci].move_to(disks, pix, is, w, version, cols) {
+                    self.replay_stats.moves += 1;
+                } else if let Some(s) = self.new_store(lib, ids) {
+                    self.clusters[ci] = s;
+                    self.cluster_ok[ci] = false;
+                    self.replay_stats.restarts += 1;
+                }
+            }
+        }
+        let st = &mut self.clusters[ci];
+        if st.version != version {
+            let mut cols = Vec::with_capacity(st.cols.len());
+            for &s in &slots {
+                cols.extend(column_on(lib, s, &st.pix));
+            }
+            // Only a member whose column changed folds (another cell's
+            // change, or a look-back frame's library, folds nothing).
+            let n = st.pix.len();
+            for k in 0..slots.len() {
+                let new = &cols[k * n..(k + 1) * n];
+                if new != &st.cols[k * n..(k + 1) * n] {
+                    st.set_col(k, new);
+                }
+            }
+            st.version = version;
+        }
+        Some(slots)
+    }
+
     /// The clusters' part of a fitting frame (after the per-cell
     /// statistics, whose disks it reads): each cluster's whitened residual
     /// `y − model − ring level + Σ_members a_k c_k` on its pixels is
@@ -1301,7 +1453,6 @@ impl SlowLoop {
         if sorted != self.cluster_ids {
             self.build_clusters(lib);
         }
-        let version = lib.version();
         let mut work = 0u64;
         let mut cbuf = std::mem::take(&mut self.cbuf);
         for ci in 0..self.clusters.len() {
@@ -1310,53 +1461,10 @@ impl SlowLoop {
                     continue;
                 }
             }
-            let slots: Option<Vec<usize>> = self.clusters[ci]
-                .ids
-                .iter()
-                .map(|&id| lib.slot(id))
-                .collect();
-            let Some(slots) = slots else {
+            let Some(slots) = self.prep_cluster(ci, lib) else {
                 continue;
             };
-            // A member's statistics disk outside the cluster's pixels:
-            // start the store over on the current disks.
-            let covered = self.clusters[ci].ids.iter().enumerate().all(|(k, id)| {
-                self.fpstats
-                    .get(id)
-                    .is_some_and(|st| self.clusters[ci].covers(k, st.center, st.radius))
-            });
-            if !covered {
-                // Move the store to the members' current disks, keeping
-                // its history; start over only when that is degenerate.
-                let ids = self.clusters[ci].ids.clone();
-                if let Some((disks, pix, is, cols)) = self.store_geometry(lib, &ids) {
-                    let w = self.dims.width;
-                    if self.clusters[ci].move_to(disks, pix, is, w, version, cols) {
-                        self.replay_stats.moves += 1;
-                    } else if let Some(s) = self.new_store(lib, ids) {
-                        self.clusters[ci] = s;
-                        self.cluster_ok[ci] = false;
-                        self.replay_stats.restarts += 1;
-                    }
-                }
-            }
             let st = &mut self.clusters[ci];
-            if st.version != version {
-                let mut cols = Vec::with_capacity(st.cols.len());
-                for &s in &slots {
-                    cols.extend(column_on(lib, s, &st.pix));
-                }
-                // Only a member whose column changed folds (another cell's
-                // change, or a look-back frame's library, folds nothing).
-                let n = st.pix.len();
-                for k in 0..slots.len() {
-                    let new = &cols[k * n..(k + 1) * n];
-                    if new != &st.cols[k * n..(k + 1) * n] {
-                        st.set_col(k, new);
-                    }
-                }
-                st.version = version;
-            }
             let c: Vec<f32> = slots.iter().map(|&s| traces.traces[s]).collect();
             let lv: Option<Vec<f32>> =
                 ring.then(|| slots.iter().map(|&s| traces.background[s]).collect());

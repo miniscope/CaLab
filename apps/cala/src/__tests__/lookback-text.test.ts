@@ -87,6 +87,36 @@ describe('lookbackFacts', () => {
     expect(done.settle?.visitsPerFrame).toBeCloseTo(0.4);
   });
 
+  it('the window engine: its refining visits per window, not a visit rate', () => {
+    const settle = {
+      fed: 1200,
+      total: 9600,
+      recording: 9600,
+      moving: null,
+      stopped: false,
+      done: true,
+      source: 'factors' as const,
+      engine: 'window' as const,
+      windows: { projected: 4, rebuilt: 0, cropPx: 0, refines: 2, sweeps: 14, sweepsPlanned: 16 },
+      visits: { ...visits, rate: 0, handed: 480 },
+    };
+    const f = lookbackFacts({ ...base, settle }, true);
+    expect(f.settle?.visitsPerFrame).toBeNull();
+    expect(f.settle?.refinesPerWindow).toEqual({ set: 2, made: 1.75 });
+    // Before the first window (or without visit workers): the window row, nothing made yet.
+    const early = lookbackFacts(
+      {
+        ...base,
+        settle: { ...settle, windows: { ...settle.windows, sweeps: 0, sweepsPlanned: 0 } },
+      },
+      false,
+    );
+    expect(early.settle?.refinesPerWindow).toEqual({ set: 2, made: null });
+    expect(early.settle?.visitsPerFrame).toBeNull();
+    const frame = lookbackFacts({ ...base, settle: { ...settle, windows: undefined } }, true);
+    expect(frame.settle?.refinesPerWindow).toBeNull();
+  });
+
   it('a stopped settle and a skipped one say so', () => {
     const settle = {
       fed: 2400,

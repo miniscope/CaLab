@@ -3,8 +3,11 @@ import { createRoot, createSignal } from 'solid-js';
 import {
   emptyProject,
   fileText,
+  INTERRUPTED_OUTCOME,
+  INTERRUPTED_REASON,
   readIndexFile,
   readProjectFile,
+  readRunFile,
   type IndexFile,
   type ProjectFile,
 } from '@calab/project';
@@ -95,9 +98,16 @@ function animalDir(granted: boolean): MemDir {
   return root;
 }
 
-async function setup(o: { granted?: boolean; prepare?: (root: MemDir) => Promise<void> } = {}) {
+async function setup(
+  o: {
+    granted?: boolean;
+    prepare?: (root: MemDir) => Promise<void>;
+    /** Open this folder again (a reopen) instead of a new one. */
+    root?: MemDir;
+  } = {},
+) {
   const fake = fakeRunner();
-  const root = animalDir(o.granted ?? true);
+  const root = o.root ?? animalDir(o.granted ?? true);
   await o.prepare?.(root);
   const { entries, sessions } = animal();
   let t = Date.UTC(2026, 10, 28, 12);
@@ -306,6 +316,58 @@ describe('project store', () => {
     expect(savedProject(root).plan.steps).toMatchObject([{ id: 'b', status: 'stopped' }]);
     expect(savedIndex(root).results).toHaveLength(2);
     expect(store.running()?.map((s) => s.id)).toEqual(['a', 'b']);
+  });
+
+  it('a run its page left going reads as interrupted at the next open, and its file says so', async () => {
+    const { store, fake, root } = await setup();
+    store.toggle(ids[0], true);
+    store.addToPlan('separate');
+    await vi.waitFor(() => expect(savedProject(root).plan.steps).toHaveLength(1));
+    expect(await store.startPlan()).toBe(true);
+    await vi.waitFor(() => expect(fake.plans).toHaveLength(1));
+    const g = fake.plans[0];
+    const run = await g.openRun(0);
+    const planned = runDoc(g, run, 'planned');
+    const going = {
+      ...planned,
+      stages: [{ stage: 'discover', index: 1, outcome: 'running', ended_at: null }],
+    };
+    // As the runner does: the run file into its folder, then the project told.
+    await run.sink.writeText('calab-run.json', fileText('run', going));
+    await g.onProgress!({ run: going, folder: run.folder, sink: run.sink });
+    // A refresh while this page runs it leaves it going.
+    await store.refresh();
+    expect(store.index()!.runs.map((r) => r.status)).toEqual(['planned']);
+    // The page closes here: nothing more is written. Opened again, read-only first (no
+    // permission yet): shown as interrupted, nothing written.
+    const runFile = () => {
+      const r = readRunFile(
+        projectDir(root)!.dirs.get('runs')!.dirs.get(run.id)!.files.get('calab-run.json')!,
+      );
+      if (!r.ok) throw new Error(r.error);
+      return r.value;
+    };
+    Object.assign(root, { queryPermission: async () => 'prompt' });
+    const ro = await setup({ root });
+    expect(ro.store.index()!.runs.map((r) => [r.status, r.stopped])).toEqual([
+      ['stopped', INTERRUPTED_REASON],
+    ]);
+    expect(ro.store.tableRows()[0].status).toMatchObject({
+      discover: 'interrupted',
+      note: 'interrupted: the page closed before the run ended',
+    });
+    expect(runFile().run.status).toBe('planned');
+    // With permission, the run file, the index and the plan step all say so.
+    Object.assign(root, { queryPermission: async () => 'granted' });
+    const rw = await setup({ root });
+    expect(rw.store.tableRows()[0].status.discover).toBe('interrupted');
+    const file = runFile();
+    expect(file.run).toMatchObject({ status: 'stopped', stopped: INTERRUPTED_REASON });
+    expect(file.stages).toEqual([
+      { stage: 'discover', index: 1, outcome: INTERRUPTED_OUTCOME, ended_at: null },
+    ]);
+    expect(savedIndex(root).runs.map((r) => r.status)).toEqual(['stopped']);
+    expect(savedProject(root).plan.steps).toMatchObject([{ status: 'stopped' }]);
   });
 
   it('a Separate plan of several sessions is a step and a run per session', async () => {

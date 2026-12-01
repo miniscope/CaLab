@@ -237,6 +237,7 @@ mod diagnostics;
 mod estimate;
 mod evidence;
 mod fpstats;
+mod handout;
 mod ledger;
 mod local;
 mod lookback;
@@ -260,6 +261,7 @@ mod shard;
 mod solve;
 mod visit;
 mod visitrate;
+mod window;
 mod wire;
 
 /// Re-export of the crate-level stage timers (`discover::timing` paths, e.g. qc_eval).
@@ -268,6 +270,7 @@ pub use crate::timing;
 pub use churn::{AddClass, AddRecord, ChurnConfig, ChurnCounts, RemovalKind, RemovalRecord};
 pub use config::{
     EditScope, JointSign, JointUpdate, MergeRule, RefineGate, SlowLoopConfig, PSF_SIGMA_PX,
+    REFINE_EVERY_VISITS,
 };
 #[cfg(feature = "diagnostics")]
 pub use counters::VisitRecord;
@@ -283,6 +286,7 @@ pub use lookback::{
 #[cfg(feature = "diagnostics")]
 pub use mergelog::{flush as merge_log_flush, set_gt as merge_log_set_gt};
 pub use shard::{VisitJob, VisitResult, VisitRunner};
+pub use window::WindowStep;
 
 /// Measurement hook: called with every library a [`SlowLoop`] publishes
 /// ([`SlowLoop::publish_tap`]).
@@ -475,6 +479,9 @@ pub struct SlowLoop {
     journal: Option<Vec<Op>>,
     inflight: Vec<InFlight>,
     job_seq: u64,
+    /// A sweep ([`SlowLoop::begin_sweep`]): per tile, its visits when the
+    /// sweep began. `None`: no sweep.
+    sweep_from: Option<Vec<u32>>,
     /// Bumped by every `set_noise` (a visit must run on the same map).
     noise_gen: u64,
     /// Within a visit: the last problem's Gram terms
@@ -482,6 +489,9 @@ pub struct SlowLoop {
     /// cleared when the visit ends).
     gram_memo: Option<GramRef>,
     grid_memo: std::cell::RefCell<Option<Arc<PatchGrid>>>,
+    /// Within a visit: the working set's columns on the moat grid
+    /// ([`SlowLoop::columns`]; cleared when the visit ends).
+    col_memo: std::cell::RefCell<solve::ColumnMemo>,
     /// Within a visit: the columns of the last problem on the tile's own
     /// background and its label ([`Problem::sig`]), and the per-frame
     /// solves of labelled problems: `(label, frames id, start key
@@ -498,6 +508,10 @@ pub struct SlowLoop {
     /// The visit memos above and the frames' dot cache (off only in tests,
     /// which compare against the plain computation).
     reuse: bool,
+    /// A visit that neither grows nor merges loads and solves its fitting
+    /// side on demand (off only in tests, which compare against solving it
+    /// up front).
+    fit_on_demand: bool,
     /// [`SlowLoop::set_reservoir_frozen`].
     res_frozen: bool,
     /// The concurrent settle ([`SlowLoop::observe_settle`]): on, and its
@@ -688,15 +702,18 @@ impl SlowLoop {
             journal: None,
             inflight: Vec::new(),
             job_seq: 0,
+            sweep_from: None,
             noise_gen: 0,
             gram_memo: None,
             grid_memo: std::cell::RefCell::new(None),
+            col_memo: std::cell::RefCell::default(),
             tile_model: None,
             solve_memo: Vec::new(),
             resid_memo: None,
             model_seq: 0,
             frames_seq: 0,
             reuse: true,
+            fit_on_demand: true,
             skip_unused: true,
             vrate: visitrate::VisitRate::default(),
             cfg,
@@ -727,6 +744,7 @@ impl SlowLoop {
     pub fn set_noise(&mut self, noise: Vec<f32>) -> Result<(), TraceError> {
         // The patch grid's whitening comes from the noise map.
         *self.grid_memo.get_mut() = None;
+        self.col_memo.get_mut().clear();
         crate::trace::check_len("noise map", self.dims.pixels(), noise.len())?;
         if noise.iter().any(|v| !v.is_finite() || *v < 0.0) {
             return Err(TraceError::InvalidConfig(

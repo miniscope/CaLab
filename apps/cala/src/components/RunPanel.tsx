@@ -75,6 +75,8 @@ export interface RunPanelProps {
   compress?: CompressStore;
   /** Present when the run reviews its compressed history (`?compress&review`). */
   review?: ReviewStore;
+  /** CPU threads as the browser reports them (undefined: not reported). */
+  cores?: number;
   /** False while its tab is hidden: the plots stop drawing (the panel stays mounted for its state). Default true. */
   visible?: boolean;
   /** Stop a look-back run's settling: the footprints refined so far become the final library. */
@@ -431,7 +433,15 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
         </div>
       </section>
       <TimeStrip pipeline={s()} cells={c()} ui={props.ui} live={props.live} visible={shown()} />
-      <Compute pipeline={s()} cells={c()} live={props.live} fps={props.fps} workers={true} />
+      <Compute
+        pipeline={s()}
+        cells={c()}
+        live={props.live}
+        fps={props.fps}
+        workers={true}
+        cores={props.cores}
+        compress={props.compress}
+      />
       <div class="cala-run__footer">
         <Show when={props.compress}>
           {(compress) => (

@@ -8,11 +8,31 @@ use super::{local, SlowLoop};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// A tile's model solved on its fitting frames.
+/// A tile's model and its fitting side.
 pub(super) struct Solved {
     pub(super) base: Problem,
-    pub(super) fits: Vec<Fit>,
-    pub(super) resid: Vec<Vec<f32>>,
+    pub(super) fit: FitSide,
+}
+
+/// The tile's fitting frames, `base`'s solves on them and their residuals,
+/// each made when first read ([`SlowLoop::fitted`]). The fitting frames
+/// stay with them, so a re-solve after an edit reuses their column dots.
+pub(super) struct FitSide {
+    /// The fitting frames, if loaded.
+    pub(super) fr: Option<Frames>,
+    solved: Option<(Vec<Fit>, Vec<Vec<f32>>)>,
+}
+
+impl FitSide {
+    /// The fitting frames `fr` (`None`: not loaded yet), not yet solved.
+    pub(super) fn new(fr: Option<Frames>) -> FitSide {
+        FitSide { fr, solved: None }
+    }
+
+    /// The fits and residuals, if solved.
+    pub(super) fn into_solved(self) -> Option<(Vec<Fit>, Vec<Vec<f32>>)> {
+        self.solved
+    }
 }
 
 /// Where the per-frame solves of a comparison start
@@ -159,6 +179,16 @@ impl SlowLoop {
         self.bgs[ti] = Some(bg);
     }
 
+    /// The number of frames [`SlowLoop::load`] would load (without
+    /// loading them).
+    pub(super) fn load_len(&self, ti: usize, test: bool) -> usize {
+        let t = &self.tiles[ti];
+        t.slots()
+            .into_iter()
+            .filter(|&s| t.slot(s).test == test)
+            .count()
+    }
+
     pub(super) fn load(&mut self, ti: usize, test: bool) -> Frames {
         let ids: Vec<(bool, usize)> = self.tiles[ti]
             .slots()
@@ -215,20 +245,49 @@ impl SlowLoop {
     /// Columns of the cells whose supports meet `rect` (their moats too,
     /// clipped to the patch; cells that reach it only with their moat are
     /// left to the bump background).
+    ///
+    /// With the visit memos on, the working set's columns come from
+    /// [`ColumnMemo`] (the same columns, built once per cell content).
     pub(super) fn columns(&self, rect: Rect, skip: &[u64], extra: &[&Cell]) -> Vec<Column> {
         let w = self.dims.width;
         let grid = self.grid(rect);
+        let mut memo = self.reuse.then(|| self.col_memo.borrow_mut());
         let mut cols: Vec<Column> = self
             .cells
             .iter()
             .filter(|c| c.bbox.intersects(&rect) && !skip.contains(&c.id))
-            .map(|c| Column::of(c, &grid, w))
+            .map(|c| match memo.as_mut() {
+                Some(m) => m.column(c, &grid, w),
+                None => Column::of(c, &grid, w),
+            })
             .filter(|c| !c.pix.is_empty())
             .collect();
         for c in extra {
             cols.push(Column::of(c, &grid, w));
         }
         cols
+    }
+
+    /// `base`'s fitting side on tile `ti`: its solves on the fitting frames
+    /// and their residuals, loaded and solved on the first call.
+    pub(super) fn fitted<'a>(
+        &mut self,
+        ti: usize,
+        base: &Problem,
+        fit: &'a mut FitSide,
+    ) -> (&'a [Fit], &'a [Vec<f32>]) {
+        if fit.solved.is_none() {
+            let fr = match fit.fr.take() {
+                Some(fr) => fr,
+                None => self.load(ti, false),
+            };
+            let fits = self.solve_all(base, &fr);
+            let resid = self.residuals(base, &fr, &fits, ti);
+            fit.fr = Some(fr);
+            fit.solved = Some((fits, resid));
+        }
+        let (fits, resid) = fit.solved.as_ref().expect("solved");
+        (fits, resid)
     }
 
     pub(super) fn solve_all(&mut self, pr: &Problem, fr: &Frames) -> Vec<Fit> {
@@ -473,5 +532,69 @@ impl SlowLoop {
 
     pub(super) fn total_chi2(fits: &[Fit]) -> f64 {
         fits.iter().map(|f| f.chi2).sum()
+    }
+}
+
+/// [`Column::of`] of the working set's cells on one moat grid, each built
+/// once per cell content: a cell whose support, filtered values or moat
+/// changed (or a grid that changed) gets a fresh column. A hit is the
+/// column `Column::of` would build, bit for bit, block sums included.
+#[derive(Default)]
+pub(super) struct ColumnMemo {
+    /// The grid every entry was built on.
+    grid: Option<Arc<PatchGrid>>,
+    /// By cell id: the inputs `Column::of` read, and its column.
+    cols: HashMap<u64, (CellInputs, Column)>,
+}
+
+/// What [`Column::of`] reads from a cell besides its id.
+struct CellInputs {
+    pix: Vec<u32>,
+    filt: Vec<f32>,
+    low_blk: Vec<u32>,
+    low: Vec<f32>,
+}
+
+impl CellInputs {
+    fn of(c: &Cell) -> CellInputs {
+        CellInputs {
+            pix: c.pix.clone(),
+            filt: c.filt.clone(),
+            low_blk: c.low_blk.clone(),
+            low: c.low.clone(),
+        }
+    }
+
+    fn same(&self, c: &Cell) -> bool {
+        self.pix == c.pix
+            && local::bits_eq(&self.filt, &c.filt)
+            && self.low_blk == c.low_blk
+            && local::bits_eq(&self.low, &c.low)
+    }
+}
+
+impl ColumnMemo {
+    /// `Column::of(cell, grid, width)`; `width` is the frame width, the same
+    /// for every call.
+    pub fn column(&mut self, cell: &Cell, grid: &Arc<PatchGrid>, width: usize) -> Column {
+        if !self.grid.as_ref().is_some_and(|g| Arc::ptr_eq(g, grid)) {
+            self.cols.clear();
+            self.grid = Some(grid.clone());
+        }
+        if let Some((inp, col)) = self.cols.get(&cell.id) {
+            if inp.same(cell) {
+                return col.clone();
+            }
+        }
+        let col = Column::of(cell, grid, width);
+        self.cols
+            .insert(cell.id, (CellInputs::of(cell), col.clone()));
+        col
+    }
+
+    /// Drop every entry (and the grid).
+    pub fn clear(&mut self) {
+        self.grid = None;
+        self.cols.clear();
     }
 }
