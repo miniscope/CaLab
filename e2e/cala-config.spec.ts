@@ -174,6 +174,7 @@ test('Cala: the Miniscope V4 preset sets the footprint, and the run file records
     '/optics/magnification': 'preset:miniscope-v4',
     '/optics/sensor_width_px': 'preset:miniscope-v4',
     '/scales/cell_body_diameter_um': 'preset:miniscope-v4',
+    '/scales/psf_sigma_um': 'preset:miniscope-v4',
   });
   const d = run.config.resolved.scales;
   expect(d.cell_diameter_px).toBeNull();
