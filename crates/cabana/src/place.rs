@@ -3,8 +3,9 @@
 //! and combined into a place-cell call.
 //!
 //! Inputs are per frame: activity (cells × frames, cell-major), position
-//! (cm) and speed (cm/s), with a uniform frame rate. Frames below the speed
-//! threshold or off the grid are in no bin. The activity is read as
+//! (cm) and a moving mask (the preprocessing speed mask, `preprocess::speed_mask`),
+//! with a uniform frame rate. Frames that are not moving or are off the grid
+//! are in no bin. The activity is read as
 //! non-negative: a negative sample (a continuous trace's noise below its
 //! baseline) counts as 0, for the observed and every null map alike. A cell
 //! with any non-finite sample gets `NaN` statistics and is never a place cell.
@@ -50,8 +51,9 @@ pub struct PlaceInput<'a> {
     pub x_cm: &'a [f64],
     /// Position per frame, cm; `NaN` when lost.
     pub y_cm: &'a [f64],
-    /// Speed per frame, cm/s; `NaN` when unknown.
-    pub speed_cm_s: &'a [f64],
+    /// 1 where the frame counts as moving (the preprocessing speed mask), 0
+    /// where it is left out of every map.
+    pub moving: &'a [u8],
     /// The arena the grid covers.
     pub arena: Arena,
 }
@@ -91,9 +93,9 @@ impl std::error::Error for PlaceError {}
 
 fn check(input: &PlaceInput<'_>) -> Result<(), PlaceError> {
     let n = input.n_frames();
-    if input.y_cm.len() != n || input.speed_cm_s.len() != n {
+    if input.y_cm.len() != n || input.moving.len() != n {
         return Err(PlaceError::Input(
-            "position and speed need one value per frame".into(),
+            "position and the moving mask need one value per frame".into(),
         ));
     }
     if n < 2 || input.activity.len() != input.n_cells * n {
@@ -122,15 +124,9 @@ fn read_cell(x: &[f64]) -> Option<SparseTrace> {
     Some(SparseTrace::from_dense(&clipped))
 }
 
-/// The bins of every frame under `place` (speed threshold applied).
-fn labels_of(input: &PlaceInput<'_>, grid: &Grid, place: &Place) -> Vec<i32> {
-    frame_labels(
-        grid,
-        input.x_cm,
-        input.y_cm,
-        input.speed_cm_s,
-        place.min_speed_cm_s,
-    )
+/// The bins of every frame (not-moving frames are in no bin).
+fn labels_of(input: &PlaceInput<'_>, grid: &Grid) -> Vec<i32> {
+    frame_labels(grid, input.x_cm, input.y_cm, input.moving)
 }
 
 /// The place statistics of a set of cells, ready to evaluate under any shift:
@@ -167,7 +163,7 @@ impl PlaceStatistic {
         let grid = Grid::new(input.arena, place.bin_cm).map_err(PlaceError::Grid)?;
         let n = input.n_frames();
         let nb = grid.n_bins();
-        let labels = labels_of(input, &grid, place);
+        let labels = labels_of(input, &grid);
         let block = (place.stability_block_s * input.fs_hz).round().max(1.0) as usize;
         let half_labels: Vec<i32> = labels
             .iter()
@@ -312,7 +308,7 @@ pub fn cross_validated_sigma(
     let n = input.n_frames();
     let nb = grid.n_bins();
     let frame_s = 1.0 / input.fs_hz;
-    let labels = labels_of(input, &grid, place);
+    let labels = labels_of(input, &grid);
     let traces: Vec<Option<SparseTrace>> = input.activity.chunks_exact(n).map(read_cell).collect();
     let mut errors = vec![0.0; cands.len()];
     let mut sums = vec![0.0; nb];
@@ -517,7 +513,7 @@ mod tests {
             fs_hz: s.fs_hz,
             x_cm: &s.x_cm,
             y_cm: &s.y_cm,
-            speed_cm_s: &s.speed_cm_s,
+            moving: &s.moving,
             arena: s.arena,
         }
     }
@@ -593,7 +589,7 @@ mod tests {
             fs_hz: 2.0,
             x_cm: &x,
             y_cm: &y,
-            speed_cm_s: &[5.0; 8],
+            moving: &[1; 8],
             arena: Arena {
                 x_min_cm: 0.0,
                 x_max_cm: 2.0,

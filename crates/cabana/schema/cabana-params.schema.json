@@ -61,7 +61,6 @@
       "description": "The place-cell analysis.",
       "default": {
         "bin_cm": 2.5,
-        "min_speed_cm_s": 2.0,
         "min_occupancy_s": 0.2,
         "smoothing": "fixed",
         "smooth_sigma_cm": 3.0,
@@ -469,16 +468,6 @@
           "maximum": 100.0,
           "default": 2.5,
           "x-unit": "cm",
-          "x-level": "main"
-        },
-        "min_speed_cm_s": {
-          "type": "number",
-          "format": "double",
-          "title": "Minimum speed",
-          "description": "Frames where the animal moves slower than this are left out of every map: place coding is a property of locomotion, and immobile frames carry other activity (rest, grooming, sharp-wave events).",
-          "minimum": 0.0,
-          "default": 2.0,
-          "x-unit": "cm/s",
           "x-level": "main"
         },
         "min_occupancy_s": {

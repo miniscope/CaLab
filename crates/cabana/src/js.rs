@@ -114,6 +114,11 @@ impl SimulatedSession {
     pub fn speed_cm_s(&self) -> Vec<f64> {
         self.0.speed_cm_s.clone()
     }
+    /// The speed mask of the session at the default minimum speed: 1 where moving.
+    #[wasm_bindgen(getter)]
+    pub fn moving(&self) -> Vec<u8> {
+        self.0.moving.clone()
+    }
     /// The arena, `[x_min, x_max, y_min, y_max]` cm.
     #[wasm_bindgen(getter)]
     pub fn arena(&self) -> Vec<f64> {
@@ -237,7 +242,8 @@ impl PlaceCells {
     }
 }
 
-/// Runs the place-cell analysis ([`crate::place::analyze`]). `arena` is
+/// Runs the place-cell analysis ([`crate::place::analyze`]). `moving` is 1 per
+/// frame the animal moves (the preprocessing speed mask); `arena` is
 /// `[x_min, x_max, y_min, y_max]` cm; `paramsJson` a partial
 /// `CabanaParams` object (missing fields take their defaults); `analysis` the
 /// stable id keying the null plan.
@@ -249,7 +255,7 @@ pub fn place_cells(
     fs_hz: f64,
     x_cm: &[f64],
     y_cm: &[f64],
-    speed_cm_s: &[f64],
+    moving: &[u8],
     arena: &[f64],
     params_json: &str,
     analysis: u32,
@@ -265,7 +271,7 @@ pub fn place_cells(
         fs_hz,
         x_cm,
         y_cm,
-        speed_cm_s,
+        moving,
         arena: Arena {
             x_min_cm,
             x_max_cm,

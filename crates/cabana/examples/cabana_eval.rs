@@ -154,7 +154,7 @@ fn rows_of_seed(a: &Args, seed: u64) -> Result<String, String> {
         fs_hz: s.fs_hz,
         x_cm: &s.x_cm,
         y_cm: &s.y_cm,
-        speed_cm_s: &s.speed_cm_s,
+        moving: &s.moving,
         arena: s.arena,
     };
     let mut out = String::new();

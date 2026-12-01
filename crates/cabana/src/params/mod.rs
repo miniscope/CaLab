@@ -155,15 +155,6 @@ pub struct Place {
         extend("x-unit" = "cm", "x-level" = "main")
     )]
     pub bin_cm: f64,
-    /// Frames where the animal moves slower than this are left out of every
-    /// map: place coding is a property of locomotion, and immobile frames
-    /// carry other activity (rest, grooming, sharp-wave events).
-    #[schemars(
-        title = "Minimum speed",
-        range(min = 0.0),
-        extend("x-unit" = "cm/s", "x-level" = "main")
-    )]
-    pub min_speed_cm_s: f64,
     /// A bin counts in a map only when the animal spent at least this long in
     /// it (in each half, for stability); rates from shorter visits are too noisy.
     #[schemars(
@@ -241,7 +232,6 @@ impl Default for Place {
     fn default() -> Self {
         Self {
             bin_cm: 2.5,
-            min_speed_cm_s: 2.0,
             min_occupancy_s: 0.2,
             smoothing: Smoothing::Fixed,
             smooth_sigma_cm: 3.0,

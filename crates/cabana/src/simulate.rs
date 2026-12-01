@@ -24,6 +24,8 @@
 //! same bits on every target.
 
 use crate::kernels::grid::Arena;
+use crate::params::preprocess::Speed;
+use crate::preprocess::speed_mask;
 use crate::rng::{stream, Rng, StreamKind};
 
 /// How spikes are drawn from the rate.
@@ -137,6 +139,9 @@ pub struct SimSession {
     pub y_cm: Vec<f64>,
     /// Speed per frame, cm/s.
     pub speed_cm_s: Vec<f64>,
+    /// The preprocessing speed mask of `speed_cm_s` at the default minimum
+    /// speed and no maximum: 1 where the frame is moving.
+    pub moving: Vec<u8>,
     /// Activity, cells × frames, cell-major.
     pub activity: Vec<f64>,
     /// Cells.
@@ -285,6 +290,7 @@ pub fn simulate(spec: &SimSpec) -> SimSession {
         },
         x_cm: x,
         y_cm: y,
+        moving: speed_mask(&speed, Speed::default().min_cm_s, None),
         speed_cm_s: speed,
         activity,
         n_cells,

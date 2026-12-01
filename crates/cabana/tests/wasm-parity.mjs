@@ -108,7 +108,7 @@ test('simulated sessions and place-cell results', () => {
       s.fsHz,
       x,
       y,
-      speed,
+      s.moving,
       s.arena,
       c.params,
       c.analysis,

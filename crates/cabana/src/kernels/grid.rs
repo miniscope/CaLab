@@ -5,6 +5,8 @@
 
 use std::fmt;
 
+use crate::preprocess::grid::{axis_bin, bin_count};
+
 /// A frame's label when it is in no bin: position lost, outside the arena,
 /// or below the speed threshold.
 pub const NO_BIN: i32 = -1;
@@ -65,10 +67,10 @@ pub struct Grid {
 }
 
 impl Grid {
-    /// The grid of `arena` with square bins of `bin_cm`: `ceil(width / bin_cm)`
-    /// columns and `ceil(height / bin_cm)` rows (a relative tolerance of `1e-9`
-    /// keeps `30 / 0.1` from gaining a bin through rounding), so every point
-    /// of the arena, its far edges included, is in a bin.
+    /// The grid of `arena` with square bins of `bin_cm`: the bin counts and the
+    /// binning rule are those of `preprocess::bin_grid` (`bin_count`,
+    /// `axis_bin`), so every point of the arena, its far edges included, is in
+    /// a bin and a frame has the same bin here as in the preprocessing.
     pub fn new(arena: Arena, bin_cm: f64) -> Result<Self, GridError> {
         let w = arena.x_max_cm - arena.x_min_cm;
         let h = arena.y_max_cm - arena.y_min_cm;
@@ -78,9 +80,8 @@ impl Grid {
         if !(bin_cm.is_finite() && bin_cm > 0.0) {
             return Err(GridError::BadBin(bin_cm));
         }
-        let nx = (w / bin_cm * (1.0 - 1e-9)).ceil().max(1.0);
-        let ny = (h / bin_cm * (1.0 - 1e-9)).ceil().max(1.0);
-        if nx * ny > f64::from(i32::MAX) {
+        let (nx, ny) = (bin_count(w, bin_cm), bin_count(h, bin_cm));
+        if u64::from(nx) * u64::from(ny) > i32::MAX as u64 {
             return Err(GridError::TooManyBins);
         }
         Ok(Self {
@@ -107,11 +108,11 @@ impl Grid {
     /// The bin holding `(x, y)` (cm), or `None` for a non-finite position or
     /// one outside the arena. A position on the arena's far edge is in the
     /// last bin; the last bin may reach past the arena, but only the arena's
-    /// part of it is binned. The same rule as the preprocessing's grid binning.
+    /// part of it is binned.
     pub fn bin_of(&self, x: f64, y: f64) -> Option<usize> {
-        let ix = axis_index(x, self.x_min_cm, self.x_max_cm, self.bin_cm, self.nx)?;
-        let iy = axis_index(y, self.y_min_cm, self.y_max_cm, self.bin_cm, self.ny)?;
-        Some(iy * self.nx + ix)
+        let ix = axis_bin(x, self.x_min_cm, self.x_max_cm, self.bin_cm, self.nx as u32)?;
+        let iy = axis_bin(y, self.y_min_cm, self.y_max_cm, self.bin_cm, self.ny as u32)?;
+        Some(iy as usize * self.nx + ix as usize)
     }
 
     /// Centre of bin `bin`, cm.
@@ -124,29 +125,15 @@ impl Grid {
     }
 }
 
-/// The bin along one axis of `v` in `[lo, hi]` with bins of `bin` (`n` of them).
-fn axis_index(v: f64, lo: f64, hi: f64, bin: f64, n: usize) -> Option<usize> {
-    if !(v >= lo && v <= hi) {
-        return None;
-    }
-    Some((((v - lo) / bin).floor() as usize).min(n - 1))
-}
-
-/// The bin of every frame, or [`NO_BIN`] when its position is not finite,
-/// is outside the grid, or its speed is below `min_speed_cm_s` or not finite.
-/// `x`, `y` (cm) and `speed` (cm/s) have one value per frame.
-pub fn frame_labels(
-    grid: &Grid,
-    x: &[f64],
-    y: &[f64],
-    speed: &[f64],
-    min_speed_cm_s: f64,
-) -> Vec<i32> {
+/// The bin of every frame, or [`NO_BIN`] when its position is not finite, is
+/// outside the grid, or the frame is not moving (`moving` is 0). `x`, `y` (cm)
+/// and `moving` have one value per frame.
+pub fn frame_labels(grid: &Grid, x: &[f64], y: &[f64], moving: &[u8]) -> Vec<i32> {
     x.iter()
         .zip(y)
-        .zip(speed)
-        .map(|((&x, &y), &v)| {
-            if !(v.is_finite() && v >= min_speed_cm_s) {
+        .zip(moving)
+        .map(|((&x, &y), &m)| {
+            if m == 0 {
                 return NO_BIN;
             }
             grid.bin_of(x, y).map_or(NO_BIN, |b| b as i32)
@@ -210,14 +197,13 @@ mod tests {
     }
 
     #[test]
-    fn labels_apply_the_speed_threshold() {
+    fn labels_leave_out_frames_that_are_not_moving() {
         let g = Grid::new(square(10.0), 5.0).unwrap();
         let l = frame_labels(
             &g,
             &[1.0, 6.0, 6.0, f64::NAN],
             &[1.0, 1.0, 6.0, 1.0],
-            &[3.0, 1.0, f64::NAN, 3.0],
-            2.0,
+            &[1, 0, 0, 1],
         );
         assert_eq!(l, vec![0, NO_BIN, NO_BIN, NO_BIN]);
         assert_eq!(occupancy_frames(&[0, 3, 3, NO_BIN], 4), vec![1, 0, 0, 2]);

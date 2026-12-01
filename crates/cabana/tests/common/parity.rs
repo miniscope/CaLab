@@ -81,7 +81,7 @@ fn place_case(case: &mut Value) {
         fs_hz: s.fs_hz,
         x_cm: &s.x_cm,
         y_cm: &s.y_cm,
-        speed_cm_s: &s.speed_cm_s,
+        moving: &s.moving,
         arena: s.arena,
     };
     let r = analyze(&input, &params, u(case, "analysis") as u32, &mut |_| {
