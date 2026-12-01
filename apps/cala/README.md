@@ -159,7 +159,9 @@ Extract's file, no transpose): `np.load` still returns the (cells, frames) array
   run, which has no Extract), `cell_ids`, `centroids_yx`, `radii_px`, sparse footprints
   (`footprint_starts` / `footprint_pixels` / `footprint_values`, CSR over the
   flat pixel index `row * W + column`) with `fov_shape`, per-frame
-  `motion_shift_yx`, `motion_flags`, `flicker_offset`, `flicker_gain`, per-cell
+  `motion_shift_yx`, `motion_flags` (bits: 1 template updated, 2 anomalous, 4 held (the
+  previous shift kept: no reliable motion signal; a blank frame is also anomalous), 8 bootstrap,
+  16 brightness outlier, 32 low peak quality), `flicker_offset`, `flicker_gain`, per-cell
   `first_seen_frame`, `qc_peak_snr`, `qc_pass` (1 / 0 / -1 not measured),
   `qc_flags` (trace statistics recomputed on the extracted traces over all of the
   file's own frames, the whole session; `src/lib/extract-qc.ts`; `meta_json.qc_basis`

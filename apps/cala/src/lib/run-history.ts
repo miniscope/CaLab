@@ -11,6 +11,7 @@
 import { createSignal } from 'solid-js';
 import { StreamHistory, type HistoryExport, type SeriesSpec } from '@calab/compute';
 import { OKABE_ITO } from '@calab/ui/palette';
+import { MOTION_FLAGGED, MOTION_HELD } from './motion-flags.ts';
 import { RunEvents, type RunEvent } from './run-events.ts';
 import {
   KIND_COLOR,
@@ -21,20 +22,8 @@ import {
   type WorkRates,
 } from './work-meter.ts';
 
-/** Motion record flag bits (crates/cala/src/motion/corrector.rs) that count as a flagged frame. */
 /** Colour of the series Okabe-Ito draws in black: the text ink, so it stays visible in every theme. */
 const INK_SERIES = 'var(--ink-1)';
-
-const MOTION_FLAG_ANOMALOUS = 2;
-const MOTION_FLAG_HELD = 4;
-const MOTION_FLAG_BRIGHTNESS_OUTLIER = 16;
-const MOTION_FLAG_LOW_QUALITY = 32;
-/** Motion-correction flags that mark a frame as not to be trusted. */
-export const MOTION_FLAGGED =
-  MOTION_FLAG_ANOMALOUS |
-  MOTION_FLAG_HELD |
-  MOTION_FLAG_BRIGHTNESS_OUTLIER |
-  MOTION_FLAG_LOW_QUALITY;
 
 export type HistoryGroup = 'convergence' | 'scales' | 'imaging' | 'motion' | 'throughput';
 
@@ -228,7 +217,19 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       rangeRule: 'fixed',
       color: OKABE_ITO.orange,
       digits: 1,
-      hint: 'Share of frames flagged by motion correction (low quality, anomalous, held or brightness outlier).',
+      hint: 'Share of frames flagged by motion correction (low peak quality, anomalous or brightness outlier).',
+    },
+    {
+      key: 'motion_held',
+      label: 'Frames held',
+      short: 'Held',
+      unit: '%',
+      kind: 'value',
+      range: [0, 100],
+      rangeRule: 'fixed',
+      color: OKABE_ITO.skyBlue,
+      digits: 1,
+      hint: 'Share of frames that kept the previous shift: no reliable motion signal (nothing to register, or a correlation peak noise alone could give). Not a fault: a recording without motion holds most frames.',
     },
     {
       key: 'motion_quality',
@@ -661,11 +662,16 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
   function batch(b: HistoryBatch, rate: number, fastMs: number, lagFrames: number | null): void {
     const f = b.flags;
     const flagged = new Float32Array(b.count);
-    for (let i = 0; i < b.count; i++) flagged[i] = f[i] & MOTION_FLAGGED ? 100 : 0;
+    const held = new Float32Array(b.count);
+    for (let i = 0; i < b.count; i++) {
+      flagged[i] = f[i] & MOTION_FLAGGED ? 100 : 0;
+      held[i] = f[i] & MOTION_HELD ? 100 : 0;
+    }
     history.pushFrames('shift_dy', b.start, b.dy, fps);
     history.pushFrames('shift_dx', b.start, b.dx, fps);
     history.pushFrames('motion_quality', b.start, b.quality, fps);
     history.pushFrames('motion_flagged', b.start, flagged, fps);
+    history.pushFrames('motion_held', b.start, held, fps);
     history.pushFrames('flicker_offset', b.start, b.flickerOffset, fps);
     history.pushFrames('flicker_gain', b.start, b.flickerGain, fps, 100);
     const end = b.start + b.count;

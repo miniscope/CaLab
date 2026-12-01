@@ -48,7 +48,7 @@ import type { RequestSource } from './config-file.ts';
 import { extractAfterDiscover, setExtractAfterDiscover } from './run-stages.ts';
 import { BoundaryMonitor, severityLabel, type BoundaryFlag } from './boundary-flags.ts';
 import type { SessionStart } from './session-boundary.ts';
-import { MOTION_FLAGGED, type RunHistory } from './run-history.ts';
+import type { RunHistory } from './run-history.ts';
 import { MaxSoFar } from './max-so-far.ts';
 import type { PreviewImage } from './preview.ts';
 import type { LookbackFeed } from './lookback-client.ts';
@@ -453,8 +453,7 @@ export function createPipelineStore(
         speed.driveCurve(step.start + step.count);
         const rate = meter.record(clock(), step.count);
         offerPreviews(step.previews, rate);
-        // A frame motion correction flagged would stay in the max for the rest of the run.
-        if (!(step.flags[step.count - 1] & MOTION_FLAGGED)) maxAcc.add(step.previews.output);
+        maxAcc.add(step.previews.output, step.flags[step.count - 1]);
         if (clock() - maxShownAt >= MAX_SHOW_MS) showMax();
         setFps(rate);
         const t = step.timings;
