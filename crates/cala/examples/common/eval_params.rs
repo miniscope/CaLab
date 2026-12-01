@@ -15,11 +15,10 @@
 //! non-rigid refinement and
 //! `--motion rigid` turns it off over a params file. A params file is
 //! a partial params object (any subset of keys, at any depth, with an
-//! optional `params_version`); a key that is not a params field is an
+//! optional `params_version`, this build's only); a key that is not a params field is an
 //! error, since an ignored key in an eval arm is a wrong measurement.
 
 use calab_cala::params::loose::{frames_to_seconds, set_diameter_fixed_ring};
-use calab_cala::params::migrate::migrate;
 use calab_cala::params::{preset_optics, preset_psf_sigma_um, CalaParams, PARAMS_VERSION};
 use serde_json::{json, Value};
 
@@ -143,19 +142,18 @@ pub fn eval_params(args: &[String], fps: f64) -> CalaParams {
     serde_json::from_value(v).unwrap_or_else(|e| panic!("params after the flags: {e}"))
 }
 
-/// A params file's object, migrated to [`PARAMS_VERSION`].
+/// A params file's object at [`PARAMS_VERSION`]; a file of another
+/// `params_version` is refused (params are never migrated).
 fn file_params(file: Value, path: &str) -> Value {
     let Value::Object(mut m) = file else {
         panic!("--params {path}: not a JSON object");
     };
-    let from = match m.remove("params_version") {
-        None => PARAMS_VERSION,
-        Some(n) => n
-            .as_u64()
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or_else(|| panic!("--params {path}: params_version {n} is not a version")),
-    };
-    migrate(Value::Object(m), from).unwrap_or_else(|e| panic!("--params {path}: {e}"))
+    if let Some(n) = m.remove("params_version") {
+        if n.as_u64() != Some(u64::from(PARAMS_VERSION)) {
+            panic!("--params {path}: params_version {n}; this build reads {PARAMS_VERSION} only");
+        }
+    }
+    Value::Object(m)
 }
 
 /// Merge `layer` into `base` key by key: objects merge, everything else
@@ -503,7 +501,9 @@ mod tests {
         let f = dir.join("p.json");
         std::fs::write(
             &f,
-            r#"{"params_version": 1, "discover": {"accept_z": 6, "cluster": {"update": "off"}}}"#,
+            format!(
+                r#"{{"params_version": {PARAMS_VERSION}, "discover": {{"accept_z": 6, "cluster": {{"update": "off"}}}}}}"#
+            ),
         )
         .unwrap();
         let p = eval_params(&args(&format!("q --params {}", f.display())), 20.0);

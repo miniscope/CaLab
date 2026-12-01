@@ -54,8 +54,8 @@ change. What binds is the `required` lists and the enums.
 - `identity[]`: the cell-match files, by path.
 
 A scan of the data folder updates the sessions (`reconcileStreams`) only for the
-stream roles it looked for: cala's scan looks for Miniscopes, so a behaviour
-camera registered by another app is kept, never reported missing, and a
+stream roles it looked for (cala's scan looks for Miniscopes and behaviour
+cameras); a stream of another role is kept, never reported missing, and a
 session's files and label are kept.
 
 ## The run file
@@ -115,15 +115,15 @@ Each app declares itself once (cala: `apps/cala/src/lib/cala-app.ts`):
 ```ts
 registerApp({
   app: 'cala',
-  params: { version, schemaName: 'cala-params', schema, migrate, fromRun },
+  params: { version, schemaName: 'cala-params', schema, fromRun },
   stepKinds: ['separate', 'joint', 'apply'],
   artifacts: [{ name: 'cala-export', file: 'cala-export.npz', scope: 'stream' }],
 });
 ```
 
 - `params`: the app's params schema (the only place its defaults are written),
-  its layout version and the app's own migration of older params layouts;
-  `fromRun` adjusts a run file's request when it is loaded as a config.
+  and its layout version (params of any other version are refused, never
+  migrated); `fromRun` adjusts a run file's request when it is loaded as a config.
 - `stepKinds`: the plan-step kinds the app runs. `unknownStepKinds(plan)` names a
   step whose kind its app does not register; a step of an app this bundle did not
   register is kept as it is.
@@ -132,7 +132,7 @@ registerApp({
 | App       | Step kinds                             | Artifacts (scope)                         |
 | --------- | -------------------------------------- | ----------------------------------------- |
 | cala      | `separate`, `joint`, `apply`           | `cala-export` (stream)                    |
-| CaDecon   | `session` (planned)                    | activity per stream (planned)             |
+| CaDecon   | `session`                              | `cadecon-activity` (stream)               |
 | CaBaNA    | `session`, `across-sessions` (planned) | results per session or sessions (planned) |
 | behaviour | `import` (planned)                     | `calab-behavior` per session (planned)    |
 
@@ -219,3 +219,9 @@ an animal project stays movable and can be in several cohorts.
   unknown one).
 - A cohort's own runs go in `runs/` beside the file; their links to project runs
   carry `project`.
+
+## Known limitations
+
+- Renaming a session folder keeps its streams (matched by start time and frame
+  count, the old id in `previous_ids`) but drops the session's registered files:
+  a session file's `path` is not rewritten.

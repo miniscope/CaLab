@@ -33,8 +33,13 @@ export class MemDir implements WritableDirLike {
       createWritable: async () => {
         let buf = '';
         return {
-          write: async (d: Uint8Array | string) => {
-            buf += typeof d === 'string' ? d : new TextDecoder().decode(d);
+          write: async (d: Uint8Array | string | Blob) => {
+            buf +=
+              typeof d === 'string'
+                ? d
+                : d instanceof Blob
+                  ? await d.text()
+                  : new TextDecoder().decode(d);
           },
           close: async () => {
             this.files.set(name, buf);
@@ -46,6 +51,14 @@ export class MemDir implements WritableDirLike {
         };
       },
     };
+  }
+  /** Remove a file or (with `recursive`) a folder. */
+  async removeEntry(name: string, o?: { recursive?: boolean }): Promise<void> {
+    const d = this.dirs.get(name);
+    if (d && d.dirs.size + d.files.size > 0 && !o?.recursive)
+      throw new DOMException('not empty', 'InvalidModificationError');
+    if (!this.dirs.delete(name) && !this.files.delete(name))
+      throw new DOMException('not found', 'NotFoundError');
   }
   /** Make `a/b/c.json` with text. */
   async put(path: string, text: string): Promise<void> {

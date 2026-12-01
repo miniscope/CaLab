@@ -5,7 +5,16 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Added
+
+- Cala: **the export carries each frame's time and the pixel size.** `cala-export.npz` is format version 10: `frame_times_s` holds every frame's time in seconds on the session clock, as recorded in `timeStamps.csv` (the clock a behaviour camera in the same session uses), or frame index ÷ frame rate when the session has no time per frame; `um_per_pixel` holds the µm per pixel and whether it came from the optics or the assumed Miniscope V4. **Exports of format 9 and older are not read** (View results and Load config refuse them): run those sessions again. The reader is shared (`openCalaExport` in `@calab/io`), so other CaLab apps read cala's results the same way.
+- Cala: **behaviour cameras are registered in the project.** Opening an animal folder records each session's behaviour camera (for example `BehavCam_0`) as a `behavior-camera` stream of its session, for other apps. Cala never runs them, and they are not rows of the table.
+- CaDecon: **opens an animal project made by Cala.** **Open animal folder** lists the sessions and streams with Cala's current result; **Load traces** loads a stream's traces with their Cala cell ids and frame rate. After a run, **Save to project** writes the activity (`cadecon-activity.npz`, with cell ids, per-cell alpha, baseline and PVE, and the skip reasons) and a run file linked to the Cala run into `calab-project/`, or downloads them as a zip where the browser cannot write the folder. A result made from an older Cala result is marked. Opening a loose file and the results zip download work as before.
+- Cala: **Start fresh for a project made by an older CaLab.** Such a project still opens read-only; **Start fresh...** (after a confirmation) sets its `calab-project/` folder aside as `calab-project-v<version>-<time>` and starts a new project. Nothing is deleted.
+
 ### Changed
+
+- **Params are never migrated.** Config files, presets, project defaults and run files must be at the current `params_version` (Cala: 6); any other version is refused, or, for project defaults, named and not used.
 
 - **The CaLab project files are version 2, shared by every app.** `@calab/project` now holds the whole project model: the project, run and index files, config files (`calab-config`), cell-match files, the folder I/O, and a cohort file designed for statistics across animals (`calab-cohort.json`, not used yet). Each app registers its params, plan-step kinds and artifacts. Version 2 adds link roles for CaDecon and CaBaNA runs (`activity`, `footprints`, `behavior`, `results`), results that cover a session, several sessions or the project as well as a stream, behaviour cameras as streams and behaviour files on sessions, and current picks per app and target. **Files of version 1 are not read and not migrated**: a Cala project made before opens read-only, and config files and presets must say `"version": 2`. Move the old `calab-project/` folder away and run again. The model is described in `packages/project/README.md`.
 

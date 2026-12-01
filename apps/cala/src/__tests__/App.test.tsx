@@ -29,6 +29,7 @@ const INFO: FrameSourceInfo = {
   fpsFromTimestamps: 20,
   aviDeclaredFps: 60,
   timestampCount: 50,
+  frameTimesMs: null,
   files: [
     { name: '0.avi', frames: 30 },
     { name: '1.avi', frames: 20 },

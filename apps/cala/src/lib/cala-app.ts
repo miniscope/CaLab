@@ -5,7 +5,6 @@
 import { getAt, setAt, type ParamSchema } from '@calab/core';
 import { addSteps, registerApp, type Plan } from '@calab/project';
 import { CALA_PARAMS_SCHEMA, CALA_PARAMS_VERSION } from '../params/schema.ts';
-import { migrateParams } from '../params/migrate.ts';
 
 /** cala's app id: its key in every project file, the suffix of its run ids. */
 export const CALA_APP = 'cala';
@@ -92,7 +91,6 @@ export const CALA_SPEC = registerApp({
     version: CALA_PARAMS_VERSION,
     schemaName: CALA_PARAMS_SCHEMA_NAME,
     schema: CALA_PARAMS_SCHEMA as unknown as ParamSchema,
-    migrate: migrateParams,
     fromRun: requestOfRun,
   },
   stepKinds: CALA_STEP_KINDS,

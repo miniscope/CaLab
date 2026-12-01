@@ -7,6 +7,7 @@
 import type { IndexFile, ProjectFile } from './generated/files';
 import { readTree, writeProjectDoc, type ReadDirLike, type WritableDirLike } from './dir.ts';
 import { PROJECT_DIR, RUNS_DIR } from './formats.ts';
+import { timeId } from './model.ts';
 import type { ProjectTextFile } from './run-index.ts';
 import { sinkInDirectory, zipResultsSink, type ResultsSink } from './run-sink.ts';
 
@@ -131,4 +132,85 @@ export function projectZipSink(
 ): OpenedRunFolder {
   const folder = `${RUNS_DIR}/${runId}`;
   return { id: runId, sink: zipResultsSink(folder, deliver), folder };
+}
+
+/** A folder handle that can list, create, write and remove (File System Access API). */
+export interface MovableDirLike {
+  readonly kind: 'directory';
+  readonly name: string;
+  values(): AsyncIterable<
+    MovableDirLike | { kind: 'file'; name: string; getFile(): Promise<File> }
+  >;
+  getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<MovableDirLike>;
+  getFileHandle(
+    name: string,
+    options?: { create?: boolean },
+  ): Promise<{
+    createWritable(): Promise<{ write(data: Blob): Promise<void>; close(): Promise<void> }>;
+  }>;
+  removeEntry(name: string, options?: { recursive?: boolean }): Promise<void>;
+  /** Rename in place (Chrome; not every browser can move a folder on disk). */
+  move?(newName: string): Promise<void>;
+}
+
+/** Copy every file below `from` into `to` (created), streaming each file's bytes. */
+async function copyTree(from: MovableDirLike, to: MovableDirLike): Promise<void> {
+  for await (const child of from.values()) {
+    if (child.kind === 'directory')
+      await copyTree(child, await to.getDirectoryHandle(child.name, { create: true }));
+    else {
+      const w = await (await to.getFileHandle(child.name, { create: true })).createWritable();
+      await w.write(await child.getFile());
+      await w.close();
+    }
+  }
+}
+
+/** Every file below `dir`, as path → size in bytes. */
+async function treeSizes(dir: MovableDirLike, prefix = ''): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for await (const child of dir.values()) {
+    const path = prefix ? `${prefix}/${child.name}` : child.name;
+    if (child.kind === 'directory')
+      for (const [k, v] of await treeSizes(child, path)) out.set(k, v);
+    else out.set(path, (await child.getFile()).size);
+  }
+  return out;
+}
+
+/**
+ * Set the folder `name` of `parent` aside as `aside` (which must not exist): renamed in place
+ * when the browser can move a folder, else copied file by file, the copy checked (every file,
+ * every size) and only then the original removed. Nothing is deleted before its copy is
+ * checked; a failed check removes nothing and throws. Resolves how it was done.
+ */
+export async function setFolderAside(
+  parent: MovableDirLike,
+  name: string,
+  aside: string,
+): Promise<'moved' | 'copied'> {
+  for await (const child of parent.values())
+    if (child.name === aside) throw new Error(`${aside} already exists.`);
+  const dir = await parent.getDirectoryHandle(name);
+  if (typeof dir.move === 'function') {
+    try {
+      await dir.move(aside);
+      return 'moved';
+    } catch {
+      // Not supported for this folder (e.g. outside the origin-private file system): copy.
+    }
+  }
+  const copy = await parent.getDirectoryHandle(aside, { create: true });
+  await copyTree(dir, copy);
+  const [a, b] = await Promise.all([treeSizes(dir), treeSizes(copy)]);
+  const same = a.size === b.size && [...a].every(([k, v]) => b.get(k) === v);
+  if (!same)
+    throw new Error(`The copy in ${aside} does not match ${name}; ${name} was left as it is.`);
+  await parent.removeEntry(name, { recursive: true });
+  return 'copied';
+}
+
+/** The name an unreadable project folder is set aside under: `calab-project-v<version>-<time>`. */
+export function asideName(version: number, now: Date): string {
+  return `${PROJECT_DIR}-v${version}-${timeId(now)}`;
 }

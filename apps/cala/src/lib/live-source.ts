@@ -167,6 +167,7 @@ export function liveInfo(hello: LiveHello, url: string): FrameSourceInfo {
     fpsFromTimestamps: null,
     aviDeclaredFps: null,
     timestampCount: null,
+    frameTimesMs: null,
     files: [],
     ignoredFiles: [],
     warnings:

@@ -96,7 +96,7 @@ test('CaDecon: a cell with NaN samples is flagged and marked as skipped', async 
 
   await page.goto('CaDecon/');
   await page
-    .locator('input[type=file]')
+    .locator('input[type=file]:not([webkitdirectory])')
     .first()
     .setInputFiles({
       name: 'nan-cell.npy',

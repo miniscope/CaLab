@@ -50,9 +50,50 @@ export type ReadResult<T> =
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** The schema errors of a document of `kind` (empty: valid). */
+/**
+ * Where a result's (or a current pick's) `scope`, `stream` and `sessions` disagree: a `stream`
+ * target names a stream and no sessions, a `session` target one session, a `sessions` target
+ * two or more, a `project` target neither. JSON Schema can say this only as a union of whole
+ * result shapes, which the generated types cannot carry, so it is checked here.
+ */
+export function targetErrors(target: unknown, pointer: string): SchemaError[] {
+  if (!isObj(target)) return [];
+  const { scope, stream, sessions } = target;
+  if (!Array.isArray(sessions)) return [];
+  const n = sessions.length;
+  const ok =
+    scope === 'stream'
+      ? typeof stream === 'string' && n === 0
+      : scope === 'session'
+        ? stream === null && n === 1
+        : scope === 'sessions'
+          ? stream === null && n >= 2
+          : scope === 'project'
+            ? stream === null && n === 0
+            : true;
+  if (ok) return [];
+  const want: Record<string, string> = {
+    stream: 'a stream ref and no sessions',
+    session: 'stream null and exactly one session',
+    sessions: 'stream null and two or more sessions',
+    project: 'stream null and no sessions',
+  };
+  return [{ pointer, message: `scope ${String(scope)} needs ${want[String(scope)]}` }];
+}
+
+/** The `scope`-bearing lists of each file kind: the results and the current picks. */
+const TARGET_LISTS: Partial<Record<FileKind, string>> = {
+  run: 'results',
+  index: 'results',
+  project: 'current',
+};
+
+/** The schema errors of a document of `kind` (empty: valid), with `targetErrors`. */
 export function checkFile(kind: FileKind, doc: unknown): SchemaError[] {
-  return validate(SCHEMAS[kind], doc);
+  const errors = validate(SCHEMAS[kind], doc);
+  const list = TARGET_LISTS[kind];
+  if (errors.length > 0 || !list || !isObj(doc) || !Array.isArray(doc[list])) return errors;
+  return (doc[list] as unknown[]).flatMap((t, i) => targetErrors(t, `/${list}/${i}`));
 }
 
 /** Read a parsed document of `kind`. */

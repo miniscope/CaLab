@@ -13,6 +13,7 @@ import {
   writeProject,
 } from '../project-io.ts';
 import { MemDir } from './mem-dir.ts';
+import { asideName, setFolderAside, type MovableDirLike } from '../project-io.ts';
 
 const NOW = new Date('2026-11-28T12:00:00Z');
 const entry = (path: string, text: string) => ({
@@ -128,5 +129,72 @@ describe('project files', () => {
       'calab-project/runs/r1_cala',
       'zip',
     ]);
+  });
+});
+
+describe('setting a project folder aside', () => {
+  const tree = async () => {
+    const root = new MemDir('mouse1');
+    await root.put('calab-project/calab-project.json', '{"version": 1}');
+    await root.put('calab-project/runs/r1_cala/s1/cala-export.npz', 'npz bytes');
+    return root;
+  };
+  const asMovable = (d: MemDir) => d as unknown as MovableDirLike;
+
+  it('names the aside folder after the version and the local time', () => {
+    expect(asideName(1, new Date(2026, 11, 1, 9, 5, 7))).toBe(
+      'calab-project-v1-2026-12-01_09-05-07',
+    );
+  });
+
+  it('copies, checks and only then removes when the folder cannot be moved', async () => {
+    const root = await tree();
+    expect(await setFolderAside(asMovable(root), 'calab-project', 'old')).toBe('copied');
+    expect(root.dirs.has('calab-project')).toBe(false);
+    const old = root.dirs.get('old')!;
+    expect(old.files.get('calab-project.json')).toBe('{"version": 1}');
+    expect(
+      old.dirs.get('runs')!.dirs.get('r1_cala')!.dirs.get('s1')!.files.get('cala-export.npz'),
+    ).toBe('npz bytes');
+  });
+
+  it('renames in place when the browser can, and never overwrites an existing folder', async () => {
+    const root = await tree();
+    const dir = root.dirs.get('calab-project')!;
+    Object.assign(dir, {
+      move: async (to: string) => {
+        root.dirs.delete('calab-project');
+        root.dirs.set(to, dir);
+      },
+    });
+    expect(await setFolderAside(asMovable(root), 'calab-project', 'old')).toBe('moved');
+    expect([...root.dirs.keys()]).toEqual(['old']);
+    const again = await tree();
+    await again.put('old/x.json', '{}');
+    await expect(setFolderAside(asMovable(again), 'calab-project', 'old')).rejects.toThrow(
+      /already exists/,
+    );
+    expect(again.dirs.has('calab-project')).toBe(true);
+  });
+
+  it('removes nothing when the copy does not match', async () => {
+    const root = await tree();
+    // A copy that loses bytes: the original must stay.
+    Object.assign(root, {
+      getDirectoryHandle: async (name: string, o?: { create?: boolean }) => {
+        const d = await MemDir.prototype.getDirectoryHandle.call(root, name, o);
+        if (name === 'old')
+          Object.assign(d, {
+            getFileHandle: async () => ({
+              createWritable: async () => ({ write: async () => {}, close: async () => {} }),
+            }),
+          });
+        return d;
+      },
+    });
+    await expect(setFolderAside(asMovable(root), 'calab-project', 'old')).rejects.toThrow(
+      /does not match/,
+    );
+    expect(root.dirs.get('calab-project')!.files.has('calab-project.json')).toBe(true);
   });
 });

@@ -40,6 +40,16 @@ An optional **community sharing** feature (powered by Supabase) lets users share
 4. **CaTune:** adjust parameters with the sliders, then export as JSON
 5. **CaDecon:** configure and run — results are computed automatically
 
+CaDecon also opens an animal project that cala made: **Open animal folder** (the folder holding
+`calab-project/`) lists the sessions and streams with cala's current result for each, and
+**Load traces** loads a stream's traces with their cala cell ids and frame rate. After a run,
+**Save to project** writes `calab-project/runs/<run id>/calab-run.json` and
+`<stream>/cadecon-activity.npz` (per-cell event counts, `cell_ids`, `alpha`, `baseline`, `pve`,
+`frame_times_s`; read it with `np.load`) and updates the index. Where the browser cannot write
+to the folder (Firefox, Safari), the same files download as one zip to unpack into the animal
+folder. A CaDecon result made from a cala result that cala has since replaced is marked "made
+from an older cala result".
+
 ### Python
 
 ```bash

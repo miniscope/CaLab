@@ -128,6 +128,37 @@ describe('refusals', () => {
     expect(readDoc('run', link).ok).toBe(false);
   });
 
+  it('refuses a result or a current pick whose scope, stream and sessions disagree', () => {
+    const run = sessionRun('r_cabana', 'r_cadecon', DAY1);
+    expect(readDoc('run', run).ok).toBe(true);
+    const bad: [string, string | null, string[]][] = [
+      ['stream', null, []],
+      ['stream', DAY1, [DAY1]],
+      ['session', null, []],
+      ['session', null, [DAY1, DAY2]],
+      ['session', DAY1, [DAY1]],
+      ['sessions', null, [DAY1]],
+      ['project', null, [DAY1]],
+      ['project', DAY1, []],
+    ];
+    for (const [scope, stream, sessions] of bad) {
+      const r = structuredClone(run);
+      r.results[0] = { ...r.results[0], scope: scope as never, stream, sessions };
+      const got = readDoc('run', r);
+      expect(!got.ok && got.error, `${scope} ${stream} ${sessions.join(',')}`).toContain(
+        `/results/0 scope ${scope} needs`,
+      );
+      expect(() => fileText('run', r)).toThrow(/Refusing to write/);
+    }
+    const p = threeSessionProject();
+    p.current = [{ app: 'cala', scope: 'session', stream: null, sessions: [], run: 'r' }];
+    const got = readDoc('project', p);
+    expect(!got.ok && got.error).toContain('/current/0 scope session needs');
+    const idx = rebuildIndex([{ folder: 'runs/r_cabana', run }], [], T0);
+    idx.results[0] = { ...idx.results[0], sessions: [] };
+    expect(checkFile('index', idx)[0].pointer).toBe('/results/0');
+  });
+
   it('never writes a document that breaks its schema', () => {
     const bad = { ...threeSessionProject(), sessions: 'none' } as never;
     expect(() => fileText('project', bad)).toThrow(/Refusing to write calab-project.json/);
