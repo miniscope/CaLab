@@ -48,6 +48,10 @@ name = "parity_fixture"
 [[example]]
 name = "preprocess_fixture"
 
+# Calibration and power of the place-cell analysis (tools/cabana-eval).
+[[example]]
+name = "cabana_eval"
+
 [profile.test]
 opt-level = 2
 

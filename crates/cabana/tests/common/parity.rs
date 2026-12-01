@@ -6,10 +6,14 @@
 //! native and WASM agree through it.
 //!
 //! u64 values are decimal strings (JSON numbers lose bits above 2^53) and
-//! p-values are the hex of their IEEE bits.
+//! floats are the hex of their IEEE bits.
 
 use calab_cabana::nullplan::{circular_shift_plan, plan_hash, CircularSpec};
+use calab_cabana::params::CabanaParams;
+use calab_cabana::place::{analyze, PlaceInput};
 use calab_cabana::rng::{stream, StreamKind, RNG_VERSION};
+use calab_cabana::shuffle::Control;
+use calab_cabana::simulate::{simulate, ActivityKind, CellGroup, Regime, SimSpec};
 use calab_cabana::stats::{p_value, NullCounts, Tail};
 use serde_json::{json, Value};
 
@@ -18,6 +22,88 @@ fn u(v: &Value, key: &str) -> u64 {
         Value::String(s) => s.parse().expect("a decimal u64"),
         other => other.as_u64().expect("an unsigned integer"),
     }
+}
+
+/// FNV-1a (64 bit) over the little-endian bytes of the IEEE bits of `v`.
+pub fn f64_hash(v: &[f64]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for x in v {
+        for b in x.to_bits().to_le_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    h
+}
+
+fn bits(v: &[f64]) -> Value {
+    json!(v
+        .iter()
+        .map(|x| format!("{:016x}", x.to_bits()))
+        .collect::<Vec<_>>())
+}
+
+/// The outputs of one place-cell case: the simulation (as hashes of its
+/// arrays) and every per-cell value of the analysis.
+fn place_case(case: &mut Value) {
+    let sizes: Vec<usize> = serde_json::from_value(case["group_sizes"].clone()).expect("sizes");
+    let gains: Vec<f64> = serde_json::from_value(case["group_gains"].clone()).expect("gains");
+    let spec = SimSpec {
+        seed: u(case, "seed"),
+        fs_hz: case["fs_hz"].as_f64().expect("fs_hz"),
+        duration_s: case["duration_s"].as_f64().expect("duration_s"),
+        groups: sizes
+            .iter()
+            .zip(&gains)
+            .map(|(&n, &gain)| CellGroup { n, gain })
+            .collect(),
+        regime: if u(case, "regime") == 0 {
+            SimSpec::default().regime
+        } else {
+            Regime::Poisson
+        },
+        activity: if u(case, "activity") == 0 {
+            ActivityKind::Events
+        } else {
+            ActivityKind::Calcium {
+                decay_s: 0.6,
+                noise_sd: 0.2,
+            }
+        },
+        ..SimSpec::default()
+    };
+    let s = simulate(&spec);
+    let params: CabanaParams =
+        serde_json::from_str(case["params"].as_str().expect("params")).expect("params JSON");
+    let input = PlaceInput {
+        activity: &s.activity,
+        n_cells: s.n_cells,
+        fs_hz: s.fs_hz,
+        x_cm: &s.x_cm,
+        y_cm: &s.y_cm,
+        speed_cm_s: &s.speed_cm_s,
+        arena: s.arena,
+    };
+    let r = analyze(&input, &params, u(case, "analysis") as u32, &mut |_| {
+        Control::Continue
+    })
+    .expect("the case runs");
+    case["sim_hash"] = json!([
+        f64_hash(&s.activity).to_string(),
+        f64_hash(&s.x_cm).to_string(),
+        f64_hash(&s.y_cm).to_string(),
+        f64_hash(&s.speed_cm_s).to_string(),
+    ]);
+    case["sigma_cm"] = bits(&[r.sigma_cm]);
+    case["plan_hash"] = json!(r.plan_hash.to_string());
+    case["information"] = bits(&r.information);
+    case["information_p"] = bits(&r.information_p);
+    case["information_p_adj"] = bits(&r.information_p_adj);
+    case["stability"] = bits(&r.stability);
+    case["stability_p"] = bits(&r.stability_p);
+    case["stability_p_adj"] = bits(&r.stability_p_adj);
+    case["is_place"] = json!(r.is_place.iter().map(|&b| u8::from(b)).collect::<Vec<_>>());
+    case["n_fields"] = json!(r.fields.iter().map(Vec::len).collect::<Vec<_>>());
 }
 
 /// `fixture` with every case's outputs recomputed from its inputs.
@@ -75,6 +161,9 @@ pub fn recompute(fixture: &Value) -> Value {
             n_valid: u(case, "n_valid") as u32,
         };
         case["bits"] = json!(format!("{:016x}", p_value(counts, tail).to_bits()));
+    }
+    for case in out["place"].as_array_mut().expect("place") {
+        place_case(case);
     }
     out
 }
