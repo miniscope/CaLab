@@ -516,7 +516,8 @@ run's metrics). It needs `?compress` and is off without it.
   of every window in memory (`HistoryReview`) and scan them a few grid rows at
   a time. One review at a time: one that comes due meanwhile is skipped. A
   review takes seconds to minutes, which is why it has a worker to itself;
-  one core is left free for it when the visit workers are counted.
+  one core is left free for it when the visit workers are counted (there is
+  always at least one visit worker: `MIN_VISIT_WORKERS`).
 - `src/lib/review-store.ts`: passes the candidates to the slow worker
   (`SlowClient.addReviewed`) and counts the cells added; the Compute tab's
   History review row (`reviewRow` in `src/lib/compute-summary.ts`) shows how often,
