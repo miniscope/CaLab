@@ -305,3 +305,26 @@
   align-items: center;
   padding: 2px 6px;
 }
+
+/* ---- Scroll region: a vertical scroller that shows when content is hidden ----
+   A shadow fades in on an edge while content lies beyond it (CSS only: the cover
+   gradients scroll with the content, the shadows stay put). The scrollbar is thin,
+   always drawn and its gutter reserved, so macOS overlay scrollbars do not hide the
+   cue and the layout does not shift. `--scroll-cover` must be the region's own
+   background colour. */
+.scroll-region {
+  --scroll-cover: var(--surface);
+  --scroll-shadow: color-mix(in srgb, var(--ink-1) 30%, transparent);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-control) transparent;
+  background:
+    linear-gradient(var(--scroll-cover) 30%, transparent) 0 0 / 100% 2rem no-repeat local,
+    linear-gradient(transparent, var(--scroll-cover) 70%) 0 100% / 100% 2rem no-repeat local,
+    radial-gradient(farthest-side at 50% 0, var(--scroll-shadow), transparent) 0 0 / 100% 0.75rem
+      no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, var(--scroll-shadow), transparent) 0 100% / 100%
+      0.75rem no-repeat scroll;
+  background-color: var(--scroll-cover);
+}

@@ -211,8 +211,6 @@
 .cala-files {
   margin: var(--space-xs) 0 0;
   padding-left: var(--space-lg);
-  max-height: 10rem;
-  overflow: auto;
 }
 
 .cala-muted {
@@ -1409,4 +1407,9 @@
   position: absolute;
   top: 0;
   right: 0;
+}
+
+/* The page scrollbar never shifts the setup layout when the page grows past the viewport. */
+html {
+  scrollbar-gutter: stable;
 }

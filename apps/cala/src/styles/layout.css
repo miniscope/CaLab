@@ -874,7 +874,8 @@
 .cala-side-tabs__bar.tab-strip {
   flex: none;
   padding: 0 7px;
-  border-bottom-color: var(--border-subtle);
+  border-bottom-color: var(--border-default);
+  background: var(--bg-secondary);
   scrollbar-width: thin;
 }
 
@@ -889,11 +890,11 @@
 }
 
 .cala-side-tabs__panel {
+  --scroll-cover: var(--panel-bg-data);
   flex: 1 1 0;
   flex-direction: column;
   gap: var(--space-sm);
   min-height: 0;
-  overflow-y: auto;
   padding: var(--space-sm) var(--space-md) var(--space-md);
 }
 
@@ -994,7 +995,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  overflow-y: auto;
   font-size: var(--font-size-md);
 }
 
@@ -1508,7 +1508,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
-  overflow-y: auto;
 }
 
 .cala-corr__bar {
