@@ -327,7 +327,7 @@ describe('gatherRunRecord', () => {
           params: () => run(psf),
           request: () => ({
             requested: {},
-            sources: tag ? { '/scales/psf_sigma_um': tag } : {},
+            sources: (tag ? { '/scales/psf_sigma_um': tag } : {}) as Record<string, string>,
             overridden: {},
           }),
         }) as Rec
