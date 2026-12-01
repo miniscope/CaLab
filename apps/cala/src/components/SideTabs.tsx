@@ -35,7 +35,7 @@ export function SideColumn(props: {
           onChange={props.onActive}
           keepMounted={false}
           barClass="cala-side-tabs__bar"
-          panelClass="cala-side-tabs__panel"
+          panelClass="cala-side-tabs__panel scroll-region"
           panelDisplay="flex"
           aria-label="Panels"
           idBase="cala-side"
