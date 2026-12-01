@@ -120,6 +120,7 @@ export function Compute(props: ComputeProps): JSX.Element {
                     review().status(),
                     c().status()?.counters.reviewAdds ?? 0,
                     review().every,
+                    props.compress?.status()?.window,
                   )}
                   error={review().error()}
                   testid="review-readout"

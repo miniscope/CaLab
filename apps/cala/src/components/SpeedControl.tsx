@@ -75,8 +75,7 @@ const MODE_TITLES: Record<SpeedMode, string> = {
  * the target over the recording, `lib/speed-schedule.ts`) and its plan drawn in place of the
  * track. Auto: a time budget (`lib/speed-auto.ts`), drawn as a bar before the run and as the
  * budget used during it. On the setup page, while Discover runs, a Visit rate gauge on the rail's
- * range and band (the run page shows the visit rate in Discover's panel); on both pages, the one
- * sentence saying when the visit rate holds the speed down.
+ * range and band; on both pages, the one sentence saying when the visit rate holds the speed down.
  * Live marks are sampled at most twice a second. Every change goes through the store
  * (`setPaceFps` logs the run-record event; the cap goes to the worker); the Background settle
  * cap is under Advanced.

@@ -117,6 +117,10 @@ describe('the History review row', () => {
     expect(r.size).toBeNull();
   });
 
+  it('gives the period in frames once the window length is known', () => {
+    expect(words(reviewRow(null, 2, 8, 75))).toEqual(['every 600 frames', '2 cells added']);
+  });
+
   it('counts reviews and cells added, and says when one runs', () => {
     expect(words(reviewRow(review({ running: true }), 1, 1))).toEqual([
       'every 1 window',

@@ -96,10 +96,20 @@ export function compressRow(s: CompressStatus | null, b: BackfillInfo | null = n
 
 /**
  * The History review row: how often it runs, the reviews so far, the cells the slow loop took
- * from them (`added`), and "reviewing" while one runs. `every`: windows between two reviews.
+ * from them (`added`), and "reviewing" while one runs. `every`: windows between two reviews;
+ * `window`: frames per window (`CompressStatus.window`), which turns the period into frames
+ * (undefined before the compressor reports it: the period stays in windows).
  */
-export function reviewRow(s: ReviewStatus | null, added: number, every: number): JobRow {
-  const often: JobFigure = { value: `every ${every}`, unit: every === 1 ? 'window' : 'windows' };
+export function reviewRow(
+  s: ReviewStatus | null,
+  added: number,
+  every: number,
+  window?: number,
+): JobRow {
+  const often: JobFigure =
+    window !== undefined && window > 0
+      ? { value: `every ${(every * window).toLocaleString('en-US')}`, unit: 'frames' }
+      : { value: `every ${every}`, unit: every === 1 ? 'window' : 'windows' };
   const figures = [often];
   if (s && s.reviews > 0) figures.push(count(s.reviews, 'review'));
   figures.push({
