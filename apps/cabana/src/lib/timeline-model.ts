@@ -143,3 +143,19 @@ export function placeWindow(len: number, t0: number, lo: number, hi: number): Ti
   const s = Math.min(Math.max(t0, lo), hi - len);
   return { t0: s, t1: s + len };
 }
+
+/** Speed-lane multiple of the moving threshold (`preprocess.speed.min_cm_s`) that sets the default range. */
+export const SPEED_RANGE_MULTIPLE = 10;
+
+/**
+ * The default upper end of the speed lane, cm/s, declared from the settings: ten times the speed
+ * below which a frame does not count as moving, so a walking animal fills the lane. Without a
+ * moving threshold it is the fastest plausible speed of the position checks.
+ */
+export function defaultSpeedMax(p: {
+  preprocess: { speed: { min_cm_s: number } };
+  qc: { max_speed_cm_s: number };
+}): number {
+  const min = p.preprocess.speed.min_cm_s;
+  return min > 0 ? SPEED_RANGE_MULTIPLE * min : p.qc.max_speed_cm_s;
+}

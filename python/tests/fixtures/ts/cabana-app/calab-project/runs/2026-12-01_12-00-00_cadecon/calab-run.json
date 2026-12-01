@@ -1,0 +1,55 @@
+{
+  "format": "calab-run",
+  "version": 2,
+  "run": {
+    "id": "2026-12-01_12-00-00_cadecon",
+    "app": "cadecon",
+    "app_version": "example",
+    "engine_version": null,
+    "git_commit": null,
+    "project": "p-7f3a9c21",
+    "plan": null,
+    "status": "finished",
+    "stopped": null,
+    "created": "2026-12-01T12:00:00.000Z",
+    "updated": "2026-12-01T12:00:00.000Z"
+  },
+  "inputs": [],
+  "links": [
+    {
+      "role": "traces",
+      "run": "2026-12-01_11-00-00_cala",
+      "stream": "2026_12_01/10_00_00/My_V4_Miniscope",
+      "id_space": "cala:2026-12-01_11-00-00_cala",
+      "artifact": "cala-export",
+      "array": "traces_signed",
+      "cells": 24
+    }
+  ],
+  "config": {
+    "schema": "cadecon-params",
+    "params_version": 1,
+    "requested": {},
+    "sources": {},
+    "ignored": [],
+    "resolved": {},
+    "fingerprint": null
+  },
+  "derived": {},
+  "frame": null,
+  "stages": [],
+  "results": [
+    {
+      "scope": "stream",
+      "stream": "2026_12_01/10_00_00/My_V4_Miniscope",
+      "sessions": [],
+      "status": "written",
+      "artifact": "cadecon-activity",
+      "path": "2026_12_01/10_00_00/My_V4_Miniscope/cadecon-activity.npz",
+      "id_space": "cala:2026-12-01_11-00-00_cala",
+      "cells": 24,
+      "created": "2026-12-01T12:00:00.000Z"
+    }
+  ],
+  "record": {}
+}

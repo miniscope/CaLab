@@ -1,0 +1,79 @@
+"""The browser app's place run, re-run headless: identical p-values and calls.
+
+``tests/fixtures/ts/cabana-app`` is an animal folder whose session has a place run written exactly
+as ``apps/cabana`` writes it (``apps/cabana/src/lib/__tests__/place-fixture.test.ts`` checks the
+files against a fresh app run). Here ``calab.cabana`` reads the same session's inputs from the
+project, runs the analysis with the parameters the app recorded and compares every statistic,
+p-value and call bit for bit, plus the plan hash and the clipped-sample count.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+
+from calab import cabana
+from calab.project import Project
+
+ANIMAL = Path(__file__).parent / "fixtures" / "ts" / "cabana-app"
+SESSION = "2026_12_01/10_00_00"
+
+
+def _app_run() -> tuple[dict, dict[str, np.ndarray]]:
+    runs = sorted((ANIMAL / "calab-project" / "runs").glob("*_cabana"))
+    assert len(runs) == 1
+    doc = json.loads((runs[0] / "calab-run.json").read_text())
+    folder = runs[0] / SESSION.replace("/", "__")
+    with np.load(folder / cabana.RESULTS_FILE) as z:
+        arrays = {k: z[k] for k in z.files}
+    return doc, arrays
+
+
+def test_the_app_run_re_runs_headless_with_identical_results():
+    doc, app = _app_run()
+    record = doc["record"]
+    session = cabana.load_session(Project.open(ANIMAL), SESSION)
+    run = cabana.analyze_session(session, doc["config"]["resolved"])
+    p = run.place
+
+    assert record["analysis_id"] == cabana.PLACE_ANALYSIS_ID
+    assert record["plan_hash"] == str(p.plan_hash)
+    assert record["negative_samples_clipped"] == p.negative_samples_clipped
+    assert record["n_shuffles"] == p.n_shuffles
+    assert record["rng_version"] == run.record["rng_version"]
+    assert np.array_equal(app["cell_ids"], session.cell_ids)
+    for key in (
+        "information",
+        "information_p",
+        "information_p_adj",
+        "stability",
+        "stability_p",
+        "stability_p_adj",
+        "rate_maps",
+        "rate_maps_a",
+        "rate_maps_b",
+        "occupancy_s",
+    ):
+        got = np.asarray(getattr(p, key), dtype=np.float64)
+        want = app[key].astype(np.float64)
+        assert got.shape == want.shape, key
+        assert np.array_equal(got.view(np.uint64), want.view(np.uint64)), key
+    assert np.array_equal(p.is_place, app["is_place"])
+    assert np.array_equal(p.n_fields, app["n_fields"])
+    assert np.array_equal(p.fields, app["fields"])
+    assert int(p.is_place.sum()) > 0
+
+
+def test_a_headless_run_writes_the_keys_the_app_reads(tmp_path):
+    import shutil
+
+    folder = tmp_path / "animal"
+    shutil.copytree(ANIMAL, folder, ignore=shutil.ignore_patterns("*_cabana"))
+    project = Project.open(folder)
+    doc, app = _app_run()
+    run = cabana.analyze_session(cabana.load_session(project, SESSION), doc["config"]["resolved"])
+    out = cabana.write_results(project, run)
+    with np.load(out / SESSION.replace("/", "__") / cabana.RESULTS_FILE) as z:
+        assert set(z.files) == set(app)

@@ -3,14 +3,19 @@
 Reads one or more TSVs written by `crates/cabana/examples/cabana_eval.rs` and
 prints Markdown:
 
-- calibration: per arm (regime, activity, duration, variant), the
+- calibration: per arm (regime, activity, duration, simulator modulation,
+  variant), the
   false-positive rate on untuned cells (gain 0) of each raw test at ALPHA and
   of the place-cell call, mean over seeds with a 95 % t interval;
 - power: per planted gain, the rate at which each test passes raw
   (`power_<test>`) and corrected (`power_<test>_adj`), and the place-cell
   call rate (`power_place`), same interval; and the false discovery
   proportion among called cells;
-- paired differences of each variant against `default` on the same seeds.
+- paired differences of each variant against `default` on the same seeds
+  and simulation.
+
+The modulation columns (`drift`, `speed_mod`, `modulated`) are part of the
+arm; files without them read as unmodulated.
 
 Cells of one session share the trajectory and the shifts, so they are not
 independent: every interval is over seeds (one value per seed), never a
@@ -61,7 +66,24 @@ def read_rows(paths: list[Path]) -> list[dict]:
 
 
 def arm_of(r: dict) -> tuple:
-    return (r["regime"], r["activity"], float(r["duration_s"]), r["variant"])
+    """(regime, activity, duration s, drift, speed_mod, modulated, variant)."""
+    return (
+        r["regime"],
+        r["activity"],
+        float(r["duration_s"]),
+        float(r.get("drift", 0)),
+        float(r.get("speed_mod", 0)),
+        r.get("modulated", "untuned"),
+        r["variant"],
+    )
+
+
+ARM_HEAD = "| regime | activity | duration s | drift | speed_mod | modulated | variant |"
+ARM_RULE = "| --- | --- | ---: | ---: | ---: | --- | --- |"
+
+
+def arm_cells(arm: tuple) -> list[str]:
+    return [arm[0], arm[1], f"{arm[2]:g}", f"{arm[3]:g}", f"{arm[4]:g}", arm[5], arm[6]]
 
 
 def per_seed(rows: list[dict], alpha: float) -> dict:
@@ -118,11 +140,11 @@ def report(stats: dict, alpha: float) -> str:
     metrics = ["fpr_information", "fpr_stability", "fpr_both_raw", "fpr_place", "fdp", "sigma_cm"]
     out.append("## Calibration (untuned cells)")
     out.append("")
-    out.append("| regime | activity | duration s | variant | seeds | " + " | ".join(metrics) + " |")
-    out.append("| --- | --- | ---: | --- | ---: | " + " | ".join("---" for _ in metrics) + " |")
+    out.append(ARM_HEAD + " seeds | " + " | ".join(metrics) + " |")
+    out.append(ARM_RULE + " ---: | " + " | ".join("---" for _ in metrics) + " |")
     for arm in arms:
         seeds = stats[arm]
-        row = [arm[0], arm[1], f"{arm[2]:g}", arm[3], str(len(seeds))]
+        row = arm_cells(arm) + [str(len(seeds))]
         row += [cell([s.get(k, math.nan) for s in seeds.values()]) for k in metrics]
         out.append("| " + " | ".join(row) + " |")
     out.append("")
@@ -132,23 +154,23 @@ def report(stats: dict, alpha: float) -> str:
         {k for a in arms for s in stats[a].values() for k in s if k.startswith("power_")},
         key=lambda k: (k.split("_g")[0], float(k.split("_g")[1])),
     )
-    out.append("| regime | activity | duration s | variant | " + " | ".join(keys) + " |")
-    out.append("| --- | --- | ---: | --- | " + " | ".join("---" for _ in keys) + " |")
+    out.append(ARM_HEAD + " " + " | ".join(keys) + " |")
+    out.append(ARM_RULE + " " + " | ".join("---" for _ in keys) + " |")
     for arm in arms:
         seeds = stats[arm]
-        row = [arm[0], arm[1], f"{arm[2]:g}", arm[3]]
+        row = arm_cells(arm)
         row += [cell([s.get(k, math.nan) for s in seeds.values()]) for k in keys]
         out.append("| " + " | ".join(row) + " |")
     out.append("")
     out.append("## Paired against `default` (variant − default, same seeds)")
     out.append("")
-    out.append("| regime | activity | duration s | variant | metric | diff [95 % CI] | excludes 0 |")
-    out.append("| --- | --- | ---: | --- | --- | --- | --- |")
+    out.append(ARM_HEAD + " metric | diff [95 % CI] | excludes 0 |")
+    out.append(ARM_RULE + " --- | --- | --- |")
     for arm in arms:
-        base = stats.get(arm[:3] + ("default",))
-        if arm[3] == "default" or base is None:
+        base = stats.get(arm[:-1] + ("default",))
+        if arm[-1] == "default" or base is None:
             continue
-        for k in ["fpr_information", "fpr_stability", "fpr_place"] + keys:
+        for k in ["fpr_information", "fpr_stability", "fpr_place", "fdp"] + keys:
             d = [
                 stats[arm][s][k] - base[s][k]
                 for s in stats[arm]
@@ -159,7 +181,7 @@ def report(stats: dict, alpha: float) -> str:
                 continue
             excl = "yes" if (lo > 0 or hi < 0) else "no"
             out.append(
-                f"| {arm[0]} | {arm[1]} | {arm[2]:g} | {arm[3]} | {k} | "
+                "| " + " | ".join(arm_cells(arm)) + f" | {k} | "
                 f"{fmt(m)} [{fmt(lo)}, {fmt(hi)}] | {excl} |"
             )
     return "\n".join(out) + "\n"

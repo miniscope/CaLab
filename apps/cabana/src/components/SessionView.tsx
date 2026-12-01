@@ -6,6 +6,9 @@ import { Timeline } from './Timeline.tsx';
 import { PositionQcView } from './PositionQcView.tsx';
 import { ArenaView } from './ArenaView.tsx';
 import { BehaviorImportView } from './BehaviorImportView.tsx';
+import { notifyIfWaiting } from '../lib/tutorial-actions.ts';
+import { ACTION_OPEN_PLACE_TAB } from '../tutorials/place-cells.ts';
+import { PlaceView } from './PlaceView.tsx';
 import { SettingsView } from './SettingsView.tsx';
 
 const TABS = [
@@ -13,6 +16,7 @@ const TABS = [
   { id: 'qc', label: 'Position QC', testid: 'tab-qc' },
   { id: 'arena', label: 'Arena', testid: 'tab-arena' },
   { id: 'behavior', label: 'Behaviour', testid: 'tab-behavior' },
+  { id: 'place', label: 'Place cells', testid: 'tab-place' },
   { id: 'settings', label: 'Settings', testid: 'tab-settings' },
 ] as const;
 
@@ -51,7 +55,10 @@ export const SessionView: Component = () => {
       <TabStrip
         tabs={TABS.map((t) => ({ ...t }))}
         active={tab()}
-        onSelect={(id) => setTab(id as TabId)}
+        onSelect={(id) => {
+          setTab(id as TabId);
+          if (id === 'place') notifyIfWaiting(ACTION_OPEN_PLACE_TAB);
+        }}
         aria-label="Session views"
       />
       <div class="session-view__body">
@@ -67,6 +74,9 @@ export const SessionView: Component = () => {
           </Match>
           <Match when={tab() === 'behavior'}>
             <BehaviorImportView />
+          </Match>
+          <Match when={tab() === 'place'}>
+            <PlaceView />
           </Match>
           <Match when={tab() === 'settings'}>
             <SettingsView />

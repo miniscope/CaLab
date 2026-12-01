@@ -10,14 +10,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import summarize as S  # noqa: E402
 
 HEAD = (
-    "regime\tactivity\tduration_s\tseed\tvariant\tcell\tgain\tsigma_cm\tinformation\t"
+    "regime\tactivity\tduration_s\tdrift\tspeed_mod\tmodulated\tseed\tvariant\tcell\tgain\tsigma_cm\tinformation\t"
     "p_information\tpadj_information\tstability\tp_stability\tpadj_stability\tis_place"
 )
 
 
-def row(seed, variant, cell, gain, p_i, p_s, place):
+def row(seed, variant, cell, gain, p_i, p_s, place, drift=0):
     return (
-        f"markov\tevents\t600\t{seed}\t{variant}\t{cell}\t{gain}\t3\t0.5\t"
+        f"markov\tevents\t600\t{drift}\t0\tuntuned\t{seed}\t{variant}\t{cell}\t{gain}\t3\t0.5\t"
         f"{p_i}\t{p_i}\t0.1\t{p_s}\t{p_s}\t{int(place)}"
     )
 
@@ -41,7 +41,7 @@ class Summarize(unittest.TestCase):
             ]
         )
         st = S.per_seed(S.read_rows([p]), 0.05)
-        m = st[("markov", "events", 600.0, "default")][0]
+        m = st[("markov", "events", 600.0, 0.0, 0.0, "untuned", "default")][0]
         self.assertEqual(m["fpr_information"], 0.5)
         self.assertEqual(m["fpr_stability"], 0.5)
         self.assertEqual(m["fpr_both_raw"], 0.25)
@@ -67,8 +67,31 @@ class Summarize(unittest.TestCase):
                 lines.append(row(seed, v, 0, 0, 0.01 * (seed + 1), 0.5, False))
                 lines.append(row(seed, v, 1, 5, 0.01, 0.01, True))
         rep = S.report(S.per_seed(S.read_rows([self.write(lines)]), 0.05), 0.05)
-        self.assertIn("| markov | events | 600 | null_seed | fpr_information | 0.000", rep)
+        self.assertIn(
+            "| markov | events | 600 | 0 | 0 | untuned | null_seed | fpr_information | 0.000", rep
+        )
         self.assertNotIn("| yes |", rep)
+
+    def test_modulated_arms_are_kept_apart(self):
+        lines = []
+        for seed in range(3):
+            lines.append(row(seed, "default", 0, 0, 0.5, 0.5, False))
+            lines.append(row(seed, "default", 0, 0, 0.01, 0.01, True, drift=1))
+            lines.append(row(seed, "halves", 0, 0, 0.01, 0.5, False, drift=1))
+        st = S.per_seed(S.read_rows([self.write(lines)]), 0.05)
+        plain = st[("markov", "events", 600.0, 0.0, 0.0, "untuned", "default")]
+        drift = st[("markov", "events", 600.0, 1.0, 0.0, "untuned", "default")]
+        self.assertEqual(plain[0]["fpr_place"], 0.0)
+        self.assertEqual(drift[0]["fpr_place"], 1.0)
+        rep = S.report(st, 0.05)
+        self.assertIn("| markov | events | 600 | 1 | 0 | untuned | halves | fpr_place | -1.000", rep)
+
+    def test_files_without_modulation_columns_read_as_unmodulated(self):
+        old = HEAD.replace("drift\tspeed_mod\tmodulated\t", "")
+        p = Path(tempfile.mkdtemp()) / "old.tsv"
+        p.write_text(old + "\n" + "markov\tevents\t600\t0\tdefault\t0\t0\t3\t0.5\t0.01\t0.01\t0.1\t0.5\t0.5\t0\n")
+        st = S.per_seed(S.read_rows([p]), 0.05)
+        self.assertIn(("markov", "events", 600.0, 0.0, 0.0, "untuned", "default"), st)
 
 
 if __name__ == "__main__":
