@@ -67,6 +67,8 @@ export interface ImportOverlayProps {
   };
   /** Theory-tutorial prompt; hidden while a tutorial is running. */
   theoryTutorial?: { prompt: string; onStart: () => void };
+  /** An app's own way in, shown above the file and synthetic-data panels on the first step. */
+  entry?: JSX.Element;
   /** Footer content, e.g. community feedback links. */
   footer?: JSX.Element;
   hasFile: boolean;
@@ -218,6 +220,7 @@ export function ImportOverlay(props: ImportOverlayProps): JSX.Element {
 
       {/* Step 1: load a file or generate synthetic data */}
       <Show when={store().importStep() === 'drop'}>
+        {props.entry}
         <Show
           when={props.layout === 'split'}
           fallback={

@@ -47,7 +47,7 @@ function fortranNpy(cellMajor: Float32Array, cells: number, frames: number): Uin
 }
 
 /** The bytes of a cala export `.npz` holding `fx`. */
-export async function buildCalaExport(fx: CalaExportFixture): Promise<Uint8Array> {
+export async function buildCalaExport(fx: CalaExportFixture): Promise<Uint8Array<ArrayBuffer>> {
   const n = fx.ids.length;
   const t = fx.frames;
   const meta = {

@@ -1,6 +1,7 @@
 import { createSignal, createMemo } from 'solid-js';
 import { resolveWorkerCount } from '@calab/compute';
 import { numCells, numTimepoints } from './data-store.ts';
+import { CADECON_DEFAULTS } from './cadecon-params.ts';
 
 // --- Types ---
 
@@ -14,10 +15,11 @@ export interface SubsetRectangle {
 
 // --- Config Signals ---
 
-const [numSubsets, setNumSubsets] = createSignal(resolveWorkerCount());
-const [targetCoverage, setTargetCoverage] = createSignal(0.25);
-const [aspectRatio, setAspectRatio] = createSignal(1.0);
-const [seed, setSeed] = createSignal(42);
+const D = CADECON_DEFAULTS.subsets;
+const [numSubsets, setNumSubsets] = createSignal(D.num_subsets ?? resolveWorkerCount());
+const [targetCoverage, setTargetCoverage] = createSignal(D.target_coverage);
+const [aspectRatio, setAspectRatio] = createSignal(D.aspect_ratio);
+const [seed, setSeed] = createSignal(D.seed);
 
 // --- UI Signal ---
 

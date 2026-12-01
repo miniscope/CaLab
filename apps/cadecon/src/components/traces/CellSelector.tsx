@@ -10,6 +10,8 @@ export interface CellSelectorProps {
   highlightedIndices?: () => ReadonlySet<number> | null;
   /** Cells the solver flagged as clipped or denoised input; marked in the dropdown. */
   flaggedIndices?: () => readonly number[];
+  /** The data's own cell ids by row (a project stream's cala ids); shown next to the row. */
+  cellIds?: () => ArrayLike<number> | null;
 }
 
 export function CellSelector(props: CellSelectorProps): JSX.Element {
@@ -56,6 +58,7 @@ export function CellSelector(props: CellSelectorProps): JSX.Element {
           return (
             <option value={String(idx)} class={dimmed ? 'cell-selector__option--dimmed' : ''}>
               Cell {idx}
+              {props.cellIds?.() ? ` \u00b7 id ${props.cellIds()![idx]}` : ''}
               {flagged ? ' (!) clipped or denoised input' : ''}
             </option>
           );
