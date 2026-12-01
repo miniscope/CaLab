@@ -6,6 +6,10 @@ crates/solver/target/
 crates/cala/pkg/
 crates/cala/target/
 crates/cala/tests/fixtures/
+crates/cabana/pkg/
+crates/cabana/target/
+crates/cabana/tests/fixtures/
+crates/numerics/target/
 .planning/
 package-lock.json
 python/.venv/

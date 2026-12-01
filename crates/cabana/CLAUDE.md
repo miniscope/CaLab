@@ -1,0 +1,61 @@
+# crates/cabana: conventions
+
+The CaBaNA core (`calab-cabana`): behavioural and neural analysis of cala's traces, compiled to
+WASM for `apps/cabana`. Repo-wide rules (comment policy, PRs) are in `/CLAUDE.md`. It shares
+`crates/numerics` (linear algebra, the counter-based generator, quantiles) with `crates/cala`.
+
+## Layout (`src/`)
+
+| Module     | Role                                                                                      |
+| ---------- | ----------------------------------------------------------------------------------------- |
+| `rng`      | `StreamKind` and `stream(seed, analysis, kind)` over `calab_numerics::rng`; `RNG_VERSION` |
+| `nullplan` | null plans (integer arrays): `circular` shifts, `plan_hash`                               |
+| `stats`    | `pvalue` (null counts to p-values), `correction` (Bonferroni, BH, min-p)                  |
+| `params`   | `CabanaParams` and its JSON Schema (`schema/cabana-params.schema.json`)                   |
+
+Bindings: `js.rs` (WASM, `jsbindings`, default) and `py_api.rs` (`pybindings`, a version-only stub
+until one wheel holds both crates). Tests: unit tests beside the code, `tests/parity.rs` and
+`tests/wasm-parity.mjs` for the native-vs-WASM harness.
+
+## Features and CI
+
+- CI runs in this directory: `cargo fmt --all --check`; `cargo clippy --all-targets
+--no-default-features --features <jsbindings|pybindings> -- -D warnings`;
+  `cargo test --no-default-features --features jsbindings`. `npm run test:wasm-parity` (repo
+  root, after `npm run build:wasm`) checks the wasm32 build against the native reference.
+- `npm run gen:params` rewrites the params schema; the drift test fails until it is run.
+
+## Determinism
+
+- A plan or p-value depends only on the data, the parameters and the seed: never on worker count,
+  batch size, thread count or target. Every random draw is a pure function of
+  `(seed, analysis id, stream kind, surrogate index, draw index)`; there is no sequential
+  generator state shared between surrogates.
+- A null plan is data (integer arrays), never a surrogate series. The run record keeps the seed,
+  `RNG_VERSION` and `plan_hash` of each plan.
+- A change to a stream's layout, a stream kind's number or a plan construction changes plans: bump
+  `RNG_VERSION` and regenerate `tests/fixtures/parity.json` with `cargo run --example parity_fixture`.
+- Float results that feed a comparison (observed value against null values) must come from the same
+  kernel in the same summation order, so ties are exact on every target.
+- No `rand`, no clock, no thread-count-dependent reduction in the core.
+
+## WASM bindings
+
+- Same rules as `crates/cala/CLAUDE.md`: `#[wasm_bindgen(js_name = camelCase)]`, errors through
+  `js_err`, no panic on a public path, no binding without a caller (the parity script counts).
+- `apps/cabana/src/lib/cabana-wasm.ts` is the only importer of `crates/cabana/pkg/`.
+
+## Glossary
+
+Use these terms in code, UI text and docs.
+
+- **Analysis**: one metric computed for a session (place cells, auROC, PETH, ...); its stable
+  numeric id is a coordinate of every random draw.
+- **Null**: the distribution of the metric when behaviour and activity are unrelated, built from surrogates.
+- **Surrogate** (shuffle): one draw from the null, addressed by its index.
+- **Null plan**: the integer arrays (shifts, permutations, onsets) that define every surrogate of a run.
+- **Stream**: the random draws of one purpose within an analysis (`StreamKind`).
+- **Shift**: a circular roll of the activity against the behaviour, in frames.
+- **Null counts**: `ge`, `le`, `n_valid`, the finite null values at or beyond the observed one.
+- **Tail**: which end of the null is extreme (`Upper`, `Lower`, `Two`).
+- **Family**: the set of tests a correction spans.

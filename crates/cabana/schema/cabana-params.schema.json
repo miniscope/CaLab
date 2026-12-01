@@ -1,0 +1,84 @@
+{
+  "type": "object",
+  "properties": {
+    "null": {
+      "$ref": "#/$defs/Null",
+      "title": "Null",
+      "description": "How null values are drawn.",
+      "default": {
+        "seed": 0,
+        "n_shuffles": 1000,
+        "min_shift_s": 20.0
+      }
+    },
+    "inference": {
+      "$ref": "#/$defs/Inference",
+      "title": "Inference",
+      "description": "How p-values are read.",
+      "default": {
+        "alpha": 0.05
+      }
+    }
+  },
+  "title": "CaBaNA parameters",
+  "description": "All run parameters of CaBaNA.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Null": {
+      "type": "object",
+      "properties": {
+        "seed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "title": "Seed",
+          "description": "The seed of every random draw of the run. Recorded with the results: the same seed, data and parameters give the same plans and p-values in the browser and in Python.",
+          "maximum": 9007199254740991,
+          "default": 0,
+          "x-unit": "none",
+          "x-level": "main"
+        },
+        "n_shuffles": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 19,
+          "title": "Shuffles",
+          "description": "Shuffles per test. The smallest p-value a test can give is `1 / (shuffles + 1)`.",
+          "maximum": 1000000,
+          "default": 1000,
+          "x-unit": "count",
+          "x-level": "main"
+        },
+        "min_shift_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Smallest shift",
+          "description": "The smallest circular shift of the activity against the behaviour. It must exceed the slowest autocorrelation worth preserving.",
+          "minimum": 0.0,
+          "default": 20.0,
+          "x-unit": "s",
+          "x-level": "advanced"
+        }
+      },
+      "description": "How null values are drawn."
+    },
+    "Inference": {
+      "type": "object",
+      "properties": {
+        "alpha": {
+          "type": "number",
+          "format": "double",
+          "title": "Significance level",
+          "description": "A cell is significant when its p-value is below this.",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.05,
+          "x-unit": "ratio",
+          "x-level": "main"
+        }
+      },
+      "description": "How p-values are read."
+    }
+  },
+  "x-params-version": 1
+}

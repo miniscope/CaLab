@@ -20,6 +20,8 @@ in those folders). Human docs: `README.md`, `docs/ARCHITECTURE.md`, `docs/CONTRI
 | `packages/*`        | Shared TS (`@calab/core`, `compute`, `io`, `project`, `ui`, `community`, `community-ui`, `tutorials`, `vite-config`) |
 | `crates/solver`     | Rust deconvolution solver: WASM (`jsbindings`) and the Python extension (`pybindings`)                               |
 | `crates/cala`       | Rust cala engine (WASM); eval binaries in `crates/cala/examples`                                                     |
+| `crates/cabana`     | Rust CaBaNA core (WASM): null plans, p-values, params schema                                                         |
+| `crates/numerics`   | Rust rlib shared by cala and cabana: linear algebra, counter-based RNG, quantiles                                    |
 | `python/`           | `calab` Python package: a bridge only (data in and out of the browser apps, PyO3 of the solver)                      |
 | `tools/cala-eval`   | Paired multi-seed evaluation of cala; `results/` holds the dated results notes                                       |
 | `e2e/`, `supabase/` | Playwright smoke tests; Supabase migrations, RLS tests and edge functions                                            |
@@ -27,6 +29,7 @@ in those folders). Human docs: `README.md`, `docs/ARCHITECTURE.md`, `docs/CONTRI
 Packages are consumed as TS source (`main`/`exports` point at `src/`). Module boundaries are
 ESLint-enforced: only `packages/core/src/wasm-adapter.ts` imports `crates/solver/pkg/`, only
 `apps/cala/src/lib/cala-wasm.ts` imports `crates/cala/pkg/`, only
+`apps/cabana/src/lib/cabana-wasm.ts` imports `crates/cabana/pkg/`, only
 `packages/community/src/supabase.ts` imports Supabase, and apps import `@calab/<pkg>`, never
 `@calab/<pkg>/src/*`. Python never gets its own GPU or algorithm code: algorithms live in Rust.
 
@@ -38,8 +41,10 @@ Node 22 (`.nvmrc`), Rust stable + `wasm32-unknown-unknown` + wasm-pack. Root scr
 - `npm run format` / `format:check`, `npm run lint`, `npm run typecheck`
 - `npm run test` (all workspaces), `npm run test -w apps/cala` (one workspace; run `npm run ensure-wasm` first on a fresh clone), `npm run test:coverage`
 - `npm run build:e2e && npm run test:e2e` (Playwright smoke tests)
+- `npm run test:wasm-parity`: the wasm32 build of `crates/cabana` against the native reference (after `build:wasm`)
 
-Rust has no workspace: run per crate (`crates/solver`, `crates/cala`), always with explicit features,
+Rust has no workspace: run per crate (`crates/solver`, `crates/cala`, `crates/cabana`, `crates/numerics`),
+always with explicit features (`numerics` has none),
 exactly as CI does:
 
 ```bash
@@ -47,6 +52,7 @@ cargo fmt --all --check
 cargo clippy --all-targets --no-default-features --features jsbindings -- -D warnings
 cargo clippy --all-targets --no-default-features --features pybindings -- -D warnings
 cargo test --no-default-features --features jsbindings   # pybindings cannot link under cargo test
+# crates/cabana: as above (jsbindings, pybindings); crates/numerics: fmt, clippy, test.
 # crates/cala also: clippy with --features diagnostics, and
 cargo test --no-default-features --features diagnostics --lib discover::diagnostics
 ```

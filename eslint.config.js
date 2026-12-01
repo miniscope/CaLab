@@ -18,6 +18,10 @@ const BOUNDARY_PATTERNS = [
     message: "Import from apps/cala's src/lib/cala-wasm.ts instead of the WASM pkg directly.",
   },
   {
+    group: ['**/crates/cabana/pkg/*'],
+    message: "Import from apps/cabana's src/lib/cabana-wasm.ts instead of the WASM pkg directly.",
+  },
+  {
     group: ['@supabase/supabase-js'],
     message: 'Import from @calab/community instead of @supabase/supabase-js directly.',
   },

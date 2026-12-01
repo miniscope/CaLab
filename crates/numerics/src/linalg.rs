@@ -1,7 +1,12 @@
-//! Dense linear algebra of the compression, in float64: an economic
-//! Householder QR whose trailing updates run eight columns at a time, and a
-//! cyclic Jacobi eigensolver for small symmetric matrices. Ported from
-//! MiniMe's `minime-core` (`compress.rs`, `linalg.rs`).
+//! Dense linear algebra in float64: an economic Householder QR whose
+//! trailing updates run eight columns at a time, a cyclic Jacobi eigensolver
+//! for small symmetric matrices, and a ridge-stabilised Cholesky factorisation
+//! with its solve. The QR and the eigensolver are ported from MiniMe's
+//! `minime-core` (`compress.rs`, `linalg.rs`).
+//!
+//! Matrices are row-major slices. The routines are deterministic and use no
+//! fused multiply-add or reassociation, so a result is the same on every
+//! target.
 
 /// Columns of a register block in the QR's trailing updates.
 const QR_W: usize = 8;
@@ -75,7 +80,7 @@ fn reflect(t: &mut [f64], n: usize, j: usize, v: &[f64], tau: f64, cols: std::op
 
 /// Orthonormal basis (economic Householder QR, LAPACK's sign convention) of
 /// the columns of `a` `(m, n)` row-major, as `(m, n)` row-major float32.
-pub(super) fn qr_q(a: &[f32], m: usize, n: usize) -> Vec<f32> {
+pub fn qr_q(a: &[f32], m: usize, n: usize) -> Vec<f32> {
     let mut c: Vec<f64> = a.iter().map(|&x| f64::from(x)).collect();
     let r = n.min(m);
     let mut tau = vec![0.0f64; n];
@@ -120,7 +125,7 @@ pub(super) fn qr_q(a: &[f32], m: usize, n: usize) -> Vec<f32> {
 /// Eigenvalues (ascending) and eigenvectors (column `j` of the row-major
 /// result belongs to eigenvalue `j`) of the symmetric `n x n` matrix `a`,
 /// by cyclic Jacobi rotations.
-pub(super) fn sym_eig(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+pub fn sym_eig(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
     let mut m = a.to_vec();
     let mut v = vec![0.0; n * n];
     for i in 0..n {
@@ -184,6 +189,59 @@ pub(super) fn sym_eig(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
     (evals, evecs)
 }
 
+/// Cholesky factor (lower, row-major) of a symmetric positive matrix with a
+/// small ridge; the ridge grows until the factorisation succeeds.
+pub fn cholesky(a: &[f64], n: usize) -> Vec<f64> {
+    let top = (0..n)
+        .map(|i| a[i * n + i])
+        .fold(0.0f64, f64::max)
+        .max(1e-30);
+    let mut ridge = 1e-10 * top;
+    loop {
+        let mut l = vec![0.0f64; n * n];
+        let mut ok = true;
+        'rows: for i in 0..n {
+            for j in 0..=i {
+                let mut s = a[i * n + j] + if i == j { ridge } else { 0.0 };
+                for k in 0..j {
+                    s -= l[i * n + k] * l[j * n + k];
+                }
+                if i == j {
+                    if s <= 0.0 {
+                        ok = false;
+                        break 'rows;
+                    }
+                    l[i * n + i] = s.sqrt();
+                } else {
+                    l[i * n + j] = s / l[j * n + j];
+                }
+            }
+        }
+        if ok {
+            return l;
+        }
+        ridge *= 100.0;
+    }
+}
+
+/// Solve `L Lᵀ x = b` in place.
+pub fn chol_solve(l: &[f64], n: usize, b: &mut [f64]) {
+    for i in 0..n {
+        let mut s = b[i];
+        for k in 0..i {
+            s -= l[i * n + k] * b[k];
+        }
+        b[i] = s / l[i * n + i];
+    }
+    for i in (0..n).rev() {
+        let mut s = b[i];
+        for k in i + 1..n {
+            s -= l[k * n + i] * b[k];
+        }
+        b[i] = s / l[i * n + i];
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,5 +295,23 @@ mod tests {
                 assert!((av - lam[j] * e[i * n + j]).abs() < 1e-10);
             }
         }
+    }
+
+    #[test]
+    fn cholesky_solves_a_spd_system() {
+        // A = [[4, 2], [2, 3]], b = [2, 5]: x = [-1/2, 2].
+        let a = [4.0, 2.0, 2.0, 3.0];
+        let l = cholesky(&a, 2);
+        let mut x = [2.0, 5.0];
+        chol_solve(&l, 2, &mut x);
+        assert!((x[0] + 0.5).abs() < 1e-8 && (x[1] - 2.0).abs() < 1e-8);
+        assert_eq!(l[1], 0.0, "the factor is lower triangular");
+    }
+
+    #[test]
+    fn cholesky_ridge_rescues_a_singular_matrix() {
+        let l = cholesky(&[1.0, 1.0, 1.0, 1.0], 2);
+        assert!(l.iter().all(|x| x.is_finite()));
+        assert!(l[0] > 0.0 && l[3] > 0.0);
     }
 }

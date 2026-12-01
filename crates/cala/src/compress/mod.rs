@@ -29,7 +29,6 @@
 
 pub mod blend;
 pub mod gpu;
-mod linalg;
 pub mod moments;
 pub mod project;
 pub mod review;
@@ -38,7 +37,7 @@ pub mod review;
 mod js;
 
 use blend::{BlendLayout, Tiling};
-use linalg::{qr_q, sym_eig};
+use calab_numerics::linalg::{qr_q, sym_eig};
 
 use crate::preprocess::Dims;
 

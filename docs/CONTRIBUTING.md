@@ -117,7 +117,8 @@ Run `npm run lint && npm run format:check && npm run typecheck` before pushing.
 ESLint enforces these import boundaries:
 
 - **WASM**: Only `packages/core/src/wasm-adapter.ts` may import from `crates/solver/pkg/`,
-  and only `apps/cala/src/lib/cala-wasm.ts` from `crates/cala/pkg/`
+  only `apps/cala/src/lib/cala-wasm.ts` from `crates/cala/pkg/`, and only
+  `apps/cabana/src/lib/cabana-wasm.ts` from `crates/cabana/pkg/`
 - **Supabase**: Only `packages/community/src/supabase.ts` may import `@supabase/supabase-js`
 - **Package barrels**: App files import from `@calab/<pkg>`, never from `@calab/<pkg>/src/*`
 

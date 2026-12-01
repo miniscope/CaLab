@@ -1,0 +1,15 @@
+[package]
+name = "calab-numerics"
+version = "0.1.0"
+edition = "2021"
+description = "Dense linear algebra, a counter-based random generator and quantiles shared by the CaLab Rust crates."
+
+[lib]
+crate-type = ["rlib"]
+
+[dev-dependencies]
+# Property tests; `std` only, as in crates/solver.
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[profile.test]
+opt-level = 2

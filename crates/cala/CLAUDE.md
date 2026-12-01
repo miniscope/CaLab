@@ -64,6 +64,8 @@ Each module's WASM binding is its `js.rs`; the Python stub is `src/py_api.rs`. T
   output files; say so in the PR body. Anything that changes bits is a behaviour change and needs
   a paired multi-seed eval (`tools/cala-eval/README.md`) with a results note.
 - Shared numeric helpers (median, MAD, Pearson, NNLS) are merged only when bit-identical.
+- The dense linear algebra of the compression (QR, Jacobi eigensolver, ridge Cholesky) lives in
+  `crates/numerics`, shared with `crates/cabana`; a change to it is held to the same bit-identity gate.
 
 ## Eval and benchmark code (protected)
 
