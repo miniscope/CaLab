@@ -35,7 +35,6 @@ pub mod js;
 pub mod layer;
 pub mod loose;
 pub mod meta;
-pub mod migrate;
 pub mod ranges;
 pub mod resolve;
 
@@ -45,8 +44,8 @@ mod tests;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The version of the [`CalaParams`] layout. A file whose `params_version`
-/// is older is migrated by [`migrate::migrate`]; a newer one is refused.
+/// The version of the [`CalaParams`] layout. A params file of any other
+/// `params_version` is refused: params are never migrated.
 pub const PARAMS_VERSION: u32 = 6;
 
 /// The default footprint spread: a footprint appears about 1.6 × as wide
@@ -389,9 +388,11 @@ impl Default for Scales {
 pub struct Time {
     /// The frame rate to use instead of the one read from the file; for a
     /// file that has none or a wrong one. `null`: the file's frame rate.
+    // The floor keeps the QC's history of `MIN_HISTORY_S` seconds at or above
+    // its 16-frame minimum (`QcConfig::validate`).
     #[schemars(
         title = "Frame rate override",
-        range(min = 1.0, max = 1000.0),
+        range(min = 4.0, max = 1000.0),
         extend("x-unit" = "Hz", "x-level" = "advanced", "x-scope" = "stream")
     )]
     pub fps_override: Option<f64>,
@@ -620,8 +621,12 @@ pub struct Fov {
     /// least this share of the bright end of the frame.
     #[schemars(
         title = "Field-of-view threshold",
-        range(min = 0.0, max = 1.0),
-        extend("x-unit" = "ratio", "x-level" = "advanced")
+        extend(
+            "exclusiveMinimum" = 0.0,
+            "exclusiveMaximum" = 1.0,
+            "x-unit" = "ratio",
+            "x-level" = "advanced"
+        )
     )]
     pub rel_threshold: f64,
     /// Fit a disk to the field of view instead of keeping its traced shape.
@@ -694,6 +699,16 @@ pub struct Motion {
         extend("x-unit" = "um", "x-level" = "advanced")
     )]
     pub max_shift_um: f64,
+    /// A frame's shift is taken from its correlation peak only when noise
+    /// alone would produce a peak that high with at most this probability
+    /// per frame. Otherwise the frame has nothing to register against and
+    /// keeps the previous frame's shift. 1 accepts every peak.
+    #[schemars(
+        title = "Chance-peak probability",
+        range(min = 1e-12, max = 1.0),
+        extend("x-unit" = "none", "x-level" = "advanced")
+    )]
+    pub false_peak_chance: f64,
     /// Time constant of the registration template's running average (the
     /// tissue's memory, so it follows the frame rate). 0 keeps the warm-up
     /// template.
@@ -734,6 +749,7 @@ impl Default for Motion {
     fn default() -> Motion {
         Motion {
             max_shift_um: DEFAULT_MAX_SHIFT_UM,
+            false_peak_chance: 1e-6,
             template_tau_s: 20.0,
             template_refresh_frames: 20,
             warmup_frames: 200,
@@ -986,8 +1002,12 @@ pub struct Discover {
     /// it admits at least one pixel without light.
     #[schemars(
         title = "Support error rate",
-        range(min = 0.0, max = 1.0),
-        extend("x-unit" = "ratio", "x-level" = "internal")
+        extend(
+            "exclusiveMinimum" = 0.0,
+            "exclusiveMaximum" = 1.0,
+            "x-unit" = "ratio",
+            "x-level" = "internal"
+        )
     )]
     pub support_alpha: f64,
     /// Refinements from the running statistics.
@@ -1134,8 +1154,12 @@ pub struct Cluster {
     /// Cells join a cluster along whitened overlaps of at least this.
     #[schemars(
         title = "Cluster overlap",
-        range(min = 0.0, max = 1.0),
-        extend("x-unit" = "r", "x-level" = "internal")
+        extend(
+            "exclusiveMinimum" = 0.0,
+            "exclusiveMaximum" = 1.0,
+            "x-unit" = "r",
+            "x-level" = "internal"
+        )
     )]
     pub rho_min: f64,
     /// Most cells per cluster.

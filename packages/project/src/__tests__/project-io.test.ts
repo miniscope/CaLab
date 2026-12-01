@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { emptyIndex, emptyProject, readIndexFile, readProjectFile } from '@calab/project';
+import { emptyProject } from '../model.ts';
+import { emptyIndex } from '../run-index.ts';
+import { readIndexFile, readProjectFile } from '../files.ts';
 import {
   existingDir,
   fileAt,
@@ -9,9 +11,9 @@ import {
   projectZipSink,
   readProjectFiles,
   writeProject,
-} from '../lib/project-io.ts';
-import { createMemoryRecentStore, MAX_RECENT, rememberProject } from '../lib/recent-projects.ts';
+} from '../project-io.ts';
 import { MemDir } from './mem-dir.ts';
+import { asideName, setFolderAside, type MovableDirLike } from '../project-io.ts';
 
 const NOW = new Date('2026-11-28T12:00:00Z');
 const entry = (path: string, text: string) => ({
@@ -120,7 +122,7 @@ describe('project files', () => {
   });
 
   it('without the File System Access API, a run is a zip of its project tree', () => {
-    const z = projectZipSink('r1_cala');
+    const z = projectZipSink('r1_cala', () => {});
     expect([z.id, z.folder, z.sink.root, z.sink.method]).toEqual([
       'r1_cala',
       'runs/r1_cala',
@@ -130,36 +132,69 @@ describe('project files', () => {
   });
 });
 
-describe('recent projects', () => {
-  const handle = (name: string, id = name) => ({
-    name,
-    isSameEntry: async (o: unknown) => (o as { id?: string }).id === id,
-    id,
+describe('setting a project folder aside', () => {
+  const tree = async () => {
+    const root = new MemDir('mouse1');
+    await root.put('calab-project/calab-project.json', '{"version": 1}');
+    await root.put('calab-project/runs/r1_cala/s1/cala-export.npz', 'npz bytes');
+    return root;
+  };
+  const asMovable = (d: MemDir) => d as unknown as MovableDirLike;
+
+  it('names the aside folder after the version and the local time', () => {
+    expect(asideName(1, new Date(2026, 11, 1, 9, 5, 7))).toBe(
+      'calab-project-v1-2026-12-01_09-05-07',
+    );
   });
 
-  it('keeps the most recent first and refreshes a project opened again', async () => {
-    const store = createMemoryRecentStore();
-    const a = handle('mouse1', 'A');
-    await rememberProject(store, a, null, new Date('2026-11-13T10:00:00Z'));
-    await rememberProject(store, handle('mouse2', 'B'), null, new Date('2026-11-13T11:00:00Z'));
-    await rememberProject(store, handle('mouse1', 'A'), null, new Date('2026-11-13T12:00:00Z'));
-    const list = await store.list();
-    expect(list.map((r) => r.name)).toEqual(['mouse1', 'mouse2']);
+  it('copies, checks and only then removes when the folder cannot be moved', async () => {
+    const root = await tree();
+    expect(await setFolderAside(asMovable(root), 'calab-project', 'old')).toBe('copied');
+    expect(root.dirs.has('calab-project')).toBe(false);
+    const old = root.dirs.get('old')!;
+    expect(old.files.get('calab-project.json')).toBe('{"version": 1}');
+    expect(
+      old.dirs.get('runs')!.dirs.get('r1_cala')!.dirs.get('s1')!.files.get('cala-export.npz'),
+    ).toBe('npz bytes');
   });
 
-  it('two folders with the same name stay two projects', async () => {
-    const store = createMemoryRecentStore();
-    await rememberProject(store, handle('mouse1', 'A'), null, new Date(1));
-    await rememberProject(store, handle('mouse1', 'B'), null, new Date(2));
-    expect(await store.list()).toHaveLength(2);
+  it('renames in place when the browser can, and never overwrites an existing folder', async () => {
+    const root = await tree();
+    const dir = root.dirs.get('calab-project')!;
+    Object.assign(dir, {
+      move: async (to: string) => {
+        root.dirs.delete('calab-project');
+        root.dirs.set(to, dir);
+      },
+    });
+    expect(await setFolderAside(asMovable(root), 'calab-project', 'old')).toBe('moved');
+    expect([...root.dirs.keys()]).toEqual(['old']);
+    const again = await tree();
+    await again.put('old/x.json', '{}');
+    await expect(setFolderAside(asMovable(again), 'calab-project', 'old')).rejects.toThrow(
+      /already exists/,
+    );
+    expect(again.dirs.has('calab-project')).toBe(true);
   });
 
-  it('keeps at most MAX_RECENT', async () => {
-    const store = createMemoryRecentStore();
-    for (let i = 0; i < MAX_RECENT + 3; i++)
-      await rememberProject(store, handle(`m${i}`), null, new Date(1000 * i));
-    const list = await store.list();
-    expect(list).toHaveLength(MAX_RECENT);
-    expect(list[0].name).toBe(`m${MAX_RECENT + 2}`);
+  it('removes nothing when the copy does not match', async () => {
+    const root = await tree();
+    // A copy that loses bytes: the original must stay.
+    Object.assign(root, {
+      getDirectoryHandle: async (name: string, o?: { create?: boolean }) => {
+        const d = await MemDir.prototype.getDirectoryHandle.call(root, name, o);
+        if (name === 'old')
+          Object.assign(d, {
+            getFileHandle: async () => ({
+              createWritable: async () => ({ write: async () => {}, close: async () => {} }),
+            }),
+          });
+        return d;
+      },
+    });
+    await expect(setFolderAside(asMovable(root), 'calab-project', 'old')).rejects.toThrow(
+      /does not match/,
+    );
+    expect(root.dirs.get('calab-project')!.files.has('calab-project.json')).toBe(true);
   });
 });

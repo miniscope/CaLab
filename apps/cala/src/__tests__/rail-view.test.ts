@@ -1,17 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { stepViews, type StepInput } from '../lib/step-view.ts';
 import {
-  aboutLeft,
+  aboutTime,
   formatBytes,
   LEAD_IN_SHARE,
   MIN_SHARE,
   niceCeil,
   RailHistory,
+  railAlert,
   railKey,
   railLabel,
   railStages,
   runSecondsLeft,
   stageShares,
+  stageTime,
   trackPosition,
   type RailTrackInput,
 } from '../lib/rail-view.ts';
@@ -131,36 +133,104 @@ describe('time left and the label', () => {
     expect(railLabel(rail({}, { setup: { phase: 'calibrate', done: 3, total: 10 } }))).toBe(
       'Calibrating 3 / 10',
     );
-    expect(railLabel(rail({ processed: 824, discoverFps: 100 }))).toBe(
-      'frame 824 / 1,000 · about 15 s left',
-    );
     expect(railLabel(rail({ discover: 'paused', processed: 824 }))).toBe(
       'frame 824 / 1,000 · paused',
     );
-    expect(railLabel(rail({ live: true, total: Infinity, processed: 449 }))).toBe(
+    // A stream: no "/" and no end, so no time left.
+    expect(railLabel(rail({ live: true, total: Infinity, processed: 449, discoverFps: 30 }))).toBe(
       'frame 449 · live',
     );
+    // No rate yet: the stage name alone.
+    expect(railLabel(rail({ processed: 10 }))).toBe('frame 10 / 1,000 · Discover');
+  });
+
+  it("names the running stage's time left and the whole run's while a later stage waits", () => {
+    // 176 Discover frames at 100 fps; the whole run adds the settle and Extract (see above).
+    expect(railLabel(rail({ processed: 824, discoverFps: 100 }))).toBe(
+      'frame 824 / 1,000 · Discover 2 s left · whole run about 15 s',
+    );
+    expect(
+      railLabel(
+        rail({ discover: 'done', processed: 1000, settling: true, settleFed: 300, settleFps: 50 }),
+      ),
+    ).toBe('frame 300 / 1,000 · Final settle 14 s left · whole run about 20 s');
+    // The last stage: its own time left is the whole run's.
     expect(
       railLabel(
         rail({
           discover: 'done',
           processed: 1000,
-          settling: true,
-          settleFed: 300,
-          settleFps: 50,
+          finalLibrary: true,
+          extract: 'running',
+          extractDone: 400,
+          extractTotal: 1000,
+          extractFps: 200,
         }),
       ),
-    ).toMatch(/^Final settle 300 \/ 1,000 · about /);
-    expect(
-      railLabel(rail({ discover: 'done', processed: 1000, finalLibrary: true, extract: 'done' })),
-    ).toBe('frame 1,000 / 1,000 · finished');
+    ).toBe('frame 400 / 1,000 · Extract 3 s left');
   });
 
-  it('rounds the time left so the line does not flicker', () => {
-    expect(aboutLeft(0.4)).toBe('under a second left');
-    expect(aboutLeft(2)).toBe('about 5 s left');
-    expect(aboutLeft(61)).toBe('about 2 min left');
-    expect(aboutLeft(3725)).toBe('about 1 h 03 min left');
+  it('says finished and the run time once the run has ended', () => {
+    const done = rail({ discover: 'done', processed: 1000, finalLibrary: true, extract: 'done' });
+    expect(railLabel(done)).toBe('frame 1,000 / 1,000 · finished');
+    expect(railLabel({ ...done, runSeconds: 60.2 })).toBe('frame 1,000 / 1,000 · finished · 1:00');
+    const discoverOnly = rail({
+      discover: 'done',
+      processed: 1000,
+      finalLibrary: true,
+      autoExtract: false,
+    });
+    expect(railLabel({ ...discoverOnly, runSeconds: 41 })).toBe(
+      'frame 1,000 / 1,000 · Discover done · 0:41',
+    );
+  });
+
+  it('rounds the whole run up so the line does not flicker; a stage to the second', () => {
+    expect(aboutTime(0.4)).toBe('under a second');
+    expect(aboutTime(2)).toBe('about 5 s');
+    expect(aboutTime(61)).toBe('about 2 min');
+    expect(aboutTime(3725)).toBe('about 1 h 03 min');
+    expect(stageTime(0.2)).toBe('1 s');
+    expect(stageTime(25.1)).toBe('26 s');
+    expect(stageTime(61)).toBe('2 min');
+    expect(stageTime(3725)).toBe('1 h 03 min');
+  });
+});
+
+describe('railAlert', () => {
+  const none = { runError: null, cellError: null, reservoir: null, recording: [] };
+  it('says nothing when all is well', () => {
+    expect(railAlert(none)).toBeNull();
+  });
+
+  it('names the worst problem first: the run error, cell discovery, the reservoir, the recording', () => {
+    const all = {
+      runError: 'out of memory',
+      cellError: 'slow worker died',
+      reservoir: 'reservoir full',
+      recording: ['no frame rate'],
+    };
+    expect(railAlert(all)).toEqual({
+      tone: 'error',
+      text: 'out of memory',
+      title: 'out of memory',
+    });
+    expect(railAlert({ ...all, runError: null })?.text).toBe(
+      'Cell discovery failed: slow worker died',
+    );
+    expect(railAlert({ ...none, reservoir: 'reservoir full', recording: ['x'] })).toMatchObject({
+      tone: 'warning',
+      text: 'reservoir full',
+    });
+  });
+
+  it("counts the recording's other warnings and keeps them all in the tooltip", () => {
+    const a = railAlert({ ...none, recording: ['no frame rate', 'gap in numbering', 'third'] });
+    expect(a).toEqual({
+      tone: 'warning',
+      text: 'no frame rate (+2 more)',
+      title: 'no frame rate\ngap in numbering\nthird',
+    });
   });
 });
 
@@ -186,14 +256,6 @@ describe('RailHistory', () => {
     h.addCells(0.6, 383);
     expect(h.x).toEqual([0.5, 0.6]);
     expect(h.cells).toEqual([338, 383]);
-  });
-
-  it('holds the most workers counted in the run', () => {
-    const h = new RailHistory();
-    h.addWorkers(9);
-    h.addWorkers(7);
-    h.addWorkers(10);
-    expect(h.workers).toBe(10);
   });
 });
 

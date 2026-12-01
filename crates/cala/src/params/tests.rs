@@ -1,11 +1,10 @@
 //! Drift tests of the params: Rust defaults, the checked-in schema and
-//! golden files, the metadata vocabulary, migrations, and parity with the
+//! golden files, the metadata vocabulary, and parity with the
 //! values the engine uses.
 
 use serde_json::{json, Map, Value};
 
 use super::meta::{self, block_ref, params_schema, AFFECTS, LEVELS, REQUIRED, SCOPES, UNITS, WHEN};
-use super::migrate::{migrate, migrate_with, MigrateError, Migration};
 use super::resolve::{self, frames, resolve, Context, DiameterSource, EngineView};
 use super::*;
 
@@ -160,13 +159,14 @@ fn every_field_has_its_metadata() {
                 );
             }
         }
-        // Every number has a range or a list of choices.
+        // Every number has a range (each end inclusive or exclusive) or a list of choices.
         let types = value_types(f, &schema["$defs"]);
         if types.iter().any(|t| t == "number" || t == "integer") {
+            let has = |a: &str, b: &str| f.get(a).is_some() || f.get(b).is_some();
             assert!(
                 f.get("enum").is_some()
-                    || (f.get("minimum").is_some() && f.get("maximum").is_some()),
-                "{ptr}: a number needs `minimum` and `maximum`, or `enum`"
+                    || (has("minimum", "exclusiveMinimum") && has("maximum", "exclusiveMaximum")),
+                "{ptr}: a number needs a lower and an upper bound, or `enum`"
             );
         }
     }
@@ -260,106 +260,6 @@ fn a_partial_object_fills_in_the_defaults() {
         serde_json::from_value::<CalaParams>(json!({})).unwrap(),
         CalaParams::default()
     );
-}
-
-// ---- migrations ----
-
-/// A made-up layout change: v0 named the diameter `diameter` at the top
-/// level.
-fn v0_to_v1(mut v: Value) -> Result<Value, String> {
-    let obj = v.as_object_mut().ok_or("params must be an object")?;
-    if let Some(d) = obj.remove("diameter") {
-        obj.insert("scales".into(), json!({ "cell_diameter_px": d }));
-    }
-    Ok(v)
-}
-
-#[test]
-fn a_made_up_migration_runs_and_the_result_reads() {
-    let steps = [Migration {
-        from: 0,
-        step: v0_to_v1,
-    }];
-    let v0 = json!({ "diameter": 12.0, "discover": { "accept_z": 6.0 } });
-    let v1 = migrate_with(v0, 0, 1, &steps).unwrap();
-    let p: CalaParams = serde_json::from_value(v1).unwrap();
-    assert_eq!(p.scales.cell_diameter_px, Some(12.0));
-    assert_eq!(p.discover.accept_z, 6.0);
-    assert_eq!(
-        migrate_with(json!(3), 0, 1, &steps),
-        Err(MigrateError::Step {
-            from: 0,
-            message: "params must be an object".into()
-        })
-    );
-}
-
-#[test]
-fn migration_refuses_newer_and_unknown_versions() {
-    let p = json!({ "discover": {} });
-    assert_eq!(migrate(p.clone(), PARAMS_VERSION), Ok(p.clone()));
-    assert_eq!(
-        migrate(p.clone(), PARAMS_VERSION + 1),
-        Err(MigrateError::Newer {
-            found: PARAMS_VERSION + 1,
-            current: PARAMS_VERSION
-        })
-    );
-    assert_eq!(
-        migrate_with(p, 0, 2, &[]),
-        Err(MigrateError::Missing { from: 0 })
-    );
-}
-
-#[test]
-fn v2_seed_from_string_becomes_an_object() {
-    let p = json!({ "seed": { "from": "2026-11-28_09-14-03_cala", "select": "qc_pass" } });
-    assert_eq!(
-        migrate::v2_to_v3(p).unwrap(),
-        json!({ "seed": { "from": { "run": "2026-11-28_09-14-03_cala" }, "select": "qc_pass" } })
-    );
-    let none = json!({ "seed": { "from": null } });
-    assert_eq!(migrate::v2_to_v3(none.clone()).unwrap(), none);
-    assert_eq!(migrate::v2_to_v3(json!({})).unwrap(), json!({}));
-}
-
-#[test]
-fn v3_background_multiples_become_micrometres() {
-    // Defaults: 10 µm × 1.6 = a 16 µm footprint.
-    let p = json!({
-        "scales": { "flatten_sigma_per_d": 2.0, "cell_diameter_px": 10.0 },
-        "discover": { "ring": { "inner_per_d": 1.2, "outer_per_d": 2.0 }, "tile_px": 64 }
-    });
-    assert_eq!(
-        migrate::v3_to_v4(p).unwrap(),
-        json!({
-            "scales": { "flatten_sigma_um": 32.0, "cell_diameter_px": 10.0 },
-            "discover": { "ring": { "inner_um": 19.2, "outer_um": 32.0 }, "tile_px": 64 }
-        })
-    );
-    // The layer's own body and spread: a 20 µm footprint.
-    let p = json!({
-        "scales": { "cell_body_diameter_um": 12.5, "footprint_spread": 1.6, "flatten_sigma_per_d": 3.0 },
-        "discover": { "ring": { "outer_per_d": 2.5 } }
-    });
-    let v4 = migrate::v3_to_v4(p).unwrap();
-    assert_eq!(v4["scales"]["flatten_sigma_um"], json!(60.0));
-    assert_eq!(v4["discover"]["ring"], json!({ "outer_um": 50.0 }));
-    assert!(layer::params_from_layer(&v4).is_ok());
-    // Nothing to convert: unchanged.
-    let plain = json!({ "scales": { "cell_diameter_px": 16.0 }, "discover": {} });
-    assert_eq!(migrate::v3_to_v4(plain.clone()).unwrap(), plain);
-    assert_eq!(migrate::v3_to_v4(json!({})).unwrap(), json!({}));
-}
-
-#[test]
-fn every_migration_step_is_below_the_current_version() {
-    for (i, m) in migrate::MIGRATIONS.iter().enumerate() {
-        assert_eq!(
-            m.from as usize + migrate::MIGRATIONS.len() - i,
-            PARAMS_VERSION as usize
-        );
-    }
 }
 
 // ---- resolve ----
@@ -594,58 +494,6 @@ fn a_motion_search_under_its_pixel_floor_is_an_error() {
     );
 }
 
-/// Version 5's px motion searches become µm at the layer's own optics,
-/// else at the Miniscope V4's 1.6 µm per pixel, so they resolve to the
-/// pixels version 5 ran with.
-#[test]
-fn version_5_motion_pixels_become_micrometres() {
-    let v5 = json!({
-        "motion": { "max_shift_px": 15.0, "nonrigid": { "enabled": true, "max_patch_shift_px": 3.0 } }
-    });
-    let v6 = migrate(v5, 5).unwrap();
-    assert_eq!(
-        v6["motion"],
-        json!({ "max_shift_um": 24.0, "nonrigid": { "enabled": true, "max_patch_shift_um": 4.8 } })
-    );
-    // The layer's optics: a V3 (1.0 µm/px) keeps its pixels as µm; an
-    // explicit binning counts.
-    let v3 = json!({
-        "optics": { "sensor_pixel_um": 6.0, "magnification": 6.0, "sensor_width_px": 752 },
-        "motion": { "max_shift_px": 9.0 }
-    });
-    assert_eq!(
-        migrate(v3, 5).unwrap()["motion"]["max_shift_um"],
-        json!(9.0)
-    );
-    let binned = json!({
-        "optics": { "sensor_pixel_um": 4.8, "magnification": 3.0, "binning": 2 },
-        "motion": { "max_shift_px": 10.0 }
-    });
-    let v6 = migrate(binned, 5).unwrap();
-    assert_eq!(v6["motion"]["max_shift_um"], json!(32.0));
-    let p = layer::params_from_layer(&v6).unwrap();
-    let ctx = Context {
-        fps: Some(20.0),
-        frame: [304, 304],
-    };
-    assert_eq!(resolve(&p, ctx).unwrap().motion.max_shift, 10.0);
-    // Partial optics: the assumed V4.
-    let partial = json!({ "optics": { "magnification": 6.0 }, "motion": { "max_shift_px": 5.0 } });
-    assert_eq!(
-        migrate(partial, 5).unwrap()["motion"]["max_shift_um"],
-        json!(8.0)
-    );
-    // Null, absent and malformed.
-    assert_eq!(
-        migrate(json!({ "motion": { "max_shift_px": null } }), 5).unwrap(),
-        json!({ "motion": {} })
-    );
-    assert_eq!(migrate(json!({}), 5).unwrap(), json!({}));
-    assert!(migrate(json!({ "motion": { "max_shift_px": "x" } }), 5).is_err());
-    assert!(migrate(json!({ "motion": { "nonrigid": 3 } }), 5).is_err());
-    assert!(migrate(json!({ "optics": { "magnification": "x" } }), 5).is_err());
-}
-
 #[test]
 fn miniscope_v4_resolves_like_the_assumed_microscope() {
     let p = preset("miniscope-v4");
@@ -736,66 +584,6 @@ fn the_pixel_override_wins_and_unknown_optics_assume_a_v4() {
         (d.px, d.source, d.um_per_px),
         (18.75, DiameterSource::Assumed, Some(4.8 / 3.0))
     );
-}
-
-#[test]
-fn version_4_sample_counts_become_the_frames_they_ran_at() {
-    let v4 = json!({
-        "preprocess": { "warmup_s": 10.0, "background": { "boxcar_s": 0.25, "relax_s": 120.0 } },
-        "motion": { "template_tau_s": 30.0, "template_refresh_s": 0.01, "warmup_s": 0.0, "max_shift_px": 9.0 },
-        "discover": { "event_half_life_s": 150.0 },
-        "factors": { "window_s": 30.0 },
-        "time": { "fps_override": 30.0 }
-    });
-    assert_eq!(
-        migrate(v4, 4).unwrap(),
-        json!({
-            "preprocess": { "warmup_frames": 200, "background": { "boxcar_frames": 5, "relax_s": 120.0 } },
-            "motion": { "template_tau_s": 30.0, "template_refresh_frames": 1, "warmup_frames": 0, "max_shift_um": 14.4 },
-            "discover": { "event_half_life_s": 150.0 },
-            "factors": { "window_frames": 600 },
-            "time": { "fps_override": 30.0 }
-        })
-    );
-    // The defaults of version 4 are this version's defaults.
-    let d4 = json!({
-        "preprocess": { "warmup_s": 10.0, "background": { "boxcar_s": 0.25 } },
-        "motion": { "template_tau_s": 20.0, "template_refresh_s": 1.0, "warmup_s": 10.0 },
-        "factors": { "window_s": 30.0 }
-    });
-    let p = layer::params_from_layer(&migrate(d4, 4).unwrap()).unwrap();
-    let d = CalaParams::default();
-    assert_eq!(
-        (p.preprocess, p.motion, p.factors),
-        (d.preprocess, d.motion, d.factors)
-    );
-    assert!(migrate(json!({ "motion": { "warmup_s": "x" } }), 4).is_err());
-    assert!(migrate(json!({ "preprocess": { "background": 3 } }), 4).is_err());
-    // A layer without the block is unchanged.
-    assert_eq!(
-        migrate(json!({ "scales": {} }), 4).unwrap(),
-        json!({ "scales": {} })
-    );
-}
-
-#[test]
-fn version_1_micrometres_keep_their_pixels() {
-    let v1 = json!({
-        "optics": { "sensor_pixel_um": 2.2, "magnification": 2.2, "sensor_width_px": 1200 },
-        "scales": { "expected_cell_diameter_um": 15.0, "cell_diameter_px": null }
-    });
-    let v2 = migrate(v1, 1).unwrap();
-    assert_eq!(
-        v2["scales"],
-        json!({ "cell_diameter_px": null, "cell_body_diameter_um": 15.0, "footprint_spread": 1.0 })
-    );
-    let p = layer::params_from_layer(&v2).unwrap();
-    // As version 1 resolved it: 15 µm at 2 µm per pixel.
-    assert_eq!(footprint(&p, 600).px, 7.5);
-    // Nothing to rename: unchanged.
-    let plain = json!({ "scales": { "cell_diameter_px": 16.0 }, "discover": {} });
-    assert_eq!(migrate(plain.clone(), 1).unwrap(), plain);
-    assert_eq!(migrate(json!({}), 1).unwrap(), json!({}));
 }
 
 #[test]
@@ -1454,6 +1242,23 @@ fn resolve_refuses_values_outside_the_schema_ranges() {
         refused(json!({"scales": {"cell_diameter_px": 65.0}})).1,
         "must be at most 64"
     );
+    // An open interval: the engine refuses both ends, so `resolve` does first.
+    assert_eq!(
+        refused(json!({"preprocess": {"fov": {"rel_threshold": 0.0}}})),
+        (
+            "/preprocess/fov/rel_threshold".into(),
+            "must be greater than 0".into()
+        )
+    );
+    assert_eq!(
+        refused(json!({"preprocess": {"fov": {"rel_threshold": 1.0}}})).1,
+        "must be less than 1"
+    );
+    assert!(
+        params_from_layer(&json!({"preprocess": {"fov": {"rel_threshold": 0.001}}}))
+            .map(|p| resolve(&p, ctx).is_ok())
+            .unwrap()
+    );
     assert_eq!(
         refused(json!({"compute": {"visit_workers": 65}})).0,
         "/compute/visit_workers"
@@ -1481,6 +1286,104 @@ fn resolve_refuses_values_outside_the_schema_ranges() {
     let (ptr, msg) = refused(json!({"scales": {"cell_body_diameter_um": 2.0}}));
     assert_eq!(ptr, "/scales/cell_body_diameter_um");
     assert!(msg.contains("it must be 4–64 px"), "{msg}");
+}
+
+/// Every config the engine validates, built from `p`; the first refusal.
+fn engine_refusal(p: &CalaParams) -> Option<String> {
+    let e = super::engine::Engine::build(
+        p,
+        Context {
+            fps: Some(20.0),
+            frame: [600, 600],
+        },
+    )
+    .map_err(|e| format!("{}: {}", e.pointer, e.message))
+    .ok()?;
+    e.preprocess
+        .validate()
+        .map_err(|e| e.to_string())
+        .and_then(|()| e.slow_loop.validate().map_err(|e| e.to_string()))
+        .and_then(|()| e.solver.validate().map_err(|e| e.to_string()))
+        .and_then(|()| e.qc.validate().map_err(|e| e.to_string()))
+        .and_then(|()| {
+            crate::motion::corrector::MotionCorrector::new(600, 600, e.motion.clone())
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+        .err()
+}
+
+/// `p` with the field at `pointer` set to `x`.
+fn with_field(pointer: &str, x: f64) -> Result<CalaParams, super::resolve::ResolveError> {
+    let mut layer = json!(x);
+    for key in pointer
+        .split('/')
+        .skip(1)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
+        layer = json!({ key: layer });
+    }
+    super::layer::params_from_layer(&layer)
+}
+
+/// A schema end the engine does not accept is a schema bug: at each inclusive
+/// bound of every number the engine builds and validates its configs, and
+/// at each exclusive bound `resolve` refuses the value before the engine
+/// runs.
+#[test]
+fn the_schema_bounds_are_the_engines() {
+    let ctx = Context {
+        fps: Some(20.0),
+        frame: [600, 600],
+    };
+    // Fields whose bound is met only through another field or the optics,
+    // which `resolve` states in its own message.
+    let in_px_by_resolve = [
+        "/scales/cell_body_diameter_um",
+        "/scales/psf_sigma_um",
+        "/scales/psf_sigma_px",
+        "/scales/cell_diameter_px",
+        "/scales/footprint_spread",
+        "/motion/max_shift_um",
+        "/motion/nonrigid/max_patch_shift_um",
+        "/discover/ring/inner_um",
+        "/discover/ring/outer_um",
+        "/discover/margin_px",
+        "/optics/sensor_pixel_um",
+        "/optics/magnification",
+        "/optics/binning",
+        "/optics/sensor_width_px",
+    ];
+    let mut failures = Vec::new();
+    for (ptr, f) in leaves() {
+        if in_px_by_resolve.contains(&ptr.as_str()) {
+            continue;
+        }
+        for (key, exclusive) in [
+            ("minimum", false),
+            ("maximum", false),
+            ("exclusiveMinimum", true),
+            ("exclusiveMaximum", true),
+        ] {
+            let Some(x) = f.get(key).and_then(Value::as_f64) else {
+                continue;
+            };
+            let Ok(p) = with_field(&ptr, x) else {
+                continue;
+            };
+            let refused = resolve(&p, ctx).err().map(|e| e.message);
+            if exclusive {
+                if refused.is_none() {
+                    failures.push(format!("{ptr} = {x} ({key}) is not refused by resolve"));
+                }
+            } else if let Some(why) = refused.or_else(|| engine_refusal(&p)) {
+                failures.push(format!("{ptr} = {x} ({key}): {why}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// A slow loop and its visit workers built from the same params share a

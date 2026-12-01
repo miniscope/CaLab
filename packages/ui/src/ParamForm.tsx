@@ -108,15 +108,22 @@ export function formatParam(field: ParamField, value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** The range of a number field as text (`4–64 px`), '' when it has none. */
+/**
+ * The range of a number field as text (`4–64 px`; `> 0 and < 1` when an end is excluded), ''
+ * when it has none.
+ */
 function rangeText(f: ParamField): string {
   const u = unitText(f.unit);
   const suffix = u ? ` ${u}` : '';
-  if (f.minimum !== undefined && f.maximum !== undefined)
-    return `${f.minimum}–${f.maximum}${suffix}`;
-  if (f.minimum !== undefined) return `≥ ${f.minimum}${suffix}`;
-  if (f.maximum !== undefined) return `≤ ${f.maximum}${suffix}`;
-  return '';
+  const lo = f.exclusiveMinimum ?? f.minimum;
+  const hi = f.exclusiveMaximum ?? f.maximum;
+  const excluded = f.exclusiveMinimum !== undefined || f.exclusiveMaximum !== undefined;
+  if (lo !== undefined && hi !== undefined && !excluded) return `${lo}–${hi}${suffix}`;
+  const parts = [
+    lo !== undefined ? `${f.exclusiveMinimum !== undefined ? '>' : '≥'} ${lo}` : '',
+    hi !== undefined ? `${f.exclusiveMaximum !== undefined ? '<' : '≤'} ${hi}` : '',
+  ].filter(Boolean);
+  return parts.length > 0 ? `${parts.join(' and ')}${suffix}` : '';
 }
 
 /**

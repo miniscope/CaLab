@@ -99,8 +99,8 @@ function serializeActivity(
   }
 }
 
-function triggerDownload(buffer: ArrayBuffer, filename: string): void {
-  const blob = new Blob([buffer], { type: 'application/zip' });
+/** Hand `blob` to the browser as a download named `filename`. */
+export function downloadBlob(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -136,5 +136,5 @@ export function downloadResults(): void {
     'results.json': resultsJson,
   });
 
-  triggerDownload(zip, `${base}_cadecon_results.zip`);
+  downloadBlob(`${base}_cadecon_results.zip`, new Blob([zip], { type: 'application/zip' }));
 }

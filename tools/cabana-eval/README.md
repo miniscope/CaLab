@@ -1,0 +1,18 @@
+# cabana-eval: calibration and power of CaBaNA's analyses
+
+Simulated sessions with planted effects, one row per cell, seed and variant, and a paired multi-seed
+report. Modelled on `tools/cala-eval`.
+
+- `crates/cabana/examples/cabana_eval.rs`: simulates a session per seed (`crates/cabana/src/simulate.rs`)
+  and runs the place-cell analysis under each variant on that same session, so variants pair by seed.
+  Arguments and variants are in its doc comment.
+- `run_place.sh OUTDIR`: the runs behind `results/2026-12-01-place-cells.md`. Run it through the
+  machine's heavy-run wrapper; each run uses 4 threads and well under 1 GB.
+- `summarize.py RUN.tsv ...`: false-positive rates on untuned cells, power per planted gain, false
+  discovery proportion, and paired differences against `default`, each a mean over seeds with a 95 % t
+  interval over seeds (cells of one session share the trajectory and the shifts, so they are not
+  independent samples). Standard library only.
+- `test_summarize.py`: `python3 -m unittest discover tools/cabana-eval`.
+
+Results notes go in `results/`, one per question, named by date, stating the primary metric before
+the numbers.

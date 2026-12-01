@@ -129,6 +129,46 @@ describe('ParamForm', () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it('refuses the excluded ends of an open interval and states them in its range', () => {
+    const open: ParamSchema = {
+      type: 'object',
+      properties: {
+        share: {
+          type: 'number',
+          title: 'Share',
+          exclusiveMinimum: 0,
+          exclusiveMaximum: 1,
+          default: 0.15,
+          'x-unit': 'ratio',
+          'x-level': 'advanced',
+        },
+      },
+    };
+    const onChange = vi.fn();
+    const host = mount(() => (
+      <ParamForm
+        schema={open}
+        level="advanced"
+        value={() => 0.15}
+        source={() => 'default'}
+        onChange={onChange}
+        onReset={() => {}}
+      />
+    ));
+    host.querySelector<HTMLButtonElement>('[aria-label="About Share"]')!.click();
+    expect(host.textContent).toContain('Range > 0 and < 1.');
+    const share = input(host, '/share');
+    type(share, '0');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Must be greater than 0.');
+    type(share, '1');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Must be less than 1.');
+    type(share, '0.2');
+    expect(onChange).toHaveBeenLastCalledWith('/share', 0.2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it('keeps text the user is typing when the value changes from elsewhere; a commit then wins', () => {
     const [derived, setDerived] = createSignal<number | null>(null);
     const onChange = vi.fn();

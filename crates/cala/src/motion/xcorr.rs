@@ -33,7 +33,7 @@
 //!
 //! # Sub-pixel refinement
 //!
-//! The integer peak (restricted to `|s| <= max_shift`) is refined with the
+//! The integer peak (restricted to the searched lags) is refined with the
 //! matrix-multiply upsampled DFT of Guizar-Sicairos, Thurman & Fienup (Opt.
 //! Lett. 33, 156, 2008): the correlation is evaluated exactly (it is band
 //! limited, so this is not an interpolation) on a grid of spacing `1 / U`
@@ -64,6 +64,46 @@ pub struct Peak {
     /// Normalised cross-correlation at the peak, in `[-1, 1]` (0 when either
     /// image has no energy).
     pub ncc: f32,
+    /// Upper bound, in `[0, 1]`, on the probability that the largest of the
+    /// searched lags of a correlation surface without a common image is as
+    /// high as this peak: the number of searched lags times the Gaussian tail
+    /// of the peak's height above the surface mean, in standard deviations of
+    /// the surface over all lags. With the reference's autocorrelation given
+    /// ([`Correlator::register_within`]), the deviations are those left after
+    /// the best-fitting multiple of that autocorrelation, centred on the
+    /// peak, is removed, so the peak's own lobe does not count as noise. 1
+    /// when either image has no energy.
+    pub chance: f32,
+}
+
+/// Integer lags searched for the peak, inclusive, per axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Search {
+    /// `(lowest, highest)` row lag.
+    pub y: (isize, isize),
+    /// `(lowest, highest)` column lag.
+    pub x: (isize, isize),
+}
+
+impl Search {
+    /// Every lag with `|dy|, |dx| <= max_shift`.
+    pub fn radius(max_shift: f32) -> Self {
+        let r = max_shift.max(0.0).floor() as isize;
+        Search {
+            y: (-r, r),
+            x: (-r, r),
+        }
+    }
+}
+
+/// `lags * Q(z)`, capped at 1, with the Gaussian tail `Q(z)` bounded from
+/// above by `pdf(z) / z` (Mills' ratio).
+fn chance_of_peak(z: f64, lags: usize) -> f32 {
+    if z.is_nan() || z <= 0.0 {
+        return 1.0;
+    }
+    let tail = (-0.5 * z * z).exp() / (z * (2.0 * PI).sqrt());
+    (lags as f64 * tail).min(1.0) as f32
 }
 
 /// FFT cross-correlation engine for one image size.
@@ -229,6 +269,45 @@ impl Correlator {
         max_shift: f32,
         upsample: u32,
     ) -> Result<Peak, MotionError> {
+        let search = Search::radius(max_shift);
+        self.register_within(reference, e_ref, mov, e_mov, search, None, upsample)
+    }
+
+    /// Circular autocorrelation surface of the image with spectrum `spec`,
+    /// indexed like the correlation surface (lag `(dy, dx)` at
+    /// `dy mod h, dx mod w`).
+    pub fn autocorrelation(
+        &mut self,
+        spec: &[Complex32],
+        out: &mut Vec<f32>,
+    ) -> Result<(), MotionError> {
+        if spec.len() != self.fft.spectrum_len() {
+            return Err(MotionError::SizeMismatch(
+                "spectrum length does not match the correlator".into(),
+            ));
+        }
+        for (c, &t) in self.work.iter_mut().zip(spec) {
+            *c = t * t.conj();
+        }
+        out.resize(self.h * self.w, 0.0);
+        self.fft.inverse(&mut self.work, out.as_mut_slice())
+    }
+
+    /// [`register`](Self::register) over the integer lags of `search`
+    /// (clipped to less than half the image; an empty range searches its
+    /// nearest lag). `lobe` is the reference's
+    /// [`autocorrelation`](Self::autocorrelation), for [`Peak::chance`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_within(
+        &mut self,
+        reference: &[Complex32],
+        e_ref: f64,
+        mov: &[Complex32],
+        e_mov: f64,
+        search: Search,
+        lobe: Option<&[f32]>,
+        upsample: u32,
+    ) -> Result<Peak, MotionError> {
         let n = self.fft.spectrum_len();
         if reference.len() != n || mov.len() != n {
             return Err(MotionError::SizeMismatch(
@@ -241,6 +320,7 @@ impl Correlator {
                 dy: 0.0,
                 dx: 0.0,
                 ncc: 0.0,
+                chance: 1.0,
             });
         }
         for ((c, &t), &f) in self.cross.iter_mut().zip(reference).zip(mov) {
@@ -250,8 +330,13 @@ impl Correlator {
         self.fft.inverse(&mut self.work, &mut self.surface)?;
 
         let (h, w) = (self.h as isize, self.w as isize);
-        let ry = (max_shift.max(0.0).floor() as isize).min(h / 2 - 1).max(0);
-        let rx = (max_shift.max(0.0).floor() as isize).min(w / 2 - 1).max(0);
+        let range = |(lo, hi): (isize, isize), n: isize| {
+            let m = (n / 2 - 1).max(0);
+            let hi = hi.clamp(-m, m);
+            (lo.clamp(-m, m).min(hi), hi)
+        };
+        let (y_lo, y_hi) = range(search.y, h);
+        let (x_lo, x_hi) = range(search.x, w);
         // Correlation divided by the window-overlap envelope, which would
         // otherwise pull the peak towards zero shift by a fraction of the
         // shift that grows as the peak broadens.
@@ -262,8 +347,8 @@ impl Correlator {
             s[y * w as usize + x] / (env_y[y] * env_x[x])
         };
         let mut best = (0isize, 0isize, f32::NEG_INFINITY);
-        for dy in -ry..=ry {
-            for dx in -rx..=rx {
+        for dy in y_lo..=y_hi {
+            for dx in x_lo..=x_hi {
                 let v = at(&self.surface, dy, dx);
                 if v > best.2 {
                     best = (dy, dx, v);
@@ -271,6 +356,47 @@ impl Correlator {
             }
         }
         let (iy, ix, iv) = best;
+        let chance = {
+            let n = self.surface.len() as f64;
+            let (mut s1, mut s2) = (0.0f64, 0.0f64);
+            for &v in &self.surface {
+                s1 += v as f64;
+                s2 += v as f64 * v as f64;
+            }
+            let mean = s1 / n;
+            let mut var = s2 / n - mean * mean;
+            if let Some(a) = lobe.filter(|a| a.len() == self.surface.len()) {
+                // Variance of the surface minus its least-squares multiple of
+                // the autocorrelation centred on the peak.
+                let (wu, hu) = (w as usize, h as usize);
+                let (py, px) = (iy.rem_euclid(h) as usize, ix.rem_euclid(w) as usize);
+                let (mut a1, mut a2, mut sa) = (0.0f64, 0.0f64, 0.0f64);
+                for y in 0..hu {
+                    let srow = &self.surface[((y + py) % hu) * wu..][..wu];
+                    let arow = &a[y * wu..][..wu];
+                    for x in 0..wu {
+                        let (av, sv) = (arow[x] as f64, srow[(x + px) % wu] as f64);
+                        a1 += av;
+                        a2 += av * av;
+                        sa += av * sv;
+                    }
+                }
+                let var_a = a2 / n - (a1 / n) * (a1 / n);
+                let cov = sa / n - (a1 / n) * mean;
+                if var_a > 0.0 {
+                    var -= cov * cov / var_a;
+                }
+            }
+            let sd = var.max(0.0).sqrt();
+            let raw =
+                self.surface[iy.rem_euclid(h) as usize * w as usize + ix.rem_euclid(w) as usize];
+            let lags = ((y_hi - y_lo + 1) * (x_hi - x_lo + 1)) as usize;
+            if sd > 0.0 {
+                chance_of_peak((raw as f64 - mean) / sd, lags)
+            } else {
+                1.0
+            }
+        };
         let norm = (self.h * self.w) as f64;
         let denom = (e_ref * e_mov).sqrt();
         let to_ncc = |v: f64| -> f32 {
@@ -304,6 +430,7 @@ impl Correlator {
                 dy: iy as f32 + fy,
                 dx: ix as f32 + fx,
                 ncc: to_ncc(iv as f64),
+                chance,
             });
         }
 
@@ -312,6 +439,7 @@ impl Correlator {
             dy: dy as f32,
             dx: dx as f32,
             ncc: to_ncc(v),
+            chance,
         })
     }
 

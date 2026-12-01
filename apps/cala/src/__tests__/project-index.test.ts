@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { rebuildIndex, type IndexStream, type RunFile } from '@calab/project';
+import {
+  rebuildIndex,
+  streamTarget,
+  withCurrent,
+  type IndexStream,
+  type RunFile,
+} from '@calab/project';
 import {
   projectSessionId,
   sessionName,
@@ -58,7 +64,7 @@ function run(
   const doc = calaRunFile({
     id,
     project: 'p-1',
-    plan: null,
+    plan: { id: 'plan-1', step: 'a', kind: joint ? 'joint' : 'separate' },
     status: opts.status ?? 'finished',
     stopped: opts.stopped ?? null,
     created,
@@ -114,7 +120,7 @@ describe('session names', () => {
 
 describe('session table status', () => {
   it('is blank for a stream never run', () => {
-    expect(sessionStatus(index(), {}, S1)).toEqual({
+    expect(sessionStatus(index(), [], S1)).toEqual({
       discover: 'none',
       extract: 'none',
       run: null,
@@ -142,7 +148,7 @@ describe('session table status', () => {
         ],
       },
     );
-    const st = sessionStatus(index(good, bad), {}, S1);
+    const st = sessionStatus(index(good, bad), [], S1);
     expect(st).toMatchObject({ run: 'good', discover: 'done', extract: 'done', note: null });
     expect(st.runMode).toBe('separate');
     expect(st.runSessions).toEqual([S1]);
@@ -156,7 +162,7 @@ describe('session table status', () => {
       current: true,
     });
     // With no result, the failed run is what shows, with its note.
-    const st2 = sessionStatus(index(bad), {}, S1);
+    const st2 = sessionStatus(index(bad), [], S1);
     expect(st2).toMatchObject({ discover: 'done', extract: 'cancelled', run: 'bad' });
     expect(st2.note).toBe('failed: Extract was cancelled.');
   });
@@ -167,7 +173,7 @@ describe('session table status', () => {
       stopped: 'Discover stopped with an error.',
       stages: [{ stage: 'discover', outcome: 'error' }],
     });
-    expect(sessionStatus(index(stopped), {}, S1)).toMatchObject({
+    expect(sessionStatus(index(stopped), [], S1)).toMatchObject({
       discover: 'error',
       extract: 'none',
       note: 'stopped: Discover stopped with an error.',
@@ -179,13 +185,13 @@ describe('session table status', () => {
         { stage: 'extract', outcome: 'odd' },
       ],
     });
-    expect(sessionStatus(index(open), {}, S1)).toMatchObject({
+    expect(sessionStatus(index(open), [], S1)).toMatchObject({
       discover: 'running',
       extract: 'none',
       note: 'not finished',
     });
     const skipped = run('skip', '2026-11-12T00:00:00Z', [{ stream: S1, status: 'skipped' }]);
-    expect(sessionStatus(index(skipped), {}, S1).note).toBe('skipped');
+    expect(sessionStatus(index(skipped), [], S1).note).toBe('skipped');
   });
 
   it("a hand-set current result picks an older run, with its run's streams and boundary", () => {
@@ -204,8 +210,8 @@ describe('session table status', () => {
     const later = run('s', '2026-11-14T00:00:00Z', [{ stream: S2 }]);
     const idx = index(joint, later);
     // The newest is current by default.
-    expect(sessionStatus(idx, {}, S2)).toMatchObject({ run: 's', boundary: null });
-    const st = sessionStatus(idx, { cala: { [S2]: 'j' } }, S2);
+    expect(sessionStatus(idx, [], S2)).toMatchObject({ run: 's', boundary: null });
+    const st = sessionStatus(idx, withCurrent([], 'cala', streamTarget(S2), 'j'), S2);
     expect(st.run).toBe('j');
     expect(st.runMode).toBe('joint');
     expect(st.runSessions).toEqual([S1, S2]);
@@ -219,7 +225,7 @@ describe('session table status', () => {
   it('finds the runs of a renamed stream under its previous ref', () => {
     const old = run('old', '2026-11-12T00:00:00Z', [{ stream: 'renamed/x' }]);
     const idx = rebuildIndex([old], [stream(S1, ['renamed/x'])], NOW);
-    expect(sessionStatus(idx, {}, S1)).toMatchObject({ run: 'old', extract: 'done' });
+    expect(sessionStatus(idx, [], S1)).toMatchObject({ run: 'old', extract: 'done' });
   });
 });
 
@@ -227,7 +233,7 @@ describe('shared cell ids', () => {
   it('groups streams whose current results share an id space', () => {
     const joint = run('j', '2026-11-12T00:00:00Z', [{ stream: S1 }, { stream: S2 }]);
     const own = run('s', '2026-11-13T00:00:00Z', [{ stream: S3 }]);
-    const g = sharedIdGroups(index(joint, own), {});
+    const g = sharedIdGroups(index(joint, own), []);
     expect(g.get(S1)).toEqual({ space: 'cala:j', label: 'A', sessions: [S1, S2], colour: 0 });
     expect(g.get(S2)).toEqual(g.get(S1));
     expect(g.get(S3)).toEqual({ space: 'cala:s', label: '', sessions: [S3], colour: -1 });

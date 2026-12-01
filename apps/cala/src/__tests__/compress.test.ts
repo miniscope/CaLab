@@ -31,7 +31,8 @@ import {
   tilesOf,
   type CompressRunnerDeps,
 } from '../lib/compress-runner.ts';
-import { compressReadout, createCompressStore } from '../lib/compress-store.ts';
+import { createCompressStore } from '../lib/compress-store.ts';
+import { compressRow } from '../lib/compute-summary.ts';
 import { cutTile } from '../lib/factor-check.ts';
 import { rebuildFrames } from '../lib/factor-frames.ts';
 import {
@@ -238,7 +239,7 @@ describe('CompressRunner', () => {
     expect(last.status).toMatchObject({ windows: 3, frames: 120, pending: 0, final: true });
     const size = [...store.files.values()].reduce((s, f) => s + f.length, 0);
     expect(last.status.factorBytes).toBe(size);
-    expect(compressReadout(last.status)).toMatch(/^Compression: 3 windows · rank \d/);
+    expect(compressRow(last.status).figures[0]).toEqual({ value: '3', unit: 'windows' });
 
     const frames = [50, 50, 20];
     const starts = [0, 50, 100];
@@ -751,9 +752,7 @@ describe('back-fill from the factors', () => {
     });
     expect(cells.history().span(5)).toEqual({ first: 0, end: 50 });
     store.onMessage({ type: 'backfilled', session: 3, version: 4, frames: 100, msPerFrame: 2.5 });
-    expect(compressReadout(store.status(), store.backfill())).toMatch(
-      /traces back-filled \(100 frames, 2\.5 ms\/frame\)$/,
-    );
+    expect(store.backfill()).toEqual({ version: 4, frames: 100, msPerFrame: 2.5 });
   });
 });
 

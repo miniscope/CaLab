@@ -11,6 +11,7 @@ import {
 import { FeedbackMenu, CommunityAuthMenu } from '@calab/community-ui';
 import { TutorialLauncher } from './TutorialLauncher.tsx';
 import { formatDuration } from '@calab/core';
+import { opened, projectSource } from '../../lib/project-store.ts';
 
 export interface CaDeconHeaderProps {
   sidebarOpen?: boolean;
@@ -33,6 +34,17 @@ export function CaDeconHeader(props: CaDeconHeaderProps): JSX.Element {
           <>
             <Show when={rawFile()}>
               {(file) => <span class="compact-header__file">{file().name}</span>}
+            </Show>
+            <Show when={projectSource()}>
+              {(src) => (
+                <span
+                  class="compact-header__file"
+                  data-testid="project-source"
+                  title={`cala run ${src().source.calaRun}, ${src().source.array}; cell ids from ${src().source.idSpace}`}
+                >
+                  {opened()?.project.project.name} &middot; {src().source.ref}
+                </span>
+              )}
             </Show>
             <Show when={effectiveShape()}>
               {(shape) => (

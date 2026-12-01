@@ -341,6 +341,10 @@ export interface Motion {
    */
   max_shift_um: number;
   /**
+   * A frame's shift is taken from its correlation peak only when noise alone would produce a peak that high with at most this probability per frame. Otherwise the frame has nothing to register against and keeps the previous frame's shift. 1 accepts every peak.
+   */
+  false_peak_chance: number;
+  /**
    * Time constant of the registration template's running average (the tissue's memory, so it follows the frame rate). 0 keeps the warm-up template.
    * Unit: s.
    */

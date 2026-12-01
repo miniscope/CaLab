@@ -15,11 +15,10 @@
 //! non-rigid refinement and
 //! `--motion rigid` turns it off over a params file. A params file is
 //! a partial params object (any subset of keys, at any depth, with an
-//! optional `params_version`); a key that is not a params field is an
+//! optional `params_version`, this build's only); a key that is not a params field is an
 //! error, since an ignored key in an eval arm is a wrong measurement.
 
 use calab_cala::params::loose::{frames_to_seconds, set_diameter_fixed_ring};
-use calab_cala::params::migrate::migrate;
 use calab_cala::params::{preset_optics, preset_psf_sigma_um, CalaParams, PARAMS_VERSION};
 use serde_json::{json, Value};
 
@@ -81,6 +80,7 @@ pub const PARAM_FLAGS: &[(&str, &[&str])] = &[
     ("--ff-first", &["/flat_field/first_map_s"]),
     ("--ff-refine", &["/flat_field/refine_every_s"]),
     ("--motion", &["/motion/nonrigid/enabled"]),
+    ("--false-peak-chance", &["/motion/false_peak_chance"]),
     ("--lookback", &["/lookback/enabled", "/lookback/rate"]),
     ("--lookback-frames", &["/lookback/horizon_s"]),
     ("--seed-from", &["/seed/from"]),
@@ -143,19 +143,18 @@ pub fn eval_params(args: &[String], fps: f64) -> CalaParams {
     serde_json::from_value(v).unwrap_or_else(|e| panic!("params after the flags: {e}"))
 }
 
-/// A params file's object, migrated to [`PARAMS_VERSION`].
+/// A params file's object at [`PARAMS_VERSION`]; a file of another
+/// `params_version` is refused (params are never migrated).
 fn file_params(file: Value, path: &str) -> Value {
     let Value::Object(mut m) = file else {
         panic!("--params {path}: not a JSON object");
     };
-    let from = match m.remove("params_version") {
-        None => PARAMS_VERSION,
-        Some(n) => n
-            .as_u64()
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or_else(|| panic!("--params {path}: params_version {n} is not a version")),
-    };
-    migrate(Value::Object(m), from).unwrap_or_else(|e| panic!("--params {path}: {e}"))
+    if let Some(n) = m.remove("params_version") {
+        if n.as_u64() != Some(u64::from(PARAMS_VERSION)) {
+            panic!("--params {path}: params_version {n}; this build reads {PARAMS_VERSION} only");
+        }
+    }
+    Value::Object(m)
 }
 
 /// Merge `layer` into `base` key by key: objects merge, everything else
@@ -297,6 +296,7 @@ fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str)
         "--margin-px" => set(v, "/discover/margin_px", int_value(flag, raw)),
         "--slow-seed" => set(v, "/discover/seed", int_value(flag, raw)),
         "--accept-z" => set(v, "/discover/accept_z", f32_value(flag, raw)),
+        "--false-peak-chance" => set(v, "/motion/false_peak_chance", f64_value(flag, raw)),
         "--support-alpha" => set(v, "/discover/support_alpha", f32_value(flag, raw)),
         "--refine-gate" => set(v, "/discover/refine/gate", choice(flag, raw, rule)),
         "--refine-z" => set(v, "/discover/refine/z", f32_value(flag, raw)),
@@ -503,7 +503,9 @@ mod tests {
         let f = dir.join("p.json");
         std::fs::write(
             &f,
-            r#"{"params_version": 1, "discover": {"accept_z": 6, "cluster": {"update": "off"}}}"#,
+            format!(
+                r#"{{"params_version": {PARAMS_VERSION}, "discover": {{"accept_z": 6, "cluster": {{"update": "off"}}}}}}"#
+            ),
         )
         .unwrap();
         let p = eval_params(&args(&format!("q --params {}", f.display())), 20.0);

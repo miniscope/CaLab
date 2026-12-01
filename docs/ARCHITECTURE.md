@@ -39,7 +39,8 @@ file.
 │   ├── cadecon/                   # CaDecon: automated InDeCa deconvolution
 │   │   └── src/                   # same shape; lib/ has algorithm-, iteration-,
 │   │                              # subset-, viz-store, iteration-manager,
-│   │                              # cadecon-pool, bridge-effects; workers/
+│   │                              # cadecon-pool, bridge-effects, project-*
+│   │                              # (animal project read and write); workers/
 │   │                              # has cadecon-worker.ts + cadecon-types.ts
 │   ├── cabana/                    # CaBaNA: coming-soon placeholder (no solver)
 │   ├── cala/                      # Cala: streaming raw 1-photon video to footprints and
@@ -65,6 +66,11 @@ file.
 │   │                              # trace (fast loop), compress, qc, ...
 │   ├── examples/                  # eval binaries (qc_eval, discover_eval, ...)
 │   └── pkg/                       # wasm-pack output (build-only, gitignored)
+├── crates/cabana/                 # Rust core of CaBaNA (wasm-bindgen; PyO3 stub):
+│   │                              # null plans, p-values, params schema
+│   └── pkg/                       # wasm-pack output (build-only, gitignored)
+├── crates/numerics/               # rlib shared by cala and cabana: linear algebra,
+│                                  # counter-based RNG (Philox), quantiles
 ├── python/                        # `calab` package (maturin), tests, docs: a bridge
 │   │                              # between Python and the browser apps, not an
 │   │                              # algorithm home
@@ -151,7 +157,7 @@ graph TD
 | `@calab/community-ui` | community, compute, core, tutorials, ui                                | `solid-js`, `uplot`                        |
 | `@calab/vite-config`  | none (uses the root `vite`/`vitest`/plugin devDependencies)            | none                                       |
 | `apps/catune`         | community, community-ui, compute, compute-gpu, core, io, tutorials, ui | `uplot`, `@dschz/solid-uplot`, `valibot`   |
-| `apps/cadecon`        | community, community-ui, compute, core, io, tutorials, ui              | `uplot`, `@dschz/solid-uplot`              |
+| `apps/cadecon`        | community, community-ui, compute, core, io, project, tutorials, ui     | `uplot`, `@dschz/solid-uplot`              |
 | `apps/cala`           | community, community-ui, compute, io, tutorials, ui                    | `uplot`, `@dschz/solid-uplot`              |
 | `apps/cabana`         | community, community-ui, compute, core, io, tutorials, ui              | none                                       |
 | `apps/admin`          | community, community-ui, io, ui                                        | none                                       |

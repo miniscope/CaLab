@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stepNumbers, stepViews, type StepInput } from '../lib/step-view.ts';
-import { formatDuration } from '../lib/work-display.ts';
+import { stepPercent, stepViews, type StepInput } from '../lib/step-view.ts';
 
 const base: StepInput = {
   live: false,
@@ -81,7 +80,8 @@ describe('stepViews', () => {
     })[1];
     expect(settle.fraction).toBeCloseTo(0.6, 10);
     expect(settle.secondsLeft).toBeCloseTo(2, 10);
-    expect(stepNumbers(settle, formatDuration)).toBe('60 % · 200 frames/s · 2 s left');
+    expect(settle.fps).toBe(200);
+    expect(stepPercent(settle)).toBe('60 %');
   });
 
   it('a live stream has no end: no fraction, no time left', () => {
@@ -94,7 +94,8 @@ describe('stepViews', () => {
     })[0];
     expect(d.fraction).toBeNull();
     expect(d.secondsLeft).toBeNull();
-    expect(stepNumbers(d, formatDuration)).toBe('30 frames/s');
+    expect(d.fps).toBe(30);
+    expect(stepPercent(d)).toBe('');
   });
 });
 

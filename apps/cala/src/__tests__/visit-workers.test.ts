@@ -23,13 +23,15 @@ import { paramsHandle } from '../lib/params-handle.ts';
 beforeAll(initTestWasm);
 
 describe('visitWorkerCount', () => {
-  it('leaves the reserved threads free and caps the count', () => {
-    expect(visitWorkerCount(undefined)).toBe(0);
-    expect(visitWorkerCount(4)).toBe(0);
+  it('leaves the reserved threads free, caps the count and never goes below one', () => {
+    expect(visitWorkerCount(undefined)).toBe(1);
+    expect(visitWorkerCount(2)).toBe(1);
+    expect(visitWorkerCount(4)).toBe(1);
     expect(visitWorkerCount(RESERVED_THREADS + 1)).toBe(1);
+    expect(visitWorkerCount(RESERVED_THREADS + 2)).toBe(2);
     expect(visitWorkerCount(8)).toBe(3);
     expect(visitWorkerCount(64)).toBe(4);
-    expect(visitWorkerCount(Number.NaN)).toBe(0);
+    expect(visitWorkerCount(Number.NaN)).toBe(1);
   });
 });
 

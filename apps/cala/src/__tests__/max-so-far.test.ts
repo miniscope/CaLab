@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MaxSoFar } from '../lib/max-so-far.ts';
+import { MOTION_FLAGGED, MOTION_HELD } from '../lib/motion-flags.ts';
 import type { PreviewImage } from '../lib/preview.ts';
 
 const img = (...v: number[]): PreviewImage => ({
@@ -23,6 +24,18 @@ describe('MaxSoFar', () => {
     for (const p of [img(0, 0), img(10, 0), img(10, 8), img(0, 0), img(0, 0)]) m.add(p);
     expect(Array.from(m.image()!.data)).toEqual([10, 4]);
     expect(m.count).toBe(4);
+  });
+
+  it('folds in held frames and skips frames motion correction flagged', () => {
+    const m = new MaxSoFar();
+    // A recording with nothing to register holds every frame: its previews still build the image.
+    for (const p of [img(1), img(3), img(3)]) m.add(p, MOTION_HELD);
+    expect(Array.from(m.image()!.data)).toEqual([3]);
+    // A flagged frame (here also held, as a blank frame is) never reaches the max.
+    m.add(img(50), MOTION_HELD | MOTION_FLAGGED);
+    m.add(img(50), MOTION_FLAGGED);
+    expect(Array.from(m.image()!.data)).toEqual([3]);
+    expect(m.count).toBe(2);
   });
 
   it('skips pixels without data and never lets them lower the max', () => {

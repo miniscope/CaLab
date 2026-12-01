@@ -80,6 +80,7 @@ import { subsetRectangles, selectedSubsetIdx } from '../../lib/subset-store.ts';
 import { dataIndex, nonFiniteSkipMessage } from '@calab/io';
 import { reconvolveAR2 } from '../../lib/reconvolve.ts';
 import { CellSelector } from './CellSelector.tsx';
+import { projectSource } from '../../lib/project-store.ts';
 import '../../styles/trace-inspector.css';
 
 const DECONV_GAP_FRAC = 0.05;
@@ -555,6 +556,7 @@ export function TraceInspector(): JSX.Element {
           selectedIndex={effectiveCellIndex}
           onSelect={setInspectedCellIndex}
           flaggedIndices={rectifiedCells}
+          cellIds={() => projectSource()?.source.ids ?? null}
           highlightedIndices={() => highlightedCells() ?? selectedSubsetCells()}
         />
         <TraceLegend items={legendItems()} />

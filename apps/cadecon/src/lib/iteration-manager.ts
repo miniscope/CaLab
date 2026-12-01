@@ -71,6 +71,7 @@ import {
 import { subsetRectangles, type SubsetRectangle } from './subset-store.ts';
 import { dataIndex, isNonFiniteCell } from '@calab/io';
 import { median } from './math-utils.ts';
+import { markRunStopped, snapshotRunStart } from './cadecon-app.ts';
 
 // Per-trace and per-kernel FISTA solver parameters are configurable via
 // algorithm-store (traceFistaMaxIters/Tol, kernelFistaMaxIters/Tol,
@@ -578,6 +579,7 @@ export async function startRun(): Promise<void> {
 
   setRunError(null);
   setFailedJobs(0);
+  snapshotRunStart(data);
   const runPool = createCaDeconWorkerPool(undefined, {
     onFatal(message) {
       console.error('[CaDecon] solver workers failed:', message);
@@ -1182,6 +1184,7 @@ export function resumeRun(): void {
  * The run then ends as 'complete' with the results gathered so far.
  */
 export function stopRun(): void {
+  markRunStopped();
   setRunState('stopping');
   setRunPhase('idle');
   pool?.cancelAll();

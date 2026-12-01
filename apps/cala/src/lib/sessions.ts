@@ -124,6 +124,31 @@ export function mergeKinds(kinds: SeriesKind[]): SeriesKind {
   };
 }
 
+/** Whether a kind is a behaviour camera: its metadata says so, else its names do. */
+export function isCameraKind(k: SeriesKind): boolean {
+  return (
+    k.role?.role === 'camera' ||
+    (k.role === null && k.series.some((s) => roleFromName(s) === 'camera'))
+  );
+}
+
+/**
+ * The behaviour cameras among `kinds`, one candidate per series, leaving out the series of
+ * `taken` (the Miniscope sessions opened). cala registers them as `behavior-camera` streams of
+ * their sessions and never runs them.
+ */
+export function cameraSessions(
+  entries: FolderEntry[],
+  kinds: readonly SeriesKind[],
+  taken: readonly SessionCandidate[],
+): SessionCandidate[] {
+  const used = new Set(taken.map((t) => t.series.key));
+  return kinds
+    .filter(isCameraKind)
+    .flatMap((k) => sessionsForKind(entries, k))
+    .filter((c) => !used.has(c.series.key));
+}
+
 /**
  * Same narrowing idea as `chooseSeries`, at kind level:
  *  1. One kind: chosen.
@@ -154,10 +179,7 @@ export function chooseKind(kinds: SeriesKind[]): {
       return { chosen, candidates: [chosen] };
     }
   }
-  const isCamera = (k: SeriesKind) =>
-    k.role?.role === 'camera' ||
-    (k.role === null && k.series.some((s) => roleFromName(s) === 'camera'));
-  if (cands.length > 1) narrow((k) => !isCamera(k));
+  if (cands.length > 1) narrow((k) => !isCameraKind(k));
   if (cands.length > 1) {
     narrow((k) => ['', 'mscam'].includes(prefixOf(k).toLowerCase()));
   }

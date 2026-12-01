@@ -157,7 +157,7 @@ one came meanwhile.
 - One replay runs at a time: no Discover restart while Extract runs.
 - **Look-back and the Final settle** are on by default for recordings (the
   "Look-back refinement" checkbox and the "Final settle" level, Thorough, in
-  the Run panel; `?lookback=0` turns look-back off). They need a recording on
+  the Run tab; `?lookback=0` turns look-back off). They need a recording on
   disk (one session, or a Joint run of several).
   Where they cannot run (a live stream) the panel says why, and
   the footprints get no refinement after Discover.
@@ -180,24 +180,28 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   as before). Extract follows on the factors themselves: each window is
   solved from them without rebuilding a frame (the factor extractor), on
   several helper workers at once; a window where a pixel without data lies
-  under a cell is solved on rebuilt frames instead. The export (format
-  version 7) keeps the live traces (`traces_live`) beside Extract's when they
+  under a cell is solved on rebuilt frames instead. The export keeps the live traces (`traces_live`) beside Extract's when they
   are for the same cells; otherwise it leaves them out and says so in
   `meta_json.notes`. If the
   factors cannot be read (a compression error, a failed OPFS write, a gap, or
   no progress from the compressor for 120 s), the stream ends at Discover's
   library.
-- **`?factors=0` runs a stream on Discover only**, as before this default:
+- **`?factors=0` runs a stream on Discover only**:
   no compression, no settle, no Extract (save the stream and load it as a
   recording to Extract it). `?compress&review` also turns the default off
   (the history review reads plain tiles only).
-- **A recording with `?factors=file` (experimental).** Discover also
-  compresses its frames. At its last frame the Final settle reads frames
+- **A recording settles and extracts on factors compressed on the GPU** by
+  default (WebGPU; `src/lib/factor-run.ts`): its Final settle and Extract read
+  the factors when they are complete, and the run re-reads the file, saying
+  why, when the GPU route cannot start or gives up. `?factors=0` turns this
+  off.
+- **A recording with `?factors=file` (experimental).** Discover compresses
+  its frames on the CPU instead. At its last frame the Final settle reads frames
   rebuilt from the factors if the compressor is at most as many windows
   behind as it has workers after Discover's end (one on a machine without
   helpers: the last window only), and waits for those; otherwise it re-reads
   the file as without the switch. Extract reads the factors if they cover every frame
-  when it starts, else it replays the file. It never waits. The Run panel and
+  when it starts, else it replays the file. It never waits. The Run tab and
   the export say which source each stage read and why.
 - **The window settle engine (the default; internal param).** A Final
   settle on factors (a live stream's, or a recording's with `?factors=file`)
@@ -265,7 +269,7 @@ counts:
   counters).
 - **Extract:** frames and cells.
 
-The export's `meta_json.stages` holds the same records (format version 3). Exports from before Refine was removed may also hold `refine` runs with footprint-change fields (`footprints_refined`, `median_footprint_change`, `change_p90`, `refined_share`, `series`); readers ignore those fields.
+The export's `meta_json.stages` holds the same records. A reader shows a `refine` stage run as "Refine (removed stage)" and ignores its footprint-change fields (`footprints_refined`, `median_footprint_change`, `change_p90`, `refined_share`, `series`).
 
 ## Correlation vs distance
 
@@ -308,8 +312,8 @@ compose with the sessions. It is the kind of a plan step, chosen in the project 
   the source mask follows the session warp). See `lib/lookback-reader.ts`.
 - **Separate** opens one session at a time and runs Discover (with look-back
   and the Final settle) and Extract on it before the next.
-- **Apply** is not built. It needs a starting library from a file (the
-  `LibrarySource` `file` variant below); `LibraryMode` has the slot.
+- **Apply** traces the cells of a past run unchanged (see "Seeded runs and Apply" below); a plan step of kind `apply` runs as a Separate step
+  with `seed.apply` on.
 - Every run is the run of a plan step and is automatic. After Discover (and its
   Final settle) it runs Extract, then writes the results into its run folder
   ([projects.md](projects.md)); a Discover-only run (Extract after Discover
@@ -510,9 +514,3 @@ rounding plus that tail summed over every cell that could share a pass (`seed::c
 - **Merge-only and split-only runs** have no UI. The engine's `EditScope` stays
   general (`refine-prune`, `refine-merge`; `qc_eval --later-passes`), and
   `SlowLoop.setEditScope` accepts every name (the Final settle uses `refine`).
-- **Starting library from a file** (a past session) is deferred until
-  cross-session alignment exists. For 1p miniscope data this is mainly lateral
-  registration; z-drift is not an issue. The hook is `LibrarySource` in
-  `src/lib/run-stages.ts`, where a `file` variant would go. A run would then
-  start the fast loop with that library (`CellsSettings.library`) and seed
-  the slow loop with it. There is no UI.

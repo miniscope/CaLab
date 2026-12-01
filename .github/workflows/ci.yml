@@ -55,14 +55,20 @@ jobs:
           workspaces: |
             crates/solver -> target
             crates/cala -> target
+            crates/cabana -> target
+            crates/numerics -> target
 
       - name: Install wasm-pack
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: wasm-pack@0.13.1
 
       - name: Build WASM
         run: npm run build:wasm
+
+      # The WASM build must reproduce the native reference bit for bit.
+      - name: Native-vs-WASM parity
+        run: npm run test:wasm-parity
 
       # tsbuildinfo and the packages' emitted dist/ must be cached together:
       # a restored tsbuildinfo without its dist/ makes `tsc -b` report TS6305
@@ -172,9 +178,11 @@ jobs:
           workspaces: |
             crates/solver -> target
             crates/cala -> target
+            crates/cabana -> target
+            crates/numerics -> target
 
       - name: Install wasm-pack
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: wasm-pack@0.13.1
 
@@ -234,6 +242,8 @@ jobs:
           workspaces: |
             crates/solver -> target
             crates/cala -> target
+            crates/cabana -> target
+            crates/numerics -> target
 
       - name: Format check
         run: cargo fmt --all --check
@@ -281,6 +291,36 @@ jobs:
       - name: Cala - diagnostic capture tests
         working-directory: crates/cala
         run: cargo test --no-default-features --features diagnostics --lib discover::diagnostics
+
+      # crates/cabana (behavioural and neural analysis) and crates/numerics
+      # (shared linear algebra, counter-based RNG, quantiles): the same checks.
+      - name: Cabana - format check
+        working-directory: crates/cabana
+        run: cargo fmt --all --check
+
+      - name: Cabana - clippy (jsbindings)
+        working-directory: crates/cabana
+        run: cargo clippy --all-targets --no-default-features --features jsbindings -- -D warnings
+
+      - name: Cabana - clippy (pybindings)
+        working-directory: crates/cabana
+        run: cargo clippy --all-targets --no-default-features --features pybindings -- -D warnings
+
+      - name: Cabana - tests
+        working-directory: crates/cabana
+        run: cargo test --no-default-features --features jsbindings
+
+      - name: Numerics - format check
+        working-directory: crates/numerics
+        run: cargo fmt --all --check
+
+      - name: Numerics - clippy
+        working-directory: crates/numerics
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Numerics - tests
+        working-directory: crates/numerics
+        run: cargo test
 
   python:
     runs-on: ubuntu-latest

@@ -13,6 +13,8 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import type { JSX } from 'solid-js';
 import { SegmentedControl } from '@calab/ui';
 import {
+  formatClock,
+  formatElapsed,
   HISTORY_GUTTER_PX,
   HistoryPlot,
   placeAxisLabels,
@@ -109,7 +111,6 @@ interface Snapshot {
   grid: number[];
   labels: AxisLabel[];
   workers: number;
-  frame: string;
 }
 
 export function TimeStrip(props: TimeStripProps): JSX.Element {
@@ -309,7 +310,6 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
     const floorFps = s().floor().fps;
     const live = props.live === true;
     const status = s().status();
-    const processed = s().processed();
     last = {
       span: { t0: a0, t1: a1 },
       end: props.ui.axisEnd(),
@@ -331,7 +331,6 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
       grid: ticks.map((tk) => xOfT(tk.t)),
       labels,
       workers: workerCount,
-      frame: live ? 'live window' : `frame ${n0(processed)} of ${n0(total())}`,
     };
     return last;
   };
@@ -402,6 +401,14 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
   };
   const yS = (v: number) => GEO.sBot - (GEO.sBot - GEO.sTop) * speedPos(v);
   const compact = () => snap().width < 420;
+  /** The pinned time: elapsed, clock time if known, frame ("2:10 · 14:03:07 · frame 3,900"). */
+  const inspectedText = () => {
+    const t = win().inspected();
+    if (t === null || t === undefined) return null;
+    const clock = run().clockAt(t);
+    const span = props.ui.span();
+    return `${formatElapsed(t, span.t1 - span.t0)}${clock !== null ? ` · ${formatClock(clock)}` : ''} · frame ${n0(t * run().fps())}`;
+  };
   const N = () => snap().workers;
   const keys = createMemo(() => groupKeys('convergence', run().live()));
   const disc = () => snap().layout.discover;
@@ -415,8 +422,25 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
       data-testid="time-strip"
     >
       <div class="cala-tstrip__head">
-        <h3 class="cala-tstrip__title">{props.live ? 'Over the stream' : 'Over the recording'}</h3>
-        <span class="cala-tstrip__aside num">{idle() ? '–' : snap().frame}</span>
+        <h3 class="cala-tstrip__title cala-run__heading">
+          {props.live ? 'Over the stream' : 'Over the recording'}
+        </h3>
+        <Show
+          when={inspectedText()}
+          fallback={<span class="cala-tstrip__aside">click a plot to inspect a time</span>}
+        >
+          {(text) => (
+            <button
+              type="button"
+              class="cala-inspected"
+              data-testid="inspected-time"
+              title="The inspected time (click a plot to pin one; Esc or this button returns to now)"
+              onClick={() => win().clearInspected()}
+            >
+              ◉ {text()} <span aria-hidden="true">✕</span>
+            </button>
+          )}
+        </Show>
       </div>
       <div class="cala-tstrip__window">
         <SegmentedControl

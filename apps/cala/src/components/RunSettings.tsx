@@ -742,6 +742,8 @@ export function SettingsSummary(
     live?: boolean;
     /** Back to the setup page with these settings, to change them and run again. */
     onChangeSettings?: () => void;
+    /** Start opened (the chips line still folds it). */
+    open?: boolean;
   },
 ): JSX.Element {
   const s = () => props.pipeline;
@@ -771,6 +773,7 @@ export function SettingsSummary(
       class="cala-run__section cala-run__summary"
       aria-label="Settings used"
       data-testid="run-settings"
+      open={props.open}
     >
       <summary class="cala-run__summary-line" data-testid="settings-summary">
         <span class="cala-run__summary-name">Settings used</span>
@@ -790,7 +793,7 @@ export function SettingsSummary(
         </Show>
         <For each={asked().filter((a) => !a.own)}>
           {(c) => (
-            <span title={c.source}>
+            <span class="cala-run__summary-param" title={c.source}>
               <Badge tone="neutral" testid="settings-chip-param">
                 {c.title} {c.value}
               </Badge>

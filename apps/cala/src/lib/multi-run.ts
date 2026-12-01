@@ -21,7 +21,8 @@ import type { ProbeThumb } from './probe-thumb.ts';
 import type { QcSnapshot } from './qc.ts';
 import type { QcBasis } from './qc-view.ts';
 import { fileText, RUN_FILE, type RunFile, type RunPlanRef } from '@calab/project';
-import { calaRunFile, CALA_EXPORT_FILE, type RunFileSession } from './run-file.ts';
+import { calaRunFile, type RunFileSession } from './run-file.ts';
+import { CALA_EXPORT_FILE } from './cala-app.ts';
 import { effectiveFps } from './run-params.ts';
 import type { StageActivity, StageName, StageRun } from './run-stages.ts';
 import {
@@ -31,7 +32,8 @@ import {
   type RunKind,
   type LiveResultState,
 } from './session-run.ts';
-import { exportSessionBlock, type ResultsSink, type SessionRecord } from './session-export.ts';
+import type { ResultsSink } from '@calab/project';
+import { exportSessionBlock, type SessionRecord } from './session-export.ts';
 import type { SessionCandidate } from './sessions.ts';
 import { errMsg } from './errors.ts';
 

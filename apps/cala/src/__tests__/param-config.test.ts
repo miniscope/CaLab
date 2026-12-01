@@ -26,7 +26,6 @@ import {
   umPerPx,
   umToPx,
 } from '../lib/param-layers.ts';
-import { migrateParams } from '../params/migrate.ts';
 import {
   SCOPE_PRESETS,
   assumedPreset,
@@ -34,8 +33,7 @@ import {
   readPreset,
   scopePreset,
 } from '../params/presets.ts';
-import { schemaDefaults } from '../params/schema.ts';
-import { migrateParams as wasmMigrateParams } from '../lib/cala-wasm.ts';
+import { CALA_PARAMS_VERSION, schemaDefaults } from '../params/schema.ts';
 import { ParamsRefusedError, resolveRunParams } from '../lib/params-handle.ts';
 import { runParams, runParamsLayer, type ParamsLayer } from '../lib/run-params.ts';
 import { extractAfterDiscover, setExtractAfterDiscover } from '../lib/run-stages.ts';
@@ -73,7 +71,7 @@ describe('readConfig', () => {
   it('reads a calab-config with comments; missing keys keep their defaults', () => {
     const c = loaded(`{
       // a partial config
-      "format": "calab-config", "version": 1, "app": "cala", "params_version": 1,
+      "format": "calab-config", "version": 2, "app": "cala", "params_version": ${CALA_PARAMS_VERSION},
       "note": "V4 https://example.org",
       "params": { "scales": { "cell_diameter_px": 16 } }
     }`);
@@ -98,15 +96,14 @@ describe('readConfig', () => {
     expect(c.ignored).toEqual({ discover: { acept_z: 4 }, nope: { x: 1 } });
   });
 
-  it('loads files that set removed fields (config, run file, version 1), listing them as ignored', () => {
+  it('loads files that set removed fields (config, run file), listing them as ignored', () => {
     const removed = {
       scales: { adapt: 'off' },
       discover: { cluster: { admit: 'cluster', carry: false, iters: 1, max: 4 } },
     };
     const files = [
-      { format: 'calab-config', params_version: 2, params: removed },
-      { format: 'calab-run', config: { params_version: 2, requested: removed } },
-      { format: 'calab-config', params_version: 1, params: removed },
+      { format: 'calab-config', params_version: CALA_PARAMS_VERSION, params: removed },
+      { format: 'calab-run', config: { params_version: CALA_PARAMS_VERSION, requested: removed } },
     ];
     for (const f of files) {
       const c = loaded(JSON.stringify(f));
@@ -138,6 +135,29 @@ describe('readConfig', () => {
     ]);
   });
 
+  it('refuses a field-of-view threshold of 0 or 1 in a config file, before any run starts', () => {
+    for (const [value, message] of [
+      [0, 'must be greater than 0'],
+      [1, 'must be less than 1'],
+    ] as const) {
+      const r = readConfig(
+        JSON.stringify({ params: { preprocess: { fov: { rel_threshold: value } } } }),
+        'fov.json',
+      );
+      expect(isRefusal(r)).toBe(true);
+      if (!isRefusal(r)) return;
+      expect(r.errors).toEqual([{ pointer: '/preprocess/fov/rel_threshold', message }]);
+    }
+    expect(
+      isRefusal(
+        readConfig(
+          JSON.stringify({ params: { preprocess: { fov: { rel_threshold: 0.01 } } } }),
+          'fov.json',
+        ),
+      ),
+    ).toBe(false);
+  });
+
   it('refuses other formats, other apps, newer versions and files with no settings', () => {
     const msg = (t: string) => {
       const r = readConfig(t, 'x.json');
@@ -145,7 +165,7 @@ describe('readConfig', () => {
     };
     expect(msg('{"format": "cala-run"}')).toMatch(/not a config file/);
     expect(msg('{"format": "calab-config", "app": "cadecon"}')).toMatch(/cadecon/);
-    expect(msg('{"format": "calab-config", "version": 2}')).toMatch(/newer/);
+    expect(msg('{"format": "calab-config", "version": 99}')).toMatch(/this cala reads version/);
     expect(msg('{"format": "calab-config", "params_version": 7, "params": {}}')).toMatch(
       /version 7/,
     );
@@ -162,7 +182,9 @@ describe('readConfig', () => {
     );
     expect(run.kind).toBe('run');
     expect(run.layer).toEqual({ scales: { cell_diameter_px: 12 } });
-    const bare = loaded(JSON.stringify({ params_version: 1, motion: { template_tau_s: 30 } }));
+    const bare = loaded(
+      JSON.stringify({ params_version: CALA_PARAMS_VERSION, motion: { template_tau_s: 30 } }),
+    );
     expect(bare.kind).toBe('params');
     expect(bare.layer).toEqual({ motion: { template_tau_s: 30 } });
   });
@@ -579,105 +601,15 @@ describe('the microscope the recording names', () => {
   });
 });
 
-describe('params migration', () => {
-  it('reads a version 1 config: the µm diameter becomes the cell body with no spread', () => {
-    const c = loaded(
-      JSON.stringify({
-        format: 'calab-config',
-        params_version: 1,
-        params: {
-          optics: { sensor_pixel_um: 4, magnification: 2, binning: 1 },
-          scales: { expected_cell_diameter_um: 24 },
-        },
-      }),
-    );
-    expect(c.layer.scales).toEqual({ cell_body_diameter_um: 24, footprint_spread: 1 });
-    expect(c.unknown).toEqual([]);
-    expect(engineOf(c.layer).engine.cell_diameter.px).toBe(12);
-  });
-
-  it('the TS steps give what the wasm gives', () => {
-    const cases: unknown[] = [
-      {},
-      { discover: { accept_z: 5 } },
-      { scales: { cell_diameter_px: 16 } },
-      { scales: { expected_cell_diameter_um: 24 }, optics: { magnification: 2 } },
-      { scales: { expected_cell_diameter_um: null, psf_sigma_px: 2 } },
-      { seed: { from: 'r1', select: 'qc_pass' } },
-      { seed: { from: null } },
-      {
-        scales: { flatten_sigma_per_d: 3 },
-        discover: { ring: { inner_per_d: 1, outer_per_d: 2.5 } },
-      },
-      {
-        scales: { cell_body_diameter_um: 12, footprint_spread: 1.5, flatten_sigma_per_d: 2 },
-        discover: { ring: { outer_per_d: 2 }, tile_px: 64 },
-      },
-      { motion: { template_tau_s: 20, template_refresh_s: 1, warmup_s: 10, max_shift_px: 9 } },
-      { motion: { template_tau_s: 0, template_refresh_s: 0.01, warmup_s: null } },
-      { preprocess: { warmup_s: 10 }, motion: { template_tau_s: 13.37 } },
-      { preprocess: { warmup_s: 0.5, background: { boxcar_s: 0.25, relax_s: 120 } } },
-      { preprocess: { background: { boxcar_s: null } }, factors: { window_s: 30, mode: 'auto' } },
-      {
-        seed: { from: 'r1' },
-        scales: { flatten_sigma_per_d: 2 },
-        motion: { warmup_s: 7.5, template_tau_s: 20 },
-        factors: { window_s: 12.34 },
-        time: { fps_override: 30 },
-      },
-      { motion: { max_shift_px: 15, nonrigid: { enabled: true, max_patch_shift_px: 3 } } },
-      { motion: { max_shift_px: 7, nonrigid: { max_patch_shift_px: null } } },
-      {
-        optics: { sensor_pixel_um: 6, magnification: 6, sensor_width_px: 752 },
-        motion: { max_shift_px: 9 },
-      },
-      {
-        optics: { sensor_pixel_um: 4.8, magnification: 3, binning: 2 },
-        motion: { max_shift_px: 10 },
-      },
-      { optics: { sensor_pixel_um: 2.2, magnification: 3.1 }, motion: { max_shift_px: 13 } },
-      { optics: { magnification: 6 }, motion: { nonrigid: { max_patch_shift_px: 2.5 } } },
-    ];
-    for (const c of cases)
-      for (const v of [1, 2, 3, 4, 5])
-        expect(migrateParams(c, v)).toEqual(JSON.parse(wasmMigrateParams(JSON.stringify(c), v)));
-    expect(migrateParams({ seed: { from: 'r1' } }, 2)).toEqual({ seed: { from: { run: 'r1' } } });
-    expect(
-      migrateParams(
-        { scales: { flatten_sigma_per_d: 2 }, discover: { ring: { inner_per_d: 1.2 } } },
-        3,
-      ),
-    ).toEqual({ scales: { flatten_sigma_um: 32 }, discover: { ring: { inner_um: 1.2 * 16 } } });
-    expect(
-      migrateParams(
-        {
-          preprocess: { warmup_s: 10, background: { boxcar_s: 0.25 } },
-          motion: { template_tau_s: 30, warmup_s: 5 },
-          factors: { window_s: 30 },
-        },
-        4,
-      ),
-    ).toEqual({
-      preprocess: { warmup_frames: 200, background: { boxcar_frames: 5 } },
-      motion: { template_tau_s: 30, warmup_frames: 100 },
-      factors: { window_frames: 600 },
-    });
-    expect(
-      migrateParams(
-        { motion: { max_shift_px: 15, nonrigid: { enabled: true, max_patch_shift_px: 3 } } },
-        5,
-      ),
-    ).toEqual({
-      motion: { max_shift_um: 24, nonrigid: { enabled: true, max_patch_shift_um: 4.8 } },
-    });
-    expect(() => migrateParams({}, 7)).toThrow(/newer/);
-    expect(() => wasmMigrateParams('{}', 7)).toThrow(/newer/);
-    expect(() => migrateParams({ motion: { max_shift_px: 'x' } }, 5)).toThrow(/max_shift_px/);
-    expect(() => migrateParams({ optics: 3 }, 5)).toThrow(/optics/);
-    expect(() => migrateParams({ scales: 3 }, 1)).toThrow(/scales/);
-    expect(() => migrateParams({ motion: 3 }, 4)).toThrow(/motion/);
-    expect(() => migrateParams({ preprocess: { background: 'x' } }, 4)).toThrow(/background/);
-    expect(() => migrateParams({ factors: { window_s: 'x' } }, 4)).toThrow(/factors/);
+describe('params versions', () => {
+  it("refuses params of any version but this build's: they are never migrated", () => {
+    for (const v of [1, CALA_PARAMS_VERSION - 1, CALA_PARAMS_VERSION + 1]) {
+      const r = readConfig(
+        JSON.stringify({ format: 'calab-config', params_version: v, params: {} }),
+        'old.json',
+      );
+      expect(isRefusal(r) && r.message).toMatch(new RegExp(`Params version ${v};`));
+    }
   });
 });
 
@@ -703,6 +635,11 @@ describe('params ranges', () => {
       { compute: { visit_workers: 65 } },
       { motion: { max_shift_um: -1 } },
       { settle: { background: { cap: 0.667 } } },
+      { preprocess: { fov: { rel_threshold: 0 } } },
+      { preprocess: { fov: { rel_threshold: 1 } } },
+      { discover: { support_alpha: 0 } },
+      { discover: { cluster: { rho_min: 1 } } },
+      { time: { fps_override: 3 } },
     ];
     for (const layer of cases) {
       const ts = checkLayer(PARAMS_SCHEMA, layer).errors;
@@ -778,7 +715,7 @@ describe('createParamLayers', () => {
       const saved = JSON.parse(p.saveText());
       expect(saved).toEqual({
         format: 'calab-config',
-        version: 1,
+        version: 2,
         app: 'cala',
         params_version: 6,
         params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 40 }, x: 1 },
@@ -1002,7 +939,7 @@ describe('a config from a past run', () => {
     format: 'calab-run',
     run: { id: 'r1' },
     config: {
-      params_version: 1,
+      params_version: CALA_PARAMS_VERSION,
       requested: { scales: { cell_diameter_px: 16 } },
       sources: { '/scales/cell_diameter_px': 'project' },
     },
@@ -1053,12 +990,18 @@ describe('a config from a past run', () => {
   });
 
   it('reads it from an export (.npz): its meta_json.run', async () => {
-    const npz = await npzWithMeta({ format_version: 8, run });
+    const npz = await npzWithMeta({ format: 'cala-export', format_version: 10, run });
     const r = (await readConfigFile(npz)) as LoadedConfig;
     expect(r.name).toBe('cala-export.npz');
     expect(r.layer).toEqual({ scales: { cell_diameter_px: 16 } });
-    const old = await readConfigFile(await npzWithMeta({ format_version: 7 }));
-    expect(isRefusal(old) && old.message).toContain('older than the run file');
+    const none = await readConfigFile(
+      await npzWithMeta({ format: 'cala-export', format_version: 10 }),
+    );
+    expect(isRefusal(none) && none.message).toContain('carries no run file');
+    const old = await readConfigFile(
+      await npzWithMeta({ format: 'cala-export', format_version: 9, run }),
+    );
+    expect(isRefusal(old) && old.message).toContain('reads version 10 only');
     const notZip = await readConfigFile(new File(['abc'], 'x.npz'));
     expect(isRefusal(notZip) && notZip.message).toContain('not a cala export');
     const json = await readConfigFile(new File([JSON.stringify(run)], 'calab-run.json'));

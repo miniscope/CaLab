@@ -1,15 +1,8 @@
 import { createEffect, createSignal, on, Show, type JSX } from 'solid-js';
-import { SeedRunLine } from './SeedPicker.tsx';
-import { Icon } from '@calab/ui';
-import { formatClock, formatElapsed } from '@calab/ui/chart';
 import type { CellStore } from '../lib/cell-store.ts';
-import { compressReadout, type CompressStore } from '../lib/compress-store.ts';
-import { reviewReadout, type ReviewStore } from '../lib/review-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import { clearResultExported } from '../lib/export-state.ts';
 import { settleNote } from '../lib/lookback-text.ts';
-import type { LibraryMode } from '../lib/session-run.ts';
-import { workText } from '../lib/work-meter.ts';
 import type { Pass2Result, Pass2Store } from '../lib/pass2-store.ts';
 import {
   DISCOVER_ONLY_NOTE,
@@ -22,14 +15,11 @@ import {
   type StageName,
 } from '../lib/run-stages.ts';
 import { StepClock } from '../lib/step-view.ts';
+import { visitHoldText } from '../lib/visit-rate.ts';
 import type { HistoryUi } from './HistoryPanel.tsx';
 import { FACTORS_LIVE_NOTE } from '../lib/factor-run.ts';
-import type { SettingsContext } from './DiscoverSettings.tsx';
-import { SettingsSummary } from './RunSettings.tsx';
 import { SidePanel } from './SidePanel.tsx';
-import { Compute } from './Compute.tsx';
 import { TimeStrip } from './TimeStrip.tsx';
-import { parsePageFlags } from '../lib/page-flags.ts';
 import {
   createLookbackFacts,
   createSteps,
@@ -39,9 +29,6 @@ import {
   StepBlock,
   stepOf,
 } from './Steps.tsx';
-
-/** `?debug` is in the URL (read once). */
-const DEBUG = typeof window !== 'undefined' && parsePageFlags(window.location.search).debug;
 
 const SETUP_LABEL = {
   calibrate: 'Calibrating (FOV mask, hot pixels)',
@@ -65,39 +52,21 @@ export interface RunPanelProps {
   liveResult?: () => Pass2Result | null;
   /** Frame rate, Hz (0 when unknown). */
   fps: number;
-  /** Frame width, px (the optics' binning may follow it). */
-  frameWidth: number;
   /** The run's history views (shared time window and cursor). */
   ui: HistoryUi;
   /** A live stream with `?factors`: its settle and Extract read the stream's own factors. */
   factorRun?: boolean;
-  /** Present when the run compresses its frames (`?compress`). */
-  compress?: CompressStore;
-  /** Present when the run reviews its compressed history (`?compress&review`). */
-  review?: ReviewStore;
-  /** CPU threads as the browser reports them (undefined: not reported). */
-  cores?: number;
   /** False while its tab is hidden: the plots stop drawing (the panel stays mounted for its state). Default true. */
   visible?: boolean;
-  /** Stop a look-back run's settling: the footprints refined so far become the final library. */
-  onStopSettling?: () => void;
-  /** The kind of the plan step whose run this is (null or absent: no run has started). */
-  sessionMode?: LibraryMode | null;
-  /** How many sessions that run has (1: a single recording or a stream). */
-  sessions?: number;
-  /** Restart (absent: Discover again in place). */
-  onRestart?: () => void;
-  /** Back to the setup page with the settings, to change them and run again (absent: none). */
-  onChangeSettings?: () => void;
 }
 
 /**
- * The run (docs/stages.md). The run page opens from Run on the setup page and starts at once, so
- * there is no sheet here: a read-only line of the settings used, the step
- * list (the running step as a panel with its meter rows, every other step as one line), the
- * time strip (convergence, speed and work on one time axis), Compute (motion, Speed, worker
- * squares), and Extract. Extract follows Discover only if "Extract after Discover" is on (the
- * default). The export is on the run rail (`ExportMenu`).
+ * The Run tab (docs/stages.md): the error and warning cards, then the step list (the running
+ * step as a panel with its meter rows, every other step as one line; Extract's line carries its
+ * status, its button and the hints), then the time strip (convergence, speed and work on one
+ * time axis). Extract follows Discover only if "Extract after Discover" is on (the default).
+ * The run's buttons and the export are on the run rail; what the run was asked to do is in the
+ * Settings tab; the Speed control and the workers are in the Compute tab.
  */
 export function RunPanel(props: RunPanelProps): JSX.Element {
   const s = () => props.pipeline;
@@ -118,16 +87,6 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
     return st === 'paused' ? 'Paused' : 'Running';
   };
   const pass1Busy = () => s().status() === 'running' || s().status() === 'paused';
-
-  /** When a change to a start-time setting takes effect (`DiscoverSettings`). */
-  const settingsContext = (): SettingsContext =>
-    (props.sessions ?? 1) < 2
-      ? 'single'
-      : props.sessionMode === 'separate'
-        ? 'separate'
-        : props.sessionMode
-          ? 'joint'
-          : 'single';
 
   // ---- Extract ----
   /** Extract runs in this run: a recording, or a stream whose factors it solves on. */
@@ -214,17 +173,6 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
     }
   };
 
-  // ---- the inspected time (pinned on a plot) ----
-  const h = () => props.ui.run;
-  const win = () => props.ui.window;
-  const inspectedText = () => {
-    const t = win().inspected();
-    if (t === null) return null;
-    const clock = h().clockAt(t);
-    const span = props.ui.span();
-    return `${formatElapsed(t, span.t1 - span.t0)}${clock !== null ? ` · ${formatClock(clock)}` : ''} · frame ${Math.round(t * h().fps()).toLocaleString()}`;
-  };
-
   /** The three main steps (Discover, Final settle, Extract), as the run rail shows them. */
   const steps3 = createSteps(() => ({
     pipeline: s(),
@@ -263,10 +211,6 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
     const st = lookback()?.settle;
     return st ? [`${n0(st.fed)} frames`] : [];
   };
-  const extractFacts = (): string[] => {
-    const r = p().result();
-    return r ? [`${n0(r.cells)} cells × ${n0(r.frames)} frames`] : [];
-  };
   const discoverFacts = (): string[] => [`${n0(c().library()?.ids.length ?? 0)} cells`];
   /** The Final settle's note (where it read, a stop, an error), on its panel and its line. */
   const lookbackNote = () => {
@@ -276,197 +220,13 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
   };
 
   const shown = () => props.visible !== false;
+  /** Discover runs held below the user's speed by the visit rate (its note is a warning). */
+  const visitHeld = () =>
+    s().visitMode() === 'on' && visitHoldText(s().visitHold(), s().paceTarget()) !== null;
 
   return (
-    <SidePanel
-      id="run"
-      title="Run"
-      class="cala-run"
-      actions={
-        <>
-          <Show when={pass1Busy()}>
-            <button
-              type="button"
-              class="btn-secondary btn-small cala-icon-btn"
-              aria-label={s().status() === 'paused' ? 'Resume' : 'Pause'}
-              title={s().status() === 'paused' ? 'Resume' : 'Pause'}
-              onClick={() => s().togglePause()}
-            >
-              <Icon name={s().status() === 'paused' ? 'play' : 'pause'} size={14} />
-            </button>
-          </Show>
-          <button
-            type="button"
-            class="btn-secondary btn-small cala-icon-btn"
-            aria-label="Restart"
-            title="Run again from frame 0 with the same settings (a new run: Extract starts over). To change them: Settings used, Change settings and run again."
-            onClick={() => (props.onRestart ? props.onRestart() : void s().start())}
-          >
-            <Icon name="restart" size={14} />
-          </button>
-          <Show when={pass1Busy()}>
-            <button
-              type="button"
-              class="btn-secondary btn-small cala-icon-btn"
-              data-testid="pass2-finish"
-              aria-label={props.live ? 'Stop the live run' : 'End Discover'}
-              title={
-                props.live
-                  ? 'Stop the live run: the cells found so far become the final library.'
-                  : 'End Discover here: the cells found so far become the final library; Extract then runs over the frames read.'
-              }
-              onClick={() => void s().finishEarly()}
-            >
-              <Icon name="stop" size={14} />
-            </button>
-          </Show>
-        </>
-      }
-    >
-      {/* ---- 1. Settings: what the run started with, read-only ---- */}
-      <SettingsSummary
-        pipeline={s()}
-        context={settingsContext()}
-        extractRunning={p().status() === 'running'}
-        frameWidth={props.frameWidth}
-        live={props.live}
-        onChangeSettings={props.onChangeSettings}
-      />
-      <SeedRunLine pipeline={s()} report={() => c().seedReport()} />
-
-      {/* ---- 2. Progress: the steps, the convergence, speed and workers ---- */}
-      <section class="cala-run__section" aria-labelledby="run-progress" data-testid="run-progress">
-        <h3 id="run-progress" class="cala-run__heading">
-          Progress
-        </h3>
-        <div class="cala-run__status">
-          <span class="cala-status" data-testid="pipeline-status">
-            {statusText()}
-          </span>
-          <Show when={inspectedText()}>
-            {(text) => (
-              <button
-                type="button"
-                class="cala-inspected"
-                data-testid="inspected-time"
-                title="The inspected time (click a plot to pin one; Esc or this button returns to now)"
-                onClick={() => win().clearInspected()}
-              >
-                ◉ {text()} ✕
-              </button>
-            )}
-          </Show>
-        </div>
-        {/* `?debug`: who is doing what, once a second, as plain text (the Work display shows it as a grid). */}
-        <Show when={DEBUG}>
-          <pre class="cala-readout cala-run__line" data-testid="work-debug">
-            {workText(s().work(), s().workFastMaxFps(), c().status()?.lookback?.csettle?.governor)}
-            {'\n'}
-            {s().floorLine() || 'floor: waiting for a status'}
-          </pre>
-        </Show>
-        <Show when={s().live()}>
-          {(live) => (
-            <p class="cala-readout cala-run__line" data-testid="live-readout">
-              live: {live().received.toLocaleString()} received
-              <Show when={live().dropped + live().missed > 0}>
-                {' '}
-                &middot; {live().dropped.toLocaleString()} dropped
-                <Show when={live().missed > 0}>
-                  {' '}
-                  ({live().missed.toLocaleString()} missed at the source)
-                </Show>
-              </Show>{' '}
-              &middot; lag {live().lagFrames} frames ({live().lagMs.toFixed(0)} ms)
-            </p>
-          )}
-        </Show>
-        <div class="cala-run__steps">
-          <StepBlock
-            step={step('discover')}
-            facts={discoverFacts()}
-            seconds={seconds('discover')}
-            body={
-              <DiscoverBody pipeline={s()} cells={c()} step={step('discover')} fps={props.fps} />
-            }
-          />
-          <StepBlock
-            step={step('settle')}
-            facts={settleFacts()}
-            seconds={seconds('settle')}
-            line={
-              <Show when={lookbackNote()}>
-                <span class="cala-stepline__fact" data-testid="lookback-readout">
-                  {lookbackNote()}
-                </span>
-              </Show>
-            }
-            body={
-              <SettleBody pipeline={s()} cells={c()} step={step('settle')}>
-                <div class="cala-run__footer">
-                  <span class="cala-step__note cala-wrap" data-testid="lookback-readout">
-                    {lookbackNote()}
-                  </span>
-                  <Show when={props.onStopSettling}>
-                    <button
-                      type="button"
-                      class="btn-secondary btn-small"
-                      data-testid="lookback-stop-settling"
-                      title="Stop the Final settle now: the footprints refined so far become the final library."
-                      onClick={() => props.onStopSettling?.()}
-                    >
-                      Stop Final settle
-                    </button>
-                  </Show>
-                </div>
-              </SettleBody>
-            }
-          />
-          <Show when={extracts()}>
-            <StepBlock
-              step={step('extract')}
-              facts={extractFacts()}
-              seconds={seconds('extract')}
-              body={<ExtractBody pipeline={s()} pass2={p()} cells={c()} />}
-            />
-          </Show>
-        </div>
-      </section>
-      <TimeStrip pipeline={s()} cells={c()} ui={props.ui} live={props.live} visible={shown()} />
-      <Compute
-        pipeline={s()}
-        cells={c()}
-        live={props.live}
-        fps={props.fps}
-        workers={true}
-        cores={props.cores}
-        compress={props.compress}
-      />
-      <div class="cala-run__footer">
-        <Show when={props.compress}>
-          {(compress) => (
-            <span class="cala-muted" data-testid="compress-readout">
-              {compress().error() ?? compressReadout(compress().status(), compress().backfill())}
-            </span>
-          )}
-        </Show>
-        <Show when={props.review}>
-          {(review) => (
-            <span
-              class="cala-muted"
-              data-testid="review-readout"
-              title="History review: cells the slow loop missed, looked for in the compressed history."
-            >
-              {review().error() ??
-                reviewReadout(
-                  review().status(),
-                  c().status()?.counters.reviewAdds ?? 0,
-                  review().every,
-                )}
-            </span>
-          )}
-        </Show>
-      </div>
+    <SidePanel id="run" title="Run" class="cala-run cala-run--tab">
+      {/* ---- Problems first: the rail shows one line, the full card is here ---- */}
       <Show when={c().status()?.reservoirWarning}>
         {(w) => (
           <p class="cala-warning" role="status" data-testid="statusbar-warning">
@@ -490,68 +250,131 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
         )}
       </Show>
 
-      {/* ---- 3. Results: Extract (the export is on the run rail) ---- */}
-      <section class="cala-run__section" aria-labelledby="run-results" data-testid="run-results">
-        <h3 id="run-results" class="cala-run__heading">
-          Results
+      {/* ---- Progress: the steps, Extract's line with its status and button ---- */}
+      <section class="cala-run__section" aria-labelledby="run-progress" data-testid="run-progress">
+        <h3 id="run-progress" class="cala-run__heading">
+          Progress
         </h3>
-        <Show when={props.live}>
-          <p class="cala-muted cala-run__line" data-testid="live-stage-note">
-            {props.factorRun ? FACTORS_LIVE_NOTE : LIVE_NOTE}
-          </p>
-        </Show>
-        <Show when={!props.live && !auto()}>
-          <p class="cala-muted cala-run__line" data-testid="discover-only-hint">
-            {DISCOVER_ONLY_NOTE}
-          </p>
-        </Show>
-        <Show when={!props.live && auto()}>
-          <Show
-            when={showNextStepHint({
-              live: props.live === true,
-              discover: s().status() === 'done' ? 'done' : 'running',
-              extract: p().status(),
-            })}
-          >
-            <p class="cala-muted cala-run__line" data-testid="next-step-hint">
-              {NEXT_STEP_HINT}
+        {/* The rail's line says this; kept for assistive tech and the e2e tests. */}
+        <span class="cala-visually-hidden" role="status" data-testid="pipeline-status">
+          {statusText()}
+        </span>
+        <Show when={s().live()}>
+          {(live) => (
+            <p class="cala-readout cala-run__line" data-testid="live-readout">
+              live: {live().received.toLocaleString()} received
+              <Show when={live().dropped + live().missed > 0}>
+                {' '}
+                &middot; {live().dropped.toLocaleString()} dropped
+                <Show when={live().missed > 0}>
+                  {' '}
+                  ({live().missed.toLocaleString()} missed at the source)
+                </Show>
+              </Show>{' '}
+              &middot; lag {live().lagFrames} frames ({live().lagMs.toFixed(0)} ms)
             </p>
-          </Show>
+          )}
         </Show>
-        <div class="cala-run__footer">
-          <Show
-            when={p().status() !== 'running' && extracts() && auto()}
-            fallback={
-              <Show when={extracts() && p().status() === 'running'}>
-                <button type="button" class="btn-secondary btn-small" onClick={() => p().cancel()}>
-                  Cancel Extract
-                </button>
+        <div class="cala-run__steps">
+          <StepBlock
+            step={step('discover')}
+            facts={discoverFacts()}
+            seconds={seconds('discover')}
+            warn={visitHeld()}
+            body={
+              <DiscoverBody pipeline={s()} cells={c()} step={step('discover')} fps={props.fps} />
+            }
+          />
+          <StepBlock
+            step={step('settle')}
+            facts={settleFacts()}
+            seconds={seconds('settle')}
+            line={
+              <Show when={lookbackNote()}>
+                <span class="cala-stepline__fact" data-testid="lookback-readout">
+                  {lookbackNote()}
+                </span>
               </Show>
             }
-          >
-            <button
-              type="button"
-              class="btn-secondary btn-small"
-              data-testid="pass2-run"
-              disabled={p().blockedReason() !== null}
-              title={
-                p().blockedReason() ??
-                'Extract: solve the traces of every frame with the final footprints, frozen.'
-              }
-              onClick={() => void p().run()}
+            body={
+              <SettleBody pipeline={s()} cells={c()} step={step('settle')}>
+                <Show when={lookbackNote()}>
+                  <p class="cala-step__note cala-wrap" data-testid="lookback-readout">
+                    {lookbackNote()}
+                  </p>
+                </Show>
+              </SettleBody>
+            }
+          />
+          {/* Extract: its line (or panel), then its status, then the hints. */}
+          <div class="cala-run__extract" data-testid="run-results">
+            <Show when={extracts()}>
+              <StepBlock
+                step={step('extract')}
+                seconds={seconds('extract')}
+                action={
+                  // Shown once it can act (or after a run, disabled with its reason); while
+                  // Extract waits, its status line says what for.
+                  <Show
+                    when={
+                      p().status() !== 'running' &&
+                      auto() &&
+                      (p().blockedReason() === null || p().status() !== 'idle')
+                    }
+                  >
+                    <button
+                      type="button"
+                      class="btn-secondary btn-small"
+                      data-testid="pass2-run"
+                      disabled={p().blockedReason() !== null}
+                      title={
+                        p().blockedReason() ??
+                        'Extract: solve the traces of every frame with the final footprints, frozen.'
+                      }
+                      onClick={() => void p().run()}
+                    >
+                      {p().status() === 'done' ? 'Extract again' : 'Extract'}
+                    </button>
+                  </Show>
+                }
+                body={<ExtractBody pipeline={s()} pass2={p()} cells={c()} />}
+              />
+            </Show>
+            <p
+              class="cala-run__pass2 cala-run__sub"
+              data-testid="pass2-status"
+              data-state={p().status()}
             >
-              {p().status() === 'done' ? 'Extract again' : 'Extract'}
-            </button>
-          </Show>
-          <span
-            class="cala-status cala-run__pass2"
-            data-testid="pass2-status"
-            data-state={p().status()}
-          >
-            {pass2Text()}
-          </span>
+              {pass2Text()}
+            </p>
+            <Show when={props.live}>
+              <p class="cala-muted cala-run__sub" data-testid="live-stage-note">
+                {props.factorRun ? FACTORS_LIVE_NOTE : LIVE_NOTE}
+              </p>
+            </Show>
+            <Show when={!props.live && !auto()}>
+              <p class="cala-muted cala-run__sub" data-testid="discover-only-hint">
+                {DISCOVER_ONLY_NOTE}
+              </p>
+            </Show>
+            {/* Only beside an Extract button that can be pressed. */}
+            <Show when={!props.live && auto() && p().blockedReason() === null}>
+              <Show
+                when={showNextStepHint({
+                  live: props.live === true,
+                  discover: s().status() === 'done' ? 'done' : 'running',
+                  extract: p().status(),
+                })}
+              >
+                <p class="cala-muted cala-run__sub" data-testid="next-step-hint">
+                  {NEXT_STEP_HINT}
+                </p>
+              </Show>
+            </Show>
+          </div>
         </div>
       </section>
+      <TimeStrip pipeline={s()} cells={c()} ui={props.ui} live={props.live} visible={shown()} />
     </SidePanel>
   );
 }

@@ -12,6 +12,7 @@ import {
   type ProjectFile,
 } from '@calab/project';
 import { baseLayers, createProjectStore, layerWarnings } from '../lib/project-store.ts';
+import { CALA_PARAMS_VERSION } from '../params/schema.ts';
 import type { BaseLayer } from '../lib/param-layers.ts';
 import {
   createIdbDraftStore,
@@ -27,7 +28,7 @@ import type { FrameSourceInfo } from '../lib/frame-source.ts';
 import { entriesFromFiles } from '../lib/frame-source.ts';
 import { discoverSessions } from '../lib/sessions.ts';
 import { calaRunFile } from '../lib/run-file.ts';
-import type { ReadDirLike } from '../lib/project-io.ts';
+import type { ReadDirLike } from '@calab/project';
 import { makeFile } from './synth-avi.ts';
 import { MemDir } from './mem-dir.ts';
 
@@ -49,6 +50,7 @@ const INFO: FrameSourceInfo = {
   fpsFromTimestamps: 20,
   aviDeclaredFps: null,
   timestampCount: 800,
+  frameTimesMs: null,
   files: [{ name: '0.avi', frames: 800 }],
   ignoredFiles: [],
   warnings: [],
@@ -101,6 +103,8 @@ function animalDir(granted: boolean): MemDir {
 async function setup(
   o: {
     granted?: boolean;
+    /** More files in the animal folder (e.g. behaviour cameras). */
+    extra?: File[];
     prepare?: (root: MemDir) => Promise<void>;
     /** Open this folder again (a reopen) instead of a new one. */
     root?: MemDir;
@@ -109,7 +113,7 @@ async function setup(
   const fake = fakeRunner();
   const root = o.root ?? animalDir(o.granted ?? true);
   await o.prepare?.(root);
-  const { entries, sessions } = animal();
+  const { entries, sessions } = animal(o.extra);
   let t = Date.UTC(2026, 10, 28, 12);
   const store = createRoot(() =>
     createProjectStore({
@@ -187,6 +191,57 @@ describe('project store', () => {
     expect(p.project.name).toBe('mouse1');
     expect(p.sessions.map((s) => s.id)).toEqual(ids.map((x) => x.split('/').slice(0, 2).join('/')));
     expect(savedIndex(root).streams.map((s) => s.ref)).toEqual(ids);
+  });
+
+  it('registers the behaviour cameras as streams of their sessions; they are never rows', async () => {
+    const cams = DAYS.map((d) =>
+      makeFile('0.avi', new Uint8Array(4), `mouse1/${d}/09_00_00/BehavCam_0`),
+    );
+    const { store, root } = await setup({ extra: cams });
+    expect(store.tableRows().map((r) => r.session.id)).toEqual(ids);
+    expect(store.summary()?.sessions).toBe(3);
+    const p = savedProject(root);
+    for (const s of p.sessions)
+      expect(s.streams.map((x) => [x.id, x.role])).toEqual([
+        ['My_V4_Miniscope', 'miniscope'],
+        ['BehavCam_0', 'behavior-camera'],
+      ]);
+    const cam = savedIndex(root).streams.find((x) => x.ref.endsWith('BehavCam_0'))!;
+    expect(cam).toMatchObject({ role: 'behavior-camera', missing: false, frames: null });
+    // Opened again without the cameras (a copy of the Miniscope folders only): kept, not lost.
+    const again = await setup({ root });
+    expect(again.store.tableRows()).toHaveLength(3);
+    expect(savedProject(root).sessions[0].streams.map((x) => x.role)).toEqual([
+      'miniscope',
+      'behavior-camera',
+    ]);
+  });
+
+  it('leaves out a behaviour camera in the same folder as the Miniscope (one ref for both)', async () => {
+    const fake = fakeRunner();
+    const entries = entriesFromFiles([
+      makeFile('msCam1.avi', new Uint8Array(4), 'mouse1/day1'),
+      makeFile('behavCam1.avi', new Uint8Array(4), 'mouse1/day1'),
+    ]);
+    const sessions = discoverSessions(entries).sessions!;
+    expect(sessions).toHaveLength(1);
+    const root = animalDir(true);
+    const store = createRoot(() =>
+      createProjectStore({
+        probe: async (s) => s.map(() => ({ info: INFO })),
+        multiRun: fake.runner,
+        version: 'test',
+      }),
+    );
+    await store.open({
+      rootName: 'mouse1',
+      entries,
+      handle: root as unknown as ReadDirLike,
+      sessions,
+    });
+    expect(savedProject(root).sessions.flatMap((s) => s.streams.map((x) => x.role))).toEqual([
+      'miniscope',
+    ]);
   });
 
   it('without readwrite nothing is written until a change asks for it', async () => {
@@ -414,7 +469,9 @@ describe('project store', () => {
     expect(store.tableRows()[0].status.current?.run).toBe(runIds[1]);
     await store.setCurrent(ids[0], runIds[0]);
     expect(store.tableRows()[0].status.current?.run).toBe(runIds[0]);
-    expect(savedProject(root).current).toEqual({ cala: { [ids[0]]: runIds[0] } });
+    expect(savedProject(root).current).toEqual([
+      { app: 'cala', scope: 'stream', stream: ids[0], sessions: [], run: runIds[0] },
+    ]);
     // Read back from disk, the pick holds.
     await store.refresh();
     expect(store.tableRows()[0].status.current?.run).toBe(runIds[0]);
@@ -436,6 +493,45 @@ describe('project store', () => {
     expect(projectDir(root)!.files.get('calab-project.json')).toBe(bad);
     // The index is still kept in line.
     expect(projectDir(root)!.files.has('calab-index.json')).toBe(true);
+  });
+
+  it('an older version opens read-only; Start fresh sets it aside and starts a new project', async () => {
+    const old = JSON.stringify({ ...emptyProject('mouse1', new Date(0)), version: 1 });
+    const { store, root } = await setup({
+      prepare: async (r) => {
+        await r.put('calab-project/calab-project.json', old);
+        await r.put('calab-project/runs/r1_cala/s1/cala-export.npz', 'npz bytes');
+      },
+    });
+    expect(store.readOnly()).toBe(true);
+    expect(store.olderVersion()).toBe(1);
+    expect(store.canStartFresh()).toBe(true);
+    expect(await store.startFresh()).toBe(true);
+    const aside = [...root.dirs.keys()].find((k) => k.startsWith('calab-project-v1-'))!;
+    expect(aside).toMatch(/^calab-project-v1-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$/);
+    // Nothing deleted: the old file and its runs are in the folder set aside.
+    expect(root.dirs.get(aside)!.files.get('calab-project.json')).toBe(old);
+    expect(root.dirs.get(aside)!.dirs.get('runs')!.dirs.has('r1_cala')).toBe(true);
+    // A new project, written and writable.
+    expect(store.readOnly()).toBe(false);
+    expect(store.olderVersion()).toBeNull();
+    expect(savedProject(root).version).toBe(2);
+    expect(store.tableRows().map((r) => r.session.id)).toEqual(ids);
+    expect(store.warnings()[0]).toContain(`copied to ${aside}`);
+  });
+
+  it('offers Start fresh only for an older version, not a broken or newer file', async () => {
+    for (const text of [
+      '{"format":"calab-project", trunc',
+      '{"format":"calab-project","version":3}',
+    ]) {
+      const { store } = await setup({
+        prepare: (r) => r.put('calab-project/calab-project.json', text),
+      });
+      expect(store.readOnly()).toBe(true);
+      expect(store.olderVersion()).toBeNull();
+      expect(await store.startFresh()).toBe(false);
+    }
   });
 
   it('an unreadable project folder is an error, not a new project: nothing is written', async () => {
@@ -467,19 +563,22 @@ describe('project store', () => {
     expect(projectDir(root)!.files.get('calab-project.json')).toBe(text);
   });
 
-  it('warns about an old cala-results/ tree and old files, and reads neither', async () => {
-    const { store } = await setup({
+  it('opens a project of an older version read-only, and names a run file it cannot read', async () => {
+    const { store, root } = await setup({
       prepare: async (r) => {
-        await r.put('cala-results/cala-project.json', '{}');
-        await r.put('calab-project/runs/old/cala-run.json', '{"format":"cala-run"}');
-        await r.put('calab-project/runs/bad/calab-run.json', '{"format":"calab-run"}');
+        await r.put('calab-project/calab-project.json', '{"format":"calab-project","version":1}');
+        await r.put('calab-project/runs/old/calab-run.json', '{"format":"calab-run","version":1}');
       },
     });
     const w = store.warnings().join('\n');
-    expect(w).toContain('mouse1/cala-results/ was made by an older cala');
-    expect(w).toContain('runs/old/cala-run.json');
-    expect(w).toContain('runs/bad/calab-run.json');
+    expect(w).toContain('made by an older CaLab');
+    expect(w).toContain('runs/old/calab-run.json');
+    expect(store.readOnly()).toBe(true);
     expect(store.index()!.runs).toEqual([]);
+    // The older file is never written over.
+    expect(projectDir(root)!.files.get('calab-project.json')).toBe(
+      '{"format":"calab-project","version":1}',
+    );
   });
 
   it('reads a picked folder without the File System Access API, and runs go to zips', async () => {
@@ -691,7 +790,9 @@ describe('settings layers', () => {
     const proj = store.project()!;
     const withLayers: ProjectFile = {
       ...proj,
-      defaults: { cala: { params_version: 1, params: { motion: { template_tau_s: 30 } } } },
+      defaults: {
+        cala: { params_version: CALA_PARAMS_VERSION, params: { motion: { template_tau_s: 30 } } },
+      },
       sessions: proj.sessions.map((s, i) =>
         i === 2
           ? {
@@ -796,7 +897,10 @@ describe('settings layers', () => {
     const bad: ProjectFile = {
       ...proj,
       defaults: {
-        cala: { params_version: 1, params: { scales: { cell_diameter_px: -3 }, zz: 1 } },
+        cala: {
+          params_version: CALA_PARAMS_VERSION,
+          params: { scales: { cell_diameter_px: -3 }, zz: 1 },
+        },
       },
     };
     expect(baseLayers(bad, null, [])).toEqual([]);
@@ -805,27 +909,28 @@ describe('settings layers', () => {
     expect(layerWarnings(newer)[0]).toContain('params version 9');
     const unknown: ProjectFile = {
       ...proj,
-      defaults: { cala: { params_version: 1, params: { zz: 1 } } },
+      defaults: { cala: { params_version: CALA_PARAMS_VERSION, params: { zz: 1 } } },
     };
     expect(layerWarnings(unknown)[0]).toContain('/zz is not a cala setting');
-    // Version 1 defaults are migrated as they are read: the µm diameter becomes the cell body.
+    // Defaults of an older params version are never migrated: none of them is used.
     const v1: ProjectFile = {
       ...proj,
       defaults: {
         cala: { params_version: 1, params: { scales: { expected_cell_diameter_um: 24 } } },
       },
     };
-    expect(baseLayers(v1, null, [])).toEqual([
-      { tag: 'project', layer: { scales: { cell_body_diameter_um: 24, footprint_spread: 1 } } },
-    ]);
-    expect(layerWarnings(v1)).toEqual([]);
+    expect(baseLayers(v1, null, [])).toEqual([]);
+    expect(layerWarnings(v1)[0]).toContain('params version 1');
     // Defaults that set a removed field keep the rest; the field is named as unknown.
     const removed: ProjectFile = {
       ...proj,
       defaults: {
         cala: {
-          params_version: 2,
-          params: { discover: { cluster: { carry: false, max: 4 } }, motion: { max_shift_px: 9 } },
+          params_version: CALA_PARAMS_VERSION,
+          params: {
+            discover: { cluster: { carry: false, max: 4 } },
+            motion: { max_shift_um: 14.4 },
+          },
         },
       },
     };
@@ -854,6 +959,49 @@ describe('settings layers', () => {
     expect(again.store.project()!.project.id).toBe(first.store.project()!.project.id);
     expect(again.store.fromDraft()).toBe(true);
     expect(again.store.warnings().join(' ')).toContain('browser storage');
+  });
+
+  it("shows and runs only cala's steps, and refuses a step kind cala does not run", async () => {
+    const p = emptyProject('mouse1', new Date('2026-11-28T09:00:00Z'), 'p-1');
+    const step = (id: string, app: string, kind: string, ref: string) => ({
+      id,
+      app,
+      kind,
+      streams: [ref],
+      status: 'pending' as const,
+      runs: [],
+    });
+    const plan = {
+      id: null,
+      steps: [step('a', 'cabana', 'session', ids[0]), step('b', 'cala', 'sideways', ids[1])],
+    };
+    const { store, root } = await setup({
+      prepare: async (r) => {
+        await r.put('calab-project/calab-project.json', fileText('project', { ...p, plan }));
+      },
+    });
+    expect(store.plan().map((s) => s.id)).toEqual(['b']);
+    expect(store.planErrors()[0]).toContain('"sideways" is not a kind of cala step');
+    expect(await store.startPlan()).toBe(false);
+    store.clearPlan();
+    await vi.waitFor(() => expect(store.plan()).toEqual([]));
+    // Another app's step stays in the file.
+    await vi.waitFor(() =>
+      expect(savedProject(root).plan.steps.map((s: { id: string }) => s.id)).toEqual(['a']),
+    );
+  });
+
+  it('drops a draft of another version instead of reading it', async () => {
+    const drafts = createMemoryDraftStore();
+    const files = animal();
+    const first = await layered({ drafts, handle: false, files });
+    const key = first.store.storeKey()!;
+    const old = { ...first.store.project()!, version: 1, current: {} } as never;
+    await drafts.put(key, old);
+    const again = await layered({ drafts, handle: false, files });
+    expect(again.store.fromDraft()).toBe(false);
+    expect(again.store.project()!.current).toEqual([]);
+    expect(await drafts.get(key)).toBeNull();
   });
 
   it('a draft newer than the folder file wins; writing to the folder drops it', async () => {

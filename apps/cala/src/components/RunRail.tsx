@@ -1,11 +1,15 @@
 /**
- * The run rail: always in view, the one place for the run's live figures. A stage track
- * (Discover, Final settle, Extract) with the line under it and the stage controls, then Cells,
- * Speed, Workers, Visit rate and Memory, each on a declared range. Exact numbers are in each
- * figure's tooltip. The figures are sampled at most twice a second and on every change of
- * stage, never per batch.
+ * The run rail: always in view, the one place for the run's live figures and its buttons. A
+ * stage track (Discover, Final settle, Extract); the status line with the run's buttons (pause,
+ * end or stop the running stage, restart), whose slot holds the Export menu once no stage runs;
+ * a one-line alert only while there is an error or warning; then Cells and Speed, each on a
+ * declared range, and the machine block (`MachineRow`: CPU threads, Memory, GPU). Apart from
+ * the session ribbon and the alert, the rail keeps one height through every stage. Exact
+ * numbers are in each figure's tooltip. The figures are sampled at most twice a second and on
+ * every change of stage, never per batch.
  */
 import {
+  children,
   createEffect,
   createMemo,
   createSignal,
@@ -16,40 +20,32 @@ import {
   untrack,
 } from 'solid-js';
 import type { JSX } from 'solid-js';
-import {
-  Icon,
-  Meter,
-  MeterRow,
-  Sparkline,
-  StageTrack,
-  type StageSegment,
-  type StageState,
-} from '@calab/ui';
+import { Icon, Meter, Sparkline, StageTrack, type StageSegment, type StageState } from '@calab/ui';
 import type { CellStore } from '../lib/cell-store.ts';
+import type { CompressStore } from '../lib/compress-store.ts';
 import type { Pass2Store } from '../lib/pass2-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import type { ConvergenceState } from '../lib/qc.ts';
 import { totalWasmHeapBytes } from '../lib/memory-telemetry.ts';
 import {
-  formatBytes,
-  RAIL_MEMORY_MAX,
   RAIL_SPEED_RANGE,
-  RAIL_VISIT_RANGE,
   RailHistory,
+  railAlert,
   railKey,
   railLabel,
   railStages,
   railStatus,
   trackPosition,
-  VISIT_BAND,
   type RailTrackInput,
 } from '../lib/rail-view.ts';
+import { StepClock, type StepKey } from '../lib/step-view.ts';
 import { createSampled } from '../lib/sampled.ts';
 import { achievedSpeed } from '../lib/speed-track.ts';
-import { fmtVisitRate, visitHoldText } from '../lib/visit-rate.ts';
+import { visitHoldText } from '../lib/visit-rate.ts';
 import { squareWork } from '../lib/work-meter.ts';
 import { busyWorkers, plannedSettleFrames } from '../lib/work-display.ts';
 import { createSteps } from './Steps.tsx';
+import { MachineRow, type BusyStage } from './MachineRow.tsx';
 import { createMilestoneTracker, delight, milestoneNote } from '../lib/delight.ts';
 import { clock, soul } from '../lib/soul.ts';
 import { isHot, trackEdges } from '../lib/juice.ts';
@@ -89,8 +85,16 @@ export interface RunRailProps {
   sessions?: { label: string; items: RailSession[] } | null;
   /** Stop the Final settle now (the footprints refined so far become the final library). */
   onStopSettling?: () => void;
-  /** The export (`ExportMenu`): the rail's one primary button once there is a result. */
+  /** The export (`ExportMenu`): in the buttons' slot once no stage runs. Mounted once. */
   export?: JSX.Element;
+  /** The recording's warnings (a missing frame rate, gaps in the numbering): the alert line. */
+  warnings?: readonly string[];
+  /** Run again from frame 0 (absent: Discover again in place). */
+  onRestart?: () => void;
+  /** CPU threads as the browser reports them (undefined: not reported). */
+  cores?: number;
+  /** Present when the run compresses its frames: its GPU route, for the machine block. */
+  compress?: CompressStore;
 }
 
 const n0 = (v: number): string => Math.round(v).toLocaleString('en-US');
@@ -104,13 +108,10 @@ interface Snapshot {
   lag: number | null;
   conv: { state: ConvergenceState; reason: string };
   speed: { fps: number | null; read: number | null; target: number | null; floor: number | null };
-  workers: { busy: number | null; count: number };
-  visits: {
-    achieved: number | null;
-    target: number | null;
-    holding: boolean;
-    holdFps: number | null;
-  };
+  /** cala's busy workers over the last second, while a stage runs (null: none runs). */
+  busy: number | null;
+  /** The Discover visit rate holds the run's speed (the ⚠ on Speed), and at which fps. */
+  hold: { holding: boolean; fps: number | null };
   memory: number;
 }
 
@@ -139,6 +140,11 @@ export function RunRail(props: RunRailProps): JSX.Element {
       hasVisits: s().visitAchieved() !== null,
     });
 
+  /**
+   * The running stage's last rate above 0, fps: the figure shows it until the stage changes or
+   * pauses, so a reading of 0 within a running stage is not drawn as "not measured".
+   */
+  let lastRate: { stage: StepKey; fps: number } | null = null;
   const read = (): Snapshot => {
     const lb = c().status()?.lookback;
     const total = s().plan()?.frameCount ?? 0;
@@ -160,6 +166,11 @@ export function RunRail(props: RunRailProps): JSX.Element {
     const visitOn = discoverNow && s().visitMode() === 'on';
     const hold = s().visitHold();
     const lag = c().metrics().lag.at(-1);
+    const now = achieved ?? cur?.fps ?? null;
+    if (!cur || cur.state === 'paused') lastRate = null;
+    else if (now !== null && now > 0) lastRate = { stage: cur.key, fps: now };
+    else if (lastRate?.stage !== cur.key) lastRate = null;
+    const fps = now !== null && now > 0 ? now : (lastRate?.fps ?? null);
     return {
       track: {
         steps: st,
@@ -183,22 +194,14 @@ export function RunRail(props: RunRailProps): JSX.Element {
       lag: lag === null || lag === undefined ? null : lag,
       conv: c().convergence(),
       speed: {
-        fps: achieved ?? cur?.fps ?? null,
+        fps,
         read: cur?.fps ?? null,
         target: discoverNow && !props.live ? target : null,
         floor: discoverNow && !props.live ? Math.round(s().floor().fps) : null,
       },
-      workers: {
-        // Busy only while a stage runs: after the run the last reading is not a measurement.
-        busy: by && cur ? busyWorkers(by.totals, by.count) : null,
-        count: by?.count ?? 0,
-      },
-      visits: {
-        achieved: visitOn ? s().visitAchieved() : null,
-        target: visitOn ? s().visitTarget() : null,
-        holding: visitOn && visitHoldText(hold, target) !== null,
-        holdFps: hold,
-      },
+      // Busy only while a stage runs: after the run the last reading is not a measurement.
+      busy: by && cur ? busyWorkers(by.totals, by.count) : null,
+      hold: { holding: visitOn && visitHoldText(hold, target) !== null, fps: hold },
       memory: totalWasmHeapBytes(),
     };
   };
@@ -208,7 +211,7 @@ export function RunRail(props: RunRailProps): JSX.Element {
 
   const history = new RailHistory();
   const [hist, setHist] = createSignal(
-    { x: [] as number[], cells: [] as number[], cellsMax: 10, workers: 0 },
+    { x: [] as number[], cells: [] as number[], cellsMax: 10 },
     { equals: false },
   );
   createEffect(
@@ -217,7 +220,7 @@ export function RunRail(props: RunRailProps): JSX.Element {
       (st) => {
         if (st === 'starting') {
           history.reset();
-          setHist({ x: [], cells: [], cellsMax: history.cellsMax, workers: 0 });
+          setHist({ x: [], cells: [], cellsMax: history.cellsMax });
         }
       },
     ),
@@ -230,12 +233,10 @@ export function RunRail(props: RunRailProps): JSX.Element {
     // Not while starting: the last run's library is still loaded then.
     const sampling = v.track.discover !== 'idle' && v.track.discover !== 'starting';
     if (v.cells !== null && sampling) history.addCells(x, v.cells);
-    if (sampling) history.addWorkers(v.workers.count);
     setHist({
       x: history.x.slice(),
       cells: history.cells.slice(),
       cellsMax: history.cellsMax,
-      workers: history.workers,
     });
   });
 
@@ -340,7 +341,41 @@ export function RunRail(props: RunRailProps): JSX.Element {
     clearTimeout(handoffTimer);
   });
 
+  // Each stage's wall time, noted on every change of a stage's state; their sum is the run time.
+  const stepClock = new StepClock();
+  const [runSeconds, setRunSeconds] = createSignal<number | null>(null);
+  createEffect(
+    on(
+      () =>
+        steps()
+          .map((v) => v.state)
+          .join('|'),
+      () => {
+        if (s().status() === 'starting') stepClock.reset();
+        stepClock.note(steps(), performance.now());
+        const d = stepClock.seconds('discover');
+        setRunSeconds(
+          d === null
+            ? null
+            : d + (stepClock.seconds('settle') ?? 0) + (stepClock.seconds('extract') ?? 0),
+        );
+      },
+    ),
+  );
+
   const status = createMemo(() => railStatus(snap().track));
+  const label = () => railLabel({ ...snap().track, runSeconds: runSeconds() });
+  const alert = createMemo(() =>
+    railAlert({
+      runError: s().error(),
+      cellError: c().error(),
+      reservoir: c().status()?.reservoirWarning ?? null,
+      recording: props.warnings ?? [],
+    }),
+  );
+  // The export is built once and only hidden while a stage runs, so an export in flight keeps
+  // its progress and errors.
+  const exportMenu = children(() => props.export);
   const segments = (): StageSegment[] => stages().map((x) => x.segment);
   const stepNow = () =>
     snap().track.steps.find((v) => v.state === 'running' || v.state === 'paused')?.key ?? null;
@@ -358,6 +393,8 @@ export function RunRail(props: RunRailProps): JSX.Element {
   onCleanup(() => document.documentElement.removeAttribute('data-cala-run'));
 
   /** Running fast (at or near the target, or a fast unpaced run): the bar runs hot. */
+  /** The stage whose workers fill the CPU squares (null: none runs). */
+  const busyStage = (): BusyStage | null => stepNow();
   const hot = () => isHot(stepNow(), snap().speed.fps, snap().speed.target);
   /** Where the running segment's fill ends, and each segment's right end, in track shares. */
   const edges = createMemo(() => trackEdges(segments()));
@@ -431,8 +468,8 @@ export function RunRail(props: RunRailProps): JSX.Element {
         </div>
       </div>
       <div class="cala-rail__line">
-        <span class="cala-rail__label cala-num" data-testid="pipeline-readout">
-          {railLabel(snap().track)}
+        <span class="cala-rail__label cala-num" data-testid="pipeline-readout" title={label()}>
+          {label()}
         </span>
         <span class="cala-rail__controls">
           <Show when={stepNow() === 'discover'}>
@@ -485,37 +522,51 @@ export function RunRail(props: RunRailProps): JSX.Element {
               <Icon name="stop" size={14} />
             </button>
           </Show>
+          <span class="cala-rail__export" hidden={stepNow() !== null}>
+            {exportMenu()}
+          </span>
+          <button
+            type="button"
+            class="btn-secondary btn-small cala-icon-btn"
+            aria-label="Restart"
+            title="Run again from frame 0 with the same settings (a new run: Extract starts over). To change them: the Settings tab, Change settings and run again."
+            data-testid="strip-restart"
+            onClick={() => (props.onRestart ? props.onRestart() : void s().start())}
+          >
+            <Icon name="restart" size={14} />
+          </button>
         </span>
       </div>
-      {/* Empty (and hidden by CSS) until the export has something to show. */}
-      <div class="cala-rail__export">{props.export}</div>
+      <Show when={alert()}>
+        {(a) => (
+          <p
+            class="cala-rail__alert cala-status"
+            data-state={a().tone}
+            data-testid="run-rail-alert"
+            title={a().title}
+          >
+            <Icon name={a().tone === 'error' ? 'cross' : 'warning'} size={14} />
+            <span class="cala-rail__alert-text">
+              <span class="cala-visually-hidden">
+                {a().tone === 'error' ? 'Error: ' : 'Warning: '}
+              </span>
+              {a().text}
+            </span>
+          </p>
+        )}
+      </Show>
       <div class="cala-rail__figs">
         <CellsFigure snap={snap()} hist={hist()} moment={moment()} />
         <SpeedFigure snap={snap()} stepNow={stepNow()} recordingFps={props.fps ?? 0} />
-        <WorkersFigure snap={snap()} n={hist().workers} />
-        <VisitRateFigure snap={snap()} />
       </div>
-      <div
-        class="cala-rail__memory"
-        title={
-          'WebAssembly memory summed over the page and its workers, sampled every 2 s. ' +
-          'Its limits: it is not the tab’s whole footprint (worker JavaScript heaps, ' +
-          'transferred buffers and GPU memory are not visible to the page), and WebAssembly ' +
-          'memory never shrinks during a run, so it shows the high-water mark. ' +
-          'Fixed range 0 to 4 GB (one WebAssembly instance can address at most 4 GB).'
-        }
-        data-testid="run-rail-memory"
-      >
-        <MeterRow
-          label="Memory"
-          value={snap().memory > 0 ? snap().memory : null}
-          min={0}
-          max={RAIL_MEMORY_MAX}
-          format={formatBytes}
-          size="sm"
-        />
-        <Icon name="info" size={14} class="cala-rail__info" />
-      </div>
+      <MachineRow
+        pipeline={s()}
+        cores={props.cores}
+        busy={snap().busy}
+        stage={busyStage()}
+        memory={snap().memory}
+        compress={props.compress}
+      />
     </section>
   );
 }
@@ -568,6 +619,24 @@ function CellsFigure(p: {
     p.snap.track.steps[0].state === 'done' && conv().state !== 'converged'
       ? `${CONV_LABEL[conv().state]} at the end of Discover`
       : CONV_LABEL[conv().state];
+  /**
+   * The state in two words beside the mark: still finding (or waiting) while Discover runs,
+   * converged, then "set frozen" during the Final settle and "final" once the final library is out.
+   */
+  const word = (): string => {
+    const [d, st] = p.snap.track.steps;
+    if (d.state === 'running' || d.state === 'paused')
+      return conv().state === 'converged'
+        ? 'converged'
+        : conv().state === 'waiting'
+          ? 'waiting'
+          : 'still finding';
+    if (st.state === 'running') return 'set frozen';
+    if (d.state === 'done') return 'final';
+    return '';
+  };
+  /** Frozen or final: a neutral check (done is not "ok"); converged keeps the ok check. */
+  const settled = () => word() === 'set frozen' || word() === 'final';
   const title = () => {
     const n = p.snap.cells;
     const lib =
@@ -583,11 +652,19 @@ function CellsFigure(p: {
         <>
           Cells
           <span
-            class={`cala-fig__status cala-fig__status--${dotState()}`}
+            class={`cala-fig__status cala-fig__status--${settled() ? 'final' : dotState()}`}
             data-testid="convergence-status"
           >
-            <Show when={conv().state === 'converged'} fallback={<i aria-hidden="true" />}>
+            <Show
+              when={conv().state === 'converged' || settled()}
+              fallback={<i aria-hidden="true" />}
+            >
               <Icon name="check" size={12} />
+            </Show>
+            <Show when={word()}>
+              <span class="cala-fig__status-word" aria-hidden="true">
+                {word()}
+              </span>
             </Show>
             <span class="cala-visually-hidden">{dotWord()}</span>
           </span>
@@ -627,7 +704,7 @@ function CellsFigure(p: {
           x={p.hist.x}
           xMax={1}
           range={[0, p.hist.cellsMax]}
-          width={84}
+          width={160}
           height={22}
           color="var(--stage-discover)"
           label="Cells along the run"
@@ -661,6 +738,9 @@ function SpeedFigure(p: {
       parts.push(
         `floor ${sp().floor} fps (the slowest speed that still gains anything; grey tick)`,
       );
+    const h = p.snap.hold;
+    if (h.holding && h.fps !== null)
+      parts.push(`held at ${n0(h.fps)} fps to keep the Discover visit rate up (amber ⚠)`);
     parts.push('fixed range 10 to 500 fps, log');
     return parts.join(' · ');
   };
@@ -670,7 +750,14 @@ function SpeedFigure(p: {
     <Fig
       name={
         <>
-          Speed <span class="cala-fig__sub">{targetWord()}</span>
+          Speed
+          <Show when={p.snap.hold.holding}>
+            <span class="cala-fig__warn" data-testid="run-rail-visit-hold">
+              <Icon name="warning" size={12} />
+              <span class="cala-visually-hidden">held to keep the visit rate up</span>
+            </span>
+          </Show>
+          <span class="cala-fig__sub">{targetWord()}</span>
         </>
       }
       value={sp().fps !== null ? n0(sp().fps!) : dash()}
@@ -685,89 +772,9 @@ function SpeedFigure(p: {
         scale="log"
         target={sp().target !== null && sp().target! > 0 ? sp().target! : undefined}
         marks={sp().floor !== null && sp().floor! > 0 ? [sp().floor!] : undefined}
-        tone={tone()}
+        tone={p.snap.hold.holding ? 'warning' : tone()}
         label="Speed"
         format={(v) => `${v.toFixed(1)} fps`}
-      />
-    </Fig>
-  );
-}
-
-function WorkersFigure(p: { snap: Snapshot; n: number }): JSX.Element {
-  const busy = () => p.snap.workers.busy;
-  return (
-    <Fig
-      name="Workers busy"
-      value={
-        <>
-          {busy() !== null ? busy()!.toFixed(1) : dash()}
-          <span class="unit"> / {p.n > 0 ? p.n : '–'}</span>
-        </>
-      }
-      title={`${busy() !== null ? busy()!.toFixed(2) : 'not measured'} of ${p.n > 0 ? p.n : '–'} workers busy over the last second (their busy shares added up; cala's own workers only, the worker squares). Fixed range 0 to ${p.n > 0 ? p.n : '–'}: the most workers counted in this run.`}
-      testid="run-rail-workers"
-    >
-      <Meter
-        value={busy()}
-        min={0}
-        max={Math.max(1, p.n)}
-        label="Workers busy"
-        format={(v) => `${v.toFixed(1)} of ${p.n}`}
-      />
-    </Fig>
-  );
-}
-
-function VisitRateFigure(p: { snap: Snapshot }): JSX.Element {
-  const v = () => p.snap.visits;
-  const band = (): [number, number] | undefined => {
-    const t = v().target;
-    return t !== null ? [t * VISIT_BAND[0], t * VISIT_BAND[1]] : undefined;
-  };
-  const title = () => {
-    const a = v().achieved;
-    const t = v().target;
-    if (a === null && t === null) return 'Discover visit rate: measured while Discover runs.';
-    return [
-      `${a !== null ? fmtVisitRate(a) : 'not measured'} visits per frame`,
-      t !== null
-        ? `target ${fmtVisitRate(t)}, allowed ${fmtVisitRate(t * VISIT_BAND[0])} to ${fmtVisitRate(t * VISIT_BAND[1])} (shaded)`
-        : '',
-      v().holding && v().holdFps !== null
-        ? `holding the run at ${n0(v().holdFps!)} fps to keep refinement up (amber)`
-        : '',
-      'fixed range 0 to 0.5',
-    ]
-      .filter(Boolean)
-      .join(' · ');
-  };
-  return (
-    <Fig
-      name={
-        <>
-          Visit rate
-          <Show when={v().holding}>
-            <span class="cala-fig__warn" data-testid="run-rail-visit-hold">
-              <Icon name="warning" size={12} />
-              <span class="cala-visually-hidden">holding the run's speed</span>
-            </span>
-          </Show>
-        </>
-      }
-      value={v().achieved !== null ? v().achieved!.toFixed(2) : dash()}
-      unit="/frame"
-      title={title()}
-      testid="run-rail-refinement"
-    >
-      <Meter
-        value={v().achieved}
-        min={RAIL_VISIT_RANGE.min}
-        max={RAIL_VISIT_RANGE.max}
-        target={v().target ?? undefined}
-        band={band()}
-        tone={v().holding ? 'warning' : 'discover'}
-        label="Discover visit rate"
-        format={(x) => `${x.toFixed(2)} visits per frame`}
       />
     </Fig>
   );

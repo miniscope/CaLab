@@ -1,0 +1,103 @@
+//! The WASM surface of behaviour preprocessing: one call from typed arrays
+//! and a params JSON to position, speed, bins and masks. The logic is
+//! [`crate::preprocess`]; nothing is computed here.
+
+use wasm_bindgen::prelude::*;
+
+use crate::js_util::js_err;
+use crate::params::preprocess::Preprocess;
+use crate::preprocess::{preprocess_behavior, BehaviorInput, PositionUnits, Preprocessed};
+
+fn parse_params(func: &str, json: &str) -> Result<Preprocess, JsError> {
+    let p: Preprocess = serde_json::from_str(json).map_err(|e| js_err(func, e))?;
+    p.check().map_err(|e| js_err(func, e))?;
+    Ok(p)
+}
+
+/// The `preprocess` params block with the defaults filled in, as JSON.
+/// `json` is a partial block (`{}` for the defaults); a value out of range is
+/// an error naming its path.
+#[wasm_bindgen(js_name = resolvePreprocessParams)]
+pub fn resolve_preprocess_params(json: &str) -> Result<String, JsError> {
+    let p = parse_params("resolvePreprocessParams", json)?;
+    serde_json::to_string(&p).map_err(|e| js_err("resolvePreprocessParams", e))
+}
+
+/// The result of [`preprocess_behavior_js`]: one entry per neural frame in
+/// each array.
+#[wasm_bindgen(js_name = PreprocessedBehavior)]
+pub struct PreprocessedBehavior {
+    inner: Preprocessed,
+}
+
+#[wasm_bindgen(js_class = PreprocessedBehavior)]
+impl PreprocessedBehavior {
+    /// Smoothed position (cm); `NaN` where untracked.
+    #[wasm_bindgen(js_name = xCm)]
+    pub fn x_cm(&self) -> Vec<f64> {
+        self.inner.x_cm.clone()
+    }
+
+    #[wasm_bindgen(js_name = yCm)]
+    pub fn y_cm(&self) -> Vec<f64> {
+        self.inner.y_cm.clone()
+    }
+
+    /// Speed (cm/s); `NaN` where its window lacks a position.
+    #[wasm_bindgen(js_name = speedCmS)]
+    pub fn speed_cm_s(&self) -> Vec<f64> {
+        self.inner.speed_cm_s.clone()
+    }
+
+    /// The grid bin of each frame (`ix × binsY + iy`), -1 outside the arena.
+    pub fn bin(&self) -> Vec<i32> {
+        self.inner.bin.clone()
+    }
+
+    /// 1 where the position is tracked and inside the arena.
+    pub fn tracked(&self) -> Vec<u8> {
+        self.inner.tracked.clone()
+    }
+
+    /// 1 where the speed is within the speed bounds.
+    pub fn moving(&self) -> Vec<u8> {
+        self.inner.moving.clone()
+    }
+
+    /// Frame rate, counts, bin counts and extent, as JSON.
+    #[wasm_bindgen(js_name = infoJson)]
+    pub fn info_json(&self) -> Result<String, JsError> {
+        serde_json::to_string(&self.inner.info).map_err(|e| js_err("infoJson", e))
+    }
+}
+
+/// Aligns one position series to the neural frames and derives speed, bins
+/// and masks. `units` is `"px"` or `"cm"`; `params_json` is a (partial)
+/// `preprocess` params block. A lost sample is `NaN` in `x` or `y`.
+#[wasm_bindgen(js_name = preprocessBehavior)]
+pub fn preprocess_behavior_js(
+    neural_t: &[f64],
+    camera_t: &[f64],
+    x: &[f64],
+    y: &[f64],
+    units: &str,
+    params_json: &str,
+) -> Result<PreprocessedBehavior, JsError> {
+    const F: &str = "preprocessBehavior";
+    let params = parse_params(F, params_json)?;
+    let units = match units {
+        "px" => PositionUnits::Px,
+        "cm" => PositionUnits::Cm,
+        u => return Err(js_err(F, format!("unknown position units {u:?}"))),
+    };
+    let input = BehaviorInput {
+        neural_t,
+        camera_t,
+        x,
+        y,
+        units,
+    };
+    preprocess_behavior(&input, &params)
+        .map(|inner| PreprocessedBehavior { inner })
+        .map_err(|e| js_err(F, e))
+}

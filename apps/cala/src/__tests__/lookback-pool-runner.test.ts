@@ -676,6 +676,28 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
     expect(t.status().lookback!.settle).toMatchObject({ source: 'file', done: true, fed: 400 });
   });
 
+  it.each([
+    ['factors', { ready: true, frames: 400, source: SRC } as const],
+    ['file', { ready: false, reason: 'behind' } as const],
+  ])(
+    'the settle on the %s covers the frames Discover read when the last batches were never forwarded',
+    (source, answer) => {
+      const t = setup({ pool: 2, init: { factorFile: true, params: frameParams() } });
+      // The fast loop read 50 batches (400 frames) and dropped the last three for the slow loop.
+      t.live(47);
+      t.r.handle({ type: 'end', session: 1, frames: 400 });
+      t.r.factors({ type: 'factors', session: 1, ...answer });
+      answerAll(t);
+      expect(t.status().lookback!.settle).toMatchObject({
+        source,
+        done: true,
+        fed: 400,
+        total: 400,
+        recording: 400,
+      });
+    },
+  );
+
   it('the settle on the file stays on worker 0 alone', () => {
     const t = setup({ pool: 2, init: { factorFile: true, params: frameParams() } });
     t.live(50);

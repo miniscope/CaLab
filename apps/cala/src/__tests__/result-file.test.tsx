@@ -2,7 +2,14 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { boundaryFlagJson, summarize } from '../lib/boundary-flags.ts';
 import { render } from 'solid-js/web';
 import { StreamHistory } from '@calab/compute';
-import { parseNpy, writeNpy, ZipArchive, ZipStreamWriter, type ByteSink } from '@calab/io';
+import {
+  openCalaExport,
+  parseNpy,
+  writeNpy,
+  ZipArchive,
+  ZipStreamWriter,
+  type ByteSink,
+} from '@calab/io';
 import { buildCalaExport, EXPORT_FORMAT_VERSION, type ExportInput } from '../lib/export.ts';
 import { FovProjector, projectionFor } from '../lib/fov-projection.ts';
 import { fovDisplayRanges } from '../lib/fov-display.ts';
@@ -158,32 +165,37 @@ function sink(): ByteSink & { blob(): Blob } {
 }
 
 /**
- * An older export from a v4 one: drop the entries and meta keys that came
- * later, and optionally store the traces in C order (a NumPy re-save).
+ * The same export without some optional entries (and the meta keys that describe them), as a
+ * run that kept none writes it; optionally with the traces in C order (a NumPy re-save) or
+ * another format version.
  */
-async function downgrade(v4: Blob, version: 1 | 2 | 3 | 4, cOrderTraces = false): Promise<Blob> {
-  const z = await ZipArchive.open(v4);
+async function without(
+  full: Blob,
+  drop: { images?: boolean; signed?: boolean; history?: boolean; stages?: boolean },
+  opts: { cOrderTraces?: boolean; version?: number } = {},
+): Promise<Blob> {
+  const z = await ZipArchive.open(full);
   const s = sink();
   const out = new ZipStreamWriter(s);
   for (const e of z.entries) {
     const name = e.name;
-    if (['fov_mean.npy', 'fov_max.npy', 'flat_field_gain.npy'].includes(name)) continue;
-    if (version < 4 && name === 'traces_signed.npy') continue;
-    if (version < 2 && (name.startsWith('history_') || name === 'run_events_json.npy')) continue;
+    if (drop.images && ['fov_mean.npy', 'fov_max.npy', 'flat_field_gain.npy'].includes(name))
+      continue;
+    if (drop.signed && name === 'traces_signed.npy') continue;
+    if (drop.history && (name.startsWith('history_') || name === 'run_events_json.npy')) continue;
     let bytes = await z.read(name);
     if (name === 'meta_json.npy') {
       const a = parseNpy(bytes.slice().buffer);
       const meta = JSON.parse(new TextDecoder().decode(a.data as Uint8Array));
-      meta.format_version = version;
-      delete meta.fov_images;
-      delete meta.bit_depth;
-      if (version < 4) delete meta.traces_signed;
-      if (version < 3) delete meta.stages;
-      if (version < 2) delete meta.history;
+      if (opts.version !== undefined) meta.format_version = opts.version;
+      if (drop.images) delete meta.fov_images;
+      if (drop.signed) delete meta.traces_signed;
+      if (drop.stages) delete meta.stages;
+      if (drop.history) delete meta.history;
       const m = new TextEncoder().encode(JSON.stringify(meta));
       bytes = new Uint8Array(writeNpy(m, [m.length]));
     }
-    if (name === 'traces.npy' && cOrderTraces) {
+    if (name === 'traces.npy' && opts.cOrderTraces) {
       const a = parseNpy(bytes.slice().buffer); // Fortran: data is frame-major
       const [n, t] = a.shape;
       const c = new Float32Array(n * t);
@@ -232,7 +244,7 @@ describe('FovProjector', () => {
   });
 });
 
-describe('export format 5 and the result reader', () => {
+describe('export format 10 and the result reader', () => {
   it("names the images' pass; Discover's images give a factor run's export a seed reference", async () => {
     const extract = await openResult(new Blob([await buildCalaExport(await input())]));
     expect((extract.meta.fov_images as { pass: string }).pass).toBe('extract');
@@ -255,7 +267,7 @@ describe('export format 5 and the result reader', () => {
     const blob = new Blob([await buildCalaExport(await input({ start: 5, end: 10 }))]);
     const r = await openResult(blob);
     expect(r.formatVersion).toBe(EXPORT_FORMAT_VERSION);
-    expect(r.formatVersion).toBe(9);
+    expect(r.formatVersion).toBe(10);
     expect([r.width, r.height, r.frames, r.fps]).toEqual([W, H, 5, 20]);
     expect(r.label).toBe('mouse1/s1');
     expect(r.missing.size).toBe(0);
@@ -287,7 +299,7 @@ describe('export format 5 and the result reader', () => {
     expect(r.history?.events[0]).toMatchObject({ kind: 'stage', to: 'discover' });
   });
 
-  it('reads the session-boundary flag (format 6) and shows it', async () => {
+  it('reads the session-boundary flag and shows it', async () => {
     const flag = summarize(1, 5, [
       {
         key: 'match',
@@ -320,7 +332,7 @@ describe('export format 5 and the result reader', () => {
     expect(badge?.getAttribute('title')).toMatch(/Separate/);
     dispose();
     root.remove();
-    // Older exports have none.
+    // A session that starts no boundary has none.
     const old = await openResult(new Blob([await buildCalaExport(await input())]));
     expect(old.boundary).toBeNull();
   });
@@ -333,37 +345,74 @@ describe('export format 5 and the result reader', () => {
     expect(r.images[0].data[1]).toBeCloseTo(4.5);
   });
 
-  it('opens format 4 (signed traces, no images)', async () => {
-    const v4 = await downgrade(new Blob([await buildCalaExport(await input())]), 4);
-    const r = await openResult(v4);
-    expect(r.formatVersion).toBe(4);
+  it('opens an export without the images and the flat field, and says what is missing', async () => {
+    const full = new Blob([await buildCalaExport(await input())]);
+    const r = await openResult(await without(full, { images: true }));
+    expect(r.images).toEqual([]);
+    expect(r.flatField).toBeNull();
     expect([...r.missing].sort()).toEqual(['flatfield', 'fov']);
     expect([...(await r.readSignedFrames!(0, 1))]).toEqual([-1000, 100 - 1000]);
   });
 
-  it('opens format 3 (no images, no flat-field map) and says what is missing', async () => {
-    const v3 = await downgrade(new Blob([await buildCalaExport(await input())]), 3);
-    const r = await openResult(v3);
-    expect(r.formatVersion).toBe(3);
-    expect(r.images).toEqual([]);
-    expect(r.flatField).toBeNull();
-    expect([...r.missing].sort()).toEqual(['flatfield', 'fov']);
-    expect(r.stages).toHaveLength(2);
+  it('opens an export without signed traces, stages or history, with C-order traces', async () => {
+    const full = new Blob([await buildCalaExport(await input())]);
+    const r = await openResult(
+      await without(
+        full,
+        { images: true, signed: true, history: true, stages: true },
+        { cOrderTraces: true },
+      ),
+    );
     expect(r.readSignedFrames).toBeNull();
-    expect([...(await r.readFrames(0, 1))]).toEqual([0, 100]);
+    expect(r.stages).toEqual([]);
+    expect(r.history).toBeNull();
+    expect([...r.missing].sort()).toEqual(['flatfield', 'fov', 'history', 'stages']);
+    // C-order traces (a NumPy re-save) read the same.
+    expect([...(await r.readFrames(3, 5))]).toEqual([3, 103, 4, 104]);
   });
 
-  it('opens the format 1-2 exports from before #370 (no stages; v1: no history)', async () => {
-    const v4 = new Blob([await buildCalaExport(await input())]);
-    const v2 = await openResult(await downgrade(v4, 2));
-    expect(v2.stages).toEqual([]);
-    expect(v2.missing.has('stages')).toBe(true);
-    expect(v2.history).not.toBeNull();
-    const v1 = await openResult(await downgrade(v4, 1, true));
-    expect(v1.history).toBeNull();
-    expect([...v1.missing].sort()).toEqual(['flatfield', 'fov', 'history', 'stages']);
-    // C-order traces (a NumPy re-save) read the same.
-    expect([...(await v1.readFrames(3, 5))]).toEqual([3, 103, 4, 104]);
+  it('refuses an export of another format version', async () => {
+    const full = new Blob([await buildCalaExport(await input())]);
+    for (const version of [9, 11])
+      await expect(openResult(await without(full, {}, { version }))).rejects.toThrow(
+        new RegExp(`format version ${version}; this build reads version 10 only`),
+      );
+  });
+
+  it('carries per-frame times (ms ÷ 1000, sliced to the session) and the pixel scale', async () => {
+    // Irregular times with a dropped frame (the gap after frame 6), on the run's frame axis.
+    const ms = Float64Array.from([0, 49, 101, 150, 199, 251, 300, 400, 449, 502]);
+    const base = await input({ start: 5, end: 10 });
+    const x = await openCalaExport(
+      new Blob([
+        await buildCalaExport({
+          ...base,
+          frameTimesMs: ms,
+          umPerPixel: { value: 1.6, source: 'assumed:miniscope-v4' },
+        }),
+      ]),
+    );
+    expect(x.frameTimes.source).toBe('timestamps');
+    expect([...x.frameTimes.seconds]).toEqual([0.251, 0.3, 0.4, 0.449, 0.502]);
+    expect(x.umPerPixel).toEqual({ value: 1.6, source: 'assumed:miniscope-v4' });
+    expect(x.meta.frame_times).toMatchObject({ source: 'timestamps', unit: 's' });
+    // A session with no time per frame: frame index ÷ rate, from the session's first frame.
+    const gap = ms.slice();
+    gap[7] = NaN;
+    const r = await openCalaExport(
+      new Blob([await buildCalaExport({ ...base, frameTimesMs: gap })]),
+    );
+    expect(r.frameTimes.source).toBe('rate');
+    expect([...r.frameTimes.seconds]).toEqual([0, 0.05, 0.1, 0.15, 0.2]);
+    expect(r.umPerPixel).toBeNull();
+    // No rate either: NaN.
+    const none = await openCalaExport(new Blob([await buildCalaExport({ ...base, fps: 0 })]));
+    expect(none.frameTimes.source).toBe('none');
+    expect(none.frameTimes.seconds.every(Number.isNaN)).toBe(true);
+    // The whole matrix cell by cell, for apps that solve per cell (CaDecon).
+    expect([...(await x.readCellMajor('traces'))]).toEqual([
+      5, 6, 7, 8, 9, 105, 106, 107, 108, 109,
+    ]);
   });
 
   it('rejects a file that is not a cala export', async () => {
@@ -396,10 +445,13 @@ describe('QC and stages from the export', () => {
 });
 
 describe('ResultView', () => {
-  it('is read-only and says what an older export lacks', async () => {
+  it('is read-only and says what an export lacks', async () => {
     const { ResultView } = await import('../components/ResultView.tsx');
     const v3 = await openResult(
-      await downgrade(new Blob([await buildCalaExport(await input())]), 3),
+      await without(new Blob([await buildCalaExport(await input())]), {
+        images: true,
+        signed: true,
+      }),
     );
     const root = document.createElement('div');
     document.body.appendChild(root);
@@ -429,7 +481,7 @@ describe('ResultView', () => {
     }
   });
 
-  it('offers the mean and max images of a format 5 export', async () => {
+  it('offers the mean and max images of an export', async () => {
     const { ResultView } = await import('../components/ResultView.tsx');
     const r = await openResult(new Blob([await buildCalaExport(await input())]));
     const root = document.createElement('div');

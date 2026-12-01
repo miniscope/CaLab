@@ -70,8 +70,8 @@ test('Cala: a live source streams through the pipeline to the end, as a one-sess
   // Unbounded: no total, no progress bar, no raw-file scrubber.
   await expect(page.getByTestId('pipeline-readout')).not.toContainText('/');
   await expect(page.getByRole('progressbar')).toHaveCount(0);
+  await expect(page.getByTestId('tab-settings')).toBeVisible();
   await page.getByTestId('tab-more').click();
-  await expect(page.getByTestId('tab-recording')).toBeVisible();
   await expect(page.getByTestId('tab-raw')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('pipeline-status')).toHaveText('Done', { timeout: 30_000 });
@@ -111,7 +111,7 @@ test('Cala: a live run can be stopped, and reconnects on restart', async ({ page
 
   await page.goto(`Cala/?live=ws://127.0.0.1:${PORT}&factors=0`);
   await expect(page.getByTestId('pipeline-readout')).toContainText('frame 4', { timeout: 30_000 });
-  await page.getByTestId('pass2-finish').click(); // "Stop the live run"
+  await page.getByTestId('strip-discover-end').click(); // "Stop the live run"
   await expect(page.getByTestId('pipeline-status')).toHaveText('Done', { timeout: 15_000 });
   await expect(page.getByTestId('pass2-status')).toContainText('Live run ended');
   // A restart connects again and streams from the start.
@@ -194,7 +194,7 @@ test('Cala: a live stream settles and extracts on its factors after it ends, by 
   for (const name of ['traces.npy', 'traces_signed.npy', 'traces_live.npy'])
     expect(hasEntry(npz, name), name).toBe(true);
   const meta = metaText(npz);
-  expect(meta).toContain('"format_version":9');
+  expect(meta).toContain('"format_version":10');
   expect(meta).toContain('"settle_source":"factors"');
   expect(meta).toContain('"source":"factors"');
   expect(meta).toContain('there was no file to re-read');

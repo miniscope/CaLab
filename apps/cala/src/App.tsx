@@ -60,6 +60,8 @@ import { OpenFolder } from './components/OpenFolder.tsx';
 import { configuredExampleUrl } from './lib/example-recording.ts';
 import { UrlFile } from './lib/url-file.ts';
 import { RunPanel } from './components/RunPanel.tsx';
+import { Compute } from './components/Compute.tsx';
+import { SettingsTab } from './components/SettingsTab.tsx';
 import { ExportMenu } from './components/ExportMenu.tsx';
 import { createLiveResult } from './lib/live-export.ts';
 import { extractQcError, extractQcLanded, qcBasis, type ExtractQcRun } from './lib/qc-view.ts';
@@ -77,7 +79,7 @@ import { ProjectView } from './components/ProjectView.tsx';
 import { createProjectStore, type ProjectOpen } from './lib/project-store.ts';
 import { createIdbDraftStore, createOpfsRunCopyStore } from './lib/browser-store.ts';
 import { SavedRuns } from './components/SavedRuns.tsx';
-import type { RunFile } from '@calab/project';
+import type { RunFile, StreamResult } from '@calab/project';
 import {
   createIndexedDbRecentStore,
   rememberProject,
@@ -101,12 +103,12 @@ import {
   type RunRecordSources,
 } from './lib/run-provenance.ts';
 import type { LibraryView } from './workers/slow-types.ts';
-import { DISCOVER_ONLY_EXPORT_NOTE, type ExportInput } from './lib/export.ts';
+import { DISCOVER_ONLY_EXPORT_NOTE, pixelScaleOf, type ExportInput } from './lib/export.ts';
 import type { ProjectResult } from './lib/project-index.ts';
 import { openResult, type LoadedResult } from './lib/result-file.ts';
 import { plannedSeedLink, prepareSeed, seedLink, type SeedRequest } from './lib/seed.ts';
 import type { SeedPickerSource } from './components/SeedPicker.tsx';
-import { CALA_APP, CALA_EXPORT_FILE } from './lib/run-file.ts';
+import { CALA_APP, CALA_EXPORT_FILE } from './lib/cala-app.ts';
 import { isRefusal, readConfigFile } from './lib/config-file.ts';
 import { ResultView, type ResultOrigin } from './components/ResultView.tsx';
 import { DonatePanel, MyDonationsEntry } from './components/DonatePanel.tsx';
@@ -245,13 +247,13 @@ const App: Component = () => {
       );
     if (!r) throw new Error(`The seed run ${from.run} has no result in this project.`);
     const file = await project.resultFile({ export_path: r.path });
-    return { result: await openResult(file, r.stream), artifact: CALA_EXPORT_FILE };
+    return { result: await openResult(file, r.stream ?? undefined), artifact: CALA_EXPORT_FILE };
   }
   /** The setup page's seed picker: the project's results, picked files, and a look at each. */
   const seedPicker: SeedPickerSource = {
     results: () =>
       [...(project.index()?.results ?? [])]
-        .filter((r) => r.app === CALA_APP)
+        .filter((r): r is StreamResult => r.app === CALA_APP && r.stream !== null)
         .sort((a, b) => (a.created < b.created ? 1 : -1))
         .map((r) => ({ run: r.run, stream: r.stream, cells: r.cells, created: r.created })),
     unlistedNote: () =>
@@ -1076,6 +1078,8 @@ const App: Component = () => {
         width: i.width,
         height: i.height,
         fps: runFps() ?? 0,
+        frameTimesMs: i.frameTimesMs,
+        umPerPixel: pixelScaleOf(pipeline.runParams()?.engine.cell_diameter),
         result: r,
         run: pipeline.record().snapshot(),
         flatField: pipeline.record().flatFieldApplied,
@@ -1589,7 +1593,8 @@ const App: Component = () => {
   /**
    * One screen, no page scroll: the field of view, square-ish and as tall as
    * the window, on the left; on the right the run rail over one row of tabs
-   * (Run, Cell, QC, History, details), one panel with the column's height.
+   * (Run, Cell, QC, History, Compute, Settings, details), one panel with the
+   * column's height.
    * Narrow windows stack rail, image and tabs, in that order, and scroll. The
    * rail is one element in both layouts (CSS places it), so its history stays.
    */
@@ -1629,17 +1634,8 @@ const App: Component = () => {
               live={lp.info.live !== undefined}
               liveResult={liveResult.result}
               fps={runFps() ?? 0}
-              frameWidth={lp.info.width}
               ui={historyUi}
               factorRun={pipeline.factorRun()}
-              compress={pipeline.compressRun() ? compress : undefined}
-              review={review}
-              cores={cores}
-              onStopSettling={() => slow.stopSettling(cells.session())}
-              sessionMode={multiRun.plan()?.kind ?? null}
-              sessions={multiRun.plan()?.sessions.length ?? 1}
-              onRestart={restart}
-              onChangeSettings={backToProject}
               visible={tab.active() === 'run'}
             />
             <SessionRunStatus />
@@ -1679,6 +1675,28 @@ const App: Component = () => {
         info: lp.info,
         ui: historyUi,
         fov: () => (expanded() ? fov() : null),
+        compute: () => (
+          <Compute
+            pipeline={pipeline}
+            cells={cells}
+            live={lp.info.live !== undefined}
+            fps={runFps() ?? 0}
+            cores={cores}
+            compress={pipeline.compressRun() ? compress : undefined}
+            review={review}
+          />
+        ),
+        settings: () => (
+          <SettingsTab
+            pipeline={pipeline}
+            cells={cells}
+            info={lp.info}
+            sessionMode={multiRun.plan()?.kind ?? null}
+            sessions={multiRun.plan()?.sessions.length ?? 1}
+            extractRunning={pass2.status() === 'running'}
+            onChangeSettings={backToProject}
+          />
+        ),
       }),
     ];
     /* eslint-enable solid/reactivity */
@@ -1721,6 +1739,10 @@ const App: Component = () => {
             fps={runFps() ?? 0}
             sessions={railSessions()}
             onStopSettling={() => slow.stopSettling(cells.session())}
+            onRestart={restart}
+            cores={cores}
+            compress={pipeline.compressRun() ? compress : undefined}
+            warnings={lp.info.warnings}
             export={
               <ExportMenu
                 pipeline={pipeline}

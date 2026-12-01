@@ -1,6 +1,7 @@
 /**
- * The run's export, the run rail's one primary button once there is a result: the .npz (with
- * the run record) and the CaDecon file, streamed to disk with progress and errors beside it.
+ * The run's export, in the run rail's buttons' slot once there is a result: the .npz (with the
+ * run record, the menu's first line) and the CaDecon file, streamed to disk with progress and
+ * errors in one line beside the button.
  * While Extract's QC of the result is computing the data exports wait for it; after it fails
  * they write the provisional live QC and say so. The .npz names its QC basis (`qc_basis`).
  */
@@ -207,6 +208,9 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
             Export &#9662;
           </summary>
           <div class="cala-menu__body">
+            <span class="cala-menu__note" data-testid="export-record-note">
+              Includes the run record
+            </span>
             <button
               type="button"
               class="btn-secondary btn-small"
@@ -295,6 +299,7 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
             </Show>
           </div>
         </details>
+        {/* Progress, the QC wait and failures: one line, cut with an ellipsis (the title has it all). */}
         <span class="cala-export__note">
           <Show
             when={exporting()}
@@ -302,9 +307,7 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
               <Show
                 when={failure()}
                 fallback={
-                  <Switch
-                    fallback={<span data-testid="export-record-note">Includes the run record</span>}
-                  >
+                  <Switch>
                     <Match when={qcWait()}>
                       <span
                         class="cala-num"
@@ -319,7 +322,7 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
                         class="cala-status"
                         data-testid="export-qc-failed"
                         data-state="warning"
-                        title={`Extract's QC failed: ${qcFailure()}`}
+                        title={`Extract's QC failed (${qcFailure()}): exports carry the provisional live QC.`}
                       >
                         <Icon name="warning" size={12} /> Extract's QC failed: exports carry the
                         provisional live QC
@@ -328,13 +331,18 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
                   </Switch>
                 }
               >
-                <span class="cala-status" data-testid="export-error" data-state="error">
+                <span
+                  class="cala-status"
+                  data-testid="export-error"
+                  data-state="error"
+                  title={`Export failed: ${failure()}`}
+                >
                   Export failed: {failure()}
                 </span>
               </Show>
             }
           >
-            <span class="cala-num" data-testid="export-progress">
+            <span class="cala-num" data-testid="export-progress" title={exporting() ?? undefined}>
               {exporting()}
             </span>
           </Show>

@@ -56,13 +56,13 @@ test('Cala: a Miniscope folder opens, scrubs and plays from the worker', async (
   // Run opens the run page, which starts at once.
   await startRun(page);
 
-  // The raw-file player and the recording facts live in tabs under More.
+  // The raw-file player lives in a tab under More; the recording facts in the Settings tab.
   await openMoreTab(page, 'Raw file');
   await expect(page.getByTestId('frame-readout')).toContainText('1 / 6');
   const header = page.getByRole('banner');
   await expect(header.getByText('24 × 16')).toBeVisible();
   await expect(header.getByText('6 frames')).toBeVisible();
-  await openMoreTab(page, 'Recording');
+  await page.getByTestId('tab-settings').click();
   const info = page.locator('[data-panel-id="info"]');
   await expect(info).toContainText('24 × 16 px, 8-bit (GREY)');
   await expect(info).toContainText('20.00 Hz from metaData.json');
@@ -74,10 +74,11 @@ test('Cala: a Miniscope folder opens, scrubs and plays from the worker', async (
   });
   // The run rail's Discover segment carries the exact frame count.
   await expect(page.getByTestId('run-step-discover')).toHaveAttribute('title', /6 \/ 6 frames/);
-  // The work display is in the Run panel, with its fixed ranges and honest empty values.
-  await page.getByRole('tab', { name: 'Run' }).click();
+  // The work display is in the Compute tab, with its fixed ranges and honest empty values.
+  await page.getByTestId('tab-compute').click();
   await expect(page.getByTestId('work-display')).toBeVisible();
   await expect(page.getByTestId('work-legend')).toContainText('Final settle');
+  await page.getByRole('tab', { name: 'Run' }).click();
   await expect(page.getByTestId('step-panel-discover')).toContainText('Discover');
   await expect(page.getByTestId('run-step-discover')).toHaveAttribute('data-state', 'done');
   await page.getByRole('tab', { name: 'History' }).click();
@@ -91,8 +92,8 @@ test('Cala: a Miniscope folder opens, scrubs and plays from the worker', async (
   // The cells panel is up; six frames are too few for the slow loop to start.
   await expect(page.getByTestId('cells-view')).toBeVisible();
   await expect(page.getByTestId('cells-readout')).toHaveText('0');
-  // The Speed block: Max by default; Fixed shows the target and persists; the old toggle is gone.
-  await page.getByTestId('tab-run').click();
+  // The Speed block, in the Compute tab: Max by default; Fixed shows the target and persists.
+  await page.getByTestId('tab-compute').click();
   const speed = page.getByTestId('speed-control');
   await expect(speed).toHaveAttribute('data-mode', 'max');
   await expect(page.getByTestId('csettle-toggle')).toHaveCount(0);
@@ -229,10 +230,17 @@ test('Cala: a phone-wide window stacks the rail above the image, with no sideway
   await expect(page.getByTestId('color-mode')).toBeHidden();
   await chip.click();
   await expect(page.getByTestId('color-mode')).toBeVisible();
-  // Run, Cell, QC and History in the row; the diagnostics behind More.
-  await expect(page.getByRole('tab')).toHaveText(['Run', 'Cell', 'QC', 'History', /^More/]);
-  await openMoreTab(page, 'Recording');
-  await expect(page.getByTestId('tab-more')).toHaveText(/^Recording/);
+  // Run, Cell, QC, History, Compute and Settings in the row; the diagnostics behind More.
+  await expect(page.getByRole('tab')).toHaveText([
+    'Run',
+    'Cell',
+    'QC',
+    'History',
+    'Compute',
+    'Settings',
+    /^More/,
+  ]);
+  await page.getByTestId('tab-settings').click();
   await expect(page.locator('[data-panel-id="info"]')).toContainText('24 × 16 px');
   // The frame rate missing from the files is a warning pair (tint, icon, text) above the facts.
   await expect(page.getByTestId('recording-warnings')).toContainText('No frame rate found');
