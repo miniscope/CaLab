@@ -2196,7 +2196,7 @@
   overflow-wrap: anywhere;
 }
 
-/* "Your computer": one outlined block per CPU thread before the count. */
+/* "Your computer": one square per CPU thread before the count; the busy ones, cala's busy workers, in the running stage's hue. */
 .cala-compute__threads {
   display: inline-flex;
   align-items: center;
@@ -2216,7 +2216,21 @@
   width: 8px;
   height: 12px;
   border-radius: 2px;
-  border: 1px solid var(--ink-3);
+  background: var(--line-control);
+}
+
+.cala-compute__core.is-busy {
+  background: var(--stage-discover);
+}
+
+.cala-compute__blocks[data-stage='settle'] .cala-compute__core.is-busy {
+  background: var(--stage-settle);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cala-compute__core {
+    transition: background-color 0.3s;
+  }
 }
 
 /* ---- Worker squares (components/WorkDisplay.tsx) ---- */

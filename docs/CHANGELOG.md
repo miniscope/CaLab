@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Fixed
+
+- Cala: **the Compute block's CPU squares fill with cala's busy workers.** "Your computer" draws one solid square per CPU thread; the first `round(busy)` are in the running stage's hue (Discover blue, Final settle plum; the figure in "5.6 of 13 workers busy"), the rest muted, and all muted when no stage runs. Before, they were empty outlines that never changed. Display only.
+
 ### Added
 
 - Cala: **Max so far, a field of view that shows how far cell finding is.** A new view beside Bg removed (which stays the default): the brightest each pixel has been in Bg removed since the run started, so every cell that has fired stays lit instead of only the few active in one frame. Over it the cells are drawn as whole footprints coloured by when they were found (unless you picked an overlay or colouring yourself), so light without a footprint is activity no cell has claimed yet. It is built in the page from the previews the run already sends (two consecutive ones averaged, frames flagged by motion correction skipped) and costs the pipeline nothing; the export's `fov_max` is unchanged. The other views, overlays and colourings are as before.

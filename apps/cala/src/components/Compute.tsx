@@ -54,11 +54,38 @@ export interface ComputeProps {
 const COMPUTER_TITLE =
   'CPU threads: the logical processors the browser reports (navigator.hardwareConcurrency); cala sizes its worker pools from this number. ' +
   'GPU: the WebGPU adapter cala asks for (high-performance); the browser may hide its vendor and architecture. ' +
-  "A browser cannot read the whole machine's CPU load or the GPU's utilisation: the busy figures are cala's own workers only.";
+  "Filled squares: cala's busy workers, shown against your CPU threads. A browser cannot read other programs' load or the GPU's utilisation, so only cala's own workers are measured.";
 
 /** Tooltip of the "On the GPU" line. */
 const GPU_JOBS_TITLE =
   "Which of cala's jobs run on the GPU this run. Everything else runs on the CPU threads, in the workers below.";
+
+export interface CpuSquaresProps {
+  /** CPU threads: one square each (whole count, at least 1). */
+  threads: number;
+  /** cala's busy workers (the header's figure); null when no stage runs. */
+  busy: number | null;
+  /** The stage whose workers are busy: sets the filled squares' hue (Discover blue, Final settle plum). */
+  stage?: 'discover' | 'settle';
+}
+
+/** Squares filled in the stage's hue: the first `round(busy)` of them, at most `threads`. */
+export function CpuSquares(props: CpuSquaresProps): JSX.Element {
+  const filled = () =>
+    props.busy === null ? 0 : Math.min(props.threads, Math.max(0, Math.round(props.busy)));
+  return (
+    <span
+      class="cala-compute__blocks"
+      aria-hidden="true"
+      data-filled={filled()}
+      data-stage={props.stage ?? 'discover'}
+    >
+      <Index each={Array.from({ length: props.threads })}>
+        {(_, i) => <i class="cala-compute__core" classList={{ 'is-busy': i < filled() }} />}
+      </Index>
+    </span>
+  );
+}
 
 export function Compute(props: ComputeProps): JSX.Element {
   const s = () => props.pipeline;
@@ -87,11 +114,12 @@ export function Compute(props: ComputeProps): JSX.Element {
     return gpuJobs({ motionBackend: motion, compressBackend: props.compress?.status()?.backend });
   };
   /** A stage runs (Discover, or the Final settle after it): the reading is a measurement. */
+  const settling = () => props.cells.status()?.lookback?.settling === true;
   const running = () => {
     const st = displayState({
       status: s().status(),
       live: props.live === true,
-      settling: props.cells.status()?.lookback?.settling === true,
+      settling: settling(),
     });
     return st === 'running' || st === 'streaming' || st === 'final-settle' || st === 'paused';
   };
@@ -141,11 +169,11 @@ export function Compute(props: ComputeProps): JSX.Element {
             <Show when={threads()} fallback={<span>CPU threads not reported</span>}>
               {(n) => (
                 <span class="cala-compute__threads" data-testid="compute-cores">
-                  <span class="cala-compute__blocks" aria-hidden="true">
-                    <Index each={Array.from({ length: n() })}>
-                      {() => <i class="cala-compute__core" />}
-                    </Index>
-                  </span>
+                  <CpuSquares
+                    threads={n()}
+                    busy={running() ? (busy()?.busy ?? null) : null}
+                    stage={settling() ? 'settle' : 'discover'}
+                  />
                   <span>
                     <span class="num">{n()}</span> CPU threads
                   </span>
