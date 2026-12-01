@@ -23,7 +23,7 @@
  * `null` until its feature fills it; add fields under the slot, and bump
  * `RUN_RECORD_VERSION` only when an existing field changes meaning.
  */
-import type { RunParams } from './run-params.ts';
+import { psfRecord, type RunParams } from './run-params.ts';
 import type { VisitRateSummary } from './visit-rate.ts';
 import type { SettleVisits } from '../workers/lookback-types.ts';
 import { FINAL_SETTLE_LEVELS, type FinalSettleLevel } from './settle.ts';
@@ -669,6 +669,8 @@ export interface RunRecordInput {
     ignored?: string[];
     /** The cell diameter in force: px, and whether it came from µm through the optics. */
     cell_diameter: unknown;
+    /** The point-spread σ in force and its source (`psfRecord` in `run-params.ts`). */
+    psf_sigma: unknown;
   };
   input: {
     label: string;
@@ -942,6 +944,7 @@ function paramsOf(
               }
             : {}),
           cell_diameter: run.engine.cell_diameter,
+          psf_sigma: psfRecord(run.engine.psf_sigma, request?.sources),
         },
       }
     : {};

@@ -25,6 +25,7 @@ import {
   runParams,
   runParamsLayer,
   type ParamsLayer,
+  psfRecord,
 } from '../lib/run-params.ts';
 import { buildSlowLoop } from '../lib/slow-runner.ts';
 import { StageChain } from '../lib/stage-chain.ts';
@@ -410,7 +411,7 @@ describe('every field the setup page renders reaches the run', () => {
         sheetShows(f, true) &&
         !SET_AT_START[f.pointer],
     );
-    expect(fields).toHaveLength(35);
+    expect(fields).toHaveLength(36);
     expect(fields.some((f) => f.pointer === '/stages/extract')).toBe(true);
     const sized = (ptr: string) =>
       ptr === '/scales/cell_body_diameter_um' || ptr === '/scales/footprint_spread';
@@ -557,5 +558,28 @@ describe('the run file goes to disk before the first frame', () => {
     store.setBeforeFrames(null);
     await store.start();
     expect(store.status()).toBe('running');
+  });
+});
+
+describe('psfRecord', () => {
+  it('names a preset, an override or the scaled V4 σ by the layer that set it', () => {
+    const um = { px: 2.5, um: 2.5, source: 'um' as const };
+    const ptr = '/scales/psf_sigma_um';
+    expect(psfRecord(um, { [ptr]: 'preset:miniscope-v3' })).toEqual({
+      ...um,
+      source: 'preset',
+      set_by: 'preset:miniscope-v3',
+    });
+    expect(psfRecord(um, { [ptr]: 'detected:miniscope-v3' }).source).toBe('preset');
+    for (const tag of ['ui', 'file:a.json', 'project'])
+      expect(psfRecord(um, { [ptr]: tag }).source).toBe('override');
+    const px = { px: 1.5, um: null, source: 'px' as const };
+    expect(psfRecord(px, { '/scales/psf_sigma_px': 'file:old.json' })).toEqual({
+      ...px,
+      source: 'override',
+      set_by: 'file:old.json',
+    });
+    const scaled = { px: 1.5, um: 2.4, source: 'scaled' as const };
+    expect(psfRecord(scaled, {})).toEqual({ ...scaled, source: 'scaled', set_by: null });
   });
 });

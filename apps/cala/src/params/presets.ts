@@ -86,3 +86,14 @@ export function assumedUmPerPx(): number {
     throw new Error('the assumed microscope preset gives no sensor pixel or magnification');
   return o.sensor_pixel_um / o.magnification;
 }
+
+/**
+ * The assumed preset's point-spread σ, µm: what a run with no σ set takes, through its optics
+ * (`DEFAULT_PSF_SIGMA_UM` in `crates/cala/src/params/mod.rs`, which a Rust test checks against the
+ * preset file).
+ */
+export function assumedPsfSigmaUm(): number {
+  const um = assumedPreset().layer.scales?.psf_sigma_um;
+  if (um == null) throw new Error('the assumed microscope preset gives no point-spread σ');
+  return um;
+}

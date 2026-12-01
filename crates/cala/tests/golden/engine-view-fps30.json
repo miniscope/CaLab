@@ -6,6 +6,11 @@
     "source": "assumed:miniscope-v4",
     "um_per_px": 1.5999999999999999
   },
+  "psf_sigma": {
+    "px": 1.5,
+    "um": 2.4,
+    "source": "scaled"
+  },
   "preprocess": {
     "warmup_frames": 200,
     "flicker": "both",

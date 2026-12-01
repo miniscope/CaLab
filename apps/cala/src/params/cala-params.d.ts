@@ -105,7 +105,7 @@ export interface Optics {
 }
 
 /**
- * Spatial scales. The detection scales of the engine (detection blur, seed disk, same-spot radius, zone guard) follow the footprint diameter: the cell body diameter × the footprint spread, in pixels. The lengths that set a footprint's zero level and shape (the flattener σ, the background ring, the footprint smoothing) are lengths at the sample of their own, resolved through the same optics.
+ * Spatial scales. The detection scales of the engine (detection blur, seed disk, same-spot radius, zone guard) follow the footprint diameter: the cell body diameter × the footprint spread, in pixels. The lengths that set a footprint's zero level and shape (the flattener σ, the background ring, the footprint smoothing, the point-spread σ) are lengths at the sample of their own, resolved through the same optics.
  */
 export interface Scales {
   /**
@@ -124,10 +124,15 @@ export interface Scales {
    */
   cell_diameter_px: number | null;
   /**
-   * The point-spread σ in frame pixels, whatever the optics: light is smoothed at this scale before a footprint's support is traced, and the smallest support is a multiple of it. It is not converted through the optics because the support tracing is measured only at this pixel value.
+   * The point-spread σ at the sample: the blur of the imaging (optics, scattering and defocus in the tissue) as a Gaussian σ. Light is smoothed at this scale before a footprint's support is traced, and the smallest support is a multiple of it. A microscope preset sets its own. `null`: the assumed microscope's 2.4 µm (Miniscope V4) through the optics.
+   * Unit: um.
+   */
+  psf_sigma_um: number | null;
+  /**
+   * The point-spread σ in frame pixels, set directly; overrides `psf_sigma_um` and the optics. A params file of layout version 6 or older that sets it keeps its value, so it reproduces its runs. `null`: `psf_sigma_um` through the optics.
    * Unit: px.
    */
-  psf_sigma_px: number;
+  psf_sigma_px: number | null;
   /**
    * σ of the flattening low-pass at the sample: the length beyond which light counts as background. It does not follow the cell diameter.
    * Unit: um.

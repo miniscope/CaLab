@@ -310,6 +310,44 @@ const gatherSources = (): RunRecordSources => ({
 
 describe('gatherRunRecord', () => {
   beforeEach(() => resetRunRecordContext());
+
+  it('states the point-spread σ in force and whether a preset, an override or the V4 scale set it', () => {
+    const run = (psf: { px: number; um: number | null; source: string }) =>
+      ({
+        json: '{}',
+        params: {},
+        context: { fps: 20, frame: [752, 480] },
+        fingerprint: 'f',
+        engine: { cell_diameter: { px: 16, source: 'optics', um_per_px: 1 }, psf_sigma: psf },
+      }) as never;
+    const psfOf = (psf: { px: number; um: number | null; source: string }, tag?: string) =>
+      (
+        gatherRunRecord({
+          ...gatherSources(),
+          params: () => run(psf),
+          request: () => ({
+            requested: {},
+            sources: (tag ? { '/scales/psf_sigma_um': tag } : {}) as Record<string, string>,
+            overridden: {},
+          }),
+        }) as Rec
+      ).params.psf_sigma;
+    const um = { px: 2.5, um: 2.5, source: 'um' };
+    expect(psfOf(um, 'preset:miniscope-v3')).toEqual({
+      px: 2.5,
+      um: 2.5,
+      source: 'preset',
+      set_by: 'preset:miniscope-v3',
+    });
+    expect(psfOf(um, 'detected:miniscope-v3').source).toBe('preset');
+    expect(psfOf(um, 'ui').source).toBe('override');
+    expect(psfOf({ px: 1.5, um: 2.4, source: 'scaled' })).toEqual({
+      px: 1.5,
+      um: 2.4,
+      source: 'scaled',
+      set_by: null,
+    });
+  });
   const sources = gatherSources;
 
   it('records whether look-back actually ran, not only the setting', () => {
