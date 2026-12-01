@@ -14,9 +14,10 @@
 //!
 //! Blocks: the null test, inference, the behaviour preprocessing
 //! ([`preprocess`]), the position checks ([`qc`]) and one block per analysis
-//! (`place`).
+//! (`place`, [`peth`]).
 
 pub mod meta;
+pub mod peth;
 pub mod preprocess;
 pub mod qc;
 #[cfg(test)]
@@ -53,6 +54,9 @@ pub struct CabanaParams {
     /// The place-cell analysis.
     #[schemars(title = "Place cells")]
     pub place: Place,
+    /// The peri-event time histogram (PETH) analysis.
+    #[schemars(title = "Peri-event responses")]
+    pub peth: peth::Peth,
 }
 
 impl CabanaParams {

@@ -18,7 +18,9 @@
 //! * [`shuffle`]: the streaming shuffle engine of shift nulls.
 //! * [`metrics`]: spatial information, map correlation, place fields.
 //! * [`place`]: the place-cell analysis.
+//! * [`peth`]: the peri-event time histogram analysis.
 //! * [`simulate`]: the planted-tuning simulator of the tests and evaluations.
+//! * [`simulate_events`]: the planted event-response simulator.
 //!
 //! Determinism contract: a result depends only on the input, the parameters
 //! and the seed. Random draws are pure functions of their coordinates, so
@@ -30,12 +32,14 @@ pub mod kernels;
 pub mod metrics;
 pub mod nullplan;
 pub mod params;
+pub mod peth;
 pub mod place;
 pub mod preprocess;
 pub mod qc;
 pub mod rng;
 pub mod shuffle;
 pub mod simulate;
+pub mod simulate_events;
 pub mod stats;
 
 /// The crate version, `version` in this crate's Cargo.toml.
