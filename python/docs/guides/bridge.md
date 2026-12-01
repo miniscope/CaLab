@@ -11,10 +11,10 @@ The web apps at calab.miniscope.org always run their latest build, while `calab`
 whatever version you installed with pip. Before the bridge accepts results it
 compares two versions:
 
-| Check          | App sends                            | Compared against                        | Required |
-| -------------- | ------------------------------------ | --------------------------------------- | -------- |
-| Result schema  | `schema_version` in the results JSON | the schema this `calab` was written for | yes      |
-| Solver version | `solver_version` in the results JSON | `calab._native._solver.protocol_version()`      | no       |
+| Check          | App sends                            | Compared against                           | Required |
+| -------------- | ------------------------------------ | ------------------------------------------ | -------- |
+| Result schema  | `schema_version` in the results JSON | the schema this `calab` was written for    | yes      |
+| Solver version | `solver_version` in the results JSON | `calab._native._solver.protocol_version()` | no       |
 
 Both use Cargo's caret rule: versions are compatible when the major matches
 (and, while the major is `0`, the minor too).
