@@ -28,6 +28,8 @@ pub enum StreamKind {
     FoldSubsample = 4,
     /// Initial centres of k-means.
     KmeansInit = 5,
+    /// Draws of the planted-tuning simulator (`crate::simulate`).
+    Simulation = 6,
 }
 
 /// The stream of `kind` for the analysis `analysis` under `seed`.
@@ -47,6 +49,7 @@ mod tests {
         assert_eq!(StreamKind::Bootstrap as u32, 3);
         assert_eq!(StreamKind::FoldSubsample as u32, 4);
         assert_eq!(StreamKind::KmeansInit as u32, 5);
+        assert_eq!(StreamKind::Simulation as u32, 6);
     }
 
     #[test]

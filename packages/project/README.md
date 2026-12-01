@@ -16,6 +16,7 @@ same files through this package. What cala shows and does with them is in
 | `identity/m-NNNN.json` | `calab-cell-match` | `<project folder>/identity/`                | pairs of cell ids that are the same cell in two id spaces     |
 | any name               | `calab-config`     | anywhere                                    | one app's partial params, movable between animals             |
 | `calab-cohort.json`    | `calab-cohort`     | a folder above the animals' project folders | the animals of a cohort and their groups (designed, not used) |
+| `calab-behavior.json`  | `calab-behavior`   | a behaviour run's folder                    | one session's behaviour, normalised from its imported files   |
 
 Each file has a JSON Schema in `src/schema/`; the TypeScript types are generated
 from them (`npm run gen:types -w @calab/project`, with a drift test). Every file
@@ -145,6 +146,33 @@ A config of one app is refused by another. A run file of the same app (its
 `config.requested`, without the values its recording named, `detected:<id>`)
 and a bare partial params object also read as a config. Comments are accepted
 on read and never written.
+
+## Behaviour: the `calab-behavior` artifact
+
+One session's behaviour in one file (`src/behavior.ts`, schema `src/schema/calab-behavior.schema.json`,
+its own `version`, 1; read and written checked like the other files, plus `behaviorProblems` for what a
+schema cannot say: equal lengths, increasing times, a lost sample lost in both coordinates).
+
+- `camera`: the behaviour camera's frame numbers and times (seconds, its own clock, never shifted).
+- `position`: `units` (`px` or `cm`), `clock`, `frames`, `t_s`, `x`, `y`; `null` is a lost sample.
+- `head_orientation`: the miniscope IMU's quaternion per sample (`clock` `neural`).
+- `epochs[]`, `markers[]`: one set per file, each with its `clock`; out-of-session, overlapping and very
+  short epochs are kept.
+- `frame_labels`: per-frame binary, categorical or signal columns; a frame the file lacks is unscored
+  and a blank value is `null`, never 0.
+- `sources[]`: the files it was made from, as registered on the session.
+
+Nothing is aligned in the artifact. Each series names its clock; preprocessing (`crates/cabana`,
+`preprocess`) puts them on the neural frame clock with the camera clock's offset and scale.
+
+`importBehavior(files, options)` recognises each file by its header (readers in `@calab/io`: Miniscope
+`timeStamps.csv` and `headOrientation.csv`; `frame,x,y` or `time_s,x,y` position, with `-1,-1` for a lost
+frame; `label,start_s,stop_s` epochs; `label,time_s` markers; per-frame labels), joins position frames to
+the camera's time stamps by frame number, and returns the artifact with warnings. It never assumes what
+the files do not say: position units, and which of several Miniscope-format time-stamp files is the
+camera's, are options and a missing answer is an error. `registerBehaviorFiles` records the sources on
+the session (`role` `behavior-timestamps`, `-position`, `-head-orientation`, `-epochs`, `-markers`,
+`-frame-labels`; `format` the reader).
 
 ## Cell identity
 

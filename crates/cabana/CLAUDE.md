@@ -6,16 +6,27 @@ WASM for `apps/cabana`. Repo-wide rules (comment policy, PRs) are in `/CLAUDE.md
 
 ## Layout (`src/`)
 
-| Module     | Role                                                                                      |
-| ---------- | ----------------------------------------------------------------------------------------- |
-| `rng`      | `StreamKind` and `stream(seed, analysis, kind)` over `calab_numerics::rng`; `RNG_VERSION` |
-| `nullplan` | null plans (integer arrays): `circular` shifts, `plan_hash`                               |
-| `stats`    | `pvalue` (null counts to p-values), `correction` (Bonferroni, BH, min-p)                  |
-| `params`   | `CabanaParams` and its JSON Schema (`schema/cabana-params.schema.json`)                   |
+| Module       | Role                                                                                                                                            |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rng`        | `StreamKind` and `stream(seed, analysis, kind)` over `calab_numerics::rng`; `RNG_VERSION`                                                       |
+| `nullplan`   | null plans (integer arrays): `circular` shifts, `plan_hash`                                                                                     |
+| `stats`      | `pvalue` (null counts to p-values), `correction` (Bonferroni, BH, min-p)                                                                        |
+| `params`     | `CabanaParams` and its JSON Schema (`schema/cabana-params.schema.json`)                                                                         |
+| `preprocess` | behaviour onto the neural frame clock: clock, resample, gaps, smoothing, speed, arena, grid, masks; `detmath` (`exp`, `sin`/`cos` without libm) |
+| `kernels`    | arena `grid` and frame labels, shifted binned `sums`, `ratemap`, `smooth`, `label`, `folds`                                                     |
+| `shuffle`    | the streaming shift-null engine (`ShiftStatistic`, plan and cell slices, min-p)                                                                 |
+| `metrics`    | spatial information, map correlation, place `fields`                                                                                            |
+| `place`      | the place-cell analysis (`analyze`, `PlaceStatistic`, cross-validated smoothing)                                                                |
+| `simulate`   | planted-tuning simulator (trajectory, place cells, Markov-burst or Poisson firing)                                                              |
 
-Bindings: `js.rs` (WASM, `jsbindings`, default) and `py_api.rs` (`pybindings`, a version-only stub
+Examples: `params_schema`, `parity_fixture`, `preprocess_fixture`, `cabana_eval` (calibration and power, read by
+`tools/cabana-eval`; results notes in `tools/cabana-eval/results/`).
+
+Bindings: `js.rs` and `js_preprocess.rs` (WASM, `jsbindings`, default) and `py_api.rs` (`pybindings`, a version-only stub
 until one wheel holds both crates). Tests: unit tests beside the code, `tests/parity.rs` and
-`tests/wasm-parity.mjs` for the native-vs-WASM harness.
+`tests/wasm-parity.mjs` for the native-vs-WASM harness (preprocessing has its own case set:
+`tests/fixtures/preprocess.json`, `tests/preprocess_parity.rs`, `tests/wasm-preprocess-parity.mjs`;
+`cargo run --example preprocess_fixture` rewrites its outputs).
 
 ## Features and CI
 
@@ -38,6 +49,11 @@ until one wheel holds both crates). Tests: unit tests beside the code, `tests/pa
 - Float results that feed a comparison (observed value against null values) must come from the same
   kernel in the same summation order, so ties are exact on every target.
 - No `rand`, no clock, no thread-count-dependent reduction in the core.
+- `exp`, `sin`, `cos`, `hypot` and `atan2` differ in the last bit between the system library and wasm32.
+  Code whose results are compared across targets uses `preprocess::detmath`, the `libm` crate or
+  field operations and `sqrt` only.
+- A shifted statistic is evaluated by the same kernel for shift 0 (observed) and every surrogate;
+  a property test checks it equals the statistic of an explicitly rolled copy, bit for bit.
 
 ## WASM bindings
 
@@ -58,4 +74,11 @@ Use these terms in code, UI text and docs.
 - **Shift**: a circular roll of the activity against the behaviour, in frames.
 - **Null counts**: `ge`, `le`, `n_valid`, the finite null values at or beyond the observed one.
 - **Tail**: which end of the null is extreme (`Upper`, `Lower`, `Two`).
-- **Family**: the set of tests a correction spans.
+- **Family**: the set of tests a correction spans (for place cells: the cells of a session, per statistic).
+- **Bin**: a square of the arena grid, `bin_cm` wide; a frame's **label** is its bin or none.
+- **Occupancy**: seconds spent in a bin (speed-filtered frames).
+- **Rate map**: activity per second in each valid bin; **valid** = occupancy at least `min_occupancy_s`.
+- **Spatial information**: Skaggs information, bits per unit of activity ("bits per event").
+- **Stability**: the correlation of the rate maps of two halves of the session (interleaved blocks or first vs second half).
+- **Place field**: a connected set of bins at or above a fraction of the map's peak.
+- **Gain** (simulator): a place cell's peak rate increase at its field centre, as a multiple of its base rate.

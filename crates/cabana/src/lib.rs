@@ -9,6 +9,14 @@
 //!   permutations a shuffle test uses.
 //! * [`stats`]: p-values from null counts and corrections across a family.
 //! * [`params`]: the run parameters and their JSON Schema.
+//! * [`preprocess`]: behaviour onto the neural frame clock: alignment, gaps,
+//!   smoothing, speed, arena units, grid bins and masks.
+//! * [`kernels`]: the arena grid, shifted binned sums, occupancy and rate
+//!   maps, smoothing, connected components, folds.
+//! * [`shuffle`]: the streaming shuffle engine of shift nulls.
+//! * [`metrics`]: spatial information, map correlation, place fields.
+//! * [`place`]: the place-cell analysis.
+//! * [`simulate`]: the planted-tuning simulator of the tests and evaluations.
 //!
 //! Determinism contract: a result depends only on the input, the parameters
 //! and the seed. Random draws are pure functions of their coordinates, so
@@ -16,9 +24,15 @@
 //! Nothing on a public path panics: a panic is a trap that leaves the WASM
 //! module unusable in its worker.
 
+pub mod kernels;
+pub mod metrics;
 pub mod nullplan;
 pub mod params;
+pub mod place;
+pub mod preprocess;
 pub mod rng;
+pub mod shuffle;
+pub mod simulate;
 pub mod stats;
 
 /// The crate version, `version` in this crate's Cargo.toml.
@@ -26,6 +40,8 @@ pub const CABANA_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(feature = "jsbindings")]
 mod js;
+#[cfg(feature = "jsbindings")]
+mod js_preprocess;
 #[cfg(feature = "jsbindings")]
 mod js_util;
 
