@@ -2,11 +2,14 @@
  * Main-thread side of the CaBaNA worker: one request at a time per call, answered by id. One worker
  * per page, started on first use.
  */
+import type { PlaceResults } from './place-results.ts';
 import type {
   CabanaMessage,
   CabanaReply,
   CabanaReplies,
   CabanaRequest,
+  PlaceProgress,
+  PlaceRequest,
   PositionQcResult,
   PositionSeries,
   PreprocessedArrays,
@@ -27,6 +30,11 @@ export interface CabanaClient {
   qc(series: PositionSeries, params: object): Promise<PositionQcResult>;
   /** Camera times on the neural clock (`preprocess.clock` of `params`). */
   toNeural(cameraT: Float64Array, params: object): Promise<Float64Array>;
+  /**
+   * The place-cell analysis of one session; `onProgress` gets the shuffles done between batches.
+   * Rejects when the client is disposed (the way a run is cancelled: the worker stops at once).
+   */
+  place(q: PlaceRequest, onProgress?: (p: PlaceProgress) => void): Promise<PlaceResults>;
   version(): Promise<string>;
   dispose(): void;
 }
@@ -38,10 +46,17 @@ export function createCabanaClient(
 ): CabanaClient {
   const worker = makeWorker();
   let next = 1;
-  const pending = new Map<number, { resolve(v: never): void; reject(e: Error): void }>();
+  const pending = new Map<
+    number,
+    { resolve(v: never): void; reject(e: Error): void; onProgress?: (p: PlaceProgress) => void }
+  >();
   worker.onmessage = (e: MessageEvent<CabanaReply>) => {
     const p = pending.get(e.data.id);
     if (!p) return;
+    if ('progress' in e.data) {
+      p.onProgress?.(e.data.progress);
+      return;
+    }
     pending.delete(e.data.id);
     if (e.data.ok) p.resolve(e.data.result as never);
     else p.reject(new Error(e.data.error));
@@ -53,10 +68,11 @@ export function createCabanaClient(
   };
   const call = <T extends CabanaRequest['type']>(
     req: Extract<CabanaRequest, { type: T }>,
+    onProgress?: (p: PlaceProgress) => void,
   ): Promise<CabanaReplies[T]> =>
     new Promise((resolve, reject) => {
       const id = next++;
-      pending.set(id, { resolve, reject });
+      pending.set(id, { resolve, reject, onProgress });
       const msg: CabanaMessage = { ...req, id };
       worker.postMessage(msg);
     });
@@ -66,6 +82,7 @@ export function createCabanaClient(
     qc: (series, params) => call({ type: 'qc', series, params: JSON.stringify(params) }),
     toNeural: (cameraT, params) =>
       call({ type: 'toNeural', cameraT, params: JSON.stringify(params) }),
+    place: (q, onProgress) => call({ type: 'place', ...q }, onProgress),
     version: () => call({ type: 'version' }),
     dispose() {
       worker.terminate();
@@ -76,6 +93,12 @@ export function createCabanaClient(
 }
 
 let shared: CabanaClient | null = null;
+
+/** Stop the page's worker (a running place analysis ends) and start a fresh one on next use. */
+export function resetCabanaClient(): void {
+  shared?.dispose();
+  shared = null;
+}
 
 /** The page's client, created on first use. */
 export function cabanaClient(): CabanaClient {

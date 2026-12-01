@@ -7,9 +7,12 @@
 import init, {
   cameraToNeural,
   cabanaVersion,
+  placeAnalysisId,
+  placeCells,
   positionQc,
   preprocessBehavior,
   resolvePreprocessParams,
+  rngVersion,
   PositionQc,
   PreprocessedBehavior,
 } from '../../../../crates/cabana/pkg/calab_cabana.js';
@@ -17,9 +20,12 @@ import init, {
 export {
   cameraToNeural,
   cabanaVersion,
+  placeAnalysisId,
+  placeCells,
   positionQc,
   preprocessBehavior,
   resolvePreprocessParams,
+  rngVersion,
   PositionQc,
   PreprocessedBehavior,
 };

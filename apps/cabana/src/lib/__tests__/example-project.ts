@@ -130,7 +130,7 @@ function neural(seed: number, x: number[], y: number[]) {
     let a = 0;
     for (let f = 0; f < FRAMES; f++) {
       const d2 = (x[f] - cx) ** 2 + (y[f] - cy) ** 2;
-      const rate = place ? 0.15 + 2 * Math.exp(-d2 / (2 * 5 * 5)) : 0.3;
+      const rate = place ? 0.1 + 15 * Math.exp(-d2 / (2 * 5 * 5)) : 0.3;
       const spike = r() < rate / FPS ? 1 : 0;
       activity[c * FRAMES + f] = spike;
       a = a * decay + spike;
@@ -289,6 +289,8 @@ export function exampleProject(): ProjectFile {
       cabana: {
         params_version: 1,
         params: {
+          // A two-minute session: 10 s blocks give the stability test eight of them.
+          place: { stability_block_s: 10 },
           preprocess: {
             arena: {
               cm_per_px: 1 / PX_PER_CM,

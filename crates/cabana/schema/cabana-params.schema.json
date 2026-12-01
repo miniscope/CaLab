@@ -72,12 +72,8 @@
       "title": "Place cells",
       "description": "The place-cell analysis.",
       "default": {
-        "bin_cm": 2.5,
         "min_occupancy_s": 0.2,
-        "smoothing": "fixed",
         "smooth_sigma_cm": 3.0,
-        "smooth_sigma_candidates_cm": [0.0, 2.0, 4.0, 6.0, 8.0],
-        "cv_folds": 5,
         "stability_split": "interleaved",
         "stability_block_s": 30.0,
         "rule": "information_and_stability",
@@ -172,12 +168,6 @@
           "const": "benjamini_hochberg",
           "title": "Benjamini-Hochberg (false discovery rate)",
           "description": "Benjamini-Hochberg: controls the expected fraction of false positives among the cells called significant."
-        },
-        {
-          "type": "string",
-          "const": "min_p",
-          "title": "Westfall-Young min-p",
-          "description": "Westfall-Young min-p: controls the chance of any false positive, using the dependence between cells that share the shifts. It keeps every null value in memory (cells × shuffles), and it can call a cell only when the shuffles far outnumber cells / significance level: with fewer, the smallest null p-value of almost every shuffle is the floor `1 / (shuffles + 1)` and no cell passes."
         }
       ],
       "description": "A correction of p-values across the cells of a session."
@@ -528,17 +518,6 @@
     "Place": {
       "type": "object",
       "properties": {
-        "bin_cm": {
-          "type": "number",
-          "format": "double",
-          "title": "Bin size",
-          "description": "Side of a square spatial bin.",
-          "minimum": 0.1,
-          "maximum": 100.0,
-          "default": 2.5,
-          "x-unit": "cm",
-          "x-level": "main"
-        },
         "min_occupancy_s": {
           "type": "number",
           "format": "double",
@@ -549,46 +528,15 @@
           "x-unit": "s",
           "x-level": "advanced"
         },
-        "smoothing": {
-          "$ref": "#/$defs/Smoothing2",
-          "title": "Smoothing",
-          "description": "How the smoothing width is chosen.",
-          "default": "fixed",
-          "x-unit": "none",
-          "x-level": "advanced"
-        },
         "smooth_sigma_cm": {
           "type": "number",
           "format": "double",
           "title": "Smoothing width",
-          "description": "Standard deviation of the Gaussian that smooths every rate map when the smoothing is fixed; 0 means no smoothing.",
+          "description": "Standard deviation of the Gaussian that smooths every rate map, in cm (the bins are `preprocess.grid.bin_cm` wide); 0 means no smoothing.",
           "minimum": 0.0,
           "default": 3.0,
           "x-unit": "cm",
           "x-level": "main"
-        },
-        "smooth_sigma_candidates_cm": {
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "title": "Smoothing widths to try",
-          "description": "The widths the cross-validated smoothing chooses from.",
-          "default": [0.0, 2.0, 4.0, 6.0, 8.0],
-          "x-unit": "cm",
-          "x-level": "advanced"
-        },
-        "cv_folds": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 2,
-          "title": "Cross-validation folds",
-          "description": "Contiguous folds of the session for the cross-validated smoothing.",
-          "maximum": 20,
-          "default": 5,
-          "x-unit": "count",
-          "x-level": "advanced"
         },
         "stability_split": {
           "$ref": "#/$defs/StabilitySplit",
@@ -639,23 +587,6 @@
         }
       },
       "description": "The place-cell analysis: spatial information and map stability, each tested against the circular-shift null."
-    },
-    "Smoothing2": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "fixed",
-          "title": "Fixed width",
-          "description": "The width set in `smooth_sigma_cm`."
-        },
-        {
-          "type": "string",
-          "const": "cross_validated",
-          "title": "Cross-validated",
-          "description": "The candidate width whose maps, built from all but one fold, best predict the held-out fold's activity (squared error summed over cells and folds). Chosen once per session from the observed alignment and then used for the observed and every null map."
-        }
-      ],
-      "description": "How the smoothing width of the rate maps is chosen."
     },
     "StabilitySplit": {
       "oneOf": [

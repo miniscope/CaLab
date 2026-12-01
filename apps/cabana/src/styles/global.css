@@ -183,3 +183,121 @@
   font-size: var(--font-size-sm);
   margin: var(--space-2) 0;
 }
+
+/* Place cells */
+.place-run,
+.place-export,
+.place-saved,
+.place-gallery__controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin: var(--space-3) 0;
+}
+.place-run .progress-bar {
+  min-width: 240px;
+  flex: 1 1 240px;
+}
+.place-run__hint {
+  color: var(--text-secondary);
+}
+.place-results h3 {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--font-size-title);
+}
+.place-overview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  align-items: flex-start;
+}
+.place-overview__tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: var(--space-2);
+  flex: 1 1 360px;
+}
+.place-overview__scatter {
+  width: 360px;
+  max-width: 100%;
+  height: auto;
+  flex: 0 0 auto;
+}
+.place-overview__scatter .axis-label {
+  font-size: 9px;
+  fill: var(--text-secondary);
+}
+.place-overview__dot {
+  cursor: pointer;
+}
+.place-overview__legend,
+.place-gallery__note,
+.place-inspector__scale {
+  flex-basis: 100%;
+  color: var(--text-secondary);
+  font-size: var(--font-size-small, 0.85em);
+  margin: 0;
+}
+.ratemap {
+  image-rendering: pixelated;
+  display: block;
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+.place-gallery__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.place-gallery__cell {
+  margin: 0;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+}
+.place-gallery__cell.is-selected {
+  border-color: var(--accent);
+}
+.place-gallery__cell figcaption {
+  font-size: 0.8em;
+  color: var(--text-secondary);
+}
+.place-inspector__maps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: flex-start;
+}
+.place-inspector__maps figure {
+  margin: 0;
+}
+.place-inspector__maps figcaption {
+  font-size: 0.85em;
+  color: var(--text-secondary);
+  max-width: 320px;
+}
+.place-inspector__maps figcaption input {
+  width: 4em;
+}
+.place-inspector__path {
+  display: block;
+  border: 1px solid var(--border);
+  height: auto;
+}
+.place-inspector__table,
+.place-inspector__fields,
+.place-details table {
+  border-collapse: collapse;
+  margin-top: var(--space-2);
+}
+.place-inspector__table th,
+.place-inspector__table td,
+.place-inspector__fields th,
+.place-inspector__fields td,
+.place-details th,
+.place-details td {
+  text-align: left;
+  padding: 2px var(--space-3) 2px 0;
+}

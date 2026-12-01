@@ -44,7 +44,7 @@ def test_run_deconvolution_accepts_finite():
 def test_seed_kernel_estimate_rejects_nan():
     # The 2D auto-estimate path builds its flat buffer inline (not via the
     # shared 1D converter), so it needs its own guard.
-    import calab._solver as _solver
+    from calab._ext import _solver
 
     traces = np.zeros((2, 100), dtype=np.float64)
     traces[0, 30] = np.inf
@@ -53,7 +53,7 @@ def test_seed_kernel_estimate_rejects_nan():
 
 
 def test_pysolver_set_trace_rejects_nan():
-    import calab._solver as _solver
+    from calab._ext import _solver
 
     solver = _solver.PySolver()
     trace = np.array([0.0, 1.0, np.nan], dtype=np.float32)
@@ -67,7 +67,7 @@ def test_pysolver_set_trace_rejects_nan():
 # (crates/solver/src/validate.rs) so they reject the same inputs.
 # ---------------------------------------------------------------------------
 
-import calab._solver as _solver  # noqa: E402
+from calab._ext import _solver  # noqa: E402
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   columnMeans,
+  defaultSpeedMax,
   defaultValueRange,
   finiteQuantile,
   fitRange,
@@ -72,5 +73,16 @@ describe('windows and columns', () => {
     expect(placeWindow(10, -5, 0, 100)).toEqual({ t0: 0, t1: 10 });
     expect(placeWindow(10, 99, 0, 100)).toEqual({ t0: 90, t1: 100 });
     expect(placeWindow(500, 3, 0, 100)).toEqual({ t0: 0, t1: 100 });
+  });
+});
+
+describe('the speed lane default', () => {
+  it('is ten times the moving threshold, or the fastest plausible speed without one', () => {
+    expect(
+      defaultSpeedMax({ preprocess: { speed: { min_cm_s: 2 } }, qc: { max_speed_cm_s: 100 } }),
+    ).toBe(20);
+    expect(
+      defaultSpeedMax({ preprocess: { speed: { min_cm_s: 0 } }, qc: { max_speed_cm_s: 100 } }),
+    ).toBe(100);
   });
 });

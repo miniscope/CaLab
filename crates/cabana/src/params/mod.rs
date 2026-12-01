@@ -148,14 +148,6 @@ pub enum Correction {
     /// among the cells called significant.
     #[schemars(title = "Benjamini-Hochberg (false discovery rate)")]
     BenjaminiHochberg,
-    /// Westfall-Young min-p: controls the chance of any false positive, using
-    /// the dependence between cells that share the shifts. It keeps every null
-    /// value in memory (cells × shuffles), and it can call a cell only when
-    /// the shuffles far outnumber cells / significance level: with fewer, the
-    /// smallest null p-value of almost every shuffle is the floor
-    /// `1 / (shuffles + 1)` and no cell passes.
-    #[schemars(title = "Westfall-Young min-p")]
-    MinP,
 }
 
 /// The place-cell analysis: spatial information and map stability, each
@@ -163,13 +155,6 @@ pub enum Correction {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Place {
-    /// Side of a square spatial bin.
-    #[schemars(
-        title = "Bin size",
-        range(min = 0.1, max = 100.0),
-        extend("x-unit" = "cm", "x-level" = "main")
-    )]
-    pub bin_cm: f64,
     /// A bin counts in a map only when the animal spent at least this long in
     /// it (in each half, for stability); rates from shorter visits are too noisy.
     #[schemars(
@@ -178,33 +163,14 @@ pub struct Place {
         extend("x-unit" = "s", "x-level" = "advanced")
     )]
     pub min_occupancy_s: f64,
-    /// How the smoothing width is chosen.
-    #[schemars(
-        title = "Smoothing",
-        extend("x-unit" = "none", "x-level" = "advanced")
-    )]
-    pub smoothing: Smoothing,
-    /// Standard deviation of the Gaussian that smooths every rate map when
-    /// the smoothing is fixed; 0 means no smoothing.
+    /// Standard deviation of the Gaussian that smooths every rate map, in
+    /// cm (the bins are `preprocess.grid.bin_cm` wide); 0 means no smoothing.
     #[schemars(
         title = "Smoothing width",
         range(min = 0.0),
         extend("x-unit" = "cm", "x-level" = "main")
     )]
     pub smooth_sigma_cm: f64,
-    /// The widths the cross-validated smoothing chooses from.
-    #[schemars(
-        title = "Smoothing widths to try",
-        extend("x-unit" = "cm", "x-level" = "advanced")
-    )]
-    pub smooth_sigma_candidates_cm: Vec<f64>,
-    /// Contiguous folds of the session for the cross-validated smoothing.
-    #[schemars(
-        title = "Cross-validation folds",
-        range(min = 2, max = 20),
-        extend("x-unit" = "count", "x-level" = "advanced")
-    )]
-    pub cv_folds: u32,
     /// How the session is cut into the two halves whose maps the stability
     /// test correlates.
     #[schemars(
@@ -246,12 +212,8 @@ pub struct Place {
 impl Default for Place {
     fn default() -> Self {
         Self {
-            bin_cm: 2.5,
             min_occupancy_s: 0.2,
-            smoothing: Smoothing::Fixed,
             smooth_sigma_cm: 3.0,
-            smooth_sigma_candidates_cm: vec![0.0, 2.0, 4.0, 6.0, 8.0],
-            cv_folds: 5,
             stability_split: StabilitySplit::Interleaved,
             stability_block_s: 30.0,
             rule: PlaceRule::InformationAndStability,
@@ -259,21 +221,6 @@ impl Default for Place {
             min_field_area_cm2: 12.5,
         }
     }
-}
-
-/// How the smoothing width of the rate maps is chosen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Smoothing {
-    /// The width set in `smooth_sigma_cm`.
-    #[schemars(title = "Fixed width")]
-    Fixed,
-    /// The candidate width whose maps, built from all but one fold, best
-    /// predict the held-out fold's activity (squared error summed over cells
-    /// and folds). Chosen once per session from the observed alignment and
-    /// then used for the observed and every null map.
-    #[schemars(title = "Cross-validated")]
-    CrossValidated,
 }
 
 /// How the session is cut into two halves for the stability test.

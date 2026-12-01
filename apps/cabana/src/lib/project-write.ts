@@ -25,8 +25,22 @@ import {
   type ImportTarget,
   type ImportWritten,
 } from './behavior-import.ts';
-import type { BehaviorImport } from '@calab/project';
+import type { BehaviorImport, RunFile } from '@calab/project';
+import {
+  INDEX_FILE,
+  PROJECT_FILE,
+  RUN_FILE,
+  fileText,
+  projectRunSink,
+  projectZipSink,
+  runIdFor,
+  withRun,
+} from '@calab/project';
 import { opened, updateOpened } from './project-store.ts';
+import { CABANA_RESULTS_FILE } from './cabana-app.ts';
+import { placeArtifactPath, placeRunFile } from './place-run.ts';
+import { resultsNpz } from './place-results.ts';
+import type { PlaceRunView } from './place-store.ts';
 import { layersSettings } from './settings-store.ts';
 
 /** Whether the open project's folder can be written (a folder handle, not a file-input pick). */
@@ -106,4 +120,55 @@ export async function saveProjectDefaults(): Promise<boolean> {
   return true;
 }
 
-export { CABANA_SPEC };
+/**
+ * Write a place run as a new `cabana` run: `cabana-results.npz` below the session's folder, the run
+ * file, and the index with the run. Into the project folder when it is writable, else one zip with
+ * the same tree. Returns the run file and whether it went into the folder.
+ */
+export async function savePlaceRun(
+  view: PlaceRunView,
+): Promise<{ run: RunFile; inFolder: boolean }> {
+  const p = opened();
+  if (!p) throw new Error('No project is open.');
+  const dir = p.folder.handle ? await writableProjectDir(p.folder.handle) : null;
+  const fresh = await freshProject(p);
+  const now = new Date();
+  const taken = new Set(fresh.index.runs.map((r) => r.id));
+  const wanted = runIdFor(now, CABANA_APP, taken);
+  const target = dir
+    ? await projectRunSink(dir, wanted, p.folder.rootName)
+    : projectZipSink(wanted, (name, blob) => downloadBlob(name, blob));
+  const idSpace =
+    view.inputs.links.find((l) => l.role === 'traces' || l.role === 'activity')?.id_space ?? null;
+  const run = placeRunFile(
+    target.id,
+    {
+      project: fresh.project.project.id,
+      inputs: view.inputs,
+      resolved: view.params,
+      requested: view.params,
+      sources: {},
+      fingerprint: null,
+      record: view.record,
+      idSpace,
+      started: view.started,
+      appVersion: import.meta.env.VITE_APP_VERSION || 'dev',
+    },
+    now,
+  );
+  const npz = resultsNpz(view.results, view.cellIds);
+  await target.sink.writeFile(placeArtifactPath(view.session), async (sink) => {
+    await sink.write(npz);
+  });
+  await target.sink.writeText(RUN_FILE, fileText('run', run));
+  const index = withRun(fresh.index, run, target.folder, now);
+  if (target.sink.writeProjectText) {
+    await target.sink.writeProjectText(PROJECT_FILE, fileText('project', fresh.project));
+    await target.sink.writeProjectText(INDEX_FILE, fileText('index', index));
+  } else if (dir) await writeProject(dir, fresh.project, index);
+  await target.sink.finish();
+  if (dir) updateOpened({ ...fresh, index });
+  return { run, inFolder: !!dir };
+}
+
+export { CABANA_SPEC, CABANA_RESULTS_FILE };

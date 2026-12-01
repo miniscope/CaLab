@@ -10,20 +10,20 @@ WASM for `apps/cabana`. Repo-wide rules (comment policy, PRs) are in `/CLAUDE.md
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `rng`        | `StreamKind` and `stream(seed, analysis, kind)` over `calab_numerics::rng`; `RNG_VERSION`                                                       |
 | `nullplan`   | null plans (integer arrays): `circular` shifts, `plan_hash`                                                                                     |
-| `stats`      | `pvalue` (null counts to p-values), `correction` (Bonferroni, BH, min-p)                                                                        |
+| `stats`      | `pvalue` (null counts to p-values), `correction` (Bonferroni, BH, min-p for other analyses)                                                     |
 | `params`     | `CabanaParams` and its JSON Schema (`schema/cabana-params.schema.json`)                                                                         |
 | `preprocess` | behaviour onto the neural frame clock: clock, resample, gaps, smoothing, speed, arena, grid, masks; `detmath` (`exp`, `sin`/`cos` without libm) |
 | `kernels`    | arena `grid` and frame labels, shifted binned `sums`, `ratemap`, `smooth`, `label`, `folds`                                                     |
 | `shuffle`    | the streaming shift-null engine (`ShiftStatistic`, plan and cell slices, min-p)                                                                 |
 | `metrics`    | spatial information, map correlation, place `fields`                                                                                            |
-| `place`      | the place-cell analysis (`analyze`, `PlaceStatistic`, cross-validated smoothing)                                                                |
-| `simulate`   | planted-tuning simulator (trajectory, place cells, Markov-burst or Poisson firing)                                                              |
+| `place`      | the place-cell analysis (`analyze`, `PlaceStatistic`, `PLACE_ANALYSIS_ID`)                                                                      |
+| `simulate`   | planted-tuning simulator (trajectory, place cells, Markov-burst or Poisson firing, rate drift, speed modulation)                                |
 
 Examples: `params_schema`, `parity_fixture`, `preprocess_fixture`, `cabana_eval` (calibration and power, read by
 `tools/cabana-eval`; results notes in `tools/cabana-eval/results/`).
 
-Bindings: `js.rs` and `js_preprocess.rs` (WASM, `jsbindings`, default) and `py_api.rs` (`pybindings`, a version-only stub
-until one wheel holds both crates). Tests: unit tests beside the code, `tests/parity.rs` and
+Bindings: `js.rs` and `js_preprocess.rs` (WASM, `jsbindings`, default) and `py_api.rs` (`pybindings`: numpy in and out, the same calls as the WASM surface;
+`crates/pyext` builds it into the `calab` wheel as `calab._native._cabana`, read by `python/src/calab/cabana.py`). Tests: unit tests beside the code, `tests/parity.rs` and
 `tests/wasm-parity.mjs` for the native-vs-WASM harness (preprocessing has its own case set:
 `tests/fixtures/preprocess.json`, `tests/preprocess_parity.rs`, `tests/wasm-preprocess-parity.mjs`;
 `cargo run --example preprocess_fixture` rewrites its outputs).

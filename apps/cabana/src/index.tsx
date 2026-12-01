@@ -4,6 +4,7 @@ import { initCommunityStore, initSession } from '@calab/community';
 import App from './App.tsx';
 import '@calab/ui/styles/base.css';
 import '@calab/ui/styles/app-global.css';
+import '@calab/ui/styles/tutorial.css';
 import './styles/global.css';
 
 // Per-app localStorage key for tutorial progress. Bump the suffix when a
