@@ -109,7 +109,11 @@ import type { VisitToOwner } from '../workers/slow-types.ts';
 export interface FinalSettleHost {
   readonly loop: SlowLoopLike | null;
   readonly init: SlowInit | null;
-  readonly consumed: number;
+  /**
+   * Stream frames Discover read, known at its end: the recording the Final settle re-reads. Not
+   * the end of the last batch forwarded, which falls short when the fast loop dropped the tail.
+   */
+  readonly streamFrames: number;
   /** Frames the slow loop did not take (`observe` returned false). */
   skipped: number;
   scope: EditScopeName;
@@ -324,7 +328,7 @@ export class FinalSettleDriver {
   }
 
   /** Discover's last frame with look-back on: settle (see `settlePump`). */
-  startFinalSettle(recording = this.r.consumed): void {
+  startFinalSettle(recording = this.r.streamFrames): void {
     const loop = this.r.loop!;
     loop.setEditScope('refine');
     this.r.scope = 'refine';
@@ -333,7 +337,7 @@ export class FinalSettleDriver {
     this.r.bgSettleStop();
     // Requests of Discover's look-back still out are dropped (their late answers are ignored).
     this.r.cancelRequests();
-    // The frames Discover forwarded: the recording (stream index = file frame).
+    // The frames Discover read: the recording (stream index = file frame).
     const init = this.r.init;
     const rp = init ? runParams(init.params) : null;
     const engine = rp?.engine.settle ?? null;
