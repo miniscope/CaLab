@@ -246,7 +246,7 @@ describe('App', () => {
     await vi.waitFor(() => expect(fake.readFrame).toHaveBeenCalledWith(0));
     expect(root.querySelector('[data-testid="frame-readout"]')?.textContent).toContain('1 / 50');
 
-    openTab(root, 'recording');
+    openTab(root, 'settings');
     const info = root.querySelector('[data-panel-id="info"]')!.textContent!;
     expect(info).toContain('4 × 3 px, 8-bit (GREY)');
     expect(info).toContain('20.00 Hz from timeStamps.csv');
@@ -324,7 +324,10 @@ describe('App', () => {
     // The Run panel's convergence plot (in every layout) and the History tab (one group shown) are up.
     expect(root.querySelector('[data-testid="history-convergence"]')).not.toBeNull();
     // Batch timings (3 ms of motion per 25 frames, twice) are averaged per frame.
-    openTab(root, 'timing');
+    openTab(root, 'compute');
+    const fold = root.querySelector<HTMLDetailsElement>('[data-testid="compute-timing"]')!;
+    fold.open = true;
+    fold.dispatchEvent(new Event('toggle'));
     const motion = root.querySelector(
       '[data-testid="pipeline-stages"] [data-testid="timing-stage-motion"]',
     );
@@ -398,14 +401,22 @@ describe('App', () => {
     expect(root.querySelector('[data-testid="pipeline-readout"]')?.textContent).toMatch(
       /^frame 50 \/ 50 · /,
     );
-    // One tab row (the cell's Trace / Demixing is a switch, not a second row): Run, Cell, QC and
-    // History, then More with the diagnostics.
+    // One tab row (the cell's Trace / Demixing is a switch, not a second row): Run, Cell, QC,
+    // History, Compute and Settings, then More with the diagnostics.
     const lists = root.querySelectorAll('[role="tablist"]');
     expect(lists).toHaveLength(1);
     const tabs = [...lists[0].querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs.map((t) => t.textContent)).toEqual(['Run', 'Cell', 'QC', 'History', 'More▾']);
+    expect(tabs.map((t) => t.textContent)).toEqual([
+      'Run',
+      'Cell',
+      'QC',
+      'History',
+      'Compute',
+      'Settings',
+      'More▾',
+    ]);
     const more = root.querySelector<HTMLButtonElement>('[data-testid="tab-more"]')!;
-    expect(more).toBe(tabs[4]);
+    expect(more).toBe(tabs[6]);
     expect(more.getAttribute('aria-haspopup')).toBe('menu');
     expect(root.querySelector('[data-testid="tab-more-menu"]')).toBeNull();
     const selected = () => tabs.find((t) => t.getAttribute('aria-selected') === 'true');
@@ -431,32 +442,18 @@ describe('App', () => {
     const menu = root.querySelector('[data-testid="tab-more-menu"]')!;
     expect(menu.getAttribute('role')).toBe('menu');
     const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
-    expect(items.map((t) => t.textContent)).toEqual([
-      'Correlation',
-      'Flat field',
-      'Timing',
-      'Raw file',
-      'Recording',
-    ]);
-    expect(items.map((t) => t.dataset.testid)).toEqual([
-      'tab-corr',
-      'tab-flatfield',
-      'tab-timing',
-      'tab-raw',
-      'tab-recording',
-    ]);
-    items[4].click();
+    expect(items.map((t) => t.textContent)).toEqual(['Correlation', 'Flat field', 'Raw file']);
+    expect(items.map((t) => t.dataset.testid)).toEqual(['tab-corr', 'tab-flatfield', 'tab-raw']);
+    items[2].click();
     // The menu closes; More is the selected tab and shows the diagnostics tab it holds.
     expect(root.querySelector('[data-testid="tab-more-menu"]')).toBeNull();
     expect(selected()).toBe(more);
-    expect(more.textContent).toBe('Recording▾');
+    expect(more.textContent).toBe('Raw file▾');
     expect(more.tabIndex).toBe(0);
-    expect(document.getElementById(more.getAttribute('aria-controls')!)?.dataset.tab).toBe(
-      'recording',
-    );
+    expect(document.getElementById(more.getAttribute('aria-controls')!)?.dataset.tab).toBe('raw');
     // Run stays mounted (hidden) while another tab is shown: its state is kept.
     expect(root.querySelector('[data-testid="pipeline-status"]')).not.toBeNull();
-    expect(localStorage.getItem('cala.sideTab.run')).toBe('recording');
+    expect(localStorage.getItem('cala.sideTab.run')).toBe('raw');
   });
 
   it('opens the run page on the remembered tab', async () => {

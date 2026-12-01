@@ -58,6 +58,8 @@ import { createQcTableState } from './components/QcTable.tsx';
 import { createSideTab, showPickedCell } from './lib/side-tab.ts';
 import { OpenFolder } from './components/OpenFolder.tsx';
 import { RunPanel } from './components/RunPanel.tsx';
+import { Compute } from './components/Compute.tsx';
+import { SettingsTab } from './components/SettingsTab.tsx';
 import { ExportMenu } from './components/ExportMenu.tsx';
 import { createLiveResult } from './lib/live-export.ts';
 import { extractQcError, extractQcLanded, qcBasis, type ExtractQcRun } from './lib/qc-view.ts';
@@ -1580,7 +1582,8 @@ const App: Component = () => {
   /**
    * One screen, no page scroll: the field of view, square-ish and as tall as
    * the window, on the left; on the right the run rail over one row of tabs
-   * (Run, Cell, QC, History, details), one panel with the column's height.
+   * (Run, Cell, QC, History, Compute, Settings, details), one panel with the
+   * column's height.
    * Narrow windows stack rail, image and tabs, in that order, and scroll. The
    * rail is one element in both layouts (CSS places it), so its history stays.
    */
@@ -1620,17 +1623,9 @@ const App: Component = () => {
               live={lp.info.live !== undefined}
               liveResult={liveResult.result}
               fps={runFps() ?? 0}
-              frameWidth={lp.info.width}
               ui={historyUi}
               factorRun={pipeline.factorRun()}
-              compress={pipeline.compressRun() ? compress : undefined}
-              review={review}
-              cores={cores}
               onStopSettling={() => slow.stopSettling(cells.session())}
-              sessionMode={multiRun.plan()?.kind ?? null}
-              sessions={multiRun.plan()?.sessions.length ?? 1}
-              onRestart={restart}
-              onChangeSettings={backToProject}
               visible={tab.active() === 'run'}
             />
             <SessionRunStatus />
@@ -1670,6 +1665,28 @@ const App: Component = () => {
         info: lp.info,
         ui: historyUi,
         fov: () => (expanded() ? fov() : null),
+        compute: () => (
+          <Compute
+            pipeline={pipeline}
+            cells={cells}
+            live={lp.info.live !== undefined}
+            fps={runFps() ?? 0}
+            cores={cores}
+            compress={pipeline.compressRun() ? compress : undefined}
+            review={review}
+          />
+        ),
+        settings: () => (
+          <SettingsTab
+            pipeline={pipeline}
+            cells={cells}
+            info={lp.info}
+            sessionMode={multiRun.plan()?.kind ?? null}
+            sessions={multiRun.plan()?.sessions.length ?? 1}
+            extractRunning={pass2.status() === 'running'}
+            onChangeSettings={backToProject}
+          />
+        ),
       }),
     ];
     /* eslint-enable solid/reactivity */
@@ -1712,6 +1729,9 @@ const App: Component = () => {
             fps={runFps() ?? 0}
             sessions={railSessions()}
             onStopSettling={() => slow.stopSettling(cells.session())}
+            onRestart={restart}
+            cores={cores}
+            compress={pipeline.compressRun() ? compress : undefined}
             export={
               <ExportMenu
                 pipeline={pipeline}

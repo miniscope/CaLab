@@ -1,15 +1,9 @@
 import { createEffect, createSignal, on, Show, type JSX } from 'solid-js';
-import { SeedRunLine } from './SeedPicker.tsx';
-import { Icon } from '@calab/ui';
 import { formatClock, formatElapsed } from '@calab/ui/chart';
 import type { CellStore } from '../lib/cell-store.ts';
-import { compressReadout, type CompressStore } from '../lib/compress-store.ts';
-import { reviewReadout, type ReviewStore } from '../lib/review-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import { clearResultExported } from '../lib/export-state.ts';
 import { settleNote } from '../lib/lookback-text.ts';
-import type { LibraryMode } from '../lib/session-run.ts';
-import { workText } from '../lib/work-meter.ts';
 import type { Pass2Result, Pass2Store } from '../lib/pass2-store.ts';
 import {
   DISCOVER_ONLY_NOTE,
@@ -24,12 +18,8 @@ import {
 import { StepClock } from '../lib/step-view.ts';
 import type { HistoryUi } from './HistoryPanel.tsx';
 import { FACTORS_LIVE_NOTE } from '../lib/factor-run.ts';
-import type { SettingsContext } from './DiscoverSettings.tsx';
-import { SettingsSummary } from './RunSettings.tsx';
 import { SidePanel } from './SidePanel.tsx';
-import { Compute } from './Compute.tsx';
 import { TimeStrip } from './TimeStrip.tsx';
-import { parsePageFlags } from '../lib/page-flags.ts';
 import {
   createLookbackFacts,
   createSteps,
@@ -39,9 +29,6 @@ import {
   StepBlock,
   stepOf,
 } from './Steps.tsx';
-
-/** `?debug` is in the URL (read once). */
-const DEBUG = typeof window !== 'undefined' && parsePageFlags(window.location.search).debug;
 
 const SETUP_LABEL = {
   calibrate: 'Calibrating (FOV mask, hot pixels)',
@@ -65,39 +52,22 @@ export interface RunPanelProps {
   liveResult?: () => Pass2Result | null;
   /** Frame rate, Hz (0 when unknown). */
   fps: number;
-  /** Frame width, px (the optics' binning may follow it). */
-  frameWidth: number;
   /** The run's history views (shared time window and cursor). */
   ui: HistoryUi;
   /** A live stream with `?factors`: its settle and Extract read the stream's own factors. */
   factorRun?: boolean;
-  /** Present when the run compresses its frames (`?compress`). */
-  compress?: CompressStore;
-  /** Present when the run reviews its compressed history (`?compress&review`). */
-  review?: ReviewStore;
-  /** CPU threads as the browser reports them (undefined: not reported). */
-  cores?: number;
   /** False while its tab is hidden: the plots stop drawing (the panel stays mounted for its state). Default true. */
   visible?: boolean;
   /** Stop a look-back run's settling: the footprints refined so far become the final library. */
   onStopSettling?: () => void;
-  /** The kind of the plan step whose run this is (null or absent: no run has started). */
-  sessionMode?: LibraryMode | null;
-  /** How many sessions that run has (1: a single recording or a stream). */
-  sessions?: number;
-  /** Restart (absent: Discover again in place). */
-  onRestart?: () => void;
-  /** Back to the setup page with the settings, to change them and run again (absent: none). */
-  onChangeSettings?: () => void;
 }
 
 /**
- * The run (docs/stages.md). The run page opens from Run on the setup page and starts at once, so
- * there is no sheet here: a read-only line of the settings used, the step
- * list (the running step as a panel with its meter rows, every other step as one line), the
- * time strip (convergence, speed and work on one time axis), Compute (motion, Speed, worker
- * squares), and Extract. Extract follows Discover only if "Extract after Discover" is on (the
- * default). The export is on the run rail (`ExportMenu`).
+ * The Run tab (docs/stages.md): the step list (the running step as a panel with its meter rows,
+ * every other step as one line), the time strip (convergence, speed and work on one time axis),
+ * and Extract. Extract follows Discover only if "Extract after Discover" is on (the default).
+ * The run's buttons and the export are on the run rail; what the run was asked to do is in the
+ * Settings tab; the Speed control and the workers are in the Compute tab.
  */
 export function RunPanel(props: RunPanelProps): JSX.Element {
   const s = () => props.pipeline;
@@ -118,16 +88,6 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
     return st === 'paused' ? 'Paused' : 'Running';
   };
   const pass1Busy = () => s().status() === 'running' || s().status() === 'paused';
-
-  /** When a change to a start-time setting takes effect (`DiscoverSettings`). */
-  const settingsContext = (): SettingsContext =>
-    (props.sessions ?? 1) < 2
-      ? 'single'
-      : props.sessionMode === 'separate'
-        ? 'separate'
-        : props.sessionMode
-          ? 'joint'
-          : 'single';
 
   // ---- Extract ----
   /** Extract runs in this run: a recording, or a stream whose factors it solves on. */
@@ -278,63 +238,8 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
   const shown = () => props.visible !== false;
 
   return (
-    <SidePanel
-      id="run"
-      title="Run"
-      class="cala-run"
-      actions={
-        <>
-          <Show when={pass1Busy()}>
-            <button
-              type="button"
-              class="btn-secondary btn-small cala-icon-btn"
-              aria-label={s().status() === 'paused' ? 'Resume' : 'Pause'}
-              title={s().status() === 'paused' ? 'Resume' : 'Pause'}
-              onClick={() => s().togglePause()}
-            >
-              <Icon name={s().status() === 'paused' ? 'play' : 'pause'} size={14} />
-            </button>
-          </Show>
-          <button
-            type="button"
-            class="btn-secondary btn-small cala-icon-btn"
-            aria-label="Restart"
-            title="Run again from frame 0 with the same settings (a new run: Extract starts over). To change them: Settings used, Change settings and run again."
-            onClick={() => (props.onRestart ? props.onRestart() : void s().start())}
-          >
-            <Icon name="restart" size={14} />
-          </button>
-          <Show when={pass1Busy()}>
-            <button
-              type="button"
-              class="btn-secondary btn-small cala-icon-btn"
-              data-testid="pass2-finish"
-              aria-label={props.live ? 'Stop the live run' : 'End Discover'}
-              title={
-                props.live
-                  ? 'Stop the live run: the cells found so far become the final library.'
-                  : 'End Discover here: the cells found so far become the final library; Extract then runs over the frames read.'
-              }
-              onClick={() => void s().finishEarly()}
-            >
-              <Icon name="stop" size={14} />
-            </button>
-          </Show>
-        </>
-      }
-    >
-      {/* ---- 1. Settings: what the run started with, read-only ---- */}
-      <SettingsSummary
-        pipeline={s()}
-        context={settingsContext()}
-        extractRunning={p().status() === 'running'}
-        frameWidth={props.frameWidth}
-        live={props.live}
-        onChangeSettings={props.onChangeSettings}
-      />
-      <SeedRunLine pipeline={s()} report={() => c().seedReport()} />
-
-      {/* ---- 2. Progress: the steps, the convergence, speed and workers ---- */}
+    <SidePanel id="run" title="Run" class="cala-run">
+      {/* ---- Progress: the steps, then the run over the recording ---- */}
       <section class="cala-run__section" aria-labelledby="run-progress" data-testid="run-progress">
         <h3 id="run-progress" class="cala-run__heading">
           Progress
@@ -357,14 +262,6 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
             )}
           </Show>
         </div>
-        {/* `?debug`: who is doing what, once a second, as plain text (the Work display shows it as a grid). */}
-        <Show when={DEBUG}>
-          <pre class="cala-readout cala-run__line" data-testid="work-debug">
-            {workText(s().work(), s().workFastMaxFps(), c().status()?.lookback?.csettle?.governor)}
-            {'\n'}
-            {s().floorLine() || 'floor: waiting for a status'}
-          </pre>
-        </Show>
         <Show when={s().live()}>
           {(live) => (
             <p class="cala-readout cala-run__line" data-testid="live-readout">
@@ -433,40 +330,6 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
         </div>
       </section>
       <TimeStrip pipeline={s()} cells={c()} ui={props.ui} live={props.live} visible={shown()} />
-      <Compute
-        pipeline={s()}
-        cells={c()}
-        live={props.live}
-        fps={props.fps}
-        workers={true}
-        cores={props.cores}
-        compress={props.compress}
-      />
-      <div class="cala-run__footer">
-        <Show when={props.compress}>
-          {(compress) => (
-            <span class="cala-muted" data-testid="compress-readout">
-              {compress().error() ?? compressReadout(compress().status(), compress().backfill())}
-            </span>
-          )}
-        </Show>
-        <Show when={props.review}>
-          {(review) => (
-            <span
-              class="cala-muted"
-              data-testid="review-readout"
-              title="History review: cells the slow loop missed, looked for in the compressed history."
-            >
-              {review().error() ??
-                reviewReadout(
-                  review().status(),
-                  c().status()?.counters.reviewAdds ?? 0,
-                  review().every,
-                )}
-            </span>
-          )}
-        </Show>
-      </div>
       <Show when={c().status()?.reservoirWarning}>
         {(w) => (
           <p class="cala-warning" role="status" data-testid="statusbar-warning">
@@ -490,7 +353,7 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
         )}
       </Show>
 
-      {/* ---- 3. Results: Extract (the export is on the run rail) ---- */}
+      {/* ---- Results: Extract (the export is on the run rail) ---- */}
       <section class="cala-run__section" aria-labelledby="run-results" data-testid="run-results">
         <h3 id="run-results" class="cala-run__heading">
           Results

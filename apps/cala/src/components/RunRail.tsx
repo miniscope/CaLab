@@ -1,9 +1,10 @@
 /**
- * The run rail: always in view, the one place for the run's live figures. A stage track
- * (Discover, Final settle, Extract) with the line under it and the stage controls, then Cells,
- * Speed, Workers, Visit rate and Memory, each on a declared range. Exact numbers are in each
- * figure's tooltip. The figures are sampled at most twice a second and on every change of
- * stage, never per batch.
+ * The run rail: always in view, the one place for the run's live figures and its buttons. A
+ * stage track (Discover, Final settle, Extract) with the line under it and the run's buttons
+ * (pause, end or stop the running stage, restart), then Cells, Speed and Visit rate, each on a
+ * declared range, and the machine block (`MachineRow`: CPU threads, Memory, GPU). Exact numbers
+ * are in each figure's tooltip. The figures are sampled at most twice a second and on every
+ * change of stage, never per batch.
  */
 import {
   createEffect,
@@ -16,23 +17,14 @@ import {
   untrack,
 } from 'solid-js';
 import type { JSX } from 'solid-js';
-import {
-  Icon,
-  Meter,
-  MeterRow,
-  Sparkline,
-  StageTrack,
-  type StageSegment,
-  type StageState,
-} from '@calab/ui';
+import { Icon, Meter, Sparkline, StageTrack, type StageSegment, type StageState } from '@calab/ui';
 import type { CellStore } from '../lib/cell-store.ts';
+import type { CompressStore } from '../lib/compress-store.ts';
 import type { Pass2Store } from '../lib/pass2-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import type { ConvergenceState } from '../lib/qc.ts';
 import { totalWasmHeapBytes } from '../lib/memory-telemetry.ts';
 import {
-  formatBytes,
-  RAIL_MEMORY_MAX,
   RAIL_SPEED_RANGE,
   RAIL_VISIT_RANGE,
   RailHistory,
@@ -50,6 +42,7 @@ import { fmtVisitRate, visitHoldText } from '../lib/visit-rate.ts';
 import { squareWork } from '../lib/work-meter.ts';
 import { busyWorkers, plannedSettleFrames } from '../lib/work-display.ts';
 import { createSteps } from './Steps.tsx';
+import { MachineRow, type BusyStage } from './MachineRow.tsx';
 import { createMilestoneTracker, delight, milestoneNote } from '../lib/delight.ts';
 import { clock, soul } from '../lib/soul.ts';
 import { isHot, trackEdges } from '../lib/juice.ts';
@@ -91,6 +84,12 @@ export interface RunRailProps {
   onStopSettling?: () => void;
   /** The export (`ExportMenu`): the rail's one primary button once there is a result. */
   export?: JSX.Element;
+  /** Run again from frame 0 (absent: Discover again in place). */
+  onRestart?: () => void;
+  /** CPU threads as the browser reports them (undefined: not reported). */
+  cores?: number;
+  /** Present when the run compresses its frames: its GPU route, for the machine block. */
+  compress?: CompressStore;
 }
 
 const n0 = (v: number): string => Math.round(v).toLocaleString('en-US');
@@ -104,7 +103,8 @@ interface Snapshot {
   lag: number | null;
   conv: { state: ConvergenceState; reason: string };
   speed: { fps: number | null; read: number | null; target: number | null; floor: number | null };
-  workers: { busy: number | null; count: number };
+  /** cala's busy workers over the last second, while a stage runs (null: none runs). */
+  busy: number | null;
   visits: {
     achieved: number | null;
     target: number | null;
@@ -188,11 +188,8 @@ export function RunRail(props: RunRailProps): JSX.Element {
         target: discoverNow && !props.live ? target : null,
         floor: discoverNow && !props.live ? Math.round(s().floor().fps) : null,
       },
-      workers: {
-        // Busy only while a stage runs: after the run the last reading is not a measurement.
-        busy: by && cur ? busyWorkers(by.totals, by.count) : null,
-        count: by?.count ?? 0,
-      },
+      // Busy only while a stage runs: after the run the last reading is not a measurement.
+      busy: by && cur ? busyWorkers(by.totals, by.count) : null,
       visits: {
         achieved: visitOn ? s().visitAchieved() : null,
         target: visitOn ? s().visitTarget() : null,
@@ -208,7 +205,7 @@ export function RunRail(props: RunRailProps): JSX.Element {
 
   const history = new RailHistory();
   const [hist, setHist] = createSignal(
-    { x: [] as number[], cells: [] as number[], cellsMax: 10, workers: 0 },
+    { x: [] as number[], cells: [] as number[], cellsMax: 10 },
     { equals: false },
   );
   createEffect(
@@ -217,7 +214,7 @@ export function RunRail(props: RunRailProps): JSX.Element {
       (st) => {
         if (st === 'starting') {
           history.reset();
-          setHist({ x: [], cells: [], cellsMax: history.cellsMax, workers: 0 });
+          setHist({ x: [], cells: [], cellsMax: history.cellsMax });
         }
       },
     ),
@@ -230,12 +227,10 @@ export function RunRail(props: RunRailProps): JSX.Element {
     // Not while starting: the last run's library is still loaded then.
     const sampling = v.track.discover !== 'idle' && v.track.discover !== 'starting';
     if (v.cells !== null && sampling) history.addCells(x, v.cells);
-    if (sampling) history.addWorkers(v.workers.count);
     setHist({
       x: history.x.slice(),
       cells: history.cells.slice(),
       cellsMax: history.cellsMax,
-      workers: history.workers,
     });
   });
 
@@ -358,6 +353,8 @@ export function RunRail(props: RunRailProps): JSX.Element {
   onCleanup(() => document.documentElement.removeAttribute('data-cala-run'));
 
   /** Running fast (at or near the target, or a fast unpaced run): the bar runs hot. */
+  /** The stage whose workers fill the CPU squares (null: none runs). */
+  const busyStage = (): BusyStage | null => stepNow();
   const hot = () => isHot(stepNow(), snap().speed.fps, snap().speed.target);
   /** Where the running segment's fill ends, and each segment's right end, in track shares. */
   const edges = createMemo(() => trackEdges(segments()));
@@ -485,6 +482,16 @@ export function RunRail(props: RunRailProps): JSX.Element {
               <Icon name="stop" size={14} />
             </button>
           </Show>
+          <button
+            type="button"
+            class="btn-secondary btn-small cala-icon-btn"
+            aria-label="Restart"
+            title="Run again from frame 0 with the same settings (a new run: Extract starts over). To change them: the Settings tab, Change settings and run again."
+            data-testid="strip-restart"
+            onClick={() => (props.onRestart ? props.onRestart() : void s().start())}
+          >
+            <Icon name="restart" size={14} />
+          </button>
         </span>
       </div>
       {/* Empty (and hidden by CSS) until the export has something to show. */}
@@ -492,30 +499,16 @@ export function RunRail(props: RunRailProps): JSX.Element {
       <div class="cala-rail__figs">
         <CellsFigure snap={snap()} hist={hist()} moment={moment()} />
         <SpeedFigure snap={snap()} stepNow={stepNow()} recordingFps={props.fps ?? 0} />
-        <WorkersFigure snap={snap()} n={hist().workers} />
         <VisitRateFigure snap={snap()} />
       </div>
-      <div
-        class="cala-rail__memory"
-        title={
-          'WebAssembly memory summed over the page and its workers, sampled every 2 s. ' +
-          'Its limits: it is not the tab’s whole footprint (worker JavaScript heaps, ' +
-          'transferred buffers and GPU memory are not visible to the page), and WebAssembly ' +
-          'memory never shrinks during a run, so it shows the high-water mark. ' +
-          'Fixed range 0 to 4 GB (one WebAssembly instance can address at most 4 GB).'
-        }
-        data-testid="run-rail-memory"
-      >
-        <MeterRow
-          label="Memory"
-          value={snap().memory > 0 ? snap().memory : null}
-          min={0}
-          max={RAIL_MEMORY_MAX}
-          format={formatBytes}
-          size="sm"
-        />
-        <Icon name="info" size={14} class="cala-rail__info" />
-      </div>
+      <MachineRow
+        pipeline={s()}
+        cores={props.cores}
+        busy={snap().busy}
+        stage={busyStage()}
+        memory={snap().memory}
+        compress={props.compress}
+      />
     </section>
   );
 }
@@ -688,31 +681,6 @@ function SpeedFigure(p: {
         tone={tone()}
         label="Speed"
         format={(v) => `${v.toFixed(1)} fps`}
-      />
-    </Fig>
-  );
-}
-
-function WorkersFigure(p: { snap: Snapshot; n: number }): JSX.Element {
-  const busy = () => p.snap.workers.busy;
-  return (
-    <Fig
-      name="Workers busy"
-      value={
-        <>
-          {busy() !== null ? busy()!.toFixed(1) : dash()}
-          <span class="unit"> / {p.n > 0 ? p.n : '–'}</span>
-        </>
-      }
-      title={`${busy() !== null ? busy()!.toFixed(2) : 'not measured'} of ${p.n > 0 ? p.n : '–'} workers busy over the last second (their busy shares added up; cala's own workers only, the worker squares). Fixed range 0 to ${p.n > 0 ? p.n : '–'}: the most workers counted in this run.`}
-      testid="run-rail-workers"
-    >
-      <Meter
-        value={busy()}
-        min={0}
-        max={Math.max(1, p.n)}
-        label="Workers busy"
-        format={(v) => `${v.toFixed(1)} of ${p.n}`}
       />
     </Fig>
   );

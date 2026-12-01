@@ -8,18 +8,18 @@ import { CorrDistancePanel } from './CorrDistancePanel.tsx';
 import { FlatFieldPanel } from './FlatFieldPanel.tsx';
 import { FrameViewer } from './FrameViewer.tsx';
 import { HistoryTab, type HistoryUi } from './HistoryPanel.tsx';
-import { InfoPanel } from './InfoPanel.tsx';
 import { QcTable, type QcTableState } from './QcTable.tsx';
-import { TimingPanel } from './TimingPanel.tsx';
 
 /**
  * The right-hand column under the run rail: one row of tabs (Run, Cell, QC,
- * History, then "More ▾" holding the diagnostics), one panel at a time with the
- * column's whole height. Arrow keys move between the tabs.
+ * History, Compute, Settings, then "More ▾" holding the diagnostics), one panel
+ * at a time with the column's whole height. Arrow keys move between the tabs.
  *
- * Panels mount only while shown, except those whose state would be lost
- * (`keepMounted` on the tab): Run (the run's controls and export), Cell (the
- * trace window, the footprint version) and Raw file (its held display range).
+ * Panels mount only while shown, except those whose state would be lost or
+ * that act on the run (`keepMounted` on the tab): Run (Extract), Cell (the
+ * trace window, the footprint version), Compute (the Speed control holds the
+ * target at Max while look-back is blocked), Settings (Find new cells) and Raw
+ * file (its held display range).
  */
 export function SideColumn(props: {
   tabs: TabItem[];
@@ -47,10 +47,11 @@ export function SideColumn(props: {
 }
 
 /**
- * The pipeline-detail tabs after Run and Cell: QC and History in the row, then
- * the diagnostics under More: Correlation, Flat field, Timing, Raw file and
- * Recording (a saved result: no Timing, no Raw file). While History is expanded
- * into the large area, its tab holds the field of view instead.
+ * The pipeline-detail tabs after Run and Cell: QC, History, Compute and Settings
+ * in the row (the last two only when given), then the diagnostics under More:
+ * Correlation, Flat field, Raw file, and Recording for a saved result (which has
+ * no Compute, Settings or Raw file). While History is expanded into the large
+ * area, its tab holds the field of view instead.
  */
 export function detailTabs(props: {
   /** The live pipeline (absent: a saved result; give `flatField` and `recording`). */
@@ -62,9 +63,13 @@ export function detailTabs(props: {
   viewer?: ViewerStore;
   /** The open recording's facts (absent: give `recording`). */
   info?: FrameSourceInfo;
-  /** Contents of the Flat field and Recording tabs instead of the live ones (a saved result). */
+  /** Contents of the Flat field tab instead of the live one, and the Recording tab (a saved result). */
   flatField?: () => JSX.Element;
   recording?: () => JSX.Element;
+  /** The Compute tab's content (the live run; absent: no such tab). */
+  compute?: () => JSX.Element;
+  /** The Settings tab's content (the live run; absent: no such tab). */
+  settings?: () => JSX.Element;
   ui: HistoryUi;
   /** The field of view, shown in the History tab while History is expanded. */
   fov: () => JSX.Element;
@@ -101,6 +106,30 @@ export function detailTabs(props: {
         </Show>
       ),
     },
+    ...(props.compute
+      ? [
+          {
+            id: 'compute',
+            label: 'Compute',
+            title: 'Speed, the workers and the time per frame',
+            testid: 'tab-compute',
+            keepMounted: true,
+            content: props.compute,
+          },
+        ]
+      : []),
+    ...(props.settings
+      ? [
+          {
+            id: 'settings',
+            label: 'Settings',
+            title: 'The settings the run used, and the recording',
+            testid: 'tab-settings',
+            keepMounted: true,
+            content: props.settings,
+          },
+        ]
+      : []),
     {
       id: 'corr',
       label: 'Correlation',
@@ -125,18 +154,6 @@ export function detailTabs(props: {
           props.flatField?.()
         ),
     },
-    // A saved result has no timings and no file to scrub through.
-    ...(store
-      ? [
-          {
-            id: 'timing',
-            label: 'Timing',
-            testid: 'tab-timing',
-            more: true,
-            content: () => <TimingPanel store={store} cells={props.cells} />,
-          },
-        ]
-      : []),
     // A live stream has no file to scrub through (the recording is opened once
     // per mount, so this is read once on purpose). Kept mounted: its held
     // display range would be lost.
@@ -152,13 +169,17 @@ export function detailTabs(props: {
             content: () => <FrameViewer store={props.viewer!} />,
           },
         ]),
-    {
-      id: 'recording',
-      label: 'Recording',
-      testid: 'tab-recording',
-      more: true,
-      content: () => (props.info ? <InfoPanel info={props.info} /> : props.recording?.()),
-    },
+    ...(props.recording
+      ? [
+          {
+            id: 'recording',
+            label: 'Recording',
+            testid: 'tab-recording',
+            more: true,
+            content: props.recording,
+          },
+        ]
+      : []),
   ];
   /* eslint-enable solid/reactivity */
 }

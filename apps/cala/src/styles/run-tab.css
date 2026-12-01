@@ -1,0 +1,366 @@
+/* The Run tab: the step panels and lines (Steps.tsx) and the time strip (TimeStrip.tsx). Loaded after layout.css. */
+
+/* Each step's colours: its stage hue, and the label ink over the full hue (`--stage-*-ink`). */
+.cala-stage--discover {
+  --step-ink: var(--stage-discover);
+  --step-on-fill: var(--stage-discover-ink);
+}
+
+.cala-stage--settle {
+  --step-ink: var(--stage-settle);
+  --step-on-fill: var(--stage-settle-ink);
+}
+
+.cala-stage--extract {
+  --step-ink: var(--stage-extract);
+  --step-on-fill: var(--stage-extract-ink);
+}
+
+/* ---- The step panels in the Run tab: one structure for all three ---- */
+.cala-step {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm, 4px);
+}
+
+.cala-step--running {
+  border-color: var(--step-ink);
+}
+
+.cala-step--off {
+  opacity: 0.55;
+}
+
+.cala-step__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+}
+
+.cala-step__state {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.cala-step__nums {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.cala-step__bar {
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--track);
+}
+
+.cala-step__bar > i {
+  display: block;
+  height: 100%;
+  background: var(--step-ink);
+  transition: width 0.4s linear;
+}
+
+.cala-step__state .icon {
+  color: var(--step-ink);
+  vertical-align: -0.15em;
+}
+
+.cala-step__note {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+}
+
+.cala-step__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cala-step__chart {
+  width: 100%;
+  height: 36px;
+  background: var(--bg-secondary);
+  border-radius: 3px;
+}
+
+.cala-step__line {
+  fill: none;
+  stroke: var(--step-ink);
+  stroke-width: 1.5;
+}
+
+.cala-step__grid {
+  stroke: var(--border-default);
+  stroke-dasharray: 2 3;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Fixed-height rows in the step panels, so nothing jumps as lines and buttons come and go. */
+.cala-step__note,
+.cala-step__facts {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Chart, facts and one control row: the room is kept before the first status arrives. */
+.cala-step__body {
+  min-height: 86px;
+}
+
+.cala-step__body .cala-run__footer {
+  min-height: 26px;
+  flex-wrap: nowrap;
+}
+
+.cala-step__facts {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 2px var(--space-md);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+/* The inspected time: violet (UI state), click to return to now. */
+.cala-inspected {
+  margin-left: auto;
+  padding: 1px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent-muted);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+/* ---- Time strip (components/TimeStrip.tsx): convergence, speed and work on one time axis ---- */
+.cala-tstrip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.cala-tstrip__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.cala-tstrip__title {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold, 600);
+  color: var(--ink-2);
+}
+
+.cala-tstrip__aside {
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+}
+
+.cala-tstrip__body {
+  position: relative;
+  min-width: 0;
+}
+
+/* The convergence plot fills the Discover column; the Final settle column sits beside it. */
+.cala-tstrip__conv {
+  position: relative;
+}
+
+.cala-tstrip__final {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 var(--space-2);
+  border: 1px dashed var(--border-default);
+  border-radius: var(--radius-control);
+  font-size: var(--font-size-xs);
+  color: var(--ink-3);
+}
+
+.cala-tstrip__final-title {
+  font-weight: var(--font-weight-semibold, 600);
+  color: var(--stage-settle);
+}
+
+.cala-tstrip__body svg {
+  display: block;
+}
+
+.cala-tstrip__body svg text {
+  font-family: var(--font-body);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  fill: var(--ink-2);
+}
+
+.cala-tstrip__body svg .cala-tstrip__row-title {
+  fill: var(--ink-3);
+}
+
+.cala-tstrip__grid {
+  stroke: var(--border-subtle);
+}
+
+.cala-tstrip__track {
+  fill: var(--inset);
+}
+
+.cala-tstrip__track--final {
+  fill: none;
+  stroke: var(--border-default);
+  stroke-dasharray: 2 3;
+}
+
+.cala-tstrip__line {
+  fill: none;
+}
+
+.cala-tstrip__line--target {
+  stroke: var(--ink-1);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+/* The planned target of a curve: long dashes in the secondary ink. */
+.cala-tstrip__line--plan {
+  stroke: var(--ink-2);
+  stroke-width: 1.5;
+  stroke-dasharray: 7 3;
+}
+
+.cala-tstrip__line--achieved {
+  stroke: var(--stage-discover);
+  stroke-width: 2;
+}
+
+.cala-tstrip__line--settle {
+  stroke: var(--stage-settle);
+  stroke-width: 2;
+}
+
+/* Target-change marks in the secondary ink; the inspected time is a selection, so violet. */
+.cala-tstrip__mark {
+  stroke: var(--ink-2);
+  stroke-width: 1;
+}
+
+.cala-tstrip__mark--inspected {
+  stroke: var(--accent);
+  stroke-dasharray: 1 3;
+}
+
+.cala-tstrip__body svg .cala-tstrip__mark-label {
+  fill: var(--ink-1);
+}
+
+.cala-tstrip__now {
+  stroke: var(--ink-1);
+  stroke-width: 1;
+}
+
+.cala-tstrip__floor {
+  stroke: var(--ink-3);
+  stroke-width: 1;
+  stroke-dasharray: 1 3;
+}
+
+/* ---- The step list: the running step's panel, every other step one line ---- */
+.cala-run__steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.cala-step__rows {
+  gap: var(--space-1);
+}
+
+.cala-step__rows .meter-row {
+  font-size: var(--font-size-sm);
+}
+
+.cala-stepline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+}
+
+.cala-stepline__mark {
+  flex: none;
+  display: inline-flex;
+  width: 14px;
+  justify-content: center;
+  color: var(--step-ink);
+}
+
+.cala-stepline__swatch {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--step-ink);
+  opacity: 0.45;
+}
+
+.cala-stepline__name {
+  flex: none;
+  font-weight: var(--font-weight-semibold);
+  color: var(--ink-2);
+}
+
+.cala-stepline--done .cala-stepline__name {
+  color: var(--step-ink);
+}
+
+.cala-stepline--off .cala-stepline__swatch {
+  background: var(--track);
+  opacity: 1;
+}
+
+.cala-stepline--error .cala-stepline__mark {
+  color: var(--status-critical);
+}
+
+.cala-stepline__facts {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 0 var(--space-1);
+}
+
+.cala-stepline__fact + .cala-stepline__fact::before {
+  content: '· ';
+  color: var(--ink-3);
+}
+
+/* Discover's rows have no chart: no room is kept for one. */
+.cala-step__body.cala-step__rows--discover {
+  min-height: 0;
+}
+
+/* A note that may wrap (the Final settle's footer) keeps wrapping. */
+.cala-step__note.cala-wrap {
+  white-space: normal;
+}

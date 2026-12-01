@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
-import { CpuSquares } from '../components/Compute.tsx';
+import { CpuSquares } from '../components/MachineRow.tsx';
 
 // uPlot (pulled in through @calab/ui) needs a real browser (matchMedia).
 vi.mock('uplot', () => ({ default: class {} }));
@@ -17,8 +17,8 @@ afterEach(() => {
 function counts(threads: number, busy: number | null): [number, number] {
   dispose = render(() => <CpuSquares threads={threads} busy={busy} />, document.body);
   return [
-    document.querySelectorAll('.cala-compute__core').length,
-    document.querySelectorAll('.cala-compute__core.is-busy').length,
+    document.querySelectorAll('.cala-machine__core').length,
+    document.querySelectorAll('.cala-machine__core.is-busy').length,
   ];
 }
 
@@ -34,7 +34,7 @@ describe('CpuSquares', () => {
   });
   it('marks the stage whose workers are busy', () => {
     dispose = render(() => <CpuSquares threads={4} busy={2} stage="settle" />, document.body);
-    expect(document.querySelector('.cala-compute__blocks')?.getAttribute('data-stage')).toBe(
+    expect(document.querySelector('.cala-machine__cores')?.getAttribute('data-stage')).toBe(
       'settle',
     );
   });

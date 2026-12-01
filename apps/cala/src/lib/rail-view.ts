@@ -1,6 +1,6 @@
 /**
  * The run rail's view: the stage track (Discover, Final settle, Extract), the line under it,
- * and the live figures (Cells, Speed, Workers, Visit rate, Memory), each on a declared range.
+ * and the live figures (Cells, Speed, Visit rate, Memory), each on a declared range.
  * Pure: numbers in, segments, words and figures out, so it is tested without a DOM. Stage
  * states come from `stepViews` (`lib/step-view.ts`), the same view as the Run tab's step
  * panels, so the rail and the panels always agree.
@@ -267,9 +267,8 @@ export function niceCeil(v: number, floor = 10): number {
 }
 
 /**
- * What the rail keeps over a run: the cell count against the track position (the sparkline),
- * the Cells range end, and the workers' count N. Ranges only grow within a run; `reset` starts
- * a new run.
+ * What the rail keeps over a run: the cell count against the track position (the sparkline)
+ * and the Cells range end. The range only grows within a run; `reset` starts a new run.
  */
 export class RailHistory {
   /** Track positions in [0, 1] and cell counts, in order. */
@@ -277,14 +276,11 @@ export class RailHistory {
   readonly cells: number[] = [];
   /** The Cells range end: `niceCeil` of the most cells seen, never lower within a run. */
   cellsMax = niceCeil(0);
-  /** Workers counted at most this run (the Workers meter's end), 0 before a reading. */
-  workers = 0;
 
   reset(): void {
     this.x.length = 0;
     this.cells.length = 0;
     this.cellsMax = niceCeil(0);
-    this.workers = 0;
   }
 
   /** Add a cell count at a track position; a position at or before the last replaces it. */
@@ -298,11 +294,6 @@ export class RailHistory {
       this.cells.push(n);
     }
     this.cellsMax = Math.max(this.cellsMax, niceCeil(n));
-  }
-
-  /** Note a workers count; N only grows within a run. */
-  addWorkers(count: number): void {
-    if (Number.isFinite(count) && count > this.workers) this.workers = count;
   }
 }
 

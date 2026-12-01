@@ -163,29 +163,6 @@
   white-space: nowrap;
 }
 
-.cala-backend-badge {
-  font-size: 0.75rem;
-  padding: 1px 6px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  white-space: nowrap;
-  cursor: help;
-}
-
-/* A fallback to the CPU after WebGPU failed: the warning pair (tint, ink, icon). GPU and a chosen
-   or unavailable CPU stay neutral. */
-.cala-backend-badge--warning {
-  border-color: var(--status-warning-mark);
-  background: var(--status-warning-tint);
-  color: var(--status-warning);
-}
-
-.cala-backend-badge .icon {
-  vertical-align: -0.2em;
-  margin-right: 2px;
-}
-
 .cala-contrast {
   font-size: 0.85rem;
   color: var(--text-secondary);

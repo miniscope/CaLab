@@ -140,7 +140,7 @@ test('Cala: the setup page, as screenshots', async ({ page }) => {
     await expect(page.getByTestId('setup-settings')).toBeVisible();
     await shot(`setup-live-${scheme}-1440`);
   }
-  // The run page's read-only Settings used, opened, from the one-session project (last: a run
+  // The Settings tab's read-only Settings used, opened, from the one-session project (last: a run
   // cut short here leaves a saved run file in browser storage, which the setup page then lists).
   await page.setViewportSize({ width: 1440, height: 900 });
   for (const scheme of ['light', 'dark'] as const) {
@@ -151,7 +151,7 @@ test('Cala: the setup page, as screenshots', async ({ page }) => {
     await expect(page.getByTestId('pipeline-status')).toHaveText(/^(Discover done|Done)$/, {
       timeout: 30_000,
     });
-    await page.getByTestId('settings-summary').click();
+    await page.getByTestId('tab-settings').click();
     await expect(page.getByTestId('change-settings')).toBeVisible();
     await shot(`run-settings-used-${scheme}-1440`);
   }
