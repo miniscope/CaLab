@@ -75,7 +75,15 @@ What is here:
 
 The start page's **Open the example recording** opens a Miniscope folder served
 over HTTP, so people can try cala without data of their own. It is shown only
-when the build sets `VITE_CALA_EXAMPLE_URL` to the folder's base URL.
+when the build sets `VITE_CALA_EXAMPLE_URL` to the folder's base URL. The
+deploy (`.github/workflows/deploy.yml`) points it at the public Cloudflare R2
+bucket `calab-example`, folder `ucla-v4-ca1/` (the full 20-minute UCLA
+Miniscope V4 CA1 recording, CC0); the repository variable `CALA_EXAMPLE_URL`
+overrides it. The bucket is separate from the private donation bucket. The
+same files are on Hugging Face,
+[`MarcelMB/cala-example-v4-ca1`](https://huggingface.co/datasets/MarcelMB/cala-example-v4-ca1),
+as a download mirror: its CDN is too slow over the single connection a browser
+uses to stream the example.
 
 - The folder holds the AVIs, a `metaData.json` (for its frame rate) and a
   `manifest.json` listing each file's path and size in bytes
@@ -85,10 +93,14 @@ when the build sets `VITE_CALA_EXAMPLE_URL` to the folder's base URL.
 - The host must answer `Range: bytes=a-b` with `206` and allow it over CORS:
   `Access-Control-Allow-Origin` for the app's origin, methods `GET, HEAD,
 OPTIONS`, `Access-Control-Allow-Headers: Range`. Any static bucket or server
-  that does this works (Cloudflare R2, S3, nginx). `src/lib/range-reader.ts`
-  reads small requests ahead to 1 MB blocks, starts the next range when reading
-  sequentially, retries network errors and 5xx twice, and names the file on a
-  `416` (the hosted file is shorter than listed) or a host that ignores `Range`.
+  that does this works (Cloudflare R2, S3, nginx), if it is fast over few
+  connections: browsers send every request to one host over one HTTP/2
+  connection (six with HTTP/1.1). `src/lib/range-reader.ts` reads small
+  requests ahead to 1 MB blocks, keeps up to 32 MB of sequential reads in
+  flight, sends later requests to the address a redirect led to, bypasses the
+  browser's HTTP cache, retries network errors and 5xx twice, and names the
+  file on a `416` (the hosted file is shorter than listed) or a host that
+  ignores `Range`.
 - Prepare a folder from a recording (the raw folder is only read):
 
   ```sh
