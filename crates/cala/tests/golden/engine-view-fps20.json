@@ -27,6 +27,7 @@
   },
   "motion": {
     "max_shift": 15.0,
+    "false_peak_chance": 1e-6,
     "template_tau": 400.0,
     "template_refresh": 20,
     "warmup_frames": 200,

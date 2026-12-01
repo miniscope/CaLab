@@ -699,6 +699,16 @@ pub struct Motion {
         extend("x-unit" = "um", "x-level" = "advanced")
     )]
     pub max_shift_um: f64,
+    /// A frame's shift is taken from its correlation peak only when noise
+    /// alone would produce a peak that high with at most this probability
+    /// per frame. Otherwise the frame has nothing to register against and
+    /// keeps the previous frame's shift. 1 accepts every peak.
+    #[schemars(
+        title = "Chance-peak probability",
+        range(min = 1e-12, max = 1.0),
+        extend("x-unit" = "none", "x-level" = "advanced")
+    )]
+    pub false_peak_chance: f64,
     /// Time constant of the registration template's running average (the
     /// tissue's memory, so it follows the frame rate). 0 keeps the warm-up
     /// template.
@@ -739,6 +749,7 @@ impl Default for Motion {
     fn default() -> Motion {
         Motion {
             max_shift_um: DEFAULT_MAX_SHIFT_UM,
+            false_peak_chance: 1e-6,
             template_tau_s: 20.0,
             template_refresh_frames: 20,
             warmup_frames: 200,

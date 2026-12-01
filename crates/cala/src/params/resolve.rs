@@ -148,6 +148,7 @@ pub struct PreprocessView {
 pub struct MotionView {
     /// The rigid search, px.
     pub max_shift: f64,
+    pub false_peak_chance: f64,
     pub template_tau: f64,
     pub template_refresh: u64,
     pub warmup_frames: u64,
@@ -613,6 +614,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
         },
         motion: MotionView {
             max_shift,
+            false_peak_chance: m.false_peak_chance,
             template_tau: lf(m.template_tau_s) as f64,
             template_refresh: u64::from(m.template_refresh_frames),
             warmup_frames: u64::from(m.warmup_frames),

@@ -9,6 +9,10 @@
 //!                      params (`/motion`; by default the app's rigid
 //!                      registration). `nonrigid` adds the patch refinement
 //!                      (the legacy preset sets it too), `rigid` forces it off
+//!   --false-peak-chance P  `/motion/false_peak_chance`: a frame whose
+//!                      correlation peak could be a chance one with a
+//!                      probability above P keeps the previous shift (1
+//!                      accepts every peak)
 //!   --rescore RUN      `sim` only, standalone: score an earlier run's
 //!                      checkpoint footprints (`RUN/fp_history.bin`, from
 //!                      `--churn-log`) against the GT in the tissue frame and

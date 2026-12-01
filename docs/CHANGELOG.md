@@ -21,7 +21,12 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 ### Fixed
 
 - Cala: **settings the engine refuses are refused on the setup page and in config files.** The **Field-of-view threshold** accepted 0 and 1, and the run then failed at start; it now needs a value above 0 and below 1, with a message in the form and when a config file is loaded. Two internal settings (`discover.support_alpha`, `discover.cluster.rho_min`) had the same open interval, and the **Frame rate override** (`time.fps_override`) now starts at 4 Hz, the lowest rate the QC can run at. A test now builds the engine's configs at every bound of the schema.
+<<<<<<< HEAD
 - Cala: **the Final settle covers the whole recording on a busy machine.** When the computer cannot keep up, Discover skips batches for the slow loop. If it skipped the last ones, the Final settle stopped at the last batch the slow loop saw (as early as frame 80 of 590 in a test), so the footprints settled on less of the recording. It now settles every frame Discover read, on factors and on the file, and `final_settle.recording_frames` in the run record is that count.
+=======
+- Cala: **motion correction holds still when there is nothing to register.** On a recording whose registration region has no structure common to its frames (very blurred cells, a smooth glow, a small lit area), the shift used to follow the noise, tens of pixels from frame to frame. A frame's shift is now taken from its correlation peak only when noise alone would rarely produce a peak that high (**Chance-peak probability**, advanced, default 1e-6); otherwise the frame keeps the previous frame's shift and stays out of the registration template. Recordings with registrable structure are unchanged.
+- Cala: **no shift is larger than Largest shift.** The search was centred on the previous frame's shift, so shifts could reach about twice the setting. They are now bounded by it, measured from the first registration template.
+>>>>>>> 4bfdb005 (fix(cala): motion correction holds on frames with nothing to register; shifts stay within the largest shift)
 
 ## [2.24.0] - 2026-11-30
 

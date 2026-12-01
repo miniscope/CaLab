@@ -5,6 +5,7 @@ mod common;
 
 use calab_cala::motion::{
     Frame, Frames, MotionConfig, MotionCorrector, MotionError, MotionRecord, NonRigidConfig,
+    FLAG_HELD, FLAG_TEMPLATE_UPDATED,
 };
 use common::metrics::{patch_rmse_aligned, shift_rmse_aligned, Truth};
 use common::npy::Npy;
@@ -503,4 +504,71 @@ fn external_prefilter_gives_identical_records() {
     assert!(b
         .estimate_batch_prefiltered(&movie[..px], &filtered, &mut rec_b[..rl])
         .is_err());
+}
+
+/// Frames of independent noise on a smooth static gradient: nothing in the
+/// registration pass-band is common to two frames.
+fn noise_movie(n: usize, h: usize, w: usize) -> Vec<f32> {
+    let mut state = 5u64;
+    let mut rnd = || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((state >> 11) as f64 / (1u64 << 53) as f64 - 0.5) as f32
+    };
+    let mut movie = vec![0.0f32; n * h * w];
+    for f in movie.chunks_mut(h * w) {
+        for (i, v) in f.iter_mut().enumerate() {
+            let (y, x) = (i / w, i % w);
+            *v = 10.0 + 0.05 * (y + x) as f32 + 8.0 * rnd();
+        }
+    }
+    movie
+}
+
+/// Records of the frames after the 40 warm-up frames. (A warm-up frame is
+/// part of the template, so it does register onto it.)
+fn run_f32(movie: &[f32], h: usize, w: usize, cfg: MotionConfig) -> Vec<MotionRecord> {
+    let px = h * w;
+    let mut mc = MotionCorrector::new(h, w, cfg).unwrap();
+    mc.initialize(Frames::F32(&movie[..40 * px])).unwrap();
+    let mut out = vec![0.0; px];
+    movie[40 * px..]
+        .chunks(px)
+        .map(|f| mc.process(Frame::F32(f), &mut out).unwrap())
+        .collect()
+}
+
+/// With nothing to register, every frame keeps the zero shift and is held.
+#[test]
+fn noise_only_frames_are_held_at_zero() {
+    let (n, h, w) = (200, 96, 96);
+    let movie = noise_movie(n, h, w);
+    let recs = run_f32(&movie, h, w, MotionConfig::default());
+    for r in &recs {
+        assert_eq!((r.dy, r.dx), (0.0, 0.0));
+        assert_ne!(r.flags & FLAG_HELD, 0);
+        assert_eq!(r.flags & FLAG_TEMPLATE_UPDATED, 0);
+    }
+}
+
+/// With every peak accepted, noise drives the shift across the whole search,
+/// and no recorded shift leaves `max_shift`.
+#[test]
+fn shifts_stay_within_max_shift() {
+    let (n, h, w) = (200, 96, 96);
+    let movie = noise_movie(n, h, w);
+    let max_shift = 6.0;
+    let cfg = MotionConfig {
+        max_shift,
+        false_peak_chance: 1.0,
+        ..MotionConfig::default()
+    };
+    let recs = run_f32(&movie, h, w, cfg);
+    let largest = recs
+        .iter()
+        .map(|r| r.dy.abs().max(r.dx.abs()))
+        .fold(0.0f32, f32::max);
+    assert!(largest <= max_shift, "largest shift {largest}");
+    assert!(largest > 0.5 * max_shift, "largest shift {largest}");
 }
