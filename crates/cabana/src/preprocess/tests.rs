@@ -171,8 +171,8 @@ fn smoothing_does_not_move_a_line_and_speed_stays_the_same() {
             &p,
         )
         .unwrap();
-        for i in 20..250 {
-            assert!((out.speed_cm_s[i] - 4.0).abs() < 1e-8, "{smoothing:?} {i}");
+        for (i, s) in out.speed_cm_s.iter().enumerate().take(250).skip(20) {
+            assert!((s - 4.0).abs() < 1e-8, "{smoothing:?} {i}");
         }
     }
 }
