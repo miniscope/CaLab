@@ -458,6 +458,136 @@ describe('the artifact', () => {
     );
   });
 
+  it('catches duplicate or self-mapping syncs, absent or mistyped arrays and series that disagree', async () => {
+    const b = await full();
+    const doc = b.doc;
+    const cases: [string, (c: Behavior) => void, RegExp][] = [
+      ['self sync', (c) => (c.doc.sync[0].to = c.doc.sync[0].from), /maps a clock onto itself/],
+      ['sync twice', (c) => c.doc.sync.push({ ...c.doc.sync[0] }), /given twice/],
+      [
+        'absent',
+        (c) => (c.arrays as Map<string, BehaviorArray>).delete(doc.position!.t_s),
+        /is not in the npz/,
+      ],
+      [
+        'dtype',
+        (c) =>
+          (c.arrays as Map<string, BehaviorArray>).set(doc.position!.t_s, {
+            data: new Int32Array(c.arrays.get(doc.position!.t_s)!.data.length),
+            shape: c.arrays.get(doc.position!.t_s)!.shape,
+          }),
+        /must be <f8 with 1 axes/,
+      ],
+      ['individual', (c) => (c.doc.position!.individual = 9), /individual 9 is not in individuals/],
+      [
+        'camera order',
+        (c) => {
+          const t = c.arrays.get(c.doc.camera!.t_s)!.data;
+          t[2] = t[1];
+        },
+        /camera: times do not increase/,
+      ],
+      [
+        'pose order',
+        (c) => {
+          const t = c.arrays.get(c.doc.pose!.t_s)!.data;
+          t[2] = t[1];
+        },
+        /pose: times do not increase/,
+      ],
+      [
+        'homography',
+        (c) => {
+          const cal = c.doc.arena!.calibration;
+          cal.method = 'homography';
+          cal.homography = null;
+        },
+        /homography calibration needs the homography/,
+      ],
+    ];
+    for (const [name, mutate, message] of cases) {
+      const c = copy(b);
+      mutate(c);
+      expect(behaviorProblems(c).join('; '), name).toMatch(message);
+    }
+    const frames = copy(b);
+    if (frames.doc.position!.frames !== null) {
+      (frames.arrays as Map<string, BehaviorArray>).set(frames.doc.position!.frames, {
+        data: new Int32Array(1),
+        shape: [1],
+      });
+      expect(behaviorProblems(frames).join('; ')).toMatch(/position: arrays differ in length/);
+    }
+  });
+
+  it('catches marker and frame-label disagreements and head-orientation times', async () => {
+    const b = copy(await sample());
+    const marker = copy(b);
+    marker.doc.markers[0].events[0].emit_s = marker.doc.markers[0].events[0].time_s - 1;
+    expect(behaviorProblems(marker).join()).toMatch(/a marker is emitted before its onset/);
+    const t = copy(b).arrays.get(b.doc.head_orientation!.t_s)!.data;
+    t[2] = t[1];
+    const head = copy(b);
+    (head.arrays as Map<string, BehaviorArray>).set(b.doc.head_orientation!.t_s, {
+      data: t,
+      shape: [t.length],
+    });
+    expect(behaviorProblems(head).join()).toMatch(/head_orientation: times do not increase/);
+    const labels = (
+      await imp(
+        [input('c.csv', 'frame_labels_camera_timestamps.csv'), input('l.csv', 'frame_labels.csv')],
+        OPTIONS,
+      )
+    ).behavior;
+    const short = copy(labels);
+    short.doc.frame_labels!.columns[0].values.pop();
+    expect(behaviorProblems(short).join()).toMatch(/values for \d+ frames/);
+    const unordered = copy(labels);
+    unordered.doc.frame_labels!.frames.reverse();
+    expect(behaviorProblems(unordered).join()).toMatch(/frame_labels: frames do not increase/);
+  });
+
+  it('refuses a file with no version, a broken arrays file and an inconsistent document', async () => {
+    const b = await sample();
+    const read = (d: unknown, npz = b.npz) => readBehavior(JSON.stringify(d), async () => npz);
+    const { version: _version, ...noVersion } = b.doc;
+    expect(await read(noVersion)).toMatchObject({ ok: false, reason: 'invalid' });
+    expect(await read({ ...b.doc, version: 2.5 })).toMatchObject({
+      ok: false,
+      reason: 'invalid',
+    });
+    const junk = new Uint8Array(64).fill(7);
+    const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', junk)))
+      .map((x) => x.toString(16).padStart(2, '0'))
+      .join('');
+    const broken = await read({ ...b.doc, arrays: { ...b.doc.arrays, sha256: hash } }, junk);
+    expect(broken).toMatchObject({ ok: false, reason: 'invalid' });
+    expect(!broken.ok && broken.error).toMatch(/calab-behavior\.npz \(/);
+    const clock = structuredClone(b.doc);
+    clock.position!.clock = 'wall';
+    const inconsistent = await read(clock);
+    expect(!inconsistent.ok && inconsistent.error).toMatch(/clock "wall" is not in clocks/);
+  });
+
+  it('refuses to write a document its schema rejects', async () => {
+    const b = copy(await sample());
+    (b.doc as unknown as { session: number }).session = 5;
+    expect(() => behaviorText(b)).toThrow(/Refusing to write/);
+  });
+
+  it('refuses position frames it cannot place in time and malformed CSV', async () => {
+    const position = input('s/position.csv', 'position.csv');
+    await expect(imp([position], OPTIONS)).rejects.toThrow(/time stamps/);
+    const other = {
+      path: 's/timeStamps.csv',
+      text: 'Frame Number,Time Stamp (ms),Buffer Index\n0,0,0\n1,33,0\n',
+    };
+    await expect(imp([other, position], OPTIONS)).rejects.toThrow(/no time stamp/);
+    await expect(
+      imp([{ path: 's/position.csv', text: 'frame,x,y\n0,abc,1\n' }], OPTIONS),
+    ).rejects.toThrow(BehaviorImportError);
+  });
+
   it('refuses an npz array the manifest does not list', async () => {
     const b = copy(await full());
     (b.arrays as Map<string, BehaviorArray>).set('extra', {
