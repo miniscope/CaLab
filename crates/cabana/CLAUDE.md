@@ -17,7 +17,7 @@ WASM for `apps/cabana`. Repo-wide rules (comment policy, PRs) are in `/CLAUDE.md
 | `shuffle`    | the streaming shift-null engine (`ShiftStatistic`, plan and cell slices, min-p)                                                                 |
 | `metrics`    | spatial information, map correlation, place `fields`                                                                                            |
 | `place`      | the place-cell analysis (`analyze`, `PlaceStatistic`, `PLACE_ANALYSIS_ID`)                                                                      |
-| `simulate`   | planted-tuning simulator (trajectory, place cells, Markov-burst or Poisson firing)                                                              |
+| `simulate`   | planted-tuning simulator (trajectory, place cells, Markov-burst or Poisson firing, rate drift, speed modulation)                                |
 
 Examples: `params_schema`, `parity_fixture`, `preprocess_fixture`, `cabana_eval` (calibration and power, read by
 `tools/cabana-eval`; results notes in `tools/cabana-eval/results/`).

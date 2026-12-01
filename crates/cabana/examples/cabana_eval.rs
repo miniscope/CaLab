@@ -12,23 +12,33 @@
 //!   --variants default,halves,null_seed --threads 4 --out runs/x.tsv
 //! ```
 //!
+//! Simulator options: `--drift D` (relative rate change over the session),
+//! `--speed-mod K` (rate × `1 + K (speed / mean speed − 1)`) and
+//! `--modulated untuned|all` (the cells they apply to; default untuned), see
+//! `calab_cabana::simulate`. They are columns of every row, so `summarize.py`
+//! keeps modulated and plain arms apart.
+//!
 //! Variants: `default` (the shipped parameters), `halves` (first vs second
 //! half stability), `block<S>` (interleaved blocks of S seconds), `nosmooth`
-//! (no smoothing), `null_seed` (the default with another null seed: paired
-//! against `default`, its differences must cover zero), `shift<S>` (smallest
-//! shift of S seconds).
+//! (no smoothing), `info_only` (place call on corrected information alone),
+//! `null_seed` (the default with another null seed: paired against
+//! `default`, its differences must cover zero), `shift<S>` (smallest shift of
+//! S seconds).
 
 use std::io::Write;
 
-use calab_cabana::params::{CabanaParams, StabilitySplit};
+use calab_cabana::params::{CabanaParams, PlaceRule, StabilitySplit};
 use calab_cabana::place::{analyze, PlaceInput, PLACE_ANALYSIS_ID};
 use calab_cabana::shuffle::Control;
-use calab_cabana::simulate::{simulate, ActivityKind, CellGroup, Regime, SimSpec};
+use calab_cabana::simulate::{simulate, ActivityKind, CellGroup, Modulated, Regime, SimSpec};
 
 struct Args {
     regime: String,
     activity: String,
     duration_s: f64,
+    drift: f64,
+    speed_mod: f64,
+    modulated: String,
     seeds: Vec<u64>,
     groups: Vec<CellGroup>,
     shuffles: u32,
@@ -42,6 +52,9 @@ fn parse() -> Result<Args, String> {
         regime: "markov".into(),
         activity: "events".into(),
         duration_s: 600.0,
+        drift: 0.0,
+        speed_mod: 0.0,
+        modulated: "untuned".into(),
         seeds: (0..10).collect(),
         groups: vec![
             CellGroup { n: 60, gain: 0.0 },
@@ -67,6 +80,9 @@ fn parse() -> Result<Args, String> {
             "--regime" => a.regime = val,
             "--activity" => a.activity = val,
             "--duration-s" => a.duration_s = num(&val)?,
+            "--drift" => a.drift = num(&val)?,
+            "--speed-mod" => a.speed_mod = num(&val)?,
+            "--modulated" => a.modulated = val,
             "--seeds" => {
                 let (lo, hi) = val.split_once('-').ok_or("--seeds is LO-HI")?;
                 let lo: u64 = lo.parse().map_err(|e| format!("--seeds: {e}"))?;
@@ -111,12 +127,20 @@ fn spec(a: &Args, seed: u64) -> Result<SimSpec, String> {
         },
         k => return Err(format!("unknown activity {k}")),
     };
+    let modulated = match a.modulated.as_str() {
+        "untuned" => Modulated::Untuned,
+        "all" => Modulated::All,
+        m => return Err(format!("unknown modulated set {m}")),
+    };
     Ok(SimSpec {
         seed,
         duration_s: a.duration_s,
         groups: a.groups.clone(),
         regime,
         activity,
+        drift: a.drift,
+        speed_mod: a.speed_mod,
+        modulated,
         ..SimSpec::default()
     })
 }
@@ -128,6 +152,7 @@ fn params(a: &Args, variant: &str) -> Result<CabanaParams, String> {
         "default" => {}
         "halves" => p.place.stability_split = StabilitySplit::FirstSecondHalf,
         "nosmooth" => p.place.smooth_sigma_cm = 0.0,
+        "info_only" => p.place.rule = PlaceRule::Information,
         "null_seed" => p.null.seed = 1,
         v if v.starts_with("shift") => {
             p.null.min_shift_s = v[5..].parse().map_err(|e| format!("{v}: {e}"))?
@@ -140,7 +165,7 @@ fn params(a: &Args, variant: &str) -> Result<CabanaParams, String> {
     Ok(p)
 }
 
-const HEADER: &str = "regime\tactivity\tduration_s\tseed\tvariant\tcell\tgain\tsigma_cm\t\
+const HEADER: &str = "regime\tactivity\tduration_s\tdrift\tspeed_mod\tmodulated\tseed\tvariant\tcell\tgain\tsigma_cm\t\
 information\tp_information\tpadj_information\tstability\tp_stability\tpadj_stability\tis_place";
 
 fn rows_of_seed(a: &Args, seed: u64) -> Result<String, String> {
@@ -162,10 +187,13 @@ fn rows_of_seed(a: &Args, seed: u64) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
         for c in 0..s.n_cells {
             out.push_str(&format!(
-                "{}\t{}\t{}\t{seed}\t{v}\t{c}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                "{}\t{}\t{}\t{}\t{}\t{}\t{seed}\t{v}\t{c}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 a.regime,
                 a.activity,
                 a.duration_s,
+                a.drift,
+                a.speed_mod,
+                a.modulated,
                 s.gain[c],
                 r.sigma_cm,
                 r.information[c],
