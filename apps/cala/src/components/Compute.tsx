@@ -1,14 +1,18 @@
 /**
- * The Compute tab: where the run's machine time goes. The Speed control (the user-set budget),
- * the worker squares, the compress and history-review lines, and, folded, the time per frame.
- * The machine itself (CPU threads, GPU, Memory) is on the run rail (`MachineRow`).
+ * The Compute tab: where the run's machine time goes, as four sections with one heading style.
+ * Speed (the user-set budget, the tab's one control), Workers (the worker squares), Background
+ * jobs (compress and history review, one row of figures each) and, folded, Time per frame. The
+ * machine itself (CPU threads, GPU, Memory) is on the run rail (`MachineRow`), so the CPU thread
+ * count appears here once, in the Workers heading.
  */
-import { createSignal, Show, type JSX } from 'solid-js';
+import { createSignal, For, Show, type JSX } from 'solid-js';
+import { Icon } from '@calab/ui';
 import type { CellStore } from '../lib/cell-store.ts';
-import { compressReadout, type CompressStore } from '../lib/compress-store.ts';
+import type { CompressStore } from '../lib/compress-store.ts';
+import { compressRow, reviewRow, type JobFigure, type JobRow } from '../lib/compute-summary.ts';
 import { parsePageFlags } from '../lib/page-flags.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
-import { reviewReadout, type ReviewStore } from '../lib/review-store.ts';
+import type { ReviewStore } from '../lib/review-store.ts';
 import { workText } from '../lib/work-meter.ts';
 import { SpeedControl } from './SpeedControl.tsx';
 import { TimingPanel } from './TimingPanel.tsx';
@@ -31,6 +35,57 @@ export interface ComputeProps {
   review?: ReviewStore;
 }
 
+/** A figure: the number in tabular ink, its unit in the secondary ink, a space between (so text reads "4 workers"). */
+function Figure(p: { f: JobFigure }): JSX.Element {
+  return (
+    <span class="cala-jobs__fig">
+      <Show when={p.f.value !== ''}>
+        <span class="num">{p.f.value}</span>{' '}
+      </Show>
+      <span class="cala-jobs__unit">{p.f.unit}</span>
+    </span>
+  );
+}
+
+/** One background job: its name, then its figures (or its error, or what it waits for), its size at the end. */
+function JobLine(p: {
+  label: string;
+  row: JobRow;
+  error: string | null;
+  testid: string;
+}): JSX.Element {
+  /** The error without a leading "<label>: ", which the row's name already says. */
+  const error = () =>
+    p.error !== null && p.error.startsWith(`${p.label}: `)
+      ? p.error.slice(p.label.length + 2)
+      : p.error;
+  return (
+    <div
+      class="cala-jobs__row"
+      classList={{ 'cala-jobs__row--error': p.error !== null }}
+      data-testid={p.testid}
+      title={p.error ?? (p.row.detail || undefined)}
+    >
+      <span class="cala-jobs__label">{p.label}</span>
+      <Show
+        when={p.error === null}
+        fallback={
+          <span class="cala-jobs__error">
+            <Icon name="warning" size={12} />
+            {error()}
+          </span>
+        }
+      >
+        <span class="cala-jobs__figs">
+          <Show when={p.row.waiting}>{(w) => <span class="cala-jobs__unit">{w()}</span>}</Show>
+          <For each={p.row.figures}>{(f) => <Figure f={f} />}</For>
+        </span>
+        <Show when={p.row.size}>{(size) => <Figure f={size()} />}</Show>
+      </Show>
+    </div>
+  );
+}
+
 /** The Compute tab (see the module comment). Mounted for the whole run: the Speed control's pin acts on the pipeline. */
 export function Compute(props: ComputeProps): JSX.Element {
   const s = () => props.pipeline;
@@ -41,31 +96,39 @@ export function Compute(props: ComputeProps): JSX.Element {
     <section class="cala-compute" aria-label="Compute" data-testid="compute">
       <SpeedControl pipeline={s()} cells={c()} live={props.live} fps={props.fps} />
       <WorkerSquares pipeline={s()} cells={c()} live={props.live} cores={props.cores} />
-      <div class="cala-run__footer">
-        <Show when={props.compress}>
-          {(compress) => (
-            <span class="cala-muted" data-testid="compress-readout">
-              {compress().error() ?? compressReadout(compress().status(), compress().backfill())}
-            </span>
-          )}
-        </Show>
-        <Show when={props.review}>
-          {(review) => (
-            <span
-              class="cala-muted"
-              data-testid="review-readout"
-              title="History review: cells the slow loop missed, looked for in the compressed history."
-            >
-              {review().error() ??
-                reviewReadout(
-                  review().status(),
-                  c().status()?.counters.reviewAdds ?? 0,
-                  review().every,
-                )}
-            </span>
-          )}
-        </Show>
-      </div>
+      <Show when={props.compress || props.review}>
+        <section class="cala-run__section" aria-labelledby="compute-jobs">
+          <h3 id="compute-jobs" class="cala-run__heading">
+            Background jobs
+          </h3>
+          <div class="cala-jobs">
+            <Show when={props.compress}>
+              {(compress) => (
+                <JobLine
+                  label="Compress"
+                  row={compressRow(compress().status(), compress().backfill())}
+                  error={compress().error()}
+                  testid="compress-readout"
+                />
+              )}
+            </Show>
+            <Show when={props.review}>
+              {(review) => (
+                <JobLine
+                  label="History review"
+                  row={reviewRow(
+                    review().status(),
+                    c().status()?.counters.reviewAdds ?? 0,
+                    review().every,
+                  )}
+                  error={review().error()}
+                  testid="review-readout"
+                />
+              )}
+            </Show>
+          </div>
+        </section>
+      </Show>
       {/* `?debug`: who is doing what, once a second, as plain text (the worker squares show it as a grid). */}
       <Show when={DEBUG}>
         <pre class="cala-readout cala-run__line" data-testid="work-debug">
@@ -75,11 +138,11 @@ export function Compute(props: ComputeProps): JSX.Element {
         </pre>
       </Show>
       <details
-        class="cala-compute__timing"
+        class="cala-run__section cala-compute__timing"
         data-testid="compute-timing"
         onToggle={(e) => setTiming(e.currentTarget.open)}
       >
-        <summary>Time per frame</summary>
+        <summary class="cala-run__heading">Time per frame</summary>
         <Show when={timing()}>
           <TimingPanel store={s()} cells={c()} />
         </Show>

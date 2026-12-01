@@ -70,6 +70,7 @@ export interface WorkerSquaresProps {
   cores?: number;
 }
 
+/** The Compute tab's Workers section: heading with the worker and CPU thread counts, the squares, their legend. */
 export function WorkerSquares(props: WorkerSquaresProps): JSX.Element {
   const s = () => props.pipeline;
   const lb = () => props.cells.status()?.lookback;
@@ -95,14 +96,17 @@ export function WorkerSquares(props: WorkerSquaresProps): JSX.Element {
   const dim = () => state() === 'paused' || state() === 'done';
 
   return (
-    <div
-      class="cala-work"
+    <section
+      class="cala-work cala-run__section"
       classList={{ 'cala-work--dim': dim(), 'cala-work--idle': state() === 'idle' }}
+      aria-labelledby="work-title"
       data-testid="work-display"
       data-state={state()}
     >
       <div class="cala-work__head">
-        <span class="cala-work__title">Workers</span>
+        <h3 id="work-title" class="cala-run__heading">
+          Workers
+        </h3>
         <Show when={by()}>
           {(b) => (
             <span class="cala-work__count" data-testid="work-count">
@@ -197,6 +201,6 @@ export function WorkerSquares(props: WorkerSquaresProps): JSX.Element {
         class="cala-work__legend"
         testid="work-legend"
       />
-    </div>
+    </section>
   );
 }

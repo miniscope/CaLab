@@ -74,7 +74,9 @@ const MODE_TITLES: Record<SpeedMode, string> = {
  * marks with collision-free labels, and the speed achieved. Curve: a preset (a step schedule of
  * the target over the recording, `lib/speed-schedule.ts`) and its plan drawn in place of the
  * track. Auto: a time budget (`lib/speed-auto.ts`), drawn as a bar before the run and as the
- * budget used during it. While Discover runs, a Visit rate gauge on the rail's range and band.
+ * budget used during it. On the setup page, while Discover runs, a Visit rate gauge on the rail's
+ * range and band (the run page shows the visit rate in Discover's panel); on both pages, the one
+ * sentence saying when the visit rate holds the speed down.
  * Live marks are sampled at most twice a second. Every change goes through the store
  * (`setPaceFps` logs the run-record event; the cap goes to the worker); the Background settle
  * cap is under Advanced.
@@ -427,7 +429,9 @@ export function SpeedControl(props: {
       aria-label="Speed"
     >
       <div class="cala-speed__head">
-        <h3 class="cala-speed__title">Speed</h3>
+        <h3 classList={{ 'cala-speed__title': props.setup, 'cala-run__heading': !props.setup }}>
+          Speed
+        </h3>
         <Show
           when={!props.live}
           fallback={<span class="cala-muted cala-speed__tag">Live stream</span>}
@@ -743,29 +747,31 @@ export function SpeedControl(props: {
         </div>
       </Show>
 
-      {/* Discover visit rate, on the rail's range and band. */}
-      <Show when={!props.live && live().visits.on}>
+      {/* Discover visit rate: the gauge on the setup page only; the held sentence on both. */}
+      <Show when={!props.live && live().visits.on && (props.setup || live().visits.hold)}>
         <div class="cala-speed__refine" title={live().visits.text ?? undefined}>
-          <MeterRow
-            label="Visit rate"
-            value={live().visits.achieved}
-            min={RAIL_VISIT_RANGE.min}
-            max={RAIL_VISIT_RANGE.max}
-            target={live().visits.target ?? undefined}
-            band={
-              live().visits.target !== null
-                ? [live().visits.target! * VISIT_BAND[0], live().visits.target! * VISIT_BAND[1]]
-                : undefined
-            }
-            tone={live().visits.hold ? 'warning' : 'discover'}
-            size="sm"
-            display={
-              live().visits.achieved !== null ? live().visits.achieved!.toFixed(2) : undefined
-            }
-            unit="/frame"
-            format={(v) => `${v.toFixed(2)} visits per frame`}
-            testid="speed-visit-rate"
-          />
+          <Show when={props.setup}>
+            <MeterRow
+              label="Visit rate"
+              value={live().visits.achieved}
+              min={RAIL_VISIT_RANGE.min}
+              max={RAIL_VISIT_RANGE.max}
+              target={live().visits.target ?? undefined}
+              band={
+                live().visits.target !== null
+                  ? [live().visits.target! * VISIT_BAND[0], live().visits.target! * VISIT_BAND[1]]
+                  : undefined
+              }
+              tone={live().visits.hold ? 'warning' : 'discover'}
+              size="sm"
+              display={
+                live().visits.achieved !== null ? live().visits.achieved!.toFixed(2) : undefined
+              }
+              unit="/frame"
+              format={(v) => `${v.toFixed(2)} visits per frame`}
+              testid="speed-visit-rate"
+            />
+          </Show>
           <Show when={live().visits.hold}>
             {(why) => (
               <p class="cala-speed__hold" data-testid="speed-visit-hold" title={why()}>
