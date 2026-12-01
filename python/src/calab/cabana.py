@@ -40,9 +40,9 @@ from .project import (
     write_run_file,
 )
 
-#: The analysis id that keys the place-cell null plan. The browser app must key its place run
-#: with the same id for the two to give the same p-values.
-PLACE_ANALYSIS_ID = 1
+#: The analysis id that keys the place-cell null plan: ``crates/cabana``'s ``PLACE_ANALYSIS_ID``,
+#: the one the browser app uses too, so the two give the same p-values.
+PLACE_ANALYSIS_ID: int = _cabana.place_analysis_id()
 BEHAVIOR_ARTIFACT = "calab-behavior"
 RESULTS_FILE = "cabana-results.npz"
 RESULTS_ARTIFACT = "cabana-results"
@@ -78,6 +78,21 @@ class PlaceResult:
     #: 1 for a place cell, 0 otherwise.
     is_place: NDArray[np.uint8]
     n_fields: NDArray[np.uint32]
+    #: Bin size (cm) and the grid: a map is ``grid_ny`` rows of ``grid_nx`` bins.
+    bin_cm: float = 0.0
+    grid_nx: int = 0
+    grid_ny: int = 0
+    #: Negative activity samples read as 0, and cells with a non-finite sample.
+    negative_samples_clipped: int = 0
+    cells_nonfinite: int = 0
+    #: Seconds in each bin, (grid_ny, grid_nx).
+    occupancy_s: F64 = field(default_factory=lambda: np.empty(0))
+    #: Observed rate maps (cells, grid_ny, grid_nx): the whole session and the two stability halves.
+    rate_maps: F64 = field(default_factory=lambda: np.empty(0))
+    rate_maps_a: F64 = field(default_factory=lambda: np.empty(0))
+    rate_maps_b: F64 = field(default_factory=lambda: np.empty(0))
+    #: Place fields, one row per field: cell, area (cm2), peak rate, centre x, centre y (cm).
+    fields: F64 = field(default_factory=lambda: np.empty(0))
 
 
 def _f64(a: Any) -> F64:
@@ -127,6 +142,16 @@ def place_cells(
         stability_p_adj=r.stability_p_adj,
         is_place=r.is_place,
         n_fields=r.n_fields,
+        bin_cm=r.bin_cm,
+        grid_nx=r.grid_nx,
+        grid_ny=r.grid_ny,
+        negative_samples_clipped=int(r.negative_samples_clipped),
+        cells_nonfinite=int(r.cells_nonfinite),
+        occupancy_s=np.asarray(r.occupancy_s).reshape(r.grid_ny, r.grid_nx),
+        rate_maps=np.asarray(r.rate_maps).reshape(n_cells, r.grid_ny, r.grid_nx),
+        rate_maps_a=np.asarray(r.rate_maps_a).reshape(n_cells, r.grid_ny, r.grid_nx),
+        rate_maps_b=np.asarray(r.rate_maps_b).reshape(n_cells, r.grid_ny, r.grid_nx),
+        fields=np.asarray(r.fields).reshape(-1, 5),
     )
 
 
@@ -333,24 +358,35 @@ def analyze_session(
         session.activity, session.fs_hz, pre.x_cm, pre.y_cm, pre.moving, pre.arena, full, analysis
     )
     act = session.activity
-    finite = np.isfinite(act)
+    warnings = []
+    if result.negative_samples_clipped:
+        warnings.append(
+            f"{result.negative_samples_clipped} negative activity samples were read as 0 "
+            "(noise below a trace's baseline)."
+        )
+    if result.cells_nonfinite:
+        warnings.append(
+            f"{result.cells_nonfinite} cells have a non-finite sample and are never called place cells."
+        )
     record = {
         "seed": full["null"]["seed"],
         "rng_version": _cabana.rng_version(),
         "core_version": _cabana.cabana_version(),
-        "analysis": analysis,
+        "analysis_id": analysis,
         "plan_hash": str(result.plan_hash),
         "n_shuffles": result.n_shuffles,
         "min_shift_frames": result.min_shift_frames,
         "sigma_cm": result.sigma_cm,
         "activity_source": session.activity_source,
         "cells": int(act.shape[0]),
-        "cells_with_nonfinite": int((~finite).any(axis=1).sum()),
+        "cells_nonfinite": result.cells_nonfinite,
+        "bin_cm": result.bin_cm,
         "frames": int(act.shape[1]),
         "frames_moving": int(pre.moving.sum()),
-        "negative_samples_clipped": int((act[finite] < 0).sum()),
+        "negative_samples_clipped": result.negative_samples_clipped,
         "place_cells": int(result.is_place.sum()),
         "preprocess": pre.info,
+        "warnings": warnings,
     }
     return PlaceRun(session, full, pre, result, record)
 
@@ -361,7 +397,7 @@ def _safe(session: str) -> str:
 
 def write_results(project: Project, run: PlaceRun) -> Path:
     """Write the run as a new ``cabana`` run of ``project``: ``cabana-results.npz`` (arrays: the
-    statistics, their p-values, ``is_place``, ``cell_ids``) and a ``calab-run.json`` with the
+    statistics, their p-values, ``is_place``, ``cell_ids``, the rate maps; the same keys as the app's) and a ``calab-run.json`` with the
     parameters, the links to the inputs and the record. Returns the run folder."""
     s, p = run.session, run.place
     run_id, folder = project.new_run_folder("cabana")
@@ -378,6 +414,13 @@ def write_results(project: Project, run: PlaceRun) -> Path:
         stability_p_adj=p.stability_p_adj,
         is_place=p.is_place,
         n_fields=p.n_fields,
+        rate_maps=p.rate_maps,
+        rate_maps_a=p.rate_maps_a,
+        rate_maps_b=p.rate_maps_b,
+        occupancy_s=p.occupancy_s,
+        fields=p.fields,
+        grid=np.array([p.grid_nx, p.grid_ny], dtype=np.int32),
+        bin_cm=np.array([p.bin_cm]),
     )
     now = now_iso()
     resolved = run.params

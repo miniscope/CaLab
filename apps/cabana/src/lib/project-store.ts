@@ -13,6 +13,8 @@ import {
   type ProjectFolder,
   type ReadDirLike,
 } from '@calab/project';
+import { notifyIfWaiting } from './tutorial-actions.ts';
+import { ACTION_OPEN_SESSION } from '../tutorials/place-cells.ts';
 import { cabanaClient } from './cabana-client.ts';
 import { params, useProjectDefaults } from './settings-store.ts';
 import { resolveSessions, type LooseActivity, type ResolvedSession } from './resolve-inputs.ts';
@@ -155,6 +157,7 @@ export function keepImported(sessionId: string, doc: BehaviorFile): void {
 /** Select a session (null: back to the table). */
 export function selectSession(id: string | null): void {
   setSelected(id);
+  if (id !== null) notifyIfWaiting(ACTION_OPEN_SESSION);
 }
 
 let loadToken = 0;

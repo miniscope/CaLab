@@ -1,0 +1,88 @@
+{
+  "format": "calab-run",
+  "version": 2,
+  "run": {
+    "id": "2026-12-01_12-30-00_behavior",
+    "app": "behavior",
+    "app_version": "example",
+    "engine_version": null,
+    "git_commit": null,
+    "project": "p-7f3a9c21",
+    "plan": null,
+    "status": "finished",
+    "stopped": null,
+    "created": "2026-12-01T12:30:00.000Z",
+    "updated": "2026-12-01T12:30:00.000Z"
+  },
+  "inputs": [
+    {
+      "role": "behavior-timestamps",
+      "stream": null,
+      "path": "2026_12_01/10_00_00/behavior_timestamps.csv",
+      "bytes": 45918,
+      "sha256": "7dd22de587bfec648c6a0d80fc112bc33b2a662ceae5b07758ed55308c1320d4"
+    },
+    {
+      "role": "behavior-position",
+      "stream": null,
+      "path": "2026_12_01/10_00_00/position.csv",
+      "bytes": 59199,
+      "sha256": "a77bfb3ad765037acefdb4fc6cdd507aeb26e0f15bcfcceeb4a6f4676a9516e4"
+    },
+    {
+      "role": "behavior-epochs",
+      "stream": null,
+      "path": "2026_12_01/10_00_00/zone_annotations.csv",
+      "bytes": 383,
+      "sha256": "6d1a911f7ad7ce46a2b627105d5bb147da8a69368dca392fad978bfd0fa17dcb"
+    },
+    {
+      "role": "behavior-markers",
+      "stream": null,
+      "path": "2026_12_01/10_00_00/tones.csv",
+      "bytes": 38,
+      "sha256": "96e9ab734b6d00020f73bfc8211686764bafd4e06e113c561a014855f4863444"
+    }
+  ],
+  "links": [],
+  "config": {
+    "schema": "behavior-import-params",
+    "params_version": 1,
+    "requested": {
+      "position_units": "px",
+      "event_clock": "camera",
+      "camera_timestamps": null
+    },
+    "sources": {
+      "/position_units": "ui",
+      "/event_clock": "ui"
+    },
+    "ignored": [],
+    "resolved": {
+      "position_units": "px",
+      "event_clock": "camera",
+      "camera_timestamps": null
+    },
+    "fingerprint": null
+  },
+  "derived": {},
+  "frame": null,
+  "stages": [],
+  "results": [
+    {
+      "scope": "session",
+      "stream": null,
+      "sessions": [
+        "2026_12_01/10_00_00"
+      ],
+      "status": "written",
+      "artifact": "calab-behavior",
+      "path": "2026_12_01/10_00_00/calab-behavior.json",
+      "id_space": null,
+      "created": "2026-12-01T12:30:00.000Z"
+    }
+  ],
+  "record": {
+    "warnings": []
+  }
+}

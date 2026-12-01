@@ -7,8 +7,9 @@
 //! with a uniform frame rate. Frames that are not moving or are off the grid
 //! are in no bin. The activity is read as
 //! non-negative: a negative sample (a continuous trace's noise below its
-//! baseline) counts as 0, for the observed and every null map alike. A cell
-//! with any non-finite sample gets `NaN` statistics and is never a place cell.
+//! baseline) counts as 0, for the observed and every null map alike, and the
+//! number of such samples is part of the result. A cell with any non-finite
+//! sample gets `NaN` statistics and is never a place cell.
 //!
 //! Both statistics come from one shifted pass per cell and surrogate: the
 //! binned sums of the two stability halves, whose sum is the full map's.
@@ -17,7 +18,7 @@
 
 use std::fmt;
 
-use crate::kernels::folds::{contiguous_fold, first_second_half, interleaved_half};
+use crate::kernels::folds::{first_second_half, interleaved_half};
 use crate::kernels::grid::{frame_labels, occupancy_frames, Arena, Grid, GridError, NO_BIN};
 use crate::kernels::ratemap::OccupancyMap;
 use crate::kernels::smooth::Kernel;
@@ -25,10 +26,15 @@ use crate::kernels::sums::{shifted_binned_sums, SparseTrace};
 use crate::metrics::fields::{place_fields, PlaceField};
 use crate::metrics::{map_correlation, skaggs_information};
 use crate::nullplan::{circular_shift_plan, CircularSpec, PlanError};
-use crate::params::{CabanaParams, Correction, Place, PlaceRule, Smoothing, StabilitySplit};
+use crate::params::{CabanaParams, Correction, Place, PlaceRule, StabilitySplit};
 use crate::rng::{stream, StreamKind};
 use crate::shuffle::{run, Cancelled, Control, PlanSlice, Progress, RunOptions, ShiftStatistic};
 use crate::stats::{benjamini_hochberg, bonferroni, Tail};
+
+/// The analysis id that keys the place-cell null plan. The browser app, Python
+/// and native code all run the place analysis under this id, so they draw the
+/// same plan.
+pub const PLACE_ANALYSIS_ID: u32 = 1;
 
 /// Index of the spatial information among the statistics of [`PlaceStatistic`].
 pub const STAT_INFORMATION: usize = 0;
@@ -114,14 +120,15 @@ fn check(input: &PlaceInput<'_>) -> Result<(), PlaceError> {
     Ok(())
 }
 
-/// The cell's activity as the analysis reads it: negative samples are 0;
-/// `None` when a sample is not finite.
-fn read_cell(x: &[f64]) -> Option<SparseTrace> {
+/// The cell's activity as the analysis reads it: negative samples are 0 and
+/// are counted; `None` when a sample is not finite.
+fn read_cell(x: &[f64]) -> Option<(SparseTrace, u64)> {
     if x.iter().any(|v| !v.is_finite()) {
         return None;
     }
     let clipped: Vec<f64> = x.iter().map(|&v| v.max(0.0)).collect();
-    Some(SparseTrace::from_dense(&clipped))
+    let n_negative = x.iter().filter(|&&v| v < 0.0).count() as u64;
+    Some((SparseTrace::from_dense(&clipped), n_negative))
 }
 
 /// The bins of every frame (not-moving frames are in no bin).
@@ -135,6 +142,8 @@ fn labels_of(input: &PlaceInput<'_>, grid: &Grid) -> Vec<i32> {
 #[derive(Clone, Debug)]
 pub struct PlaceStatistic {
     traces: Vec<Option<SparseTrace>>,
+    /// Negative samples read as 0, over the cells with only finite samples.
+    n_clipped: u64,
     /// `bin + half · n_bins` per behaviour frame, or [`NO_BIN`].
     half_labels: Vec<i32>,
     grid: Grid,
@@ -156,11 +165,17 @@ pub struct PlaceScratch {
 }
 
 impl PlaceStatistic {
-    /// The statistic of `input`'s cells with Gaussian smoothing of
-    /// `sigma_cm` (0 = none) and the rest of `place`.
-    pub fn new(input: &PlaceInput<'_>, place: &Place, sigma_cm: f64) -> Result<Self, PlaceError> {
+    /// The statistic of `input`'s cells on a grid of `bin_cm` bins
+    /// (`preprocess.grid.bin_cm`), with Gaussian smoothing of `sigma_cm`
+    /// (0 = none) and the rest of `place`.
+    pub fn new(
+        input: &PlaceInput<'_>,
+        place: &Place,
+        bin_cm: f64,
+        sigma_cm: f64,
+    ) -> Result<Self, PlaceError> {
         check(input)?;
-        let grid = Grid::new(input.arena, place.bin_cm).map_err(PlaceError::Grid)?;
+        let grid = Grid::new(input.arena, bin_cm).map_err(PlaceError::Grid)?;
         let n = input.n_frames();
         let nb = grid.n_bins();
         let labels = labels_of(input, &grid);
@@ -195,15 +210,29 @@ impl PlaceStatistic {
         };
         let full = map(&occ_full);
         let halves = [map(&occ2[..nb]), map(&occ2[nb..])];
-        let traces = input.activity.chunks_exact(n).map(read_cell).collect();
+        let read: Vec<Option<(SparseTrace, u64)>> =
+            input.activity.chunks_exact(n).map(read_cell).collect();
+        let n_clipped = read.iter().flatten().map(|(_, k)| k).sum();
+        let traces = read.into_iter().map(|r| r.map(|(t, _)| t)).collect();
         Ok(Self {
             traces,
+            n_clipped,
             half_labels,
             grid,
             kernel,
             full,
             halves,
         })
+    }
+
+    /// Negative samples read as 0 (cells with a non-finite sample are not read).
+    pub fn n_clipped(&self) -> u64 {
+        self.n_clipped
+    }
+
+    /// Cells with a non-finite sample.
+    pub fn n_nonfinite_cells(&self) -> usize {
+        self.traces.iter().filter(|t| t.is_none()).count()
     }
 
     /// The grid of the maps.
@@ -219,9 +248,20 @@ impl PlaceStatistic {
     /// The observed rate map of `cell` (`NaN` at invalid bins; all `NaN`
     /// for a cell with a non-finite sample).
     pub fn rate_map(&self, cell: usize) -> Vec<f64> {
+        self.rate_maps(cell).0
+    }
+
+    /// The observed maps of `cell`: the full session's and the two stability
+    /// halves' (`NaN` at invalid bins, all `NaN` for a cell with a non-finite
+    /// sample).
+    pub fn rate_maps(&self, cell: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
         let mut s = self.scratch();
-        self.maps(cell, 0, &mut s);
-        s.rate
+        if self.maps(cell, 0, &mut s) {
+            (s.rate, s.rate_a, s.rate_b)
+        } else {
+            let nan = vec![f64::NAN; self.grid.n_bins()];
+            (nan.clone(), nan.clone(), nan)
+        }
     }
 
     /// Fills the full and half rate maps of `cell` under `shift`; false for
@@ -279,98 +319,32 @@ impl ShiftStatistic for PlaceStatistic {
     }
 }
 
-/// The cross-validated smoothing width: the candidate (cm) whose maps, built
-/// from all folds but one, give the least squared error predicting each cell's
-/// activity in the held-out fold, summed over cells and folds. Only held-out
-/// frames in a bin valid in the training maps are scored; that set does not
-/// depend on the width, so the candidates are compared on the same frames.
-/// Ties go to the narrower width. Folds are `folds` contiguous parts of the
-/// session.
-pub fn cross_validated_sigma(
-    input: &PlaceInput<'_>,
-    place: &Place,
-    candidates_cm: &[f64],
-    folds: usize,
-) -> Result<f64, PlaceError> {
-    check(input)?;
-    let mut cands: Vec<f64> = candidates_cm
-        .iter()
-        .copied()
-        .filter(|c| c.is_finite() && *c >= 0.0)
-        .collect();
-    if cands.is_empty() || folds < 2 {
-        return Err(PlaceError::Input(
-            "cross-validated smoothing needs a candidate width and two folds".into(),
-        ));
-    }
-    cands.sort_by(f64::total_cmp);
-    let grid = Grid::new(input.arena, place.bin_cm).map_err(PlaceError::Grid)?;
-    let n = input.n_frames();
-    let nb = grid.n_bins();
-    let frame_s = 1.0 / input.fs_hz;
-    let labels = labels_of(input, &grid);
-    let traces: Vec<Option<SparseTrace>> = input.activity.chunks_exact(n).map(read_cell).collect();
-    let mut errors = vec![0.0; cands.len()];
-    let mut sums = vec![0.0; nb];
-    let (mut masked, mut tmp, mut rate) = (vec![0.0; nb], vec![0.0; nb], vec![0.0; nb]);
-    for f in 0..folds {
-        let fold_of = |t: usize| contiguous_fold(t, n, folds);
-        let train: Vec<i32> = (0..n)
-            .map(|t| if fold_of(t) == f { NO_BIN } else { labels[t] })
-            .collect();
-        let test_frames: Vec<u32> = {
-            let mut c = vec![0u32; nb];
-            for t in 0..n {
-                if fold_of(t) == f && labels[t] >= 0 {
-                    c[labels[t] as usize] += 1;
-                }
-            }
-            c
-        };
-        let train_occ = occupancy_frames(&train, nb);
-        for (ci, &sigma) in cands.iter().enumerate() {
-            let kernel = Kernel::gaussian(sigma / grid.bin_cm);
-            let occ = OccupancyMap::new(
-                &train_occ,
-                frame_s,
-                place.min_occupancy_s,
-                kernel.as_ref(),
-                grid.nx,
-                grid.ny,
-            );
-            for trace in traces.iter().flatten() {
-                shifted_binned_sums(trace, &train, 0, &mut sums);
-                occ.rate_map(&sums, kernel.as_ref(), &mut masked, &mut tmp, &mut rate);
-                // Σ_t (x_t − p_t)² over the scored frames, without the
-                // width-independent Σ x_t²: Σ_b m_b p_b² − 2 Σ_t x_t p_t.
-                let mut e = 0.0;
-                for b in 0..nb {
-                    if occ.valid[b] {
-                        let p = rate[b] * frame_s;
-                        e += f64::from(test_frames[b]) * p * p;
-                    }
-                }
-                for (&t, &x) in trace.frames.iter().zip(&trace.values) {
-                    let t = t as usize;
-                    if fold_of(t) == f && labels[t] >= 0 && occ.valid[labels[t] as usize] {
-                        e -= 2.0 * x * rate[labels[t] as usize] * frame_s;
-                    }
-                }
-                errors[ci] += e;
-            }
-        }
-    }
-    let best = (0..cands.len())
-        .min_by(|&a, &b| errors[a].total_cmp(&errors[b]).then(a.cmp(&b)))
-        .unwrap_or(0);
-    Ok(cands[best])
-}
-
 /// The place-cell results of one session.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaceResult {
+    /// The analysis id the null plan was keyed with.
+    pub analysis: u32,
     /// Smoothing width used, cm.
     pub sigma_cm: f64,
+    /// Bin size of the grid, cm (`preprocess.grid.bin_cm`).
+    pub bin_cm: f64,
+    /// Bins of the grid along x and along y; a map is `ny` rows of `nx`.
+    pub grid_nx: usize,
+    /// See `grid_nx`.
+    pub grid_ny: usize,
+    /// Negative activity samples read as 0, over the cells with only finite samples.
+    pub negative_samples_clipped: u64,
+    /// Cells with a non-finite sample (their statistics are `NaN`).
+    pub cells_nonfinite: u32,
+    /// Seconds spent in each bin, speed-filtered frames.
+    pub occupancy_s: Vec<f64>,
+    /// Observed rate maps of the full session, cells × bins, activity per
+    /// second; `NaN` at invalid bins.
+    pub rate_maps: Vec<f64>,
+    /// Observed rate maps of the first stability half, cells × bins.
+    pub rate_maps_a: Vec<f64>,
+    /// Observed rate maps of the second stability half, cells × bins.
+    pub rate_maps_b: Vec<f64>,
     /// Smallest shift of the null plan, frames.
     pub min_shift_frames: u32,
     /// Shuffles run.
@@ -395,22 +369,13 @@ pub struct PlaceResult {
     pub fields: Vec<Vec<PlaceField>>,
 }
 
-/// `p` corrected across its cells by `correction`; min-p takes the kept
-/// null of statistic `stat` from `shuffled`.
-fn correct(
-    correction: Correction,
-    p: &[f64],
-    shuffled: &crate::shuffle::ShuffleRun,
-    stat: usize,
-) -> Result<Vec<f64>, PlaceError> {
-    Ok(match correction {
+/// `p` corrected across its cells by `correction`.
+fn correct(correction: Correction, p: &[f64]) -> Vec<f64> {
+    match correction {
         Correction::None => p.to_vec(),
         Correction::Bonferroni => bonferroni(p),
         Correction::BenjaminiHochberg => benjamini_hochberg(p),
-        Correction::MinP => shuffled
-            .min_p_adjusted(stat, TAIL)
-            .ok_or_else(|| PlaceError::Input("min-p needs the kept null".into()))?,
-    })
+    }
 }
 
 /// Runs the place-cell analysis of `input` under `params`. `analysis` is the
@@ -424,16 +389,9 @@ pub fn analyze(
 ) -> Result<PlaceResult, PlaceError> {
     check(input)?;
     let place = &params.place;
-    let sigma_cm = match place.smoothing {
-        Smoothing::Fixed => place.smooth_sigma_cm,
-        Smoothing::CrossValidated => cross_validated_sigma(
-            input,
-            place,
-            &place.smooth_sigma_candidates_cm,
-            place.cv_folds as usize,
-        )?,
-    };
-    let stat = PlaceStatistic::new(input, place, sigma_cm)?;
+    let sigma_cm = place.smooth_sigma_cm;
+    let bin_cm = params.preprocess.grid.bin_cm;
+    let stat = PlaceStatistic::new(input, place, bin_cm, sigma_cm)?;
     let min_shift_frames = (params.null.min_shift_s * input.fs_hz).round().max(0.0) as u32;
     let spec = CircularSpec {
         n_frames: input.n_frames() as u32,
@@ -455,15 +413,15 @@ pub fn analyze(
         },
         RunOptions {
             batch: 50,
-            keep_null: correction == Correction::MinP,
+            keep_null: false,
         },
         on_batch,
     )
     .map_err(|_| PlaceError::Cancelled)?;
     let information_p = shuffled.p_values(STAT_INFORMATION, TAIL);
     let stability_p = shuffled.p_values(STAT_STABILITY, TAIL);
-    let information_p_adj = correct(correction, &information_p, &shuffled, STAT_INFORMATION)?;
-    let stability_p_adj = correct(correction, &stability_p, &shuffled, STAT_STABILITY)?;
+    let information_p_adj = correct(correction, &information_p);
+    let stability_p_adj = correct(correction, &stability_p);
     let alpha = params.inference.alpha;
     let is_place = (0..input.n_cells)
         .map(|c| {
@@ -484,8 +442,30 @@ pub fn analyze(
             )
         })
         .collect();
+    let nb = stat.grid().n_bins();
+    let (mut rate_maps, mut rate_maps_a, mut rate_maps_b) = (
+        Vec::with_capacity(input.n_cells * nb),
+        Vec::with_capacity(input.n_cells * nb),
+        Vec::with_capacity(input.n_cells * nb),
+    );
+    for c in 0..input.n_cells {
+        let (f, a, b) = stat.rate_maps(c);
+        rate_maps.extend(f);
+        rate_maps_a.extend(a);
+        rate_maps_b.extend(b);
+    }
     Ok(PlaceResult {
+        analysis,
         sigma_cm,
+        bin_cm,
+        grid_nx: stat.grid().nx,
+        grid_ny: stat.grid().ny,
+        negative_samples_clipped: stat.n_clipped(),
+        cells_nonfinite: stat.n_nonfinite_cells() as u32,
+        occupancy_s: stat.occupancy().occupancy_s.clone(),
+        rate_maps,
+        rate_maps_a,
+        rate_maps_b,
         min_shift_frames: min_shift_frames.max(1),
         n_shuffles: params.null.n_shuffles,
         plan_hash: plan.hash(),
@@ -532,7 +512,7 @@ mod tests {
         let mut p = CabanaParams::default();
         p.null.n_shuffles = n_shuffles;
         p.null.min_shift_s = 10.0;
-        p.place.bin_cm = 5.0;
+        p.preprocess.grid.bin_cm = 5.0;
         p.place.stability_block_s = 20.0;
         p
     }
@@ -558,7 +538,7 @@ mod tests {
                 place.stability_split = StabilitySplit::FirstSecondHalf;
             }
             let k = ((shift_frac * n as f64) as usize).min(n - 1);
-            let stat = PlaceStatistic::new(&input(&s), &place, sigma).unwrap();
+            let stat = PlaceStatistic::new(&input(&s), &place, 5.0, sigma).unwrap();
             let rolled: Vec<f64> = s
                 .activity
                 .chunks_exact(n)
@@ -566,7 +546,7 @@ mod tests {
                 .collect();
             let mut ri = input(&s);
             ri.activity = &rolled;
-            let rstat = PlaceStatistic::new(&ri, &place, sigma).unwrap();
+            let rstat = PlaceStatistic::new(&ri, &place, 5.0, sigma).unwrap();
             let (mut a, mut b) = ([0.0; 2], [0.0; 2]);
             let (mut sa, mut sb) = (stat.scratch(), rstat.scratch());
             for c in 0..s.n_cells {
@@ -598,11 +578,10 @@ mod tests {
             },
         };
         let place = Place {
-            bin_cm: 1.0,
             min_occupancy_s: 0.0,
             ..Place::default()
         };
-        PlaceStatistic::new(&input, &place, 0.0).unwrap()
+        PlaceStatistic::new(&input, &place, 1.0, 0.0).unwrap()
     }
 
     #[test]
@@ -656,7 +635,6 @@ mod tests {
             Correction::None,
             Correction::BenjaminiHochberg,
             Correction::Bonferroni,
-            Correction::MinP,
         ] {
             p.inference.correction = c;
             let r = go(&s, &p);
@@ -664,14 +642,11 @@ mod tests {
             adj.push(r);
         }
         // Raw p is the same under every correction.
-        assert_eq!(adj[0].information_p, adj[3].information_p);
+        assert_eq!(adj[0].information_p, adj[2].information_p);
         for c in 0..10 {
             let raw = adj[0].information_p_adj[c];
             assert!(adj[1].information_p_adj[c] >= raw);
             assert!(adj[2].information_p_adj[c] >= adj[1].information_p_adj[c] - 1e-12);
-            // Min-p never exceeds Bonferroni (it uses the dependence).
-            assert!(adj[3].information_p_adj[c] <= adj[2].information_p_adj[c] + 1e-12);
-            assert!(adj[3].information_p_adj[c] >= raw);
         }
     }
 
@@ -713,23 +688,14 @@ mod tests {
         let a = go(&s, &params(19));
         i.activity = &shifted;
         let b = analyze(&i, &params(19), 1, &mut |_| Control::Continue).unwrap();
-        assert_eq!(a, b);
-    }
-
-    #[test]
-    fn cross_validation_prefers_some_smoothing_for_broad_fields() {
-        let s = small(7, vec![CellGroup { n: 20, gain: 6.0 }], 900.0);
-        let mut place = params(1).place;
-        place.bin_cm = 2.5;
-        let sigma =
-            cross_validated_sigma(&input(&s), &place, &[0.0, 2.0, 4.0, 6.0, 8.0], 5).unwrap();
-        assert!(sigma > 0.0, "{sigma}");
-        let mut p = params(19);
-        p.place.smoothing = Smoothing::CrossValidated;
-        assert_eq!(
-            go(&s, &p).sigma_cm,
-            cross_validated_sigma(&input(&s), &p.place, &p.place.smooth_sigma_candidates_cm, 5)
-                .unwrap()
-        );
+        let zeros = s.activity.iter().filter(|&&v| v == 0.0).count() as u64;
+        assert_eq!(a.negative_samples_clipped, 0);
+        assert_eq!(b.negative_samples_clipped, zeros);
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(&a.rate_maps), bits(&b.rate_maps));
+        assert_eq!(bits(&a.information), bits(&b.information));
+        assert_eq!(bits(&a.stability_p), bits(&b.stability_p));
+        assert_eq!(a.is_place, b.is_place);
+        assert_eq!(a.plan_hash, b.plan_hash);
     }
 }

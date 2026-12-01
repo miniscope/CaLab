@@ -3,6 +3,8 @@
  * with the same `id`. Buffers are copied in and transferred out.
  */
 
+import type { PlaceResults } from '../lib/place-results.ts';
+
 /** Position units of a behaviour file. */
 export type PositionUnitsName = 'px' | 'cm';
 
@@ -94,11 +96,28 @@ export interface PositionSeries {
   units: PositionUnitsName;
 }
 
+/** What a place-cell run takes: one session's activity and behaviour on the neural frames. */
+export interface PlaceRequest {
+  /** Cells x frames, cell after cell. */
+  activity: Float64Array;
+  nCells: number;
+  fsHz: number;
+  xCm: Float64Array;
+  yCm: Float64Array;
+  /** 1 where the speed mask holds. */
+  moving: Uint8Array;
+  /** `[x_min, x_max, y_min, y_max]` cm: the grid's extent. */
+  arena: number[];
+  /** The full params as JSON text. */
+  params: string;
+}
+
 /** The calls the worker answers. `params` is a (partial) params object as JSON text. */
 export type CabanaRequest =
   | { type: 'preprocess'; neuralT: Float64Array; series: PositionSeries; params: string }
   | { type: 'qc'; series: PositionSeries; params: string }
   | { type: 'toNeural'; cameraT: Float64Array; params: string }
+  | ({ type: 'place' } & PlaceRequest)
   | { type: 'version' };
 
 /** A request with its correlation id. */
@@ -109,10 +128,18 @@ export interface CabanaReplies {
   preprocess: PreprocessedArrays;
   qc: PositionQcResult;
   toNeural: Float64Array;
+  place: PlaceResults;
   version: string;
 }
 
-/** The worker's answer: a result, or the error text. */
+/** Shuffles done of the run, reported between batches. */
+export interface PlaceProgress {
+  done: number;
+  total: number;
+}
+
+/** The worker's answer: progress of a place run, a result, or the error text. */
 export type CabanaReply =
+  | { id: number; progress: PlaceProgress }
   | { id: number; ok: true; result: CabanaReplies[CabanaRequest['type']] }
   | { id: number; ok: false; error: string };

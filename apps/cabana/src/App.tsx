@@ -1,6 +1,9 @@
 import type { Component } from 'solid-js';
 import { For, Show } from 'solid-js';
 import { Badge, CompactHeader, StatusNote } from '@calab/ui';
+import { isTutorialActive, startTutorial } from '@calab/tutorials';
+import { trackEvent } from '@calab/community';
+import { placeCellsTutorial } from './tutorials/place-cells.ts';
 import {
   busy,
   closeProject,
@@ -20,7 +23,24 @@ import { SettingsView } from './components/SettingsView.tsx';
 /** The session table: one row per session with the status of each input. */
 const App: Component = () => (
   <div class="cabana-app">
-    <CompactHeader title="CaBaNA" />
+    <CompactHeader
+      title="CaBaNA"
+      actions={
+        <button
+          type="button"
+          class="btn-secondary btn-small"
+          data-tutorial="tutorial-launcher"
+          data-testid="tutorial-start"
+          disabled={isTutorialActive()}
+          onClick={() => {
+            void trackEvent('tutorial_started', { tutorial_id: placeCellsTutorial.id });
+            startTutorial(placeCellsTutorial);
+          }}
+        >
+          Tutorial
+        </button>
+      }
+    />
     <main class="cabana-main">
       <Show
         when={opened()}

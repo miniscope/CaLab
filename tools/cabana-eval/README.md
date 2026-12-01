@@ -5,10 +5,12 @@ report. Modelled on `tools/cala-eval`.
 
 - `crates/cabana/examples/cabana_eval.rs`: simulates a session per seed (`crates/cabana/src/simulate.rs`)
   and runs the place-cell analysis under each variant on that same session, so variants pair by seed.
-  Arguments and variants are in its doc comment.
+  Arguments and variants are in its doc comment; `--drift`, `--speed-mod` and `--modulated` add rate
+  drift or speed modulation to the untuned (or all) cells, and are columns of every row.
 - `run_place.sh OUTDIR`: the runs behind `results/2026-12-01-place-cells.md`. Run it through the
-  machine's heavy-run wrapper; each run uses 4 threads and well under 1 GB.
-- `summarize.py RUN.tsv ...`: false-positive rates on untuned cells, power per planted gain, false
+  machine's heavy-run wrapper; each run uses 4 threads and well under 1 GB (the whole script takes about
+  9 min).
+- `summarize.py RUN.tsv ...`: per arm (regime, activity, length, modulation, variant), false-positive rates on untuned cells, power per planted gain, false
   discovery proportion, and paired differences against `default`, each a mean over seeds with a 95 % t
   interval over seeds (cells of one session share the trajectory and the shifts, so they are not
   independent samples). Standard library only.
