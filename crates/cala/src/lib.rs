@@ -27,6 +27,7 @@
 pub mod avi;
 pub mod compress;
 pub mod discover;
+pub mod heap;
 pub mod motion;
 pub mod params;
 pub mod preprocess;
