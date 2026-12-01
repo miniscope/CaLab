@@ -88,7 +88,7 @@ export async function prepareBehavior(
   if (series) {
     // Each call is independent: a settings error in one does not hide the other.
     const [pre, qc] = await Promise.allSettled([
-      client.preprocess(neuralT, { ...series, cameraT: series.cameraT.slice() }, p),
+      client.preprocess(neuralT, { ...series, cameraT: series.cameraT.slice() }, p.preprocess),
       client.qc({ ...series, cameraT: series.cameraT.slice() }, p),
     ]);
     if (pre.status === 'fulfilled') out.pre = pre.value;

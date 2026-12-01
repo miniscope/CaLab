@@ -17,13 +17,13 @@ export type CabanaWorkerLike = Pick<Worker, 'postMessage' | 'terminate' | 'onmes
 
 /** A client of the CaBaNA worker. */
 export interface CabanaClient {
-  /** Behaviour onto the neural frames; `params` is a (partial) params object. */
+  /** Behaviour onto the neural frames; `params` is a (partial) `preprocess` block. */
   preprocess(
     neuralT: Float64Array,
     series: PositionSeries,
     params: object,
   ): Promise<PreprocessedArrays>;
-  /** The position checks of a series on the camera's clock. */
+  /** The position checks of a series on the camera's clock; `params` holds `preprocess` and `qc`. */
   qc(series: PositionSeries, params: object): Promise<PositionQcResult>;
   /** Camera times on the neural clock (`preprocess.clock` of `params`). */
   toNeural(cameraT: Float64Array, params: object): Promise<Float64Array>;

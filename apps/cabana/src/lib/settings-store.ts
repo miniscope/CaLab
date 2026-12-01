@@ -75,3 +75,8 @@ export function currentConfigText(note?: string): string {
 
 /** The name of the loaded config file, or null. */
 export const loadedConfigName = (): string | null => layers().file?.name ?? null;
+
+/** Everything the layers set (project, config file, page edits) as one partial params object. */
+export function layersSettings(): Record<string, unknown> {
+  return setSettings(layers()).params;
+}

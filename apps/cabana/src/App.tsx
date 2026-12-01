@@ -8,10 +8,14 @@ import {
   openError,
   openProjectFiles,
   pickProjectFolder,
+  selectSession,
+  selected,
   sessions,
   supportsFolderHandle,
 } from './lib/project-store.ts';
 import './lib/cabana-app.ts';
+import { SessionView } from './components/SessionView.tsx';
+import { SettingsView } from './components/SettingsView.tsx';
 
 /** The session table: one row per session with the status of each input. */
 const App: Component = () => (
@@ -41,48 +45,66 @@ const App: Component = () => (
         }
       >
         {(p) => (
-          <section>
-            <h1 data-testid="project-name">{p().folder.rootName}</h1>
-            <button type="button" onClick={closeProject}>
-              Close
-            </button>
-            <table data-testid="session-table">
-              <thead>
-                <tr>
-                  <th>Session</th>
-                  <th>Activity</th>
-                  <th>Footprints</th>
-                  <th>Behaviour</th>
-                  <th>CaBaNA</th>
-                </tr>
-              </thead>
-              <tbody>
-                <For each={sessions()}>
-                  {(s) => (
-                    <tr data-testid="session-row">
-                      <td>{s.label ?? s.session}</td>
-                      <td>
-                        <Badge tone={s.activity.status === 'ok' ? 'ok' : 'warning'}>
-                          {s.activity.source ?? 'missing'} {s.activity.status}
-                        </Badge>
-                      </td>
-                      <td>
-                        <Badge tone={s.footprints.status === 'ok' ? 'ok' : 'warning'}>
-                          {s.footprints.status}
-                        </Badge>
-                      </td>
-                      <td>
-                        <Badge tone={s.behavior.status === 'ok' ? 'ok' : 'warning'}>
-                          {s.behavior.status}
-                        </Badge>
-                      </td>
-                      <td>{s.cabana.state}</td>
+          <Show
+            when={selected()}
+            fallback={
+              <section>
+                <h1 data-testid="project-name">{p().folder.rootName}</h1>
+                <button type="button" onClick={closeProject}>
+                  Close
+                </button>
+                <table data-testid="session-table">
+                  <thead>
+                    <tr>
+                      <th>Session</th>
+                      <th>Activity</th>
+                      <th>Footprints</th>
+                      <th>Behaviour</th>
+                      <th>CaBaNA</th>
                     </tr>
-                  )}
-                </For>
-              </tbody>
-            </table>
-          </section>
+                  </thead>
+                  <tbody>
+                    <For each={sessions()}>
+                      {(s) => (
+                        <tr data-testid="session-row">
+                          <td>
+                            <button
+                              type="button"
+                              class="link-button"
+                              data-testid="open-session"
+                              onClick={() => selectSession(s.session)}
+                            >
+                              {s.label ?? s.session}
+                            </button>
+                          </td>
+                          <td>
+                            <Badge tone={s.activity.status === 'ok' ? 'ok' : 'warning'}>
+                              {s.activity.source ?? 'missing'} {s.activity.status}
+                            </Badge>
+                          </td>
+                          <td>
+                            <Badge tone={s.footprints.status === 'ok' ? 'ok' : 'warning'}>
+                              {s.footprints.status}
+                            </Badge>
+                          </td>
+                          <td>
+                            <Badge tone={s.behavior.status === 'ok' ? 'ok' : 'warning'}>
+                              {s.behavior.status}
+                            </Badge>
+                          </td>
+                          <td>{s.cabana.state}</td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+                <h2>Settings</h2>
+                <SettingsView />
+              </section>
+            }
+          >
+            <SessionView />
+          </Show>
         )}
       </Show>
     </main>
