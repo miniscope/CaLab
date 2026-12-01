@@ -19,11 +19,7 @@ import {
   ReviewRunner,
   type HistoryReviewLike,
 } from '../lib/review-runner.ts';
-import {
-  createReviewStore,
-  REVIEW_EVERY_WINDOWS,
-  reviewEvery,
-} from '../lib/review-store.ts';
+import { createReviewStore, REVIEW_EVERY_WINDOWS, reviewEvery } from '../lib/review-store.ts';
 import { createSlowClient } from '../lib/slow-client.ts';
 import { SlowRunner } from '../lib/slow-runner.ts';
 import { memoryStore } from '../lib/window-store.ts';

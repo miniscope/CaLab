@@ -225,7 +225,7 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
     s().visitMode() === 'on' && visitHoldText(s().visitHold(), s().paceTarget()) !== null;
 
   return (
-    <SidePanel id="run" title="Run" class="cala-run">
+    <SidePanel id="run" title="Run" class="cala-run cala-run--tab">
       {/* ---- Problems first: the rail shows one line, the full card is here ---- */}
       <Show when={c().status()?.reservoirWarning}>
         {(w) => (
@@ -357,7 +357,8 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
                 {DISCOVER_ONLY_NOTE}
               </p>
             </Show>
-            <Show when={!props.live && auto()}>
+            {/* Only beside an Extract button that can be pressed. */}
+            <Show when={!props.live && auto() && p().blockedReason() === null}>
               <Show
                 when={showNextStepHint({
                   live: props.live === true,

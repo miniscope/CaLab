@@ -164,11 +164,9 @@
   min-height: 22px;
 }
 
+/* The tab's one heading style (`.cala-run__heading`), as Progress. */
 .cala-tstrip__title {
   margin: 0;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold, 600);
-  color: var(--ink-2);
 }
 
 .cala-tstrip__aside {
@@ -391,4 +389,24 @@
 /* While Extract's panel is open its status lines sit under the panel, not indented. */
 .cala-step + .cala-run__sub {
   padding-left: var(--space-2);
+}
+
+/* The Run tab: the tab already names the panel, so its title is for assistive tech only and
+   Progress starts the panel, as Speed starts the Compute tab. */
+.cala-run--tab .cala-side-panel__head {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.cala-run--tab .cala-side-panel__body {
+  margin-top: 0;
+}
+
+.cala-run--tab .cala-side-panel__body > .cala-run__section:first-child {
+  padding-top: 0;
+  border-top: 0;
 }

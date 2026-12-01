@@ -54,6 +54,13 @@
   color: var(--ink-2);
 }
 
+/* A phone-wide rail sets the line a step smaller; what still does not fit ends in "…" (full in the tooltip). */
+@container rail (max-width: 400px) {
+  .cala-rail__label {
+    font-size: var(--font-size-xs);
+  }
+}
+
 .cala-rail__controls {
   flex: 0 1 auto;
   display: flex;
@@ -362,11 +369,13 @@
   }
 }
 
+/* Beside its "GPU" label at any width: the chips wrap under the name when the rail is narrow. */
 .cala-machine__gpu {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
 }
 

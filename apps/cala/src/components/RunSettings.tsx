@@ -793,7 +793,7 @@ export function SettingsSummary(
         </Show>
         <For each={asked().filter((a) => !a.own)}>
           {(c) => (
-            <span title={c.source}>
+            <span class="cala-run__summary-param" title={c.source}>
               <Badge tone="neutral" testid="settings-chip-param">
                 {c.title} {c.value}
               </Badge>
