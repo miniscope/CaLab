@@ -13,6 +13,8 @@ import {
   runFolder,
   type RunFile,
 } from '@calab/project';
+import { notifyIfWaiting } from './tutorial-actions.ts';
+import { ACTION_RUN_FINISHED } from '../tutorials/place-cells.ts';
 import { cabanaClient, resetCabanaClient } from './cabana-client.ts';
 import { CABANA_APP } from './app-ids.ts';
 import { params } from './settings-store.ts';
@@ -121,6 +123,7 @@ export async function startPlaceRun(): Promise<void> {
       session: s.session,
     });
     setPlaceState({ state: 'idle' });
+    notifyIfWaiting(ACTION_RUN_FINISHED);
   } catch (e) {
     // A cancelled run's worker was stopped: its rejection is not a failure.
     if (placeState().state !== 'cancelled') setPlaceState({ state: 'failed', error: errMsg(e) });

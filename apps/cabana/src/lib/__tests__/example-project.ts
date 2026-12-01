@@ -289,6 +289,8 @@ export function exampleProject(): ProjectFile {
       cabana: {
         params_version: 1,
         params: {
+          // A two-minute session: 10 s blocks give the stability test eight of them.
+          place: { stability_block_s: 10 },
           preprocess: {
             arena: {
               cm_per_px: 1 / PX_PER_CM,

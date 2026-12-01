@@ -6,6 +6,8 @@ import { Timeline } from './Timeline.tsx';
 import { PositionQcView } from './PositionQcView.tsx';
 import { ArenaView } from './ArenaView.tsx';
 import { BehaviorImportView } from './BehaviorImportView.tsx';
+import { notifyIfWaiting } from '../lib/tutorial-actions.ts';
+import { ACTION_OPEN_PLACE_TAB } from '../tutorials/place-cells.ts';
 import { PlaceView } from './PlaceView.tsx';
 import { SettingsView } from './SettingsView.tsx';
 
@@ -53,7 +55,10 @@ export const SessionView: Component = () => {
       <TabStrip
         tabs={TABS.map((t) => ({ ...t }))}
         active={tab()}
-        onSelect={(id) => setTab(id as TabId)}
+        onSelect={(id) => {
+          setTab(id as TabId);
+          if (id === 'place') notifyIfWaiting(ACTION_OPEN_PLACE_TAB);
+        }}
         aria-label="Session views"
       />
       <div class="session-view__body">

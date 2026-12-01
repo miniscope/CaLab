@@ -95,6 +95,9 @@
     "cabana": {
       "params_version": 1,
       "params": {
+        "place": {
+          "stability_block_s": 10
+        },
         "preprocess": {
           "arena": {
             "cm_per_px": 0.1,
