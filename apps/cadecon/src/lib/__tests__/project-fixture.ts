@@ -123,6 +123,8 @@ export interface AnimalOptions {
   fps?: number;
   /** Whether the export has `traces_signed` (default true). */
   signed?: boolean;
+  /** `qc_pass` per cell of `CELL_IDS` (default: all pass). */
+  qcPass?: number[];
 }
 
 /**
@@ -142,6 +144,7 @@ export async function animalFiles(
     traces,
     signed: o.signed === false ? undefined : traces.map((v) => v - 0.5),
     run: run as unknown as Record<string, unknown>,
+    qcPass: o.qcPass,
   });
   const dir = `calab-project/runs/${CALA_RUN}`;
   return new Map([

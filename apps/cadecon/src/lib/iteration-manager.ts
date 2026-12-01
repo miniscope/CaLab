@@ -71,7 +71,12 @@ import {
 import { subsetRectangles, type SubsetRectangle } from './subset-store.ts';
 import { dataIndex, isNonFiniteCell } from '@calab/io';
 import { median } from './math-utils.ts';
-import { markRunStopped, snapshotRunStart } from './cadecon-app.ts';
+import {
+  markRunStopped,
+  notifyRunEnded,
+  notifyRunStarted,
+  snapshotRunStart,
+} from './cadecon-app.ts';
 
 // Per-trace and per-kernel FISTA solver parameters are configurable via
 // algorithm-store (traceFistaMaxIters/Tol, kernelFistaMaxIters/Tol,
@@ -588,12 +593,14 @@ export async function startRun(): Promise<void> {
   });
   pool = runPool;
   setRunState('running');
+  notifyRunStarted();
 
   try {
     await executeRun(runId, runPool, data, fs);
     if (runId === currentRun) {
       setRunPhase('idle');
       setRunState('complete');
+      notifyRunEnded('complete');
     }
   } catch (err) {
     if (err instanceof RunSuperseded || runId !== currentRun) return;
@@ -604,6 +611,7 @@ export async function startRun(): Promise<void> {
     setRunError((prev) => prev ?? message);
     setRunPhase('idle');
     setRunState('error');
+    notifyRunEnded('error');
   } finally {
     runPool.dispose();
     if (pool === runPool) pool = null;
@@ -1202,6 +1210,7 @@ export function stopRun(): void {
  * pool settles its outstanding jobs so that await actually returns.
  */
 export function resetRun(): void {
+  notifyRunEnded('reset');
   currentRun++;
   pool?.dispose();
   pool = null;

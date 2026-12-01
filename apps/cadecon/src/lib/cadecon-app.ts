@@ -121,3 +121,31 @@ export function snapshotRunStart(data: unknown, now: Date = new Date()): void {
 export function markRunStopped(): void {
   setRunSnapshot((s) => (s ? { ...s, stoppedByUser: true } : s));
 }
+
+/** How a run ended, as the run observer is told. */
+export type RunEnd = 'complete' | 'error' | 'reset';
+
+/** Whoever follows the run's life (the project store writes the run file at its start and end). */
+export interface RunObserver {
+  /** The solver run just started on the data of `snapshotRunStart`. */
+  started(): void;
+  /** The run on screen ended: `complete` (also when stopped by the user), `error`, or `reset`. */
+  ended(how: RunEnd): void;
+}
+
+let observer: RunObserver | null = null;
+
+/** Set the one run observer (null clears it). */
+export function setRunObserver(o: RunObserver | null): void {
+  observer = o;
+}
+
+/** Tell the observer a run started (called by `startRun`, once the run is `running`). */
+export function notifyRunStarted(): void {
+  observer?.started();
+}
+
+/** Tell the observer the run on screen ended. */
+export function notifyRunEnded(how: RunEnd): void {
+  observer?.ended(how);
+}

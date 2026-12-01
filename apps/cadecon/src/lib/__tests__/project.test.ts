@@ -80,7 +80,8 @@ function runInput(
     },
     convergence: { num_iterations: 6, converged: true, converged_at_iteration: 5 },
     started: '2026-11-30T11:59:00.000Z',
-    stoppedByUser: false,
+    status: 'finished',
+    stopped: null,
     appVersion: 'test',
   };
 }
@@ -110,6 +111,35 @@ describe('CaDecon reads an animal project', () => {
     expect(s.fps).toBe(0);
   });
 
+  it('loads only the cells that pass cala QC by default, and every cell on request', async () => {
+    const p = await openProject(await folder({ qcPass: [1, 0, 1, -1] }), NOW);
+    const all = fixtureTraces();
+    const s = await readStreamTraces(p, REF);
+    expect(Array.from(s.ids)).toEqual([3, 42]);
+    expect(s.selection).toEqual({ pass_qc_only: true, qc_judged: true, in_export: 4, loaded: 2 });
+    expect(s.traces.length).toBe(2 * FRAMES);
+    // Row 1 of the subset is the export's third cell (signed: the trace minus 0.5).
+    expect(s.traces[FRAMES + 7]).toBeCloseTo(all[2 * FRAMES + 7] - 0.5, 5);
+    const every = await readStreamTraces(p, REF, false);
+    expect(Array.from(every.ids)).toEqual(CELL_IDS);
+    expect(every.selection).toEqual({
+      pass_qc_only: false,
+      qc_judged: true,
+      in_export: 4,
+      loaded: 4,
+    });
+  });
+
+  it('loads every cell when cala judged none, and refuses when none passes', async () => {
+    const unjudged = await openProject(await folder({ qcPass: [-1, -1, -1, -1] }), NOW);
+    const s = await readStreamTraces(unjudged, REF);
+    expect(s.ids.length).toBe(4);
+    expect(s.selection).toMatchObject({ pass_qc_only: true, qc_judged: false, loaded: 4 });
+    const none = await openProject(await folder({ qcPass: [0, 0, -1, 0] }), NOW);
+    await expect(readStreamTraces(none, REF)).rejects.toThrow(/passes cala's QC/);
+    expect((await readStreamTraces(none, REF, false)).ids.length).toBe(4);
+  });
+
   it('refuses a folder without a project', async () => {
     const f = { rootName: 'empty', handle: null, entries: [] };
     await expect(openProject(f, NOW)).rejects.toThrow(/holds no calab-project/);
@@ -132,6 +162,7 @@ describe('CaDecon writes its run into the project', () => {
         cells: CELL_IDS.length,
       },
     ]);
+    expect(run.record.cells).toEqual(runInput(p, await readStreamTraces(p, REF)).source.selection);
     expect(run.results[0]).toMatchObject({
       scope: 'stream',
       stream: REF,
@@ -174,6 +205,28 @@ describe('CaDecon writes its run into the project', () => {
     const row = streamRows({ project: p.project, index: out.index }).find((r) => r.ref === REF);
     expect(row?.cadecon?.run).toBe(out.run.run.id);
     expect(row?.stale).toBe(false);
+  });
+});
+
+describe('a CaDecon run file that still says it is going', () => {
+  it('reads as interrupted, so the index lists it as stopped', async () => {
+    const files = await picked();
+    const p0 = await openProject({ rootName: 'mouse1', handle: null, entries: files }, NOW);
+    const input = {
+      ...runInput(p0, await readStreamTraces(p0, REF)),
+      rows: null,
+      status: 'running' as const,
+    };
+    const run = cadeconRunFile('2026-11-30_12-00-00_cadecon', input, NOW);
+    files.push({
+      relPath: 'mouse1/calab-project/runs/2026-11-30_12-00-00_cadecon/calab-run.json',
+      file: new File([JSON.stringify(run)], 'calab-run.json'),
+    });
+    const p = await openProject({ rootName: 'mouse1', handle: null, entries: files }, NOW);
+    const entry = p.index.runs.find((r) => r.id === run.run.id);
+    expect(entry?.status).toBe('stopped');
+    expect(entry?.stopped).toMatch(/^Interrupted/);
+    expect(streamRows(p)[0].cadecon).toBeNull();
   });
 });
 

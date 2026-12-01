@@ -64,6 +64,7 @@ function input(over: Partial<RunRecordInput> = {}): RunRecordInput {
       sessions: [],
       timestamp_rows: 6000,
       warnings: [],
+      frame_times_fallback: [],
       mode: null,
       session_index: null,
       fps_source: 'metadata',
@@ -590,6 +591,10 @@ describe('gatherRunRecord', () => {
       '1.avi is cut short: 3 of 5 frames, so every later frame shifts against the timestamps.',
     ]);
     expect(r.input.timestamp_rows).toBe(90);
+    // 90 rows against the sources' frames: the export's times fall back to the rate.
+    expect(r.input.frame_times_fallback).toEqual([
+      { session: null, timestamp_rows: 90, frames: base.frameCount, times: 'rate' },
+    ]);
   });
 
   it("carries each session's warnings and timestamp rows apart", () => {
@@ -627,6 +632,19 @@ describe('gatherRunRecord', () => {
       50, 60,
     ]);
     expect(r.input.warnings).toEqual([]);
+    // Only the session whose rows differ from its frames is named.
+    expect(r.input.frame_times_fallback).toEqual([
+      { session: 's1', timestamp_rows: 60, frames: 50, times: 'rate' },
+    ]);
+  });
+
+  it('records no fallback when every timeStamps.csv matches or is absent', () => {
+    const src = sources();
+    const base = src.info()!;
+    src.info = () => ({ ...base, sessions: undefined, timestampCount: base.frameCount });
+    expect((gatherRunRecord(src, {}) as Rec).input.frame_times_fallback).toEqual([]);
+    src.info = () => ({ ...base, sessions: undefined, timestampCount: null });
+    expect((gatherRunRecord(src, {}) as Rec).input.frame_times_fallback).toEqual([]);
   });
 
   it('never carries a live stream address, even unnamed', () => {

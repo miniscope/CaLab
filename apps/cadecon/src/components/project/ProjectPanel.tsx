@@ -12,8 +12,10 @@ import {
   openError,
   opened,
   openProjectFiles,
+  passQcOnly,
   pickProjectFolder,
   rows,
+  setPassQcOnly,
   supportsFolderHandle,
 } from '../../lib/project-store.ts';
 import type { StreamRow } from '../../lib/project-source.ts';
@@ -111,6 +113,19 @@ export function ProjectPanel(): JSX.Element {
                 Close
               </button>
             </div>
+            <label
+              class="project-panel__toggle"
+              title="cala's own CaDecon hand-off keeps the same cells"
+            >
+              <input
+                type="checkbox"
+                data-testid="qc-only-toggle"
+                checked={passQcOnly()}
+                onChange={(e) => setPassQcOnly(e.currentTarget.checked)}
+              />
+              Load only the cells that pass cala's QC (applies to the next load; untick to load all
+              cells)
+            </label>
             <For each={p().notes}>{(n) => <p class="text-warning project-panel__note">{n}</p>}</For>
             <For each={sessions()} fallback={<p class="project-panel__text">No sessions yet.</p>}>
               {([id, s]) => (

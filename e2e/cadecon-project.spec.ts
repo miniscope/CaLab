@@ -122,3 +122,33 @@ test('CaDecon: a cala export with no frame rate asks for it before the dashboard
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('CaDecon: a project loads only the QC-passing cells unless all are asked for', async ({
+  page,
+}) => {
+  const root = mkdtempSync(join(tmpdir(), 'cadecon-project-'));
+  try {
+    // Cells 1 (id 17) and 3 (id 58) fail cala's QC.
+    const animal = await writeAnimal(root, { qcPass: [1, 0, 1, 0] });
+    await page.addInitScript(() => {
+      delete (window as { showDirectoryPicker?: unknown }).showDirectoryPicker;
+    });
+    await page.goto('CaDecon/');
+    await page.getByTestId('project-folder-input').setInputFiles(animal);
+    const toggle = page.getByTestId('qc-only-toggle');
+    await expect(toggle).toBeChecked();
+    const scope = page.getByTestId('project-stream').filter({ has: page.getByText('miniscope') });
+    await scope.getByTestId('stream-load').click();
+    await expect(page.getByTestId('project-loaded')).toContainText('QC-passing cells (2 of 4)');
+    await expect(page.locator('.cell-selector__select option')).toHaveCount(2);
+
+    // Change Data returns to the import screen, where the project stays open.
+    await page.getByRole('button', { name: 'Change Data' }).click();
+    await toggle.uncheck();
+    await scope.getByTestId('stream-load').click();
+    await expect(page.getByTestId('project-loaded')).toContainText('all 4 cells (QC ignored)');
+    await expect(page.locator('.cell-selector__select option')).toHaveCount(CELL_IDS.length);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

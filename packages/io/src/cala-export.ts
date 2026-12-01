@@ -37,6 +37,22 @@ export type PixelScaleSource = 'optics' | 'assumed:miniscope-v4';
 /** The trace matrices an export can hold. */
 export type CalaTraceKind = 'traces' | 'traces_signed' | 'traces_live';
 
+/**
+ * The rows (cell indices, in order) a hand-off to CaDecon keeps: with `passOnly`, those whose
+ * `qc_pass` is 1, or every row when QC judged none (every value below 0); without it, every row.
+ * `judged` says whether QC judged any cell.
+ */
+export function qcPassRows(
+  pass: ArrayLike<number>,
+  passOnly: boolean,
+): { rows: number[]; judged: boolean } {
+  const all = Array.from({ length: pass.length }, (_, i) => i);
+  let judged = false;
+  for (let i = 0; i < pass.length && !judged; i++) judged = pass[i] >= 0;
+  if (!passOnly || !judged) return { rows: all, judged };
+  return { rows: all.filter((i) => pass[i] === 1), judged };
+}
+
 /** A cala export, opened. Frame arrays cover the export's own frames (one session). */
 export interface CalaExport {
   formatVersion: number;
