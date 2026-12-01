@@ -88,8 +88,12 @@ export type FastToSlow =
        */
       pins?: LookbackPins;
     }
-  /** The recording ended: publish what is pending. */
-  | { type: 'end'; session: number }
+  /**
+   * The recording ended: publish what is pending. `frames`: stream frames Discover read (the
+   * fast loop solved them), whether or not their batches were forwarded; absent: the end of the
+   * last batch forwarded.
+   */
+  | { type: 'end'; session: number; frames?: number }
   /** Pipeline stopped or restarted: drop the slow loop. */
   | { type: 'reset'; session: number };
 

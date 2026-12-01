@@ -12,6 +12,7 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 ### Fixed
 
 - Cala: **settings the engine refuses are refused on the setup page and in config files.** The **Field-of-view threshold** accepted 0 and 1, and the run then failed at start; it now needs a value above 0 and below 1, with a message in the form and when a config file is loaded. Two internal settings (`discover.support_alpha`, `discover.cluster.rho_min`) had the same open interval, and the **Frame rate override** (`time.fps_override`) now starts at 4 Hz, the lowest rate the QC can run at. A test now builds the engine's configs at every bound of the schema.
+- Cala: **the Final settle covers the whole recording on a busy machine.** When the computer cannot keep up, Discover skips batches for the cell finder. If it skipped the last ones, the Final settle stopped at the last batch the cell finder saw (as early as frame 80 of 590 in a test), so the footprints settled on less of the recording. It now settles every frame Discover read, on factors and on the file, and `final_settle.recording_frames` in the run record is that count.
 
 ## [2.24.0] - 2026-11-30
 

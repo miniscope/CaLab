@@ -509,7 +509,8 @@ export class FastLoop {
 
   /** The recording ended: let the slow loop publish what it has. */
   end(): void {
-    if (this.initSent) this.port?.postMessage({ type: 'end', session: this.o.session });
+    if (this.initSent)
+      this.port?.postMessage({ type: 'end', session: this.o.session, frames: this.nextStart });
     this.feed?.end();
   }
 
