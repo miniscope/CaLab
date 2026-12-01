@@ -8,6 +8,7 @@ import {
   busy,
   lastSave,
   projectSource,
+  runFileError,
   saveBlocker,
   saveToProject,
 } from '../../lib/project-store.ts';
@@ -35,6 +36,11 @@ export function SaveToProject(): JSX.Element {
             Saved run {s().run} to {s().where}
           </span>
         )}
+      </Show>
+      <Show when={runFileError()}>
+        <span class="submit-panel__error" data-testid="run-file-error">
+          The run file could not be written: {runFileError()}
+        </span>
       </Show>
       <Show when={error()}>
         <span class="submit-panel__error">{error()}</span>

@@ -6,7 +6,7 @@
  * loaded (a file, a demo, Change Data), `projectSource()` is null and a save is refused, so a
  * result is never written under another stream's cell ids.
  */
-import { createMemo, createSignal } from 'solid-js';
+import { createMemo, createSignal, untrack } from 'solid-js';
 import type { NpyResult } from '@calab/core';
 import { errMsg } from '@calab/core';
 import { validateTraceData } from '@calab/io';
@@ -21,10 +21,17 @@ import {
   cellResultLookup,
   convergenceHistory,
   convergedAtIteration,
+  runError,
   runState,
   type TraceResultEntry,
 } from './iteration-store.ts';
-import { currentParams, paramSources, runSnapshot } from './cadecon-app.ts';
+import {
+  currentParams,
+  paramSources,
+  runSnapshot,
+  setRunObserver,
+  type RunEnd,
+} from './cadecon-app.ts';
 import {
   openProject,
   readStreamTraces,
@@ -34,9 +41,14 @@ import {
   type StreamTraces,
 } from './project-source.ts';
 import {
+  RESET_REASON,
+  STOPPED_BY_USER,
   activityRows,
-  writeProjectRun,
+  openProjectRun,
+  recordProjectRun,
   type KernelSummary,
+  type OpenedProjectRun,
+  type ProjectRunInput,
   type ProjectRunTarget,
 } from './project-run.ts';
 import { downloadBlob } from './results-export.ts';
@@ -72,7 +84,25 @@ const projectSource = createMemo<LoadedStream | null>(() => {
   return l && importStore.parsedData() === l.data ? l : null;
 });
 
-export { opened, openError, busy, rows, projectSource, lastSave };
+/**
+ * Whether loading a stream takes only the cells that pass cala's QC (the default), as cala's own
+ * CaDecon hand-off does, or every cell of the export. Read when a stream is loaded.
+ */
+const [passQcOnly, setPassQcOnly] = createSignal(true);
+/** Why the run file could not be written when the run started or ended (the run goes on). */
+const [runFileError, setRunFileError] = createSignal<string | null>(null);
+
+export {
+  opened,
+  openError,
+  busy,
+  rows,
+  projectSource,
+  lastSave,
+  passQcOnly,
+  setPassQcOnly,
+  runFileError,
+};
 
 type PickerWindow = { showDirectoryPicker?: (o: { mode: 'read' }) => Promise<ReadDirLike> };
 
@@ -137,7 +167,7 @@ export async function loadStream(ref: string): Promise<void> {
   setOpenError(null);
   setBusy(`Reading the cala traces of ${ref}...`);
   try {
-    const { traces, ...source } = await readStreamTraces(p, ref);
+    const { traces, ...source } = await readStreamTraces(p, ref, passQcOnly());
     const shape = [source.ids.length, source.frames];
     const data: NpyResult = { data: traces, shape, dtype: '<f4', fortranOrder: false };
     importStore.resetImport();
@@ -205,29 +235,177 @@ async function writableProjectDir(handle: ReadDirLike): Promise<WritableDirLike 
   return (await h.getDirectoryHandle(PROJECT_DIR)) as unknown as WritableDirLike;
 }
 
+/** The run file's input for the loaded stream and the run on screen; no results, no end yet. */
+function runInput(
+  p: OpenedProject,
+  src: LoadedStream,
+  fs: number,
+  snap: NonNullable<ReturnType<typeof runSnapshot>>,
+): ProjectRunInput {
+  const params = snap.params;
+  return {
+    project: p.project,
+    index: p.index,
+    source: src.source,
+    rows: null,
+    fs,
+    fsSource: src.source.fps > 0 ? 'export' : 'user',
+    params,
+    sources: paramSources(params),
+    kernel: null,
+    convergence: null,
+    started: snap.started,
+    status: 'running',
+    stopped: null,
+    appVersion: import.meta.env.VITE_APP_VERSION || 'dev',
+  };
+}
+
+/**
+ * The run folder opened when a run on project data started: the run file is on disk from then
+ * on (`running`), so an interrupted run leaves a trace. Only with a writable project folder;
+ * otherwise (no handle, permission denied) the run is written whole at Save, as one zip.
+ */
+interface ActiveRun {
+  /** `RunSnapshot.started` of the run it belongs to. */
+  started: string;
+  run: OpenedProjectRun;
+  /** The run ended (its file says so) and may be saved. */
+  ended: boolean;
+}
+let active: ActiveRun | null = null;
+/** Run-file writes in order: a run's end waits for its start, and Save waits for both. */
+let chain: Promise<void> = Promise.resolve();
+
+function enqueue(job: () => Promise<void>): Promise<void> {
+  const next = chain.then(job).catch((e: unknown) => {
+    setRunFileError(errMsg(e));
+  });
+  chain = next;
+  return next;
+}
+
+/** Update the run file of `a` with `patch` (its status, end and kernel), index included. */
+async function updateActive(
+  a: ActiveRun,
+  patch: Partial<Pick<ProjectRunInput, 'status' | 'stopped' | 'kernel' | 'convergence'>>,
+): Promise<void> {
+  const p = opened();
+  const src = projectSource();
+  const snap = runSnapshot();
+  const fs = samplingRate();
+  if (!p || !src || !snap || snap.started !== a.started || !fs) return;
+  const out = await recordProjectRun(
+    a.run,
+    { ...runInput(p, src, fs, snap), ...patch },
+    new Date(),
+    false,
+  );
+  setOpened({ ...p, index: out.index });
+}
+
+/** Mark the unsaved run `a` as ended without results (they stay `pending` until Save). */
+function endRun(a: ActiveRun, how: RunEnd): Promise<void> {
+  if (how === 'complete') {
+    const stoppedByUser = runSnapshot()?.stoppedByUser ?? false;
+    const history = convergenceHistory();
+    const convergedAt = convergedAtIteration();
+    return updateActive(a, {
+      status: stoppedByUser ? 'stopped' : 'finished',
+      stopped: stoppedByUser ? STOPPED_BY_USER : null,
+      kernel: kernelSummary(),
+      convergence: {
+        num_iterations: history.length,
+        converged: convergedAt !== null,
+        converged_at_iteration: convergedAt,
+      },
+    });
+  }
+  return updateActive(a, {
+    status: 'stopped',
+    stopped:
+      how === 'error'
+        ? `Failed: ${runError() ?? 'the solver stopped with an error.'}`
+        : RESET_REASON,
+  });
+}
+
+/**
+ * Open the run's folder and write its run file as `running`, inside the click that started the
+ * run (the folder's write permission needs one). A failure is `runFileError`; the run goes on.
+ */
+function runStarted(): void {
+  const prev = active;
+  active = null;
+  const p = opened();
+  const src = projectSource();
+  const snap = runSnapshot();
+  const fs = samplingRate();
+  if (!p?.folder.handle || !src || !snap || snap.data !== src.data || !fs) {
+    if (prev && !prev.ended) void enqueue(() => untrack(() => endRun(prev, 'reset')));
+    return;
+  }
+  setRunFileError(null);
+  const dir = untrack(() => writableProjectDir(p.folder.handle!));
+  // Observer callbacks run outside any tracked scope; the reads below are one-time.
+  // eslint-disable-next-line solid/reactivity
+  void enqueue(async () => {
+    if (prev && !prev.ended) await endRun(prev, 'reset');
+    const target = await dir;
+    if (!target) return;
+    const fresh = opened();
+    if (!fresh) return;
+    const run = await openProjectRun(
+      { kind: 'folder', dir: target, label: fresh.folder.rootName },
+      fresh.index,
+      new Date(snap.started),
+    );
+    const a: ActiveRun = { started: snap.started, run, ended: false };
+    active = a;
+    const out = await recordProjectRun(run, runInput(fresh, src, fs, snap), new Date(), false);
+    setOpened({ ...fresh, index: out.index });
+  });
+}
+
+function runEnded(how: RunEnd): void {
+  const a = active;
+  if (!a || a.ended) return;
+  a.ended = true;
+  if (how === 'reset') active = null;
+  void enqueue(() => untrack(() => endRun(a, how)));
+}
+
+setRunObserver({ started: runStarted, ended: runEnded });
+
 /**
  * Save the finished run into the project (inside a click: the folder's write permission and a
- * download both need one). Without a writable folder the run folder and the index download as
- * one zip to unpack into the animal folder.
+ * download both need one). A run whose file was written at its start is completed in its own
+ * folder; otherwise the run folder and the index download as one zip to unpack into the animal
+ * folder.
  */
 export async function saveToProject(): Promise<void> {
   const blocked = saveBlocker();
-  const p = opened();
   const src = projectSource();
   const fs = samplingRate();
-  if (blocked || !p || !src || !fs) throw new Error(blocked ?? 'Nothing to save.');
+  if (blocked || !opened() || !src || !fs) throw new Error(blocked ?? 'Nothing to save.');
   setBusy('Saving to the project...');
   try {
-    const dir = p.folder.handle ? await writableProjectDir(p.folder.handle) : null;
+    await chain;
+    const p = opened()!;
+    const snap = runSnapshot();
+    const mine = active && active.started === snap?.started ? active : null;
+    const dir = mine || !p.folder.handle ? null : await writableProjectDir(p.folder.handle);
     const target: ProjectRunTarget = dir
       ? { kind: 'folder', dir, label: p.folder.rootName }
       : { kind: 'zip', deliver: (name, blob) => downloadBlob(name, blob) };
-    const snap = runSnapshot();
+    const started = new Date(snap?.started ?? Date.now());
+    const run = mine?.run ?? (await openProjectRun(target, p.index, started));
     const params = snap?.params ?? currentParams();
     const history = convergenceHistory();
     const convergedAt = convergedAtIteration();
-    const out = await writeProjectRun(
-      target,
+    const stoppedByUser = snap?.stoppedByUser ?? false;
+    const out = await recordProjectRun(
+      run,
       {
         project: p.project,
         index: p.index,
@@ -248,19 +426,23 @@ export async function saveToProject(): Promise<void> {
           converged: convergedAt !== null,
           converged_at_iteration: convergedAt,
         },
-        started: snap?.started ?? new Date().toISOString(),
-        stoppedByUser: snap?.stoppedByUser ?? false,
+        started: snap?.started ?? started.toISOString(),
+        status: stoppedByUser ? 'stopped' : 'finished',
+        stopped: stoppedByUser ? STOPPED_BY_USER : null,
         appVersion: import.meta.env.VITE_APP_VERSION || 'dev',
       },
       new Date(),
+      true,
     );
+    if (mine) active = null;
     setOpened({ ...p, index: out.index });
     setLastSave({
       run: out.run.run.id,
       started: snap?.started,
-      where: dir
-        ? `${p.folder.rootName}/${PROJECT_DIR}/${out.folder}`
-        : `a zip to unpack into ${p.folder.rootName}/`,
+      where:
+        run.target.kind === 'folder'
+          ? `${p.folder.rootName}/${PROJECT_DIR}/${out.folder}`
+          : `a zip to unpack into ${p.folder.rootName}/`,
     });
   } finally {
     setBusy(null);

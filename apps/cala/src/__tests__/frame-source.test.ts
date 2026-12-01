@@ -245,6 +245,7 @@ describe('FrameSource', () => {
     const w = src.info.warnings.join(' | ');
     expect(w).toContain('using the timestamps');
     expect(w).toContain('8 rows but the videos have 5 frames');
+    expect(w).toContain('frame times come from the frame rate');
     expect(src.info.timestampCount).toBe(8);
     // Rows that do not match the frames give no per-frame times.
     expect(src.info.frameTimesMs).toBeNull();

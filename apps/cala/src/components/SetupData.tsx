@@ -6,9 +6,10 @@
  * frame rate override sits under the facts for every recording (a file's rate can be wrong, and
  * rates vary between microscope setups), marked while a recording without a rate leaves it empty.
  */
-import { createEffect, createMemo, Show, type JSX } from 'solid-js';
-import { FactTile, ProvenanceBadge, SegmentedBar } from '@calab/ui';
+import { createEffect, createMemo, For, Show, type JSX } from 'solid-js';
+import { FactTile, ProvenanceBadge, SegmentedBar, StatusNote } from '@calab/ui';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
+import { frameTimesFallbackText, frameTimesFallbacks } from '../lib/frame-times-fallback.ts';
 import type { PlannedSession } from '../lib/multi-run.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import { assumedScopeLabel } from '../lib/param-layers.ts';
@@ -95,6 +96,15 @@ export function SetupData(props: SetupDataProps): JSX.Element {
   };
   const device = () => shared(infos().map((i) => i.device?.deviceType ?? ''));
   const failed = () => props.sessions.filter((s) => s.error);
+  /** One line per session whose `timeStamps.csv` rows differ from its frames. */
+  const timeFallbacks = createMemo(() =>
+    props.sessions.flatMap((s) =>
+      frameTimesFallbacks(s.info).map((f) => ({
+        ...f,
+        session: props.sessions.length > 1 ? s.candidate.name : null,
+      })),
+    ),
+  );
 
   let canvas: HTMLCanvasElement | undefined;
   createEffect(() => {
@@ -276,6 +286,13 @@ export function SetupData(props: SetupDataProps): JSX.Element {
             testid="fact-scope"
           />
         </div>
+        <Show when={timeFallbacks().length > 0}>
+          <div class="cala-setup__warnings" data-testid="timestamp-fallback">
+            <For each={timeFallbacks()}>
+              {(f) => <StatusNote>{frameTimesFallbackText(f)}</StatusNote>}
+            </For>
+          </div>
+        </Show>
         {/* Once the sessions are read: an edit made while the project opens is not kept. */}
         <Show when={!props.loading || props.live}>
           <FpsOverrideField
