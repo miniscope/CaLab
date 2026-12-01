@@ -14,42 +14,49 @@
 //!
 //! **Windows.** Seconds relative to the event become frame offsets by
 //! rounding `time × fs`, `fs` the real frame rate of the neural frame times.
-//! The curve covers whole bins of `bin_frames = max(1, round(bin_s · fs))`
-//! frames, `ceil(pre / bin)` before the event and `ceil(post / bin)` after,
-//! so bin 0 starts at the event frame. Baseline and response windows are
-//! half-open frame ranges inside the curve.
+//! The event window is `[−round(pre_s · fs), round(post_s · fs))`; the edge,
+//! overlap and smallest-shift rules use it. The curve holds the whole bins of
+//! `bin_frames = max(1, round(bin_s · fs))` frames that fit in the window on
+//! each side of the event frame, so a bin starts at the event frame and the
+//! bin width never changes which events are kept or the response test.
+//! Baseline and response windows are half-open frame ranges inside the event
+//! window.
 //!
-//! **Response.** The tested statistic of a cell is the mean over events of
-//! (its mean activity in the response window − its mean in the baseline
-//! window), in activity units. It is linear in the activity and uses each
-//! event's own baseline, so slow changes of the activity cancel; its value
-//! under no response is 0 in expectation. Negative samples (ΔF/F, calcium
-//! noise) are used as they are: an inhibited cell's dip is part of the signal.
+//! **Response.** A cell's per-event difference is its mean activity in the
+//! response window minus its mean in the baseline window, so slow changes of
+//! the activity cancel. The reported `response` is their mean over events,
+//! in activity units. The tested statistic is that mean over its standard
+//! error across events (`response_t`): the studentised form keeps the shift
+//! null calibrated when events coincide with stretches of higher activity or
+//! variance (a slow drift that also drives the events), where the plain mean
+//! difference is not. Negative samples (ΔF/F, calcium noise) are used as
+//! they are: an inhibited cell's dip is part of the signal. See
+//! `tools/cabana-eval/results/2026-12-01-peth.md`.
 //!
 //! **Null.** The circular-shift plan of [`crate::nullplan`] rolls the
 //! activity against the fixed events, keyed by the analysis id. The tested
-//! statistic and every curve bin are statistics of one [`ShiftStatistic`],
-//! evaluated by the same gather for the observed alignment and every
-//! surrogate, so the curve's null band comes from the same plan as the test.
-//! The tail follows [`Direction`]. p-values are corrected across the cells
-//! of the event set.
+//! statistic, the curve and its studentised form are statistics of one
+//! [`ShiftStatistic`], evaluated by the same gather for the observed
+//! alignment and every surrogate, so the curve's null band comes from the
+//! same plan as the test. The tail follows [`Direction`]. p-values are
+//! corrected across the cells of the event set.
 //!
-//! **Band and latency.** Per bin, the pointwise band holds the `α/2` and
-//! `1 − α/2` quantiles of the null curve values. The simultaneous band
-//! controls the error over all bins after the event: each bin's null values
-//! are standardised by their mean and standard deviation, each surrogate's
-//! largest standardised excursion over the bins at or after the event (in
-//! the tested direction) is taken, and the threshold `q` is the
-//! `⌈(1 − α)(n + 1)⌉`-th smallest of them; the band is `mean ± q · sd`. The
-//! latency is the start time of the first bin at or after the event whose
-//! standardised value exceeds `q` in the tested direction and stays beyond
-//! it, with the same sign, for at least `latency_hold_s` (whole bins,
-//! at least one).
+//! **Band and latency.** The pointwise band holds, per bin, the `α/2` and
+//! `1 − α/2` quantiles of the null curve; it is descriptive. The latency uses
+//! a simultaneous band: each bin's curve over its standard error across
+//! events (studentised per bin), the largest excursion over the bins at or
+//! after the event in the tested direction for every surrogate, and the
+//! threshold `q`, the `⌈(1 − α)(n + 1)⌉`-th smallest of those maxima. The
+//! curve leaves the band `±q · curve_sem` somewhere after the event with
+//! probability at most `α` under the null. The latency is the start time of
+//! the first bin at or after the event beyond `q`, staying beyond it with the
+//! same sign for at least `latency_hold_s` (whole bins, at least one).
 //!
-//! **Trial-wise test.** The Wilcoxon signed-rank test of the per-event
-//! differences ([`crate::stats::wilcoxon`]), on the same tail. It assumes the
-//! events are independent trials, which autocorrelated activity breaks for
-//! close events; the shift test does not need that assumption.
+//! The Wilcoxon signed-rank test of the per-event differences is not part of
+//! the analysis: it assumes differences symmetric about zero, which calcium
+//! transients (fast rise, slow decay) and baseline and response windows of
+//! different lengths break, and the evaluation measured it above `α` there.
+//! The per-event differences are in the result (`trial_diffs`).
 
 use std::fmt;
 
@@ -61,7 +68,6 @@ use crate::rng::{stream, StreamKind};
 use crate::shuffle::{
     run, Cancelled, Control, PlanSlice, Progress, RunOptions, ShiftStatistic, ShuffleRun,
 };
-use crate::stats::wilcoxon::signed_rank;
 use crate::stats::{benjamini_hochberg, bonferroni, Tail};
 
 /// The analysis id that keys the PETH null plan. Every event set of a session
@@ -70,9 +76,17 @@ use crate::stats::{benjamini_hochberg, bonferroni, Tail};
 /// records: never change it.
 pub const PETH_ANALYSIS_ID: u32 = 3;
 
-/// Index of the tested statistic among the statistics of [`PethStatistic`];
-/// curve bin `b` is statistic `1 + b`.
+/// Index of the response (mean difference) among the statistics of
+/// [`PethStatistic`].
 pub const STAT_RESPONSE: usize = 0;
+/// Index of the studentised response: the mean of the per-event differences
+/// over their standard error (`sd / √n_events`); 0 when every difference is
+/// 0, and `±f64::MAX` when they are equal and not 0.
+pub const STAT_STUDENT: usize = 1;
+/// Index of curve bin 0: bin `b` is statistic `STAT_CURVE + b`, and its
+/// studentised value (the bin's mean over its standard error across events)
+/// is statistic `STAT_CURVE + n_bins + b`.
+pub const STAT_CURVE: usize = 2;
 
 /// Why the analysis cannot run.
 #[derive(Clone, Debug, PartialEq)]
@@ -242,11 +256,15 @@ pub fn label_events(
 /// The windows of the analysis in frame offsets from the event frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Geometry {
+    /// Frames of the event window before the event frame.
+    pub pre_frames: u32,
+    /// Frames of the event window from the event frame on.
+    pub post_frames: u32,
     /// Frames per curve bin.
     pub bin_frames: u32,
-    /// Bins before the event.
+    /// Curve bins before the event (whole bins inside the event window).
     pub n_pre_bins: u32,
-    /// Bins at and after the event.
+    /// Curve bins at and after the event (whole bins inside the event window).
     pub n_post_bins: u32,
     /// Baseline window, `[start, end)` offsets.
     pub baseline: (i32, i32),
@@ -259,13 +277,20 @@ impl Geometry {
     pub fn new(p: &Peth, fs: f64) -> Result<Self, PethError> {
         p.check().map_err(PethError::Params)?;
         let frames = |s: f64| (s * fs).round();
-        let bin_frames = frames(p.bin_s).max(1.0);
-        let n_pre_bins = (frames(p.pre_s) / bin_frames).ceil();
-        let n_post_bins = (frames(p.post_s) / bin_frames).ceil();
-        if n_pre_bins + n_post_bins < 1.0 || (n_pre_bins + n_post_bins) * bin_frames > 1e7 {
+        let (pre, post) = (frames(p.pre_s), frames(p.post_s));
+        if pre + post > 1e7 {
             return Err(PethError::Params(format!(
-                "peth: the curve window of {} + {} s at {fs} Hz is not a usable number of frames",
+                "peth: the event window of {} + {} s at {fs} Hz is too long",
                 p.pre_s, p.post_s
+            )));
+        }
+        let bin_frames = frames(p.bin_s).max(1.0);
+        let n_pre_bins = (pre / bin_frames).floor();
+        let n_post_bins = (post / bin_frames).floor();
+        if n_pre_bins + n_post_bins < 1.0 {
+            return Err(PethError::Params(format!(
+                "peth: no curve bin of {} s fits in the event window at {fs} Hz",
+                p.bin_s
             )));
         }
         let window = |what: &str, a: f64, b: f64| {
@@ -279,6 +304,8 @@ impl Geometry {
             }
         };
         Ok(Self {
+            pre_frames: pre as u32,
+            post_frames: post as u32,
             bin_frames: bin_frames as u32,
             n_pre_bins: n_pre_bins as u32,
             n_post_bins: n_post_bins as u32,
@@ -292,26 +319,38 @@ impl Geometry {
         (self.n_pre_bins + self.n_post_bins) as usize
     }
 
-    /// First frame offset of the curve window (`≤ 0`).
+    /// First frame offset of the event window (`≤ 0`).
     pub fn start(&self) -> i32 {
-        -((self.n_pre_bins * self.bin_frames) as i32)
+        -(self.pre_frames as i32)
     }
 
-    /// Frames in the curve window.
+    /// Frames in the event window.
     pub fn len(&self) -> usize {
-        self.n_bins() * self.bin_frames as usize
+        (self.pre_frames + self.post_frames) as usize
     }
 
-    /// Whether the curve window is empty (never, for a checked geometry).
+    /// Whether the event window is empty (never, for a checked geometry).
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Frame offset of the start of curve bin `b`.
+    pub fn bin_start(&self, b: usize) -> i32 {
+        (b as i32 - self.n_pre_bins as i32) * self.bin_frames as i32
     }
 
     /// Start time of each bin relative to the event, s.
     pub fn bin_times_s(&self, fs: f64) -> Vec<f64> {
         (0..self.n_bins())
-            .map(|b| f64::from(self.start() + (b as u32 * self.bin_frames) as i32) / fs)
+            .map(|b| f64::from(self.bin_start(b)) / fs)
             .collect()
+    }
+
+    /// The window positions of the curve bins: `[first, end)` indices into a
+    /// gathered event window.
+    fn curve_span(&self) -> (usize, usize) {
+        let first = (self.bin_start(0) - self.start()) as usize;
+        (first, first + self.n_bins() * self.bin_frames as usize)
     }
 }
 
@@ -362,9 +401,10 @@ pub fn select_events(
 }
 
 /// The PETH statistics of a set of cells around fixed events, ready to
-/// evaluate under any shift: the response ([`STAT_RESPONSE`]) and one value
-/// per curve bin (the mean over events of the bin's mean activity minus the
-/// event's baseline mean).
+/// evaluate under any shift: the response ([`STAT_RESPONSE`]), its
+/// studentised form ([`STAT_STUDENT`]), and per curve bin the mean over events
+/// of the bin's mean activity minus the event's baseline mean and its
+/// studentised form ([`STAT_CURVE`]).
 ///
 /// A shift `k` pairs event-relative frame `t` with activity frame
 /// `(t − k) mod n`. Each event's window is gathered in frame order and summed
@@ -384,7 +424,10 @@ pub struct PethStatistic<'a> {
 #[derive(Clone, Debug)]
 pub struct PethScratch {
     window: Vec<f64>,
-    curve: Vec<f64>,
+    /// Per-event bin values, events × bins.
+    bins: Vec<f64>,
+    column: Vec<f64>,
+    diffs: Vec<f64>,
 }
 
 impl<'a> PethStatistic<'a> {
@@ -467,7 +510,8 @@ impl<'a> PethStatistic<'a> {
             self.gather(cell, e, 0, &mut w);
             let (base, _) = self.window_means(&w);
             let bf = self.geom.bin_frames as usize;
-            for (b, chunk) in w.chunks_exact(bf).enumerate() {
+            let (a, z) = self.geom.curve_span();
+            for (b, chunk) in w[a..z].chunks_exact(bf).enumerate() {
                 out[i * nb + b] = sum(chunk) / bf as f64 - base;
             }
         }
@@ -482,6 +526,29 @@ impl<'a> PethStatistic<'a> {
             sum(&w[s..e]) / (e - s) as f64
         };
         (at(self.geom.baseline), at(self.geom.response))
+    }
+}
+
+/// `mean / (sd / √n)` of `d` (sample standard deviation); 0 when every value
+/// is 0 and `±f64::MAX` when they are all equal and not 0, so the value is
+/// finite and still ranks beyond every spread-out null value. `NaN` for fewer
+/// than two values.
+fn studentised(d: &[f64], mean: f64) -> f64 {
+    let n = d.len();
+    if n < 2 {
+        return f64::NAN;
+    }
+    let mut ss = 0.0;
+    for &x in d {
+        ss += (x - mean) * (x - mean);
+    }
+    let se = (ss / (n - 1) as f64).sqrt() / (n as f64).sqrt();
+    if se > 0.0 {
+        mean / se
+    } else if mean == 0.0 {
+        0.0
+    } else {
+        f64::MAX.copysign(mean)
     }
 }
 
@@ -502,13 +569,16 @@ impl ShiftStatistic for PethStatistic<'_> {
     }
 
     fn n_stats(&self) -> usize {
-        1 + self.geom.n_bins()
+        STAT_CURVE + 2 * self.geom.n_bins()
     }
 
     fn scratch(&self) -> PethScratch {
+        let (nb, ne) = (self.geom.n_bins(), self.events.len());
         PethScratch {
             window: vec![0.0; self.geom.len()],
-            curve: vec![0.0; self.geom.n_bins()],
+            bins: vec![0.0; ne * nb],
+            column: vec![0.0; ne],
+            diffs: vec![0.0; ne],
         }
     }
 
@@ -517,21 +587,29 @@ impl ShiftStatistic for PethStatistic<'_> {
             out.fill(f64::NAN);
             return;
         }
+        let nb = self.geom.n_bins();
         let bf = self.geom.bin_frames as usize;
-        s.curve.fill(0.0);
-        let mut response = 0.0;
-        for &e in &self.events {
+        let (a, z) = self.geom.curve_span();
+        for (i, &e) in self.events.iter().enumerate() {
             self.gather(cell, e, shift, &mut s.window);
             let (base, resp) = self.window_means(&s.window);
-            response += resp - base;
-            for (c, chunk) in s.curve.iter_mut().zip(s.window.chunks_exact(bf)) {
-                *c += sum(chunk) / bf as f64 - base;
+            s.diffs[i] = resp - base;
+            let row = &mut s.bins[i * nb..(i + 1) * nb];
+            for (v, chunk) in row.iter_mut().zip(s.window[a..z].chunks_exact(bf)) {
+                *v = sum(chunk) / bf as f64 - base;
             }
         }
         let n_ev = self.events.len() as f64;
-        out[STAT_RESPONSE] = response / n_ev;
-        for (o, c) in out[1..].iter_mut().zip(&s.curve) {
-            *o = c / n_ev;
+        let mean = sum(&s.diffs) / n_ev;
+        out[STAT_RESPONSE] = mean;
+        out[STAT_STUDENT] = studentised(&s.diffs, mean);
+        for b in 0..nb {
+            for (i, v) in s.column.iter_mut().enumerate() {
+                *v = s.bins[i * nb + b];
+            }
+            let m = sum(&s.column) / n_ev;
+            out[STAT_CURVE + b] = m;
+            out[STAT_CURVE + nb + b] = studentised(&s.column, m);
         }
     }
 }
@@ -549,7 +627,8 @@ pub struct PethInput<'a> {
     pub events_s: &'a [f64],
 }
 
-/// The PETH results of one event set.
+/// The PETH results of one event set. Per-cell arrays have one value per
+/// cell; curve arrays are cells × bins, cell-major.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PethResult {
     /// Frame rate the windows were converted with, Hz.
@@ -562,7 +641,7 @@ pub struct PethResult {
     pub n_events_given: u32,
     /// Dropped: outside the recording or not finite.
     pub n_outside: u32,
-    /// Dropped: the curve window does not fit inside the session.
+    /// Dropped: the event window does not fit inside the session.
     pub n_edge: u32,
     /// Dropped: the window overlaps the previous kept event's.
     pub n_overlap: u32,
@@ -577,39 +656,41 @@ pub struct PethResult {
     pub n_shuffles: u32,
     /// Hash of the null plan (`nullplan::plan_hash`); 0 when none was run.
     pub plan_hash: u64,
-    /// Response per cell: mean over events of response mean − baseline mean.
+    /// Response per cell, activity units: the mean over events of
+    /// (response-window mean − baseline-window mean).
     pub response: Vec<f64>,
+    /// The tested statistic per cell: the response over its standard error
+    /// across events ([`STAT_STUDENT`]).
+    pub response_t: Vec<f64>,
     /// Its p-value per cell (tail from the direction).
     pub response_p: Vec<f64>,
     /// Its p-value corrected across the cells.
     pub response_p_adj: Vec<f64>,
     /// Whether the corrected p-value is below the significance level.
     pub responsive: Vec<bool>,
-    /// Mean of the response's null values per cell.
+    /// Mean of the response's null values per cell, activity units.
     pub response_null_mean: Vec<f64>,
     /// Standard deviation of the response's null values per cell.
     pub response_null_sd: Vec<f64>,
-    /// Wilcoxon signed-rank p-value of the per-event differences, per cell.
-    pub wilcoxon_p: Vec<f64>,
-    /// Non-zero per-event differences the Wilcoxon test used, per cell.
-    pub wilcoxon_n: Vec<u32>,
-    /// The curve, cells × bins: mean over events of the bin's mean activity
-    /// minus the event's baseline mean.
+    /// Per-event differences (response-window mean − baseline-window mean),
+    /// cells × events, in event order.
+    pub trial_diffs: Vec<f64>,
+    /// The curve: mean over events of each bin's mean activity minus the
+    /// event's baseline mean.
     pub curve: Vec<f64>,
-    /// Standard error of the curve over events, cells × bins.
+    /// Standard error of the curve over events.
     pub curve_sem: Vec<f64>,
-    /// Mean of the null curve, cells × bins.
+    /// Mean of the null curve.
     pub null_mean: Vec<f64>,
-    /// Pointwise null band, `α/2` quantile, cells × bins.
+    /// Pointwise null band: the `α/2` quantile of the null curve per bin.
+    /// Descriptive: no test reads it.
     pub band_lo: Vec<f64>,
-    /// Pointwise null band, `1 − α/2` quantile, cells × bins.
+    /// Pointwise null band: the `1 − α/2` quantile.
     pub band_hi: Vec<f64>,
-    /// Simultaneous band, lower edge (`mean − q · sd`), cells × bins.
-    pub sim_lo: Vec<f64>,
-    /// Simultaneous band, upper edge (`mean + q · sd`), cells × bins.
-    pub sim_hi: Vec<f64>,
-    /// The simultaneous band's threshold `q` per cell, in null standard
-    /// deviations; `+inf` when the shuffles are too few for the level.
+    /// The simultaneous threshold `q` per cell, in standard errors: the
+    /// curve lies outside the simultaneous band `±q · curve_sem` in a bin
+    /// at or after the event with probability at most `α` under the null.
+    /// `+inf` when the shuffles are too few for the level.
     pub sim_threshold: Vec<f64>,
     /// Response latency per cell, s from the event; `NaN` when the curve
     /// never leaves the simultaneous band for the hold time.
@@ -623,8 +704,6 @@ struct BandSummary {
     mean: Vec<f64>,
     lo: Vec<f64>,
     hi: Vec<f64>,
-    sim_lo: Vec<f64>,
-    sim_hi: Vec<f64>,
     q: f64,
     latency_s: f64,
     sign: i8,
@@ -647,90 +726,86 @@ fn mean_sd(v: &[f64]) -> (f64, f64) {
     (m, (ss / (f.len() - 1) as f64).sqrt())
 }
 
-/// The standardised excursion of `z` that counts for `direction`.
-fn score(z: f64, direction: Direction) -> f64 {
+/// The excursion of a studentised value `t` that counts for `direction`.
+fn score(t: f64, direction: Direction) -> f64 {
     match direction {
-        Direction::Two => z.abs(),
-        Direction::Excited => z,
-        Direction::Inhibited => -z,
+        Direction::Two => t.abs(),
+        Direction::Excited => t,
+        Direction::Inhibited => -t,
     }
 }
 
-/// The bands and latency of one cell from its observed curve and the kept
-/// null of every bin (`null[b]` holds bin `b`'s surrogate values).
+/// The bands and latency of one cell. `curve_t` holds the studentised curve
+/// per bin; `null_curve[b]` and `null_t[b]` the surrogate values of bin `b`.
 fn band(
-    curve: &[f64],
-    null: &[&[f64]],
+    curve_t: &[f64],
+    null_curve: &[&[f64]],
+    null_t: &[&[f64]],
     geom: &Geometry,
     fs: f64,
     p: &Peth,
     alpha: f64,
 ) -> BandSummary {
-    let nb = curve.len();
+    let nb = curve_t.len();
     let mut mean = vec![f64::NAN; nb];
-    let mut sd = vec![f64::NAN; nb];
     let mut lo = vec![f64::NAN; nb];
     let mut hi = vec![f64::NAN; nb];
     for b in 0..nb {
-        let (m, s) = mean_sd(null[b]);
-        mean[b] = m;
-        sd[b] = s;
-        let mut sorted: Vec<f64> = null[b].iter().copied().filter(|x| x.is_finite()).collect();
+        mean[b] = mean_sd(null_curve[b]).0;
+        let mut sorted: Vec<f64> = null_curve[b]
+            .iter()
+            .copied()
+            .filter(|x| x.is_finite())
+            .collect();
         sorted.sort_by(f64::total_cmp);
         lo[b] = calab_numerics::quantile::quantile_sorted(&sorted, alpha / 2.0);
         hi[b] = calab_numerics::quantile::quantile_sorted(&sorted, 1.0 - alpha / 2.0);
     }
+    // Max-T over the bins at and after the event: each surrogate's largest
+    // excursion; a surrogate with a non-finite bin counts nothing.
     let post = geom.n_pre_bins as usize;
-    let usable = |b: usize| sd[b].is_finite() && sd[b] > 0.0 && mean[b].is_finite();
-    let n_sur = null.first().map_or(0, |v| v.len());
+    let n_sur = null_t.first().map_or(0, |v| v.len());
     let mut maxima: Vec<f64> = (0..n_sur)
         .filter_map(|s| {
             let mut m = f64::NEG_INFINITY;
-            let mut any = false;
-            for b in (post..nb).filter(|&b| usable(b)) {
-                let v = null[b][s];
-                if !v.is_finite() {
+            for t in null_t[post..].iter().map(|v| v[s]) {
+                if !t.is_finite() {
                     return None;
                 }
-                any = true;
-                m = m.max(score((v - mean[b]) / sd[b], p.direction));
+                m = m.max(score(t, p.direction));
             }
-            any.then_some(m)
+            Some(m)
         })
         .collect();
     maxima.sort_by(f64::total_cmp);
     let k = ((1.0 - alpha) * (maxima.len() as f64 + 1.0)).ceil() as usize;
-    let q = if maxima.is_empty() || k > maxima.len() || k == 0 {
+    let q = if k == 0 || k > maxima.len() {
         f64::INFINITY
     } else {
         maxima[k - 1]
     };
-    let sim_lo: Vec<f64> = (0..nb).map(|b| mean[b] - q * sd[b]).collect();
-    let sim_hi: Vec<f64> = (0..nb).map(|b| mean[b] + q * sd[b]).collect();
     let bin_s = f64::from(geom.bin_frames) / fs;
     let hold = ((p.latency_hold_s / bin_s) - 1e-9).ceil().max(1.0) as usize;
-    let sign_at = |b: usize| -> i8 {
-        if !usable(b) || !curve[b].is_finite() || !q.is_finite() {
-            return 0;
-        }
-        let z = (curve[b] - mean[b]) / sd[b];
-        if score(z, p.direction) > q {
-            if z > 0.0 {
-                1
+    let signs: Vec<i8> = curve_t
+        .iter()
+        .map(|&t| {
+            if t.is_finite() && score(t, p.direction) > q {
+                if t > 0.0 {
+                    1
+                } else {
+                    -1
+                }
             } else {
-                -1
+                0
             }
-        } else {
-            0
-        }
-    };
-    let signs: Vec<i8> = (0..nb).map(sign_at).collect();
+        })
+        .collect();
     let mut latency_s = f64::NAN;
     let mut sign = 0i8;
     for b in post..nb {
         let sg = signs[b];
         if sg != 0 && b + hold <= nb && signs[b..b + hold].iter().all(|&x| x == sg) {
-            latency_s = f64::from(geom.start() + (b as u32 * geom.bin_frames) as i32) / fs;
+            latency_s = f64::from(geom.bin_start(b)) / fs;
             sign = sg;
             break;
         }
@@ -739,23 +814,21 @@ fn band(
         mean,
         lo,
         hi,
-        sim_lo,
-        sim_hi,
         q,
         latency_s,
         sign,
     }
 }
 
-/// `p` corrected across its cells; min-p takes the kept response null of
-/// every cell from `run`.
+/// `p` corrected across its cells; min-p takes the kept null of the tested
+/// statistic of every cell from `run`.
 fn correct(correction: Correction, p: &[f64], run: &ShuffleRun, tail: Tail) -> Vec<f64> {
     match correction {
         Correction::None => p.to_vec(),
         Correction::Bonferroni => bonferroni(p),
         Correction::BenjaminiHochberg => benjamini_hochberg(p),
         Correction::MinP => run
-            .min_p_adjusted(STAT_RESPONSE, tail)
+            .min_p_adjusted(0, tail)
             .unwrap_or_else(|| vec![f64::NAN; p.len()]),
     }
 }
@@ -791,7 +864,7 @@ pub fn analyze(
     let min_shift_frames = (params.null.min_shift_s * fs).round().max(1.0) as u32;
     if (min_shift_frames as usize) < geom.len() {
         return Err(PethError::Params(format!(
-            "null.min_shift_s ({} s) must be at least the curve window ({} frames, {:.3} s): \
+            "null.min_shift_s ({} s) must be at least the event window ({} frames, {:.3} s): \
              a smaller shift can realign an event with its own response",
             params.null.min_shift_s,
             geom.len(),
@@ -802,7 +875,8 @@ pub fn analyze(
     let sel = select_events(&aligned.frames, n, &geom, p.overlap);
     let n_cells = input.n_cells;
     let nb = geom.n_bins();
-    let enough = sel.frames.len() >= p.min_events as usize && !sel.frames.is_empty();
+    let n_ev = sel.frames.len();
+    let enough = n_ev >= p.min_events as usize && n_ev >= 2;
     let nan = |len: usize| vec![f64::NAN; len];
     let mut out = PethResult {
         fs_hz: fs,
@@ -818,20 +892,18 @@ pub fn analyze(
         n_shuffles: params.null.n_shuffles,
         plan_hash: 0,
         response: nan(n_cells),
+        response_t: nan(n_cells),
         response_p: nan(n_cells),
         response_p_adj: nan(n_cells),
         responsive: vec![false; n_cells],
         response_null_mean: nan(n_cells),
         response_null_sd: nan(n_cells),
-        wilcoxon_p: nan(n_cells),
-        wilcoxon_n: vec![0; n_cells],
+        trial_diffs: nan(n_cells * n_ev),
         curve: nan(n_cells * nb),
         curve_sem: nan(n_cells * nb),
         null_mean: nan(n_cells * nb),
         band_lo: nan(n_cells * nb),
         band_hi: nan(n_cells * nb),
-        sim_lo: nan(n_cells * nb),
-        sim_hi: nan(n_cells * nb),
         sim_threshold: nan(n_cells),
         latency_s: nan(n_cells),
         latency_sign: vec![0; n_cells],
@@ -876,49 +948,45 @@ pub fn analyze(
             },
         )
         .map_err(|_| PethError::Cancelled)?;
-        let curve = &r.observed[1..];
-        let nulls: Vec<&[f64]> = (1..=nb).map(|b| r.null_of(0, b).unwrap_or(&[])).collect();
-        let bs = band(curve, &nulls, &geom, fs, p, alpha);
+        let null = |k: usize| r.null_of(0, k).unwrap_or(&[]);
+        let curve = &r.observed[STAT_CURVE..STAT_CURVE + nb];
+        let curve_t = &r.observed[STAT_CURVE + nb..];
+        let null_curve: Vec<&[f64]> = (0..nb).map(|b| null(STAT_CURVE + b)).collect();
+        let null_t: Vec<&[f64]> = (0..nb).map(|b| null(STAT_CURVE + nb + b)).collect();
+        let bs = band(curve_t, &null_curve, &null_t, &geom, fs, p, alpha);
         let row = c * nb..(c + 1) * nb;
         out.curve[row.clone()].copy_from_slice(curve);
         out.null_mean[row.clone()].copy_from_slice(&bs.mean);
         out.band_lo[row.clone()].copy_from_slice(&bs.lo);
-        out.band_hi[row.clone()].copy_from_slice(&bs.hi);
-        out.sim_lo[row.clone()].copy_from_slice(&bs.sim_lo);
-        out.sim_hi[row.clone()].copy_from_slice(&bs.sim_hi);
+        out.band_hi[row].copy_from_slice(&bs.hi);
         out.sim_threshold[c] = bs.q;
-        if curve.iter().all(|v| v.is_finite()) {
+        if stat.finite[c] {
             out.latency_s[c] = bs.latency_s;
             out.latency_sign[c] = bs.sign;
             let trials = stat.trial_curves(c);
-            let n_ev = stat.events().len();
-            if n_ev >= 2 {
-                for b in 0..nb {
-                    let col: Vec<f64> = (0..n_ev).map(|i| trials[i * nb + b]).collect();
-                    out.curve_sem[c * nb + b] = mean_sd(&col).1 / (n_ev as f64).sqrt();
-                }
+            for b in 0..nb {
+                let col: Vec<f64> = (0..n_ev).map(|i| trials[i * nb + b]).collect();
+                out.curve_sem[c * nb + b] = mean_sd(&col).1 / (n_ev as f64).sqrt();
             }
-            let w = signed_rank(&stat.trial_differences(c), tail);
-            out.wilcoxon_p[c] = w.p;
-            out.wilcoxon_n[c] = w.n;
+            out.trial_diffs[c * n_ev..(c + 1) * n_ev].copy_from_slice(&stat.trial_differences(c));
         }
-        let response_null = r.null_of(0, STAT_RESPONSE).unwrap_or(&[]);
-        let (m, s) = mean_sd(response_null);
+        let (m, s) = mean_sd(null(STAT_RESPONSE));
         out.response_null_mean[c] = m;
         out.response_null_sd[c] = s;
-        // Keep only the response's null for the correction across cells.
+        out.response[c] = r.observed[STAT_RESPONSE];
+        // Keep only the tested statistic's null for the correction across cells.
         parts.push(ShuffleRun {
             cells: c..c + 1,
             surrogates: r.surrogates.clone(),
             n_stats: 1,
-            observed: vec![r.observed[STAT_RESPONSE]],
-            counts: vec![r.counts[STAT_RESPONSE]],
-            null: Some(response_null.to_vec()),
+            observed: vec![r.observed[STAT_STUDENT]],
+            counts: vec![r.counts[STAT_STUDENT]],
+            null: Some(null(STAT_STUDENT).to_vec()),
         });
     }
     let all = ShuffleRun::concat_cells(parts).map_err(|e| PethError::Input(e.to_string()))?;
-    out.response = all.observed_of(STAT_RESPONSE);
-    out.response_p = all.p_values(STAT_RESPONSE, tail);
+    out.response_t = all.observed_of(0);
+    out.response_p = all.p_values(0, tail);
     out.response_p_adj = correct(params.inference.correction, &out.response_p, &all, tail);
     out.responsive = out.response_p_adj.iter().map(|&q| q < alpha).collect();
     Ok(out)

@@ -48,6 +48,8 @@ pub const CABANA_VERSION: &str = env!("CARGO_PKG_VERSION");
 #[cfg(feature = "jsbindings")]
 mod js;
 #[cfg(feature = "jsbindings")]
+mod js_peth;
+#[cfg(feature = "jsbindings")]
 mod js_preprocess;
 #[cfg(feature = "jsbindings")]
 mod js_util;

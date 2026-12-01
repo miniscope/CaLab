@@ -75,11 +75,12 @@ fn a_constant_response_gives_the_exact_curve_and_statistic() {
     assert!((r.bin_times_s[0] + 5.0).abs() < 1e-9);
     assert!(r.response_p[0] <= 2.0 / 200.0, "{}", r.response_p[0]);
     assert!(r.responsive[0]);
+    // Equal differences: no spread, so the studentised value is the largest
+    // finite number and ranks above every null value.
+    assert_eq!(r.response_t, vec![f64::MAX]);
+    assert_eq!(r.trial_diffs, vec![2.0; 9]);
     assert_eq!(r.latency_s[0], 0.0);
     assert_eq!(r.latency_sign[0], 1);
-    // Nine positive differences: the exact two-sided floor 2 / 2^9.
-    assert_eq!(r.wilcoxon_p[0], 2.0 / 512.0);
-    assert_eq!(r.wilcoxon_n[0], 9);
 }
 
 #[test]
@@ -90,13 +91,15 @@ fn zero_response_ties_with_every_null_value() {
     let x = vec![1.0; n];
     let r = go(&x, 1, &t, &events, &params());
     assert_eq!(r.response, vec![0.0]);
+    assert_eq!(r.response_t, vec![0.0]);
     assert_eq!(r.response_p, vec![1.0]);
     assert_eq!(r.response_null_mean, vec![0.0]);
     assert_eq!(r.response_null_sd, vec![0.0]);
     assert!(r.curve.iter().all(|&v| v == 0.0));
     assert!(r.latency_s[0].is_nan());
-    assert_eq!(r.sim_threshold[0], f64::INFINITY);
-    assert!(r.wilcoxon_p[0].is_nan(), "every difference is zero");
+    // Every surrogate's studentised curve is 0, so the threshold is 0 and
+    // nothing lies strictly beyond it.
+    assert_eq!(r.sim_threshold[0], 0.0);
 }
 
 #[test]
@@ -200,7 +203,8 @@ fn a_cell_does_not_depend_on_the_other_cells() {
     assert_eq!(one.plan_hash, all.plan_hash);
     assert_eq!(one.response_p[0].to_bits(), all.response_p[c].to_bits());
     assert_eq!(one.curve[..], all.curve[c * nb..(c + 1) * nb]);
-    assert_eq!(one.sim_hi[..], all.sim_hi[c * nb..(c + 1) * nb]);
+    assert_eq!(one.band_hi[..], all.band_hi[c * nb..(c + 1) * nb]);
+    assert_eq!(one.sim_threshold[0], all.sim_threshold[c]);
 }
 
 #[test]
@@ -300,16 +304,32 @@ fn edge_and_overlap_rules_drop_and_count() {
 }
 
 #[test]
-fn bins_cover_the_window_from_the_event_frame() {
-    // 15 Hz, 0.1 s bins -> 2 frames; 5 s -> 75 frames -> 38 bins each side.
+fn bins_fit_inside_the_event_window_from_the_event_frame() {
+    // 15 Hz, 0.1 s bins -> 2 frames; 5 s -> 75 frames -> 37 whole bins each side.
     let g = Geometry::new(&Peth::default(), 15.0).unwrap();
-    assert_eq!(g.bin_frames, 2);
-    assert_eq!((g.n_pre_bins, g.n_post_bins), (38, 38));
+    assert_eq!((g.pre_frames, g.post_frames, g.bin_frames), (75, 75, 2));
+    assert_eq!((g.n_pre_bins, g.n_post_bins), (37, 37));
+    assert_eq!((g.start(), g.len()), (-75, 150));
     assert_eq!(g.baseline, (-30, 0));
     assert_eq!(g.response, (0, 30));
     let bt = g.bin_times_s(15.0);
-    assert_eq!(bt[38], 0.0);
-    assert!(bt[0] <= -5.0);
+    assert_eq!(bt[37], 0.0);
+    assert!((bt[0] + 74.0 / 15.0).abs() < 1e-12);
+    // The bin width changes neither the event window nor the kept events.
+    let wide = Geometry::new(
+        &Peth {
+            bin_s: 0.7,
+            ..Peth::default()
+        },
+        15.0,
+    )
+    .unwrap();
+    assert_eq!((wide.start(), wide.len()), (g.start(), g.len()));
+    let frames = [80, 150, 220, 1400];
+    assert_eq!(
+        select_events(&frames, 1500, &g, Overlap::Drop),
+        select_events(&frames, 1500, &wide, Overlap::Drop)
+    );
 }
 
 #[test]

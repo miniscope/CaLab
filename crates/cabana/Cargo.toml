@@ -51,6 +51,10 @@ name = "preprocess_fixture"
 [[example]]
 name = "cabana_eval"
 
+# Calibration and power of the PETH analysis (tools/cabana-eval).
+[[example]]
+name = "peth_eval"
+
 [profile.test]
 opt-level = 2
 
