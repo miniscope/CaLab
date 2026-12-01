@@ -13,6 +13,7 @@ import { SETTLE } from '../lib/settle.ts';
 import type { LookbackToSlow, SlowToLookback } from '../workers/lookback-types.ts';
 import type { FastToSlow, SlowToMain } from '../workers/slow-types.ts';
 import { fakeLib, INIT as BASE_INIT, stubSlowLoop } from './slow-fixtures.ts';
+import { frameParams } from './settle-fixtures.ts';
 
 const INIT: Extract<FastToSlow, { type: 'init' }> = { ...BASE_INIT, lookback: true };
 
@@ -450,7 +451,7 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
   };
   /** Discover of 50 batches (400 frames), its end and the answer with the factors. */
   const settleOnFactors = (o: { join?: boolean } = {}) => {
-    const t = setup({ pool: 2, init: { factorFile: true }, ...o });
+    const t = setup({ pool: 2, init: { factorFile: true, params: frameParams() }, ...o });
     t.live(50);
     t.r.handle({ type: 'end', session: 1 });
     const sent = t.toLb.map((m) => m.length);
@@ -572,7 +573,10 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
   describe('a repeatable run (answers in request order)', () => {
     /** Discover paced and repeatable, then the settle on factors with workers 0, 1 and 2. */
     const repeatableSettle = () => {
-      const t = setup({ pool: 2, init: { factorFile: true, repeatable: true } });
+      const t = setup({
+        pool: 2,
+        init: { factorFile: true, params: frameParams(), repeatable: true },
+      });
       t.live(50);
       t.r.handle({ type: 'end', session: 1 });
       t.r.factors({ type: 'factors', session: 1, ready: true, frames: 400, source: SRC });
@@ -655,7 +659,7 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
   });
 
   it('the settle on the file waits for final inputs and is relayed on worker 0 (held, then cued)', () => {
-    const t = setup({ pool: 2, init: { factorFile: true } });
+    const t = setup({ pool: 2, init: { factorFile: true, params: frameParams() } });
     t.live(50);
     t.r.handle({ type: 'end', session: 1 });
     const sent = t.toLb[0].length;
@@ -673,7 +677,7 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
   });
 
   it('the settle on the file stays on worker 0 alone', () => {
-    const t = setup({ pool: 2, init: { factorFile: true } });
+    const t = setup({ pool: 2, init: { factorFile: true, params: frameParams() } });
     t.live(50);
     t.r.handle({ type: 'end', session: 1 });
     t.r.factors({ type: 'factors', session: 1, ready: false, reason: 'behind' });

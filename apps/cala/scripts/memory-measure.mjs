@@ -47,7 +47,7 @@
  *   once Discover has settled (`scripts/detlog-diff.mjs` names where two runs first differ).
  *   Every run prints the page URL it opened and fails when `--pacefps`, `visits=` or `--lbpool`
  *   did not take effect (`FLAGS_CHECK`).
- *   `--settle-engine frame|window` (with `--single`): loads a config file setting
+ *   `--settle-engine frame|window` (with `--single`; the default engine is the params default): loads a config file setting
  *   `settle.on_factors.engine` on the setup page before Run, and fails unless the Final settle
  *   reports that engine.
  *   `--headed` runs system Chrome with a real GPU (headless SwiftShader hides memory behaviour).

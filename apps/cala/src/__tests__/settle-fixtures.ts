@@ -227,6 +227,17 @@ export interface Schedule {
   windowBudget?: { refines: number; sweeps: number };
 }
 
+/** `DEFAULT_PARAMS` with `settle.on_factors.engine` `frame`, the frame engine's params. */
+export function frameParams(): string {
+  const v = JSON.parse(DEFAULT_PARAMS) as {
+    params: { settle: { on_factors: { engine: string } } };
+    engine: { settle: { on_factors_engine: string } };
+  };
+  v.params.settle.on_factors.engine = 'frame';
+  v.engine.settle.on_factors_engine = 'frame';
+  return JSON.stringify(v);
+}
+
 /**
  * `DEFAULT_PARAMS` with `settle.on_factors.engine` `window`, and with `budget` its
  * `window_refines` and the resolved `on_factors_window_sweeps` (absent: the defaults).
@@ -314,7 +325,7 @@ export async function settleRun(sch: Schedule) {
     height: 1,
     fov: Uint8Array.of(1, 1),
     noise: Float32Array.of(1, 1),
-    params: sch.window ? windowParams(sch.windowBudget) : DEFAULT_PARAMS,
+    params: sch.window ? windowParams(sch.windowBudget) : frameParams(),
     budget: 1,
     lookback: true,
     ...(sch.pool ? { factorFile: true } : {}),

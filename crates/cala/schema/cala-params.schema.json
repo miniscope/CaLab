@@ -196,7 +196,7 @@
         "on_factors": {
           "cluster_update": "refine",
           "guard_min_sep_d": null,
-          "engine": "frame",
+          "engine": "window",
           "window_refines": 1
         }
       }
@@ -1813,7 +1813,7 @@
           "default": {
             "cluster_update": "refine",
             "guard_min_sep_d": null,
-            "engine": "frame",
+            "engine": "window",
             "window_refines": 1
           }
         }
@@ -1922,8 +1922,8 @@
         "engine": {
           "$ref": "#/$defs/SettleEngine",
           "title": "Settle engine on factors",
-          "description": "How a Final settle on factors feeds the slow loop.",
-          "default": "frame",
+          "description": "How a Final settle on factors feeds the slow loop (default: window; frame stays selectable).",
+          "default": "window",
           "x-unit": "none",
           "x-level": "internal",
           "x-scope": "run",

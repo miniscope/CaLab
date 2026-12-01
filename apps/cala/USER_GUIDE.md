@@ -381,7 +381,8 @@ Discover or stop the live run, and the tab shows, in the order you use them:
     **Look-back re-read** (frames) and **Background settle** (saved frames re-read per live
     frame, 0 to 2, the tick at the ceiling in force).
   - Final settle: **Frames re-read** (of its plan), **Cells still moving** (the tick marks where the
-    footprints count as settled), **Footprints settled** and **Visits per frame** (0 to 1),
+    footprints count as settled), **Footprints settled** and **Visits per frame** (0 to 1; on factors,
+    where the settle goes window by window, **Refining visits per window**),
     with a note when it reads the factors or re-reads the file (and why), and **Stop Final
     settle**.
   - Extract: its frames-per-second trace, **Frames solved**, **Speed** (10 to 500 fps,

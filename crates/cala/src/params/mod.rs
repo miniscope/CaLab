@@ -1494,7 +1494,8 @@ pub struct OnFactors {
         extend("x-unit" = "d", "x-level" = "internal")
     )]
     pub guard_min_sep_d: Option<f64>,
-    /// How a Final settle on factors feeds the slow loop.
+    /// How a Final settle on factors feeds the slow loop (default: window;
+    /// frame stays selectable).
     #[schemars(
         title = "Settle engine on factors",
         extend("x-unit" = "none", "x-level" = "internal")
@@ -1517,7 +1518,7 @@ impl Default for OnFactors {
         OnFactors {
             cluster_update: ClusterUpdate::Refine,
             guard_min_sep_d: None,
-            engine: SettleEngine::Frame,
+            engine: SettleEngine::Window,
             window_refines: 1,
         }
     }

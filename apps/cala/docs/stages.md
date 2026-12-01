@@ -199,11 +199,11 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   the file as without the switch. Extract reads the factors if they cover every frame
   when it starts, else it replays the file. It never waits. The Run panel and
   the export say which source each stage read and why.
-- **The window settle engine (internal param, off by default).** A Final
+- **The window settle engine (the default; internal param).** A Final
   settle on factors (a live stream's, or a recording's with `?factors=file`)
-  feeds the slow loop frame by frame by default (`settle.on_factors.engine`
-  `frame`). With `window` (set it in a config file) it steps one factor
-  window at a time: look-back worker 0 solves every frame of a window, as
+  steps one factor window at a time (`settle.on_factors.engine` `window`);
+  `frame` (set it in a config file) feeds the slow loop frame by frame
+  instead, each frame rebuilt and solved. The window engine: look-back worker 0 solves every frame of a window, as
   Extract on factors solves a window (by projection from the factors, or on
   frames rebuilt from them where a pixel without data lies under the
   library). The settle's solve first leaves out every pixel without data in
@@ -235,8 +235,8 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   least the request timeout) before look-back is given up. It feeds whole
   windows under the same `settle.final.max_s` cap and level as the frame
   engine: every window when they fit, else `floor(cap / window)` windows spread
-  over the recording. A settle that reads the file feeds frames whatever the
-  param says. The run record names the engine that ran
+  over the recording. A settle that reads the file (or the recording, with factors off) feeds
+  frames whatever the param says. The run record names the engine that ran
   (`final_settle.engine`) and how many windows went by projection and on
   rebuilt frames.
 
