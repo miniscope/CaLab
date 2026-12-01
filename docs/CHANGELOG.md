@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Changed
+
+- **The CaLab project files are version 2, shared by every app.** `@calab/project` now holds the whole project model: the project, run and index files, config files (`calab-config`), cell-match files, the folder I/O, and a cohort file designed for statistics across animals (`calab-cohort.json`, not used yet). Each app registers its params, plan-step kinds and artifacts. Version 2 adds link roles for CaDecon and CaBaNA runs (`activity`, `footprints`, `behavior`, `results`), results that cover a session, several sessions or the project as well as a stream, behaviour cameras as streams and behaviour files on sessions, and current picks per app and target. **Files of version 1 are not read and not migrated**: a Cala project made before opens read-only, and config files and presets must say `"version": 2`. Move the old `calab-project/` folder away and run again. The model is described in `packages/project/README.md`.
+
 ### Fixed
 
 - Cala: **settings the engine refuses are refused on the setup page and in config files.** The **Field-of-view threshold** accepted 0 and 1, and the run then failed at start; it now needs a value above 0 and below 1, with a message in the form and when a config file is loaded. Two internal settings (`discover.support_alpha`, `discover.cluster.rho_min`) had the same open interval, and the **Frame rate override** (`time.fps_override`) now starts at 4 Hz, the lowest rate the QC can run at. A test now builds the engine's configs at every bound of the schema.

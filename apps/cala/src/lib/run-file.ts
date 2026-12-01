@@ -5,18 +5,13 @@
  * `inputs`, and the rest `record`. The same document is written into the run folder and, as it
  * is at that moment, into each export as `meta_json.run`.
  */
-import { idSpaceOf, type RunFile, type RunPlanRef } from '@calab/project';
+import { FORMATS, idSpaceOf, VERSIONS, type RunFile, type RunPlanRef } from '@calab/project';
 import { boundaryFlagJson } from './boundary-flags.ts';
 import type { FrameSourceInfo } from './frame-source.ts';
 import type { SessionRecord } from './session-export.ts';
 import { CALA_PARAMS_VERSION } from '../params/schema.ts';
 import { effectiveFps } from './run-params.ts';
-
-export const CALA_APP = 'cala';
-/** The `config.schema` name of cala's params. */
-export const CALA_PARAMS_SCHEMA_NAME = 'cala-params';
-/** The artifact each written stream of a cala run holds. */
-export const CALA_EXPORT_FILE = 'cala-export.npz';
+import { CALA_APP, CALA_EXPORT, CALA_EXPORT_FILE, CALA_PARAMS_SCHEMA_NAME } from './cala-app.ts';
 
 /** One session of the run: its record and what probing it found. */
 export interface RunFileSession {
@@ -87,8 +82,8 @@ export function calaRunFile(i: CalaRunInput): RunFile {
       ? { value: fps.fps, source: 'override', method: '/time/fps_override' }
       : { value: fps.fps, source: 'data', method: fpsSource(first), stream: 0 };
   return {
-    format: 'calab-run',
-    version: 1,
+    format: FORMATS.run,
+    version: VERSIONS.run,
     run: {
       id: i.id,
       app: CALA_APP,
@@ -134,9 +129,12 @@ export function calaRunFile(i: CalaRunInput): RunFile {
       const r = s.record;
       const start = i.joint ? r.startFrame : 0;
       return {
+        scope: 'stream' as const,
         stream: s.stream,
+        sessions: [],
         status: r.status,
         ...(r.note ? { note: r.note } : {}),
+        artifact: CALA_EXPORT,
         path:
           r.status === 'written'
             ? `${r.resultsPath === '.' || r.resultsPath === '' ? '' : `${r.resultsPath}/`}${CALA_EXPORT_FILE}`

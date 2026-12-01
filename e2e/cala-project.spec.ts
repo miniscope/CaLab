@@ -14,8 +14,8 @@ import { metaText } from './cala-helpers.ts';
  * Separate step (session 3), without the File System Access API: each run downloads as a zip of
  * its `calab-project/` tree. Unzipped together, the tree holds the project file, the index and
  * one run folder per run, each with its `calab-run.json`; each export carries its run file as
- * `meta_json.run`. Opened again, the project reads the tree and warns about an old
- * `cala-results/` folder without reading it.
+ * `meta_json.run`. Opened again, the project reads the tree and names a run file of an older
+ * version without reading it.
  *
  * With CALA_E2E_EVIDENCE set, the unzipped tree is copied to
  * ~/Projects/cala-data/runs/params-audit/pr5/example-tree/ (exports included), and screenshots of
@@ -325,7 +325,7 @@ test('Cala: a 3-session project runs a Joint step and a Separate step into calab
   expect(names.every((n) => /^calab-project_.+_cala\.zip$/.test(n))).toBe(true);
   const tree = join(out, 'calab-project');
   const project = json(join(tree, 'calab-project.json'));
-  expect(project).toMatchObject({ format: 'calab-project', version: 1 });
+  expect(project).toMatchObject({ format: 'calab-project', version: 2, current: [] });
   expect(project.project.name).toBe('mouse1');
   // Both steps finished: they left the plan (each run file keeps its step).
   expect(project.plan.steps).toEqual([]);
@@ -381,12 +381,15 @@ test('Cala: a 3-session project runs a Joint step and a Separate step into calab
     cpSync(tree, join(dest, 'calab-project'), { recursive: true });
   }
 
-  // Opened again: the data, the unzipped tree, and an old results folder.
+  // Opened again: the data, the unzipped tree, and a run file of an older version.
   const again = join(base, 'again', 'mouse1');
   cpSync(animal, again, { recursive: true });
   cpSync(tree, join(again, 'calab-project'), { recursive: true });
-  mkdirSync(join(again, 'cala-results'));
-  writeFileSync(join(again, 'cala-results', 'cala-project.json'), '{"format":"cala-project"}');
+  mkdirSync(join(again, 'calab-project', 'runs', 'old_cala'));
+  writeFileSync(
+    join(again, 'calab-project', 'runs', 'old_cala', 'calab-run.json'),
+    '{"format":"calab-run","version":1}',
+  );
   // The plan ran in the viewer: back to the table, then close the project.
   const back = page.getByTestId('back-to-project');
   if (await back.isVisible()) await back.click({ timeout: 15_000 });
@@ -394,7 +397,7 @@ test('Cala: a 3-session project runs a Joint step and a Separate step into calab
   await page.getByTestId('folder-input').setInputFiles(again);
   await expect(page.getByTestId('project-row')).toHaveCount(3);
   await expect(page.getByTestId('project-warning')).toContainText(
-    'mouse1/cala-results/ was made by an older cala',
+    'runs/old_cala/calab-run.json: calab-run.json is version 1, made by an older CaLab',
   );
   const rows = page.getByTestId('project-row');
   await expect(rows.nth(0).getByTestId('cell-current')).toContainText(`run ${joint.id}`);

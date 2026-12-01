@@ -73,7 +73,7 @@ describe('readConfig', () => {
   it('reads a calab-config with comments; missing keys keep their defaults', () => {
     const c = loaded(`{
       // a partial config
-      "format": "calab-config", "version": 1, "app": "cala", "params_version": 1,
+      "format": "calab-config", "version": 2, "app": "cala", "params_version": 1,
       "note": "V4 https://example.org",
       "params": { "scales": { "cell_diameter_px": 16 } }
     }`);
@@ -168,7 +168,7 @@ describe('readConfig', () => {
     };
     expect(msg('{"format": "cala-run"}')).toMatch(/not a config file/);
     expect(msg('{"format": "calab-config", "app": "cadecon"}')).toMatch(/cadecon/);
-    expect(msg('{"format": "calab-config", "version": 2}')).toMatch(/newer/);
+    expect(msg('{"format": "calab-config", "version": 99}')).toMatch(/this cala reads version/);
     expect(msg('{"format": "calab-config", "params_version": 7, "params": {}}')).toMatch(
       /version 7/,
     );
@@ -806,7 +806,7 @@ describe('createParamLayers', () => {
       const saved = JSON.parse(p.saveText());
       expect(saved).toEqual({
         format: 'calab-config',
-        version: 1,
+        version: 2,
         app: 'cala',
         params_version: 6,
         params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 40 }, x: 1 },

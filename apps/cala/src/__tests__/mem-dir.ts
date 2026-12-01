@@ -1,4 +1,4 @@
-import type { WritableDirLike } from '../lib/session-export.ts';
+import type { WritableDirLike } from '@calab/project';
 
 /** A folder in memory: writable (session-export's slice) and walkable (project-io's). */
 export class MemDir implements WritableDirLike {

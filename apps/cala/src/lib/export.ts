@@ -169,6 +169,7 @@
  * long recordings, or export fewer cells (QC-passing only).
  */
 import {
+  memorySink,
   writeNpy,
   writeNpyHeader,
   ZipStreamWriter,
@@ -759,30 +760,6 @@ export async function writeCaDeconExport(
     await zip.addFile('run_json.npy', npy(rec, [rec.length]));
   }
   await zip.finish();
-}
-
-/** A sink that collects everything in memory. */
-export function memorySink(): ByteSink & { toArrayBuffer(): ArrayBuffer; readonly size: number } {
-  const parts: Uint8Array[] = [];
-  let size = 0;
-  return {
-    write(chunk) {
-      parts.push(chunk);
-      size += chunk.length;
-    },
-    get size() {
-      return size;
-    },
-    toArrayBuffer() {
-      const out = new Uint8Array(size);
-      let at = 0;
-      for (const p of parts) {
-        out.set(p, at);
-        at += p.length;
-      }
-      return out.buffer;
-    },
-  };
 }
 
 /** The archive as one buffer (small runs, tests). */

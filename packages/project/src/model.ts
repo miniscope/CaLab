@@ -70,7 +70,7 @@ export function emptyProject(name: string, now: Date, id: string = newProjectId(
     sessions: [],
     defaults: {},
     plan: { id: null, steps: [] },
-    current: {},
+    current: [],
     identity: [],
   };
 }
@@ -78,7 +78,7 @@ export function emptyProject(name: string, now: Date, id: string = newProjectId(
 /** A stream as a scan of the data folder found it. */
 export interface ScannedStream {
   ref: string;
-  role: string;
+  role: ProjectStream['role'];
   /** `recordingStartTime`, ms since the epoch. */
   startMs: number | null;
   frames: number | null;
@@ -123,15 +123,19 @@ interface FlatStream {
 }
 
 /**
- * Bring a project's sessions in line with a scan. A known ref keeps its entry (frames
- * refreshed). A known stream whose folder is gone is matched to an unknown scanned one with the
- * same start time and frame count (exactly one candidate): a rename, so the old ref goes to
- * `previous_ids` and its results follow it. Else it stays (and is `missing`). Scanned streams
- * left over are added. Sessions come out in start-time order.
+ * Bring a project's sessions in line with a scan that looked for streams of the roles `covers`
+ * (all roles by default). A known ref keeps its entry (frames refreshed). A known stream of a
+ * covered role whose folder is gone is matched to an unknown scanned one with the same start time
+ * and frame count (exactly one candidate): a rename, so the old ref goes to `previous_ids` and
+ * its results follow it. Else it stays (and is `missing`). A stream of a role the scan did not
+ * look for is kept as it is, never missing. Scanned streams left over are added. A session keeps
+ * its label and files, and a session with no streams left (only files) stays. Sessions come out
+ * in start-time order.
  */
 export function reconcileStreams(
   project: ProjectFile,
   scanned: readonly ScannedStream[],
+  covers: ReadonlySet<ProjectStream['role']> | null = null,
 ): Reconciled {
   const flat: FlatStream[] = project.sessions.flatMap((s) =>
     s.streams.map((x) => ({
@@ -150,6 +154,7 @@ export function reconcileStreams(
   const renameTo = new Map<string, ScannedStream>();
   for (const f of flat) {
     if (scanRefs.has(f.ref)) continue;
+    if (covers && !covers.has(f.stream.role)) continue;
     const probe = { start: f.start, frames: f.stream.frames };
     const cands = unknownScans.filter((u) => !claimed.has(u.ref) && sameRecording(probe, u));
     const othersWant = (u: ScannedStream) =>
@@ -197,14 +202,23 @@ export function reconcileStreams(
       },
     });
   // Regroup by session id, in start-time order (unknown starts last, then by id).
+  const prior = new Map(project.sessions.map((s) => [s.id, s]));
   const sessions = new Map<string, ProjectSession>();
   for (const f of out) {
     const { session, stream } = splitStreamRef(f.ref);
-    const s = sessions.get(session) ?? { id: session, start: f.start, label: f.label, streams: [] };
+    const s = sessions.get(session) ?? {
+      id: session,
+      start: f.start,
+      label: f.label,
+      streams: [],
+      files: prior.get(session)?.files ?? [],
+    };
     if (s.start === null) s.start = f.start;
     s.streams.push({ ...f.stream, id: stream });
     sessions.set(session, s);
   }
+  for (const s of project.sessions)
+    if (!sessions.has(s.id) && s.streams.length === 0) sessions.set(s.id, s);
   const list = [...sessions.values()].sort((a, b) => {
     const ta = isoMs(a.start);
     const tb = isoMs(b.start);

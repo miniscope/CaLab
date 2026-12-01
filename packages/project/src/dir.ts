@@ -3,9 +3,8 @@
  * shape): a walk that reads the JSON files a project needs, and whole-file writes of the
  * envelope files. Apps write envelope files only through `writeProjectDoc`, which checks them.
  */
-import type { IndexFile, ProjectFile, RunFile } from './generated/files';
-import { fileText } from './files.ts';
-import { FILE_NAMES, type FileKind } from './formats.ts';
+import { fileText, type FileDocs } from './files.ts';
+import { FILE_NAMES } from './formats.ts';
 import type { ProjectTextFile } from './run-index.ts';
 
 /** The slice of a directory handle a read walk uses. */
@@ -74,11 +73,14 @@ export async function writeTextFile(
   }
 }
 
-/** Write an envelope file of `kind` into `dir` under its standard name (checked first). */
-export async function writeProjectDoc(
+/** The file kinds with a fixed name. */
+export type NamedKind = 'project' | 'run' | 'index' | 'cohort';
+
+/** Write a file of `kind` into `dir` under its fixed name (checked first). */
+export async function writeProjectDoc<K extends NamedKind>(
   dir: WritableDirLike,
-  kind: FileKind,
-  doc: ProjectFile | RunFile | IndexFile,
+  kind: K,
+  doc: FileDocs[K],
 ): Promise<void> {
-  await writeTextFile(dir, FILE_NAMES[kind], fileText(kind, doc));
+  await writeTextFile(dir, FILE_NAMES[kind]!, fileText(kind, doc));
 }

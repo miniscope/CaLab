@@ -7,7 +7,7 @@ import { createPipelineStore } from '../lib/pipeline-store.ts';
 import type { PipelineStepResult } from '../lib/pipeline-types.ts';
 import { createRunHistory } from '../lib/run-history.ts';
 import { stageAvailability, type StageActivity } from '../lib/run-stages.ts';
-import type { ResultsSink } from '../lib/session-export.ts';
+import type { ResultsSink } from '@calab/project';
 import { createSlowClient, type SlowWorkerLike } from '../lib/slow-client.ts';
 import type { SlowToMain } from '../workers/slow-types.ts';
 import { testPlan } from './params-fixtures.ts';

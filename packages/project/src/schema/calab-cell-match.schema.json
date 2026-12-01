@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "calab-cell-match.schema.json",
+  "title": "CellMatchFile",
+  "description": "A cell-match file (`identity/m-NNNN.json`): pairs of cell ids that name the same cell in two id spaces. Listed in the project file's `identity`.",
+  "type": "object",
+  "required": ["format", "version", "id", "method", "made_by", "a", "b", "pairs", "scores"],
+  "properties": {
+    "format": {
+      "const": "calab-cell-match"
+    },
+    "version": {
+      "type": "integer",
+      "const": 2,
+      "description": "Envelope version."
+    },
+    "id": {
+      "type": "string",
+      "description": "`m-NNNN`, the file's name without `.json`."
+    },
+    "method": {
+      "enum": ["seed", "registration"],
+      "description": "seed: the lineage of a seeded run; registration: matched by footprint registration."
+    },
+    "made_by": {
+      "type": "string",
+      "description": "The run that made the match."
+    },
+    "a": {
+      "type": "string",
+      "description": "The first id space (`<app>:<run id>`)."
+    },
+    "b": {
+      "type": "string",
+      "description": "The second id space."
+    },
+    "pairs": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minItems": 2,
+        "maxItems": 2
+      },
+      "description": "`[id in a, id in b]`, one per matched cell."
+    },
+    "scores": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "One score per pair, or null when the method has none."
+    }
+  }
+}

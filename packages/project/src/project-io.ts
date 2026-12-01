@@ -1,28 +1,27 @@
 /**
- * Reading and writing a project folder (`calab-project/`, `docs/projects.md`): the JSON files a
- * project needs, the folder of a new run, and the files of a result. Through a directory handle
- * (File System Access API) or, read-only, from the files of a picked folder. The envelope files
- * are read and written through `@calab/project`.
+ * Reading and writing a project folder: the JSON files a project needs, the folder of a new run,
+ * and the files of a result. Through a directory handle (File System Access API) or, read-only,
+ * from the files of a folder picked through a file input. The envelope files are checked on
+ * every write (`writeProjectDoc`).
  */
-import {
-  PROJECT_DIR,
-  RUNS_DIR,
-  readTree,
-  writeProjectDoc,
-  type IndexFile,
-  type ProjectFile,
-  type ProjectTextFile,
-  type ReadDirLike,
-} from '@calab/project';
-import type { FolderEntry } from './frame-source.ts';
-import {
-  sinkInDirectory,
-  zipResultsSink,
-  type ResultsSink,
-  type WritableDirLike,
-} from './session-export.ts';
+import type { IndexFile, ProjectFile } from './generated/files';
+import { readTree, writeProjectDoc, type ReadDirLike, type WritableDirLike } from './dir.ts';
+import { PROJECT_DIR, RUNS_DIR } from './formats.ts';
+import type { ProjectTextFile } from './run-index.ts';
+import { sinkInDirectory, zipResultsSink, type ResultsSink } from './run-sink.ts';
 
-export type { ReadDirLike };
+/** A file of a folder picked through a file input: `relPath` starts with the folder's name. */
+export interface PickedFile {
+  relPath: string;
+  file: File;
+}
+
+/** A new run's folder: its id (the folder's name), where its files go, and the folder below the project folder. */
+export interface OpenedRunFolder {
+  id: string;
+  sink: ResultsSink;
+  folder: string;
+}
 
 const isJson = (name: string) => name.endsWith('.json');
 
@@ -33,7 +32,7 @@ export function readProjectFiles(dir: ReadDirLike): Promise<ProjectTextFile[]> {
 
 /** The same, from the files of a picked folder (`<root>/calab-project/...`). */
 export async function projectFilesFromEntries(
-  entries: readonly FolderEntry[],
+  entries: readonly PickedFile[],
   rootName: string,
 ): Promise<ProjectTextFile[]> {
   const prefix = `${rootName}/${PROJECT_DIR}/`;
@@ -45,7 +44,7 @@ export async function projectFilesFromEntries(
 }
 
 /**
- * A file under a project folder, by its path relative to it (a result's `export_path`), read
+ * A file under a project folder, by its path relative to it (an index result's `path`), read
  * through the folder's handle. Throws when it is gone.
  */
 export async function fileAt(dir: ReadDirLike, path: string): Promise<File> {
@@ -70,7 +69,7 @@ export async function fileAt(dir: ReadDirLike, path: string): Promise<File> {
 
 /** The same from the files of a folder picked through a file input. */
 export function fileInEntries(
-  entries: readonly FolderEntry[],
+  entries: readonly PickedFile[],
   rootName: string,
   path: string,
 ): File {
@@ -95,7 +94,7 @@ export async function existingDir(parent: ReadDirLike, name: string): Promise<Re
   }
 }
 
-/** Write the project file and the index (each whole, then swapped in). */
+/** Write the project file (when given) and the index, each whole, then swapped in. */
 export async function writeProject(
   dir: WritableDirLike,
   project: ProjectFile | null,
@@ -106,14 +105,15 @@ export async function writeProject(
 }
 
 /**
- * The folder of a new run, `<project>/runs/<id>/`. An existing folder is never reused: a suffix
- * is added, and the folder's name is the run's id.
+ * The folder of a new run, `<project folder>/runs/<id>/`. An existing folder is never reused: a
+ * suffix is added, and the folder's name is the run's id. `label` names the project folder for
+ * people.
  */
 export async function projectRunSink(
   projectDir: WritableDirLike,
   runId: string,
   label: string,
-): Promise<{ id: string; sink: ResultsSink; folder: string }> {
+): Promise<OpenedRunFolder> {
   const runs = await projectDir.getDirectoryHandle(RUNS_DIR, { create: true });
   const existing = new Set<string>();
   for await (const name of runs.keys()) existing.add(name);
@@ -124,8 +124,11 @@ export async function projectRunSink(
   return { id, sink: sinkInDirectory(dir, `${label}/${folder}`), folder };
 }
 
-/** No File System Access API: the run's tree (and the project files) as a zip. */
-export function projectZipSink(runId: string): { id: string; sink: ResultsSink; folder: string } {
+/** No File System Access API: the run's tree (and the project files) as a zip given to `deliver`. */
+export function projectZipSink(
+  runId: string,
+  deliver: (name: string, blob: Blob) => void,
+): OpenedRunFolder {
   const folder = `${RUNS_DIR}/${runId}`;
-  return { id: runId, sink: zipResultsSink(folder), folder };
+  return { id: runId, sink: zipResultsSink(folder, deliver), folder };
 }

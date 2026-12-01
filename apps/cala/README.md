@@ -203,9 +203,9 @@ meta = json.loads(z["meta_json"].tobytes().decode())
 An animal folder of sessions as one project (design and index schema:
 [docs/projects.md](docs/projects.md)). **Open a Miniscope folder** scans the sessions
 (`discoverSessions`), probes them, and reads the project from
-`<animal>/calab-project/` (`lib/project-io.ts`; the index `calab-index.json` is a cache
-rebuilt from the run files). A folder of the older `cala-results/` layout is
-named in a warning and not read. The
+`<animal>/calab-project/` (folder I/O in `@calab/project`; the index `calab-index.json` is
+a cache rebuilt from the run files). Project files of another version are named in a
+warning and not read. The
 session table (`components/ProjectView.tsx`) shows each session's stage status, shared
 cell ids (`id_space`) and current result. Selected rows go into a run plan
 (`lib/run-plan.ts`) of Joint chains and Separate sets that `lib/project-store.ts` runs
@@ -241,7 +241,7 @@ Every run is the run of a plan step (`lib/multi-run.ts`, `nextAutoAction` in
 - The run's folder is `calab-project/runs/<run id>/` with `calab-run.json`
   (written before the first frame) and each session's `cala-export.npz` at its
   stream ref, through the File System Access API (`readwrite` on the picked
-  folder), or as one zip elsewhere (`lib/session-export.ts`).
+  folder), or as one zip elsewhere (`ResultsSink` in `@calab/project`).
 - Boundaries: `onSessionBoundary` in `lib/session-boundary.ts` is called by both
   engines and does nothing yet; `session` events go to the run's event log.
 

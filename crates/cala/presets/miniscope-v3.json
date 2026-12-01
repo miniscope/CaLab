@@ -1,6 +1,6 @@
 {
   "format": "calab-config",
-  "version": 1,
+  "version": 2,
   "app": "cala",
   "params_version": 6,
   "preset": {

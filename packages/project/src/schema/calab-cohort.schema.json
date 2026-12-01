@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "calab-cohort.schema.json",
+  "title": "CohortFile",
+  "description": "`calab-cohort.json`: a cohort, the level above the animal. It lists animal projects by folder and labels each with its groups; the projects are not changed by being listed. Its own runs (statistics across animals) go in `runs/` beside it.",
+  "type": "object",
+  "required": ["format", "version", "cohort", "factors", "projects"],
+  "properties": {
+    "format": {
+      "const": "calab-cohort"
+    },
+    "version": {
+      "type": "integer",
+      "const": 2,
+      "description": "Envelope version."
+    },
+    "cohort": {
+      "$ref": "#/$defs/CohortIdentity"
+    },
+    "factors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CohortFactor"
+      },
+      "description": "The grouping factors, each with its levels (`genotype`: `WT`, `KO`)."
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CohortProject"
+      },
+      "description": "The animals, in the order the user listed them."
+    }
+  },
+  "$defs": {
+    "CohortIdentity": {
+      "type": "object",
+      "required": ["id", "name", "notes", "created", "updated"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Random, made once (`c-` and 8 hex digits)."
+        },
+        "name": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "string"
+        },
+        "created": {
+          "type": "string",
+          "description": "ISO time."
+        },
+        "updated": {
+          "type": "string",
+          "description": "ISO time."
+        }
+      }
+    },
+    "CohortFactor": {
+      "type": "object",
+      "required": ["id", "levels"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The factor's name, a key of each project's `groups`."
+        },
+        "levels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "CohortProject": {
+      "type": "object",
+      "required": ["path", "project", "groups"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The animal's project folder (the one holding `calab-project.json`), relative to the cohort file's folder and below it."
+        },
+        "project": {
+          "type": ["string", "null"],
+          "description": "The project's id as last read: a folder whose project has another id was replaced or moved. Null until first read."
+        },
+        "label": {
+          "type": ["string", "null"],
+          "description": "For people; the project's name when null."
+        },
+        "groups": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Factor id -> level."
+        }
+      }
+    }
+  }
+}

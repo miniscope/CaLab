@@ -27,7 +27,7 @@ import type { FrameSourceInfo } from '../lib/frame-source.ts';
 import { entriesFromFiles } from '../lib/frame-source.ts';
 import { discoverSessions } from '../lib/sessions.ts';
 import { calaRunFile } from '../lib/run-file.ts';
-import type { ReadDirLike } from '../lib/project-io.ts';
+import type { ReadDirLike } from '@calab/project';
 import { makeFile } from './synth-avi.ts';
 import { MemDir } from './mem-dir.ts';
 
@@ -414,7 +414,9 @@ describe('project store', () => {
     expect(store.tableRows()[0].status.current?.run).toBe(runIds[1]);
     await store.setCurrent(ids[0], runIds[0]);
     expect(store.tableRows()[0].status.current?.run).toBe(runIds[0]);
-    expect(savedProject(root).current).toEqual({ cala: { [ids[0]]: runIds[0] } });
+    expect(savedProject(root).current).toEqual([
+      { app: 'cala', scope: 'stream', stream: ids[0], sessions: [], run: runIds[0] },
+    ]);
     // Read back from disk, the pick holds.
     await store.refresh();
     expect(store.tableRows()[0].status.current?.run).toBe(runIds[0]);
@@ -467,19 +469,22 @@ describe('project store', () => {
     expect(projectDir(root)!.files.get('calab-project.json')).toBe(text);
   });
 
-  it('warns about an old cala-results/ tree and old files, and reads neither', async () => {
-    const { store } = await setup({
+  it('opens a project of an older version read-only, and names a run file it cannot read', async () => {
+    const { store, root } = await setup({
       prepare: async (r) => {
-        await r.put('cala-results/cala-project.json', '{}');
-        await r.put('calab-project/runs/old/cala-run.json', '{"format":"cala-run"}');
-        await r.put('calab-project/runs/bad/calab-run.json', '{"format":"calab-run"}');
+        await r.put('calab-project/calab-project.json', '{"format":"calab-project","version":1}');
+        await r.put('calab-project/runs/old/calab-run.json', '{"format":"calab-run","version":1}');
       },
     });
     const w = store.warnings().join('\n');
-    expect(w).toContain('mouse1/cala-results/ was made by an older cala');
-    expect(w).toContain('runs/old/cala-run.json');
-    expect(w).toContain('runs/bad/calab-run.json');
+    expect(w).toContain('made by an older CaLab');
+    expect(w).toContain('runs/old/calab-run.json');
+    expect(store.readOnly()).toBe(true);
     expect(store.index()!.runs).toEqual([]);
+    // The older file is never written over.
+    expect(projectDir(root)!.files.get('calab-project.json')).toBe(
+      '{"format":"calab-project","version":1}',
+    );
   });
 
   it('reads a picked folder without the File System Access API, and runs go to zips', async () => {
@@ -854,6 +859,49 @@ describe('settings layers', () => {
     expect(again.store.project()!.project.id).toBe(first.store.project()!.project.id);
     expect(again.store.fromDraft()).toBe(true);
     expect(again.store.warnings().join(' ')).toContain('browser storage');
+  });
+
+  it("shows and runs only cala's steps, and refuses a step kind cala does not run", async () => {
+    const p = emptyProject('mouse1', new Date('2026-11-28T09:00:00Z'), 'p-1');
+    const step = (id: string, app: string, kind: string, ref: string) => ({
+      id,
+      app,
+      kind,
+      streams: [ref],
+      status: 'pending' as const,
+      runs: [],
+    });
+    const plan = {
+      id: null,
+      steps: [step('a', 'cabana', 'session', ids[0]), step('b', 'cala', 'sideways', ids[1])],
+    };
+    const { store, root } = await setup({
+      prepare: async (r) => {
+        await r.put('calab-project/calab-project.json', fileText('project', { ...p, plan }));
+      },
+    });
+    expect(store.plan().map((s) => s.id)).toEqual(['b']);
+    expect(store.planErrors()[0]).toContain('"sideways" is not a kind of cala step');
+    expect(await store.startPlan()).toBe(false);
+    store.clearPlan();
+    await vi.waitFor(() => expect(store.plan()).toEqual([]));
+    // Another app's step stays in the file.
+    await vi.waitFor(() =>
+      expect(savedProject(root).plan.steps.map((s: { id: string }) => s.id)).toEqual(['a']),
+    );
+  });
+
+  it('drops a draft of another version instead of reading it', async () => {
+    const drafts = createMemoryDraftStore();
+    const files = animal();
+    const first = await layered({ drafts, handle: false, files });
+    const key = first.store.storeKey()!;
+    const old = { ...first.store.project()!, version: 1, current: {} } as never;
+    await drafts.put(key, old);
+    const again = await layered({ drafts, handle: false, files });
+    expect(again.store.fromDraft()).toBe(false);
+    expect(again.store.project()!.current).toEqual([]);
+    expect(await drafts.get(key)).toBeNull();
   });
 
   it('a draft newer than the folder file wins; writing to the folder drops it', async () => {

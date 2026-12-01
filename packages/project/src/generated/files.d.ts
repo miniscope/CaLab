@@ -9,7 +9,7 @@ export interface ProjectFile {
   /**
    * Envelope version.
    */
-  version: number;
+  version: 2;
   project: ProjectIdentity;
   /**
    * Every session of the animal, in start-time order.
@@ -21,11 +21,11 @@ export interface ProjectFile {
   defaults: Record<string, AppDefaults>;
   plan: Plan;
   /**
-   * Per app: stream ref -> run id of the result picked by hand. A stream not listed takes the app's newest result.
+   * Results picked by hand as current, at most one per app and target. A target with no pick takes the app's newest result.
    */
-  current: Record<string, Record<string, string>>;
+  current: CurrentPick[];
   /**
-   * Cell-match files under `identity/`, by path relative to the project folder.
+   * Cell-match files under `identity/` (`calab-cell-match`), by path relative to the project folder.
    */
   identity: string[];
 }
@@ -70,6 +70,10 @@ export interface ProjectSession {
    */
   label: string | null;
   streams: ProjectStream[];
+  /**
+   * Files registered on the session that are not a stream's video: behaviour tracking, events, a lab's own timestamps.
+   */
+  files: SessionFile[];
 }
 
 export interface ProjectStream {
@@ -78,9 +82,9 @@ export interface ProjectStream {
    */
   id: string;
   /**
-   * `miniscope`, `behavior_camera`, `live`, ...
+   * miniscope: a Miniscope's video; behavior-camera: a behaviour camera's video; live: a live stream (no files).
    */
-  role: string;
+  role: 'miniscope' | 'behavior-camera' | 'live';
   frames: number | null;
   /**
    * Stream refs it had before a renamed folder was matched to it.
@@ -112,9 +116,9 @@ export interface PlanStep {
   id: string;
   app: string;
   /**
-   * separate: one stream; joint: one library through several streams; apply: a library from a linked run.
+   * One of the step kinds its app registers (`registerApp`): cala `separate`, `joint`, `apply`; CaDecon `session`; CaBaNA `session`, `across-sessions`; behaviour `import`.
    */
-  kind: 'separate' | 'joint' | 'apply';
+  kind: string;
   /**
    * Stream refs, in run order.
    */
@@ -138,22 +142,74 @@ export interface PlanStep {
 }
 
 export interface StepLink {
-  role: 'seed' | 'library' | 'traces' | 'config';
+  /**
+   * seed: cells to start from; library: a library applied as it is; traces: a cala run's traces; config: settings taken from a run; activity: a CaDecon run's activity; footprints: a cala run's footprints; behavior: a behaviour import's artifact; results: an analysis run's results (a cohort run reading a project's).
+   */
+  role:
+    'seed' | 'library' | 'traces' | 'config' | 'activity' | 'footprints' | 'behavior' | 'results';
   run?: string;
   step?: string;
   stream?: string | null;
   [key: string]: unknown;
 }
 
+export interface SessionFile {
+  /**
+   * Relative to the data root (the animal folder).
+   */
+  path: string;
+  /**
+   * What it holds, `behavior-` and a kind: `behavior-position`, `behavior-events`, `behavior-states`, `behavior-timestamps`, ...
+   */
+  role: string;
+  /**
+   * The reader that reads it (`deeplabcut-csv`, `boris-csv`, `miniscope-head-orientation`, ...); null when not known yet.
+   */
+  format: string | null;
+  bytes: number | null;
+  /**
+   * Hex digest of the file when it was registered; null when not computed.
+   */
+  sha256: string | null;
+  /**
+   * The stream ref it was made from (a behaviour camera's tracking), or null.
+   */
+  stream: string | null;
+  /**
+   * ISO time.
+   */
+  added: string;
+}
+
+export interface CurrentPick {
+  app: string;
+  /**
+   * What the result covers: one stream (`stream`), one session or several (`sessions`), or the whole project.
+   */
+  scope: 'stream' | 'session' | 'sessions' | 'project';
+  /**
+   * The stream ref of a `stream` result; null otherwise.
+   */
+  stream: string | null;
+  /**
+   * The session ids of a `session` or `sessions` result; empty otherwise.
+   */
+  sessions: string[];
+  /**
+   * The run whose result is current.
+   */
+  run: string;
+}
+
 /**
- * `calab-run.json`: the truth of one run of one app (one config, one library). Written before the first frame and at each change; never edited by hand. `run`, `inputs`, `links`, `config`, `stages` and `results` are app-neutral; `derived`, `frame` and `record` belong to the app.
+ * `calab-run.json`: the truth of one run of one app (one config). Written before the run starts and at each change; never edited by hand. `run`, `inputs`, `links`, `config`, `stages` and `results` are app-neutral; `derived`, `frame` and `record` belong to the app, as do any keys an app adds to an input, link, stage or result.
  */
 export interface RunFile {
   format: 'calab-run';
   /**
    * Envelope version.
    */
-  version: number;
+  version: 2;
   run: RunHeader;
   inputs: RunInput[];
   links: RunLink[];
@@ -209,29 +265,42 @@ export interface RunHeader {
 export interface RunPlanRef {
   id: string;
   step: string;
-  kind: 'separate' | 'joint' | 'apply';
+  /**
+   * The step's kind (one its app registers).
+   */
+  kind: string;
 }
 
+/**
+ * What the run read that is not another run (those are `links`): a stream's video, or a file registered on a session.
+ */
 export interface RunInput {
   /**
-   * `video`, `live`, ...
+   * `video`, `live`, or `behavior-` and a kind for a session file.
    */
   role: string;
   /**
-   * Stream ref, relative to the data root.
+   * Stream ref, relative to the data root; null for a session file.
    */
-  stream: string;
-  recording_start: string | null;
-  frames: number | null;
-  files?: number | null;
-  width: number | null;
-  height: number | null;
-  bit_depth: number | null;
-  fps: RunFps | null;
+  stream: string | null;
   /**
-   * First frame of this stream on the run's frame axis.
+   * A session file: its path relative to the data root.
    */
-  start_frame: number;
+  path?: string;
+  bytes?: number | null;
+  sha256?: string | null;
+  recording_start?: string | null;
+  frames?: number | null;
+  files?: number | null;
+  width?: number | null;
+  height?: number | null;
+  bit_depth?: number | null;
+  fps?: RunFps | null;
+  /**
+   * A video: its first frame on the run's frame axis.
+   */
+  start_frame?: number;
+  [key: string]: unknown;
 }
 
 export interface RunFps {
@@ -249,12 +318,27 @@ export interface RunFps {
  * A typed edge to something an earlier run made. Apps may add fields (`select`, `alignment`, ...).
  */
 export interface RunLink {
-  role: 'seed' | 'library' | 'traces' | 'config';
+  /**
+   * seed: cells to start from; library: a library applied as it is; traces: a cala run's traces; config: settings taken from a run; activity: a CaDecon run's activity; footprints: a cala run's footprints; behavior: a behaviour import's artifact; results: an analysis run's results (a cohort run reading a project's).
+   */
+  role:
+    'seed' | 'library' | 'traces' | 'config' | 'activity' | 'footprints' | 'behavior' | 'results';
   run: string;
+  /**
+   * The stream of the target's result, when it is a stream result.
+   */
   stream: string | null;
   artifact?: string;
   id_space?: string;
   source_fingerprint?: string | null;
+  /**
+   * The sessions of the target's result, when it is a session or sessions result.
+   */
+  sessions?: string[];
+  /**
+   * The target run's project id, when it is not this run's project (a cohort run).
+   */
+  project?: string;
   [key: string]: unknown;
 }
 
@@ -295,34 +379,53 @@ export interface RunStage {
 }
 
 export interface RunResult {
-  stream: string;
+  /**
+   * What the result covers: one stream (`stream`), one session or several (`sessions`), or the whole project.
+   */
+  scope: 'stream' | 'session' | 'sessions' | 'project';
+  /**
+   * The stream ref of a `stream` result; null otherwise.
+   */
+  stream: string | null;
+  /**
+   * The session ids of a `session` or `sessions` result; empty otherwise.
+   */
+  sessions: string[];
   status: 'pending' | 'written' | 'skipped' | 'failed';
   /**
    * Why it was skipped or failed.
    */
   note?: string;
   /**
+   * The artifact kind (one its app registers, e.g. `cala-export`).
+   */
+  artifact: string;
+  /**
    * The artifact, relative to the run folder; null until written.
    */
   path: string | null;
   /**
-   * Where the result's cell ids come from: `<app>:<run id>` for the run's own ids.
+   * Where the result's cell ids come from: `<app>:<run id>` of the run that made them; null for a result without cells.
    */
-  id_space: string;
-  cells: number | null;
-  library_version: number | null;
+  id_space: string | null;
+  cells?: number | null;
+  /**
+   * cala: the library version the result was written with.
+   */
+  library_version?: number | null;
   /**
    * [start, end) on the run's frame axis.
    */
-  frame_range: number[] | null;
+  frame_range?: number[] | null;
   /**
-   * Joint, streams 2..: the health flag of the boundary the stream starts with.
+   * cala, Joint, streams 2..: the health flag of the boundary the stream starts with.
    */
-  boundary: Record<string, unknown> | null;
+  boundary?: Record<string, unknown> | null;
   /**
    * When it was written, ISO.
    */
   created?: string | null;
+  [key: string]: unknown;
 }
 
 /**
@@ -330,7 +433,10 @@ export interface RunResult {
  */
 export interface IndexFile {
   format: 'calab-index';
-  version: number;
+  /**
+   * Envelope version.
+   */
+  version: 2;
   /**
    * ISO time.
    */
@@ -359,7 +465,10 @@ export interface IndexStream {
 export interface IndexRun {
   id: string;
   app: string;
-  kind: 'separate' | 'joint' | 'apply';
+  /**
+   * The plan step's kind; null for a run made outside a plan.
+   */
+  kind: string | null;
   status: 'planned' | 'running' | 'finished' | 'stopped';
   /**
    * Relative to the project folder.
@@ -377,6 +486,8 @@ export interface IndexRun {
     role: string;
     run: string;
     stream: string | null;
+    sessions?: string[];
+    project?: string;
   }[];
   /**
    * The run's inputs with what became of each.
@@ -401,13 +512,147 @@ export interface IndexResult {
    * The app of the run that wrote it.
    */
   app: string;
-  stream: string;
+  scope: 'stream' | 'session' | 'sessions' | 'project';
+  stream: string | null;
+  sessions: string[];
+  artifact: string;
   /**
    * The artifact, relative to the project folder.
    */
   path: string;
-  id_space: string;
+  id_space: string | null;
   cells: number | null;
   library_version: number | null;
   created: string;
+}
+
+/**
+ * A config file (`calab-config`): the partial params of one app a user asked for, without session ids, so one file moves between recordings and animals. Read leniently (`config-file.ts`: a run file or a bare params object also reads as a config); written checked against this schema.
+ */
+export interface ConfigFile {
+  format: 'calab-config';
+  /**
+   * Envelope version.
+   */
+  version: 2;
+  /**
+   * The app whose params these are (`cala`, `cadecon`, ...).
+   */
+  app: string;
+  /**
+   * The app's params layout version.
+   */
+  params_version: number;
+  note?: string;
+  /**
+   * Partial params of the app's schema (unknown keys kept as they were loaded).
+   */
+  params: Record<string, unknown>;
+  /**
+   * JSON pointer -> where the value came from when it was saved (`ui`, `file:<name>`, `preset:<id>`, ...).
+   */
+  sources: Record<string, string>;
+}
+
+/**
+ * A cell-match file (`identity/m-NNNN.json`): pairs of cell ids that name the same cell in two id spaces. Listed in the project file's `identity`.
+ */
+export interface CellMatchFile {
+  format: 'calab-cell-match';
+  /**
+   * Envelope version.
+   */
+  version: 2;
+  /**
+   * `m-NNNN`, the file's name without `.json`.
+   */
+  id: string;
+  /**
+   * seed: the lineage of a seeded run; registration: matched by footprint registration.
+   */
+  method: 'seed' | 'registration';
+  /**
+   * The run that made the match.
+   */
+  made_by: string;
+  /**
+   * The first id space (`<app>:<run id>`).
+   */
+  a: string;
+  /**
+   * The second id space.
+   */
+  b: string;
+  /**
+   * `[id in a, id in b]`, one per matched cell.
+   */
+  pairs: number[][];
+  /**
+   * One score per pair, or null when the method has none.
+   */
+  scores: number[] | null;
+}
+
+/**
+ * `calab-cohort.json`: a cohort, the level above the animal. It lists animal projects by folder and labels each with its groups; the projects are not changed by being listed. Its own runs (statistics across animals) go in `runs/` beside it.
+ */
+export interface CohortFile {
+  format: 'calab-cohort';
+  /**
+   * Envelope version.
+   */
+  version: 2;
+  cohort: CohortIdentity;
+  /**
+   * The grouping factors, each with its levels (`genotype`: `WT`, `KO`).
+   */
+  factors: CohortFactor[];
+  /**
+   * The animals, in the order the user listed them.
+   */
+  projects: CohortProject[];
+}
+
+export interface CohortIdentity {
+  /**
+   * Random, made once (`c-` and 8 hex digits).
+   */
+  id: string;
+  name: string;
+  notes: string;
+  /**
+   * ISO time.
+   */
+  created: string;
+  /**
+   * ISO time.
+   */
+  updated: string;
+}
+
+export interface CohortFactor {
+  /**
+   * The factor's name, a key of each project's `groups`.
+   */
+  id: string;
+  levels: string[];
+}
+
+export interface CohortProject {
+  /**
+   * The animal's project folder (the one holding `calab-project.json`), relative to the cohort file's folder and below it.
+   */
+  path: string;
+  /**
+   * The project's id as last read: a folder whose project has another id was replaced or moved. Null until first read.
+   */
+  project: string | null;
+  /**
+   * For people; the project's name when null.
+   */
+  label?: string | null;
+  /**
+   * Factor id -> level.
+   */
+  groups: Record<string, string>;
 }
