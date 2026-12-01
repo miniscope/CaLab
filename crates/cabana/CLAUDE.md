@@ -6,27 +6,31 @@ WASM for `apps/cabana`. Repo-wide rules (comment policy, PRs) are in `/CLAUDE.md
 
 ## Layout (`src/`)
 
-| Module       | Role                                                                                                                                            |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rng`        | `StreamKind` and `stream(seed, analysis, kind)` over `calab_numerics::rng`; `RNG_VERSION`                                                       |
-| `nullplan`   | null plans (integer arrays): `circular` shifts, `plan_hash`                                                                                     |
-| `stats`      | `pvalue` (null counts to p-values), `correction` (Bonferroni, BH, min-p)                                                                        |
-| `params`     | `CabanaParams` and its JSON Schema (`schema/cabana-params.schema.json`)                                                                         |
-| `preprocess` | behaviour onto the neural frame clock: clock, resample, gaps, smoothing, speed, arena, grid, masks; `detmath` (`exp`, `sin`/`cos` without libm) |
-| `kernels`    | arena `grid` and frame labels, shifted binned `sums`, `ratemap`, `smooth`, `label`, `folds`                                                     |
-| `shuffle`    | the streaming shift-null engine (`ShiftStatistic`, plan and cell slices, min-p)                                                                 |
-| `metrics`    | spatial information, map correlation, place `fields`                                                                                            |
-| `place`      | the place-cell analysis (`analyze`, `PlaceStatistic`, cross-validated smoothing)                                                                |
-| `simulate`   | planted-tuning simulator (trajectory, place cells, Markov-burst or Poisson firing)                                                              |
+| Module            | Role                                                                                                                                            |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rng`             | `StreamKind` and `stream(seed, analysis, kind)` over `calab_numerics::rng`; `RNG_VERSION`                                                       |
+| `nullplan`        | null plans (integer arrays): `circular` shifts, `plan_hash`                                                                                     |
+| `stats`           | `pvalue` (null counts to p-values), `correction` (Bonferroni, BH, min-p), `wilcoxon` (exact signed-rank)                                        |
+| `params`          | `CabanaParams` and its JSON Schema (`schema/cabana-params.schema.json`)                                                                         |
+| `preprocess`      | behaviour onto the neural frame clock: clock, resample, gaps, smoothing, speed, arena, grid, masks; `detmath` (`exp`, `sin`/`cos` without libm) |
+| `kernels`         | arena `grid` and frame labels, shifted binned `sums`, `ratemap`, `smooth`, `label`, `folds`                                                     |
+| `shuffle`         | the streaming shift-null engine (`ShiftStatistic`, plan and cell slices, min-p)                                                                 |
+| `metrics`         | spatial information, map correlation, place `fields`                                                                                            |
+| `place`           | the place-cell analysis (`analyze`, `PlaceStatistic`, cross-validated smoothing)                                                                |
+| `peth`            | the PETH analysis (`analyze`, `PethStatistic`, event alignment and selection, `PETH_ANALYSIS_ID`)                                               |
+| `simulate`        | planted-tuning simulator (trajectory, place cells, Markov-burst or Poisson firing)                                                              |
+| `simulate_events` | planted event-response simulator (random or periodic events, excited and inhibited cells, coupled drift)                                        |
 
-Examples: `params_schema`, `parity_fixture`, `preprocess_fixture`, `cabana_eval` (calibration and power, read by
-`tools/cabana-eval`; results notes in `tools/cabana-eval/results/`).
+Examples: `params_schema`, `parity_fixture`, `preprocess_fixture`, `peth_fixture`, `cabana_eval` and `peth_eval`
+(calibration and power, read by `tools/cabana-eval`; results notes in `tools/cabana-eval/results/`).
 
 Bindings: `js.rs` and `js_preprocess.rs` (WASM, `jsbindings`, default) and `py_api.rs` (`pybindings`: numpy in and out, the same calls as the WASM surface;
 `crates/pyext` builds it into the `calab` wheel as `calab._native._cabana`, read by `python/src/calab/cabana.py`). Tests: unit tests beside the code, `tests/parity.rs` and
 `tests/wasm-parity.mjs` for the native-vs-WASM harness (preprocessing has its own case set:
 `tests/fixtures/preprocess.json`, `tests/preprocess_parity.rs`, `tests/wasm-preprocess-parity.mjs`;
-`cargo run --example preprocess_fixture` rewrites its outputs).
+`cargo run --example preprocess_fixture` rewrites its outputs; the PETH has `tests/fixtures/peth.json`,
+`tests/peth_parity.rs`, `tests/wasm-peth-parity.mjs` and `python/tests/test_cabana_peth.py`, rewritten by
+`cargo run --example peth_fixture`). The PETH bindings are `js_peth.rs` and `py_peth.rs`.
 
 ## Features and CI
 
@@ -81,4 +85,14 @@ Use these terms in code, UI text and docs.
 - **Spatial information**: Skaggs information, bits per unit of activity ("bits per event").
 - **Stability**: the correlation of the rate maps of two halves of the session (interleaved blocks or first vs second half).
 - **Place field**: a connected set of bins at or above a fraction of the map's peak.
-- **Gain** (simulator): a place cell's peak rate increase at its field centre, as a multiple of its base rate.
+- **Gain** (simulator): a place cell's peak rate increase at its field centre, as a multiple of its base rate;
+  for an event-responsive cell, its rate change during the response (negative: inhibited).
+- **Event**: an instant on the neural clock (a marker, a TTL, an epoch onset or offset) placed on its
+  nearest neural frame. An **event set** is one PETH analysis; its cells form the correction family.
+- **Event window**: `[−pre_s, post_s)` around an event; it decides the edge and overlap rules.
+  **Baseline** and **response windows** lie inside it.
+- **Per-event difference**: response-window mean minus baseline-window mean of one event.
+  **Response**: their mean (activity units); the tested statistic is the response over its standard error
+  across events (studentised).
+- **Curve** (PETH): per bin, the mean over events of the bin's mean minus the event's baseline mean.
+  **Latency**: when the curve first leaves the simultaneous null band, held for `latency_hold_s`.

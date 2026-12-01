@@ -56,3 +56,5 @@ mod js_util;
 
 #[cfg(feature = "pybindings")]
 pub mod py_api;
+#[cfg(feature = "pybindings")]
+mod py_peth;

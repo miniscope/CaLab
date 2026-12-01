@@ -1,4 +1,4 @@
-"""CaBaNA from Python: place cells through the Rust core, headless.
+"""CaBaNA from Python: place cells and peri-event responses through the Rust core, headless.
 
 The analysis is ``crates/cabana`` (``calab._native._cabana``), the same code the browser app
 runs; this module reads a session's inputs from a project, calls it and writes the results.
@@ -127,6 +127,151 @@ def place_cells(
         stability_p_adj=r.stability_p_adj,
         is_place=r.is_place,
         n_fields=r.n_fields,
+    )
+
+
+#: The analysis id that keys the PETH null plan (``crates/cabana`` ``PETH_ANALYSIS_ID``),
+#: shared by the browser app and Python so both give the same p-values.
+PETH_ANALYSIS_ID: int = int(_cabana.peth_analysis_id())
+
+_EDGES = {"onset": 0, "offset": 1}
+
+
+@dataclass
+class PethResult:
+    """The PETH results of one event set (``crates/cabana`` ``peth::analyze``).
+
+    Per-cell arrays have one entry per cell in the row order of the activity; curve arrays are
+    (cells, bins); ``trial_diffs`` is (cells, events). Times are seconds relative to the event.
+    """
+
+    fs_hz: float
+    #: Start time of each curve bin relative to the event, s.
+    bin_times_s: F64
+    #: Events given, and those dropped: outside the recording, window past an edge of the
+    #: session, window overlapping the previous kept event's.
+    n_events_given: int
+    n_outside: int
+    n_edge: int
+    n_overlap: int
+    #: Neural frames of the analysed events.
+    event_frames: NDArray[np.uint32]
+    #: False when fewer than ``peth.min_events`` events were kept (every value is then NaN).
+    enough_events: bool
+    min_shift_frames: int
+    n_shuffles: int
+    plan_hash: int
+    #: Mean over events of (response-window mean − baseline-window mean), activity units.
+    response: F64
+    #: The tested statistic: ``response`` over its standard error across events.
+    response_t: F64
+    response_p: F64
+    response_p_adj: F64
+    #: 1 where the corrected p-value is below ``inference.alpha``.
+    responsive: NDArray[np.uint8]
+    response_null_mean: F64
+    response_null_sd: F64
+    trial_diffs: F64
+    #: The baseline-subtracted curve, its standard error over events, the null curve's mean and
+    #: its pointwise ``alpha / 2`` and ``1 − alpha / 2`` quantiles.
+    curve: F64
+    curve_sem: F64
+    null_mean: F64
+    band_lo: F64
+    band_hi: F64
+    #: The simultaneous band is ``± sim_threshold · curve_sem``.
+    sim_threshold: F64
+    #: First time at or after the event the curve leaves the simultaneous band for the hold
+    #: time (NaN: never), and the sign of that excursion.
+    latency_s: F64
+    latency_sign: NDArray[np.int8]
+
+
+def epoch_events(
+    starts_s: Any, stops_s: Any, edge: str = "onset", min_epoch_s: float = 0.0
+) -> tuple[F64, int]:
+    """Event times of epochs ``[start, stop)`` (s): their onsets or offsets.
+
+    Returns the times and the number of epochs shorter than ``min_epoch_s`` (which give none).
+    """
+    t, n = _cabana.peth_epoch_events(
+        _f64(starts_s), _f64(stops_s), _EDGES[edge], float(min_epoch_s)
+    )
+    return t, int(n)
+
+
+def label_events(
+    on: Any, neural_t: Any, edge: str = "onset", min_epoch_s: float = 0.0
+) -> tuple[F64, int]:
+    """Event times of the runs of a per-neural-frame label (1 = on): onsets or offsets.
+
+    A run already on at the first frame has no onset, one still on at the last frame no offset.
+    Returns the times and the number of runs shorter than ``min_epoch_s``.
+    """
+    t, n = _cabana.peth_label_events(
+        np.ascontiguousarray(on, dtype=np.uint8).ravel(),
+        _f64(neural_t),
+        _EDGES[edge],
+        float(min_epoch_s),
+    )
+    return t, int(n)
+
+
+def camera_to_neural(times_s: Any, params: dict[str, Any] | None = None) -> F64:
+    """Behaviour-camera times (s) on the neural clock, through ``preprocess.clock``."""
+    out: F64 = _cabana.camera_to_neural(_f64(times_s), json.dumps(params or {}))
+    return out
+
+
+def peth(
+    activity: Any,
+    neural_t: Any,
+    events_s: Any,
+    params: dict[str, Any] | None = None,
+    analysis: int = PETH_ANALYSIS_ID,
+) -> PethResult:
+    """The PETH analysis of one event set (``crates/cabana`` ``peth::analyze``).
+
+    ``activity`` is (cells, frames); ``neural_t`` the neural frame times (s); ``events_s`` the
+    event times on the neural clock (markers, or :func:`epoch_events`, :func:`label_events`;
+    camera-clock times go through :func:`camera_to_neural` first). Parameters are the
+    ``peth``, ``null`` and ``inference`` blocks of ``CabanaParams``.
+    """
+    a = np.atleast_2d(np.asarray(activity))
+    n_cells = a.shape[0]
+    r = _cabana.peth(
+        _f64(a), n_cells, _f64(neural_t), _f64(events_s), json.dumps(params or {}), int(analysis)
+    )
+    nb = int(r.n_bins)
+    n_ev = len(r.event_frames)
+    return PethResult(
+        fs_hz=r.fs_hz,
+        bin_times_s=r.bin_times_s,
+        n_events_given=r.n_events_given,
+        n_outside=r.n_outside,
+        n_edge=r.n_edge,
+        n_overlap=r.n_overlap,
+        event_frames=r.event_frames,
+        enough_events=bool(r.enough_events),
+        min_shift_frames=r.min_shift_frames,
+        n_shuffles=r.n_shuffles,
+        plan_hash=r.plan_hash,
+        response=r.response,
+        response_t=r.response_t,
+        response_p=r.response_p,
+        response_p_adj=r.response_p_adj,
+        responsive=r.responsive,
+        response_null_mean=r.response_null_mean,
+        response_null_sd=r.response_null_sd,
+        trial_diffs=r.trial_diffs.reshape(n_cells, n_ev),
+        curve=r.curve.reshape(n_cells, nb),
+        curve_sem=r.curve_sem.reshape(n_cells, nb),
+        null_mean=r.null_mean.reshape(n_cells, nb),
+        band_lo=r.band_lo.reshape(n_cells, nb),
+        band_hi=r.band_hi.reshape(n_cells, nb),
+        sim_threshold=r.sim_threshold,
+        latency_s=r.latency_s,
+        latency_sign=r.latency_sign,
     )
 
 

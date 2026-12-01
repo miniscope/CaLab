@@ -13,6 +13,12 @@ report. Modelled on `tools/cala-eval`.
   interval over seeds (cells of one session share the trajectory and the shifts, so they are not
   independent samples). Standard library only.
 - `test_summarize.py`: `python3 -m unittest discover tools/cabana-eval`.
+- PETH: `crates/cabana/examples/peth_eval.rs` (event sessions from `crates/cabana/src/simulate_events.rs`,
+  one row per cell, seed and variant), `run_peth.sh OUTDIR` (the runs behind
+  `results/2026-12-01-peth.md`), `summarize_peth.py RUN.tsv ...` (false-positive rates of the response
+  test, the BH call, the Wilcoxon test and the latency on unresponsive cells; power, sign and latency
+  error per planted gain; paired differences against `default`). It imports the interval helpers of
+  `summarize.py`.
 
 Results notes go in `results/`, one per question, named by date, stating the primary metric before
 the numbers.
