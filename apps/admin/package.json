@@ -21,7 +21,7 @@
     "@calab/community-ui": "*",
     "@calab/io": "*",
     "@calab/ui": "*",
-    "solid-js": "^1.9.18"
+    "solid-js": "^2.0.4"
   },
   "devDependencies": {
     "@calab/vite-config": "*"
