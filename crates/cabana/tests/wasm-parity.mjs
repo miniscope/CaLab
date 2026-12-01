@@ -74,3 +74,81 @@ test('p-values', () => {
 test('an inadmissible plan is an error, not a trap', () => {
   assert.throws(() => cabana.circularShiftPlan(0n, 0, 10, 6, 4), /no circular shift/);
 });
+
+/** FNV-1a (64 bit) over the bytes of a Float64Array (little-endian bits). */
+const f64Hash = (arr) => {
+  let h = 0xcbf29ce484222325n;
+  for (const b of new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength)) {
+    h ^= BigInt(b);
+    h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return h.toString();
+};
+
+/** True when two hex bit patterns are the same value (any NaN equals any NaN). */
+const sameBits = (got, want) => (isNanBits(want) ? isNanBits(got) : got === want);
+
+test('simulated sessions and place-cell results', () => {
+  for (const c of fixture.place) {
+    const s = cabana.simulatePlaceSession(
+      BigInt(c.seed),
+      c.fs_hz,
+      c.duration_s,
+      new Uint32Array(c.group_sizes),
+      new Float64Array(c.group_gains),
+      c.regime,
+      c.activity,
+    );
+    const activity = s.activity;
+    const [x, y, speed] = [s.xCm, s.yCm, s.speedCmS];
+    assert.deepEqual([activity, x, y, speed].map(f64Hash), c.sim_hash, `case ${c.seed}`);
+    const r = cabana.placeCells(
+      activity,
+      s.nCells,
+      s.fsHz,
+      x,
+      y,
+      s.moving,
+      s.arena,
+      c.params,
+      c.analysis,
+    );
+    assert.equal(bitsOf(r.sigmaCm), c.sigma_cm[0]);
+    assert.equal(r.planHash.toString(), c.plan_hash);
+    assert.equal(r.minShiftFrames, c.min_shift_frames);
+    for (const [key, got] of [
+      ['information', r.information],
+      ['information_p', r.informationP],
+      ['information_p_adj', r.informationPAdj],
+      ['stability', r.stability],
+      ['stability_p', r.stabilityP],
+      ['stability_p_adj', r.stabilityPAdj],
+    ]) {
+      const g = Array.from(got, bitsOf);
+      assert.equal(g.length, c[key].length, key);
+      g.forEach((b, i) => assert.ok(sameBits(b, c[key][i]), `case ${c.seed} ${key}[${i}]`));
+    }
+    assert.deepEqual(Array.from(r.isPlace), c.is_place);
+    assert.deepEqual(Array.from(r.nFields), c.n_fields);
+    r.free();
+    s.free();
+  }
+});
+
+test('a bad place-cell input is an error, not a trap', () => {
+  assert.throws(
+    () =>
+      cabana.placeCells(
+        new Float64Array(3),
+        1,
+        10,
+        new Float64Array(2),
+        new Float64Array(2),
+        new Float64Array(2),
+        new Float64Array([0, 1, 0, 1]),
+        '{}',
+        1,
+      ),
+    /placeCells/,
+  );
+});

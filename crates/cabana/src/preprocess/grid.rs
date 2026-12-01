@@ -29,11 +29,13 @@ pub struct GridBins {
 /// Bins per axis: `ceil(length / bin)`, at least one, so the whole extent is
 /// covered. A relative tolerance of `1e-9` keeps `30 / 0.1` from gaining a
 /// bin through rounding.
-fn count(length: f64, bin: f64) -> u32 {
+pub(crate) fn bin_count(length: f64, bin: f64) -> u32 {
     ((length / bin * (1.0 - 1e-9)).ceil() as u32).max(1)
 }
 
-fn index(v: f64, lo: f64, hi: f64, bin: f64, n: u32) -> Option<u32> {
+/// The bin along one axis of `v` in `[lo, hi]` with bins of `bin` (`n` of
+/// them): `None` outside the range, the last bin on the far edge.
+pub(crate) fn axis_bin(v: f64, lo: f64, hi: f64, bin: f64, n: u32) -> Option<u32> {
     if !(v >= lo && v <= hi) {
         return None;
     }
@@ -66,14 +68,14 @@ pub fn bin_grid(
             "the arena extent must have a positive width and height".into(),
         ));
     }
-    let (nx, ny) = (count(w, bin_cm), count(h, bin_cm));
+    let (nx, ny) = (bin_count(w, bin_cm), bin_count(h, bin_cm));
     let bins = x
         .iter()
         .zip(y)
         .map(|(&px, &py)| {
             match (
-                index(px, extent.x0, extent.x1, bin_cm, nx),
-                index(py, extent.y0, extent.y1, bin_cm, ny),
+                axis_bin(px, extent.x0, extent.x1, bin_cm, nx),
+                axis_bin(py, extent.y0, extent.y1, bin_cm, ny),
             ) {
                 (Some(ix), Some(iy)) => (iy * nx + ix) as i32,
                 _ => NO_BIN,
