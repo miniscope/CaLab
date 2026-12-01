@@ -6,55 +6,27 @@
  */
 import { CALA_EXPORT_FORMAT, openCalaExport, qcPassRows, type CalaTraceKind } from '@calab/io';
 import {
-  PROJECT_DIR,
-  PROJECT_FILE,
-  INDEX_FILE,
   currentResult,
-  existingDir,
-  fileAt,
-  fileInEntries,
-  findRunFiles,
   idSpaceOf,
-  interruptedRun,
-  projectFilesFromEntries,
-  readIndexFile,
-  readProjectFile,
-  readProjectFiles,
-  rebuildIndex,
-  runIsGoing,
+  projectFile,
   staleLinks,
   streamRef,
-  type IndexFile,
-  type IndexStream,
-  type PickedFile,
-  type ProjectFile,
-  type ReadDirLike,
+  type OpenedProject,
   type StreamResult,
 } from '@calab/project';
 import { CADECON_APP } from './cadecon-params.ts';
 
+/** The open-project readers, shared by every app (`@calab/project`). */
+export {
+  openProject,
+  projectDirOf,
+  projectFile,
+  type OpenedProject,
+  type ProjectFolder,
+} from '@calab/project';
+
 /** The app id of cala's entries in project files. */
 export const CALA_APP = 'cala';
-
-/** An animal folder (the folder holding `calab-project/`) as it was opened. */
-export interface ProjectFolder {
-  /** The animal folder's name. */
-  rootName: string;
-  /** Its handle (File System Access API); null when it was picked through a file input. */
-  handle: ReadDirLike | null;
-  /** The files of a folder picked through a file input (`relPath` starts with `rootName`). */
-  entries: readonly PickedFile[];
-}
-
-/** A project as CaDecon reads it. */
-export interface OpenedProject {
-  folder: ProjectFolder;
-  project: ProjectFile;
-  /** Rebuilt from the run files (a run file still going reads as interrupted); streams from `calab-index.json` when it reads, else the project file. */
-  index: IndexFile;
-  /** Files that were not read, each with the reason. */
-  notes: string[];
-}
 
 /** One stream of the project, as CaDecon lists it. */
 export interface StreamRow {
@@ -105,65 +77,6 @@ export interface StreamTraces {
   traces: Float32Array;
 }
 
-/** `<animal>/calab-project` through the handle, or null when it is not there. */
-export async function projectDirOf(folder: ProjectFolder): Promise<ReadDirLike | null> {
-  return folder.handle ? existingDir(folder.handle, PROJECT_DIR) : null;
-}
-
-/** The streams of a project file as index entries (what is known without scanning videos). */
-function projectStreams(project: ProjectFile): IndexStream[] {
-  return project.sessions.flatMap((s) =>
-    s.streams.map((x) => ({
-      ref: streamRef(s.id, x.id),
-      role: x.role,
-      start: s.start,
-      frames: x.frames,
-      fps: null,
-      width: null,
-      height: null,
-      bit_depth: null,
-      missing: false,
-      previous_refs: x.previous_ids,
-    })),
-  );
-}
-
-/**
- * Open the project of an animal folder. Throws when the folder holds no readable
- * `calab-project/calab-project.json` (it is never made here: cala makes projects).
- */
-export async function openProject(folder: ProjectFolder, now: Date): Promise<OpenedProject> {
-  let files;
-  if (folder.handle) {
-    const dir = await projectDirOf(folder);
-    files = dir ? await readProjectFiles(dir) : [];
-  } else files = await projectFilesFromEntries(folder.entries, folder.rootName);
-  const pf = files.find((f) => f.path === PROJECT_FILE);
-  if (!pf)
-    throw new Error(
-      `${folder.rootName} holds no ${PROJECT_DIR}/${PROJECT_FILE}. Open the animal folder that cala made a project of.`,
-    );
-  const read = readProjectFile(pf.text);
-  if (!read.ok) throw new Error(`${PROJECT_FILE} could not be read: ${read.error}`);
-  const found = findRunFiles(files);
-  const notes = found.refused.map((f) => `${f.path}: ${f.error}`);
-  const idx = files.find((f) => f.path === INDEX_FILE);
-  const cached = idx ? readIndexFile(idx.text) : null;
-  const streams = cached?.ok ? cached.value.streams : projectStreams(read.value);
-  return {
-    folder,
-    project: read.value,
-    // No page runs a run file that still says `planned` or `running` at an open: it was interrupted
-    // (in memory only; this module never writes).
-    index: rebuildIndex(
-      found.runs.map((f) => (runIsGoing(f.run) ? { ...f, run: interruptedRun(f.run, now) } : f)),
-      streams,
-      now,
-    ),
-    notes,
-  };
-}
-
 /** Whether CaDecon run `run`'s traces link for stream `ref` points at a cala result no longer current. */
 export function isStale(
   p: Pick<OpenedProject, 'index' | 'project'>,
@@ -192,14 +105,6 @@ export function streamRows(p: Pick<OpenedProject, 'index' | 'project'>): StreamR
       };
     }),
   );
-}
-
-/** A file below the project folder by its path relative to it (an index result's `path`). */
-export async function projectFile(folder: ProjectFolder, path: string): Promise<File> {
-  if (!folder.handle) return fileInEntries(folder.entries, folder.rootName, path);
-  const dir = await projectDirOf(folder);
-  if (!dir) throw new Error(`The ${PROJECT_DIR} folder is gone.`);
-  return fileAt(dir, path);
 }
 
 /**

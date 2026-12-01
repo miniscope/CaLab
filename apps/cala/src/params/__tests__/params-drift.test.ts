@@ -13,7 +13,9 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '../../../../..')
 describe('cala params drift', () => {
   it('the checked-in .d.ts is what the generator writes from the schema', () => {
     const script = join(repoRoot, 'apps/cala/scripts/gen-params-dts.mjs');
-    const fresh = execFileSync(process.execPath, [script, '--stdout'], { encoding: 'utf8' });
+    const fresh = execFileSync(process.execPath, [script, 'cala', '--stdout'], {
+      encoding: 'utf8',
+    });
     const checkedIn = readFileSync(join(repoRoot, 'apps/cala/src/params/cala-params.d.ts'), 'utf8');
     expect(checkedIn, 'stale: run `npm run gen:params`').toBe(fresh);
   });

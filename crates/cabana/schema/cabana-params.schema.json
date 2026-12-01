@@ -55,6 +55,18 @@
         }
       }
     },
+    "qc": {
+      "$ref": "#/$defs/PositionQc",
+      "title": "Position checks",
+      "description": "What counts as a problem in the tracked position (lost samples, gaps, jumps, speed outliers, dropped camera frames).",
+      "default": {
+        "max_lost_fraction": 0.05,
+        "max_speed_cm_s": 100.0,
+        "jump_speed_cm_s": 300.0,
+        "dropped_frame_factor": 1.5,
+        "event_merge_s": 0.5
+      }
+    },
     "place": {
       "$ref": "#/$defs/Place",
       "title": "Place cells",
@@ -455,6 +467,63 @@
         }
       },
       "description": "The grid of position bins."
+    },
+    "PositionQc": {
+      "type": "object",
+      "properties": {
+        "max_lost_fraction": {
+          "type": "number",
+          "format": "double",
+          "title": "Most lost",
+          "description": "The share of lost samples above which tracking is flagged.",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.05,
+          "x-unit": "ratio",
+          "x-level": "main"
+        },
+        "max_speed_cm_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Fastest plausible speed",
+          "description": "Speed between two tracked samples above this, and up to the jump speed, is a speed outlier: faster than the animal plausibly runs.",
+          "minimum": 0.0,
+          "default": 100.0,
+          "x-unit": "cm/s",
+          "x-level": "main"
+        },
+        "jump_speed_cm_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Jump speed",
+          "description": "Speed between two tracked samples above this is a jump: the tracker moved to another place, not the animal. At least the fastest plausible speed.",
+          "minimum": 0.0,
+          "default": 300.0,
+          "x-unit": "cm/s",
+          "x-level": "main"
+        },
+        "dropped_frame_factor": {
+          "type": "number",
+          "format": "double",
+          "title": "Dropped-frame interval",
+          "description": "An interval between camera frames longer than this many median intervals means camera frames were dropped.",
+          "minimum": 1.0,
+          "default": 1.5,
+          "x-unit": "ratio",
+          "x-level": "advanced"
+        },
+        "event_merge_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Event merge window",
+          "description": "Jumps or outliers closer together than this are one event (a jump out and the jump back).",
+          "minimum": 0.0,
+          "default": 0.5,
+          "x-unit": "s",
+          "x-level": "advanced"
+        }
+      },
+      "description": "What counts as a problem in a tracked position series. The checks read the raw samples, before bridging and smoothing hide them."
     },
     "Place": {
       "type": "object",

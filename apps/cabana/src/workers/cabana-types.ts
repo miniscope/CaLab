@@ -1,0 +1,118 @@
+/**
+ * The messages of the CaBaNA worker: one request type per WASM call, each answered by the reply
+ * with the same `id`. Buffers are copied in and transferred out.
+ */
+
+/** Position units of a behaviour file. */
+export type PositionUnitsName = 'px' | 'cm';
+
+/** Frame rate, counts, bin counts and extent of a preprocessing run (`PreprocessInfo`). */
+export interface PreprocessInfo {
+  fs_hz: number;
+  n_frames: number;
+  smoothing_window_frames: number;
+  speed_window_frames: number;
+  n_positioned: number;
+  n_bridged: number;
+  n_moving: number;
+  bins_x: number;
+  bins_y: number;
+  extent_cm: [number, number, number, number];
+}
+
+/** Behaviour on the neural frames, one entry per neural frame in each array. */
+export interface PreprocessedArrays {
+  /** Smoothed position, cm; NaN where untracked. */
+  xCm: Float64Array;
+  yCm: Float64Array;
+  /** Speed, cm/s; NaN where its window lacks a position. */
+  speedCmS: Float64Array;
+  /** Grid bin (`iy * binsX + ix`), -1 outside the arena. */
+  bin: Int32Array;
+  /** 1 where tracked and inside the arena. */
+  tracked: Uint8Array;
+  /** 1 where the speed is within the speed bounds. */
+  moving: Uint8Array;
+  info: PreprocessInfo;
+}
+
+/** The result of one check status in the report (`Status` in `crates/cabana/src/qc`). */
+export type QcStatus = 'ok' | 'flagged' | 'not_measured';
+
+/** The counts of the position checks (`PositionQcReport`). */
+export interface PositionQcReport {
+  n_samples: number;
+  duration_s: number;
+  fps_hz: number;
+  n_lost: number;
+  lost_fraction: number;
+  lost_status: QcStatus;
+  n_bridged_runs: number;
+  n_bridged_samples: number;
+  n_gaps: number;
+  n_gap_samples: number;
+  longest_gap_s: number;
+  gap_status: QcStatus;
+  n_dropped: number;
+  dropped_status: QcStatus;
+  speed_measured: boolean;
+  n_jumps: number;
+  jump_status: QcStatus;
+  n_fast: number;
+  fast_status: QcStatus;
+}
+
+/** What a check found (`EventKind`). */
+export type QcEventKind = 'lost' | 'gap' | 'dropped' | 'jump' | 'fast';
+
+/** One problem in the tracked position (`QcEvent`). */
+export interface QcEvent {
+  kind: QcEventKind;
+  start_s: number;
+  stop_s: number;
+  first_sample: number;
+  last_sample: number;
+  value: number;
+}
+
+/** Flag bits of a position sample in `PositionQcResult.flags` (`FLAG_*` in `crates/cabana/src/qc`). */
+export const QC_FLAG = { lost: 1, gap: 2, jump: 4, fast: 8, dropped: 16 } as const;
+
+/** The position checks of one series. */
+export interface PositionQcResult {
+  report: PositionQcReport;
+  events: QcEvent[];
+  /** One byte per position sample: the `QC_FLAG` bits. */
+  flags: Uint8Array;
+}
+
+/** A series on the camera's clock, as the WASM calls take it (NaN is a lost sample). */
+export interface PositionSeries {
+  cameraT: Float64Array;
+  x: Float64Array;
+  y: Float64Array;
+  units: PositionUnitsName;
+}
+
+/** The calls the worker answers. `params` is a (partial) params object as JSON text. */
+export type CabanaRequest =
+  | { type: 'preprocess'; neuralT: Float64Array; series: PositionSeries; params: string }
+  | { type: 'qc'; series: PositionSeries; params: string }
+  | { type: 'toNeural'; cameraT: Float64Array; params: string }
+  | { type: 'version' };
+
+/** A request with its correlation id. */
+export type CabanaMessage = CabanaRequest & { id: number };
+
+/** What each request type returns. */
+export interface CabanaReplies {
+  preprocess: PreprocessedArrays;
+  qc: PositionQcResult;
+  toNeural: Float64Array;
+  version: string;
+}
+
+/** The worker's answer: a result, or the error text. */
+export type CabanaReply =
+  | { id: number; ok: true; result: CabanaReplies[CabanaRequest['type']] }
+  | { id: number; ok: false; error: string };

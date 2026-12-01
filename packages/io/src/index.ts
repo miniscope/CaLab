@@ -83,3 +83,4 @@ export type {
 } from './calaraw.ts';
 
 export * from './behavior/index.ts';
+export * from './download.ts';
