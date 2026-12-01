@@ -141,8 +141,8 @@ export function RunRail(props: RunRailProps): JSX.Element {
     });
 
   /**
-   * The running stage's last reported rate, fps: a stage's rate reads 0 between some readings,
-   * and the figure holds the last one until the stage changes rather than fall back to a dash.
+   * The running stage's last rate above 0, fps: the figure shows it until the stage changes or
+   * pauses, so a reading of 0 within a running stage is not drawn as "not measured".
    */
   let lastRate: { stage: StepKey; fps: number } | null = null;
   const read = (): Snapshot => {
@@ -167,7 +167,7 @@ export function RunRail(props: RunRailProps): JSX.Element {
     const hold = s().visitHold();
     const lag = c().metrics().lag.at(-1);
     const now = achieved ?? cur?.fps ?? null;
-    if (!cur) lastRate = null;
+    if (!cur || cur.state === 'paused') lastRate = null;
     else if (now !== null && now > 0) lastRate = { stage: cur.key, fps: now };
     else if (lastRate?.stage !== cur.key) lastRate = null;
     const fps = now !== null && now > 0 ? now : (lastRate?.fps ?? null);
