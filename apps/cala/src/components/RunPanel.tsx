@@ -58,11 +58,6 @@ export interface RunPanelProps {
   factorRun?: boolean;
   /** False while its tab is hidden: the plots stop drawing (the panel stays mounted for its state). Default true. */
   visible?: boolean;
-  /**
-   * Stop a look-back run's settling. The Run tab draws no stop button (the rail's
-   * `strip-settle-stop` is the one); the prop is accepted so `App.tsx`'s call needs no change.
-   */
-  onStopSettling?: () => void;
 }
 
 /**
@@ -230,7 +225,7 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
     s().visitMode() === 'on' && visitHoldText(s().visitHold(), s().paceTarget()) !== null;
 
   return (
-    <SidePanel id="run" title="Run" class="cala-run">
+    <SidePanel id="run" title="Run" class="cala-run cala-run--tab">
       {/* ---- Problems first: the rail shows one line, the full card is here ---- */}
       <Show when={c().status()?.reservoirWarning}>
         {(w) => (
@@ -362,7 +357,8 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
                 {DISCOVER_ONLY_NOTE}
               </p>
             </Show>
-            <Show when={!props.live && auto()}>
+            {/* Only beside an Extract button that can be pressed. */}
+            <Show when={!props.live && auto() && p().blockedReason() === null}>
               <Show
                 when={showNextStepHint({
                   live: props.live === true,

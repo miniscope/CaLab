@@ -379,6 +379,11 @@
   .cala-fov__hud {
     bottom: calc(2 * var(--space-sm) + 26px);
   }
+
+  /* The scale bar then sits a row higher, clear of the readout. */
+  .cala-fov__scale {
+    bottom: calc(3 * var(--space-sm) + 52px);
+  }
 }
 
 .cala-fov__minimap {
@@ -1197,6 +1202,11 @@
 
 .cala-run__summary[open] .cala-run__summary-name::before {
   content: '▾ ';
+}
+
+/* Opened, the rows below list each value with its source: its chip would say it twice. */
+.cala-run__summary[open] .cala-run__summary-param {
+  display: none;
 }
 
 .cala-run__summary-body {

@@ -56,11 +56,12 @@ What is here:
   preprocessed, motion-corrected, background-removed or the model residual)
   with zoom, pan, a minimap and the cell overlay (contours or full-extent
   footprints, `lib/cell-overlay.ts`; zoom math in `lib/fov-layout.ts` and
-  `lib/fov-view.ts`). The right-hand column (`SidePanel.tsx`): `RunPanel.tsx`
-  (pass progress and convergence metrics on one time axis, run controls,
-  export), `CellsPanel.tsx` (the selected cell) and `DetailsTabs.tsx` (the
-  detail tabs, including the live motion and flicker traces, `MotionTrace.tsx`
-  and `FlickerTrace.tsx`).
+  `lib/fov-view.ts`). The right-hand column: the run rail (`RunRail.tsx`: stage track,
+  status line with the run's buttons or the Export menu, the alert line, Cells and Speed,
+  and `MachineRow.tsx`: CPU threads, Memory, the GPU and its jobs), then the tabs
+  (`SideTabs.tsx`): Run (`RunPanel.tsx`, with `Steps.tsx` and `TimeStrip.tsx`), Cell,
+  QC, History, Compute (`Compute.tsx`), Settings (`SettingsTab.tsx`) and More
+  (Correlation, Flat field, Raw file). The user guide's "The screen" says what each shows.
 - `src/__tests__/`: frame source tests on synthetic AVIs (`synth-avi.ts`), and
   the app test with a fake frame client. The browser path is in
   `e2e/cala.spec.ts`.
@@ -385,9 +386,10 @@ iterations.
   `TraceEngine` on the library the fast worker forwarded; one `traces` message
   per window goes to the main thread, where the first one replaces the live
   trace history (`CellStore.onBackfill`).
-- `src/lib/compress-store.ts`: the status bar readout (windows, mean rank,
-  ms per frame, MB of factors, windows waiting, the back-fill) and the
-  once-per-run back-fill request.
+- `src/lib/compress-store.ts`: the compressor's status and back-fill for the Compute
+  tab's Compress row (`compressRow` in `src/lib/compute-summary.ts`: windows, workers,
+  fps, windows waiting, MB of factors; mean rank, ms per frame and the back-fill in its
+  tooltip) and the once-per-run back-fill request.
 - `scripts/compress-bench.mjs`: local timing of the WASM compressor on a
   window dumped by `discover_eval --compress-dump`.
 
@@ -408,8 +410,7 @@ settle pool`); from its last frame on, when the pipeline's stage workers
 are idle, `cores - 3 - visit workers - settle pool`; at most 4 each. On 10
 cores that is 1 and 3, on 8 cores 1 and 2, on 16 cores 4 and 4. A live
 stream keeps one worker while it streams. `?debug&cpool=D,E` sets both
-(measurement). The readout shows the workers and their pace once there is
-more than one.
+(measurement). The Compute tab's Compress row shows the workers and their pace.
 
 Window files waiting for compression are capped at 8 GB, or half of what
 the origin may still store (`navigator.storage.estimate()`), whichever is
@@ -485,7 +486,7 @@ compressor beyond the last window:
 - Extract reads the factors when they are `ready` (every frame covered) as
   it starts, in the compress worker as for a stream; otherwise it replays
   the file. It never waits.
-- The Run panel and the export say which source each stage read and why
+- The Run tab and the export say which source each stage read and why
   (`settle_source`, `settle_source_reason`, `source`, `source_reason`,
   a note in `meta_json.notes`; format version 7). Without the switch
   nothing changes.
@@ -515,8 +516,10 @@ run's metrics). It needs `?compress` and is off without it.
   review takes seconds to minutes, which is why it has a worker to itself;
   one core is left free for it when the visit workers are counted.
 - `src/lib/review-store.ts`: passes the candidates to the slow worker
-  (`SlowClient.addReviewed`) and makes the Run panel's readout (reviews,
-  candidates, cells added, seconds of the last review).
+  (`SlowClient.addReviewed`) and counts the cells added; the Compute tab's
+  History review row (`reviewRow` in `src/lib/compute-summary.ts`) shows how often,
+  the reviews and cells added, with the candidates and the last review's time in its
+  tooltip.
 - `src/lib/slow-runner.ts`: adds the candidates (`SlowLoop.addReviewed`, on
   probation like any add) once no tile visit is out.
 
@@ -531,17 +534,18 @@ windows. Back-filled traces match the live ones closely for
 cells that pass QC; for low-SNR cells they differ, because the factors drop
 most of the noise such a live trace consists of.
 
-## The Compute block: cores, GPU and worker busy time
+## The machine: CPU, GPU and worker busy time
 
-The Run tab's Compute block puts the machine against what cala runs on it
-(`src/components/Compute.tsx`, `src/components/WorkDisplay.tsx`):
+The rail's machine block (`src/components/MachineRow.tsx`) and the Compute tab
+(`src/components/Compute.tsx`, `src/components/WorkDisplay.tsx`) put the machine
+against what cala runs on it:
 
-- `src/lib/compute-summary.ts`: the **Your computer** line (a block per CPU
-  thread from `navigator.hardwareConcurrency`, and the GPU adapter's vendor and
-  architecture from `GPUAdapter.info`, primed once in `primeRunRecordContext`),
-  the **On the GPU** line (motion when `motionBackend` is `webgpu`, the window
-  compressor when the compress status's `backend` is `gpu`) and the worker
-  squares' heading (`11 on your 10 CPU threads`).
+- `src/lib/compute-summary.ts`: the rail's GPU line (the adapter's vendor and
+  architecture from `GPUAdapter.info`, primed once in `primeRunRecordContext`; a chip for
+  motion when `motionBackend` is `webgpu`, and for the window compressor when the compress
+  status's `backend` is `gpu`), the worker squares' heading (`11 on your 10 CPU
+threads`, the CPU threads from `navigator.hardwareConcurrency`) and the Background
+  jobs rows. The rail's CPU squares (one per thread) fill with cala's busy workers.
 - Busy time: the slow, visit and look-back workers report through the slow
   worker's accounting (`SlowStatus.accounting`, `lib/work-meter.ts`), the frame
   loop's stages per batch (`StageBusyMeter`). The compress pool (tile compute
@@ -552,7 +556,7 @@ The Run tab's Compute block puts the machine against what cala runs on it
   them into `WorkRates.side` at each work reading, counting an open span (a
   helper holding a tile, a review running) as busy until the next snapshot.
 - `squareWork` adds those rows (kinds **Compress** and **Review**) for the
-  worker squares and the Workers busy figures; `workByKind`, the History and the
+  worker squares and the rail's CPU figure; `workByKind`, the History and the
   time strip keep Discover's kinds only.
 
 A browser exposes neither whole-machine CPU load nor GPU utilisation: every

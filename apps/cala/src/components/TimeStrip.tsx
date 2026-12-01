@@ -422,7 +422,9 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
       data-testid="time-strip"
     >
       <div class="cala-tstrip__head">
-        <h3 class="cala-tstrip__title">{props.live ? 'Over the stream' : 'Over the recording'}</h3>
+        <h3 class="cala-tstrip__title cala-run__heading">
+          {props.live ? 'Over the stream' : 'Over the recording'}
+        </h3>
         <Show
           when={inspectedText()}
           fallback={<span class="cala-tstrip__aside">click a plot to inspect a time</span>}

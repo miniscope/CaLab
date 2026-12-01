@@ -157,7 +157,7 @@ one came meanwhile.
 - One replay runs at a time: no Discover restart while Extract runs.
 - **Look-back and the Final settle** are on by default for recordings (the
   "Look-back refinement" checkbox and the "Final settle" level, Thorough, in
-  the Run panel; `?lookback=0` turns look-back off). They need a recording on
+  the Run tab; `?lookback=0` turns look-back off). They need a recording on
   disk (one session, or a Joint run of several).
   Where they cannot run (a live stream) the panel says why, and
   the footprints get no refinement after Discover.
@@ -197,7 +197,7 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   behind as it has workers after Discover's end (one on a machine without
   helpers: the last window only), and waits for those; otherwise it re-reads
   the file as without the switch. Extract reads the factors if they cover every frame
-  when it starts, else it replays the file. It never waits. The Run panel and
+  when it starts, else it replays the file. It never waits. The Run tab and
   the export say which source each stage read and why.
 - **The window settle engine (the default; internal param).** A Final
   settle on factors (a live stream's, or a recording's with `?factors=file`)

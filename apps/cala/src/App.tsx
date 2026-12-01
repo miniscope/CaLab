@@ -1625,7 +1625,6 @@ const App: Component = () => {
               fps={runFps() ?? 0}
               ui={historyUi}
               factorRun={pipeline.factorRun()}
-              onStopSettling={() => slow.stopSettling(cells.session())}
               visible={tab.active() === 'run'}
             />
             <SessionRunStatus />
