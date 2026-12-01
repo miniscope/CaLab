@@ -95,6 +95,19 @@
         "rule": "information_and_stability",
         "field_threshold": 0.5,
         "min_field_area_cm2": 12.5
+      },
+      "auroc": {
+        "each_vs_rest": true,
+        "pairs": [],
+        "overlap": "allow",
+        "min_group_s": 1,
+        "tail": "two_sided",
+        "speed_strata": false,
+        "speed_stratum_cm_s": 2,
+        "speed_confound_ks": 0.1,
+        "time_bin_s": 0,
+        "mixed_bins": "drop_mixed",
+        "label_max_gap_s": 0.5
       }
     },
     "sources": {},
@@ -154,6 +167,19 @@
         "rule": "information_and_stability",
         "field_threshold": 0.5,
         "min_field_area_cm2": 12.5
+      },
+      "auroc": {
+        "each_vs_rest": true,
+        "pairs": [],
+        "overlap": "allow",
+        "min_group_s": 1,
+        "tail": "two_sided",
+        "speed_strata": false,
+        "speed_stratum_cm_s": 2,
+        "speed_confound_ks": 0.1,
+        "time_bin_s": 0,
+        "mixed_bins": "drop_mixed",
+        "label_max_gap_s": 0.5
       }
     },
     "fingerprint": null
