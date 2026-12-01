@@ -13,10 +13,12 @@
 //! to the defaults plus what it sets.
 //!
 //! Blocks: the null test, inference, the behaviour preprocessing
-//! ([`preprocess`]) and one block per analysis (`place`).
+//! ([`preprocess`]), the position checks ([`qc`]) and one block per analysis
+//! (`place`).
 
 pub mod meta;
 pub mod preprocess;
+pub mod qc;
 #[cfg(test)]
 mod tests;
 
@@ -44,9 +46,22 @@ pub struct CabanaParams {
     /// clock.
     #[schemars(title = "Behaviour preprocessing")]
     pub preprocess: preprocess::Preprocess,
+    /// What counts as a problem in the tracked position (lost samples, gaps,
+    /// jumps, speed outliers, dropped camera frames).
+    #[schemars(title = "Position checks")]
+    pub qc: qc::PositionQc,
     /// The place-cell analysis.
     #[schemars(title = "Place cells")]
     pub place: Place,
+}
+
+impl CabanaParams {
+    /// The first value of the behaviour preprocessing or the position checks
+    /// that is out of range, as `"<path>: <reason>"`.
+    pub fn check_behavior(&self) -> Result<(), String> {
+        self.preprocess.check()?;
+        self.qc.check()
+    }
 }
 
 /// How null values are drawn.

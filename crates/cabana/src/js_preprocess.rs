@@ -6,7 +6,10 @@ use wasm_bindgen::prelude::*;
 
 use crate::js_util::js_err;
 use crate::params::preprocess::Preprocess;
+use crate::params::CabanaParams;
+use crate::preprocess::Clock;
 use crate::preprocess::{preprocess_behavior, BehaviorInput, PositionUnits, Preprocessed};
+use crate::qc::{position_qc, QcResult};
 
 fn parse_params(func: &str, json: &str) -> Result<Preprocess, JsError> {
     let p: Preprocess = serde_json::from_str(json).map_err(|e| js_err(func, e))?;
@@ -49,7 +52,7 @@ impl PreprocessedBehavior {
         self.inner.speed_cm_s.clone()
     }
 
-    /// The grid bin of each frame (`ix × binsY + iy`), -1 outside the arena.
+    /// The grid bin of each frame (`iy × binsX + ix`), -1 outside the arena.
     pub fn bin(&self) -> Vec<i32> {
         self.inner.bin.clone()
     }
@@ -99,5 +102,74 @@ pub fn preprocess_behavior_js(
     };
     preprocess_behavior(&input, &params)
         .map(|inner| PreprocessedBehavior { inner })
+        .map_err(|e| js_err(F, e))
+}
+
+fn parse_behavior_params(func: &str, json: &str) -> Result<CabanaParams, JsError> {
+    let p: CabanaParams = serde_json::from_str(json).map_err(|e| js_err(func, e))?;
+    p.check_behavior().map_err(|e| js_err(func, e))?;
+    Ok(p)
+}
+
+/// The neural time (s) of each camera time in `camera_t`, through the clock
+/// of the `preprocess.clock` params (a partial params JSON). Epochs and
+/// markers scored on the camera's clock are placed on the neural clock with
+/// this.
+#[wasm_bindgen(js_name = cameraToNeural)]
+pub fn camera_to_neural(camera_t: &[f64], params_json: &str) -> Result<Vec<f64>, JsError> {
+    let p = parse_behavior_params("cameraToNeural", params_json)?;
+    let clock = Clock {
+        offset_s: p.preprocess.clock.offset_s,
+        scale: p.preprocess.clock.scale,
+    };
+    Ok(camera_t.iter().map(|&t| clock.to_neural(t)).collect())
+}
+
+/// The result of [`position_qc_js`].
+#[wasm_bindgen(js_name = PositionQc)]
+pub struct PositionQcResult {
+    inner: QcResult,
+}
+
+#[wasm_bindgen(js_class = PositionQc)]
+impl PositionQcResult {
+    /// One flag byte per position sample: the `FLAG_` bits of `crate::qc`
+    /// (1 lost and bridged, 2 gap, 4 jump, 8 speed outlier, 16 after dropped
+    /// camera frames).
+    pub fn flags(&self) -> Vec<u8> {
+        self.inner.flags.clone()
+    }
+
+    /// The counts and the events, as JSON (`report` and `events`).
+    #[wasm_bindgen(js_name = reportJson)]
+    pub fn report_json(&self) -> Result<String, JsError> {
+        serde_json::to_string(&serde_json::json!({
+            "report": self.inner.report,
+            "events": self.inner.events,
+        }))
+        .map_err(|e| js_err("reportJson", e))
+    }
+}
+
+/// The position quality checks of one series on the camera's clock. `params_json`
+/// is a (partial) params object: `preprocess` supplies the scale and the longest
+/// bridged gap, `qc` the thresholds. A lost sample is `NaN` in `x` or `y`.
+#[wasm_bindgen(js_name = positionQc)]
+pub fn position_qc_js(
+    camera_t: &[f64],
+    x: &[f64],
+    y: &[f64],
+    units: &str,
+    params_json: &str,
+) -> Result<PositionQcResult, JsError> {
+    const F: &str = "positionQc";
+    let p = parse_behavior_params(F, params_json)?;
+    let units = match units {
+        "px" => PositionUnits::Px,
+        "cm" => PositionUnits::Cm,
+        u => return Err(js_err(F, format!("unknown position units {u:?}"))),
+    };
+    position_qc(camera_t, x, y, units, &p.preprocess, &p.qc)
+        .map(|inner| PositionQcResult { inner })
         .map_err(|e| js_err(F, e))
 }

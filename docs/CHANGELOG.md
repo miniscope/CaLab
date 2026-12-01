@@ -15,6 +15,8 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 - CaDecon: **the run file is written when a run starts and updated when it ends.** Where the browser may write the project folder, the run is `running` in `calab-project/runs/` from its start (a write permission is asked when the run starts), then `finished` or `stopped` with the reason, and **Save to project** completes the same folder. A run left `running` by a closed page reads as interrupted.
 - Cala: **Start fresh for a project made by an older CaLab.** Such a project still opens read-only; **Start fresh...** (after a confirmation) sets its `calab-project/` folder aside as `calab-project-v<version>-<time>` and starts a new project. Nothing is deleted.
 
+- CaBaNA: **opens an animal project and resolves each session's inputs.** **Open animal folder** lists the sessions with the status of their neural activity (CaDecon activity, else cala traces), footprints and behaviour; inputs made from a replaced cala result are marked stale and ones that cannot be matched are blocked. Behaviour and activity are preprocessed in a worker with the new position checks of `crates/cabana` (lost samples, gaps, jumps, speed outliers, dropped camera frames; settings in the `qc` params block). The timeline, arena setup, settings view and behaviour import view are still to come.
+
 ### Changed
 
 - **Params are never migrated.** Config files, presets, project defaults and run files must be at the current `params_version` (Cala: 6); any other version is refused, or, for project defaults, named and not used.

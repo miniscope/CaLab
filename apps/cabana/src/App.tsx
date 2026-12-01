@@ -1,57 +1,92 @@
 import type { Component } from 'solid-js';
-import { Show } from 'solid-js';
-import { DashboardShell, VizLayout } from '@calab/ui';
-import { ImportOverlay } from '@calab/ui/import';
-import { AuthCallback, ImportFeedbackLinks, isAuthCallback } from '@calab/community-ui';
-import { authLoading, user } from '@calab/community';
-import { importStore as store } from './lib/data-store.ts';
-import { Header } from './components/Header.tsx';
-import { TraceView } from './components/TraceView.tsx';
+import { For, Show } from 'solid-js';
+import { Badge, CompactHeader, StatusNote } from '@calab/ui';
+import {
+  busy,
+  closeProject,
+  opened,
+  openError,
+  openProjectFiles,
+  pickProjectFolder,
+  sessions,
+  supportsFolderHandle,
+} from './lib/project-store.ts';
+import './lib/cabana-app.ts';
 
-const App: Component = () => {
-  // Magic-link redirect: show the sign-in confirmation instead of the app.
-  // `isAuthCallback()` inspects window.location at mount time; the URL
-  // doesn't change within a single component lifetime, so the early
-  // return is safe.
-  // eslint-disable-next-line solid/components-return-once
-  if (isAuthCallback()) return <AuthCallback user={user} loading={authLoading} />;
-
-  return (
-    <Show
-      when={store.importStep() === 'ready'}
-      fallback={
-        <ImportOverlay
-          store={store}
-          title="CaBaNA"
-          subtitle="Coming soon: behavioral and neural analysis"
-          version={`CaLab ${import.meta.env.VITE_APP_VERSION || 'dev'}`}
-          layout="stacked"
-          demoButtonLabel="Load Demo Data"
-          samplingRatePurpose="the time axis"
-          footer={<ImportFeedbackLinks appId={__APP_ID__} />}
-          hasFile={!!store.rawFile()}
-          onReset={store.resetImport}
-          onLoadDemo={(opts) => void store.loadDemoData(opts)}
-        />
-      }
-    >
-      <DashboardShell
-        header={
-          <Header
-            dataLabel={store.rawFile()?.name ?? 'Demo data'}
-            numCells={store.numCells()}
-            numTimepoints={store.numTimepoints()}
-            samplingRate={store.samplingRate() ?? 0}
-            onChangeData={store.resetImport}
-          />
+/** The session table: one row per session with the status of each input. */
+const App: Component = () => (
+  <div class="cabana-app">
+    <CompactHeader title="CaBaNA" />
+    <main class="cabana-main">
+      <Show
+        when={opened()}
+        fallback={
+          <section data-testid="project-open">
+            <h1>CaBaNA</h1>
+            <Show when={supportsFolderHandle()}>
+              <button type="button" onClick={() => void pickProjectFolder()}>
+                Open animal folder
+              </button>
+            </Show>
+            <input
+              type="file"
+              data-testid="project-folder-input"
+              // @ts-expect-error non-standard directory picker attribute
+              webkitdirectory=""
+              onChange={(e) => void openProjectFiles([...(e.currentTarget.files ?? [])])}
+            />
+            <Show when={busy()}>{(b) => <p>{b()}</p>}</Show>
+            <Show when={openError()}>{(m) => <StatusNote tone="critical">{m()}</StatusNote>}</Show>
+          </section>
         }
       >
-        <VizLayout mode="scroll">
-          <TraceView store={store} />
-        </VizLayout>
-      </DashboardShell>
-    </Show>
-  );
-};
+        {(p) => (
+          <section>
+            <h1 data-testid="project-name">{p().folder.rootName}</h1>
+            <button type="button" onClick={closeProject}>
+              Close
+            </button>
+            <table data-testid="session-table">
+              <thead>
+                <tr>
+                  <th>Session</th>
+                  <th>Activity</th>
+                  <th>Footprints</th>
+                  <th>Behaviour</th>
+                  <th>CaBaNA</th>
+                </tr>
+              </thead>
+              <tbody>
+                <For each={sessions()}>
+                  {(s) => (
+                    <tr data-testid="session-row">
+                      <td>{s.label ?? s.session}</td>
+                      <td>
+                        <Badge tone={s.activity.status === 'ok' ? 'ok' : 'warning'}>
+                          {s.activity.source ?? 'missing'} {s.activity.status}
+                        </Badge>
+                      </td>
+                      <td>
+                        <Badge tone={s.footprints.status === 'ok' ? 'ok' : 'warning'}>
+                          {s.footprints.status}
+                        </Badge>
+                      </td>
+                      <td>
+                        <Badge tone={s.behavior.status === 'ok' ? 'ok' : 'warning'}>
+                          {s.behavior.status}
+                        </Badge>
+                      </td>
+                      <td>{s.cabana.state}</td>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </section>
+        )}
+      </Show>
+    </main>
+  </div>
+);
 
 export default App;

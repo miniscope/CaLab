@@ -129,12 +129,12 @@ registerApp({
   register is kept as it is.
 - `artifacts`: the files its runs write, with the scope of each.
 
-| App       | Step kinds                             | Artifacts (scope)                         |
-| --------- | -------------------------------------- | ----------------------------------------- |
-| cala      | `separate`, `joint`, `apply`           | `cala-export` (stream)                    |
-| CaDecon   | `session`                              | `cadecon-activity` (stream)               |
-| CaBaNA    | `session`, `across-sessions` (planned) | results per session or sessions (planned) |
-| behaviour | `import` (planned)                     | `calab-behavior` per session (planned)    |
+| App       | Step kinds                            | Artifacts (scope)                      |
+| --------- | ------------------------------------- | -------------------------------------- |
+| cala      | `separate`, `joint`, `apply`          | `cala-export` (stream)                 |
+| CaDecon   | `session`                             | `cadecon-activity` (stream)            |
+| CaBaNA    | `session` (`across-sessions` planned) | `cabana-results` per session (planned) |
+| behaviour | `import` (app id `behavior`)          | `calab-behavior` per session           |
 
 The shared readers take the spec: `readConfigJson(json, name, spec)`,
 `configText(spec, params, sources)`, `projectDefaults(project, spec)`.
