@@ -15,6 +15,10 @@
 //! binned sums of the two stability halves, whose sum is the full map's.
 //! The halves and the bins are defined on behaviour frames, so a shift moves
 //! only the activity.
+//!
+//! The information test's p-value runs slightly above α on untuned cells in
+//! short sessions; the stability test's and the default call's do not. See
+//! `tools/cabana-eval/results/2026-12-01-calibrated-p.md`.
 
 use std::fmt;
 

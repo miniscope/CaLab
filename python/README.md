@@ -50,7 +50,19 @@ cabana.write_results(project, run)               # a new cabana run of the proje
 
 The same from a shell: `calab cabana place data/mouse-1 session-1 --params params.json`. The parameters are CaBaNA's `CabanaParams` (a partial object takes the defaults, see `crates/cabana/schema/cabana-params.schema.json`). The same data, parameters and seed give bit-identical null plans, p-values and place-cell calls in Python, in the browser and in native Rust. `calab.cabana.PLACE_ANALYSIS_ID` is the id that keys the place null plan.
 
-The auROC of behaviour states runs the same way: `states = cabana.states_from_bouts(frame_t, ["other", "social"], bouts)` (or `states_from_labels`, from labels per sample; camera times are converted with the params' clock) and `cabana.auroc(activity, fs_hz, states, speed, params)` give, per comparison (each state vs the rest, and the `auroc.pairs`), the auROC, p-values, corrected p-values and selective cells, bit-identical to the browser. Each comparison also carries `speed_ks` (the KS distance between its two groups' speeds) and `speed_confound_warn`; `params={"auroc": {"speed_strata": True}}` compares only frames of similar speed. `calab.cabana.AUROC_ANALYSIS_ID` keys its null plans. Files of any other version than the current ones (project files 2, cala export 10, CaDecon activity 1, `calab-behavior` 1) are refused, never converted.
+The auROC of behaviour states runs the same way: `states = cabana.states_from_bouts(frame_t, ["other", "social"], bouts)` (or `states_from_labels`, from labels per sample; camera times are converted with the params' clock) and `cabana.auroc(activity, fs_hz, states, speed, params)` give, per comparison (each state vs the rest, and the `auroc.pairs`), the auROC, p-values, corrected p-values and selective cells, bit-identical to the browser. Each comparison also carries `speed_ks` (the KS distance between its two groups' speeds) and `speed_confound_warn`; `params={"auroc": {"speed_strata": True}}` compares only frames of similar speed. `calab.cabana.AUROC_ANALYSIS_ID` keys its null plans.
+
+**How far to trust the p-values of short sessions.** Place cells and the auROC test each cell against circular shifts at least `null.min_shift_s` (20 s) away from the observed alignment. Leaving out those near shifts makes the raw p-value run somewhat low in short sessions. Measured on simulated untuned cells, at α = 0.05 and 1000 shuffles (Markov-burst firing, 10 s behaviour states for the auROC):
+
+| Test                | 5 min, events | 5 min, calcium | 20 min, events | 20 min, calcium |
+| ------------------- | ------------- | -------------- | -------------- | --------------- |
+| auROC (two-sided)   | 0.061–0.068   | 0.076–0.078    | 0.051–0.055    | 0.054           |
+| Spatial information | 0.058         | 0.059          | 0.048–0.054    |                 |
+| Map stability       | 0.046         | 0.054          | 0.052          |                 |
+
+The default place call needs both tests, each corrected across cells, and stays far below α. With 30 s states the 20-minute auROC rate is 0.057–0.060. In short sessions the observed alignment also lands beyond every shift more often than the p-value's floor implies. In 5-minute sessions where every cell is untuned, Benjamini-Hochberg made at least one auROC discovery in 19 % of calcium sessions (1 % on events). Treat auROC discoveries in short calcium sessions where all cells may be untuned as unreliable. Sources: `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md` and `2026-12-01-calibrated-p.md`.
+
+Files of any other version than the current ones (project files 2, cala export 10, CaDecon activity 1, `calab-behavior` 1) are refused, never converted.
 
 ## CaTune: Interactive Parameter Tuning
 

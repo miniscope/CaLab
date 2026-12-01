@@ -26,6 +26,7 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Changed
 
+- CaBaNA docs: **how far to trust p-values from short sessions.** The Python README states the measured false-positive rates of the place-cell and auROC tests by session length and activity type. It also warns that auROC discoveries in short calcium sessions where all cells may be untuned are unreliable. A calibrated p-value was measured and not adopted (`tools/cabana-eval/results/2026-12-01-calibrated-p.md`).
 - CaBaNA place cells: **negative activity samples count as 0 and the count is kept in the run record; the place call is information and stability; one bin size.** The place-cell rule defaults to significant information and significant stability (information only stays a setting). Min-p across cells and cross-validated smoothing are removed (Benjamini-Hochberg and Bonferroni remain; smoothing is the fixed width, 3 cm by default). The bin size is `preprocess.grid.bin_cm` only; `place.bin_cm` is gone, and maps now use 3 cm bins by default. The calibration (`tools/cabana-eval/results/2026-12-01-place-cells.md`) adds rate-drift and speed-modulated arms: the information test alone is far too lenient for cells that fire mostly at rest, which the stability requirement of the default call absorbs.
 - **Params are never migrated.** Config files, presets, project defaults and run files must be at the current `params_version` (Cala: 6); any other version is refused, or, for project defaults, named and not used.
 

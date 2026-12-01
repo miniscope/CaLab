@@ -24,6 +24,10 @@
 //!
 //! The null is the circular shift: one plan shared by every comparison
 //! (stream [`StreamKind::ShiftPlan`] of the analysis id).
+//! Its p-value runs above α on untuned cells in short sessions, more on
+//! calcium traces than on events, and BH discoveries in short sessions whose
+//! cells may all be untuned are unreliable on calcium. See
+//! `tools/cabana-eval/results/2026-12-01-calibrated-p.md`.
 //!
 //! Speed confound: for every comparison the speed is compared between the two
 //! groups ([`crate::confound`]) and reported with a flag; it does not change
