@@ -106,7 +106,7 @@ import type { ProjectResult } from './lib/project-index.ts';
 import { openResult, type LoadedResult } from './lib/result-file.ts';
 import { plannedSeedLink, prepareSeed, seedLink, type SeedRequest } from './lib/seed.ts';
 import type { SeedPickerSource } from './components/SeedPicker.tsx';
-import { CALA_APP, CALA_EXPORT_FILE } from './lib/run-file.ts';
+import { CALA_APP, CALA_EXPORT_FILE } from './lib/cala-app.ts';
 import { isRefusal, readConfigFile } from './lib/config-file.ts';
 import { ResultView, type ResultOrigin } from './components/ResultView.tsx';
 import { DonatePanel, MyDonationsEntry } from './components/DonatePanel.tsx';

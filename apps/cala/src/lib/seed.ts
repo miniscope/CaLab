@@ -3,7 +3,7 @@
  * run's export (`cala-export.npz`, opened by `result-file.ts`), the footprints a new run starts
  * from (`SeedWire`, placed by the slow worker with the run's first batch), and what the run file
  * and the project record about it: the run's `links` entry (role `seed`, or `library` for Apply)
- * and, for a seeded run, the identity match file `identity/m-NNNN.json`.
+ * and, for a seeded run, the identity match file `identity/m-NNNN.json` (`@calab/project` `seedMatch`).
  *
  * The engine side is `crates/cala/src/discover/seed.rs`: the cells are moved into the new run's
  * frame by the session aligner's transform (the past run's `fov_mean` against the mean of the new
@@ -154,59 +154,6 @@ export function seedLink(
     },
     source_fingerprint: origin.fingerprint,
     source_scales: { cell_diameter_px: origin.sourceDiameterPx },
-  };
-}
-
-/** A cell-match file (`identity/m-NNNN.json`, `calab-cell-match` version 1). */
-export interface CellMatchFile {
-  format: 'calab-cell-match';
-  version: 1;
-  id: string;
-  method: 'seed' | 'registration';
-  made_by: string;
-  a: string;
-  b: string;
-  pairs: [number, number][];
-  scores: number[] | null;
-}
-
-/** The next unused match id among the project's identity files (`identity/m-0001.json` ..). */
-export function nextMatchId(identity: readonly string[]): string {
-  let max = 0;
-  for (const p of identity) {
-    const m = /m-(\d+)\.json$/.exec(p);
-    if (m) max = Math.max(max, Number(m[1]));
-  }
-  return `m-${String(max + 1).padStart(4, '0')}`;
-}
-
-/**
- * The lineage match of a seeded run: every seed id still in the run's final cells is the same
- * cell in both id spaces (merges keep the lower id; new cells get ids above the seeds).
- */
-export function seedMatch(
-  id: string,
-  runId: string,
-  sourceSpace: string,
-  runSpace: string,
-  seedIds: ArrayLike<number>,
-  finalIds: ArrayLike<number>,
-): CellMatchFile {
-  const final = new Set(Array.from(finalIds));
-  const pairs: [number, number][] = Array.from(seedIds)
-    .filter((i) => final.has(i))
-    .sort((a, b) => a - b)
-    .map((i) => [i, i]);
-  return {
-    format: 'calab-cell-match',
-    version: 1,
-    id,
-    method: 'seed',
-    made_by: runId,
-    a: sourceSpace,
-    b: runSpace,
-    pairs,
-    scores: null,
   };
 }
 

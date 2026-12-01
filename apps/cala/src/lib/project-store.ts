@@ -13,8 +13,12 @@ import {
   addSteps,
   afterStep,
   emptyProject,
+  existingDir,
+  fileAt,
+  fileInEntries,
   fileText,
   findRunFiles,
+  IDENTITY_DIR,
   INDEX_FILE,
   interruptedRun,
   moveStep,
@@ -22,7 +26,14 @@ import {
   oldFormatMessage,
   PROJECT_DIR,
   PROJECT_FILE,
+  projectDefaults,
+  projectFilesFromEntries,
+  projectRunSink,
   projectStreamRefs,
+  projectZipSink,
+  matchPath,
+  nextMatchId,
+  readProjectFiles,
   readProjectFile,
   rebuildIndex,
   reconcileStreams,
@@ -30,12 +41,14 @@ import {
   runIdFor,
   runIsGoing,
   runnableSteps,
+  seedMatch,
   stepFinished,
   stepStarted,
   stepStopped,
   streamRef,
   timeId,
   withRun,
+  writeProject,
   writeProjectDoc,
   writeTextFile,
   type FoundRun,
@@ -45,10 +58,11 @@ import {
   type PlanStep,
   type ProjectFile,
   type ProjectTextFile,
+  type ReadDirLike,
   type ScannedStream,
+  type WritableDirLike,
 } from '@calab/project';
 import { CALA_PARAMS_VERSION } from '../params/schema.ts';
-import { migrateParams } from '../params/migrate.ts';
 import { PARAMS_SCHEMA } from './config-file.ts';
 import type { BaseLayer } from './param-layers.ts';
 import type { ParamsLayer } from './run-params.ts';
@@ -62,18 +76,6 @@ import {
   sharedIdGroups,
   type ProjectResult,
 } from './project-index.ts';
-import {
-  existingDir,
-  fileAt,
-  fileInEntries,
-  projectFilesFromEntries,
-  projectRunSink,
-  projectZipSink,
-  readProjectFiles,
-  writeProject,
-  type ReadDirLike,
-} from './project-io.ts';
-import type { WritableDirLike } from './session-export.ts';
 import { ensurePermission } from './fs-handles.ts';
 import {
   readStartMs,
@@ -82,13 +84,9 @@ import {
   type SessionCandidate,
 } from './sessions.ts';
 import { rememberProject, type RecentStore } from './recent-projects.ts';
-import { CALA_APP } from './run-file.ts';
+import { CALA_APP, CALA_SPEC } from './cala-app.ts';
 import { errMsg } from './errors.ts';
 import { downloadBlob } from './export.ts';
-import { nextMatchId, seedMatch } from './seed.ts';
-
-/** The project folder's cell-match files (`identity/m-NNNN.json`). */
-const IDENTITY_DIR = 'identity';
 
 /** What `openProject` opens: a picked folder (or files), or a live stream. */
 export interface ProjectOpen {
@@ -146,19 +144,12 @@ function knownLayer(v: unknown): ParamsLayer | null {
 }
 
 /**
- * The project's cala defaults at this build's params version (an older version migrated); null
- * when it sets none, or they are newer than this cala or cannot be migrated.
+ * The project's cala defaults at this build's params version (an older version migrated; `{}`
+ * when it sets none); null when they are newer than this cala or cannot be migrated.
  */
 function currentDefaults(p: ProjectFile): Record<string, unknown> | null {
-  const d = p.defaults[CALA_APP];
-  if (!d) return null;
-  if (d.params_version === CALA_PARAMS_VERSION) return d.params as Record<string, unknown>;
-  if (d.params_version > CALA_PARAMS_VERSION) return null;
-  try {
-    return migrateParams(d.params, d.params_version);
-  } catch {
-    return null;
-  }
+  const d = projectDefaults(p, CALA_SPEC);
+  return 'params' in d ? d.params : null;
 }
 
 /** The project's cala defaults (empty when it sets none, or they cannot be used). */
@@ -226,13 +217,9 @@ export function layerWarnings(p: ProjectFile): string[] {
     for (const e of c.errors) out.push(`${where}: ${e.pointer} ${e.message} Not used.`);
     for (const u of c.unknown) out.push(`${where}: ${u.pointer} is not a cala setting; not used.`);
   };
-  const d = p.defaults[CALA_APP];
-  const current = currentDefaults(p);
-  if (d && current === null)
-    out.push(
-      `The project's cala defaults are params version ${d.params_version}; this cala reads ${CALA_PARAMS_VERSION}, so they are not used.`,
-    );
-  else if (d) check(current, 'Project defaults');
+  const d = projectDefaults(p, CALA_SPEC);
+  if ('error' in d) out.push(`${d.error} They are not used.`);
+  else if (p.defaults[CALA_APP]) check(d.params, 'Project defaults');
   for (const s of p.plan.steps) check(s.params, `Plan step ${s.id}`);
   for (const s of p.sessions)
     for (const x of s.streams) check(x.overrides?.[CALA_APP], `${streamRef(s.id, x.id)} overrides`);
@@ -295,12 +282,12 @@ export class ProjectWriter {
   async openRun(id: string): Promise<OpenedRun> {
     const opened = this.o.dir
       ? await projectRunSink(await this.o.dir(), id, this.o.label)
-      : projectZipSink(id);
+      : projectZipSink(id, downloadBlob);
     return { ...opened, project: this.project.project.id };
   }
 
   /**
-   * A seeded run finished: its lineage match (`identity/m-NNNN.json`, `lib/seed.ts`) is written
+   * A seeded run finished: its lineage match (`identity/m-NNNN.json`, `seedMatch`) is written
    * and listed in the project file's `identity` (once per run).
    */
   private async lineage(p: RunProgress): Promise<void> {
@@ -319,7 +306,7 @@ export class ProjectWriter {
       p.lineage.kept,
       p.lineage.final,
     );
-    const path = `${IDENTITY_DIR}/${id}.json`;
+    const path = matchPath(id);
     const text = `${JSON.stringify(doc, null, 2)}\n`;
     if (p.sink.writeProjectText) await p.sink.writeProjectText(path, text);
     else if (this.o.dir)

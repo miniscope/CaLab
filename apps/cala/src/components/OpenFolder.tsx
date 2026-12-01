@@ -23,7 +23,7 @@ import {
 import { PROJECT_DIR, PROJECT_FILE } from '@calab/project';
 import { projectSessionId, suggestSplit, type SplitGroup } from '../lib/project-index.ts';
 import type { ProjectOpen } from '../lib/project-store.ts';
-import type { ReadDirLike } from '../lib/project-io.ts';
+import type { ReadDirLike } from '@calab/project';
 import type { RecentProject } from '../lib/recent-projects.ts';
 import { ensurePermission } from '../lib/fs-handles.ts';
 import { errMsg } from '../lib/errors.ts';

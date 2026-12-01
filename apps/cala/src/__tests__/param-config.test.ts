@@ -168,7 +168,7 @@ describe('readConfig', () => {
     };
     expect(msg('{"format": "cala-run"}')).toMatch(/not a config file/);
     expect(msg('{"format": "calab-config", "app": "cadecon"}')).toMatch(/cadecon/);
-    expect(msg('{"format": "calab-config", "version": 2}')).toMatch(/newer/);
+    expect(msg('{"format": "calab-config", "version": 99}')).toMatch(/this cala reads version/);
     expect(msg('{"format": "calab-config", "params_version": 7, "params": {}}')).toMatch(
       /version 7/,
     );

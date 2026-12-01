@@ -42,7 +42,7 @@ The project files are app-neutral: `@calab/project` (`packages/project`) owns
 their schemas, reading, refusal, the index and the plan, so a later CaDecon,
 CaBaNA or behaviour run writes into the same tree. Code on the cala side:
 `src/lib/run-file.ts` (cala's run file), `src/lib/project-index.ts` (what the
-table shows), `src/lib/project-io.ts` (reading and writing the folder),
+table shows), `src/lib/cala-app.ts` (what cala registers with `@calab/project`),
 `src/lib/project-store.ts` (the open project, its plan and `ProjectWriter`),
 `src/lib/recent-projects.ts`, `src/components/ProjectView.tsx`. Every run is the
 run of a plan step, through the step runner (`src/lib/multi-run.ts`,

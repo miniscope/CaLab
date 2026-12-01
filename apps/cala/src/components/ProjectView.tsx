@@ -10,7 +10,7 @@ import {
 import { planSummary } from '@calab/project';
 import { LIBRARY_MODE_LABEL } from '../lib/session-run.ts';
 import { isPickerAbort, showPicker, supportsDirectoryPicker } from '../lib/directory-picker.ts';
-import type { ReadDirLike } from '../lib/project-io.ts';
+import type { ReadDirLike } from '@calab/project';
 import type { ProjectResult } from '../lib/project-index.ts';
 import type { SeedPickerSource } from './SeedPicker.tsx';
 import { SavedRuns } from './SavedRuns.tsx';

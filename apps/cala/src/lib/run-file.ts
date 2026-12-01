@@ -11,12 +11,7 @@ import type { FrameSourceInfo } from './frame-source.ts';
 import type { SessionRecord } from './session-export.ts';
 import { CALA_PARAMS_VERSION } from '../params/schema.ts';
 import { effectiveFps } from './run-params.ts';
-
-export const CALA_APP = 'cala';
-/** The `config.schema` name of cala's params. */
-export const CALA_PARAMS_SCHEMA_NAME = 'cala-params';
-/** The artifact each written stream of a cala run holds. */
-export const CALA_EXPORT_FILE = 'cala-export.npz';
+import { CALA_APP, CALA_EXPORT_FILE, CALA_PARAMS_SCHEMA_NAME } from './cala-app.ts';
 
 /** One session of the run: its record and what probing it found. */
 export interface RunFileSession {

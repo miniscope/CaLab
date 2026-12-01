@@ -17,7 +17,7 @@ import {
 } from '@calab/project';
 import { parseBoundaryFlag, type BoundaryFlag } from './boundary-flags.ts';
 import type { LibraryMode } from './session-run.ts';
-import { CALA_APP } from './run-file.ts';
+import { CALA_APP } from './cala-app.ts';
 
 /** A cala result of a stream, as the session table lists it. */
 export interface ProjectResult {

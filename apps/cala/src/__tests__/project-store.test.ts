@@ -27,7 +27,7 @@ import type { FrameSourceInfo } from '../lib/frame-source.ts';
 import { entriesFromFiles } from '../lib/frame-source.ts';
 import { discoverSessions } from '../lib/sessions.ts';
 import { calaRunFile } from '../lib/run-file.ts';
-import type { ReadDirLike } from '../lib/project-io.ts';
+import type { ReadDirLike } from '@calab/project';
 import { makeFile } from './synth-avi.ts';
 import { MemDir } from './mem-dir.ts';
 

@@ -38,7 +38,14 @@ import {
   stepStopped,
 } from '../plan.ts';
 import { brokenLinks, linkedFrom, resolveStepLink, staleLinks } from '../links.ts';
-import { appParams, projectDefaults, registerApp } from '../apps.ts';
+import {
+  appArtifact,
+  appSpec,
+  projectDefaults,
+  registerApp,
+  registeredApp,
+  type AppSpec,
+} from '../apps.ts';
 import { readTree, writeProjectDoc } from '../dir.ts';
 import { fileText, readProjectFile } from '../files.ts';
 import { calaRun, cadeconRun, DAY1, DAY2, DAY3, T0, threeSessionProject } from './fixtures.ts';
@@ -347,34 +354,52 @@ describe('links', () => {
   });
 });
 
-describe('app params', () => {
-  it('migrates a project default block through the app hook', () => {
-    registerApp({
-      app: 'demo',
-      paramsVersion: 2,
+describe('app registry', () => {
+  const demo: AppSpec = {
+    app: 'demo',
+    params: {
+      version: 2,
       schemaName: 'demo-params',
       schema: { type: 'object', properties: {} } as never,
       migrate: (p, from) => ({ ...(p as object), migratedFrom: from }),
-    });
-    expect(appParams('demo').schemaName).toBe('demo-params');
+    },
+    stepKinds: ['session'],
+    artifacts: [{ name: 'demo-result', file: 'demo.npz', scope: 'session' }],
+  };
+
+  it('keeps what an app declares, and names an app that never registered', () => {
+    expect(registerApp(demo)).toBe(demo);
+    expect(appSpec('demo').params.schemaName).toBe('demo-params');
+    expect(registeredApp('nope')).toBeNull();
+    expect(() => appSpec('nope')).toThrow(/not registered/);
+    expect(appArtifact(demo, 'demo-result').file).toBe('demo.npz');
+    expect(() => appArtifact(demo, 'other')).toThrow(/declares no artifact/);
+  });
+
+  it('migrates a project default block through the app hook', () => {
     const p = threeSessionProject();
-    expect(projectDefaults(p, 'demo')).toEqual({});
-    expect(
-      projectDefaults(
-        { ...p, defaults: { demo: { params_version: 1, params: { a: 1 } } } },
-        'demo',
-      ),
-    ).toEqual({ a: 1, migratedFrom: 1 });
-    expect(
-      projectDefaults(
-        { ...p, defaults: { demo: { params_version: 2, params: { a: 1 } } } },
-        'demo',
-      ),
-    ).toEqual({ a: 1 });
-    expect(() =>
-      projectDefaults({ ...p, defaults: { demo: { params_version: 3, params: {} } } }, 'demo'),
-    ).toThrow(/newer/);
-    expect(() => appParams('nope')).toThrow(/No params are registered/);
+    expect(projectDefaults(p, demo)).toEqual({ params: {} });
+    const withDefaults = (params_version: number) => ({
+      ...p,
+      defaults: { demo: { params_version, params: { a: 1 } } },
+    });
+    expect(projectDefaults(withDefaults(1), demo)).toEqual({ params: { a: 1, migratedFrom: 1 } });
+    expect(projectDefaults(withDefaults(2), demo)).toEqual({ params: { a: 1 } });
+    expect(projectDefaults(withDefaults(3), demo)).toEqual({
+      error: expect.stringMatching(/version 3/),
+    });
+    const broken = {
+      ...demo,
+      params: {
+        ...demo.params,
+        migrate: () => {
+          throw new Error('no');
+        },
+      },
+    };
+    expect(projectDefaults(withDefaults(1), broken)).toEqual({
+      error: expect.stringMatching(/no$/),
+    });
   });
 });
 

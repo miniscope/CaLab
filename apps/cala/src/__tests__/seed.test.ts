@@ -7,13 +7,11 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import {
-  nextMatchId,
   parseIds,
   plannedSeedLink,
   prepareSeed,
   seedLink,
   shiftLabel,
-  seedMatch,
   seedRequest,
   seedWire,
   selectSeedIds,
@@ -23,7 +21,7 @@ import { SlowRunner } from '../lib/slow-runner.ts';
 import { baseLayers, stepLinkLayer } from '../lib/project-store.ts';
 import { configText, isRefusal, readConfig } from '../lib/config-file.ts';
 import type { ParamsLayer } from '../lib/run-params.ts';
-import { emptyProject, fileText, readText } from '@calab/project';
+import { emptyProject, fileText, nextMatchId, readText, seedMatch } from '@calab/project';
 import { calaRunFile } from '../lib/run-file.ts';
 import type { LoadedResult } from '../lib/result-file.ts';
 import type { QcSnapshot } from '../lib/qc.ts';

@@ -11,6 +11,7 @@ export { writeMat } from './mat-writer.ts';
 export { zipFiles } from './zip.ts';
 export { ZipStreamWriter, crc32 } from './zip-stream.ts';
 export type { ByteSink, ZipStreamOptions } from './zip-stream.ts';
+export { memorySink } from './memory-sink.ts';
 export { validateTraceData, validateParsedData } from './validation.ts';
 export { extractCellTrace, processNpyResult, dataIndex } from './array-utils.ts';
 export { traceCandidates } from './trace-candidates.ts';
