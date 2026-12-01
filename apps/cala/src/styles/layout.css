@@ -1148,6 +1148,25 @@
   min-width: 0;
 }
 
+.cala-settings-tab > .cala-run__summary {
+  padding-top: 0;
+  border-top: none;
+}
+
+/* The recording's facts sit flat under Settings used, at its size. */
+.cala-settings-tab > .dashboard-panel {
+  padding: var(--space-sm) 0 0;
+  border: none;
+  border-top: 1px solid var(--border-default);
+  border-radius: 0;
+  background: transparent;
+  animation: none;
+}
+
+.cala-settings-tab .cala-info {
+  font-size: 0.8125rem;
+}
+
 /* ---- Settings used (Settings tab): one line of chips that opens to the values and their sources ---- */
 .cala-run__summary > summary {
   list-style: none;
