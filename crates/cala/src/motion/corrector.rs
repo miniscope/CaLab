@@ -129,9 +129,9 @@ pub struct MotionConfig {
     pub max_shift: f32,
     /// Largest [`Peak::chance`](super::Peak::chance) at which a frame's
     /// correlation peak counts as evidence of its shift, in (0, 1] (default
-    /// 1e-6, so a recording of a million signal-free frames has about one
-    /// accepted chance peak). A frame above it keeps the previous shift
-    /// ([`FLAG_HELD`]); 1 accepts every peak.
+    /// 1e-6). The level is nominal: it assumes a Gaussian surface. A frame
+    /// above it keeps the previous shift ([`FLAG_HELD`]); 1 accepts every
+    /// peak.
     pub false_peak_chance: f32,
     /// Registration region. `None` (default) picks the largest square inside
     /// the lit field of view (from [`MotionCorrector::set_fov_mask`] or the

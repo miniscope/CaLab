@@ -23,7 +23,8 @@ a temporal sd of 4 per pixel, a bright corner glow, no motion. `qc_eval sim --mo
 
 - FOV threshold 0.15: the lit square is 60 px, so the search is 15 px (a quarter of the region; the params resolve
   64 px) and the band-pass is 1.5 to 3.75 px (the low cut is capped at the region side / 16).
-- FOV threshold 0.01: the region is about 160 px, the search 40 px.
+- FOV threshold 0.01: the region is about 160 px and the search 40 px. This is inferred from the ±82 px peaks
+  (2 × 40 + 2); the geometry was not printed.
 
 ## 1. Shifts beyond the largest shift
 
@@ -54,13 +55,15 @@ times the Gaussian tail of that z (bounded by Mills' ratio) bounds the probabili
 Above `motion.false_peak_chance` the frame keeps the previous shift, is flagged held, and is not folded into the
 template. The rule also runs in the warm-up passes.
 
-Python probes of the statistic on 500 to 1,200 frames (z of the peak; the critical z is about 6.0 for 961 lags):
+Python probes of the statistic on 500 to 1,200 frames: a reimplementation on the raw frames (no front half, regions
+placed by hand), so the numbers are indicative. z of the peak; the critical z is about 6.0 for 961 lags. On the
+generic_1p rows there is no motion, and "spread" is the sd of the peak position:
 
 | recording, region           | lags | peak within 1 px of truth | z min | z median | z max |
 | --------------------------- | ---: | ------------------------: | ----: | -------: | ----: |
-| generic_1p, 60 px           |  961 |                   (noise) |   2.1 |      3.2 |   5.3 |
-| generic_1p, 120 px          | 3721 |                   (noise) |   3.9 |      6.6 |  13.8 |
-| generic_1p, 160 px          | 6561 |                   (noise) |   2.9 |      5.6 |  25.6 |
+| generic_1p, 60 px           |  961 |               spread 8 px |   2.1 |      3.2 |   5.3 |
+| generic_1p, 120 px          | 3721 |              spread 10 px |   3.9 |      6.6 |  13.8 |
+| generic_1p, 160 px          | 6561 |              spread 10 px |   2.9 |      5.6 |  25.6 |
 | motion_s5, 384 px (default) |  961 |                     0.997 |  47.0 |     58.7 |  83.7 |
 | motion_s5, 128 px crop      |  961 |                     0.957 |  14.7 |     23.2 |  70.6 |
 | motion_s5, 60 px crop       |  961 |                     0.817 |  11.7 |     21.8 |  32.7 |
@@ -101,14 +104,30 @@ from the false step.
 
 ## 5. Recordings with motion
 
-MOTION_ARMS
+`run_arms.py`, `motion` arm, seeds 5 to 9, 4,800 frames, slow seed 1, the app arm's Discover flags (fixed visit rate,
+batch 8, look-back 2, `--csettle 0.667`; without `run.sh`'s window settle and factors flags). On every seed
+`motion.tsv` and `final.tsv` are byte-identical between base and branch, so every paired difference is exactly 0 and
+there is no interval to report (`summarize.py`: P2 0.960, R2 0.529, P8x 0.957, 471.2 cells, footprint r 0.980, trace r
+0.965 on both). The hold rule never fires on these recordings.
+
+| sim       | shift RMSE vs `shifts.npy`, base (px) | branch (px) | largest shift (px) | frames whose shift differs |
+| --------- | ------------------------------------: | ----------: | -----------------: | -------------------------: |
+| motion_s5 |                                0.3031 |      0.3031 |               5.58 |                          0 |
+| motion_s6 |                                0.3296 |      0.3296 |               5.87 |                          0 |
+| motion_s7 |                                0.3200 |      0.3200 |               5.60 |                          0 |
+| motion_s8 |                                0.3454 |      0.3454 |               5.30 |                          0 |
+| motion_s9 |                                0.3408 |      0.3408 |               7.92 |                          0 |
+
+The RMSE is the rigid record against the sim's rigid content motion after removing the mean offset (`mscore.py`); the
+sims also move non-rigidly, which the rigid record does not follow. Wall time per run: 156 to 185 s on base, 156 to 176
+s on the branch (the rule adds one inverse FFT per template refresh and one pass over the surface per frame).
 
 Minian demo recording (V3 optics, 6 fps, 2,000 frames, app arm, slow seed 1): 212 cells on both, largest shift 4.68 px
 on both, `motion.tsv` identical on all 2,000 frames.
 
 ## Open
 
-- **FOV threshold 0.01 (region about 160 px) still wanders**, sd 13 px, within the 40 px search. There the frames do
+- **FOV threshold 0.01 (region about 160 px, inferred) still wanders**, sd 13 px, within the 40 px search. There the frames do
   contain the template (blurred cells give a broad correlation lobe, tens of px wide), so the peak is a real one, but
   its position inside the lobe is set by noise. The rule tests whether a peak exists, not how well it is located. A
   variant that takes the sd over the whole surface (lobe included) held every frame of all four runs (shift exactly 0;
