@@ -4,7 +4,7 @@
  * cala result through `openCalaExport`. Through the animal folder's handle, or read-only from the
  * files of a folder picked through a file input. Nothing here writes; see `project-run.ts`.
  */
-import { CALA_EXPORT_FORMAT, openCalaExport, type CalaTraceKind } from '@calab/io';
+import { CALA_EXPORT_FORMAT, openCalaExport, qcPassRows, type CalaTraceKind } from '@calab/io';
 import {
   PROJECT_DIR,
   PROJECT_FILE,
@@ -15,11 +15,13 @@ import {
   fileInEntries,
   findRunFiles,
   idSpaceOf,
+  interruptedRun,
   projectFilesFromEntries,
   readIndexFile,
   readProjectFile,
   readProjectFiles,
   rebuildIndex,
+  runIsGoing,
   staleLinks,
   streamRef,
   type IndexFile,
@@ -48,7 +50,7 @@ export interface ProjectFolder {
 export interface OpenedProject {
   folder: ProjectFolder;
   project: ProjectFile;
-  /** Rebuilt from the run files; streams from `calab-index.json` when it reads, else the project file. */
+  /** Rebuilt from the run files (a run file still going reads as interrupted); streams from `calab-index.json` when it reads, else the project file. */
   index: IndexFile;
   /** Files that were not read, each with the reason. */
   notes: string[];
@@ -68,6 +70,18 @@ export interface StreamRow {
   stale: boolean;
 }
 
+/** Which cells of a cala export a stream load took, as a run file records it. */
+export interface CellSelection {
+  /** Only the cells that pass cala's QC were asked for (false: every cell). */
+  pass_qc_only: boolean;
+  /** cala's QC judged at least one cell (else every cell is loaded whatever was asked). */
+  qc_judged: boolean;
+  /** Cells in the cala export. */
+  in_export: number;
+  /** Cells loaded: `ids.length`. */
+  loaded: number;
+}
+
 /** The traces of a stream's cala result, cell after cell, with what a run file's link names. */
 export interface StreamTraces {
   ref: string;
@@ -77,8 +91,10 @@ export interface StreamTraces {
   idSpace: string;
   /** The matrix read: `traces_signed` when the export has it, else `traces`. */
   array: Extract<CalaTraceKind, 'traces' | 'traces_signed'>;
-  /** cala cell ids, the row order of `traces`. */
+  /** cala cell ids of the loaded cells (a subset of the export's, in its order): the row order of `traces`. */
   ids: Uint32Array;
+  /** Which of the export's cells `ids` holds. */
+  selection: CellSelection;
   /** Frames per cell (T). */
   frames: number;
   /** Frames per second from the export, Hz; 0 when the export does not know it. */
@@ -137,7 +153,13 @@ export async function openProject(folder: ProjectFolder, now: Date): Promise<Ope
   return {
     folder,
     project: read.value,
-    index: rebuildIndex(found.runs, streams, now),
+    // No page runs a run file that still says `planned` or `running` at an open: it was interrupted
+    // (in memory only; this module never writes).
+    index: rebuildIndex(
+      found.runs.map((f) => (runIsGoing(f.run) ? { ...f, run: interruptedRun(f.run, now) } : f)),
+      streams,
+      now,
+    ),
     notes,
   };
 }
@@ -181,25 +203,49 @@ export async function projectFile(folder: ProjectFolder, path: string): Promise<
 }
 
 /**
- * The traces of stream `ref`'s current cala result. Throws when the stream has none or its
- * export cannot be read (another format version included).
+ * The traces of stream `ref`'s current cala result: with `passQcOnly` (the default) only the
+ * cells that pass cala's QC, the rule of cala's own CaDecon hand-off (`qcPassRows`: every cell
+ * when QC judged none). Throws when the stream has none, its export cannot be read (another
+ * format version included), or QC judged cells and none passes.
  */
-export async function readStreamTraces(p: OpenedProject, ref: string): Promise<StreamTraces> {
+export async function readStreamTraces(
+  p: OpenedProject,
+  ref: string,
+  passQcOnly = true,
+): Promise<StreamTraces> {
   const cur = currentResult(p.index, p.project.current, CALA_APP, ref);
   if (!cur) throw new Error(`${ref} has no cala result.`);
   if (cur.artifact !== CALA_EXPORT_FORMAT)
     throw new Error(`${ref}'s cala result is a ${cur.artifact}, not a ${CALA_EXPORT_FORMAT}.`);
   const x = await openCalaExport(await projectFile(p.folder, cur.path), ref);
   const array = x.traceKinds.includes('traces_signed') ? 'traces_signed' : 'traces';
+  const { rows, judged } = qcPassRows(x.qc.pass, passQcOnly);
+  if (rows.length === 0 && x.ids.length > 0)
+    throw new Error(
+      `No cell of ${ref} passes cala's QC. Load all cells to deconvolve them anyway.`,
+    );
+  const all = await x.readCellMajor(array);
+  const whole = rows.length === x.ids.length;
+  const traces = whole ? all : new Float32Array(rows.length * x.frames);
+  if (!whole)
+    rows.forEach((r, i) =>
+      traces.set(all.subarray(r * x.frames, (r + 1) * x.frames), i * x.frames),
+    );
   return {
     ref,
     calaRun: cur.run,
     idSpace: cur.id_space ?? idSpaceOf(CALA_APP, cur.run),
     array,
-    ids: x.ids,
+    ids: whole ? x.ids : Uint32Array.from(rows, (r) => x.ids[r]),
+    selection: {
+      pass_qc_only: passQcOnly,
+      qc_judged: judged,
+      in_export: x.ids.length,
+      loaded: rows.length,
+    },
     frames: x.frames,
     fps: x.fps,
     frameTimes: x.frameTimes.seconds,
-    traces: await x.readCellMajor(array),
+    traces,
   };
 }

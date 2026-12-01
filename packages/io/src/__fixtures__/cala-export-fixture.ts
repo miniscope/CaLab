@@ -22,6 +22,8 @@ export interface CalaExportFixture {
   /** `meta_json.format_version` (default 10). */
   formatVersion?: number;
   recording?: string;
+  /** `qc_pass` per cell (1 pass, 0 fail, -1 not measured); default: every cell passes. */
+  qcPass?: number[];
 }
 
 /** Cell-major traces of `cells` x `frames`: cell `c` at frame `f` is `c + f / 1000`. */
@@ -78,7 +80,7 @@ export async function buildCalaExport(fx: CalaExportFixture): Promise<Uint8Array
   await add('footprint_values', npy(new Float32Array(0), [0]));
   await add('first_seen_frame', npy(new Int32Array(n), [n]));
   await add('qc_peak_snr', npy(new Float32Array(n).fill(10), [n]));
-  await add('qc_pass', npy(new Int8Array(n).fill(1), [n]));
+  await add('qc_pass', npy(fx.qcPass ? Int8Array.from(fx.qcPass) : new Int8Array(n).fill(1), [n]));
   await add('qc_flags', npy(new Uint32Array(n), [n]));
   await add('traces', fortranNpy(fx.traces, n, t));
   if (fx.signed) await add('traces_signed', fortranNpy(fx.signed, n, t));

@@ -234,6 +234,22 @@ next open of the project reads a run file still `planned` or `running` as
 the session table says **interrupted**. When the browser may already write to
 the folder, the open writes that into the run file too.
 
+A CaDecon run file follows the same life where the browser may write to the
+folder: when a run on a stream of the project starts (inside the click, which
+asks for write permission) its run folder is opened and the run file is written
+`running`, with the result `pending` (so CaDecon's current result for the stream
+does not move). When the solver ends the file says `finished`, or `stopped`
+with the reason (the user stopped it, it failed, it was reset or replaced); the
+unsaved run's file keeps its result `pending`. **Save to project** then writes
+the activity into that same folder and the result `written`. Where the folder
+cannot be written (a folder picked through a file input, or permission refused)
+nothing is written at the start and Save delivers the whole run as one zip.
+CaDecon reads a run file still `planned` or `running` as interrupted, in
+memory only. A CaDecon run loads only the cells that pass cala's QC by default
+(the rule of cala's CaDecon hand-off: every cell when QC judged none); the
+panel's toggle loads all cells. The choice is the run file's
+`record.cells` (`pass_qc_only`, `qc_judged`, `in_export`, `loaded`).
+
 | Key       | What                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `run`     | `id` (`<local time>_cala`, its folder name), `app`, `app_version`, `engine_version`, `git_commit`, `project`, `plan` (`{id, step, kind}`), `status`, `stopped`, `created`, `updated`                                                                                                                                                                                                                                          |
