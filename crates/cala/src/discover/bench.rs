@@ -1,7 +1,7 @@
 //! Micro-benchmark of the per-frame kernels of the footprint statistics and
 //! the ledger (feature `timing`; measurement only, never in a shipped build):
 //! the plain push ([`FpStats::push_frame`], every cell builds its residual)
-//! against the mean-field push ([`FpStats::push_mean`] plus the shared field),
+//! against the mean-field push (`MeanCell::push_mean` plus the shared field),
 //! and the serial ledger sum against the eight-lane one, on given disk shapes
 //! and trace zero shares. `examples/fpstats_bench.rs` drives it.
 
@@ -139,7 +139,7 @@ pub fn fpstats_bench(
                 if t % version_every == 0 {
                     st.col = col_of(st, i, t / version_every);
                 }
-                st.push_frame(fr, md, level_of(t, i), traces[t][i], w_of(t), &mut buf);
+                st.push_frame(&[], fr, md, level_of(t, i), traces[t][i], w_of(t), &mut buf);
             }
         }
         (sts, t0.elapsed().as_secs_f64() * 1e3)
@@ -169,10 +169,9 @@ pub fn fpstats_bench(
                 } else {
                     st.materialise(&p);
                 }
-                if st.mf.is_none() {
-                    st.push_frame(fr, md, level, c, w, &mut buf);
-                } else {
-                    st.push_mean(&resid.d, &p, level, c, w, true, gen + 1);
+                match st.mean_field() {
+                    Some(mut mc) => mc.push_mean(&resid.d, &p, level, c, w, true, gen + 1),
+                    None => st.push_frame(&p, fr, md, level, c, w, &mut buf),
                 }
             }
             let t2 = Instant::now();
@@ -274,12 +273,12 @@ pub fn fpstats_bench(
     rep.old_ledger_ms = median(lo) / f;
     rep.new_ledger_ms = median(ln) / f;
     let (a, b, p) = last.expect("one repeat");
-    rep.plain_cells = b.iter().filter(|s| s.mf.is_none()).count();
+    rep.plain_cells = b.iter().filter(|s| s.as_plain().is_some()).count();
     rep.disk_px_mean = a.iter().map(|s| s.pix.len() as f64).sum::<f64>() / a.len().max(1) as f64;
     rep.support_px_mean =
         cells.iter().map(|c| c.support.len() as f64).sum::<f64>() / cells.len().max(1) as f64;
     for (sa, sb) in a.iter().zip(&b) {
-        let (Some(ea), Some(eb)) = (sa.estimate(), sb.materialised(&p).estimate()) else {
+        let (Some(ea), Some(eb)) = (sa.plain(&p).estimate(), sb.plain(&p).estimate()) else {
             continue;
         };
         let top = ea.iter().fold(0.0f32, |m, v| m.max(v.abs())).max(1e-12);

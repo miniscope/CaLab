@@ -131,8 +131,9 @@ model leaves in the patch.
 ## (A, continued) Does filtering help? Ground-truth tests
 
 The arms are applied to every registered frame before the background, noise,
-fast-loop and slow-loop stages. They are diagnostic environment switches in
-the eval harness (`crates/cala/examples/common/prefilter.rs`):
+fast-loop and slow-loop stages. They were diagnostic environment switches in
+the eval harness, removed after the decision below; the code is in the git history of
+`crates/cala/examples/common/prefilter.rs`:
 
 - `CALA_PREFILTER=median3`: 3x3 median;
 - `CALA_PREFILTER=gauss1`: normalised Gaussian, σ = 1 px (also tried at

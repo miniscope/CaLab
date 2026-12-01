@@ -1,16 +1,18 @@
 import { VISIT_RATE, VisitRateGovernor } from '../lib/visit-rate.ts';
 import type { AutoDecision } from '../lib/speed-auto.ts';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   buildRunRecord,
+  EXTRACT_SKIPPED_STAGE,
   achievedFps,
   browserInfo,
   gatherRunRecord,
   machineContext,
   resetRunRecordContext,
   curveFromChanges,
+  repeatableResult,
   RunTrace,
   settingsFromRecord,
   sliderSchedule,
@@ -22,7 +24,7 @@ import {
   type RunRecordSources,
 } from '../lib/run-provenance.ts';
 import type { StageRun } from '../lib/run-stages.ts';
-import { KNOWN_FLAGS, urlFlags } from '../lib/page-flags.ts';
+import { DEV_PAGE_FLAGS, KNOWN_FLAGS, urlFlags } from '../lib/page-flags.ts';
 
 /** A loosely typed JSON document, for reading the record in assertions. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -60,6 +62,8 @@ function input(over: Partial<RunRecordInput> = {}): RunRecordInput {
       bitDepth: 8,
       files: [{ position: 0, name: '0.avi', frames: 6000, size: 1234 }],
       sessions: [],
+      timestamp_rows: 6000,
+      warnings: [],
       mode: null,
       session_index: null,
       fps_source: 'metadata',
@@ -77,6 +81,8 @@ function input(over: Partial<RunRecordInput> = {}): RunRecordInput {
       done: true,
       source: 'factors',
       workers: 2,
+      engine: 'window',
+      windows: { projected: 1, rebuilt: 1, cropPx: 5, refines: 1, sweeps: 3, sweepsPlanned: 4 },
       visits: {
         rate: 0.4,
         handed: 360,
@@ -151,7 +157,14 @@ describe('buildRunRecord', () => {
       done: true,
       source: 'factors',
       lookback_workers: 2,
-      visit_rate: 0.4,
+      engine: 'window',
+      windows_projected: 1,
+      windows_rebuilt: 1,
+      crop_px: 5,
+      window_sweeps: 3,
+      window_sweeps_planned: 4,
+      // The window engine has no visit rate.
+      visit_rate: null,
       visits: {
         handed_out: 360,
         per_frame: 0.4,
@@ -271,10 +284,10 @@ const gatherSources = (): RunRecordSources => ({
     discover: () => true,
     residual: () => false,
     lookback: () => true,
-    csettle: () => false,
-    csettleCeiling: () => 2,
-    csettleYield: () => 0,
-    csettleNeedFirst: () => false,
+    bgSettleOn: () => false,
+    bgSettleCeiling: () => 2,
+    bgSettleYield: () => 0,
+    bgSettleNeedFirst: () => false,
     finalSettleLevel: () => 'standard',
     paceFps: () => 0,
     smoothPlayback: () => true,
@@ -306,6 +319,44 @@ const gatherSources = (): RunRecordSources => ({
 
 describe('gatherRunRecord', () => {
   beforeEach(() => resetRunRecordContext());
+
+  it('states the point-spread σ in force and whether a preset, an override or the V4 scale set it', () => {
+    const run = (psf: { px: number; um: number | null; source: string }) =>
+      ({
+        json: '{}',
+        params: {},
+        context: { fps: 20, frame: [752, 480] },
+        fingerprint: 'f',
+        engine: { cell_diameter: { px: 16, source: 'optics', um_per_px: 1 }, psf_sigma: psf },
+      }) as never;
+    const psfOf = (psf: { px: number; um: number | null; source: string }, tag?: string) =>
+      (
+        gatherRunRecord({
+          ...gatherSources(),
+          params: () => run(psf),
+          request: () => ({
+            requested: {},
+            sources: (tag ? { '/scales/psf_sigma_um': tag } : {}) as Record<string, string>,
+            overridden: {},
+          }),
+        }) as Rec
+      ).params.psf_sigma;
+    const um = { px: 2.5, um: 2.5, source: 'um' };
+    expect(psfOf(um, 'preset:miniscope-v3')).toEqual({
+      px: 2.5,
+      um: 2.5,
+      source: 'preset',
+      set_by: 'preset:miniscope-v3',
+    });
+    expect(psfOf(um, 'detected:miniscope-v3').source).toBe('preset');
+    expect(psfOf(um, 'ui').source).toBe('override');
+    expect(psfOf({ px: 1.5, um: 2.4, source: 'scaled' })).toEqual({
+      px: 1.5,
+      um: 2.4,
+      source: 'scaled',
+      set_by: null,
+    });
+  });
   const sources = gatherSources;
 
   it('records whether look-back actually ran, not only the setting', () => {
@@ -320,6 +371,98 @@ describe('gatherRunRecord', () => {
       pipeline: { ...gatherSources().pipeline, lookbackRun: () => true },
     } as never) as Rec;
     expect(ran.settings).toMatchObject({ lookback: true, lookback_ran: true });
+  });
+
+  it('a repeatable run records whether it stayed repeatable, and why not', () => {
+    const run = (pipe: object, slow: object | null) =>
+      gatherRunRecord({
+        ...gatherSources(),
+        pipeline: { ...gatherSources().pipeline, repeatableRun: () => true, ...pipe },
+        slowStatus: () => slow,
+      } as never) as Rec;
+    // Kept: paced throughout, no barrier lost, no flat-field loss.
+    const kept = run({ paceFps: () => 30 }, { repeatable: { lateLibraries: 0, lostAt: null } });
+    expect(kept.settings).toMatchObject({
+      repeatable: true,
+      repeatable_result: { repeatable: true, lost: [] },
+    });
+    // At Max the setting asks, but the run cannot keep it.
+    const max = run({}, null);
+    expect(max.settings).toMatchObject({
+      repeatable: true,
+      repeatable_result: { repeatable: false, lost: [{ cause: 'max', frame: 0 }] },
+    });
+    // A lost barrier and a lost flat-field schedule, each with its frame.
+    const lost = run(
+      { paceFps: () => 30, repeatableLost: () => [{ cause: 'flat-field', frame: 2984 }] },
+      { repeatable: { lateLibraries: 0, lostAt: 1200 } },
+    );
+    expect(lost.settings.repeatable_result).toEqual({
+      repeatable: false,
+      lost: [
+        { cause: 'barrier', frame: 1200 },
+        { cause: 'flat-field', frame: 2984 },
+      ],
+    });
+    // Not a repeatable run: no result.
+    const off = gatherRunRecord({
+      ...gatherSources(),
+      pipeline: { ...gatherSources().pipeline, repeatableRun: () => false },
+    } as never) as Rec;
+    expect(off.settings.repeatable).toBe(false);
+    expect(off.settings.repeatable_result).toBeUndefined();
+  });
+
+  it('repeatableResult: Auto, a Max stretch and late libraries', () => {
+    expect(
+      repeatableResult({ speedMode: 'auto', targetSpeed: [], slow: null, frameWorker: [] }),
+    ).toEqual({ repeatable: false, lost: [{ cause: 'auto', frame: null }] });
+    expect(
+      repeatableResult({
+        speedMode: 'fixed',
+        targetSpeed: [
+          { frame: 0, fps: 30 },
+          { frame: 500, fps: 0 },
+        ],
+        slow: { lateLibraries: 2, lostAt: null },
+        frameWorker: [],
+      }),
+    ).toEqual({
+      repeatable: false,
+      lost: [
+        { cause: 'max', frame: 500 },
+        { cause: 'late-libraries', frame: null, count: 2 },
+      ],
+    });
+  });
+
+  it('repeatableResult: dropped look-back and settle work, each with its frame', () => {
+    expect(
+      repeatableResult({
+        speedMode: 'fixed',
+        targetSpeed: [{ frame: 0, fps: 30 }],
+        slow: {
+          lateLibraries: 0,
+          lostAt: null,
+          drops: [
+            { cause: 'lookback-timeout', frame: 640 },
+            { cause: 'worker-failed', frame: 904 },
+          ],
+        },
+        frameWorker: [],
+      }),
+    ).toEqual({
+      repeatable: false,
+      lost: [
+        { cause: 'lookback-timeout', frame: 640 },
+        { cause: 'worker-failed', frame: 904 },
+      ],
+    });
+  });
+
+  it("records which QC the run's exports carry, null for none", () => {
+    expect((gatherRunRecord(sources(), { qcBasis: 'extract' }) as Rec).qc_basis).toBe('extract');
+    expect((gatherRunRecord(sources(), { qcBasis: null }) as Rec).qc_basis).toBeNull();
   });
 
   it('records every setting (defaults too), the input and the work shape', () => {
@@ -339,6 +482,7 @@ describe('gatherRunRecord', () => {
       library_mode: 'joint',
       export_pass_qc_only: true,
     });
+    expect(r.qc_basis).toBeUndefined();
     expect(r.input.files).toEqual([]);
     expect(r.input.sessions[0]).toMatchObject({ name: 's0', frames: 100, files: [] });
     expect(r.final_settle).toMatchObject({ frames_fed: 10, stopped_early_by_user: false });
@@ -350,9 +494,9 @@ describe('gatherRunRecord', () => {
 
   it('records Background settle, its cap and the pool actually started', () => {
     const src = sources();
-    src.pipeline.csettle = () => true;
-    src.pipeline.csettleCeiling = () => 0.5;
-    src.pipeline.csettleNeedFirst = () => true;
+    src.pipeline.bgSettleOn = () => true;
+    src.pipeline.bgSettleCeiling = () => 0.5;
+    src.pipeline.bgSettleNeedFirst = () => true;
     // At Max all run: the pool never started.
     let r = gatherRunRecord(src) as Rec;
     expect(r.settings).toMatchObject({
@@ -430,6 +574,61 @@ describe('gatherRunRecord', () => {
     ]);
   });
 
+  it("carries a plain folder's opening warnings and timestamp rows", () => {
+    const src = sources();
+    const base = src.info()!;
+    src.info = () => ({
+      ...base,
+      sessions: undefined,
+      timestampCount: 90,
+      warnings: [
+        '1.avi is cut short: 3 of 5 frames, so every later frame shifts against the timestamps.',
+      ],
+    });
+    const r = gatherRunRecord(src, {}) as Rec;
+    expect(r.input.warnings).toEqual([
+      '1.avi is cut short: 3 of 5 frames, so every later frame shifts against the timestamps.',
+    ]);
+    expect(r.input.timestamp_rows).toBe(90);
+  });
+
+  it("carries each session's warnings and timestamp rows apart", () => {
+    const src = sources();
+    const base = src.info()!;
+    src.info = () => ({
+      ...base,
+      sessions: [
+        {
+          index: 0,
+          name: 's0',
+          startFrame: 0,
+          frameCount: 50,
+          fps: 20,
+          timestampRows: 50,
+          warnings: [],
+        },
+        {
+          index: 1,
+          name: 's1',
+          startFrame: 50,
+          frameCount: 50,
+          fps: 20,
+          timestampRows: 60,
+          warnings: ['7.avi has no idx1 index; frame offsets assume a fixed stride.'],
+        },
+      ],
+    });
+    const r = gatherRunRecord(src, { mode: 'joint' }) as Rec;
+    expect(r.input.sessions.map((s: { warnings: string[] }) => s.warnings)).toEqual([
+      [],
+      ['7.avi has no idx1 index; frame offsets assume a fixed stride.'],
+    ]);
+    expect(r.input.sessions.map((s: { timestamp_rows: number }) => s.timestamp_rows)).toEqual([
+      50, 60,
+    ]);
+    expect(r.input.warnings).toEqual([]);
+  });
+
   it('never carries a live stream address, even unnamed', () => {
     const src = sources();
     src.search = '?live=ws://10.0.0.5:5555';
@@ -481,10 +680,38 @@ describe('url flags against the app', () => {
     const src = readFileSync(resolve(import.meta.dirname, '../lib/page-flags.ts'), 'utf8');
     const names = new Set([...src.matchAll(/\bp\.(?:get|has)\('(\w+)'\)/g)].map((m) => m[1]));
     expect(names.size).toBeGreaterThan(10);
-    const app = readFileSync(resolve(import.meta.dirname, '../App.tsx'), 'utf8');
-    expect(app).not.toMatch(/URLSearchParams|params\.(?:get|has)\(/);
-    const known = new Set<string>(KNOWN_FLAGS);
+    const known = new Set<string>([...KNOWN_FLAGS, ...DEV_PAGE_FLAGS]);
     expect([...names].filter((n) => !known.has(n))).toEqual([]);
+  });
+
+  it('no other source file reads the query string itself', () => {
+    const root = resolve(import.meta.dirname, '..');
+    const files = (readdirSync(root, { recursive: true }) as string[]).filter(
+      (f) => /\.tsx?$/.test(f) && !f.startsWith('__tests__') && !f.includes('/__tests__/'),
+    );
+    expect(files.length).toBeGreaterThan(50);
+    const offenders: string[] = [];
+    for (const f of files) {
+      if (f === join('lib', 'page-flags.ts')) continue;
+      readFileSync(join(root, f), 'utf8')
+        .split('\n')
+        .forEach((line, i) => {
+          if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
+          const reads =
+            /new URLSearchParams\(|\.searchParams\b/.test(line) ||
+            (/location\.search/.test(line) &&
+              !/parsePageFlags\(|^\s*search: window\.location\.search,/.test(line));
+          if (reads) offenders.push(`${f}:${i + 1}`);
+        });
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('every known flag has a row in the flag table of run-record.md', () => {
+    const doc = readFileSync(resolve(import.meta.dirname, '../../docs/run-record.md'), 'utf8');
+    const section = doc.slice(doc.indexOf('## URL flags'), doc.indexOf('## Extending'));
+    const rows = [...section.matchAll(/^\| `(\w+)`\s*\|/gm)].map((m) => m[1]);
+    expect([...rows].sort()).toEqual([...KNOWN_FLAGS].sort());
   });
 
   it('marks inert combinations', () => {
@@ -531,9 +758,9 @@ describe('settingsFromRecord', () => {
       finalSettleLevel: 'quick',
       flatField: false,
       lookback: true,
-      csettle: true,
-      csettleCeiling: 0.5,
-      csettleNeedFirst: true,
+      bgSettleOn: true,
+      bgSettleCeiling: 0.5,
+      bgSettleNeedFirst: true,
       repeatable: false,
       lookbackPoolPlanned: 1,
       paceFps: 30,
@@ -578,7 +805,7 @@ describe('settingsFromRecord', () => {
     const rec = buildRunRecord(
       input({ settings: { lookback: true, background_settle: 'off', settle_cap: 'off' } }),
     );
-    expect(settingsFromRecord(rec)).toEqual({ lookback: true, csettle: false });
+    expect(settingsFromRecord(rec)).toEqual({ lookback: true, bgSettleOn: false });
   });
 
   it('still reads v1 records: settle during Discover false is the cap Off, true the default', () => {
@@ -594,7 +821,13 @@ describe('settingsFromRecord', () => {
           settle_governor: true,
         }),
       ),
-    ).toEqual({ lookback: true, csettle: false, csettleCeiling: 2, csettleYield: 0, paceFps: 60 });
+    ).toEqual({
+      lookback: true,
+      bgSettleOn: false,
+      bgSettleCeiling: 2,
+      bgSettleYield: 0,
+      paceFps: 60,
+    });
     expect(
       settingsFromRecord(
         v1({
@@ -603,7 +836,13 @@ describe('settingsFromRecord', () => {
           settle_governor: false,
         }),
       ),
-    ).toEqual({ lookback: true, csettle: true, csettleCeiling: 1, csettleYield: 0, paceFps: 60 });
+    ).toEqual({
+      lookback: true,
+      bgSettleOn: true,
+      bgSettleCeiling: 1,
+      bgSettleYield: 0,
+      paceFps: 60,
+    });
     expect(settingsFromRecord({ ...v1({}), record_version: 0 })).toBeNull();
   });
 });
@@ -990,13 +1229,13 @@ describe('replaying a curve', () => {
     const r = gatherRunRecord({
       ...gatherSources(),
       trace,
-      pipeline: { ...gatherSources().pipeline, paceFps: () => 60, csettle: () => false },
+      pipeline: { ...gatherSources().pipeline, paceFps: () => 60, bgSettleOn: () => false },
     }) as Rec;
     expect(r.settings.target_speed_fps).toBe(0);
     expect(r.settings.settle_cap).toBe(1);
     expect(settingsFromRecord(JSON.parse(JSON.stringify(r)))).toMatchObject({
       paceFps: 0,
-      csettleCeiling: 1,
+      bgSettleCeiling: 1,
       capChangedDuringRun: true,
     });
   });
@@ -1034,5 +1273,23 @@ describe('run record: the Discover visit rate', () => {
     expect(urlFlags('?debug&visitrate=auto').flags.visitrate.in_effect).toBe(true);
     expect(urlFlags('?visitrate=auto').flags.visitrate.in_effect).toBe(false);
     expect(urlFlags('?debug&visitrate=fixed').flags.visitrate.in_effect).toBe(false);
+  });
+});
+
+describe('a Discover-only run', () => {
+  it('lists Extract as skipped after the stages that ran', () => {
+    const r = buildRunRecord(input({ extractSkipped: true })) as Rec;
+    expect(r.stages.at(-1)).toEqual({
+      stage: 'extract',
+      outcome: 'skipped',
+      started_at: null,
+      ended_at: null,
+      reason: 'Discover only: stages.extract is off',
+    });
+    expect(r.stages.filter((x: Rec) => x.stage === 'extract')).toHaveLength(1);
+    // A run that Extracts writes no such row.
+    const full = buildRunRecord(input()) as Rec;
+    expect(full.stages.some((x: Rec) => x.outcome === 'skipped')).toBe(false);
+    expect(EXTRACT_SKIPPED_STAGE.outcome).toBe('skipped');
   });
 });

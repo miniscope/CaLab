@@ -25,6 +25,18 @@ pub fn default_params() -> String {
     serde_json::to_string(&CalaParams::default()).expect("params serialise")
 }
 
+/// `params` (a params layer, JSON) stored at layout version `from`, at
+/// this build's version (`params::migrate`), as JSON. Fails with the
+/// migration's message on a newer version or a block a step cannot read.
+/// The app's TS mirror (`apps/cala/src/params/migrate.ts`) is checked
+/// against this by a vitest.
+#[wasm_bindgen(js_name = migrateParams)]
+pub fn migrate_params(params_json: &str, from: u32) -> Result<String, JsError> {
+    let v: Value = serde_json::from_str(params_json).map_err(|e| JsError::new(&e.to_string()))?;
+    let out = super::migrate::migrate(v, from).map_err(|e| JsError::new(&e.to_string()))?;
+    Ok(out.to_string())
+}
+
 /// Params resolved for one recording, and the engine configs built from
 /// them.
 #[wasm_bindgen(js_name = ResolvedParams)]
@@ -79,7 +91,7 @@ impl ResolvedParams {
 }
 
 /// Resolve a params layer (a partial params object, JSON; keys it leaves
-/// out keep their default) for a recording, `context` = `{"fps": Hz,
+/// out keep their default) for a recording, `context` = `{"fps": Hz or null,
 /// "frame": [width, height]}`. Fails with `[{pointer, message}]` on a key
 /// that is not a params field, a value of the wrong type, or params that
 /// do not resolve.

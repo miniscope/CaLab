@@ -412,6 +412,40 @@ describe('FastLoop (fast worker side of the hand-off)', () => {
     expect(port.sent[1].transfer).toContain(batch.frames.buffer);
   });
 
+  it('a seeded run sends the mean before the back half up to its first forwarded batch, once', () => {
+    const port = recorder<FastToSlow>();
+    const fl = fastLoop(port, fakeBackend().backend, { seedMoving: true });
+    // The back half adds 100 in place (the background floor's stand-in).
+    const registered = {
+      ...calibration,
+      backFramesRegistered: (f: Float32Array, count: number) => {
+        for (let i = 0; i < count * 4; i++) f[i] += 100;
+        return new Float64Array(0);
+      },
+    };
+    const shifts = { dy: new Float32Array(3), dx: new Float32Array(3) };
+    // Frame t holds t at every pixel; frame 1 has a NaN pixel (counted as 0).
+    for (const start of [0, 3, 6]) {
+      const frames = new Float32Array(12).map((_, i) => start + Math.floor(i / 4));
+      if (start === 0) frames[4] = NaN;
+      fl.process(frames, start, 3, calibration, shifts, registered);
+    }
+    const batches = port.of('frames');
+    expect(batches.map((b) => b.start)).toEqual([3, 6]);
+    // Frames 0-5 (before startFrame 6 the first batch forwarded is 3-5).
+    expect(Array.from(batches[0].seedMoving!)).toEqual(
+      [14 / 6, 15 / 6, 15 / 6, 15 / 6].map(Math.fround),
+    );
+    expect(Array.from(batches[0].frames).slice(0, 4)).toEqual([103, 103, 103, 103]);
+    expect(port.sent[1].transfer).toContain(batches[0].seedMoving!.buffer);
+    expect(batches[1].seedMoving).toBeUndefined();
+    // Not seeded: no mean.
+    const plain = recorder<FastToSlow>();
+    const f2 = fastLoop(plain, fakeBackend().backend);
+    f2.process(new Float32Array(12), 3, 3, calibration, shifts, registered);
+    expect(plain.of('frames')[0].seedMoving).toBeUndefined();
+  });
+
   it('a ?factors stream says so in the slow init, with the settle level; otherwise neither key', () => {
     const frames = new Float32Array(12);
     const on = recorder<FastToSlow>();
@@ -600,6 +634,10 @@ function fakeLib(version: number, ids: number[]): PublishedLibrary & { freed: bo
     supportStarts: () => Uint32Array.from(ids.map((_, i) => i).concat(ids.length)),
     supportPixels: () => Uint32Array.from(ids.map((_, i) => i)),
     footprintValues: () => new Float32Array(ids.length).fill(1),
+    skirtStarts: () => new Uint32Array(ids.length + 1),
+    skirtBlocks: () => new Uint32Array(0),
+    skirtValues: () => new Float32Array(0),
+    blockPx: 8,
     toBytes: () => Uint8Array.of(version),
     free() {
       lib.freed = true;

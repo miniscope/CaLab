@@ -213,8 +213,7 @@ impl SlowLoop {
             // the weaker part carrying `merge_refit_min_share` of the
             // stronger one's energy. A duplicate or a fragment refits into
             // the whole cell plus a weak leftover that only soaks up
-            // footprint mismatch (on the minisim recording with motion,
-            // letting that leftover count kept 4 in 5 pairs on one GT unit
+            // footprint mismatch (counting it keeps pairs of one real unit
             // apart); then the current pair is the baseline.
             if self.cfg.merge_refit_pair && ovl < self.cfg.merge_refit_max_ovl {
                 let rp = self.refit_pair(

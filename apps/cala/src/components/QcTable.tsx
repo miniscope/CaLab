@@ -5,16 +5,21 @@ import { followsMotion, sortRows, verdict, type CellQcRow, type SortKey } from '
 import {
   filterRows,
   metricText,
+  DISCOVER_NOTE,
+  provisionalNote,
   QC_STATUS_LABEL,
   qcCounts,
+  qcMedian,
   qcMetric,
   qcReason,
   qcStatus,
+  thresholdTitle,
   type QcFilter,
   type QcMetricKey,
   type QcStatus,
 } from '../lib/qc-view.ts';
-import { QC_STATUS_COLOR, QcDot } from './QcDot.tsx';
+import { qcStatusColor, QcDot } from './QcDot.tsx';
+import { QcBarKey } from './QcBarKey.tsx';
 import { STILL_MOVING_HELP, STILL_MOVING_SCALE } from '../lib/settle.ts';
 
 /** Columns the picker can show or hide; the cell and its SNR are always shown. */
@@ -122,6 +127,13 @@ export function movingText(v: number | undefined): string {
 
 const STATUSES: readonly QcStatus[] = ['pass', 'fail', 'unmeasured'];
 
+/** The line under an empty filtered table: what the empty result means, kindly. */
+const QC_EMPTY_LINE: Record<QcStatus, string> = {
+  pass: 'No cell passes QC yet. Cells often need a few transients before their SNR counts.',
+  fail: 'Nothing fails QC. Every measured cell passes.',
+  unmeasured: 'Every cell has been measured.',
+};
+
 /** The QC table's sort, filter and columns, kept by its owner so they outlive the table (a hidden tab). */
 export function createQcTableState() {
   const [key, setKey] = createSignal<SortKey | 'moving'>('flagged');
@@ -149,6 +161,8 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
   const fps = () => props.cells.fps();
   const shown = createMemo(() => COLUMNS.filter((c) => columns().includes(c.key)));
   const snr = qcMetric('peakSnr');
+  // One median per QC snapshot, shared by every row's bar.
+  const snrMedian = createMemo(() => qcMedian(qc()?.rows ?? [], 'peakSnr'));
 
   const rows = createMemo(() => {
     const snap = qc();
@@ -169,6 +183,7 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
   });
 
   const counts = createMemo(() => qcCounts(qc()?.rows ?? []));
+  const provisional = () => props.cells.qcBasis() === 'provisional';
 
   function sortBy(s: SortKey | 'moving', desc?: boolean): void {
     if (key() === s) setDir((d) => (d === 1 ? -1 : 1));
@@ -188,6 +203,7 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
     sort: SortKey | 'moving';
     desc?: boolean;
     num?: boolean;
+    children?: JSX.Element;
   }) => (
     <th
       title={p.title}
@@ -198,13 +214,19 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
         {p.label}
         <Show when={key() === p.sort}>{dir() === 1 ? ' ▲' : ' ▼'}</Show>
       </button>
+      {p.children}
     </th>
   );
 
   const cell = (c: Column, r: CellQcRow): JSX.Element => {
     switch (c.key) {
       case 'reason':
-        return <span class="cala-muted">{qcReason(r)}</span>;
+        return (
+          <span class="cala-muted">
+            {qcReason(r)}
+            {provisional() && !r.pass && qcReason(r) ? ' · provisional' : ''}
+          </span>
+        );
       case 'maxNeighbourR':
         return (
           <>
@@ -276,12 +298,22 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
               id: s,
               label: QC_STATUS_LABEL[s],
               value: counts()[s],
-              color: QC_STATUS_COLOR[s],
+              color: qcStatusColor(s, provisional()),
             }))}
             active={filter() === 'all' ? undefined : filter()}
             onPartClick={(id) => pick(id as QcStatus)}
             testid="qc-summary-bar"
           />
+          <Show when={provisional()}>
+            <span class="cala-muted" data-testid="qc-provisional-note">
+              Provisional: {provisionalNote(props.cells.qcError())}
+            </span>
+          </Show>
+          <Show when={props.cells.qcBasis() === 'discover'}>
+            <span class="cala-muted" data-testid="qc-discover-note">
+              {DISCOVER_NOTE}
+            </span>
+          </Show>
           <div class="cala-qc-summary__row" role="group" aria-label="Show cells">
             <button
               type="button"
@@ -301,8 +333,10 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
                   onClick={() => pick(s)}
                   data-testid={`qc-filter-${s}`}
                 >
-                  <QcDot status={s} />
-                  {QC_STATUS_LABEL[s]} <span class="num">{counts()[s]}</span>
+                  <QcDot status={s} provisional={provisional()} />
+                  {QC_STATUS_LABEL[s]}
+                  {s === 'fail' && provisional() ? ' (provisional)' : ''}{' '}
+                  <span class="num">{counts()[s]}</span>
                 </button>
               )}
             </For>
@@ -332,7 +366,9 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
           <thead>
             <tr>
               <SortHead label="Cell" title="Cell id, with its QC status" sort="id" />
-              <SortHead label="SNR" title={snr.help} sort="peakSnr" desc num />
+              <SortHead label="SNR" title={snr.help} sort="peakSnr" desc num>
+                <QcBarKey threshold={snr.thresholdText} median={snrMedian()} digits={snr.digits} />
+              </SortHead>
               <For each={shown()}>
                 {(c) => (
                   <Show
@@ -363,12 +399,17 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
                 <tr
                   classList={{ 'cala-qc-row--selected': props.cells.selected() === r().id }}
                   onClick={() => props.cells.select(r().id)}
-                  title={verdict(r()).label}
+                  title={verdict(r(), provisional()).label}
                   data-testid="qc-row"
                   data-status={qcStatus(r())}
                 >
                   <td class="cala-qc-table__id">
-                    <QcDot status={qcStatus(r())} title={verdict(r()).label} />#{r().id}
+                    <QcDot
+                      status={qcStatus(r())}
+                      title={verdict(r(), provisional()).label}
+                      provisional={provisional()}
+                    />
+                    #{r().id}
                   </td>
                   <td class="num">
                     <div class="cala-qc-table__snr">
@@ -378,6 +419,9 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
                         scale={snr.range!.scale}
                         max={snr.range!.max}
                         target={snr.threshold}
+                        targetTitle={thresholdTitle(snr)}
+                        median={snrMedian()?.value}
+                        medianTitle={snrMedian()?.title}
                         label={`Cell ${r().id} peak SNR`}
                         format={(v) => v.toFixed(1)}
                         size="sm"
@@ -393,6 +437,14 @@ export function QcTable(props: { cells: CellStore; state?: QcTableState }): JSX.
             </Index>
           </tbody>
         </table>
+        <Show when={qc() && counts().all > 0 && rows().length === 0 && filter() !== 'all'}>
+          <p class="cala-qc-empty" data-testid="qc-filter-empty">
+            {QC_EMPTY_LINE[filter() as QcStatus]}{' '}
+            <button type="button" class="cala-link" onClick={() => setFilter('all')}>
+              Show all cells
+            </button>
+          </p>
+        </Show>
       </div>
     </div>
   );

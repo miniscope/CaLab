@@ -1,20 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { StageActivity, StageName } from '../lib/run-stages.ts';
-import {
-  autoStatusText,
-  nextAutoAction,
-  type AutoInput,
-  type LibraryMode,
-} from '../lib/session-run.ts';
+import { autoStatusText, nextAutoAction, type AutoInput } from '../lib/session-run.ts';
 
-function input(over: Partial<AutoInput> & { mode?: LibraryMode } = {}): AutoInput {
+function input(over: Partial<AutoInput> = {}): AutoInput {
   const { mode, ...rest } = over;
   const availability: Record<StageName, string | null> = {
     discover: null,
     extract: null,
   };
   return {
-    settings: { mode: mode ?? 'separate' },
+    mode: mode ?? 'separate',
     discover: 'done',
     extract: 'idle',
     availability,
@@ -29,6 +24,18 @@ function input(over: Partial<AutoInput> & { mode?: LibraryMode } = {}): AutoInpu
 const act = (s: StageActivity) => s;
 
 describe('nextAutoAction', () => {
+  it('a live stream without Extract writes its live traces once they are gathered', () => {
+    const noExtract = { discover: null, extract: 'A live stream runs Discover only.' };
+    const live = (state: 'ready' | 'empty' | 'waiting', exported = false) =>
+      nextAutoAction(input({ sessions: 1, live: state, availability: noExtract, exported }));
+    expect(live('waiting')).toEqual({ kind: 'wait' });
+    expect(live('ready')).toEqual({ kind: 'export' });
+    expect(live('ready', true)).toEqual({ kind: 'finished' });
+    expect(live('empty')).toEqual({ kind: 'finished', skipped: 'no cells were found' });
+    // A stream whose Extract runs on its factors goes the recording's way.
+    expect(nextAutoAction(input({ sessions: 1, live: 'waiting' }))).toEqual({ kind: 'extract' });
+  });
+
   it('waits while any stage runs', () => {
     for (const stage of ['discover', 'extract'] as const) {
       expect(nextAutoAction(input({ [stage]: act('running') }))).toEqual({ kind: 'wait' });
@@ -54,10 +61,15 @@ describe('nextAutoAction', () => {
     expect(nextAutoAction(input({ [stage]: st }))).toEqual({ kind: 'stopped', reason });
   });
 
-  it('stops in apply mode', () => {
-    expect(nextAutoAction(input({ mode: 'apply' }))).toEqual({
+  it("a stopped stage's reason carries its error message", () => {
+    const errors = { discover: 'Cell discovery failed: out of memory', extract: null };
+    expect(nextAutoAction(input({ discover: 'error', errors }))).toEqual({
       kind: 'stopped',
-      reason: 'Apply is not available yet.',
+      reason: 'Discover stopped with an error: Cell discovery failed: out of memory',
+    });
+    expect(nextAutoAction(input({ extract: 'error', errors }))).toEqual({
+      kind: 'stopped',
+      reason: 'Extract stopped with an error.',
     });
   });
 
@@ -158,5 +170,42 @@ describe('autoStatusText', () => {
     expect(autoStatusText({ kind: 'stopped', reason: 'Extract was cancelled.' }, pos)).toBe(
       'Stopped: Extract was cancelled.',
     );
+  });
+});
+
+describe('nextAutoAction of a Discover-only run', () => {
+  const only = (over: Partial<AutoInput> = {}) =>
+    nextAutoAction(input({ discoverOnly: true, live: 'waiting', ...over }));
+
+  it('never starts Extract, though Extract could run', () => {
+    expect(only()).toEqual({ kind: 'wait' });
+    expect(only({ live: null })).toEqual({ kind: 'wait' });
+    expect(only({ discover: 'running' })).toEqual({ kind: 'wait' });
+  });
+
+  it("writes Discover's traces, then goes on", () => {
+    expect(only({ live: 'ready' })).toEqual({ kind: 'export' });
+    // Separate, not the last session: the next one.
+    expect(only({ live: 'ready', exported: true })).toEqual({ kind: 'next-session' });
+    expect(only({ live: 'ready', exported: true, session: 2 })).toEqual({ kind: 'finished' });
+    // One session (a single recording), and Joint.
+    expect(only({ live: 'ready', exported: true, sessions: 1 })).toEqual({ kind: 'finished' });
+    expect(only({ mode: 'joint', live: 'ready' })).toEqual({ kind: 'export' });
+    expect(only({ mode: 'joint', live: 'ready', exported: true })).toEqual({ kind: 'finished' });
+  });
+
+  it('skips a session without cells and stops when the traces cannot be gathered', () => {
+    expect(only({ live: 'empty' })).toEqual({
+      kind: 'next-session',
+      skipped: 'no cells were found',
+    });
+    expect(only({ live: 'empty', session: 2 })).toEqual({
+      kind: 'finished',
+      skipped: 'no cells were found',
+    });
+    expect(only({ live: 'failed', liveError: 'too large' })).toEqual({
+      kind: 'stopped',
+      reason: "Discover's traces could not be gathered: too large",
+    });
   });
 });

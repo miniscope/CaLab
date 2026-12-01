@@ -68,9 +68,9 @@ and the floor follow the target in force (the values below are the fixed rate's)
 
 The hold combines with the Speed setting: the frame loop gets the lower of the two
 (Max, Fixed, Curve and Auto keep their own target; the hold only lowers it). The Speed
-block shows the rate in force during Discover as a **Refinement** gauge (0 to 0.5 visits per frame,
+block shows the rate in force during Discover as a **Visit rate** gauge (0 to 0.5 visits per frame,
 the target ticked and its 2/3 to 4/3 band shaded; its tooltip names the schedule, for example
-"Refinement 0.075 visits/frame (Auto: fewer new cells lately, …)") and says when the hold binds
+"Visit rate 0.075 visits/frame (Auto: fewer new cells lately, …)") and says when the hold binds
 (the gauge turns amber, with "Held at N fps to keep refinement up"); the run log gets an entry
 each time the hold or the target moves. Background settle is told the user's target, not the hold, so a held Max
 run does not start it.
@@ -100,8 +100,10 @@ runs the same schedule (with the cap at the target, as a held Max run sits, unle
 
 ## Repeatable runs
 
-A recording's Discover at a target speed is repeatable in its timing (`RunCells.repeatable`,
-on for recordings, off for live streams; `?debug&repeatable=0` turns it off). The slow
+With **Repeatable** on (`compute.repeatable`, off by default; the setup page's field under
+Speed, a config file or a project layer), a recording's Discover at a target speed is
+repeatable in its timing (`RunCells.repeatable`; never for a live stream;
+`?debug&repeatable=0|1` overrides the params for measurement). The slow
 worker hands out tile visits and look-back requests (need-driven and Background settle)
 only at batch ends, and applies what comes back two batches (16 frames) later, in the order
 it went out (`ApplyBarrier`, `src/lib/apply-barrier.ts`); it waits there for anything late.
@@ -117,9 +119,35 @@ solved with a newer library that came meanwhile. At Max (no target) results appl
 they arrive, and so they do from the first batch the fast loop drops (a target the machine
 cannot hold: the run is no longer repeatable, and waiting would only drop more; lockstep at
 the source is the planned answer). The slow worker's status reports the batch ends that waited and the libraries
-the fast loop adopted late (`SlowStatus.repeatable`). Not covered yet: look-back answers are
-preprocessed from whichever back state the look-back worker holds, and the Final settle
-observes pooled answers in arrival order.
+the fast loop adopted late (`SlowStatus.repeatable`). The run record says whether a run that
+started repeatable kept its guarantee (`settings.repeatable_result`): a Max stretch, Auto, a lost
+barrier, late libraries, a look-back or settle request given up after its timeout or answered
+with an error (`SlowStatus.repeatable.drops`), or a lost flat-field schedule (`FrontStage.flatLostAt`,
+reported once by the frame worker as `repeatable-lost`) each make it `false`, with the frame.
+
+The Final settle of a repeatable run whose Discover kept its barrier to the end is
+repeatable too (`FinalSettleDriver`). Its answers are observed in request order: a
+look-back worker's trace solve warm-starts from the frame it solved last, so with answers
+in arrival order the next request went to whichever worker answered first, and the same
+request came back with different traces. In request order every request goes to a fixed
+worker. Its visits go out between pieces of 4 settle frames and are applied in hand-out
+order a fixed number of settle frames later, waiting there for a late one. Each visit worker
+has `SETTLE_VISIT_DEPTH` (2) visit slots: its second visit waits in its queue, so it starts
+work as soon as the first is done instead of when the first is applied. The lag
+(`settleVisitLag`) is whole pieces, as many as let the slots make 1.25 x the settle's visit
+rate (16 frames with 4 visit workers, 8 slots). When too many visits are owed, the oldest out
+is applied before the next piece instead of the first back. The pay-at-end, the last round
+and a Stop apply a round once all of it is back. The waits are counted in the settle's
+`visits.holds` / `heldMs`.
+
+The live inputs of look-back are pinned too. Stage A feeds every batch to the flat-field
+estimator (no batch is dropped for a full queue) and puts each map in force at a frame set by
+the batch whose push made it, `FLAT_APPLY_LAG` (128) frames after that batch's end, waiting
+there for the estimator if it is late (after 30 s without an answer maps apply as they
+arrive). Stage C stamps each batch with the map in force and the newest back-state snapshot,
+and the look-back requests issued at that batch end name both (`LookbackPins`): the look-back
+worker preprocesses them with exactly that snapshot and map, waiting for them, whatever newer
+one came meanwhile.
 
 ## Order
 
@@ -129,15 +157,20 @@ observes pooled answers in arrival order.
 - One replay runs at a time: no Discover restart while Extract runs.
 - **Look-back and the Final settle** are on by default for recordings (the
   "Look-back refinement" checkbox and the "Final settle" level, Thorough, in
-  the Run panel; `?lookback=0` turns look-back off). They need a recording on
+  the Run tab; `?lookback=0` turns look-back off). They need a recording on
   disk (one session, or a Joint run of several).
   Where they cannot run (a live stream) the panel says why, and
   the footprints get no refinement after Discover.
-- **Extract after Discover** (on by default for recordings) starts Extract
-  when Discover finishes (its Final settle included). Turn it off to inspect
-  the footprints first; the panel then shows the Extract button with the hint
-  "Extract to solve the final traces with the settled footprints."
-  The option is not saved between sessions.
+- **Extract after Discover** (`stages.extract`, on by default for recordings)
+  starts Extract when Discover finishes (its Final settle included). Off, the
+  run is **Discover only**: it writes the footprints with the traces Discover
+  solved as it read (as a live stream does, `live-export.ts`) and no Extract,
+  for when only the footprints are wanted. It is a params field, so config
+  files, the project's defaults and a session's own values carry it, and the
+  run file records it (`config.resolved.stages.extract: false`, a stage row
+  `{"stage": "extract", "outcome": "skipped"}`, `record.settings.extract_after_discover:
+false`); the export says so in `meta_json.notes`. A stream's Extract is
+  decided by its source and ignores the field.
 - A new Discover run (Restart) starts the stage log over.
 - **A live stream settles and extracts on its factors.** A live source has no
   file to replay, so the stream's Discover frames are compressed into factors
@@ -147,23 +180,69 @@ observes pooled answers in arrival order.
   as before). Extract follows on the factors themselves: each window is
   solved from them without rebuilding a frame (the factor extractor), on
   several helper workers at once; a window where a pixel without data lies
-  under a cell is solved on rebuilt frames instead. The export (format
-  version 7) keeps the live traces (`traces_live`) beside Extract's. If the
+  under a cell is solved on rebuilt frames instead. The export keeps the live traces (`traces_live`) beside Extract's when they
+  are for the same cells; otherwise it leaves them out and says so in
+  `meta_json.notes`. If the
   factors cannot be read (a compression error, a failed OPFS write, a gap, or
   no progress from the compressor for 120 s), the stream ends at Discover's
   library.
-- **`?factors=0` runs a stream on Discover only**, as before this default:
+- **`?factors=0` runs a stream on Discover only**:
   no compression, no settle, no Extract (save the stream and load it as a
   recording to Extract it). `?compress&review` also turns the default off
   (the history review reads plain tiles only).
-- **A recording with `?factors=file` (experimental).** Discover also
-  compresses its frames. At its last frame the Final settle reads frames
+- **A recording settles and extracts on factors compressed on the GPU** by
+  default (WebGPU; `src/lib/factor-run.ts`): its Final settle and Extract read
+  the factors when they are complete, and the run re-reads the file, saying
+  why, when the GPU route cannot start or gives up. `?factors=0` turns this
+  off.
+- **A recording with `?factors=file` (experimental).** Discover compresses
+  its frames on the CPU instead. At its last frame the Final settle reads frames
   rebuilt from the factors if the compressor is at most as many windows
   behind as it has workers after Discover's end (one on a machine without
   helpers: the last window only), and waits for those; otherwise it re-reads
   the file as without the switch. Extract reads the factors if they cover every frame
-  when it starts, else it replays the file. It never waits. The Run panel and
+  when it starts, else it replays the file. It never waits. The Run tab and
   the export say which source each stage read and why.
+- **The window settle engine (the default; internal param).** A Final
+  settle on factors (a live stream's, or a recording's with `?factors=file`)
+  steps one factor window at a time (`settle.on_factors.engine` `window`);
+  `frame` (set it in a config file) feeds the slow loop frame by frame
+  instead, each frame rebuilt and solved. The window engine: look-back worker 0 solves every frame of a window, as
+  Extract on factors solves a window (by projection from the factors, or on
+  frames rebuilt from them where a pixel without data lies under the
+  library). The settle's solve first leaves out every pixel without data in
+  some factor window of the run (`SettleCrop`: rim pixels of the field of view
+  that registration had not yet sampled), so every window goes by projection;
+  the footprints and statistics keep every pixel. The slow loop takes the
+  window whole into its footprint statistics and cluster stores
+  (`SlowLoop.observeWindow`, no frame rebuilt on the slow worker), hands out
+  the window's visits (below), and publishes the library once they are all
+  back. The windows are
+  pipelined: as one window is taken up, the next goes out to worker 0, so its
+  solve runs while this one is observed and visited. That next window is
+  solved with the library published after the window before this one (the
+  settle's first library for the first two windows): one window older than if
+  each waited for the one before, and fixed by the plan, never by timing. A
+  window's visits go out in sweeps: a sweep makes every tile due and hands
+  each tile out once, to every free visit slot, so a tile that a visit's edits
+  make due again waits for the next sweep. The window engine's budget is
+  `settle.on_factors.window_refines`, refining visits per tile per window
+  (default 1): a tile refines on every second visit and the others are passed
+  over at hand-out, so a window makes twice that many sweeps
+  (`on_factors_window_sweeps` in the resolved params), the next one starting
+  once the one before reached every tile, without waiting for the visits out
+  (in a repeatable run the visits go out in rounds). The settle visit rate is
+  the frame engine's budget and plays no part here: the window engine spreads
+  its visits evenly over the tiles, the frame engine makes the rate's visits
+  where frames made tiles due. Without visit workers a window is stepped with
+  the frame engine's work budget per frame instead. A window's request may take `LOOKBACK.windowFrameMs` per frame (at
+  least the request timeout) before look-back is given up. It feeds whole
+  windows under the same `settle.final.max_s` cap and level as the frame
+  engine: every window when they fit, else `floor(cap / window)` windows spread
+  over the recording. A settle that reads the file (or the recording, with factors off) feeds
+  frames whatever the param says. The run record names the engine that ran
+  (`final_settle.engine`) and how many windows went by projection and on
+  rebuilt frames.
 
 ## What carries over from Discover to Extract
 
@@ -190,7 +269,7 @@ counts:
   counters).
 - **Extract:** frames and cells.
 
-The export's `meta_json.stages` holds the same records (format version 3). Exports from before Refine was removed may also hold `refine` runs with footprint-change fields (`footprints_refined`, `median_footprint_change`, `change_p90`, `refined_share`, `series`); readers ignore those fields.
+The export's `meta_json.stages` holds the same records. A reader shows a `refine` stage run as "Refine (removed stage)" and ignores its footprint-change fields (`footprints_refined`, `median_footprint_change`, `change_p90`, `refined_share`, `series`).
 
 ## Correlation vs distance
 
@@ -206,7 +285,7 @@ before/after contrast, not as absolute leak. The plot data is not in the export.
 
 A run can hold several recording sessions of one animal (`src/lib/sessions.ts`,
 `src/lib/session-run.ts`). The **library-flow mode** says how the stages above
-compose with the sessions. It is a run setting, chosen on the session list.
+compose with the sessions. It is the kind of a plan step, chosen in the project table.
 
 | Mode         | Discover                                        | Extract                          | Cell ids              |
 | ------------ | ----------------------------------------------- | -------------------------------- | --------------------- |
@@ -233,14 +312,24 @@ compose with the sessions. It is a run setting, chosen on the session list.
   the source mask follows the session warp). See `lib/lookback-reader.ts`.
 - **Separate** opens one session at a time and runs Discover (with look-back
   and the Final settle) and Extract on it before the next.
-- **Apply** is not built. It needs a starting library from a file (the
-  `LibrarySource` `file` variant below); `LibraryMode` has the slot.
-- A multi-session run is automatic. After Discover (and its Final settle) it
-  runs Extract, then writes the results. In
-  Separate mode it then opens the next session. A failed or cancelled stage
-  stops the automatic run. A session where Discover finds no cells is skipped
-  and marked so in the manifest.
-- A single folder with one recording stays a one-session run with no automation.
+- **Apply** traces the cells of a past run unchanged (see "Seeded runs and Apply" below); a plan step of kind `apply` runs as a Separate step
+  with `seed.apply` on.
+- Every run is the run of a plan step and is automatic. After Discover (and its
+  Final settle) it runs Extract, then writes the results into its run folder
+  ([projects.md](projects.md)); a Discover-only run (Extract after Discover
+  off) writes Discover's traces instead and never Extracts. In Separate mode it then opens the next session.
+  A failed or cancelled stage stops the automatic run; the run file says
+  `stopped` with the stage's error message. An error of the slow worker (a throw
+  it caught or a crash, before its first status too) fails Discover until the
+  final library is in, since Discover cannot finish without it: the run stops
+  with "Cell discovery failed: …" and a History error line. A flat-field
+  estimator error does not stop the run: it goes on without new maps, with a
+  History warning. A session where Discover finds no cells is skipped and
+  marked so in the run file.
+- A single recording is a project of one session: its run is a Separate step
+  of one, automatic like any other. A live stream is the same with a live
+  stream as its one session; when it has no Extract (no factors) its run writes
+  the traces solved as the frames came in.
 
 ### Boundaries
 
@@ -343,7 +432,7 @@ recording; the few fixed choices are in `BOUNDARY_FLAG_RULES` (one place).
 - **Where it shows.** A History event ("boundary check": a `warning` for a
   warning or failed boundary, a `setting` for ok) each time a verdict changes;
   the boundary line on the cell trace (orange for a warning, vermillion with a
-  "!" for failed); a badge in the multi-session run's list; the export
+  "!" for failed); a badge in the run's session list; the export
   (`meta_json.session.boundary`), the run file (`calab-run.json`,
   `results[].boundary`) and the project index (`runs[].streams[].boundary`), so the
   session table and View results show it.
@@ -378,6 +467,44 @@ downloads as `calab-project_<run id>.zip` when it ends (each file is built in me
 with the project file and the index as they were then. A manual Extract after the run writes
 nothing automatically; use Export.
 
+## Seeded runs and Apply
+
+A run can start from the cells of a past run's export instead of an empty library (the params'
+`seed` block; the setup page's **Start from footprints of a past run**):
+
+- **Seeded** (`seed.apply` off): Discover starts with the chosen cells and works as usual: it
+  refines them, may prune or merge them, and finds new cells, whose ids are above the largest
+  seed id. A merge keeps the lower id, so a seed id still in the result is the same cell; those
+  pairs are the lineage match file `identity/m-NNNN.json`.
+- **Apply** (`seed.apply` on, or a plan step of kind `apply`): the cells are traced unchanged
+  (the slow worker makes no visits and the cell set is frozen), with the source's ids, and the
+  run's results share the source's id space. Look-back is off. At the end the library is rebuilt
+  against the run's newest noise map; Extract then solves with it.
+
+The slow worker places the cells with the run's first batch (`SlowLoop.seedFrom`,
+`crates/cala/src/discover/seed.rs`): the mean of the run's registered frames before the
+background floor, from its first frame to that batch (the fast loop sends it with the batch), is
+registered onto the source's `fov_mean` (the same domain: the anatomy and vessels) by the session
+aligner (Joint boundaries), with every translation kept and rounded to whole
+pixels, and a rotation applied only when the data ask for one (then footprints are resampled and
+their skirts dropped). A fit less than 0.1 above the chance level (`ALIGN_MARGIN`) places
+the cells without a transform and says so (`alignment.method` `session-align:failed`). The cells are moved, not the frames, so the run keeps its own
+coordinates. The run file's `alignment` is that session transform, the correction that
+registers the new session onto the source: without rotation the cells move by `(−dy, −dx)`, so
+tissue that moved down 7 and left 11 px is stored as `dy −7, dx 11`. The run page shows how the
+tissue moved, the negated transform (`shift 7, −11 px`; a rotation as the negated angle). A cell whose centre leaves the frame or the FOV is dropped and counted
+(`cells_offered` vs `cells_kept` in the run file's link). A source without `fov_mean` places the
+cells without a transform (`alignment.method` `none`). An Extract that reads the factors (the
+default on a GPU) replays no frames, so its export's `fov_mean` and `fov_max` are taken over
+Discover's frames (`fov_images.pass` `discover`, the flat field in force at each frame).
+
+An export carries the footprints' skirts from format version 9. A rebuild from the footprints
+gives back the supports, values and skirts exactly; the filtered columns and moats agree within
+a tolerance, not bit for bit: the library filters many footprints per pass, Discover packs them
+differently, and the flattener's low-pass tail reaches a little across a pass. The tolerance is
+rounding plus that tail summed over every cell that could share a pass (`seed::check_rebuild`,
+`qc_eval --apply-self-check`; `tools/cala-eval/results/2026-11-28-seeding.md`).
+
 ## Deferred
 
 - **Repeated Discover** ("Discover again") is not offered. It would replay the
@@ -387,9 +514,3 @@ nothing automatically; use Export.
 - **Merge-only and split-only runs** have no UI. The engine's `EditScope` stays
   general (`refine-prune`, `refine-merge`; `qc_eval --later-passes`), and
   `SlowLoop.setEditScope` accepts every name (the Final settle uses `refine`).
-- **Starting library from a file** (a past session) is deferred until
-  cross-session alignment exists. For 1p miniscope data this is mainly lateral
-  registration; z-drift is not an issue. The hook is `LibrarySource` in
-  `src/lib/run-stages.ts`, where a `file` variant would go. A run would then
-  start the fast loop with that library (`CellsSettings.library`) and seed
-  the slow loop with it. There is no UI.

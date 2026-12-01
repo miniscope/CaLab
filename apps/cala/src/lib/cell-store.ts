@@ -9,13 +9,15 @@
  * (`onBatch`), the slow worker's libraries and status arrive directly from it
  * (`onSlowMessage`). Both carry the pipeline session; stale ones are dropped.
  */
-import { createSignal } from 'solid-js';
-import type { LibraryView, SlowStatus, SlowToMain } from '../workers/slow-types.ts';
+import { createSignal, untrack } from 'solid-js';
+import type { LibraryView, SeedReport, SlowStatus, SlowToMain } from '../workers/slow-types.ts';
 import { buildGeometry, type CellGeometry } from './cell-overlay.ts';
 import type { CellsBatch } from './fast-loop.ts';
 import type { StageTimings } from './pipeline-types.ts';
 import { FootprintHistory } from './footprint-history.ts';
 import { stillMovingMap } from './settle.ts';
+import { LiveSpanQc, type LiveQcContext } from './live-qc.ts';
+import type { QcBasis } from './qc-view.ts';
 import { TraceHistory } from './trace-history.ts';
 import type { RunHistory } from './run-history.ts';
 import {
@@ -166,6 +168,15 @@ export class CellMetrics {
 /** Frames a new cell stays highlighted. */
 export const NEW_CELL_FRAMES = 300;
 
+/** A cell that left the library (deleted, or merged into another): its last outline, and when. */
+export interface DepartedCell {
+  id: number;
+  /** Stream frame of the library that no longer held it. */
+  frame: number;
+  /** Outline pixels of its last footprint (`CellShape.contour`). */
+  contour: Uint32Array;
+}
+
 export function createCellStore(
   history = new TraceHistory(),
   footprints = new FootprintHistory(),
@@ -182,21 +193,29 @@ export function createCellStore(
   const [tick, setTick] = createSignal(0);
   const [error, setError] = createSignal<string | null>(null);
   const [qc, setQc] = createSignal<QcSnapshot | null>(null);
+  // Where the QC verdicts come from, and why Extract's QC failed (both set by the app).
+  const [qcBasis, setQcBasis] = createSignal<QcBasis>('provisional');
+  const [qcError, setQcError] = createSignal<string | null>(null);
   /** Established (true) or on probation (false), by cell id. */
   const [established, setEstablished] = createSignal<Map<number, boolean>>(new Map());
   /** "Still moving" hint by cell id, in multiples of the cell's split-half noise (information only). */
   const [stillMoving, setStillMoving] = createSignal<ReadonlyMap<number, number>>(new Map());
   const [convergence, setConvergence] = createSignal<ConvergenceStatus>(convergenceStatus([]));
-  const [fps, setFps] = createSignal(20);
+  /** The run's frame rate, Hz (NaN until a run or a loaded result gives one). */
+  const [fps, setFps] = createSignal(Number.NaN);
   /** Showing a saved result (`loadResult`), not a run. */
   const [saved, setSaved] = createSignal(false);
 
   let session = -1;
   /** Told every slow-loop status of the current session (`onStatus`). */
   const statusListeners: ((st: SlowStatus) => void)[] = [];
+  /** Told every slow-worker error that counts (`onError`). */
+  const errorListeners: ((message: string) => void)[] = [];
   /** Newest published library as `TraceLibrary.toBytes()` (Extract solves with it). */
   let latestBytes: Uint8Array | null = null;
   let convHistory = new ConvergenceHistory();
+  /** Cells that left the library in the last `NEW_CELL_FRAMES` frames, oldest first. */
+  let departed: DepartedCell[] = [];
   let editRates = new EditRates();
   let firstSeen = new Map<number, number>();
   let events: LibraryEvent[] = [];
@@ -205,8 +224,14 @@ export function createCellStore(
   /** Slow loop per received batch: wall time, and its longest single step, ms. */
   let slowBatchMs: number[] = [];
   let slowStepMs: number[] = [];
+  /** Live span QC (`live-qc.ts`): set by the app once the run's statistics function is loaded. */
+  const liveQc = new LiveSpanQc();
+  let liveCtx: LiveQcContext | null = null;
+
+  const [seedReport, setSeedReport] = createSignal<SeedReport | null>(null);
 
   function reset(next: number): void {
+    setSeedReport(null);
     session = next;
     latestBytes = null;
     history.clear();
@@ -217,12 +242,14 @@ export function createCellStore(
     timing = emptyTiming();
     convHistory = new ConvergenceHistory();
     editRates = new EditRates();
+    liveQc.reset();
     setQc(null);
     setEstablished(new Map());
     setStillMoving(new Map());
     setConvergence(convergenceStatus([]));
     slowBatchMs = [];
     slowStepMs = [];
+    departed = [];
     setLibrary(null);
     setGeometry(null);
     setStatus(null);
@@ -238,6 +265,7 @@ export function createCellStore(
   function onLibrary(view: LibraryView, bytes?: Uint8Array): void {
     if (bytes) latestBytes = bytes;
     const prev = library();
+    const prevGeometry = geometry();
     const prevIds = new Set(prev ? prev.ids : []);
     let added = 0;
     for (const id of view.ids) {
@@ -252,6 +280,13 @@ export function createCellStore(
       added,
       removed: prevIds.size,
     });
+    const now = frame();
+    departed = departed.filter((d) => now - d.frame < NEW_CELL_FRAMES);
+    if (prevGeometry && prevIds.size > 0) {
+      for (const sh of prevGeometry.shapes) {
+        if (prevIds.has(sh.id)) departed.push({ id: sh.id, frame: now, contour: sh.contour });
+      }
+    }
     // Footprint snapshots: only cells whose footprint changed get a new one.
     footprints.retain(view.ids, selected());
     footprints.record(view);
@@ -293,7 +328,11 @@ export function createCellStore(
       } else if (st.stillMoving) setStillMoving(stillMovingMap(st.stillMoving));
       setStatus(st);
       for (const fn of statusListeners) fn(st);
-    } else if (msg.type === 'error') setError(msg.message);
+    } else if (msg.type === 'seeded') setSeedReport(msg.report);
+    else if (msg.type === 'error') {
+      setError(msg.message);
+      for (const fn of errorListeners) fn(msg.message);
+    }
   }
 
   /**
@@ -314,7 +353,8 @@ export function createCellStore(
   }
 
   /** A QC snapshot from the fast worker. */
-  function onQc(snap: QcSnapshot): void {
+  function onQc(raw: QcSnapshot): void {
+    const snap = liveCtx ? liveQc.apply(raw, history, liveCtx) : raw;
     const g = snap.global;
     convHistory.push({
       minutes: snap.frame / fps() / 60,
@@ -407,7 +447,7 @@ export function createCellStore(
       added: o.library.ids.length,
       removed: 0,
     });
-    setFps(o.fps > 0 ? o.fps : 20);
+    if (o.fps > 0) setFps(o.fps);
     setFrame(o.frames);
     setVersion(o.library.version);
     setLibrary(o.library);
@@ -426,6 +466,8 @@ export function createCellStore(
     reset,
     session: () => session,
     onSlowMessage,
+    /** Where the run's seed footprints were placed (null: not a seeded run, or not yet). */
+    seedReport,
     onBackfill,
     onBatch,
     loadResult,
@@ -438,6 +480,11 @@ export function createCellStore(
     status,
     /** Be told every slow-loop status of the current session (the boundary flags count its adds). */
     onStatus: (fn: (st: SlowStatus) => void) => statusListeners.push(fn),
+    /**
+     * Be told each slow-worker error of the current session, and each crash of the slow worker or
+     * a visit worker (session -1): after one, the run's final library may never come.
+     */
+    onError: (fn: (message: string) => void) => errorListeners.push(fn),
     error,
     /** Fast-loop frames read, and the library version being solved. */
     frame,
@@ -450,6 +497,15 @@ export function createCellStore(
     select: (id: number | null) => setSelected(id),
     age,
     firstSeen: (id: number) => firstSeen.get(id),
+    /**
+     * Cells that left the library within the last `NEW_CELL_FRAMES` frames (tracks `library()`;
+     * read `frame()` for their age).
+     */
+    departed: (): readonly DepartedCell[] => {
+      library();
+      const now = untrack(frame);
+      return departed.filter((d) => now - d.frame < NEW_CELL_FRAMES);
+    },
     history: () => history,
     /** Per-cell footprint snapshots (changes with `library()`). */
     footprints: () => footprints,
@@ -462,11 +518,33 @@ export function createCellStore(
     timing: () => timing,
     /** Newest QC snapshot (null until the fast loop has cells and a snapshot). */
     qc,
+    /** Provisional (live, before Extract's QC), from Extract, or Discover's own final QC. */
+    qcBasis,
+    setQcBasis,
+    /** Why Extract's QC of the current result failed (null: it did not); the verdicts stay provisional. */
+    qcError,
+    setQcError,
     /**
      * Replace the QC snapshot with the QC of the traces of Extract (`extract-qc.ts`, whole recording): Extract runs
      * no monitor, so without it the last minute of Discover would stay on show.
      */
     replaceQc: (snap: QcSnapshot) => setQc(snap),
+    /**
+     * Measure live peak SNR on the current session so far (`live-qc.ts`) from now on; null
+     * goes back to the QC monitor's window.
+     */
+    setLiveQc: (ctx: LiveQcContext | null) => {
+      liveCtx = ctx;
+      liveQc.reset();
+    },
+    /**
+     * Recompute the live span QC of every cell on the current snapshot (end of Discover), so
+     * the shown values do not depend on where the round-robin stood. No-op without one.
+     */
+    settleLiveQc: () => {
+      const snap = qc();
+      if (liveCtx && snap && !saved()) setQc(liveQc.apply(snap, history, liveCtx, true));
+    },
     /** Probation/established by cell id (from the slow loop). */
     established,
     /**
@@ -485,7 +563,9 @@ export function createCellStore(
     },
     convergence,
     fps,
-    setFps: (v: number) => setFps(v > 0 ? v : 20),
+    setFps: (v: number) => {
+      if (v > 0) setFps(v);
+    },
     slowTiming: () => ({ batchMs: slowBatchMs, stepMs: slowStepMs }),
   };
 }

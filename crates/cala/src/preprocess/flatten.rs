@@ -157,6 +157,9 @@ pub struct GlowFlattener {
     input: Vec<f32>,
     /// `N = G_σ * (M·f)` on the canvas, from the last frame.
     n: Vec<f32>,
+    /// Canvas input and `N` of [`GlowFlattener::apply_window`].
+    win_input: Vec<f32>,
+    win_n: Vec<f32>,
     area: usize,
 }
 
@@ -246,6 +249,8 @@ impl GlowFlattener {
             coef,
             input: vec![0.0; canvas.pixels()],
             n: vec![0.0; canvas.pixels()],
+            win_input: Vec::new(),
+            win_n: Vec::new(),
             area: fov.area(),
         })
     }
@@ -301,6 +306,69 @@ impl GlowFlattener {
             input_mean: (sum_in / n) as f32,
             lowpass_mean: (sum_low / n) as f32,
         })
+    }
+
+    /// Flatten a window of a frame that is zero outside it, in place:
+    /// `patch` holds rows `y0..y0 + h` and columns `x0..x0 + w`.
+    ///
+    /// This is [`GlowFlattener::apply`] of that frame read on the window, up
+    /// to the rounding of the blur's recursion (the blur's zero padding is
+    /// exact, and everything else is per pixel). The result depends on the
+    /// window and `patch` only, bit for bit: a footprint filtered this way
+    /// is the same whatever else is filtered before or after it.
+    pub fn apply_window(
+        &mut self,
+        y0: usize,
+        x0: usize,
+        h: usize,
+        w: usize,
+        patch: &mut [f32],
+    ) -> Result<(), PreprocessError> {
+        if y0 + h > self.dims.height || x0 + w > self.dims.width {
+            return Err(PreprocessError::InvalidConfig(format!(
+                "window {h}x{w} at ({y0}, {x0}) leaves the {}x{} frame",
+                self.dims.height, self.dims.width
+            )));
+        }
+        // One pixel of zero margin: the central differences of `N`.
+        let canvas = Dims::new(w + 2, h + 2)?;
+        Dims::new(w, h)?.check("window", patch.len())?;
+        let (fw, cw) = (self.dims.width, canvas.width);
+        self.win_input.clear();
+        self.win_input.resize(canvas.pixels(), 0.0);
+        self.win_n.clear();
+        self.win_n.resize(canvas.pixels(), 0.0);
+        for y in 0..h {
+            let o = (y + 1) * cw + 1;
+            let ins = &self.inside[(y0 + y) * fw + x0..(y0 + y) * fw + x0 + w];
+            for ((d, &s), &m) in self.win_input[o..o + w]
+                .iter_mut()
+                .zip(&patch[y * w..(y + 1) * w])
+                .zip(ins)
+            {
+                *d = s * m;
+            }
+        }
+        self.blur
+            .blur_window(canvas, &self.win_input, &mut self.win_n)?;
+        for y in 0..h {
+            let o = (y + 1) * cw + 1;
+            let up = &self.win_n[o - cw..o - cw + w];
+            let dn = &self.win_n[o + cw..o + cw + w];
+            let mid = &self.win_n[o - 1..o + w + 1];
+            let fr = &mut patch[y * w..(y + 1) * w];
+            let f0 = (y0 + y) * fw + x0;
+            let co = &self.coef[f0..f0 + w];
+            let ins = &self.inside[f0..f0 + w];
+            for x in 0..w {
+                let c = co[x];
+                let dx = 0.5 * (mid[x + 2] - mid[x]);
+                let dy = 0.5 * (dn[x] - up[x]);
+                let l = c[0] * mid[x + 1] + c[1] * dx + c[2] * dy;
+                fr[x] = (fr[x] - l) * ins[x];
+            }
+        }
+        Ok(())
     }
 
     /// The low-pass of the last frame (0 outside the FOV).
@@ -507,5 +575,67 @@ mod tests {
         let mut f = [7.0f32];
         fl.apply(&mut f).unwrap();
         assert!(f[0].abs() < 1e-3);
+    }
+
+    /// A blob filtered on its own window is the blob filtered on the frame
+    /// (interior, at the round FOV's edge, at the frame border), at rounding
+    /// level, and the same bits after other windows.
+    #[test]
+    fn window_matches_the_frame() {
+        let w = 240usize;
+        let dims = Dims::new(w, w).unwrap();
+        let mask: Vec<u8> = (0..w * w)
+            .map(|i| {
+                let (dy, dx) = ((i / w) as f32 - 100.0, (i % w) as f32 - 130.0);
+                u8::from(dy * dy + dx * dx < 110.0 * 110.0)
+            })
+            .collect();
+        let fov = FovMask::from_mask(dims, &mask).unwrap();
+        let mut fl = GlowFlattener::new(&fov, &FlattenConfig::default()).unwrap();
+        for &(cy, cx) in &[(100usize, 130usize), (100, 30), (6, 130), (190, 180)] {
+            let (y0, x0) = (cy.saturating_sub(50), cx.saturating_sub(60));
+            let (h, ww) = ((cy + 55).min(w) - y0, (cx + 45).min(w) - x0);
+            let mut frame = vec![0.0f32; w * w];
+            for y in cy.saturating_sub(5)..(cy + 6).min(w) {
+                for x in cx.saturating_sub(5)..(cx + 6).min(w) {
+                    let d2 = (y as f32 - cy as f32).powi(2) + (x as f32 - cx as f32).powi(2);
+                    frame[y * w + x] = 50.0 * (-d2 / 8.0).exp();
+                }
+            }
+            let crop = |f: &[f32]| -> Vec<f32> {
+                (0..h * ww)
+                    .map(|i| f[(y0 + i / ww) * w + x0 + i % ww])
+                    .collect()
+            };
+            let mut patch = crop(&frame);
+            fl.apply_window(y0, x0, h, ww, &mut patch).unwrap();
+            fl.apply(&mut frame).unwrap();
+            let want = crop(&frame);
+            for (i, (a, b)) in patch.iter().zip(&want).enumerate() {
+                assert!(
+                    (a - b).abs() <= 50.0 * 4.0 * f32::EPSILON,
+                    "blob ({cy}, {cx}) at {i}: {a} vs {b}"
+                );
+            }
+            let mut other = vec![3.0f32; 40 * 30];
+            fl.apply_window(10, 20, 40, 30, &mut other).unwrap();
+            let mut again = crop(&{
+                let mut f = vec![0.0f32; w * w];
+                for (i, v) in f.iter_mut().enumerate() {
+                    let (y, x) = (i / w, i % w);
+                    if (cy.saturating_sub(5)..(cy + 6).min(w)).contains(&y)
+                        && (cx.saturating_sub(5)..(cx + 6).min(w)).contains(&x)
+                    {
+                        let d2 = (y as f32 - cy as f32).powi(2) + (x as f32 - cx as f32).powi(2);
+                        *v = 50.0 * (-d2 / 8.0).exp();
+                    }
+                }
+                f
+            });
+            fl.apply_window(y0, x0, h, ww, &mut again).unwrap();
+            assert_eq!(patch, again);
+        }
+        assert!(fl.apply_window(200, 0, 41, 10, &mut [0.0; 410]).is_err());
+        assert!(fl.apply_window(0, 0, 4, 4, &mut [0.0; 15]).is_err());
     }
 }

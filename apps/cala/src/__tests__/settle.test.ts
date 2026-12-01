@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import {
-  CSETTLE,
-  csettleRate,
+  BG_SETTLE,
+  bgSettleRate,
   movedAgainstNoise,
   noiseMap,
   planFrames,
@@ -167,13 +167,13 @@ describe('settle during Discover settings', () => {
   });
 
   it('a ceiling is one of the offered values, else the default', () => {
-    expect(CSETTLE.rate).toBe(2);
-    expect(csettleRate(1)).toBe(1);
-    expect(csettleRate('0.5')).toBe(0.5);
-    expect(csettleRate(3)).toBe(2);
-    expect(csettleRate('')).toBe(2);
-    expect(csettleRate(NaN)).toBe(2);
-    expect(csettleRate(undefined)).toBe(2);
+    expect(BG_SETTLE.rate).toBe(2);
+    expect(bgSettleRate(1)).toBe(1);
+    expect(bgSettleRate('0.5')).toBe(0.5);
+    expect(bgSettleRate(3)).toBe(2);
+    expect(bgSettleRate('')).toBe(2);
+    expect(bgSettleRate(NaN)).toBe(2);
+    expect(bgSettleRate(undefined)).toBe(2);
   });
 });
 

@@ -3,6 +3,7 @@
  * The run's params from the app's settings to the engine: the layer the pipeline store builds,
  * the frame worker's resolution, the worker init messages, and the WASM objects built from them.
  */
+import { setExtractAfterDiscover } from '../lib/run-stages.ts';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -14,21 +15,25 @@ import {
   VisitWorker,
 } from '../lib/cala-wasm.ts';
 import { FastLoop, type TraceBackend } from '../lib/fast-loop.ts';
-import type { PipelineClient } from '../lib/frame-client.ts';
-import type { LookbackFeed } from '../lib/lookback-client.ts';
 import { paramsHandle, resolveRunParams } from '../lib/params-handle.ts';
 import type { PipelineOptions } from '../lib/pipeline-plan.ts';
 import { createPipelineStore, type PipelineStore } from '../lib/pipeline-store.ts';
 import { fastLoopOptions } from '../lib/run-cells.ts';
-import { runParams, runParamsLayer, type ParamsLayer } from '../lib/run-params.ts';
+import {
+  NOT_APPLIED,
+  repeatableAsked,
+  runParams,
+  runParamsLayer,
+  type ParamsLayer,
+  psfRecord,
+} from '../lib/run-params.ts';
 import { buildSlowLoop } from '../lib/slow-runner.ts';
 import { StageChain } from '../lib/stage-chain.ts';
 import type { FastToSlow, SlowInit } from '../workers/slow-types.ts';
 import { blobMovie } from './blob-movie.ts';
-import { testPlan } from './params-fixtures.ts';
+import { acceptingLookbackFeed, paramsStore, testPlan } from './params-fixtures.ts';
 import { initTestWasm } from './wasm-test.ts';
 import { getAt, schemaFields, setAt, type ParamField } from '@calab/core';
-import { runLayer } from '../lib/param-layers.ts';
 import { PARAMS_SCHEMA } from '../lib/config-file.ts';
 import { LOOKBACK_OFF_SETS, SET_AT_START, sheetShows } from '../lib/sheet-fields.ts';
 
@@ -45,49 +50,86 @@ const golden = (fps: number): unknown =>
     ),
   );
 
-/** A look-back feed that accepts every run (a recording on disk). */
-function lookbackFeed(): LookbackFeed {
-  return {
-    blocked: () => null,
-    begin: () => true,
-    rows: () => {},
-    backState: () => {},
-    flatField: () => {},
-    params: vi.fn(),
-    reset: () => {},
-  };
-}
-
 /** The pipeline options the store's Discover start sends with `options` (its caller's). */
 async function startOptions(
   options: PipelineOptions = {},
   prepare?: (store: PipelineStore) => void,
 ): Promise<PipelineOptions> {
-  const startPipeline = vi.fn(async () => testPlan(100));
-  const client: PipelineClient = {
-    startPipeline,
-    stepPipeline: () => new Promise(() => {}),
-    stopPipeline: async () => {},
-    // The app's client has the flat-field estimator worker.
-    subscribeFlatField: () => () => {},
-  };
-  const store = createPipelineStore(
-    client,
-    options,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    undefined,
-    lookbackFeed(),
-  );
+  return (await startSent(prepare, options)).options;
+}
+
+/** The cells settings and options a Discover start sends, after `prepare`. */
+async function startSent(
+  prepare?: (store: PipelineStore) => void,
+  options: PipelineOptions = {},
+): Promise<{
+  options: PipelineOptions;
+  cells: { repeatable?: boolean; repeatableFlat?: boolean };
+}> {
+  const { store, startPipeline } = paramsStore(options);
   prepare?.(store);
   await store.start();
-  const sent = startPipeline.mock.calls[0] as unknown as [PipelineOptions];
-  return sent[0];
+  const [o, cells] = startPipeline.mock.calls[0] as unknown as [
+    PipelineOptions,
+    { repeatable?: boolean; repeatableFlat?: boolean },
+  ];
+  return { options: o, cells };
 }
+
+describe('Repeatable follows compute.repeatable (one source of truth)', () => {
+  const resolved = (o: PipelineOptions) =>
+    runParams(resolveRunParams(o.paramsLayer ?? {}, { fps: 20, width: 600, height: 600 }));
+
+  it('off by default: the schema default, and the run is not repeatable', async () => {
+    expect(repeatableAsked({})).toBe(false);
+    const { options, cells } = await startSent();
+    expect(resolved(options).params.compute.repeatable).toBe(false);
+    expect(cells.repeatable).toBeUndefined();
+  });
+
+  it('on from the setup page, a config file or the project: the run is repeatable', async () => {
+    const asked: [string, (s: PipelineStore) => void][] = [
+      ['ui', (s) => s.params.set('/compute/repeatable', true)],
+      [
+        'file',
+        (s) =>
+          s.params.load({
+            name: 'c.json',
+            layer: { compute: { repeatable: true } },
+            unknown: [],
+            ignored: {},
+            kind: 'config',
+          }),
+      ],
+      [
+        'project',
+        (s) => s.params.setBase([{ tag: 'project', layer: { compute: { repeatable: true } } }]),
+      ],
+    ];
+    for (const [tag, prepare] of asked) {
+      const { options, cells } = await startSent(prepare);
+      expect(resolved(options).params.compute.repeatable, tag).toBe(true);
+      expect(cells.repeatable, tag).toBe(true);
+    }
+    // The caller's layer (a plan step) counts as well.
+    const step = await startSent(undefined, { paramsLayer: { compute: { repeatable: true } } });
+    expect(step.cells.repeatable).toBe(true);
+  });
+
+  it('the debug override wins over the params', async () => {
+    expect(repeatableAsked({ compute: { repeatable: true } }, false)).toBe(false);
+    expect(repeatableAsked({}, true)).toBe(true);
+    const off = await startSent((s) => {
+      s.params.set('/compute/repeatable', true);
+      s.setRepeatableDebug(false);
+    });
+    expect(off.cells.repeatable).toBeUndefined();
+    expect(resolved(off.options).params.compute.repeatable).toBe(false);
+    const on = await startSent((s) => s.setRepeatableDebug(true));
+    expect(on.cells.repeatable).toBe(true);
+    expect(resolved(on.options).params.compute.repeatable).toBe(true);
+  });
+});
 
 describe('the params layer of a Discover start', () => {
   it('look-back on: the defaults, with the settings written out', () => {
@@ -105,6 +147,31 @@ describe('the params layer of a Discover start', () => {
       flat_field: { enabled: true },
       settle: { final: { level: 'thorough' } },
     });
+  });
+
+  it('carries Extract after Discover as set: off makes a Discover-only run', () => {
+    const l = (extract?: boolean) =>
+      runParamsLayer({
+        lookback: true,
+        factorSettle: false,
+        visitMode: 'fixed',
+        flatField: true,
+        ...(extract !== undefined ? { extract } : {}),
+      }).stages;
+    expect(l(false)).toEqual({ extract: false });
+    expect(l(true)).toEqual({ extract: true });
+    expect(l()).toBeUndefined();
+    // The setting wins over a layer under it, as every setting does.
+    expect(
+      runParamsLayer({
+        lookback: true,
+        factorSettle: false,
+        visitMode: 'fixed',
+        flatField: true,
+        extract: true,
+        base: { stages: { extract: false } },
+      }).stages,
+    ).toEqual({ extract: true });
   });
 
   it('look-back off drops the cluster replay and the merge guard it runs with', () => {
@@ -178,7 +245,7 @@ describe("the app's params resolved", () => {
   );
 
   it('the look-back workers get the run params of a look-back run', async () => {
-    const feed = lookbackFeed();
+    const feed = acceptingLookbackFeed();
     const startPipeline = vi.fn(async () => testPlan(100));
     const store = createPipelineStore(
       { startPipeline, stepPipeline: () => new Promise(() => {}), stopPipeline: async () => {} },
@@ -196,10 +263,18 @@ describe("the app's params resolved", () => {
     expect(feed.params).toHaveBeenCalledWith(expect.any(Number), testPlan(100).params);
   });
 
-  it('a recording without a frame rate resolves at the declared fallback', () => {
-    const json = resolveRunParams({}, { fps: null, width: 32, height: 32 });
-    expect(runParams(json).context.fps).toBe(20);
-    expect(runParams(json).engine.fps).toBe(20);
+  it('a recording without a frame rate does not resolve until the override is set', () => {
+    // Its error is a sentence naming the field, not the wasm's JSON.
+    expect(() => resolveRunParams({}, { fps: null, width: 32, height: 32 })).toThrow(
+      /^The recording has no frame rate .*\(\/time\/fps_override\)\.$/,
+    );
+    const json = resolveRunParams(
+      { time: { fps_override: 30 } },
+      { fps: null, width: 32, height: 32 },
+    );
+    expect(runParams(json).context.fps).toBeNull();
+    expect(runParams(json).engine.fps).toBe(30);
+    expect(runParams(json).engine.lookback.max_frames).toBe(4500);
   });
 
   it('a key that is not a params field is refused with its pointer', () => {
@@ -215,7 +290,7 @@ describe("the app's params resolved", () => {
 
 describe('a params field set in the app reaches the engine', () => {
   it('cell_diameter_px: store -> frame worker -> worker inits -> WASM objects', async () => {
-    // The app: a layer under the settings (what a config file or the pre-run sheet will set).
+    // The app: a layer under the settings (what a config file or the setup page will set).
     const options = await startOptions({ paramsLayer: { scales: { cell_diameter_px: 16 } } });
     expect(options.paramsLayer?.scales?.cell_diameter_px).toBe(16);
 
@@ -289,7 +364,8 @@ describe('a params field set in the app reaches the engine', () => {
     };
     expect(engine.cell_diameter.px).toBe(16);
     expect(engine.preprocess.flatten_cell_diameter_px).toBe(16);
-    expect(engine.preprocess.flatten_sigma_px).toBe(32);
+    // The flattener σ is a length of its own (32 µm at the assumed 1.6 µm/px), not 2 d.
+    expect(engine.preprocess.flatten_sigma_px).toBe(20);
     expect(engine.slow_loop.cell_diameter_px).toBe(16);
 
     // The WASM objects of those workers build from it.
@@ -301,6 +377,18 @@ describe('a params field set in the app reaches the engine', () => {
     for (const o of [loop, visit, motion, qc]) o.free();
   });
 });
+
+/**
+ * A value of `f` for the tests; the cell body and spread give a footprint in range at 2 µm/px,
+ * and each ring radius stays on its side of the other's default.
+ */
+function sizeValue(f: ParamField): unknown {
+  if (f.pointer === '/scales/cell_body_diameter_um') return 30;
+  if (f.pointer === '/scales/footprint_spread') return 2.5;
+  if (f.pointer === '/discover/ring/inner_um') return 12;
+  if (f.pointer === '/discover/ring/outer_um') return 48;
+  return nonDefault(f);
+}
 
 /** A valid value of `f` other than its default. */
 function nonDefault(f: ParamField): unknown {
@@ -314,17 +402,25 @@ function nonDefault(f: ParamField): unknown {
   return v;
 }
 
-describe('every field the pre-run sheet renders reaches the run', () => {
+describe('every field the setup page renders reaches the run', () => {
   it('a value set in the sheet is in the params the run resolves', async () => {
+    // Extract after Discover (`/stages/extract`) is among them: off, the run is Discover only.
     const fields = schemaFields(PARAMS_SCHEMA).filter(
-      (f) => (f.level === 'main' || f.level === 'advanced') && sheetShows(f, true),
+      (f) =>
+        (f.level === 'main' || f.level === 'advanced') &&
+        sheetShows(f, true) &&
+        !SET_AT_START[f.pointer],
     );
-    expect(fields).toHaveLength(31);
+    expect(fields).toHaveLength(36);
+    expect(fields.some((f) => f.pointer === '/stages/extract')).toBe(true);
+    const sized = (ptr: string) =>
+      ptr === '/scales/cell_body_diameter_um' || ptr === '/scales/footprint_spread';
     for (const f of fields) {
-      // A µm diameter needs the optics; 30 µm at 2 µm per pixel is 15 px.
-      const v = f.pointer === '/scales/expected_cell_diameter_um' ? 30 : nonDefault(f);
+      // The cell body and spread size the footprint through the optics: 2 µm per pixel here
+      // (a 30 µm body: 24 px).
+      const v = sizeValue(f);
       const options = await startOptions({}, (store) => {
-        if (f.pointer === '/scales/expected_cell_diameter_um') {
+        if (sized(f.pointer)) {
           store.params.set('/optics/sensor_pixel_um', 2);
           store.params.set('/optics/magnification', 1);
         }
@@ -334,26 +430,48 @@ describe('every field the pre-run sheet renders reaches the run', () => {
         resolveRunParams(options.paramsLayer ?? {}, { fps: 20, width: 600, height: 600 }),
       );
       expect(getAt(run.params, f.pointer), f.pointer).toEqual(v);
-      if (f.pointer === '/scales/expected_cell_diameter_um')
-        expect(run.engine.cell_diameter).toEqual({ px: 15, source: 'optics', um_per_px: 2 });
+      if (sized(f.pointer)) {
+        const { cell_body_diameter_um: body, footprint_spread: spread } = run.params.scales;
+        expect(run.engine.cell_diameter).toEqual({
+          px: Math.round(((body * spread) / 2) * 1e6) / 1e6,
+          source: 'optics',
+          um_per_px: 2,
+        });
+      }
     }
+    // The bound setting is module state: back to its default for the tests after this one.
+    setExtractAfterDiscover(true);
   });
 });
 
 describe('every field a config file sets reaches the run or is reported as replaced', () => {
   it("is in the resolved params, or the app's own settings set it and the record says so", async () => {
+    // The Speed block (a widget) and the fields the app does not apply are among them.
     const fields = schemaFields(PARAMS_SCHEMA).filter(
-      (f) => f.level !== 'internal' && f.kind !== 'other' && !f.widget,
+      (f) =>
+        f.kind !== 'other' &&
+        ((f.level !== 'internal' && !f.widget) ||
+          f.pointer.startsWith('/compute/speed/') ||
+          Object.keys(NOT_APPLIED).some((p) => f.pointer === p || f.pointer.startsWith(`${p}/`))),
     );
     for (const f of fields) {
-      const v = f.pointer === '/scales/expected_cell_diameter_um' ? 30 : nonDefault(f);
+      const v = sizeValue(f);
       let store: PipelineStore | undefined;
       const options = await startOptions({}, (s) => {
         store = s;
         const layer: Record<string, unknown> = {};
         let l = setAt(layer, f.pointer, v);
-        if (f.pointer === '/scales/expected_cell_diameter_um')
+        if (
+          f.pointer === '/scales/cell_body_diameter_um' ||
+          f.pointer === '/scales/footprint_spread'
+        )
           l = setAt(setAt(l, '/optics/sensor_pixel_um', 2), '/optics/magnification', 1);
+        // A Speed mode's own value is used in that mode (another mode only remembers it).
+        const mode = { fps: 'fixed', curve: 'curve', auto_budget: 'auto' }[
+          f.pointer.replace('/compute/speed/', '')
+        ];
+        if (mode && f.pointer.startsWith('/compute/speed/'))
+          l = setAt(l, '/compute/speed/mode', mode);
         s.params.load({
           name: 'c.json',
           layer: l as ParamsLayer,
@@ -370,7 +488,11 @@ describe('every field a config file sets reaches the run or is reported as repla
         // Replaced: named in the sheet when the file loads, and in the record; not a source.
         const lookbackOff = run.params.lookback.enabled === false;
         expect(
-          f.pointer in SET_AT_START || (lookbackOff && LOOKBACK_OFF_SETS.includes(f.pointer)),
+          f.pointer in SET_AT_START ||
+            Object.keys(NOT_APPLIED).some(
+              (p) => f.pointer === p || f.pointer.startsWith(`${p}/`),
+            ) ||
+            (lookbackOff && LOOKBACK_OFF_SETS.includes(f.pointer)),
           f.pointer,
         ).toBe(true);
         expect(req.sources[f.pointer]).toBeUndefined();
@@ -384,61 +506,21 @@ describe('every field a config file sets reaches the run or is reported as repla
   });
 });
 
-describe('a µm cell diameter is never replaced by the default pixels', () => {
-  it('without the optics the start refuses, and no run starts', async () => {
-    const startPipeline = vi.fn(async () => testPlan(100));
-    const store = createPipelineStore(
-      {
-        startPipeline,
-        stepPipeline: () => new Promise(() => {}),
-        stopPipeline: async () => {},
-        subscribeFlatField: () => () => {},
-      },
-      {},
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {},
-      undefined,
-      undefined,
-      lookbackFeed(),
-    );
-    store.params.set('/scales/expected_cell_diameter_um', 30);
+describe('a footprint out of range refuses the start', () => {
+  it('a cell body too large for the optics: the start refuses, and no run starts', async () => {
+    const { store, startPipeline } = paramsStore();
+    store.params.set('/optics/sensor_pixel_um', 1);
+    store.params.set('/optics/magnification', 1);
+    store.params.set('/scales/cell_body_diameter_um', 200);
     await store.start();
     expect(startPipeline).not.toHaveBeenCalled();
     expect(store.status()).toBe('error');
-    expect(store.error()).toMatch(/sensor pixel size/);
-    expect(runLayer(store.params.requested()).scales).toEqual({
-      expected_cell_diameter_um: 30,
-      cell_diameter_px: null,
-    });
+    expect(store.error()).toMatch(/footprint is/);
   });
 });
 
 describe('the run file goes to disk before the first frame', () => {
-  const make = () => {
-    const startPipeline = vi.fn(async () => testPlan(100));
-    const stepPipeline = vi.fn(() => new Promise<never>(() => {}));
-    const store = createPipelineStore(
-      {
-        startPipeline,
-        stepPipeline,
-        stopPipeline: async () => {},
-        subscribeFlatField: () => () => {},
-      },
-      {},
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {},
-      undefined,
-      undefined,
-      lookbackFeed(),
-    );
-    return { store, startPipeline, stepPipeline };
-  };
+  const make = () => paramsStore();
 
   it('awaits the hook once the params are resolved, and pumps no frame until it is done', async () => {
     const { store, startPipeline, stepPipeline } = make();
@@ -476,5 +558,28 @@ describe('the run file goes to disk before the first frame', () => {
     store.setBeforeFrames(null);
     await store.start();
     expect(store.status()).toBe('running');
+  });
+});
+
+describe('psfRecord', () => {
+  it('names a preset, an override or the scaled V4 σ by the layer that set it', () => {
+    const um = { px: 2.5, um: 2.5, source: 'um' as const };
+    const ptr = '/scales/psf_sigma_um';
+    expect(psfRecord(um, { [ptr]: 'preset:miniscope-v3' })).toEqual({
+      ...um,
+      source: 'preset',
+      set_by: 'preset:miniscope-v3',
+    });
+    expect(psfRecord(um, { [ptr]: 'detected:miniscope-v3' }).source).toBe('preset');
+    for (const tag of ['ui', 'file:a.json', 'project'])
+      expect(psfRecord(um, { [ptr]: tag }).source).toBe('override');
+    const px = { px: 1.5, um: null, source: 'px' as const };
+    expect(psfRecord(px, { '/scales/psf_sigma_px': 'file:old.json' })).toEqual({
+      ...px,
+      source: 'override',
+      set_by: 'file:old.json',
+    });
+    const scaled = { px: 1.5, um: 2.4, source: 'scaled' as const };
+    expect(psfRecord(scaled, {})).toEqual({ ...scaled, source: 'scaled', set_by: null });
   });
 });

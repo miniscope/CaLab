@@ -21,6 +21,14 @@ import type {
 } from '../workers/frame-types.ts';
 
 /** The preprocess + motion pipeline, as the UI drives it. */
+/** A repeatable run's guarantee lost in the frame worker: why, and from which stream frame. */
+export interface RepeatableLost {
+  /** The run (`CellsSettings.session`). */
+  session: number;
+  cause: 'flat-field';
+  frame: number;
+}
+
 export interface PipelineClient {
   /** Set up the pipeline over the open recording (replacing a running one). */
   startPipeline(
@@ -41,6 +49,8 @@ export interface PipelineClient {
   setPace?(pace: { fps?: number; paused?: boolean }): Promise<void>;
   /** The pace gate's readouts (wait, lateness, re-anchors), pushed by the frame worker. Returns an unsubscribe. */
   readonly subscribePaceStats?: (listener: (s: PaceStats) => void) => () => void;
+  /** A repeatable run lost its guarantee in the frame worker (`repeatable-lost`). Returns an unsubscribe. */
+  readonly subscribeRepeatableLost?: (listener: (e: RepeatableLost) => void) => () => void;
   /** Turn cell discovery on or off in the running pipeline. */
   setDiscovery?(on: boolean): Promise<void>;
   /** Return (or stop returning) the residual preview in the running pipeline. */
@@ -66,7 +76,7 @@ export interface FrameClient extends PipelineClient {
   open(entries: FolderEntry[]): Promise<FrameSourceInfo>;
   /** Open sessions as one recording, in order (a Joint run). */
   openSessions?(sessions: SessionInput[]): Promise<FrameSourceInfo>;
-  /** Each session's info (or error) for the session list; nothing stays open. */
+  /** Each session's info (or error) for the project's table; nothing stays open. */
   probe?(sessions: SessionInput[]): Promise<SessionProbeResult[]>;
   /** Connect to a live source at a WebSocket URL (the worker owns the socket). */
   openLive?(url: string): Promise<FrameSourceInfo>;
@@ -161,9 +171,15 @@ export function createFrameClient(
   }
 
   const paceListeners = new Set<(s: PaceStats) => void>();
+  const lostListeners = new Set<(e: RepeatableLost) => void>();
   const onmessage = (e: MessageEvent<FrameResponse>) => {
     if (e.data.type === 'pace-stats') {
       for (const l of paceListeners) l(e.data.stats);
+      return;
+    }
+    if (e.data.type === 'repeatable-lost') {
+      const { session, cause, frame } = e.data;
+      for (const l of lostListeners) l({ session, cause, frame });
       return;
     }
     const p = pending.get(e.data.id);
@@ -233,6 +249,10 @@ export function createFrameClient(
     subscribePaceStats(listener: (s: PaceStats) => void) {
       paceListeners.add(listener);
       return () => void paceListeners.delete(listener);
+    },
+    subscribeRepeatableLost(listener: (e: RepeatableLost) => void) {
+      lostListeners.add(listener);
+      return () => void lostListeners.delete(listener);
     },
     ...(makeFlatWorker
       ? {

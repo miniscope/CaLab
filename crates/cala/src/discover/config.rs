@@ -4,9 +4,14 @@ use super::reservoir::mix;
 use super::ChurnConfig;
 use crate::trace::{BackgroundModel, LibraryConfig, TraceError};
 
-/// The optics' point-spread σ, px (UCLA Miniscope at its native
-/// resolution): the default of [`SlowLoopConfig::psf_sigma_px`].
+/// The point-spread σ, px, of a config built by hand (tests): the
+/// Miniscope V4's 2.4 µm at full frame. Runs take theirs from the params
+/// (`scales.psf_sigma_um` through the optics).
 pub const PSF_SIGMA_PX: f32 = 1.5;
+
+/// A tile refines its footprints on every this-many-th visit: the default
+/// of [`SlowLoopConfig::refine_every_visits`].
+pub const REFINE_EVERY_VISITS: u32 = 2;
 
 /// When the statistics path proposes a refinement
 /// (`tools/cala-eval/results/2026-11-12-refine-gate.md`). Absorptions,
@@ -26,8 +31,7 @@ pub enum RefineGate {
 }
 
 /// Where footprints of overlapping cells are updated jointly from a
-/// replay of their stored history (`cluster.rs`, the Stage 1 design in
-/// `demix-bench/design_joint_update.md`): a cluster of cells whose
+/// replay of their stored history (`cluster.rs`): a cluster of cells whose
 /// normalised whitened overlap is at least `cluster_rho_min` keeps, per
 /// fitting frame, the K numbers of its residual in a K-dim basis; a refine
 /// visit re-solves the stored frames' traces with the current footprints
@@ -54,45 +58,18 @@ pub enum JointUpdate {
 /// rotation between a bitten newcomer and its over-filled neighbour is a
 /// free direction of a linear footprint fit (`A R`, `R⁻¹ C`); what pins it
 /// is the newcomer's light clipped at zero on the older cell's far side.
-/// `All` heals bites best and is the default; `Own` is no better than `Off`
+/// `All` heals bites best and is the default
 /// (`tools/cala-eval/results/2026-11-17-cluster-replay.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum JointSign {
     /// A plain per-pixel joint least-squares fit; the sign rule enters only
     /// through the finish path's inversion (`a ≥ 0`).
     Off,
-    /// Each member's coefficient ≥ 0 where its current filtered column is
-    /// positive (the moat stays free).
-    Own,
     /// Each member's coefficient ≥ 0 on its whole disk (the design toys'
     /// non-negative footprint step; the moat is clipped there and comes
     /// back through the finish path's inversion).
     #[default]
     All,
-}
-
-/// Which members of a replayed cluster are proposed. The replay's split
-/// halves are fitted in the store's one basis, which is estimated from all
-/// stored frames; their difference therefore misses the basis's own noise
-/// and understates the estimate's noise (toy: `a_member_at_the_truth_is_not_proposed`).
-/// Even so `Cluster` is the default: `Member` proposes less often and heals
-/// bites less, because a bitten member heals by small accepted steps, each
-/// below its own split-half noise
-/// (`tools/cala-eval/results/2026-11-18-replay-stage2.md`). The held-out
-/// gate decides either way.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum JointAdmit {
-    /// Stage 1: every significant member, when the members' summed
-    /// split-half excess (from the replay's halves) is positive.
-    #[default]
-    Cluster,
-    /// Each member on its own evidence, the per-cell path's rule: proposed
-    /// when its estimate differs from its current column by more than its
-    /// split-half noise, taken from the joint fit's standard errors
-    /// (`½ n (s_A² + s_B²)` whitened, the expectation of `½‖h_A − h_B‖²`
-    /// for a per-pixel fit). The others keep their columns; the proposed
-    /// members are still gated together.
-    Member,
 }
 
 /// Which merge tests may merge
@@ -183,7 +160,8 @@ impl EditScope {
     }
 }
 
-/// Settings of the slow loop. Pixel sizes follow the expected cell diameter.
+/// Settings of the slow loop. Detection sizes follow the expected cell
+/// diameter; the smoothing σ, the ring and the margin are set on their own.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlowLoopConfig {
     /// Expected soma diameter, px (the preprocessing's `cell_diameter_px`).
@@ -192,6 +170,9 @@ pub struct SlowLoopConfig {
     /// before its basins are traced, so a basin is not cut by single-pixel
     /// noise. Default [`PSF_SIGMA_PX`].
     pub psf_sigma_px: f32,
+    /// σ of the blur a footprint estimated from few frames gets before it
+    /// is published, px. At least `MIN_BLUR_SIGMA_PX` is used.
+    pub smooth_sigma_px: f32,
     /// Tile side, px.
     pub tile_px: usize,
     /// Extra margin stored around each tile, px. Supports have no upper
@@ -242,6 +223,13 @@ pub struct SlowLoopConfig {
     /// as a transient (dip) when it peaks beyond `event_z` σ and lasts at
     /// least this many frames.
     pub event_frames: u32,
+    /// Evidence ledger: baseline step per frame, in noise scales, in (0, 1].
+    pub ledger_base_rate: f32,
+    /// Evidence ledger: relative noise-scale step per frame, in (0, 1).
+    pub ledger_scale_rate: f32,
+    /// Evidence ledger: longest excursion during which its trackers stay
+    /// frozen, frames.
+    pub ledger_max_freeze_frames: u32,
     /// Transients after birth that move a cell from probation to
     /// established (with dips below `dip_ratio` of them).
     pub establish_events: u32,
@@ -376,24 +364,8 @@ pub struct SlowLoopConfig {
     /// exceed it is refused and that overlap is left to the per-cell
     /// statistics' coupling.
     pub cluster_max: usize,
-    /// Experimental: the sign rule of the replay's footprint step (see
-    /// [`JointSign`]).
+    /// The sign rule of the replay's footprint step (see [`JointSign`]).
     pub joint_sign_rule: JointSign,
-    /// Experimental: alternations per replay inside the store (the design:
-    /// 1; more converge the stored window's factorisation further, but the
-    /// published footprints then move by more than the gate tests well).
-    pub joint_iters: usize,
-    /// Which members of a replayed cluster are proposed (see
-    /// [`JointAdmit`]).
-    pub joint_admit: JointAdmit,
-    /// Eval switch (qc_eval `--joint-carry`): the store keeps its own last
-    /// joint estimate and re-solves the next replay's traces with it (one
-    /// more alternation per visit, carried across visits) instead of with
-    /// the published columns. The estimate is never published except
-    /// through the cluster gate. Off: it heals more bites but over-fills
-    /// close pairs, as more alternations do
-    /// (`tools/cala-eval/results/2026-11-18-joint-l1.md`).
-    pub joint_carry: bool,
     /// L1 weight `μ` of the replay's trace step. Each stored
     /// frame's traces solve `argmin_{c ≥ 0} ‖U v − A c‖² + 2 μ Σ_k ‖a_k‖ c_k`
     /// (whitened), a soft threshold of `μ` trace-noise SDs per member,
@@ -424,6 +396,7 @@ impl Default for SlowLoopConfig {
         SlowLoopConfig {
             cell_diameter_px: 10.0,
             psf_sigma_px: PSF_SIGMA_PX,
+            smooth_sigma_px: 1.0,
             tile_px: 64,
             margin_px: 24,
             frames_per_tile: 128,
@@ -437,13 +410,16 @@ impl Default for SlowLoopConfig {
             merge_corr: 0.6,
             max_adds_per_visit: 4,
             max_rejects_per_visit: 3,
-            refine_every_visits: 2,
+            refine_every_visits: REFINE_EVERY_VISITS,
             commit_interval_frames: 100,
             reject_cooldown_frames: 400,
             min_fit_frames: 16,
             min_test_frames: 8,
             visit_after_slots: 6,
             event_frames: 3,
+            ledger_base_rate: 0.02,
+            ledger_scale_rate: 0.01,
+            ledger_max_freeze_frames: 100,
             establish_events: 3,
             probation_frames: 4800,
             keep_z: 2.0,
@@ -477,9 +453,6 @@ impl Default for SlowLoopConfig {
             cluster_rho_min: 0.05,
             cluster_max: 6,
             joint_sign_rule: JointSign::All,
-            joint_iters: 1,
-            joint_admit: JointAdmit::Cluster,
-            joint_carry: false,
             joint_l1: 0.0,
             churn: ChurnConfig::default(),
             library: LibraryConfig::default(),
@@ -508,6 +481,8 @@ impl SlowLoopConfig {
             && self.cell_diameter_px >= 2.0
             && self.psf_sigma_px.is_finite()
             && self.psf_sigma_px >= 0.6
+            && self.smooth_sigma_px.is_finite()
+            && self.smooth_sigma_px > 0.0
             && self.tile_px >= 8
             && self.frames_per_tile >= 2
             && self.random_share >= 0.0
@@ -520,6 +495,10 @@ impl SlowLoopConfig {
             && self.min_fit_frames >= 2
             && self.min_test_frames >= 2
             && self.event_frames >= 1
+            && self.ledger_base_rate > 0.0
+            && self.ledger_base_rate <= 1.0
+            && self.ledger_scale_rate > 0.0
+            && self.ledger_scale_rate < 1.0
             && self.keep_z.is_finite()
             && self.fail_ratio.is_finite()
             && self.delete_fails >= 1
@@ -537,7 +516,6 @@ impl SlowLoopConfig {
             && self.cluster_rho_min > 0.0
             && self.cluster_rho_min < 1.0
             && (2..=8).contains(&self.cluster_max)
-            && self.joint_iters >= 1
             && self.joint_l1 >= 0.0
             && self.joint_l1.is_finite()
             && self.churn.is_valid();

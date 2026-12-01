@@ -269,7 +269,7 @@ export interface RunConfig {
    */
   requested: Record<string, unknown>;
   /**
-   * JSON pointer -> the layer that set it (`default`, `project`, `step`, `stream`, `file:<name>`, `ui`, `url`).
+   * JSON pointer -> the layer that set it (`default`, `project`, `step`, `stream`, `preset:<id>`, `detected:<id>` (the microscope the recording names), `file:<name>`, `ui`, `url`).
    */
   sources: Record<string, string>;
   /**

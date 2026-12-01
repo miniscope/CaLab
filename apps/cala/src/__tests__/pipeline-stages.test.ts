@@ -8,6 +8,7 @@ import {
   type FrameReader,
   type PipelineStepResult,
 } from '../lib/pipeline-types.ts';
+import { UNBOUNDED } from '../lib/pipeline-plan.ts';
 import { framePreviewImage } from '../lib/preview.ts';
 import { StageChain } from '../lib/stage-chain.ts';
 import { StagePool } from '../lib/stage-pool.ts';
@@ -43,6 +44,8 @@ function sessionMovie(frames: number, boundary?: number): FrameReader {
               frameCount: index === 0 ? boundary : frames - boundary,
               fps: 20,
               files: 1,
+              timestampRows: null,
+              warnings: [],
             })),
           }
         : {},
@@ -61,6 +64,19 @@ function sessionMovie(frames: number, boundary?: number): FrameReader {
       };
     },
   });
+}
+
+/**
+ * `sessionMovie(frames)` as a live stream that ends after `frames` frames: the end is
+ * learnt only when the cursor waits for a frame past it (as on a caught-up live run).
+ */
+function liveMovie(frames: number): FrameReader {
+  const movie = sessionMovie(frames);
+  return {
+    info: { ...movie.info, frameCount: UNBOUNDED },
+    readFrames: (start, count, out) => movie.readFrames(start, count, out),
+    waitFor: async (end) => (end <= frames ? UNBOUNDED : frames),
+  };
 }
 
 /** A fast loop whose port records what it is sent and acks every batch at once. */
@@ -330,6 +346,40 @@ describe('pipeline stages', () => {
     expect(off.gain.every((g) => g === 0) && off.offset.every((a) => a === 0)).toBe(true);
     // Three runs: slow under coverage instrumentation in CI.
   }, 30_000);
+
+  it.each([
+    ['a calibration step (64 of 200)', 64, { calibrationFrames: 200, motionWarmupFrames: 200 }],
+    ['a calibration step (128 of 200)', 128, { calibrationFrames: 200, motionWarmupFrames: 200 }],
+    ['a motion warm-up batch (24 of 40)', 24, { calibrationFrames: 20, motionWarmupFrames: 40 }],
+  ])('finishes a warm-up when a live stream ends on %s', async (_, frames, warmups) => {
+    // The live run equals the recording of the same frames, whose warm-ups end in a `last` step.
+    const run = async (reader: FrameReader) => {
+      const sent: FastToSlow[] = [];
+      const chain = new StageChain(
+        reader,
+        { ...OPTIONS, ...warmups },
+        {
+          fastLoop: (setup) => recordingFastLoop(setup, sent),
+        },
+      );
+      const batches = (await runAll(chain)).filter((r) => r.kind === 'batch');
+      chain.dispose();
+      expect(chain.plan).toMatchObject({
+        frameCount: frames,
+        calibrationFrames: Math.min(warmups.calibrationFrames, frames),
+        motionWarmupFrames: Math.min(warmups.motionWarmupFrames, frames),
+      });
+      return {
+        dy: batches.flatMap((b) => Array.from(b.dy)),
+        dx: batches.flatMap((b) => Array.from(b.dx)),
+        gain: batches.flatMap((b) => Array.from(b.flickerGain)),
+        out: sent.flatMap((m) => (m.type === 'frames' ? Array.from(m.frames) : [])),
+      };
+    };
+    const live = await run(liveMovie(frames));
+    expect(live.dy).toHaveLength(frames);
+    expect(live).toEqual(await run(sessionMovie(frames)));
+  });
 
   it('refuses to step after dispose', async () => {
     const chain = new StageChain(shiftedMovie([[0, 0]]), {});

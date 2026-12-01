@@ -1,11 +1,12 @@
 /**
- * The run rail's view: the stage track (Discover, Final settle, Extract), the line under it,
- * and the live figures (Cells, Speed, Workers, Refinement, Memory), each on a declared range.
+ * The run rail's view: the stage track (Discover, Final settle, Extract), the status line under
+ * it, the alert line, and the live figures (Cells, Speed, Memory), each on a declared range.
  * Pure: numbers in, segments, words and figures out, so it is tested without a DOM. Stage
  * states come from `stepViews` (`lib/step-view.ts`), the same view as the Run tab's step
  * panels, so the rail and the panels always agree.
  */
 import type { StageSegment, StageState } from '@calab/ui';
+import { clock } from './soul.ts';
 import { STEP_LABEL, type StepKey, type StepView } from './step-view.ts';
 
 /**
@@ -29,7 +30,7 @@ export const LEAD_IN_SHARE = 0.1;
 /** The Speed figure's declared range, fps (log); the Speed block's track uses the same. */
 export const RAIL_SPEED_RANGE = { min: 10, max: 500 } as const;
 
-/** The Refinement gauge's declared range, visits per frame. */
+/** The Discover visit rate's declared range, visits per frame (the Run tab's meter row). */
 export const RAIL_VISIT_RANGE = { min: 0, max: 0.5 } as const;
 
 /** The visit rate's allowed band around its target, as factors of the target (`lib/visit-rate.ts`). */
@@ -221,38 +222,114 @@ export function runSecondsLeft(i: RailTrackInput): number | null {
   return units / rate;
 }
 
-/** "about 1 min left" from seconds (rounded up to 5 s, then to minutes past 2 min). */
-export function aboutLeft(sec: number): string {
-  if (sec < 1) return 'under a second left';
-  if (sec < 60) return `about ${Math.max(5, Math.ceil(sec / 5) * 5)} s left`;
+/** "about 1 min" from seconds (rounded up to 5 s, then to minutes past 1 min): steps rarely. */
+export function aboutTime(sec: number): string {
+  if (sec < 1) return 'under a second';
+  if (sec < 60) return `about ${Math.max(5, Math.ceil(sec / 5) * 5)} s`;
   const m = Math.ceil(sec / 60);
-  if (m < 60) return `about ${m} min left`;
+  if (m < 60) return `about ${m} min`;
   const h = Math.floor(m / 60);
-  return `about ${h} h ${String(m % 60).padStart(2, '0')} min left`;
+  return `about ${h} h ${String(m % 60).padStart(2, '0')} min`;
 }
 
-/** The one line under the track: where the current stage is, and the whole run's time left. */
-export function railLabel(i: RailTrackInput & { discover: string }): string {
+/** A stage's time left: "26 s" (whole seconds, rounded up), "4 min", "1 h 05 min". */
+export function stageTime(sec: number): string {
+  if (sec < 60) return `${Math.max(1, Math.ceil(sec))} s`;
+  const m = Math.ceil(sec / 60);
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
+}
+
+/** What the rail's status line is worked from: the track input and the run's wall time. */
+export type RailLabelInput = RailTrackInput & {
+  /** The pipeline's status: idle, starting, running, paused, done, error. */
+  discover: string;
+  /** Wall seconds the run's stages took, once it ended (null, absent or under 1 s: not shown). */
+  runSeconds?: number | null;
+};
+
+/**
+ * The time words after the position: the running stage's time left, then the whole run's when
+ * a later stage still waits ("Discover 26 s left · whole run about 2 min"). The stage name
+ * alone when its rate is not known yet.
+ */
+function timeWords(i: RailTrackInput, cur: StepView): string {
+  const name = STEP_LABEL[cur.key];
+  if (cur.secondsLeft === null) return ` · ${name}`;
+  const later = i.steps.some((v) => v.key !== cur.key && v.state === 'waiting');
+  const run = later ? runSecondsLeft(i) : null;
+  const whole = run !== null ? ` · whole run ${aboutTime(run)}` : '';
+  return ` · ${name} ${stageTime(cur.secondsLeft)} left${whole}`;
+}
+
+/**
+ * The status line under the track, starting with the position ("frame N / M"; a live stream
+ * has no "/"), then the running stage's time left and the whole run's; once the run has ended,
+ * "finished" (or "Discover done") and the run's wall time when it was timed.
+ */
+export function railLabel(i: RailLabelInput): string {
   const [d, s, e] = i.steps;
   if (i.discover === 'idle') return 'Ready';
   if (i.discover === 'starting') return 'Starting';
   if (d.state === 'error') return 'Stopped by an error';
-  const left = runSecondsLeft(i);
-  const tail = left !== null ? ` · ${aboutLeft(left)}` : '';
-  const paused = d.state === 'paused' ? ' · paused' : '';
+  const frames = i.live ? `frame ${n0(i.processed)}` : `frame ${n0(i.processed)} / ${n0(i.total)}`;
   if (d.state === 'running' || d.state === 'paused') {
     if (i.setup && i.processed === 0)
-      return `${SETUP_WORD[i.setup.phase]} ${n0(i.setup.done)} / ${n0(i.setup.total)}${paused}`;
-    if (i.live) return `frame ${n0(i.processed)} · live${paused}`;
-    return `frame ${n0(i.processed)} / ${n0(i.total)}${paused || tail}`;
+      return `${SETUP_WORD[i.setup.phase]} ${n0(i.setup.done)} / ${n0(i.setup.total)}${d.state === 'paused' ? ' · paused' : ''}`;
+    if (d.state === 'paused') return `${frames} · paused`;
+    if (i.live) return `${frames} · live`;
+    return `${frames}${timeWords(i, d)}`;
   }
-  if (s.state === 'running') return `Final settle ${n0(i.settleFed)} / ${n0(i.settleTotal)}${tail}`;
+  if (s.state === 'running')
+    return `frame ${n0(i.settleFed)} / ${n0(i.settleTotal)}${timeWords(i, s)}`;
   if (e.state === 'running')
-    return `Extract frame ${n0(i.extractDone)} / ${n0(i.extractTotal)}${tail}`;
-  const frames = i.live ? `frame ${n0(i.processed)}` : `frame ${n0(i.processed)} / ${n0(i.total)}`;
-  if (e.state === 'done') return `${frames} · finished`;
+    return `frame ${n0(i.extractDone)} / ${n0(i.extractTotal)}${timeWords(i, e)}`;
+  const time = i.runSeconds != null && i.runSeconds >= 1 ? ` · ${clock(i.runSeconds)}` : '';
+  if (e.state === 'done') return `${frames} · finished${time}`;
   if (e.state === 'error') return `${frames} · Extract ${e.note || 'stopped'}`;
-  return `${frames} · ${STEP_LABEL.discover} done`;
+  return `${frames} · ${STEP_LABEL.discover} done${time}`;
+}
+
+/** The rail's alert line: one problem, worst first (null: nothing to say). */
+export interface RailAlert {
+  tone: 'error' | 'warning';
+  /** The one line on the rail (cut with an ellipsis when long). */
+  text: string;
+  /** The whole message, for the tooltip. */
+  title: string;
+}
+
+/** What the alert line is chosen from. */
+export interface RailAlertInput {
+  /** The run's error (the pipeline's), or null. */
+  runError: string | null;
+  /** The slow loop's error, or null (a run error already covers it). */
+  cellError: string | null;
+  /** The slow loop's reservoir warning, or null. */
+  reservoir: string | null;
+  /** The recording's warnings (a missing frame rate, gaps in the file numbering). */
+  recording: readonly string[];
+}
+
+/**
+ * The one problem the rail names: the run's error, then cell discovery's, then the reservoir
+ * warning, then the recording's warnings ("(+2 more)" when several). The full cards and lists
+ * stay where they were (the Run tab, the Settings tab).
+ */
+export function railAlert(i: RailAlertInput): RailAlert | null {
+  if (i.runError) return { tone: 'error', text: i.runError, title: i.runError };
+  if (i.cellError) {
+    const text = `Cell discovery failed: ${i.cellError}`;
+    return { tone: 'error', text, title: text };
+  }
+  if (i.reservoir) return { tone: 'warning', text: i.reservoir, title: i.reservoir };
+  const [first, ...rest] = i.recording;
+  if (!first) return null;
+  return {
+    tone: 'warning',
+    text: rest.length > 0 ? `${first} (+${rest.length} more)` : first,
+    title: i.recording.join('\n'),
+  };
 }
 
 /**
@@ -267,9 +344,8 @@ export function niceCeil(v: number, floor = 10): number {
 }
 
 /**
- * What the rail keeps over a run: the cell count against the track position (the sparkline),
- * the Cells range end, and the workers' count N. Ranges only grow within a run; `reset` starts
- * a new run.
+ * What the rail keeps over a run: the cell count against the track position (the sparkline)
+ * and the Cells range end. The range only grows within a run; `reset` starts a new run.
  */
 export class RailHistory {
   /** Track positions in [0, 1] and cell counts, in order. */
@@ -277,14 +353,11 @@ export class RailHistory {
   readonly cells: number[] = [];
   /** The Cells range end: `niceCeil` of the most cells seen, never lower within a run. */
   cellsMax = niceCeil(0);
-  /** Workers counted at most this run (the Workers meter's end), 0 before a reading. */
-  workers = 0;
 
   reset(): void {
     this.x.length = 0;
     this.cells.length = 0;
     this.cellsMax = niceCeil(0);
-    this.workers = 0;
   }
 
   /** Add a cell count at a track position; a position at or before the last replaces it. */
@@ -298,11 +371,6 @@ export class RailHistory {
       this.cells.push(n);
     }
     this.cellsMax = Math.max(this.cellsMax, niceCeil(n));
-  }
-
-  /** Note a workers count; N only grows within a run. */
-  addWorkers(count: number): void {
-    if (Number.isFinite(count) && count > this.workers) this.workers = count;
   }
 }
 
@@ -320,7 +388,7 @@ export type RailState = 'idle' | 'running' | 'paused' | 'complete' | 'error';
  * The stage now in words ("Discover", "Final settle", "Extract", "Discover done", "Extract
  * done", "Ready", "Stopped") and the rail's state: the rail's status text for assistive tech.
  */
-export function railStatus(i: RailTrackInput & { discover: string }): {
+export function railStatus(i: RailLabelInput): {
   stage: string;
   state: RailState;
 } {

@@ -3,6 +3,7 @@ import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import type { CellStore } from '../lib/cell-store.ts';
 import { FLAG_LOW_SNR, FLAG_UNMEASURED, type QcSnapshot } from '../lib/qc.ts';
+import type { QcBasis } from '../lib/qc-view.ts';
 import { QcTable } from '../components/QcTable.tsx';
 import { qcRow } from './qc-fixtures.ts';
 
@@ -22,10 +23,12 @@ function snapshot(): QcSnapshot {
   return { rows, byId: new Map(rows.map((r) => [r.id, r])) } as unknown as QcSnapshot;
 }
 
-function mount(qc: QcSnapshot | null) {
+function mount(qc: QcSnapshot | null, basis: QcBasis = 'extract', qcError: string | null = null) {
   const [selected, select] = createSignal<number | null>(null);
   const cells = {
     qc: () => qc,
+    qcBasis: () => basis,
+    qcError: () => qcError,
     selected,
     select,
     established: () => new Map<number, boolean>(),
@@ -84,8 +87,15 @@ describe('QC table', () => {
     const meter = first.querySelector('[role="meter"]')!;
     expect(meter.getAttribute('aria-valuemax')).toBe('100');
     expect(first.querySelector('.meter__tick')).not.toBeNull();
+    // The threshold and the population median are told apart and labelled once, in the header.
+    expect(first.querySelector('.meter__median')).not.toBeNull();
+    const key = host.querySelector('thead [data-testid="qc-bar-key"]')!.textContent!;
+    expect(key).toContain('pass ≥ 5');
+    expect(key).toContain('median');
     const heads = () =>
-      Array.from(host.querySelectorAll('thead th')).map((t) => t.textContent!.replace(/ [▲▼]/, ''));
+      Array.from(host.querySelectorAll('thead th')).map((t) =>
+        (t.querySelector('button') ?? t).textContent!.replace(/ [▲▼]/, ''),
+      );
     expect(heads()).toEqual(['Cell', 'SNR', 'Flag', 'nb r', 'proj r', 'motion R²']);
     expect(first.textContent).toContain('low SNR');
     const vif = q('qc-column-vif') as HTMLInputElement;
@@ -95,5 +105,24 @@ describe('QC table', () => {
     expect(heads()).not.toContain('Flag');
     (first as HTMLElement).click();
     expect(selected()).toBe(2);
+  });
+
+  it('marks fails provisional before Extract and not after', () => {
+    const prov = mount(snapshot(), 'provisional');
+    expect(prov.q('qc-provisional-note').textContent).toContain('final after Extract');
+    expect(prov.q('qc-filter-fail').textContent).toContain('provisional');
+    const dot = prov.host.querySelector('[data-testid="qc-row"] .cala-qc-dot--fail');
+    expect(dot?.getAttribute('data-provisional')).toBe('true');
+    expect(prov.q('qc-row').getAttribute('title')).toBe('low SNR · provisional');
+    dispose?.();
+    document.body.innerHTML = '';
+    const fin = mount(snapshot(), 'extract');
+    expect(fin.q('qc-provisional-note')).toBeNull();
+    expect(fin.host.querySelector('[data-provisional]')).toBeNull();
+    dispose?.();
+    document.body.innerHTML = '';
+    const disc = mount(snapshot(), 'discover');
+    expect(disc.q('qc-discover-note').textContent).toContain('Discover traces');
+    expect(disc.host.querySelector('[data-provisional]')).toBeNull();
   });
 });

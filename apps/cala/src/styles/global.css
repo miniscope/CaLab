@@ -8,9 +8,13 @@
   --accent-hover: #573182;
   --accent-muted: rgba(106, 61, 154, 0.1);
   /* Work kinds that are not a stage hue (`KIND_COLOR` in lib/work-meter.ts): Read frames a light
-     step of Discover blue, Look-back a teal, idle worker time a neutral. */
+     step of Discover blue, Look-back a teal, Compress an olive, Review an amber, idle worker time
+     a neutral. With the stage hues they pass the palette validator's colour-vision and
+     normal-vision checks, all pairs; Read frames sits above its lightness band. */
   --work-read: #84b9f3;
   --work-lookback: #00a888;
+  --work-compress: #7b6a00;
+  --work-review: #c99700;
   --work-idle: #e9e9e9;
   /* Joint-run id groups (project view): Okabe-Ito in its fixed order, each with the label ink
      that reaches 4.5:1 on it. Validated as a set (dataviz palette validator, all pairs). */
@@ -31,9 +35,10 @@
 /* Dark values of cala's own tokens, on the selectors of the shared dark set (tokens.css); the
    two blocks are identical. With the dark stage hues, the work steps pass the palette
    validator's colour-vision, normal-vision and contrast checks on the dark surface, all pairs;
-   Read frames and Look-back sit above its lightness band (lighter than a series step), and
+   Read frames, Look-back and Review sit above its lightness band (lighter than a series step), and
    Background settle is told apart from Final settle by its hatch or dash. Joint id 0 takes a
-   lighter blue so the dark label ink reaches 4.5:1. */
+   lighter blue so the dark label ink reaches 4.5:1. The hidden themes (synthwave, lab notebook;
+   `tokens.css`) get their own values after these two blocks. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     --accent: #a98bd6;
@@ -41,6 +46,8 @@
     --accent-muted: rgba(169, 139, 214, 0.16);
     --work-read: #86bcfa;
     --work-lookback: #40c99a;
+    --work-compress: #8a7f1c;
+    --work-review: #e0a81c;
     --work-idle: #3a3a3a;
     --ids-0: #2a8fd6;
   }
@@ -52,8 +59,34 @@
   --accent-muted: rgba(169, 139, 214, 0.16);
   --work-read: #86bcfa;
   --work-lookback: #40c99a;
+  --work-compress: #8a7f1c;
+  --work-review: #e0a81c;
   --work-idle: #3a3a3a;
   --ids-0: #2a8fd6;
+}
+
+:root[data-theme='synthwave'] {
+  --accent: #ff6ad5;
+  --accent-hover: #ff93e2;
+  --accent-muted: rgba(255, 106, 213, 0.16);
+  --work-read: #8fdcff;
+  --work-lookback: #4ef0c0;
+  --work-compress: #8a7f1c;
+  --work-review: #e0a81c;
+  --work-idle: #3a2858;
+  --ids-0: #2a8fd6;
+}
+
+/* Lab notebook: blue-black fountain-pen ink for selection and focus. */
+:root[data-theme='notebook'] {
+  --accent: #2f4f86;
+  --accent-hover: #233c68;
+  --accent-muted: rgba(47, 79, 134, 0.1);
+  --work-read: #7fa6d6;
+  --work-lookback: #2f8a73;
+  --work-compress: #7b6a00;
+  --work-review: #c99700;
+  --work-idle: #dcdfd5;
 }
 
 .cala-hidden-input {
@@ -130,29 +163,6 @@
   white-space: nowrap;
 }
 
-.cala-backend-badge {
-  font-size: 0.75rem;
-  padding: 1px 6px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  white-space: nowrap;
-  cursor: help;
-}
-
-/* A fallback to the CPU after WebGPU failed: the warning pair (tint, ink, icon). GPU and a chosen
-   or unavailable CPU stay neutral. */
-.cala-backend-badge--warning {
-  border-color: var(--status-warning-mark);
-  background: var(--status-warning-tint);
-  color: var(--status-warning);
-}
-
-.cala-backend-badge .icon {
-  vertical-align: -0.2em;
-  margin-right: 2px;
-}
-
 .cala-contrast {
   font-size: 0.85rem;
   color: var(--text-secondary);
@@ -178,8 +188,6 @@
 .cala-files {
   margin: var(--space-xs) 0 0;
   padding-left: var(--space-lg);
-  max-height: 10rem;
-  overflow: auto;
 }
 
 .cala-muted {
@@ -416,6 +424,12 @@
   transform: rotate(45deg) scale(0.9);
 }
 
+/* A fail not yet confirmed by Extract: the diamond, hollow and muted (never the critical red). */
+.cala-qc-dot--fail.cala-qc-dot--provisional {
+  background: transparent;
+  border: 1.5px solid color-mix(in srgb, var(--status-critical) 40%, var(--mark-neutral));
+}
+
 .cala-qc-dot--unmeasured {
   border: 1.5px solid var(--mark-neutral);
 }
@@ -527,6 +541,13 @@
 .cala-qc-badge--fail {
   background: var(--status-critical-tint);
   color: var(--status-critical);
+}
+
+/* Provisional: outlined and muted, so it never reads as a failure. */
+.cala-qc-badge--provisional {
+  background: transparent;
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--status-critical) 40%, var(--mark-neutral));
 }
 
 .cala-qc-badge--warn {
@@ -771,7 +792,7 @@
   font-size: 0.9rem;
 }
 
-/* ---- Multi-session run: the session list (SessionSetup) ---- */
+/* ---- Session lists (ProjectView) ---- */
 .cala-sessions__card {
   max-width: 46rem;
   margin: var(--space-lg, 1rem) auto;
@@ -830,16 +851,6 @@
 }
 .cala-sessions__row {
   margin: 0.5rem 0;
-}
-.cala-sessions__modes {
-  margin: 0 0 0.5rem;
-  padding: 0.5rem;
-  border: 1px solid var(--border-default);
-  border-radius: 4px;
-}
-.cala-sessions__mode {
-  display: block;
-  margin: 0.25rem 0;
 }
 .cala-sessions__warning {
   margin: 0.25rem 0;
@@ -959,6 +970,23 @@
 .cala-project__scroll {
   overflow-x: auto;
   margin: 0.5rem 0;
+  max-width: 100%;
+}
+/* Shown only where the table is cut by the viewport (see the media query below). */
+.cala-project__scrollhint {
+  display: none;
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+}
+@media (max-width: 600px) {
+  .cala-project__scrollhint {
+    display: block;
+  }
+  /* The session id wraps inside the viewport; the other columns scroll beside it. */
+  .cala-project__table td.cala-project__session {
+    min-width: 8rem;
+    max-width: 12rem;
+  }
 }
 .cala-project__table {
   width: 100%;
@@ -981,7 +1009,7 @@
   min-width: 12rem;
   font-family: var(--font-mono, monospace);
   white-space: normal;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 .cala-project__row--missing td {
   color: var(--text-secondary);
@@ -1356,4 +1384,9 @@
   position: absolute;
   top: 0;
   right: 0;
+}
+
+/* The page scrollbar never shifts the setup layout when the page grows past the viewport. */
+html {
+  scrollbar-gutter: stable;
 }

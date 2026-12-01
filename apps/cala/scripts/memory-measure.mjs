@@ -47,6 +47,9 @@
  *   once Discover has settled (`scripts/detlog-diff.mjs` names where two runs first differ).
  *   Every run prints the page URL it opened and fails when `--pacefps`, `visits=` or `--lbpool`
  *   did not take effect (`FLAGS_CHECK`).
+ *   `--settle-engine frame|window` (with `--single`; the default engine is the params default): loads a config file setting
+ *   `settle.on_factors.engine` on the setup page before Run, and fails unless the Final settle
+ *   reports that engine.
  *   `--headed` runs system Chrome with a real GPU (headless SwiftShader hides memory behaviour).
  *   `--profile-slow d20:10,s5:10` (measurement): CPU profiles of the slow worker, each
  *   `d<start>:<len>` seconds after Discover started or `s<start>:<len>` seconds after its last
@@ -117,6 +120,10 @@ const csQuery0 = csettle
 // `--smooth 0`: smooth playback off (the comparison run).
 const smoothOpt = opt('--smooth', '');
 const lbPool = opt('--lbpool', '');
+// `--settle-engine frame|window`: the Final settle's engine on factors, set by a config file.
+const settleEngine = opt('--settle-engine', '');
+if (settleEngine && !['frame', 'window'].includes(settleEngine))
+  throw new Error(`--settle-engine ${settleEngine}: frame or window`);
 // `--detlog`: the slow worker's determinism log (`?debug&detlog`), saved as `<tag>-detlog.json`
 // once Discover has settled; `scripts/detlog-diff.mjs` compares two of them.
 const detlog = args.includes('--detlog');
@@ -160,7 +167,8 @@ page.on('response', (r) => {
   if (r.status() >= 400) L(`[http ${r.status()}] ${r.url().slice(0, 200)}`);
 });
 page.on('console', (m) => {
-  if (m.type() === 'error' || m.type() === 'warning')
+  // (and the app's own `cala ...` notes, e.g. the flat-field waits of a repeatable run)
+  if (m.type() === 'error' || m.type() === 'warning' || m.text().startsWith('cala '))
     L(`[console.${m.type()}] ${m.text().slice(0, 300)}`);
 });
 let downloads = 0;
@@ -622,30 +630,33 @@ await page.evaluate((withRelease) => {
 }, Boolean(paceFps));
 const single = args.includes('--single');
 await page.setInputFiles('[data-testid=folder-input]', data);
+if (single && settleEngine) {
+  // `settle.on_factors.engine` is an internal param: a config file sets it.
+  const cfg = join(out, `${tag}-settle-engine.json`);
+  writeFileSync(
+    cfg,
+    JSON.stringify({ params: { settle: { on_factors: { engine: settleEngine } } } }),
+  );
+  const sheet = page.getByTestId('setup-settings');
+  await sheet.getByTestId('config-load-input').setInputFiles(cfg, { timeout: 120000 });
+  await sheet
+    .getByTestId('config-file')
+    .filter({ hasText: `${tag}-settle-engine.json` })
+    .waitFor({ timeout: 30000 });
+  L(`CONFIG settle.on_factors.engine = ${settleEngine}`);
+}
 if (single) {
-  // One recording folder: it opens on the pre-run sheet; Discover starts on Run.
+  // One recording folder: it opens on its setup page; Run opens the run page and starts.
+  if (lookback && toggle) {
+    // The user's path: tick the checkbox on the setup page before Run.
+    await page.waitForSelector('[data-testid=lookback-toggle]', { timeout: 120000 });
+    await page.check('[data-testid=lookback-toggle]', { timeout: 10000 });
+    L('toggle: look-back ticked on the setup page');
+  }
   await page.click('[data-testid=run-start]', { timeout: 120000 });
   await page.waitForFunction(() => window.__cala?.pipeline.status() === 'running', null, {
     timeout: 120000,
   });
-  if (lookback && toggle) {
-    // The user's path: open the settings line, tick the checkbox, then restart Discover from frame 0.
-    await page.click('[data-testid=settings-summary]');
-    L(
-      'toggle: ' +
-        (await page.$eval(
-          '[data-testid=lookback-toggle]',
-          (e) => `disabled=${e.disabled} title=${e.closest('label')?.title}`,
-        )),
-    );
-    await page.check('[data-testid=lookback-toggle]', { timeout: 10000 });
-    await page.click('button[aria-label=Restart]');
-    await page.waitForFunction(() => window.__cala?.lookbackOn() === true, null, {
-      timeout: 60000,
-    });
-    t0 = Date.now();
-    L('toggle: look-back on after restart');
-  }
 } else {
   await page.waitForSelector('[data-testid=session-item]', { timeout: 120000 });
   await page.waitForTimeout(3000);
@@ -929,7 +940,7 @@ while (!stop) {
   ) {
     settleStopped = true;
     L(`STOP_SETTLE ${r.t.toFixed(1)}s ${JSON.stringify(r.st.lb.settle ?? null)}`);
-    await page.click('[data-testid=lookback-stop-settling]');
+    await page.click('[data-testid=strip-settle-stop]');
   }
   if (r.rendererFoot > 6000 || r.rendererRss > 6000) stop = 'cap';
   const key = `${r.st?.pst}|${r.st?.extract}`;
@@ -945,6 +956,10 @@ while (!stop) {
     if (settled && discoverDoneAt === null) {
       discoverDoneAt = r.t;
       L(`DISCOVER_SETTLED ${r.t.toFixed(1)}s ${JSON.stringify(r.st.lb)}`);
+      if (settleEngine && r.st.lb?.settle?.engine !== settleEngine)
+        throw new Error(
+          `--settle-engine ${settleEngine} asked, the Final settle ran ${r.st.lb?.settle?.engine}`,
+        );
       // `--lbpool S`: the Final settle runs on worker 0 and the S pool workers.
       const settleWorkers = r.st.lb?.settle?.workers;
       if (lbPool !== '' && round === 1 && settleWorkers !== Number(lbPool) + 1)

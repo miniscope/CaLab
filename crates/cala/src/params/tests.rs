@@ -27,7 +27,7 @@ fn view(fps: f64) -> EngineView {
     resolve(
         &CalaParams::default(),
         Context {
-            fps,
+            fps: Some(fps),
             frame: resolve::GOLDEN_FRAME,
         },
     )
@@ -312,6 +312,47 @@ fn migration_refuses_newer_and_unknown_versions() {
 }
 
 #[test]
+fn v2_seed_from_string_becomes_an_object() {
+    let p = json!({ "seed": { "from": "2026-11-28_09-14-03_cala", "select": "qc_pass" } });
+    assert_eq!(
+        migrate::v2_to_v3(p).unwrap(),
+        json!({ "seed": { "from": { "run": "2026-11-28_09-14-03_cala" }, "select": "qc_pass" } })
+    );
+    let none = json!({ "seed": { "from": null } });
+    assert_eq!(migrate::v2_to_v3(none.clone()).unwrap(), none);
+    assert_eq!(migrate::v2_to_v3(json!({})).unwrap(), json!({}));
+}
+
+#[test]
+fn v3_background_multiples_become_micrometres() {
+    // Defaults: 10 µm × 1.6 = a 16 µm footprint.
+    let p = json!({
+        "scales": { "flatten_sigma_per_d": 2.0, "cell_diameter_px": 10.0 },
+        "discover": { "ring": { "inner_per_d": 1.2, "outer_per_d": 2.0 }, "tile_px": 64 }
+    });
+    assert_eq!(
+        migrate::v3_to_v4(p).unwrap(),
+        json!({
+            "scales": { "flatten_sigma_um": 32.0, "cell_diameter_px": 10.0 },
+            "discover": { "ring": { "inner_um": 19.2, "outer_um": 32.0 }, "tile_px": 64 }
+        })
+    );
+    // The layer's own body and spread: a 20 µm footprint.
+    let p = json!({
+        "scales": { "cell_body_diameter_um": 12.5, "footprint_spread": 1.6, "flatten_sigma_per_d": 3.0 },
+        "discover": { "ring": { "outer_per_d": 2.5 } }
+    });
+    let v4 = migrate::v3_to_v4(p).unwrap();
+    assert_eq!(v4["scales"]["flatten_sigma_um"], json!(60.0));
+    assert_eq!(v4["discover"]["ring"], json!({ "outer_um": 50.0 }));
+    assert!(layer::params_from_layer(&v4).is_ok());
+    // Nothing to convert: unchanged.
+    let plain = json!({ "scales": { "cell_diameter_px": 16.0 }, "discover": {} });
+    assert_eq!(migrate::v3_to_v4(plain.clone()).unwrap(), plain);
+    assert_eq!(migrate::v3_to_v4(json!({})).unwrap(), json!({}));
+}
+
+#[test]
 fn every_migration_step_is_below_the_current_version() {
     for (i, m) in migrate::MIGRATIONS.iter().enumerate() {
         assert_eq!(
@@ -333,42 +374,428 @@ fn frames_rounds_and_keeps_zero() {
 }
 
 #[test]
-fn the_default_diameter_is_ten_pixels_set_directly() {
+fn without_optics_a_miniscope_v4_is_assumed() {
     let d = view(20.0).cell_diameter;
     assert_eq!(d.px, 10.0);
-    assert_eq!(d.source, DiameterSource::Px);
-    assert_eq!(d.um_per_px, None);
+    assert_eq!(d.source, DiameterSource::Assumed);
+    assert_eq!(d.um_per_px, Some(4.8 / 3.0));
+    assert_eq!(
+        serde_json::to_value(d.source).unwrap(),
+        json!(format!("assumed:{ASSUMED_PRESET}"))
+    );
+    // Binning 1 whatever the frame width: a small or cropped frame is not
+    // taken as binned.
+    for w in [64, 128, 304, 600, 608, 752, 1200] {
+        let d = footprint(&CalaParams::default(), w);
+        assert_eq!(
+            (d.px, d.source),
+            (10.0, DiameterSource::Assumed),
+            "width {w}"
+        );
+    }
 }
 
 #[test]
-fn the_diameter_follows_the_optics_when_pixels_are_not_set() {
-    let mut p = CalaParams::default();
-    p.scales.cell_diameter_px = None;
-    p.scales.expected_cell_diameter_um = Some(15.0);
-    p.optics.sensor_pixel_um = Some(2.2);
-    p.optics.magnification = Some(2.2);
-    p.optics.sensor_width_px = Some(1200);
+fn the_default_engine_equals_the_old_ten_pixels_set_directly() {
+    // Version 1 shipped `cell_diameter_px: 10`; with no optics the engine
+    // built from the defaults (an assumed Miniscope V4) must be the same,
+    // field for field.
     let ctx = Context {
-        fps: 20.0,
-        frame: [600, 600],
+        fps: Some(30.0),
+        frame: [608, 608],
+    };
+    let mut pinned = CalaParams::default();
+    pinned.scales.cell_diameter_px = Some(10.0);
+    let mut a = engine::Engine::build(&CalaParams::default(), ctx).unwrap();
+    let mut b = engine::Engine::build(&pinned, ctx).unwrap();
+    assert_eq!(a.view.cell_diameter.source, DiameterSource::Assumed);
+    // The params' fingerprint (a hash of their JSON, checked between
+    // workers) and the tag of where the diameter came from differ; every
+    // engine value is the same.
+    for e in [&mut a, &mut b] {
+        e.fingerprint = [0; 32];
+        e.slow_loop.fingerprint = 0;
+        e.view.cell_diameter.source = DiameterSource::Px;
+        e.view.cell_diameter.um_per_px = None;
+    }
+    assert_eq!(format!("{a:?}"), format!("{b:?}"));
+}
+
+/// The params of preset `id` (`crates/cala/presets/<id>.json`).
+fn preset(id: &str) -> CalaParams {
+    let file = parsed(&format!("presets/{id}.json"));
+    assert_eq!(file["preset"]["id"], json!(id), "preset id = file name");
+    assert_eq!(file["params_version"], json!(PARAMS_VERSION));
+    layer::params_from_layer(&file["params"]).unwrap()
+}
+
+fn footprint(p: &CalaParams, width: u32) -> resolve::CellDiameter {
+    resolve::cell_diameter(p, [width, width])
+}
+
+#[test]
+fn the_defaults_are_physical() {
+    let d = CalaParams::default();
+    assert_eq!(d.scales.cell_body_diameter_um, 10.0);
+    assert_eq!(d.scales.footprint_spread, 1.6);
+    assert_eq!(d.scales.cell_diameter_px, None);
+    assert_eq!(d.optics, Optics::default());
+}
+
+#[test]
+fn every_preset_file_is_listed_and_the_assumed_one_exists() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("presets");
+    let mut on_disk: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| {
+            let n = e.unwrap().file_name().into_string().unwrap();
+            n.strip_suffix(".json").map(str::to_owned)
+        })
+        .collect();
+    on_disk.sort();
+    let listed: Vec<String> = PRESETS.iter().map(|(id, _)| id.to_string()).collect();
+    assert_eq!(
+        listed, on_disk,
+        "PRESETS lists every file in presets/, sorted"
+    );
+    for (id, text) in PRESETS {
+        assert_eq!(*text, crate_file(&format!("presets/{id}.json")));
+        assert!(preset_optics(id).unwrap().sensor_pixel_um.is_some(), "{id}");
+    }
+    assert!(preset_file(ASSUMED_PRESET).is_some());
+    assert_eq!(assumed_um_per_px(), 4.8 / 3.0);
+    assert_eq!(
+        params_schema()["$defs"]["Optics"]["x-assumed-preset"],
+        json!(ASSUMED_PRESET)
+    );
+}
+
+#[test]
+fn pixel_scale_turns_any_physical_length_into_pixels() {
+    let s = resolve::pixel_scale(&CalaParams::default(), [600, 600]);
+    assert_eq!((s.um_per_px, s.assumed), (4.8 / 3.0, true));
+    assert_eq!((s.px(16.0), s.px(8.0), s.px(32.0)), (10.0, 5.0, 20.0));
+    let s = resolve::pixel_scale(&preset("miniscope-v3"), [752, 480]);
+    assert_eq!((s.um_per_px, s.assumed), (1.0, false));
+    assert_eq!(s.px(16.0), 16.0);
+    // V4 frames 2 × 2 subsampled: the binning follows the sensor width.
+    let s = resolve::pixel_scale(&preset("miniscope-v4"), [304, 304]);
+    assert_eq!((s.px(16.0), s.assumed), (5.0, false));
+}
+
+/// A frame is taken as binned only when the sensor width over its width is
+/// within 3 % of a whole number of at least 2; a crop is binning 1.
+#[test]
+fn binning_follows_only_a_near_whole_width_ratio() {
+    use resolve::derived_binning;
+    assert_eq!(derived_binning(608, 304), Some(2));
+    assert_eq!(derived_binning(608, 300), Some(2));
+    assert_eq!(derived_binning(608, 152), Some(4));
+    assert_eq!(derived_binning(752, 376), Some(2));
+    // Crops, the full frame, a wider frame and an unknown width.
+    for w in [400, 405, 290, 600, 608, 700, 0] {
+        assert_eq!(derived_binning(608, w), None, "{w} px");
+    }
+    // A Miniscope V4 picked by hand for a 400 px crop: binning 1, 1.6 µm/px.
+    let d = footprint(&preset("miniscope-v4"), 400);
+    assert_eq!((d.um_per_px, d.px), (Some(4.8 / 3.0), 10.0));
+    // A binning set by hand wins over the frame width.
+    let mut p = preset("miniscope-v4");
+    p.optics.binning = Some(2);
+    assert_eq!(footprint(&p, 400).px, 5.0);
+}
+
+/// The point-spread σ: a pixel σ wins; else the µm σ, else the assumed
+/// V4's 2.4 µm, through the pixel scale. With no optics it is 1.5 px, the
+/// V4 preset gives the same at full frame, and the V3 preset its own.
+#[test]
+fn the_psf_sigma_is_micrometres_through_the_optics() {
+    let ctx = |w: u32| Context {
+        fps: Some(20.0),
+        frame: [w, w],
+    };
+    let psf = |p: &CalaParams, w: u32| resolve(p, ctx(w)).unwrap().psf_sigma;
+    assert_eq!(
+        preset_psf_sigma_um(ASSUMED_PRESET),
+        Some(DEFAULT_PSF_SIGMA_UM)
+    );
+    let d = psf(&CalaParams::default(), 600);
+    assert_eq!(
+        (d.px, d.um, d.source),
+        (1.5, Some(2.4), resolve::PsfSource::Scaled)
+    );
+    let v4 = psf(&preset("miniscope-v4"), 608);
+    assert_eq!((v4.px, v4.source), (1.5, resolve::PsfSource::Um));
+    let v3 = preset("miniscope-v3");
+    let s = psf(&v3, 752);
+    assert_eq!(
+        (s.px, s.um),
+        (v3.scales.psf_sigma_um.unwrap(), v3.scales.psf_sigma_um)
+    );
+    // Optics set by hand without a σ: the V4's σ through them.
+    let mut hand = v3.clone();
+    hand.scales.psf_sigma_um = None;
+    let s = psf(&hand, 752);
+    assert_eq!((s.px, s.source), (2.4, resolve::PsfSource::Scaled));
+    // A pixel σ (a version 6 file that set one) is kept whatever the optics.
+    hand.scales.psf_sigma_px = Some(1.5);
+    let s = psf(&hand, 752);
+    assert_eq!((s.px, s.um, s.source), (1.5, None, resolve::PsfSource::Px));
+    assert_eq!(
+        resolve(&hand, ctx(752)).unwrap().slow_loop.psf_sigma_px,
+        1.5
+    );
+}
+
+/// A µm σ that comes to fewer pixels than the slow loop takes (a coarse
+/// pixel) is an error at `/scales/psf_sigma_um`.
+#[test]
+fn a_psf_sigma_under_its_pixel_floor_is_an_error() {
+    let ctx = Context {
+        fps: Some(20.0),
+        frame: [152, 152],
+    };
+    // A V4 binned 4 × 4: 6.4 µm per pixel, so 2.4 µm is 0.375 px.
+    let mut p = preset("miniscope-v4");
+    p.scales.cell_body_diameter_um = 20.0;
+    assert_eq!(
+        resolve(&p, ctx).unwrap_err().pointer,
+        "/scales/psf_sigma_um"
+    );
+    p.scales.psf_sigma_um = Some(4.0);
+    assert_eq!(resolve(&p, ctx).unwrap().psf_sigma.px, 0.625);
+}
+
+/// The motion searches are µm; one too small for the corrector at the
+/// recording's pixel scale is an error at its pointer.
+#[test]
+fn a_motion_search_under_its_pixel_floor_is_an_error() {
+    let ctx = Context {
+        fps: Some(20.0),
+        frame: [608, 608],
+    };
+    let mut p = CalaParams::default();
+    p.motion.max_shift_um = 1.2;
+    assert_eq!(
+        resolve(&p, ctx).unwrap_err().pointer,
+        "/motion/max_shift_um"
+    );
+    p.motion.max_shift_um = 1.6;
+    assert_eq!(resolve(&p, ctx).unwrap().motion.max_shift, 1.0);
+    p.motion.nonrigid.max_patch_shift_um = 0.4;
+    assert!(
+        resolve(&p, ctx).is_ok(),
+        "rigid only: the patch search is unused"
+    );
+    p.motion.nonrigid.enabled = true;
+    assert_eq!(
+        resolve(&p, ctx).unwrap_err().pointer,
+        "/motion/nonrigid/max_patch_shift_um"
+    );
+}
+
+/// Version 5's px motion searches become µm at the layer's own optics,
+/// else at the Miniscope V4's 1.6 µm per pixel, so they resolve to the
+/// pixels version 5 ran with.
+#[test]
+fn version_5_motion_pixels_become_micrometres() {
+    let v5 = json!({
+        "motion": { "max_shift_px": 15.0, "nonrigid": { "enabled": true, "max_patch_shift_px": 3.0 } }
+    });
+    let v6 = migrate(v5, 5).unwrap();
+    assert_eq!(
+        v6["motion"],
+        json!({ "max_shift_um": 24.0, "nonrigid": { "enabled": true, "max_patch_shift_um": 4.8 } })
+    );
+    // The layer's optics: a V3 (1.0 µm/px) keeps its pixels as µm; an
+    // explicit binning counts.
+    let v3 = json!({
+        "optics": { "sensor_pixel_um": 6.0, "magnification": 6.0, "sensor_width_px": 752 },
+        "motion": { "max_shift_px": 9.0 }
+    });
+    assert_eq!(
+        migrate(v3, 5).unwrap()["motion"]["max_shift_um"],
+        json!(9.0)
+    );
+    let binned = json!({
+        "optics": { "sensor_pixel_um": 4.8, "magnification": 3.0, "binning": 2 },
+        "motion": { "max_shift_px": 10.0 }
+    });
+    let v6 = migrate(binned, 5).unwrap();
+    assert_eq!(v6["motion"]["max_shift_um"], json!(32.0));
+    let p = layer::params_from_layer(&v6).unwrap();
+    let ctx = Context {
+        fps: Some(20.0),
+        frame: [304, 304],
+    };
+    assert_eq!(resolve(&p, ctx).unwrap().motion.max_shift, 10.0);
+    // Partial optics: the assumed V4.
+    let partial = json!({ "optics": { "magnification": 6.0 }, "motion": { "max_shift_px": 5.0 } });
+    assert_eq!(
+        migrate(partial, 5).unwrap()["motion"]["max_shift_um"],
+        json!(8.0)
+    );
+    // Null, absent and malformed.
+    assert_eq!(
+        migrate(json!({ "motion": { "max_shift_px": null } }), 5).unwrap(),
+        json!({ "motion": {} })
+    );
+    assert_eq!(migrate(json!({}), 5).unwrap(), json!({}));
+    assert!(migrate(json!({ "motion": { "max_shift_px": "x" } }), 5).is_err());
+    assert!(migrate(json!({ "motion": { "nonrigid": 3 } }), 5).is_err());
+    assert!(migrate(json!({ "optics": { "magnification": "x" } }), 5).is_err());
+}
+
+#[test]
+fn miniscope_v4_resolves_like_the_assumed_microscope() {
+    let p = preset("miniscope-v4");
+    let d = footprint(&p, 608);
+    assert_eq!(d.source, DiameterSource::Optics);
+    assert_eq!(d.um_per_px, Some(4.8 / 3.0));
+    assert_eq!(d.px, 10.0);
+    // 2 × 2 subsampled frames: binning 2 from the sensor width, 3.2 µm/px.
+    let d = footprint(&p, 304);
+    assert_eq!(d.um_per_px, Some(4.8 * 2.0 / 3.0));
+    assert_eq!(d.px, 5.0);
+}
+
+#[test]
+fn miniscope_v3_is_one_micrometre_per_pixel() {
+    let p = preset("miniscope-v3");
+    let d = footprint(&p, 752);
+    assert_eq!(d.source, DiameterSource::Optics);
+    assert_eq!(d.um_per_px, Some(1.0));
+    assert_eq!(d.px, 10.0 * DEFAULT_FOOTPRINT_SPREAD);
+}
+
+#[test]
+fn the_snap_makes_v4_exact_at_other_spreads() {
+    // The V4 round trip through `cell_diameter` at the spreads that give
+    // 10, 12, 16 and 20 px, preset and assumed.
+    for dpx in [10.0, 12.0, 16.0, 20.0] {
+        let spread = (dpx * (4.8 / 3.0) / 10.0 * 1e4_f64).round() / 1e4;
+        let mut p = preset("miniscope-v4");
+        p.scales.footprint_spread = spread;
+        assert_eq!(footprint(&p, 608).px, dpx, "default {dpx}");
+        assert_eq!(footprint(&p, 304).px, dpx / 2.0, "default {dpx}, 304 px");
+        let mut q = CalaParams::default();
+        q.scales.footprint_spread = spread;
+        assert_eq!(footprint(&q, 600).px, dpx, "assumed, default {dpx}");
+    }
+}
+
+#[test]
+fn the_pixel_override_wins_and_unknown_optics_assume_a_v4() {
+    let mut p = preset("miniscope-v4");
+    p.scales.cell_diameter_px = Some(12.0);
+    let d = footprint(&p, 608);
+    assert_eq!((d.px, d.source), (12.0, DiameterSource::Px));
+    assert_eq!(d.um_per_px, Some(4.8 / 3.0));
+    assert_eq!(
+        resolve(
+            &p,
+            Context {
+                fps: Some(20.0),
+                frame: [608, 608]
+            }
+        )
+        .unwrap()
+        .slow_loop
+        .cell_diameter_px,
+        12.0
+    );
+    // The override without the optics: as set, no µm per pixel assumed.
+    let mut q = CalaParams::default();
+    q.scales.cell_diameter_px = Some(12.0);
+    let d = footprint(&q, 752);
+    assert_eq!(
+        (d.px, d.source, d.um_per_px),
+        (12.0, DiameterSource::Px, None)
+    );
+
+    // Body and spread follow the optics.
+    p.scales.cell_diameter_px = None;
+    p.scales.cell_body_diameter_um = 15.0;
+    p.scales.footprint_spread = 2.0;
+    p.optics = Optics {
+        sensor_pixel_um: Some(2.2),
+        magnification: Some(2.2),
+        binning: None,
+        sensor_width_px: Some(1200),
     };
     // Binning 2 from the sensor and frame widths: 2 µm per frame pixel.
-    let d = resolve::cell_diameter(&p, ctx.frame).unwrap();
-    assert_eq!(d.source, DiameterSource::Optics);
-    assert_eq!(d.um_per_px, Some(2.0));
-    assert_eq!(d.px, 7.5);
-    assert_eq!(resolve(&p, ctx).unwrap().slow_loop.cell_diameter_px, 7.5);
+    let d = footprint(&p, 600);
+    assert_eq!((d.px, d.um_per_px), (15.0, Some(2.0)));
 
-    // Pixels set directly override the physical diameter.
-    p.scales.cell_diameter_px = Some(12.0);
-    let d = resolve::cell_diameter(&p, ctx.frame).unwrap();
-    assert_eq!((d.px, d.source), (12.0, DiameterSource::Px));
-
-    // Neither usable: an error at the physical field.
-    p.scales.cell_diameter_px = None;
+    // No magnification: the optics are not known, a Miniscope V4 at full
+    // frame is assumed (the partial optics are not used), and the body and
+    // spread still apply: 30 µm ÷ 1.6.
     p.optics.magnification = None;
-    let e = resolve(&p, ctx).unwrap_err();
-    assert_eq!(e.pointer, "/scales/expected_cell_diameter_um");
+    let d = footprint(&p, 600);
+    assert_eq!(
+        (d.px, d.source, d.um_per_px),
+        (18.75, DiameterSource::Assumed, Some(4.8 / 3.0))
+    );
+}
+
+#[test]
+fn version_4_sample_counts_become_the_frames_they_ran_at() {
+    let v4 = json!({
+        "preprocess": { "warmup_s": 10.0, "background": { "boxcar_s": 0.25, "relax_s": 120.0 } },
+        "motion": { "template_tau_s": 30.0, "template_refresh_s": 0.01, "warmup_s": 0.0, "max_shift_px": 9.0 },
+        "discover": { "event_half_life_s": 150.0 },
+        "factors": { "window_s": 30.0 },
+        "time": { "fps_override": 30.0 }
+    });
+    assert_eq!(
+        migrate(v4, 4).unwrap(),
+        json!({
+            "preprocess": { "warmup_frames": 200, "background": { "boxcar_frames": 5, "relax_s": 120.0 } },
+            "motion": { "template_tau_s": 30.0, "template_refresh_frames": 1, "warmup_frames": 0, "max_shift_um": 14.4 },
+            "discover": { "event_half_life_s": 150.0 },
+            "factors": { "window_frames": 600 },
+            "time": { "fps_override": 30.0 }
+        })
+    );
+    // The defaults of version 4 are this version's defaults.
+    let d4 = json!({
+        "preprocess": { "warmup_s": 10.0, "background": { "boxcar_s": 0.25 } },
+        "motion": { "template_tau_s": 20.0, "template_refresh_s": 1.0, "warmup_s": 10.0 },
+        "factors": { "window_s": 30.0 }
+    });
+    let p = layer::params_from_layer(&migrate(d4, 4).unwrap()).unwrap();
+    let d = CalaParams::default();
+    assert_eq!(
+        (p.preprocess, p.motion, p.factors),
+        (d.preprocess, d.motion, d.factors)
+    );
+    assert!(migrate(json!({ "motion": { "warmup_s": "x" } }), 4).is_err());
+    assert!(migrate(json!({ "preprocess": { "background": 3 } }), 4).is_err());
+    // A layer without the block is unchanged.
+    assert_eq!(
+        migrate(json!({ "scales": {} }), 4).unwrap(),
+        json!({ "scales": {} })
+    );
+}
+
+#[test]
+fn version_1_micrometres_keep_their_pixels() {
+    let v1 = json!({
+        "optics": { "sensor_pixel_um": 2.2, "magnification": 2.2, "sensor_width_px": 1200 },
+        "scales": { "expected_cell_diameter_um": 15.0, "cell_diameter_px": null }
+    });
+    let v2 = migrate(v1, 1).unwrap();
+    assert_eq!(
+        v2["scales"],
+        json!({ "cell_diameter_px": null, "cell_body_diameter_um": 15.0, "footprint_spread": 1.0 })
+    );
+    let p = layer::params_from_layer(&v2).unwrap();
+    // As version 1 resolved it: 15 µm at 2 µm per pixel.
+    assert_eq!(footprint(&p, 600).px, 7.5);
+    // Nothing to rename: unchanged.
+    let plain = json!({ "scales": { "cell_diameter_px": 16.0 }, "discover": {} });
+    assert_eq!(migrate(plain.clone(), 1).unwrap(), plain);
+    assert_eq!(migrate(json!({}), 1).unwrap(), json!({}));
 }
 
 #[test]
@@ -376,32 +803,143 @@ fn an_invalid_frame_rate_is_an_error() {
     let mut p = CalaParams::default();
     p.time.fps_override = Some(0.0);
     let ctx = Context {
-        fps: 20.0,
+        fps: Some(20.0),
         frame: [64, 64],
     };
     assert_eq!(resolve(&p, ctx).unwrap_err().pointer, "/time/fps_override");
 }
 
-/// At 30 fps the durations converted at the recording's rate move; those
-/// converted at `time.legacy_frame_fps` keep their 20 fps frame counts.
+/// A recording without a frame rate is an error unless the override is
+/// set; the override wins over the file's rate.
 #[test]
-fn the_two_groups_of_durations_at_30_fps() {
-    let (a, b) = (view(20.0), view(30.0));
-    assert_eq!(b.flat_field.first_frames, a.flat_field.first_frames * 3 / 2);
-    assert_eq!(b.preprocess.background_relax_frames, 3600.0);
-    assert_eq!(b.slow_loop.probation_frames, a.slow_loop.probation_frames);
-    assert_eq!(b.lookback.max_frames, 3000);
+fn a_missing_frame_rate_is_an_error_until_overridden() {
     let mut p = CalaParams::default();
-    p.time.legacy_frame_fps = None;
-    let c = resolve(
+    let ctx = Context {
+        fps: None,
+        frame: [64, 64],
+    };
+    let e = resolve(&p, ctx).unwrap_err();
+    assert_eq!(e.pointer, "/time/fps_override");
+    assert!(e.message.contains("no frame rate"), "{}", e.message);
+    p.time.fps_override = Some(30.0);
+    assert_eq!(resolve(&p, ctx).unwrap().fps, 30.0);
+    let file = Context {
+        fps: Some(20.0),
+        ..ctx
+    };
+    assert_eq!(resolve(&p, file).unwrap().fps, 30.0);
+}
+
+/// Every duration in seconds converts at the recording's frame rate, every
+/// frame count (sample counts, compute blocks, per-frame sensor effects)
+/// stays, and every per-frame rate follows its time constant.
+#[test]
+fn durations_and_rates_follow_the_frame_rate() {
+    for fps in [10.0, 20.0, 30.0, 60.0] {
+        let v = view(fps);
+        let k = fps / 20.0;
+        let at = |frames20: f64| (frames20 * k).round() as u64;
+        // Frame counts at every rate.
+        assert_eq!(v.preprocess.warmup_frames, 200, "{fps}");
+        assert_eq!(v.preprocess.background_boxcar, 5, "{fps}");
+        assert_eq!(v.motion.template_refresh, 20, "{fps}");
+        assert_eq!(v.motion.warmup_frames, 200, "{fps}");
+        assert_eq!(v.factors.window_frames, 600, "{fps}");
+        assert_eq!(v.motion.template_tau, at(400.0) as f64, "{fps}");
+        let s = &v.slow_loop;
+        assert_eq!(s.event_half_life_frames, at(2000.0), "{fps}");
+        assert_eq!(s.reject_cooldown_frames, at(400.0), "{fps}");
+        assert_eq!(s.probation_frames, at(4800.0), "{fps}");
+        assert_eq!(s.probe_gap_frames, at(100.0), "{fps}");
+        assert_eq!(s.stats_half_life_frames, at(6000.0), "{fps}");
+        assert_eq!(s.reservoir_refine_frames, at(2400.0), "{fps}");
+        assert_eq!(s.churn_readd_window_frames, at(4800.0), "{fps}");
+        assert_eq!(s.churn_frames, at(2400.0), "{fps}");
+        assert_eq!(s.ledger_max_freeze_frames, at(100.0), "{fps}");
+        assert_eq!(v.lookback.max_frames, at(3000.0), "{fps}");
+        assert_eq!(v.settle.final_max_frames, at(18000.0), "{fps}");
+        // A schedule, not a duration.
+        assert_eq!(s.commit_interval_frames, 100, "{fps}");
+        // Rates: per frame, inversely proportional to the frame rate.
+        let r = |rate20: f64| (rate20 / k) as f32;
+        assert_eq!(v.preprocess.noise_eta as f32, r(0.002), "{fps}");
+        assert_eq!(v.motion.stats_rate as f32, r(0.02), "{fps}");
+        assert_eq!(v.motion.weight_rate as f32, r(0.001), "{fps}");
+        assert_eq!(s.ledger_base_rate as f32, r(0.02), "{fps}");
+        assert_eq!(s.ledger_scale_rate as f32, r(0.01), "{fps}");
+    }
+    // The shortest event: 0.15 s, never fewer than 3 frames.
+    let ev = |fps| view(fps).slow_loop.event_frames;
+    assert_eq!([ev(10.0), ev(20.0), ev(40.0), ev(60.0)], [3, 3, 6, 9]);
+    // The non-rigid smoother keeps a 50 ms half-life.
+    let mut p = CalaParams::default();
+    p.motion.nonrigid.enabled = true;
+    for (fps, alpha) in [(20.0, 0.5f32), (10.0, 0.75)] {
+        let v = resolve(
+            &p,
+            Context {
+                fps: Some(fps),
+                frame: [600, 600],
+            },
+        )
+        .unwrap();
+        let nr = v.motion.nonrigid.unwrap();
+        assert_eq!(nr.temporal_alpha as f32, alpha, "{fps}");
+        assert_eq!(nr.shrink_rate as f32, (0.05 * 20.0 / fps) as f32, "{fps}");
+    }
+}
+
+/// At 20 fps every per-frame rate is bit for bit the engine's own constant
+/// (`frames_f32` and the rates are f32 expressions; 20 fps must not move a
+/// single bit).
+#[test]
+fn rates_at_20_fps_are_the_engines_constants() {
+    use crate::discover::SlowLoopConfig;
+    use crate::motion::{MotionConfig, NonRigidConfig};
+    use crate::preprocess::noise::{NoiseConfig, NoiseEstimator};
+    let bits = |x: f64| (x as f32).to_bits();
+    let mut p = CalaParams::default();
+    p.motion.nonrigid.enabled = true;
+    let v = resolve(
         &p,
         Context {
-            fps: 30.0,
-            frame: resolve::GOLDEN_FRAME,
+            fps: Some(20.0),
+            frame: [600, 600],
         },
     )
     .unwrap();
-    assert_eq!(c.lookback.max_frames, 4500);
+    let NoiseEstimator::MedianTracker { eta } = NoiseConfig::default().estimator else {
+        panic!("the default noise estimator is the median tracker");
+    };
+    assert_eq!(bits(v.preprocess.noise_eta), eta.to_bits());
+    assert_eq!(eta, 0.002);
+    let (m, nr) = (MotionConfig::default(), NonRigidConfig::default());
+    assert_eq!(bits(v.motion.stats_rate), m.stats_rate.to_bits());
+    assert_eq!(bits(v.motion.weight_rate), m.weight_rate.to_bits());
+    let nv = v.motion.nonrigid.unwrap();
+    assert_eq!(bits(nv.temporal_alpha), nr.temporal_alpha.to_bits());
+    assert_eq!(bits(nv.shrink_rate), nr.shrink_rate.to_bits());
+    let s = SlowLoopConfig::default();
+    assert_eq!(
+        bits(v.slow_loop.ledger_base_rate),
+        s.ledger_base_rate.to_bits()
+    );
+    assert_eq!(
+        bits(v.slow_loop.ledger_scale_rate),
+        s.ledger_scale_rate.to_bits()
+    );
+    assert_eq!(
+        v.slow_loop.ledger_max_freeze_frames,
+        u64::from(s.ledger_max_freeze_frames)
+    );
+    // The ledger's scale steps were literals 1.01 and 0.99.
+    let r = v.slow_loop.ledger_scale_rate as f32;
+    assert_eq!((1.0 + r).to_bits(), 1.01f32.to_bits());
+    assert_eq!((1.0 - r).to_bits(), 0.99f32.to_bits());
+    // And the constants the defaults hold are the literals they replaced.
+    assert_eq!(m.stats_rate, 0.02);
+    assert_eq!(nr.shrink_rate, 0.05);
+    assert_eq!(nr.temporal_alpha, 0.5);
 }
 
 // ---- parity with the engine ----
@@ -413,7 +951,7 @@ fn the_two_groups_of_durations_at_30_fps() {
 #[test]
 fn defaults_resolve_to_the_engines_values() {
     use crate::discover::{
-        ChurnConfig, JointAdmit, JointSign, JointUpdate, MergeRule as EMerge, RefineGate as EGate,
+        ChurnConfig, JointSign, JointUpdate, MergeRule as EMerge, RefineGate as EGate,
         SlowLoopConfig, VisitSchedule,
     };
     use crate::motion::{MotionConfig, NonRigidConfig};
@@ -424,7 +962,9 @@ fn defaults_resolve_to_the_engines_values() {
     use crate::qc::QcConfig;
     use crate::trace::{BackgroundModel as EBg, SolverConfig};
 
-    for fps in [20.0f32, 30.0] {
+    {
+        // At 20 fps, the rate the engine's frame counts were tuned at.
+        let fps = 20.0f32;
         let v = view(f64::from(fps));
         // The engine holds f32: each value converts to the engine's exactly.
 
@@ -449,11 +989,9 @@ fn defaults_resolve_to_the_engines_values() {
             pv.flatten_cell_diameter_px as f32,
             pre.flatten.cell_diameter_px
         );
-        assert_eq!(pre.flatten.sigma_px, None);
-        assert_eq!(
-            pv.flatten_sigma_px as f32,
-            crate::preprocess::flatten::SIGMA_PER_DIAMETER * pre.flatten.cell_diameter_px
-        );
+        // At the default diameter the flattener's own default σ (2 d) and
+        // the default length in µm give the same pixels.
+        assert_eq!(pv.flatten_sigma_px as f32, pre.flatten.sigma());
 
         // Motion (the app's motion warm-up equals the calibration's).
         let mo = MotionConfig::default();
@@ -469,7 +1007,7 @@ fn defaults_resolve_to_the_engines_values() {
         let on = resolve(
             &p,
             Context {
-                fps: f64::from(fps),
+                fps: Some(f64::from(fps)),
                 frame: [600, 600],
             },
         )
@@ -530,10 +1068,6 @@ fn defaults_resolve_to_the_engines_values() {
         assert_eq!(sv.cluster_max as usize, s.cluster_max);
         assert_eq!(s.joint_sign_rule, JointSign::All);
         assert_eq!(sv.joint_sign_rule, ClusterSign::All);
-        assert_eq!(sv.joint_iters as usize, s.joint_iters);
-        assert_eq!(s.joint_admit, JointAdmit::Cluster);
-        assert_eq!(sv.joint_admit, ClusterAdmit::Cluster);
-        assert_eq!(sv.joint_carry, s.joint_carry);
         assert_eq!(sv.joint_l1 as f32, s.joint_l1);
         let ch = ChurnConfig::default();
         assert_eq!(s.churn, ch);
@@ -573,71 +1107,86 @@ fn defaults_resolve_to_the_engines_values() {
 
 // ---- engine configs built from params ----
 
-/// Frame rates the builders are checked at: integer and non-integer, and
-/// one where the two groups of durations differ.
+/// Frame rates the builders are checked at: integer and non-integer.
 const BUILD_FPS: [f32; 6] = [19.98, 20.0, 23.976, 29.97, 30.0, 60.0];
+
+/// The engine's preprocessing config at `fps` with its flattener σ given
+/// explicitly, as params give it (the same pixels as its derived 2 d).
+fn engine_preprocess(fps: f32) -> crate::preprocess::PreprocessConfig {
+    let mut c = crate::preprocess::PreprocessConfig::for_fps(fps);
+    c.flatten.sigma_px = Some(c.flatten.sigma());
+    c
+}
 
 fn engine_at(p: &CalaParams, fps: f32) -> super::engine::Engine {
     super::engine::Engine::build(
         p,
         Context {
-            fps: f64::from(fps),
+            fps: Some(f64::from(fps)),
             frame: [600, 600],
         },
     )
     .unwrap()
 }
 
-/// The engine's own configuration, as params, builds exactly the configs
-/// the engine's `Default` and `for_fps` give, at any frame rate.
+/// The engine's own configuration, as params, builds at 20 fps exactly the
+/// configs the engine's `Default` and `for_fps` give; at any frame rate,
+/// the durations the engine has always converted (`for_fps`) match.
 #[test]
 fn engine_params_build_the_engines_configs() {
     use super::loose::engine_params;
     use crate::discover::{LookbackConfig, SlowLoopConfig, VisitSchedule};
     use crate::motion::{MotionConfig, NonRigidConfig};
     use crate::preprocess::flatfield::OnlineFlatFieldConfig;
-    use crate::preprocess::PreprocessConfig;
     use crate::qc::QcConfig;
     use crate::trace::SolverConfig;
 
     for fps in BUILD_FPS {
         let e = engine_at(&engine_params(), fps);
-        assert_eq!(e.preprocess, PreprocessConfig::for_fps(fps), "{fps}");
+        let pre = engine_preprocess(fps);
+        assert_eq!(
+            e.preprocess.background.relax_frames,
+            pre.background.relax_frames
+        );
+        assert_eq!(e.preprocess.flicker, pre.flicker, "{fps}");
+        assert_eq!(e.preprocess.noise, pre.noise, "{fps}");
+        assert_eq!(e.preprocess.flatten, pre.flatten, "{fps}");
         assert_eq!(e.flat_field, OnlineFlatFieldConfig::for_fps(fps), "{fps}");
         assert_eq!(e.qc, QcConfig::for_fps(fps), "{fps}");
-        assert_eq!(e.qc_at(20.0), QcConfig::default());
-        assert_eq!(e.motion, MotionConfig::default());
-        assert_eq!(e.motion_warmup_frames, 200);
         assert_eq!(e.solver, SolverConfig::default());
         assert_eq!(e.visit, VisitSchedule::fixed());
         assert!(e.lookback.is_none());
         assert_ne!(e.slow_loop.fingerprint, 0);
-        assert_eq!(
-            e.slow_loop,
-            SlowLoopConfig {
-                fingerprint: e.slow_loop.fingerprint,
-                ..SlowLoopConfig::default()
-            },
-            "{fps}"
-        );
-        let mut p = engine_params();
-        p.motion.nonrigid.enabled = true;
-        p.lookback.enabled = true;
-        let e = engine_at(&p, fps);
-        assert_eq!(
-            e.motion,
-            MotionConfig {
-                nonrigid: Some(NonRigidConfig::default()),
-                ..MotionConfig::default()
-            }
-        );
-        let lb = e.lookback.unwrap();
-        let d = LookbackConfig::default();
-        assert_eq!(
-            (lb.rate, lb.max_frames, lb.order, lb.target),
-            (d.rate, d.max_frames, d.order, d.target)
-        );
     }
+    let e = engine_at(&engine_params(), 20.0);
+    assert_eq!(e.preprocess, engine_preprocess(20.0));
+    assert_eq!(e.qc_at(20.0), QcConfig::for_fps(20.0));
+    assert_eq!(e.motion, MotionConfig::default());
+    assert_eq!(e.motion_warmup_frames, 200);
+    assert_eq!(
+        e.slow_loop,
+        SlowLoopConfig {
+            fingerprint: e.slow_loop.fingerprint,
+            ..SlowLoopConfig::default()
+        }
+    );
+    let mut p = engine_params();
+    p.motion.nonrigid.enabled = true;
+    p.lookback.enabled = true;
+    let e = engine_at(&p, 20.0);
+    assert_eq!(
+        e.motion,
+        MotionConfig {
+            nonrigid: Some(NonRigidConfig::default()),
+            ..MotionConfig::default()
+        }
+    );
+    let lb = e.lookback.unwrap();
+    let d = LookbackConfig::default();
+    assert_eq!(
+        (lb.rate, lb.max_frames, lb.order, lb.target),
+        (d.rate, d.max_frames, d.order, d.target)
+    );
 }
 
 /// The default params differ from the engine's configuration only in the
@@ -662,17 +1211,23 @@ fn default_params_are_the_engine_params_plus_the_apps_look_back() {
 }
 
 /// The loose-argument entry points keep the ring and the margin at their
-/// pixel sizes at any diameter, exactly.
+/// pixel sizes at any diameter in range and any pixel scale, exactly.
 #[test]
 fn a_fixed_ring_is_exact_at_any_diameter() {
     use super::loose::{engine_params, set_diameter_fixed_ring};
     use crate::trace::BackgroundModel as EBg;
-    let mut ds: Vec<f64> = (2..=128).map(f64::from).collect();
-    ds.extend([2.5, 6.4, 7.3, 9.99, 10.5, 12.7, 14.5, 15.9, 33.3]);
-    ds.extend((1..200).map(|k| 2.0 + f64::from(k) * 0.317));
-    for d in ds {
+    // Every diameter in the schema's range of `scales.cell_diameter_px`.
+    let mut ds: Vec<f64> = (4..=64).map(f64::from).collect();
+    ds.extend([4.5, 6.4, 7.3, 9.99, 10.5, 12.7, 14.5, 15.9, 33.3]);
+    ds.extend((1..190).map(|k| 4.0 + f64::from(k) * 0.317));
+    for (k, d) in ds.into_iter().enumerate() {
         let mut p = engine_params();
-        set_diameter_fixed_ring(&mut p, f64::from(d as f32));
+        if k % 2 == 1 {
+            // A Miniscope V3's optics (1.0 µm/px) instead of the assumed V4.
+            p.optics.sensor_pixel_um = Some(6.0);
+            p.optics.magnification = Some(6.0 + 0.01 * (k % 7) as f64);
+        }
+        set_diameter_fixed_ring(&mut p, f64::from(d as f32), [0, 0]);
         let s = engine_at(&p, 20.0).slow_loop;
         assert_eq!(s.cell_diameter_px, d as f32);
         assert_eq!(s.margin_px, 24, "{d}");
@@ -687,17 +1242,59 @@ fn a_fixed_ring_is_exact_at_any_diameter() {
     }
 }
 
-/// A flattening σ is passed explicitly only when it is not the default
-/// multiple of the diameter, as the engine's own configs do.
+/// The flattener σ, the ring and the footprint smoothing are lengths in µm
+/// through the optics: the cell diameter does not move them, a pixel σ
+/// overrides the flattener's.
 #[test]
-fn the_flattening_sigma_stays_derived_by_default() {
+fn background_lengths_do_not_follow_the_diameter() {
+    let lengths = |p: &CalaParams| {
+        let e = engine_at(p, 20.0);
+        (
+            e.preprocess.flatten.sigma_px,
+            e.slow_loop.background,
+            e.slow_loop.smooth_sigma_px,
+            e.slow_loop.margin_px,
+        )
+    };
     let mut p = CalaParams::default();
-    assert_eq!(engine_at(&p, 20.0).preprocess.flatten.sigma_px, None);
-    p.scales.flatten_sigma_px = Some(20.0);
-    assert_eq!(engine_at(&p, 20.0).preprocess.flatten.sigma_px, Some(20.0));
-    p.scales.flatten_sigma_px = None;
-    p.scales.flatten_sigma_per_d = 3.0;
-    assert_eq!(engine_at(&p, 20.0).preprocess.flatten.sigma_px, Some(30.0));
+    let at_default = lengths(&p);
+    assert_eq!(
+        at_default,
+        (
+            Some(20.0),
+            crate::trace::BackgroundModel::Ring {
+                inner_px: 12.0,
+                outer_px: 20.0
+            },
+            1.0,
+            24
+        )
+    );
+    for d in [6.0, 13.0, 16.0, 20.0, 40.0] {
+        p.scales.cell_diameter_px = Some(d);
+        assert_eq!(lengths(&p), at_default, "{d}");
+    }
+    p.scales.flatten_sigma_um = 48.0;
+    assert_eq!(lengths(&p).0, Some(30.0));
+    p.scales.flatten_sigma_px = Some(25.0);
+    assert_eq!(lengths(&p).0, Some(25.0));
+    // A Miniscope V3 (1.0 µm/px): the same µm, more pixels; the margin
+    // covers the 32 px ring with the same slack.
+    let mut v3 = CalaParams::default();
+    v3.optics.sensor_pixel_um = Some(6.0);
+    v3.optics.magnification = Some(6.0);
+    assert_eq!(
+        lengths(&v3),
+        (
+            Some(32.0),
+            crate::trace::BackgroundModel::Ring {
+                inner_px: 19.2,
+                outer_px: 32.0
+            },
+            1.6,
+            39
+        )
+    );
 }
 
 /// The fingerprint covers what changes results and nothing else.
@@ -713,18 +1310,34 @@ fn the_fingerprint_follows_the_results_fields_only() {
     let mut c = a.clone();
     c.compute.repeatable = !c.compute.repeatable;
     assert_ne!(fingerprint(&a), fingerprint(&c));
+    // The target speed decides whether Background settle runs.
+    let mut fixed = a.clone();
+    fixed.compute.speed.mode = SpeedMode::Fixed;
+    assert_ne!(fingerprint(&a), fingerprint(&fixed));
+    let mut faster = fixed.clone();
+    faster.compute.speed.fps += 10.0;
+    assert_ne!(fingerprint(&fixed), fingerprint(&faster));
+    // What the chosen mode does not read, the worker counts and the export
+    // block leave it alone.
     let mut d = a.clone();
-    d.compute.batch_frames += 1;
+    d.compute.speed.fps += 10.0;
+    d.compute.speed.curve = SpeedCurve::StepDown;
+    d.compute.speed.auto_budget = 2.0;
+    d.compute.visit_workers = Some(3);
+    d.compute.settle_pool = Some(1);
     d.export.pass_qc_only = !d.export.pass_qc_only;
     assert_eq!(fingerprint(&a), fingerprint(&d));
+    let mut fixed_other = fixed.clone();
+    fixed_other.compute.speed.curve = SpeedCurve::StepDown;
+    assert_eq!(fingerprint(&fixed), fingerprint(&fixed_other));
 }
 
 // ---- the app's configurations (the wasm bindings) ----
 //
 // The app sends one params layer per run (`apps/cala/src/lib/run-params.ts`);
 // the bindings build every engine object from it. Each shape the app sends
-// builds the configs the engine's own `Default` and `for_fps` give, plus
-// the options of that shape.
+// builds, at 20 fps, the configs the engine's own `Default` and `for_fps`
+// give, plus the options of that shape.
 
 /// The layers the app sends: look-back on (the defaults), look-back off,
 /// and a live stream with factors (the Final settle on factors).
@@ -742,7 +1355,9 @@ fn app_params(layer: &str) -> CalaParams {
 fn the_apps_slow_loop_shapes_build_the_engines_configs() {
     use crate::discover::{JointUpdate, SlowLoopConfig};
     use crate::preprocess::flatten::FlattenConfig;
-    for fps in BUILD_FPS {
+    // At 20 fps, where the engine's frame counts and rates are its defaults.
+    {
+        let fps = 20.0f32;
         for (layer, update, guard, lookback) in [
             (APP_LOOKBACK_ON, JointUpdate::All, 0.6, true),
             (APP_LOOKBACK_OFF, JointUpdate::Off, f32::INFINITY, false),
@@ -763,7 +1378,7 @@ fn the_apps_slow_loop_shapes_build_the_engines_configs() {
                 e.preprocess.flatten,
                 FlattenConfig {
                     cell_diameter_px: 10.0,
-                    sigma_px: None,
+                    sigma_px: Some(20.0),
                     ..FlattenConfig::default()
                 }
             );
@@ -778,12 +1393,12 @@ fn the_apps_other_configs_are_the_engines() {
     use crate::discover::VisitSchedule;
     use crate::motion::MotionConfig;
     use crate::preprocess::flatfield::OnlineFlatFieldConfig;
-    use crate::preprocess::PreprocessConfig;
     use crate::qc::QcConfig;
     use crate::trace::SolverConfig;
-    for fps in BUILD_FPS {
+    {
+        let fps = 20.0f32;
         let e = engine_at(&app_params(APP_LOOKBACK_ON), fps);
-        assert_eq!(e.preprocess, PreprocessConfig::for_fps(fps), "{fps}");
+        assert_eq!(e.preprocess, engine_preprocess(fps), "{fps}");
         assert_eq!(e.flat_field, OnlineFlatFieldConfig::for_fps(fps), "{fps}");
         assert_eq!(e.qc, QcConfig::for_fps(fps), "{fps}");
         assert_eq!(e.solver, SolverConfig::default());
@@ -807,6 +1422,67 @@ fn a_layer_names_its_unknown_keys() {
     assert_eq!(p.discover, Discover::default());
 }
 
+/// `resolve` refuses a field outside its schema range or numeric choices, a
+/// non-finite value and a derived footprint outside the range of
+/// `scales.cell_diameter_px`, naming the field; nullable fields and the
+/// defaults pass.
+#[test]
+fn resolve_refuses_values_outside_the_schema_ranges() {
+    use super::layer::params_from_layer;
+    let ctx = Context {
+        fps: Some(20.0),
+        frame: [600, 600],
+    };
+    let refused = |layer: Value| {
+        let p = params_from_layer(&layer).unwrap();
+        let e = resolve(&p, ctx).unwrap_err();
+        (e.pointer, e.message)
+    };
+    assert!(resolve(&CalaParams::default(), ctx).is_ok());
+    assert_eq!(
+        refused(json!({"scales": {"cell_body_diameter_um": 0.0}})),
+        (
+            "/scales/cell_body_diameter_um".into(),
+            "must be at least 1".into()
+        )
+    );
+    assert_eq!(
+        refused(json!({"discover": {"tile_px": 0}})).0,
+        "/discover/tile_px"
+    );
+    assert_eq!(
+        refused(json!({"scales": {"cell_diameter_px": 65.0}})).1,
+        "must be at most 64"
+    );
+    assert_eq!(
+        refused(json!({"compute": {"visit_workers": 65}})).0,
+        "/compute/visit_workers"
+    );
+    assert_eq!(
+        refused(json!({"settle": {"background": {"cap": 0.667}}})),
+        (
+            "/settle/background/cap".into(),
+            "must be one of 0, 0.5, 1, 2".into()
+        )
+    );
+    assert!(
+        params_from_layer(&json!({"compute": {"visit_workers": null}}))
+            .map(|p| resolve(&p, ctx).is_ok())
+            .unwrap()
+    );
+    let mut nan = CalaParams::default();
+    nan.discover.accept_z = f64::NAN;
+    let e = resolve(&nan, ctx).unwrap_err();
+    assert_eq!(
+        (e.pointer.as_str(), e.message.as_str()),
+        ("/discover/accept_z", "must be a finite number")
+    );
+    // A cell body in range whose footprint is not: 2 µm × 1.6 at 1.6 µm/px.
+    let (ptr, msg) = refused(json!({"scales": {"cell_body_diameter_um": 2.0}}));
+    assert_eq!(ptr, "/scales/cell_body_diameter_um");
+    assert!(msg.contains("it must be 4–64 px"), "{msg}");
+}
+
 /// A slow loop and its visit workers built from the same params share a
 /// fingerprint; other results params give another one.
 #[test]
@@ -825,7 +1501,7 @@ fn resolved_params_round_trip_through_json() {
     let mut p = CalaParams::default();
     p.scales.cell_diameter_px = Some(16.0);
     let ctx = Context {
-        fps: 29.97,
+        fps: Some(29.97),
         frame: [608, 608],
     };
     let r = ResolvedParams::new(p, ctx).unwrap();
@@ -838,4 +1514,161 @@ fn resolved_params_round_trip_through_json() {
     let v: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(v["engine"]["cell_diameter"]["px"], 16.0);
     assert_eq!(v["fingerprint"].as_str().unwrap().len(), 64);
+}
+
+/// The default margin covers the ring at every outer radius, with the
+/// same slack: exactly 24 px for the default ring at the assumed V4 and
+/// 39 px at a V3's 1.0 µm/px, as when both followed the default diameter.
+#[test]
+fn the_default_margin_covers_the_ring() {
+    use crate::trace::BackgroundModel as EBg;
+    let at = |outer_um: f64, v3: bool| {
+        let mut p = CalaParams::default();
+        p.discover.ring.inner_um = 0.6 * outer_um;
+        p.discover.ring.outer_um = outer_um;
+        if v3 {
+            p.optics.sensor_pixel_um = Some(6.0);
+            p.optics.magnification = Some(6.0);
+        }
+        let s = engine_at(&p, 20.0).slow_loop;
+        let EBg::Ring { inner_px, outer_px } = s.background else {
+            panic!("ring");
+        };
+        (inner_px, outer_px, s.margin_px)
+    };
+    assert_eq!(at(32.0, false), (12.0, 20.0, 24));
+    assert_eq!(at(32.0, true), (19.2, 32.0, 39));
+    assert_eq!(at(50.0, true), (30.0, 50.0, 60));
+    for k in 0..=600 {
+        for v3 in [false, true] {
+            let outer_um = 4.0 + f64::from(k) * 0.33;
+            let (inner, outer, margin) = at(outer_um, v3);
+            assert!(outer > inner, "{outer_um}");
+            assert!(margin as f32 >= outer.ceil(), "{outer_um}");
+        }
+    }
+}
+
+/// A margin that does not cover the ring, or a ring whose outer radius is
+/// not past its inner one, is refused at the field that causes it.
+#[test]
+fn a_margin_that_misses_the_ring_is_an_error() {
+    let ctx = Context {
+        fps: Some(20.0),
+        frame: [600, 600],
+    };
+    let mut p = CalaParams::default();
+    p.discover.margin_px = Some(19);
+    assert_eq!(resolve(&p, ctx).unwrap_err().pointer, "/discover/margin_px");
+    p.discover.margin_px = Some(20);
+    assert!(resolve(&p, ctx).is_ok());
+    p.discover.margin_px = None;
+    p.discover.ring.outer_um = 48.0;
+    assert!(
+        resolve(&p, ctx).is_ok(),
+        "the default margin follows the ring"
+    );
+    p.discover.margin_px = Some(24);
+    assert_eq!(resolve(&p, ctx).unwrap_err().pointer, "/discover/margin_px");
+    p.discover.margin_px = None;
+    p.discover.ring.outer_um = 16.0;
+    assert_eq!(
+        resolve(&p, ctx).unwrap_err().pointer,
+        "/discover/ring/outer_um"
+    );
+    // Without a ring there is nothing to cover.
+    p.discover.background = super::BackgroundModel::None;
+    p.discover.margin_px = Some(0);
+    assert!(resolve(&p, ctx).is_ok());
+}
+
+/// The smallest seed support follows the point-spread σ, not the
+/// diameter: 6 px at the default σ of 1.5 px, at any diameter.
+#[test]
+fn the_support_floor_follows_the_psf() {
+    use crate::trace::{LibraryConfig, MIN_SUPPORT_PER_PSF_SIGMA};
+    let floor = |d: f64, psf: f64| {
+        let mut p = CalaParams::default();
+        p.scales.cell_diameter_px = Some(d);
+        p.scales.psf_sigma_px = Some(psf);
+        engine_at(&p, 20.0).slow_loop.library.min_support_px
+    };
+    assert_eq!(
+        LibraryConfig::default().min_support_px,
+        MIN_SUPPORT_PER_PSF_SIGMA * crate::discover::PSF_SIGMA_PX
+    );
+    for d in [4.0, 6.0, 10.0, 16.0, 40.0] {
+        assert_eq!(floor(d, 1.5), 6.0, "{d}");
+    }
+    assert_eq!(floor(10.0, 0.75), 3.0);
+    assert_eq!(floor(10.0, 3.0), 12.0);
+}
+
+/// The held-out score's placebo step is the run's diameter.
+#[test]
+fn the_held_out_diameter_is_the_runs() {
+    let mut p = CalaParams::default();
+    assert_eq!(engine_at(&p, 20.0).heldout.cell_diameter_px, 10.0);
+    p.scales.cell_diameter_px = Some(16.0);
+    assert_eq!(engine_at(&p, 20.0).heldout.cell_diameter_px, 16.0);
+}
+
+/// The engine's internal tissue lengths and the motion searches are µm: at
+/// the assumed Miniscope V4 they are exactly the configs' `Default`s, on a
+/// V3 (1.0 µm/px) they are 1.6 times as many pixels. The session step
+/// leaves to the corrector two thirds of the corrector's own rigid search.
+#[test]
+fn internal_lengths_follow_the_pixel_size() {
+    use crate::motion::{MotionConfig, NonRigidConfig, SessionAlignConfig};
+    use crate::qc::heldout::HeldOutConfig;
+    let mut v4 = CalaParams::default();
+    v4.motion.nonrigid.enabled = true;
+    let e = engine_at(&v4, 20.0);
+    let (m, nr) = (MotionConfig::default(), NonRigidConfig::default());
+    assert_eq!(
+        (
+            e.motion.dog_sigma_large,
+            e.motion.drift_search,
+            e.motion.max_shift
+        ),
+        (m.dog_sigma_large, m.drift_search, m.max_shift)
+    );
+    let n = e.motion.nonrigid.unwrap();
+    assert_eq!(
+        (n.outlier_px, n.max_patch_shift),
+        (nr.outlier_px, nr.max_patch_shift)
+    );
+    assert_eq!(e.session_align, SessionAlignConfig::default());
+    assert_eq!(e.session_align.min_translation_px, 10.0);
+    assert_eq!(e.heldout.tile_px, HeldOutConfig::default().tile_px);
+
+    let mut v3 = preset("miniscope-v3");
+    v3.motion.nonrigid.enabled = true;
+    let e = super::engine::Engine::build(
+        &v3,
+        Context {
+            fps: Some(20.0),
+            frame: [752, 480],
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            e.motion.dog_sigma_large,
+            e.motion.drift_search,
+            e.motion.max_shift
+        ),
+        (24.0, 6.4, 24.0)
+    );
+    let n = e.motion.nonrigid.unwrap();
+    assert_eq!((n.outlier_px, n.max_patch_shift), (1.6, 4.8));
+    assert_eq!(
+        (
+            e.session_align.max_shift,
+            e.session_align.dog_sigma_large,
+            e.session_align.min_translation_px
+        ),
+        (64.0, 24.0, 16.0)
+    );
+    assert_eq!(e.heldout.tile_px, 205);
 }

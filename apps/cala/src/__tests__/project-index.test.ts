@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { rebuildIndex, type IndexStream, type RunFile } from '@calab/project';
 import {
   projectSessionId,
+  sessionName,
   sessionStatus,
   sharedIdGroups,
   suggestSplit,
@@ -101,6 +102,13 @@ describe('stream refs of the open dialog', () => {
   it('drops the picked folder name; a loose recording is "."', () => {
     expect(projectSessionId(`mouse1/${S1}`)).toBe(S1);
     expect(projectSessionId('mouse1')).toBe('.');
+  });
+});
+
+describe('session names', () => {
+  it('names a loose recording after the picked folder', () => {
+    expect(sessionName('.', 'mouse1')).toBe('mouse1');
+    expect(sessionName(S1, 'mouse1')).toBe(S1);
   });
 });
 

@@ -84,10 +84,10 @@
 //!   supports, from the residual plus both cells' fitted signal). The merge
 //!   is accepted unless keeping them separate beats it on held-out frames by
 //!   the same margin an add needs, so add and merge share one test.
-//! * **Refine.** Each cell's footprint is re-estimated on a disk 2 px wider
-//!   than its support, from the residual plus its own signal over the
-//!   fitting frames where its trace is above 2 σ (activity-gated), and kept
-//!   if held-out χ² improves.
+//! * **Refine.** Each cell's footprint is re-estimated on a disk
+//!   `scales::REFINE_DISK_GROWTH_PX` (2 px) wider than its support, from
+//!   the residual plus its own signal over the fitting frames where its
+//!   trace is above 2 σ (activity-gated), and kept if held-out χ² improves.
 //!
 //! Accepted edits update the slow loop's working set at once (so the next
 //! proposal on that tile sees them: no re-detection of the same signal) and
@@ -237,6 +237,7 @@ mod diagnostics;
 mod estimate;
 mod evidence;
 mod fpstats;
+mod handout;
 mod ledger;
 mod local;
 mod lookback;
@@ -244,15 +245,23 @@ mod math;
 mod merge;
 #[cfg(feature = "diagnostics")]
 mod mergelog;
+/// The window moments on factors against the statistics' per-frame kernels
+/// (feature `timing` or tests; measurement only).
+#[cfg(any(test, feature = "timing"))]
+#[doc(hidden)]
+pub mod moments_bench;
 mod noisecorr;
 mod observe;
 mod prune;
 mod refine;
 mod reservoir;
+mod scales;
+pub mod seed;
 mod shard;
 mod solve;
 mod visit;
 mod visitrate;
+mod window;
 mod wire;
 
 /// Re-export of the crate-level stage timers (`discover::timing` paths, e.g. qc_eval).
@@ -260,14 +269,15 @@ pub use crate::timing;
 
 pub use churn::{AddClass, AddRecord, ChurnConfig, ChurnCounts, RemovalKind, RemovalRecord};
 pub use config::{
-    EditScope, JointAdmit, JointSign, JointUpdate, MergeRule, RefineGate, SlowLoopConfig,
-    PSF_SIGMA_PX,
+    EditScope, JointSign, JointUpdate, MergeRule, RefineGate, SlowLoopConfig, PSF_SIGMA_PX,
+    REFINE_EVERY_VISITS,
 };
 #[cfg(feature = "diagnostics")]
 pub use counters::VisitRecord;
 pub use counters::{DueDiag, ReplayStats, ReservoirPlan, SettleStats, SlowStats};
 pub use ledger::{
     CellInfo, CellStatus, DeleteReason, DeletedCell, EditCounts, EditEvent, EditKind, TestEvent,
+    LEDGER_BASE_STEP_S, LEDGER_MAX_FREEZE_S, LEDGER_SCALE_STEP_S,
 };
 pub use lookback::{
     HeldOutRecord, LookBack, LookbackConfig, LookbackNext, LookbackOrder, LookbackOutcome,
@@ -276,6 +286,7 @@ pub use lookback::{
 #[cfg(feature = "diagnostics")]
 pub use mergelog::{flush as merge_log_flush, set_gt as merge_log_set_gt};
 pub use shard::{VisitJob, VisitResult, VisitRunner};
+pub use window::WindowStep;
 
 /// Measurement hook: called with every library a [`SlowLoop`] publishes
 /// ([`SlowLoop::publish_tap`]).
@@ -351,6 +362,10 @@ pub struct SlowLoop {
     plan: ReservoirPlan,
     tile_visits: Vec<u32>,
     bgs: Vec<Option<BgBasis>>,
+    /// One background basis per patch shape `(h, w)`, the source of `bgs`
+    /// ([`BgBasis::new`] reads only the shape). A handful of entries: the
+    /// tiles of a grid take few shapes.
+    bg_shapes: Vec<((usize, usize), BgBasis)>,
     cap_events: usize,
     cap_random: usize,
     /// Per-frame log decay of the event slots' priority.
@@ -464,6 +479,9 @@ pub struct SlowLoop {
     journal: Option<Vec<Op>>,
     inflight: Vec<InFlight>,
     job_seq: u64,
+    /// A sweep ([`SlowLoop::begin_sweep`]): per tile, its visits when the
+    /// sweep began. `None`: no sweep.
+    sweep_from: Option<Vec<u32>>,
     /// Bumped by every `set_noise` (a visit must run on the same map).
     noise_gen: u64,
     /// Within a visit: the last problem's Gram terms
@@ -471,6 +489,9 @@ pub struct SlowLoop {
     /// cleared when the visit ends).
     gram_memo: Option<GramRef>,
     grid_memo: std::cell::RefCell<Option<Arc<PatchGrid>>>,
+    /// Within a visit: the working set's columns on the moat grid
+    /// ([`SlowLoop::columns`]; cleared when the visit ends).
+    col_memo: std::cell::RefCell<solve::ColumnMemo>,
     /// Within a visit: the columns of the last problem on the tile's own
     /// background and its label ([`Problem::sig`]), and the per-frame
     /// solves of labelled problems: `(label, frames id, start key
@@ -487,6 +508,10 @@ pub struct SlowLoop {
     /// The visit memos above and the frames' dot cache (off only in tests,
     /// which compare against the plain computation).
     reuse: bool,
+    /// A visit that neither grows nor merges loads and solves its fitting
+    /// side on demand (off only in tests, which compare against solving it
+    /// up front).
+    fit_on_demand: bool,
     /// [`SlowLoop::set_reservoir_frozen`].
     res_frozen: bool,
     /// The concurrent settle ([`SlowLoop::observe_settle`]): on, and its
@@ -585,7 +610,7 @@ impl SlowLoop {
                 coarse_fov[(y / 2) * coarse_dims.width + x / 2] = true;
             }
         }
-        let coarse_sigma = (cfg.cell_diameter_px / 8.0).max(0.6);
+        let coarse_sigma = scales::coarse_sigma_px(cfg.cell_diameter_px);
         let coarse_gauss = RecursiveGaussian::new(coarse_dims, coarse_sigma)
             .map_err(|e| TraceError::InvalidConfig(e.to_string()))?;
         let n_tiles = tiles.len();
@@ -596,8 +621,8 @@ impl SlowLoop {
             inv_sigma: Vec::new(),
             flattener,
             filter: LocalFilter::new(sigma),
-            detect: LocalFilter::new((cfg.cell_diameter_px / 4.0).max(0.6)),
-            smooth: LocalFilter::new((cfg.cell_diameter_px / 10.0).max(0.6)),
+            detect: LocalFilter::new(scales::detect_sigma_px(cfg.cell_diameter_px)),
+            smooth: LocalFilter::new(scales::smooth_sigma_px(cfg.smooth_sigma_px)),
             psf: LocalFilter::new(cfg.psf_sigma_px),
             basin_diag: (0, 0),
             support_tmp: None,
@@ -606,6 +631,7 @@ impl SlowLoop {
             plan,
             tile_visits: vec![0; n_tiles],
             bgs: vec![None; n_tiles],
+            bg_shapes: Vec::new(),
             cap_events,
             cap_random,
             ln_decay: -std::f64::consts::LN_2 / f64::from(cfg.event_half_life_frames),
@@ -676,15 +702,18 @@ impl SlowLoop {
             journal: None,
             inflight: Vec::new(),
             job_seq: 0,
+            sweep_from: None,
             noise_gen: 0,
             gram_memo: None,
             grid_memo: std::cell::RefCell::new(None),
+            col_memo: std::cell::RefCell::default(),
             tile_model: None,
             solve_memo: Vec::new(),
             resid_memo: None,
             model_seq: 0,
             frames_seq: 0,
             reuse: true,
+            fit_on_demand: true,
             skip_unused: true,
             vrate: visitrate::VisitRate::default(),
             cfg,
@@ -715,6 +744,7 @@ impl SlowLoop {
     pub fn set_noise(&mut self, noise: Vec<f32>) -> Result<(), TraceError> {
         // The patch grid's whitening comes from the noise map.
         *self.grid_memo.get_mut() = None;
+        self.col_memo.get_mut().clear();
         crate::trace::check_len("noise map", self.dims.pixels(), noise.len())?;
         if noise.iter().any(|v| !v.is_finite() || *v < 0.0) {
             return Err(TraceError::InvalidConfig(
@@ -1069,7 +1099,9 @@ impl SlowLoop {
                 continue;
             };
             let (cy, cx) = cell.center;
-            let close = |y: f32, x: f32| (y - cy).powi(2) + (x - cx).powi(2) <= (0.5 * d).powi(2);
+            let close = |y: f32, x: f32| {
+                (y - cy).powi(2) + (x - cx).powi(2) <= (scales::SAME_SPOT_RADIUS_PER_D * d).powi(2)
+            };
             let taken = self.cells.iter().any(|c| close(c.center.0, c.center.1));
             let entombed = self.tile_of(cy, cx).is_some_and(|ti| {
                 self.tiles[ti]
@@ -1101,5 +1133,9 @@ impl SlowLoop {
     }
 }
 
+#[cfg(test)]
+mod moments_tests;
+#[cfg(test)]
+mod seed_tests;
 #[cfg(test)]
 mod tests;

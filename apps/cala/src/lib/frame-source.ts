@@ -20,7 +20,6 @@ import { AviHeader, aviIdx1PayloadLen, aviIsAvixContinuation } from './cala-wasm
 import type { DeviceIdentity } from './flat-field.ts';
 import { chooseSeries, detectSeries, dirOf, looseAvis, numberingWarnings } from './video-series.ts';
 import {
-  ASSUMED_FPS,
   fpsFromTimeStamps,
   parseDeviceIdentity,
   parseMetadata,
@@ -143,6 +142,10 @@ export interface SessionSpan {
   /** Its own frame rate (the recording uses the first session's). */
   fps: number | null;
   files: number;
+  /** Rows in its timeStamps.csv; null when it has none. */
+  timestampRows: number | null;
+  /** The warnings its files raised on opening, unprefixed. */
+  warnings: string[];
 }
 
 /** First frames of sessions 1..n-1 (where a new session starts); empty for one session. */
@@ -299,13 +302,47 @@ async function openAvi(file: File): Promise<AviHeader> {
       prefix = await readBytes(file, 0, Math.min(file.size, needed));
     }
   }
-  const [riffEnd, moviEnd] = layout;
+  const [riffEnd, moviEnd, ...superIndex] = layout;
 
-  // OpenDML files continue in further RIFF chunks; not supported.
+  // OpenDML (files over 1 GB): the standard indexes the super index points to
+  // list the frames of every RIFF chunk. Ranges past the end of a cut file are
+  // left out; parseOpenDml then drops the frames they would have listed.
+  if (superIndex.length > 0) {
+    const parts: Uint8Array[] = [];
+    for (let k = 0; k < superIndex.length; k += 2) {
+      const offset = superIndex[k];
+      if (offset + 8 > file.size) continue;
+      // Writers differ on whether the size counts the chunk header: read 8
+      // more bytes; the parser takes the chunk's own size from its header.
+      parts.push(
+        await readBytes(file, offset, Math.min(file.size, offset + superIndex[k + 1] + 8)),
+      );
+    }
+    const lens = Uint32Array.from(parts, (p) => p.length);
+    const all = new Uint8Array(lens.reduce((n, l) => n + l, 0));
+    let at = 0;
+    for (const p of parts) {
+      all.set(p, at);
+      at += p.length;
+    }
+    try {
+      return AviHeader.parseOpenDml(prefix, all, lens, file.size);
+    } catch (err) {
+      throw withFile(file, err);
+    }
+  }
+
+  // An OpenDML file without a super index (its writer never filled it in):
+  // idx1 and the stride see only the first RIFF chunk.
   if (file.size >= riffEnd + 12) {
     const next = await readBytes(file, riffEnd, riffEnd + 12);
     if (aviIsAvixContinuation(next)) {
-      throw withFile(file, new Error('OpenDML AVI (AVIX continuation) is not supported.'));
+      throw withFile(
+        file,
+        new Error(
+          'OpenDML AVI (over 1 GB) without a super index (indx): the frames past the first RIFF chunk cannot be located.',
+        ),
+      );
     }
   }
 
@@ -427,8 +464,17 @@ async function openRecording(
   }
   if (fps === null) {
     warnings.push(
-      `No frame rate found (no usable timeStamps.csv or metaData.json); time-based settings (QC windows, background, flat field) assume ${ASSUMED_FPS} Hz.`,
+      'No frame rate found (no usable timeStamps.csv or metaData.json): the run takes the frame rate override, set on the setup page beside Frame rate; every duration is converted at it.',
     );
+  }
+  for (const a of avis) {
+    // A header count of 0 means the writer never filled it in: nothing to compare with.
+    const declared = a.header.declaredFrames;
+    if (declared > a.header.frameCount + a.header.skippedEmptyFrames) {
+      warnings.push(
+        `${a.name} is cut short: ${a.header.frameCount} of ${declared} frames, so every later frame shifts against the timestamps.`,
+      );
+    }
   }
   for (const a of avis) {
     if (a.header.skippedEmptyFrames > 0) {
@@ -438,9 +484,8 @@ async function openRecording(
     }
   }
   for (const a of avis) {
-    if (a.header.hasIdx1 === false) {
+    if (!a.header.hasIdx1 && !a.header.hasOdmlIndex) {
       warnings.push(`${a.name} has no idx1 index; frame offsets assume a fixed stride.`);
-      break;
     }
   }
 
@@ -556,6 +601,8 @@ export class FrameSource {
         frameCount: r.info.frameCount,
         fps: r.info.fps,
         files: r.info.files.length,
+        timestampRows: r.info.timestampCount,
+        warnings: [...r.info.warnings],
       });
       for (const w of r.info.warnings)
         warnings.push(sessions.length > 1 ? `${session.name}: ${w}` : w);

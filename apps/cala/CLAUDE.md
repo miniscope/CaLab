@@ -8,23 +8,23 @@ The engine is `crates/cala` (its own `CLAUDE.md`); the only WASM import point is
 
 ## Glossary (one term each; use it in code, UI and docs)
 
-| Term                  | Meaning                                                                                                                                                | Not                                                                                          |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| **Discover**          | Stage 1: finds cells and builds footprints from an empty library, with live traces                                                                     | pass 1                                                                                       |
-| **Final settle**      | End of Discover (recordings): footprints converge with the cell set frozen; levels Thorough/Standard/Quick                                             | drain, end settle                                                                            |
-| **Extract**           | Stage 2: final traces of every frame with footprints frozen                                                                                            | pass 2 (`pass2` survives in identifiers and keys only)                                       |
-| **Refine**            | an edit inside Discover's slow loop. There is no Refine stage                                                                                          | a stage name                                                                                 |
-| **fast loop**         | per-frame trace solve against the current library (`FastLoop`, trace worker)                                                                           |                                                                                              |
-| **slow loop**         | cell discovery: add, merge, refine; publishes library versions (`SlowLoop`, slow worker)                                                               |                                                                                              |
-| **visit**             | one slow-loop pass over a tile; the visit rate is visits per Discover frame (`VISIT_RATE`)                                                             |                                                                                              |
-| **look-back**         | re-reading past frames of the recording for the slow loop (look-back workers)                                                                          | reservoir replay                                                                             |
-| **Background settle** | look-back that settles footprints during Discover when the target speed is below Max. New identifiers: `bgSettle`                                      | concurrent settle, `csettle` (being renamed in code; URL flag and record key `csettle` stay) |
-| **footprint**         | a cell's spatial weight map: one contiguous, single-peaked somatic blob                                                                                | ROI, mask                                                                                    |
-| **library**           | the immutable, versioned set of footprints the fast loop solves against                                                                                |                                                                                              |
-| **factors**           | windowed low-rank compression of preprocessed frames, kept in OPFS so past frames can be rebuilt                                                       | SVD files                                                                                    |
-| **run record**        | the reproducibility block folded into `calab-run.json` (`src/lib/run-provenance.ts`, `apps/cala/docs/run-record.md`)                                   | provenance blob                                                                              |
-| **session**           | one recording (a stream) of a project; a plan step runs **Joint** (one run, one library) or **Separate** (one run each) (`apps/cala/docs/projects.md`) |                                                                                              |
-| **Speed / target**    | the user-set target fps; **Max** = unpaced                                                                                                             |                                                                                              |
+| Term                  | Meaning                                                                                                                                                                                                                 | Not                                                                                                   |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **Discover**          | Stage 1: finds cells and builds footprints from an empty library, with live traces                                                                                                                                      | pass 1                                                                                                |
+| **Final settle**      | End of Discover (recordings): footprints converge with the cell set frozen; levels Thorough/Standard/Quick                                                                                                              | drain, end settle                                                                                     |
+| **Extract**           | Stage 2: final traces of every frame with footprints frozen                                                                                                                                                             | pass 2 (`pass2` survives in identifiers and keys only)                                                |
+| **Refine**            | an edit inside Discover's slow loop. There is no Refine stage                                                                                                                                                           | a stage name                                                                                          |
+| **fast loop**         | per-frame trace solve against the current library (`FastLoop`, trace worker)                                                                                                                                            |                                                                                                       |
+| **slow loop**         | cell discovery: add, merge, refine; publishes library versions (`SlowLoop`, slow worker)                                                                                                                                |                                                                                                       |
+| **visit**             | one slow-loop pass over a tile; the visit rate is visits per Discover frame (`VISIT_RATE`)                                                                                                                              |                                                                                                       |
+| **look-back**         | re-reading past frames of the recording for the slow loop (look-back workers)                                                                                                                                           | reservoir replay                                                                                      |
+| **Background settle** | look-back that settles footprints during Discover when the target speed is below Max. Identifiers: `bgSettle`                                                                                                           | concurrent settle, `csettle` (the URL flag, record key and wire fields `csettle*` keep that spelling) |
+| **footprint**         | a cell's spatial weight map: one contiguous, single-peaked somatic blob                                                                                                                                                 | ROI, mask                                                                                             |
+| **library**           | the immutable, versioned set of footprints the fast loop solves against                                                                                                                                                 |                                                                                                       |
+| **factors**           | windowed low-rank compression of preprocessed frames, kept in OPFS so past frames can be rebuilt                                                                                                                        | SVD files                                                                                             |
+| **run record**        | the reproducibility block folded into `calab-run.json` (`src/lib/run-provenance.ts`, `apps/cala/docs/run-record.md`)                                                                                                    | provenance blob                                                                                       |
+| **session**           | one recording (a stream) of a project; a plan step runs **Joint** (one run, one library) or **Separate** (one run each); a single recording or a live stream is a project of one session (`apps/cala/docs/projects.md`) |                                                                                                       |
+| **Speed / target**    | the user-set target fps; **Max** = unpaced                                                                                                                                                                              |                                                                                                       |
 
 ## Workers (`src/workers`, one owner per job)
 
@@ -58,7 +58,8 @@ Pipeline wiring: `src/lib/pipeline-stages.ts`. Message conventions:
   cap, visit rate, pool sizes) is user-visible or a fixed constant, and is recorded in the run
   record. Schedules key on frames or data (e.g. new cells per visit), never wall time.
 - **Real fps for time-based parameters.** Convert seconds to frames with the recording's fps;
-  `ASSUMED_FPS` (`src/lib/miniscope-meta.ts`) is only the declared fallback when the file has none.
+  a recording with no fps fails to resolve unless `time.fps_override` gives the rate; there is no
+  assumed rate.
 - **Footprints have no size caps, spatial penalties or sparsity penalties.** A footprint is a
   contiguous single-peaked somatic blob by definition, not by penalty.
 - **Converge, don't gate.** Early false cells are tolerated and pruned with accumulating evidence;
@@ -68,9 +69,9 @@ Pipeline wiring: `src/lib/pipeline-stages.ts`. Message conventions:
 - **Raw data is read-only.** Results go to the project's `calab-project/` tree, never into raw folders.
 - **Analytics privacy** (`docs/analytics.md`): no file or folder names, paths, animal or session
   names, trace or footprint data, error text or stacks. New events need an entry in that doc.
-- **URL flags**: parsed in one place (`src/lib/page-flags.ts` if present; else `KNOWN_FLAGS` /
-  `DEBUG_ONLY` in `src/lib/run-provenance.ts`, read in `src/App.tsx`) and listed in `apps/cala/docs/run-record.md`.
-  Measurement-only flags require `?debug`.
+- **URL flags**: parsed in one place (`parsePageFlags` in `src/lib/page-flags.ts`; nothing else
+  reads `location.search`), listed in one table ("URL flags" in `apps/cala/docs/run-record.md`)
+  and recorded in the run record's `url_flags`. Measurement-only flags require `?debug`.
 - Measure performance and memory in headed Chrome with a real GPU; headless hides GPU and memory
   behaviour. Algorithm changes come with an eval (`tools/cala-eval`), multi-seed, before or
   alongside the change.
@@ -90,7 +91,8 @@ Pipeline wiring: `src/lib/pipeline-stages.ts`. Message conventions:
 - Colours and spacing come from tokens (`packages/ui/src/styles/tokens.css`), not literals.
 - Shared primitives live in `packages/ui`: `MetricTile`, `ProgressBar`, `DashboardPanel`, `Tabs`,
   `SegmentedControl`, `chart/`, and the instruments `Meter`/`MeterRow`, `StageTrack`, `Sparkline`,
-  `SegmentedBar`, `RangeBar`, `Legend`, `Badge`, `Icon` (fixed ranges via `range.ts`). Add new
+  `SegmentedBar`, `RangeBar`, `Legend`, `Badge`, `Icon` (fixed ranges via `range.ts`). Setup pages use
+  `ActionBar`, `SettingsSection`, `ProvenanceBadge`, `FactTile` and the schema-rendered `ParamForm`. Add new
   shared ones there, not in cala. cala keeps only cala-specific compositions (run rail, worker
   squares, FOV overlays). Series colours: `OKABE_ITO` from `@calab/ui/palette`.
 - UI changes keep or migrate `data-testid`s used by `e2e/cala*.spec.ts`, and update

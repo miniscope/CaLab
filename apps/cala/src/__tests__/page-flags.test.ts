@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { parsePageFlags, urlFlags } from '../lib/page-flags.ts';
 
 describe('parsePageFlags', () => {
+  it('reads pass2 and the dev page flag', () => {
+    expect(parsePageFlags('?pass2=memory').pass2Memory).toBe(true);
+    expect(parsePageFlags('?pass2=x').pass2Memory).toBe(false);
+    expect(parsePageFlags('?expanded').expanded).toBe(true);
+    expect(parsePageFlags('').expanded).toBe(false);
+  });
+
   it('defaults: WebGPU, look-back and QC on, nothing from the URL', () => {
     const f = parsePageFlags('');
     expect(f).toMatchObject({
@@ -127,9 +134,10 @@ describe('urlFlags', () => {
     expect(inEffect('?debug&smooth=1', 'smooth')).toBe(false);
     expect(inEffect('?debug&smooth', 'smooth')).toBe(false);
     expect(inEffect('?debug&needfirst=0', 'needfirst')).toBe(false);
-    expect(inEffect('?debug&repeatable=1', 'repeatable')).toBe(false);
+    expect(inEffect('?debug&repeatable=x', 'repeatable')).toBe(false);
     expect(inEffect('?repeatable=0', 'repeatable')).toBe(false);
     expect(inEffect('?debug&repeatable=0', 'repeatable')).toBe(true);
+    expect(inEffect('?debug&repeatable=1', 'repeatable')).toBe(true);
     expect(inEffect('?debug&visitrate=fixed', 'visitrate')).toBe(false);
     expect(inEffect('?debug&cbacklog=0', 'cbacklog')).toBe(false);
     expect(inEffect('?debug&gpucheck=0', 'gpucheck')).toBe(false);

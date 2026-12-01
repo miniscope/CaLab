@@ -2,10 +2,11 @@
 //! the previous one, as one similarity transform (rotation + translation).
 //!
 //! The per-frame corrector ([`super::MotionCorrector`]) searches a rigid
-//! shift of ±`max_shift` (15 px) around the previous frame's shift and does
-//! not model rotation. Between two sessions of one animal the scope is
-//! taken off and put back: the tissue can move by more than the search
-//! window and turn by a degree or more. On stitched two-session sims
+//! shift of ±`max_shift` (`motion.max_shift_um`, 15 px on a Miniscope V4)
+//! around the previous frame's shift and does not model rotation. Between
+//! two sessions of one animal the scope is taken off and put back: the
+//! tissue can move by more than the search window and turn by a degree or
+//! more. On stitched two-session sims
 //! (`tools/cala-eval/results/2026-11-13-session-boundary.md`) a 1° rotation
 //! degraded detection and inflated the cell count, because neither the rigid shift
 //! nor the 4 x 4 patch field absorbs a rotation (up to 5 px at the edge).
@@ -110,7 +111,8 @@ impl SessionTransform {
     }
 }
 
-/// Settings for [`estimate`].
+/// Settings for [`estimate`]. The `Default` lengths are the engine's at the
+/// Miniscope V4's 1.6 µm/px; a run gets them from `params::engine`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionAlignConfig {
     /// Largest translation searched, px (default 40).
@@ -125,7 +127,8 @@ pub struct SessionAlignConfig {
     /// applied (default 0.1).
     pub min_rotation_gain: f32,
     /// Without a rotation, a translation within this (px, either axis) is
-    /// left to the per-frame corrector (default 10, inside its ±15 search).
+    /// left to the per-frame corrector (default 10; the engine sets two
+    /// thirds of the corrector's rigid search, `params::engine`).
     pub min_translation_px: f32,
     /// Side cap of the correlation square (default 384, as the corrector).
     pub roi_max_side: usize,

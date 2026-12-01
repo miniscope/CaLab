@@ -6,11 +6,13 @@
  * request, sent down to the motion worker over the `link` port; the trace
  * worker answers the request.
  */
+import { errMsg } from '../lib/errors.ts';
 import { initCalaWasm } from '../lib/cala-wasm.ts';
 import { FLAT_FIELD_MAX_QUEUE } from '../lib/flat-field.ts';
 import type { FlatFieldBatch, FlatFieldSink, FlatFieldStart } from '../lib/flat-field-runner.ts';
 import { PaceGate, PacedQueue } from '../lib/frame-pacer.ts';
 import { FrameSource } from '../lib/frame-source.ts';
+import { probeThumb, type ProbeThumb } from '../lib/probe-thumb.ts';
 import { LiveSource, type SocketLike } from '../lib/live-source.ts';
 import type { FrameReader } from '../lib/pipeline-types.ts';
 import { FrontStage, jobTransferables } from '../lib/pipeline-stages.ts';
@@ -30,6 +32,8 @@ const gate = new PaceGate();
 /** The port to the motion worker (stage B), from `link`. */
 let down: MessagePort | null = null;
 let front: FrontStage | null = null;
+/** The stage whose lost flat-field schedule was already reported (`repeatable-lost`). */
+let flatLostSaid: FrontStage | null = null;
 /** The view previewed for every frame (smooth playback); cleared at every run start. */
 const framePreview = new FramePreviewSetting();
 let frontPool: StagePool | null = null;
@@ -93,8 +97,19 @@ function post(msg: FrameResponse, transfer: Transferable[] = []): void {
   workerScope.postMessage(msg, transfer);
 }
 
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+/**
+ * The setup page's thumbnail of `src`'s first frame; undefined for an empty recording or when the
+ * frame cannot be read or reduced. Never throws and never logs: the thumbnail is display only, so
+ * its failure leaves the probe's info intact.
+ */
+async function firstFrameThumb(src: FrameSource): Promise<ProbeThumb | undefined> {
+  const { frameCount, width, height, bitDepth } = src.info;
+  if (frameCount < 1) return undefined;
+  try {
+    return probeThumb(await src.readFrame(0), width, height, bitDepth);
+  } catch {
+    return undefined;
+  }
 }
 
 /** The open recording: a folder or a live stream. */
@@ -151,16 +166,22 @@ async function handle(req: FrameRequest): Promise<void> {
       case 'probe': {
         await initCalaWasm();
         const results: SessionProbeResult[] = [];
+        const transfer: Transferable[] = [];
         for (const s of req.sessions) {
           try {
             const probed = await FrameSource.open(s.entries);
-            results.push({ info: probed.info });
-            probed.dispose();
+            try {
+              const thumb = await firstFrameThumb(probed);
+              results.push(thumb ? { info: probed.info, thumb } : { info: probed.info });
+              if (thumb) transfer.push(thumb.gray.buffer);
+            } finally {
+              probed.dispose();
+            }
           } catch (err) {
-            results.push({ error: err instanceof Error ? err.message : String(err) });
+            results.push({ error: errMsg(err) });
           }
         }
-        post({ type: 'probed', id: req.id, results });
+        post({ type: 'probed', id: req.id, results }, transfer);
         break;
       }
       case 'open-live': {
@@ -212,6 +233,7 @@ async function handle(req: FrameRequest): Promise<void> {
             : null;
         const stage = new FrontStage(src, req.options, () => frontPool!.acquire(), req.replay, {
           session: flatSession,
+          ...(req.cells?.repeatableFlat ? { repeatable: true } : {}),
           ...(flatSink ? { sink: flatSink } : {}),
           ...(req.flat?.seed ? { initial: req.flat.seed } : {}),
         });
@@ -241,10 +263,26 @@ async function handle(req: FrameRequest): Promise<void> {
         // from the trace worker, with this request's id.
         if (!front || !down) throw new Error('The pipeline is not running.');
         const job = await front.next();
+        // A repeatable run that lost its flat-field schedule: said once, for the run record.
+        if (front.flatLostAt !== null && flatLostSaid !== front) {
+          flatLostSaid = front;
+          post({
+            type: 'repeatable-lost',
+            id: -1,
+            session: flatSession,
+            cause: 'flat-field',
+            frame: front.flatLostAt,
+          });
+        }
         if (!job) {
           flushPaceStats();
           // The flat-field estimator gets no more batches: it says when its last map is out.
           flatSink?.finish();
+          // A repeatable run's batches that waited for the estimator (`FLAT_APPLY_LAG`).
+          if (front.flatWaits > 0)
+            console.info(
+              `cala flat field: ${front.flatWaits} batches waited ${front.flatWaitMs.toFixed(0)} ms for the estimator`,
+            );
           down.postMessage({ type: 'end', epoch, id: req.id } satisfies StageMsg);
         } else {
           down.postMessage(
@@ -283,6 +321,7 @@ async function handle(req: FrameRequest): Promise<void> {
           const m = e.data;
           if (m.session !== flatSession) return;
           if (m.type === 'ack') flatSink?.acked();
+          else if (m.type === 'pushed') front?.onFlatPushed(m.start, m.seq);
           else front?.offerFlatField(m.seq, m.map);
         };
         post({ type: 'ok', id: req.id });
@@ -290,7 +329,7 @@ async function handle(req: FrameRequest): Promise<void> {
       }
     }
   } catch (err) {
-    post({ type: 'error', id: req.id, message: messageOf(err) });
+    post({ type: 'error', id: req.id, message: errMsg(err) });
   }
 }
 

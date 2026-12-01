@@ -31,7 +31,8 @@ export const SETTLE = {
   /** With visit workers: at most this many visits in the last round (besides the work cap). */
   finalVisitsMax: 4096,
   /**
-   * With visit workers: tile visits per settle frame fed (`SlowInit.settleVisitRate`). Each
+   * The frame engine, with visit workers: tile visits per settle frame fed
+   * (`SlowInit.settleVisitRate`; the window engine's budget is `settle.on_factors.window_refines`). Each
    * observed frame earns this much credit and a visit is handed out only against it, so the
    * settle makes the same number of visits however fast it runs. 0.4 is at the low end of the
    * rates that leave cells and footprints unchanged, so the settle spends little slow-worker
@@ -54,7 +55,7 @@ export const SETTLE = {
 } as const;
 
 /**
- * The settle's visit rate from a `?debug&settlevisits=` value: `off` (or 0) is no rate (visits
+ * The frame engine's settle visit rate from a `?debug&settlevisits=` value: `off` (or 0) is no rate (visits
  * whenever a visit worker is free), a positive number is that rate, and
  * anything else the default (`SETTLE.visitRate`).
  */
@@ -270,7 +271,7 @@ export function footprintChanges(
   return out;
 }
 
-/** How far a library moved between two points (the end settle of a look-back run, as a whole). */
+/** How far a library moved between two points (the Final settle of a look-back run, as a whole). */
 export interface SettleChange extends MovedAgainstNoise {
   /** Cells in the earlier and in the later library. */
   cellsBefore: number;
@@ -308,9 +309,9 @@ export function settleChange(
  * frames spread over the history seen so far; each is solved with the
  * current library and updates the footprint statistics, and Discover's
  * ordinary visits do the refining. No settle visits, no quiet rule; held-out
- * frames never reach fitting. The end settle still runs after the last frame.
+ * frames never reach fitting. The Final settle still runs after the last frame.
  */
-export const CSETTLE = {
+export const BG_SETTLE = {
   /** The default cap: re-read frames per live frame the slow loop observes (0 = Off). */
   rate: 2,
   /** The ceilings a user can pick (lower = less work beside the live frames). */
@@ -321,10 +322,10 @@ export const CSETTLE = {
   bankChunks: 4,
 } as const;
 
-/** A valid ceiling from a setting or URL value: one of `CSETTLE.rates`, else the default. */
-export function csettleRate(v: unknown): number {
+/** A valid ceiling from a setting or URL value: one of `BG_SETTLE.rates`, else the default. */
+export function bgSettleRate(v: unknown): number {
   const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
-  return (CSETTLE.rates as readonly unknown[]).includes(n) ? (n as number) : CSETTLE.rate;
+  return (BG_SETTLE.rates as readonly unknown[]).includes(n) ? (n as number) : BG_SETTLE.rate;
 }
 
 /**
@@ -340,7 +341,7 @@ export function csettleRate(v: unknown): number {
  * `settings.lookback_pool`), never on a measured speed, so the same machine
  * always runs the same settle shape. One worker is enough: with it the Final
  * settle on factors is bound by the slow worker, so a second would add memory,
- * not speed. Below the 12-core line the end settle's threads (slow worker,
+ * not speed. Below the 12-core line the Final settle's threads (slow worker,
  * two look-back workers and the visit workers) would outnumber the cores.
  * See tools/cala-eval/results/2026-11-25-settle-visits-and-pool.md.
  */
@@ -410,6 +411,48 @@ export function truncatePlan(runs: readonly FrameRun[], fraction: number): reado
     const n = Math.min(left, r.end - r.start);
     out.push({ start: r.start, end: r.start + n });
     left -= n;
+  }
+  return out;
+}
+
+/** A factor window as the window engine takes it (`CompressedWindow`'s place in the stream). */
+export interface SettleWindow {
+  index: number;
+  start: number;
+  frames: number;
+}
+
+/**
+ * The window engine's plan (`settle.on_factors.engine` `window`): whole factor windows, in stream
+ * order, under the same cap and level as the frame engine's plan (`settlePlan` then
+ * `truncatePlan`). Every window when their frames fit in `cap` (the run's `settle.final.max_s` in
+ * frames); else `floor(cap / w)` windows, `w` the largest window, spread evenly over the
+ * recording as `settlePlan` spreads its blocks. So the plan never feeds more than the cap, and at
+ * most one window's frames fewer. A level (`fraction` below 1) keeps the windows that start
+ * before that share of the plan's frames, so it ends at the window holding the share's last frame.
+ */
+export function windowPlan<W extends SettleWindow>(
+  windows: readonly W[],
+  cap: number,
+  fraction = 1,
+): W[] {
+  const sorted = [...windows].sort((a, b) => a.start - b.start);
+  const total = sorted.reduce((n, w) => n + w.frames, 0);
+  let plan = sorted;
+  if (total > cap && sorted.length > 0) {
+    const biggest = Math.max(...sorted.map((w) => w.frames));
+    const want = Math.max(1, Math.min(sorted.length, Math.floor(cap / biggest)));
+    plan = [];
+    for (let j = 0; j < want; j++) plan.push(sorted[Math.floor((j * sorted.length) / want)]);
+  }
+  if (!(fraction < 1)) return plan;
+  const keep = Math.round(plan.reduce((n, w) => n + w.frames, 0) * Math.max(0, fraction));
+  const out: W[] = [];
+  let before = 0;
+  for (const w of plan) {
+    if (before >= keep) break;
+    out.push(w);
+    before += w.frames;
   }
   return out;
 }

@@ -34,7 +34,7 @@ pub const UNITS: &[&str] = &[
     "none",
 ];
 
-/// Values of `x-level`: `main` (the pre-run sheet), `advanced` (its
+/// Values of `x-level`: `main` (the setup page), `advanced` (its
 /// Advanced section), `internal` (config files and debug only).
 pub const LEVELS: &[&str] = &["main", "advanced", "internal"];
 

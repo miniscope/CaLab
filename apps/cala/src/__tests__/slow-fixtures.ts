@@ -18,6 +18,10 @@ export function fakeLib(version: number): PublishedLibrary {
     supportStarts: () => Uint32Array.of(0, 1),
     supportPixels: () => Uint32Array.of(0),
     footprintValues: () => Float32Array.of(1),
+    skirtStarts: () => Uint32Array.of(0, 0),
+    skirtBlocks: () => new Uint32Array(0),
+    skirtValues: () => new Float32Array(0),
+    blockPx: 8,
     toBytes: () => Uint8Array.of(version),
     free: vi.fn(),
   };
@@ -37,7 +41,8 @@ export const INIT: Extract<FastToSlow, { type: 'init' }> = {
 
 /**
  * A `SlowLoopLike` that does nothing unless told: every method is a `vi.fn`
- * spy; `observe` keeps every frame, `step`, `housekeep`, `takeJob` and
+ * spy; `observe` keeps every frame, `observeWindow` fits none, `sweepLeft` is 0 (no sweep), `holdLibrary`
+ * keeps any version, `step`, `housekeep`, `takeJob` and
  * `publishedLibrary` return nothing, `finalize` returns `fakeLib(1)`, and the
  * look-back, settle and statistics getters return empty arrays (`stats`: 17
  * zeros). `over` replaces members as given.
@@ -70,6 +75,11 @@ export function stubSlowLoop(over: Partial<SlowLoopLike> = {}): SlowLoopLike {
     lookbackTake: vi.fn(() => new Float64Array(0)),
     observeLookback: vi.fn(() => true),
     markAllDue: vi.fn(),
+    sweepStart: vi.fn(),
+    sweepEnd: vi.fn(),
+    sweepLeft: vi.fn(() => 0),
+    holdLibrary: vi.fn(() => true),
+    observeWindow: vi.fn(() => 0),
     lookbackStats: vi.fn(() => new Float64Array(0)),
     footprintNoise: vi.fn(() => new Float64Array(0)),
     footprintNoiseOn: vi.fn(() => 0),
@@ -78,6 +88,8 @@ export function stubSlowLoop(over: Partial<SlowLoopLike> = {}): SlowLoopLike {
     observeSettle: vi.fn(() => true),
     settleSkipped: vi.fn(),
     settleStats: vi.fn(() => new Float64Array(0)),
+    seedFrom: vi.fn(() => new Float64Array(12)),
+    touch: vi.fn(),
     free: vi.fn(),
     ...over,
   };

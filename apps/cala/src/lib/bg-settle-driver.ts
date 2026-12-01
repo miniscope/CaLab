@@ -5,7 +5,7 @@
  * settle's state, its requests and how its answers are fed.
  *
  * Background settle (`SlowInit.csettle`, frames
- * only; `CSETTLE` in `settle.ts`): while a look-back Discover runs below Max,
+ * only; `BG_SETTLE` in `settle.ts`): while a look-back Discover runs below Max,
  * the look-back worker also re-reads saved frames spread over the history
  * seen so far (`settleTake`), at the settle governor's dose (`SettleGovernor`:
  * re-read frames per live frame, climbing to the cap; `setCap`, `setPace`).
@@ -23,7 +23,7 @@
  */
 import type { LookbackToSlow } from '../workers/lookback-types.ts';
 import type { SlowInit } from '../workers/slow-types.ts';
-import { CSETTLE } from './settle.ts';
+import { BG_SETTLE } from './settle.ts';
 import { SettleGovernor } from './settle-governor.ts';
 import type { LookbackItem, LookbackReq, SlowLoopLike } from './slow-runner.ts';
 import type { DutyClock, SlowDuty } from './work-meter.ts';
@@ -84,6 +84,10 @@ export interface BgSettle {
   turn: boolean;
   /** The settle's own request on worker 0 failed or timed out: no more settle requests there this run (need-driven look-back goes on). */
   off: boolean;
+  /** Why the settle stopped on worker 0 (`off`), or the cause of the latest pool worker lost (null: none stopped). */
+  error: string | null;
+  /** Pool workers left out of the settle this run after a failed request. */
+  workersLost: number;
   /** The answers in hand, when they are handled in pieces (at most one per look-back worker). */
   works: BgSettleWork[];
   /** Re-read frames taken into the queue (asked for, or dropped while queued). */
@@ -138,7 +142,7 @@ export class BgSettleDriver {
       !(this.r.cap > 0)
     )
       return;
-    loop.enableSettle(CSETTLE.chunk);
+    loop.enableSettle(BG_SETTLE.chunk);
     const gov = new SettleGovernor(this.r.cap, Math.max(1, this.r.settlePorts().length));
     gov.setTarget(this.r.pace.fps, this.r.pace.paused);
     this.bgs = {
@@ -148,6 +152,8 @@ export class BgSettleDriver {
       needFirst: arm.needFirst,
       turn: false,
       off: false,
+      error: null,
+      workersLost: 0,
       works: [],
       requested: 0,
       dropped: 0,
@@ -185,7 +191,7 @@ export class BgSettleDriver {
     while (bgs.gov.ready) {
       // The frames forwarded so far are the saved history (stream index = file frame).
       const take = this.r.clock.span('csettle', () =>
-        loop.settleTake(this.r.consumed, CSETTLE.chunk),
+        loop.settleTake(this.r.consumed, BG_SETTLE.chunk),
       );
       // The current session only (as `needRequest`).
       const keep: number[] = [];
@@ -244,10 +250,13 @@ export class BgSettleDriver {
     bgs.dropped += req.items.length;
     if (req.port > 0) {
       this.r.lbPortOff[req.port] = true;
+      bgs.workersLost++;
+      bgs.error = message;
       bgs.gov.setWorkers(this.r.settlePorts().length);
       console.warn(`cala settle look-back worker ${req.port} stopped: ${message}`);
     } else {
       bgs.off = true;
+      bgs.error = message;
       console.warn(`cala settle during Discover stopped: ${message}`);
     }
     this.r.status(0, 0);

@@ -738,3 +738,54 @@ impl JsFlatFieldEstimator {
         self.last.as_ref().map_or(f64::NAN, |u| u.change_max)
     }
 }
+
+/// Mean and max images of one span of frames ([`super::projection::FovAccumulator`]):
+/// the export's FOV images, fed batch by batch from the trace stage.
+#[wasm_bindgen(js_name = FovAccumulator)]
+pub struct JsFovAccumulator {
+    inner: super::projection::FovAccumulator,
+}
+
+#[wasm_bindgen(js_class = FovAccumulator)]
+impl JsFovAccumulator {
+    /// An empty accumulator for frames of `pixels` values.
+    #[wasm_bindgen(constructor)]
+    pub fn new(pixels: u32) -> JsFovAccumulator {
+        init_panic_hook();
+        JsFovAccumulator {
+            inner: super::projection::FovAccumulator::new(pixels as usize),
+        }
+    }
+
+    /// Frames folded into the mean so far.
+    #[wasm_bindgen(getter)]
+    pub fn frames(&self) -> u32 {
+        self.inner.frames()
+    }
+
+    /// Folds `count` whole frames (frame after frame) into the mean.
+    #[wasm_bindgen(js_name = addMean)]
+    pub fn add_mean(&mut self, frames: &[f32], count: u32) -> Result<(), JsError> {
+        check_batch("addMean", frames.len(), count, self.inner.pixels())?;
+        self.inner.add_mean(frames);
+        Ok(())
+    }
+
+    /// Folds `count` whole frames into the max.
+    #[wasm_bindgen(js_name = addMax)]
+    pub fn add_max(&mut self, frames: &[f32], count: u32) -> Result<(), JsError> {
+        check_batch("addMax", frames.len(), count, self.inner.pixels())?;
+        self.inner.add_max(frames);
+        Ok(())
+    }
+
+    /// The mean image (NaN: a pixel with no finite value).
+    pub fn mean(&self) -> Vec<f32> {
+        self.inner.mean()
+    }
+
+    /// The max image (NaN: a pixel no value reached).
+    pub fn max(&self) -> Vec<f32> {
+        self.inner.max()
+    }
+}

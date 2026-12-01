@@ -9,9 +9,13 @@
       /* Apply the stored theme choice (theme.ts in @calab/ui) before first paint. */
       try {
         var t = localStorage.getItem('calab-theme');
-        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+        if (t === 'light' || t === 'dark' || t === 'synthwave' || t === 'notebook')
+          document.documentElement.setAttribute('data-theme', t);
+        if (localStorage.getItem('cala-fun') === 'off')
+          document.documentElement.setAttribute('data-fun', 'off');
       } catch (e) {}
     </script>
+    <link rel="icon" href="data:," />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

@@ -26,7 +26,6 @@
  * socket-like object, so it is tested with a fake socket.
  */
 import type { FramePixels, FrameSourceInfo } from './frame-source.ts';
-import { ASSUMED_FPS } from './miniscope-meta.ts';
 import type { FrameReader, LiveBatchInfo } from './pipeline-types.ts';
 import { UNBOUNDED } from './pipeline-plan.ts';
 
@@ -48,6 +47,11 @@ export interface LiveHello {
   name?: string;
   /** A serial number of the physical sensor, if the source knows it (the flat-field cache key). */
   serial?: string;
+  /**
+   * The device's model, as a Miniscope `metaData.json` names it (`Miniscope_V4_BNO`): picks the
+   * microscope preset (`scope-detect.ts`).
+   */
+  deviceType?: string;
 }
 
 export type LiveControl = LiveHello | { type: 'end'; frames?: number };
@@ -138,6 +142,9 @@ function parseControl(text: string): LiveControl {
       ...(typeof m.bottomUp === 'boolean' ? { bottomUp: m.bottomUp } : {}),
       ...(typeof m.name === 'string' ? { name: m.name } : {}),
       ...(typeof m.serial === 'string' && m.serial.trim() !== '' ? { serial: m.serial } : {}),
+      ...(typeof m.deviceType === 'string' && m.deviceType.trim() !== ''
+        ? { deviceType: m.deviceType.trim() }
+        : {}),
     };
   }
   if (m.type === 'end')
@@ -164,10 +171,19 @@ export function liveInfo(hello: LiveHello, url: string): FrameSourceInfo {
     ignoredFiles: [],
     warnings:
       hello.fps === null
-        ? [`The live source gave no frame rate; time-based settings assume ${ASSUMED_FPS} Hz.`]
+        ? [
+            'The live source gave no frame rate: set the frame rate override on the setup page, beside Frame rate, before running.',
+          ]
         : [],
     live: { url, ...(hello.name ? { name: hello.name } : {}) },
-    ...(hello.serial ? { device: { serial: hello.serial } } : {}),
+    ...(hello.serial || hello.deviceType
+      ? {
+          device: {
+            ...(hello.serial ? { serial: hello.serial } : {}),
+            ...(hello.deviceType ? { deviceType: hello.deviceType } : {}),
+          },
+        }
+      : {}),
   };
 }
 

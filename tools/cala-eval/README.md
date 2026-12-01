@@ -33,6 +33,11 @@ Design: sections 3.2 to 3.5 of the cala overhaul plan (not in the repo).
   before `qc_eval`'s flags were `CalaParams` overrides. With no flags `qc_eval` runs the app's default params (run-control flags keep their own defaults); pass
   `--params tools/cala-eval/presets/qc-eval-legacy.json` to reproduce an older note's no-flag arm.
   `--dump-params` prints what a command line resolves to.
+- `qc_eval --motion` registers rigidly, as the app does (the params' `/motion`, non-rigid off), since
+  28 Nov 2026. Before that, `--motion` also turned on non-rigid (patch) refinement, so every motion-arm
+  number in a qc_eval results note up to then (motion, halo, oof, fpn, v3/size motion arms and
+  `real --motion`) is non-rigid. `--motion nonrigid` reproduces those runs byte for byte
+  (`results/2026-11-28-qc-eval-rigid-motion.md`); `--motion rigid` forces rigid over a params file.
 - `gen_sims.py`: generates `<sims>/<arm>_s<seed>` (600 px, 480 s, 9600 frames).
   Existing recordings whose `spec.json` is byte-identical to what the generator
   would write are symlinked (`--reuse <dir>`) instead of regenerated. At most 2
@@ -72,6 +77,14 @@ Design: sections 3.2 to 3.5 of the cala overhaul plan (not in the repo).
 - `tile_visits.py RUN...  [--md]`: share of Discover visits, visit time and work on tiles whose core (and 8-tile
   ring) never hosts a cell, overall and per tenth of the recording, from `qc_eval --tile-visits` runs (diagnostics
   build; `results/2026-11-28-discover-visits-on-empty-tiles.md`).
+- `factors_default.sh pair|hold`, `factors_default_score.py sims|real`: the Final settle and Extract on Discover's
+  factors (the app's default for a recording) against the file (`?factors=0`), as paired `qc_eval` runs of one seed
+  (`--settle-source factors`, `--extract-factors`); paired differences on sims by `gt.tsv` `snr` third, truth-free
+  proxies on real recordings (`results/2026-11-29-factors-default.md`). Needs numpy and scipy.
+- `settle_step.sh run|hold`, `settle_step_score.py sims|real|cost`: Final settle arms (settle batch × observe mode)
+  on factors from one Discover per recording and seed (`--branch-after drain` children), scored against `b16-full`
+  by the gates of `results/2026-11-30-settle-step.md`. Needs numpy and scipy. Arm `window` (`--settle-engine window`) and
+  `ARMS` in the environment: `results/2026-11-30-settle-window.md`.
 - `test_summarize.py`: `python -m unittest discover tools/cala-eval`.
 
 ## Run
@@ -498,6 +511,13 @@ Refine pass feeds them); `--settle-observe frozen|stats` are the ablations (rese
 are in the header of `qc_eval.rs` (`--settle-batch`, `--settle-round`, `--settle-check`, the stop rule, `--settle-libs`).
 It writes `settle_checks.tsv` (per checkpoint: footprint change since the last checkpoint against split-half noise)
 and with `--settle-libs` the checkpoint libraries `footprints_settle{k}.bin` / `final_settle{k}.tsv`.
+
+`--settle-visit-rate R` (with `--via-jobs`, instead of `--settle-steps`) is the app's settle schedule: after each
+request the settle makes `floor(R x frames fed)` working tile visits in all (the app's `SETTLE.visitRate` is 0.4),
+each as a job applied at once. Without it the settle pays visits in `work` credit (`--settle-steps` x `--budget` per
+frame), so the number of visits depends on what a visit costs and changes with any change to the `work` counter; the
+flag makes the count independent of it. The settle prints the working visits made and the rate reached (before the
+last round of visits, which is unchanged).
 
 Settle on Discover's own factors, and a settle without look-back:
 

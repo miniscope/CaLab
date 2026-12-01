@@ -4,10 +4,11 @@
  * clock or posts anything; the runner gathers their inputs.
  */
 import type {
-  CsettleStatus,
+  BgSettleStatus,
   LookbackStatus,
   SettleStatus,
   SettleVisits,
+  SettleWindows,
 } from '../workers/lookback-types.ts';
 import type { CellStatusView, SlowCounters } from '../workers/slow-types.ts';
 import type { SettleGovernor } from './settle-governor.ts';
@@ -66,6 +67,8 @@ export interface SettleProgress {
   readonly stop: boolean;
   readonly served: ReadonlySet<number>;
   readonly v: SettleVisits;
+  /** The window engine's state (null or absent: the settle feeds frame by frame). */
+  readonly win?: { readonly routes: SettleWindows } | null;
 }
 
 /** The Final settle's status; `parallel`: visit workers (the settle's visits are reported). */
@@ -82,6 +85,8 @@ export function settleView(
     stopped: d.stop,
     done,
     workers: d.served.size,
+    engine: d.win ? 'window' : 'frame',
+    ...(d.win ? { windows: { ...d.win.routes } } : {}),
     ...(run.parallel ? { visits: { ...d.v } } : {}),
     ...(run.factorLive
       ? { source: 'factors' as const }
@@ -114,7 +119,7 @@ export function lookbackStatus(
   parts: {
     settling: boolean;
     settle: SettleStatus | undefined;
-    csettle: CsettleStatus | undefined;
+    csettle: BgSettleStatus | undefined;
     error: string | undefined;
   },
 ): LookbackStatus {
@@ -145,6 +150,8 @@ export interface BgSettleProgress {
   readonly answerMs: number;
   readonly maxBlockMs: number;
   readonly yieldFrames: number;
+  readonly error: string | null;
+  readonly workersLost: number;
 }
 
 /**
@@ -155,7 +162,7 @@ export function bgSettleStatus(
   s: ArrayLike<number>,
   bgs: BgSettleProgress,
   settleWorkers: number,
-): CsettleStatus {
+): BgSettleStatus {
   return {
     rate: bgs.gov.cap,
     requested: bgs.requested,
@@ -168,6 +175,8 @@ export function bgSettleStatus(
     maxBlockMs: bgs.maxBlockMs,
     yieldFrames: bgs.yieldFrames,
     settleWorkers,
+    ...(bgs.error !== null ? { error: bgs.error } : {}),
+    ...(bgs.workersLost > 0 ? { workersLost: bgs.workersLost } : {}),
     governor: bgs.gov.status(),
   };
 }

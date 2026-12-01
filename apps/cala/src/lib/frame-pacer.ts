@@ -7,9 +7,7 @@
  * waiting, pause and stop that the frame worker needs; it runs there, not on
  * the main thread, because main-thread timers are throttled in a hidden tab.
  */
-
-/** Frames per released batch: the app's batch (`PipelinePlan.batchSize`). */
-export const PACE_BATCH = 8;
+import { PACE_BATCH } from './pipeline-plan.ts';
 
 /**
  * A release later than its deadline by at most this share of a period is

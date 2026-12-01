@@ -37,6 +37,18 @@ proptest! {
         let _ = is_avix_continuation(&b);
     }
 
+    #[test]
+    fn parse_opendml_never_panics(
+        b in bytes(),
+        ix in bytes(),
+        lens in prop::collection::vec(0u32..4096, 0..4),
+        size in 0u64..1 << 40,
+    ) {
+        let _ = AviHeader::parse_opendml(&b, &ix, &lens, size);
+        // Lengths that match the bytes reach the chunk parser.
+        let _ = AviHeader::parse_opendml(&b, &ix, &[ix.len() as u32], size);
+    }
+
     /// Truncating any prefix of the input must also be safe.
     #[test]
     fn truncation_never_panics(b in bytes(), cut in 0usize..2048) {

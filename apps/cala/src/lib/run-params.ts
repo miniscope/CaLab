@@ -12,10 +12,11 @@ import type {
   ClusterUpdate,
   FinalSettleLevel,
   Flicker,
+  SettleEngine,
   VisitMode,
 } from '../params/cala-params.d.ts';
 import { schemaDefaults } from '../params/schema.ts';
-import { ASSUMED_FPS } from './miniscope-meta.ts';
+import { deleteAt } from '@calab/core';
 
 /** Any subset of `T`'s keys, at any depth. */
 export type DeepPartial<T> = {
@@ -32,6 +33,21 @@ export function isBackgroundCap(v: number): v is BackgroundCap {
 
 /** A partial params object: the keys it leaves out keep their default. */
 export type ParamsLayer = DeepPartial<CalaParams>;
+
+/**
+ * Params fields the app does not apply, pointer → why. A Discover start sends their defaults
+ * whatever a layer asks (`runParamsLayer`), so a run's params never name a value that did not
+ * run; a loaded file's value for one is named in the sheet as not used, and the run record lists
+ * it under `overridden`.
+ */
+export const NOT_APPLIED: Record<string, string> = {
+  '/compute/visit_workers': 'the visit workers are counted from the machine when the page loads',
+  '/compute/settle_pool': 'the settle pool is sized from the machine when the page loads',
+  '/export/pass_qc_only': 'chosen in the Export menu',
+  '/input/crop': 'no crop is applied',
+  '/motion/nonrigid': "the app's motion correction is rigid",
+  '/factors/mode': 'the factor run plan (`?factors`) decides it',
+};
 
 /** What a Discover start's settings say about the params. */
 export interface RunParamsSettings {
@@ -54,6 +70,11 @@ export interface RunParamsSettings {
   finalSettleLevel?: FinalSettleLevel;
   /** Find new cells (`stages.find_new_cells`; absent: the default). */
   findNewCells?: boolean;
+  /**
+   * Extract after Discover (`stages.extract`; absent: the default, on). Off: the run stops
+   * after Discover and writes the footprints with Discover's traces.
+   */
+  extract?: boolean;
   /** Online QC of the traces (`qc.enabled`; absent: the default). */
   qc?: boolean;
   /** A repeatable run (`compute.repeatable`; absent: the default). */
@@ -62,6 +83,8 @@ export interface RunParamsSettings {
   settleCap?: BackgroundCap;
   /** Global flicker correction (`preprocess.flicker`; absent: the default). */
   flicker?: Flicker;
+  /** The Speed block as the start paces it (`compute.speed`; absent: the default). */
+  speed?: CalaParams['compute']['speed'];
   /** A layer under the settings (absent: none): its keys apply unless a setting sets them. */
   base?: ParamsLayer;
 }
@@ -81,7 +104,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** The params layer of a Discover start: the settings over `s.base`. */
+/** The params layer of a Discover start: the settings over `s.base`, without `NOT_APPLIED`. */
 export function runParamsLayer(s: RunParamsSettings): ParamsLayer {
   const onFactors = schemaDefaults().settle.on_factors;
   const replay: { update: ClusterUpdate; guard: number | null } | null = s.lookback
@@ -106,33 +129,78 @@ export function runParamsLayer(s: RunParamsSettings): ParamsLayer {
           },
         }
       : {}),
-    ...(s.findNewCells !== undefined ? { stages: { find_new_cells: s.findNewCells } } : {}),
+    ...(s.findNewCells !== undefined || s.extract !== undefined
+      ? {
+          stages: {
+            ...(s.findNewCells !== undefined ? { find_new_cells: s.findNewCells } : {}),
+            ...(s.extract !== undefined ? { extract: s.extract } : {}),
+          },
+        }
+      : {}),
     ...(s.qc !== undefined ? { qc: { enabled: s.qc } } : {}),
-    ...(s.repeatable !== undefined ? { compute: { repeatable: s.repeatable } } : {}),
+    ...(s.repeatable !== undefined || s.speed
+      ? {
+          compute: {
+            ...(s.repeatable !== undefined ? { repeatable: s.repeatable } : {}),
+            ...(s.speed ? { speed: { ...s.speed } } : {}),
+          },
+        }
+      : {}),
     ...(s.flicker ? { preprocess: { flicker: s.flicker } } : {}),
   };
-  return mergeLayers(s.base ?? {}, settings);
+  let base = (s.base ?? {}) as Record<string, unknown>;
+  for (const ptr of Object.keys(NOT_APPLIED)) base = deleteAt(base, ptr);
+  return mergeLayers(base as ParamsLayer, settings);
+}
+
+/**
+ * Whether a start asks for a repeatable run: `compute.repeatable` of the layers under its
+ * settings, else the schema default (off). A debug override (non-null) wins.
+ */
+export function repeatableAsked(base: ParamsLayer, debug: boolean | null = null): boolean {
+  if (debug !== null) return debug;
+  return (base.compute?.repeatable ?? schemaDefaults().compute.repeatable) === true;
 }
 
 /** What `resolveParams` needs of the recording. */
 export interface ParamsContext {
-  /** Frames per second: the recording's, or `ASSUMED_FPS` when it has none. */
-  fps: number;
+  /**
+   * The recording's frames per second; null when it has none (resolving then fails unless
+   * `time.fps_override` is set).
+   */
+  fps: number | null;
   /** Frame width and height, px. */
   frame: [number, number];
 }
 
-/** The recording's context: its frame rate when it has one, else the declared fallback. */
+/** The recording's context: its frame rate when it has a usable one, else null. */
 export function paramsContext(info: {
   fps?: number | null;
   width: number;
   height: number;
 }): ParamsContext {
   const fps =
-    typeof info.fps === 'number' && Number.isFinite(info.fps) && info.fps > 0
-      ? info.fps
-      : ASSUMED_FPS;
+    typeof info.fps === 'number' && Number.isFinite(info.fps) && info.fps > 0 ? info.fps : null;
   return { fps, frame: [info.width, info.height] };
+}
+
+/** Where a frame rate in force came from: `time.fps_override`, or the recording's own files. */
+export type FpsOrigin = 'override' | 'data';
+
+/**
+ * The frame rate in force for a session's data, Hz: the run's `time.fps_override` when set (it
+ * replaces every session's rate, as the engine's `fps_override.or(fps)` does), else the session's
+ * detected rate. Null when neither is a positive finite number.
+ */
+export function effectiveFps(
+  override: number | null | undefined,
+  detected: number | null | undefined,
+): { fps: number; origin: FpsOrigin } | null {
+  const ok = (v: number | null | undefined): v is number =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0;
+  if (ok(override)) return { fps: override, origin: 'override' };
+  if (ok(detected)) return { fps: detected, origin: 'data' };
+  return null;
 }
 
 /**
@@ -143,8 +211,21 @@ export interface EngineView {
   /** The frame rate in force, Hz. */
   fps: number;
   frame: [number, number];
-  /** The cell diameter in force: from `scales.cell_diameter_px` (`px`) or from µm through the optics. */
-  cell_diameter: { px: number; source: 'px' | 'optics'; um_per_px: number | null };
+  /**
+   * The footprint diameter in force: `scales.cell_diameter_px` (`px`), the cell body × the spread
+   * through the optics (`optics`), or the same through the assumed Miniscope V4 without optics
+   * (`assumed:miniscope-v4`; `um_per_px` is then the V4's).
+   */
+  cell_diameter: {
+    px: number;
+    source: 'px' | 'optics' | 'assumed:miniscope-v4';
+    um_per_px: number | null;
+  };
+  /**
+   * The point-spread σ in force: `scales.psf_sigma_px` (`px`; `um` null), `scales.psf_sigma_um`
+   * through the optics (`um`), or the assumed Miniscope V4's 2.4 µm through them (`scaled`).
+   */
+  psf_sigma: { px: number; um: number | null; source: 'px' | 'um' | 'scaled' };
   preprocess: { warmup_frames: number; flatten_cell_diameter_px: number };
   motion: { warmup_frames: number; session_fix: boolean };
   flat_field: { enabled: boolean; first_frames: number; refine_every_frames: number };
@@ -157,7 +238,16 @@ export interface EngineView {
   };
   visit: { auto: boolean; target: number };
   lookback: { enabled: boolean; rate: number; max_frames: number };
-  settle: { final_max_frames: number };
+  /**
+   * `on_factors_engine`: how a Final settle on factors feeds the slow loop (`settle.on_factors.engine`);
+   * `on_factors_window_sweeps`: the window engine's sweeps per window, which give every tile
+   * `settle.on_factors.window_refines` refining visits.
+   */
+  settle: {
+    final_max_frames: number;
+    on_factors_engine: SettleEngine;
+    on_factors_window_sweeps: number;
+  };
   qc: { enabled: boolean; min_snr: number; pair_r: number; motion_r2_flag: number };
   factors: { window_frames: number };
 }
@@ -183,4 +273,32 @@ export function runParams(json: string): RunParams {
     fingerprint: v.fingerprint,
     engine: v.engine,
   };
+}
+
+/**
+ * The run record's `psf_sigma`: the point-spread σ in force (`px`, and `um` unless it was set in
+ * pixels) and its `source`: `preset` when a microscope preset or the detected microscope set
+ * `scales.psf_sigma_um`, `override` when anything else set it (an edit, a config file, a project
+ * layer) or a pixel σ was set, `scaled` when nothing did (the assumed Miniscope V4's 2.4 µm
+ * through the run's optics). `set_by` is the layer tag of the field that decided it (null for
+ * `scaled`, or when the run has no request).
+ */
+export function psfRecord(
+  psf: EngineView['psf_sigma'],
+  sources: Record<string, string> | undefined,
+): {
+  px: number;
+  um: number | null;
+  source: 'preset' | 'override' | 'scaled';
+  set_by: string | null;
+} {
+  const { px, um } = psf;
+  if (psf.source === 'scaled') return { px, um, source: 'scaled', set_by: null };
+  const ptr = psf.source === 'px' ? '/scales/psf_sigma_px' : '/scales/psf_sigma_um';
+  const tag = sources?.[ptr] ?? null;
+  const fromPreset =
+    psf.source === 'um' &&
+    tag !== null &&
+    (tag.startsWith('preset:') || tag.startsWith('detected:'));
+  return { px, um, source: fromPreset ? 'preset' : 'override', set_by: tag };
 }

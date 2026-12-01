@@ -38,13 +38,44 @@ impl JsAviHeader {
             .map_err(|e| js_err("AviHeader.parse", e))
     }
 
-    /// `[riffEnd, moviEnd]` from the header alone (moviEnd is 0 when the movi
-    /// size is unknown), to locate the `idx1` chunk before choosing offsets.
+    /// `[riffEnd, moviEnd, offset0, size0, offset1, size1, ...]` from the
+    /// header alone: moviEnd is 0 when the movi size is unknown (it locates
+    /// the `idx1` chunk), and the pairs are the OpenDML super index, the byte
+    /// ranges of the standard index chunks for `parseOpenDml` (none for a
+    /// plain RIFF AVI).
     pub fn layout(prefix: &[u8]) -> Result<Vec<f64>, JsError> {
         init_panic_hook();
         avi::AviHeader::parse_header(prefix)
-            .map(|l| vec![l.info.riff_end as f64, l.info.movi_end as f64])
+            .map(|l| {
+                let mut out = vec![l.info.riff_end as f64, l.info.movi_end as f64];
+                for (offset, size) in l.super_index {
+                    out.extend([offset as f64, size as f64]);
+                }
+                out
+            })
             .map_err(|e| js_err("AviHeader.layout", e))
+    }
+
+    /// Parse an OpenDML file (over 1 GB) from its prefix and its standard
+    /// index chunks: `indexChunks` holds the bytes read at each super index
+    /// range from `layout`, back to back, `chunkLens[k]` bytes for range `k`.
+    /// `file_size` (0 = unknown) drops frames past the end of a cut file.
+    #[wasm_bindgen(js_name = parseOpenDml)]
+    pub fn parse_open_dml(
+        prefix: &[u8],
+        index_chunks: &[u8],
+        chunk_lens: &[u32],
+        file_size: f64,
+    ) -> Result<JsAviHeader, JsError> {
+        init_panic_hook();
+        let size = if file_size.is_finite() && file_size > 0.0 {
+            file_size as u64
+        } else {
+            0
+        };
+        avi::AviHeader::parse_opendml(prefix, index_chunks, chunk_lens, size)
+            .map(|inner| JsAviHeader { inner })
+            .map_err(|e| js_err("AviHeader.parseOpenDml", e))
     }
 
     /// Bytes a retry needs when `parse` threw "need more data"; 0 otherwise.
@@ -117,6 +148,11 @@ impl JsAviHeader {
     pub fn declared_usec_per_frame(&self) -> u32 {
         self.inner.info().declared_usec_per_frame
     }
+    /// Frame count the file's main header declares (0 when the writer left it unset).
+    #[wasm_bindgen(getter, js_name = declaredFrames)]
+    pub fn declared_frames(&self) -> u32 {
+        self.inner.info().declared_frames
+    }
     /// File offset where the `idx1` chunk header would start (0 if unknown).
     #[wasm_bindgen(getter, js_name = moviEnd)]
     pub fn movi_end(&self) -> f64 {
@@ -130,6 +166,11 @@ impl JsAviHeader {
     pub fn has_idx1(&self) -> bool {
         self.inner.info().has_idx1
     }
+    /// Frame offsets came from the OpenDML standard indexes (every RIFF chunk).
+    #[wasm_bindgen(getter, js_name = hasOdmlIndex)]
+    pub fn has_odml_index(&self) -> bool {
+        self.inner.info().odml_index
+    }
 }
 
 /// Payload length of the `idx1` chunk, from its 8-byte header (read at
@@ -139,7 +180,8 @@ pub fn avi_idx1_payload_len(header: &[u8]) -> Result<u32, JsError> {
     avi::idx1_payload_len(header).map_err(|e| js_err("aviIdx1PayloadLen", e))
 }
 
-/// True when 12 bytes read at `riffEnd` begin an `AVIX` RIFF chunk (OpenDML).
+/// True when 12 bytes read at `riffEnd` begin an `AVIX` RIFF chunk (OpenDML),
+/// so a file without a usable super index has frames its parse would miss.
 #[wasm_bindgen(js_name = aviIsAvixContinuation)]
 pub fn avi_is_avix_continuation(bytes: &[u8]) -> bool {
     avi::is_avix_continuation(bytes)

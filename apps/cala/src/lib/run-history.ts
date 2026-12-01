@@ -29,7 +29,8 @@ const MOTION_FLAG_ANOMALOUS = 2;
 const MOTION_FLAG_HELD = 4;
 const MOTION_FLAG_BRIGHTNESS_OUTLIER = 16;
 const MOTION_FLAG_LOW_QUALITY = 32;
-const FLAGGED =
+/** Motion-correction flags that mark a frame as not to be trusted. */
+export const MOTION_FLAGGED =
   MOTION_FLAG_ANOMALOUS |
   MOTION_FLAG_HELD |
   MOTION_FLAG_BRIGHTNESS_OUTLIER |
@@ -301,7 +302,7 @@ const WORK_SERIES: SeriesSpec[] = [
       ['work_live', 'Slow worker: live batches', OKABE_ITO.blue],
       ['work_visit', 'Slow worker: visit hand-out and apply', OKABE_ITO.bluishGreen],
       ['work_need', 'Slow worker: need-driven look-back answers', OKABE_ITO.orange],
-      ['work_settle', 'Slow worker: settle answers and end settle', OKABE_ITO.reddishPurple],
+      ['work_settle', 'Slow worker: settle answers and Final settle', OKABE_ITO.reddishPurple],
       ['work_publish', 'Slow worker: publishing', OKABE_ITO.skyBlue],
       ['work_other', 'Slow worker: housekeeping, set-up and replay', OKABE_ITO.vermillion],
       ['work_idle', 'Slow worker: idle', INK_SERIES],
@@ -541,7 +542,10 @@ function freshStore(workers: number): StreamHistory {
 export function createRunHistory(clock: () => number = () => Date.now()) {
   let history = freshStore(1);
   let events = new RunEvents();
-  let fps = 20;
+  /** The run's frame rate, Hz (NaN until `reset` or `load` gives one). */
+  let fps = Number.NaN;
+  /** The recording's frame count `reset` was given (undefined: live, or not known). */
+  let frameCount: number | undefined;
   let live = false;
   let wall0 = clock();
   let processedS = 0;
@@ -563,7 +567,7 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
 
   /** A new pass-1 run: empty store and log at this frame rate. */
   function reset(o: { fps: number; live: boolean; frameCount?: number; workers: number }): void {
-    fps = o.fps > 0 ? o.fps : 20;
+    fps = o.fps > 0 ? o.fps : Number.NaN;
     live = o.live;
     wall0 = clock();
     processedS = 0;
@@ -591,8 +595,8 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
       if (spec) flag(spec.group);
     };
     setAttention(new Set<string>());
-    const n = o.frameCount;
-    setRunEnd(n !== undefined && Number.isFinite(n) && n > 0 ? n / fps : null);
+    frameCount = o.frameCount;
+    setRunEnd(lengthS());
     events.push({
       frame: 0,
       t: 0,
@@ -604,13 +608,32 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
     bump();
   }
 
+  /** The recording's length in stream seconds at the current rate (null: not known). */
+  function lengthS(): number | null {
+    const n = frameCount;
+    return n !== undefined && Number.isFinite(n) && n > 0 && fps > 0 ? n / fps : null;
+  }
+
+  /**
+   * The run's frame rate in force, Hz, once its params resolve (`time.fps_override` when set,
+   * which `reset` at open cannot know): stream times from here on, and the recording's length,
+   * use it. A non-positive rate is ignored.
+   */
+  function setFps(f: number): void {
+    if (!(f > 0) || f === fps) return;
+    fps = f;
+    if (frameCount !== undefined) setRunEnd(lengthS());
+    bump();
+  }
+
   /**
    * Show a saved run (read-only viewer): its history bins and event log as
    * exported (`StreamHistory.toExport`, `RunEvents.toJSON`), or an empty
    * history when the export has none.
    */
   function load(o: { bins: HistoryExport | null; events: readonly RunEvent[]; fps: number }): void {
-    fps = o.fps > 0 ? o.fps : 20;
+    fps = o.fps > 0 ? o.fps : Number.NaN;
+    frameCount = undefined;
     live = false;
     lastDropped = 0;
     gapPending = 0;
@@ -638,7 +661,7 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
   function batch(b: HistoryBatch, rate: number, fastMs: number, lagFrames: number | null): void {
     const f = b.flags;
     const flagged = new Float32Array(b.count);
-    for (let i = 0; i < b.count; i++) flagged[i] = f[i] & FLAGGED ? 100 : 0;
+    for (let i = 0; i < b.count; i++) flagged[i] = f[i] & MOTION_FLAGGED ? 100 : 0;
     history.pushFrames('shift_dy', b.start, b.dy, fps);
     history.pushFrames('shift_dx', b.start, b.dx, fps);
     history.pushFrames('motion_quality', b.start, b.quality, fps);
@@ -799,6 +822,7 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
 
   return {
     reset,
+    setFps,
     load,
     batch,
     liveCounters,

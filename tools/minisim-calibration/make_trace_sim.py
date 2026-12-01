@@ -10,7 +10,7 @@ content motion, (frames, 2) float64 px, for qc_eval's GT alignment) and OUT/orac
               i32 y0, x0, u32 h, w, f32[h*w]   (FOV coords, unfiltered, ADU per unit of C)
   then C: f32[n_units * n_frames] (row-major, unit-major)
 Input for crates/cala/examples/trace_eval.rs (needs minisim c243dca or later for
-the scatter halo). Peak RAM ~2.3 GB for 60 s at 600 px.
+the scatter halo, 729438a or later for an exponential wing and `local_neuropil`). Peak RAM ~2.3 GB for 60 s at 600 px.
 Footprints are multiplied by the static sensor-fixed gains (illumination, vignette,
 vessel transmission) and photons_per_unit * QE * gain_adu, so trace units = C.
 """
@@ -36,6 +36,7 @@ ap.add_argument("--dur", type=float, default=60.0)
 ap.add_argument("--npx", type=int, default=600)
 ap.add_argument("--seed", type=int, default=0)
 ap.add_argument("--motion", action="store_true")
+ap.add_argument("--fps", type=float, default=None, help="frame rate, Hz (default: the calibrated spec's)")
 ap.add_argument("--spec", default=None, help="base spec JSON (default: ca1_workshop_calibrated.spec.json)")
 ap.add_argument("--target-depth-um", type=float, nargs=2, default=None, metavar=("LO", "HI"),
                 help="mark units whose depth (centers_um[:,0]) is outside [LO, HI] as non-detectable in "
@@ -48,7 +49,8 @@ out = Path(a.out)
 out.mkdir(parents=True, exist_ok=True)
 
 base = None if a.spec is None else Spec.model_validate_json(Path(a.spec).read_text())
-spec = calibrated_spec(a.dur, seed=a.seed, n_px=None if a.npx == 600 else a.npx, motion=a.motion, base=base)
+fps_kw = {} if a.fps is None else {"fps": a.fps}
+spec = calibrated_spec(a.dur, seed=a.seed, n_px=None if a.npx == 600 else a.npx, motion=a.motion, base=base, **fps_kw)
 acq = spec.acquisition
 if a.f > 0:
     acq = acq.model_copy(update={"tissue": acq.tissue.model_copy(update={"scatter_halo_fraction": a.f})})
@@ -127,10 +129,12 @@ with open(out / "oracle.bin", "wb") as fh:
         gain = float(gt.observed_gain[i])
         hf = 0.0 if gt.observed_halo_fraction is None else float(gt.observed_halo_fraction[i])
         hs = 0.0 if gt.observed_halo_sigma_px is None else float(gt.observed_halo_sigma_px[i])
+        # An exponential wing stores its decay length in place of the Gaussian wing's sigma.
+        hl = None if gt.observed_halo_length_px is None else float(gt.observed_halo_length_px[i])
         if np.isnan(sig):
             full = core = fp
         elif hf > 0 and not np.isnan(hf):
-            full = degrade_footprint(fp, sig, gain, hs, hf)
+            full = degrade_footprint(fp, sig, gain, hs, hf, halo_length_px=hl)
             core = degrade_footprint(fp, sig, gain * (1.0 - hf))
         else:
             full = core = degrade_footprint(fp, sig, gain)

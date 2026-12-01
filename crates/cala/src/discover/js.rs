@@ -23,12 +23,14 @@ use std::sync::Arc;
 
 use wasm_bindgen::prelude::*;
 
+use super::seed::{align, place, AlignMethod, ExportFootprints, Placement};
 use super::{
     EditScope, HeldOutRecord, LookBack, LookbackNext, LookbackOutcome, SettleSched, SlowLoop,
     VisitJob, VisitResult, VisitRunner, VisitSchedule, VISIT_HOLD_FLOOR_RATIO,
 };
 use crate::compress::review::footprints_from_wire;
 use crate::js_util::{init_panic_hook, js_err};
+use crate::motion::SessionAlignConfig;
 use crate::params::js::ResolvedParams;
 use crate::preprocess::flatten::GlowFlattener;
 use crate::preprocess::fov::FovMask;
@@ -49,6 +51,8 @@ pub struct JsSlowLoop {
     inner: SlowLoop,
     /// Version 0 (empty) and the most recent published versions.
     libs: Vec<Arc<Library>>,
+    /// A published version kept in `libs` however many are published after it (`holdLibrary`).
+    held_version: Option<u64>,
     traces: FrameTraces,
     /// Held-out decision per stream frame (`observe` with `stream`).
     held: HeldOutRecord,
@@ -64,6 +68,9 @@ pub struct JsSlowLoop {
     /// Feature `timing`: ms inside the Rust side of `observe` (all of it,
     /// lookup and trace copy included), summed. Measurement only.
     observe_rust_ms: f64,
+    /// The params' session registration settings (`seedFrom` registers the
+    /// new session onto the seed's reference with them).
+    session_align: SessionAlignConfig,
 }
 
 /// Counters of the concurrent settle's JS surface (`settleStats`).
@@ -86,6 +93,132 @@ struct LbCounts {
     floor: usize,
 }
 
+/// The footprints of a past run's export, for `SlowLoop.seedFrom` (see the
+/// Rust `discover::seed` module): the export's arrays, its skirts (format
+/// version 9; absent in older exports) and its `fov_mean`, the reference the
+/// new session is registered onto.
+#[wasm_bindgen(js_name = SeedSource)]
+pub struct JsSeedSource {
+    width: usize,
+    height: usize,
+    ids: Vec<u32>,
+    starts: Vec<u32>,
+    pixels: Vec<u32>,
+    values: Vec<f32>,
+    centers: Vec<f32>,
+    radii: Vec<f32>,
+    skirt_starts: Vec<u32>,
+    skirt_blocks: Vec<u32>,
+    skirt_values: Vec<f32>,
+    skirt_block_px: usize,
+    reference: Vec<f32>,
+}
+
+#[wasm_bindgen(js_class = SeedSource)]
+impl JsSeedSource {
+    /// The export's `fov_shape` (as width, height), `cell_ids`, CSR
+    /// footprints (`footprint_starts`, `_pixels`, `_values`),
+    /// `centroids_yx` and `radii_px`.
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        width: u32,
+        height: u32,
+        ids: Vec<u32>,
+        starts: Vec<u32>,
+        pixels: Vec<u32>,
+        values: Vec<f32>,
+        centers: Vec<f32>,
+        radii: Vec<f32>,
+    ) -> Result<JsSeedSource, JsError> {
+        init_panic_hook();
+        let s = JsSeedSource {
+            width: width as usize,
+            height: height as usize,
+            ids,
+            starts,
+            pixels,
+            values,
+            centers,
+            radii,
+            skirt_starts: Vec::new(),
+            skirt_blocks: Vec::new(),
+            skirt_values: Vec::new(),
+            skirt_block_px: 0,
+            reference: Vec::new(),
+        };
+        s.arrays().validate().map_err(|e| js_err("SeedSource", e))?;
+        Ok(s)
+    }
+
+    /// The export's skirts (`footprint_skirt_starts`, `_blocks`, `_values`,
+    /// `_block_px`).
+    #[wasm_bindgen(js_name = setSkirts)]
+    pub fn set_skirts(
+        &mut self,
+        starts: Vec<u32>,
+        blocks: Vec<u32>,
+        values: Vec<f32>,
+        block_px: u32,
+    ) -> Result<(), JsError> {
+        let old = (
+            std::mem::replace(&mut self.skirt_starts, starts),
+            std::mem::replace(&mut self.skirt_blocks, blocks),
+            std::mem::replace(&mut self.skirt_values, values),
+            std::mem::replace(&mut self.skirt_block_px, block_px as usize),
+        );
+        if let Err(e) = self.arrays().validate() {
+            (
+                self.skirt_starts,
+                self.skirt_blocks,
+                self.skirt_values,
+                self.skirt_block_px,
+            ) = old;
+            return Err(js_err("SeedSource.setSkirts", e));
+        }
+        Ok(())
+    }
+
+    /// The image the new session is registered onto (the export's
+    /// `fov_mean`, `height x width`; NaN where it had no data).
+    #[wasm_bindgen(js_name = setReference)]
+    pub fn set_reference(&mut self, image: Vec<f32>) -> Result<(), JsError> {
+        if image.len() != self.width * self.height {
+            return Err(JsError::new("SeedSource.setReference: image size"));
+        }
+        self.reference = image;
+        Ok(())
+    }
+
+    /// Cells in the source.
+    #[wasm_bindgen(getter, js_name = cellCount)]
+    pub fn cell_count(&self) -> u32 {
+        self.ids.len() as u32
+    }
+}
+
+impl JsSeedSource {
+    fn arrays(&self) -> ExportFootprints<'_> {
+        ExportFootprints {
+            width: self.width,
+            height: self.height,
+            ids: &self.ids,
+            starts: &self.starts,
+            pixels: &self.pixels,
+            values: &self.values,
+            centers: &self.centers,
+            radii: &self.radii,
+            skirt_starts: &self.skirt_starts,
+            skirt_blocks: &self.skirt_blocks,
+            skirt_values: &self.skirt_values,
+            skirt_block_px: self.skirt_block_px,
+        }
+    }
+}
+
+/// Values before the kept ids in `SlowLoop.seedFrom`'s answer.
+const SEED_REPORT_HEAD: usize = 12;
+
 #[wasm_bindgen(js_class = SlowLoop)]
 impl JsSlowLoop {
     /// `fov` and `noise` (per-pixel σ of the preprocessed frames) come from
@@ -103,7 +236,7 @@ impl JsSlowLoop {
     ) -> Result<JsSlowLoop, JsError> {
         let (inner, empty) = build("SlowLoop", width, height, fov, noise, params)?;
         let e = params.engine();
-        let mut out = JsSlowLoop::wrap(inner, Arc::new(empty), e.visit);
+        let mut out = JsSlowLoop::wrap(inner, Arc::new(empty), e.visit, e.session_align.clone());
         out.lookback = e.lookback.clone().map(LookBack::new);
         Ok(out)
     }
@@ -374,6 +507,71 @@ impl JsSlowLoop {
         Ok(fit)
     }
 
+    /// The Final settle's window engine (`settle.on_factors.engine`
+    /// `window`): one factor window of past frames, `factors` its file
+    /// bytes, solved with published library `version`: `traces` frame-major
+    /// (`frames x cells`) and `background` the ring levels the same way
+    /// (absent without a ring). Each frame keeps the held-out side
+    /// Discover's `observe` gave its stream index (`window start + t`); the
+    /// statistics and cluster stores take the fitting frames, the slow
+    /// loop's clocks do not move (`SlowLoop::observe_window`). Returns the
+    /// fitting frames taken; 0 when the version is no longer held.
+    #[wasm_bindgen(js_name = observeWindow)]
+    pub fn observe_window(
+        &mut self,
+        factors: &[u8],
+        version: f64,
+        traces: &[f32],
+        background: Option<Vec<f32>>,
+    ) -> Result<u32, JsError> {
+        const F: &str = "observeWindow";
+        let Some(lib) = self.lib(version) else {
+            self.lb.dropped += 1;
+            return Ok(0);
+        };
+        let wf = crate::compress::WindowFactors::from_bytes(factors)
+            .ok_or_else(|| js_err(F, "not a factor file"))?;
+        let (n, frames) = (lib.len(), wf.frames);
+        if traces.len() != n * frames {
+            return Err(js_err(
+                F,
+                format!("{} traces for {frames} frames of {n} cells", traces.len()),
+            ));
+        }
+        let nb = lib.background_len();
+        if let Some(bg) = &background {
+            if bg.len() != nb * frames {
+                return Err(js_err(
+                    F,
+                    format!("{} levels for {frames} frames of {nb}", bg.len()),
+                ));
+            }
+        }
+        let mut tr = crate::compress::moments::WindowTraces::new(n, frames);
+        let mut ft = crate::trace::FrameTraces {
+            library_version: lib.version(),
+            ..crate::trace::FrameTraces::default()
+        };
+        let mut held = Vec::with_capacity(frames);
+        for t in 0..frames {
+            ft.traces.clear();
+            ft.traces.extend_from_slice(&traces[t * n..(t + 1) * n]);
+            ft.background.clear();
+            if let Some(bg) = &background {
+                ft.background.extend_from_slice(&bg[t * nb..(t + 1) * nb]);
+            }
+            tr.set(t, &ft).map_err(|e| js_err(F, e))?;
+            held.push(self.held.held_out(wf.start + t as u64, &self.inner));
+        }
+        let step = self
+            .inner
+            .observe_window(&lib, &wf, &tr, &held)
+            .map_err(|e| js_err(F, e))?;
+        self.lb.pushed += step.fitting;
+        self.lb.held_out += step.held_out;
+        Ok(step.fitting as u32)
+    }
+
     // ---- concurrent settle (settling while Discover runs) ---------------
     //
     // qc_eval's `--csettle S` with visit workers: while Discover runs, a
@@ -530,6 +728,43 @@ impl JsSlowLoop {
         self.inner.mark_all_due();
     }
 
+    /// Start a sweep: every tile is made due and, until `sweepEnd` or the
+    /// next `sweepStart`, `takeJob` hands each tile out once (a tile that a
+    /// visit's edits make due again waits). See `SlowLoop::begin_sweep`.
+    #[wasm_bindgen(js_name = sweepStart)]
+    pub fn sweep_start(&mut self) {
+        self.inner.begin_sweep();
+    }
+
+    /// End the sweep: `takeJob` hands out any due tile again.
+    #[wasm_bindgen(js_name = sweepEnd)]
+    pub fn sweep_end(&mut self) {
+        self.inner.end_sweep();
+    }
+
+    /// Tiles the sweep has not reached (a visit handed out counts, and so
+    /// does one passed over as idle); 0 without a sweep.
+    #[wasm_bindgen(js_name = sweepLeft)]
+    pub fn sweep_left(&self) -> u32 {
+        self.inner.sweep_left() as u32
+    }
+
+    /// `?debug`: of the visit handed out last, `[tile, zone px, cells, support
+    /// px, longest box side, statistics px, cells with per-pixel moments,
+    /// cluster store bytes, visits out, tiles due and not out, those free of
+    /// every visit out, px of the union box of the zones out]`
+    /// (`SlowLoop::hand_out_diag`); empty with no visit out.
+    #[wasm_bindgen(js_name = handOutDiag)]
+    pub fn hand_out_diag(&self) -> Vec<f64> {
+        self.inner.hand_out_diag()
+    }
+
+    /// `?debug`: every tile's zone now, `[y0, x0, h, w]` per tile.
+    #[wasm_bindgen(js_name = tileZones)]
+    pub fn tile_zones(&self) -> Vec<f64> {
+        self.inner.tile_zones()
+    }
+
     /// `[requested, pushed, heldOut, dropped, births, inNeed, recordBytes]`:
     /// look-back frames handed out, observed, held out, dropped (library
     /// version gone), births noted, cells still in need, held-out record
@@ -570,6 +805,24 @@ impl JsSlowLoop {
         self.inner
             .library()
             .map(|l| JsTraceLibrary::from_arc(l.clone()))
+    }
+
+    /// Keep published library `version` for `observeWindow` however many
+    /// libraries are published after it, until another version is held
+    /// (0: hold none). The window engine of the Final settle holds the
+    /// version a window request out is solved with. Returns false, holding
+    /// none, when the version is no longer kept.
+    #[wasm_bindgen(js_name = holdLibrary)]
+    pub fn hold_library(&mut self, version: f64) -> bool {
+        self.held_version = None;
+        if version == 0.0 {
+            return true;
+        }
+        let Some(lib) = self.lib(version) else {
+            return false;
+        };
+        self.held_version = Some(lib.version());
+        true
     }
 
     /// Publish any accepted edits now (end of the recording).
@@ -623,6 +876,120 @@ impl JsSlowLoop {
             .add_reviewed(&fps)
             .map_err(|e| js_err("addReviewed", e))?;
         Ok(added as u32)
+    }
+
+    /// Start from the cells of a past run (`source`): those listed in `keep`
+    /// (empty: every cell), moved into this run's frame and added as they
+    /// are, ids kept (new cells get ids above them). `moving` holds this
+    /// run's first registered frames before the background floor (whole
+    /// frames, the reference's domain; the app sends their mean): their mean is
+    /// registered onto the source's reference (none, or no frames: no
+    /// transform) with the session settings of this run's params. Call it
+    /// before the first `observe`; the cells are published with the next
+    /// commit. Returns `[method (0 shift, 1 rotation, 2 failed, 3 none),
+    /// applied rotation°, dy, dx, fitted rotation°, dy, dx, ncc, chance ncc,
+    /// cells offered, cells kept, cells dropped, kept id...]`.
+    #[wasm_bindgen(js_name = seedFrom)]
+    pub fn seed_from(
+        &mut self,
+        source: &JsSeedSource,
+        keep: &[u32],
+        moving: &[f32],
+    ) -> Result<Vec<f64>, JsError> {
+        let dims = self.inner.dims();
+        let (h, w) = (dims.height, dims.width);
+        let px = h * w;
+        let src = source.arrays();
+        let aligned = if source.reference.is_empty() || moving.is_empty() {
+            None
+        } else {
+            if source.width != w || source.height != h {
+                return Err(JsError::new(
+                    "seedFrom: the source frame differs from this run's",
+                ));
+            }
+            if !moving.len().is_multiple_of(px) {
+                return Err(JsError::new("seedFrom: frame sizes"));
+            }
+            let mean = crate::motion::session::frames_mean(moving, px);
+            Some(
+                align(
+                    &source.reference,
+                    &mean,
+                    h,
+                    w,
+                    self.inner.fov_mask(),
+                    &self.session_align,
+                )
+                .map_err(|e| js_err("seedFrom", e))?,
+            )
+        };
+        let mut at = Placement::identity(dims);
+        if let Some(a) = aligned {
+            at.transform = a.transform;
+        }
+        let keep_set: std::collections::HashSet<u32> = keep.iter().copied().collect();
+        let offered = if keep.is_empty() {
+            src.len()
+        } else {
+            src.ids.iter().filter(|i| keep_set.contains(i)).count()
+        };
+        let placed = place(
+            &src,
+            |id| keep.is_empty() || keep_set.contains(&id),
+            &at,
+            dims,
+            self.inner.fov_mask(),
+            self.inner.moat_block_px(),
+        )
+        .map_err(|e| js_err("seedFrom", e))?;
+        let kept = self
+            .inner
+            .seed_placed(&placed.cells)
+            .map_err(|e| js_err("seedFrom", e))?;
+        let (method, t, f, ncc, chance) = match aligned {
+            Some(a) => (
+                f64::from(a.method.code()),
+                a.transform,
+                a.fitted,
+                a.ncc,
+                a.chance_ncc,
+            ),
+            None => (
+                3.0,
+                crate::motion::SessionTransform::IDENTITY,
+                crate::motion::SessionTransform::IDENTITY,
+                f32::NAN,
+                f32::NAN,
+            ),
+        };
+        debug_assert!(AlignMethod::Failed.code() == 2);
+        let mut out = Vec::with_capacity(SEED_REPORT_HEAD + kept.len());
+        out.push(method);
+        out.extend(
+            [
+                t.rotation_deg,
+                t.dy,
+                t.dx,
+                f.rotation_deg,
+                f.dy,
+                f.dx,
+                ncc,
+                chance,
+            ]
+            .map(f64::from),
+        );
+        out.extend([offered, kept.len(), placed.dropped.len()].map(|v| v as f64));
+        out.extend(kept.iter().map(|&id| id as f64));
+        debug_assert_eq!(out.len(), SEED_REPORT_HEAD + kept.len());
+        Ok(out)
+    }
+
+    /// Publish the cells again at the next commit, edited or not (an Apply
+    /// run, before `finalize`: its library is rebuilt against the newest
+    /// noise map).
+    pub fn touch(&mut self) {
+        self.inner.republish();
     }
 
     /// Counters: visits, proposals, adds, rejects, merges, merge tests,
@@ -758,10 +1125,16 @@ impl JsVisitWorker {
 }
 
 impl JsSlowLoop {
-    fn wrap(inner: SlowLoop, start: Arc<Library>, visit: VisitSchedule) -> JsSlowLoop {
+    fn wrap(
+        inner: SlowLoop,
+        start: Arc<Library>,
+        visit: VisitSchedule,
+        session_align: SessionAlignConfig,
+    ) -> JsSlowLoop {
         JsSlowLoop {
             inner,
             libs: vec![start],
+            held_version: None,
             traces: FrameTraces::default(),
             held: HeldOutRecord::default(),
             lookback: None,
@@ -770,6 +1143,7 @@ impl JsSlowLoop {
             settle: None,
             cs: CsCounts::default(),
             observe_rust_ms: 0.0,
+            session_align,
         }
     }
 
@@ -787,7 +1161,12 @@ impl JsSlowLoop {
         start: Arc<Library>,
         lookback: Option<super::LookbackConfig>,
     ) -> JsSlowLoop {
-        let mut out = JsSlowLoop::wrap(inner, start, VisitSchedule::fixed());
+        let mut out = JsSlowLoop::wrap(
+            inner,
+            start,
+            VisitSchedule::fixed(),
+            SessionAlignConfig::default(),
+        );
         out.lookback = lookback.map(LookBack::new);
         out
     }
@@ -835,13 +1214,74 @@ impl JsSlowLoop {
     }
 
     fn keep(&mut self, lib: Arc<Library>) -> JsTraceLibrary {
-        if !self.libs.iter().any(|l| l.version() == lib.version()) {
-            self.libs.push(lib.clone());
-            // Keep version 0 and the newest ones.
-            while self.libs.len() > KEEP_VERSIONS + 1 {
-                self.libs.remove(1);
-            }
-        }
+        keep_version(&mut self.libs, &lib, self.held_version);
         JsTraceLibrary::from_arc(lib)
+    }
+}
+
+/// Add `lib` to `libs` (its first entry is version 0) unless its version is
+/// there, then drop the oldest entries but the first and `held` until at
+/// most `KEEP_VERSIONS` others are left besides `held`.
+fn keep_version(libs: &mut Vec<Arc<Library>>, lib: &Arc<Library>, held: Option<u64>) {
+    if libs.iter().any(|l| l.version() == lib.version()) {
+        return;
+    }
+    libs.push(lib.clone());
+    let held_in = held.is_some_and(|v| libs[1..].iter().any(|l| l.version() == v));
+    while libs.len() > KEEP_VERSIONS + 1 + usize::from(held_in) {
+        let Some(k) = (1..libs.len()).find(|&k| Some(libs[k].version()) != held) else {
+            break;
+        };
+        libs.remove(k);
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+    use crate::trace::IdentityFilter;
+
+    fn lib(v: u64) -> Arc<Library> {
+        let dims = Dims::new(4, 4).unwrap();
+        Arc::new(
+            LibraryBuilder::new(dims)
+                .version(v)
+                .build(&mut IdentityFilter(dims))
+                .unwrap(),
+        )
+    }
+
+    fn versions(libs: &[Arc<Library>]) -> Vec<u64> {
+        libs.iter().map(|l| l.version()).collect()
+    }
+
+    #[test]
+    fn a_held_version_outlives_the_newest_ones() {
+        let mut libs = vec![lib(0)];
+        for v in 1..=3 {
+            keep_version(&mut libs, &lib(v), None);
+        }
+        for v in 4..=20 {
+            keep_version(&mut libs, &lib(v), Some(2));
+        }
+        let mut want = vec![0, 2];
+        want.extend(20 - KEEP_VERSIONS as u64 + 1..=20);
+        assert_eq!(versions(&libs), want);
+        // Released: it goes as the oldest.
+        keep_version(&mut libs, &lib(21), None);
+        let mut want = vec![0];
+        want.extend(21 - KEEP_VERSIONS as u64 + 1..=21);
+        assert_eq!(versions(&libs), want);
+    }
+
+    #[test]
+    fn a_held_version_already_gone_keeps_the_plain_count() {
+        let mut libs = vec![lib(0)];
+        for v in 1..=20 {
+            keep_version(&mut libs, &lib(v), Some(99));
+        }
+        assert_eq!(libs.len(), KEEP_VERSIONS + 1);
+        keep_version(&mut libs, &lib(20), Some(99));
+        assert_eq!(libs.len(), KEEP_VERSIONS + 1);
     }
 }

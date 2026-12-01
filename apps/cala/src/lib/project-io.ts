@@ -80,13 +80,18 @@ export function fileInEntries(
   return e.file;
 }
 
-/** A folder's handle when it exists (no write needed); null when not. */
+/**
+ * A folder's handle when it exists (no write needed); null when it is not there (NotFoundError,
+ * or a handle that cannot list folders). Any other failure (permission, I/O, a file in the way)
+ * is rethrown: an unreadable folder is not an absent one.
+ */
 export async function existingDir(parent: ReadDirLike, name: string): Promise<ReadDirLike | null> {
   if (!parent.getDirectoryHandle) return null;
   try {
     return await parent.getDirectoryHandle(name);
-  } catch {
-    return null;
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'NotFoundError') return null;
+    throw e;
   }
 }
 

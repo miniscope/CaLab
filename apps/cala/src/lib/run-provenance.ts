@@ -23,12 +23,14 @@
  * `null` until its feature fills it; add fields under the slot, and bump
  * `RUN_RECORD_VERSION` only when an existing field changes meaning.
  */
-import type { RunParams } from './run-params.ts';
+import { psfRecord, type RunParams } from './run-params.ts';
 import type { VisitRateSummary } from './visit-rate.ts';
-import type { SettleVisits } from '../workers/lookback-types.ts';
+import type { SettleVisits, SettleWindows } from '../workers/lookback-types.ts';
+import type { SettleEngine } from '../params/cala-params.d.ts';
 import { FINAL_SETTLE_LEVELS, type FinalSettleLevel } from './settle.ts';
 import type { GovernorStatus } from './settle-governor.ts';
 import type { StageRun } from './run-stages.ts';
+import type { QcBasis } from './qc-view.ts';
 import { stageMeta } from './export.ts';
 import { urlFlags } from './page-flags.ts';
 import { FLOOR_LADDER, type FloorInputs } from './speed-floor.ts';
@@ -83,12 +85,21 @@ export interface MachineContext {
 }
 
 let gpuCache: GpuInfo | null = null;
+/** WebGPU gave an adapter (its info may still be missing or blank). */
+let gpuFound = false;
+let gpuAsked: Promise<void> | null = null;
 
 /**
  * Ask once, early, for the GPU adapter's class (the record is built
- * synchronously). Best effort: no WebGPU leaves it null. Call at app start.
+ * synchronously). Best effort: no WebGPU leaves it null. Call at app start; later calls
+ * return the same answer.
  */
-export async function primeRunRecordContext(): Promise<void> {
+export function primeRunRecordContext(): Promise<void> {
+  gpuAsked ??= askGpu();
+  return gpuAsked;
+}
+
+async function askGpu(): Promise<void> {
   try {
     const gpu = (
       navigator as unknown as {
@@ -100,6 +111,7 @@ export async function primeRunRecordContext(): Promise<void> {
       }
     ).gpu;
     const adapter = gpu ? await gpu.requestAdapter({ powerPreference: 'high-performance' }) : null;
+    gpuFound = adapter !== null;
     const i = adapter?.info;
     if (i) gpuCache = { vendor: i.vendor ?? '', architecture: i.architecture ?? '' };
   } catch {
@@ -107,9 +119,20 @@ export async function primeRunRecordContext(): Promise<void> {
   }
 }
 
+/**
+ * The GPU adapter as the Compute block names it: whether WebGPU gave one, and its class
+ * (null: the browser gave none; blank strings: hidden by the browser). Resolves once asked.
+ */
+export async function gpuAdapterInfo(): Promise<{ found: boolean; info: GpuInfo | null }> {
+  await primeRunRecordContext();
+  return { found: gpuFound, info: gpuCache };
+}
+
 /** Test hook. */
 export function resetRunRecordContext(): void {
   gpuCache = null;
+  gpuFound = false;
+  gpuAsked = null;
 }
 
 /** Browser brands from `userAgentData`, else a coarse name and major version from the user agent. */
@@ -487,6 +510,10 @@ export interface SettleSummary {
   source?: 'factors' | 'file' | null;
   /** Look-back workers that served it (absent: not reported). */
   workers?: number;
+  /** How it fed the slow loop: frame by frame, or one factor window at a time (absent: not reported). */
+  engine?: SettleEngine;
+  /** The window engine's windows by the route of their trace solve, and its sweeps (absent: the frame engine). */
+  windows?: SettleWindows;
   /** Its tile visits on the visit workers (`SettleVisits`; absent without visit workers). */
   visits?: SettleVisits;
 }
@@ -530,9 +557,67 @@ export interface RealisedWork {
   max_fps_median: number | null;
   /** Median of the fast loop's own top-speed estimate, fps (equal to `max_fps_median` with the visit rate off). */
   fast_max_fps_median?: number | null;
+  /** Look-back and settle requests given up or failed, each with the stream frame the run had reached (every run, empty: none). */
+  lookback_drops: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
+  /** Why Background settle stopped (a worker lost or off for the rest of Discover); null: it did not. */
+  background_settle_stopped: string | null;
 }
 
 /** The Speed block's mode for a run: `stream` for a live source, else what was set. */
+/** Why a run that started repeatable is not (`settings.repeatable_result.lost`). */
+export interface RepeatableLoss {
+  /**
+   * `max`: the target was Max at some point (results apply as they arrive); `auto`: Auto picks
+   * targets from the machine's speed (conservative: it starts by measuring at Max; a change
+   * between two target speeds is not a cause, the barriers are frame-indexed); `barrier`: the fast loop dropped a batch, so the slow
+   * worker's apply barrier ended; `late-libraries`: the fast loop adopted libraries after their
+   * stamped frame; `flat-field`: the flat-field estimator stopped answering, so its maps applied
+   * as they arrived; `lookback-timeout`: a look-back or settle request got no answer within
+   * `lookbackTimeoutMs` and was given up; `worker-failed`: a look-back or settle worker answered
+   * with an error (look-back or that settle worker is off for the rest of the run).
+   */
+  cause:
+    | 'max'
+    | 'auto'
+    | 'barrier'
+    | 'late-libraries'
+    | 'flat-field'
+    | 'lookback-timeout'
+    | 'worker-failed';
+  /** Stream frame from which it applies (null: the whole run, or not known). */
+  frame: number | null;
+  /** How many (`late-libraries`). */
+  count?: number;
+}
+
+/**
+ * A repeatable run's outcome: `repeatable` false with the causes when it lost its guarantee.
+ * The ask stays in `settings.repeatable` and `params.requested` (a replay asks again).
+ */
+export function repeatableResult(o: {
+  speedMode: string;
+  targetSpeed: readonly { frame: number; fps: number }[];
+  slow: {
+    lateLibraries: number;
+    lostAt: number | null;
+    drops?: readonly { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
+  } | null;
+  frameWorker: readonly { cause: 'flat-field'; frame: number }[];
+}): { repeatable: boolean; lost: RepeatableLoss[] } {
+  const lost: RepeatableLoss[] = [];
+  if (o.speedMode === 'auto') lost.push({ cause: 'auto', frame: null });
+  else {
+    const atMax = o.targetSpeed.find((c) => !(c.fps > 0));
+    if (atMax) lost.push({ cause: 'max', frame: atMax.frame });
+  }
+  if (o.slow?.lostAt != null) lost.push({ cause: 'barrier', frame: o.slow.lostAt });
+  if ((o.slow?.lateLibraries ?? 0) > 0)
+    lost.push({ cause: 'late-libraries', frame: null, count: o.slow!.lateLibraries });
+  for (const d of o.slow?.drops ?? []) lost.push({ cause: d.cause, frame: d.frame });
+  for (const e of o.frameWorker) lost.push({ cause: e.cause, frame: e.frame });
+  return { repeatable: lost.length === 0, lost };
+}
+
 export function speedModeOf(o: {
   live: boolean;
   targetSpeed: readonly TargetSpeedChange[];
@@ -572,14 +657,14 @@ export interface RunRecordInput {
   search: string;
   /** User-facing settings and their values, defaults included. */
   settings: Record<string, unknown>;
-  /** Fixed engine tunables worth keeping (`CSETTLE`, `GOVERNOR`, `SETTLE`). */
+  /** Fixed engine tunables worth keeping (`BG_SETTLE`, `GOVERNOR`, `SETTLE`). */
   tunables?: Record<string, unknown>;
   /** The run's resolved params (`run-params.ts`; absent: no run started yet). */
   params?: {
     fingerprint: string;
     context: unknown;
     values: unknown;
-    /** The values the user asked for (pre-run sheet, config file); every other value is a default. */
+    /** The values the user asked for (setup page, config file); every other value is a default. */
     requested?: Record<string, unknown>;
     /** JSON pointer → where each requested value came from (`ui`, `file:<name>`). */
     sources?: Record<string, string>;
@@ -589,6 +674,8 @@ export interface RunRecordInput {
     ignored?: string[];
     /** The cell diameter in force: px, and whether it came from µm through the optics. */
     cell_diameter: unknown;
+    /** The point-spread σ in force and its source (`psfRecord` in `run-params.ts`). */
+    psf_sigma: unknown;
   };
   input: {
     label: string;
@@ -607,7 +694,15 @@ export interface RunRecordInput {
       frames: number;
       fps: number | null;
       files: RecordFile[];
+      /** Rows in the session's timeStamps.csv; null when it has none. */
+      timestamp_rows: number | null;
+      /** Warnings its files raised on opening (a cut file, dropped frames, a missing index). */
+      warnings: string[];
     }[];
+    /** Rows in a plain folder's timeStamps.csv; null when it has none (see `sessions` otherwise). */
+    timestamp_rows: number | null;
+    /** A plain folder's opening warnings (a multi-session recording lists them per session). */
+    warnings: string[];
     mode: string | null;
     /** Separate: the 0-based session this record belongs to. */
     session_index: number | null;
@@ -619,6 +714,8 @@ export interface RunRecordInput {
     flat_field: { enabled: boolean; reused_from_cache: boolean; key_source: string | null };
   };
   stages: readonly StageRun[];
+  /** A Discover-only run (`stages.extract` off): Extract is listed as skipped. */
+  extractSkipped?: boolean;
   settle: SettleSummary | null;
   settleTimes: SettleTimes;
   targetSpeed: readonly TargetSpeedChange[];
@@ -640,6 +737,15 @@ export interface RunRecordInput {
   /** The Speed control's slots (`WORK_SLIDER_SLOTS`); absent slots are written as null. */
   slots?: Partial<Record<WorkSliderSlot, unknown>>;
 }
+
+/** The stage row of a Discover-only run's skipped Extract (written, never in the stage log). */
+export const EXTRACT_SKIPPED_STAGE = {
+  stage: 'extract',
+  outcome: 'skipped',
+  started_at: null,
+  ended_at: null,
+  reason: 'Discover only: stages.extract is off',
+} as const;
 
 /** The run record document (snake_case JSON). */
 export function buildRunRecord(i: RunRecordInput): Record<string, unknown> {
@@ -664,7 +770,7 @@ export function buildRunRecord(i: RunRecordInput): Record<string, unknown> {
     url_flags: flags,
     input: i.input,
     runtime: i.runtime,
-    stages: i.stages.map(stageMeta),
+    stages: [...i.stages.map(stageMeta), ...(i.extractSkipped ? [EXTRACT_SKIPPED_STAGE] : [])],
     final_settle: {
       ...(i.settle
         ? {
@@ -675,8 +781,16 @@ export function buildRunRecord(i: RunRecordInput): Record<string, unknown> {
             done: i.settle.done,
             source: i.settle.source ?? null,
             lookback_workers: i.settle.workers ?? null,
-            // Visits per settle frame: the rate (0: none, visits whenever a worker is free) and what the pass made.
-            visit_rate: i.settle.visits?.rate ?? null,
+            engine: i.settle.engine ?? null,
+            windows_projected: i.settle.windows?.projected ?? null,
+            windows_rebuilt: i.settle.windows?.rebuilt ?? null,
+            crop_px: i.settle.windows?.cropPx ?? null,
+            // The window engine's budget, made: sweeps over every tile after its windows, of those planned.
+            window_sweeps: i.settle.windows?.sweeps ?? null,
+            window_sweeps_planned: i.settle.windows?.sweepsPlanned ?? null,
+            // The frame engine's visits per settle frame (0: none, visits whenever a worker is free;
+            // null under the window engine, which has no rate) and what the pass made.
+            visit_rate: i.settle.windows ? null : (i.settle.visits?.rate ?? null),
             visits: i.settle.visits ? settleVisitsRecord(i.settle.visits, i.settle.fed) : null,
           }
         : { frames_fed: null, stopped_early_by_user: null, done: false }),
@@ -735,10 +849,12 @@ export interface RunRecordSources {
     lookbackRun?(): boolean;
     /** The current run is repeatable (`RunCells.repeatable`). */
     repeatableRun?(): boolean;
-    csettle(): boolean;
-    csettleCeiling(): number;
-    csettleYield(): number;
-    csettleNeedFirst(): boolean;
+    /** Where the current repeatable run lost its guarantee in the frame worker. */
+    repeatableLost?(): readonly { cause: 'flat-field'; frame: number }[];
+    bgSettleOn(): boolean;
+    bgSettleCeiling(): number;
+    bgSettleYield(): number;
+    bgSettleNeedFirst(): boolean;
     finalSettleLevel(): string;
     paceFps(): number;
     smoothPlayback(): boolean;
@@ -746,6 +862,13 @@ export interface RunRecordSources {
     flatField(): { reused: boolean; keySource: string | null };
   };
   slowStatus(): {
+    /** A repeatable run's barrier counters (`SlowStatus.repeatable`). */
+    repeatable?: {
+      lateLibraries: number;
+      lostAt: number | null;
+    };
+    /** Look-back and settle work dropped (`SlowStatus.drops`). */
+    drops?: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
     lookback?: {
       settle?: {
         fed: number;
@@ -755,10 +878,12 @@ export interface RunRecordSources {
         done: boolean;
         source?: 'factors' | 'file';
         workers?: number;
+        engine?: SettleEngine;
+        windows?: SettleWindows;
         visits?: SettleVisits;
       };
       settling?: boolean;
-      csettle?: { governor?: GovernorStatus };
+      csettle?: { governor?: GovernorStatus; error?: string };
     };
   } | null;
   stageRuns(): readonly StageRun[];
@@ -771,12 +896,18 @@ export interface RunRecordSources {
     live?: unknown;
     fpsSource?: string;
     files: { name: string; frames: number }[];
+    /** Rows in a plain folder's timeStamps.csv (null or absent: none). */
+    timestampCount?: number | null;
+    /** What opening a plain folder warned about (a multi-session recording keeps them per session). */
+    warnings?: string[];
     sessions?: {
       index: number;
       name: string;
       startFrame: number;
       frameCount: number;
       fps: number | null;
+      timestampRows?: number | null;
+      warnings?: string[];
     }[];
   } | null;
   label(): string;
@@ -828,22 +959,28 @@ function paramsOf(
               }
             : {}),
           cell_diameter: run.engine.cell_diameter,
+          psf_sigma: psfRecord(run.engine.psf_sigma, request?.sources),
         },
       }
     : {};
 }
 
-/** Settings that live in a panel rather than a store (`RunPanel`, the session setup). */
+/** Settings that live in a panel rather than a store (`RunPanel`, the plan step). */
 export interface RunRecordExtras {
   /** Joint or Separate (a recording of several sessions). */
   mode?: string;
   /** Separate: the 0-based session this record is for. */
   sessionIndex?: number;
-  /** "Extract after Discover". */
+  /** "Extract after Discover" (`stages.extract`); false: a Discover-only run, Extract skipped. */
   extractAfterDiscover?: boolean;
   /** Export only cells that pass QC (the Run tab's single export only; automatic runs export every session's QC-flagged cells). */
   passQcOnly?: boolean;
   slots?: Partial<Record<WorkSliderSlot, unknown>>;
+  /**
+   * Which QC the exports written with this record carry (`qc-view.ts` `QcBasis`; null: no QC),
+   * written as `qc_basis`; omitted when not known (no export yet, or files of mixed bases).
+   */
+  qcBasis?: QcBasis | null;
 }
 
 /**
@@ -901,18 +1038,31 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       lookback_ran: p.lookbackRun ? p.lookbackRun() : p.lookback(),
       // Background settle: runs whenever the target is below Max, at most `settle_cap`
       // re-read frames per live frame; 'off' (the checkbox unticked, `csettle=0`) never.
-      background_settle: p.csettle() ? 'auto-below-max' : 'off',
+      background_settle: p.bgSettleOn() ? 'auto-below-max' : 'off',
       settle_cap:
         startCap !== undefined
           ? startCap > 0
             ? startCap
             : 'off'
-          : p.csettle()
-            ? p.csettleCeiling()
+          : p.bgSettleOn()
+            ? p.bgSettleCeiling()
             : 'off',
-      settle_yield_frames: p.csettleYield(),
-      need_first: p.csettleNeedFirst(),
+      settle_yield_frames: p.bgSettleYield(),
+      need_first: p.bgSettleNeedFirst(),
       ...(p.repeatableRun ? { repeatable: p.repeatableRun() } : {}),
+      // Whether a run that started repeatable kept its guarantee to the end, and if not, why.
+      ...(p.repeatableRun?.()
+        ? {
+            repeatable_result: repeatableResult({
+              speedMode,
+              targetSpeed: src.trace.targetSpeedChanges().length
+                ? src.trace.targetSpeedChanges()
+                : [{ frame: 0, fps: startFps }],
+              slow: st?.repeatable ? { ...st.repeatable, drops: st.drops } : null,
+              frameWorker: p.repeatableLost?.() ?? [],
+            }),
+          }
+        : {}),
       // The pool actually started (a run that stayed at Max: started_S 0, started_at_frame null).
       lookback_pool: {
         planned_S: src.lookbackPoolSize(),
@@ -958,7 +1108,11 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
         frames: s.frameCount,
         fps: s.fps,
         files: (perSession[s.index] ?? []).map((f, position) => ({ position, ...f })),
+        timestamp_rows: s.timestampRows ?? null,
+        warnings: s.warnings ?? [],
       })),
+      timestamp_rows: info?.sessions ? null : (info?.timestampCount ?? null),
+      warnings: info?.sessions ? [] : (info?.warnings ?? []),
       mode: extras.mode ?? null,
       session_index: extras.sessionIndex ?? null,
       fps_source: info?.fpsSource ?? null,
@@ -972,6 +1126,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       },
     },
     stages: src.stageRuns(),
+    extractSkipped: extras.extractAfterDiscover === false,
     settle: settle
       ? {
           fed: settle.fed,
@@ -981,6 +1136,8 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
           done: settle.done,
           source: settle.source ?? null,
           ...(settle.workers !== undefined ? { workers: settle.workers } : {}),
+          ...(settle.engine !== undefined ? { engine: settle.engine } : {}),
+          ...(settle.windows ? { windows: settle.windows } : {}),
           ...(settle.visits ? { visits: settle.visits } : {}),
         }
       : null,
@@ -988,7 +1145,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
     targetSpeed: src.trace.targetSpeedChanges(),
     capChanges: src.trace.capChanges(),
     work: {
-      cap: p.csettle() ? p.csettleCeiling() : 0,
+      cap: p.bgSettleOn() ? p.bgSettleCeiling() : 0,
       pool: 1 + (pool?.workers ?? 0),
       visit_workers: src.visitWorkers(),
     },
@@ -1008,6 +1165,8 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       pace_reanchors: n?.paceReanchors ?? null,
       max_fps_median: src.trace.maxFpsMedian(),
       fast_max_fps_median: src.trace.fastMaxFpsMedian(),
+      lookback_drops: st?.drops ?? [],
+      background_settle_stopped: st?.lookback?.csettle?.error ?? null,
     },
     achievedFps: achieved,
     machine: machineContext(),
@@ -1021,7 +1180,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       ...extras.slots,
     },
   });
-  return record;
+  return extras.qcBasis !== undefined ? { ...record, qc_basis: extras.qcBasis } : record;
 }
 
 // ---- Reproducing from a record ----
@@ -1036,10 +1195,10 @@ export interface AppliedSettings {
   discover?: boolean;
   lookback?: boolean;
   /** Background settle on (false: cap Off). */
-  csettle?: boolean;
-  csettleCeiling?: number;
-  csettleYield?: number;
-  csettleNeedFirst?: boolean;
+  bgSettleOn?: boolean;
+  bgSettleCeiling?: number;
+  bgSettleYield?: number;
+  bgSettleNeedFirst?: boolean;
   /** Repeatable runs (`RunCells.repeatable`; recordings only). */
   repeatable?: boolean;
   finalSettleLevel?: FinalSettleLevel;
@@ -1121,22 +1280,22 @@ export function settingsFromRecord(rec: unknown): AppliedSettings | null {
   if (v === 1) {
     // Record version 1: `settle_during_discover` false is the cap Off; true is Background settle
     // (the default), at the recorded ceiling. `settle_governor` is ignored.
-    bool('settle_during_discover', 'csettle');
-    num('settle_ceiling_per_live_frame', 'csettleCeiling');
+    bool('settle_during_discover', 'bgSettleOn');
+    num('settle_ceiling_per_live_frame', 'bgSettleCeiling');
   } else {
-    if (o.background_settle === 'off' || o.settle_cap === 'off') out.csettle = false;
-    else if (o.background_settle === 'auto-below-max') out.csettle = true;
+    if (o.background_settle === 'off' || o.settle_cap === 'off') out.bgSettleOn = false;
+    else if (o.background_settle === 'auto-below-max') out.bgSettleOn = true;
     if (finite(o.settle_cap) && o.settle_cap > 0) {
-      out.csettle ??= true;
-      out.csettleCeiling = o.settle_cap;
+      out.bgSettleOn ??= true;
+      out.bgSettleCeiling = o.settle_cap;
     }
-    bool('need_first', 'csettleNeedFirst');
+    bool('need_first', 'bgSettleNeedFirst');
     bool('repeatable', 'repeatable');
     const pool = o.lookback_pool as Record<string, unknown> | null | undefined;
     if (pool && typeof pool === 'object' && finite(pool.planned_S))
       out.lookbackPoolPlanned = pool.planned_S;
   }
-  num('settle_yield_frames', 'csettleYield');
+  num('settle_yield_frames', 'bgSettleYield');
   // Only a known level is restored (a record from a newer build with another name is left alone).
   if (
     typeof o.final_settle_level === 'string' &&

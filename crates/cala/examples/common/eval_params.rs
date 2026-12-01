@@ -5,28 +5,42 @@
 //! run-control flags (visit schedule, budget, settle model, ...) are not
 //! params and keep `qc_eval`'s own defaults. `tools/cala-eval/presets/qc-eval-legacy.json`
 //! is the engine's own configuration (cluster replay, merge guard and
-//! look-back off, non-rigid motion), the no-flag arm of older results notes.
+//! look-back off, non-rigid motion), the no-flag arm of older results notes
+//! (with `--motion`, it still runs non-rigid).
 //!
 //! Each config flag maps to the params fields in [`PARAM_FLAGS`]; a flag
-//! keeps the meaning it had as a direct engine setting (`--motion` turns
-//! on non-rigid motion correction). A params file is
+//! keeps the meaning it had as a direct engine setting, except `--motion`:
+//! bare, it runs the motion corrector with the params' motion settings
+//! (rigid, as the app) and sets no field; `--motion nonrigid` turns on the
+//! non-rigid refinement and
+//! `--motion rigid` turns it off over a params file. A params file is
 //! a partial params object (any subset of keys, at any depth, with an
 //! optional `params_version`); a key that is not a params field is an
 //! error, since an ignored key in an eval arm is a wrong measurement.
 
-use calab_cala::params::loose::{legacy_seconds, set_diameter_fixed_ring};
+use calab_cala::params::loose::{frames_to_seconds, set_diameter_fixed_ring};
 use calab_cala::params::migrate::migrate;
-use calab_cala::params::{CalaParams, PARAMS_VERSION};
+use calab_cala::params::{preset_optics, preset_psf_sigma_um, CalaParams, PARAMS_VERSION};
 use serde_json::{json, Value};
 
 /// Every config flag and the params fields (JSON pointers) it sets.
 pub const PARAM_FLAGS: &[(&str, &[&str])] = &[
     (
+        "--scope",
+        &[
+            "/optics/sensor_pixel_um",
+            "/optics/magnification",
+            "/optics/binning",
+            "/optics/sensor_width_px",
+            "/scales/psf_sigma_um",
+        ],
+    ),
+    (
         "--cell-diameter",
         &[
             "/scales/cell_diameter_px",
-            "/discover/ring/inner_per_d",
-            "/discover/ring/outer_per_d",
+            "/discover/ring/inner_um",
+            "/discover/ring/outer_um",
             "/discover/margin_px",
         ],
     ),
@@ -44,10 +58,7 @@ pub const PARAM_FLAGS: &[(&str, &[&str])] = &[
     ("--cluster-max", &["/discover/cluster/max"]),
     ("--joint-sign", &["/discover/cluster/sign"]),
     ("--bg", &["/discover/background"]),
-    ("--joint-admit", &["/discover/cluster/admit"]),
-    ("--joint-carry", &["/discover/cluster/carry"]),
     ("--joint-l1", &["/discover/cluster/l1"]),
-    ("--joint-iters", &["/discover/cluster/iters"]),
     ("--joint", &["/discover/cluster/neighbours"]),
     ("--merge-rule", &["/discover/merge/rule"]),
     (
@@ -72,12 +83,28 @@ pub const PARAM_FLAGS: &[(&str, &[&str])] = &[
     ("--motion", &["/motion/nonrigid/enabled"]),
     ("--lookback", &["/lookback/enabled", "/lookback/rate"]),
     ("--lookback-frames", &["/lookback/horizon_s"]),
+    ("--seed-from", &["/seed/from"]),
+    ("--seed-apply", &["/seed/apply"]),
 ];
 
 /// Flags in [`PARAM_FLAGS`] that take no value.
-const SWITCHES: &[&str] = &["--joint-carry", "--joint", "--motion"];
+const SWITCHES: &[&str] = &["--joint", "--seed-apply"];
+
+/// Flags in [`PARAM_FLAGS`] whose value is optional (the next argument,
+/// unless it is a flag); without one the raw value is `""`.
+const OPTIONAL_VALUE: &[&str] = &["--motion"];
 
 /// The value after `flag` in `args`.
+/// The value after `flag` in `args`, `""` when `flag` is last or followed
+/// by another flag.
+fn optional_value_of<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    let i = args.iter().position(|a| a == flag)?;
+    Some(match args.get(i + 1) {
+        Some(v) if !v.starts_with("--") => v,
+        _ => "",
+    })
+}
+
 fn value_of<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     let i = args.iter().position(|a| a == flag)?;
     Some(
@@ -104,6 +131,8 @@ pub fn eval_params(args: &[String], fps: f64) -> CalaParams {
     for (flag, _) in PARAM_FLAGS {
         let raw = if SWITCHES.contains(flag) {
             args.iter().any(|a| a == flag).then_some("")
+        } else if OPTIONAL_VALUE.contains(flag) {
+            optional_value_of(args, flag)
         } else {
             value_of(args, flag)
         };
@@ -216,20 +245,42 @@ fn choice(flag: &str, raw: &str, allowed: &[(&str, &str)]) -> Value {
     json!(to)
 }
 
-/// Apply one config flag. `base` holds the params before the flags (for
-/// the frame rate that frame counts convert at).
+/// Apply one config flag. `base` holds the params before the flags: a
+/// frame count converts at its `time.fps_override`, else at `fps`.
 fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str) {
-    let secs = |frames: Value| json!(legacy_seconds(base, fps, frames.as_f64().unwrap()));
+    let fps = base.time.fps_override.unwrap_or(fps);
+    let secs = |frames: Value| json!(frames_to_seconds(fps, frames.as_f64().unwrap()));
     let rule = &[("legacy", "legacy"), ("split-half", "split_half")];
     match flag {
+        // `--scope ID`: the optics and the point-spread σ of microscope
+        // preset ID (`crates/cala/presets/ID.json`), so the footprint is
+        // sized from the cell body in µm; without it (and without optics in
+        // `--params`) a Miniscope V4 at full frame is assumed.
+        "--scope" => {
+            let o = preset_optics(raw).unwrap_or_else(|| {
+                panic!("--scope {raw}: no such microscope preset (crates/cala/presets/)")
+            });
+            let o = serde_json::to_value(o).unwrap();
+            for k in [
+                "sensor_pixel_um",
+                "magnification",
+                "binning",
+                "sensor_width_px",
+            ] {
+                set(v, &format!("/optics/{k}"), o[k].clone());
+            }
+            set(v, "/scales/psf_sigma_um", json!(preset_psf_sigma_um(raw)));
+        }
         "--cell-diameter" => {
             let d = f32_value(flag, raw).as_f64().unwrap();
             let mut p: CalaParams = serde_json::from_value(v.clone()).unwrap();
-            set_diameter_fixed_ring(&mut p, d);
+            // The frame is not known here: the pixel scale takes the
+            // binning from the params, else 1 (full-frame recordings).
+            set_diameter_fixed_ring(&mut p, d, [0, 0]);
             for ptr in [
                 "/scales/cell_diameter_px",
-                "/discover/ring/inner_per_d",
-                "/discover/ring/outer_per_d",
+                "/discover/ring/inner_um",
+                "/discover/ring/outer_um",
                 "/discover/margin_px",
             ] {
                 let x = serde_json::to_value(&p)
@@ -263,21 +314,20 @@ fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str)
         "--joint-sign" => set(
             v,
             "/discover/cluster/sign",
-            choice(flag, raw, &[("off", "off"), ("own", "own"), ("all", "all")]),
+            choice(flag, raw, &[("off", "off"), ("all", "all")]),
         ),
         "--bg" => set(
             v,
             "/discover/background",
             choice(flag, raw, &[("none", "none"), ("ring", "ring")]),
         ),
-        "--joint-admit" => set(
+        "--seed-from" => set(
             v,
-            "/discover/cluster/admit",
-            choice(flag, raw, &[("cluster", "cluster"), ("member", "member")]),
+            "/seed/from",
+            json!({ "run": null, "stream": null, "file": raw }),
         ),
-        "--joint-carry" => set(v, "/discover/cluster/carry", json!(true)),
+        "--seed-apply" => set(v, "/seed/apply", json!(true)),
         "--joint-l1" => set(v, "/discover/cluster/l1", f32_value(flag, raw)),
-        "--joint-iters" => set(v, "/discover/cluster/iters", int_value(flag, raw)),
         "--joint" => set(v, "/discover/cluster/neighbours", json!(true)),
         "--merge-rule" => set(v, "/discover/merge/rule", choice(flag, raw, rule)),
         "--merge-guard-max-ovl" => {
@@ -320,7 +370,14 @@ fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str)
         "--ff-offset-half-life" => set(v, "/flat_field/offset_half_life_s", f32_value(flag, raw)),
         "--ff-first" => set(v, "/flat_field/first_map_s", f32_value(flag, raw)),
         "--ff-refine" => set(v, "/flat_field/refine_every_s", f32_value(flag, raw)),
-        "--motion" => set(v, "/motion/nonrigid/enabled", json!(true)),
+        // Bare: the corrector runs with the params' motion settings (the
+        // app's: rigid), so qc_eval and the app share one source of truth.
+        "--motion" => match raw {
+            "" => {}
+            "rigid" => set(v, "/motion/nonrigid/enabled", json!(false)),
+            "nonrigid" => set(v, "/motion/nonrigid/enabled", json!(true)),
+            _ => panic!("--motion {raw}: rigid | nonrigid (or no value)"),
+        },
         "--lookback" => {
             let r = f64_value(flag, raw);
             let on = r.as_f64().unwrap() > 0.0;
@@ -347,14 +404,15 @@ mod tests {
         match flag {
             "--refine-gate" | "--merge-rule" => "legacy",
             "--joint-update" => "refine",
-            "--joint-sign" => "own",
+            "--joint-sign" => "off",
             "--bg" => "none",
-            "--joint-admit" => "member",
             "--warm-start" => "off",
-            "--cluster-max" | "--joint-iters" => "3",
+            "--cluster-max" => "3",
             "--merge-guard-max-ovl" | "--merge-refit-max-ovl" | "--cluster-rho-min" => "0.3",
             "--support-alpha" => "0.1",
             "--lookback" => "1.5",
+            "--motion" => "nonrigid",
+            "--scope" => "miniscope-v4",
             _ => "48",
         }
     }
@@ -397,15 +455,17 @@ mod tests {
         }
     }
 
-    /// Frame-counted flags come back as the same frame counts.
+    /// Frame-counted flags come back as the same frame counts (counts whose
+    /// durations are in the fields' ranges: 30 frames is the shortest
+    /// statistics half-life, 1 s).
     #[test]
     fn frame_counts_round_trip() {
         use calab_cala::params::resolve::{resolve, Context};
         let ctx = Context {
-            fps: 30.0,
+            fps: Some(30.0),
             frame: [64, 64],
         };
-        for n in [1u64, 3, 400, 2400, 2999, 3000, 4800, 6000, 9601, 123_457] {
+        for n in [30u64, 31, 400, 2400, 2999, 3000, 4800, 6000, 9601, 123_457] {
             let p = eval_params(
                 &args(&format!(
                     "q --stats-half-life {n} --readd-window {n} --churn-frames {n} --lookback-frames {n}"
@@ -464,6 +524,30 @@ mod tests {
         });
         assert!(r.is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Bare `--motion` keeps the params' motion settings (the app's rigid
+    /// registration); `nonrigid` / `rigid` set the refinement explicitly.
+    #[test]
+    fn motion_is_rigid_unless_asked() {
+        let rigid = |line: &str| !eval_params(&args(line), 20.0).motion.nonrigid.enabled;
+        assert!(rigid("q --motion"));
+        assert!(rigid("q --motion --frames 100"));
+        assert!(rigid("q --motion rigid"));
+        assert!(!rigid("q --motion nonrigid"));
+        assert!(!rigid("q --motion nonrigid --frames 100"));
+        assert_eq!(
+            serde_json::to_value(eval_params(&args("q --motion"), 20.0)).unwrap(),
+            serde_json::to_value(CalaParams::default()).unwrap()
+        );
+        let f = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tools/cala-eval/presets/qc-eval-legacy.json"
+        );
+        assert!(!rigid(&format!("q --params {f} --motion")));
+        assert!(rigid(&format!("q --params {f} --motion rigid")));
+        let r = std::panic::catch_unwind(|| eval_params(&args("q --motion patch"), 20.0));
+        assert!(r.is_err());
     }
 
     /// The legacy preset is a valid params file.

@@ -9,6 +9,8 @@
  * is dropped: a window with a missing frame could not be replayed.
  */
 
+import type { BusySnapshot } from '../lib/side-busy.ts';
+
 /** How a frame is cut into tiles (`Tiling` in crates/cala): side by side, or on two grids offset by half a tile. */
 export type CompressTiling = 'plain' | 'offset';
 /**
@@ -185,6 +187,11 @@ export interface CompressStatus {
   waits?: number;
   /** `?debug&gpucheck=N`: the GPU's factors against the CPU's (absent: no check, or none done yet). */
   check?: GpuCheck;
+  /**
+   * Compute time of the compress workers in use (the compress worker, then its helpers),
+   * cumulative since the run began (`SideBusyMeter`); absent from older builds.
+   */
+  busy?: BusySnapshot;
 }
 
 /** Compress worker -> main thread. */

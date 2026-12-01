@@ -88,6 +88,7 @@ import {
   type WindowStatsLike,
 } from './gpu-compress.ts';
 import type { StoreFile, WindowStore } from './window-store.ts';
+import type { BusySnapshot } from './side-busy.ts';
 import { errMsg } from './errors.ts';
 
 /** `quantizeTiles` of the WASM module: `count` frames into `out`, in tile order. */
@@ -134,6 +135,8 @@ export type { FactorWindowLike } from './factor-frames.ts';
 
 /** Frames rebuilt and solved per step of the back-fill. */
 const BACKFILL_BATCH = 16;
+/** A status at most this often while the pool works, ms: the worker squares' busy time stays current. */
+export const BUSY_POST_MS = 1000;
 
 /** The most bytes of window files that may wait for compression. */
 export const BACKLOG_MAX_BYTES = 8 * 2 ** 30;
@@ -154,6 +157,16 @@ export const STOPPED_TEXT =
 export function backlogText(cap: number): string {
   return `The windows waiting for compression would need more than ${(cap / 2 ** 30).toFixed(1)} GB of disk.`;
 }
+
+/**
+ * A reset waits this long for the background loop to stop, ms. Every await of a loop is a yield,
+ * a pool wait that the reset ends or a file call, so a loop still running then waits on a file
+ * call that never settles (OPFS): it is abandoned, and the next run has no factors.
+ */
+export const LOOP_STOP_MS = 10_000;
+
+/** Why a run has no factors after a reset abandoned the previous run's loop. */
+export const LOOP_STUCK_TEXT = `No factors: the previous run's compressor did not stop within ${LOOP_STOP_MS / 1000} s.`;
 
 /** A GPU run gives its factors up when Discover waited more than this share of its time for the GPU. */
 export const GPU_WAIT_SHARE_MAX = 0.1;
@@ -331,6 +344,10 @@ export class CompressRunner {
   private meanRank = 0;
   private msPerFrame = 0;
   private fps = 0;
+  /** The compress worker's compute outside its own tiles (quantising, GPU uploads, back-fill), ms. */
+  private ownMs = 0;
+  /** When the last status went out (`postBusy` throttles on it), ms. */
+  private postedAt = -Infinity;
   private widths: { discover: number; after: number; extract?: number } = { discover: 1, after: 1 };
   /** The cap on waiting window files, asked for once per run; past it the run's factors are given up. */
   private cap = BACKLOG_MAX_BYTES;
@@ -370,6 +387,8 @@ export class CompressRunner {
   /** When the wait running began (`waiting`; null: none), and the run's first chunk arrived (null: none yet). */
   private waitFrom: number | null = null;
   private firstChunkAt: number | null = null;
+  /** A reset abandoned a loop that did not stop (`LOOP_STOP_MS`); the next run gets no factors. */
+  private abandoned = false;
 
   constructor(private readonly deps: CompressRunnerDeps) {
     this.yieldNow = deps.yieldNow ?? macrotask;
@@ -382,6 +401,8 @@ export class CompressRunner {
   async handle(msg: FastToCompress): Promise<void> {
     if (msg.type === 'init') {
       await this.clear();
+      const stuck = this.abandoned;
+      this.abandoned = false;
       // The layout first: a refused one must not leave a half-initialised session.
       const tiles = tilesOf(this.deps.layout(msg.width, msg.height, msg.tile, msg.tiling));
       this.tiles = tiles;
@@ -402,8 +423,23 @@ export class CompressRunner {
         session: msg.session,
         width: msg.width,
         height: msg.height,
+        params: msg.params,
       });
+      if (stuck) {
+        // A GPU run's feed waits for room that will not come.
+        if (msg.gpu) this.roomOff();
+        this.gaveUp = true;
+        this.stopText = LOOP_STUCK_TEXT;
+        this.deps.toMain.postMessage({
+          type: 'error',
+          session: msg.session,
+          message: LOOP_STUCK_TEXT,
+        });
+        return;
+      }
       if (msg.gpu) await this.openGpuRun(msg);
+      // The pool is part of the run from its start: idle squares until its first window.
+      if (msg.session === this.session) this.post();
       return;
     }
     if (msg.session !== this.session || !this.init) return;
@@ -451,7 +487,10 @@ export class CompressRunner {
       const data = this.scratch.subarray(0, values);
       const t0 = this.now();
       this.deps.quantize(msg.data, msg.count, width, height, tile, tiling, quant, data);
-      w.quantMs += this.now() - t0;
+      const quantMs = this.now() - t0;
+      w.quantMs += quantMs;
+      this.ownMs += quantMs;
+      this.postBusy();
       w.file.write(data, w.bytes);
       w.bytes += data.byteLength;
       w.frames += msg.count;
@@ -610,9 +649,11 @@ export class CompressRunner {
   private launch(task: Promise<void>): void {
     const session = this.session;
     let failed = false;
-    this.loop = task
+    // A loop a reset abandoned (`clear`) reports nothing and leaves `this.loop` to the next one.
+    const loop: Promise<void> = task
       .catch((err: unknown) => {
         failed = true;
+        if (this.loop !== loop) return;
         this.deps.toMain.postMessage({
           type: 'error',
           session,
@@ -620,6 +661,7 @@ export class CompressRunner {
         });
       })
       .finally(() => {
+        if (this.loop !== loop) return;
         this.loop = null;
         // A window closed, or a back-fill was asked for, while the loop was busy.
         if (failed) return;
@@ -629,6 +671,7 @@ export class CompressRunner {
           this.maybeExtract();
         }
       });
+    this.loop = loop;
   }
 
   private async runBackfill(
@@ -660,8 +703,11 @@ export class CompressRunner {
           for (let t = 0; t < window.frames; t += BACKFILL_BATCH) {
             const n = Math.min(BACKFILL_BATCH, window.frames - t);
             const view = buf.subarray(0, n * px);
+            const b0 = this.now();
             window.reconstruct(t, n, view);
             traces.set(engine.processFrames(view, n), t * ids.length);
+            this.ownMs += this.now() - b0;
+            this.postBusy();
             await this.yieldNow();
             if (epoch !== this.epoch) return;
           }
@@ -930,6 +976,7 @@ export class CompressRunner {
           }
         },
         write: (tj, r) => {
+          this.postBusy();
           this.tileRanks[tj.tile] = r.rank;
           ms += r.ms;
           rank += r.rank;
@@ -1083,7 +1130,9 @@ export class CompressRunner {
     if (this.gwin.frames > 0 && msg.start !== next) this.closeGpuWindow();
     if (this.gwin.frames === 0) this.gwin.start = msg.start;
     const quantize = this.deps.quantizeFrames ?? wasmQuantizeFrames;
+    const c0 = this.now();
     const q = quantize(msg.data.subarray(0, msg.count * hw), init.quant);
+    this.ownMs += this.now() - c0;
     for (let done = 0; done < msg.count;) {
       const n = Math.min(msg.count - done, g.window - this.gwin.frames);
       const start = msg.start + done;
@@ -1094,9 +1143,12 @@ export class CompressRunner {
         return;
       }
       const frames = q.subarray(done * hw, (done + n) * hw);
+      const u0 = this.now();
       g.upload(frames, start, n);
       this.keepForCheck(frames);
       (this.gwin.stats ??= this.takeStats()).push(frames);
+      this.ownMs += this.now() - u0;
+      this.postBusy();
       this.gwin.frames += n;
       done += n;
       if (this.gwin.frames === g.window) this.closeGpuWindow();
@@ -1196,7 +1248,10 @@ export class CompressRunner {
         prevRanks: (i) => prev[i],
         // Each batch of tiles tells a waiting feed the GPU is at work (a slow window is no stall).
         progress: () => {
-          if (epoch === this.epoch) this.postRoom();
+          if (epoch === this.epoch) {
+            this.postRoom();
+            this.postBusy();
+          }
         },
       });
     } catch (err) {
@@ -1373,7 +1428,15 @@ export class CompressRunner {
   private async gpuFail(text: string, epoch = this.epoch): Promise<void> {
     if (epoch !== this.epoch || this.gaveUp || !this.gpu) return;
     const session = this.session;
-    await this.clear();
+    // Runs outside `handle`'s queue: a reset during the clear owns the state that follows it.
+    const clearing = this.clear();
+    const cleared = this.epoch;
+    try {
+      await clearing;
+    } catch (err) {
+      console.warn('compress: removing the run files failed', err);
+    }
+    if (cleared !== this.epoch) return;
     this.gaveUp = true;
     this.stopText = text;
     this.deps.toMain.postMessage({ type: 'error', session, message: text });
@@ -1425,8 +1488,23 @@ export class CompressRunner {
       backend: this.gwindow > 0 ? 'gpu' : 'cpu',
       ...(this.init?.gpu ? { waitS: this.waitMs / 1000, waits: this.waits } : {}),
       ...(this.gcheck ? { check: { ...this.gcheck } } : {}),
+      ...this.busyField(),
     };
+    this.postedAt = this.now();
     this.deps.toMain.postMessage({ type: 'status', session: this.session, status });
+  }
+
+  /** The pool's busy time with the compress worker's own compute added to its slot. */
+  private busyField(): { busy?: BusySnapshot } {
+    const pool = this.pool.busy?.();
+    if (!pool || pool.ms.length === 0) return {};
+    return { busy: { ms: [pool.ms[0] + this.ownMs, ...pool.ms.slice(1)], open: pool.open } };
+  }
+
+  /** A status while the pool works, at most once per `BUSY_POST_MS` (the worker squares' busy time). */
+  private postBusy(): void {
+    if (this.session < 0 || this.now() - this.postedAt < BUSY_POST_MS) return;
+    this.post();
   }
 
   /** Frames compressed since the recording ended over the wall time since (null: none yet). */
@@ -1435,7 +1513,10 @@ export class CompressRunner {
     return ((this.frames - this.framesAtEnd) * 1000) / Math.max(1e-6, this.now() - this.endAt);
   }
 
-  /** Stop the loop, drop every file and counter. */
+  /**
+   * Stop the loop, drop every file and counter. A loop that does not stop within `LOOP_STOP_MS`
+   * is abandoned (`abandoned`); it writes nothing more, as every loop re-checks the epoch.
+   */
   private async clear(): Promise<void> {
     this.epoch++;
     this.dropGpu();
@@ -1446,8 +1527,9 @@ export class CompressRunner {
     this.pending = [];
     this.wanted = null;
     this.job = null;
-    await this.idle();
-    this.compressor?.free();
+    const stopped = await this.stopLoop();
+    // An abandoned loop may still hold the compressor: it is dropped, not freed.
+    if (stopped) this.compressor?.free();
     this.compressor = null;
     this.done = [];
     this.library = null;
@@ -1459,6 +1541,7 @@ export class CompressRunner {
     this.meanRank = 0;
     this.msPerFrame = 0;
     this.fps = 0;
+    this.ownMs = 0;
     this.cap = BACKLOG_MAX_BYTES;
     this.asked = false;
     this.gaveUp = false;
@@ -1473,5 +1556,21 @@ export class CompressRunner {
     this.gchecks = [];
     this.gcheck = null;
     await this.deps.store.clear();
+  }
+
+  /** Wait up to `LOOP_STOP_MS` for the loop to end; false: it is abandoned (`this.loop` is null). */
+  private async stopLoop(): Promise<boolean> {
+    if (!this.loop) return true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), LOOP_STOP_MS);
+    });
+    const stopped = await Promise.race([this.idle().then(() => true as const), late]);
+    clearTimeout(timer);
+    if (!stopped) {
+      this.loop = null;
+      this.abandoned = true;
+    }
+    return stopped;
   }
 }

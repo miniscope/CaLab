@@ -4,7 +4,7 @@ import { Icon, MeterRow, SegmentedBar, SegmentedControl } from '@calab/ui';
 import { placeAxisLabels } from '@calab/ui/chart';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import type { CellStore } from '../lib/cell-store.ts';
-import { curveWords, CURVE_PRESETS, planLine, presetCurve } from '../lib/speed-schedule.ts';
+import { curveWords, CURVE_PRESETS, planLine } from '../lib/speed-schedule.ts';
 import { AUTO_BUDGETS, budgetLabel } from '../lib/speed-auto.ts';
 import { RAIL_VISIT_RANGE, VISIT_BAND } from '../lib/rail-view.ts';
 import { createSampled } from '../lib/sampled.ts';
@@ -69,12 +69,13 @@ const MODE_TITLES: Record<SpeedMode, string> = {
 };
 
 /**
- * The Speed block of the Compute block (and the pre-run sheet). Max and Fixed: a fixed log track
+ * The Speed block of the Compute block (and the setup page). Max and Fixed: a fixed log track
  * from 10 to 500 fps with a separate Max stop (the thumb sits on it at Max), the floor and max
  * marks with collision-free labels, and the speed achieved. Curve: a preset (a step schedule of
  * the target over the recording, `lib/speed-schedule.ts`) and its plan drawn in place of the
  * track. Auto: a time budget (`lib/speed-auto.ts`), drawn as a bar before the run and as the
- * budget used during it. While Discover runs, a Refinement gauge on the rail's range and band.
+ * budget used during it. On the setup page, while Discover runs, a Visit rate gauge on the rail's
+ * range and band; on both pages, the one sentence saying when the visit rate holds the speed down.
  * Live marks are sampled at most twice a second. Every change goes through the store
  * (`setPaceFps` logs the run-record event; the cap goes to the worker); the Background settle
  * cap is under Advanced.
@@ -86,18 +87,25 @@ export function SpeedControl(props: {
   live?: boolean;
   /** Frame rate of the recording or stream, Hz (0 when unknown). */
   fps: number;
+  /**
+   * On the setup page, before the recording is open: look-back's availability is not known yet,
+   * so the control is not pinned at Max (the run's start pins it if look-back cannot run).
+   */
+  setup?: boolean;
 }): JSX.Element {
   const s = () => props.pipeline;
   // What the user set in this block, as saved. Not read back from the store: a URL override
-  // (`?debug&pacefps`, `?csrate`) must never leak into the saved settings.
+  // (`?debug&pacefps`, `?csrate`) or a loaded config must never leak into the saved settings.
   let saved: SpeedSettings = loadSpeedSettings();
   const save = (patch: Partial<SpeedSettings>) => {
     saved = { ...saved, ...patch };
     saveSpeedSettings(saved);
   };
-  const [fixedFps, setFixedFps] = createSignal(saved.fixedFps);
-  const [preset, setPreset] = createSignal<CurvePresetId>(saved.preset);
-  const [budget, setBudget] = createSignal<number>(saved.autoBudget);
+  // The value each mode reads lives in the store (`speedChoice`), so a config file's Speed block
+  // and this control show one value.
+  const fixedFps = () => s().speedChoice().fixedFps;
+  const preset = (): CurvePresetId => s().speedChoice().preset;
+  const budget = (): number => s().speedChoice().autoBudget;
   /** The thumb while a change is in progress (not yet committed). */
   const [draft, setDraft] = createSignal<number | null>(null);
   let dragging = false;
@@ -105,7 +113,7 @@ export function SpeedControl(props: {
   onCleanup(() => clearTimeout(timer));
 
   /** Why a target cannot be chosen (no look-back workers); null when it can. Streams have their own state. */
-  const pinned = () => (props.live ? null : s().lookbackBlocked());
+  const pinned = () => (props.live || props.setup ? null : s().lookbackBlocked());
 
   // A pinned control stays at Max whatever was saved; when the pin lifts the saved speed returns.
   // Neither is a user change (their own sources), and neither is saved. A target that came from
@@ -175,7 +183,7 @@ export function SpeedControl(props: {
   /** Discover has read its last frame: the block shows the setting for the next run, not a pre-run promise. */
   const done = () => s().status() === 'done';
   const lookbackOn = () => s().lookback() && s().lookbackBlocked() === null;
-  const cap = () => (s().csettle() ? s().csettleCeiling() : 0);
+  const cap = () => (s().bgSettleOn() ? s().bgSettleCeiling() : 0);
   /** Frames in the recording (0 when unknown or a stream). */
   const total = () => {
     const n = s().plan()?.frameCount ?? 0;
@@ -194,27 +202,20 @@ export function SpeedControl(props: {
 
   function commit(fps: number): void {
     const f = snapFps(fps, marks());
-    setFixedFps(f);
     s().setPaceFps(f, 'setting');
     save({ mode: 'fixed', fixedFps: f });
   }
   function setMode(m: SpeedMode): void {
-    if (m === 'curve') {
-      s().setSpeedCurve(presetCurve(preset()), { preset: preset() });
-      // Before the run the target stays where it was; the curve sets it when Discover starts.
-    } else if (m === 'auto') s().setAutoBudget(budget());
-    else if (m === 'max') s().setPaceFps(0, 'setting');
-    else s().setPaceFps(fixedFps(), 'setting');
+    // Curve: before the run the target stays where it was; the curve sets it when Discover starts.
+    s().setSpeedParam('mode', m, 'setting');
     save({ mode: m, fixedFps: fixedFps(), preset: preset(), autoBudget: budget() });
   }
   function choosePreset(id: CurvePresetId): void {
-    setPreset(id);
-    if (mode() === 'curve') s().setSpeedCurve(presetCurve(id), { preset: id });
+    s().setSpeedParam('curve', id, 'setting');
     save({ preset: id });
   }
   function chooseBudget(share: number): void {
-    setBudget(share);
-    if (mode() === 'auto') s().setAutoBudget(share);
+    s().setSpeedParam('auto_budget', share, 'setting');
     save({ autoBudget: share });
   }
   function commitDraft(): void {
@@ -251,10 +252,10 @@ export function SpeedControl(props: {
     holdDraft(next);
   }
   function setCap(v: number): void {
-    if (v === 0) s().setCsettle(false);
+    if (v === 0) s().setBgSettleOn(false);
     else {
-      s().setCsettleCeiling(v);
-      s().setCsettle(true);
+      s().setBgSettleCeiling(v);
+      s().setBgSettleOn(true);
     }
     save({ cap: v });
   }
@@ -427,7 +428,9 @@ export function SpeedControl(props: {
       aria-label="Speed"
     >
       <div class="cala-speed__head">
-        <h3 class="cala-speed__title">Speed</h3>
+        <h3 classList={{ 'cala-speed__title': props.setup, 'cala-run__heading': !props.setup }}>
+          Speed
+        </h3>
         <Show
           when={!props.live}
           fallback={<span class="cala-muted cala-speed__tag">Live stream</span>}
@@ -743,29 +746,31 @@ export function SpeedControl(props: {
         </div>
       </Show>
 
-      {/* Refinement visits per Discover frame, on the rail's range and band. */}
-      <Show when={!props.live && live().visits.on}>
+      {/* Discover visit rate: the gauge on the setup page only; the held sentence on both. */}
+      <Show when={!props.live && live().visits.on && (props.setup || live().visits.hold)}>
         <div class="cala-speed__refine" title={live().visits.text ?? undefined}>
-          <MeterRow
-            label="Refinement"
-            value={live().visits.achieved}
-            min={RAIL_VISIT_RANGE.min}
-            max={RAIL_VISIT_RANGE.max}
-            target={live().visits.target ?? undefined}
-            band={
-              live().visits.target !== null
-                ? [live().visits.target! * VISIT_BAND[0], live().visits.target! * VISIT_BAND[1]]
-                : undefined
-            }
-            tone={live().visits.hold ? 'warning' : 'discover'}
-            size="sm"
-            display={
-              live().visits.achieved !== null ? live().visits.achieved!.toFixed(2) : undefined
-            }
-            unit="/frame"
-            format={(v) => `${v.toFixed(2)} visits per frame`}
-            testid="speed-visit-rate"
-          />
+          <Show when={props.setup}>
+            <MeterRow
+              label="Visit rate"
+              value={live().visits.achieved}
+              min={RAIL_VISIT_RANGE.min}
+              max={RAIL_VISIT_RANGE.max}
+              target={live().visits.target ?? undefined}
+              band={
+                live().visits.target !== null
+                  ? [live().visits.target! * VISIT_BAND[0], live().visits.target! * VISIT_BAND[1]]
+                  : undefined
+              }
+              tone={live().visits.hold ? 'warning' : 'discover'}
+              size="sm"
+              display={
+                live().visits.achieved !== null ? live().visits.achieved!.toFixed(2) : undefined
+              }
+              unit="/frame"
+              format={(v) => `${v.toFixed(2)} visits per frame`}
+              testid="speed-visit-rate"
+            />
+          </Show>
           <Show when={live().visits.hold}>
             {(why) => (
               <p class="cala-speed__hold" data-testid="speed-visit-hold" title={why()}>
@@ -819,7 +824,7 @@ export function SpeedControl(props: {
             data-testid="speed-visit-live"
             title={`On a recording, Discover keeps cell refinement at its target (${VISIT_RATE.target} visits per frame while new cells turn up, lower once they stop) and slows down when the workers fall behind. A live stream cannot slow down, so it keeps only the cap of 4/3 of the target: on a slow machine it may refine less than a recording would.`}
           >
-            Refinement capped at{' '}
+            Visit rate capped at{' '}
             {fmtVisitRate((visitTarget() * VISIT_RATE.cap) / VISIT_RATE.target)} visits/frame (no
             floor on a live stream
             {s().visitSchedule() === 'auto' ? '; Auto: follows the new cells' : ''}).

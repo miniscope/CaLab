@@ -26,6 +26,7 @@ import { SelectedCellPanel } from './CellsPanel.tsx';
 import { BoundaryBadge } from './BoundaryBadge.tsx';
 import { SidePanel } from './SidePanel.tsx';
 import { errMsg } from '../lib/errors.ts';
+import { scaleOfCellDiameter, type BarScale } from '../lib/scale-bar.ts';
 
 /** Where the result came from (the project index), for the readout. */
 export interface ResultOrigin {
@@ -47,6 +48,12 @@ export const PART_LABEL: Record<ResultPart, string> = {
 };
 
 const NOT_IN_EXPORT = 'Not in this export';
+
+/** The pixel scale the run used (`meta_json.run.params.cell_diameter`), null when absent. */
+function savedScale(meta: Record<string, unknown>): BarScale | null {
+  const run = meta.run as { params?: { cell_diameter?: unknown } } | undefined;
+  return scaleOfCellDiameter(run?.params?.cell_diameter);
+}
 
 /** The FOV source of a result: its mean and max images, each with its stored fixed range. */
 export function resultFovSource(r: LoadedResult): FovSource {
@@ -73,12 +80,19 @@ export function resultFovSource(r: LoadedResult): FovSource {
     initial: views.at(-1)?.value ?? 'none',
     image: (v) => r.images.find((im) => im.key === v) ?? null,
     frame: () => null,
+    pixelScale: () => savedScale(r.meta),
     fixedRange: (v) => r.images.find((im) => im.key === v)?.range ?? null,
     emptyText: () =>
       r.images.length === 0
         ? `${NOT_IN_EXPORT}: the field-of-view images came with export format 5 (this file is format ${r.formatVersion}). The cells are drawn without an image.`
         : null,
   };
+}
+
+/** The export's `meta_json.notes` (e.g. a Discover-only run's), as lines. */
+export function resultNotes(meta: Record<string, unknown>): string[] {
+  const n = meta.notes;
+  return Array.isArray(n) ? n.filter((x): x is string => typeof x === 'string') : [];
 }
 
 /** A stage run as one line: `Refine 2: done, 2,000 frames, 41 cells`. */
@@ -221,7 +235,8 @@ export function ResultView(props: { result: LoadedResult; origin: ResultOrigin }
   const runHistory = createRunHistory();
   const ui = createHistoryUi(runHistory);
   const cells = createCellStore(undefined, undefined, runHistory);
-  const fps = result.fps > 0 ? result.fps : 20;
+  // An export without a frame rate shows frames: its times stay NaN (unknown).
+  const fps = result.fps > 0 ? result.fps : Number.NaN;
   cells.loadResult({
     library: result.library,
     firstSeen: result.firstSeen,
@@ -280,7 +295,14 @@ export function ResultView(props: { result: LoadedResult; origin: ResultOrigin }
   const expanded = () => ui.expanded() && !layout().narrow;
   const qcState = createQcTableState();
   const fov = () => (
-    <FovPanel source={source} cells={cells} width={result.width} height={result.height} fps={fps} />
+    <FovPanel
+      source={source}
+      cells={cells}
+      width={result.width}
+      height={result.height}
+      fps={fps}
+      onsets={false}
+    />
   );
   const missing = () => [...result.missing].map((p) => PART_LABEL[p]);
   const loading = () => loaded() < result.frames && !loadError();
@@ -292,6 +314,13 @@ export function ResultView(props: { result: LoadedResult; origin: ResultOrigin }
         Read-only: this is the result as it was saved. Start a new run from the project to Discover,
         Extract again.
       </p>
+      <For each={resultNotes(result.meta)}>
+        {(n) => (
+          <p class="cala-muted" data-testid="result-note">
+            {n}
+          </p>
+        )}
+      </For>
       <Show when={result.boundary}>
         {(f) => (
           <p class="cala-result__boundary" data-testid="result-boundary">

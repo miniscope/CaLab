@@ -2,22 +2,24 @@
  * A look-back run's figures for the Run tab, as data: the components draw them as meter rows
  * (`Steps.tsx`). Pure, so the figures are tested without a DOM.
  */
-import type { CsettleStatus, LookbackStatus, SettleStatus } from '../workers/lookback-types.ts';
+import type { BgSettleStatus, LookbackStatus, SettleStatus } from '../workers/lookback-types.ts';
 import { SETTLE } from './settle.ts';
 
 /** Frames the settle during Discover has re-read (fitted, held out or dropped: every frame that came back). */
-export function csettleReread(cs: CsettleStatus): number {
+export function bgSettleReread(cs: BgSettleStatus): number {
   return cs.fit + cs.heldOut + cs.dropped;
 }
 
 /** Background settle (settle during Discover). */
-export interface CsettleFacts {
+export interface BgSettleFacts {
   /** Saved frames re-read so far. */
   reread: number;
   /** Re-read frames per live frame so far (null before the first live frame). */
   perLive: number | null;
   /** The ceiling on `perLive` in force (re-read frames per live frame). */
   ceiling: number;
+  /** The cause the settle stopped with (a worker lost or off for the rest of Discover; null: none). */
+  stopped: string | null;
 }
 
 /** Where the Final settle reads its frames: the factors, or the file (and why). Null: the recording, as usual. */
@@ -34,10 +36,16 @@ export interface SettleFacts {
   /** Waiting for the last factor window before it can start. */
   waiting: boolean;
   /**
-   * Visits per settle frame: the rate in force while it runs, the visits made per frame once
-   * done (null without a rate, or before a frame once done).
+   * The frame engine's visits per settle frame: the rate in force while it runs, the visits made
+   * per frame once done (null without a rate, under the window engine, or before a frame once done).
    */
   visitsPerFrame: number | null;
+  /**
+   * The window engine's refining visits per tile per window (null under the frame engine): `set`
+   * is `settle.on_factors.window_refines`, `made` the share of the windows' sweeps made times
+   * `set` (null before the first window, and without visit workers, which make no sweep).
+   */
+  refinesPerWindow: { set: number; made: number | null } | null;
   /** Cells still moving more than `SETTLE.movingK` times their noise at the last checkpoint (null before one). */
   moving: { above: number; cells: number } | null;
   /** Stopped by the user before its plan. */
@@ -56,7 +64,7 @@ export interface LookbackFacts {
   /** Cells still waiting for look-back data. */
   inNeed: number;
   /** Null when Background settle is off. */
-  csettle: CsettleFacts | null;
+  csettle: BgSettleFacts | null;
   /** Null before the Final settle reports, and when it was skipped. */
   settle: SettleFacts | null;
   /** Why the Final settle was skipped (`phase` 'skipped'). */
@@ -65,12 +73,13 @@ export interface LookbackFacts {
   error: string | null;
 }
 
-function csettleFacts(cs: CsettleStatus | undefined): CsettleFacts | null {
+function bgSettleFacts(cs: BgSettleStatus | undefined): BgSettleFacts | null {
   if (!cs) return null;
   return {
-    reread: csettleReread(cs),
-    perLive: cs.live > 0 ? csettleReread(cs) / cs.live : null,
+    reread: bgSettleReread(cs),
+    perLive: cs.live > 0 ? bgSettleReread(cs) / cs.live : null,
     ceiling: cs.rate,
+    stopped: cs.error ?? null,
   };
 }
 
@@ -78,6 +87,13 @@ function settleFacts(st: SettleStatus, done: boolean): SettleFacts {
   const v = st.visits;
   const visitsPerFrame =
     !v || !(v.rate > 0) ? null : !done ? v.rate : st.fed > 0 ? v.handed / st.fed : null;
+  const w = st.windows;
+  const refinesPerWindow = w
+    ? {
+        set: w.refines,
+        made: w.sweepsPlanned > 0 ? (w.refines * w.sweeps) / w.sweepsPlanned : null,
+      }
+    : null;
   const source: SettleSource =
     st.source === 'factors'
       ? { kind: 'factors' }
@@ -91,6 +107,7 @@ function settleFacts(st: SettleStatus, done: boolean): SettleFacts {
     source,
     waiting: st.waiting === true,
     visitsPerFrame,
+    refinesPerWindow,
     moving: st.moving && st.moving.cells > 0 ? { ...st.moving } : null,
     stopped: st.stopped,
   };
@@ -111,11 +128,16 @@ export function lookbackFacts(lb: LookbackStatus, final: boolean): LookbackFacts
     reread: lb.pushed,
     births: lb.births,
     inNeed: lb.inNeed,
-    csettle: csettleFacts(lb.csettle),
+    csettle: bgSettleFacts(lb.csettle),
     settle: st && phase !== 'skipped' ? settleFacts(st, phase === 'done') : null,
     skipped: phase === 'skipped' ? (st?.error ?? null) : null,
     error: lb.error ?? null,
   };
+}
+
+/** Whether any cell had a noise estimate to judge movement against; 0 cells is "not measured". */
+export function movingMeasured(m: { cells: number } | null | undefined): boolean {
+  return !!m && m.cells > 0;
 }
 
 /** More than `SETTLE.movingShare` of the cells still move: not settled yet. */
@@ -125,7 +147,7 @@ export function notSettled(m: { above: number; cells: number }): boolean {
 
 /**
  * The one short note beside the Final settle's figures: where it reads and why, a wait, a stop
- * or an error ('' when there is nothing to say).
+ * or an error, Background settle's included ('' when there is nothing to say).
  */
 export function settleNote(f: LookbackFacts): string {
   const parts: string[] = [];
@@ -137,6 +159,7 @@ export function settleNote(f: LookbackFacts): string {
   if (s && s.total > 0 && s.total < s.recording)
     parts.push(`spread over ${s.recording.toLocaleString('en-US')} frames`);
   if (s?.stopped) parts.push('stopped by you');
+  if (f.csettle?.stopped) parts.push(`Background settle stopped: ${f.csettle.stopped}`);
   if (f.error) parts.push(`look-back stopped: ${f.error}`);
   return parts.join(' · ');
 }

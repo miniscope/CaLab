@@ -23,7 +23,10 @@ export const COLOR_MODES: Record<ColorMode, ColorModeInfo> = {
     label: 'Still moving',
     note: 'times its noise over the last 1,200 settle frames; about 1 or below = at noise level, higher = still settling',
   },
-  pass: { label: 'QC pass / fail', note: 'SNR >= 5, not a likely duplicate' },
+  pass: {
+    label: 'QC pass / fail',
+    note: 'SNR >= 5, not a likely duplicate; fails are provisional until Extract',
+  },
   peakSnr: { label: 'Peak SNR', note: 'drives pass/fail' },
   projR: { label: 'Trace fidelity (proj r)', note: 'validated score, no threshold' },
   vif: { label: 'Crosstalk (vif)', note: 'expected crosstalk from overlap' },
@@ -51,6 +54,8 @@ export const METRIC_SCALE: Record<
 export const PASS_RGB: Rgb = [0x46, 0xd0, 0x9b];
 /** QC fail. */
 export const FAIL_RGB: Rgb = [0xff, 0x7a, 0x59];
+/** QC fail while provisional (before Extract's QC): the coral washed toward the grey, so it never reads as a failure. */
+export const FAIL_PROVISIONAL_RGB: Rgb = [0xb3, 0x93, 0x88];
 /** Not measured yet (or no value). */
 export const UNKNOWN_RGB: Rgb = [0x88, 0x88, 0x88];
 /** Slow-loop status: on probation (Okabe-Ito orange). */
@@ -86,6 +91,7 @@ export function qcColor(
   ramp: (t: number) => Rgb,
   /** The "still moving" hint of the cell (`stillMoving` mode; undefined = none yet). */
   moving?: number,
+  provisional = false,
 ): Rgb {
   if (mode === 'stillMoving') {
     if (moving === undefined || Number.isNaN(moving)) return UNKNOWN_RGB;
@@ -96,7 +102,7 @@ export function qcColor(
     return established ? ESTABLISHED_RGB : PROBATION_RGB;
   }
   if (!row || row.flags & FLAG_UNMEASURED) return UNKNOWN_RGB;
-  if (mode === 'pass') return row.pass ? PASS_RGB : FAIL_RGB;
+  if (mode === 'pass') return row.pass ? PASS_RGB : provisional ? FAIL_PROVISIONAL_RGB : FAIL_RGB;
   const v = row[mode];
   if (!Number.isFinite(v)) return UNKNOWN_RGB;
   return ramp(clamp01((v - scale.lo) / (scale.hi - scale.lo)));

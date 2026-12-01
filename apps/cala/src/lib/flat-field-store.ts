@@ -57,10 +57,12 @@ export interface FlatFieldDeps {
   runHistory?: RunHistory;
   /** The current run's record. */
   record: () => RunRecord;
+  /** Frames the current run has processed (where a History line is placed). */
+  processed: () => number;
   /** No further map of this run will come (the estimator finished or failed). */
   onFinal: () => void;
-  /** A map of this run's estimator. */
-  onMap: (map: FlatFieldMap) => void;
+  /** A map of this run's estimator, with its sequence number (`FlatFieldUp` `map`). */
+  onMap: (map: FlatFieldMap, seq: number) => void;
 }
 
 /** The flat field's setting, status and newest map; subscribes to the client's estimator events. */
@@ -106,9 +108,16 @@ export function createFlatFieldStore(deps: FlatFieldDeps) {
 
   function onFlatEvent(e: FlatFieldEvent): void {
     if (e.type === 'error') {
-      // A crashed estimator (session -1) or this run's: reported, the run goes on uncorrected.
+      // A crashed estimator (session -1) or this run's: reported, the run goes on without new
+      // maps (a stored map in force stays).
       if (e.session === -1 || e.session === flatSessionId) {
         patchFlat({ error: e.message });
+        if (flatSessionId !== 0)
+          runHistory?.log({
+            frame: deps.processed(),
+            kind: 'warning',
+            detail: `Flat field stopped: ${e.message} The run goes on without new flat-field maps.`,
+          });
         // No further map of this run comes: the estimator's worker can go.
         client.releaseFlatField?.();
         deps.onFinal();
@@ -130,7 +139,7 @@ export function createFlatFieldStore(deps: FlatFieldDeps) {
         return;
       case 'map':
         flatLatest = e.map;
-        deps.onMap(e.map);
+        deps.onMap(e.map, e.seq);
         if (e.change) runHistory?.flatMap(e.change.median);
         setFlatField((s) => ({
           ...s,

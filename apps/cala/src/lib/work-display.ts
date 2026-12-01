@@ -12,8 +12,12 @@ import {
   FAST_STAGE_NAMES,
   IDLE_COLOR,
   KIND_COLOR,
+  SIDE_KINDS,
+  SQUARE_KINDS,
   WORK_KIND_LABELS,
   WORK_KINDS,
+  type SideKind,
+  type SquareKind,
   type WorkByKind,
   type WorkerKindShares,
   type WorkKind,
@@ -55,17 +59,21 @@ export function planPath(
   return linePath(xs, ys);
 }
 
-/** Workers busy: the kinds' sum, never above the count. */
-export function busyWorkers(totals: Record<WorkKind, number>, count: number): number {
+/** A kind's share in a row's shares or totals (an absent side kind: 0). */
+const shareOf = (o: Partial<Record<SquareKind, number>>, k: SquareKind): number =>
+  Math.max(0, o[k] || 0);
+
+/** Workers busy: the kinds' sum (side kinds included), never above the count. */
+export function busyWorkers(totals: Partial<Record<SquareKind, number>>, count: number): number {
   let sum = 0;
-  for (const k of WORK_KINDS) sum += Math.max(0, totals[k] || 0);
+  for (const k of SQUARE_KINDS) sum += shareOf(totals, k);
   return Math.min(sum, count);
 }
 
 /** A worker's busy share, 0..1 (the kinds' sum). */
 export function rowBusy(w: WorkerKindShares): number {
   let sum = 0;
-  for (const k of WORK_KINDS) sum += w.shares[k];
+  for (const k of SQUARE_KINDS) sum += shareOf(w.shares, k);
   return Math.min(1, sum);
 }
 
@@ -78,6 +86,8 @@ export function rowLabel(w: WorkerKindShares): string {
   }
   if (w.group === 'slow') return 'cell model';
   if (w.group === 'visit') return n.replace(/^Visit worker /, 'footprint helper ');
+  if (w.group === 'compress') return n.replace(/^Compress /, 'compress ');
+  if (w.group === 'review') return 'review';
   if (n.startsWith('Settle worker ')) return n.replace('Settle worker ', 'settle helper ');
   return n.replace('Look-back worker', 'look-back').trim();
 }
@@ -90,6 +100,10 @@ export function rowTitle(w: WorkerKindShares): string {
     return 'The cell model: finds new cells and keeps the footprints and background up to date.';
   if (w.group === 'visit')
     return 'A helper that updates the footprints of cells, in parallel with the cell model.';
+  if (w.group === 'compress')
+    return 'Compresses the preprocessed frames into factors, which the settle, the review and Extract read back. Its time waiting on the GPU is not counted.';
+  if (w.group === 'review')
+    return 'The history review: looks for cells the cell model missed in the compressed history.';
   if (w.name.startsWith('Settle worker '))
     return 'A helper that runs the Background settle, and the Final settle at the end.';
   return 'Look-back: re-reads earlier frames for each new cell so its footprint and trace are complete.';
@@ -273,8 +287,8 @@ export function thinIndices(n: number, max: number): number[] {
 
 /** A row's busy split as words, for the bar's accessible name (the tooltips are not enough). */
 export function rowAriaLabel(label: string, w: WorkerKindShares): string {
-  const parts = WORK_KINDS.filter((k) => w.shares[k] > 0).map(
-    (k) => `${WORK_KIND_LABELS[k]} ${Math.round(100 * w.shares[k])}%`,
+  const parts = SQUARE_KINDS.filter((k) => shareOf(w.shares, k) > 0).map(
+    (k) => `${WORK_KIND_LABELS[k]} ${Math.round(100 * shareOf(w.shares, k))}%`,
   );
   const busy = Math.round(100 * rowBusy(w));
   return `${label}: ${busy}% busy${parts.length > 0 ? `, ${parts.join(', ')}` : ''}`;
@@ -336,6 +350,8 @@ export const GRID_GROUP_LABEL: Record<WorkerKindShares['group'], string> = {
   slow: 'Cell model',
   visit: 'Footprint helpers',
   lookback: 'Look-back and settle',
+  compress: 'Compress',
+  review: 'Review',
 };
 
 /**
@@ -343,18 +359,18 @@ export const GRID_GROUP_LABEL: Record<WorkerKindShares['group'], string> = {
  * job's share of the worker's last second (percent of the square). The segments add up to the
  * busy share; a hair over 100 % is scaled down so the fill never overflows.
  */
-export function squareStack(w: WorkerKindShares): { kind: WorkKind; pct: number }[] {
+export function squareStack(w: WorkerKindShares): { kind: SquareKind; pct: number }[] {
   let sum = 0;
-  for (const k of WORK_KINDS) sum += Math.max(0, w.shares[k] || 0);
+  for (const k of SQUARE_KINDS) sum += shareOf(w.shares, k);
   const scale = sum > 1 ? 1 / sum : 1;
-  return WORK_KINDS.map((kind) => ({ kind, pct: 100 * Math.max(0, w.shares[kind] || 0) * scale }));
+  return SQUARE_KINDS.map((kind) => ({ kind, pct: 100 * shareOf(w.shares, kind) * scale }));
 }
 
 /** A square's hover text: which worker, what it does, and its last second split by job. */
 export function squareTitle(label: string, w: WorkerKindShares): string {
   const busy = Math.round(100 * rowBusy(w));
-  const parts = WORK_KINDS.filter((k) => w.shares[k] > 0.005).map(
-    (k) => `${WORK_KIND_LABELS[k]} ${Math.round(100 * w.shares[k])} %`,
+  const parts = SQUARE_KINDS.filter((k) => shareOf(w.shares, k) > 0.005).map(
+    (k) => `${WORK_KIND_LABELS[k]} ${Math.round(100 * shareOf(w.shares, k))} %`,
   );
   return `${label}: ${rowTitle(w)}\nBusy ${busy} % of the last second${parts.length > 0 ? ` (${parts.join(', ')})` : ''}.`;
 }
@@ -378,4 +394,9 @@ export function gridGroups(
     else out.push({ group: r.row.group, label: GRID_GROUP_LABEL[r.row.group], squares: [sq] });
   });
   return out;
+}
+
+/** The side kinds (Compress, Review) that have squares in `by`, in legend order. */
+export function sideKindsShown(by: WorkByKind | null): SideKind[] {
+  return SIDE_KINDS.filter((k) => by?.workers.some((w) => w.group === k) === true);
 }

@@ -10,6 +10,7 @@ import { boundaryFlagJson } from './boundary-flags.ts';
 import type { FrameSourceInfo } from './frame-source.ts';
 import type { SessionRecord } from './session-export.ts';
 import { CALA_PARAMS_VERSION } from '../params/schema.ts';
+import { effectiveFps } from './run-params.ts';
 
 export const CALA_APP = 'cala';
 /** The `config.schema` name of cala's params. */
@@ -47,6 +48,10 @@ export interface CalaRunInput {
   joint: boolean;
   /** The run record gathered now (null: none yet). */
   record: Record<string, unknown> | null;
+  /** What the run links to (a seed or Apply run's source; absent: nothing). */
+  links?: RunFile['links'];
+  /** The cell id space of its results (absent: the run's own; an Apply run: its source's). */
+  idSpace?: string;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -69,6 +74,18 @@ export function calaRunFile(i: CalaRunInput): RunFile {
   const { requested, sources, values, fingerprint, ignored, ...paramsRest } = params;
   const live = isObj(rec.input) && rec.input.live === true;
   const fpsSource = (s: RunFileSession) => (live ? 'live' : (s.info?.fpsSource ?? 'none'));
+  // The rate in force, from the config the file records: the override, else the first stream's.
+  const first = i.sessions[0];
+  const time = isObj(values) && isObj(values.time) ? values.time : {};
+  const fps = effectiveFps(
+    typeof time.fps_override === 'number' ? time.fps_override : null,
+    first?.record.fps,
+  );
+  const timeFps = !fps
+    ? null
+    : fps.origin === 'override'
+      ? { value: fps.fps, source: 'override', method: '/time/fps_override' }
+      : { value: fps.fps, source: 'data', method: fpsSource(first), stream: 0 };
   return {
     format: 'calab-run',
     version: 1,
@@ -100,7 +117,7 @@ export function calaRunFile(i: CalaRunInput): RunFile {
       fps: { value: s.record.fps, source: fpsSource(s) },
       start_frame: i.joint ? s.record.startFrame : 0,
     })),
-    links: [],
+    links: i.links ? [...i.links] : [],
     config: {
       schema: CALA_PARAMS_SCHEMA_NAME,
       params_version: CALA_PARAMS_VERSION,
@@ -110,17 +127,7 @@ export function calaRunFile(i: CalaRunInput): RunFile {
       resolved: isObj(values) ? values : {},
       fingerprint: typeof fingerprint === 'string' ? fingerprint : null,
     },
-    derived:
-      i.sessions.length > 0 && i.sessions[0].record.fps !== null
-        ? {
-            '/time/fps': {
-              value: i.sessions[0].record.fps,
-              source: 'data',
-              method: fpsSource(i.sessions[0]),
-              stream: 0,
-            },
-          }
-        : {},
+    derived: timeFps ? { '/time/fps': timeFps } : {},
     frame: null,
     stages: Array.isArray(stages) ? (stages.filter(isObj) as RunFile['stages']) : [],
     results: i.sessions.map((s) => {
@@ -134,7 +141,7 @@ export function calaRunFile(i: CalaRunInput): RunFile {
           r.status === 'written'
             ? `${r.resultsPath === '.' || r.resultsPath === '' ? '' : `${r.resultsPath}/`}${CALA_EXPORT_FILE}`
             : null,
-        id_space: idSpaceOf(CALA_APP, i.id),
+        id_space: i.idSpace ?? idSpaceOf(CALA_APP, i.id),
         cells: s.written?.cells ?? null,
         library_version: s.written?.libraryVersion ?? null,
         frame_range: [start, start + r.frames],

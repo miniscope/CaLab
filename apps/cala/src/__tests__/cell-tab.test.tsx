@@ -31,6 +31,8 @@ function fakeCells(qc: QcSnapshot | null) {
   const picked: (number | null)[] = [];
   const cells = {
     qc: () => qc,
+    qcBasis: () => 'extract',
+    qcError: () => null,
     selected: () => null,
     select: (id: number | null) => picked.push(id),
     library: () => null,

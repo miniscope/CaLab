@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { csettleReread, lookbackFacts, notSettled, settleNote } from '../lib/lookback-text.ts';
+import {
+  bgSettleReread,
+  lookbackFacts,
+  movingMeasured,
+  notSettled,
+  settleNote,
+} from '../lib/lookback-text.ts';
 import { leaveWarning } from '../lib/export-state.ts';
-import type { CsettleStatus, LookbackStatus } from '../workers/lookback-types.ts';
+import type { BgSettleStatus, LookbackStatus } from '../workers/lookback-types.ts';
 
 const base: LookbackStatus = {
   requested: 10,
@@ -81,6 +87,36 @@ describe('lookbackFacts', () => {
     expect(done.settle?.visitsPerFrame).toBeCloseTo(0.4);
   });
 
+  it('the window engine: its refining visits per window, not a visit rate', () => {
+    const settle = {
+      fed: 1200,
+      total: 9600,
+      recording: 9600,
+      moving: null,
+      stopped: false,
+      done: true,
+      source: 'factors' as const,
+      engine: 'window' as const,
+      windows: { projected: 4, rebuilt: 0, cropPx: 0, refines: 2, sweeps: 14, sweepsPlanned: 16 },
+      visits: { ...visits, rate: 0, handed: 480 },
+    };
+    const f = lookbackFacts({ ...base, settle }, true);
+    expect(f.settle?.visitsPerFrame).toBeNull();
+    expect(f.settle?.refinesPerWindow).toEqual({ set: 2, made: 1.75 });
+    // Before the first window (or without visit workers): the window row, nothing made yet.
+    const early = lookbackFacts(
+      {
+        ...base,
+        settle: { ...settle, windows: { ...settle.windows, sweeps: 0, sweepsPlanned: 0 } },
+      },
+      false,
+    );
+    expect(early.settle?.refinesPerWindow).toEqual({ set: 2, made: null });
+    expect(early.settle?.visitsPerFrame).toBeNull();
+    const frame = lookbackFacts({ ...base, settle: { ...settle, windows: undefined } }, true);
+    expect(frame.settle?.refinesPerWindow).toBeNull();
+  });
+
   it('a stopped settle and a skipped one say so', () => {
     const settle = {
       fed: 2400,
@@ -136,7 +172,7 @@ describe('lookbackFacts', () => {
 });
 
 describe('Background settle', () => {
-  const cs: CsettleStatus = {
+  const cs: BgSettleStatus = {
     rate: 2,
     requested: 4816,
     fit: 3200,
@@ -150,24 +186,59 @@ describe('Background settle', () => {
   };
 
   it('frames re-read so far, per live frame, against the ceiling', () => {
-    expect(csettleReread(cs)).toBe(4800);
+    expect(bgSettleReread(cs)).toBe(4800);
     expect(lookbackFacts({ ...base, csettle: cs }, false).csettle).toEqual({
       reread: 4800,
       perLive: 0.4,
       ceiling: 2,
+      stopped: null,
     });
     expect(
       lookbackFacts({ ...base, csettle: { ...cs, live: 0, fit: 0, heldOut: 0, dropped: 0 } }, false)
         .csettle,
-    ).toEqual({ reread: 0, perLive: null, ceiling: 2 });
+    ).toEqual({ reread: 0, perLive: null, ceiling: 2, stopped: null });
   });
 });
 
 describe('leaving a result', () => {
   it('warns before dropping an unexported result only', () => {
-    const o = { extractDone: true, exported: false, multiSession: false };
+    const o = { extractDone: true, exported: false, written: false };
     expect(leaveWarning(o)).toContain('not been exported');
     expect(leaveWarning({ ...o, exported: true })).toBeNull();
+    expect(leaveWarning({ ...o, written: true })).toBeNull();
     expect(leaveWarning({ ...o, extractDone: false })).toBeNull();
+  });
+});
+
+describe('movingMeasured', () => {
+  it('is false with no cell measured, so the row shows a dash and not 0 / 0 settled', () => {
+    expect(movingMeasured({ cells: 0 })).toBe(false);
+    expect(movingMeasured(null)).toBe(false);
+    expect(movingMeasured({ cells: 3 })).toBe(true);
+  });
+});
+
+describe('Background settle stopped', () => {
+  const cs: BgSettleStatus = {
+    rate: 2,
+    requested: 10,
+    fit: 4,
+    heldOut: 2,
+    dropped: 4,
+    live: 100,
+    answers: 3,
+    answerMs: 10,
+    maxBlockMs: 5,
+    yieldFrames: 0,
+  };
+
+  it('its cause is in the note beside the look-back figures', () => {
+    expect(lookbackFacts({ ...base, csettle: cs }, false).csettle?.stopped).toBeNull();
+    const stopped = lookbackFacts(
+      { ...base, csettle: { ...cs, error: 'no answer within 60 s' } },
+      false,
+    );
+    expect(stopped.csettle?.stopped).toBe('no answer within 60 s');
+    expect(settleNote(stopped)).toBe('Background settle stopped: no answer within 60 s');
   });
 });

@@ -13,7 +13,8 @@
 //!   Counts of frames are sample sizes or schedules (`_frames`), never
 //!   durations.
 //! * Cell-scale pixel sizes are multiples of the cell diameter (`_d`,
-//!   `_per_d`); absolute pixel sizes end in `_px`.
+//!   `_per_d`); tissue lengths that do not follow the cell are µm (`_um`),
+//!   resolved through the optics; absolute pixel sizes end in `_px`.
 //! * `null` means "derived" or "off", as the field's description says.
 //!   The one number that means off is `settle.background.cap: 0`, a
 //!   labelled choice of its enum.
@@ -35,6 +36,7 @@ pub mod layer;
 pub mod loose;
 pub mod meta;
 pub mod migrate;
+pub mod ranges;
 pub mod resolve;
 
 #[cfg(test)]
@@ -45,7 +47,107 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the [`CalaParams`] layout. A file whose `params_version`
 /// is older is migrated by [`migrate::migrate`]; a newer one is refused.
-pub const PARAMS_VERSION: u32 = 1;
+pub const PARAMS_VERSION: u32 = 6;
+
+/// The default footprint spread: a footprint appears about 1.6 × as wide
+/// as the cell body (scattering and the optics' blur). A plain physical
+/// default; on a Miniscope V4 (1.6 µm per pixel) the default 10 µm body
+/// gives a 10 px footprint.
+pub const DEFAULT_FOOTPRINT_SPREAD: f64 = 1.6;
+
+/// The default cell body diameter, µm.
+pub const DEFAULT_CELL_BODY_UM: f64 = 10.0;
+
+/// The default flattener σ, µm: twice the default footprint diameter
+/// (10 µm × 1.6), so it removes about 1.5 % of an isolated cell's peak
+/// (`preprocess::flatten`, "Choosing σ").
+pub const DEFAULT_FLATTEN_SIGMA_UM: f64 = 32.0;
+
+/// The default background ring (inner, outer radius), µm: 1.2 and 2.0
+/// default footprint diameters.
+pub const DEFAULT_RING_UM: [f64; 2] = [19.2, 32.0];
+
+/// The default footprint smoothing σ, µm: a tenth of the default footprint
+/// diameter, about the optics' blur.
+pub const DEFAULT_SMOOTH_SIGMA_UM: f64 = 1.6;
+
+/// The point-spread σ of the assumed microscope (Miniscope V4), µm: the
+/// blur of `scales.psf_sigma_um` when no preset gives one. 1.5 px at the
+/// V4's 1.6 µm per pixel; a test checks the V4 preset gives the same.
+/// See tools/cala-eval/results/2026-11-30-psf-per-microscope.md.
+pub const DEFAULT_PSF_SIGMA_UM: f64 = 2.4;
+
+/// The default largest rigid motion shift, µm: brain motion is a tissue
+/// distance. 15 px on a Miniscope V4 (1.6 µm per pixel).
+pub const DEFAULT_MAX_SHIFT_UM: f64 = 24.0;
+
+/// The default largest shift of a non-rigid patch beyond the rigid shift,
+/// µm: 3 px on a Miniscope V4.
+pub const DEFAULT_MAX_PATCH_SHIFT_UM: f64 = 4.8;
+
+/// The widest a frame may be off a whole fraction of the sensor width and
+/// still be taken as binned by that fraction ([`resolve::derived_binning`]):
+/// 3 %, so a 304 or 300 px frame of a 608 px sensor is binning 2 and a
+/// 400 px crop of it is not.
+pub const BINNING_RATIO_TOLERANCE: f64 = 0.03;
+
+/// The microscope presets, `(id, config file)`: one file each in
+/// `crates/cala/presets/` (README there). The app reads the same files.
+pub const PRESETS: &[(&str, &str)] = &[
+    (
+        "miniscope-v3",
+        include_str!("../../presets/miniscope-v3.json"),
+    ),
+    (
+        "miniscope-v4",
+        include_str!("../../presets/miniscope-v4.json"),
+    ),
+];
+
+/// The microscope assumed when the params do not give the optics (no sensor
+/// pixel size or no magnification) and nothing identified it: Miniscope V4.
+/// [`resolve::cell_diameter`] then sizes the footprint at its µm per pixel
+/// at full frame (binning 1) and tags the diameter
+/// [`resolve::DiameterSource::Assumed`]. The schema carries the id
+/// (`x-assumed-preset` on `optics`), so the app assumes the same one.
+pub const ASSUMED_PRESET: &str = "miniscope-v4";
+
+/// The config file of preset `id` (None: no preset has it).
+pub fn preset_file(id: &str) -> Option<&'static str> {
+    PRESETS.iter().find(|(p, _)| *p == id).map(|(_, f)| *f)
+}
+
+/// The `params.optics` of preset `id` (None: no preset has it).
+pub fn preset_optics(id: &str) -> Option<Optics> {
+    let v: serde_json::Value = serde_json::from_str(preset_file(id)?).expect("presets are JSON");
+    Some(
+        serde_json::from_value(v.pointer("/params/optics").cloned().unwrap_or_default())
+            .expect("a preset's optics are optics"),
+    )
+}
+
+/// The `params.scales.psf_sigma_um` of preset `id` (None: no preset has
+/// it, or it gives none).
+pub fn preset_psf_sigma_um(id: &str) -> Option<f64> {
+    let v: serde_json::Value = serde_json::from_str(preset_file(id)?).expect("presets are JSON");
+    v.pointer("/params/scales/psf_sigma_um")?.as_f64()
+}
+
+/// µm per frame pixel of the assumed microscope ([`ASSUMED_PRESET`]) at
+/// full frame: its sensor pixel ÷ its magnification, binning 1 whatever the
+/// frame width (a cropped or unknown frame is not taken as binned). Read
+/// once.
+pub fn assumed_um_per_px() -> f64 {
+    static UM: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *UM.get_or_init(|| {
+        let o = preset_optics(ASSUMED_PRESET).expect("the assumed preset exists");
+        let pixel = o
+            .sensor_pixel_um
+            .expect("the assumed preset's sensor pixel");
+        let mag = o.magnification.expect("the assumed preset's magnification");
+        pixel / mag
+    })
+}
 
 /// All run parameters of cala.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -55,7 +157,8 @@ pub struct CalaParams {
     /// The microscope's optics: they turn sizes at the sample into pixels.
     #[schemars(title = "Optics")]
     pub optics: Optics,
-    /// Spatial scales: the expected cell diameter and the sizes that follow it.
+    /// Spatial scales: the footprint diameter, which sets the detection
+    /// scales, and the background and smoothing lengths, which do not follow it.
     #[schemars(title = "Scales")]
     pub scales: Scales,
     /// The recording's frame rate.
@@ -109,9 +212,12 @@ pub struct CalaParams {
 // ---- optics ----
 
 /// The microscope's optics. The size of one frame pixel at the sample is
-/// `sensor_pixel_um × binning ÷ magnification`.
+/// `sensor_pixel_um × binning ÷ magnification`. Without the sensor pixel
+/// size and the magnification, the microscope named by `x-assumed-preset`
+/// (Miniscope V4) is assumed, at binning 1.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
+#[schemars(extend("x-assumed-preset" = ASSUMED_PRESET))]
 pub struct Optics {
     /// Side of one sensor pixel. `null`: not known.
     #[schemars(
@@ -128,14 +234,16 @@ pub struct Optics {
     )]
     pub magnification: Option<f64>,
     /// Sensor pixels per frame pixel along each side. `null`: the sensor
-    /// width over the frame width when the sensor width is known, else 1.
+    /// width over the frame width when the sensor width is known and that
+    /// ratio is within 3 % of a whole number of at least 2 (a binned frame),
+    /// else 1 (a full or cropped frame: a crop can be any width).
     #[schemars(
         title = "Binning",
         range(min = 1, max = 16),
         extend(
             "x-unit" = "count",
             "x-level" = "main",
-            "x-derived" = "optics.sensor_width_px ÷ the frame width"
+            "x-derived" = "optics.sensor_width_px ÷ the frame width, when within 3 % of a whole number ≥ 2; else 1"
         )
     )]
     pub binning: Option<u32>,
@@ -150,103 +258,133 @@ pub struct Optics {
 
 // ---- scales ----
 
-/// Spatial scales. Every cell-scale pixel size in the engine follows the
-/// expected cell diameter.
+/// Spatial scales. The detection scales of the engine (detection blur,
+/// seed disk, same-spot radius, zone guard) follow the footprint diameter:
+/// the cell body diameter × the footprint spread, in pixels. The lengths
+/// that set a footprint's zero level and shape (the flattener σ, the
+/// background ring, the footprint smoothing, the point-spread σ) are
+/// lengths at the sample of their own, resolved through the same optics.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Scales {
-    /// The diameter of the largest cells you expect, at the sample. With the
-    /// optics known it gives the diameter in pixels; it is used when
-    /// `cell_diameter_px` is `null`. `null`: not given.
+    /// The diameter of the cells' bodies at the sample: what you would
+    /// measure under a microscope. With the optics known, the footprint
+    /// diameter in pixels is this × `footprint_spread` ÷ µm per pixel.
     #[schemars(
-        title = "Expected cell diameter",
+        title = "Cell body diameter",
         range(min = 1.0, max = 200.0),
         extend("x-unit" = "um", "x-level" = "main")
     )]
-    pub expected_cell_diameter_um: Option<f64>,
-    /// The expected cell diameter in pixels, set directly. When set it
-    /// overrides the diameter derived from `expected_cell_diameter_um` and
-    /// the optics. Flattening, detection and every cell-scale radius follow
-    /// the resolved diameter. `null`: derived from the physical diameter.
+    pub cell_body_diameter_um: f64,
+    /// How much larger a cell's footprint appears than its body, mostly
+    /// from scattering: deeper or blurrier imaging spreads more. The engine
+    /// works on the footprint. When unsure, err large: a footprint set too small costs far more
+    /// cells than one set too large.
     #[schemars(
-        title = "Expected cell diameter in pixels",
+        title = "Footprint spread",
+        range(min = 1.0, max = 6.0),
+        extend("x-unit" = "ratio", "x-level" = "main")
+    )]
+    pub footprint_spread: f64,
+    /// The footprint diameter in pixels, set directly. When set it
+    /// overrides the diameter from the cell body, the spread and the
+    /// optics. Detection and every cell-scale radius follow the resolved
+    /// diameter. `null`: the cell body diameter × the spread
+    /// ÷ µm per pixel, of the optics when they are known, else of the
+    /// assumed microscope (Miniscope V4, `x-assumed-preset`).
+    #[schemars(
+        title = "Footprint diameter in pixels",
         range(min = 4.0, max = 64.0),
         extend(
             "x-unit" = "px",
             "x-level" = "advanced",
             "x-refined-by" = "data",
-            "x-derived" = "scales.expected_cell_diameter_um ÷ optics µm per pixel"
+            "x-derived" = "scales.cell_body_diameter_um × scales.footprint_spread ÷ optics µm per pixel"
         )
     )]
     pub cell_diameter_px: Option<f64>,
-    /// Whether the cell diameter is estimated from the data during the run;
-    /// the expected diameter is then its starting value.
-    #[schemars(
-        title = "Adapt the cell diameter",
-        extend("x-unit" = "none", "x-level" = "advanced")
-    )]
-    pub adapt: ScaleAdapt,
-    /// The optics' point-spread σ: light is smoothed at this scale before
-    /// a footprint's support is traced.
+    /// The point-spread σ at the sample: the blur of the imaging (optics,
+    /// scattering and defocus in the tissue) as a Gaussian σ. Light is
+    /// smoothed at this scale before a footprint's support is traced, and
+    /// the smallest support is a multiple of it. A microscope preset sets
+    /// its own. `null`: the assumed microscope's 2.4 µm (Miniscope V4)
+    /// through the optics.
     #[schemars(
         title = "Point-spread σ",
-        range(min = 0.6, max = 8.0),
-        extend("x-unit" = "px", "x-level" = "internal")
+        range(min = 0.5, max = 20.0),
+        extend(
+            "x-unit" = "um",
+            "x-level" = "advanced",
+            "x-derived" = "the Miniscope V4's 2.4 µm when no preset gives one"
+        )
     )]
-    pub psf_sigma_px: f64,
-    /// σ of the flattening low-pass, in cell diameters.
+    pub psf_sigma_um: Option<f64>,
+    /// The point-spread σ in frame pixels, set directly; overrides
+    /// `psf_sigma_um` and the optics. A params file of layout version 6 or
+    /// older that sets it keeps its value, so it reproduces its runs.
+    /// `null`: `psf_sigma_um` through the optics.
     #[schemars(
-        title = "Flatten σ per diameter",
-        range(min = 0.5, max = 8.0),
-        extend("x-unit" = "d", "x-level" = "internal")
+        title = "Point-spread σ in pixels",
+        range(min = 0.6, max = 8.0),
+        extend(
+            "x-unit" = "px",
+            "x-level" = "internal",
+            "x-derived" = "scales.psf_sigma_um ÷ optics µm per pixel"
+        )
     )]
-    pub flatten_sigma_per_d: f64,
-    /// σ of the flattening low-pass in pixels; overrides the rule above.
-    /// `null`: `flatten_sigma_per_d` × the cell diameter.
+    pub psf_sigma_px: Option<f64>,
+    /// σ of the flattening low-pass at the sample: the length beyond which
+    /// light counts as background. It does not follow the cell diameter.
     #[schemars(
         title = "Flatten σ",
+        range(min = 1.0, max = 500.0),
+        extend("x-unit" = "um", "x-level" = "advanced")
+    )]
+    pub flatten_sigma_um: f64,
+    /// σ of the flattening low-pass in pixels; overrides the length above.
+    /// `null`: `flatten_sigma_um` through the optics.
+    #[schemars(
+        title = "Flatten σ in pixels",
         range(min = 1.0, max = 256.0),
         extend(
             "x-unit" = "px",
             "x-level" = "internal",
-            "x-derived" = "scales.flatten_sigma_per_d × scales.cell_diameter_px"
+            "x-derived" = "scales.flatten_sigma_um ÷ optics µm per pixel"
         )
     )]
     pub flatten_sigma_px: Option<f64>,
+    /// σ of the blur a footprint estimated from few frames gets before it is
+    /// published, at the sample: the scale of the optics, so the blur removes
+    /// pixel noise and keeps the footprint's shape. It does not follow the
+    /// cell diameter.
+    #[schemars(
+        title = "Footprint smoothing σ",
+        range(min = 0.1, max = 20.0),
+        extend("x-unit" = "um", "x-level" = "internal")
+    )]
+    pub smooth_sigma_um: f64,
 }
 
 impl Default for Scales {
     fn default() -> Scales {
         Scales {
-            expected_cell_diameter_um: None,
-            cell_diameter_px: Some(10.0),
-            adapt: ScaleAdapt::Off,
-            psf_sigma_px: 1.5,
-            flatten_sigma_per_d: 2.0,
+            cell_body_diameter_um: DEFAULT_CELL_BODY_UM,
+            footprint_spread: DEFAULT_FOOTPRINT_SPREAD,
+            cell_diameter_px: None,
+            psf_sigma_um: None,
+            psf_sigma_px: None,
+            flatten_sigma_um: DEFAULT_FLATTEN_SIGMA_UM,
             flatten_sigma_px: None,
+            smooth_sigma_um: DEFAULT_SMOOTH_SIGMA_UM,
         }
     }
 }
 
-/// How the cell diameter follows the data.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ScaleAdapt {
-    /// The expected diameter is used as set.
-    #[schemars(title = "Off")]
-    Off,
-    /// One diameter for the field of view, estimated during the run.
-    #[schemars(title = "Global")]
-    Global,
-    /// A diameter per region of the field of view.
-    #[schemars(title = "Local")]
-    Local,
-}
-
 // ---- time ----
 
-/// The recording's frame rate.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// The recording's frame rate. Every duration of the params is converted
+/// to frames at it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Time {
     /// The frame rate to use instead of the one read from the file; for a
@@ -257,23 +395,6 @@ pub struct Time {
         extend("x-unit" = "Hz", "x-level" = "advanced", "x-scope" = "stream")
     )]
     pub fps_override: Option<f64>,
-    /// The frame rate at which the durations the engine counts in fixed
-    /// frames are converted. `null`: the recording's frame rate.
-    #[schemars(
-        title = "Legacy frame-count rate",
-        range(min = 1.0, max = 1000.0),
-        extend("x-unit" = "Hz", "x-level" = "internal")
-    )]
-    pub legacy_frame_fps: Option<f64>,
-}
-
-impl Default for Time {
-    fn default() -> Time {
-        Time {
-            fps_override: None,
-            legacy_frame_fps: Some(20.0),
-        }
-    }
 }
 
 // ---- input ----
@@ -312,14 +433,14 @@ pub struct CropRect {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Seed {
-    /// The past run whose footprints the run starts from. `null`: start from
-    /// an empty library.
+    /// The past result whose footprints the run starts from. `null`: start
+    /// from an empty library.
     #[schemars(
-        title = "Start from run",
+        title = "Start from footprints of",
         extend("x-unit" = "none", "x-level" = "main", "x-widget" = "seed-picker")
     )]
-    pub from: Option<String>,
-    /// Which of that run's cells are taken.
+    pub from: Option<SeedFrom>,
+    /// Which of that result's cells are taken.
     #[schemars(
         title = "Cells taken",
         extend("x-unit" = "none", "x-level" = "main")
@@ -331,6 +452,28 @@ pub struct Seed {
         extend("x-unit" = "none", "x-level" = "main")
     )]
     pub ids: Vec<u32>,
+    /// Apply: trace those cells unchanged through the recording (no
+    /// Discover edits, the source's cell ids). Off: a seeded run, which
+    /// refines them and finds new cells.
+    #[schemars(
+        title = "Apply (cells unchanged)",
+        extend("x-unit" = "none", "x-level" = "main")
+    )]
+    pub apply: bool,
+}
+
+/// Where seed footprints come from: a run of the project and its stream, or
+/// an export file outside it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct SeedFrom {
+    /// The past run's id (`calab-run.json` `run.id`).
+    pub run: Option<String>,
+    /// The stream ref of that run's result.
+    pub stream: Option<String>,
+    /// An export file's name, when the footprints come from a file picked
+    /// outside the project.
+    pub file: Option<String>,
 }
 
 /// Which cells of a seed run are taken.
@@ -386,14 +529,15 @@ impl Default for Stages {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Preprocess {
-    /// Time at the start of the recording used for the calibration (field
-    /// of view, hot pixels, first noise map).
+    /// Frames at the start of the recording used for the calibration (field
+    /// of view, hot pixels, first noise map). A sample count: it sets how
+    /// reliable those estimates are, so it does not follow the frame rate.
     #[schemars(
-        title = "Calibration time",
-        range(min = 0.5, max = 600.0),
-        extend("x-unit" = "s", "x-level" = "advanced")
+        title = "Calibration frames",
+        range(min = 10, max = 12000),
+        extend("x-unit" = "frames", "x-level" = "advanced")
     )]
-    pub warmup_s: f64,
+    pub warmup_frames: u32,
     /// Which flicker components are removed from each frame.
     #[schemars(title = "Flicker", extend("x-unit" = "none", "x-level" = "advanced"))]
     pub flicker: Flicker,
@@ -422,7 +566,7 @@ pub struct Preprocess {
 impl Default for Preprocess {
     fn default() -> Preprocess {
         Preprocess {
-            warmup_s: 10.0,
+            warmup_frames: 200,
             flicker: Flicker::Both,
             lines: Lines::Both,
             fov: Fov::default(),
@@ -509,13 +653,15 @@ impl Default for Fov {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Background {
-    /// Length of the running-mean boxcar the floor is tracked on.
+    /// Frames in the running-mean boxcar the floor is tracked on. It averages
+    /// out per-frame sensor noise before the running minimum, so it is a
+    /// frame count and does not follow the frame rate.
     #[schemars(
         title = "Background boxcar",
-        range(min = 0.0, max = 10.0),
-        extend("x-unit" = "s", "x-level" = "internal")
+        range(min = 1, max = 256),
+        extend("x-unit" = "frames", "x-level" = "internal")
     )]
-    pub boxcar_s: f64,
+    pub boxcar_frames: u32,
     /// Time constant of the floor's upward relaxation.
     #[schemars(
         title = "Background relaxation",
@@ -528,7 +674,7 @@ pub struct Background {
 impl Default for Background {
     fn default() -> Background {
         Background {
-            boxcar_s: 0.25,
+            boxcar_frames: 5,
             relax_s: 120.0,
         }
     }
@@ -540,35 +686,38 @@ impl Default for Background {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Motion {
-    /// The largest rigid shift searched.
+    /// The largest rigid shift searched, at the sample: brain motion is a
+    /// tissue distance. It must come to at least 1 frame pixel.
     #[schemars(
         title = "Largest shift",
-        range(min = 1.0, max = 128.0),
-        extend("x-unit" = "px", "x-level" = "advanced")
+        range(min = 1.0, max = 200.0),
+        extend("x-unit" = "um", "x-level" = "advanced")
     )]
-    pub max_shift_px: f64,
-    /// Time constant of the registration template's running average. 0
-    /// keeps the warm-up template.
+    pub max_shift_um: f64,
+    /// Time constant of the registration template's running average (the
+    /// tissue's memory, so it follows the frame rate). 0 keeps the warm-up
+    /// template.
     #[schemars(
         title = "Template time constant",
         range(min = 0.0, max = 3600.0),
         extend("x-unit" = "s", "x-level" = "advanced")
     )]
     pub template_tau_s: f64,
-    /// Time between updates of the registration template.
+    /// Frames between updates of the registration template: a compute
+    /// cadence, not a duration.
     #[schemars(
         title = "Template refresh",
-        range(min = 0.05, max = 600.0),
-        extend("x-unit" = "s", "x-level" = "internal")
+        range(min = 1, max = 12000),
+        extend("x-unit" = "frames", "x-level" = "internal")
     )]
-    pub template_refresh_s: f64,
-    /// Time averaged into the first registration template.
+    pub template_refresh_frames: u32,
+    /// Frames averaged into the first registration template: a sample count.
     #[schemars(
         title = "Template warm-up",
-        range(min = 0.5, max = 600.0),
-        extend("x-unit" = "s", "x-level" = "internal")
+        range(min = 10, max = 12000),
+        extend("x-unit" = "frames", "x-level" = "internal")
     )]
-    pub warmup_s: f64,
+    pub warmup_frames: u32,
     /// Piecewise-rigid registration on a grid of patches.
     #[schemars(title = "Non-rigid")]
     pub nonrigid: NonRigid,
@@ -584,10 +733,10 @@ pub struct Motion {
 impl Default for Motion {
     fn default() -> Motion {
         Motion {
-            max_shift_px: 15.0,
+            max_shift_um: DEFAULT_MAX_SHIFT_UM,
             template_tau_s: 20.0,
-            template_refresh_s: 1.0,
-            warmup_s: 10.0,
+            template_refresh_frames: 20,
+            warmup_frames: 200,
             nonrigid: NonRigid::default(),
             session_fix: true,
         }
@@ -611,13 +760,15 @@ pub struct NonRigid {
         extend("x-unit" = "count", "x-level" = "advanced")
     )]
     pub grid: u32,
-    /// The largest shift of a patch beyond the rigid shift.
+    /// The largest shift of a patch beyond the rigid shift, at the sample.
+    /// With non-rigid registration on, it must come to at least half a
+    /// frame pixel.
     #[schemars(
         title = "Largest patch shift",
-        range(min = 0.0, max = 32.0),
-        extend("x-unit" = "px", "x-level" = "advanced")
+        range(min = 0.0, max = 50.0),
+        extend("x-unit" = "um", "x-level" = "advanced")
     )]
-    pub max_patch_shift_px: f64,
+    pub max_patch_shift_um: f64,
 }
 
 impl Default for NonRigid {
@@ -625,7 +776,7 @@ impl Default for NonRigid {
         NonRigid {
             enabled: false,
             grid: 4,
-            max_patch_shift_px: 3.0,
+            max_patch_shift_um: DEFAULT_MAX_PATCH_SHIFT_UM,
         }
     }
 }
@@ -712,7 +863,9 @@ pub struct Discover {
         extend("x-unit" = "count", "x-level" = "advanced")
     )]
     pub min_events: u32,
-    /// Shortest transient that counts as an event.
+    /// Shortest transient that counts as an event; never fewer than 3
+    /// frames, whatever the frame rate, since the run length is also what
+    /// keeps white noise from making events.
     #[schemars(
         title = "Shortest event",
         range(min = 0.0, max = 10.0),
@@ -778,15 +931,15 @@ pub struct Discover {
         extend("x-unit" = "px", "x-level" = "internal")
     )]
     pub tile_px: u32,
-    /// Margin stored around each tile. `null`: derived from the cell
-    /// diameter.
+    /// Margin stored around each tile; it must cover the background ring's
+    /// outer radius. `null`: derived from that radius.
     #[schemars(
         title = "Tile margin",
         range(min = 0, max = 512),
         extend(
             "x-unit" = "px",
             "x-level" = "internal",
-            "x-derived" = "max(24, ceil(2.4 × cell diameter in px))"
+            "x-derived" = "max(24, ceil(1.2 × ring outer radius in px))"
         )
     )]
     pub margin_px: Option<u32>,
@@ -992,22 +1145,6 @@ pub struct Cluster {
         extend("x-unit" = "cells", "x-level" = "internal")
     )]
     pub max: u32,
-    /// Alternations per replay.
-    #[schemars(
-        title = "Replay alternations",
-        range(min = 1, max = 100),
-        extend("x-unit" = "count", "x-level" = "internal")
-    )]
-    pub iters: u32,
-    /// Which members of a replayed cluster are proposed.
-    #[schemars(title = "Admission", extend("x-unit" = "none", "x-level" = "internal"))]
-    pub admit: ClusterAdmit,
-    /// Carry the store's own joint estimate from one replay to the next.
-    #[schemars(
-        title = "Carry estimate",
-        extend("x-unit" = "none", "x-level" = "internal")
-    )]
-    pub carry: bool,
     /// L1 weight of the replay's trace step, in trace-noise σ.
     #[schemars(
         title = "Replay L1 weight",
@@ -1031,9 +1168,6 @@ impl Default for Cluster {
             sign: ClusterSign::All,
             rho_min: 0.05,
             max: 6,
-            iters: 1,
-            admit: ClusterAdmit::Cluster,
-            carry: false,
             l1: 0.0,
             neighbours: false,
         }
@@ -1062,51 +1196,39 @@ pub enum ClusterSign {
     /// A plain joint least-squares fit.
     #[schemars(title = "Off")]
     Off,
-    /// Non-negative where the member's current footprint is positive.
-    #[schemars(title = "Own")]
-    Own,
     /// Non-negative on the member's whole disk.
     #[schemars(title = "All")]
     All,
 }
 
-/// Which members of a replayed cluster are proposed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ClusterAdmit {
-    /// Every significant member, on the cluster's summed evidence.
-    #[schemars(title = "Cluster")]
-    Cluster,
-    /// Each member on its own evidence.
-    #[schemars(title = "Member")]
-    Member,
-}
-
-/// The local background ring of each footprint.
+/// The local background ring of each footprint: its light is the level a
+/// footprint is measured above. The radii are lengths at the sample and do
+/// not follow the cell diameter.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Ring {
-    /// Inner radius of the ring, in cell diameters.
+    /// Inner radius of the ring. A footprint whose support reaches past it
+    /// gets its ring just outside the support.
     #[schemars(
         title = "Ring inner radius",
-        range(min = 0.1, max = 10.0),
-        extend("x-unit" = "d", "x-level" = "internal")
+        range(min = 1.0, max = 500.0),
+        extend("x-unit" = "um", "x-level" = "advanced")
     )]
-    pub inner_per_d: f64,
-    /// Outer radius of the ring, in cell diameters.
+    pub inner_um: f64,
+    /// Outer radius of the ring.
     #[schemars(
         title = "Ring outer radius",
-        range(min = 0.2, max = 20.0),
-        extend("x-unit" = "d", "x-level" = "internal")
+        range(min = 2.0, max = 1000.0),
+        extend("x-unit" = "um", "x-level" = "advanced")
     )]
-    pub outer_per_d: f64,
+    pub outer_um: f64,
 }
 
 impl Default for Ring {
     fn default() -> Ring {
         Ring {
-            inner_per_d: 1.2,
-            outer_per_d: 2.0,
+            inner_um: DEFAULT_RING_UM[0],
+            outer_um: DEFAULT_RING_UM[1],
         }
     }
 }
@@ -1372,6 +1494,23 @@ pub struct OnFactors {
         extend("x-unit" = "d", "x-level" = "internal")
     )]
     pub guard_min_sep_d: Option<f64>,
+    /// How a Final settle on factors feeds the slow loop (default: window;
+    /// frame stays selectable).
+    #[schemars(
+        title = "Settle engine on factors",
+        extend("x-unit" = "none", "x-level" = "internal")
+    )]
+    pub engine: SettleEngine,
+    /// The window engine's budget: refining visits each tile gets per
+    /// factor window, in sweeps over every tile after the window is
+    /// observed. Applies with visit workers; the frame engine is budgeted
+    /// per frame instead.
+    #[schemars(
+        title = "Refining visits per window",
+        range(min = 1, max = 8),
+        extend("x-unit" = "count", "x-level" = "internal")
+    )]
+    pub window_refines: u32,
 }
 
 impl Default for OnFactors {
@@ -1379,8 +1518,25 @@ impl Default for OnFactors {
         OnFactors {
             cluster_update: ClusterUpdate::Refine,
             guard_min_sep_d: None,
+            engine: SettleEngine::Window,
+            window_refines: 1,
         }
     }
+}
+
+/// How a Final settle on factors feeds the slow loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SettleEngine {
+    /// Frame by frame: each frame rebuilt and solved, through the slow
+    /// loop's ordinary per-frame input.
+    #[schemars(title = "Frame")]
+    Frame,
+    /// One factor window at a time: its traces solved together, and the
+    /// footprint statistics and cluster stores fed from the factors
+    /// without rebuilding a frame; the slow loop refines between windows.
+    #[schemars(title = "Window")]
+    Window,
 }
 
 // ---- trace ----
@@ -1486,20 +1642,21 @@ pub struct Factors {
     /// Where factors come from and how they are used.
     #[schemars(title = "Factors", extend("x-unit" = "none", "x-level" = "advanced"))]
     pub mode: FactorsMode,
-    /// Length of one factor window.
+    /// Frames in one factor window: a compute block, so it does not follow
+    /// the frame rate.
     #[schemars(
         title = "Factor window",
-        range(min = 1.0, max = 3600.0),
-        extend("x-unit" = "s", "x-level" = "internal")
+        range(min = 20, max = 72000),
+        extend("x-unit" = "frames", "x-level" = "internal")
     )]
-    pub window_s: f64,
+    pub window_frames: u32,
 }
 
 impl Default for Factors {
     fn default() -> Factors {
         Factors {
             mode: FactorsMode::Auto,
-            window_s: 30.0,
+            window_frames: 600,
         }
     }
 }
@@ -1549,11 +1706,13 @@ impl Default for Export {
 // ---- compute ----
 
 /// How much compute the run uses.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Compute {
-    /// The run does the same work at any speed and on any machine, so the
-    /// same input and settings give the same result.
+    /// Identical results run to run at a target speed: results apply at
+    /// fixed points in the frames, and the run waits there for a late one.
+    /// The Final settle can be noticeably slower on long recordings. No
+    /// effect at Max or on a live stream.
     #[schemars(
         title = "Repeatable",
         extend("x-unit" = "none", "x-level" = "main", "x-affects" = "results")
@@ -1577,25 +1736,6 @@ pub struct Compute {
         extend("x-unit" = "count", "x-level" = "internal", "x-affects" = "compute")
     )]
     pub settle_pool: Option<u32>,
-    /// Frames per processing batch.
-    #[schemars(
-        title = "Batch size",
-        range(min = 1, max = 256),
-        extend("x-unit" = "frames", "x-level" = "internal", "x-affects" = "compute")
-    )]
-    pub batch_frames: u32,
-}
-
-impl Default for Compute {
-    fn default() -> Compute {
-        Compute {
-            repeatable: false,
-            speed: Speed::default(),
-            visit_workers: None,
-            settle_pool: None,
-            batch_frames: 8,
-        }
-    }
 }
 
 /// The target processing speed.
@@ -1609,7 +1749,7 @@ pub struct Speed {
         extend(
             "x-unit" = "none",
             "x-level" = "main",
-            "x-affects" = "compute",
+            "x-affects" = "results",
             "x-widget" = "speed"
         )
     )]
@@ -1621,7 +1761,7 @@ pub struct Speed {
         extend(
             "x-unit" = "Hz",
             "x-level" = "main",
-            "x-affects" = "compute",
+            "x-affects" = "results",
             "x-widget" = "speed"
         )
     )]
@@ -1632,7 +1772,7 @@ pub struct Speed {
         extend(
             "x-unit" = "none",
             "x-level" = "main",
-            "x-affects" = "compute",
+            "x-affects" = "results",
             "x-widget" = "speed"
         )
     )]
@@ -1643,7 +1783,7 @@ pub struct Speed {
         extend(
             "x-unit" = "ratio",
             "x-level" = "main",
-            "x-affects" = "compute",
+            "x-affects" = "results",
             "x-widget" = "speed",
             "enum" = [0.5, 1.0, 2.0],
             "x-enum-labels" = ["+50 %", "+100 %", "+200 %"]

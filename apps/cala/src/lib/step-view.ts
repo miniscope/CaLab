@@ -57,7 +57,7 @@ export interface StepInput {
   extractDone: number;
   extractTotal: number;
   extractFps: number;
-  /** Extract follows Discover by itself (the setting, or always in a session run). */
+  /** Extract follows Discover in this run (`stages.extract`; off: a Discover-only run). */
   autoExtract: boolean;
   /** A `?factors` stream: its Final settle and Extract run on the stream's own factors. */
   factorRun?: boolean;
@@ -140,7 +140,7 @@ export function stepViews(i: StepInput): StepView[] {
       i.live && !i.factorRun
         ? 'not for a live stream'
         : eState === 'off'
-          ? 'run it from Results'
+          ? 'Discover only'
           : i.extract === 'cancelled'
             ? 'cancelled'
             : '',
@@ -148,13 +148,12 @@ export function stepViews(i: StepInput): StepView[] {
   return [discover, settle, extract];
 }
 
-/** "45 % · 180 frames/s · 1 min 10 s left" for a step's header ('' parts left out). */
-export function stepNumbers(v: StepView, fmtDuration: (s: number) => string): string {
-  const parts: string[] = [];
-  if (v.fraction !== null && v.state !== 'off') parts.push(`${Math.floor(100 * v.fraction)} %`);
-  if (v.fps !== null) parts.push(`${Math.round(v.fps).toLocaleString('en-US')} frames/s`);
-  if (v.secondsLeft !== null) parts.push(`${fmtDuration(v.secondsLeft)} left`);
-  return parts.join(' · ');
+/**
+ * "45 %" for a step's header ('' when there is no end or the step is off). The rail's line says
+ * the frames per second and the time left (`fps`, `secondsLeft`), so the header does not.
+ */
+export function stepPercent(v: StepView): string {
+  return v.fraction !== null && v.state !== 'off' ? `${Math.floor(100 * v.fraction)} %` : '';
 }
 
 /** The word for each step state. */

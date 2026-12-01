@@ -9,6 +9,9 @@ import { schemaDefaults } from '../params/schema.ts';
 import { makePlan, type PipelineOptions, type PipelinePlan } from '../lib/pipeline-plan.ts';
 import { resolveRunParams } from '../lib/params-handle.ts';
 import { runParams, type ParamsLayer, type RunParams } from '../lib/run-params.ts';
+import { vi } from 'vitest';
+import type { LookbackFeed } from '../lib/lookback-client.ts';
+import { createPipelineStore, type PipelineStore } from '../lib/pipeline-store.ts';
 
 const GOLDEN_20 = resolve(
   import.meta.dirname,
@@ -35,8 +38,8 @@ export function resolvedParams(layer: ParamsLayer, fps = 20, width = 64, height 
 
 /**
  * The engine's own configuration (`params::loose::engine_params`) at a cell diameter of `d` px:
- * look-back, the cluster replay and the merge guard off, and the slow loop's ring and tile
- * margin at 12 / 20 px and 24 px whatever `d` (the defaults follow the diameter).
+ * look-back, the cluster replay and the merge guard off. The slow loop's ring and tile margin are
+ * the defaults, 12 / 20 px and 24 px at the assumed microscope whatever `d`.
  */
 export function engineLayer(d: number): ParamsLayer {
   return {
@@ -45,8 +48,6 @@ export function engineLayer(d: number): ParamsLayer {
     discover: {
       cluster: { update: 'off' },
       merge: { guard_min_sep_d: null },
-      ring: { inner_per_d: 12 / d, outer_per_d: 20 / d },
-      margin_px: 24,
     },
   };
 }
@@ -58,4 +59,49 @@ export function testPlan(
   boundaries: readonly number[] = [],
 ): PipelinePlan {
   return makePlan(frameCount, DEFAULT_RUN, options, boundaries);
+}
+
+/** A look-back feed that accepts every run (a recording on disk). */
+export function acceptingLookbackFeed(): LookbackFeed {
+  return {
+    blocked: () => null,
+    begin: () => true,
+    rows: () => {},
+    backState: () => {},
+    flatField: () => {},
+    params: vi.fn(),
+    reset: () => {},
+  };
+}
+
+/**
+ * A pipeline store with look-back whose client plans 100 frames at each Discover start and never
+ * delivers a frame: `startPipeline`'s calls hold what each start sent (options, cells settings).
+ */
+export function paramsStore(options: PipelineOptions = {}): {
+  store: PipelineStore;
+  startPipeline: ReturnType<typeof vi.fn<() => Promise<PipelinePlan>>>;
+  stepPipeline: ReturnType<typeof vi.fn<() => Promise<never>>>;
+} {
+  const startPipeline = vi.fn(async () => testPlan(100));
+  const stepPipeline = vi.fn(() => new Promise<never>(() => {}));
+  const store = createPipelineStore(
+    {
+      startPipeline,
+      stepPipeline,
+      stopPipeline: async () => {},
+      // The app's client has the flat-field estimator worker.
+      subscribeFlatField: () => () => {},
+    },
+    options,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {},
+    undefined,
+    undefined,
+    acceptingLookbackFeed(),
+  );
+  return { store, startPipeline, stepPipeline };
 }

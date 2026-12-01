@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SlowRunner } from '../lib/slow-runner.ts';
 import { lookbackFrames } from '../lib/lookback-reader.ts';
-import { CSETTLE } from '../lib/settle.ts';
+import { BG_SETTLE } from '../lib/settle.ts';
 import type { LookbackToSlow, SlowToLookback } from '../workers/lookback-types.ts';
 import type { FastToSlow, SlowInit, SlowToFast, SlowToMain } from '../workers/slow-types.ts';
 import { fakeLib, INIT as BASE_INIT, stubSlowLoop } from './slow-fixtures.ts';
@@ -298,7 +298,7 @@ describe('settle during Discover: at Max', () => {
     t.live(50);
     expect(t.loop.enableSettle).not.toHaveBeenCalled();
     t.r.setPace(100, false);
-    expect(t.loop.enableSettle).toHaveBeenCalledWith(CSETTLE.chunk);
+    expect(t.loop.enableSettle).toHaveBeenCalledWith(BG_SETTLE.chunk);
     t.untilSettle();
     expect(t.status().csettle!.governor).toMatchObject({ target: 100, cap: 2 });
     while (t.pending()) t.answer();
@@ -359,7 +359,7 @@ describe('settle during Discover: the cap during a run', () => {
     const after = t.status().csettle!.governor!;
     expect(after.rate).toBeLessThanOrEqual(0.5 * 100 + 1e-9);
     expect(after.limit).toBe('cap');
-    expect(after.credit).toBeLessThanOrEqual(CSETTLE.chunk);
+    expect(after.credit).toBeLessThanOrEqual(BG_SETTLE.chunk);
   });
 });
 
@@ -370,9 +370,9 @@ describe('settle during Discover: dose and requests', () => {
     expect(t.requests().length).toBe(1);
     const q = t.requests()[0];
     const fr = lookbackFrames(q.items);
-    expect(fr.length).toBe(CSETTLE.chunk);
+    expect(fr.length).toBe(BG_SETTLE.chunk);
     expect(fr.every((f, i) => f.frame === fr[0].frame + i && f.frame < t.frameAt())).toBe(true);
-    // A block of its own: never the look-back scheduler's (>= 0) or the end settle's (-1 - run).
+    // A block of its own: never the look-back scheduler's (>= 0) or the Final settle's (-1 - run).
     expect(fr.every((f) => f.block < -1_000_000)).toBe(true);
     expect(Array.from(q.skip!)).toEqual(fr.map((f) => (held(f.frame) ? 1 : 0)));
     // More live frames: still one request out.
@@ -386,18 +386,18 @@ describe('settle during Discover: dose and requests', () => {
     t.live(100);
     expect(t.requests().length).toBe(1);
     const cs = t.status().csettle!;
-    expect(cs.governor!.backlog).toBe(cs.requested - CSETTLE.chunk);
+    expect(cs.governor!.backlog).toBe(cs.requested - BG_SETTLE.chunk);
     // With no new live frames, every queued chunk goes out, one per answer.
     let n = 0;
     while (t.pending() && n < 1000) {
       t.answer();
       n++;
     }
-    expect(t.requests().length * CSETTLE.chunk).toBe(cs.requested);
+    expect(t.requests().length * BG_SETTLE.chunk).toBe(cs.requested);
   });
 
   it('a worker that keeps up is held at the cap: 2, 1 or 0.5 per live frame', () => {
-    for (const rate of CSETTLE.rates) {
+    for (const rate of BG_SETTLE.rates) {
       const t = setup({ csettle: rate, pace: 50 });
       for (let k = 0; k < 600; k++) {
         t.live(1);
@@ -411,7 +411,7 @@ describe('settle during Discover: dose and requests', () => {
       expect(cs.governor!.rate).toBeCloseTo(rate * 50, 0);
       const reread = cs.fit + cs.heldOut + cs.dropped;
       // (One request may still be out.)
-      expect(cs.requested - reread).toBe(t.pending() ? CSETTLE.chunk : 0);
+      expect(cs.requested - reread).toBe(t.pending() ? BG_SETTLE.chunk : 0);
       expect(reread / cs.live).toBeLessThanOrEqual(rate);
     }
   });
@@ -510,7 +510,7 @@ describe('settle during Discover: answers in pieces', () => {
 });
 
 describe('settle during Discover: the end of Discover', () => {
-  it('stops at the last frame; the end settle runs as without it and the count stays', () => {
+  it('stops at the last frame; the Final settle runs as without it and the count stays', () => {
     const t = setup({ csettle: 2, yieldFrames: 4 });
     t.untilSettle();
     t.answer();
@@ -523,7 +523,7 @@ describe('settle during Discover: the end of Discover', () => {
     expect(t.settled.length).toBe(fedBefore);
     expect(t.releases()).toBe(1);
     const taken = (t.loop.settleTake as ReturnType<typeof vi.fn>).mock.calls.length;
-    // The end settle: plain requests (no skip), every frame through `observe`.
+    // The Final settle: plain requests (no skip), every frame through `observe`.
     let n = 0;
     while (t.pending() && n < 1000) {
       t.answer();
@@ -572,7 +572,7 @@ describe('settle during Discover: failures and edges', () => {
     t.timers.at(-1)!();
     const st = t.status();
     expect(st).not.toHaveProperty('error');
-    expect(st.csettle!.dropped).toBe(before.dropped + CSETTLE.chunk);
+    expect(st.csettle!.dropped).toBe(before.dropped + BG_SETTLE.chunk);
     // Need-driven look-back goes on, and no further settle request goes out.
     const nSettle = t.settleRequests().length;
     const nAll = t.requests().length;
@@ -582,7 +582,7 @@ describe('settle during Discover: failures and edges', () => {
     }
     expect(t.requests().length).toBeGreaterThan(nAll);
     expect(t.settleRequests().length).toBe(nSettle);
-    // The end settle still runs.
+    // The Final settle still runs.
     t.r.handle({ type: 'end', session: 1 });
     let n = 0;
     while (t.pending() && n < 1000) {
@@ -646,7 +646,7 @@ describe('settle during Discover: failures and edges', () => {
     expect(t.settled).toEqual([]);
     const last = t.toMain.flatMap((m) => (m.type === 'status' ? [m.status] : [])).at(-1)!;
     const cs = last.lookback!.csettle!;
-    expect(cs.dropped).toBe(CSETTLE.chunk);
+    expect(cs.dropped).toBe(BG_SETTLE.chunk);
     expect(cs.requested).toBe(cs.fit + cs.heldOut + cs.dropped);
   });
 

@@ -1,16 +1,21 @@
 //! Footprint proposals from the running statistics, and the excess tests
 //! that decide whether an estimate differs from the current footprint.
 
+use super::fpstats::Plain;
 use super::local::{Cell, Rect};
 use super::{RefineGate, SlowLoop};
 use std::collections::HashMap;
 
+/// The running statistics give no footprint estimate yet
+/// ([`SlowLoop::stats_proposal`]).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct NoEstimate;
+
 impl SlowLoop {
-    /// `id`'s footprint estimated from its running statistics (pixels of
-    /// the statistics disk, unwhitened filtered values), once its peak is
-    /// `stats_min_snr` standard errors above zero.
-    pub(super) fn stats_estimate(&self, id: u64) -> Option<(Vec<u32>, Vec<f32>)> {
-        let st = self.stats_of(id)?;
+    /// The footprint of `st`'s cell estimated from its running statistics
+    /// (pixels of the statistics disk, unwhitened filtered values), once its
+    /// peak is `stats_min_snr` standard errors above zero.
+    fn stats_estimate(&self, st: &Plain<'_>) -> Option<(Vec<u32>, Vec<f32>)> {
         let se = st.std_err();
         let h = st.estimate()?;
         let peak = h
@@ -21,62 +26,73 @@ impl SlowLoop {
         (f64::from(peak) >= f64::from(self.cfg.stats_min_snr) * se).then(|| (st.pix.clone(), h))
     }
 
-    /// The footprint of `cell` re-estimated from its running statistics.
-    /// With `changed`, only when it differs from the current one by at
+    /// The footprint of `cell` re-estimated from its running statistics:
+    /// `Err(NoEstimate)` while they give no estimate (see
+    /// [`Self::stats_estimate`]), `Ok(None)` when the estimate is not
+    /// proposed (the cell keeps its footprint). With `changed`, only when it
+    /// differs from the current one: under the split-half gate (with
+    /// halves) by `Î > 0` alone, otherwise by the χ² disagreement and at
     /// least `refine_min_change` (sine of the angle between the whitened
-    /// filtered columns).
-    pub(super) fn stats_proposal(&mut self, cell: &Cell, changed: bool) -> Option<Cell> {
-        let (pix, h) = self.stats_estimate(cell.id)?;
-        // Under the split-half gate (with halves) `Î > 0` alone decides;
-        // otherwise the χ² disagreement and the minimum change.
-        let excess = match self.cfg.refine_gate {
-            RefineGate::SplitHalf if changed => self.split_half_excess(cell, &pix, &h),
-            _ => None,
+    /// filtered columns). The statistics are made plain once per call.
+    pub(super) fn stats_proposal(
+        &mut self,
+        cell: &Cell,
+        changed: bool,
+    ) -> Result<Option<Cell>, NoEstimate> {
+        let (pix, h, halves, se, legacy) = {
+            let st = self.stats_of(cell.id).ok_or(NoEstimate)?;
+            let (pix, h) = self.stats_estimate(&st).ok_or(NoEstimate)?;
+            // The split halves, once read.
+            let mut halves = None;
+            let excess = match self.cfg.refine_gate {
+                RefineGate::SplitHalf if changed => {
+                    let hv = st.halves();
+                    let excess = hv
+                        .as_ref()
+                        .map(|(ha, hb, _, _)| self.half_excess(cell, &pix, &h, ha, hb));
+                    halves = Some(hv);
+                    excess
+                }
+                _ => None,
+            };
+            let legacy = changed && excess.is_none();
+            if excess.is_some_and(|i_hat| !(i_hat > 0.0)) {
+                return Ok(None);
+            }
+            if legacy && !self.stats_disagree(cell, &pix, &h) {
+                return Ok(None);
+            }
+            let halves = halves
+                .unwrap_or_else(|| st.halves())
+                .map(|(ha, hb, sa, sb)| (st.pix.clone(), ha, hb, sa, sb));
+            (pix, h, halves, st.std_err(), legacy)
         };
-        let legacy = changed && excess.is_none();
-        if excess.is_some_and(|i_hat| !(i_hat > 0.0)) {
-            return None;
-        }
-        if legacy && !self.stats_disagree(cell, &pix, &h) {
-            return None;
-        }
-        let se = self.fpstats.get(&cell.id).map(|st| st.std_err());
-        let halves = self.stats_of(cell.id).and_then(|st| {
-            let (ha, hb, sa, sb) = st.halves()?;
-            Some((st.pix.clone(), ha, hb, sa, sb))
-        });
         if halves.is_none() {
             // No measured standard error: no proposal, the cell keeps its
             // footprint.
             self.stats.support_no_se += 1;
-            return None;
+            return Ok(None);
         }
         self.support_tmp = halves;
-        let new = self.make_cell_global(cell.id, &pix, &h, Some(cell), se);
+        let new = self.make_cell_global(cell.id, &pix, &h, Some(cell), Some(se));
         self.support_tmp = None;
-        let mut new = new?;
+        let Some(mut new) = new else {
+            return Ok(None);
+        };
         new.born = cell.born;
         if legacy && self.change(cell, &new) < self.cfg.refine_min_change {
-            return None;
+            return Ok(None);
         }
-        Some(new)
+        Ok(Some(new))
     }
 
     /// How far the statistics' estimate `h` (on `pix`) is from the cell's
     /// current filtered footprint beyond the estimate's own split-half
     /// noise: `Î = D² − ½‖h_A − h_B‖²`, whitened, with the estimate and its
-    /// halves divided by their least-squares scale `a` on the current
-    /// column (so both terms are in the current column's units). `None`
-    /// without split halves; `+∞` when the estimate does not project
-    /// positively on the current column (any change is then real).
-    fn split_half_excess(&self, cell: &Cell, pix: &[u32], h: &[f32]) -> Option<f64> {
-        let st = self.stats_of(cell.id)?;
-        let (ha, hb, _, _) = st.halves()?;
-        Some(self.half_excess(cell, pix, h, &ha, &hb))
-    }
-
-    /// [`Self::split_half_excess`] of an estimate `h` with split halves
-    /// `ha`, `hb` (all on `pix`).
+    /// halves `ha`, `hb` (all on `pix`) divided by their least-squares scale
+    /// `a` on the current column (so both terms are in the current column's
+    /// units); `+∞` when the estimate does not project positively on the
+    /// current column (any change is then real).
     pub(super) fn half_excess(
         &self,
         cell: &Cell,
@@ -84,24 +100,6 @@ impl SlowLoop {
         h: &[f32],
         ha: &[f32],
         hb: &[f32],
-    ) -> f64 {
-        self.excess_over(cell, pix, h, Some((ha, hb)), 0.0)
-    }
-
-    /// [`Self::half_excess`] with the split-half term replaced by its
-    /// expectation for a per-pixel fit whose halves have standard errors
-    /// (per unit pixel noise) with `var_ab = s_A² + s_B²`: `½ n var_ab / a²`.
-    pub(super) fn noise_excess(&self, cell: &Cell, pix: &[u32], h: &[f32], var_ab: f64) -> f64 {
-        self.excess_over(cell, pix, h, None, var_ab)
-    }
-
-    fn excess_over(
-        &self,
-        cell: &Cell,
-        pix: &[u32],
-        h: &[f32],
-        halves: Option<(&[f32], &[f32])>,
-        var_ab: f64,
     ) -> f64 {
         let block = self.filter.moat().map_or(0, |m| m.0);
         let w = self.dims.width;
@@ -113,7 +111,7 @@ impl SlowLoop {
             .iter()
             .map(|&p| f64::from(self.inv_sigma[p as usize]))
             .collect();
-        split_excess(h, &cur, &is, halves, var_ab)
+        split_excess(h, &cur, &is, ha, hb)
     }
 
     /// The split-half merge statistic of a pair (see [`MergeRule::SplitHalf`]):
@@ -239,17 +237,9 @@ impl SlowLoop {
 }
 
 /// `Î = D² − ½‖h_A − h_B‖²` of an estimate `h` against the current column
-/// `cur` (whitening `is` per pixel; see [`SlowLoop::half_excess`]), with
-/// the split-half term from `halves` or, without them, its expectation
-/// `½ n var_ab / a²` for halves of per-pixel standard error
-/// `var_ab = s_A² + s_B²`.
-pub(crate) fn split_excess(
-    h: &[f32],
-    cur: &[f64],
-    is: &[f64],
-    halves: Option<(&[f32], &[f32])>,
-    var_ab: f64,
-) -> f64 {
+/// `cur` with split halves `ha`, `hb` (whitening `is` per pixel; see
+/// [`SlowLoop::half_excess`]).
+pub(crate) fn split_excess(h: &[f32], cur: &[f64], is: &[f64], ha: &[f32], hb: &[f32]) -> f64 {
     let (mut hc, mut cc) = (0.0f64, 0.0f64);
     for k in 0..h.len() {
         hc += f64::from(h[k]) * cur[k] * is[k] * is[k];
@@ -263,13 +253,8 @@ pub(crate) fn split_excess(
     for k in 0..h.len() {
         let d = (f64::from(h[k]) / a - cur[k]) * is[k];
         d2 += d * d;
-        half += match halves {
-            Some((ha, hb)) => {
-                let e = f64::from(ha[k] - hb[k]) / a * is[k];
-                0.5 * e * e
-            }
-            None => 0.5 * var_ab / (a * a),
-        };
+        let e = f64::from(ha[k] - hb[k]) / a * is[k];
+        half += 0.5 * e * e;
     }
     d2 - half
 }

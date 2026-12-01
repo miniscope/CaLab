@@ -43,8 +43,7 @@ Each module's WASM binding is its `js.rs`; the Python stub is `src/py_api.rs`. T
 
 - Exports use `#[wasm_bindgen(js_name = camelCase)]` for methods, getters and functions; Rust
   names stay snake_case. (`cala_version` is the one existing snake_case export.)
-- Errors cross the boundary as `JsError` through one helper (`js_err`, in `src/js_util.rs` if
-  present); do not add another per-module copy. Public paths return typed errors and never panic:
+- Errors cross the boundary as `JsError` through one helper (`js_err`, in `src/js_util.rs`); do not add another per-module copy. Public paths return typed errors and never panic:
   a panic traps and leaves the module unusable in its worker.
 - No binding without a caller in `apps/cala` (or a script that loads `pkg/`). A setting the app
   can change is a params field read through `ResolvedParams`, not a binding argument or setter.
@@ -71,8 +70,8 @@ Each module's WASM binding is its `js.rs`; the Python stub is `src/py_api.rs`. T
 - `examples/` (`qc_eval`, `discover_eval`, `motion_eval`, `compress_bench`, ...) and
   `tools/cala-eval` are the measurement record. `qc_eval` silently ignores unknown flags.
 - `qc_eval` runs `CalaParams`: with no flags, the app's default params (its run-control flags,
-  such as the visit schedule, budget and settle model, keep their own defaults; `--motion` means
-  non-rigid correction). `--params FILE` layers a partial params file on top (a key that is not a
+  such as the visit schedule, budget and settle model, keep their own defaults; `--motion` runs the
+  app's rigid registration, `--motion nonrigid` the piecewise-rigid one). `--params FILE` layers a partial params file on top (a key that is not a
   params field is an error), its config flags are overrides of params fields (`PARAM_FLAGS` in
   `examples/common/eval_params.rs`),
   and `--dump-params` prints the params, their fingerprint and the engine view, then stops. A new

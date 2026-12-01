@@ -1,4 +1,14 @@
-import { createMemo, createSignal, For, Show, type JSX } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  on,
+  onCleanup,
+  Show,
+  untrack,
+  type JSX,
+} from 'solid-js';
 import {
   blockTitle,
   checkField,
@@ -8,9 +18,13 @@ import {
   type ParamSchema,
 } from '@calab/core';
 import { HelpTip } from './HelpTip.tsx';
+import { ProvenanceBadge } from './ProvenanceBadge.tsx';
 import { SegmentedControl } from './SegmentedControl.tsx';
 
-/** Where a field's value comes from: `default`, `ui` (edited here) or `file:<name>`. */
+/**
+ * Where a field's value comes from: `default`, `ui` (edited here), `file:<name>`, `preset:<id>`, `detected:<id>`, or a layer of
+ * the app's own (`project`, `step`, `stream`).
+ */
 export type ParamSourceTag = string;
 
 /** What the app adds to one field: a test id, a reason it cannot change, a line under it. */
@@ -30,6 +44,16 @@ export interface ParamFormProps {
   value: (pointer: string) => unknown;
   /** Where the value at a pointer comes from (absent or `default`: no badge). */
   source?: (pointer: string) => ParamSourceTag;
+  /** The source badge's tooltip in the app's words (absent: `provenanceTitle`). */
+  sourceTitle?: (pointer: string, source: ParamSourceTag) => string;
+  /**
+   * Called when a field starts or stops holding text that is not a valid value (`message` null:
+   * it is valid again). The value in force is unchanged while it does; a page can hold its
+   * action on it.
+   */
+  onInvalid?: (pointer: string, message: string | null) => void;
+  /** Hide the block titles (kept for assistive tech): for a form whose section names them. */
+  flat?: boolean;
   /** A valid new value (null for a nullable field left empty). */
   onChange: (pointer: string, value: unknown) => void;
   /** Back to the default (absent: no reset). */
@@ -95,25 +119,12 @@ function rangeText(f: ParamField): string {
   return '';
 }
 
-/** A short label of a source tag: `file`, `set`. */
-function sourceLabel(tag: ParamSourceTag): string {
-  if (tag.startsWith('file:')) return 'file';
-  if (tag === 'ui') return 'set';
-  return tag;
-}
-
-function sourceTitle(tag: ParamSourceTag): string {
-  if (tag.startsWith('file:')) return `From the config file ${tag.slice(5)}`;
-  if (tag === 'ui') return 'Set here';
-  return tag;
-}
-
 /**
  * A form rendered from a params schema: the fields of one level, grouped by block, each with
  * the widget its type asks for (checkbox, segmented choice or select, number with its unit and
  * range). A typed value is checked against the schema before `onChange`; an invalid one stays in
- * the field with its message. Each field that does not hold its default shows where its value
- * comes from, and a reset.
+ * the field with its message (`onInvalid` reports it). Each field that does not hold its default
+ * is marked (`data-changed`), shows where its value comes from, and a reset.
  */
 export function ParamForm(p: ParamFormProps): JSX.Element {
   const all = createMemo(() => schemaFields(p.schema));
@@ -144,7 +155,12 @@ export function ParamForm(p: ParamFormProps): JSX.Element {
       .map((b) => ({ block: b, fields: by.get(b)! }));
   });
   return (
-    <div class="param-form" data-testid={p.testid} data-level={p.level}>
+    <div
+      class="param-form"
+      classList={{ 'param-form--flat': !!p.flat }}
+      data-testid={p.testid}
+      data-level={p.level}
+    >
       <For each={groups()}>
         {(g) => (
           <fieldset class="param-form__group" data-block={g.block}>
@@ -183,6 +199,7 @@ function FieldRow(props: { form: ParamFormProps; field: ParamField }): JSX.Eleme
       classList={{ 'param-form__field--off': !!extras()?.disabled }}
       data-pointer={f.pointer}
       data-source={source()}
+      data-changed={source() !== 'default' ? '' : undefined}
       title={extras()?.disabled ?? undefined}
     >
       <div class="param-form__row">
@@ -220,13 +237,11 @@ function FieldRow(props: { form: ParamFormProps; field: ParamField }): JSX.Eleme
         </Show>
         <span class="param-form__aside">
           <Show when={source() !== 'default'}>
-            <span
-              class="param-form__source"
-              data-testid={`param-source-${f.pointer.slice(1).replace(/\//g, '-')}`}
-              title={sourceTitle(source())}
-            >
-              {sourceLabel(source())}
-            </span>
+            <ProvenanceBadge
+              source={source()}
+              title={p.sourceTitle?.(f.pointer, source())}
+              testid={`param-source-${f.pointer.slice(1).replace(/\//g, '-')}`}
+            />
             <Show when={p.onReset}>
               <button
                 type="button"
@@ -314,8 +329,29 @@ function NumberInput(props: { form: ParamFormProps; field: ParamField; id: strin
     const v = p.value(f.pointer);
     return typeof v === 'number' ? String(v) : '';
   };
-  const [error, setError] = createSignal<string | null>(null);
+  /**
+   * Edit-wins rule: a value that arrives from elsewhere (a derived default, a project layer, a
+   * preset) replaces the shown text only while the user has not touched the field. From the first
+   * keystroke until the commit (change) or blur, the typed text stays.
+   */
+  const [touched, setTouched] = createSignal(false);
+  let el: HTMLInputElement | undefined;
+  createEffect(() => {
+    const text = shown();
+    if (el && !untrack(touched)) el.value = text;
+  });
+  const [error, setErrorText] = createSignal<string | null>(null);
+  const setError = (m: string | null) => {
+    if (m !== error()) p.onInvalid?.(f.pointer, m);
+    setErrorText(m);
+  };
+  onCleanup(() => {
+    if (error() !== null) p.onInvalid?.(f.pointer, null);
+  });
+  // A value set from elsewhere (a preset, a loaded file, a reset) replaces the rejected text.
+  createEffect(on(shown, () => setError(null), { defer: true }));
   const commit = (text: string) => {
+    setTouched(false);
     const t = text.trim();
     if (t === '') {
       if (f.nullable) {
@@ -356,8 +392,14 @@ function NumberInput(props: { form: ParamFormProps; field: ParamField; id: strin
         data-testid={extras()?.testid}
         disabled={!!extras()?.disabled}
         placeholder={f.nullable ? (f.derived ? 'auto' : '—') : ''}
-        value={shown()}
+        ref={el}
+        onInput={() => setTouched(true)}
         onChange={(e) => commit(e.currentTarget.value)}
+        onBlur={() => {
+          // Left without a commit: the field shows the value again (rejected text stays, with its message).
+          setTouched(false);
+          if (el && error() === null) el.value = shown();
+        }}
       />
       <Show when={u}>
         <span class="param-form__unit">{u}</span>

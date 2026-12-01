@@ -12,6 +12,7 @@ import type { PaceStats } from '../lib/frame-pacer.ts';
 import type { ReplayInput } from '../lib/pipeline-stages.ts';
 import type { RunCells } from '../lib/run-cells.ts';
 import type { CompressTiling } from './compress-types.ts';
+import type { ProbeThumb } from '../lib/probe-thumb.ts';
 
 /**
  * Fast-loop settings of a pipeline run, with the slow loop's run options (`RunCells`; the trace
@@ -31,6 +32,11 @@ export interface CellsSettings extends Omit<RunCells, 'sessionStarts'> {
   library?: Uint8Array;
   /** Batches in flight to the slow worker (default `FAST_LOOP_DEFAULTS.poolSize`). */
   forwardBuffers?: number;
+  /**
+   * A seeded or Apply run: the first forwarded batch also carries the mean of the registered
+   * frames before the background floor (`FastToSlow` `seedMoving`), what the seed is aligned by.
+   */
+  seeded?: boolean;
   /** Feed the compress worker (default off; needs its port). */
   compress?: boolean;
   /** With `compress`: how the frames are cut into tiles (default plain). */
@@ -56,8 +62,11 @@ export interface CellsSettings extends Omit<RunCells, 'sessionStarts'> {
   projection?: boolean;
 }
 
-/** A probed session: its info, or the error opening it. */
-export type SessionProbeResult = { info: FrameSourceInfo } | { error: string };
+/**
+ * A probed session: its info and, when its first frame could be read, a thumbnail of it for the
+ * setup page; or the error opening it.
+ */
+export type SessionProbeResult = { info: FrameSourceInfo; thumb?: ProbeThumb } | { error: string };
 
 /**
  * Main thread -> pipeline workers. `id` pairs a request with its response. The frame worker takes
@@ -69,7 +78,7 @@ export type FrameRequest =
   | { type: 'open'; id: number; entries: FolderEntry[] }
   /** Open several sessions as one recording, in order (a Joint run; `FrameSource.openSessions`). */
   | { type: 'open-sessions'; id: number; sessions: SessionInput[] }
-  /** Read each session's headers and sidecars for the session list, without keeping any open. */
+  /** Read each session's headers and sidecars for the project's table, without keeping any open. */
   | { type: 'probe'; id: number; sessions: SessionInput[] }
   /** Connect to a live source (`lib/live-source.ts`) at a WebSocket URL. */
   | { type: 'open-live'; id: number; url: string }
@@ -136,7 +145,7 @@ export type FrameRequestBody = FrameRequest extends infer R
 /** Frame worker -> main thread. */
 export type FrameResponse =
   | { type: 'opened'; id: number; info: FrameSourceInfo }
-  /** One entry per probed session: its info, or why it could not be opened. */
+  /** One entry per probed session: its info, or why it could not be opened. Thumbnails are transferred. */
   | { type: 'probed'; id: number; results: SessionProbeResult[] }
   | {
       type: 'frames';
@@ -153,4 +162,9 @@ export type FrameResponse =
   | { type: 'ok'; id: number }
   /** Unsolicited (`id` -1): the pace gate's readouts, about once a second while paced. */
   | { type: 'pace-stats'; id: number; stats: PaceStats }
+  /**
+   * Unsolicited (`id` -1): a repeatable run lost its guarantee in the frame worker (the flat-field
+   * schedule, `FrontStage.flatLostAt`) at stream frame `frame`, in run `session`.
+   */
+  | { type: 'repeatable-lost'; id: number; session: number; cause: 'flat-field'; frame: number }
   | { type: 'error'; id: number; message: string };

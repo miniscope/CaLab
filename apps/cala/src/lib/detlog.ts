@@ -1,6 +1,7 @@
 /**
  * The determinism log (`?debug&detlog`, measurement only): one row per state-changing call of the
- * slow worker during a run, stamped with the live frames observed at that moment, so two runs of
+ * slow worker during a run, stamped with the live frames observed at that moment (in the Final
+ * settle, plus the settle frames fed), so two runs of
  * the same recording at the same settings can be diffed (`apps/cala/scripts/detlog-diff.mjs`)
  * and the first divergence named. Logging changes no decision; hashing costs the slow worker a
  * little time, so a logged run is compared only with other logged runs.
@@ -10,16 +11,18 @@
  * matched across runs whatever order the messages arrived in.
  */
 
-/** One row: kind, live frames observed so far, then the kind's fields (see `DetLogKind`). */
+/** One row: kind, live frames observed so far (plus Final settle frames fed), then the kind's fields (see `DetLogKind`). */
 export type DetLogRow = [DetLogKind, number, ...(number | string)[]];
 
 /**
  * Row kinds and their fields after `observed`:
- * - `batch`: start, count, library version the fast loop used, `SlowLoop.work` before the batch;
+ * - `batch`: start, count, library version the fast loop used, `SlowLoop.work` before the batch,
+ *   hashes of the batch's preprocessed frames, its traces and its noise map (0: none);
  * - `take`: take sequence, visit worker, hash of the job bytes;
  * - `apply`: take sequence, visit worker, hash of the result bytes, `SlowLoop.work` before;
  * - `pub`: library version, hash of the library bytes;
- * - `req`: request id, look-back worker, request kind, frames, hash of the request's frame list;
+ * - `req`: request id, look-back worker, request kind, frames, hash of the request's frame list,
+ *   and its pinned flat-field map and back-state frame (-1: not pinned);
  * - `ans`: request id, look-back worker, request kind, library version solved with (-1: an
  *   error), hash of the answer's traces;
  * - `end`: Discover's last frame is in (`SlowRunner.end`);

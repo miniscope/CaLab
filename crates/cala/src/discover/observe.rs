@@ -117,7 +117,7 @@ impl SlowLoop {
         Ok(())
     }
 
-    /// Experimental (evaluation only, off by default): while frozen,
+    /// Evaluation only (off unless an eval binary calls it): while frozen,
     /// [`SlowLoop::observe`] leaves the reservoir and the probes as they
     /// are (no slot is replaced, no tile becomes due through new slots);
     /// everything else (statistics, ledger, clocks) runs as usual. It

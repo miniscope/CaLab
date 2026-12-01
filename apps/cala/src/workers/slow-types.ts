@@ -10,7 +10,7 @@
 
 import type { DetLogRow } from '../lib/detlog.ts';
 import type { WorkStatus } from '../lib/work-meter.ts';
-import type { FactorSource, LookbackStatus } from './lookback-types.ts';
+import type { FactorSource, LookbackPins, LookbackStatus } from './lookback-types.ts';
 import type { RunCells } from '../lib/run-cells.ts';
 
 /**
@@ -65,6 +65,13 @@ export type FastToSlow =
       /** A newer noise map, sent every few hundred frames. */
       noise?: Float32Array;
       /**
+       * A seeded run's first batch: the mean of the run's registered frames before the background
+       * floor (the domain of the source's `fov_mean`), from its first frame to this batch's end,
+       * `width * height`. The seed is aligned by it. Transferred. Absent: not seeded, or not the
+       * first batch.
+       */
+      seedMoving?: Float32Array;
+      /**
        * When the batch was sent, ms on the epoch clock (`performance.timeOrigin + performance.now()`,
        * comparable across workers): the slow worker's batch wait is the time from here to the start
        * of its processing. Absent: unknown.
@@ -75,6 +82,11 @@ export type FastToSlow =
        * message came too late; that run is not repeatable). Absent: none.
        */
       lateLibraries?: number;
+      /**
+       * Look-back runs: the flat-field map and back-state snapshot in force after this batch
+       * (stage C), named by the look-back requests a repeatable run issues at this batch end.
+       */
+      pins?: LookbackPins;
     }
   /** The recording ended: publish what is pending. */
   | { type: 'end'; session: number }
@@ -216,6 +228,12 @@ export interface SlowStatus {
     lateLibraries: number;
     lostAt: number | null;
   };
+  /**
+   * The look-back or settle requests given up after `LOOKBACK.timeoutMs` (`lookback-timeout`) or
+   * answered with an error or a crashed worker (`worker-failed`), each with the stream frame the
+   * run had reached, in every run.
+   */
+  drops: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
   /** Stream index after the last observed frame. */
   frame: number;
   /** Stream index after the last batch received, observed or not (a Refine run's backpressure). */
@@ -293,6 +311,20 @@ export interface LibraryView {
   starts: Uint32Array;
   pixels: Uint32Array;
   values: Float32Array;
+  /**
+   * Skirts (`TraceLibrary.skirtStarts` .. `blockPx`): cell `i` owns `blocks[starts[i]..starts[i +
+   * 1]]` and the same `values`, block means of the light outside its support on the moat grid of
+   * side `blockPx`. Absent: not known (an export before format version 9).
+   */
+  skirt?: LibrarySkirts;
+}
+
+/** The skirts of a library (`LibraryView.skirt`). */
+export interface LibrarySkirts {
+  starts: Uint32Array;
+  blocks: Uint32Array;
+  values: Float32Array;
+  blockPx: number;
 }
 
 /** Slow worker -> main thread. */
@@ -306,6 +338,8 @@ export type SlowToMain =
       bytes: Uint8Array;
     }
   | { type: 'error'; session: number; message: string }
+  /** The run's seed was placed (`SlowSeed`). */
+  | { type: 'seeded'; session: number; report: SeedReport }
   /** Measurement only (`?debug&detlog`): determinism-log rows since the last flush (`lib/detlog.ts`). */
   | { type: 'detlog'; session: number; rows: DetLogRow[] };
 
@@ -365,6 +399,16 @@ export interface SlowSettleCap {
 }
 
 /**
+ * Main thread -> slow worker: look-back worker 0 crashed or reported an error outside any
+ * request of `session`'s run; look-back is off for the rest of the run, with `message` as the cause.
+ */
+export interface SlowLookbackFailed {
+  type: 'lookback-failed';
+  session: number;
+  message: string;
+}
+
+/**
  * Main thread -> slow worker: look-back workers 1..`workers` were started
  * for `session`'s run (the settle pool; possibly mid-run) and have its back
  * state. The slow worker sends them the current library at once; they take
@@ -389,7 +433,10 @@ export interface SlowStopSettling {
 /**
  * Main thread -> slow worker: the factors of a `?factors` stream are ready
  * (the settle can start; `frames` of the stream are covered), or cannot be
- * used (the run ends with Discover's library).
+ * used (the run ends with Discover's library). `source`: the factors read (a
+ * recording's `?factors=file` run switches its look-back workers to them; on
+ * a stream, where worker 0 began on them, only their windows are read: the
+ * window engine's plan).
  */
 export type SlowFactors = { type: 'factors'; session: number } & (
   | { ready: true; frames: number; source?: FactorSource['factors'] }
@@ -397,7 +444,77 @@ export type SlowFactors = { type: 'factors'; session: number } & (
 );
 
 /** Messages from the main thread to the slow worker. */
+/**
+ * The footprints a run starts from (`lib/seed.ts`): a past run's export arrays (its frame
+ * `width` x `height`), the cells taken (`keep`; empty: all), its `fov_mean` as the reference
+ * the new session is registered onto (null: no alignment).
+ * `apply`: an Apply run, which traces these cells unchanged (no Discover edits) and rebuilds
+ * their library against the newest noise map at the end.
+ */
+export interface SeedWire {
+  apply: boolean;
+  /** Find new cells is off: the seed's cell set is frozen (refined only), as for Apply. */
+  frozenSet?: boolean;
+  width: number;
+  height: number;
+  ids: Uint32Array;
+  starts: Uint32Array;
+  pixels: Uint32Array;
+  values: Float32Array;
+  centers: Float32Array;
+  radii: Float32Array;
+  skirt?: LibrarySkirts;
+  reference: Float32Array | null;
+  keep: Uint32Array;
+}
+
+/** Main thread -> slow worker: the seed of `session`'s run (sent before the run starts). */
+export interface SlowSeed {
+  type: 'seed';
+  session: number;
+  seed: SeedWire;
+}
+
+/** What `SlowLoop.seedFrom` did (slow worker -> main thread, `seeded`). */
+export interface SeedReport {
+  apply: boolean;
+  /** `shift`, `rotation`, `failed` (no better than chance: no transform) or `none` (no reference). */
+  method: 'shift' | 'rotation' | 'failed' | 'none';
+  /** `[rotation°, dy, dx]` applied, and the best fit. */
+  transform: [number, number, number];
+  fitted: [number, number, number];
+  ncc: number | null;
+  chanceNcc: number | null;
+  offered: number;
+  kept: number;
+  dropped: number;
+  keptIds: Uint32Array;
+  /** Stream frame of the batch the cells were placed with. */
+  frame: number;
+}
+
+const SEED_METHODS = ['shift', 'rotation', 'failed', 'none'] as const;
+
+/** `SlowLoop.seedFrom`'s answer as a report. */
+export function seedReport(out: ArrayLike<number>, apply: boolean, frame: number): SeedReport {
+  const fin = (v: number): number | null => (Number.isFinite(v) ? v : null);
+  return {
+    apply,
+    method: SEED_METHODS[out[0]] ?? 'none',
+    transform: [out[1], out[2], out[3]],
+    fitted: [out[4], out[5], out[6]],
+    ncc: fin(out[7]),
+    chanceNcc: fin(out[8]),
+    offered: out[9],
+    kept: out[10],
+    dropped: out[11],
+    keptIds: Uint32Array.from(Array.prototype.slice.call(out, 12) as number[]),
+    frame,
+  };
+}
+
 export type MainToSlow =
+  | SlowSeed
   | SlowFactors
   | SlowConnect
   | SlowReviewed
@@ -405,6 +522,7 @@ export type MainToSlow =
   | SlowStopSettling
   | SlowSettlePace
   | SlowSettleCap
+  | SlowLookbackFailed
   | SlowSettlePool;
 
 /** Main thread -> visit worker: the port to the slow worker. */
@@ -438,7 +556,15 @@ export interface PortLike<T> {
 
 /** The buffers of a library view (and optional `bytes`) to transfer with it. */
 export function libraryViewTransferables(v: LibraryView, bytes?: Uint8Array): ArrayBuffer[] {
-  return [v.ids, v.centers, v.radii, v.starts, v.pixels, v.values, ...(bytes ? [bytes] : [])].map(
-    (a) => a.buffer as ArrayBuffer,
-  );
+  const skirt = v.skirt ? [v.skirt.starts, v.skirt.blocks, v.skirt.values] : [];
+  return [
+    v.ids,
+    v.centers,
+    v.radii,
+    v.starts,
+    v.pixels,
+    v.values,
+    ...skirt,
+    ...(bytes ? [bytes] : []),
+  ].map((a) => a.buffer as ArrayBuffer);
 }

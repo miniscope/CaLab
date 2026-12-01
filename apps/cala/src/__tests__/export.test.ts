@@ -8,6 +8,7 @@ import {
   buildCaDeconExport,
   buildCalaExport,
   cadeconCells,
+  cadeconUsableCells,
   EXPORT_FORMAT_VERSION,
   FACTORS_EXPORT_NOTE,
   factorTailNote,
@@ -95,6 +96,7 @@ async function input() {
     result: await result(),
     run: rec.snapshot(),
     qc: qc(),
+    qcBasis: 'extract' as const,
     firstSeen: (id: number) => (id === 11 ? undefined : id * 10),
     version: 'test',
     createdAt: '2026-11-09T00:00:00.000Z',
@@ -310,7 +312,7 @@ describe('export', () => {
     expect('pass2_seconds' in meta).toBe(false);
   });
 
-  it("a ?factors stream keeps the live traces beside Extract's and names its sources (format 8)", async () => {
+  it("a ?factors stream keeps the live traces beside Extract's and names its sources (format 9)", async () => {
     const inp = await input();
     const live = new Float32Array(T * 3);
     for (let f = 0; f < T; f++) for (let c = 0; c < 3; c++) live[f * 3 + c] = 7 + 100 * c + f;
@@ -357,7 +359,7 @@ describe('export', () => {
       100, 101, 102, 103, 104, 105, 106,
     ]);
     const meta = JSON.parse(new TextDecoder().decode(a.meta_json.data as Uint8Array));
-    expect(meta.format_version).toBe(8);
+    expect(meta.format_version).toBe(9);
     expect(meta.notes).toEqual([FACTORS_EXPORT_NOTE, factorTailNote(T - 1, T)]);
     expect(meta.traces_live).toBeTypeOf('string');
     expect(meta.stages[0].settle_source).toBe('factors');
@@ -369,11 +371,11 @@ describe('export', () => {
     });
   });
 
-  it('an export without the factor fields is format 8 with the same entries', async () => {
+  it('an export without the factor fields is format 9 with the same entries', async () => {
     const inp = await input();
     const z = parseNpz(await buildCalaExport(inp));
     const meta = JSON.parse(new TextDecoder().decode(z.arrays.meta_json.data as Uint8Array));
-    expect(meta.format_version).toBe(8);
+    expect(meta.format_version).toBe(9);
     expect('notes' in meta).toBe(false);
     expect('traces_live' in z.arrays).toBe(false);
     expect(Object.keys(z.arrays).sort()).toEqual(
@@ -439,6 +441,20 @@ describe('export', () => {
     expect([...c.traces.data]).toEqual([0, 1, 2, 3, 4, 5, 6]);
   });
 
+  it('writes one session of a Joint run as a CaDecon file: only its frames', async () => {
+    const inp = { ...(await input()), frameRange: { start: 3, end: 6 } };
+    for (const opts of [{}, { cadeconMemoryBytes: 0 }]) {
+      const z = parseNpz(await buildCaDeconExport(inp, true, opts));
+      expect(z.arrays.traces.shape).toEqual([1, 3]);
+      expect([...processNpyResult(z.arrays.traces).data]).toEqual(
+        [3, 4, 5].map((v) => v + SIGNED_OFFSET),
+      );
+    }
+    await expect(
+      buildCaDeconExport({ ...inp, frameRange: { start: 5, end: T + 1 } }, true),
+    ).rejects.toThrow(RangeError);
+  });
+
   it('reports progress over both trace matrices, ending at the total', async () => {
     const seen: [number, number][] = [];
     await buildCalaExport(await input(), { onProgress: (d, t) => seen.push([d, t]) });
@@ -462,6 +478,24 @@ describe('export', () => {
     expect(traceCandidates(all)).toEqual(['traces']);
     // No QC judged any cell: keep them all rather than export nothing.
     expect(cadeconCells({ ...inp, qc: null }, true)).toEqual([0, 1, 2]);
+  });
+
+  it('counts the cells CaDecon can use: live traces with a NaN gap are skipped, signed ones are whole', async () => {
+    const inp = await input();
+    // Live traces: cell 1 was found at frame 3 (NaN before), as in a Discover-only run.
+    const frames = new Float32Array(T * 3);
+    for (let f = 0; f < T; f++)
+      for (let c = 0; c < 3; c++) frames[f * 3 + c] = c === 1 && f < 3 ? NaN : 100 * c + f;
+    const live = {
+      ...inp,
+      qc: null,
+      result: { ...inp.result, signed: null, traces: await memoryTraceFile(frames, T, 3) },
+    };
+    expect(cadeconCells(live, true)).toEqual([0, 1, 2]);
+    expect(await cadeconUsableCells(live, true)).toBe(2);
+    // Over a frame range past the gap the cell is whole.
+    expect(await cadeconUsableCells({ ...live, frameRange: { start: 3, end: T } }, true)).toBe(3);
+    expect(await cadeconUsableCells(inp, false)).toBe(3);
   });
 
   it('makes a safe file stem', () => {
@@ -488,7 +522,14 @@ describe('export of a ?factors=file recording', () => {
       ),
     );
 
-  it('records each stage source and reason, notes what each read, and is format 8', async () => {
+  it('names the QC basis of its qc_* columns, and null without QC', async () => {
+    const inp = await input();
+    expect((await metaOf(inp)).qc_basis).toBe('extract');
+    expect((await metaOf({ ...inp, qcBasis: 'provisional' })).qc_basis).toBe('provisional');
+    expect((await metaOf({ ...inp, qc: null, qcBasis: 'discover' })).qc_basis).toBeNull();
+  });
+
+  it('records each stage source and reason, notes what each read, and is format 9', async () => {
     const stages: StageRun[] = [
       {
         ...stage('discover'),
@@ -508,7 +549,7 @@ describe('export of a ?factors=file recording', () => {
       },
     ];
     const meta = await metaOf({ ...(await input()), stages, notes: fileFactorNotes(stages) });
-    expect(meta.format_version).toBe(8);
+    expect(meta.format_version).toBe(9);
     expect(meta.stages[0]).toMatchObject({
       settle_source: 'file',
       settle_source_reason: expect.stringContaining('4,210'),
@@ -536,7 +577,7 @@ describe('export of a ?factors=file recording', () => {
       stage('extract'),
     ];
     const meta = await metaOf({ ...(await input()), stages, notes: fileFactorNotes(stages) });
-    expect(meta.format_version).toBe(8);
+    expect(meta.format_version).toBe(9);
     expect(meta.stages[0]).toMatchObject({
       compress_workers: 1,
       compress_workers_after: 3,
@@ -598,7 +639,7 @@ describe('export of a ?factors=file recording', () => {
       },
     ];
     const meta = await metaOf({ ...(await input()), stages, notes: fileFactorNotes(stages) });
-    expect(meta.format_version).toBe(8);
+    expect(meta.format_version).toBe(9);
     expect(meta.stages[1]).toMatchObject({
       extract_engine: 'factors',
       factor_windows_projected: 118,
@@ -619,15 +660,26 @@ describe('export of a ?factors=file recording', () => {
     ];
     const meta = await metaOf({ ...(await input()), stages, notes: fileFactorNotes(stages) });
     expect(meta.stages[1].source_reason).toContain('1,800');
+    expect(meta.stages[1]).not.toHaveProperty('motion_backend');
     expect(meta.notes[0]).toContain('Extract replayed the file');
     expect(meta.notes).toHaveLength(1);
   });
 
-  it('an export without stage sources is format 8 and has no notes', async () => {
+  it("records where Extract's motion correction ran", async () => {
+    const stages: StageRun[] = [
+      stage('discover'),
+      { ...stage('extract'), source: 'file', motionBackend: 'wasm-failed' },
+    ];
+    const meta = await metaOf({ ...(await input()), stages });
+    expect(meta.stages[1].motion_backend).toBe('wasm-failed');
+    expect(meta.stages[0]).not.toHaveProperty('motion_backend');
+  });
+
+  it('an export without stage sources is format 9 and has no notes', async () => {
     const stages = [stage('discover'), stage('extract')];
     expect(fileFactorNotes(stages)).toEqual([]);
     const meta = await metaOf({ ...(await input()), stages });
-    expect(meta.format_version).toBe(8);
+    expect(meta.format_version).toBe(9);
     expect(meta.notes).toBeUndefined();
   });
 });

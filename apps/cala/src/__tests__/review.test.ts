@@ -19,12 +19,7 @@ import {
   ReviewRunner,
   type HistoryReviewLike,
 } from '../lib/review-runner.ts';
-import {
-  createReviewStore,
-  REVIEW_EVERY_WINDOWS,
-  reviewEvery,
-  reviewReadout,
-} from '../lib/review-store.ts';
+import { createReviewStore, REVIEW_EVERY_WINDOWS, reviewEvery } from '../lib/review-store.ts';
 import { createSlowClient } from '../lib/slow-client.ts';
 import { SlowRunner } from '../lib/slow-runner.ts';
 import { memoryStore } from '../lib/window-store.ts';
@@ -114,7 +109,7 @@ describe('ReviewRunner (fake review)', () => {
     });
     const statuses = (): ReviewStatus[] =>
       toMain.flatMap((m) => (m.type === 'status' ? [m.status] : []));
-    r.handle({ type: 'init', session: 3, width: 40, height: 24 });
+    r.handle({ type: 'init', session: 3, width: 40, height: 24, params: DEFAULT_PARAMS });
     return { r, toMain, calls, step, window, due, statuses };
   }
 
@@ -124,7 +119,11 @@ describe('ReviewRunner (fake review)', () => {
     t.r.handle(t.due());
     // The first rows are scanned at once; the rest after each yield.
     expect(t.calls.slice(-2)).toEqual(['begin 3', `scan ${REVIEW_ROWS_PER_STEP}`]);
-    expect(t.statuses().at(-1)).toMatchObject({ running: true, reviews: 0 });
+    expect(t.statuses().at(-1)).toMatchObject({
+      running: true,
+      reviews: 0,
+      busy: { ms: [0], open: [true] },
+    });
     await t.step();
     await t.step();
     await t.step();
@@ -143,6 +142,7 @@ describe('ReviewRunner (fake review)', () => {
       seconds: 0.5,
       factorBytes: 400,
       heapBytes: 4096,
+      busy: { ms: [1000], open: [false] },
     });
   });
 
@@ -152,7 +152,14 @@ describe('ReviewRunner (fake review)', () => {
     t.r.handle(t.due());
     await t.r.idle();
     expect(t.calls.at(-1)).toBe('begin 3');
-    expect(t.toMain).toEqual([]);
+    // Only the status the worker posts at its start: idle, nothing reviewed.
+    expect(t.toMain).toEqual([
+      {
+        type: 'status',
+        session: 3,
+        status: expect.objectContaining({ running: false, busy: { ms: [0], open: [false] } }),
+      },
+    ]);
   });
 
   it('reviews without a library before the first one is published', async () => {
@@ -237,7 +244,7 @@ describe('ReviewRunner (fake review)', () => {
       toMain: { postMessage: (m) => toMain.push(m) },
       yieldNow: () => Promise.resolve(),
     });
-    r.handle({ type: 'init', session: 1, width: 4, height: 4 });
+    r.handle({ type: 'init', session: 1, width: 4, height: 4, params: DEFAULT_PARAMS });
     r.handle({ type: 'review', session: 1, version: 1, library: null });
     await r.idle();
     expect(toMain.at(-1)).toEqual({ type: 'error', session: 1, message: 'boom' });
@@ -309,7 +316,13 @@ describe('CompressRunner feeding the review worker', () => {
       'review',
       'window',
     ]);
-    expect(t.toReview[0]).toEqual({ type: 'init', session: 7, width: W, height: H });
+    expect(t.toReview[0]).toEqual({
+      type: 'init',
+      session: 7,
+      width: W,
+      height: H,
+      params: DEFAULT_PARAMS,
+    });
     // A window message is the factor file.
     const windows = t.toReview.flatMap((m) => (m.type === 'window' ? [m.bytes] : []));
     windows.forEach((bytes, k) => expect(bytes).toEqual(t.store.files.get(`f${k}.bin`)));
@@ -347,7 +360,7 @@ describe('CompressRunner feeding the review worker', () => {
     t.feed.push(batch(0, 10), 0, 10);
     for (const m of t.sent) await t.r.handle(m);
     await t.r.idle();
-    const review = new HistoryReview(W, H);
+    const review = new HistoryReview(W, H, paramsHandle(DEFAULT_PARAMS));
     try {
       expect(() => review.addWindow(t.store.files.get('f0.bin')!)).toThrow(/plain/);
       expect(review.windows).toBe(0);
@@ -491,25 +504,6 @@ describe('review store and readout', () => {
     store.reset(5);
     expect(store.status()).toBeNull();
     expect(store.error()).toBeNull();
-  });
-
-  it('says what the reviews did', () => {
-    expect(reviewReadout(null, 0, 8)).toBe('History review: every 8 windows, none yet');
-    expect(reviewReadout(status({ running: true }), 0, 8)).toBe(
-      'History review: first review · reviewing',
-    );
-    expect(reviewReadout(status({ reviews: 1, candidates: 1, seconds: 12.34 }), 1, 8)).toBe(
-      'History review: 1 review · 1 candidate · 1 cell added · last 12.3 s',
-    );
-    expect(
-      reviewReadout(
-        status({ reviews: 3, candidates: 14, seconds: 38.2, skipped: 2, running: true }),
-        6,
-        8,
-      ),
-    ).toBe(
-      'History review: 3 reviews · 14 candidates · 6 cells added · last 38.2 s · 2 skipped · reviewing',
-    );
   });
 });
 
@@ -668,7 +662,7 @@ describe('history review on real factors (WASM)', () => {
     // Compress worker -> review worker -> slow loop, as in the app.
     const toMain: ReviewToMain[] = [];
     const review = new ReviewRunner({
-      create: (w, h) => new HistoryReview(w, h),
+      create: (w, h, params) => new HistoryReview(w, h, paramsHandle(params)),
       toMain: { postMessage: (m) => toMain.push(m) },
       yieldNow: () => Promise.resolve(),
     });

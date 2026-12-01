@@ -5,7 +5,7 @@
  * bank and the frames that slip past it; and the readout.
  */
 import { describe, expect, it } from 'vitest';
-import { CSETTLE } from '../lib/settle.ts';
+import { BG_SETTLE } from '../lib/settle.ts';
 import { GOVERNOR, GOVERNOR_LIMIT_TEXT, SettleGovernor } from '../lib/settle-governor.ts';
 
 /** Re-read frames earned by the first `n` live frames with a library at cap `cap`. */
@@ -21,14 +21,14 @@ function feed(g: SettleGovernor, frames: number, batch = 8): number {
   for (let done = 0; done < frames; done += batch) {
     g.liveFrames(Math.min(batch, frames - done), true);
     while (g.ready) {
-      g.spend(CSETTLE.chunk);
-      asked += CSETTLE.chunk;
+      g.spend(BG_SETTLE.chunk);
+      asked += BG_SETTLE.chunk;
     }
   }
   return asked;
 }
 
-function paced(cap: number = CSETTLE.rate, fps = 60): SettleGovernor {
+function paced(cap: number = BG_SETTLE.rate, fps = 60): SettleGovernor {
   const g = new SettleGovernor(cap);
   g.setTarget(fps, false);
   return g;
@@ -107,7 +107,7 @@ describe('SettleGovernor', () => {
 
   it('drops nothing owed, and names who falls behind when the backlog passes the bank', () => {
     const g = paced();
-    const bank = CSETTLE.chunk * CSETTLE.bankChunks;
+    const bank = BG_SETTLE.chunk * BG_SETTLE.bankChunks;
     // Nothing is taken: everything earned stays owed.
     g.liveFrames(1000, true);
     expect(g.owed).toBeCloseTo(earned(1000, 2), 6);

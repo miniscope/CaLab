@@ -12,6 +12,7 @@
  */
 
 import { GOVERNOR_LIMIT_TEXT, type GovernorStatus } from './settle-governor.ts';
+import type { SideShares } from './side-busy.ts';
 
 /** What the slow worker spends its time on (`SlowRunner`); whatever is left of the wall time is idle. */
 export const SLOW_DUTIES = [
@@ -26,7 +27,7 @@ export const SLOW_DUTIES = [
 ] as const;
 export type SlowDuty = (typeof SLOW_DUTIES)[number];
 
-/** The kinds of look-back request (`SlowRunner`): need-driven, settle during Discover, the end settle. */
+/** The kinds of look-back request (`SlowRunner`): need-driven, settle during Discover, the Final settle. */
 export const LOOKBACK_KINDS = ['need', 'csettle', 'end'] as const;
 export type LookbackKind = (typeof LOOKBACK_KINDS)[number];
 
@@ -200,7 +201,7 @@ export interface LookbackTiming {
   /** The rest of the worker's `serve` call: its total, less the waits and the three above. */
   otherMs: number;
   waitMs: number;
-  /** The end settle: the wait for the main thread's `final` (inputs final) before reading, ms. Not busy; not in `waitMs`. */
+  /** The Final settle: the wait for the main thread's `final` (inputs final) before reading, ms. Not busy; not in `waitMs`. */
   finalWaitMs?: number;
 }
 
@@ -243,7 +244,7 @@ export interface WorkStatus {
   /** Look-back answers that arrived for a request no longer waited for (their worker time still counts as busy). */
   discarded: LookbackWork;
   /**
-   * Per look-back worker (0: need-driven and the end settle; 1..S: the
+   * Per look-back worker (0: need-driven and the Final settle; 1..S: the
    * settle pool): busy ms of its answers, discarded ones included. Absent
    * from older builds.
    */
@@ -300,7 +301,7 @@ export interface WorkRates {
      * Discover's rows), all kinds, summed over the workers (up to their count).
      */
     busy: number;
-    /** Per look-back worker (0: need-driven and the end settle; 1..S: the settle pool), its busy share. */
+    /** Per look-back worker (0: need-driven and the Final settle; 1..S: the settle pool), its busy share. */
     workers: number[];
     /** Per look-back worker, the part of `workers[i]` on Final-settle (`end`) answers. */
     workersEnd: number[];
@@ -327,6 +328,12 @@ export interface WorkRates {
    * meter has a window, and on a run without a pipelined fast loop.
    */
   fast?: { stages: number[] };
+  /**
+   * The compress pool's and the review worker's busy shares over the same window (`SideBusyMeter`).
+   * Set by the caller; absent when neither runs. Not part of `workByKind`: the History and time
+   * strip keep Discover's kinds only, the worker squares add them (`squareWork`).
+   */
+  side?: SideShares;
 }
 
 const lbBusy = (w: LookbackWork) => w.readMs + w.preprocessMs + w.solveMs + w.otherMs;
@@ -592,15 +599,27 @@ export const WORK_KINDS = ['live', 'discovery', 'lookback', 'bgSettle', 'finalSe
 export type WorkKind = (typeof WORK_KINDS)[number];
 
 /**
+ * Work of the workers outside Discover's accounting, shown in the worker squares only:
+ * compressing frames into factors (the compress pool) and the history review.
+ */
+export const SIDE_KINDS = ['compress', 'review'] as const;
+export type SideKind = (typeof SIDE_KINDS)[number];
+/** Every kind a worker square shows, in fill order (bottom up). */
+export const SQUARE_KINDS = [...WORK_KINDS, ...SIDE_KINDS] as const;
+export type SquareKind = (typeof SQUARE_KINDS)[number];
+
+/**
  * The kinds' names as the display uses them (the keys stay: they are history and export keys).
  * Discover is Read frames + Find cells + Look-back + Background settle; Final settle follows it.
  */
-export const WORK_KIND_LABELS: Record<WorkKind | 'spare', string> = {
+export const WORK_KIND_LABELS: Record<SquareKind | 'spare', string> = {
   live: 'Read frames',
   discovery: 'Find cells',
   lookback: 'Look-back',
   bgSettle: 'Background settle',
   finalSettle: 'Final settle',
+  compress: 'Compress',
+  review: 'Review',
   spare: 'Idle',
 };
 
@@ -613,14 +632,17 @@ export const WORK_KIND_LABELS: Record<WorkKind | 'spare', string> = {
  * Background settle shares the settle hue and is told apart by its hatch (HTML, SVG) or dash
  * (History line), never by colour alone. The light and dark steps (`styles/global.css`) pass
  * the palette validator's colour-vision checks on their surfaces, all pairs; the exceptions it
- * reports are noted there.
+ * reports are noted there. Compress and Review (`--work-compress`, `--work-review`) are not a
+ * stage's work; their squares sit in groups of their own.
  */
-export const KIND_COLOR: Record<WorkKind, string> = {
+export const KIND_COLOR: Record<SquareKind, string> = {
   live: 'var(--work-read)',
   discovery: 'var(--stage-discover)',
   lookback: 'var(--work-lookback)',
   bgSettle: 'var(--stage-settle)',
   finalSettle: 'var(--stage-settle)',
+  compress: 'var(--work-compress)',
+  review: 'var(--work-review)',
 };
 
 /** Colour of idle worker time (the "Idle" kind of the work bar and squares). */
@@ -630,19 +652,25 @@ export const IDLE_COLOR = 'var(--work-idle)';
 export const BG_SETTLE_GROUND = 'var(--stage-settle-tint)';
 
 /** Which worker a row is. */
-export type WorkerGroup = 'fast' | 'slow' | 'visit' | 'lookback';
+export type WorkerGroup = 'fast' | 'slow' | 'visit' | 'lookback' | 'compress' | 'review';
 
 export interface WorkerKindShares {
   name: string;
   group: WorkerGroup;
-  /** Share of this worker's wall time by kind; the sum is at most 1 (the rest is spare). */
-  shares: Record<WorkKind, number>;
+  /**
+   * Share of this worker's wall time by kind; the sum is at most 1 (the rest is spare). The side
+   * kinds are present only on the compress and review rows (`squareWork`).
+   */
+  shares: Record<WorkKind, number> & Partial<Record<SideKind, number>>;
 }
 
 export interface WorkByKind {
   workers: WorkerKindShares[];
-  /** Worker-seconds per second by kind, and what no duty claims; `spare` plus the kinds is `count`. */
-  totals: Record<WorkKind | 'spare', number>;
+  /**
+   * Worker-seconds per second by kind, and what no duty claims; `spare` plus the kinds is `count`.
+   * The side kinds are present only in `squareWork`'s totals.
+   */
+  totals: Record<WorkKind | 'spare', number> & Partial<Record<SideKind, number>>;
   /** The workers counted (rows). */
   count: number;
 }
@@ -763,6 +791,46 @@ export function workByKind(r: WorkRates): WorkByKind {
   }
   return { workers, totals, count: workers.length };
 }
+
+/** The compress pool's workers by position: the compress worker, then its helpers. */
+export function compressWorkerName(i: number): string {
+  return i === 0 ? 'Compress worker' : `Compress helper ${i}`;
+}
+
+/**
+ * What the worker squares show: `workByKind`'s rows, then one row per compress-pool worker
+ * (kind Compress) and the review worker (kind Review) from `r.side`; the totals and count
+ * include them. Without `r.side` it is `workByKind(r)`.
+ */
+export function squareWork(r: WorkRates): WorkByKind {
+  const by = workByKind(r);
+  const side = r.side;
+  if (!side) return by;
+  const rows: WorkerKindShares[] = [
+    ...side.compress.map((v, i): WorkerKindShares => ({
+      name: compressWorkerName(i),
+      group: 'compress',
+      shares: { ...noShares(), compress: clamp01(v) },
+    })),
+    ...side.review.map((v): WorkerKindShares => ({
+      name: 'Review worker',
+      group: 'review',
+      shares: { ...noShares(), review: clamp01(v) },
+    })),
+  ];
+  if (rows.length === 0) return by;
+  const totals = { ...by.totals, compress: 0, review: 0 };
+  for (const w of rows) {
+    const used = (w.shares.compress ?? 0) + (w.shares.review ?? 0);
+    totals.compress += w.shares.compress ?? 0;
+    totals.review += w.shares.review ?? 0;
+    totals.spare += 1 - used;
+  }
+  const workers = [...by.workers, ...rows];
+  return { workers, totals, count: workers.length };
+}
+
+const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 
 /**
  * Cells born per 1,000 frames of stream over the last `windowFrames` frames, from the slow

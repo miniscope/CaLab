@@ -3,6 +3,9 @@
 
 use super::local::{rank1, BgBasis, Cell, Column, Fit, Problem, Rect};
 use super::math::{adjusted_r2, clip, corr, paired_z, MAD_TO_SIGMA};
+use super::scales::{
+    detect_sigma_px, FREE_BUMP_SIGMA_PER_D, SAME_SPOT_RADIUS_PER_D, SEED_RADIUS_PER_D,
+};
 use super::shard::Op;
 use super::solve::Frames;
 use super::{EditKind, SlowLoop};
@@ -72,15 +75,19 @@ impl SlowLoop {
                     }
                     let quiet = self.cfg.reject_cooldown_frames;
                     let suppressed = self.tiles[ti].rejected.iter().any(|r| {
-                        r.2 > now && (r.0 - fy).powi(2) + (r.1 - fx).powi(2) <= (0.5 * d).powi(2)
+                        r.2 > now
+                            && (r.0 - fy).powi(2) + (r.1 - fx).powi(2)
+                                <= (SAME_SPOT_RADIUS_PER_D * d).powi(2)
                     }) || self.tiles[ti].tombs.iter().any(|r| {
                         // After the k-th deletion at a spot, nothing is
                         // added there for 4^k cooldowns (no add / delete
                         // oscillation).
                         r.2 + quiet * (1u64 << (2 * r.3.min(6))) > now
-                            && (r.0 - fy).powi(2) + (r.1 - fx).powi(2) <= (0.5 * d).powi(2)
+                            && (r.0 - fy).powi(2) + (r.1 - fx).powi(2)
+                                <= (SAME_SPOT_RADIUS_PER_D * d).powi(2)
                     }) || self.cells.iter().any(|c| {
-                        (c.center.0 - fy).powi(2) + (c.center.1 - fx).powi(2) <= (0.5 * d).powi(2)
+                        (c.center.0 - fy).powi(2) + (c.center.1 - fx).powi(2)
+                            <= (SAME_SPOT_RADIUS_PER_D * d).powi(2)
                     });
                     if !suppressed {
                         best = Some((gy, gx, s));
@@ -131,8 +138,8 @@ impl SlowLoop {
                 let margin = v.gain - alt_gain - m;
                 let pen = f64::from(self.cfg.accept_z) * sd;
                 // An alternative that explains only part of the new cell's
-                // gain is a neighbour stretched over a distinct cell (on the
-                // minisim recordings, letting it win cost much of the recall):
+                // gain is a neighbour stretched over a distinct cell (letting
+                // it win loses recall):
                 // the candidate is then added if it passes the add test on
                 // its own. Only an alternative that explains most of it
                 // (`absorb_share`) holds the add to the stricter margin.
@@ -293,7 +300,7 @@ impl SlowLoop {
     }
 
     fn detect_sigma(&self) -> f32 {
-        (self.cfg.cell_diameter_px / 4.0).max(0.6)
+        detect_sigma_px(self.cfg.cell_diameter_px)
     }
 
     /// Cell-scale blur of the patch residual `r` into `out`, only over the
@@ -370,7 +377,7 @@ impl SlowLoop {
         if let Some(r) = t
             .rejected
             .iter_mut()
-            .find(|r| (r.0 - y).powi(2) + (r.1 - x).powi(2) <= (0.5 * d).powi(2))
+            .find(|r| (r.0 - y).powi(2) + (r.1 - x).powi(2) <= (SAME_SPOT_RADIUS_PER_D * d).powi(2))
         {
             r.3 = (r.3 + 1).min(6);
             r.2 = now + base * (1 << r.3);
@@ -405,7 +412,7 @@ impl SlowLoop {
         c: &mut [f32],
         peak: (f32, f32),
     ) -> Option<Cell> {
-        let r0 = 0.75 * self.cfg.cell_diameter_px;
+        let r0 = SEED_RADIUS_PER_D * self.cfg.cell_diameter_px;
         let refs: Vec<&[f32]> = resid.iter().map(|r| r.as_slice()).collect();
         let dom = self.disk(rect, peak.0, peak.1, r0);
         let h = rank1(&refs, &dom, c, 10, false);
@@ -439,7 +446,7 @@ impl SlowLoop {
         proj: &[(Vec<f64>, f64)],
     ) -> (BgBasis, Vec<(Vec<f64>, f64)>) {
         let rect = self.tiles[ti].rect;
-        let s = self.cfg.cell_diameter_px;
+        let s = FREE_BUMP_SIGMA_PER_D * self.cfg.cell_diameter_px;
         let mut bump = vec![0.0f32; rect.len()];
         for y in 0..rect.h {
             for x in 0..rect.w {
@@ -475,7 +482,7 @@ impl SlowLoop {
         ys: &[Vec<f32>],
     ) -> (BgBasis, Vec<(Vec<f64>, f64)>) {
         let rect = self.tiles[ti].rect;
-        let r0 = 0.75 * self.cfg.cell_diameter_px;
+        let r0 = SEED_RADIUS_PER_D * self.cfg.cell_diameter_px;
         let mut nb: Vec<(f32, usize)> = self
             .cells
             .iter()
@@ -675,7 +682,7 @@ impl SlowLoop {
         fits: &[Fit],
     ) -> (Vec<Cell>, Vec<u64>) {
         let rect = self.tiles[ti].rect;
-        let r0 = 0.75 * self.cfg.cell_diameter_px;
+        let r0 = SEED_RADIUS_PER_D * self.cfg.cell_diameter_px;
         let mut kinds = Vec::new();
         let mut nb: Vec<(f32, u64)> = self
             .cells
@@ -694,7 +701,7 @@ impl SlowLoop {
             let Some(cell) = self.cells.iter().find(|c| c.id == id).cloned() else {
                 continue;
             };
-            if let Some(new) = self.stats_proposal(&cell, false) {
+            if let Ok(Some(new)) = self.stats_proposal(&cell, false) {
                 out.push(new);
                 kinds.push(1);
             }
@@ -726,8 +733,7 @@ impl SlowLoop {
             // Grown or merged in only when the candidate's fitting-frame
             // trace follows the cell's (the residual is that cell's light):
             // otherwise a neighbouring cell would be swallowed whenever a
-            // stretched footprint happens to explain part of it (on the
-            // minisim recordings this cost much of the recall).
+            // stretched footprint happens to explain part of it.
             if corr(cand_trace, &c0) < self.cfg.merge_corr {
                 continue;
             }

@@ -15,6 +15,7 @@
  */
 import { createSignal } from 'solid-js';
 import type { FactorInfo } from './compress-store.ts';
+import type { MotionBackend } from './pipeline-types.ts';
 
 export type StageName = 'discover' | 'extract';
 
@@ -56,19 +57,27 @@ export const LIVE_NOTE =
   'A live stream runs Discover only: there is no file to replay. Save the stream and load it as a recording later to Extract.';
 
 /**
- * "Extract after Discover" default for recordings: on. Discover (with look-back
- * and its Final settle) hands over settled footprints, so Extract follows it
- * directly. Nothing persists the option.
+ * "Extract after Discover" (`stages.extract`) default for recordings: on. Discover (with
+ * look-back and its Final settle) hands over settled footprints, so Extract follows it
+ * directly. Off: a Discover-only run. The value is a params field, so config files and the
+ * project's layers carry it.
  */
 export const EXTRACT_AFTER_DISCOVER_DEFAULT = true;
 
 /**
- * The "Extract after Discover" setting, shared by the Run tab (which sets it and acts on it) and
- * the run rail's stage track (which shows Extract as off when it is unticked).
+ * The "Extract after Discover" setting for the next start (the sheet's `/stages/extract`
+ * binding). A started run reads its own resolved value (`PipelineStore.extractRun`).
  */
 export const [extractAfterDiscover, setExtractAfterDiscover] = createSignal(
   EXTRACT_AFTER_DISCOVER_DEFAULT,
 );
+
+/**
+ * A Discover-only run (`stages.extract` off): the footprints are written with the traces
+ * Discover solved as it read; there is no Extract.
+ */
+export const DISCOVER_ONLY_NOTE =
+  'Discover only: this run writes the footprints with the traces Discover solved as it read, and skips Extract. Restart with Extract after Discover on for the final traces.';
 
 export const NEXT_STEP_HINT = 'Extract to solve the final traces with the settled footprints.';
 
@@ -80,6 +89,20 @@ export function showNextStepHint(i: {
 }): boolean {
   return !i.live && i.discover === 'done' && i.extract === 'idle';
 }
+
+/**
+ * The Progress heading of a recording whose Discover is done: Discover's result, plus how
+ * Extract ended when it did not finish (`cancelled`, `error`).
+ */
+export function discoverDoneText(extract: StageActivity): string {
+  if (extract === 'cancelled') return 'Discover done, Extract cancelled';
+  if (extract === 'error') return 'Discover done, Extract stopped by an error';
+  return 'Discover done';
+}
+
+/** What an Extract the user cancelled says, and how to run it again. */
+export const EXTRACT_CANCELLED_TEXT =
+  'Extract cancelled: press Extract to solve the final traces again.';
 
 /** Why each stage cannot start now (null: it can). */
 export function stageAvailability(i: StageInput): Record<StageName, string | null> {
@@ -136,6 +159,8 @@ export interface StageRun {
   /** Extract: it solved the frames rebuilt from the factors (and which), or replayed the file and why. */
   source?: 'factors' | 'file';
   sourceReason?: string;
+  /** Extract on the file: where its motion correction ran at the end (`wasm-failed`: the GPU failed during the run). */
+  motionBackend?: MotionBackend;
   factors?: FactorInfo;
   /** Extract on factors through the extractor: windows from the factors, on rebuilt frames, and its helpers. */
   extractor?: { projected: number; rebuilt: number; workers: number };

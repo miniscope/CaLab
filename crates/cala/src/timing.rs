@@ -21,8 +21,10 @@ pub const OBS_PARTS: [&str; 9] = [
 ];
 
 /// The phases of a visit (`visit_tests`), in order. `load` reads the
-/// tile's reservoir frames, `solve` the tile's model solve (and its
-/// re-solve after a split).
+/// tile's reservoir frames, `solve` builds the tile's model and solves it
+/// on the fitting frames (and re-solves it after a split). A visit that
+/// neither grows nor merges loads and solves its fitting side on demand,
+/// inside `refine`.
 pub const VISIT_PARTS: [&str; 7] = ["keep", "load", "solve", "split", "refine", "merge", "add"];
 
 /// What a visit phase changed: adds, merges, refines, splits, deletes,
@@ -85,8 +87,8 @@ impl StageTiming {
 /// `LibraryBuilder::build` then the working-set rebuild), in order:
 ///
 /// - `prep`: supports, moat blocks, the reuse check of unchanged cells;
-/// - `filter`: canvas packing and the filter passes (with the moat block
-///   means and skirts of the filtered cells);
+/// - `filter`: the filter passes, one window per changed footprint (with
+///   the moat block means and skirts);
 /// - `finish`: `Core::finish` (block FOV counts and noise, `vc`);
 /// - `setup`: assemble's extents, neighbour grid and pair-reuse table;
 /// - `cell`: assemble's per-cell scans (paint, diagonal, noise, clear);
@@ -113,7 +115,7 @@ pub const BUILD_PARTS: [&str; 10] = [
 ];
 
 /// The counts of [`BuildTiming`], in order: builds, cells, cells filtered
-/// (changed), filter passes (canvases), Gram pair terms computed and
+/// (changed), filter passes (one per filtered cell), Gram pair terms computed and
 /// copied, ring couplings computed and copied, grid-block look-ups of a
 /// pixel (`block_of` or its table; the cached ones are not counted), and the
 /// calibration pass (`block_of` over every support pixel once per build,

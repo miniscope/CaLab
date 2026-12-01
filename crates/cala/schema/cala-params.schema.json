@@ -15,14 +15,16 @@
     "scales": {
       "$ref": "#/$defs/Scales",
       "title": "Scales",
-      "description": "Spatial scales: the expected cell diameter and the sizes that follow it.",
+      "description": "Spatial scales: the footprint diameter, which sets the detection scales, and the background and smoothing lengths, which do not follow it.",
       "default": {
-        "expected_cell_diameter_um": null,
-        "cell_diameter_px": 10.0,
-        "adapt": "off",
-        "psf_sigma_px": 1.5,
-        "flatten_sigma_per_d": 2.0,
-        "flatten_sigma_px": null
+        "cell_body_diameter_um": 10.0,
+        "footprint_spread": 1.6,
+        "cell_diameter_px": null,
+        "psf_sigma_um": null,
+        "psf_sigma_px": null,
+        "flatten_sigma_um": 32.0,
+        "flatten_sigma_px": null,
+        "smooth_sigma_um": 1.6
       }
     },
     "time": {
@@ -30,8 +32,7 @@
       "title": "Time",
       "description": "The recording's frame rate.",
       "default": {
-        "fps_override": null,
-        "legacy_frame_fps": 20.0
+        "fps_override": null
       }
     },
     "input": {
@@ -49,7 +50,8 @@
       "default": {
         "from": null,
         "select": "all",
-        "ids": []
+        "ids": [],
+        "apply": false
       }
     },
     "stages": {
@@ -66,7 +68,7 @@
       "title": "Preprocessing",
       "description": "Calibration, flicker, line and background corrections of each frame.",
       "default": {
-        "warmup_s": 10.0,
+        "warmup_frames": 200,
         "flicker": "both",
         "lines": "both",
         "fov": {
@@ -76,7 +78,7 @@
         },
         "hot_pixel_k_sigma": 5.0,
         "background": {
-          "boxcar_s": 0.25,
+          "boxcar_frames": 5,
           "relax_s": 120.0
         }
       }
@@ -86,14 +88,14 @@
       "title": "Motion correction",
       "description": "Motion correction.",
       "default": {
-        "max_shift_px": 15.0,
+        "max_shift_um": 24.0,
         "template_tau_s": 20.0,
-        "template_refresh_s": 1.0,
-        "warmup_s": 10.0,
+        "template_refresh_frames": 20,
+        "warmup_frames": 200,
         "nonrigid": {
           "enabled": false,
           "grid": 4,
-          "max_patch_shift_px": 3.0
+          "max_patch_shift_um": 4.8
         },
         "session_fix": true
       }
@@ -138,15 +140,12 @@
           "sign": "all",
           "rho_min": 0.05,
           "max": 6,
-          "iters": 1,
-          "admit": "cluster",
-          "carry": false,
           "l1": 0.0,
           "neighbours": false
         },
         "ring": {
-          "inner_per_d": 1.2,
-          "outer_per_d": 2.0
+          "inner_um": 19.2,
+          "outer_um": 32.0
         },
         "tile_px": 64,
         "margin_px": null,
@@ -196,7 +195,9 @@
         },
         "on_factors": {
           "cluster_update": "refine",
-          "guard_min_sep_d": null
+          "guard_min_sep_d": null,
+          "engine": "window",
+          "window_refines": 1
         }
       }
     },
@@ -228,7 +229,7 @@
       "description": "Windowed low-rank factors of the preprocessed frames.",
       "default": {
         "mode": "auto",
-        "window_s": 30.0
+        "window_frames": 600
       }
     },
     "export": {
@@ -252,8 +253,7 @@
           "auto_budget": 1.0
         },
         "visit_workers": null,
-        "settle_pool": null,
-        "batch_frames": 8
+        "settle_pool": null
       }
     }
   },
@@ -295,12 +295,12 @@
           "format": "uint32",
           "minimum": 1,
           "title": "Binning",
-          "description": "Sensor pixels per frame pixel along each side. `null`: the sensor width over the frame width when the sensor width is known, else 1.",
+          "description": "Sensor pixels per frame pixel along each side. `null`: the sensor width over the frame width when the sensor width is known and that ratio is within 3 % of a whole number of at least 2 (a binned frame), else 1 (a full or cropped frame: a crop can be any width).",
           "maximum": 16,
           "default": null,
           "x-unit": "count",
           "x-level": "main",
-          "x-derived": "optics.sensor_width_px ÷ the frame width",
+          "x-derived": "optics.sensor_width_px ÷ the frame width, when within 3 % of a whole number ≥ 2; else 1",
           "x-scope": "run",
           "x-affects": "results"
         },
@@ -318,20 +318,34 @@
           "x-affects": "results"
         }
       },
-      "description": "The microscope's optics. The size of one frame pixel at the sample is `sensor_pixel_um × binning ÷ magnification`."
+      "description": "The microscope's optics. The size of one frame pixel at the sample is `sensor_pixel_um × binning ÷ magnification`. Without the sensor pixel size and the magnification, the microscope named by `x-assumed-preset` (Miniscope V4) is assumed, at binning 1.",
+      "x-assumed-preset": "miniscope-v4"
     },
     "Scales": {
       "type": "object",
       "properties": {
-        "expected_cell_diameter_um": {
-          "type": ["number", "null"],
+        "cell_body_diameter_um": {
+          "type": "number",
           "format": "double",
-          "title": "Expected cell diameter",
-          "description": "The diameter of the largest cells you expect, at the sample. With the optics known it gives the diameter in pixels; it is used when `cell_diameter_px` is `null`. `null`: not given.",
+          "title": "Cell body diameter",
+          "description": "The diameter of the cells' bodies at the sample: what you would measure under a microscope. With the optics known, the footprint diameter in pixels is this × `footprint_spread` ÷ µm per pixel.",
           "minimum": 1.0,
           "maximum": 200.0,
-          "default": null,
+          "default": 10.0,
           "x-unit": "um",
+          "x-level": "main",
+          "x-scope": "run",
+          "x-affects": "results"
+        },
+        "footprint_spread": {
+          "type": "number",
+          "format": "double",
+          "title": "Footprint spread",
+          "description": "How much larger a cell's footprint appears than its body, mostly from scattering: deeper or blurrier imaging spreads more. The engine works on the footprint. When unsure, err large: a footprint set too small costs far more cells than one set too large.",
+          "minimum": 1.0,
+          "maximum": 6.0,
+          "default": 1.6,
+          "x-unit": "ratio",
           "x-level": "main",
           "x-scope": "run",
           "x-affects": "results"
@@ -339,93 +353,88 @@
         "cell_diameter_px": {
           "type": ["number", "null"],
           "format": "double",
-          "title": "Expected cell diameter in pixels",
-          "description": "The expected cell diameter in pixels, set directly. When set it overrides the diameter derived from `expected_cell_diameter_um` and the optics. Flattening, detection and every cell-scale radius follow the resolved diameter. `null`: derived from the physical diameter.",
+          "title": "Footprint diameter in pixels",
+          "description": "The footprint diameter in pixels, set directly. When set it overrides the diameter from the cell body, the spread and the optics. Detection and every cell-scale radius follow the resolved diameter. `null`: the cell body diameter × the spread ÷ µm per pixel, of the optics when they are known, else of the assumed microscope (Miniscope V4, `x-assumed-preset`).",
           "minimum": 4.0,
           "maximum": 64.0,
-          "default": 10.0,
+          "default": null,
           "x-unit": "px",
           "x-level": "advanced",
           "x-refined-by": "data",
-          "x-derived": "scales.expected_cell_diameter_um ÷ optics µm per pixel",
+          "x-derived": "scales.cell_body_diameter_um × scales.footprint_spread ÷ optics µm per pixel",
           "x-scope": "run",
           "x-affects": "results"
         },
-        "adapt": {
-          "$ref": "#/$defs/ScaleAdapt",
-          "title": "Adapt the cell diameter",
-          "description": "Whether the cell diameter is estimated from the data during the run; the expected diameter is then its starting value.",
-          "default": "off",
-          "x-unit": "none",
+        "psf_sigma_um": {
+          "type": ["number", "null"],
+          "format": "double",
+          "title": "Point-spread σ",
+          "description": "The point-spread σ at the sample: the blur of the imaging (optics, scattering and defocus in the tissue) as a Gaussian σ. Light is smoothed at this scale before a footprint's support is traced, and the smallest support is a multiple of it. A microscope preset sets its own. `null`: the assumed microscope's 2.4 µm (Miniscope V4) through the optics.",
+          "minimum": 0.5,
+          "maximum": 20.0,
+          "default": null,
+          "x-unit": "um",
           "x-level": "advanced",
+          "x-derived": "the Miniscope V4's 2.4 µm when no preset gives one",
           "x-scope": "run",
           "x-affects": "results"
         },
         "psf_sigma_px": {
-          "type": "number",
+          "type": ["number", "null"],
           "format": "double",
-          "title": "Point-spread σ",
-          "description": "The optics' point-spread σ: light is smoothed at this scale before a footprint's support is traced.",
+          "title": "Point-spread σ in pixels",
+          "description": "The point-spread σ in frame pixels, set directly; overrides `psf_sigma_um` and the optics. A params file of layout version 6 or older that sets it keeps its value, so it reproduces its runs. `null`: `psf_sigma_um` through the optics.",
           "minimum": 0.6,
           "maximum": 8.0,
-          "default": 1.5,
+          "default": null,
           "x-unit": "px",
           "x-level": "internal",
+          "x-derived": "scales.psf_sigma_um ÷ optics µm per pixel",
           "x-scope": "run",
           "x-affects": "results"
         },
-        "flatten_sigma_per_d": {
+        "flatten_sigma_um": {
           "type": "number",
           "format": "double",
-          "title": "Flatten σ per diameter",
-          "description": "σ of the flattening low-pass, in cell diameters.",
-          "minimum": 0.5,
-          "maximum": 8.0,
-          "default": 2.0,
-          "x-unit": "d",
-          "x-level": "internal",
+          "title": "Flatten σ",
+          "description": "σ of the flattening low-pass at the sample: the length beyond which light counts as background. It does not follow the cell diameter.",
+          "minimum": 1.0,
+          "maximum": 500.0,
+          "default": 32.0,
+          "x-unit": "um",
+          "x-level": "advanced",
           "x-scope": "run",
           "x-affects": "results"
         },
         "flatten_sigma_px": {
           "type": ["number", "null"],
           "format": "double",
-          "title": "Flatten σ",
-          "description": "σ of the flattening low-pass in pixels; overrides the rule above. `null`: `flatten_sigma_per_d` × the cell diameter.",
+          "title": "Flatten σ in pixels",
+          "description": "σ of the flattening low-pass in pixels; overrides the length above. `null`: `flatten_sigma_um` through the optics.",
           "minimum": 1.0,
           "maximum": 256.0,
           "default": null,
           "x-unit": "px",
           "x-level": "internal",
-          "x-derived": "scales.flatten_sigma_per_d × scales.cell_diameter_px",
+          "x-derived": "scales.flatten_sigma_um ÷ optics µm per pixel",
+          "x-scope": "run",
+          "x-affects": "results"
+        },
+        "smooth_sigma_um": {
+          "type": "number",
+          "format": "double",
+          "title": "Footprint smoothing σ",
+          "description": "σ of the blur a footprint estimated from few frames gets before it is published, at the sample: the scale of the optics, so the blur removes pixel noise and keeps the footprint's shape. It does not follow the cell diameter.",
+          "minimum": 0.1,
+          "maximum": 20.0,
+          "default": 1.6,
+          "x-unit": "um",
+          "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
         }
       },
-      "description": "Spatial scales. Every cell-scale pixel size in the engine follows the expected cell diameter."
-    },
-    "ScaleAdapt": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "off",
-          "title": "Off",
-          "description": "The expected diameter is used as set."
-        },
-        {
-          "type": "string",
-          "const": "global",
-          "title": "Global",
-          "description": "One diameter for the field of view, estimated during the run."
-        },
-        {
-          "type": "string",
-          "const": "local",
-          "title": "Local",
-          "description": "A diameter per region of the field of view."
-        }
-      ],
-      "description": "How the cell diameter follows the data."
+      "description": "Spatial scales. The detection scales of the engine (detection blur, seed disk, same-spot radius, zone guard) follow the footprint diameter: the cell body diameter × the footprint spread, in pixels. The lengths that set a footprint's zero level and shape (the flattener σ, the background ring, the footprint smoothing, the point-spread σ) are lengths at the sample of their own, resolved through the same optics."
     },
     "Time": {
       "type": "object",
@@ -442,22 +451,9 @@
           "x-level": "advanced",
           "x-scope": "stream",
           "x-affects": "results"
-        },
-        "legacy_frame_fps": {
-          "type": ["number", "null"],
-          "format": "double",
-          "title": "Legacy frame-count rate",
-          "description": "The frame rate at which the durations the engine counts in fixed frames are converted. `null`: the recording's frame rate.",
-          "minimum": 1.0,
-          "maximum": 1000.0,
-          "default": 20.0,
-          "x-unit": "Hz",
-          "x-level": "internal",
-          "x-scope": "run",
-          "x-affects": "results"
         }
       },
-      "description": "The recording's frame rate."
+      "description": "The recording's frame rate. Every duration of the params is converted to frames at it."
     },
     "Input": {
       "type": "object",
@@ -518,9 +514,16 @@
       "type": "object",
       "properties": {
         "from": {
-          "type": ["string", "null"],
-          "title": "Start from run",
-          "description": "The past run whose footprints the run starts from. `null`: start from an empty library.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeedFrom"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Start from footprints of",
+          "description": "The past result whose footprints the run starts from. `null`: start from an empty library.",
           "default": null,
           "x-unit": "none",
           "x-level": "main",
@@ -531,7 +534,7 @@
         "select": {
           "$ref": "#/$defs/SeedSelect",
           "title": "Cells taken",
-          "description": "Which of that run's cells are taken.",
+          "description": "Which of that result's cells are taken.",
           "default": "all",
           "x-unit": "none",
           "x-level": "main",
@@ -552,9 +555,40 @@
           "x-level": "main",
           "x-scope": "run",
           "x-affects": "results"
+        },
+        "apply": {
+          "type": "boolean",
+          "title": "Apply (cells unchanged)",
+          "description": "Apply: trace those cells unchanged through the recording (no Discover edits, the source's cell ids). Off: a seeded run, which refines them and finds new cells.",
+          "default": false,
+          "x-unit": "none",
+          "x-level": "main",
+          "x-scope": "run",
+          "x-affects": "results"
         }
       },
       "description": "Footprints a run starts from."
+    },
+    "SeedFrom": {
+      "type": "object",
+      "properties": {
+        "run": {
+          "type": ["string", "null"],
+          "description": "The past run's id (`calab-run.json` `run.id`).",
+          "default": null
+        },
+        "stream": {
+          "type": ["string", "null"],
+          "description": "The stream ref of that run's result.",
+          "default": null
+        },
+        "file": {
+          "type": ["string", "null"],
+          "description": "An export file's name, when the footprints come from a file picked outside the project.",
+          "default": null
+        }
+      },
+      "description": "Where seed footprints come from: a run of the project and its stream, or an export file outside it."
     },
     "SeedSelect": {
       "oneOf": [
@@ -609,15 +643,15 @@
     "Preprocess": {
       "type": "object",
       "properties": {
-        "warmup_s": {
-          "type": "number",
-          "format": "double",
-          "title": "Calibration time",
-          "description": "Time at the start of the recording used for the calibration (field of view, hot pixels, first noise map).",
-          "minimum": 0.5,
-          "maximum": 600.0,
-          "default": 10.0,
-          "x-unit": "s",
+        "warmup_frames": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 10,
+          "title": "Calibration frames",
+          "description": "Frames at the start of the recording used for the calibration (field of view, hot pixels, first noise map). A sample count: it sets how reliable those estimates are, so it does not follow the frame rate.",
+          "maximum": 12000,
+          "default": 200,
+          "x-unit": "frames",
           "x-level": "advanced",
           "x-scope": "run",
           "x-affects": "results"
@@ -670,7 +704,7 @@
           "title": "Background floor",
           "description": "The background floor subtracted from each pixel.",
           "default": {
-            "boxcar_s": 0.25,
+            "boxcar_frames": 5,
             "relax_s": 120.0
           }
         }
@@ -780,15 +814,15 @@
     "Background": {
       "type": "object",
       "properties": {
-        "boxcar_s": {
-          "type": "number",
-          "format": "double",
+        "boxcar_frames": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
           "title": "Background boxcar",
-          "description": "Length of the running-mean boxcar the floor is tracked on.",
-          "minimum": 0.0,
-          "maximum": 10.0,
-          "default": 0.25,
-          "x-unit": "s",
+          "description": "Frames in the running-mean boxcar the floor is tracked on. It averages out per-frame sensor noise before the running minimum, so it is a frame count and does not follow the frame rate.",
+          "maximum": 256,
+          "default": 5,
+          "x-unit": "frames",
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
@@ -812,15 +846,15 @@
     "Motion": {
       "type": "object",
       "properties": {
-        "max_shift_px": {
+        "max_shift_um": {
           "type": "number",
           "format": "double",
           "title": "Largest shift",
-          "description": "The largest rigid shift searched.",
+          "description": "The largest rigid shift searched, at the sample: brain motion is a tissue distance. It must come to at least 1 frame pixel.",
           "minimum": 1.0,
-          "maximum": 128.0,
-          "default": 15.0,
-          "x-unit": "px",
+          "maximum": 200.0,
+          "default": 24.0,
+          "x-unit": "um",
           "x-level": "advanced",
           "x-scope": "run",
           "x-affects": "results"
@@ -829,7 +863,7 @@
           "type": "number",
           "format": "double",
           "title": "Template time constant",
-          "description": "Time constant of the registration template's running average. 0 keeps the warm-up template.",
+          "description": "Time constant of the registration template's running average (the tissue's memory, so it follows the frame rate). 0 keeps the warm-up template.",
           "minimum": 0.0,
           "maximum": 3600.0,
           "default": 20.0,
@@ -838,28 +872,28 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "template_refresh_s": {
-          "type": "number",
-          "format": "double",
+        "template_refresh_frames": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
           "title": "Template refresh",
-          "description": "Time between updates of the registration template.",
-          "minimum": 0.05,
-          "maximum": 600.0,
-          "default": 1.0,
-          "x-unit": "s",
+          "description": "Frames between updates of the registration template: a compute cadence, not a duration.",
+          "maximum": 12000,
+          "default": 20,
+          "x-unit": "frames",
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
         },
-        "warmup_s": {
-          "type": "number",
-          "format": "double",
+        "warmup_frames": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 10,
           "title": "Template warm-up",
-          "description": "Time averaged into the first registration template.",
-          "minimum": 0.5,
-          "maximum": 600.0,
-          "default": 10.0,
-          "x-unit": "s",
+          "description": "Frames averaged into the first registration template: a sample count.",
+          "maximum": 12000,
+          "default": 200,
+          "x-unit": "frames",
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
@@ -871,7 +905,7 @@
           "default": {
             "enabled": false,
             "grid": 4,
-            "max_patch_shift_px": 3.0
+            "max_patch_shift_um": 4.8
           }
         },
         "session_fix": {
@@ -914,15 +948,15 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "max_patch_shift_px": {
+        "max_patch_shift_um": {
           "type": "number",
           "format": "double",
           "title": "Largest patch shift",
-          "description": "The largest shift of a patch beyond the rigid shift.",
+          "description": "The largest shift of a patch beyond the rigid shift, at the sample. With non-rigid registration on, it must come to at least half a frame pixel.",
           "minimum": 0.0,
-          "maximum": 32.0,
-          "default": 3.0,
-          "x-unit": "px",
+          "maximum": 50.0,
+          "default": 4.8,
+          "x-unit": "um",
           "x-level": "advanced",
           "x-scope": "run",
           "x-affects": "results"
@@ -1044,7 +1078,7 @@
           "type": "number",
           "format": "double",
           "title": "Shortest event",
-          "description": "Shortest transient that counts as an event.",
+          "description": "Shortest transient that counts as an event; never fewer than 3 frames, whatever the frame rate, since the run length is also what keeps white noise from making events.",
           "minimum": 0.0,
           "maximum": 10.0,
           "default": 0.15,
@@ -1153,9 +1187,6 @@
             "sign": "all",
             "rho_min": 0.05,
             "max": 6,
-            "iters": 1,
-            "admit": "cluster",
-            "carry": false,
             "l1": 0.0,
             "neighbours": false
           }
@@ -1165,8 +1196,8 @@
           "title": "Background ring",
           "description": "The local background ring of each footprint.",
           "default": {
-            "inner_per_d": 1.2,
-            "outer_per_d": 2.0
+            "inner_um": 19.2,
+            "outer_um": 32.0
           }
         },
         "tile_px": {
@@ -1187,12 +1218,12 @@
           "format": "uint32",
           "minimum": 0,
           "title": "Tile margin",
-          "description": "Margin stored around each tile. `null`: derived from the cell diameter.",
+          "description": "Margin stored around each tile; it must cover the background ring's outer radius. `null`: derived from that radius.",
           "maximum": 512,
           "default": null,
           "x-unit": "px",
           "x-level": "internal",
-          "x-derived": "max(24, ceil(2.4 × cell diameter in px))",
+          "x-derived": "max(24, ceil(1.2 × ring outer radius in px))",
           "x-scope": "run",
           "x-affects": "results"
         },
@@ -1471,39 +1502,6 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "iters": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "title": "Replay alternations",
-          "description": "Alternations per replay.",
-          "maximum": 100,
-          "default": 1,
-          "x-unit": "count",
-          "x-level": "internal",
-          "x-scope": "run",
-          "x-affects": "results"
-        },
-        "admit": {
-          "$ref": "#/$defs/ClusterAdmit",
-          "title": "Admission",
-          "description": "Which members of a replayed cluster are proposed.",
-          "default": "cluster",
-          "x-unit": "none",
-          "x-level": "internal",
-          "x-scope": "run",
-          "x-affects": "results"
-        },
-        "carry": {
-          "type": "boolean",
-          "title": "Carry estimate",
-          "description": "Carry the store's own joint estimate from one replay to the next.",
-          "default": false,
-          "x-unit": "none",
-          "x-level": "internal",
-          "x-scope": "run",
-          "x-affects": "results"
-        },
         "l1": {
           "type": "number",
           "format": "double",
@@ -1563,12 +1561,6 @@
         },
         {
           "type": "string",
-          "const": "own",
-          "title": "Own",
-          "description": "Non-negative where the member's current footprint is positive."
-        },
-        {
-          "type": "string",
           "const": "all",
           "title": "All",
           "description": "Non-negative on the member's whole disk."
@@ -1576,54 +1568,37 @@
       ],
       "description": "Sign rule of the joint footprint step."
     },
-    "ClusterAdmit": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "cluster",
-          "title": "Cluster",
-          "description": "Every significant member, on the cluster's summed evidence."
-        },
-        {
-          "type": "string",
-          "const": "member",
-          "title": "Member",
-          "description": "Each member on its own evidence."
-        }
-      ],
-      "description": "Which members of a replayed cluster are proposed."
-    },
     "Ring": {
       "type": "object",
       "properties": {
-        "inner_per_d": {
+        "inner_um": {
           "type": "number",
           "format": "double",
           "title": "Ring inner radius",
-          "description": "Inner radius of the ring, in cell diameters.",
-          "minimum": 0.1,
-          "maximum": 10.0,
-          "default": 1.2,
-          "x-unit": "d",
-          "x-level": "internal",
+          "description": "Inner radius of the ring. A footprint whose support reaches past it gets its ring just outside the support.",
+          "minimum": 1.0,
+          "maximum": 500.0,
+          "default": 19.2,
+          "x-unit": "um",
+          "x-level": "advanced",
           "x-scope": "run",
           "x-affects": "results"
         },
-        "outer_per_d": {
+        "outer_um": {
           "type": "number",
           "format": "double",
           "title": "Ring outer radius",
-          "description": "Outer radius of the ring, in cell diameters.",
-          "minimum": 0.2,
-          "maximum": 20.0,
-          "default": 2.0,
-          "x-unit": "d",
-          "x-level": "internal",
+          "description": "Outer radius of the ring.",
+          "minimum": 2.0,
+          "maximum": 1000.0,
+          "default": 32.0,
+          "x-unit": "um",
+          "x-level": "advanced",
           "x-scope": "run",
           "x-affects": "results"
         }
       },
-      "description": "The local background ring of each footprint."
+      "description": "The local background ring of each footprint: its light is the level a footprint is measured above. The radii are lengths at the sample and do not follow the cell diameter."
     },
     "Visit": {
       "type": "object",
@@ -1837,7 +1812,9 @@
           "description": "The slow-loop options of a Final settle on factors.",
           "default": {
             "cluster_update": "refine",
-            "guard_min_sep_d": null
+            "guard_min_sep_d": null,
+            "engine": "window",
+            "window_refines": 1
           }
         }
       },
@@ -1941,9 +1918,49 @@
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
+        },
+        "engine": {
+          "$ref": "#/$defs/SettleEngine",
+          "title": "Settle engine on factors",
+          "description": "How a Final settle on factors feeds the slow loop (default: window; frame stays selectable).",
+          "default": "window",
+          "x-unit": "none",
+          "x-level": "internal",
+          "x-scope": "run",
+          "x-affects": "results"
+        },
+        "window_refines": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "title": "Refining visits per window",
+          "description": "The window engine's budget: refining visits each tile gets per factor window, in sweeps over every tile after the window is observed. Applies with visit workers; the frame engine is budgeted per frame instead.",
+          "maximum": 8,
+          "default": 1,
+          "x-unit": "count",
+          "x-level": "internal",
+          "x-scope": "run",
+          "x-affects": "results"
         }
       },
       "description": "The slow-loop options of a Final settle on factors."
+    },
+    "SettleEngine": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "frame",
+          "title": "Frame",
+          "description": "Frame by frame: each frame rebuilt and solved, through the slow loop's ordinary per-frame input."
+        },
+        {
+          "type": "string",
+          "const": "window",
+          "title": "Window",
+          "description": "One factor window at a time: its traces solved together, and the footprint statistics and cluster stores fed from the factors without rebuilding a frame; the slow loop refines between windows."
+        }
+      ],
+      "description": "How a Final settle on factors feeds the slow loop."
     },
     "Trace": {
       "type": "object",
@@ -2061,15 +2078,15 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "window_s": {
-          "type": "number",
-          "format": "double",
+        "window_frames": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 20,
           "title": "Factor window",
-          "description": "Length of one factor window.",
-          "minimum": 1.0,
-          "maximum": 3600.0,
-          "default": 30.0,
-          "x-unit": "s",
+          "description": "Frames in one factor window: a compute block, so it does not follow the frame rate.",
+          "maximum": 72000,
+          "default": 600,
+          "x-unit": "frames",
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
@@ -2134,7 +2151,7 @@
         "repeatable": {
           "type": "boolean",
           "title": "Repeatable",
-          "description": "The run does the same work at any speed and on any machine, so the same input and settings give the same result.",
+          "description": "Identical results run to run at a target speed: results apply at fixed points in the frames, and the run waits there for a late one. The Final settle can be noticeably slower on long recordings. No effect at Max or on a live stream.",
           "default": false,
           "x-unit": "none",
           "x-level": "main",
@@ -2178,19 +2195,6 @@
           "x-level": "internal",
           "x-affects": "compute",
           "x-scope": "run"
-        },
-        "batch_frames": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "title": "Batch size",
-          "description": "Frames per processing batch.",
-          "maximum": 256,
-          "default": 8,
-          "x-unit": "frames",
-          "x-level": "internal",
-          "x-affects": "compute",
-          "x-scope": "run"
         }
       },
       "description": "How much compute the run uses."
@@ -2205,7 +2209,7 @@
           "default": "max",
           "x-unit": "none",
           "x-level": "main",
-          "x-affects": "compute",
+          "x-affects": "results",
           "x-widget": "speed",
           "x-scope": "run"
         },
@@ -2219,7 +2223,7 @@
           "default": 30.0,
           "x-unit": "Hz",
           "x-level": "main",
-          "x-affects": "compute",
+          "x-affects": "results",
           "x-widget": "speed",
           "x-scope": "run"
         },
@@ -2230,7 +2234,7 @@
           "default": "find-fast",
           "x-unit": "none",
           "x-level": "main",
-          "x-affects": "compute",
+          "x-affects": "results",
           "x-widget": "speed",
           "x-scope": "run"
         },
@@ -2242,7 +2246,7 @@
           "default": 1.0,
           "x-unit": "ratio",
           "x-level": "main",
-          "x-affects": "compute",
+          "x-affects": "results",
           "x-widget": "speed",
           "enum": [0.5, 1.0, 2.0],
           "x-enum-labels": ["+50 %", "+100 %", "+200 %"],
@@ -2298,5 +2302,5 @@
       "description": "The preset curves of Curve mode."
     }
   },
-  "x-params-version": 1
+  "x-params-version": 6
 }

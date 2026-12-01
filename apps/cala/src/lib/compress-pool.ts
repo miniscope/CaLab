@@ -15,6 +15,7 @@
 import type { CoordinatorToHelper, HelperToCoordinator } from '../workers/compress-types.ts';
 import type { WindowResult } from './factor-solve.ts';
 import type { PortLike } from '../workers/slow-types.ts';
+import type { BusySnapshot } from './side-busy.ts';
 
 // ---- sizing ----
 
@@ -155,6 +156,11 @@ export interface TilePoolLike {
   reset(): void;
   /** Compress every tile and write them in order; false when reset, throws on a tile's error. */
   compressWindow(jobs: TileJob[], io: WindowIO): Promise<boolean>;
+  /**
+   * Tile compute time of the slots in use (the coordinator, then the live helpers up to the
+   * width), cumulative since `begin`; a helper holding a tile is open. Absent: not measured.
+   */
+  busy?(): BusySnapshot;
 }
 
 /** A tile a helper did not answer within this long: the helper is given up. */
@@ -167,6 +173,8 @@ interface Helper {
   busy: { gen: number; window: number; tile: number; timer: unknown } | null;
   /** A buffer it sent back, reused for its next tile. */
   spare: Int16Array | null;
+  /** Its tiles' compute time since `begin`, as it timed them, ms. */
+  busyMs: number;
 }
 
 interface WindowRun {
@@ -207,9 +215,17 @@ export class TilePool implements TilePoolLike {
   private scratch = new Int16Array(0);
   /** The quantisation of the current run (`begin`; null: none yet), for a helper that joins. */
   private quant: number | null = null;
+  /** The coordinator's own tiles' compute time since `begin`, ms. */
+  private localMs = 0;
 
   constructor(deps: TilePoolDeps) {
-    this.helpers = deps.helpers.map((port) => ({ port, alive: true, busy: null, spare: null }));
+    this.helpers = deps.helpers.map((port) => ({
+      port,
+      alive: true,
+      busy: null,
+      spare: null,
+      busyMs: 0,
+    }));
     this.now = deps.now ?? (() => performance.now());
     this.timeoutMs = deps.timeoutMs ?? TILE_TIMEOUT_MS;
     this.setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
@@ -219,6 +235,8 @@ export class TilePool implements TilePoolLike {
   begin(quant: number): void {
     this.reset();
     this.quant = quant;
+    this.localMs = 0;
+    for (const h of this.helpers) h.busyMs = 0;
     for (const h of this.helpers) if (h.alive) h.port.postMessage({ type: 'init', quant });
   }
 
@@ -247,6 +265,14 @@ export class TilePool implements TilePoolLike {
     return Math.min(this.wanted, 1 + live);
   }
 
+  busy(): BusySnapshot {
+    const used = this.helpers.filter((h) => h.alive).slice(0, this.width() - 1);
+    return {
+      ms: [this.localMs, ...used.map((h) => h.busyMs)],
+      open: [false, ...used.map((h) => h.busy !== null)],
+    };
+  }
+
   reset(): void {
     this.gen++;
     for (const h of this.helpers) this.release(h);
@@ -272,6 +298,7 @@ export class TilePool implements TilePoolLike {
     const run = this.run;
     if (!run || run.gen !== msg.epoch || run.jobs[0]?.window !== msg.window) return;
     if (msg.type === 'tile-done') {
+      h.busyMs += Math.max(0, msg.ms);
       run.results.set(msg.tile, { rank: msg.rank, ms: msg.ms, bytes: msg.bytes });
     } else {
       run.error ??= new Error(msg.message);
@@ -349,6 +376,7 @@ export class TilePool implements TilePoolLike {
     );
     try {
       const ms = this.now() - t0;
+      this.localMs += ms;
       return { rank: f.rank, ms, bytes: f.toBytes() };
     } finally {
       f.free();
@@ -604,8 +632,11 @@ export class WindowPool {
             posted = true;
           }
           if (posted) continue;
+          // A reset or a loss during a read wakes nobody: wait only while a helper holds a window.
+          if (!current()) break;
+          if (r.queue.length > 0 && !this.helpers.some((h) => h.busy)) continue;
         }
-        // Every window out (or none to give): wait for an answer, a loss or a reset.
+        // A helper holds a window of this run: wait for an answer, a loss or a reset.
         if (r.results.has(r.emitted) || r.error) continue;
         await new Promise<void>((resolve) => {
           r.wake = resolve;

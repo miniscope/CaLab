@@ -5,26 +5,29 @@
  */
 import { Icon, MeterRow } from '@calab/ui';
 import { formatElapsed } from '@calab/ui/chart';
-import { visitHoldText } from '../lib/visit-rate.ts';
+import { fmtVisitRate, visitHoldText, visitRateText } from '../lib/visit-rate.ts';
 import { createEffect, createSignal, For, on, Show, type JSX } from 'solid-js';
 import type { CellStore } from '../lib/cell-store.ts';
 import type { Pass2Store } from '../lib/pass2-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
-import { extractAfterDiscover } from '../lib/run-stages.ts';
-import { CSETTLE, SETTLE } from '../lib/settle.ts';
-import { lookbackFacts, notSettled, settleNote, type LookbackFacts } from '../lib/lookback-text.ts';
-import { RAIL_SPEED_RANGE } from '../lib/rail-view.ts';
-import { ASSUMED_FPS } from '../lib/miniscope-meta.ts';
+import { BG_SETTLE, SETTLE } from '../lib/settle.ts';
+import {
+  lookbackFacts,
+  movingMeasured,
+  notSettled,
+  settleNote,
+  type LookbackFacts,
+} from '../lib/lookback-text.ts';
+import { RAIL_VISIT_RANGE, VISIT_BAND } from '../lib/rail-view.ts';
 import { createSampled } from '../lib/sampled.ts';
 import {
   STATE_WORD,
-  stepNumbers,
+  stepPercent,
   stepViews,
   type StepKey,
   type StepView,
 } from '../lib/step-view.ts';
 import {
-  formatDuration,
   linePath,
   plannedSettleFrames,
   settledSummary,
@@ -35,11 +38,11 @@ import {
 /** The step rows refresh at most this often, ms (2 Hz). */
 const SAMPLE_MS = 500;
 
-/** The Final settle's visits-per-frame row: declared range. */
+/** The Final settle's visits-per-frame row (the frame engine): declared range. */
 const SETTLE_VISIT_RANGE = { min: 0, max: 1 } as const;
 
 /** The Background settle row: re-read frames per live frame, up to the highest ceiling a user can pick. */
-const CSETTLE_RANGE = { min: 0, max: Math.max(...CSETTLE.rates) } as const;
+const CSETTLE_RANGE = { min: 0, max: Math.max(...BG_SETTLE.rates) } as const;
 
 const n0 = (v: number): string => Math.round(v).toLocaleString('en-US');
 
@@ -48,8 +51,6 @@ export interface StepSources {
   cells: CellStore;
   pass2: Pass2Store;
   live?: boolean;
-  /** A multi-session run (it always Extracts each session). */
-  sessionRun?: boolean;
 }
 
 /** The three steps now, from the stores. */
@@ -82,7 +83,7 @@ export function createSteps(src: () => StepSources): () => StepView[] {
       extractDone: p.processed(),
       extractTotal: p.total(),
       extractFps: p.fps(),
-      autoExtract: o.sessionRun === true || extractAfterDiscover(),
+      autoExtract: s.extractRun(),
       factorRun: s.factorRun(),
       // The visit hold, only while it binds (below the user's target, or any hold at Max).
       visitHold: visitHoldText(s.visitHold(), s.paceTarget()) !== null ? s.visitHold() : null,
@@ -143,8 +144,16 @@ function FactRow(props: {
   );
 }
 
-/** The running step's panel: header (name, state, %, frames/s, time left), a bar, then its body. */
-export function StepPanel(props: { step: StepView; children?: JSX.Element }): JSX.Element {
+/**
+ * The running step's panel: header (name, state, %), a bar, its note, then its body. The rail's
+ * line gives the frames per second and the time left.
+ */
+export function StepPanel(props: {
+  step: StepView;
+  /** The note is a warning (a held speed): amber, with the warning icon. */
+  warn?: boolean;
+  children?: JSX.Element;
+}): JSX.Element {
   const v = () => props.step;
   const measured = () => v().fraction != null && (v().state === 'running' || v().state === 'done');
   return (
@@ -157,7 +166,7 @@ export function StepPanel(props: { step: StepView; children?: JSX.Element }): JS
       <div class="cala-step__head">
         <strong class="cala-step__name">{v().label}</strong>
         <span class="cala-step__state">{STATE_WORD[v().state]}</span>
-        <span class="cala-step__nums cala-num">{stepNumbers(v(), formatDuration)}</span>
+        <span class="cala-step__nums cala-num">{stepPercent(v())}</span>
       </div>
       <div
         class="cala-step__bar"
@@ -171,7 +180,12 @@ export function StepPanel(props: { step: StepView; children?: JSX.Element }): JS
         <i style={{ width: `${100 * (v().state === 'off' ? 0 : (v().fraction ?? 0))}%` }} />
       </div>
       <Show when={v().note}>
-        <p class="cala-step__note">{v().note}</p>
+        <p class="cala-step__note" classList={{ 'cala-step__note--warn': props.warn === true }}>
+          <Show when={props.warn}>
+            <Icon name="warning" size={12} />{' '}
+          </Show>
+          {v().note}
+        </p>
       </Show>
       {props.children}
     </section>
@@ -188,6 +202,8 @@ export function StepLine(props: {
   facts?: string[];
   /** Wall seconds the step took (done only; null: not timed). */
   seconds?: number | null;
+  /** A control at the line's end (Extract's button). */
+  action?: JSX.Element;
   children?: JSX.Element;
 }): JSX.Element {
   const v = () => props.step;
@@ -226,6 +242,9 @@ export function StepLine(props: {
         <For each={facts()}>{(f) => <span class="cala-stepline__fact">{f}</span>}</For>
         {props.children}
       </span>
+      <Show when={props.action}>
+        <span class="cala-stepline__action">{props.action}</span>
+      </Show>
     </div>
   );
 }
@@ -239,18 +258,29 @@ export function StepBlock(props: {
   seconds?: number | null;
   /** Extra content on the one line (a note). */
   line?: JSX.Element;
+  /** A control at the end of the one line. */
+  action?: JSX.Element;
+  /** The panel's note is a warning (`StepPanel.warn`). */
+  warn?: boolean;
 }): JSX.Element {
   const open = () => props.step.state === 'running' || props.step.state === 'paused';
   return (
     <Show
       when={open()}
       fallback={
-        <StepLine step={props.step} facts={props.facts} seconds={props.seconds}>
+        <StepLine
+          step={props.step}
+          facts={props.facts}
+          seconds={props.seconds}
+          action={props.action}
+        >
           {props.line}
         </StepLine>
       }
     >
-      <StepPanel step={props.step}>{props.body}</StepPanel>
+      <StepPanel step={props.step} warn={props.warn}>
+        {props.body}
+      </StepPanel>
     </Show>
   );
 }
@@ -270,10 +300,13 @@ export function createLookbackFacts(
   );
 }
 
-/** Discover's rows on a look-back run: cells waiting for data, frames re-read, Background settle. */
 /** The lag row's declared range, seconds of recording (History's slow-loop lag starts on the same range). */
 export const LAG_RANGE_S = 60;
 
+/**
+ * Discover's rows: the visit rate (with the visit rate on), then on a look-back run the cells
+ * waiting for data, the frames re-read and Background settle, then the lag behind reading.
+ */
 export function DiscoverBody(props: {
   pipeline: PipelineStore;
   cells: CellStore;
@@ -287,7 +320,18 @@ export function DiscoverBody(props: {
     () => {
       const st = props.cells.status();
       const lag = props.cells.metrics().lag.at(-1);
+      const s = props.pipeline;
+      const visitOn = s.visitMode() === 'on';
+      const target = visitOn ? s.visitTarget() : null;
       return {
+        visits: visitOn
+          ? {
+              achieved: s.visitAchieved(),
+              target,
+              hold: visitHoldText(s.visitHold(), s.paceTarget(), target ?? undefined),
+              text: visitRateText(s.visitMode(), s.visitSchedule(), target, s.visitYield()),
+            }
+          : null,
         facts: st?.lookback ? lookbackFacts(st.lookback, st.final ?? false) : null,
         cells: props.cells.library()?.ids.length ?? 0,
         lag: lag === null || lag === undefined ? null : lag,
@@ -297,16 +341,45 @@ export function DiscoverBody(props: {
     SAMPLE_MS,
   );
   const cellCount = () => snap().cells;
-  const fps = () =>
-    props.fps && props.fps > 0
-      ? props.fps
-      : (props.pipeline.runParams()?.engine.fps ?? ASSUMED_FPS);
+  /** The run's frame rate, Hz; unset before the run's params are resolved. */
+  const fps = (): number | undefined =>
+    props.fps && props.fps > 0 ? props.fps : props.pipeline.runParams()?.engine.fps;
   const shown = () => (props.pipeline.lookbackRun() ? snap().facts : null);
   return (
     <div
       class="cala-step__body cala-step__rows cala-step__rows--discover"
       data-testid="discover-rows"
     >
+      <Show when={snap().visits}>
+        {(v) => (
+          <div title={[v().text, v().hold].filter(Boolean).join('. ')}>
+            <MeterRow
+              label="Visit rate"
+              value={v().achieved}
+              min={RAIL_VISIT_RANGE.min}
+              max={RAIL_VISIT_RANGE.max}
+              target={v().target ?? undefined}
+              band={
+                v().target !== null
+                  ? [v().target! * VISIT_BAND[0], v().target! * VISIT_BAND[1]]
+                  : undefined
+              }
+              tone={v().hold ? 'warning' : 'discover'}
+              size="sm"
+              display={v().achieved !== null ? v().achieved!.toFixed(2) : undefined}
+              unit="/frame"
+              format={(x) =>
+                `${fmtVisitRate(x)} visits per frame` +
+                (v().target !== null
+                  ? `, target ${fmtVisitRate(v().target!)} (tick), allowed ${fmtVisitRate(v().target! * VISIT_BAND[0])} to ${fmtVisitRate(v().target! * VISIT_BAND[1])} (shaded)`
+                  : '') +
+                `; fixed range ${RAIL_VISIT_RANGE.min} to ${RAIL_VISIT_RANGE.max}`
+              }
+              testid="discover-visit-rate"
+            />
+          </div>
+        )}
+      </Show>
       <Show when={shown()}>
         {(f) => (
           <>
@@ -348,21 +421,23 @@ export function DiscoverBody(props: {
           </>
         )}
       </Show>
-      <Show when={props.step.state === 'running' || props.step.state === 'paused'}>
-        <MeterRow
-          label="Lag behind reading"
-          value={snap().lag}
-          min={0}
-          max={LAG_RANGE_S * fps()}
-          tone="neutral"
-          size="sm"
-          display={snap().lag !== null ? n0(snap().lag!) : undefined}
-          unit="frames"
-          format={(v) =>
-            `the cell model is ${n0(v)} frames (${(v / fps()).toFixed(1)} s) behind the frames read; fixed range 0 to ${LAG_RANGE_S} s`
-          }
-          testid="discover-lag"
-        />
+      <Show when={(props.step.state === 'running' || props.step.state === 'paused') && fps()} keyed>
+        {(rate) => (
+          <MeterRow
+            label="Lag behind reading"
+            value={snap().lag}
+            min={0}
+            max={LAG_RANGE_S * rate}
+            tone="neutral"
+            size="sm"
+            display={snap().lag !== null ? n0(snap().lag!) : undefined}
+            unit="frames"
+            format={(v) =>
+              `the cell model is ${n0(v)} frames (${(v / rate).toFixed(1)} s) behind the frames read; fixed range 0 to ${LAG_RANGE_S} s`
+            }
+            testid="discover-lag"
+          />
+        )}
       </Show>
       {props.children}
     </div>
@@ -397,23 +472,13 @@ export function SettleBody(props: {
   return (
     <div class="cala-step__body cala-step__rows" data-testid="settle-facts">
       <MeterRow
-        label="Frames re-read"
-        value={s() && s()!.total > 0 ? s()!.fed : null}
-        min={0}
-        max={Math.max(1, s()?.total ?? 1)}
-        display={s() ? `${n0(s()!.fed)} / ${n0(s()!.total)}` : undefined}
-        tone="settle"
-        size="sm"
-        format={(v) => `${n0(v)} of ${n0(s()?.total ?? 0)} frames`}
-      />
-      <MeterRow
         label="Cells still moving"
-        value={moving()?.above ?? null}
+        value={movingMeasured(moving()) ? moving()!.above : null}
         min={0}
         max={Math.max(1, moving()?.cells ?? 1)}
-        target={moving() ? SETTLE.movingShare * moving()!.cells : undefined}
+        target={movingMeasured(moving()) ? SETTLE.movingShare * moving()!.cells : undefined}
         display={
-          moving()
+          movingMeasured(moving())
             ? `${n0(moving()!.above)} / ${n0(moving()!.cells)}${notSettled(moving()!) ? '' : ' ✓'}`
             : undefined
         }
@@ -433,22 +498,43 @@ export function SettleBody(props: {
         size="sm"
         format={(v) => `${n0(v)} of ${n0(settled()?.total ?? 0)} footprints settled`}
       />
-      <MeterRow
-        label="Visits per frame"
-        value={s()?.visitsPerFrame ?? null}
-        min={SETTLE_VISIT_RANGE.min}
-        max={SETTLE_VISIT_RANGE.max}
-        display={s()?.visitsPerFrame != null ? s()!.visitsPerFrame!.toFixed(2) : undefined}
-        tone="settle"
-        size="sm"
-        format={(v) => `${v.toFixed(2)} refinement visits per settle frame`}
-      />
+      <Show
+        when={s()?.refinesPerWindow}
+        fallback={
+          <MeterRow
+            label="Visits per frame"
+            value={s()?.visitsPerFrame ?? null}
+            min={SETTLE_VISIT_RANGE.min}
+            max={SETTLE_VISIT_RANGE.max}
+            display={s()?.visitsPerFrame != null ? s()!.visitsPerFrame!.toFixed(2) : undefined}
+            tone="settle"
+            size="sm"
+            format={(v) => `${v.toFixed(2)} refinement visits per settle frame`}
+          />
+        }
+      >
+        {(r) => (
+          // The window engine's budget: its range is the run's setting, fixed for the run.
+          <MeterRow
+            label="Refining visits per window"
+            value={r().made}
+            min={0}
+            max={r().set}
+            display={r().made != null ? `${r().made!.toFixed(2)} / ${r().set}` : undefined}
+            tone="settle"
+            size="sm"
+            format={(v) =>
+              `${v.toFixed(2)} of ${r().set} refining visits per tile per factor window`
+            }
+          />
+        )}
+      </Show>
       {props.children}
     </div>
   );
 }
 
-/** Extract's body: its rate over the recording and its rows. */
+/** Extract's body: its rate over the recording (frames solved are the stage bar) and its traces. */
 export function ExtractBody(props: {
   pipeline: PipelineStore;
   pass2: Pass2Store;
@@ -482,11 +568,7 @@ export function ExtractBody(props: {
   );
   const snap = createSampled(
     () => ({
-      done: p().processed(),
-      total: p().total(),
-      fps: p().status() === 'running' && p().fps() > 0 ? p().fps() : null,
       cells: p().result()?.cells ?? props.cells.library()?.ids.length ?? 0,
-      gpu: p().motionBackend() === 'webgpu',
     }),
     () => p().status(),
     SAMPLE_MS,
@@ -495,37 +577,13 @@ export function ExtractBody(props: {
     <div class="cala-step__body cala-step__rows" data-testid="extract-facts">
       <RateChart samples={samples()} testid="extract-rate" />
       <div data-testid="pass2-readout">
-        <MeterRow
-          label="Frames solved"
-          value={snap().total > 0 ? snap().done : null}
-          min={0}
-          max={Math.max(1, snap().total)}
-          display={`${n0(snap().done)} / ${n0(snap().total)}`}
-          tone="extract"
-          size="sm"
-          format={(v) => `${n0(v)} of ${n0(snap().total)} frames solved`}
+        <FactRow
+          label="Traces"
+          value={snap().cells}
+          unit="cells"
+          title="Cells whose traces Extract solves, every frame of the recording"
         />
       </div>
-      <MeterRow
-        label="Speed"
-        value={snap().fps}
-        min={RAIL_SPEED_RANGE.min}
-        max={RAIL_SPEED_RANGE.max}
-        scale="log"
-        tone="extract"
-        size="sm"
-        unit="fps"
-        display={snap().fps !== null ? n0(snap().fps!) : undefined}
-        format={(v) =>
-          `${v.toFixed(1)} frames per second${snap().gpu ? ', warp on WebGPU' : ''}; fixed range 10 to 500, log`
-        }
-      />
-      <FactRow
-        label="Traces"
-        value={snap().cells}
-        unit="cells"
-        title="Cells whose traces Extract solves, every frame of the recording"
-      />
       {props.children}
     </div>
   );

@@ -78,6 +78,13 @@ describe('project files', () => {
     expect(await existingDir(dir, 'other')).toBeNull();
     expect(dir.dirs.has('other')).toBe(false);
     expect(await existingDir({ kind: 'directory', name: 'x', values: dir.values }, 'a')).toBeNull();
+    // Only an absent folder is null: any other failure is the caller's to see.
+    const blocked = Object.assign(new MemDir('x'), {
+      getDirectoryHandle: async () => {
+        throw new DOMException('denied', 'NotAllowedError');
+      },
+    });
+    await expect(existingDir(blocked, 'calab-project')).rejects.toThrow('denied');
   });
 
   it('writes the project file and the index, each checked and whole', async () => {

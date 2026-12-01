@@ -171,6 +171,29 @@ export interface FlatFieldRun {
   initial?: FlatFieldMap;
   /** Tags the estimator run (echoed by its answers). */
   session?: number;
+  /**
+   * A repeatable run (`RunCells.repeatable`): every batch goes to the estimator, and each map takes
+   * effect at a frame fixed by the batch that made it (`FLAT_APPLY_LAG`), not when it arrives.
+   */
+  repeatable?: boolean;
+}
+
+/**
+ * A repeatable run: frames from the end of the batch whose push made a flat-field map to the first
+ * batch that map is in force for. Stage A waits there for the estimator if it is late, so the map
+ * in force at every frame depends on the data only.
+ */
+export const FLAT_APPLY_LAG = 128;
+
+/** A repeatable run gives up waiting for the estimator after this long (it then counts as lost). */
+const FLAT_WAIT_MAX_MS = 30_000;
+
+/** A repeatable run's batch on its way through the estimator (`FrontStage.flatLedger`). */
+interface FlatLedgerEntry {
+  end: number;
+  /** Pushed, with the newest map's seq after it; or never fed (no sink, a rotated session). */
+  done: boolean;
+  seq: number;
 }
 
 /** A batch whose raw frames wait for the shifts stage B is still finding. */
@@ -228,6 +251,25 @@ export class FrontStage {
   /** A map in force from the first processed frame, reported with that batch. */
   private initialEvent: FlatFieldApplied | null = null;
   private flatApplied = false;
+  /** A repeatable run (`FlatFieldRun.repeatable`): maps follow `FLAT_APPLY_LAG`. */
+  private readonly flatRepeatable: boolean;
+  /** Repeatable: batches fed or to be fed, by start, until the schedule has passed them. */
+  private readonly flatLedger = new Map<number, FlatLedgerEntry>();
+  /** Repeatable: maps by seq, not yet in force; the seq in force (0: none from the estimator). */
+  private readonly flatMaps = new Map<number, FlatFieldMap>();
+  private flatSeq = 0;
+  private flatDueSeq = 0;
+  private flatWaiter: (() => void) | null = null;
+  /** Repeatable: the estimator stopped answering; maps apply as they arrive from then on. */
+  private flatLost = false;
+  /**
+   * Repeatable: the first frame of the batch where the flat-field schedule was lost (null: kept).
+   * The run is not repeatable from there; the frame worker reports it once (`repeatable-lost`).
+   */
+  flatLostAt: number | null = null;
+  /** Repeatable: batches that waited for the estimator, and the wait, ms. */
+  flatWaits = 0;
+  flatWaitMs = 0;
 
   /**
    * `acquireFront` hands out a buffer of `plan.batchSize * width * height`
@@ -257,6 +299,7 @@ export class FrontStage {
     this.flatOn = options.flatField !== false && this.params.engine.flat_field.enabled;
     this.flatSink = this.flatOn && !replay ? flat?.sink : undefined;
     this.flatInitial = this.flatOn ? ((replay ? replay.flatField : flat?.initial) ?? null) : null;
+    this.flatRepeatable = this.flatSink !== undefined && flat?.repeatable === true;
     this.boundaries = sessionBoundaries(reader.info);
     this.plan = makePlan(frameCount, this.params, options, this.boundaries);
     this.cursor = new PipelineCursor(this.plan);
@@ -328,22 +371,23 @@ export class FrontStage {
     const t1b = now();
     const frontView = front.subarray(0, s.count * this.px);
     if (s.phase === 'motion-warmup') {
+      // A live stream bounded on a calibration step boundary: calibrate on the frames pushed.
+      const calib = s.closes === 'calibrate' ? this.finishCalibration() : undefined;
       this.runFront(this.warmupPre ?? this.pre!, raw, s.count, frontView);
-      if (s.last) {
-        this.warmupPre?.free();
-        this.warmupPre = null;
-      }
+      if (s.last) this.freeWarmupPre();
       const t2 = now();
       timings.preprocessMs = t2 - t1b;
       return {
         step: s,
         total: this.plan.motionWarmupFrames,
         front,
+        ...(calib ? { calib } : {}),
         timings,
         busyMs: [t2 - t0 - (t1b - t1), 0, 0],
       };
     }
 
+    if (s.closes === 'motion-warmup') this.freeWarmupPre();
     const bs = boundariesInBatch(this.plan.boundaries, s.start, s.count);
     for (const b of bs) this.sessionHooks.onSessionBoundary(b.index, b.frame);
     // The plan starts every session with a batch (see `PipelinePlan.boundaries`).
@@ -353,6 +397,7 @@ export class FrontStage {
     if (session && !rp) this.pre!.beginSessionFront();
     const sessionReplay = session && rp ? rp.sessionTransforms?.[session.index] : undefined;
     // A new flat-field map takes effect here, between batches, never mid-batch.
+    if (this.flatRepeatable && !rp) await this.flatSchedule(s.start);
     const flatField = this.takeFlatField(s.start);
     const frontRec = rp
       ? this.runFrontReplay(this.pre!, raw, s.count, frontView, s.start)
@@ -374,8 +419,12 @@ export class FrontStage {
         }
       : {};
     // The estimator needs the raw frames with the shifts stage B will find: keep one copy
-    // (a memcpy) until they come back, unless the estimator has fallen behind.
-    if (this.flatSink && this.flatSink.ready()) {
+    // (a memcpy) until they come back, unless the estimator has fallen behind. A repeatable run
+    // feeds every batch (the pipeline's buffers bound how many wait here).
+    if (this.flatRepeatable && !this.flatLost) {
+      this.flatLedger.set(s.start, { end: s.start + s.count, done: false, seq: 0 });
+      this.pendingRaw.set(s.start, { raw: raw.slice(0, s.count * this.px), count: s.count });
+    } else if (this.flatSink && this.flatSink.ready()) {
       if (this.pendingRaw.size >= MAX_PENDING_RAW) {
         const oldest = this.pendingRaw.keys().next().value;
         if (oldest !== undefined) this.pendingRaw.delete(oldest);
@@ -435,7 +484,12 @@ export class FrontStage {
     if (!pending) return;
     this.pendingRaw.delete(start);
     const sink = this.flatSink;
-    if (!sink || !sink.ready() || (session && session[0] !== 0)) return;
+    const entry = this.flatLedger.get(start);
+    // A repeatable run's batch never goes unfed for want of room (only for a rotated session).
+    if (!sink || (!entry && !sink.ready()) || (session && session[0] !== 0)) {
+      if (entry) this.flatPushed(start, -1);
+      return;
+    }
     if (session) {
       dy = dy.map((v) => v + session[1]);
       dx = dx.map((v) => v + session[2]);
@@ -450,9 +504,81 @@ export class FrontStage {
     });
   }
 
-  /** The estimator produced a map: it is applied at the next batch boundary (the newest wins). */
+  /**
+   * The estimator produced a map: applied at the next batch boundary (the newest wins), or in a
+   * repeatable run kept until its frame (`flatSchedule`).
+   */
   offerFlatField(seq: number, map: FlatFieldMap): void {
-    if (this.flatOn && !this.replay && this.pre) this.offered = { seq, map };
+    if (!this.flatOn || this.replay || !this.pre) return;
+    if (this.flatRepeatable && !this.flatLost) this.flatMaps.set(seq, map);
+    else this.offered = { seq, map };
+  }
+
+  /** The estimator took the batch that starts at `start` (`seq`: its newest map then). */
+  onFlatPushed(start: number, seq: number): void {
+    this.flatPushed(start, seq);
+  }
+
+  /** Batch `start` is through the estimator with `seq` its newest map (-1: never fed). */
+  private flatPushed(start: number, seq: number): void {
+    const e = this.flatLedger.get(start);
+    if (!e) return;
+    e.done = true;
+    e.seq = Math.max(0, seq);
+    const w = this.flatWaiter;
+    this.flatWaiter = null;
+    w?.();
+  }
+
+  /**
+   * A repeatable run, before the batch that starts at `start`: the map in force is the newest made
+   * by a batch that ended at least `FLAT_APPLY_LAG` frames before it. Waits until every such batch
+   * is through the estimator; after `FLAT_WAIT_MAX_MS` without an answer the schedule is lost
+   * (maps apply as they arrive, as without repeatable).
+   */
+  private async flatSchedule(start: number): Promise<void> {
+    if (this.flatLost) return;
+    const upTo = start - FLAT_APPLY_LAG;
+    const late = () => [...this.flatLedger.values()].some((e) => e.end <= upTo && !e.done);
+    if (late()) {
+      const t0 = now();
+      this.flatWaits++;
+      while (late() && !this.flatLost) {
+        const answered = await new Promise<boolean>((resolve) => {
+          const timer = setTimeout(() => resolve(false), FLAT_WAIT_MAX_MS);
+          this.flatWaiter = () => {
+            clearTimeout(timer);
+            resolve(true);
+          };
+        });
+        if (!answered) this.loseFlatSchedule(start);
+      }
+      this.flatWaitMs += now() - t0;
+      if (this.flatLost) return;
+    }
+    for (const [k, e] of this.flatLedger)
+      if (e.end <= upTo) {
+        this.flatDueSeq = Math.max(this.flatDueSeq, e.seq);
+        this.flatLedger.delete(k);
+      }
+    if (this.flatDueSeq > this.flatSeq) {
+      const map = this.flatMaps.get(this.flatDueSeq);
+      if (!map) throw new Error(`flat field: map ${this.flatDueSeq} is due but never came`);
+      this.flatSeq = this.flatDueSeq;
+      this.offered = { seq: this.flatSeq, map };
+      for (const k of [...this.flatMaps.keys()]) if (k <= this.flatSeq) this.flatMaps.delete(k);
+    }
+  }
+
+  /** The estimator stopped answering: maps from now on apply as they arrive (the newest kept). */
+  private loseFlatSchedule(start: number): void {
+    this.flatLost = true;
+    this.flatLostAt = start;
+    const newest = Math.max(0, ...this.flatMaps.keys());
+    if (newest > this.flatSeq) this.offered = { seq: newest, map: this.flatMaps.get(newest)! };
+    this.flatMaps.clear();
+    this.flatLedger.clear();
+    console.warn('cala flat field: the estimator stopped answering; maps apply as they arrive');
   }
 
   private takeFlatField(start: number): FlatFieldApplied | undefined {
@@ -478,10 +604,22 @@ export class FrontStage {
     this.flatSink?.stop();
     this.pendingRaw.clear();
     this.offered = null;
+    // A batch waiting for the estimator goes on (and finds nothing late).
+    this.flatLedger.clear();
+    this.flatMaps.clear();
+    const w = this.flatWaiter;
+    this.flatWaiter = null;
+    w?.();
     this.warmup?.free();
     this.pre?.free();
     this.warmupPre?.free();
     this.warmup = this.pre = this.warmupPre = null;
+  }
+
+  /** The motion warm-up is over: its front-half preprocessor is not used again. */
+  private freeWarmupPre(): void {
+    this.warmupPre?.free();
+    this.warmupPre = null;
   }
 
   private finishCalibration(): StageCalibration {
@@ -647,6 +785,9 @@ export class MotionStage {
     if (!motion) throw new Error('The motion stage was not calibrated.');
     const n = s.count * this.px;
     const front = job.front!.subarray(0, n);
+    // A live stream bounded on a warm-up batch boundary: the template is built from the frames
+    // pushed, before the first processed batch.
+    if (s.closes === 'motion-warmup') motion.warmupFinish();
     if (s.phase === 'motion-warmup') {
       const t0 = now();
       if (s.start === 0) motion.warmupBegin();
@@ -658,7 +799,11 @@ export class MotionStage {
       return { finish: Promise.resolve(job) };
     }
     if (this.gpu && !this.gpuReady && motion.recordLen === 4) {
-      this.gpuReady = this.gpu.setup(motion.prefilterParams());
+      try {
+        this.gpuReady = await this.gpu.setup(motion.prefilterParams());
+      } catch (err) {
+        this.gpuFail(err);
+      }
     }
     job.motionBackend = this.motionBackend;
     this.sessionWarp(job, front);
@@ -716,20 +861,22 @@ export class MotionStage {
     const out = corrected.subarray(0, n);
     if (this.gpu && this.gpuReady) {
       try {
+        // The frames, kept in `out` for a CPU redo: `front` is handed back before the readback.
+        out.set(front);
         const { done } = await this.gpu.warpFrames(front, job.dy, job.dx, s.count, out);
         const t1 = now();
-        const finish = done.then(() => {
-          this.finishJob(job, corrected, records, t0, now());
-          job.busyMs[1] = t1 - t0 + (now() - t1);
-          return job;
-        });
+        const finish = done.then(
+          () => {
+            this.finishJob(job, corrected, records, t0, now());
+            job.busyMs[1] = t1 - t0 + (now() - t1);
+            this.stampBackend(job);
+            return job;
+          },
+          (err: unknown) => this.redoOnCpu(err, job, motion, corrected, records, t0),
+        );
         return { finish };
       } catch (err) {
-        console.warn('WebGPU warp failed; falling back to WASM.', err);
-        this.gpu?.destroy();
-        this.gpu = null;
-        this.gpuReady = false;
-        this.gpuFailed = true;
+        this.gpuFail(err);
         job.motionBackend = this.motionBackend;
       }
     }
@@ -779,12 +926,8 @@ export class MotionStage {
     try {
       ({ slot } = await gpu.prefilter(front, s.count, filtered));
     } catch (err) {
-      // Device lost or out of memory before any state changed: finish on the CPU from here on.
-      console.warn('WebGPU motion failed; falling back to WASM.', err);
-      this.gpu?.destroy();
-      this.gpu = null;
-      this.gpuReady = false;
-      this.gpuFailed = true;
+      // A GPU error or a lost device before the corrector's state changed: CPU from here on.
+      this.gpuFail(err);
       job.motionBackend = this.motionBackend;
       return { finish: this.processCpu(job, motion, front, corrected) };
     }
@@ -797,15 +940,61 @@ export class MotionStage {
       dx[i] = records[i * len + 1];
     }
     const out = corrected.subarray(0, n);
+    // The frames, kept in `out` for a CPU redo: `front` is handed back before the readback.
+    out.set(front);
     const warped = gpu.warp(slot, dy, dx, s.count, out);
     const t1 = now();
-    const finish = warped.then(() => {
-      const t2 = now();
-      this.finishJob(job, corrected, records, t0, t2);
-      job.busyMs[1] = t1 - t0 + (now() - t2);
-      return job;
-    });
+    const finish = warped.then(
+      () => {
+        const t2 = now();
+        this.finishJob(job, corrected, records, t0, t2);
+        job.busyMs[1] = t1 - t0 + (now() - t2);
+        this.stampBackend(job);
+        return job;
+      },
+      (err: unknown) => this.redoOnCpu(err, job, motion, corrected, records, t0),
+    );
     return { finish };
+  }
+
+  /**
+   * Leave the GPU for the rest of the run (idempotent): a setup error, a
+   * failed batch or a lost device. The backend reads `wasm-failed` from here on.
+   */
+  private gpuFail(err: unknown): void {
+    if (this.gpuFailed && !this.gpu) return;
+    console.warn('WebGPU motion failed; continuing on the CPU (WASM).', err);
+    this.gpu?.destroy();
+    this.gpu = null;
+    this.gpuReady = false;
+    this.gpuFailed = true;
+  }
+
+  /** A batch finished on the GPU after another one failed is still part of a `wasm-failed` run. */
+  private stampBackend(job: StageJob): void {
+    if (this.gpuFailed) job.motionBackend = this.motionBackend;
+  }
+
+  /**
+   * A batch whose GPU warp readback failed: warp it again on the CPU from
+   * its records. Requires the batch's input frames in `corrected` (a failed
+   * readback leaves them there). `apply` keeps no state, so this is safe
+   * after later batches were estimated.
+   */
+  private redoOnCpu(
+    err: unknown,
+    job: StageJob,
+    motion: MotionCorrector,
+    corrected: Float32Array,
+    records: Float32Array,
+    t0: number,
+  ): StageJob {
+    this.gpuFail(err);
+    job.motionBackend = this.motionBackend;
+    const out = corrected.subarray(0, job.step.count * this.px);
+    motion.applyF32(out.slice(), records, out);
+    this.finishJob(job, corrected, records, t0, now());
+    return job;
   }
 
   /** Fill the job's motion results from `records` (and downsample the preview). */
@@ -888,17 +1077,22 @@ export class MotionStage {
     const plan = this.setup.plan;
     this.aligner =
       plan.sessionFix && plan.boundaries.length > 0
-        ? new SessionAligner(this.setup.width, this.setup.height)
+        ? new SessionAligner(this.setup.width, this.setup.height, paramsHandle(this.setup.params))
         : null;
     // A copy: the job's `calib.fovMask` is transferred on to stage C with the job.
     this.fovMask = fovMask.slice();
     this.gpuReady = false;
-    if (this.gpuMotion && !this.gpu) {
+    // A failure is for the rest of the stage's life: no new device after one failed.
+    if (this.gpuMotion && !this.gpu && !this.gpuFailed) {
       this.gpu = await GpuMotion.create(
         this.setup.width,
         this.setup.height,
         this.setup.plan.batchSize,
       );
+      const gpu = this.gpu;
+      void gpu?.lost.then((reason) => {
+        if (this.gpu === gpu) this.gpuFail(new Error(reason));
+      });
     }
   }
 }
@@ -914,6 +1108,8 @@ export class BackStage {
   /** Stream frame after the last state snapshot (-Infinity: none yet), and after the last batch. */
   private snapshotAt = -Infinity;
   private lastEnd = 0;
+  /** The flat-field map in force (its seq, from stage A's `flatField` events; 0: none or the stored one). */
+  private flatSeq = 0;
 
   /**
    * `fast`: the trace solver and slow-loop feed (none: no traces). It is owned (disposed) here.
@@ -960,6 +1156,19 @@ export class BackStage {
     this.projector?.addRegistered(corrected, s.start, s.count);
     // With a library, the fast loop can back-process and solve in one WASM
     // call. Without one, it still runs the back half exactly once.
+    // Decided before the solve, so the batch sent to the slow worker names the snapshot taken
+    // after it (look-back requests issued at its end are pinned to it, `LookbackPins`).
+    if (job.flatField) this.flatSeq = job.flatField.seq;
+    const end = s.start + s.count;
+    const bounds = this.setup.plan.boundaries;
+    const joins = this.snapshotEvery > 0 && (bounds.includes(s.start) || bounds.includes(end));
+    const snapshot =
+      this.snapshotEvery > 0 && (joins || end - this.snapshotAt >= this.snapshotEvery);
+    if (this.fast && this.snapshotEvery > 0)
+      this.fast.pins = {
+        flat: this.flatSeq,
+        state: snapshot ? end : Math.max(0, this.snapshotAt),
+      };
     let cells;
     if (this.fast)
       cells = this.fast.process(
@@ -993,16 +1202,10 @@ export class BackStage {
             s.start,
           )
         : job.frames;
-    const end = s.start + s.count;
     this.lastEnd = end;
     // A Joint run also snapshots the first batch of every session (look-back serves the new
     // session from its own state at once) and the last (the Final settle's state for it).
-    const bounds = this.setup.plan.boundaries;
-    const joins = this.snapshotEvery > 0 && (bounds.includes(s.start) || bounds.includes(end));
-    const backState =
-      this.snapshotEvery > 0 && (joins || end - this.snapshotAt >= this.snapshotEvery)
-        ? { frame: end, state: pre.state() }
-        : undefined;
+    const backState = snapshot ? { frame: end, state: pre.state() } : undefined;
     if (backState) this.snapshotAt = end;
     const t3 = now();
     // The fused WASM call spans both operations, so attribute it to Stage C
@@ -1067,7 +1270,11 @@ export class BackStage {
   private beginSession(pre: Preprocessor, job: StageJob, corrected: Float32Array): SessionStart {
     const t = job.sessionTransform ?? [0, 0, 0];
     if (job.sessionTransform) {
-      const a = new SessionAligner(this.setup.width, this.setup.height);
+      const a = new SessionAligner(
+        this.setup.width,
+        this.setup.height,
+        paramsHandle(this.setup.params),
+      );
       try {
         a.setTransform(t[0], t[1], t[2]);
         pre.setSourceMask(a.sourceMask(this.fovMask!));
@@ -1089,6 +1296,7 @@ export class BackStage {
 
   dispose(): void {
     this.fast?.dispose();
+    this.projector?.free();
     this.pre?.free();
     this.pre = null;
   }

@@ -1,9 +1,42 @@
-# Animal projects
+# Projects
 
-Most Miniscope experiments are many sessions from one animal. Cala opens
-the animal's folder as a **project**, the unit of work: one table of every
-session, with its recording facts and cala status, a plan of runs over any mix
-of sessions, and every result kept together in `calab-project/`.
+The **project** is the unit of work. Most Miniscope experiments are many
+sessions from one animal: cala opens the animal's folder as a project, with
+one table of every session, its recording facts and cala status, a plan of runs
+over any mix of sessions, and every result kept together in `calab-project/`.
+
+There is one way in. Whatever is opened becomes a project through the same
+code path and writes the same files:
+
+| Opened                                            | Project                                                                                        | First screen                            |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------- |
+| An animal folder of sessions                      | one session per recording folder                                                               | the setup page: table, settings, plan   |
+| One recording folder (or files picked one by one) | one session, id `.`; its plan is one Separate step                                             | the setup page: one row, settings, Run  |
+| A live stream                                     | one session, id `.`, whose stream has the role `live` and no files; no folder (zip at the end) | the setup page (`?live=<url>`: running) |
+
+Every project opens on the **setup page** (`ProjectView`): its sessions, the
+settings every run started there reads (`SetupSettings`), and **Run** (one
+session) or the run plan with **Run plan** (several). Nothing is opened or run
+before that click. **Run** starts the one-session step: permission to write is
+asked, the project file and the run file (`planned`) are written before the
+first frame, the recording is opened and the run page shows it running; its
+results go into its run folder like any other run's. The run page shows the
+settings used read-only (with their sources); **Restart** after a run ended
+starts a new run of the same step with the same settings, and **Back to setup**
+or **Change settings and run again** return to the setup page with the settings
+kept. When the recording or stream cannot be opened, the setup page says why
+and no run is left going.
+
+Run is held, with the reason beside it, while the setup cannot start. A
+recording whose files record no frame rate (no usable `timeStamps.csv` or
+`metaData.json`) holds it ("Set the frame rate: the files don't record it")
+until the frame rate override (`time.fps_override`) is set, on the setup page,
+in a loaded config file or in the session's own settings. The override field
+sits under the Data card's facts for every recording, since a file's rate can
+be wrong and rates vary between microscope setups: it is marked only while a
+recording without a rate leaves it empty, and once set the Frame rate tile
+shows it as the override. A live stream is not held for it: its source reports
+the rate when it connects (the override is used for one that reports none).
 
 The project files are app-neutral: `@calab/project` (`packages/project`) owns
 their schemas, reading, refusal, the index and the plan, so a later CaDecon,
@@ -11,17 +44,18 @@ CaBaNA or behaviour run writes into the same tree. Code on the cala side:
 `src/lib/run-file.ts` (cala's run file), `src/lib/project-index.ts` (what the
 table shows), `src/lib/project-io.ts` (reading and writing the folder),
 `src/lib/project-store.ts` (the open project, its plan and `ProjectWriter`),
-`src/lib/recent-projects.ts`, `src/components/ProjectView.tsx`. Runs go
-through the multi-session runner (`src/lib/multi-run.ts`, [stages.md](stages.md),
-"Sessions").
+`src/lib/recent-projects.ts`, `src/components/ProjectView.tsx`. Every run is the
+run of a plan step, through the step runner (`src/lib/multi-run.ts`,
+[stages.md](stages.md), "Sessions").
 
-## The project root is the animal folder
+## The project root is the picked folder
 
-**Open animal project** on the start screen picks the animal's folder. The
-sessions are found as for a multi-session run (`discoverKinds` and
-`chooseKind`: every numbered video series at any depth, the Miniscope kind
-chosen, behaviour cameras left out). A session's id is its folder relative to
-the animal folder, e.g. `2026_11_10/14_02_33/My_V4_Miniscope`.
+**Open a Miniscope folder** on the start screen (or a drop) picks the folder.
+The sessions are found by `discoverKinds` and `chooseKind`: every numbered
+video series at any depth, the Miniscope kind chosen, behaviour cameras left
+out. A session's id is its folder relative to the picked folder, e.g.
+`2026_11_10/14_02_33/My_V4_Miniscope`; a folder that holds the videos itself is
+the session `.`, and its results sit at the root of each run folder.
 
 ### Miniscope or behaviour camera
 
@@ -146,6 +180,36 @@ rebuild:
 }
 ```
 
+#### Settings layers
+
+`defaults.cala.params`, a step's `params` and a stream's `overrides.cala` are
+partial cala params (any subset of `crates/cala/schema/cala-params.schema.json`).
+A run's params resolve, lowest first: schema defaults → the microscope the
+recording names (its preset's values at binning 1, `detected:<id>`; only while no
+other layer sets an optics field, and never saved into the project or a config
+file) → project `defaults` →
+step `params` → the stream's `overrides` (only when the run has that one
+stream: a Separate run, not a Joint one) → a microscope preset
+(`crates/cala/presets/<id>.json`) → a loaded config file → the setup page's
+edits. Picking a preset drops a loaded file's values and the edits of the
+fields it sets (the last action wins). The run file's `config.sources` names
+the layer of each requested value (`detected:<id>`, `project`, `step`, `stream`,
+`preset:<id>`, `file:<name>`, `ui`). With no optics from any layer, a Miniscope V4
+is assumed (1.6 µm per pixel). Project files store params at their `params_version`;
+older defaults are migrated when read (params version 1's
+`scales.expected_cell_diameter_um` becomes `scales.cell_body_diameter_um` with
+`scales.footprint_spread` 1) and written back at the current version. On the
+setup page, **Save as project defaults** merges the edits, the preset's and a
+loaded file's values into
+`defaults` (and, in a one-session project, drops those keys from its session's
+override); with **This session only** (one-session projects) they go into the
+stream's `overrides` instead. With several sessions the setup page shows the
+project's defaults as its base; a session with values of its own is marked
+"(own settings)" in the table, and an edit made on the page still wins over
+them in every run (the edits are the top layer). A block that
+breaks the schema, or `defaults` of another params version, is named in a
+warning and not used.
+
 ### `calab-run.json`: one run
 
 The truth of one run, never edited by hand. One run is one config and one
@@ -153,21 +217,30 @@ library: a Joint chain is one run whatever its length, and each Separate
 session is a run of its own. It is written **before the run's first frame**
 (`status: "planned"`, its config complete), after each result is written
 (`running`), and when the run ends (`finished`, or `stopped` with the reason,
-also when the run is left or fails).
+also when the run is left or fails; a failed stage's reason carries its error
+message). A run whose page closed, reloaded or crashed never writes its end: the
+next open of the project reads a run file still `planned` or `running` as
+`stopped` (reason `Interrupted: …`, the stage that was going `interrupted`), and
+the session table says **interrupted**. When the browser may already write to
+the folder, the open writes that into the run file too.
 
-| Key       | What                                                                                                                                                                                                                               |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run`     | `id` (`<local time>_cala`, its folder name), `app`, `app_version`, `engine_version`, `git_commit`, `project`, `plan` (`{id, step, kind}`), `status`, `stopped`, `created`, `updated`                                               |
-| `inputs`  | one per stream read: `role` (`video`, `live`), `stream`, `recording_start`, `frames`, `files`, `width`, `height`, `bit_depth`, `fps` (`{value, source}`), `start_frame` on the run's frame axis                                    |
-| `links`   | other runs this one reads (empty for cala today)                                                                                                                                                                                   |
-| `config`  | `schema` (`cala-params`), `params_version`, `requested` (what the sheet or a config file asked for), `sources` (pointer → `ui`, `file:<name>`), `ignored` (unknown keys of a config file), `resolved` (every param), `fingerprint` |
-| `derived` | values read from the data (`/time/fps`)                                                                                                                                                                                            |
-| `stages`  | the stage log (Discover, Extract) with outcomes and times                                                                                                                                                                          |
-| `results` | one per stream: `status` (`pending`, `written`, `skipped`, `failed`), `note`, `path` (below the run folder), `id_space`, `cells`, `library_version`, `frame_range`, `boundary`, `created`                                          |
-| `record`  | the rest of the run record ([run-record.md](run-record.md))                                                                                                                                                                        |
+| Key       | What                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run`     | `id` (`<local time>_cala`, its folder name), `app`, `app_version`, `engine_version`, `git_commit`, `project`, `plan` (`{id, step, kind}`), `status`, `stopped`, `created`, `updated`                                                                                                                                                                                                                                          |
+| `inputs`  | one per stream read: `role` (`video`, `live`), `stream`, `recording_start`, `frames`, `files`, `width`, `height`, `bit_depth`, `fps` (`{value, source}`), `start_frame` on the run's frame axis                                                                                                                                                                                                                               |
+| `links`   | other runs this one reads (empty for cala today)                                                                                                                                                                                                                                                                                                                                                                              |
+| `config`  | `schema` (`cala-params`), `params_version`, `requested` (what the setup page or a config file asked for), `sources` (pointer → `ui`, `file:<name>`, `preset:<id>`, `project`, `step`, `stream`), `ignored` (unknown keys of a config file), `resolved` (every param), `fingerprint`                                                                                                                                           |
+| `derived` | the frame rate in force (`/time/fps`), which every export's `sampling_rate_hz`, its QC and its history use: `{value, source: 'override', method: '/time/fps_override'}` when the config sets `time.fps_override`, else `{value, source: 'data', method, stream: 0}` from the first stream's files (`method` as that input's `fps.source`); empty when neither gives a rate. `inputs[].fps` stays what each stream's files say |
+| `stages`  | the stage log (Discover, Extract) with outcomes and times; a Discover-only run ends it with Extract `skipped`                                                                                                                                                                                                                                                                                                                 |
+| `results` | one per stream: `status` (`pending`, `written`, `skipped`, `failed`), `note`, `path` (below the run folder), `id_space`, `cells`, `library_version`, `frame_range`, `boundary`, `created`                                                                                                                                                                                                                                     |
+| `record`  | the rest of the run record ([run-record.md](run-record.md))                                                                                                                                                                                                                                                                                                                                                                   |
 
 Every `cala-export.npz` carries the run file as it was when the export was
 written, as `meta_json.run`, so a lone export still says how it was made.
+
+A result is `written`, with a `path`, only once its file is on disk. When a
+write fails, the run stops: the session whose file failed, and in a Joint run
+the sessions after it, are `failed` with the cause in `note` and no `path`.
 
 ### `calab-index.json`: the cache
 
@@ -194,7 +267,7 @@ edges; `own` marks a session with ids of its own.
 
 ### Rules
 
-- **The project folder.** `<animal>/calab-project/` by default. **Choose
+- **The project folder.** `<picked folder>/calab-project/` by default. **Choose
   another folder...** writes to a folder the user picks instead, which then
   plays its role; Recent projects keeps its handle. A raw data folder is only
   ever read.
@@ -203,7 +276,7 @@ edges; `own` marks a session with ids of its own.
   current** in a row's results writes the pick to `calab-project.json`.
 - **Plan on disk.** Each plan edit (add, move, remove, clear, re-plan) is
   written to `calab-project.json` at once when the browser already allows
-  writing; else it is kept in memory and written at **Start plan**, which asks
+  writing; else it is kept in memory and written at **Run plan**, which asks
   for permission and writes the plan (with its id) before the first step runs.
   A step starts with its run (`running`, its run id in `runs`), leaves the plan
   when the run finishes (its run file keeps a copy), and stays, `stopped`, when
@@ -229,7 +302,7 @@ edges; `own` marks a session with ids of its own.
 ## The session table
 
 Columns: the session, its date (`recordingStartTime`), its length (frames and
-duration), then **Discover** and **Extract**, from the current result's run (else the latest run with that
+duration), then **Discover** and **Extract** ("skipped (Discover only)" for a Discover-only run), from the current result's run (else the latest run with that
 session, with a note when it was skipped or failed), **Cell IDs**, **Library**
 (a placeholder until saved libraries), and the **current result** (run and
 cell count). **Results** opens a row's results: each run, when it was made, its
@@ -243,7 +316,7 @@ normal viewer, read-only, looking as the app did right after a run on that
 session: the field of view with the footprints and contours, the QC table and
 colours, the selected cell's footprint and trace, the History plots and event
 log, the stages that ran, and the flat field. There are no Discover or
-Extract controls (a new run starts from the table); **Back to project** returns
+Extract controls (a new run starts from the table); **Back to setup** returns
 to it.
 
 Code: `src/lib/result-file.ts` (reading an export), `src/components/ResultView.tsx`
@@ -266,9 +339,10 @@ folder's handle, or among the files of a folder picked through a file input).
   - Cells: footprints from the CSR arrays, QC from `qc_peak_snr`, `qc_pass`
     and `qc_flags` (the export holds no other QC metric, so the rest of the QC
     table reads n/a; there is no residual map and no demixing neighbours).
-    These are the QC recomputed after Extract on that session's own traces,
-    over the whole session (`src/lib/extract-qc.ts`), not Discover's last
-    minute.
+    They are the QC `meta_json.qc_basis` names: `extract`, recomputed after
+    Extract on that session's own traces over the whole session
+    (`src/lib/extract-qc.ts`); `discover`, Discover's QC at its end for a run
+    with no Extract; or `provisional`, the live QC, when Extract's QC failed.
   - Traces: Extract's traces (the live viewer shows Discover's online traces).
   - History and event log: `history_L{k}` and `run_events_json`, read back with
     `StreamHistory.fromExport`. A Joint run's sessions each hold the whole
@@ -292,24 +366,48 @@ Selected rows go into the **plan** as steps:
 
 A session is in one pending step at most (adding it again moves it), and a
 Joint step of one session is a Separate step. Steps can be reordered and
-removed. **Start plan** asks for permission to write, writes the plan, then
+removed. **Run plan** asks for permission to write, writes the plan, then
 runs the steps one after another; each step is one run (its run file's
 `run.plan` names the plan and step), and each session's current result updates
-as its results are written. If a stage fails or is cancelled the plan stops:
+as its results are written. If a stage fails or is cancelled, or a session's
+recording cannot be opened, the plan stops (the setup page and the run file say
+why):
 results already written stay, and the steps not finished stay in the plan to
-start again. **Back to project** in the viewer's header returns to the table
+start again. **Back to setup** in the viewer's header returns to the table
 (stopping a running plan).
+
+## Live streams
+
+A live stream (**Connect**, or `?live=<url>` on load) is a one-session project
+in memory: the session `.`, its stream's role `live`, no files and no folder.
+Its run starts on connect; its run file is written (`planned`) before the
+first frame, into the run's zip, which downloads when the run ends. The
+results are the stream's traces as the fast loop solved them (`live-export.ts`)
+or, on a factor run, Extract's on the stream's factors. A stream that found no
+cells writes its run file with the result `skipped`. **Restart** connects again
+as a new run.
 
 ## Reopening
 
-Chrome and Edge keep the animal folder's handle (and a chosen project
+Chrome and Edge keep the picked folder's handle (and a chosen project
 folder's) in IndexedDB (`cala-projects`, `recent`); **Recent projects** on the
 start screen reopens one with a click (the browser asks for permission again).
 Other browsers pick the folder again; each run downloads as
 `calab-project_<run id>.zip`, the run's folder with the project file and the
 index as they were when it ended, to unpack into the animal folder; the next
-open reads it. A plan edited there lives in the project file of the next run's
-zip only.
+open reads it.
+
+Until the project file is written to the folder (no permission yet, or no File
+System Access API), its draft is kept in IndexedDB (`calab-drafts`, keyed by
+the folder name and each stream with its first video's size and date). The
+next open of the same folder uses the draft when the folder has no project
+file, or when the draft is newer than the folder's file of the same project; a
+warning says so. The draft is removed once the file is written to the folder.
+
+A run that goes into a zip keeps its `calab-run.json` in OPFS
+(`calab-saved-runs/`) until it ends. If the tab closes or crashes first, the
+next open of the project offers **Download run file**, and a step left
+`running` is marked `stopped` so it can start again.
 
 ## Session boundaries in Joint runs
 
@@ -332,12 +430,14 @@ the flag of the result's session.
 
 ## Not yet (later PRs)
 
-- `defaults`, per-stream `overrides` and step `params` in `calab-project.json`
-  are kept and written back, but not yet applied as layers to a run's params.
-- Without write permission the draft project is not mirrored in IndexedDB.
-- The session setup (a folder of sessions opened outside a project) still
-  exists; it writes the same tree. A single recording writes no run folder.
-- Saved library files, **Apply**, extending a Joint run from its library, the
-  **Library** column.
+- A Joint run takes no stream `overrides`.
+- The plan view has no editor for a step's `params` (hand-edit the file).
+- Safari before `createWritable` in OPFS keeps no copy of the run file (the draft
+  project file is kept).
+- "When defaults have moved": a loaded run file is not compared against today's
+  defaults.
+- A live stream's results folder cannot be picked before it starts: its run is
+  always a zip.
+- Extending a Joint run from its library, the **Library** column.
 - Cross-session cell matching (`identity/`).
 - Opening a single `.npz` export outside a project.

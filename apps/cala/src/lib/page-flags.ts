@@ -2,6 +2,9 @@
  * The page's URL flags, in one place: what each one does to a run (`parsePageFlags`, read once by
  * `App.tsx`) and how the run record lists them (`urlFlags`, `record.url_flags` of `calab-run.json`). Debug-only flags take effect only with `?debug`.
  *
+ * Every flag is listed, with what it does, in `apps/cala/docs/run-record.md` ("URL flags"); no
+ * other file reads `location.search`.
+ *
  * `urlFlags` derives each flag's `in_effect` from `parsePageFlags`, so the record says what the
  * run did: a flag is in effect when the app's reading of it differs from the default.
  */
@@ -13,10 +16,10 @@ import { visitRateSetting, type VisitRateSetting } from './visit-rate.ts';
 // ---- What the flags do (App.tsx) ----
 
 /** `?csettle=yield` or `yieldN`: Background settle feeds each answer N frames at a time. */
-const CSETTLE_YIELD = /^yield(\d*)$/;
+const BG_SETTLE_YIELD = /^yield(\d*)$/;
 
 /** The URL's say on Background settle (null: the URL says nothing; the Speed block's saved cap holds). */
-export interface PageCsettle {
+export interface PageBgSettle {
   /** On unless `csettle=0`. */
   on: boolean;
   /** `csettle=yield` (1) or `csettle=yieldN` (N); null otherwise. */
@@ -56,11 +59,14 @@ export interface PageFlags {
   /** `?debug&gpucheck=N`: GPU factors of the first N windows against the CPU's (NaN: not set; applied only when > 0). */
   gpucheck: number;
   /** `?csettle`, `?csrate` (null: neither is present). */
-  csettle: PageCsettle | null;
+  csettle: PageBgSettle | null;
   /** `?debug&needfirst` (not `=0`): need-driven look-back goes first. */
   needFirst: boolean;
-  /** `?debug&repeatable=0`: a recording's run is not repeatable (results apply as they arrive). */
-  repeatableOff: boolean;
+  /**
+   * `?debug&repeatable=0|1`: every start is not / is repeatable, over the params'
+   * `compute.repeatable` (null: not set, the params decide).
+   */
+  repeatable: boolean | null;
   /** `?debug&visitrate=off|auto|...` (null: not set). */
   visitRate: VisitRateSetting | null;
   /** `?debug&settlevisits=R` (null: not set). */
@@ -75,6 +81,10 @@ export interface PageFlags {
   detlog: boolean;
   /** `?live=URL` (null: absent). */
   live: string | null;
+  /** `?pass2=memory`: the pass-2 matrices stay in memory instead of OPFS. */
+  pass2Memory: boolean;
+  /** `?expanded`: the history dev page (`src/dev/history-dev.tsx`) opens its panels; no effect on a run. */
+  expanded: boolean;
 }
 
 /** Read the page's flags (`location.search`). */
@@ -83,7 +93,7 @@ export function parsePageFlags(search: string | URLSearchParams): PageFlags {
   const debug = p.has('debug');
   const visits = p.get('visits');
   const cs = p.get('csettle');
-  const y = cs !== null && cs !== '0' ? CSETTLE_YIELD.exec(cs) : null;
+  const y = cs !== null && cs !== '0' ? BG_SETTLE_YIELD.exec(cs) : null;
   return {
     debug,
     gpu: p.get('gpu') !== '0',
@@ -108,7 +118,10 @@ export function parsePageFlags(search: string | URLSearchParams): PageFlags {
           }
         : null,
     needFirst: debug && p.has('needfirst') && p.get('needfirst') !== '0',
-    repeatableOff: debug && p.get('repeatable') === '0',
+    repeatable:
+      debug && (p.get('repeatable') === '0' || p.get('repeatable') === '1')
+        ? p.get('repeatable') === '1'
+        : null,
     visitRate: debug && p.has('visitrate') ? visitRateSetting(p.get('visitrate')) : null,
     settleVisits: debug && p.has('settlevisits') ? settleVisitRate(p.get('settlevisits')) : null,
     paceFps: debug && p.has('pacefps') ? Number(p.get('pacefps')) : null,
@@ -116,6 +129,8 @@ export function parsePageFlags(search: string | URLSearchParams): PageFlags {
     fwait: debug && p.has('fwait'),
     detlog: debug && p.has('detlog') && p.get('detlog') !== '0',
     live: p.get('live'),
+    pass2Memory: p.get('pass2') === 'memory',
+    expanded: p.has('expanded'),
   };
 }
 
@@ -154,6 +169,9 @@ export const KNOWN_FLAGS = [
   'live',
   'visitrate',
 ] as const;
+
+/** Flags only a dev page reads: they change no run, so the record does not list them (`other_flags` names them). */
+export const DEV_PAGE_FLAGS = ['expanded'] as const;
 
 /** Flags whose value is never written (it can hold a host or address). */
 const REDACTED_FLAGS: ReadonlySet<string> = new Set(['live']);
@@ -199,7 +217,7 @@ function inEffect(name: string, p: URLSearchParams): boolean {
     case 'needfirst':
       return f.needFirst;
     case 'repeatable':
-      return f.repeatableOff;
+      return f.repeatable !== null;
     case 'smooth':
       return f.smoothOff;
     case 'gpu':
@@ -217,7 +235,7 @@ function inEffect(name: string, p: URLSearchParams): boolean {
     case 'review':
       return f.factors.review;
     case 'pass2':
-      return p.get('pass2') === 'memory';
+      return f.pass2Memory;
     case 'live':
       return f.live !== null;
     case 'visitrate':

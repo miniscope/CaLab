@@ -17,7 +17,13 @@ import {
   parseMetadata,
   parseTimeStamps,
 } from '../lib/miniscope-meta.ts';
-import { buildAvi, expectedPixels, makeFile, type SynthOptions } from './synth-avi.ts';
+import {
+  buildAvi,
+  buildOpenDmlAvi,
+  expectedPixels,
+  makeFile,
+  type SynthOptions,
+} from './synth-avi.ts';
 import { initTestWasm } from './wasm-test.ts';
 
 beforeAll(initTestWasm);
@@ -278,6 +284,38 @@ describe('FrameSource', () => {
     expect(await src.readFrame(3)).toEqual(expectedPixels(o, 3));
   });
 
+  it('warns by name when a file holds fewer frames than its header declares', async () => {
+    const o: SynthOptions = { width: 6, height: 4, frames: 5, idx: 'none' };
+    const full = buildAvi(o);
+    const good = recording([3], {}, 'rec');
+    const src = await open([
+      ...good.files,
+      makeFile('1.avi', full.subarray(0, full.length - 40), 'rec'),
+    ]);
+    expect(src.info.warnings.filter((w) => w.includes('cut short'))).toEqual([
+      '1.avi is cut short: 4 of 5 frames, so every later frame shifts against the timestamps.',
+    ]);
+  });
+
+  it('names every file without an idx1 index, not only the first', async () => {
+    const o: SynthOptions = { width: 8, height: 4, frames: 2, idx: 'none' };
+    const src = await open([
+      makeFile('0.avi', buildAvi(o), 'rec'),
+      makeFile('1.avi', buildAvi(o), 'rec'),
+    ]);
+    const named = src.info.warnings.filter((w) => w.includes('no idx1'));
+    expect(named).toHaveLength(2);
+  });
+
+  it("keeps each session's warnings on its span", async () => {
+    const o: SynthOptions = { width: 8, height: 4, frames: 2, idx: 'none' };
+    const src = await FrameSource.openSessions([
+      { name: 'a', dir: 'a', entries: entriesFromFiles([makeFile('0.avi', buildAvi(o), 'rec')]) },
+    ]);
+    expect(src.info.sessions![0].warnings.join(' ')).toContain('0.avi has no idx1');
+    expect(src.info.sessions![0].timestampRows).toBeNull();
+  });
+
   it('rejects out-of-range and non-integer frame indices', async () => {
     const { files } = recording([2]);
     const src = await open(files);
@@ -407,6 +445,34 @@ describe('FrameSource robustness', () => {
     expect(src.info.files.map((f) => f.name)).toEqual(['0.avi', '1.avi']);
     expect(src.info.warnings.join(' ')).toContain('2.avi has no complete frames');
     expect(await src.readFrame(5)).toEqual(expectedPixels(crashed, 5));
+  });
+
+  it('reads every RIFF chunk of an OpenDML file (over 1 GB)', async () => {
+    const opts: SynthOptions = { width: 6, height: 4, frames: 0 };
+    const file = makeFile('0.avi', buildOpenDmlAvi(opts, [5, 4, 3]), 'rec');
+    const src = await open([file]);
+    expect(src.frameCount).toBe(12);
+    expect(src.info.warnings).toEqual([expect.stringContaining('No frame rate found')]);
+    for (const f of [0, 4, 5, 8, 9, 11]) {
+      expect(await src.readFrame(f)).toEqual(expectedPixels(opts, f));
+    }
+    // One batched read across both RIFF chunk boundaries.
+    const out = new Uint8Array(12 * 24);
+    await src.readFrames(0, 12, out);
+    for (let f = 0; f < 12; f++) {
+      expect(out.subarray(f * 24, (f + 1) * 24)).toEqual(expectedPixels(opts, f));
+    }
+  });
+
+  it('rejects an OpenDML file whose super index was never written', async () => {
+    const opts: SynthOptions = { width: 6, height: 4, frames: 0 };
+    const bytes = buildOpenDmlAvi(opts, [2, 2]);
+    // Zero the indx entry count, as a writer that crashed before close leaves it.
+    const at = new TextDecoder('latin1').decode(bytes).indexOf('indx') + 12;
+    new DataView(bytes.buffer).setUint32(at, 0, true);
+    await expect(open([makeFile('0.avi', bytes, 'rec')])).rejects.toThrow(
+      /0\.avi: OpenDML AVI .*without a super index/,
+    );
   });
 
   it('warns about gaps and duplicates in the numbering', async () => {
@@ -596,7 +662,17 @@ describe('FrameSource.openSessions', () => {
     ]);
     expect(src.frameCount).toBe(9);
     expect(src.info.sessions).toEqual([
-      { index: 0, name: 'day1', dir: 'data/day1', startFrame: 0, frameCount: 5, fps: 20, files: 2 },
+      {
+        index: 0,
+        name: 'day1',
+        dir: 'data/day1',
+        startFrame: 0,
+        frameCount: 5,
+        fps: 20,
+        files: 2,
+        timestampRows: 5,
+        warnings: [],
+      },
       {
         index: 1,
         name: 'day2',
@@ -605,6 +681,8 @@ describe('FrameSource.openSessions', () => {
         frameCount: 4,
         fps: null,
         files: 1,
+        timestampRows: null,
+        warnings: [expect.stringContaining('No frame rate found')],
       },
     ]);
     expect(sessionBoundaries(src.info)).toEqual([5]);

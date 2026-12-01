@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { checkFile, fileText, readRunFile } from '@calab/project';
 import { calaRunFile, type CalaRunInput, type RunFileSession } from '../lib/run-file.ts';
+import { EXTRACT_SKIPPED_STAGE } from '../lib/run-provenance.ts';
 import { CALA_PARAMS_VERSION } from '../params/schema.ts';
 
 /**
@@ -50,10 +51,14 @@ const input = (over: Partial<CalaRunInput> = {}): CalaRunInput => ({
     params: {
       fingerprint: 'sha256:f00',
       values: { scales: { cell_diameter_px: 12 } },
-      requested: { scales: { expected_cell_diameter_um: 12 } },
-      sources: { '/scales/expected_cell_diameter_um': 'file:cala-d12.json' },
+      requested: { scales: { cell_body_diameter_um: 12 }, optics: { magnification: 3 } },
+      sources: {
+        '/scales/cell_body_diameter_um': 'file:cala-d12.json',
+        '/optics/magnification': 'preset:miniscope-v4',
+      },
       ignored: ['/discover/acept_z', 3],
       context: { fps: 30 },
+      psf_sigma: { px: 1.5, um: 2.4, source: 'preset', set_by: 'preset:miniscope-v4' },
     },
     stages: [{ stage: 'discover', outcome: 'done' }, 'not a stage'],
     input: { live: false },
@@ -82,8 +87,11 @@ describe('calaRunFile', () => {
     expect(doc.config).toEqual({
       schema: 'cala-params',
       params_version: CALA_PARAMS_VERSION,
-      requested: { scales: { expected_cell_diameter_um: 12 } },
-      sources: { '/scales/expected_cell_diameter_um': 'file:cala-d12.json' },
+      requested: { scales: { cell_body_diameter_um: 12 }, optics: { magnification: 3 } },
+      sources: {
+        '/scales/cell_body_diameter_um': 'file:cala-d12.json',
+        '/optics/magnification': 'preset:miniscope-v4',
+      },
       ignored: ['/discover/acept_z'],
       resolved: { scales: { cell_diameter_px: 12 } },
       fingerprint: 'sha256:f00',
@@ -93,7 +101,10 @@ describe('calaRunFile', () => {
     expect(doc.record).toEqual({
       record_version: 2,
       machine: { cores: 8 },
-      params: { context: { fps: 30 } },
+      params: {
+        context: { fps: 30 },
+        psf_sigma: { px: 1.5, um: 2.4, source: 'preset', set_by: 'preset:miniscope-v4' },
+      },
     });
     expect(doc.derived).toEqual({
       '/time/fps': { value: 30, source: 'data', method: 'timestamps', stream: 0 },
@@ -189,5 +200,78 @@ describe('calaRunFile', () => {
     expect(doc.inputs[0]).toMatchObject({ role: 'live', fps: { value: 30, source: 'live' } });
     expect(doc.derived['/time/fps']).toMatchObject({ method: 'live' });
     expect(checkFile('run', doc)).toEqual([]);
+  });
+});
+
+describe('the frame rate in the run file', () => {
+  /** A one-session run whose resolved config sets `time.fps_override` to `override`. */
+  const withOverride = (override: number | null, detected: number | null) => {
+    const base = input();
+    return calaRunFile(
+      input({
+        joint: false,
+        sessions: [
+          detected === null
+            ? { ...session(0, { fps: null }), info: { ...session(0).info!, fpsSource: 'none' } }
+            : session(0, { fps: detected }),
+        ],
+        record: {
+          ...base.record,
+          params: { values: { time: { fps_override: override } } },
+        },
+      }),
+    );
+  };
+
+  it('an override over a detected rate: inputs keep the detected rate, derived the override', () => {
+    const doc = withOverride(30, 19.79);
+    expect(doc.inputs[0].fps).toEqual({ value: 19.79, source: 'timestamps' });
+    expect(doc.derived).toEqual({
+      '/time/fps': { value: 30, source: 'override', method: '/time/fps_override' },
+    });
+    expect(checkFile('run', doc)).toEqual([]);
+  });
+
+  it('an override with no detected rate is the rate in force', () => {
+    const doc = withOverride(25, null);
+    expect(doc.inputs[0].fps).toEqual({ value: null, source: 'none' });
+    expect(doc.derived).toEqual({
+      '/time/fps': { value: 25, source: 'override', method: '/time/fps_override' },
+    });
+    expect(checkFile('run', doc)).toEqual([]);
+  });
+
+  it('no override: the detected rate is in force', () => {
+    expect(withOverride(null, 19.79).derived).toEqual({
+      '/time/fps': { value: 19.79, source: 'data', method: 'timestamps', stream: 0 },
+    });
+  });
+});
+
+describe('the run file of a Discover-only run', () => {
+  it('says Extract was skipped and keeps stages.extract off in its config', () => {
+    const base = input();
+    const doc = calaRunFile(
+      input({
+        record: {
+          ...base.record,
+          settings: { extract_after_discover: false },
+          params: {
+            values: { stages: { find_new_cells: true, extract: false } },
+            requested: { stages: { extract: false } },
+            sources: { '/stages/extract': 'ui' },
+          },
+          stages: [{ stage: 'discover', outcome: 'done' }, { ...EXTRACT_SKIPPED_STAGE }],
+        },
+      }),
+    );
+    expect(doc.stages.map((s) => [s.stage, s.outcome])).toEqual([
+      ['discover', 'done'],
+      ['extract', 'skipped'],
+    ]);
+    expect(doc.config.resolved).toEqual({ stages: { find_new_cells: true, extract: false } });
+    expect(doc.config.requested).toEqual({ stages: { extract: false } });
+    expect(doc.config.sources).toEqual({ '/stages/extract': 'ui' });
+    expect(doc.record).toMatchObject({ settings: { extract_after_discover: false } });
   });
 });

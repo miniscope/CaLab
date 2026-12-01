@@ -41,6 +41,7 @@ export { ThemeToggle } from './ThemeToggle.tsx';
 export type { ThemeToggleProps } from './ThemeToggle.tsx';
 export {
   THEMES,
+  BASE_THEMES,
   THEME_STORAGE_KEY,
   applyThemeChoice,
   createThemeVersion,
@@ -71,3 +72,16 @@ export { StageTrack, stageFill, stageMeasured } from './StageTrack.tsx';
 export type { StageSegment, StageState, StageTrackProps } from './StageTrack.tsx';
 export { ParamForm, formatParam, unitText } from './ParamForm.tsx';
 export type { ParamFormProps, ParamFieldExtras, ParamSourceTag } from './ParamForm.tsx';
+export {
+  ProvenanceBadge,
+  provenanceKind,
+  provenanceLabel,
+  provenanceTitle,
+} from './ProvenanceBadge.tsx';
+export type { ProvenanceBadgeProps, ProvenanceKind } from './ProvenanceBadge.tsx';
+export { SettingsSection } from './SettingsSection.tsx';
+export type { SettingsSectionProps } from './SettingsSection.tsx';
+export { ActionBar } from './ActionBar.tsx';
+export type { ActionBarProps } from './ActionBar.tsx';
+export { FactTile } from './FactTile.tsx';
+export type { FactTileProps } from './FactTile.tsx';

@@ -10,12 +10,15 @@
  * Speed control (`speed-control-store.ts`), Background settle (`bg-settle-store.ts`) and the work
  * readout (`work-readout-store.ts`). This store owns the run's lifecycle and wires them.
  */
+import type { FovProjections } from './fov-projection.ts';
 import {
   isBackgroundCap,
   runParams as parseRunParams,
   mergeLayers,
+  repeatableAsked,
   runParamsLayer,
   type BackgroundCap,
+  type ParamsLayer,
 } from './run-params.ts';
 import { createMemo, createSignal, untrack } from 'solid-js';
 import type { CellStore } from './cell-store.ts';
@@ -24,7 +27,7 @@ import { FACTORS_FILE_JOINT, factorRunPlan } from './factor-run.ts';
 import { poolForRun, type PoolWidth } from './compress-pool.ts';
 import type { FlatFieldMap } from './flat-field.ts';
 import { createFlatFieldStore, type FlatFieldStoreOptions } from './flat-field-store.ts';
-import type { PipelineClient } from './frame-client.ts';
+import type { PipelineClient, RepeatableLost } from './frame-client.ts';
 import { errMsg } from './errors.ts';
 import { normalizeRunCells } from './run-cells.ts';
 import type {
@@ -37,12 +40,17 @@ import type { PipelineOptions, PipelinePhase, PipelinePlan } from './pipeline-pl
 import { createPlaybackController } from './playback-controller.ts';
 import { RunRecord } from './run-record.ts';
 import { createParamLayers } from './param-layers.ts';
+import { schemaDefaults } from '../params/schema.ts';
+import { detectScope } from './scope-detect.ts';
+import { seedRequest, type PreparedSeed, type SeedProvider } from './seed.ts';
 import { deleteAt } from '@calab/core';
 import type { RequestSource } from './config-file.ts';
 import { extractAfterDiscover, setExtractAfterDiscover } from './run-stages.ts';
 import { BoundaryMonitor, severityLabel, type BoundaryFlag } from './boundary-flags.ts';
 import type { SessionStart } from './session-boundary.ts';
-import type { RunHistory } from './run-history.ts';
+import { MOTION_FLAGGED, type RunHistory } from './run-history.ts';
+import { MaxSoFar } from './max-so-far.ts';
+import type { PreviewImage } from './preview.ts';
 import type { LookbackFeed } from './lookback-client.ts';
 import {
   FINAL_SETTLE_LEVEL_DEFAULT,
@@ -51,12 +59,15 @@ import {
   SETTLE,
 } from './settle.ts';
 import { createBgSettleControl } from './bg-settle-store.ts';
-import { createSpeedControl } from './speed-control-store.ts';
+import { createSpeedControl, SPEED_PARAM_KEYS, type SpeedParams } from './speed-control-store.ts';
 import { createWorkReadout } from './work-readout-store.ts';
 import { visitRateCap, visitRateMode } from './visit-rate.ts';
 
 /** Step requests kept outstanding: one running, one queued so the worker never idles. */
 export const MAX_IN_FLIGHT = 2;
+
+/** The "Max so far" image is republished at most this often, ms (live figures update at 2 Hz). */
+const MAX_SHOW_MS = 500;
 
 export type PipelineStatus = 'idle' | 'starting' | 'running' | 'paused' | 'done' | 'error';
 
@@ -141,6 +152,8 @@ export function createPipelineStore(
    * use for them; resolves when they are wired (absent: they are never ended).
    */
   workersReady?: () => Promise<void>,
+  /** Seeded and Apply runs: reads the seed's source and sends it to the slow worker. */
+  seeds?: SeedProvider,
 ) {
   const [status, setStatus] = createSignal<PipelineStatus>('idle');
   const [plan, setPlan] = createSignal<PipelinePlan | null>(null);
@@ -160,6 +173,14 @@ export function createPipelineStore(
     rate: () => meter.rate(),
   });
   const { previews, offerPreviews, syncFramePreview } = playbackCtl;
+  /** The run's "Max so far" image (`max-so-far.ts`), published at most every `MAX_SHOW_MS`. */
+  const maxAcc = new MaxSoFar();
+  const [maxSoFar, setMaxSoFar] = createSignal<PreviewImage | null>(null);
+  let maxShownAt = -Infinity;
+  const showMax = (): void => {
+    maxShownAt = clock();
+    setMaxSoFar(maxAcc.image());
+  };
   /** Mean wall time per processed frame and stage, ms. */
   const [stageMs, setStageMs] = createSignal<StageTimings>(ZERO_TIMINGS);
   /** Mean busy time per processed frame of each pipeline stage (A, B, C), ms; empty before the first batch. */
@@ -169,6 +190,10 @@ export function createPipelineStore(
   const [error, setError] = createSignal<string | null>(null);
   /** Cell discovery (the slow loop) on or off. */
   const [discover, setDiscoverSignal] = createSignal(true);
+  /** The current run's seed (null: it starts from an empty library). */
+  const [seedRun, setSeedRun] = createSignal<PreparedSeed | null>(null);
+  /** Mean and max projections of the last Discover's frames (null: none kept, or a run is under way). */
+  const [discoverProjection, setDiscoverProjection] = createSignal<FovProjections | null>(null);
   const [residual, setResidualSignal] = createSignal(false);
   /**
    * Look-back (and its Final settle) on for the next Discover start (the setting), and on in the
@@ -178,13 +203,22 @@ export function createPipelineStore(
   const [lookback, setLookback] = createSignal(true);
   const [lookbackRun, setLookbackRun] = createSignal(false);
   /**
-   * Repeatable runs (recordings; `?debug&repeatable=0` turns it off for the next start): at a
-   * target speed, the slow worker applies results at batch barriers and the fast loop adopts
-   * libraries at stamped frames (`RunCells.repeatable`). A live stream never is.
+   * Repeatable runs come from the run's params (`compute.repeatable`, off by default; the setup
+   * page's Repeatable field, a config file or a project layer): at a target speed, the slow worker
+   * applies results at batch barriers and the fast loop adopts libraries at stamped frames
+   * (`RunCells.repeatable`). A live stream never is. `?debug&repeatable=0|1` overrides the params
+   * for every start (measurement; null: no override).
    */
-  const [repeatable, setRepeatable] = createSignal(true);
-  /** The current run is repeatable (a recording with `repeatable` on at its start). */
+  let repeatableDebug: boolean | null = null;
+  /** The current run is repeatable (a recording with `compute.repeatable` on at its start). */
   const [repeatableRun, setRepeatableRun] = createSignal(false);
+  /** The current run (its `session`); a frame worker's `repeatable-lost` of another run is ignored. */
+  let runSession = -1;
+  /** Where the current repeatable run lost its guarantee in the frame worker (the run record). */
+  const [repeatableLost, setRepeatableLost] = createSignal<readonly RepeatableLost[]>([]);
+  client.subscribeRepeatableLost?.((e) => {
+    if (e.session === runSession) setRepeatableLost((l) => [...l, e]);
+  });
   const [factors, setFactors] = createSignal(false);
   const [factorRun, setFactorRun] = createSignal(false);
   const [factorsFile, setFactorsFile] = createSignal(false);
@@ -210,21 +244,31 @@ export function createPipelineStore(
   /** Final settle level (under look-back; the setting for the next Discover start). */
   const [finalSettleLevelSig, setFinalSettleLevelSig] = createSignal(FINAL_SETTLE_LEVEL_DEFAULT);
   /**
-   * The params the user asked for in the pre-run sheet or a config file. The fields with a
+   * The params the user asked for on the setup page or a config file. The fields with a
    * setting of their own here write through to it.
    */
-  const params = createParamLayers({
-    '/lookback/enabled': { get: () => lookback(), set: (v) => setLookback(v === true) },
-    '/settle/final/level': {
-      get: () => finalSettleLevelSig(),
-      set: (v) => setFinalSettleLevelSig(finalSettleLevel(v)),
+  const params = createParamLayers(
+    {
+      '/lookback/enabled': { get: () => lookback(), set: (v) => setLookback(v === true) },
+      '/settle/final/level': {
+        get: () => finalSettleLevelSig(),
+        set: (v) => setFinalSettleLevelSig(finalSettleLevel(v)),
+      },
+      '/stages/find_new_cells': { get: () => discover(), set: (v) => setDiscover(v === true) },
+      '/stages/extract': {
+        get: () => extractAfterDiscover(),
+        set: (v) => setExtractAfterDiscover(v === true),
+      },
+      // The Speed block (`speed`, created below; the bindings are read only after the store is).
+      ...Object.fromEntries(
+        SPEED_PARAM_KEYS.map((k) => [
+          `/compute/speed/${k}`,
+          { get: () => speed.speedParams()[k], set: (v: unknown) => speed.setSpeedParam(k, v) },
+        ]),
+      ),
     },
-    '/stages/find_new_cells': { get: () => discover(), set: (v) => setDiscover(v === true) },
-    '/stages/extract': {
-      get: () => extractAfterDiscover(),
-      set: (v) => setExtractAfterDiscover(v === true),
-    },
-  });
+    { groups: ['/compute/speed/'] },
+  );
   /** What the current run asked for (null: no run yet): the requested values and their sources. */
   const [runRequest, setRunRequest] = createSignal<{
     requested: Record<string, unknown>;
@@ -244,7 +288,7 @@ export function createPipelineStore(
   /** Session of the current run with look-back (0: none). */
   let lookbackSession = 0;
   /**
-   * What the end settle waits for (`LookbackFeed.final`): Discover's last
+   * What the Final settle waits for (`LookbackFeed.final`): Discover's last
    * back state sent (`back`), and the flat field's last map (`flat`: its
    * estimator finished, failed, or does not run this session).
    */
@@ -265,9 +309,10 @@ export function createPipelineStore(
     flat,
     runHistory,
     record: () => record,
+    processed,
     onFinal: () => noteFinalInputs({ flat: true }),
-    onMap: (map: FlatFieldMap) => {
-      if (lookbackSession) lookbackFeed?.flatField(lookbackSession, map);
+    onMap: (map: FlatFieldMap, seq: number) => {
+      if (lookbackSession) lookbackFeed?.flatField(lookbackSession, map, seq);
     },
   });
   const { flatEnabled, flushFlatField } = flatStore;
@@ -288,6 +333,25 @@ export function createPipelineStore(
   const [boundaryFlags, setBoundaryFlags] = createSignal<BoundaryFlag[]>([]);
   /** What History was last told about each boundary (severity, pending), by session index. */
   let boundaryLogged = new Map<number, string>();
+  /**
+   * A slow-worker error ends the run: Discover cannot finish without the final library, so the
+   * run takes status `error` with the worker's message and one History line. Ignored when no run
+   * is under way, when the run already failed, and once the final library is in (Discover's
+   * result is complete and the slow worker has no further part in the run).
+   */
+  cells?.onError((message) =>
+    untrack(() => {
+      const st = status();
+      if (st === 'idle' || st === 'error') return;
+      if (st === 'done' && cells.status()?.final === true) return;
+      // Late step answers and a start still under way must not move the status off `error`.
+      generation++;
+      const detail = `Cell discovery failed: ${message}`;
+      setError(detail);
+      setStatus('error');
+      runHistory?.log({ frame: processed(), kind: 'error', detail });
+    }),
+  );
   cells?.onStatus((st) => {
     if (!boundaryMonitor) return;
     boundaryMonitor.onAdds(st.frame, st.counters.adds);
@@ -389,6 +453,9 @@ export function createPipelineStore(
         speed.driveCurve(step.start + step.count);
         const rate = meter.record(clock(), step.count);
         offerPreviews(step.previews, rate);
+        // A frame motion correction flagged would stay in the max for the rest of the run.
+        if (!(step.flags[step.count - 1] & MOTION_FLAGGED)) maxAcc.add(step.previews.output);
+        if (clock() - maxShownAt >= MAX_SHOW_MS) showMax();
         setFps(rate);
         const t = step.timings;
         framesDone += step.count;
@@ -440,6 +507,8 @@ export function createPipelineStore(
         return;
       }
       case 'done':
+        showMax();
+        if (step.projection) setDiscoverProjection({ ...step.projection, pass: 'discover' });
         if (lookbackSession && step.backState)
           lookbackFeed?.backState(lookbackSession, step.backState);
         noteFinalInputs({ back: true });
@@ -457,7 +526,7 @@ export function createPipelineStore(
   }
 
   /**
-   * The Final settle's visit rate, visits per settle frame (`SETTLE.visitRate`; 0: none, visits
+   * The frame engine's Final settle visit rate, visits per settle frame (`SETTLE.visitRate`; 0: none, visits
    * whenever a visit worker is free): `?debug&settlevisits=` sets it (measurement).
    */
   let settleVisits: number = SETTLE.visitRate;
@@ -485,6 +554,14 @@ export function createPipelineStore(
     floor: () => workReadout.floor(),
     runMaxFps: () => workReadout.runMaxFps(),
   });
+  /**
+   * The Speed block as a start paces it (`compute.speed` of the run's params): the Speed block's,
+   * or Max on a live stream, whose input rate paces it (`paceRun`).
+   */
+  function ranSpeed(live: boolean): SpeedParams {
+    const asked = untrack(speed.speedParams);
+    return live ? { ...schemaDefaults().compute.speed } : asked;
+  }
   const workReadout = createWorkReadout({
     clock,
     status,
@@ -539,6 +616,7 @@ export function createPipelineStore(
     lookbackSession = 0;
     setLookbackRun(false);
     setRepeatableRun(false);
+    setRepeatableLost([]);
     setFactorRun(false);
     setFactorFileRun(false);
     setGpuFactorRun(false);
@@ -550,6 +628,9 @@ export function createPipelineStore(
     setSetup(null);
     setProcessed(0);
     playbackCtl.reset();
+    maxAcc.reset();
+    maxShownAt = -Infinity;
+    setMaxSoFar(null);
     setFps(0);
     setStageMs(ZERO_TIMINGS);
     busyTotals = [];
@@ -569,9 +650,11 @@ export function createPipelineStore(
     reset();
     const gen = generation;
     setStatus('starting');
+    setDiscoverProjection(null);
     // A curve's first step is the run's first target (the run record's "run start" row).
     speed.armCurve(0);
     const session = nextSession++;
+    runSession = session;
     speed.beginRun(session);
     cells?.reset(session);
     compress?.reset(session);
@@ -585,10 +668,45 @@ export function createPipelineStore(
       const rec = read ? await read : null;
       if (gen !== generation) return;
       const seed = flatStore.seed(rec);
-      // Look-back (on by default for recordings): from this start on, if the recording allows it.
-      const lb = lookback() && discover() && lookbackFeed?.begin(session) === true;
       const live = flat.identity?.()?.live === true;
-      const rep = repeatable() && !live;
+      // The microscope this session's recording names (the lowest settings layer, `detected:<id>`).
+      const id = flat.identity?.();
+      params.setDetected(
+        detectScope(
+          id
+            ? {
+                ...(id.device ? { device: id.device } : {}),
+                ...(id.liveName ? { liveName: id.liveName } : {}),
+                ...(id.live ? { live: true } : {}),
+              }
+            : null,
+        ),
+      );
+      // The layers under this start's settings: the caller's, then the project's, preset, file, edits.
+      let baseLayer = mergeLayers(options.paramsLayer ?? {}, params.requested());
+      // A seeded or Apply run (`seed.from`): its source is read now, before anything starts.
+      const seedAsk = live ? null : seedRequest(baseLayer as Record<string, unknown>);
+      let seedPlan: PreparedSeed | null = null;
+      /** The source's cell diameter, taken because none was asked for (null: not taken). */
+      let seedDiameter: number | null = null;
+      if (seedAsk) {
+        if (!seeds) throw new Error('Seed footprints cannot be read here.');
+        seedPlan = await seeds.prepare(seedAsk);
+        if (gen !== generation) return;
+        // The seed's expected cell diameter, unless one was asked for.
+        const sc = (baseLayer as { scales?: Record<string, unknown> }).scales ?? {};
+        const d = seedPlan.origin.sourceDiameterPx;
+        if (d !== null && sc.cell_diameter_px == null && sc.cell_body_diameter_um == null) {
+          baseLayer = mergeLayers(baseLayer, { scales: { cell_diameter_px: d } } as ParamsLayer);
+          seedDiameter = d;
+        }
+      }
+      setSeedRun(seedPlan);
+      const applyRun = seedPlan?.request.apply === true;
+      // Look-back (on by default for recordings): from this start on, if the recording allows it.
+      // An Apply run changes no cell, so it has none.
+      const lb = lookback() && discover() && !applyRun && lookbackFeed?.begin(session) === true;
+      const rep = repeatableAsked(baseLayer, repeatableDebug) && !live;
       setRepeatableRun(rep);
       const runPlan = factorRunPlan({
         live,
@@ -620,19 +738,31 @@ export function createPipelineStore(
         flatField: useFlat,
         finalSettleLevel: runLevel,
         findNewCells: discover(),
+        // A live stream's Extract is decided by its source (none, or on its factors).
+        extract: live ? true : untrack(extractAfterDiscover),
         qc,
         repeatable: rep,
         ...(isBackgroundCap(settleCap()) ? { settleCap: settleCap() as BackgroundCap } : {}),
-        base: mergeLayers(options.paramsLayer ?? {}, params.runLayer()),
+        speed: ranSpeed(live),
+        base: baseLayer,
       });
-      // A µm diameter the optics cannot turn into pixels, or that gives pixels out of range,
+      // A cell body and spread that give a footprint out of range through the optics
       // refuses the run (the sheet holds Run; other starts land here).
       const diameterIssue = params.diameter(flat.identity?.()?.width ?? 0).issues[0];
       if (diameterIssue) throw new Error(diameterIssue.message);
       // What was asked for and is used; a value the app's own settings replaced is listed apart.
       const overridden = params.overridden(paramsLayer);
       let requested = params.requested() as Record<string, unknown>;
-      const sources = { ...params.sources() };
+      const sources: Record<string, RequestSource> = { ...params.sources() };
+      if (seedDiameter !== null) {
+        requested = mergeLayers(
+          requested as ParamsLayer,
+          {
+            scales: { cell_diameter_px: seedDiameter },
+          } as ParamsLayer,
+        ) as Record<string, unknown>;
+        sources['/scales/cell_diameter_px'] = 'seed';
+      }
       for (const ptr of Object.keys(overridden)) {
         requested = deleteAt(requested, ptr);
         delete sources[ptr];
@@ -649,36 +779,46 @@ export function createPipelineStore(
         finalInputs = { back: false, flat: !useFlat, sent: false };
         setLookbackRun(true);
         const flatLatest = flatStore.flatFieldMap();
-        if (flatLatest) lookbackFeed!.flatField(session, flatLatest);
+        // The map in force from the run's first frame (a stored one), as map 0.
+        if (flatLatest) lookbackFeed!.flatField(session, flatLatest, 0);
         // The cap and the target before the run's init (the slow worker keeps them across runs).
         lookbackFeed!.cap?.(settleCap());
         tellSettlePace();
       }
+      // The slow worker places the seed with the run's first batch (it reads the frames then).
+      // Without Find new cells the seed's cell set is frozen (only refined), as for Apply.
+      if (seedPlan) seeds!.send(session, { ...seedPlan.wire, frozenSet: !discover() });
       const p = await client.startPipeline(
         { ...options, paramsLayer, flatField: useFlat },
         {
           session,
-          discover: discover(),
+          discover: discover() || seedPlan !== null,
+          ...(seedPlan ? { seeded: true } : {}),
           ...normalizeRunCells({
             lookback: lb,
             // Background settle may run whenever look-back does (below Max, `SlowRunner`).
             csettle: lb,
-            csettleYield: bgSettle.csettleYield(),
-            csettleNeedFirst: bgSettle.csettleNeedFirst(),
+            csettleYield: bgSettle.bgSettleYield(),
+            csettleNeedFirst: bgSettle.bgSettleNeedFirst(),
             factorSettle: runPlan.factorSettle,
             factorFile: runPlan.factorFile,
             settleFraction: FINAL_SETTLE_LEVELS[finalSettleLevelSig()].fraction,
             // The Discover visit rate's schedule sets the cap and the target (recordings and live
             // streams alike); `?debug&visitrate=off` sends none.
-            ...(discover() && visitRateCap(visitRateMode(untrack(speed.visitRateOff), false)) > 0
+            ...(discover() &&
+            !applyRun &&
+            visitRateCap(visitRateMode(untrack(speed.visitRateOff), false)) > 0
               ? { visitSchedule: untrack(speed.visitRateSetting) === 'auto' ? 'auto' : 'fixed' }
               : {}),
             // The Final settle's visit rate (a recording's or a stream's settle; with visit workers).
-            ...(discover() ? { settleVisitRate: settleVisits } : {}),
+            ...(discover() && !applyRun ? { settleVisitRate: settleVisits } : {}),
             repeatable: rep,
+            repeatableFlat: rep && speed.paceFps() > 0,
           }),
           qc,
           residual: residual(),
+          // Extract on factors replays no frames, so the export's FOV images come from Discover's.
+          ...(runPlan.compress ? { projection: true } : {}),
           ...(forwardBuffers ? { forwardBuffers } : {}),
           ...(runPlan.compress
             ? {
@@ -697,8 +837,11 @@ export function createPipelineStore(
       );
       if (gen !== generation) return;
       setPlan(p);
-      const run = runParams();
-      if (run) flatStore.setSchedule(run.engine.fps, run.engine.flat_field.first_frames);
+      // The run's frame rate (the recording's, or the override): every time on the run's
+      // readouts converts at it.
+      const run = parseRunParams(p.params);
+      flatStore.setSchedule(run.engine.fps, run.engine.flat_field.first_frames);
+      cells?.setFps(run.engine.fps);
       // The look-back workers build their motion corrector and trace engines from the run's params.
       if (lb) lookbackFeed!.params(session, p.params);
       // Joint run with the session fix: judge each boundary (observers only).
@@ -706,10 +849,10 @@ export function createPipelineStore(
         boundaryMonitor = new BoundaryMonitor({
           boundaries: p.boundaries,
           frames: p.frameCount,
-          fps: cells?.fps() ?? 0,
+          fps: run.engine.fps,
         });
       runHistory?.reset({
-        fps: cells?.fps() ?? 0,
+        fps: run.engine.fps,
         live: flat.identity?.()?.live === true,
         frameCount: p.frameCount,
         // What is started now: 3 fast stages, the slow worker, the look-back worker; the visit
@@ -723,7 +866,8 @@ export function createPipelineStore(
       workReadout.start();
       setStatus('running');
       syncFramePreview(0);
-      speed.startRun(discover(), flat.identity?.()?.live === true);
+      // An Apply run makes no visits: the speed control treats it as a run without Discover.
+      speed.startRun(discover() && !applyRun, flat.identity?.()?.live === true);
       pump();
     } catch (err) {
       if (gen !== generation) return;
@@ -805,10 +949,14 @@ export function createPipelineStore(
   }
 
   return {
+    /** The current run's seed: its source and what was asked (null: none). */
+    seedRun,
+    /** Mean and max projections of the last finished Discover's frames, when it kept them (a run whose Extract may read factors). */
+    discoverProjection,
     status,
     discover,
     setDiscover,
-    /** The params asked for before a run (the pre-run sheet, a config file). */
+    /** The params asked for before a run (the setup page, a config file). */
     params,
     /** What the current run asked for and where each value came from (null: no run yet). */
     runRequest,
@@ -862,29 +1010,38 @@ export function createPipelineStore(
     lookbackBlocked: () =>
       lookbackFeed ? lookbackFeed.blocked() : 'Look-back is not available here.',
     lookbackRun,
-    repeatable,
-    setRepeatable,
+    /** `?debug&repeatable=0|1` (measurement): every start is (not) repeatable; null: the params decide. */
+    setRepeatableDebug(on: boolean | null): void {
+      repeatableDebug = on;
+    },
     repeatableRun,
+    /** Where the current repeatable run lost its guarantee in the frame worker (empty: nowhere). */
+    repeatableLost,
     /** How much of the final settle pass is read (Thorough, Standard, Quick); the setting for the next Discover start. */
     finalSettleLevel: finalSettleLevelSig,
     /** The level the current run started with (the selection before any run); what the run record names. */
     runFinalSettleLevel: () => runLevel ?? finalSettleLevelSig(),
     setFinalSettleLevel: (level: unknown) => setFinalSettleLevelSig(finalSettleLevel(level)),
     /** Settle during Discover (only with look-back): the settings for the next Discover start. */
-    csettle: bgSettle.csettle,
+    bgSettleOn: bgSettle.bgSettleOn,
     /** Background settle on or off (off = cap 0); during a run too. */
-    setCsettle: bgSettle.setCsettle,
-    csettleCeiling: bgSettle.csettleCeiling,
-    /** The cap, re-read frames per live frame (`CSETTLE.rates`); during a run too. */
-    setCsettleCeiling: bgSettle.setCsettleCeiling,
+    setBgSettleOn: bgSettle.setBgSettleOn,
+    bgSettleCeiling: bgSettle.bgSettleCeiling,
+    /** The cap, re-read frames per live frame (`BG_SETTLE.rates`); during a run too. */
+    setBgSettleCeiling: bgSettle.setBgSettleCeiling,
     /**
      * The frame worker's pacing readouts (gate wait, lateness dropped, re-anchors) of the newest
      * gate run; null before the first readout of a run (a run that never had a target has none).
      * The stopped run's final readout stays until the next start.
      */
     paceStats: speed.paceStats,
-    /** Who is doing what, over the last second or so (the slow, visit and look-back workers); null until a second of data. */
+    /**
+     * Who is doing what, over the last second or so (the slow, visit and look-back workers, and in
+     * `side` the compress and review workers); null until a second of data.
+     */
     work: workReadout.work,
+    /** A compress or review status's busy snapshot (`SideBusyMeter`), as it arrives. */
+    noteSideBusy: workReadout.noteSideBusy,
     /** The open interval's work since the last reading (`WorkReadout.workPeek`; read it, don't track it). */
     workPeek: workReadout.workPeek,
     /** Measurement only: the slow worker's newest raw cumulative accounting (`?debug` adds `detail`, `stage`). */
@@ -923,6 +1080,17 @@ export function createPipelineStore(
      * the frame it is chosen at mid-run. Replaces a curve.
      */
     setAutoBudget: speed.setAutoBudget,
+    /** The Speed block's mode now (`max`, `fixed`, `curve`, `auto`); a signal. */
+    speedMode: speed.speedMode,
+    /** The value each Speed mode reads, remembered across modes; a signal. */
+    speedChoice: speed.speedChoice,
+    /** The Speed block as params (`compute.speed`); a signal. */
+    speedParams: speed.speedParams,
+    /**
+     * Set one field of the Speed block as a params value (`source` names who set it in the run
+     * record); the target changes only when the mode, or the value it reads, changes.
+     */
+    setSpeedParam: speed.setSpeedParam,
     /** What this run's Auto decided so far (null: not an Auto run), for the run record. */
     autoNow: speed.autoNow,
     /** The Auto time budget and how much of it Discover has used, s (null: not an Auto run, or not known yet). */
@@ -985,10 +1153,10 @@ export function createPipelineStore(
     endFactorPool: bgSettle.endFactorPool,
     onPoolStart: bgSettle.onPoolStart,
     smoothPlayback: playbackCtl.smoothPlayback,
-    csettleYield: bgSettle.csettleYield,
-    csettleNeedFirst: bgSettle.csettleNeedFirst,
-    setCsettleNeedFirst: bgSettle.setCsettleNeedFirst,
-    setCsettleYield: bgSettle.setCsettleYield,
+    bgSettleYield: bgSettle.bgSettleYield,
+    bgSettleNeedFirst: bgSettle.bgSettleNeedFirst,
+    setBgSettleNeedFirst: bgSettle.setBgSettleNeedFirst,
+    setBgSettleYield: bgSettle.setBgSettleYield,
     setResidual,
     /**
      * The view the FOV shows (null: none, or one that is not a frame of the batch, like the residual):
@@ -1010,9 +1178,16 @@ export function createPipelineStore(
     plan,
     /** The current run's resolved params (null before its pipeline is ready). */
     runParams,
+    /**
+     * Whether the current run Extracts after Discover (`stages.extract` of its resolved params);
+     * before a run's params are resolved, the setting for the next start.
+     */
+    extractRun: (): boolean => runParams()?.params.stages?.extract ?? extractAfterDiscover(),
     setup,
     processed,
     previews,
+    /** The brightest each pixel has been in the run's Bg-removed previews (null: none yet). */
+    maxSoFar,
     fps,
     stageMs,
     stageBusy,

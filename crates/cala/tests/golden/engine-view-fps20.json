@@ -1,11 +1,15 @@
 {
   "fps": 20.0,
-  "legacy_frame_fps": 20.0,
   "frame": [600, 600],
   "cell_diameter": {
     "px": 10.0,
-    "source": "px",
-    "um_per_px": null
+    "source": "assumed:miniscope-v4",
+    "um_per_px": 1.5999999999999999
+  },
+  "psf_sigma": {
+    "px": 1.5,
+    "um": 2.4,
+    "source": "scaled"
   },
   "preprocess": {
     "warmup_frames": 200,
@@ -17,6 +21,7 @@
     "hot_pixel_k_sigma": 5.0,
     "background_boxcar": 5,
     "background_relax_frames": 2400.0,
+    "noise_eta": 0.0020000000949949026,
     "flatten_cell_diameter_px": 10.0,
     "flatten_sigma_px": 20.0
   },
@@ -25,6 +30,8 @@
     "template_tau": 400.0,
     "template_refresh": 20,
     "warmup_frames": 200,
+    "stats_rate": 0.019999999552965164,
+    "weight_rate": 0.0010000000474974513,
     "nonrigid": null,
     "session_fix": true
   },
@@ -38,6 +45,7 @@
   "slow_loop": {
     "cell_diameter_px": 10.0,
     "psf_sigma_px": 1.5,
+    "smooth_sigma_px": 1.0,
     "tile_px": 64,
     "margin_px": 24,
     "frames_per_tile": 128,
@@ -50,6 +58,9 @@
     "commit_interval_frames": 100,
     "reject_cooldown_frames": 400,
     "event_frames": 3,
+    "ledger_base_rate": 0.019999999552965164,
+    "ledger_scale_rate": 0.009999999776482582,
+    "ledger_max_freeze_frames": 100,
     "probation_frames": 4800,
     "probe_gap_frames": 100,
     "stats_half_life_frames": 6000,
@@ -68,9 +79,6 @@
     "cluster_rho_min": 0.05,
     "cluster_max": 6,
     "joint_sign_rule": "all",
-    "joint_iters": 1,
-    "joint_admit": "cluster",
-    "joint_carry": false,
     "joint_l1": 0.0,
     "churn_readd_window_frames": 4800,
     "churn_frames": 2400,
@@ -93,7 +101,9 @@
     "final_level": "thorough",
     "final_max_frames": 18000,
     "on_factors_joint_update": "refine",
-    "on_factors_merge_guard_min_sep": null
+    "on_factors_merge_guard_min_sep": null,
+    "on_factors_engine": "window",
+    "on_factors_window_sweeps": 2
   },
   "trace": {
     "tol": 0.05,

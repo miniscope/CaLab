@@ -1,0 +1,475 @@
+/* The run rail: RunRail.tsx, its machine block (MachineRow.tsx) and the export in its buttons' slot. Loaded after layout.css, before delight.css. */
+
+/* ---- Run rail: the stage track, its line, and the live figures, always in view ---- */
+.cala-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--panel-radius);
+  background: var(--surface);
+  font-size: var(--font-size-sm);
+  color: var(--ink-1);
+}
+
+.cala-rail__sessions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cala-rail__session-label {
+  flex: none;
+  color: var(--ink-2);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.cala-rail__ribbon.stage-track {
+  flex: 1;
+  height: 14px;
+  font-size: var(--font-size-xs);
+}
+
+.cala-rail__ribbon .stage-track__label {
+  padding: 0 var(--space-1);
+}
+
+/* One fixed height whether it holds the run's icon buttons or Export ▾ ↻, so the rail never
+   changes height between stages. */
+.cala-rail__line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 26px;
+}
+
+.cala-rail__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+
+/* A phone-wide rail sets the line a step smaller; what still does not fit ends in "…" (full in the tooltip). */
+@container rail (max-width: 400px) {
+  .cala-rail__label {
+    font-size: var(--font-size-xs);
+  }
+}
+
+.cala-rail__controls {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.cala-rail__controls .cala-icon-btn {
+  flex: none;
+  margin-left: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+}
+
+.cala-rail__export {
+  display: flex;
+  min-width: 0;
+}
+
+.cala-rail__export[hidden] {
+  display: none;
+}
+
+/* The alert: one line in the status hue with its icon; the full text is in the tooltip and the
+   whole card in the Run tab. */
+.cala-rail__alert {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  min-width: 0;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-control);
+  font-size: var(--font-size-sm);
+}
+
+.cala-rail__alert[data-state='warning'] {
+  color: var(--status-warning);
+  background: var(--status-warning-tint);
+}
+
+.cala-rail__alert[data-state='error'] {
+  color: var(--status-critical);
+  background: var(--status-critical-tint);
+}
+
+.cala-rail__alert svg {
+  flex: none;
+}
+
+.cala-rail__alert-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The figures in one row, each a name, a number and its mark on a fixed range. */
+/* Cells gets the wider column (its sparkline is the run's shape); Speed the narrower. */
+.cala-rail__figs {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-2);
+}
+
+.cala-fig {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 var(--space-2);
+  container-type: inline-size;
+}
+
+/* A narrow figure drops its sub-label (the tooltip keeps it) rather than truncate it. */
+@container (max-width: 120px) {
+  .cala-fig__sub {
+    display: none;
+  }
+}
+
+.cala-fig:first-child {
+  padding-left: 0;
+}
+
+.cala-fig + .cala-fig {
+  border-left: 1px solid var(--line);
+}
+
+.cala-fig__name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+
+.cala-fig__sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-3);
+  font-size: var(--font-size-xs);
+}
+
+.cala-fig__value {
+  font-size: var(--font-size-figure);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.cala-fig__value .unit {
+  font-size: var(--font-size-sm);
+}
+
+.cala-fig__dash {
+  color: var(--ink-3);
+}
+
+.cala-fig__mark {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 22px;
+}
+
+.cala-fig__mark .meter {
+  flex: 1;
+  min-width: 0;
+}
+
+.cala-fig__spark {
+  position: relative;
+  display: block;
+  overflow: hidden;
+}
+
+/* The Cells sparkline's range, printed at the right of the name because its end steps
+   (1, 2, 5 x 10^k). */
+.cala-fig__axis {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: var(--font-size-xs);
+  line-height: 1;
+}
+
+/* Convergence: a dot in the stage hue while cells change; the ok check once converged. */
+.cala-fig__status {
+  display: inline-flex;
+  align-items: center;
+}
+
+.cala-fig__status i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mark-neutral);
+}
+
+.cala-fig__status--discovering i,
+.cala-fig__status--settling i {
+  background: var(--stage-discover);
+}
+
+.cala-fig__status--converged {
+  color: var(--status-ok);
+}
+
+/* The final cell set: a neutral check (done is not "ok"). */
+.cala-fig__status--final {
+  color: var(--ink-2);
+}
+
+.cala-fig__status-word {
+  margin-left: 3px;
+  color: var(--ink-2);
+  font-size: var(--font-size-xs);
+}
+
+.cala-fig__warn {
+  display: inline-flex;
+  color: var(--status-warning);
+}
+
+.cala-rail__info {
+  color: var(--ink-3);
+}
+
+/* ---- The machine block (components/MachineRow.tsx): CPU and Memory, then the GPU ---- */
+.cala-machine {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+}
+
+.cala-machine__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-height: 18px;
+  min-width: 0;
+}
+
+.cala-machine__name {
+  flex: none;
+  width: 2.25rem;
+  color: var(--ink-2);
+}
+
+.cala-machine__cpu {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.cala-machine__threads {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.cala-machine__threads .meter {
+  width: 8rem;
+}
+
+.cala-machine__busy {
+  flex: none;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+
+/* One square per CPU thread; the busy ones, cala's busy workers, in the running stage's hue. */
+.cala-machine__cores {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cala-machine__core {
+  display: block;
+  flex: 0 1 7px;
+  min-width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--line-control);
+}
+
+.cala-machine__core.is-busy {
+  background: var(--stage-discover);
+}
+
+.cala-machine__cores[data-stage='settle'] .cala-machine__core.is-busy {
+  background: var(--stage-settle);
+}
+
+.cala-machine__cores[data-stage='extract'] .cala-machine__core.is-busy {
+  background: var(--stage-extract);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cala-machine__core {
+    transition: background-color 0.3s;
+  }
+}
+
+.cala-machine__memory {
+  flex: 0 1 13rem;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 9rem;
+  margin-left: auto;
+}
+
+.cala-machine__memory .meter-row {
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: auto minmax(40px, 1fr) auto;
+  font-size: var(--font-size-sm);
+  min-height: 18px;
+}
+
+.cala-machine__memory .meter-row__label {
+  color: var(--ink-2);
+}
+
+/* A phone-wide rail gives Memory a line of its own under the CPU. */
+@container rail (max-width: 400px) {
+  .cala-machine__memory {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
+
+/* Beside its "GPU" label at any width: the chips wrap under the name when the rail is narrow. */
+.cala-machine__gpu {
+  flex: 1 1 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.cala-machine__gpu-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-1);
+}
+
+.cala-machine__jobs {
+  flex: none;
+  display: flex;
+  gap: var(--space-1);
+}
+
+/* A job on the GPU: a chip; motion that runs on the CPU: a muted one, amber when WebGPU failed. */
+.cala-machine__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px;
+  border: 1px solid var(--line-control);
+  border-radius: 999px;
+  font-size: var(--font-size-xs);
+  color: var(--ink-1);
+  white-space: nowrap;
+}
+
+.cala-machine__chip--cpu {
+  color: var(--ink-3);
+  border-style: dashed;
+}
+
+.cala-machine__chip--warning {
+  border: 1px solid var(--status-warning-mark);
+  background: var(--status-warning-tint);
+  color: var(--status-warning);
+}
+
+/* ---- Export in the rail's buttons' slot: its one-line note to the left of the button ---- */
+.cala-export {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.cala-export__note {
+  order: -1;
+  min-width: 0;
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  color: var(--ink-2);
+}
+
+.cala-export__note:empty {
+  display: none;
+}
+
+.cala-export__note [data-state='error'] {
+  color: var(--status-critical);
+}
+
+.cala-export__note [data-state='warning'] {
+  color: var(--status-warning);
+}
+
+.cala-rail .cala-menu {
+  flex: none;
+}
+
+.cala-rail .cala-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  box-sizing: border-box;
+  padding-block: 0;
+}
+
+/* On the rail the menu opens downward over the tabs, its right edge on the button's. */
+.cala-rail .cala-menu__body {
+  top: calc(100% + 4px);
+  bottom: auto;
+  left: auto;
+  right: 0;
+  z-index: 20;
+}
+
+.cala-menu__note {
+  color: var(--ink-2);
+  font-size: var(--font-size-xs);
+}

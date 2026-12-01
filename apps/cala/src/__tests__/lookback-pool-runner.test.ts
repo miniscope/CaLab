@@ -13,6 +13,7 @@ import { SETTLE } from '../lib/settle.ts';
 import type { LookbackToSlow, SlowToLookback } from '../workers/lookback-types.ts';
 import type { FastToSlow, SlowToMain } from '../workers/slow-types.ts';
 import { fakeLib, INIT as BASE_INIT, stubSlowLoop } from './slow-fixtures.ts';
+import { frameParams } from './settle-fixtures.ts';
 
 const INIT: Extract<FastToSlow, { type: 'init' }> = { ...BASE_INIT, lookback: true };
 
@@ -343,7 +344,7 @@ describe('look-back pool', () => {
     expect(t.status().lookback!.csettle!.settleWorkers).toBe(1);
   });
 
-  it('the end of Discover drops every request out; the end settle goes to worker 0 only', () => {
+  it('the end of Discover drops every request out; the Final settle goes to worker 0 only', () => {
     const t = setup({ need: 400, pool: 2, csettle: 2 });
     t.runUntil(() => t.pending(1) !== undefined && t.pending(2) !== undefined, [1, 2]);
     const n1 = t.requests(1).length;
@@ -450,7 +451,7 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
   };
   /** Discover of 50 batches (400 frames), its end and the answer with the factors. */
   const settleOnFactors = (o: { join?: boolean } = {}) => {
-    const t = setup({ pool: 2, init: { factorFile: true }, ...o });
+    const t = setup({ pool: 2, init: { factorFile: true, params: frameParams() }, ...o });
     t.live(50);
     t.r.handle({ type: 'end', session: 1 });
     const sent = t.toLb.map((m) => m.length);
@@ -460,10 +461,13 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
   /** Port `i`'s messages since the answer with the factors, by type. */
   const since = (t: ReturnType<typeof settleOnFactors>, i: number) =>
     t.toLb[i].slice(t.sent[i]).map((m) => m.type);
-  /** One answer per worker in turn, until none is out. */
-  const answerAll = (t: ReturnType<typeof settleOnFactors>) => {
-    for (let k = 0; k < 1000 && [0, 1, 2].some((i) => t.pending(i)); k++)
-      for (const i of [0, 1, 2]) if (t.pending(i)) t.answer(i);
+  /** One answer per worker of `ports` in turn, until none of them has a request out. */
+  const answerAll = (
+    t: Pick<ReturnType<typeof setup>, 'pending' | 'answer'>,
+    ports = [0, 1, 2],
+  ) => {
+    for (let k = 0; k < 1000 && ports.some((i) => t.pending(i)); k++)
+      for (const i of ports) if (t.pending(i)) t.answer(i);
   };
 
   it('every worker in the settle pool switches to the factors before its first settle request, and serves the settle', () => {
@@ -566,6 +570,78 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
     expect(settle.fed).toBeLessThan(settle.total);
   });
 
+  describe('a repeatable run (answers in request order)', () => {
+    /** Discover paced and repeatable, then the settle on factors with workers 0, 1 and 2. */
+    const repeatableSettle = () => {
+      const t = setup({
+        pool: 2,
+        init: { factorFile: true, params: frameParams(), repeatable: true },
+      });
+      t.live(50);
+      t.r.handle({ type: 'end', session: 1 });
+      t.r.factors({ type: 'factors', session: 1, ready: true, frames: 400, source: SRC });
+      return t;
+    };
+    type T = ReturnType<typeof repeatableSettle>;
+
+    it.each([
+      {
+        name: 'an error',
+        fail: (t: T) => t.answer(1, { error: 'broken' }),
+        cause: 'worker-failed',
+      },
+      {
+        name: 'a timeout',
+        fail: (t: T) =>
+          t.timers
+            .filter((x) => x.port === 1 && !x.cancelled)
+            .at(-1)!
+            .fn(),
+        cause: 'lookback-timeout',
+      },
+    ])(
+      'a pool worker fails ($name) with answers queued behind its request: they are observed, the failure is a drop',
+      ({ fail, cause }) => {
+        const t = repeatableSettle();
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        // Worker 0's first answer begins (its next request goes out); then worker 2's answer and
+        // worker 0's second wait behind worker 1's request, the oldest still out.
+        t.answer(0);
+        t.answer(2);
+        t.answer(0);
+        expect(t.pending(1)).toBeDefined();
+        fail(t);
+        answerAll(t, [0, 2]);
+        warn.mockRestore();
+        expect(t.status().final).toBe(true);
+        // Its frames went to the other workers: every frame fed.
+        expect(t.status().lookback!.settle).toMatchObject({
+          source: 'factors',
+          done: true,
+          fed: 400,
+          total: 400,
+        });
+        expect(t.status().drops).toEqual([expect.objectContaining({ cause })]);
+      },
+    );
+
+    it('worker 0 fails with answers queued behind its request: they are observed, then the settle ends', () => {
+      const t = repeatableSettle();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      t.answer(1);
+      t.answer(2);
+      expect(t.pending(0)).toBeDefined();
+      t.answer(0, { error: 'gone' });
+      answerAll(t, [1, 2]);
+      warn.mockRestore();
+      expect(t.status().final).toBe(true);
+      const settle = t.status().lookback!.settle!;
+      expect(settle).toMatchObject({ done: true, total: 400 });
+      expect(settle.fed).toBeGreaterThan(0);
+      expect(t.status().drops).toEqual([expect.objectContaining({ cause: 'worker-failed' })]);
+    });
+  });
+
   it('the pooled settle on factors sends plain requests: none waits for final inputs or is held, no cues', () => {
     const t = settleOnFactors();
     answerAll(t);
@@ -583,12 +659,12 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
   });
 
   it('the settle on the file waits for final inputs and is relayed on worker 0 (held, then cued)', () => {
-    const t = setup({ pool: 2, init: { factorFile: true } });
+    const t = setup({ pool: 2, init: { factorFile: true, params: frameParams() } });
     t.live(50);
     t.r.handle({ type: 'end', session: 1 });
     const sent = t.toLb[0].length;
     t.r.factors({ type: 'factors', session: 1, ready: false, reason: 'behind' });
-    answerAll(t as ReturnType<typeof settleOnFactors>);
+    answerAll(t);
     const msgs = t.toLb[0].slice(sent);
     const reqs = msgs.filter((m): m is Req => m.type === 'request');
     expect(reqs.length).toBe(Math.ceil(400 / SETTLE.batch));
@@ -601,11 +677,11 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
   });
 
   it('the settle on the file stays on worker 0 alone', () => {
-    const t = setup({ pool: 2, init: { factorFile: true } });
+    const t = setup({ pool: 2, init: { factorFile: true, params: frameParams() } });
     t.live(50);
     t.r.handle({ type: 'end', session: 1 });
     t.r.factors({ type: 'factors', session: 1, ready: false, reason: 'behind' });
-    answerAll(t as ReturnType<typeof settleOnFactors>);
+    answerAll(t);
     expect(t.toLb[1].some((m) => m.type === 'request' || m.type === 'factors')).toBe(false);
     expect(t.status().lookback!.settle).toMatchObject({ source: 'file', done: true, workers: 1 });
   });

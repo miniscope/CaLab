@@ -5,7 +5,8 @@
 //! which differs from the [`CalaParams`] default in three places: the
 //! cluster replay and the merge guard are off, and so is look-back. The
 //! ring and the margin of the slow loop are absolute pixel sizes there,
-//! whatever the cell diameter. [`engine_params`] gives that configuration.
+//! whatever the cell diameter and the optics. [`engine_params`] gives that
+//! configuration.
 
 use super::{CalaParams, ClusterUpdate};
 
@@ -26,18 +27,19 @@ pub fn engine_params() -> CalaParams {
 
 /// Set the cell diameter (px) and keep the slow loop's ring and margin at
 /// their pixel sizes ([`ENGINE_RING_PX`], [`ENGINE_MARGIN_PX`]), as
-/// `qc_eval`'s flags keep them. The ratios are chosen so that
-/// `ratio × d` gives the pixel size back exactly in f32.
-pub fn set_diameter_fixed_ring(p: &mut CalaParams, d: f64) {
+/// `qc_eval`'s flags keep them: the ring in µm at the params' pixel scale
+/// for frames `frame` px, which [`super::resolve::PixelScale::px`] turns
+/// back into the pixel sizes exactly.
+pub fn set_diameter_fixed_ring(p: &mut CalaParams, d: f64, frame: [u32; 2]) {
     p.scales.cell_diameter_px = Some(d);
-    p.discover.ring.inner_per_d = ENGINE_RING_PX[0] / d;
-    p.discover.ring.outer_per_d = ENGINE_RING_PX[1] / d;
+    let um = super::resolve::pixel_scale(p, frame).um_per_px;
+    p.discover.ring.inner_um = ENGINE_RING_PX[0] * um;
+    p.discover.ring.outer_um = ENGINE_RING_PX[1] * um;
     p.discover.margin_px = Some(ENGINE_MARGIN_PX);
 }
 
-/// A duration a flag counts in frames, as seconds: at
-/// `time.legacy_frame_fps`, or at the recording's `fps` when that is unset
-/// (the rate [`super::resolve::resolve`] converts it back at).
-pub fn legacy_seconds(p: &CalaParams, fps: f64, frames: f64) -> f64 {
-    frames / p.time.legacy_frame_fps.unwrap_or(fps)
+/// A duration a flag counts in frames at the recording's `fps`, as the
+/// seconds [`super::resolve::resolve`] converts back to those frames.
+pub fn frames_to_seconds(fps: f64, frames: f64) -> f64 {
+    frames / fps
 }

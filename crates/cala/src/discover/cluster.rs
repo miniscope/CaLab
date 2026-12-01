@@ -29,12 +29,12 @@
 
 use std::collections::HashMap;
 
-use super::fpstats::disk_pixels;
+use super::fpstats::{disk_pixels, SPLIT_BLOCK_FRAMES};
 use super::local::{Cell, Fit, Problem};
 use super::wire::{Reader, Writer};
 use super::{
-    column_on, paired_z, solve_dense, EditScope, Frames, JointAdmit, JointSign, JointUpdate,
-    ReplayStats, SlowLoop, Start,
+    column_on, paired_z, solve_dense, EditScope, Frames, JointSign, JointUpdate, ReplayStats,
+    SlowLoop, Start,
 };
 use crate::trace::{FrameTraces, Library};
 
@@ -291,14 +291,10 @@ pub(crate) struct ClusterStore {
     proj: Proj,
     /// Frames pushed.
     pub k: u64,
-    /// The store's own last joint estimate, whitened (pixel-major `n x K`),
-    /// carried to the next replay's trace step (`joint_carry`).
-    est: Option<Vec<f64>>,
-    /// Set by [`ClusterStore::replay`] once it has refreshed the basis, and
-    /// when it has set `est`; read by a visit job to tell the owner what its
-    /// copy of the store changed ([`ClusterOut`]). Not part of the store.
+    /// Set by [`ClusterStore::replay`] once it has refreshed the basis;
+    /// read by a visit job to tell the owner what its copy of the store
+    /// changed ([`ClusterOut`]). Not part of the store.
     visited: bool,
-    est_dirty: bool,
     /// On a runner: the visited tile owns this cluster (a visit may change
     /// its flag and store), so the result reports it.
     touched: bool,
@@ -394,7 +390,7 @@ fn owner_cover(
 }
 
 /// What a replay gives each member, on the cluster's pixels: the estimate
-/// (unwhitened filtered footprint, as `FpStats::estimate`), its split
+/// (unwhitened filtered footprint, as `Plain::estimate`), its split
 /// halves, and their standard errors per unit pixel noise (joint
 /// coefficients: the sandwich `M⁻¹ Q M⁻¹` of the weighted fit).
 #[derive(Debug, Clone)]
@@ -450,9 +446,7 @@ impl ClusterStore {
             pend: Pending::new(n, kk),
             proj: Proj::default(),
             k: 0,
-            est: None,
             visited: false,
-            est_dirty: false,
             touched: true,
         };
         // The first basis is the members' current whitened columns (the
@@ -741,9 +735,107 @@ impl ClusterStore {
             })
             .collect();
         self.hist
-            .append(&v, self.k, (self.k / 256).is_multiple_of(2));
+            .append(&v, self.k, (self.k / SPLIT_BLOCK_FRAMES).is_multiple_of(2));
         self.k += 1;
         true
+    }
+
+    /// The basis applied to the residual, `uis` (`rank x pix.len()`, row
+    /// `j` = `u_j / σ` per pixel), refreshed if stale: the weights of the
+    /// per-frame projection [`ClusterStore::push_window`] takes.
+    pub fn residual_weights(&mut self) -> &[f32] {
+        self.ensure_runs();
+        if !self.proj.ok {
+            self.refresh_proj();
+        }
+        &self.proj.uis
+    }
+
+    /// The pushes of one window at once: the same statistics, to rounding,
+    /// as one [`ClusterStore::push_mean`] per frame of weight `w[t] > 0`.
+    /// Per member `k`: `c[k]` its trace over the window and `lv[k]` its ring
+    /// level (`None` without a ring background). `srx` and `cyx[k]` are the
+    /// window's `Σ w d` and `Σ w c_k d` on `pix`, `dots[t · rank + j]` frame
+    /// `t`'s `Σ uis_j d` (weights from [`ClusterStore::residual_weights`]).
+    /// The caller has checked that every weighted frame's traces, owning
+    /// levels and samples on the store are finite.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_window(
+        &mut self,
+        w: &[f32],
+        c: &[&[f32]],
+        lv: Option<&[&[f32]]>,
+        srx: &[f64],
+        cyx: &[&[f64]],
+        dots: &[f64],
+    ) {
+        let (n, kk, rank) = (self.pix.len(), self.ids.len(), self.rank);
+        self.ensure_runs();
+        if !self.proj.ok {
+            self.refresh_proj();
+        }
+        let owned = self.owned;
+        let owns = |l: usize| owned & (1 << l) != 0;
+        let mut any = false;
+        for (t, &wt) in w.iter().enumerate() {
+            if wt == 0.0 {
+                continue;
+            }
+            any = true;
+            let w = f64::from(wt);
+            let p = &mut self.pend;
+            for k in 0..kk {
+                let ck = f64::from(c[k][t]);
+                self.sc[k] += w * ck;
+                p.sc[k] += w * ck;
+                for l in 0..kk {
+                    let x = w * ck * f64::from(c[l][t]);
+                    self.scc[k * kk + l] += x;
+                    p.scc[k * kk + l] += x;
+                }
+            }
+            if let Some(lv) = lv {
+                for l in (0..kk).filter(|&l| owns(l)) {
+                    let x = f64::from(lv[l][t]);
+                    p.lv[l] += w * x;
+                    for k in 0..kk {
+                        p.clv[k * kk + l] += w * f64::from(c[k][t]) * x;
+                    }
+                }
+            }
+            self.sw += w;
+            let pj = &self.proj;
+            let v: Vec<f32> = (0..rank)
+                .map(|j| {
+                    let mut x = dots[t * rank + j];
+                    if let Some(lv) = lv {
+                        for l in (0..kk).filter(|&l| owns(l)) {
+                            x -= f64::from(lv[l][t]) * pj.own[j * kk + l];
+                        }
+                    }
+                    for k in 0..kk {
+                        x += f64::from(c[k][t]) * pj.col[j * kk + k];
+                    }
+                    x as f32
+                })
+                .collect();
+            self.hist
+                .append(&v, self.k, (self.k / SPLIT_BLOCK_FRAMES).is_multiple_of(2));
+            self.k += 1;
+        }
+        if !any {
+            return;
+        }
+        let p = &mut self.pend;
+        p.any = true;
+        for (a, &x) in p.srx.iter_mut().zip(srx) {
+            *a = (f64::from(*a) + x) as f32;
+        }
+        for k in 0..kk {
+            for (a, &x) in p.cyx[k * n..(k + 1) * n].iter_mut().zip(cyx[k]) {
+                *a = (f64::from(*a) + x) as f32;
+            }
+        }
     }
 
     /// Add one fitting frame: `r` the whitened cluster residual on `pix`
@@ -778,7 +870,7 @@ impl ClusterStore {
             .map(|j| dot_lanes(&self.ut[j * n..(j + 1) * n], r))
             .collect();
         self.hist
-            .append(&v, self.k, (self.k / 256).is_multiple_of(2));
+            .append(&v, self.k, (self.k / SPLIT_BLOCK_FRAMES).is_multiple_of(2));
         self.k += 1;
     }
 
@@ -985,15 +1077,6 @@ impl ClusterStore {
                 }
             }
         }
-        let est = self.est.take().map(|e| {
-            let mut out = a1.clone();
-            for i in 0..n1 {
-                if let Ok(i0) = self.pix.binary_search(&pix[i]) {
-                    out[i * kk..(i + 1) * kk].copy_from_slice(&e[i0 * kk..(i0 + 1) * kk]);
-                }
-            }
-            out
-        });
         let (owner, cover) = owner_cover(&pix, &disks, &cols, width);
         self.disks = disks;
         self.pix = pix;
@@ -1006,7 +1089,6 @@ impl ClusterStore {
         self.cy = cy;
         self.sr = sr;
         self.pend = Pending::new(n1, kk);
-        self.est = est;
         // The basis on the new pixels, and every stored frame in it:
         // v' = U'ᵀ Rc v.
         let (u1, r1) = self.cy_basis();
@@ -1030,22 +1112,10 @@ impl ClusterStore {
     /// (each pixel over the members whose disk covers it). `gamma` is the
     /// per-frame forgetting factor. `None` when too few frames are stored
     /// or a trace has no variance.
-    /// With `sign_rule`, a member's coefficient is kept ≥ 0 at the pixels
-    /// where its current filtered column is positive (its own light; the
-    /// high-pass moat, negative in filtered space, stays free).
-    /// `iters` alternations are run on the store (the design: 1).
-    /// With `carry`, the traces are re-solved with the store's own last
-    /// estimate (when it has one) instead of the published columns, and
-    /// this replay's estimate is kept for the next one.
+    /// With [`JointSign::All`], every member's coefficient is kept ≥ 0 on
+    /// its whole disk.
     /// `l1` is the trace step's L1 weight (see `SlowLoopConfig::joint_l1`).
-    pub fn replay(
-        &mut self,
-        gamma: f64,
-        sign_rule: JointSign,
-        iters: usize,
-        carry: bool,
-        l1: f64,
-    ) -> Option<Replay> {
+    pub fn replay(&mut self, gamma: f64, sign_rule: JointSign, l1: f64) -> Option<Replay> {
         let (n, kk) = (self.pix.len(), self.ids.len());
         if self.hist.stored() < 4 * (kk + 1) || self.sw <= 0.0 {
             return None;
@@ -1072,10 +1142,7 @@ impl ClusterStore {
             s += 1;
         });
         // Trace step on every stored frame, with the current columns.
-        let start = match (&self.est, carry) {
-            (Some(e), true) => e.clone(),
-            _ => self.white_cols(),
-        };
+        let start = self.white_cols();
         // The L1 trace step, unless it silences a member in either half of
         // the stored frames (a dim member whose events all fall below the
         // threshold leaves its footprint fit singular): then the plain one.
@@ -1092,7 +1159,7 @@ impl ClusterStore {
             }
             Some(cs)
         };
-        let mut cs = traces(&start)?;
+        let cs = traces(&start)?;
         // Footprint step per subset of frames: all, half A, half B.
         let fit = |cs: &[f64], sel: &dyn Fn(usize) -> bool| -> Option<(Vec<Vec<f32>>, Vec<f64>)> {
             let (mut sw, mut sc, mut sv) = (0.0f64, vec![0.0f64; kk], vec![0.0f64; r]);
@@ -1174,20 +1241,14 @@ impl ClusterStore {
                 let mut x: Vec<f64> = (0..ns)
                     .map(|a_| (0..ns).map(|b_| inv[a_ * ns + b_] * rhs[b_]).sum())
                     .collect();
-                if sign_rule != JointSign::Off {
-                    let lo: Vec<bool> = idx
-                        .iter()
-                        .map(|&p| sign_rule == JointSign::All || self.cols[p * n + i] > 0.0)
-                        .collect();
-                    if x.iter().zip(&lo).any(|(&v, &l)| l && v < 0.0) {
-                        let mut sub = vec![0.0f64; ns * ns];
-                        for (a_, &p) in idx.iter().enumerate() {
-                            for (b_, &q_) in idx.iter().enumerate() {
-                                sub[a_ * ns + b_] = mr[p * kk + q_];
-                            }
+                if sign_rule == JointSign::All && x.iter().any(|&v| v < 0.0) {
+                    let mut sub = vec![0.0f64; ns * ns];
+                    for (a_, &p) in idx.iter().enumerate() {
+                        for (b_, &q_) in idx.iter().enumerate() {
+                            sub[a_ * ns + b_] = mr[p * kk + q_];
                         }
-                        bounded_ls(&sub, &rhs[..ns], &lo, ns, &mut x);
                     }
+                    bounded_ls(&sub, &rhs[..ns], &vec![true; ns], ns, &mut x);
                 }
                 for (a_, &p) in idx.iter().enumerate() {
                     h[p][i] = (x[a_] / is) as f32;
@@ -1195,32 +1256,9 @@ impl ClusterStore {
             }
             Some((h, se))
         };
-        // Further alternations inside the store (diagnostic; 1 = the
-        // design's one alternation per visit): the joint estimate becomes
-        // the columns the traces are re-solved with.
-        for _ in 1..iters.max(1) {
-            let (h, _) = fit(&cs, &|_| true)?;
-            let mut a = vec![0.0f64; n * kk];
-            for k in 0..kk {
-                for i in 0..n {
-                    a[i * kk + k] = f64::from(h[k][i]) * f64::from(self.is[i]);
-                }
-            }
-            cs = traces(&a)?;
-        }
         let (h, se) = fit(&cs, &|_| true)?;
         let (ha, sa) = fit(&cs, &|s| hs[s])?;
         let (hb, sb) = fit(&cs, &|s| !hs[s])?;
-        if carry {
-            let mut e = vec![0.0f64; n * kk];
-            for k in 0..kk {
-                for i in 0..n {
-                    e[i * kk + k] = f64::from(h[k][i]) * f64::from(self.is[i]);
-                }
-            }
-            self.est = Some(e);
-            self.est_dirty = true;
-        }
         Some(Replay {
             h,
             ha,
@@ -1302,7 +1340,7 @@ impl SlowLoop {
 
     /// Clusters of the library's cells (greedy, `cluster_rho_min`,
     /// `cluster_max`). A store whose member set is unchanged is kept.
-    fn build_clusters(&mut self, lib: &Library) {
+    pub(super) fn build_clusters(&mut self, lib: &Library) {
         let edges = overlap_edges(lib);
         let (groups, _) = greedy_clusters(
             lib.len(),
@@ -1341,6 +1379,60 @@ impl SlowLoop {
         self.cluster_ids.sort_unstable();
     }
 
+    /// Cluster `ci` ready for a push under `lib`: the slots of its members
+    /// (`None` when one is not in the library), the store moved to the
+    /// members' current statistics disks (or started over when that is
+    /// degenerate), and the members' columns set for the library's version.
+    pub(super) fn prep_cluster(&mut self, ci: usize, lib: &Library) -> Option<Vec<usize>> {
+        let version = lib.version();
+        let slots: Option<Vec<usize>> = self.clusters[ci]
+            .ids
+            .iter()
+            .map(|&id| lib.slot(id))
+            .collect();
+        let slots = slots?;
+        // A member's statistics disk outside the cluster's pixels:
+        // start the store over on the current disks.
+        let covered = self.clusters[ci].ids.iter().enumerate().all(|(k, id)| {
+            self.fpstats
+                .get(id)
+                .is_some_and(|st| self.clusters[ci].covers(k, st.center, st.radius))
+        });
+        if !covered {
+            // Move the store to the members' current disks, keeping
+            // its history; start over only when that is degenerate.
+            let ids = self.clusters[ci].ids.clone();
+            if let Some((disks, pix, is, cols)) = self.store_geometry(lib, &ids) {
+                let w = self.dims.width;
+                if self.clusters[ci].move_to(disks, pix, is, w, version, cols) {
+                    self.replay_stats.moves += 1;
+                } else if let Some(s) = self.new_store(lib, ids) {
+                    self.clusters[ci] = s;
+                    self.cluster_ok[ci] = false;
+                    self.replay_stats.restarts += 1;
+                }
+            }
+        }
+        let st = &mut self.clusters[ci];
+        if st.version != version {
+            let mut cols = Vec::with_capacity(st.cols.len());
+            for &s in &slots {
+                cols.extend(column_on(lib, s, &st.pix));
+            }
+            // Only a member whose column changed folds (another cell's
+            // change, or a look-back frame's library, folds nothing).
+            let n = st.pix.len();
+            for k in 0..slots.len() {
+                let new = &cols[k * n..(k + 1) * n];
+                if new != &st.cols[k * n..(k + 1) * n] {
+                    st.set_col(k, new);
+                }
+            }
+            st.version = version;
+        }
+        Some(slots)
+    }
+
     /// The clusters' part of a fitting frame (after the per-cell
     /// statistics, whose disks it reads): each cluster's whitened residual
     /// `y − model − ring level + Σ_members a_k c_k` on its pixels is
@@ -1361,7 +1453,6 @@ impl SlowLoop {
         if sorted != self.cluster_ids {
             self.build_clusters(lib);
         }
-        let version = lib.version();
         let mut work = 0u64;
         let mut cbuf = std::mem::take(&mut self.cbuf);
         for ci in 0..self.clusters.len() {
@@ -1370,53 +1461,10 @@ impl SlowLoop {
                     continue;
                 }
             }
-            let slots: Option<Vec<usize>> = self.clusters[ci]
-                .ids
-                .iter()
-                .map(|&id| lib.slot(id))
-                .collect();
-            let Some(slots) = slots else {
+            let Some(slots) = self.prep_cluster(ci, lib) else {
                 continue;
             };
-            // A member's statistics disk outside the cluster's pixels:
-            // start the store over on the current disks.
-            let covered = self.clusters[ci].ids.iter().enumerate().all(|(k, id)| {
-                self.fpstats
-                    .get(id)
-                    .is_some_and(|st| self.clusters[ci].covers(k, st.center, st.radius))
-            });
-            if !covered {
-                // Move the store to the members' current disks, keeping
-                // its history; start over only when that is degenerate.
-                let ids = self.clusters[ci].ids.clone();
-                if let Some((disks, pix, is, cols)) = self.store_geometry(lib, &ids) {
-                    let w = self.dims.width;
-                    if self.clusters[ci].move_to(disks, pix, is, w, version, cols) {
-                        self.replay_stats.moves += 1;
-                    } else if let Some(s) = self.new_store(lib, ids) {
-                        self.clusters[ci] = s;
-                        self.cluster_ok[ci] = false;
-                        self.replay_stats.restarts += 1;
-                    }
-                }
-            }
             let st = &mut self.clusters[ci];
-            if st.version != version {
-                let mut cols = Vec::with_capacity(st.cols.len());
-                for &s in &slots {
-                    cols.extend(column_on(lib, s, &st.pix));
-                }
-                // Only a member whose column changed folds (another cell's
-                // change, or a look-back frame's library, folds nothing).
-                let n = st.pix.len();
-                for k in 0..slots.len() {
-                    let new = &cols[k * n..(k + 1) * n];
-                    if new != &st.cols[k * n..(k + 1) * n] {
-                        st.set_col(k, new);
-                    }
-                }
-                st.version = version;
-            }
             let c: Vec<f32> = slots.iter().map(|&s| traces.traces[s]).collect();
             let lv: Option<Vec<f32>> =
                 ring.then(|| slots.iter().map(|&s| traces.background[s]).collect());
@@ -1518,8 +1566,6 @@ impl SlowLoop {
             let rep = st.replay(
                 gamma,
                 self.cfg.joint_sign_rule,
-                self.cfg.joint_iters,
-                self.cfg.joint_carry,
                 f64::from(self.cfg.joint_l1),
             );
             #[cfg(feature = "diagnostics")]
@@ -1568,20 +1614,20 @@ impl SlowLoop {
                     break 'cluster;
                 }
                 self.cluster_ok[ci] = true;
-                match self.cfg.joint_admit {
-                    JointAdmit::Cluster => {
-                        let excess: f64 = props
-                            .iter()
-                            .map(|(k, pix, h, ha, hb)| self.half_excess(&cells[*k], pix, h, ha, hb))
-                            .sum();
-                        if !(excess > 0.0) {
-                            props.clear();
-                        }
-                    }
-                    JointAdmit::Member => props.retain(|(k, pix, h, _, _)| {
-                        let v = rep.sa[*k] * rep.sa[*k] + rep.sb[*k] * rep.sb[*k];
-                        self.noise_excess(&cells[*k], pix, h, v) > 0.0
-                    }),
+                // Every significant member is proposed when the members'
+                // summed split-half excess is positive. The halves share the
+                // store's one basis, so they understate the noise (toy:
+                // `replay_halves_understate_the_noise_at_the_truth`); a
+                // per-member rule heals bites less, because a bitten member
+                // heals by small accepted steps, each below its own noise
+                // (`tools/cala-eval/results/2026-11-18-replay-stage2.md`).
+                // The held-out gate decides.
+                let excess: f64 = props
+                    .iter()
+                    .map(|(k, pix, h, ha, hb)| self.half_excess(&cells[*k], pix, h, ha, hb))
+                    .sum();
+                if !(excess > 0.0) {
+                    props.clear();
                 }
                 if props.is_empty() {
                     self.replay_stats.converged += 1;
@@ -2160,11 +2206,10 @@ pub(crate) fn nnls(g: &[f64], b: &[f64], k: usize, x: &mut [f64]) {
 // which cells the per-cell refinement skips). The runner installs them, runs
 // the unchanged visit (`refine_clusters`: replay, proposal, gate; the gate
 // needs the tile's held-out frames, which the job holds anyway) and returns,
-// per owned cluster, a [`ClusterOut`]: the `ok` flag, whether the replay
-// refreshed the basis, and its carried estimate. The owner re-does the cheap
-// basis refresh on its own, current store (it gives the same store as the
-// replay's own when no frame arrived in between, and the right one when
-// some did) and takes the estimate. The proposals themselves travel as
+// per owned cluster, a [`ClusterOut`]: the `ok` flag and whether the replay
+// refreshed the basis. The owner re-does the cheap basis refresh on its own,
+// current store (it gives the same store as the replay's own when no frame
+// arrived in between, and the right one when some did). The proposals themselves travel as
 // ordinary ops of the visit result, applied by the owner in order, so the
 // owner's gate-and-commit is the existing `apply_job`.
 // ---------------------------------------------------------------------------
@@ -2189,9 +2234,6 @@ pub(crate) struct ClusterOut {
     pub ok: bool,
     /// The replay refreshed the basis of the store.
     pub refreshed: bool,
-    /// The store's carried estimate after the replay (`joint_carry`), with
-    /// the pixel set it is on.
-    pub est: Option<(Vec<f64>, (usize, u32, u32))>,
 }
 
 impl ReplayStats {
@@ -2300,20 +2342,9 @@ impl ClusterStore {
             pend: Pending::new(0, kk),
             proj: Proj::default(),
             k: 0,
-            est: None,
             visited: false,
-            est_dirty: false,
             touched: owned,
         }
-    }
-
-    /// Identifies the pixel set (the carried estimate is only valid on it).
-    pub fn pix_key(&self) -> (usize, u32, u32) {
-        (
-            self.pix.len(),
-            self.pix.first().copied().unwrap_or(0),
-            self.pix.last().copied().unwrap_or(0),
-        )
     }
 
     /// What a visit's replay changed in its copy of this store.
@@ -2322,10 +2353,6 @@ impl ClusterStore {
             ids: self.ids.clone(),
             ok,
             refreshed: self.visited,
-            est: self
-                .est_dirty
-                .then(|| self.est.clone().map(|e| (e, self.pix_key())))
-                .flatten(),
         }
     }
 
@@ -2362,8 +2389,6 @@ impl ClusterStore {
             + 24
             + h.len * (4 * h.width + 9)
             + 8
-            + 1
-            + self.est.as_ref().map_or(0, |e| 8 + 8 * e.len())
     }
 
     pub fn encode(&self, w: &mut Writer) {
@@ -2393,10 +2418,6 @@ impl ClusterStore {
         w.f64s(&self.u);
         self.hist.write(w);
         w.u64(self.k);
-        w.bool(self.est.is_some());
-        if let Some(e) = &self.est {
-            w.f64s(e);
-        }
     }
 
     pub fn decode(r: &mut Reader) -> Option<ClusterStore> {
@@ -2429,7 +2450,6 @@ impl ClusterStore {
         let u = r.f64s()?;
         let hist = RingHistory::read(r)?;
         let k = r.u64()?;
-        let est = if r.bool()? { Some(r.f64s()?) } else { None };
         let ok = n > 0
             && nd == kk
             && is.len() == n
@@ -2442,8 +2462,7 @@ impl ClusterStore {
             && scc.len() == kk * kk
             && rank <= kk
             && u.len() == rank * n
-            && hist.width == kk
-            && est.as_ref().is_none_or(|e| e.len() == n * kk);
+            && hist.width == kk;
         if !ok {
             return None;
         }
@@ -2470,9 +2489,7 @@ impl ClusterStore {
             pend: Pending::new(n, kk),
             proj: Proj::default(),
             k,
-            est,
             visited: false,
-            est_dirty: false,
             touched: true,
         };
         s.set_basis(u, rank);
@@ -2518,30 +2535,13 @@ impl ClusterOut {
         w.u64s(&self.ids);
         w.bool(self.ok);
         w.bool(self.refreshed);
-        w.bool(self.est.is_some());
-        if let Some((e, (n, a, b))) = &self.est {
-            w.f64s(e);
-            w.usize(*n);
-            w.u32(*a);
-            w.u32(*b);
-        }
     }
 
     pub fn decode(r: &mut Reader) -> Option<ClusterOut> {
         let ids = r.u64s()?;
         let ok = r.bool()?;
         let refreshed = r.bool()?;
-        let est = if r.bool()? {
-            Some((r.f64s()?, (r.usize()?, r.u32()?, r.u32()?)))
-        } else {
-            None
-        };
-        Some(ClusterOut {
-            ids,
-            ok,
-            refreshed,
-            est,
-        })
+        Some(ClusterOut { ids, ok, refreshed })
     }
 }
 
@@ -2556,9 +2556,11 @@ impl SlowLoop {
         }
         let core = self.tiles[ti].core;
         // The visit replays a cluster only when every member is within the
-        // tile's rectangle; ship the store when they are within 2 px of it
-        // (a centre may move that far before the visit gets to the cluster).
-        let reach = super::shard::grow(self.tiles[ti].rect, 2, self.dims);
+        // tile's rectangle; ship the store when they are within the cluster
+        // reach of it (a centre may move that far before the visit gets to
+        // the cluster).
+        let reach_px = super::scales::cluster_reach_px(self.cfg.cell_diameter_px);
+        let reach = super::shard::grow(self.tiles[ti].rect, reach_px, self.dims);
         let mut seen: Vec<usize> = Vec::new();
         for id in cell_ids {
             if let Some(&ci) = self.cluster_of.get(id) {
@@ -2656,11 +2658,6 @@ impl SlowLoop {
             if o.refreshed {
                 st.refresh_basis();
             }
-            if let Some((e, key)) = o.est {
-                if key == st.pix_key() {
-                    st.est = Some(e);
-                }
-            }
         }
     }
 }
@@ -2742,12 +2739,8 @@ mod tests {
             assert_eq!(encoded(&back), bytes, "{frames} frames, ring {cap}");
             assert_eq!(st.wire_bytes(), bytes.len());
             let mut orig = st.clone();
-            let a = orig
-                .replay(0.99, JointSign::All, 1, true, 0.0)
-                .expect("replay");
-            let b = back
-                .replay(0.99, JointSign::All, 1, true, 0.0)
-                .expect("replay");
+            let a = orig.replay(0.99, JointSign::All, 0.0).expect("replay");
+            let b = back.replay(0.99, JointSign::All, 0.0).expect("replay");
             assert_eq!(a.h, b.h);
             assert_eq!(a.ha, b.ha);
             assert_eq!(a.hb, b.hb);
@@ -2773,28 +2766,21 @@ mod tests {
     #[test]
     fn a_replay_on_a_copy_and_its_out_equal_the_replay_in_place() {
         let mut inplace = toy_store(400, 450);
-        let rep = inplace
-            .replay(0.99, JointSign::All, 1, true, 0.0)
-            .expect("replay");
+        let rep = inplace.replay(0.99, JointSign::All, 0.0).expect("replay");
         let owner0 = toy_store(400, 450);
         let mut owner = owner0.clone();
         // The worker's copy, through the wire.
         let mut copy = ClusterStore::decode(&mut Reader::new(&encoded(&owner0))).expect("decode");
-        let rep2 = copy
-            .replay(0.99, JointSign::All, 1, true, 0.0)
-            .expect("replay");
+        let rep2 = copy.replay(0.99, JointSign::All, 0.0).expect("replay");
         assert_eq!(rep.h, rep2.h);
         let out = copy.out(true);
-        assert!(out.refreshed && out.est.is_some());
+        assert!(out.refreshed);
         // The result's own encoding is lossless.
         let mut w = Writer::default();
         out.encode(&mut w);
-        let out = ClusterOut::decode(&mut Reader::new(&w.buf)).expect("out");
+        assert_eq!(ClusterOut::decode(&mut Reader::new(&w.buf)), Some(out));
         // Apply as the owner does.
         owner.refresh_basis();
-        let (e, key) = out.est.clone().unwrap();
-        assert_eq!(key, owner.pix_key());
-        owner.est = Some(e);
         assert_eq!(encoded(&owner), encoded(&inplace));
         // Stubs and flag-only outs stay empty-handed.
         assert!(!ClusterStore::stub(vec![1, 2], false).out(true).refreshed);
@@ -2895,9 +2881,7 @@ mod tests {
             wgt /= gamma;
             st.push(&y, &[x[0] as f32, x[1] as f32], wgt);
             if t % 200 == 199 && t > 512 {
-                let rep = st
-                    .replay(gamma, JointSign::Off, 1, false, 0.0)
-                    .expect("replay");
+                let rep = st.replay(gamma, JointSign::Off, 0.0).expect("replay");
                 let norm = |h: &[f32]| {
                     let m = h.iter().cloned().fold(0.0f32, f32::max).max(1e-12);
                     h.iter().map(|v| v.max(0.0) / m).collect::<Vec<f32>>()
@@ -3009,9 +2993,7 @@ mod tests {
             wgt /= gamma;
             st.push(&y, &[x[0] as f32, x[1] as f32], wgt);
             if t % 200 == 199 && t > 512 {
-                let rep = st
-                    .replay(gamma, JointSign::All, 1, false, l1)
-                    .expect("replay");
+                let rep = st.replay(gamma, JointSign::All, l1).expect("replay");
                 cur_j = norm(&rep.h[0]);
                 cur_i = norm(&rep.h[1]);
                 st.cols = cols(&cur_j, &cur_i);
@@ -3182,40 +3164,29 @@ mod tests {
         pix.iter().map(|&p| a[p as usize]).collect()
     }
 
-    /// Started at the truth, the per-member rule (split-half noise from the
-    /// joint fit's standard errors) proposes neither member; the replay's
-    /// own halves, which share one basis, understate the noise.
+    /// Started at the truth, the replay's own halves, which share one
+    /// basis estimated from all stored frames, understate the estimate's
+    /// noise: their split-half excess proposes a member at the truth.
     #[test]
-    fn a_member_at_the_truth_is_not_proposed() {
-        let (n, mut members_rule, mut cluster_rule) = (24 * 40, 0, 0);
+    fn replay_halves_understate_the_noise_at_the_truth() {
+        let (n, mut proposed) = (24 * 40, 0);
         for seed in [11u64, 12, 13, 14, 15] {
             let pix: Vec<u32> = (0..n as u32).collect();
             let (aj, ai, _) = truth();
             let cols = [on(&aj, &pix), on(&ai, &pix)].concat();
             let (mut st, aj, ai, _) = fed_store(pix.clone(), cols, 3000, seed);
-            let gamma = 1.0;
-            let rep = st
-                .replay(gamma, JointSign::All, 1, false, 0.0)
-                .expect("replay");
+            let rep = st.replay(1.0, JointSign::All, 0.0).expect("replay");
             let is = vec![1.0f64; n];
             for (k, a) in [(0usize, &aj), (1, &ai)] {
                 let cur: Vec<f64> = a.iter().map(|&v| f64::from(v)).collect();
-                let v = rep.sa[k] * rep.sa[k] + rep.sb[k] * rep.sb[k];
-                if split_excess(&rep.h[k], &cur, &is, None, v) > 0.0 {
-                    members_rule += 1;
-                }
-                if split_excess(&rep.h[k], &cur, &is, Some((&rep.ha[k], &rep.hb[k])), 0.0) > 0.0 {
-                    cluster_rule += 1;
+                if split_excess(&rep.h[k], &cur, &is, &rep.ha[k], &rep.hb[k]) > 0.0 {
+                    proposed += 1;
                 }
             }
         }
-        assert_eq!(
-            members_rule, 0,
-            "per-member rule proposed a member at the truth"
-        );
         assert!(
-            cluster_rule >= 5,
-            "replay halves proposed only {cluster_rule} of 10"
+            proposed >= 5,
+            "replay halves proposed only {proposed} of 10"
         );
     }
 
@@ -3235,9 +3206,7 @@ mod tests {
             .collect();
         let cols = [on(&aj, &old), on(&ai, &old)].concat();
         let (mut st, aj, ai, _) = fed_store(old.clone(), cols, 2500, 7);
-        let before = st
-            .replay(1.0, JointSign::Off, 1, false, 0.0)
-            .expect("replay");
+        let before = st.replay(1.0, JointSign::Off, 0.0).expect("replay");
         let stored = st.stored();
         // The new pixels: the right 34 columns (drops 6, adds 10).
         let new: Vec<u32> = full
@@ -3249,9 +3218,7 @@ mod tests {
         let disks = st.disks.clone();
         assert!(st.move_to(disks, new.clone(), vec![1.0; new.len()], w, 0, cols));
         assert_eq!(st.stored(), stored);
-        let after = st
-            .replay(1.0, JointSign::Off, 1, false, 0.0)
-            .expect("replay");
+        let after = st.replay(1.0, JointSign::Off, 0.0).expect("replay");
         for k in 0..2 {
             // Shared pixels: the estimate is unchanged.
             let (mut num, mut den) = (0.0f64, 0.0f64);
@@ -3538,9 +3505,9 @@ mod push_frame_tests {
             b.encode(&mut wr);
             let mut back = ClusterStore::decode(&mut Reader::new(&wr.buf)).expect("decode");
             let (mut a2, mut b2) = (a.clone(), b.clone());
-            let ra = a2.replay(0.99, JointSign::All, 1, true, 0.0).expect("a");
-            let rb = b2.replay(0.99, JointSign::All, 1, true, 0.0).expect("b");
-            let rc = back.replay(0.99, JointSign::All, 1, true, 0.0).expect("c");
+            let ra = a2.replay(0.99, JointSign::All, 0.0).expect("a");
+            let rb = b2.replay(0.99, JointSign::All, 0.0).expect("b");
+            let rc = back.replay(0.99, JointSign::All, 0.0).expect("c");
             for k in 0..3 {
                 assert!(rel(&ra.h[k], &rb.h[k]) < 1e-4, "h ring {ring} k {k}");
                 assert_eq!(rb.h[k], rc.h[k]);

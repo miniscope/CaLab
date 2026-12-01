@@ -20,8 +20,9 @@
 //! owner hands out a tile only when its zone overlaps no zone in flight, so
 //! two concurrent visits never read or edit the same cell, and every cell a
 //! visit creates lies inside its zone (adds and splits inside the patch,
-//! merges inside the union of two copied cells, refinements 2 px beyond a
-//! copied support; the zone has a 4 px guard). This is checkerboard
+//! merges inside the union of two copied cells, refinements
+//! `scales::REFINE_DISK_GROWTH_PX` beyond a copied support; the zone's guard,
+//! `scales::zone_guard_px`, exceeds that and the cluster reach). This is checkerboard
 //! scheduling decided at run time: neighbouring tiles never run together,
 //! tiles about three apart can. The owner's own edits while a visit is out
 //! are the trimming decisions of `prune`; a cell copied into a job in
@@ -52,6 +53,7 @@ use super::ledger::TestEvent;
 use super::ledger::{EditCounts, EditEvent, EditKind, Evidence};
 use super::local::{Cell, Rect};
 use super::reservoir::{SharedFrames, Tile};
+use super::scales::zone_guard_px;
 use super::wire::{Reader, Writer, MAGIC};
 use super::{EditScope, ReplayStats, SlowLoop, SlowStats};
 use crate::trace::{Library, TraceError};
@@ -118,6 +120,7 @@ pub struct VisitJob {
     /// Cells with an evidence record (the visit only needs to know which).
     ledger: Vec<u64>,
     lives: Vec<(u64, u32)>,
+    /// The cells' running statistics, in plain form.
     fpstats: Vec<(u64, FpStats)>,
     merge_rejected: Vec<(u64, u64, u64)>,
     forced: Vec<(u64, u64)>,
@@ -221,8 +224,16 @@ impl VisitJob {
             w.u64(id);
             w.u32(n);
         }
-        w.usize(self.fpstats.len());
-        for (id, s) in &self.fpstats {
+        // The job's statistics are plain (`build_job`); a mean-field one
+        // would need the owner's field and is left out (the visit then sees
+        // no statistics for that cell).
+        let plain: Vec<_> = self
+            .fpstats
+            .iter()
+            .filter_map(|(id, s)| Some((*id, s.as_plain()?)))
+            .collect();
+        w.usize(plain.len());
+        for (id, s) in &plain {
             w.u64(*id);
             w.fpstats(s);
         }
@@ -562,10 +573,6 @@ pub(super) fn grow(r: Rect, by: usize, dims: crate::preprocess::Dims) -> Rect {
     }
 }
 
-/// Extra pixels around a job's copied cells (refinement grows a support by
-/// 2 px; the rest is a guard).
-const ZONE_GUARD_PX: usize = 4;
-
 impl SlowLoop {
     /// Pixels around a tile's patch whose cells a job copies.
     fn reach_px(&self) -> usize {
@@ -573,7 +580,7 @@ impl SlowLoop {
     }
 
     /// The cells a visit of tile `ti` may read or edit, and its zone.
-    fn zone(&self, ti: usize) -> (Vec<usize>, Rect) {
+    pub(super) fn zone(&self, ti: usize) -> (Vec<usize>, Rect) {
         let wide = grow(self.tiles[ti].rect, self.reach_px(), self.dims);
         let mut zone = wide;
         let mut idx = Vec::new();
@@ -583,7 +590,10 @@ impl SlowLoop {
                 idx.push(i);
             }
         }
-        (idx, grow(zone, ZONE_GUARD_PX, self.dims))
+        (
+            idx,
+            grow(zone, zone_guard_px(self.cfg.cell_diameter_px), self.dims),
+        )
     }
 
     /// Visits handed out and not yet applied.
@@ -598,9 +608,10 @@ impl SlowLoop {
     }
 
     /// The tile `step` would visit next among those whose zone overlaps no
-    /// job in flight.
+    /// job in flight; in a sweep (`handout.rs`), among those it has not
+    /// reached.
     fn next_free_tile(&self) -> Option<usize> {
-        if self.inflight.is_empty() {
+        if self.inflight.is_empty() && self.sweep_from.is_none() {
             return self.next_tile();
         }
         let due = self.cfg.visit_after_slots;
@@ -608,7 +619,9 @@ impl SlowLoop {
             .tiles
             .iter()
             .enumerate()
-            .filter(|(i, t)| t.fresh >= due && !self.inflight.iter().any(|f| f.ti == *i))
+            .filter(|(i, t)| {
+                t.fresh >= due && self.in_sweep(*i) && !self.inflight.iter().any(|f| f.ti == *i)
+            })
             .map(|(i, t)| (i, t.fresh))
             .collect();
         // Most fresh first; ties to the lower index (as `next_tile`).
@@ -704,7 +717,7 @@ impl SlowLoop {
             .collect();
         let fpstats = ids
             .iter()
-            .filter_map(|id| self.stats_of(*id).map(|s| (*id, s.into_owned())))
+            .filter_map(|id| self.stats_of(*id).map(|s| (*id, s.into_stats())))
             .collect();
         // (Only a refining visit reads the clusters.)
         let clusters = if self.refines_on(self.tile_visits[ti]) {
@@ -924,6 +937,48 @@ impl SlowLoop {
         Ok(None)
     }
 
+    /// Run the job `bytes` on `runner` and apply its result, both through the
+    /// byte encoding, as the parallel protocol does. Returns the visit's work.
+    fn run_and_apply(&mut self, bytes: &[u8], runner: &mut VisitRunner) -> Result<u64, TraceError> {
+        let job = VisitJob::from_bytes(bytes)?;
+        let res = runner.run(job)?;
+        // The test log is not on the wire; this in-process round trip
+        // keeps it.
+        #[cfg(feature = "diagnostics")]
+        let tests = res.tests.clone();
+        #[allow(unused_mut)]
+        let mut res = VisitResult::from_bytes(&res.to_bytes())?;
+        #[cfg(feature = "diagnostics")]
+        {
+            res.tests = tests;
+        }
+        let w = res.work;
+        self.apply_job(res)?;
+        Ok(w)
+    }
+
+    /// Hand out, run on `runner` and apply up to `visits` working tile visits
+    /// one after another (idle due visits are made without a job and are not
+    /// counted, as in [`SlowLoop::take_job`]). Returns the number run: fewer
+    /// than `visits` when nothing more is due. Publishing is left to
+    /// [`SlowLoop::housekeep`]. Visits are counted, not paid for in work, so
+    /// the number made does not depend on what a visit costs.
+    pub fn visits_via(
+        &mut self,
+        visits: usize,
+        runner: &mut VisitRunner,
+    ) -> Result<usize, TraceError> {
+        let mut made = 0;
+        while made < visits {
+            let Some(bytes) = self.take_job_bytes() else {
+                break;
+            };
+            self.run_and_apply(&bytes, runner)?;
+            made += 1;
+        }
+        Ok(made)
+    }
+
     /// `step(budget)` with every visit run as a job by `runner` (through
     /// the byte encoding) and applied at once: the single-worker case of
     /// the parallel protocol, identical to `step`.
@@ -958,20 +1013,7 @@ impl SlowLoop {
             let job = self.make_job(ti, false);
             let bytes = job.encode(&self.tiles[ti], &self.shared);
             tap(&bytes);
-            let job = VisitJob::from_bytes(&bytes)?;
-            let res = runner.run(job)?;
-            // The test log is not on the wire; this in-process round trip
-            // keeps it.
-            #[cfg(feature = "diagnostics")]
-            let tests = res.tests.clone();
-            #[allow(unused_mut)]
-            let mut res = VisitResult::from_bytes(&res.to_bytes())?;
-            #[cfg(feature = "diagnostics")]
-            {
-                res.tests = tests;
-            }
-            let w = res.work;
-            self.apply_job(res)?;
+            let w = self.run_and_apply(&bytes, runner)?;
             self.credit -= w as i64;
         }
         if self.pending && self.frames >= self.last_commit + self.cfg.commit_interval_frames {
@@ -1083,10 +1125,10 @@ impl VisitRunner {
             .filter(|&w| s.tiles[ti].slot(w).proj.is_none())
             .collect();
         let out = s.visit_body(ti);
-        // The tile's background basis is a pure function of its rectangle
-        // (rebuilt by the next visit that needs it). Kept, every runner would
-        // end up holding the bases of all tiles (about 40 MB at 600 x 600)
-        // on top of the owning loop's copy.
+        // The tile's background basis is copied back from the runner's
+        // per-shape table by the next visit that needs it. Kept, every runner
+        // would end up holding the bases of all tiles (about 40 MB at
+        // 600 x 600) on top of the owning loop's copy.
         s.bgs[ti] = None;
         let ops = s.journal.take().unwrap_or_default();
         let (clusters, replay) = s.take_cluster_outs();

@@ -2,10 +2,10 @@
 
 #[cfg(feature = "diagnostics")]
 use super::diagnostics;
-use super::local::BgBasis;
+use super::scales::SAME_SPOT_RADIUS_PER_D;
 use super::shard::Op;
 use super::solve::Frames;
-use super::{reservoir, DeleteReason, DeletedCell, EditKind, SlowLoop};
+use super::{DeleteReason, DeletedCell, EditKind, SlowLoop};
 
 impl SlowLoop {
     /// Keep / delete decisions from the ledger (cheap; runs every step).
@@ -97,11 +97,9 @@ impl SlowLoop {
         let d = self.cfg.cell_diameter_px;
         if let Some(ti) = self.tile_of(cy, cx) {
             let t = &mut self.tiles[ti];
-            match t
-                .tombs
-                .iter_mut()
-                .find(|r| (r.0 - cy).powi(2) + (r.1 - cx).powi(2) <= (0.5 * d).powi(2))
-            {
+            match t.tombs.iter_mut().find(|r| {
+                (r.0 - cy).powi(2) + (r.1 - cx).powi(2) <= (SAME_SPOT_RADIUS_PER_D * d).powi(2)
+            }) {
                 Some(r) => {
                     *r = (cy, cx, now, r.3 + 1);
                 }
@@ -123,7 +121,7 @@ impl SlowLoop {
         self.tiles[ti]
             .tombs
             .iter()
-            .find(|r| (r.0 - y).powi(2) + (r.1 - x).powi(2) <= (0.5 * d).powi(2))
+            .find(|r| (r.0 - y).powi(2) + (r.1 - x).powi(2) <= (SAME_SPOT_RADIUS_PER_D * d).powi(2))
             .map(|r| (r.2, r.3))
     }
 
@@ -148,9 +146,7 @@ impl SlowLoop {
         if probes.is_empty() {
             return;
         }
-        if self.bgs[ti].is_none() {
-            self.bgs[ti] = Some(BgBasis::new(self.tiles[ti].rect));
-        }
+        self.ensure_basis(ti);
         let rect = self.tiles[ti].rect;
         let mut ids: Vec<u64> = probes
             .iter()
@@ -175,8 +171,7 @@ impl SlowLoop {
                 let bg = self.bgs[ti].as_ref().expect("basis");
                 for p in probes.iter().filter(|p| p.cells.contains(&id)) {
                     let mut v = Vec::new();
-                    p.slot.values(&mut v);
-                    ymiss.push(reservoir::take_missing(&mut v));
+                    ymiss.push(p.slot.values(&mut v));
                     proj.push(bg.project(&v));
                     ys.push(v);
                 }

@@ -28,6 +28,8 @@ import { createSignal } from 'solid-js';
 import type { CellStore } from './cell-store.ts';
 import type { PipelineClient } from './frame-client.ts';
 import type { PipelinePlan } from './pipeline-plan.ts';
+import type { MotionBackend } from './pipeline-types.ts';
+import { parsePageFlags } from './page-flags.ts';
 import { MAX_IN_FLIGHT, ThroughputMeter, type PipelineStore } from './pipeline-store.ts';
 import { createTraceFile, type TraceFile } from './trace-file.ts';
 import type { LibraryView } from '../workers/slow-types.ts';
@@ -102,7 +104,7 @@ export function createPass2Store(
   const [stageBusy, setStageBusy] = createSignal<number[]>([]);
   const [error, setError] = createSignal<string | null>(null);
   const [result, setResult] = createSignal<Pass2Result | null>(null);
-  const [motionBackend, setMotionBackend] = createSignal<string | null>(null);
+  const [motionBackend, setMotionBackend] = createSignal<MotionBackend | null>(null);
   /** Why a factor run waits (the compressor is not done), or null. */
   const [waiting, setWaiting] = createSignal<string | null>(null);
   /** A `?factors=file` run replays the file: why (the factors were not ready), or null. */
@@ -164,12 +166,7 @@ export function createPass2Store(
           if (c.signed && c.signed.length === c.traces.length) {
             ctx.signed.append(step.start, c.signed);
           } else {
-            // A solver without signed traces: the export keeps the clipped ones only.
-            console.warn('Extract: the solver returned no signed traces; exporting clipped only.');
-            const s = ctx.signed;
-            ctx.signed = null;
-            signedFile = null;
-            void s.dispose().catch(() => {});
+            throw new Error('Extract: the solver returned no signed traces.');
           }
         }
         ctx.done = step.start + step.count;
@@ -295,8 +292,7 @@ export function createPass2Store(
     try {
       // `?pass2=memory` keeps the matrix in memory (the no-OPFS path), for measurements.
       const forceMemory =
-        typeof location !== 'undefined' &&
-        new URLSearchParams(location.search).get('pass2') === 'memory';
+        typeof location !== 'undefined' && parsePageFlags(location.search).pass2Memory;
       // Room for both matrices is checked up front (the signed one is the same size).
       traces = await createTraceFile(frames, cellCount, {
         forceMemory,
@@ -384,6 +380,7 @@ export function createPass2Store(
     const library = cells.library()!;
     const bytes = cells.libraryBytes()!;
     const n = library.ids.length;
+    const projection = pipeline.discoverProjection();
     setTotal(info.frames);
     let traces: TraceFile;
     let signed: TraceFile | null;
@@ -409,15 +406,18 @@ export function createPass2Store(
         factorJob?.cancel();
         return;
       }
-      traces.append(start, tr);
-      if (signed && sg && sg.length === tr.length) signed.append(start, sg);
-      else if (signed) {
-        // A solver without signed traces: the export keeps the clipped ones only.
-        console.warn('Extract: the solver returned no signed traces; exporting clipped only.');
-        const s = signed;
-        signed = null;
-        signedFile = null;
-        void s.dispose().catch(() => {});
+      // Thrown here it would land in the compress store's message handler: end the job instead.
+      try {
+        traces.append(start, tr);
+        if (signed) {
+          if (!sg || sg.length !== tr.length)
+            throw new Error('Extract: the solver returned no signed traces.');
+          signed.append(start, sg);
+        }
+      } catch (err) {
+        failure = err instanceof Error ? err : new Error(errMsg(err));
+        factorJob?.cancel();
+        return;
       }
       setProcessed(start + count);
     });
@@ -426,6 +426,9 @@ export function createPass2Store(
       const ended = await job.done.catch((err: unknown) => {
         throw failure ?? err;
       });
+      if (failure) throw failure;
+      if (ended.frames !== info.frames)
+        throw new Error(`Extract ended after ${ended.frames} of ${info.frames} frames.`);
       await traces.finish();
       if (signed) await signed.finish();
       if (gen !== generation) return;
@@ -440,6 +443,8 @@ export function createPass2Store(
         seconds: (clock() - t0) / 1000,
         source: 'factors',
         factors: info,
+        // The factors hold no frames before the background floor: the images are Discover's.
+        ...(projection ? { projection } : {}),
         ...(ended.projected !== undefined && ended.rebuilt !== undefined
           ? {
               extractor: {

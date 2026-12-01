@@ -8,11 +8,11 @@ use super::math::{basin, local_max, norm_quantile, solve_dense};
 use super::SlowLoop;
 
 /// The split halves of a cell's running statistics on its disk pixels:
-/// `(pix, h_A, h_B, s_A, s_B)` ([`fpstats::FpStats::halves`]).
+/// `(pix, h_A, h_B, s_A, s_B)` ([`fpstats::Plain::halves`]).
 pub(super) type SplitHalves = (Vec<u32>, Vec<f32>, Vec<f32>, f64, f64);
 
-/// The measured support of one footprint construction (S2.1, basin
-/// rules), on the construction's canvas.
+/// The measured support of one footprint construction (basin
+/// rules, `tools/cala-eval/results/2026-11-12-support-rule.md`), on the construction's canvas.
 pub(crate) struct MeasuredSupport {
     /// The basin `S0` and the other significant light `X`.
     pub s0: Vec<bool>,
@@ -268,7 +268,7 @@ impl SlowLoop {
         (q, bm)
     }
 
-    /// The support rule of S2.1 on one construction's canvas: the light
+    /// The support rule on one construction's canvas: the light
     /// `q = K_psf * h` (measured light only; no `L a` add-back), its
     /// standard error `φ se σ_p sqrt(k² / K * m)` with the inflation `φ ≥ 1`
     /// measured from the split halves smoothed the same way, the
@@ -442,7 +442,7 @@ impl SlowLoop {
         cell
     }
 
-    /// The skirt (S2.1 section 4.2): per moat-grid block, the unfiltered
+    /// The skirt (`tools/cala-eval/results/2026-11-12-skirt-stability.md`): per moat-grid block, the unfiltered
     /// light `u_b` outside the support `S = {a > 0}` whose column matches
     /// the measured light there. The filtered light of the footprint
     /// `f = a + u` is `h = f − L f`, so on the disk's measured pixels

@@ -102,8 +102,8 @@ comments in line with this policy.
 
 - No new behaviour behind a flag or option without saying, in the PR, what decides it and how
   the flag gets removed (adopt and delete the old path, or drop the experiment).
-- Debug URL flags (`?debug&...`) are measurement knobs, not features: each is parsed and listed in
-  one place per app (cala: `apps/cala/CLAUDE.md`), recorded in the run record, and never removed
+- Debug URL flags (`?debug&...`) are measurement knobs, not features: each is parsed in
+  one place and listed in one table per app (cala: `page-flags.ts`; table in `apps/cala/docs/run-record.md`), recorded in the run record, and never removed
   while a measurement script or results note uses it.
 - Concluded experiments get deleted, code and flag together, in their own PR.
 
@@ -114,10 +114,10 @@ Search before adding a helper; extend the shared one rather than copying it. Sha
 - Math, types, formatting: `@calab/core` (`packages/core/src`, e.g. `format-utils.ts`).
 - Workers, pools, scheduling: `@calab/compute`. File parsing and export: `@calab/io`.
 - UI layout, tiles, charts, tokens: `@calab/ui` (`packages/ui/src`, `src/chart`, `src/styles/tokens.css`).
-- cala app helpers (some are being created by in-flight cleanup PRs; use them if present):
+- `errMsg(e)` in `@calab/core` for `e instanceof Error ? e.message : String(e)`.
+- cala app helpers:
   `lib/stats.ts` (median, quantile), `lib/idb.ts` (IndexedDB), `lib/fs-handles.ts` (file-system
-  handle types), `lib/page-flags.ts` (URL flags), an `errMsg(e)` helper for
-  `e instanceof Error ? e.message : String(e)`; Rust: `crates/cala/src/js_util.rs` (`js_err`).
+  handle types), `lib/page-flags.ts` (URL flags); Rust: `crates/cala/src/js_util.rs` (`js_err`).
 - If two copies of a helper differ (NaN handling, rounding, empty input), they are two contracts:
   do not merge them silently; name the contract in the doc comment.
 
