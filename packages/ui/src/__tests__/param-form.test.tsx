@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import { createSignal } from 'solid-js';
 import { getAt, setAt, type ParamSchema } from '@calab/core';
-import { ParamForm, formatParam } from '../ParamForm.tsx';
+import { ParamForm, formatParam, unitText } from '../ParamForm.tsx';
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -243,5 +243,15 @@ describe('ParamForm', () => {
     expect(formatParam({ ...f, kind: 'enum', choices: [{ value: 'a', label: 'A' }] }, 'a')).toBe(
       'A',
     );
+  });
+});
+
+describe('unitText', () => {
+  it('writes the behaviour units as shown beside a number', () => {
+    expect(unitText('cm')).toBe('cm');
+    expect(unitText('cm/s')).toBe('cm/s');
+    expect(unitText('cm/px')).toBe('cm/px');
+    expect(unitText('cm2')).toBe('cm²');
+    expect(unitText('deg')).toBe('°');
   });
 });

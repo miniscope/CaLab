@@ -16,6 +16,7 @@ export * from './apps.ts';
 export * from './dir.ts';
 export * from './run-sink.ts';
 export * from './project-io.ts';
+export * from './open-project.ts';
 export * from './config-file.ts';
 export * from './cell-match.ts';
 export * from './cohort.ts';

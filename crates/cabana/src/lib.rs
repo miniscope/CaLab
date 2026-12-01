@@ -11,6 +11,8 @@
 //! * [`params`]: the run parameters and their JSON Schema.
 //! * [`preprocess`]: behaviour onto the neural frame clock: alignment, gaps,
 //!   smoothing, speed, arena units, grid bins and masks.
+//! * [`qc`]: quality checks of the tracked position: lost samples, gaps, jumps,
+//!   speed outliers, dropped camera frames.
 //! * [`kernels`]: the arena grid, shifted binned sums, occupancy and rate
 //!   maps, smoothing, connected components, folds.
 //! * [`shuffle`]: the streaming shuffle engine of shift nulls.
@@ -30,6 +32,7 @@ pub mod nullplan;
 pub mod params;
 pub mod place;
 pub mod preprocess;
+pub mod qc;
 pub mod rng;
 pub mod shuffle;
 pub mod simulate;
