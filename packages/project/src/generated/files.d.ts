@@ -656,3 +656,187 @@ export interface CohortProject {
    */
   groups: Record<string, string>;
 }
+
+/**
+ * `calab-behavior`: one session's behaviour, normalised from the files it was imported from (Miniscope DAQ files, tracking, scored epochs, markers, per-frame labels). Every series carries the clock its times are on (`camera`: the behaviour camera's own clock, `neural`: the miniscope's); aligning them to the neural frames is preprocessing, not part of the artifact. Times are seconds, positions are in the units named by `position.units`, and a lost position sample is `null`. Arrays of one series have equal length (checked by `behaviorProblems`).
+ */
+export interface BehaviorFile {
+  format: 'calab-behavior';
+  /**
+   * Artifact version.
+   */
+  version: 1;
+  /**
+   * ISO time.
+   */
+  created: string;
+  /**
+   * The session id this behaviour belongs to.
+   */
+  session: string;
+  /**
+   * The behaviour camera's stream ref (`<session id>/<stream id>`) when the tracking was made from a registered camera, or null.
+   */
+  stream: string | null;
+  /**
+   * The files this artifact was made from, as they are registered on the session.
+   */
+  sources: BehaviorSource[];
+  /**
+   * The behaviour camera's frame times, or null when none were given.
+   */
+  camera: BehaviorFrameTimes | null;
+  /**
+   * Tracked position, or null.
+   */
+  position: BehaviorPosition | null;
+  /**
+   * The miniscope IMU's head orientation, or null.
+   */
+  head_orientation: BehaviorHeadOrientation | null;
+  /**
+   * Labelled stretches of time, one set per file (zones, investigation, freezing, ...).
+   */
+  epochs: BehaviorEpochSet[];
+  /**
+   * Labelled instants, one set per file (tones, TTLs, ...).
+   */
+  markers: BehaviorMarkerSet[];
+  /**
+   * Labels per behaviour-camera frame, or null.
+   */
+  frame_labels: BehaviorFrameLabels | null;
+}
+
+/**
+ * The clock a series' times are on: the behaviour `camera`'s or the miniscope's (`neural`).
+ */
+export type BehaviorClock = 'camera' | 'neural';
+
+export interface BehaviorSource {
+  /**
+   * Relative to the data root, as in the session's file list.
+   */
+  path: string;
+  /**
+   * The session-file role (`behavior-position`, ...).
+   */
+  role: string;
+  /**
+   * The reader (`position-csv`, ...).
+   */
+  format: string;
+  bytes: number | null;
+  sha256: string | null;
+}
+
+export interface BehaviorFrameTimes {
+  /**
+   * The frame number of each row, as the DAQ counted them.
+   */
+  frames: number[];
+  /**
+   * Seconds on the camera's clock; strictly increasing; may start below zero.
+   */
+  t_s: number[];
+}
+
+export interface BehaviorPosition {
+  /**
+   * The units of `x` and `y`: image pixels or centimetres. Pixels become centimetres through the arena scale, which is set at preprocessing.
+   */
+  units: 'px' | 'cm';
+  clock: BehaviorClock;
+  /**
+   * The camera frame of each row, when the file had frame numbers.
+   */
+  frames: number[] | null;
+  /**
+   * The time of each row in seconds; strictly increasing.
+   */
+  t_s: number[];
+  /**
+   * `null` is a lost sample.
+   */
+  x: (number | null)[];
+  /**
+   * `null` exactly where `x` is.
+   */
+  y: (number | null)[];
+}
+
+export interface BehaviorHeadOrientation {
+  clock: BehaviorClock;
+  /**
+   * Seconds; strictly increasing.
+   */
+  t_s: number[];
+  qw: number[];
+  qx: number[];
+  qy: number[];
+  qz: number[];
+}
+
+export interface BehaviorEpoch {
+  label: string;
+  start_s: number;
+  /**
+   * At or after `start_s`.
+   */
+  stop_s: number;
+}
+
+export interface BehaviorEpochSet {
+  /**
+   * The set's name (the file's name without its extension unless the importer was told another).
+   */
+  name: string;
+  clock: BehaviorClock;
+  /**
+   * True when at most one label holds at a time (zones), false when labels may overlap, null when not said.
+   */
+  exclusive: boolean | null;
+  /**
+   * The file's path, when the set came from one.
+   */
+  source: string | null;
+  /**
+   * In the file's order. Overlapping, very short and out-of-session epochs are kept.
+   */
+  bouts: BehaviorEpoch[];
+}
+
+export interface BehaviorMarker {
+  label: string;
+  time_s: number;
+}
+
+export interface BehaviorMarkerSet {
+  name: string;
+  clock: BehaviorClock;
+  source: string | null;
+  /**
+   * In the file's order.
+   */
+  events: BehaviorMarker[];
+}
+
+export interface BehaviorFrameLabelColumn {
+  name: string;
+  /**
+   * How the values read: 0 or 1, text, or a number.
+   */
+  kind: 'binary' | 'categorical' | 'signal';
+  /**
+   * One per row of `frames`; `null` is missing, never 0 or an empty label.
+   */
+  values: (number | string | null)[];
+}
+
+export interface BehaviorFrameLabels {
+  /**
+   * The camera frames the file scored, strictly increasing. A frame not listed is unscored.
+   */
+  frames: number[];
+  columns: BehaviorFrameLabelColumn[];
+}

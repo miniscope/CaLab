@@ -73,5 +73,8 @@ test('refusals are errors, not traps', () => {
   assert.throws(() => cabana.preprocessBehavior(t, t, v, v, 'px', '{}'), /cm_per_px/);
   assert.throws(() => cabana.preprocessBehavior(t, t, v, v, 'mm', '{}'), /units/);
   assert.throws(() => cabana.resolvePreprocessParams('{"clock": {"scale": 0}}'), /clock\.scale/);
-  assert.throws(() => cabana.preprocessBehavior(t, series([0, 0, 0]), v, v, 'cm', '{}'), /increasing/);
+  assert.throws(
+    () => cabana.preprocessBehavior(t, series([0, 0, 0]), v, v, 'cm', '{}'),
+    /increasing/,
+  );
 });

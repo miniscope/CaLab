@@ -23,6 +23,7 @@ export const SCHEMAS = [
   'calab-config',
   'calab-cell-match',
   'calab-cohort',
+  'calab-behavior',
 ].map((n) => join(pkg, 'src/schema', `${n}.schema.json`));
 const OUT = join(pkg, 'src/generated/files.d.ts');
 
@@ -42,6 +43,9 @@ function objectType(s, indent) {
     return `Record<string, ${typeOf(s.additionalProperties, indent)}>`;
   return 'Record<string, unknown>';
 }
+
+/** An element type as it must be written before `[]`: a union needs parentheses. */
+const arrayOf = (t) => (t.includes(' | ') && !t.startsWith('{') ? `(${t})` : t);
 
 function typeOf(s, indent = '') {
   if (s.$ref) return s.$ref.replace('#/$defs/', '');
@@ -64,7 +68,7 @@ function typeOf(s, indent = '') {
         case 'object':
           return objectType(s, indent);
         case 'array':
-          return `${typeOf(s.items, indent)}[]`;
+          return `${arrayOf(typeOf(s.items, indent))}[]`;
         default:
           throw new Error(`unsupported schema type ${JSON.stringify(t)}`);
       }
