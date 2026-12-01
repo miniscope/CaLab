@@ -78,8 +78,12 @@ over HTTP, so people can try cala without data of their own. It is shown only
 when the build sets `VITE_CALA_EXAMPLE_URL` to the folder's base URL. The
 deploy (`.github/workflows/deploy.yml`) points it at the public Cloudflare R2
 bucket `calab-example`, folder `ucla-v4-ca1/` (the full 20-minute UCLA
-Miniscope V4 CA1 recording, CC0); the repository variable `CALA_EXAMPLE_URL`
-overrides it. The bucket is separate from the private donation bucket. The
+Miniscope V4 CA1 recording, CC0), through the URL in the repository variable
+`CALA_EXAMPLE_URL`: a custom domain on the bucket with a Cloudflare cache rule
+(eligible for cache, edge TTL one month), so the files are served from
+Cloudflare's edge cache. Without the variable the deploy falls back to the
+bucket's r2.dev URL, which has no edge cache and streams too slowly for a
+smooth run. The bucket is separate from the private donation bucket. The
 same files are on Hugging Face,
 [`MarcelMB/cala-example-v4-ca1`](https://huggingface.co/datasets/MarcelMB/cala-example-v4-ca1),
 as a download mirror: its CDN is too slow over the single connection a browser
