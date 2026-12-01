@@ -6,7 +6,7 @@
  */
 import { compressPoolSize, type PoolWidth } from './compress-pool.ts';
 import { settlePoolSize } from './settle.ts';
-import { RESERVED_THREADS, visitWorkerCount } from './slow-client.ts';
+import { clampVisitWorkers, visitWorkerCount } from './slow-client.ts';
 
 /** The page's overrides of the core-count rules (URL flags) and what else takes a core. */
 export interface ThreadOverrides {
@@ -32,9 +32,10 @@ export interface ThreadBudget {
 
 /** The thread budget for `cores` logical cores (unknown: undefined) and the page's overrides. */
 export function threadBudget(cores: number | undefined, o: ThreadOverrides): ThreadBudget {
+  // `?visits=0` still runs without visit workers (measurement); the core count never does.
   const visitWorkers =
     o.visits !== null
-      ? visitWorkerCount(o.visits + RESERVED_THREADS)
+      ? clampVisitWorkers(Number.isFinite(o.visits) ? o.visits : 0)
       : visitWorkerCount(cores === undefined ? undefined : cores - (o.review ? 1 : 0));
   const settlePool = settlePoolSize(cores, o.lbpool);
   const compressPool = o.cpool ?? compressPoolSize(cores, visitWorkers, settlePool);

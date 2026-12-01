@@ -91,13 +91,28 @@ export const PARALLEL_FORWARD_BUFFERS = 4;
 export const MAX_VISIT_WORKERS = 4;
 
 /**
- * Visit workers for `cores` logical cores (`navigator.hardwareConcurrency`):
- * what is left after the reserved threads, at most `MAX_VISIT_WORKERS`.
- * Fewer than one: the slow worker visits tiles itself.
+ * Visit workers at least, however few the cores. Without visit workers the slow
+ * worker visits tiles itself against a fixed work budget per frame, which gives
+ * fewer visits per frame than the visit rate's target whatever the speed; the
+ * visit-rate governor (`visit-rate.ts`) then slows Discover window after window
+ * to its 2 fps floor. With one visit worker the visits are limited by time, as on
+ * larger machines, and slowing down lets them keep up.
+ */
+export const MIN_VISIT_WORKERS = 1;
+
+/**
+ * Visit workers for `cores` logical cores (`navigator.hardwareConcurrency`;
+ * unknown: the least): what is left after the reserved threads, from
+ * `MIN_VISIT_WORKERS` to `MAX_VISIT_WORKERS`.
  */
 export function visitWorkerCount(cores: number | undefined): number {
   const n = Math.floor((cores ?? 0) - RESERVED_THREADS);
-  return Math.max(0, Math.min(MAX_VISIT_WORKERS, Number.isFinite(n) ? n : 0));
+  return clampVisitWorkers(Number.isFinite(n) ? n : 0, MIN_VISIT_WORKERS);
+}
+
+/** `n` visit workers, from `min` to `MAX_VISIT_WORKERS`. */
+export function clampVisitWorkers(n: number, min = 0): number {
+  return Math.max(min, Math.min(MAX_VISIT_WORKERS, Math.floor(n)));
 }
 
 /** Create the slow-worker client. */
