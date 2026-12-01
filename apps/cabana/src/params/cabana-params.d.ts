@@ -329,7 +329,7 @@ export interface Auroc {
    */
   tail: AurocTail;
   /**
-   * Speed-stratified auROC, the control for a speed confound: only samples in the same speed band are compared, so a cell that follows speed does not look state-selective because the states differ in speed. It compares fewer pairs and so costs power. Calcium traces lag speed: to be calibrated under a confound they also need a time bin of about 2 s. Off, every pair is compared.
+   * Speed-stratified auROC, the control for a speed confound: only samples in the same speed band are compared, so a cell that follows speed does not look state-selective because the states differ in speed. It compares fewer pairs and so costs power. Calcium traces lag speed: to be calibrated under a confound they also need a time bin of 2 to 4 s (longer for a stronger confound). Off, every pair is compared.
    */
   speed_strata: boolean;
   /**
