@@ -27,5 +27,9 @@ report. Modelled on `tools/cala-eval`.
   error per planted gain; paired differences against `default`). It imports the interval helpers of
   `summarize.py`.
 
+- `shift_orbit.py`, `shift_calibrated.py` (need numpy) and `summarize_shift.py`: the smallest shift of
+  the circular-shift null, its false-positive excess and a calibrated p-value, behind
+  `results/2026-12-01-shift-null-bursts.md`.
+
 Results notes go in `results/`, one per question, named by date, stating the primary metric before
 the numbers.
