@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js';
 import { clearResultExported, leaveWarning, resultExported } from './lib/export-state.ts';
 import { createEffect, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js';
-import { Badge, CompactHeader, DashboardShell, MeterRow } from '@calab/ui';
+import { Badge, CompactHeader, DashboardShell, HelpTip, MeterRow } from '@calab/ui';
 import { ThemeMenu } from './components/ThemeMenu.tsx';
 import { soul } from './lib/soul.ts';
 import { focusPageTitle } from './lib/focus.ts';
@@ -58,6 +58,7 @@ import { createQcTableState } from './components/QcTable.tsx';
 import { createSideTab, showPickedCell } from './lib/side-tab.ts';
 import { OpenFolder } from './components/OpenFolder.tsx';
 import { configuredExampleUrl } from './lib/example-recording.ts';
+import { UrlFile } from './lib/url-file.ts';
 import { RunPanel } from './components/RunPanel.tsx';
 import { ExportMenu } from './components/ExportMenu.tsx';
 import { createLiveResult } from './lib/live-export.ts';
@@ -815,6 +816,10 @@ const App: Component = () => {
   if (donation) initDonationAuth();
   /** The open recording's files, for a donation (null: live, or nothing open). */
   const [donationSource, setDonationSource] = createSignal<DonationSource | null>(null);
+  /** True while the open recording is read from a web host (`UrlFile`s), not local files. */
+  const [streamed, setStreamed] = createSignal(false);
+  const isStreamed = (entries: readonly { file: unknown }[]) =>
+    entries.some((e) => e.file instanceof UrlFile);
 
   /** The session whose recording is open on its own (null: none, a Joint run's, or a stream). */
   let openCandidate: SessionCandidate | null = null;
@@ -844,6 +849,7 @@ const App: Component = () => {
       });
     }
     setDonationSource(info ? { entries: candidate.entries } : null);
+    setStreamed(info !== null && isStreamed(candidate.entries));
   }
 
   // ---- Runs of plan steps (docs/stages.md, "Sessions") ----
@@ -1021,6 +1027,7 @@ const App: Component = () => {
         `${sessions[0].candidate.name} + ${n - 1} more (${n} sessions)`,
       );
       setDonationSource(store.info() ? { sessions: inputs } : null);
+      setStreamed(store.info() !== null && sessions.some((s) => isStreamed(s.candidate.entries)));
       openedOrThrow();
       void pipeline.start();
     },
@@ -1372,6 +1379,7 @@ const App: Component = () => {
     pipeline.stop();
     openCandidate = null;
     setDonationSource(null);
+    setStreamed(false);
     await store.openLive(url);
     if (store.info()) void pipeline.start();
   }
@@ -1900,6 +1908,22 @@ const App: Component = () => {
                 }
                 actions={
                   <>
+                    <Show when={streamed()}>
+                      <span class="cala-streamed" data-testid="streamed-note">
+                        Streamed from the web
+                        <HelpTip
+                          label="About streaming"
+                          testid="streamed-help"
+                          popClass="cala-streamed__help"
+                        >
+                          <p>
+                            This recording is downloaded from a server while it runs, so it runs
+                            slower than files on your computer. How much slower depends on your
+                            connection and where you are.
+                          </p>
+                        </HelpTip>
+                      </span>
+                    </Show>
                     <Show when={project.opened()}>
                       <button
                         class="btn-secondary btn-small"

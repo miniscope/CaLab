@@ -1359,6 +1359,26 @@
   position: relative;
 }
 
+.cala-streamed {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.cala-streamed__help {
+  top: 24px;
+  right: 0;
+  width: 300px;
+  white-space: normal;
+}
+
+.cala-streamed__help p {
+  margin: 0;
+}
+
 .cala-flatfield__frame .cala-flat__canvas {
   display: block;
 }

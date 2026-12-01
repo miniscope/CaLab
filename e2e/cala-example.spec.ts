@@ -48,6 +48,7 @@ test('Cala: the example recording opens from its host and runs', async ({ page }
   await expect(page.getByTestId('project-row')).toHaveCount(1);
   await expect(page.getByTestId('fact-fps')).toContainText('from metaData.json');
   await startRun(page);
+  await expect(page.getByTestId('streamed-note')).toBeVisible();
 
   await expect(page.getByTestId('pipeline-status')).toHaveText(/^(Discover done|Done)$/, {
     timeout: 30_000,

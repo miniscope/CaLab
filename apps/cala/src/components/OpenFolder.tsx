@@ -442,7 +442,7 @@ export function OpenFolder(props: OpenFolderProps): JSX.Element {
             </button>{' '}
             <span class="cala-muted">
               No data at hand? A real Miniscope V4 recording of mouse CA1 (CC0), streamed from the
-              web while it runs.
+              web while it runs: slower than local files, depending on your connection.
             </span>
           </p>
         )}
