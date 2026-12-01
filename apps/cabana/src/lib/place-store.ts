@@ -12,14 +12,13 @@ import {
   resultsFor,
   runFolder,
   type RunFile,
-  type RunLink,
 } from '@calab/project';
 import { cabanaClient, resetCabanaClient } from './cabana-client.ts';
 import { CABANA_APP } from './app-ids.ts';
 import { params } from './settings-store.ts';
 import { load, opened, prepared, session } from './project-store.ts';
 import { readResultsNpz, type PlaceRecordFields, type PlaceResults } from './place-results.ts';
-import { placeRecord, type PlaceRecord, type PlaceRunInputs } from './place-run.ts';
+import { inputLinks, placeRecord, type PlaceRecord, type PlaceRunInputs } from './place-run.ts';
 
 /** One finished (or read back) place run of the selected session. */
 export interface PlaceRunView {
@@ -64,28 +63,6 @@ export const runBlock = createMemo<string | null>(() => {
   return null;
 });
 
-/** The links a run records: the results the session's activity, footprints and behaviour came from. */
-function inputLinks(): RunLink[] {
-  const s = session();
-  if (!s) return [];
-  const out: RunLink[] = [];
-  const a = s.activity.result;
-  if (a && s.activity.source === 'cadecon')
-    out.push({ role: 'activity', run: a.run, stream: a.stream, artifact: a.artifact });
-  if (s.activity.calaRun)
-    out.push({ role: 'traces', run: s.activity.calaRun, stream: s.activity.stream });
-  const b = s.behavior.result;
-  if (b)
-    out.push({
-      role: 'behavior',
-      run: b.run,
-      stream: null,
-      artifact: b.artifact,
-      sessions: [s.session],
-    });
-  return out;
-}
-
 /** Run the place-cell analysis of the selected session with the params in force. */
 export async function startPlaceRun(): Promise<void> {
   if (runBlock() !== null) return;
@@ -127,7 +104,7 @@ export async function startPlaceRun(): Promise<void> {
       frames: a.frames,
       framesMoving: moving,
       fsHz: a.fs,
-      links: inputLinks(),
+      links: inputLinks(s),
     };
     setPlaceRun({
       results,

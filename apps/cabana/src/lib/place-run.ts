@@ -6,6 +6,7 @@
  * the two read alike.
  */
 import type { RunFile, RunLink } from '@calab/project';
+import type { ResolvedSession } from './resolve-inputs.ts';
 import { CABANA_APP, CABANA_PARAMS_SCHEMA_NAME } from './app-ids.ts';
 import { CABANA_RESULTS, CABANA_RESULTS_FILE } from './cabana-app.ts';
 import { CABANA_PARAMS_VERSION } from '../params/schema.ts';
@@ -149,4 +150,24 @@ export function placeRunFile(id: string, input: PlaceRunFileInput, now: Date): R
     ],
     record: { ...input.record },
   };
+}
+
+/** The links a run records: the results the session's activity, traces and behaviour came from. */
+export function inputLinks(s: ResolvedSession): RunLink[] {
+  const out: RunLink[] = [];
+  const a = s.activity.result;
+  if (a && s.activity.source === 'cadecon')
+    out.push({ role: 'activity', run: a.run, stream: a.stream, artifact: a.artifact });
+  if (s.activity.calaRun)
+    out.push({ role: 'traces', run: s.activity.calaRun, stream: s.activity.stream });
+  const b = s.behavior.result;
+  if (b)
+    out.push({
+      role: 'behavior',
+      run: b.run,
+      stream: null,
+      artifact: b.artifact,
+      sessions: [s.session],
+    });
+  return out;
 }

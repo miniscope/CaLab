@@ -13,7 +13,7 @@ use crate::kernels::grid::Arena;
 use crate::nullplan::{circular_shift_plan, plan_hash, CircularSpec};
 use crate::params::preprocess::Preprocess;
 use crate::params::CabanaParams;
-use crate::place::{analyze, PlaceInput, PlaceResult};
+use crate::place::{analyze, PlaceInput, PlaceResult, PLACE_ANALYSIS_ID};
 use crate::preprocess::{preprocess_behavior, BehaviorInput, PositionUnits, Preprocessed};
 use crate::rng::{stream, StreamKind, RNG_VERSION};
 use crate::shuffle::Control;
@@ -304,6 +304,68 @@ struct PlaceCells(PlaceResult);
 
 #[pymethods]
 impl PlaceCells {
+    /// Bin size, cm.
+    #[getter]
+    fn bin_cm(&self) -> f64 {
+        self.0.bin_cm
+    }
+    /// Bins along x; a map is `grid_ny` rows of `grid_nx`.
+    #[getter]
+    fn grid_nx(&self) -> usize {
+        self.0.grid_nx
+    }
+    /// Bins along y.
+    #[getter]
+    fn grid_ny(&self) -> usize {
+        self.0.grid_ny
+    }
+    /// Negative activity samples read as 0.
+    #[getter]
+    fn negative_samples_clipped(&self) -> u64 {
+        self.0.negative_samples_clipped
+    }
+    /// Cells with a non-finite sample.
+    #[getter]
+    fn cells_nonfinite(&self) -> u32 {
+        self.0.cells_nonfinite
+    }
+    /// Seconds in each bin.
+    #[getter]
+    fn occupancy_s<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.occupancy_s)
+    }
+    /// Observed rate maps of the full session, cells x bins flat; `NaN` at invalid bins.
+    #[getter]
+    fn rate_maps<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.rate_maps)
+    }
+    /// Observed rate maps of the first stability half, cells x bins flat.
+    #[getter]
+    fn rate_maps_a<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.rate_maps_a)
+    }
+    /// Observed rate maps of the second stability half, cells x bins flat.
+    #[getter]
+    fn rate_maps_b<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.rate_maps_b)
+    }
+    /// Place fields, flat: per field `[cell, area_cm2, peak_rate, centre_x_cm, centre_y_cm]`.
+    #[getter]
+    fn fields<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        let mut out = Vec::new();
+        for (c, fields) in self.0.fields.iter().enumerate() {
+            for f in fields {
+                out.extend([
+                    c as f64,
+                    f.area_cm2,
+                    f.peak_rate,
+                    f.center_x_cm,
+                    f.center_y_cm,
+                ]);
+            }
+        }
+        PyArray1::from_vec(py, out)
+    }
     /// Smoothing width used, cm.
     #[getter]
     fn sigma_cm(&self) -> f64 {
@@ -368,6 +430,12 @@ impl PlaceCells {
     }
 }
 
+/// The analysis id the place-cell null plan is keyed with ([`PLACE_ANALYSIS_ID`]).
+#[pyfunction]
+fn place_analysis_id() -> u32 {
+    PLACE_ANALYSIS_ID
+}
+
 /// Runs the place-cell analysis ([`crate::place::analyze`]). `activity` is
 /// `n_cells` rows of one sample per frame, flat; `moving` is 1 per frame the
 /// animal moves (the preprocessing speed mask); `arena` is
@@ -426,6 +494,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(simulate_place_session, m)?)?;
     m.add_function(wrap_pyfunction!(preprocess_behavior_py, m)?)?;
     m.add_function(wrap_pyfunction!(place_cells, m)?)?;
+    m.add_function(wrap_pyfunction!(place_analysis_id, m)?)?;
     m.add("__version__", crate::CABANA_VERSION)?;
     Ok(())
 }

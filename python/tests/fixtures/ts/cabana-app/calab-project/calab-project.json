@@ -1,0 +1,117 @@
+{
+  "format": "calab-project",
+  "version": 2,
+  "project": {
+    "id": "p-7f3a9c21",
+    "name": "mouse1",
+    "subject": {
+      "id": null,
+      "species": null,
+      "notes": ""
+    },
+    "created": "2026-12-01T09:00:00.000Z",
+    "updated": "2026-12-01T09:00:00.000Z"
+  },
+  "sessions": [
+    {
+      "id": "2026_12_01/10_00_00",
+      "start": "2026-12-01T10:00:00.000Z",
+      "label": "open field, day 1",
+      "streams": [
+        {
+          "id": "My_V4_Miniscope",
+          "role": "miniscope",
+          "frames": 3600,
+          "previous_ids": []
+        },
+        {
+          "id": "BehavCam_0",
+          "role": "behavior-camera",
+          "frames": null,
+          "previous_ids": []
+        }
+      ],
+      "files": [
+        {
+          "path": "2026_12_01/10_00_00/behavior_timestamps.csv",
+          "role": "behavior-timestamps",
+          "format": "miniscope-timestamps",
+          "bytes": 45918,
+          "sha256": "7dd22de587bfec648c6a0d80fc112bc33b2a662ceae5b07758ed55308c1320d4",
+          "stream": "2026_12_01/10_00_00/BehavCam_0",
+          "added": "2026-12-01T12:30:00.000Z"
+        },
+        {
+          "path": "2026_12_01/10_00_00/position.csv",
+          "role": "behavior-position",
+          "format": "position-csv",
+          "bytes": 59199,
+          "sha256": "a77bfb3ad765037acefdb4fc6cdd507aeb26e0f15bcfcceeb4a6f4676a9516e4",
+          "stream": "2026_12_01/10_00_00/BehavCam_0",
+          "added": "2026-12-01T12:30:00.000Z"
+        },
+        {
+          "path": "2026_12_01/10_00_00/zone_annotations.csv",
+          "role": "behavior-epochs",
+          "format": "epochs-csv",
+          "bytes": 383,
+          "sha256": "6d1a911f7ad7ce46a2b627105d5bb147da8a69368dca392fad978bfd0fa17dcb",
+          "stream": "2026_12_01/10_00_00/BehavCam_0",
+          "added": "2026-12-01T12:30:00.000Z"
+        },
+        {
+          "path": "2026_12_01/10_00_00/tones.csv",
+          "role": "behavior-markers",
+          "format": "markers-csv",
+          "bytes": 38,
+          "sha256": "96e9ab734b6d00020f73bfc8211686764bafd4e06e113c561a014855f4863444",
+          "stream": "2026_12_01/10_00_00/BehavCam_0",
+          "added": "2026-12-01T12:30:00.000Z"
+        }
+      ]
+    },
+    {
+      "id": "2026_12_02/10_00_00",
+      "start": "2026-12-02T10:00:00.000Z",
+      "label": "open field, day 2",
+      "streams": [
+        {
+          "id": "My_V4_Miniscope",
+          "role": "miniscope",
+          "frames": 3600,
+          "previous_ids": []
+        },
+        {
+          "id": "BehavCam_0",
+          "role": "behavior-camera",
+          "frames": null,
+          "previous_ids": []
+        }
+      ],
+      "files": []
+    }
+  ],
+  "defaults": {
+    "cabana": {
+      "params_version": 1,
+      "params": {
+        "preprocess": {
+          "arena": {
+            "cm_per_px": 0.1,
+            "origin_x_px": 40,
+            "origin_y_px": 440,
+            "flip_y": true,
+            "width_cm": 40,
+            "height_cm": 40
+          }
+        }
+      }
+    }
+  },
+  "plan": {
+    "id": null,
+    "steps": []
+  },
+  "current": [],
+  "identity": []
+}
