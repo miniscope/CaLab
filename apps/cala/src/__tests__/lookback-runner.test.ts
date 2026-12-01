@@ -14,7 +14,7 @@ import type {
 } from '../workers/slow-types.ts';
 import { fakeLib, INIT, stubSlowLoop } from './slow-fixtures.ts';
 import { DEFAULT_RUN } from './params-fixtures.ts';
-import { factorWindows, windowParams } from './settle-fixtures.ts';
+import { factorWindows, frameParams, windowParams } from './settle-fixtures.ts';
 
 function frames(start: number, count = 2): Extract<FastToSlow, { type: 'frames' }> {
   return {
@@ -563,7 +563,7 @@ describe('SlowRunner look-back (fake loop)', () => {
 });
 
 describe("SlowRunner settle on a stream's factors (fake loop)", () => {
-  const FINIT = { ...INIT, factorSettle: true } as const;
+  const FINIT = { ...INIT, factorSettle: true, params: frameParams() } as const;
   const ready = (n: number) => ({ type: 'factors', session: 1, ready: true, frames: n }) as const;
   const requests = (t: { toLb: SlowToLookback[] }) => t.toLb.filter((m) => m.type === 'request');
 
@@ -727,7 +727,7 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
 });
 
 describe("SlowRunner settle on a recording's factors (?factors=file, fake loop)", () => {
-  const FINIT = { ...INIT, lookback: true, factorFile: true } as const;
+  const FINIT = { ...INIT, lookback: true, factorFile: true, params: frameParams() } as const;
   const SRC = {
     folder: 'run-a',
     windows: [{ index: 0, start: 0, frames: 40 }],

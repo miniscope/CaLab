@@ -785,7 +785,7 @@ export interface OnFactors {
    */
   guard_min_sep_d: number | null;
   /**
-   * How a Final settle on factors feeds the slow loop.
+   * How a Final settle on factors feeds the slow loop (default: window; frame stays selectable).
    */
   engine: SettleEngine;
   /**
