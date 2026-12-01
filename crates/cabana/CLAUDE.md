@@ -6,25 +6,27 @@ WASM for `apps/cabana`. Repo-wide rules (comment policy, PRs) are in `/CLAUDE.md
 
 ## Layout (`src/`)
 
-| Module       | Role                                                                                                                                            |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rng`        | `StreamKind` and `stream(seed, analysis, kind)` over `calab_numerics::rng`; `RNG_VERSION`                                                       |
-| `nullplan`   | null plans (integer arrays): `circular` shifts, `plan_hash`                                                                                     |
-| `stats`      | `pvalue` (null counts to p-values), `correction` (Bonferroni, BH)                                                                               |
-| `params`     | `CabanaParams` and its JSON Schema (`schema/cabana-params.schema.json`)                                                                         |
-| `preprocess` | behaviour onto the neural frame clock: clock, resample, gaps, smoothing, speed, arena, grid, masks; `detmath` (`exp`, `sin`/`cos` without libm) |
-| `kernels`    | arena `grid` and frame labels, shifted binned `sums`, `ratemap`, `smooth`, `label`, `folds`, exact `rank` counts                                |
-| `shuffle`    | the streaming shift-null engine (`ShiftStatistic`, plan and cell slices)                                                                        |
-| `metrics`    | spatial information, map correlation, place `fields`                                                                                            |
-| `place`      | the place-cell analysis (`analyze`, `PlaceStatistic`, `PLACE_ANALYSIS_ID`)                                                                      |
-| `states`     | behaviour states per neural frame from bouts or labels (either clock), comparisons and their groups, the overlap policy                         |
-| `rebin`      | time bins: summed activity, mean covariate, states per bin (mixed bins left out or by majority, kept in place)                                  |
-| `confound`   | the KS distance between a comparison's two groups' speeds (the speed confound)                                                                  |
-| `auroc`      | the auROC analysis (`analyze`, `AurocStatistic`, speed bands, `AUROC_ANALYSIS_ID`); exact `2U` counts in `kernels::rank`                        |
-| `simulate`   | planted-tuning simulator (trajectory, place cells, Markov-burst or Poisson firing, rate drift, speed modulation)                                |
-| `sim_states` | planted-state simulator (bouts, state-dependent speed; state, speed or untuned cells)                                                           |
+| Module            | Role                                                                                                                                            |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rng`             | `StreamKind` and `stream(seed, analysis, kind)` over `calab_numerics::rng`; `RNG_VERSION`                                                       |
+| `nullplan`        | null plans (integer arrays): `circular` shifts, `plan_hash`                                                                                     |
+| `stats`           | `pvalue` (null counts to p-values), `correction` (Bonferroni, BH)                                                                               |
+| `params`          | `CabanaParams` and its JSON Schema (`schema/cabana-params.schema.json`)                                                                         |
+| `preprocess`      | behaviour onto the neural frame clock: clock, resample, gaps, smoothing, speed, arena, grid, masks; `detmath` (`exp`, `sin`/`cos` without libm) |
+| `kernels`         | arena `grid` and frame labels, shifted binned `sums`, `ratemap`, `smooth`, `label`, `folds`, exact `rank` counts                                |
+| `shuffle`         | the streaming shift-null engine (`ShiftStatistic`, plan and cell slices)                                                                        |
+| `metrics`         | spatial information, map correlation, place `fields`                                                                                            |
+| `place`           | the place-cell analysis (`analyze`, `PlaceStatistic`, `PLACE_ANALYSIS_ID`)                                                                      |
+| `states`          | behaviour states per neural frame from bouts or labels (either clock), comparisons and their groups, the overlap policy                         |
+| `rebin`           | time bins: summed activity, mean covariate, states per bin (mixed bins left out or by majority, kept in place)                                  |
+| `confound`        | the KS distance between a comparison's two groups' speeds (the speed confound)                                                                  |
+| `auroc`           | the auROC analysis (`analyze`, `AurocStatistic`, speed bands, `AUROC_ANALYSIS_ID`); exact `2U` counts in `kernels::rank`                        |
+| `peth`            | the PETH analysis (`analyze`, `PethStatistic`, event alignment and selection, `PETH_ANALYSIS_ID`)                                               |
+| `simulate`        | planted-tuning simulator (trajectory, place cells, Markov-burst or Poisson firing, rate drift, speed modulation)                                |
+| `sim_states`      | planted-state simulator (bouts, state-dependent speed; state, speed or untuned cells)                                                           |
+| `simulate_events` | planted event-response simulator (random or periodic events, excited and inhibited cells, coupled drift)                                        |
 
-Examples: `params_schema`, `parity_fixture`, `preprocess_fixture`, `auroc_fixture`, `cabana_eval` and `auroc_eval`
+Examples: `params_schema`, `parity_fixture`, `preprocess_fixture`, `auroc_fixture`, `peth_fixture`, `cabana_eval`, `auroc_eval` and `peth_eval`
 (calibration and power, read by `tools/cabana-eval`; results notes in `tools/cabana-eval/results/`).
 
 Bindings: `js.rs` and `js_preprocess.rs` (WASM, `jsbindings`, default) and `py_api.rs` (`pybindings`: numpy in and out, the same calls as the WASM surface;
@@ -33,7 +35,9 @@ Bindings: `js.rs` and `js_preprocess.rs` (WASM, `jsbindings`, default) and `py_a
 `tests/fixtures/preprocess.json`, `tests/preprocess_parity.rs`, `tests/wasm-preprocess-parity.mjs`;
 `cargo run --example preprocess_fixture` rewrites its outputs; so has the auROC: `tests/fixtures/auroc.json`,
 `tests/auroc_parity.rs`, `tests/wasm-auroc-parity.mjs` and `python/tests/test_cabana_auroc.py`, rewritten by
-`cargo run --example auroc_fixture`). The auROC bindings are `js_auroc.rs` and `py_auroc.rs`.
+`cargo run --example auroc_fixture`), and the PETH: `tests/fixtures/peth.json`, `tests/peth_parity.rs`,
+`tests/wasm-peth-parity.mjs` and `python/tests/test_cabana_peth.py`, rewritten by `cargo run --example peth_fixture`.
+The auROC bindings are `js_auroc.rs` and `py_auroc.rs`; the PETH bindings are `js_peth.rs` and `py_peth.rs`.
 
 ## Features and CI
 
@@ -99,4 +103,14 @@ Use these terms in code, UI text and docs.
 - **Speed confound**: the KS distance between the speeds of a comparison's two groups; above
   `speed_confound_ks` the comparison is flagged.
 - **Time bin**: consecutive frames summed into one sample before an analysis.
-- **Gain** (simulator): a place cell's peak rate increase at its field centre, as a multiple of its base rate.
+- **Gain** (simulator): a place cell's peak rate increase at its field centre, as a multiple of its base rate;
+  for an event-responsive cell, its rate change during the response (negative: inhibited).
+- **Event**: an instant on the neural clock (a marker, a TTL, an epoch onset or offset) placed on its
+  nearest neural frame. An **event set** is one PETH analysis; its cells form the correction family.
+- **Event window**: `[−pre_s, post_s)` around an event; it decides the edge and overlap rules.
+  **Baseline** and **response windows** lie inside it.
+- **Per-event difference**: response-window mean minus baseline-window mean of one event.
+  **Response**: their mean (activity units); the tested statistic is the response over its standard error
+  across events (studentised).
+- **Curve** (PETH): per bin, the mean over events of the bin's mean minus the event's baseline mean.
+  **Latency**: when the curve first leaves the simultaneous null band, held for `latency_hold_s`.

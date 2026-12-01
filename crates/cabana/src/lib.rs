@@ -22,8 +22,10 @@
 //!   comparison; [`rebin`]: time bins.
 //! * [`confound`]: the speed difference between a comparison's groups.
 //! * [`auroc`]: the auROC analysis of behaviour states.
+//! * [`peth`]: the peri-event time histogram analysis.
 //! * [`simulate`]: the planted-tuning simulator of the tests and evaluations;
-//!   [`sim_states`]: its planted-state counterpart for the auROC.
+//!   [`sim_states`]: its planted-state counterpart for the auROC;
+//!   [`simulate_events`]: the planted event-response simulator.
 //!
 //! Determinism contract: a result depends only on the input, the parameters
 //! and the seed. Random draws are pure functions of their coordinates, so
@@ -37,6 +39,7 @@ pub mod kernels;
 pub mod metrics;
 pub mod nullplan;
 pub mod params;
+pub mod peth;
 pub mod place;
 pub mod preprocess;
 pub mod qc;
@@ -45,6 +48,7 @@ pub mod rng;
 pub mod shuffle;
 pub mod sim_states;
 pub mod simulate;
+pub mod simulate_events;
 pub mod states;
 pub mod stats;
 
@@ -56,6 +60,8 @@ mod js;
 #[cfg(feature = "jsbindings")]
 mod js_auroc;
 #[cfg(feature = "jsbindings")]
+mod js_peth;
+#[cfg(feature = "jsbindings")]
 mod js_preprocess;
 #[cfg(feature = "jsbindings")]
 mod js_util;
@@ -64,3 +70,5 @@ mod js_util;
 pub mod py_api;
 #[cfg(feature = "pybindings")]
 mod py_auroc;
+#[cfg(feature = "pybindings")]
+mod py_peth;
