@@ -6,6 +6,7 @@
 import { createSignal } from 'solid-js';
 import { schemaFields, getAt } from '@calab/core';
 import { registerApp } from '@calab/project';
+import { resolveWorkerCount } from '@calab/compute';
 import {
   CADECON_APP,
   CADECON_ARTIFACT,
@@ -76,12 +77,17 @@ export function currentParams(): CadeconParams {
 
 /**
  * A run file's `config.sources` for `params`: each setting's pointer, `default` when it equals the
- * schema's default, else `ui` (CaDecon reads no project or file layers).
+ * schema's default (for the number of subsets, the default rule: one per solver worker), else
+ * `ui` (CaDecon reads no project or file layers).
  */
 export function paramSources(params: CadeconParams): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const f of schemaFields(CADECON_PARAMS_SCHEMA_DOC))
-    out[f.pointer] = getAt(params, f.pointer) === f.default ? 'default' : 'ui';
+  for (const f of schemaFields(CADECON_PARAMS_SCHEMA_DOC)) {
+    const v = getAt(params, f.pointer);
+    const byDefault =
+      f.pointer === '/subsets/num_subsets' ? v === resolveWorkerCount() : v === f.default;
+    out[f.pointer] = byDefault ? 'default' : 'ui';
+  }
   return out;
 }
 

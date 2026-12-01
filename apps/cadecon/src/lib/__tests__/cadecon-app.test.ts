@@ -31,6 +31,7 @@ describe('CaDecon in the project layer', () => {
     const s = paramSources(currentParams());
     expect(s['/algorithm/max_iterations']).toBe('ui');
     expect(s['/convergence/tol']).toBe('default');
+    expect(s['/subsets/num_subsets']).toBe('default');
     setMaxIterations(CADECON_DEFAULTS.algorithm.max_iterations);
   });
 });
