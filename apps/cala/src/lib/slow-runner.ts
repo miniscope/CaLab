@@ -106,7 +106,7 @@ import {
   waitView,
   workStatus,
 } from './slow-status.ts';
-import { BG_SETTLE } from './settle.ts';
+import { BG_SETTLE, type SettleWindow } from './settle.ts';
 import {
   addLookbackAnswer,
   DetailTimer,
@@ -200,6 +200,17 @@ export interface SlowLoopLike {
     ids: Float64Array,
   ): boolean;
   markAllDue(): void;
+  /**
+   * The Final settle's window engine: one factor window (`factors`, its file bytes) solved with
+   * library `version`, `traces` (`frames x cells`) and `background` frame-major, into the footprint
+   * statistics and cluster stores. Returns the fitting frames taken (0: the version is gone).
+   */
+  observeWindow(
+    factors: Uint8Array,
+    version: number,
+    traces: Float32Array,
+    background?: Float32Array,
+  ): number;
   /** `[requested, pushed, heldOut, dropped, births, inNeed, recordBytes]`. */
   lookbackStats(): Float64Array;
   /** `[id, noise, ...]`: split-half footprint noise of the newest library's cells. */
@@ -316,6 +327,8 @@ export interface LookbackReq {
   items: LookbackItem[];
   /** `csettle`: per frame, 1 = held out (not solved; never handed to the slow loop). */
   skip?: Uint8Array;
+  /** `end` under the window engine: the factor window asked for (`items` is then empty). */
+  window?: SettleWindow;
 }
 
 /** A look-back answer's busy ms (its `serve` time less the waits for Discover's rows). */
@@ -434,6 +447,11 @@ export class SlowRunner {
   private factorSource: FactorSource['factors'] | null = null;
   /** Per look-back worker: sent `factorSource` this run (it serves the settle from the factors). */
   private lbFactors: boolean[] = [];
+  /**
+   * The compressed windows of the factors the Final settle reads (a live stream's or a
+   * recording's; null: none named). The window engine's plan is taken from them.
+   */
+  private factorWindows: SettleWindow[] | null = null;
   /** Per look-back worker: the request out to it (at most one each), and its timeout's cancel. */
   private lbReqs: (LookbackReq | null)[] = [];
   private lbNextId = 1;
@@ -588,6 +606,9 @@ export class SlowRunner {
       get factorSource() {
         return r.factorSource;
       },
+      get factorWindows() {
+        return r.factorWindows;
+      },
       get clock() {
         return r.clock;
       },
@@ -659,7 +680,7 @@ export class SlowRunner {
         r.busy[i] = false;
         if (msg.type === 'result') r.applyVisit(i, msg);
       },
-      detAnswer: (req: LookbackReq, msg: Extract<LookbackToSlow, { type: 'frames' }>) =>
+      detAnswer: (req: LookbackReq, msg: Extract<LookbackToSlow, { type: 'frames' | 'window' }>) =>
         r.detAnswer(req, msg),
       settlePorts: () => r.settlePorts(),
       sendRequest: (
@@ -670,6 +691,7 @@ export class SlowRunner {
         skip?: Uint8Array,
         hold?: boolean,
       ) => r.sendRequest(port, kind, flat, items, skip, hold),
+      sendWindow: (port: number, w: SettleWindow) => r.sendWindow(port, w),
       solveHeld: () => r.solveHeld(),
       dropHeld: () => r.dropHeld(),
       cancelRequests: () => r.cancelRequests(),
@@ -1462,8 +1484,26 @@ export class SlowRunner {
     else this.awaitAnswer(req);
   }
 
+  /**
+   * The Final settle's window engine: factor window `w` to look-back worker `port`, answered by
+   * one `window` (or `error`); waited for as any request out (`awaitAnswer`).
+   */
+  private sendWindow(port: number, w: SettleWindow): void {
+    const id = this.lbNextId++;
+    const req: LookbackReq = { id, port, kind: 'end', items: [], window: w };
+    this.det?.row('req', this.detAt, id, port, 'window', w.frames, w.start, -1, -1);
+    const window = { index: w.index, start: w.start, frames: w.frames };
+    this.clock.span('end', () =>
+      this.lbPorts[port]!.postMessage({ type: 'window', session: this.session, id, window }),
+    );
+    this.awaitAnswer(req);
+  }
+
   /** Determinism log: settle answer `msg` to `req` is taken up (`FinalSettleDriver.settleObserve`). */
-  private detAnswer(req: LookbackReq, msg: Extract<LookbackToSlow, { type: 'frames' }>): void {
+  private detAnswer(
+    req: LookbackReq,
+    msg: Extract<LookbackToSlow, { type: 'frames' | 'window' }>,
+  ): void {
     this.det?.row('ans', this.detAt, req.id, req.port, req.kind, msg.version, fnvBytes(msg.traces));
   }
 
@@ -1618,7 +1658,7 @@ export class SlowRunner {
   handleLookback(msg: LookbackToSlow, port = 0): void {
     const loop = this.loop;
     const req = this.lbReqs[port] ?? null;
-    if (msg.type === 'frames' && msg.session === this.session && msg.timing) {
+    if (msg.type !== 'error' && msg.session === this.session && msg.timing) {
       const busy = timingBusyMs(msg.timing);
       this.lbPortBusy[port] = (this.lbPortBusy[port] ?? 0) + busy;
       if (req?.kind === 'end') this.lbPortEndBusy[port] = (this.lbPortEndBusy[port] ?? 0) + busy;
@@ -1633,7 +1673,7 @@ export class SlowRunner {
     }
     if (msg.session !== this.session || !loop || !req || msg.id !== req.id) {
       // Its time was spent all the same: counted apart (only this session's).
-      if (msg.type === 'frames' && msg.session === this.session)
+      if (msg.type !== 'error' && msg.session === this.session)
         addLookbackAnswer(this.lbDiscarded, msg.count, msg.timing);
       // An ignored answer still returns its buffer to its worker's pool (which drops a stale session's).
       if (msg.type === 'frames') this.releaseFrames(msg, port);
@@ -1653,17 +1693,17 @@ export class SlowRunner {
   ): void {
     if (this.lbReqs[port]?.id === req.id) this.lbReqs[port] = null;
     // (A repeatable Final settle logs its answers as it takes them up, in request order.)
-    if (!(req.kind === 'end' && this.finalSettle.state?.ordered && msg.type === 'frames'))
+    if (!(req.kind === 'end' && this.finalSettle.state?.ordered && msg.type !== 'error'))
       this.det?.row(
         'ans',
         this.detAt,
         req.id,
         port,
         req.kind,
-        msg.type === 'frames' ? msg.version : -1,
-        msg.type === 'frames' ? fnvBytes(msg.traces) : 0,
+        msg.type !== 'error' ? msg.version : -1,
+        msg.type !== 'error' ? fnvBytes(msg.traces) : 0,
       );
-    if (this.dt && msg.type === 'frames') {
+    if (this.dt && msg.type !== 'error') {
       // Relay timing: request sent -> this handler (round trip), and answer posted -> here (queued).
       const at = this.epochNow();
       const k = `relay.${req.kind}.p${port}`;
@@ -1674,7 +1714,7 @@ export class SlowRunner {
       if (msg.timing?.finalWaitMs !== undefined)
         this.dt.add(`${k}.finalWait`, msg.timing.finalWaitMs);
     }
-    if (msg.type === 'frames') {
+    if (msg.type !== 'error') {
       addLookbackAnswer(this.lbWork[req.kind], msg.count, msg.timing);
       const busy = msg.timing ? timingBusyMs(msg.timing) : 0;
       if (req.kind === 'csettle') this.bgSettle.bgs?.gov.delivered(msg.count, busy);
@@ -1702,6 +1742,9 @@ export class SlowRunner {
         else if (req.kind === 'end' && req.port > 0)
           this.finalSettle.finalSettlePortFailed(req, msg.message);
         else this.lookbackFailed(msg.message);
+      } else if (msg.type === 'window') {
+        // The window engine's answer (no pooled buffer); one that comes after the settle is dropped.
+        if (settle?.win && req.window) this.finalSettle.windowAnswer(loop, settle, msg, req);
       } else if (req.kind === 'csettle' && this.bgSettle.bgs && this.lookbackLive) {
         // (It gives the buffer back itself, at once or after its last piece.)
         this.bgSettle.bgSettleAnswer(loop, this.bgSettle.bgs, msg, req);
@@ -1872,6 +1915,7 @@ export class SlowRunner {
     try {
       if (wait.file) {
         if (msg.ready && msg.source) {
+          this.factorWindows = msg.source.windows;
           // Over each worker's request port, so every settle request below reads the factors:
           // worker 0 and every pool worker in this run (one that joins later is switched as it joins).
           this.factorSource = msg.source;
@@ -1902,6 +1946,7 @@ export class SlowRunner {
         return;
       }
       this.factorLive = true;
+      this.factorWindows = msg.source?.windows ?? null;
       // The worker began this run just now: it has no library yet.
       this.sendLibrary(0);
       this.clock.span('end', () =>
@@ -2180,6 +2225,7 @@ export class SlowRunner {
     this.factorWait = null;
     this.factorLive = false;
     this.factorSource = null;
+    this.factorWindows = null;
     this.lbFactors = [];
     this.factorFile = false;
     this.fileReason = undefined;

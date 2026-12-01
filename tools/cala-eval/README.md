@@ -83,7 +83,8 @@ Design: sections 3.2 to 3.5 of the cala overhaul plan (not in the repo).
   proxies on real recordings (`results/2026-11-29-factors-default.md`). Needs numpy and scipy.
 - `settle_step.sh run|hold`, `settle_step_score.py sims|real|cost`: Final settle arms (settle batch × observe mode)
   on factors from one Discover per recording and seed (`--branch-after drain` children), scored against `b16-full`
-  by the gates of `results/2026-11-30-settle-step.md`. Needs numpy and scipy.
+  by the gates of `results/2026-11-30-settle-step.md`. Needs numpy and scipy. Arm `window` (`--settle-engine window`) and
+  `ARMS` in the environment: `results/2026-11-30-settle-window.md`.
 - `test_summarize.py`: `python -m unittest discover tools/cala-eval`.
 
 ## Run

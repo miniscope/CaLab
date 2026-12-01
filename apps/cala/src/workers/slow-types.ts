@@ -433,7 +433,10 @@ export interface SlowStopSettling {
 /**
  * Main thread -> slow worker: the factors of a `?factors` stream are ready
  * (the settle can start; `frames` of the stream are covered), or cannot be
- * used (the run ends with Discover's library).
+ * used (the run ends with Discover's library). `source`: the factors read (a
+ * recording's `?factors=file` run switches its look-back workers to them; on
+ * a stream, where worker 0 began on them, only their windows are read: the
+ * window engine's plan).
  */
 export type SlowFactors = { type: 'factors'; session: number } & (
   | { ready: true; frames: number; source?: FactorSource['factors'] }

@@ -70,6 +70,65 @@ test('Cala: with ?factors=file a recording settles and extracts on its factors',
   expect(meta).toContain('Extract read the factors');
 });
 
+test('Cala: a params file with the window settle engine settles window by window on the factors', async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  // `settle.on_factors.engine` is an internal param: a config file sets it.
+  const config = join(mkdtempSync(join(tmpdir(), 'cala-factors-window-e2e-')), 'window.json');
+  writeFileSync(
+    config,
+    JSON.stringify({ params: { settle: { on_factors: { engine: 'window' } } } }),
+  );
+  await page.addInitScript(() => {
+    delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+  });
+  await page.goto('Cala/?factors=file&debug');
+  await page.getByTestId('folder-input').setInputFiles(writeMovie());
+  const sheet = page.getByTestId('setup-settings');
+  await sheet.getByTestId('config-load-input').setInputFiles(config);
+  await expect(sheet.getByTestId('config-file')).toContainText('window.json');
+  await startRun(page);
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors', {
+    timeout: 180_000,
+  });
+  const settle = await page.evaluate(() => {
+    const c = (
+      window as unknown as {
+        __cala: {
+          cells: {
+            status(): {
+              lookback?: {
+                settle?: {
+                  source?: string;
+                  engine?: string;
+                  fed: number;
+                  total: number;
+                  done: boolean;
+                  visits?: { rate: number; handed: number; unpaid: number; starved: number };
+                };
+              };
+            } | null;
+          };
+        };
+      }
+    ).__cala;
+    return c.cells.status()?.lookback?.settle;
+  });
+  // The recording is one factor window: the settle fed it whole.
+  expect(settle).toMatchObject({ source: 'factors', engine: 'window', done: true, fed: FRAMES });
+  expect(settle!.total).toBe(FRAMES);
+  // With visit workers, the window's visits: what its frames earned, handed out or (nothing due)
+  // left unpaid. Without them (a machine with few cores, as on CI) the settle steps the slow loop
+  // by budget and the status has no visit count.
+  const v = settle!.visits;
+  test.info().annotations.push({ type: 'settle-visits', description: JSON.stringify(v ?? null) });
+  if (v) expect(v.handed + v.unpaid).toBe(Math.floor(v.rate * FRAMES + 1e-9));
+  const run = JSON.parse(metaText(await exportNpz(page))).run;
+  expect(run.config.resolved.settle.on_factors.engine).toBe('window');
+  expect(run.record.final_settle).toMatchObject({ engine: 'window', frames_fed: FRAMES });
+});
+
 test('Cala: with ?factors=0 a recording has no factors', async ({ page }) => {
   test.setTimeout(300_000);
   await openAndExtract(page, '?factors=0&debug');

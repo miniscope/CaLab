@@ -66,6 +66,8 @@ export interface SettleProgress {
   readonly stop: boolean;
   readonly served: ReadonlySet<number>;
   readonly v: SettleVisits;
+  /** The window engine's state (null or absent: the settle feeds frame by frame). */
+  readonly win?: object | null;
 }
 
 /** The Final settle's status; `parallel`: visit workers (the settle's visits are reported). */
@@ -82,6 +84,7 @@ export function settleView(
     stopped: d.stop,
     done,
     workers: d.served.size,
+    engine: d.win ? 'window' : 'frame',
     ...(run.parallel ? { visits: { ...d.v } } : {}),
     ...(run.factorLive
       ? { source: 'factors' as const }

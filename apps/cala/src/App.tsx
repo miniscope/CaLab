@@ -701,7 +701,8 @@ const App: Component = () => {
       });
       if (a.kind === 'begin') {
         lookbackClient.beginFactors?.(a.session, a.factors, pipeline.runParams()?.json);
-        slow.factorsReady(a.session, a.frames);
+        // With the factors' windows: the window engine's plan is taken from them.
+        slow.factorsReady(a.session, a.frames, a.factors);
       } else if (a.kind === 'fail') slow.factorsFailed(a.session, a.reason);
       else if (a.kind === 'release') lookbackClient.reset(a.session);
       const fileState = compress.fileFactors(ended, frames);

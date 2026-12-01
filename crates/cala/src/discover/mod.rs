@@ -260,6 +260,7 @@ mod shard;
 mod solve;
 mod visit;
 mod visitrate;
+mod window;
 mod wire;
 
 /// Re-export of the crate-level stage timers (`discover::timing` paths, e.g. qc_eval).
@@ -283,6 +284,7 @@ pub use lookback::{
 #[cfg(feature = "diagnostics")]
 pub use mergelog::{flush as merge_log_flush, set_gt as merge_log_set_gt};
 pub use shard::{VisitJob, VisitResult, VisitRunner};
+pub use window::WindowStep;
 
 /// Measurement hook: called with every library a [`SlowLoop`] publishes
 /// ([`SlowLoop::publish_tap`]).

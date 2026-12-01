@@ -4193,3 +4193,199 @@ fn zone_margins_follow_the_diameter() {
         assert!(zone_guard_px(d) > cluster_reach_px(d), "d = {d}");
     }
 }
+
+/// `observe_window` (a factor window at once, from the factors) holds what
+/// `observe_lookback_flagged` of every rebuilt frame of the window holds,
+/// to rounding, given the same traces: footprint statistics (mean-field
+/// and plain), the shared field, the forgetting clock and the cluster
+/// stores, through their replays. Four windows: held-out frames, a
+/// renormalisation of the forgetting weights, a new library with a moved
+/// cell (a disk move and new columns), a ring background, offset tiles and a
+/// pixel without a sample in one window (a disk that turns plain, a cluster
+/// store that skips the window).
+#[test]
+fn observe_window_matches_the_frame_path() {
+    use crate::compress::blend::Tiling;
+    use crate::compress::moments::WindowTraces;
+    use crate::compress::{CompressConfig, WindowCompressor};
+    let (t_win, wins) = (150usize, 4usize);
+    let t = t_win * wins;
+    let mut rng = Lcg(11);
+    let cells = vec![
+        (blob_w(0, 30.0, 30.0, 2.5), trace(&mut rng, t, 0.05, 6.0)),
+        (blob_w(1, 30.0, 34.0, 2.5), trace(&mut rng, t, 0.05, 6.0)),
+        (blob_w(2, 70.0, 66.0, 2.5), trace(&mut rng, t, 0.05, 6.0)),
+        (blob_w(3, 70.0, 70.0, 2.5), trace(&mut rng, t, 0.05, 6.0)),
+        (blob_w(4, 50.0, 80.0, 3.0), trace(&mut rng, t, 0.05, 6.0)),
+    ];
+    let n_px = N * N;
+    let mut m = movie(&cells, t, 7);
+    // A pixel on cluster {2, 3} without a sample through window 1.
+    let gap = 70 * N + 68;
+    for k in t_win..2 * t_win {
+        m[k * n_px + gap] = f32::NAN;
+    }
+    let mut wc = WindowCompressor::new(
+        dims(),
+        CompressConfig {
+            window: t_win,
+            tiling: Tiling::Offset,
+            ..CompressConfig::default()
+        },
+    );
+    let mut wfs = Vec::new();
+    for k in 0..t {
+        if let Some(wf) = wc.push(&m[k * n_px..(k + 1) * n_px]) {
+            wfs.push(wf);
+        }
+    }
+    assert_eq!(wfs.len(), wins);
+    assert!(wfs[1].never_valid()[gap] && !wfs[0].never_valid()[gap]);
+    let ring = crate::trace::BackgroundModel::Ring {
+        inner_px: 12.0,
+        outer_px: 20.0,
+    };
+    let build = |fps: Vec<Footprint>, v: u64| {
+        let mut b = LibraryBuilder::new(dims())
+            .background(ring.clone())
+            .version(v);
+        for fp in fps {
+            b = b.footprint(fp);
+        }
+        Arc::new(b.build(&mut flattener()).unwrap())
+    };
+    let fps = |dx: f32| {
+        vec![
+            blob_w(0, 30.0, 30.0 + dx, 2.5),
+            blob_w(1, 30.0, 34.0, 2.5),
+            blob_w(2, 70.0, 66.0, 2.5),
+            blob_w(3, 70.0, 70.0, 2.5),
+            blob_w(4, 50.0, 80.0, 3.0),
+        ]
+    };
+    let libs = [build(fps(0.0), 1), build(fps(6.0), 2)];
+    let cfg = SlowLoopConfig {
+        stats_half_life_frames: 40.0,
+        joint_update: JointUpdate::All,
+        ..config()
+    };
+    let new_loop = || {
+        SlowLoop::new(
+            dims(),
+            vec![1; n_px],
+            vec![1.0; n_px],
+            flattener(),
+            cfg.clone(),
+        )
+        .unwrap()
+    };
+    let (mut sw, mut sf) = (new_loop(), new_loop());
+    let rel = |x: &[f32], y: &[f32]| -> f32 {
+        let top = y.iter().fold(0.0f32, |a, v| a.max(v.abs())).max(1e-6);
+        x.iter()
+            .zip(y)
+            .fold(0.0f32, |a, (p, q)| a.max((p - q).abs()))
+            / top
+    };
+    let check = |sw: &SlowLoop, sf: &SlowLoop, at: usize| {
+        assert_eq!(sw.stats_w, sf.stats_w, "window {at}");
+        assert_eq!(sw.stats_gen, sf.stats_gen, "window {at}");
+        let p: Vec<f32> = sf.stats_p.iter().map(|&v| v as f32).collect();
+        let q: Vec<f32> = sw.stats_p.iter().map(|&v| v as f32).collect();
+        assert!(rel(&q, &p) < 1e-4, "field window {at}");
+        assert_eq!(
+            sw.fpstats.keys().collect::<std::collections::BTreeSet<_>>(),
+            sf.fpstats.keys().collect::<std::collections::BTreeSet<_>>()
+        );
+        for id in sf.fpstats.keys() {
+            let (got, want) = (sw.stats_of(*id).unwrap(), sf.stats_of(*id).unwrap());
+            assert_eq!(got.pix, want.pix, "cell {id} window {at}");
+            assert_eq!(got.k, want.k, "cell {id} window {at}");
+            let (gs, ws) = (got.sums(), want.sums());
+            assert_eq!(gs.pm.is_some(), ws.pm.is_some(), "cell {id} window {at}");
+            for (a, b, what) in [
+                (&gs.rc, &ws.rc, "rc"),
+                (&gs.r, &ws.r, "r"),
+                (&gs.half_rc, &ws.half_rc, "half rc"),
+                (&gs.half_r, &ws.half_r, "half r"),
+            ] {
+                assert!(
+                    rel(a, b) < 1e-4,
+                    "cell {id} window {at} {what}: {}",
+                    rel(a, b)
+                );
+            }
+            for c in 0..2 {
+                for j in 0..6 {
+                    let (a, b) = (got.m[c][j], want.m[c][j]);
+                    assert!((a - b).abs() <= 1e-9 * b.abs().max(1.0), "m cell {id}");
+                    let (a, b) = (got.half_m[c][j], want.half_m[c][j]);
+                    assert!((a - b).abs() <= 1e-9 * b.abs().max(1.0), "half m cell {id}");
+                }
+            }
+            if let (Some(a), Some(b)) = (got.estimate(), want.estimate()) {
+                assert!(rel(&a, &b) < 1e-3, "estimate cell {id} window {at}");
+            }
+        }
+        assert_eq!(sw.clusters.len(), sf.clusters.len(), "window {at}");
+        for (a, b) in sw.clusters.iter().zip(&sf.clusters) {
+            assert_eq!(a.ids, b.ids);
+            assert_eq!((a.k, &a.pix), (b.k, &b.pix), "window {at}");
+            let ((cya, sra, va), (cyb, srb, vb)) = (a.sums(), b.sums());
+            assert!(rel(&cya, &cyb) < 1e-4, "cy {:?} window {at}", a.ids);
+            assert!(rel(&sra, &srb) < 1e-4, "sr {:?} window {at}", a.ids);
+            assert!(rel(va, vb) < 1e-4, "v {:?} window {at}", a.ids);
+        }
+        assert_eq!(
+            sw.replay_stats.skipped_frames,
+            sf.replay_stats.skipped_frames
+        );
+    };
+    let mut y = vec![0.0f32; n_px];
+    let mut steps = Vec::new();
+    for (wi, wf) in wfs.iter().enumerate() {
+        let lib = &libs[usize::from(wi >= 2)];
+        let mut eng = TraceEngine::new(lib.clone(), SolverConfig::default()).unwrap();
+        let never = wf.never_valid();
+        let layout = wf.layout();
+        let mut tr = WindowTraces::new(lib.len(), wf.frames);
+        let mut held = vec![false; wf.frames];
+        for f in 0..wf.frames {
+            layout.reconstruct(wf, f, &mut y);
+            for (v, &nv) in y.iter_mut().zip(&never) {
+                if nv {
+                    *v = f32::NAN;
+                }
+            }
+            let ft = eng.process(&y).unwrap();
+            tr.set(f, &ft).unwrap();
+            held[f] = (wi * t_win + f) % 7 == 3;
+            sf.observe_lookback_flagged(&y, lib, &ft, held[f], None)
+                .unwrap();
+        }
+        steps.push(sw.observe_window(lib, wf, &tr, &held).unwrap());
+        check(&sw, &sf, wi);
+    }
+    // The paths the test is meant to cover were taken.
+    assert!(steps[1].plain > 0 && steps[1].clusters_skipped > 0);
+    assert!(steps.iter().all(|s| s.clusters > 0 && s.held_out > 0));
+    assert!(sw.fpstats.values().any(|s| s.pix_moments().is_some()));
+    assert!(sw.replay_stats.moves > 0 || sw.replay_stats.restarts > 0);
+    // `stats_w` was renormalised (it grows by 2 every 40 fitting frames).
+    assert!(sw.stats_w < 2f32.powf(t as f32 / 40.0));
+    // The replays agree.
+    let mut replayed = 0;
+    for (a, b) in sw.clusters.iter_mut().zip(sf.clusters.iter_mut()) {
+        let ra = a.replay(0.99, JointSign::All, 0.0);
+        let rb = b.replay(0.99, JointSign::All, 0.0);
+        assert_eq!(ra.is_some(), rb.is_some(), "replay {:?}", a.ids);
+        let (Some(ra), Some(rb)) = (ra, rb) else {
+            continue;
+        };
+        replayed += 1;
+        for k in 0..a.ids.len() {
+            assert!(rel(&ra.h[k], &rb.h[k]) < 1e-3, "replay {:?} k {k}", a.ids);
+        }
+    }
+    assert!(replayed > 0);
+}

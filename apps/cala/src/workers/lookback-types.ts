@@ -17,6 +17,7 @@ import type { LookbackTiming } from '../lib/work-meter.ts';
 import type { FolderEntry, SessionInput } from '../lib/frame-source.ts';
 import type { SessionTransform } from '../lib/session-boundary.ts';
 import type { CompressedWindow } from './compress-types.ts';
+import type { SettleEngine } from '../params/cala-params.d.ts';
 
 /** Slow worker -> look-back worker. */
 export type SlowToLookback =
@@ -70,7 +71,14 @@ export type SlowToLookback =
   /** The `frames` buffer of a reply, back for reuse (transferred). */
   | { type: 'release'; session: number; frames: Float32Array }
   /** A recording's settle with `?factors=file`: serve every later request from these factors. */
-  | { type: 'factors'; session: number; factors: FactorSource['factors'] };
+  | { type: 'factors'; session: number; factors: FactorSource['factors'] }
+  /**
+   * The Final settle's window engine (`settle.on_factors.engine` `window`): solve every frame of
+   * factor window `window` (one of the run's compressed windows) with the newest library in hand
+   * when its turn comes. Answered by one `window` (or `error`) with the same `id`; served from
+   * factors only.
+   */
+  | { type: 'window'; session: number; id: number; window: CompressedWindow };
 
 /** What a repeatable run's look-back request is preprocessed with (`FastToSlow` `frames` stamps). */
 export interface LookbackPins {
@@ -98,6 +106,33 @@ export type LookbackToSlow =
       /** `count * cells` traces, library slot order. */
       traces: Float32Array;
       /** The background coefficients of the same solve, frame after frame (absent: no cells). */
+      background?: Float32Array;
+      /** What the worker spent on this answer (instrumentation only; absent: not reported). */
+      timing?: LookbackTiming;
+      /** When the worker posted it, epoch ms (instrumentation only: the `?debug` relay timing). */
+      postedAt?: number;
+    }
+  /**
+   * The answer to a `window` request: the window's factor file and its traces. No pooled buffer
+   * (nothing goes back with `release`).
+   */
+  | {
+      type: 'window';
+      session: number;
+      /** The request answered. */
+      id: number;
+      /** Library version the traces were solved with (0: none yet, nothing solved). */
+      version: number;
+      /** Stream index of the window's first frame, and its frames. */
+      start: number;
+      count: number;
+      /** Cells per frame in `traces`. */
+      cells: number;
+      /** The window's factor file, a copy (transferred): what `SlowLoop.observeWindow` reads. */
+      factors: Uint8Array;
+      /** `count * cells` traces, frame-major, library slot order. */
+      traces: Float32Array;
+      /** The background coefficients of the same solve, frame-major (absent: no cells). */
       background?: Float32Array;
       /** What the worker spent on this answer (instrumentation only; absent: not reported). */
       timing?: LookbackTiming;
@@ -293,6 +328,11 @@ export interface SettleStatus {
   source?: 'factors' | 'file';
   /** With `?factors=file`: why the settle reads the file. */
   fileReason?: string;
+  /**
+   * How the settle fed the slow loop: frame by frame, or one factor window at a time
+   * (`settle.on_factors.engine`, which applies only to a settle on factors). Absent: not reported.
+   */
+  engine?: SettleEngine;
   /**
    * Look-back workers that answered the settle's requests (worker 0 alone, or on a
    * recording's factors the whole settle pool). Absent before the settle starts.

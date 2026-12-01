@@ -199,6 +199,22 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   the file as without the switch. Extract reads the factors if they cover every frame
   when it starts, else it replays the file. It never waits. The Run panel and
   the export say which source each stage read and why.
+- **The window settle engine (internal param, off by default).** A Final
+  settle on factors (a live stream's, or a recording's with `?factors=file`)
+  feeds the slow loop frame by frame by default (`settle.on_factors.engine`
+  `frame`). With `window` (set it in a config file) it steps one factor
+  window at a time: look-back worker 0 solves every frame of the window with
+  the newest library; the slow loop takes the window whole into its
+  footprint statistics and cluster stores (`SlowLoop.observeWindow`, no
+  frame rebuilt on the slow worker), makes every tile due, hands out the
+  visits the window's frames earned (the settle visit rate) in rounds, and
+  publishes the library before the next window is asked for. It feeds every
+  window the settle's plan touches, whole: on a recording longer than
+  `settle.final.max_s` the plan's spread blocks touch most windows, so the
+  frames fed can exceed that cap. One window is out at a time, so a
+  repeatable run stays repeatable. A settle that reads the file feeds
+  frames whatever the param says. The run record names the engine that ran
+  (`final_settle.engine`).
 
 ## What carries over from Discover to Extract
 

@@ -44,6 +44,19 @@
  *    rather than for the apply. The hold for
  *    visits owed applies the oldest visit out instead of the first back. The
  *    pay-at-end, the last round and a Stop apply a round once all of it is back.
+ *
+ * The window engine (`settle.on_factors.engine` `window`; a settle on factors only, else the
+ * settle feeds frames) steps one factor window at a time instead (`windowPump`): look-back worker
+ * 0 solves every frame of the window with the newest library and sends the window back
+ * (`sendWindow`); the slow loop takes it whole (`observeWindow`), every tile is made due
+ * (`markAllDue`), the visits its frames earned are handed out and every one is back, and the
+ * library is published (as a checkpoint when one is due) before the next window is asked for.
+ * Under `Settle.bar` the visits go out in rounds: each handed out with every visit slot free,
+ * then applied in hand-out order once all of it is back; otherwise each result is applied as it
+ * comes and the next visit handed out at once. With one window out at a time, each solved with
+ * the library published after the window before, and the rounds, a repeatable run's slow-loop
+ * calls depend neither on timing nor on the number of look-back workers (a round's size follows
+ * the visit slots, so as in the frame engine they are the same for the same visit workers).
  */
 import { runParams } from './run-params.ts';
 import type {
@@ -63,6 +76,8 @@ import {
   stillMovingRatios,
   truncatePlan,
   unitFootprints,
+  windowPlan,
+  type SettleWindow,
 } from './settle.ts';
 import type { LookbackItem, LookbackReq, PublishedLibrary, SlowLoopLike } from './slow-runner.ts';
 import type { DetailTimer, DutyClock, SlowDuty } from './work-meter.ts';
@@ -94,6 +109,8 @@ export interface FinalSettleHost {
   readonly lbError: string | undefined;
   readonly factorLive: boolean;
   readonly factorSource: FactorSource['factors'] | null;
+  /** The compressed windows of the factors the settle reads (null: none named). */
+  readonly factorWindows: readonly SettleWindow[] | null;
   /** The run is repeatable and Discover kept its apply barrier to its last frame (read as the settle starts). */
   readonly repeatable: boolean;
   /** The settle's last status, kept for the final status after it ends. */
@@ -116,7 +133,7 @@ export interface FinalSettleHost {
   /** A visit result held by the settle's barrier: slot `i` is free again and the result applied. */
   applyVisit(i: number, msg: VisitToOwner): void;
   /** Determinism log (`?debug&detlog`): a settle answer is taken up. */
-  detAnswer(req: LookbackReq, msg: Extract<LookbackToSlow, { type: 'frames' }>): void;
+  detAnswer(req: LookbackReq, msg: Extract<LookbackToSlow, { type: 'frames' | 'window' }>): void;
   settlePorts(): number[];
   sendRequest(
     port: number,
@@ -126,6 +143,8 @@ export interface FinalSettleHost {
     skip?: Uint8Array,
     hold?: boolean,
   ): void;
+  /** The window engine: factor window `w` to look-back worker `port` (a request out, kind `end`). */
+  sendWindow(port: number, w: SettleWindow): void;
   solveHeld(): void;
   dropHeld(): void;
   cancelRequests(): void;
@@ -179,6 +198,22 @@ export interface Settle {
   allDue: boolean;
   /** Under `bar`: the last `settleBarrierStep` held for the visits owed, not for one due. */
   holdOwed: boolean;
+  /** The window engine's state (null: the settle feeds frame by frame). */
+  win: WindowSettle | null;
+}
+
+/** The window engine's progress (`Settle.win`). */
+export interface WindowSettle {
+  /** The windows to feed, in order (`windowPlan`), and the next one to ask for. */
+  windows: readonly SettleWindow[];
+  next: number;
+  /**
+   * The window observed last is paying its visits (`windowVisits`); its library is published
+   * and the next window asked for once they are all back.
+   */
+  paying: boolean;
+  /** Without a visit rate: this window's one round was handed out. */
+  rounded: boolean;
 }
 
 /** A settle answer observed in pieces (`Settle.answers`). */
@@ -271,9 +306,18 @@ export class FinalSettleDriver {
     this.r.cancelRequests();
     // The frames Discover forwarded: the recording (stream index = file frame).
     const init = this.r.init;
-    const cap = init ? runParams(init.params).engine.settle.final_max_frames : 0;
+    const engine = init ? runParams(init.params).engine.settle : null;
+    const plan = truncatePlan(
+      settlePlan(recording, engine?.final_max_frames ?? 0),
+      init?.settleFraction ?? 1,
+    );
+    // The window engine on factors only (a `?factors=file` run that reads the file feeds frames).
+    const windows =
+      engine?.on_factors_engine === 'window' && this.r.factorLive && this.r.factorWindows
+        ? windowPlan(plan, this.r.factorWindows)
+        : null;
     const feed = new SettleFeed(
-      truncatePlan(settlePlan(recording, cap), init?.settleFraction ?? 1),
+      windows ? windows.map((w) => ({ start: w.start, end: w.start + w.frames })) : plan,
     );
     this.state = {
       phase: 'sweep',
@@ -307,6 +351,7 @@ export class FinalSettleDriver {
       holdOwed: false,
       ordered: this.r.repeatable,
       bar: null,
+      win: windows ? { windows, next: 0, paying: false, rounded: false } : null,
     };
     if (this.r.repeatable && this.r.parallel) {
       this.r.setVisitDepth(SETTLE_VISIT_DEPTH);
@@ -399,34 +444,15 @@ export class FinalSettleDriver {
       return;
     }
     if (d.phase === 'sweep') {
-      const failed = this.r.lbError !== undefined || !this.r.lbPort;
-      // A worker whose answer waits to be observed gets its next request when that begins.
-      const waiting = (i: number) => d.answers.some((a) => a.req.port === i && !a.begun);
-      if (this.relayed()) {
-        if (failed) this.r.dropHeld();
-        else if (!this.r.lbReqs[0] && !waiting(0)) this.settleNext();
-      } else if (!failed)
-        for (const i of this.finalSettlePorts()) {
-          if (d.feed.done) break;
-          if (!this.r.lbReqs[i] && !waiting(i)) this.settleRequest(i);
-        }
-      if (
-        !this.finalSettleOut() &&
-        !this.r.lbHeld &&
-        d.answers.length === 0 &&
-        (d.feed.done || failed)
-      ) {
-        // The visits the pass earned and could not hand out in time, before the last round.
-        if (!this.settlePaid(loop, d)) return;
-        d.phase = 'final';
-        d.finalWork0 = loop.work;
-        d.finalJobs0 = this.r.jobs;
-        loop.markAllDue();
-        this.r.status(0, 0);
-      } else {
-        this.resumeHead(loop, d);
-        return;
-      }
+      // (Each returns true once its pass is over: every frame or window fed, or look-back failed.)
+      if (!(d.win ? this.windowPump(loop, d, d.win) : this.framePump(loop, d))) return;
+      // The visits the pass earned and could not hand out in time, before the last round.
+      if (!this.settlePaid(loop, d)) return;
+      d.phase = 'final';
+      d.finalWork0 = loop.work;
+      d.finalJobs0 = this.r.jobs;
+      loop.markAllDue();
+      this.r.status(0, 0);
     }
     // The last round of visits.
     if (!this.drained(d)) return;
@@ -446,6 +472,138 @@ export class FinalSettleDriver {
       if (lib) this.r.publish(lib);
     }
     this.finishFinalSettle();
+  }
+
+  /**
+   * The frame engine's sweep: the next requests out (relayed on the recording, one per worker on
+   * factors). True once nothing is out or waiting and the plan is fed (or look-back failed).
+   */
+  private framePump(loop: SlowLoopLike, d: Settle): boolean {
+    const failed = this.r.lbError !== undefined || !this.r.lbPort;
+    // A worker whose answer waits to be observed gets its next request when that begins.
+    const waiting = (i: number) => d.answers.some((a) => a.req.port === i && !a.begun);
+    if (this.relayed()) {
+      if (failed) this.r.dropHeld();
+      else if (!this.r.lbReqs[0] && !waiting(0)) this.settleNext();
+    } else if (!failed)
+      for (const i of this.finalSettlePorts()) {
+        if (d.feed.done) break;
+        if (!this.r.lbReqs[i] && !waiting(i)) this.settleRequest(i);
+      }
+    if (
+      !this.finalSettleOut() &&
+      !this.r.lbHeld &&
+      d.answers.length === 0 &&
+      (d.feed.done || failed)
+    )
+      return true;
+    this.resumeHead(loop, d);
+    return false;
+  }
+
+  /**
+   * The window engine's sweep, one step: the window observed last pays its visits
+   * (`windowVisits`), then its library is published (a checkpoint when one is due) and the next
+   * window goes to look-back worker 0. True once every window is fed (or look-back failed) and
+   * nothing is out.
+   */
+  private windowPump(loop: SlowLoopLike, d: Settle, w: WindowSettle): boolean {
+    if (w.paying) {
+      if (!this.windowVisits(d, w)) return false;
+      w.paying = false;
+      this.windowPublish(loop, d);
+    }
+    if (this.finalSettleOut()) return false;
+    const failed = this.r.lbError !== undefined || !this.r.lbPort;
+    if (failed || w.next >= w.windows.length) return true;
+    this.r.sendWindow(0, w.windows[w.next++]);
+    return false;
+  }
+
+  /**
+   * A window answer (`LookbackToSlow` `window`) to `req`: the window into the slow loop whole
+   * (`observeWindow`; version 0, nothing solved, is fed but not observed), every tile made due,
+   * and its frames' visit credit opened (`windowVisits` hands it out; without visit workers, the
+   * same budget per frame as the frame engine's `step`). After a Stop it is ignored. The caller
+   * pumps the settle next.
+   */
+  windowAnswer(
+    loop: SlowLoopLike,
+    d: Settle,
+    msg: Extract<LookbackToSlow, { type: 'window' }>,
+    req: LookbackReq,
+  ): void {
+    const w = d.win!;
+    const asked = req.window!;
+    if (d.stop) return;
+    if (msg.start !== asked.start || msg.count !== asked.frames)
+      throw new Error(
+        `settle: window ${msg.start}+${msg.count} for a request of ${asked.start}+${asked.frames}`,
+      );
+    d.served.add(req.port);
+    if (d.ordered) this.r.detAnswer(req, msg);
+    let fit = 0;
+    if (msg.version !== 0) {
+      const te = this.r.dt ? this.r.now() : 0;
+      fit = loop.observeWindow(msg.factors, msg.version, msg.traces, msg.background);
+      if (this.r.dt) {
+        this.r.dt.add('end.observeWindow', this.r.now() - te);
+        this.r.dt.add('end.observeWindow#', 1);
+      }
+    }
+    // (0 also when every frame of the window was held out; the version gone is the usual case.)
+    if (fit === 0) this.r.skipped += msg.count;
+    d.fed += msg.count;
+    w.paying = true;
+    w.rounded = false;
+    loop.markAllDue();
+    if (this.r.parallel) {
+      this.r.housekeep();
+      this.windowRound(d, w);
+    } else if (fit > 0) {
+      const lib = loop.step(this.r.init!.budget * msg.count);
+      if (lib) this.r.publish(lib);
+    }
+    if (this.r.now() - d.statusAt >= 250) {
+      d.statusAt = this.r.now();
+      this.r.status(0, 0);
+    }
+  }
+
+  /**
+   * The window's visits, one round more when every visit out is back and applied: true when
+   * the window is paid (nothing more owed, or nothing could go out with every slot free).
+   */
+  private windowVisits(d: Settle, w: WindowSettle): boolean {
+    if (!this.r.parallel || d.stop) return true;
+    if (d.bar ? !this.drained(d) : this.r.busy.some((b) => b)) return false;
+    return this.windowRound(d, w) === 0;
+  }
+
+  /**
+   * A round of the window's visits, only with every slot free: what its credit allows
+   * (`settleDispatch`; credit that finds nothing due is carried, as in the frame engine), or
+   * without a visit rate one round per window. Returns the visits handed out.
+   */
+  private windowRound(d: Settle, w: WindowSettle): number {
+    if (this.r.busy.some((b) => b)) return 0;
+    if (this.settleMetered(d)) {
+      const before = d.v.handed;
+      this.settleDispatch(d);
+      return d.v.handed - before;
+    }
+    if (w.rounded) return 0;
+    w.rounded = true;
+    return this.handOut(d);
+  }
+
+  /** After a window's visits: a checkpoint when one is due, else the library published. */
+  private windowPublish(loop: SlowLoopLike, d: Settle): void {
+    if (d.fed >= d.nextCheck) {
+      while (d.nextCheck <= d.fed) d.nextCheck += SETTLE.checkEvery;
+      this.settleCheckpoint(loop, d);
+    } else this.r.publish(this.r.tm('end.finalize', () => loop.finalize()));
+    this.r.status(0, 0);
   }
 
   /**

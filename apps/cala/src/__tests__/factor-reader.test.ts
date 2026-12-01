@@ -89,4 +89,27 @@ describe('FactorReader', () => {
     t.r.dispose();
     await expect(t.r.serve([F(0)], new Float32Array(PX))).rejects.toThrow('look-back stopped');
   });
+  it('serves a whole window: its file bytes and every frame solved, frame-major', async () => {
+    const t = setup();
+    t.r.setLibrary(2, Uint8Array.of(2));
+    const s = await t.r.serveWindow({ index: 1, start: 10, frames: 10 });
+    expect(s.version).toBe(2);
+    expect([s.start, s.count, s.cells]).toEqual([10, 10, 1]);
+    expect([...s.factors]).toEqual([1]);
+    expect([...s.traces]).toEqual(Array.from({ length: 10 }, (_, k) => 2010 + k));
+    expect([...s.background!]).toEqual(new Array(10).fill(0.5));
+    // Read afresh and freed at once (outside the frame cache).
+    expect(t.reads).toEqual(['f1.bin']);
+    expect(t.freed).toEqual([1]);
+  });
+  it('a whole window before a library solves nothing (version 0); a window not listed is refused', async () => {
+    const t = setup();
+    const s = await t.r.serveWindow({ index: 0, start: 0, frames: 10 });
+    expect(s.version).toBe(0);
+    expect(s.traces).toHaveLength(0);
+    expect(s.background).toBeUndefined();
+    await expect(t.r.serveWindow({ index: 0, start: 0, frames: 9 })).rejects.toThrow(
+      'not a compressed window',
+    );
+  });
 });
