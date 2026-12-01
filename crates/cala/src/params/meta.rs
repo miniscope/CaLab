@@ -2,7 +2,8 @@
 //!
 //! Standard JSON Schema keywords carry the label (`title`), the help text
 //! (`description`, from the doc comment), the default (from `Default`) and
-//! the range (`minimum` / `maximum` / `enum`). The `x-` keywords below carry
+//! the range (`minimum` / `maximum`, or `exclusiveMinimum` / `exclusiveMaximum` where the
+//! engine refuses the end itself; `enum`). The `x-` keywords below carry
 //! the rest. [`params_schema`] fills `x-scope` and `x-affects` with their
 //! common values where a field does not set them, so every field in the
 //! generated schema states all of its required keywords.

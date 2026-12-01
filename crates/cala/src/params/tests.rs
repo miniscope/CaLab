@@ -160,13 +160,14 @@ fn every_field_has_its_metadata() {
                 );
             }
         }
-        // Every number has a range or a list of choices.
+        // Every number has a range (each end inclusive or exclusive) or a list of choices.
         let types = value_types(f, &schema["$defs"]);
         if types.iter().any(|t| t == "number" || t == "integer") {
+            let has = |a: &str, b: &str| f.get(a).is_some() || f.get(b).is_some();
             assert!(
                 f.get("enum").is_some()
-                    || (f.get("minimum").is_some() && f.get("maximum").is_some()),
-                "{ptr}: a number needs `minimum` and `maximum`, or `enum`"
+                    || (has("minimum", "exclusiveMinimum") && has("maximum", "exclusiveMaximum")),
+                "{ptr}: a number needs a lower and an upper bound, or `enum`"
             );
         }
     }
@@ -1454,6 +1455,23 @@ fn resolve_refuses_values_outside_the_schema_ranges() {
         refused(json!({"scales": {"cell_diameter_px": 65.0}})).1,
         "must be at most 64"
     );
+    // An open interval: the engine refuses both ends, so `resolve` does first.
+    assert_eq!(
+        refused(json!({"preprocess": {"fov": {"rel_threshold": 0.0}}})),
+        (
+            "/preprocess/fov/rel_threshold".into(),
+            "must be greater than 0".into()
+        )
+    );
+    assert_eq!(
+        refused(json!({"preprocess": {"fov": {"rel_threshold": 1.0}}})).1,
+        "must be less than 1"
+    );
+    assert!(
+        params_from_layer(&json!({"preprocess": {"fov": {"rel_threshold": 0.001}}}))
+            .map(|p| resolve(&p, ctx).is_ok())
+            .unwrap()
+    );
     assert_eq!(
         refused(json!({"compute": {"visit_workers": 65}})).0,
         "/compute/visit_workers"
@@ -1481,6 +1499,104 @@ fn resolve_refuses_values_outside_the_schema_ranges() {
     let (ptr, msg) = refused(json!({"scales": {"cell_body_diameter_um": 2.0}}));
     assert_eq!(ptr, "/scales/cell_body_diameter_um");
     assert!(msg.contains("it must be 4–64 px"), "{msg}");
+}
+
+/// Every config the engine validates, built from `p`; the first refusal.
+fn engine_refusal(p: &CalaParams) -> Option<String> {
+    let e = super::engine::Engine::build(
+        p,
+        Context {
+            fps: Some(20.0),
+            frame: [600, 600],
+        },
+    )
+    .map_err(|e| format!("{}: {}", e.pointer, e.message))
+    .ok()?;
+    e.preprocess
+        .validate()
+        .map_err(|e| e.to_string())
+        .and_then(|()| e.slow_loop.validate().map_err(|e| e.to_string()))
+        .and_then(|()| e.solver.validate().map_err(|e| e.to_string()))
+        .and_then(|()| e.qc.validate().map_err(|e| e.to_string()))
+        .and_then(|()| {
+            crate::motion::corrector::MotionCorrector::new(600, 600, e.motion.clone())
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+        .err()
+}
+
+/// `p` with the field at `pointer` set to `x`.
+fn with_field(pointer: &str, x: f64) -> Result<CalaParams, super::resolve::ResolveError> {
+    let mut layer = json!(x);
+    for key in pointer
+        .split('/')
+        .skip(1)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
+        layer = json!({ key: layer });
+    }
+    super::layer::params_from_layer(&layer)
+}
+
+/// A schema end the engine does not accept is a schema bug: at each inclusive
+/// bound of every number the engine builds and validates its configs, and
+/// at each exclusive bound `resolve` refuses the value before the engine
+/// runs.
+#[test]
+fn the_schema_bounds_are_the_engines() {
+    let ctx = Context {
+        fps: Some(20.0),
+        frame: [600, 600],
+    };
+    // Fields whose bound is met only through another field or the optics,
+    // which `resolve` states in its own message.
+    let in_px_by_resolve = [
+        "/scales/cell_body_diameter_um",
+        "/scales/psf_sigma_um",
+        "/scales/psf_sigma_px",
+        "/scales/cell_diameter_px",
+        "/scales/footprint_spread",
+        "/motion/max_shift_um",
+        "/motion/nonrigid/max_patch_shift_um",
+        "/discover/ring/inner_um",
+        "/discover/ring/outer_um",
+        "/discover/margin_px",
+        "/optics/sensor_pixel_um",
+        "/optics/magnification",
+        "/optics/binning",
+        "/optics/sensor_width_px",
+    ];
+    let mut failures = Vec::new();
+    for (ptr, f) in leaves() {
+        if in_px_by_resolve.contains(&ptr.as_str()) {
+            continue;
+        }
+        for (key, exclusive) in [
+            ("minimum", false),
+            ("maximum", false),
+            ("exclusiveMinimum", true),
+            ("exclusiveMaximum", true),
+        ] {
+            let Some(x) = f.get(key).and_then(Value::as_f64) else {
+                continue;
+            };
+            let Ok(p) = with_field(&ptr, x) else {
+                continue;
+            };
+            let refused = resolve(&p, ctx).err().map(|e| e.message);
+            if exclusive {
+                if refused.is_none() {
+                    failures.push(format!("{ptr} = {x} ({key}) is not refused by resolve"));
+                }
+            } else if let Some(why) = refused.or_else(|| engine_refusal(&p)) {
+                failures.push(format!("{ptr} = {x} ({key}): {why}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// A slow loop and its visit workers built from the same params share a

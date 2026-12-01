@@ -4,7 +4,8 @@
  *
  * A layer is a partial params object: any subset of the keys, at any depth. Fields are addressed
  * by JSON pointer (`/scales/cell_diameter_px`). The validator is the subset the schema uses: type,
- * `minimum` / `maximum`, `enum` / `const` choices and unknown keys.
+ * `minimum` / `maximum`, `exclusiveMinimum` / `exclusiveMaximum`, `enum` / `const` choices and
+ * unknown keys.
  */
 
 /** A schema node: the keywords the params schemas use. */
@@ -22,6 +23,10 @@ export interface ParamSchemaNode {
   default?: unknown;
   minimum?: number;
   maximum?: number;
+  /** The value must be greater than this (JSON Schema 2020-12: a number, not a flag). */
+  exclusiveMinimum?: number;
+  /** The value must be less than this. */
+  exclusiveMaximum?: number;
   'x-unit'?: string;
   'x-level'?: string;
   'x-when'?: string;
@@ -65,6 +70,10 @@ export interface ParamField {
   default: unknown;
   minimum?: number;
   maximum?: number;
+  /** The value must be greater than this; the lower end is not allowed itself. */
+  exclusiveMinimum?: number;
+  /** The value must be less than this; the upper end is not allowed itself. */
+  exclusiveMaximum?: number;
   /** Choices of an enum field, in schema order. */
   choices?: ParamChoice[];
   unit: string;
@@ -188,6 +197,12 @@ export function schemaFields(schema: ParamSchema): ParamField[] {
         default: raw.default,
         ...(merged.minimum !== undefined ? { minimum: merged.minimum } : {}),
         ...(merged.maximum !== undefined ? { maximum: merged.maximum } : {}),
+        ...(merged.exclusiveMinimum !== undefined
+          ? { exclusiveMinimum: merged.exclusiveMinimum }
+          : {}),
+        ...(merged.exclusiveMaximum !== undefined
+          ? { exclusiveMaximum: merged.exclusiveMaximum }
+          : {}),
         ...(choices ? { choices } : {}),
         unit: raw['x-unit'] ?? 'none',
         level,
@@ -362,11 +377,17 @@ function checkValue(
   if (typeof v === 'number') {
     const min = inner.minimum ?? node.minimum;
     const max = inner.maximum ?? node.maximum;
+    const exMin = inner.exclusiveMinimum ?? node.exclusiveMinimum;
+    const exMax = inner.exclusiveMaximum ?? node.exclusiveMaximum;
     if (!Number.isFinite(v)) out.push({ pointer: ptr, message: 'must be a finite number' });
     else if (min !== undefined && v < min)
       out.push({ pointer: ptr, message: `must be at least ${min}` });
     else if (max !== undefined && v > max)
       out.push({ pointer: ptr, message: `must be at most ${max}` });
+    else if (exMin !== undefined && v <= exMin)
+      out.push({ pointer: ptr, message: `must be greater than ${exMin}` });
+    else if (exMax !== undefined && v >= exMax)
+      out.push({ pointer: ptr, message: `must be less than ${exMax}` });
   }
   if (Array.isArray(v) && inner.items) {
     v.forEach((x, i) => checkValue(schema, inner.items!, x, `${ptr}/${i}`, out));
