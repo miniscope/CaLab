@@ -411,10 +411,7 @@ pub fn analyze(
             shifts: &plan.shifts,
             first: 0,
         },
-        RunOptions {
-            batch: 50,
-            keep_null: false,
-        },
+        RunOptions { batch: 50 },
         on_batch,
     )
     .map_err(|_| PlaceError::Cancelled)?;

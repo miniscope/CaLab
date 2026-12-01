@@ -1,4 +1,5 @@
-"""CaBaNA from Python: place cells through the Rust core, headless.
+"""CaBaNA from Python: place cells and the auROC of behaviour states through the Rust core,
+headless.
 
 The analysis is ``crates/cabana`` (``calab._native._cabana``), the same code the browser app
 runs; this module reads a session's inputs from a project, calls it and writes the results.
@@ -23,6 +24,14 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+# The auROC analysis lives in `_auroc`; it is part of this module's surface.
+from ._auroc import AUROC_ANALYSIS_ID as AUROC_ANALYSIS_ID
+from ._auroc import AurocComparison as AurocComparison
+from ._auroc import AurocResult as AurocResult
+from ._auroc import States as States
+from ._auroc import auroc as auroc
+from ._auroc import states_from_bouts as states_from_bouts
+from ._auroc import states_from_labels as states_from_labels
 from ._ext import _cabana
 from .io import (
     Behavior,
