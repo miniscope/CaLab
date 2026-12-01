@@ -346,6 +346,17 @@ describe('App', () => {
     const discover = root.querySelector('[data-testid="step-panel-discover"]')!;
     expect(discover.getAttribute('data-state')).toBe('done');
     expect(discover.textContent).toMatch(/^Discover0 cells/);
+    // The status line is for assistive tech only (the rail says it); Extract's status sits on
+    // Extract's block, and the Final settle has no stop button in the tab (the rail has it).
+    expect(
+      root
+        .querySelector('[data-testid="pipeline-status"]')
+        ?.classList.contains('cala-visually-hidden'),
+    ).toBe(true);
+    expect(
+      root.querySelector('[data-testid="run-results"] [data-testid="pass2-status"]'),
+    ).not.toBeNull();
+    expect(root.querySelector('[data-testid="lookback-stop-settling"]')).toBeNull();
 
     // Opening another folder stops the worker-side pipeline.
     leave(root);
