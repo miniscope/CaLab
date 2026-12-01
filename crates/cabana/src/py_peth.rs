@@ -5,7 +5,6 @@
 use numpy::{PyArray1, PyReadonlyArray1};
 use pyo3::prelude::*;
 
-use crate::params::preprocess::ClockParams;
 use crate::params::CabanaParams;
 use crate::peth::{
     analyze, epoch_events, label_events, Edge, PethInput, PethResult, PETH_ANALYSIS_ID,
@@ -78,7 +77,8 @@ fn peth_label_events<'py>(
 }
 
 /// Camera-clock times (s) on the neural clock, through the `preprocess.clock`
-/// block of `params_json` (a partial `CabanaParams` object).
+/// block of `params_json` (a partial `CabanaParams` object); the Python twin
+/// of `cameraToNeural` in `js_preprocess.rs`.
 #[pyfunction]
 fn camera_to_neural<'py>(
     py: Python<'py>,
@@ -87,9 +87,11 @@ fn camera_to_neural<'py>(
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     const F: &str = "camera_to_neural";
     let p: CabanaParams = serde_json::from_str(params_json).map_err(|e| json_err(F, e))?;
-    p.preprocess.check().map_err(|e| value_err(F, e))?;
-    let ClockParams { offset_s, scale } = p.preprocess.clock;
-    let clock = Clock { offset_s, scale };
+    p.check_behavior().map_err(|e| value_err(F, e))?;
+    let clock = Clock {
+        offset_s: p.preprocess.clock.offset_s,
+        scale: p.preprocess.clock.scale,
+    };
     let t: Vec<f64> = slice(F, "times_s", &times_s)?
         .iter()
         .map(|&t| clock.to_neural(t))

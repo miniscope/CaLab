@@ -12,14 +12,14 @@ import summarize_peth as S  # noqa: E402
 HEAD = (
     "regime\tactivity\tduration_s\tbase_rate_hz\tevents\tdrift\tseed\tvariant\tcell\tgain\t"
     "n_events\tn_edge\tn_overlap\tresponse\tp_response\tpadj_response\tresponsive\tresponse_t\t"
-    "wilcoxon_p\tlatency_s\tlatency_sign\tplanted_latency_s"
+    "p_meandiff\twilcoxon_p\tlatency_s\tlatency_sign\tplanted_latency_s"
 )
 
 
 def row(seed, cell, gain, p, called, wil, lat, sign, response=1.0):
     return (
         f"markov\tevents\t600\t0.5\trandom:20:10\tnone\t{seed}\tdefault\t{cell}\t{gain}\t"
-        f"30\t0\t0\t{response}\t{p}\t{p}\t{int(called)}\t2.0\t{wil}\t{lat}\t{sign}\t0.3"
+        f"30\t0\t0\t{response}\t{p}\t{p}\t{int(called)}\t2.0\t{p}\t{wil}\t{lat}\t{sign}\t0.3"
     )
 
 

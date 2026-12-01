@@ -6,6 +6,7 @@ prints Markdown:
 - calibration: per arm (regime, activity, duration, base rate, events, drift,
   variant),
   on untuned cells (gain 0), the rate of raw response p < ALPHA (`fpr_resp`),
+  of the plain mean difference's p < ALPHA (`fpr_meandiff`, the replaced statistic),
   of corrected calls (`fpr_call`), of Wilcoxon p < ALPHA (`fpr_wilcoxon`)
   and of a latency (`fpr_latency`: the curve left the simultaneous band);
   plus the events kept per session;
@@ -69,6 +70,7 @@ def per_seed(rows: list[dict], alpha: float) -> dict:
             null = [c for c in cs if float(c["gain"]) == 0.0]
             if null:
                 m["fpr_resp"] = rate(null, p_lt("p_response"))
+                m["fpr_meandiff"] = rate(null, p_lt("p_meandiff"))
                 m["fpr_call"] = rate(null, lambda c: c["responsive"] == "1")
                 m["fpr_wilcoxon"] = rate(null, p_lt("wilcoxon_p"))
                 m["fpr_latency"] = rate(null, has_latency)
@@ -78,6 +80,7 @@ def per_seed(rows: list[dict], alpha: float) -> dict:
                 gc = [c for c in cs if float(c["gain"]) == g]
                 sign = 1.0 if g > 0 else -1.0
                 m[f"resp_g{g:g}"] = rate(gc, p_lt("p_response"))
+                m[f"meandiff_g{g:g}"] = rate(gc, p_lt("p_meandiff"))
                 m[f"call_g{g:g}"] = rate(gc, lambda c: c["responsive"] == "1")
                 m[f"wilcoxon_g{g:g}"] = rate(gc, p_lt("wilcoxon_p"))
                 m[f"latency_g{g:g}"] = rate(gc, lambda c: int(c["latency_sign"]) == sign)
@@ -111,7 +114,7 @@ ARM_RULE = "| --- | --- | ---: | ---: | --- | --- | --- |"
 def report(stats: dict, alpha: float) -> str:
     out = [f"alpha = {alpha}; mean over seeds [95 % t interval over seeds].", ""]
     arms = sorted(stats)
-    calib = ["n_events", "fpr_resp", "fpr_call", "fpr_wilcoxon", "fpr_latency", "fdp"]
+    calib = ["n_events", "fpr_resp", "fpr_meandiff", "fpr_call", "fpr_wilcoxon", "fpr_latency", "fdp"]
     out += ["## Calibration (untuned cells)", ""]
     out.append(ARM_HEAD + " seeds | " + " | ".join(calib) + " |")
     out.append(ARM_RULE + " ---: | " + " | ".join("---" for _ in calib) + " |")
@@ -121,7 +124,7 @@ def report(stats: dict, alpha: float) -> str:
         row += [cell([s.get(k, math.nan) for s in seeds.values()]) for k in calib]
         out.append("| " + " | ".join(row) + " |")
     out.append("")
-    kinds = ["resp", "call", "wilcoxon", "latency", "sign_ok", "lat_err_s"]
+    kinds = ["resp", "meandiff", "call", "wilcoxon", "latency", "sign_ok", "lat_err_s"]
     gains = sorted(
         {
             float(k.split("_g")[-1])

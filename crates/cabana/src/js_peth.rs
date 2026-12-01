@@ -1,16 +1,15 @@
-//! The WASM surface of the PETH analysis: event times from epochs, per-frame
-//! labels or the camera clock, the event simulator and the analysis of one
-//! event set. The logic is [`crate::peth`]; nothing is computed here.
+//! The WASM surface of the PETH analysis: event times from epochs or
+//! per-frame labels, the event simulator and the analysis of one event set.
+//! Camera-clock times go through `cameraToNeural` (`js_preprocess.rs`) first.
+//! The logic is [`crate::peth`]; nothing is computed here.
 
 use wasm_bindgen::prelude::*;
 
 use crate::js_util::js_err;
-use crate::params::preprocess::ClockParams;
 use crate::params::CabanaParams;
 use crate::peth::{
     analyze, epoch_events, label_events, Edge, PethInput, PethResult, PETH_ANALYSIS_ID,
 };
-use crate::preprocess::Clock;
 use crate::shuffle::Control;
 use crate::simulate::{ActivityKind, Regime};
 use crate::simulate_events::{
@@ -83,18 +82,6 @@ pub fn peth_label_events(
     let (times, n_short) =
         label_events(on, neural_t, edge_of(f, edge)?, min_epoch_s).map_err(|e| js_err(f, e))?;
     Ok(EventTimes { times, n_short })
-}
-
-/// Camera-clock times (s) on the neural clock, through the `preprocess.clock`
-/// block of `paramsJson` (a partial `CabanaParams` object).
-#[wasm_bindgen(js_name = cameraToNeural)]
-pub fn camera_to_neural(times_s: &[f64], params_json: &str) -> Result<Vec<f64>, JsError> {
-    let f = "cameraToNeural";
-    let p: CabanaParams = serde_json::from_str(params_json).map_err(|e| js_err(f, e))?;
-    p.preprocess.check().map_err(|e| js_err(f, e))?;
-    let ClockParams { offset_s, scale } = p.preprocess.clock;
-    let clock = Clock { offset_s, scale };
-    Ok(times_s.iter().map(|&t| clock.to_neural(t)).collect())
 }
 
 /// A simulated session with events ([`crate::simulate_events`]).

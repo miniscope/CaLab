@@ -27,11 +27,14 @@
 
 use std::io::Write;
 
-use calab_cabana::params::peth::Direction;
+use calab_cabana::nullplan::{circular_shift_plan, CircularSpec};
 use calab_cabana::params::peth::Overlap;
 use calab_cabana::params::CabanaParams;
-use calab_cabana::peth::{analyze, tail_of, PethInput, PETH_ANALYSIS_ID};
-use calab_cabana::shuffle::Control;
+use calab_cabana::peth::{
+    analyze, tail_of, PethInput, PethResult, PethStatistic, PETH_ANALYSIS_ID, STAT_RESPONSE,
+};
+use calab_cabana::rng::{stream, StreamKind};
+use calab_cabana::shuffle::{run, Control, PlanSlice, RunOptions};
 use calab_cabana::simulate::{ActivityKind, Regime};
 use calab_cabana::simulate_events::{
     simulate_events, Drift, EventSimSpec, EventTiming, ResponseGroup,
@@ -213,8 +216,49 @@ fn params(a: &Args, variant: &str) -> Result<CabanaParams, String> {
 }
 
 const HEADER: &str = "regime\tactivity\tduration_s\tbase_rate_hz\tevents\tdrift\tseed\tvariant\tcell\tgain\t\
-n_events\tn_edge\tn_overlap\tresponse\tp_response\tpadj_response\tresponsive\tresponse_t\twilcoxon_p\t\
+n_events\tn_edge\tn_overlap\tresponse\tp_response\tpadj_response\tresponsive\tresponse_t\tp_meandiff\twilcoxon_p\t\
 latency_s\tlatency_sign\tplanted_latency_s";
+
+/// The p-values of the plain mean difference ([`STAT_RESPONSE`]) on the same
+/// events and plan as `r`: the statistic the studentised test replaced,
+/// measured here only (see the results note).
+fn meandiff_p(
+    activity: &[f64],
+    n_cells: usize,
+    r: &PethResult,
+    p: &CabanaParams,
+) -> Result<Vec<f64>, String> {
+    if !r.enough_events {
+        return Ok(vec![f64::NAN; n_cells]);
+    }
+    let stat = PethStatistic::new(activity, n_cells, r.event_frames.clone(), r.geometry)
+        .map_err(|e| e.to_string())?;
+    let spec = CircularSpec {
+        n_frames: (activity.len() / n_cells) as u32,
+        min_shift: r.min_shift_frames,
+        n_shuffles: p.null.n_shuffles,
+    };
+    let plan = circular_shift_plan(
+        &stream(p.null.seed, PETH_ANALYSIS_ID, StreamKind::ShiftPlan),
+        &spec,
+    )
+    .map_err(|e| e.to_string())?;
+    let shuffled = run(
+        &stat,
+        0..n_cells,
+        PlanSlice {
+            shifts: &plan.shifts,
+            first: 0,
+        },
+        RunOptions {
+            batch: 100,
+            keep_null: false,
+        },
+        &mut |_| Control::Continue,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(shuffled.p_values(STAT_RESPONSE, tail_of(p.peth.direction)))
+}
 
 fn rows_of_seed(a: &Args, seed: u64) -> Result<String, String> {
     let s = simulate_events(&spec(a, seed)?);
@@ -226,26 +270,20 @@ fn rows_of_seed(a: &Args, seed: u64) -> Result<String, String> {
     };
     let mut out = String::new();
     for v in &a.variants {
-        let r = analyze(&input, &params(a, v)?, PETH_ANALYSIS_ID, &mut |_| {
-            Control::Continue
-        })
-        .map_err(|e| e.to_string())?;
+        let p = params(a, v)?;
+        let tail = tail_of(p.peth.direction);
+        let r = analyze(&input, &p, PETH_ANALYSIS_ID, &mut |_| Control::Continue)
+            .map_err(|e| e.to_string())?;
         // The Wilcoxon signed-rank test of the per-event differences, measured
         // here only: the analysis does not report it.
         let n_ev = r.event_frames.len();
         let wilcoxon: Vec<f64> = (0..s.n_cells)
-            .map(|c| {
-                let d = &r.trial_diffs[c * n_ev..(c + 1) * n_ev];
-                signed_rank(
-                    d,
-                    tail_of(params(a, v).map_or(Direction::Two, |p| p.peth.direction)),
-                )
-                .p
-            })
+            .map(|c| signed_rank(&r.trial_diffs[c * n_ev..(c + 1) * n_ev], tail).p)
             .collect();
+        let meandiff = meandiff_p(&s.activity, s.n_cells, &r, &p)?;
         for c in 0..s.n_cells {
             out.push_str(&format!(
-                "{}\t{}\t{}\t{}\t{}\t{}\t{seed}\t{v}\t{c}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                "{}\t{}\t{}\t{}\t{}\t{}\t{seed}\t{v}\t{c}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 a.regime,
                 a.activity,
                 a.duration_s,
@@ -261,6 +299,7 @@ fn rows_of_seed(a: &Args, seed: u64) -> Result<String, String> {
                 r.response_p_adj[c],
                 u8::from(r.responsive[c]),
                 r.response_t[c],
+                meandiff[c],
                 wilcoxon[c],
                 r.latency_s[c],
                 r.latency_sign[c],

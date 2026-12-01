@@ -26,7 +26,7 @@ for regime in markov poisson; do
   # Calcium, at the default and a higher base rate (inhibition needs a rate to suppress).
   for rate in 0.5 2; do
     "$bin" "${common[@]}" --regime "$regime" --activity calcium --duration-s 600 \
-      --base-rate-hz "$rate" --events random:20:10 --variants default,unequal \
+      --base-rate-hz "$rate" --events random:20:10 --variants default,unequal,bin0.25 \
       --out "$out/${regime}_calcium_600_rate${rate}.tsv"
   done
   # Dense events (mean 8 s, at least 2 s apart): overlapping 10 s windows.
@@ -48,5 +48,13 @@ for regime in markov poisson; do
     "$bin" "${common[@]}" --regime "$regime" --activity calcium --duration-s 600 \
       --events random:20:5 --drift "$period:1:2" --variants default,unequal \
       --out "$out/${regime}_calcium_600_drift${period}.tsv"
+  done
+done
+# Controls of the drift arm: the cells' drift alone, and the events' alone.
+for regime in markov poisson; do
+  for d in 120:1:0 120:0:2; do
+    "$bin" "${common[@]}" --regime "$regime" --activity calcium --duration-s 600 \
+      --events random:20:5 --drift "$d" --variants default \
+      --out "$out/${regime}_calcium_600_control${d//:/_}.tsv"
   done
 done
