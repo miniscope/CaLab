@@ -5,12 +5,11 @@
 
 use wasm_bindgen::prelude::*;
 
-use crate::js_util::js_err;
+use crate::js_util::{js_err, progress_hook};
 use crate::params::CabanaParams;
 use crate::peth::{
     analyze, epoch_events, label_events, Edge, PethInput, PethResult, PETH_ANALYSIS_ID,
 };
-use crate::shuffle::Control;
 use crate::simulate::{ActivityKind, Regime};
 use crate::simulate_events::{
     simulate_events, EventSimSession, EventSimSpec, EventTiming, ResponseGroup,
@@ -232,6 +231,18 @@ impl PethCells {
     pub fn enough_events(&self) -> bool {
         self.0.enough_events
     }
+    /// Period of the analysed events, s, when they are strictly periodic;
+    /// `NaN` otherwise ([`PethResult::period_s`]).
+    #[wasm_bindgen(getter, js_name = periodS)]
+    pub fn period_s(&self) -> f64 {
+        self.0.period_s
+    }
+    /// Seconds between the baseline's end and the response's start when the
+    /// baseline ends first, else 0 ([`PethResult::baseline_gap_s`]).
+    #[wasm_bindgen(getter, js_name = baselineGapS)]
+    pub fn baseline_gap_s(&self) -> f64 {
+        self.0.baseline_gap_s
+    }
     /// Smallest shift of the null plan, frames.
     #[wasm_bindgen(getter, js_name = minShiftFrames)]
     pub fn min_shift_frames(&self) -> u32 {
@@ -327,7 +338,10 @@ impl PethCells {
 /// Runs the PETH analysis of one event set ([`crate::peth::analyze`]).
 /// `activity` is `nCells` rows of one sample per neural frame; `eventsS` are
 /// neural-clock times; `paramsJson` a partial `CabanaParams` object; `analysis`
-/// the stable id keying the null plan.
+/// the stable id keying the null plan. `onProgress(done, total)` is called
+/// between batches of shuffles (surrogates over all cells); when it returns
+/// `false` the run stops with an error.
+#[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = peth)]
 pub fn peth_js(
     activity: &[f64],
@@ -336,6 +350,7 @@ pub fn peth_js(
     events_s: &[f64],
     params_json: &str,
     analysis: u32,
+    on_progress: Option<js_sys::Function>,
 ) -> Result<PethCells, JsError> {
     let f = "peth";
     let params: CabanaParams = serde_json::from_str(params_json).map_err(|e| js_err(f, e))?;
@@ -345,7 +360,7 @@ pub fn peth_js(
         neural_t,
         events_s,
     };
-    analyze(&input, &params, analysis, &mut |_| Control::Continue)
+    analyze(&input, &params, analysis, &mut progress_hook(on_progress))
         .map(PethCells)
         .map_err(|e| js_err(f, e))
 }

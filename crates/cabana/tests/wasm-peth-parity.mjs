@@ -53,6 +53,12 @@ function eventsOf(c, sim) {
     r.free();
     return out;
   }
+  if (ev.kind === 'periodic') {
+    return {
+      times: Float64Array.from({ length: ev.n_events }, (_, i) => ev.first_s + i * ev.period_s),
+      nShort: 0,
+    };
+  }
   const t = sim.neuralT;
   const on = new Uint8Array(t.length);
   for (const [a, len] of c.out.label_runs) on.fill(1, a, a + len);
@@ -89,11 +95,29 @@ for (const c of fixture.cases) {
       c.analysis,
     );
     assert.equal(c.analysis, cabana.pethAnalysisId());
+    // A progress callback is called and changes no number.
+    const seen = [];
+    const watched = cabana.peth(
+      sim.activity,
+      sim.nCells,
+      sim.neuralT,
+      times,
+      JSON.stringify(c.params),
+      c.analysis,
+      (done, total) => {
+        seen.push([done, total]);
+      },
+    );
+    assert.ok(seen.length > 0);
+    assertBits(watched.responseP, c.out.response_p, 'response_p watched');
+    watched.free();
     assert.equal(r.planHash.toString(), c.out.plan_hash);
     assert.equal(r.nOutside, c.out.n_outside);
     assert.equal(r.nEdge, c.out.n_edge);
     assert.equal(r.nOverlap, c.out.n_overlap);
     assert.equal(r.enoughEvents, c.out.enough_events);
+    assertBits([r.periodS], c.out.period_s, 'period_s');
+    assertBits([r.baselineGapS], c.out.baseline_gap_s, 'baseline_gap_s');
     assert.deepEqual(Array.from(r.eventFrames), c.out.event_frames);
     assert.deepEqual(Array.from(r.responsive), c.out.responsive);
     assert.deepEqual(Array.from(r.latencySign), c.out.latency_sign);

@@ -8,7 +8,8 @@
 //! A case simulates a session ([`simulate_events`], random events), derives
 //! its events (`markers`: the simulated times on the camera clock;
 //! `epochs`: epochs that start at the simulated times; `labels`: per-frame
-//! runs that start at them), and runs the analysis. Every float output is
+//! runs that start at them; `periodic`: `n_events` times `first_s + i · period_s`
+//! on the neural clock), and runs the analysis. Every float output is
 //! the hex of its IEEE bits (16 digits); hashes are decimal strings.
 
 use calab_cabana::params::CabanaParams;
@@ -109,6 +110,12 @@ pub fn recompute(fixture: &Value) -> Value {
                     .collect();
                 epoch_events(&sim.events_s, &stops, edge, min_epoch_s).expect("epochs")
             }
+            "periodic" => (
+                (0..u(&ev, "n_events"))
+                    .map(|i| f(&ev, "first_s") + i as f64 * f(&ev, "period_s"))
+                    .collect(),
+                0,
+            ),
             _ => {
                 let n = sim.neural_t.len();
                 let run = f(&ev, "run_frames") as usize;
@@ -143,6 +150,8 @@ pub fn recompute(fixture: &Value) -> Value {
             "n_overlap": r.n_overlap,
             "event_frames": r.event_frames,
             "enough_events": r.enough_events,
+            "period_s": bits(&[r.period_s]),
+            "baseline_gap_s": bits(&[r.baseline_gap_s]),
             "plan_hash": r.plan_hash.to_string(),
             "bin_times_s": bits(&r.bin_times_s),
             "response": bits(&r.response),

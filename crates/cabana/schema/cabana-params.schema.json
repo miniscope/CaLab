@@ -17,7 +17,8 @@
       "description": "How p-values are read.",
       "default": {
         "alpha": 0.05,
-        "correction": "benjamini_hochberg"
+        "correction": "benjamini_hochberg",
+        "short_session_s": 600.0
       }
     },
     "preprocess": {
@@ -182,6 +183,16 @@
           "default": "benjamini_hochberg",
           "x-unit": "none",
           "x-level": "main"
+        },
+        "short_session_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Short-session warning below",
+          "description": "The auROC and PETH workspaces warn when the session is shorter than this: Benjamini-Hochberg discoveries are unreliable in short sessions where every cell may be untuned. A display setting: no statistic reads it. See `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md`.",
+          "minimum": 0.0,
+          "default": 600.0,
+          "x-unit": "s",
+          "x-level": "advanced"
         }
       },
       "description": "How p-values are read."

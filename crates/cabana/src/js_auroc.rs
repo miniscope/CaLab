@@ -5,11 +5,10 @@
 
 use wasm_bindgen::prelude::*;
 
-use crate::auroc::{analyze, comparisons_of, AurocInput, AurocResult};
-use crate::js_util::js_err;
+use crate::auroc::{analyze, comparisons_of, AurocInput, AurocResult, AUROC_ANALYSIS_ID};
+use crate::js_util::{js_err, progress_hook};
 use crate::params::CabanaParams;
 use crate::preprocess::Clock;
-use crate::shuffle::Control;
 use crate::sim_states::{simulate_states, StateCellGroup, StateSession, StateSimSpec};
 use crate::simulate::{ActivityKind, Regime};
 use crate::states::{Bout, States, TimeBase};
@@ -18,6 +17,12 @@ fn parse_params(func: &str, json: &str) -> Result<CabanaParams, JsError> {
     let p: CabanaParams = serde_json::from_str(json).map_err(|e| js_err(func, e))?;
     p.auroc.check().map_err(|e| js_err(func, e))?;
     Ok(p)
+}
+
+/// The analysis id the app keys its auROC runs with ([`AUROC_ANALYSIS_ID`]).
+#[wasm_bindgen(js_name = aurocAnalysisId)]
+pub fn auroc_analysis_id() -> u32 {
+    AUROC_ANALYSIS_ID
 }
 
 /// The clock of a series (`camera` or neural) and the session's clock map.
@@ -198,6 +203,10 @@ impl AurocCells {
 /// `paramsJson`'s `auroc` block asks for. `stateNames` has one name per state;
 /// `speed` (cm/s per frame) is needed by the speed bands (and gives every comparison
 /// its speed confound); `analysis` is the stable id keying the null plans.
+/// `onProgress(done, total)` is called between batches of shuffles: every
+/// comparison and cell is evaluated on each surrogate of the one shared plan,
+/// so `total` is the number of shuffles; when it returns `false` the run
+/// stops with an error.
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = aurocCells)]
 pub fn auroc_cells(
@@ -209,6 +218,7 @@ pub fn auroc_cells(
     speed: Option<Vec<f64>>,
     params_json: &str,
     analysis: u32,
+    on_progress: Option<js_sys::Function>,
 ) -> Result<AurocCells, JsError> {
     const F: &str = "aurocCells";
     let params = parse_params(F, params_json)?;
@@ -221,9 +231,13 @@ pub fn auroc_cells(
         state_names: &state_names,
         speed: speed.as_deref(),
     };
-    analyze(&input, &comparisons, &params, analysis, &mut |_| {
-        Control::Continue
-    })
+    analyze(
+        &input,
+        &comparisons,
+        &params,
+        analysis,
+        &mut progress_hook(on_progress),
+    )
     .map(AurocCells)
     .map_err(|e| js_err(F, e))
 }

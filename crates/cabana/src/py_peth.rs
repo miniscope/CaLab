@@ -251,6 +251,18 @@ macro_rules! f64_getters {
             fn enough_events(&self) -> bool {
                 self.0.enough_events
             }
+            /// Period of the analysed events, s, when strictly periodic;
+            /// `NaN` otherwise (see `PethResult`).
+            #[getter]
+            fn period_s(&self) -> f64 {
+                self.0.period_s
+            }
+            /// Seconds between the baseline's end and the response's start
+            /// when the baseline ends first, else 0 (see `PethResult`).
+            #[getter]
+            fn baseline_gap_s(&self) -> f64 {
+                self.0.baseline_gap_s
+            }
             /// Smallest shift of the null plan, frames.
             #[getter]
             fn min_shift_frames(&self) -> u32 {

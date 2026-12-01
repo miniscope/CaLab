@@ -143,6 +143,13 @@ pub enum Overlap {
 }
 
 impl Peth {
+    /// Seconds between the end of the baseline window and the start of the
+    /// response window when the baseline ends first; 0 when they are adjacent
+    /// or overlap.
+    pub fn baseline_gap_s(&self) -> f64 {
+        (self.response_start_s - self.baseline_end_s).max(0.0)
+    }
+
     /// Checks the values a schema range cannot express: windows inside the
     /// curve and in order.
     pub fn check(&self) -> Result<(), String> {

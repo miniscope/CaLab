@@ -330,6 +330,7 @@ pub fn analyze(
     let n = check(input)?;
     let a = &params.auroc;
     a.check().map_err(AurocError::Input)?;
+    params.inference.check().map_err(AurocError::Input)?;
 
     // Samples: frames, or time bins.
     let k = if a.time_bin_s > 0.0 {
