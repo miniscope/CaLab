@@ -16,7 +16,8 @@
 //! half stability), `block<S>` (interleaved blocks of S seconds), `cv`
 //! (cross-validated smoothing), `nosmooth` (no smoothing), `null_seed` (the
 //! default with another null seed: paired against `default`, its
-//! differences must cover zero), `minp` (Westfall-Young min-p correction).
+//! differences must cover zero), `minp` (Westfall-Young min-p correction),
+//! `shift<S>` (smallest shift of S seconds).
 
 use std::io::Write;
 
@@ -131,6 +132,9 @@ fn params(a: &Args, variant: &str) -> Result<CabanaParams, String> {
         "nosmooth" => p.place.smooth_sigma_cm = 0.0,
         "null_seed" => p.null.seed = 1,
         "minp" => p.inference.correction = Correction::MinP,
+        v if v.starts_with("shift") => {
+            p.null.min_shift_s = v[5..].parse().map_err(|e| format!("{v}: {e}"))?
+        }
         v if v.starts_with("block") => {
             p.place.stability_block_s = v[5..].parse().map_err(|e| format!("{v}: {e}"))?
         }
