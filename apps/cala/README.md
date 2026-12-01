@@ -26,7 +26,7 @@ What is here:
 - `src/lib/viewer-store.ts`, `src/components/`: open-folder screen (directory
   picker, drag and drop; `lib/directory-picker.ts` uses `showDirectoryPicker` in read
   mode where it exists, else the `webkitdirectory` input), frame canvas, scrubber, play/pause, info panel.
-- `src/lib/pipeline-plan.ts`, `src/lib/pipeline-engine.ts`: the streaming
+- `src/lib/pipeline-plan.ts`, `src/lib/pipeline-stages.ts`: the streaming
   preprocess + motion pipeline. Three walks over the recording in small
   batches: preprocessing calibration (200 raw frames), motion warm-up template
   (200 preprocessed frames, pushed batch by batch into the corrector), then every frame through the front half of the
@@ -34,9 +34,10 @@ What is here:
   corrector (warm-up template, pinned running template) and the back half
   (background floor, noise map). Each batch yields per-frame shifts and
   downsampled previews of its last frame, plus the flicker offset and gain
-  removed per frame. Runs in the frame worker, one step
-  per request; `src/lib/pipeline-store.ts` keeps at most two requests
-  outstanding (backpressure) and only the latest previews.
+  removed per frame. Runs in three workers (frame -> motion -> trace), one
+  step per request; `src/lib/pipeline-store.ts` keeps at most
+  `PIPELINED_IN_FLIGHT` requests outstanding (backpressure) and only the latest
+  previews.
 - `src/workers/slow-worker.ts` + `src/lib/slow-runner.ts`: the slow loop
   (cell discovery). With spare cores (`navigator.hardwareConcurrency` minus 5,
   at most 4; `?visits=N` sets 0 to 4) it only observes frames and hands its tile
@@ -45,7 +46,7 @@ What is here:
   (`crates/cala/src/discover/shard.rs`). With none it visits tiles itself.
   It runs with the library's `SlowLoopConfig` defaults; a footprint's support
   is the significant single-peaked basin around its peak plus a measured skirt
-  (`SupportRule::BasinSkirt`, see `tools/cala-eval/README.md`), and the
+  (the `basin-skirt` rule, see `tools/cala-eval/README.md`), and the
   statistics path refines a footprint only when the change exceeds the
   estimate's own split-half noise (`RefineGate::SplitHalf`). Two cells whose
   footprints overlap less than half merge only when the held-out test accepts
@@ -55,16 +56,18 @@ What is here:
   preprocessed, motion-corrected, background-removed or the model residual)
   with zoom, pan, a minimap and the cell overlay (contours or full-extent
   footprints, `lib/cell-overlay.ts`; zoom math in `lib/fov-layout.ts` and
-  `lib/fov-view.ts`). The right-hand column (`SidePanel.tsx`): `RunPanel.tsx`
-  (pass progress and convergence metrics on one time axis, run controls,
-  export), `CellsPanel.tsx` (the selected cell) and `DetailsTabs.tsx` (the
-  detail tabs, including the live motion and flicker traces, `MotionTrace.tsx`
-  and `FlickerTrace.tsx`).
+  `lib/fov-view.ts`). The right-hand column: the run rail (`RunRail.tsx`: stage track,
+  status line with the run's buttons or the Export menu, the alert line, Cells and Speed,
+  and `MachineRow.tsx`: CPU threads, Memory, the GPU and its jobs), then the tabs
+  (`SideTabs.tsx`): Run (`RunPanel.tsx`, with `Steps.tsx` and `TimeStrip.tsx`), Cell,
+  QC, History, Compute (`Compute.tsx`), Settings (`SettingsTab.tsx`) and More
+  (Correlation, Flat field, Raw file). The user guide's "The screen" says what each shows.
 - `src/__tests__/`: frame source tests on synthetic AVIs (`synth-avi.ts`), and
   the app test with a fake frame client. The browser path is in
   `e2e/cala.spec.ts`.
 - `scripts/real-data-check.mjs`: local-only check against a real recording
-  (not run in CI); also runs the pipeline headless on the first frames
+  (not run in CI; `node --experimental-transform-types`); also runs the pipeline stages
+  headless on the first frames (`StageChain`, no flat field)
   (`--motion N`, `--motion-only`) and prints shift and flicker statistics and
   throughput (`--flicker-mode 0` turns the flicker stage off, for timing it).
 
@@ -72,7 +75,7 @@ What is here:
 
 Sensor pixel gain (about 5% SD, fixed to the sensor) rides over the tissue as
 registration moves it, and motion-correlated traces pick it up as footprint
-texture. The pipelined path divides it out of the raw frames, with a gain map
+texture. The pipeline divides it out of the raw frames, with a gain map
 estimated from the recording's own motion dither (`FlatFieldEstimator`, crates/cala):
 
 - **Off the frame path.** Stage A (frame worker) keeps one copy of each process
@@ -98,8 +101,6 @@ estimated from the recording's own motion dither (`FlatFieldEstimator`, crates/c
   `metaData.json` has no serial (`deviceID` is a camera index), so folders are
   keyed by name. See `flatFieldKey` in `src/lib/flat-field.ts`.
 - **Extract** applies Discover's newest map from frame 0 and estimate nothing.
-- **Single-worker `PipelineEngine`** (`?pipeline=0`) has no flat field: estimating
-  there would put the solve on the frame path.
 - The Flat field tab shows the gain map at a fixed 0.9 to 1.1 range (no
   auto-contrast), the status, the last update's change, and the on/off setting
   (`PipelineOptions.flatField`, applied at the next start of Discover).
@@ -131,8 +132,8 @@ late have traces from frame 0.
   checkpoints are needed while the whole recording is replayed.
 - **End Discover** ends the stream at the frames read so far (the slow
   loop publishes its final library and Extract covers those frames).
-  Extract runs automatically after Discover (checkbox, off by default)
-  or with **Extract**, shows progress and frames/s, and the UI stays live (the
+  Extract runs after Discover by default (**Extract after Discover**,
+  `stages.extract`; off, the run is Discover only) or with **Extract**, shows progress and frames/s, and the UI stays live (the
   work is in workers).
 - Extract streams its traces (frames x cells float32, frame-major) into a file in
   the browser's origin private file system (OPFS) as it runs, so memory stays at
@@ -153,7 +154,7 @@ Safari build the file in OPFS and hand it to the download (disk-backed, no RAM).
 Extract's file, no transpose): `np.load` still returns the (cells, frames) array.
 `meta_json.stages` lists the stages that ran, with counts and timestamps.
 
-- `<folder>_cala.npz`, self-describing (format version 5): `traces` (cells x
+- `<folder>_cala.npz`, self-describing (format version 9, `EXPORT_FORMAT_VERSION`): `traces` (cells x
   frames, float32), `traces_signed` (the same, unclipped; absent from a live
   run, which has no Extract), `cell_ids`, `centroids_yx`, `radii_px`, sparse footprints
   (`footprint_starts` / `footprint_pixels` / `footprint_values`, CSR over the
@@ -161,7 +162,9 @@ Extract's file, no transpose): `np.load` still returns the (cells, frames) array
   `motion_shift_yx`, `motion_flags`, `flicker_offset`, `flicker_gain`, per-cell
   `first_seen_frame`, `qc_peak_snr`, `qc_pass` (1 / 0 / -1 not measured),
   `qc_flags` (trace statistics recomputed on the extracted traces over all of the
-  file's own frames, the whole session; `src/lib/extract-qc.ts`),
+  file's own frames, the whole session; `src/lib/extract-qc.ts`; `meta_json.qc_basis`
+  says which QC the file holds: `extract`, `discover` for a run with no Extract, or
+  `provisional`, the live QC, when Extract's QC failed),
   `sampling_rate_hz`, `meta_json` (UTF-8 JSON: provenance and the
   cell table), the run's History bins and event log, and (format 5) `fov_mean` /
   `fov_max` (mean and max projections over Extract's frames, `src/lib/fov-projection.ts`)
@@ -198,14 +201,15 @@ meta = json.loads(z["meta_json"].tobytes().decode())
 ## Animal projects
 
 An animal folder of sessions as one project (design and index schema:
-[docs/projects.md](docs/projects.md)). **Open animal project** scans the sessions
-(`discoverSessions`), probes them, and reads `cala-results/cala-project.json`
-(`lib/project-index.ts`: validated, schema version 1) or rebuilds it from the run
-folders (every `cala-run.json` and `cala-session.json`, including #377 trees). The
+[docs/projects.md](docs/projects.md)). **Open a Miniscope folder** scans the sessions
+(`discoverSessions`), probes them, and reads the project from
+`<animal>/calab-project/` (`lib/project-io.ts`; the index `calab-index.json` is a cache
+rebuilt from the run files). A folder of the older `cala-results/` layout is
+named in a warning and not read. The
 session table (`components/ProjectView.tsx`) shows each session's stage status, shared
 cell ids (`id_space`) and current result. Selected rows go into a run plan
 (`lib/run-plan.ts`) of Joint chains and Separate sets that `lib/project-store.ts` runs
-group by group through `lib/multi-run.ts`, writing each to `cala-results/runs/<id>/`
+group by group through `lib/multi-run.ts`, writing each to `calab-project/runs/<id>/`
 and updating the index from `MultiRunPlan.onProgress` as sessions finish. Recent
 projects keep directory handles in IndexedDB (`lib/recent-projects.ts`). An experiment
 folder of several animals is offered as one project per animal (`suggestSplit`).
@@ -213,26 +217,31 @@ folder of several animals is offered as one project per animal (`suggestSplit`).
 through `ZipArchive` from `@calab/io`; `components/ResultView.tsx` hydrates a fresh cell
 store, run history and FOV source and reuses the viewer's panels).
 
-## Multi-session runs
+## Projects and runs
 
-Several sessions of one animal in one run (design: [docs/stages.md](docs/stages.md),
-"Sessions"). Picking a parent folder finds every numbered series at any depth
-and groups them into kinds (`src/lib/sessions.ts`: prefix, or device folder
-name for V4); the Miniscope kind's series are the sessions, behaviour cameras
-are dropped, and an unclear kind asks the user. The session list
-(`components/SessionSetup.tsx`, `lib/session-list.ts`) probes each session in
-the frame worker (`probe`), orders them by `recordingStartTime` (else path) and
-validates size and bit depth (error) and frame rate (warning).
+Whatever is opened is a project (design: [docs/projects.md](docs/projects.md)):
+`OpenFolder` hands every pick (folder, drop, files, recent project) to
+`openProject` in `src/App.tsx`, which opens it in `lib/project-store.ts`. A
+picked folder's numbered series at any depth are grouped into kinds
+(`src/lib/sessions.ts`: prefix, or device folder name for V4); the Miniscope
+kind's series are the sessions, behaviour cameras are dropped, and an unclear
+kind asks the user. Each session is probed in the frame worker (`probe`). A
+project with one session (a recording folder, or a live stream) opens on its
+recording; more open on the session table (`components/ProjectView.tsx`).
+
+Every run is the run of a plan step (`lib/multi-run.ts`, `nextAutoAction` in
+`lib/session-run.ts`, design: [docs/stages.md](docs/stages.md), "Sessions"):
 
 - **Joint:** `FrameSource.openSessions` concatenates the sessions;
   `info.sessions` holds each session's span. One Discover and Extract;
   the export is cut per session (`ExportInput.frameRange`).
-- **Separate:** each session is opened alone and run in turn.
-- `lib/multi-run.ts` drives the run (`nextAutoAction` in `lib/session-run.ts`)
-  and writes the results (`lib/session-export.ts`): `cala-results/<session
-path>/cala-export.npz` and `cala-session.json`, plus `cala-results/cala-run.json`,
-  through the File System Access API (`readwrite` on the picked folder), or as
-  one zip elsewhere. An existing `cala-results` is never overwritten.
+- **Separate:** each session is opened alone and run in turn, a run each. A
+  single recording is a Separate step of one; a live stream too, whose run
+  writes its live traces when it has no Extract.
+- The run's folder is `calab-project/runs/<run id>/` with `calab-run.json`
+  (written before the first frame) and each session's `cala-export.npz` at its
+  stream ref, through the File System Access API (`readwrite` on the picked
+  folder), or as one zip elsewhere (`lib/session-export.ts`).
 - Boundaries: `onSessionBoundary` in `lib/session-boundary.ts` is called by both
   engines and does nothing yet; `session` events go to the run's event log.
 
@@ -249,7 +258,7 @@ opens its own `FrameSource` and encodes CALARAW1 chunks (`lib/donation-encode.ts
 every file's exact size, uploads each file with a presigned PUT (3 retries) and
 finishes; `lib/donation-store.ts` and `components/DonatePanel.tsx` are the UI.
 
-## Live source (experimental)
+## Live source (beta)
 
 Cala's target is a recording in progress: frames arriving from the
 acquisition board while the mouse is on the wheel, analysed as they come. A
@@ -258,7 +267,8 @@ pipeline runs on an unbounded stream.
 
 **Transport.** The app takes frames pushed over a WebSocket by whatever is
 acquiring (`src/lib/live-source.ts`): a text `hello` with the geometry and
-frame rate, then one binary message per frame (16-byte header with the
+frame rate (and optionally `name`, `serial` and `deviceType`, the model as a Miniscope
+`metaData.json` names it, which picks the microscope preset), then one binary message per frame (16-byte header with the
 acquisition-side frame index and a timestamp, then the raw pixels), then
 `end`. Server push over a socket is the shape of the real target (a board
 streaming into the browser; a Miniscope DAQ writing AVIs could be tailed, but
@@ -377,9 +387,10 @@ iterations.
   `TraceEngine` on the library the fast worker forwarded; one `traces` message
   per window goes to the main thread, where the first one replaces the live
   trace history (`CellStore.onBackfill`).
-- `src/lib/compress-store.ts`: the status bar readout (windows, mean rank,
-  ms per frame, MB of factors, windows waiting, the back-fill) and the
-  once-per-run back-fill request.
+- `src/lib/compress-store.ts`: the compressor's status and back-fill for the Compute
+  tab's Compress row (`compressRow` in `src/lib/compute-summary.ts`: windows, workers,
+  fps, windows waiting, MB of factors; mean rank, ms per frame and the back-fill in its
+  tooltip) and the once-per-run back-fill request.
 - `scripts/compress-bench.mjs`: local timing of the WASM compressor on a
   window dumped by `discover_eval --compress-dump`.
 
@@ -400,8 +411,7 @@ settle pool`); from its last frame on, when the pipeline's stage workers
 are idle, `cores - 3 - visit workers - settle pool`; at most 4 each. On 10
 cores that is 1 and 3, on 8 cores 1 and 2, on 16 cores 4 and 4. A live
 stream keeps one worker while it streams. `?debug&cpool=D,E` sets both
-(measurement). The readout shows the workers and their pace once there is
-more than one.
+(measurement). The Compute tab's Compress row shows the workers and their pace.
 
 Window files waiting for compression are capped at 8 GB, or half of what
 the origin may still store (`navigator.storage.estimate()`), whichever is
@@ -440,8 +450,7 @@ the stream ends:
   against 24 s on rebuilt frames
   (`tools/cala-eval/results/2026-11-24-factor-extractor-speed.md`).
   The back-fill does not run, so the live traces stay.
-- The export (format version 7 only with these fields, so every stream whose
-  factors were usable) keeps `traces_live` beside Extract's `traces` and
+- The export of a stream whose factors were usable keeps `traces_live` beside Extract's `traces` and
   `traces_signed`, names the stage sources and says so in `meta_json.notes`.
 
 The look-back worker reads the factor files read-only through `getFile()`
@@ -456,14 +465,15 @@ The switches on a stream: `?factors=0` runs it on Discover only, as before
 factor run. `?compress&review` turns the default off and keeps the review
 (it reads plain tiles only); an explicit `?factors` with `?review` drops the
 review with a console warning. The compress worker exists on every page
-but `?factors=0` (idle on a recording that does not compress). Recordings do
-not change: they re-read the file; `?factors` on a recording runs as with
-`?compress`.
+but `?factors=0`. A recording compresses on the GPU by default (`?factors=gpu`;
+see `src/lib/factor-run.ts`): its Final settle and Extract read those factors
+when they are complete, and `?factors=0` makes them re-read the file.
+`?factors` alone on a recording runs as with `?compress`.
 
-### A recording's settle and Extract on its factors (`?factors=file`)
+### A recording's settle and Extract on factors compressed on the CPU (`?factors=file`)
 
-With `?factors=file` (experimental) a recording's Discover also compresses
-its frames on the offset grids. Discover and its look-back are unchanged
+With `?factors=file` (experimental) a recording's Discover compresses its
+frames on the CPU, on the offset grids, instead of on the GPU (the default). Discover and its look-back are unchanged
 (look-back keeps re-reading the file). Nothing ever waits for the
 compressor beyond the last window:
 
@@ -477,10 +487,9 @@ compressor beyond the last window:
 - Extract reads the factors when they are `ready` (every frame covered) as
   it starts, in the compress worker as for a stream; otherwise it replays
   the file. It never waits.
-- The Run panel and the export say which source each stage read and why
+- The Run tab and the export say which source each stage read and why
   (`settle_source`, `settle_source_reason`, `source`, `source_reason`,
-  a note in `meta_json.notes`; format version 7). Without the switch
-  nothing changes.
+  a note in `meta_json.notes`).
 
 At 600 px one compress worker (about 40 frames/s) is slower than Discover
 reads a file, so the settle and often Extract re-read the file there; see
@@ -507,8 +516,10 @@ run's metrics). It needs `?compress` and is off without it.
   review takes seconds to minutes, which is why it has a worker to itself;
   one core is left free for it when the visit workers are counted.
 - `src/lib/review-store.ts`: passes the candidates to the slow worker
-  (`SlowClient.addReviewed`) and makes the Run panel's readout (reviews,
-  candidates, cells added, seconds of the last review).
+  (`SlowClient.addReviewed`) and counts the cells added; the Compute tab's
+  History review row (`reviewRow` in `src/lib/compute-summary.ts`) shows how often,
+  the reviews and cells added, with the candidates and the last review's time in its
+  tooltip.
 - `src/lib/slow-runner.ts`: adds the candidates (`SlowLoop.addReviewed`, on
   probation like any add) once no tile visit is out.
 
@@ -522,6 +533,34 @@ session 200-frame windows gave traces as close to the truth as 600-frame
 windows. Back-filled traces match the live ones closely for
 cells that pass QC; for low-SNR cells they differ, because the factors drop
 most of the noise such a live trace consists of.
+
+## The machine: CPU, GPU and worker busy time
+
+The rail's machine block (`src/components/MachineRow.tsx`) and the Compute tab
+(`src/components/Compute.tsx`, `src/components/WorkDisplay.tsx`) put the machine
+against what cala runs on it:
+
+- `src/lib/compute-summary.ts`: the rail's GPU line (the adapter's vendor and
+  architecture from `GPUAdapter.info`, primed once in `primeRunRecordContext`; a chip for
+  motion when `motionBackend` is `webgpu`, and for the window compressor when the compress
+  status's `backend` is `gpu`), the worker squares' heading (`11 on your 10 CPU
+threads`, the CPU threads from `navigator.hardwareConcurrency`) and the Background
+  jobs rows. The rail's CPU squares (one per thread) fill with cala's busy workers.
+- Busy time: the slow, visit and look-back workers report through the slow
+  worker's accounting (`SlowStatus.accounting`, `lib/work-meter.ts`), the frame
+  loop's stages per batch (`StageBusyMeter`). The compress pool (tile compute
+  per slot in `TilePool.busy`, plus the compress worker's own quantising, GPU
+  uploads and back-fill) and the review worker (wall time of its reviews) send a
+  cumulative `BusySnapshot` with their statuses (the compress worker at most
+  once a second while it works); `SideBusyMeter` (`lib/side-busy.ts`) rates
+  them into `WorkRates.side` at each work reading, counting an open span (a
+  helper holding a tile, a review running) as busy until the next snapshot.
+- `squareWork` adds those rows (kinds **Compress** and **Review**) for the
+  worker squares and the rail's CPU figure; `workByKind`, the History and the
+  time strip keep Discover's kinds only.
+
+A browser exposes neither whole-machine CPU load nor GPU utilisation: every
+figure here is cala's own workers' busy time.
 
 ## Long-recording display limits
 

@@ -21,28 +21,28 @@ pub(crate) const QUANT: f32 = 16.0;
 /// same marker as the compressor's ([`crate::compress::MISSING`]).
 pub(crate) use crate::compress::MISSING;
 
-/// Decode a stored value: NaN for [`MISSING`].
-#[inline]
-fn decode(v: i16) -> f32 {
-    if v == MISSING {
-        f32::NAN
-    } else {
-        f32::from(v) / QUANT
-    }
-}
-
-/// Zero the NaN (missing) samples of a decoded patch and return their
-/// indices: the patch solves give those pixels zero weight instead of a
-/// value.
-pub(crate) fn take_missing(v: &mut [f32]) -> Vec<u32> {
-    let mut miss = Vec::new();
-    for (i, x) in v.iter_mut().enumerate() {
-        if x.is_nan() {
-            *x = 0.0;
-            miss.push(i as u32);
+/// Decode stored values (σ units) onto the end of `out`, a missing sample
+/// ([`MISSING`]) as `0.0`, and push the index in `out` of each missing
+/// sample onto `miss`, in order: the patch solves give those pixels zero
+/// weight instead of a value.
+fn decode_into(src: &[i16], out: &mut Vec<f32>, miss: &mut Vec<u32>) {
+    let at = out.len();
+    out.extend(src.iter().map(|&v| {
+        if v == MISSING {
+            0.0
+        } else {
+            f32::from(v) / QUANT
         }
+    }));
+    // One branch-free scan; the index pass only on a patch with a gap.
+    if src.contains(&MISSING) {
+        miss.extend(
+            src.iter()
+                .enumerate()
+                .filter(|&(_, &v)| v == MISSING)
+                .map(|(i, _)| (at + i) as u32),
+        );
     }
-    miss
 }
 
 #[derive(Debug, Clone)]
@@ -60,9 +60,13 @@ pub(crate) struct Slot {
 }
 
 impl Slot {
-    pub fn values(&self, out: &mut Vec<f32>) {
+    /// The patch (σ units) into `out`, missing samples as `0.0`; returns
+    /// their indices.
+    pub fn values(&self, out: &mut Vec<f32>) -> Vec<u32> {
         out.clear();
-        out.extend(self.data.iter().map(|&v| decode(v)));
+        let mut miss = Vec::new();
+        decode_into(&self.data, out, &mut miss);
+        miss
     }
 }
 
@@ -81,7 +85,7 @@ use quantize_round as quantize;
 use quantize_trunc as quantize;
 
 /// `quantize_round` without `f32::round`, which WASM has no instruction
-/// for (a libm call per pixel; this is ~8x faster there, a little slower
+/// for (a libm call per pixel; this is faster there and a little slower
 /// natively): `x − trunc(x)` is exact, so the rounding (half away from
 /// zero) and the result are bit-identical.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -208,16 +212,19 @@ impl SharedFrames {
         (0..r.h).map(move |y| &src[o + y * w..o + y * w + r.w])
     }
 
-    /// The patch `r` of stored frame `j`, in σ units.
-    pub fn values(&self, j: usize, r: Rect, out: &mut Vec<f32>) {
+    /// The patch `r` of stored frame `j` (σ units) into `out`, missing
+    /// samples as `0.0`; returns their indices.
+    pub fn values(&self, j: usize, r: Rect, out: &mut Vec<f32>) -> Vec<u32> {
         let src = &self.frames[j].data;
         let o = self.origin(r);
         out.clear();
         out.reserve(r.len());
+        let mut miss = Vec::new();
         for y in 0..r.h {
             let a = o + y * self.rect.w;
-            out.extend(src[a..a + r.w].iter().map(|&v| decode(v)));
+            decode_into(&src[a..a + r.w], out, &mut miss);
         }
+        miss
     }
 
     pub fn bytes(&self) -> usize {
@@ -304,39 +311,11 @@ impl Tile {
         cap_events: usize,
         ln_decay: f64,
     ) {
-        self.offer_at(z, width, frame, frame, score, test, cap_events, ln_decay);
-    }
-
-    /// [`Tile::offer`] for a frame that may be older than the stored ones
-    /// (a look-back frame re-read from the recording): `frame` is the
-    /// frame's own slow-loop index (its identity, kept in the slot) and
-    /// `clock` the slow loop's frame count now, which dates the slot's
-    /// priority (the score is the *current* fit's residual). A frame the
-    /// tile already holds as an event slot is passed over, so no frame is
-    /// stored twice. With `clock == frame` and rising frames this is
-    /// `offer`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn offer_at(
-        &mut self,
-        z: &[f32],
-        width: usize,
-        frame: u64,
-        clock: u64,
-        score: f32,
-        test: bool,
-        cap_events: usize,
-        ln_decay: f64,
-    ) {
         if cap_events == 0 {
             return;
         }
-        if clock != frame && self.events.iter().any(|s| s.frame == frame) {
-            return;
-        }
-        let key = |score: f32, _frame: u64| f64::from(score).ln() - clock as f64 * ln_decay;
+        let key = |score: f32| f64::from(score).ln() - frame as f64 * ln_decay;
         if self.ev_key.len() != self.events.len() {
-            // (A look-back slot's clock is not stored: after a rebuild it is
-            // dated by its own frame index, i.e. replaced a little sooner.)
             self.ev_key = self
                 .events
                 .iter()
@@ -352,13 +331,13 @@ impl Tile {
         {
             if score > self.events[i].score {
                 self.events[i] = self.copy(z, width, frame, score, test);
-                self.ev_key[i] = key(score, frame);
+                self.ev_key[i] = key(score);
                 self.ev_min = usize::MAX;
                 self.fresh += 1;
             }
         } else if self.events.len() < cap_events {
             self.events.push(self.copy(z, width, frame, score, test));
-            self.ev_key.push(key(score, frame));
+            self.ev_key.push(key(score));
             self.ev_min = usize::MAX;
             self.fresh += 1;
         } else {
@@ -374,9 +353,9 @@ impl Tile {
             }
             let imin = self.ev_min;
             // score > priority of slot imin now, in logs.
-            if key(score, frame) > self.ev_key[imin] {
+            if key(score) > self.ev_key[imin] {
                 self.events[imin] = self.copy(z, width, frame, score, test);
-                self.ev_key[imin] = key(score, frame);
+                self.ev_key[imin] = key(score);
                 self.ev_min = usize::MAX;
                 self.fresh += 1;
             }
@@ -440,15 +419,21 @@ impl Tile {
         }
     }
 
-    /// The pixels of a slot (σ units): its own patch, or, for a random slot
-    /// without one, its patch of the shared store.
-    pub fn slot_values(&self, which: (bool, usize), shared: &SharedFrames, out: &mut Vec<f32>) {
+    /// The pixels of a slot (σ units) into `out`: its own patch, or, for a
+    /// random slot without one, its patch of the shared store. Missing
+    /// samples are `0.0`; returns their indices.
+    pub fn slot_values(
+        &self,
+        which: (bool, usize),
+        shared: &SharedFrames,
+        out: &mut Vec<f32>,
+    ) -> Vec<u32> {
         let s = self.slot(which);
         if !which.0 && s.data.is_empty() {
             debug_assert_eq!(shared.frames[which.1].frame, s.frame);
-            shared.values(which.1, self.rect, out);
+            shared.values(which.1, self.rect, out)
         } else {
-            s.values(out);
+            s.values(out)
         }
     }
 

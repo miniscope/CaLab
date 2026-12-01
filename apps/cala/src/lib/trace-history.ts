@@ -14,8 +14,7 @@
  * Defaults: 256 MB, so 4000 cells keep 16k frames each (9 min at 30 fps), 700
  * cells keep 93k (52 min). Up to `maxCells` cells are tracked (default 20000,
  * well above any library; each costs a fixed 12 KiB envelope too). Frames a
- * cell missed (a gap in the
- * stream) are stored as NaN. Cells that leave the library are dropped by
+ * cell missed (a gap in the stream) are stored as NaN. Cells that leave the library are dropped by
  * `retain`. Each tracked cell also retains a fixed 12 KiB whole-session min/max
  * envelope (at most about 36 MiB at maxCells). Pure, unit-tested.
  */
@@ -39,6 +38,7 @@ interface Buffer {
   end: number;
 }
 
+/** One cell's stored trace: stream frames and values, oldest first. */
 export interface CellTrace {
   /** Stream frame of each sample, oldest first. */
   frames: number[];
@@ -52,6 +52,7 @@ const MIN_RING = 256;
 /** Buffer growth factor: at most a third of a buffer is unused headroom. */
 const GROWTH = 1.5;
 
+/** Per-cell trace buffers under a shared memory budget. */
 export class TraceHistory {
   readonly capacity: number;
   readonly maxCells: number;
@@ -317,6 +318,37 @@ export class TraceHistory {
       out[f - first] = this.at(b, index);
     }
     return out;
+  }
+
+  /**
+   * The finite samples of `id` on stream frames [first, end), oldest first, as
+   * f32 (frames it does not hold and NaN gaps are left out).
+   */
+  samples(id: number, first: number, end: number): Float32Array {
+    const b = this.bufs.get(id);
+    if (!b) return new Float32Array(0);
+    const from = Math.max(Math.floor(first), b.end - b.len);
+    const to = Math.min(Math.floor(end), b.end);
+    if (to <= from) return new Float32Array(0);
+    const out = new Float32Array(to - from);
+    // Copy whole runs of a block at a time (a run ends at a block or ring end).
+    let index = (from - b.origin) % b.size;
+    if (index < 0) index += b.size;
+    for (let k = 0; k < out.length;) {
+      const i = this.blockIndex(b, index);
+      const within = index - b.starts[i];
+      const take = Math.min(out.length - k, b.values[i].length - within, b.size - index);
+      if (!(take > 0)) {
+        out.fill(NaN, k);
+        break;
+      }
+      out.set(b.values[i].subarray(within, within + take), k);
+      k += take;
+      index = (index + take) % b.size;
+    }
+    let n = 0;
+    for (let k = 0; k < out.length; k++) if (Number.isFinite(out[k])) out[n++] = out[k];
+    return n === out.length ? out : out.slice(0, n);
   }
 
   /** The stored history of `id`, oldest first (empty when unknown). */

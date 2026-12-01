@@ -6,6 +6,10 @@ import '@calab/ui/styles/base.css';
 import '@calab/ui/styles/app-global.css';
 import './styles/global.css';
 import './styles/layout.css';
+import './styles/run-rail.css';
+import './styles/run-tab.css';
+import './styles/compute.css';
+import './styles/delight.css';
 
 // Per-app localStorage key for tutorial progress. Bump the suffix when a
 // tutorial change should reset everyone's progress.

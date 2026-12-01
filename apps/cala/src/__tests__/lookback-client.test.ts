@@ -12,11 +12,14 @@ function setup(blocked: string | null = null, pool = 0) {
   const caps: number[] = [];
   const pools: [number, number][] = [];
   const terminated: number[] = [];
+  /** Posts and wirings in the order they happened (`<worker> <type>`, `wired <index>`). */
+  const log: string[] = [];
   const client = createLookbackClient({
     slow: {
       connectLookback: (p, i) => {
         ports.push(p);
         indices.push(i ?? 0);
+        log.push(`wired ${i ?? 0}`);
       },
       settlePace: (fps, paused) => paces.push([fps, paused]),
       settleCap: (cap) => caps.push(cap),
@@ -28,8 +31,10 @@ function setup(blocked: string | null = null, pool = 0) {
     makeWorker: () => {
       const worker = workers++;
       return {
-        postMessage: (msg: MainToLookback, transfer: Transferable[] = []) =>
-          sent.push({ msg, transfer, worker }),
+        postMessage: (msg: MainToLookback, transfer: Transferable[] = []) => {
+          sent.push({ msg, transfer, worker });
+          log.push(`${worker} ${msg.type}`);
+        },
         terminate: () => terminated.push(worker),
         onmessage: null,
         onerror: null,
@@ -46,6 +51,7 @@ function setup(blocked: string | null = null, pool = 0) {
     caps,
     pools,
     terminated,
+    log,
     workers: () => workers,
   };
 }
@@ -59,9 +65,11 @@ describe('look-back client', () => {
       width: 4,
       height: 3,
     };
-    t.client.beginFactors!(7, factors);
+    t.client.beginFactors!(7, factors, 'P');
     expect(t.workers()).toBe(1);
-    expect(t.sent.at(-1)!.msg).toEqual({ type: 'begin', session: 7, source: { factors } });
+    // Its run, with the run's params, before its port; the slow worker gets the other end last.
+    expect(t.log).toEqual(['0 begin', '0 connect', 'wired 0']);
+    expect(t.sent[0].msg).toEqual({ type: 'begin', session: 7, source: { factors }, params: 'P' });
     expect(t.ports).toHaveLength(1);
     expect(t.client.startPool!(7)).toBe(0);
     expect(t.workers()).toBe(1);
@@ -93,7 +101,7 @@ describe('look-back client', () => {
     expect(t.client.begin(2)).toBe(true);
     expect(t.workers()).toBe(1);
     expect(t.ports).toHaveLength(1);
-    expect(t.sent.map((s) => s.msg.type)).toEqual(['connect', 'begin', 'begin']);
+    expect(t.log).toEqual(['0 begin', '0 connect', 'wired 0', '0 begin']);
     const dy = Float32Array.of(1, 2);
     t.client.rows(2, 8, dy, dy, [0, 1], dy, dy);
     const rows = t.sent.at(-1)!;
@@ -104,7 +112,7 @@ describe('look-back client', () => {
     expect(dy.length).toBe(2);
   });
 
-  it("`final` goes to worker 0 only (the end settle's), and only for the current run", () => {
+  it("`final` goes to worker 0 only (the Final settle's), and only for the current run", () => {
     const t = setup(null, 1);
     t.client.begin(3);
     t.client.startPool?.(3);
@@ -131,9 +139,11 @@ describe('look-back client', () => {
     expect(none.pools).toEqual([]);
   });
 
-  it('a pool started mid-run gets the run so far: begin, every row joined, the newest flat field', () => {
+  it('a pool started mid-run gets the run so far: begin, params, every row joined, the newest flat field', () => {
     const t = setup(null, 2);
     t.client.begin(1);
+    t.client.params(1, 'P');
+    expect(t.sent.filter((x) => x.msg.type === 'params').map((x) => x.worker)).toEqual([0]);
     const rows = (start: number, n: number) => {
       const a = Float32Array.from({ length: n }, (_, k) => start + k);
       t.client.rows(1, start, a, a, new Uint8Array(n), a, a);
@@ -141,7 +151,7 @@ describe('look-back client', () => {
     rows(0, 8);
     rows(8, 8);
     const map = { gain: new Float32Array(1) } as never;
-    t.client.flatField(1, map);
+    t.client.flatField(1, map, 1);
     expect(t.client.startPool?.(1)).toBe(2);
     expect(t.workers()).toBe(3);
     expect(t.indices).toEqual([0, 1, 2]);
@@ -149,8 +159,10 @@ describe('look-back client', () => {
     expect(t.pools).toEqual([]);
     for (const w of [1, 2]) {
       const mine = t.sent.filter((x) => x.worker === w).map((x) => x.msg);
-      expect(mine.map((m) => m.type)).toEqual(['connect', 'begin', 'rows', 'flat']);
-      const r = mine[2] as Extract<MainToLookback, { type: 'rows' }>;
+      expect(mine.map((m) => m.type)).toEqual(['begin', 'rows', 'flat', 'connect']);
+      expect(mine[0]).toMatchObject({ type: 'begin', session: 1, params: 'P', prune: true });
+      const r = mine[1] as Extract<MainToLookback, { type: 'rows' }>;
+      expect(t.log.indexOf(`wired ${w}`)).toBe(t.log.indexOf(`${w} connect`) + 1);
       expect(r.start).toBe(0);
       expect(Array.from(r.dy)).toEqual(Array.from({ length: 16 }, (_, k) => k));
     }
@@ -190,8 +202,8 @@ describe('look-back client', () => {
     t.client.session!(1, 1, [1.5, 2, -1]);
     t.client.rows(1, 2, dy, dy, [0, 0], dy, dy);
     expect(t.sent.filter((s) => s.worker === 0).map((s) => s.msg.type)).toEqual([
-      'connect',
       'begin',
+      'connect',
       'rows',
       'session',
       'rows',
@@ -204,8 +216,8 @@ describe('look-back client', () => {
     });
     expect(t.client.startPool!(1)).toBe(1);
     const pool = t.sent.filter((s) => s.worker === 1).map((s) => s.msg);
-    expect(pool.map((m) => m.type)).toEqual(['connect', 'begin', 'session', 'rows']);
-    expect(pool[2]).toMatchObject({ type: 'session', index: 1, transform: [1.5, 2, -1] });
+    expect(pool.map((m) => m.type)).toEqual(['begin', 'session', 'rows', 'connect']);
+    expect(pool[1]).toMatchObject({ type: 'session', index: 1, transform: [1.5, 2, -1] });
     // From now on both workers hear of the next session.
     t.client.session!(1, 2, [0, 1, 1]);
     expect(t.sent.slice(-2).map((s) => [s.worker, s.msg.type])).toEqual([
@@ -224,10 +236,10 @@ describe('look-back client', () => {
     t.client.backState(1, { frame: 48, state });
     expect(t.client.startPool!(1)).toBe(1);
     const pool = t.sent.filter((s) => s.worker === 1).map((s) => s.msg);
-    expect(pool.map((m) => m.type)).toEqual(['connect', 'begin', 'rows', 'back-state']);
-    expect(pool[1]).toMatchObject({ type: 'begin', prune: true });
-    expect(pool[3]).toMatchObject({ type: 'back-state', frame: 48 });
-    expect(Array.from((pool[3] as { state: Uint8Array }).state)).toEqual([1, 2, 3]);
+    expect(pool.map((m) => m.type)).toEqual(['begin', 'rows', 'back-state', 'connect']);
+    expect(pool[0]).toMatchObject({ type: 'begin', prune: true });
+    expect(pool[2]).toMatchObject({ type: 'back-state', frame: 48 });
+    expect(Array.from((pool[2] as { state: Uint8Array }).state)).toEqual([1, 2, 3]);
     // Worker 0's begin keeps every session's state.
     expect(t.sent.find((s) => s.worker === 0 && s.msg.type === 'begin')!.msg).not.toHaveProperty(
       'prune',
@@ -265,7 +277,7 @@ describe('look-back client', () => {
     expect(new Set(states.map((x) => x.buffer)).size).toBe(3);
     expect(states.every((x) => Array.from(x).join() === '1,2,3')).toBe(true);
     expect(t.pools).toEqual([[1, 2]]);
-    t.client.flatField(1, null);
+    t.client.flatField(1, null, 2);
     // The run ends: worker 0 is reset and kept, the pool is ended.
     t.client.reset(1);
     expect(t.sent.filter((x) => x.msg.type === 'reset').map((x) => x.worker)).toEqual([0]);
@@ -290,8 +302,8 @@ describe('look-back client', () => {
     expect(t.workers()).toBe(2);
     expect(t.terminated).toEqual([1]);
     expect(t.sent.filter((x) => x.worker === 1).map((x) => x.msg.type)).toEqual([
-      'connect',
       'begin',
+      'connect',
     ]);
     // Paced again: a new worker, wired by index 1 again, given the run so far.
     t.client.begin(3);
@@ -300,9 +312,9 @@ describe('look-back client', () => {
     expect(t.workers()).toBe(3);
     expect(t.indices).toEqual([0, 1, 1]);
     expect(t.sent.filter((x) => x.worker === 2).map((x) => x.msg.type)).toEqual([
-      'connect',
       'begin',
       'rows',
+      'connect',
     ]);
   });
 
@@ -324,6 +336,7 @@ describe('look-back client', () => {
     const factors = { folder: 'run-a', windows: [], width: 4, height: 3 };
     const t = setup(null, 1);
     t.client.begin(1);
+    t.client.params(1, 'P');
     const dy = Float32Array.of(1, 2);
     t.client.rows(1, 0, dy, dy, [0, 1], dy, dy);
     // Another session's settle starts nothing.
@@ -332,12 +345,14 @@ describe('look-back client', () => {
     expect(t.client.startFactorPool!(1, factors)).toBe(1);
     expect(t.workers()).toBe(2);
     expect(t.indices).toEqual([0, 1]);
-    // The pool worker opens the factors (nothing Discover recorded) and is announced at once.
+    // The pool worker opens the factors with the run's params (nothing Discover recorded), gets
+    // its port after them, and is announced at once.
     const toPool = t.sent.filter((s) => s.worker === 1).map((s) => s.msg);
     expect(toPool).toEqual([
+      { type: 'begin', session: 1, source: { factors }, prune: true, params: 'P' },
       { type: 'connect', port: expect.anything() },
-      { type: 'begin', session: 1, source: { factors }, prune: true },
     ]);
+    expect(t.log.slice(-3)).toEqual(['1 begin', '1 connect', 'wired 1']);
     expect(t.pools).toEqual([[1, 1]]);
     // Once per run, and a later back state does not announce it again.
     expect(t.client.startFactorPool!(1, factors)).toBe(1);
@@ -394,5 +409,52 @@ describe('look-back client', () => {
       stream.client.startFactorPool!(3, { folder: 'f', windows: [], width: 1, height: 1 }),
     ).toBe(0);
     expect(stream.workers()).toBe(1);
+  });
+});
+
+describe('look-back client: a crashed worker', () => {
+  function crashable(pool: number) {
+    const crashes: [number, string, number][] = [];
+    const told: [number, string][] = [];
+    const made: LookbackWorkerLike[] = [];
+    const client = createLookbackClient({
+      slow: {
+        connectLookback: () => {},
+        lookbackFailed: (session, message) => told.push([session, message]),
+      },
+      pool,
+      source: () => ({ entries: [] }),
+      blocked: () => null,
+      onError: (session, message, worker) => crashes.push([session, message, worker]),
+      makeWorker: () => {
+        const w = {
+          postMessage: () => {},
+          terminate: () => {},
+          onmessage: null,
+          onerror: null,
+        } as unknown as LookbackWorkerLike;
+        made.push(w);
+        return w;
+      },
+      makeChannel: () => ({ port1: {} as MessagePort, port2: {} as MessagePort }),
+    });
+    return { client, crashes, told, made };
+  }
+  const crash = (w: LookbackWorkerLike, message: string) =>
+    (w.onerror as (e: ErrorEvent) => void)({ message } as ErrorEvent);
+
+  it('worker 0 is told to the slow worker with the cause; a pool worker is only reported', () => {
+    const t = crashable(1);
+    t.client.begin(3);
+    t.client.startPool!(3);
+    expect(t.made).toHaveLength(2);
+    crash(t.made[1], 'pool gone');
+    expect(t.told).toEqual([]);
+    crash(t.made[0], 'wasm failed to load');
+    expect(t.told).toEqual([[3, 'wasm failed to load']]);
+    expect(t.crashes).toEqual([
+      [-1, 'pool gone', 1],
+      [-1, 'wasm failed to load', 0],
+    ]);
   });
 });

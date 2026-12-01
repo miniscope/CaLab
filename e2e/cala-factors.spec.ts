@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures.ts';
 import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
-import { exportNpz, hasEntry, metaText } from './cala-helpers.ts';
+import { exportNpz, hasEntry, metaText, startRun } from './cala-helpers.ts';
 
 // Shorter than one compress window (600 frames): its only window is the last one, so the
 // settle reads the factors whatever the machine's speed (slice 3 plan, decision 2).
@@ -33,6 +33,7 @@ async function openAndExtract(page: Page, query: string): Promise<void> {
   });
   await page.goto(`Cala/${query}`);
   await page.getByTestId('folder-input').setInputFiles(writeMovie());
+  await startRun(page);
   await expect(page.getByTestId('pass2-status')).toContainText('Extract done', {
     timeout: 180_000,
   });
@@ -63,17 +64,113 @@ test('Cala: with ?factors=file a recording settles and extracts on its factors',
   const npz = await exportNpz(page);
   expect(hasEntry(npz, 'traces_live.npy')).toBe(false);
   const meta = metaText(npz);
-  expect(meta).toContain('"format_version":7');
+  expect(meta).toContain('"format_version":9');
   expect(meta).toContain('"settle_source":"factors"');
   expect(meta).toContain('"source":"factors"');
   expect(meta).toContain('Extract read the factors');
+});
+
+test('Cala: the settle on the factors goes window by window by default', async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.addInitScript(() => {
+    delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+  });
+  await page.goto('Cala/?factors=file&debug');
+  await page.getByTestId('folder-input').setInputFiles(writeMovie());
+  await startRun(page);
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors', {
+    timeout: 180_000,
+  });
+  const settle = await page.evaluate(() => {
+    const c = (
+      window as unknown as {
+        __cala: {
+          cells: {
+            status(): {
+              lookback?: {
+                settle?: {
+                  source?: string;
+                  engine?: string;
+                  fed: number;
+                  total: number;
+                  done: boolean;
+                  visits?: { rate: number; handed: number; unpaid: number; starved: number };
+                  windows?: { refines: number; sweeps: number; sweepsPlanned: number };
+                };
+              };
+            } | null;
+          };
+        };
+      }
+    ).__cala;
+    return c.cells.status()?.lookback?.settle;
+  });
+  // The recording is one factor window: the settle fed it whole.
+  expect(settle).toMatchObject({ source: 'factors', engine: 'window', done: true, fed: FRAMES });
+  expect(settle!.total).toBe(FRAMES);
+  // With visit workers, the window's visits: every sweep its budget calls for (the default, one
+  // refining visit per tile), no visit rate. Without them (a machine with few cores) the settle
+  // steps the slow loop by budget and makes no sweep.
+  const v = settle!.visits;
+  const w = settle!.windows!;
+  test.info().annotations.push({
+    type: 'settle-visits',
+    description: JSON.stringify({ visits: v ?? null, windows: w }),
+  });
+  expect(w.refines).toBe(1);
+  expect(w.sweeps).toBe(w.sweepsPlanned);
+  if (v) {
+    expect(v.rate).toBe(0);
+    expect(v.unpaid).toBe(0);
+    expect(w.sweepsPlanned).toBeGreaterThan(0);
+  }
+  const run = JSON.parse(metaText(await exportNpz(page))).run;
+  expect(run.config.resolved.settle.on_factors.engine).toBe('window');
+  expect(run.record.final_settle).toMatchObject({
+    engine: 'window',
+    frames_fed: FRAMES,
+    visit_rate: null,
+    window_sweeps: w.sweeps,
+    window_sweeps_planned: w.sweepsPlanned,
+  });
+});
+
+test('Cala: a params file with the frame settle engine settles frame by frame on the factors', async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  // `settle.on_factors.engine` is an internal param: a config file sets it.
+  const config = join(mkdtempSync(join(tmpdir(), 'cala-factors-frame-e2e-')), 'frame.json');
+  writeFileSync(
+    config,
+    JSON.stringify({ params: { settle: { on_factors: { engine: 'frame' } } } }),
+  );
+  await page.addInitScript(() => {
+    delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+  });
+  await page.goto('Cala/?factors=file&debug');
+  await page.getByTestId('folder-input').setInputFiles(writeMovie());
+  const sheet = page.getByTestId('setup-settings');
+  await sheet.getByTestId('config-load-input').setInputFiles(config);
+  await expect(sheet.getByTestId('config-file')).toContainText('frame.json');
+  await startRun(page);
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors', {
+    timeout: 180_000,
+  });
+  const run = JSON.parse(metaText(await exportNpz(page))).run;
+  expect(run.config.resolved.settle.on_factors.engine).toBe('frame');
+  expect(run.record.final_settle).toMatchObject({
+    engine: 'frame',
+    frames_fed: FRAMES,
+    window_sweeps: null,
+  });
 });
 
 test('Cala: with ?factors=0 a recording has no factors', async ({ page }) => {
   test.setTimeout(300_000);
   await openAndExtract(page, '?factors=0&debug');
   const meta = metaText(await exportNpz(page));
-  expect(meta).toContain('"format_version":6');
+  expect(meta).toContain('"format_version":9');
   // (Other records carry their own `source` keys, e.g. the run history's "run start".)
   for (const key of ['settle_source', 'source_reason', '"source":"factors"', '"source":"file"'])
     expect(meta).not.toContain(key);
@@ -89,7 +186,7 @@ test('Cala: a ?factors=file recording compressed and extracted by a pool of thre
   await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors');
   await expect(page.getByTestId('compress-readout')).toContainText('3 workers');
   const meta = metaText(await exportNpz(page));
-  expect(meta).toContain('"format_version":7');
+  expect(meta).toContain('"format_version":9');
   expect(meta).toContain('"settle_source":"factors"');
   expect(meta).toContain('"compress_workers":3');
   expect(meta).toContain('"compress_workers_after":3');
@@ -110,7 +207,7 @@ test('Cala: a recording without a switch is a GPU factor run; without WebGPU it 
   });
   test.info().annotations.push({ type: 'webgpu', description: String(webgpu) });
   const meta = metaText(await exportNpz(page));
-  expect(meta).toContain('"format_version":7');
+  expect(meta).toContain('"format_version":9');
   if (webgpu) {
     expect(meta).toMatch(/"settle_source":"(factors|file)"/);
     return;

@@ -2,7 +2,21 @@ import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { expect } from './fixtures.ts';
 
-/** The .npz export of the run, as downloaded bytes. */
+/**
+ * Press Run on the setup page: opening a folder shows its sessions and the settings, and Run
+ * opens the run page, which starts at once.
+ */
+export async function startRun(page: Page): Promise<void> {
+  await page.getByTestId('run-start').click();
+}
+
+/** Show a diagnostics tab of the right-hand column: they sit in the tab row's More menu. */
+export async function openMoreTab(page: Page, name: string): Promise<void> {
+  await page.getByTestId('tab-more').click();
+  await page.getByTestId('tab-more-menu').getByRole('menuitemradio', { name }).click();
+}
+
+/** The .npz export of the run (the run rail's Export menu), as downloaded bytes. */
 export async function exportNpz(page: Page): Promise<Buffer> {
   // A second export finds the menu still open: a click on its summary would close it.
   const menu = page.getByTestId('export-menu');

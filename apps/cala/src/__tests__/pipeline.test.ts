@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createRoot } from 'solid-js';
-import { createFrameClient, type WorkerLike } from '../lib/frame-client.ts';
+import type { WorkerLike } from '../lib/frame-client.ts';
+import { stepBatch } from './step-fixtures.ts';
+import { frameClientOn } from './fake-workers.ts';
 import { MAX_FRAMES_PER_READ } from '../lib/frame-source.ts';
 import type { PaceStats } from '../lib/frame-pacer.ts';
-import type { PipelineStepResult } from '../lib/pipeline-engine.ts';
-import { makePlan, PipelineCursor, type PipelineStep } from '../lib/pipeline-plan.ts';
+import type { PipelineStepResult } from '../lib/pipeline-types.ts';
+import { PipelineCursor, type PipelineStep } from '../lib/pipeline-plan.ts';
 import { createPipelineStore, MAX_IN_FLIGHT, ThroughputMeter } from '../lib/pipeline-store.ts';
 import { downsampleFrame, previewFactor } from '../lib/preview.ts';
 import { createRunHistory } from '../lib/run-history.ts';
@@ -13,6 +15,7 @@ import type { LookbackFeed } from '../lib/lookback-client.ts';
 import { FINAL_SETTLE_LEVEL_DEFAULT } from '../lib/settle.ts';
 import { VISIT_RATE } from '../lib/visit-rate.ts';
 import type { FrameRequest, FrameResponse } from '../workers/frame-types.ts';
+import { testPlan } from './params-fixtures.ts';
 
 function walk(cursor: PipelineCursor): PipelineStep[] {
   const steps: PipelineStep[] = [];
@@ -22,16 +25,16 @@ function walk(cursor: PipelineCursor): PipelineStep[] {
 
 describe('pipeline plan', () => {
   it('clamps the warm-ups to the recording and the batch to one read', () => {
-    const p = makePlan(50, { batchSize: 1000 });
+    const p = testPlan(50, { batchSize: 1000 });
     expect(p.calibrationFrames).toBe(50);
     expect(p.motionWarmupFrames).toBe(50);
     expect(p.batchSize).toBe(MAX_FRAMES_PER_READ);
-    expect(() => makePlan(0)).toThrow(RangeError);
-    expect(() => makePlan(10, { batchSize: 0 })).toThrow(RangeError);
+    expect(() => testPlan(0)).toThrow(RangeError);
+    expect(() => testPlan(10, { batchSize: 0 })).toThrow(RangeError);
   });
 
   it('walks calibrate, motion warm-up, then every frame in batches', () => {
-    const plan = makePlan(150, { calibrationFrames: 130, motionWarmupFrames: 20, batchSize: 64 });
+    const plan = testPlan(150, { calibrationFrames: 130, motionWarmupFrames: 20, batchSize: 64 });
     const cursor = new PipelineCursor(plan);
     const steps = walk(cursor);
     expect(steps).toEqual([
@@ -48,7 +51,7 @@ describe('pipeline plan', () => {
   });
 
   it('ends the recording early when truncated', () => {
-    const cursor = new PipelineCursor(makePlan(100, { calibrationFrames: 8, batchSize: 8 }));
+    const cursor = new PipelineCursor(testPlan(100, { calibrationFrames: 8, batchSize: 8 }));
     let processed = 0;
     for (let s = cursor.next(); s; s = cursor.next()) {
       if (s.phase !== 'process') continue;
@@ -61,7 +64,7 @@ describe('pipeline plan', () => {
   });
 
   it('cuts process batches at session boundaries, so each session starts a batch', () => {
-    const plan = makePlan(
+    const plan = testPlan(
       30,
       { batchSize: 8, calibrationFrames: 4, motionWarmupFrames: 4 },
       [13, 13, 0, 40, 21],
@@ -79,11 +82,11 @@ describe('pipeline plan', () => {
       [29, 1],
     ]);
     // Warm-ups are not cut.
-    expect(makePlan(30, {}, [3]).boundaries).toEqual([3]);
+    expect(testPlan(30, {}, [3]).boundaries).toEqual([3]);
   });
 
   it('processes each frame exactly once, in order, never more than a batch at a time', () => {
-    const plan = makePlan(1001, { batchSize: 7 });
+    const plan = testPlan(1001, { batchSize: 7 });
     const process = walk(new PipelineCursor(plan)).filter((s) => s.phase === 'process');
     let next = 0;
     for (const s of process) {
@@ -137,7 +140,7 @@ function manualClient() {
   return {
     steps,
     client: {
-      startPipeline: vi.fn(async () => makePlan(100)),
+      startPipeline: vi.fn(async () => testPlan(100)),
       stepPipeline: vi.fn(
         () => new Promise<PipelineStepResult>((resolve, reject) => steps.push({ resolve, reject })),
       ),
@@ -149,18 +152,9 @@ function manualClient() {
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 function batch(start: number, count: number): PipelineStepResult {
-  const image = { width: 1, height: 1, data: new Float32Array(1) };
-  return {
-    kind: 'batch',
-    start,
-    count,
+  return stepBatch(start, count, {
     dy: new Float32Array(count).fill(1),
     dx: new Float32Array(count).fill(-2),
-    quality: new Float32Array(count),
-    flags: new Uint32Array(count),
-    flickerOffset: new Float32Array(count),
-    flickerGain: new Float32Array(count),
-    previews: { frame: start, raw: image, preprocessed: image, corrected: image, output: image },
     timings: {
       readMs: count,
       preprocessMs: 2 * count,
@@ -168,7 +162,7 @@ function batch(start: number, count: number): PipelineStepResult {
       otherMs: 0,
       traceMs: 0,
     },
-  };
+  });
 }
 
 describe('pipeline store backpressure', () => {
@@ -268,7 +262,7 @@ describe('pipeline store backpressure', () => {
           .ofKind('setting')
           .filter((e) => e.key === 'settle_cap'),
       ).toHaveLength(0);
-      store.setCsettle(false);
+      store.setBgSettleOn(false);
       expect(store.capNow()).toBe(0);
       const ev = history
         .events()
@@ -278,14 +272,14 @@ describe('pipeline store backpressure', () => {
       expect(ev[0]).toMatchObject({ from: 2, to: 0, frame: 8 });
       expect(ev[0].detail).toBe('Settle cap 2 per live frame → Off');
       // Off to a lower cap in two calls is one change (the ceiling alone changes nothing while Off).
-      store.setCsettleCeiling(1);
-      store.setCsettle(true);
+      store.setBgSettleCeiling(1);
+      store.setBgSettleOn(true);
       expect(seen).toEqual([
         [0, 'setting'],
         [1, 'setting'],
       ]);
       // A repeat of the same value logs nothing.
-      store.setCsettle(true);
+      store.setBgSettleOn(true);
       expect(seen).toHaveLength(2);
       dispose();
     });
@@ -663,6 +657,7 @@ describe('pipeline store backpressure', () => {
         rows: () => {},
         backState: () => {},
         flatField: () => {},
+        params: () => {},
         reset: () => {},
       };
       const args = [undefined, undefined, undefined, undefined, {}, undefined, undefined] as const;
@@ -762,6 +757,7 @@ describe('pipeline store: Background settle and the settle pool', () => {
       rows: () => {},
       backState: () => {},
       flatField: () => {},
+      params: () => {},
       reset: () => {},
       pace: (fps, paused) => {
         order.push('pace');
@@ -798,7 +794,7 @@ describe('pipeline store: Background settle and the settle pool', () => {
     const { client } = manualClient();
     client.startPipeline.mockImplementation(async () => {
       order.push('start');
-      return makePlan(100);
+      return testPlan(100);
     });
     await createRoot(async (dispose) => {
       const store = make(feed, client);
@@ -811,8 +807,8 @@ describe('pipeline store: Background settle and the settle pool', () => {
         client.startPipeline.mock.calls[0] as unknown as [unknown, { csettle?: boolean }]
       )[1];
       expect(cells.csettle).toBe(true);
-      store.setCsettleCeiling(1);
-      store.setCsettle(false);
+      store.setBgSettleCeiling(1);
+      store.setBgSettleOn(false);
       expect(calls.cap.slice(-2)).toEqual([1, 0]);
       expect(calls.pool).toEqual([]);
       dispose();
@@ -828,7 +824,7 @@ describe('pipeline store: Background settle and the settle pool', () => {
       const started: [number, number][] = [];
       store.onPoolStart((workers, frame) => started.push([workers, frame]));
       store.setLookback(true);
-      store.setCsettle(false);
+      store.setBgSettleOn(false);
       await store.start();
       const session = (
         client.startPipeline.mock.calls[0] as unknown as [unknown, { session: number }]
@@ -837,7 +833,7 @@ describe('pipeline store: Background settle and the settle pool', () => {
       // Cap Off: no pool yet.
       expect(calls.pool).toEqual([]);
       expect(started).toEqual([]);
-      store.setCsettle(true);
+      store.setBgSettleOn(true);
       expect(calls.pool).toEqual([session]);
       // The run record hears of the first start only.
       store.setPaceFps(45);
@@ -851,17 +847,18 @@ describe('pipeline store: Background settle and the settle pool', () => {
   });
 
   /**
-   * The end settle's `final`: after Discover's last back state (the `done`
+   * The Final settle's `final`: after Discover's last back state (the `done`
    * step) and after the flat field's last map (its `finished`), in whichever
    * order they come; without an estimator, at `done`.
    */
-  describe('final inputs for the end settle', () => {
+  describe('final inputs for the Final settle', () => {
     async function finalRun(order: ('done' | 'finished' | 'map')[], flat = true) {
       const log: string[] = [];
       const feed: LookbackFeed = {
         ...feedSpy([]).feed,
         backState: () => void log.push('back'),
         flatField: () => void log.push('flat'),
+        params: () => {},
         final: () => void log.push('final'),
       };
       const { client, steps } = manualClient();
@@ -915,7 +912,7 @@ describe('pipeline store: Background settle and the settle pool', () => {
     const { client } = manualClient();
     client.startPipeline.mockImplementation(async () => {
       order.push('start');
-      return makePlan(100);
+      return testPlan(100);
     });
     await createRoot(async (dispose) => {
       const store = make(feed, client);
@@ -936,6 +933,7 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     rows: () => {},
     backState: () => {},
     flatField: () => {},
+    params: () => {},
     reset: () => {},
   });
   const make = (f: LookbackFeed, client: ReturnType<typeof manualClient>['client']) =>
@@ -1023,7 +1021,7 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
 
 describe('pipeline message protocol', () => {
   it('pairs start/step/stop requests with their responses by id', async () => {
-    const plan = makePlan(10);
+    const plan = testPlan(10);
     const { worker, sent } = fakeWorker((req) => {
       switch (req.type) {
         case 'pipeline-start':
@@ -1036,13 +1034,14 @@ describe('pipeline message protocol', () => {
           return { type: 'error', id: req.id, message: 'unexpected' };
       }
     });
-    const client = createFrameClient(() => worker);
+    const client = frameClientOn(worker);
     expect(await client.startPipeline({ batchSize: 4 })).toEqual(plan);
     expect(await client.stepPipeline()).toEqual({ kind: 'done' });
     await client.stopPipeline();
-    expect(sent.map((r) => r.type)).toEqual(['pipeline-start', 'pipeline-step', 'pipeline-stop']);
-    expect(sent[0]).toMatchObject({ options: { batchSize: 4 } });
-    expect(new Set(sent.map((r) => r.id)).size).toBe(3);
+    const calls = sent.filter((r) => r.type !== 'link');
+    expect(calls.map((r) => r.type)).toEqual(['pipeline-start', 'pipeline-step', 'pipeline-stop']);
+    expect(calls[0]).toMatchObject({ options: { batchSize: 4 } });
+    expect(new Set(sent.map((r) => r.id)).size).toBe(4);
   });
 
   it('rejects on a worker error or a mismatched response', async () => {
@@ -1051,7 +1050,7 @@ describe('pipeline message protocol', () => {
         ? { type: 'error', id: req.id, message: 'The pipeline is not running.' }
         : { type: 'pipeline-stopped', id: req.id },
     );
-    const client = createFrameClient(() => worker);
+    const client = frameClientOn(worker);
     await expect(client.stepPipeline()).rejects.toThrow('not running');
     await expect(client.startPipeline()).rejects.toThrow('Unexpected worker response');
   });
@@ -1066,8 +1065,10 @@ describe('pipeline store: the Discover visit hold', () => {
       const statusCbs: ((st: never) => void)[] = [];
       const cells = {
         onStatus: (cb: (st: never) => void) => statusCbs.push(cb),
+        onError: () => {},
         reset: () => {},
         fps: () => 20,
+        setFps: () => {},
       };
       const store = createPipelineStore(
         { ...client, setPace },
@@ -1141,8 +1142,10 @@ describe('pipeline store: the Discover visit hold', () => {
       const statusCbs: ((st: never) => void)[] = [];
       const cells = {
         onStatus: (cb: (st: never) => void) => statusCbs.push(cb),
+        onError: () => {},
         reset: () => {},
         fps: () => 20,
+        setFps: () => {},
       };
       const store = createPipelineStore(
         { ...client, setPace: vi.fn(async () => {}) },
@@ -1150,12 +1153,12 @@ describe('pipeline store: the Discover visit hold', () => {
         () => now,
         cells as never,
       );
-      store.setVisitRateOff(true);
+      store.setVisitRateSetting('off');
       await store.start();
       expect(store.visitMode()).toBe('off');
       expect(client.startPipeline).toHaveBeenLastCalledWith(
         expect.anything(),
-        expect.not.objectContaining({ visitRate: expect.anything() }),
+        expect.not.objectContaining({ visitSchedule: expect.anything() }),
         undefined,
         undefined,
       );
@@ -1177,5 +1180,72 @@ describe('pipeline store: the Discover visit hold', () => {
       expect(store.runMaxFps()).toBeCloseTo(1000 / 6);
       dispose();
     });
+  });
+
+  it('starts the fixed rate by default (Auto on request) and follows the target the engine reports', async () => {
+    for (const setting of ['fixed', 'auto'] as const) {
+      await createRoot(async (dispose) => {
+        const { client } = manualClient();
+        let now = 0;
+        const statusCbs: ((st: never) => void)[] = [];
+        const cells = {
+          onStatus: (cb: (st: never) => void) => statusCbs.push(cb),
+          onError: () => {},
+          reset: () => {},
+          fps: () => 20,
+          setFps: () => {},
+        };
+        const store = createPipelineStore(
+          { ...client, setPace: vi.fn(async () => {}) },
+          {},
+          () => now,
+          cells as never,
+          true,
+          undefined,
+          { identity: () => ({ frames: 100000, width: 1, height: 1, folder: 'x' }) as never },
+        );
+        if (setting === 'auto') store.setVisitRateSetting('auto');
+        const records: number[] = [];
+        store.onVisitRate((s) => records.push(s.target_now ?? 0));
+        await store.start();
+        expect(client.startPipeline).toHaveBeenLastCalledWith(
+          expect.anything(),
+          expect.objectContaining({ visitSchedule: setting }),
+          undefined,
+          undefined,
+        );
+        expect(store.visitSchedule()).toBe(setting);
+        // The engine reports Auto's floor: 200 fps read at 0.04 visits per frame keeps it, no hold.
+        let read = 0;
+        let visits = 0;
+        for (let i = 0; i < 40; i++) {
+          now += 250;
+          read += 50;
+          visits += 50 * 0.04;
+          const st = {
+            run: 1,
+            frame: read,
+            consumed: read,
+            observed: read,
+            counters: { visits, adds: 0 },
+            visitRate: {
+              rate: 0.05,
+              cappedFrames: 0,
+              dueTiles: 5,
+              earned: read * 0.05,
+              target: 0.0375,
+              holdFloor: 0.025,
+              yieldSlow: 0.01,
+            },
+          };
+          for (const cb of statusCbs) cb(st as never);
+        }
+        expect(store.visitTarget()).toBe(0.0375);
+        expect(store.visitYield()).toBe(0.01);
+        expect(store.visitHold()).toBeNull();
+        expect(records.at(-1)).toBe(0.0375);
+        dispose();
+      });
+    }
   });
 });

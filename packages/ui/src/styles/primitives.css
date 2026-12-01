@@ -1,4 +1,4 @@
-/* Shared UI primitives: panel label, tab strip, segmented control, progress bar, metric tile. */
+/* Shared UI primitives: progress bar, panel label, tab strip, segmented control, metric tile. */
 
 /* ========================
    Progress Bar
@@ -16,8 +16,8 @@
 }
 
 .progress-bar__pct {
-  font-family: var(--font-mono);
-  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-semibold);
 }
 
 .progress-bar__track {
@@ -27,25 +27,11 @@
   overflow: hidden;
 }
 
-@keyframes progress-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 4px var(--accent-muted);
-  }
-  50% {
-    box-shadow: 0 0 10px var(--accent-muted);
-  }
-}
-
-.progress-bar__track--running {
-  animation: progress-pulse 2s ease-in-out infinite;
-}
-
 .progress-bar__fill {
   height: 100%;
   background: var(--accent);
   border-radius: 4px;
-  transition: width 0.3s ease;
+  transition: width var(--transition-normal);
 }
 
 .progress-bar__fill--paused {
@@ -53,7 +39,7 @@
 }
 
 .progress-bar__fill--complete {
-  background: var(--success, #4caf50);
+  background: var(--success);
 }
 
 .progress-bar__fill--error {
@@ -61,18 +47,15 @@
 }
 
 .progress-bar__phase {
-  font-size: 0.65rem;
-  color: var(--accent);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
   margin-top: 2px;
-  font-style: italic;
 }
 
 .progress-bar__status {
-  font-size: 0.65rem;
+  font-size: var(--font-size-xs);
   color: var(--text-tertiary);
   margin-top: 2px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
 }
 
 /* ========================
@@ -123,6 +106,61 @@
 .tab-strip--underline .tab-strip__tab--active {
   color: var(--accent);
   border-bottom-color: var(--accent);
+  font-weight: var(--font-weight-medium);
+}
+
+/* More ▾: the folded tabs' button at the row's end, and its menu. The row
+   keeps its height and lets the menu drop over the content below it. */
+.tab-strip--has-more {
+  overflow: visible;
+}
+
+.tab-strip__more {
+  position: relative;
+  display: flex;
+  margin-left: auto;
+}
+
+.tab-strip__caret {
+  margin-left: 4px;
+  font-size: 0.75em;
+}
+
+.tab-strip__menu {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  padding: var(--space-xs) 0;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-elevated);
+}
+
+.tab-strip__menu-item {
+  padding: var(--space-xs) var(--space-md);
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tab-strip__menu-item:hover,
+.tab-strip__menu-item:focus-visible {
+  background: var(--accent-muted);
+  outline: none;
+}
+
+.tab-strip__menu-item[aria-checked='true'] {
+  color: var(--accent);
   font-weight: var(--font-weight-medium);
 }
 
@@ -233,7 +271,7 @@
 }
 
 .metric-tile__value {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -243,4 +281,50 @@
   width: 100%;
   height: 30px;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+/* ========================
+   Figures
+   ======================== */
+
+/* Tabular figures for any number that updates or aligns in a column. */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A unit after a figure: smaller and in the secondary ink. */
+.unit {
+  color: var(--text-secondary);
+  font-size: 0.85em;
+  font-weight: var(--font-weight-normal);
+}
+
+/* Theme toggle: icon-only options of a small segmented control. */
+.theme-toggle .segmented__option {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+}
+
+/* ---- Scroll region: a vertical scroller that shows when content is hidden ----
+   A shadow fades in on an edge while content lies beyond it (CSS only: the cover
+   gradients scroll with the content, the shadows stay put). The scrollbar is thin,
+   always drawn and its gutter reserved, so macOS overlay scrollbars do not hide the
+   cue and the layout does not shift. `--scroll-cover` must be the region's own
+   background colour. */
+.scroll-region {
+  --scroll-cover: var(--surface);
+  --scroll-shadow: color-mix(in srgb, var(--ink-1) 30%, transparent);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-control) transparent;
+  background:
+    linear-gradient(var(--scroll-cover) 30%, transparent) 0 0 / 100% 2rem no-repeat local,
+    linear-gradient(transparent, var(--scroll-cover) 70%) 0 100% / 100% 2rem no-repeat local,
+    radial-gradient(farthest-side at 50% 0, var(--scroll-shadow), transparent) 0 0 / 100% 0.75rem
+      no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, var(--scroll-shadow), transparent) 0 100% / 100%
+      0.75rem no-repeat scroll;
+  background-color: var(--scroll-cover);
 }

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stepNumbers, stepViews, type StepInput } from '../lib/step-view.ts';
-import { formatDuration } from '../lib/work-display.ts';
+import { stepPercent, stepViews, type StepInput } from '../lib/step-view.ts';
 
 const base: StepInput = {
   live: false,
@@ -15,7 +14,6 @@ const base: StepInput = {
   settleTotal: 1000,
   settleFps: 0,
   finalLibrary: false,
-  inNeed: null,
   extract: 'idle',
   extractDone: 0,
   extractTotal: 0,
@@ -64,12 +62,12 @@ describe('stepViews', () => {
       lookbackRun: true,
       processed: 250,
       discoverFps: 100,
-      inNeed: 3,
     });
     expect(d.fraction).toBeCloseTo(0.25, 10);
     expect(d.fps).toBe(100);
     expect(d.secondsLeft).toBeCloseTo(7.5, 10);
-    expect(d.note).toContain('3 cells waiting');
+    // The cells waiting are a meter row of their own (one reading), not in the sub-line.
+    expect(d.note).toBe('with look-back and Background settle');
     expect(s.fps).toBeNull();
     const settle = stepViews({
       ...base,
@@ -82,7 +80,8 @@ describe('stepViews', () => {
     })[1];
     expect(settle.fraction).toBeCloseTo(0.6, 10);
     expect(settle.secondsLeft).toBeCloseTo(2, 10);
-    expect(stepNumbers(settle, formatDuration)).toBe('60 % · 200 frames/s · 2 s left');
+    expect(settle.fps).toBe(200);
+    expect(stepPercent(settle)).toBe('60 %');
   });
 
   it('a live stream has no end: no fraction, no time left', () => {
@@ -95,7 +94,8 @@ describe('stepViews', () => {
     })[0];
     expect(d.fraction).toBeNull();
     expect(d.secondsLeft).toBeNull();
-    expect(stepNumbers(d, formatDuration)).toBe('30 frames/s');
+    expect(d.fps).toBe(30);
+    expect(stepPercent(d)).toBe('');
   });
 });
 
@@ -111,5 +111,21 @@ describe('stepViews and the visit hold', () => {
     expect(stepViews({ ...base, ...run, visitHold: null })[0].note).toBe('');
     expect(stepViews({ ...base, ...run, live: true, visitHold: 40 })[0].note).toBe('live stream');
     expect(stepViews({ ...base, discover: 'done', visitHold: 40 })[0].note).toBe('');
+  });
+});
+
+describe('a Discover-only run', () => {
+  it('shows Extract off, never waiting or stopped', () => {
+    for (const discover of ['idle', 'running', 'done'] as const) {
+      const v = stepViews({
+        ...base,
+        discover,
+        finalLibrary: discover === 'done',
+        autoExtract: false,
+      });
+      expect(v[2].state).toBe('off');
+      expect(v[2].note).toBe('Discover only');
+      expect(v[2].fraction).toBeNull();
+    }
   });
 });

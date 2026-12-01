@@ -9,10 +9,6 @@
  * (the estimator driver) and `pipeline-stages.ts` (where the map is applied).
  */
 
-/** Seconds of frames before the first map (the library default, shown in the UI). */
-export const FLAT_FIELD_FIRST_S = 150;
-/** Seconds of frames between refinements (the library default). */
-export const FLAT_FIELD_REFINE_S = 60;
 /** Gain range shown as black..white in the UI (fixed: no auto-contrast). */
 export const FLAT_FIELD_DISPLAY_RANGE: readonly [number, number] = [0.9, 1.1];
 /** Batches the estimator may have in flight before stage A drops frames for it. */
@@ -56,7 +52,14 @@ export interface FlatFieldApplied {
 
 /** Estimator -> main thread. */
 export type FlatFieldEvent =
-  | { type: 'progress'; session: number; frames: number; fps: number }
+  | {
+      type: 'progress';
+      session: number;
+      frames: number;
+      fps: number;
+      /** Frames before the first map (the run's `flat_field.first_map_s`). */
+      firstFrames: number;
+    }
   | {
       type: 'map';
       session: number;
@@ -86,8 +89,10 @@ export interface DeviceIdentity {
   deviceId?: string;
 }
 
+/** Where a flat-field cache key came from (see `flatFieldKey`). */
 export type FlatFieldKeySource = 'device' | 'live-device' | 'live-name' | 'folder';
 
+/** A flat-field cache key and how it was derived. */
 export interface FlatFieldKey {
   key: string;
   source: FlatFieldKeySource;
@@ -150,15 +155,16 @@ export function flatFieldKey(args: {
 
 /** Everything the status line needs (kept by the pipeline store). */
 export interface FlatFieldState {
-  /** The estimator exists on this client (pipelined workers). */
+  /** The client has a flat-field estimator worker (`PipelineClient.subscribeFlatField`). */
   supported: boolean;
   /** The user's setting for the current run. */
   enabled: boolean;
   /** A stored map seeded this run. */
   reused: boolean;
-  /** Frames the estimator has received and the frame rate (for the progress). */
+  /** Frames the estimator has received, the frame rate and the frames before the first map (for the progress). */
   frames: number;
   fps: number;
+  firstFrames: number;
   /** Maps the estimator produced this run. */
   updates: number;
   map: FlatFieldMap | null;
@@ -172,6 +178,7 @@ export interface FlatFieldState {
   error: string | null;
 }
 
+/** The status before any run: enabled, no estimator, no map. */
 export function initialFlatFieldState(): FlatFieldState {
   return {
     supported: false,
@@ -179,6 +186,7 @@ export function initialFlatFieldState(): FlatFieldState {
     reused: false,
     frames: 0,
     fps: 0,
+    firstFrames: 0,
     updates: 0,
     map: null,
     lastChange: null,
@@ -192,7 +200,7 @@ export function initialFlatFieldState(): FlatFieldState {
 /** The status line of the flat field panel. */
 export function flatFieldStatusLine(s: FlatFieldState): string {
   if (!s.enabled) return 'off';
-  if (!s.supported) return 'off: needs the pipelined workers (not available with ?pipeline=0)';
+  if (!s.supported) return 'off: no flat-field estimator';
   if (s.error) return `error: ${s.error}`;
   const reason = s.skipped?.split(':')[0];
   if (s.skipped) {
@@ -201,8 +209,11 @@ export function flatFieldStatusLine(s: FlatFieldState): string {
       : `skipped: ${reason} (still estimating)`;
   }
   if (!s.map) {
-    const k = s.fps > 0 ? s.frames / s.fps : 0;
-    return `estimating (${Math.floor(k)} / ${FLAT_FIELD_FIRST_S} s of frames)`;
+    const k = flatFieldSeconds(s);
+    const first = flatFieldFirstSeconds(s);
+    return first > 0
+      ? `estimating (${Math.floor(k)} / ${Math.round(first)} s of frames)`
+      : `estimating (${Math.floor(k)} s of frames)`;
   }
   if (s.reused) {
     return s.updates > 0
@@ -210,6 +221,37 @@ export function flatFieldStatusLine(s: FlatFieldState): string {
       : `reused from this browser${s.key ? ` (device key ${s.key.key})` : ''}`;
   }
   return `estimated (${s.map.binsUsed} shift bins, ${Math.round(s.map.framesUsed)} frames, gain SD ${(100 * s.map.gainSd).toFixed(1)}%)`;
+}
+
+/** The flat field's state as a short word and its colour role (the panel's badge). */
+export interface FlatFieldBadge {
+  label: string;
+  tone: 'neutral' | 'ok' | 'warning' | 'critical';
+  /** True while the first map is still being estimated (the panel shows its progress). */
+  estimating: boolean;
+}
+
+/** Badge of the flat field panel; the same precedence as `flatFieldStatusLine`. */
+export function flatFieldBadge(s: FlatFieldState): FlatFieldBadge {
+  if (!s.enabled) return { label: 'Off', tone: 'neutral', estimating: false };
+  if (!s.supported) return { label: 'No estimator', tone: 'neutral', estimating: false };
+  if (s.error) return { label: 'Error', tone: 'critical', estimating: false };
+  if (s.skipped) return { label: 'Skipped', tone: 'warning', estimating: !s.map };
+  if (!s.map) return { label: 'Estimating', tone: 'neutral', estimating: true };
+  if (s.reused) {
+    return { label: s.updates > 0 ? 'Reused + refined' : 'Reused', tone: 'ok', estimating: false };
+  }
+  return { label: 'Estimated', tone: 'ok', estimating: false };
+}
+
+/** Seconds of frames the estimator has received (0 before the frame rate is known). */
+export function flatFieldSeconds(s: Pick<FlatFieldState, 'frames' | 'fps'>): number {
+  return s.fps > 0 ? s.frames / s.fps : 0;
+}
+
+/** Seconds of frames before the first map (0 before the estimator's first report). */
+export function flatFieldFirstSeconds(s: Pick<FlatFieldState, 'firstFrames' | 'fps'>): number {
+  return s.fps > 0 ? s.firstFrames / s.fps : 0;
 }
 
 /** `median 0.07 sigma, p99 0.33 sigma` for the last update, or null before one. */

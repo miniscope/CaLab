@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { LIVE_HEADER_BYTES, LIVE_MAGIC, LiveSource, type SocketLike } from '../lib/live-source.ts';
-import { nextStep } from '../lib/pipeline-engine.ts';
-import { makePlan, PipelineCursor, UNBOUNDED } from '../lib/pipeline-plan.ts';
+import { nextStep } from '../lib/pipeline-types.ts';
+import { PipelineCursor, UNBOUNDED, type PipelineStep } from '../lib/pipeline-plan.ts';
+import { testPlan } from './params-fixtures.ts';
 
 const W = 4;
 const H = 3;
@@ -182,7 +183,7 @@ describe('LiveSource', () => {
 
 describe('unbounded pipeline plan', () => {
   it('keeps the warm-ups and hands out batches until the stream is bounded', async () => {
-    const plan = makePlan(UNBOUNDED, { calibrationFrames: 3, motionWarmupFrames: 2, batchSize: 2 });
+    const plan = testPlan(UNBOUNDED, { calibrationFrames: 3, motionWarmupFrames: 2, batchSize: 2 });
     expect(plan).toMatchObject({
       frameCount: UNBOUNDED,
       calibrationFrames: 3,
@@ -207,7 +208,7 @@ describe('unbounded pipeline plan', () => {
   });
 
   it('bounds a stream that ends during the calibration', async () => {
-    const plan = makePlan(UNBOUNDED, { calibrationFrames: 200, motionWarmupFrames: 200 });
+    const plan = testPlan(UNBOUNDED, { calibrationFrames: 200, motionWarmupFrames: 200 });
     const { socket, source } = await open();
     const cursor = new PipelineCursor(plan);
     const first = nextStep(cursor, source);
@@ -217,4 +218,35 @@ describe('unbounded pipeline plan', () => {
     expect(await first).toMatchObject({ phase: 'calibrate', start: 0, count: 2, last: true });
     expect(plan).toMatchObject({ frameCount: 2, calibrationFrames: 2, motionWarmupFrames: 2 });
   });
+
+  it.each([64, 128])(
+    'reports a calibration closed on a step boundary (stream ends at %i of 200)',
+    async (frames) => {
+      const plan = testPlan(UNBOUNDED, { calibrationFrames: 200, motionWarmupFrames: 200 });
+      const { socket, source } = await open({ retainFrames: 200 });
+      const cursor = new PipelineCursor(plan);
+      const steps: PipelineStep[] = [];
+      const run = (async () => {
+        for (let s = await nextStep(cursor, source); s; s = await nextStep(cursor, source)) {
+          await source.readFrames(s.start, s.count);
+          steps.push(s);
+        }
+      })();
+      for (let i = 0; i < frames; i++) socket.frame(i);
+      await new Promise((r) => setTimeout(r, 0));
+      socket.end();
+      await run;
+      const calib = steps.filter((s) => s.phase === 'calibrate');
+      expect(calib.map((s) => s.start + s.count)).toEqual([64, 128].filter((e) => e <= frames));
+      expect(calib.some((s) => s.last)).toBe(false);
+      // The step after the calibration finishes it.
+      expect(steps[calib.length]).toMatchObject({
+        phase: 'motion-warmup',
+        start: 0,
+        closes: 'calibrate',
+      });
+      expect(steps.filter((s) => s.closes)).toHaveLength(1);
+      expect(plan).toMatchObject({ frameCount: frames, calibrationFrames: frames });
+    },
+  );
 });

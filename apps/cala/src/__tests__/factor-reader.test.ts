@@ -1,10 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
-import { FACTOR_CACHE, FactorReader, type FactorSolver } from '../lib/factor-reader.ts';
+import {
+  FACTOR_CACHE,
+  FactorReader,
+  type FactorSolver,
+  type WindowSolverLike,
+} from '../lib/factor-reader.ts';
 import type { FactorWindowLike } from '../lib/factor-frames.ts';
 
 const PX = 3;
-/** Window files whose byte 0 is the window index; window i holds frames 100*i.. (10 frames). */
-function setup() {
+/**
+ * Window files whose byte 0 is the window index; window i holds frames 10*i.. (10 frames).
+ * `leftOut`: the pixels the crop leaves out (`SettleCrop`; 0: none).
+ */
+function setup(leftOut = 0) {
   const reads: string[] = [];
   const files = {
     read: vi.fn(async (name: string) => {
@@ -32,10 +40,52 @@ function setup() {
     lastBackground: () => Float32Array.of(0.5),
     free: vi.fn(),
   });
-  const r = new FactorReader(files, windows, PX, { open, solver });
-  return { r, reads, freed };
+  // The window solver: window 2 has a pixel without data under the library (rebuilt route)
+  // unless the library is cropped. Projection gives 100 * lib + frame, rebuilt frames
+  // 200 * lib + the frame's first pixel.
+  const extractors: { lib: number; freed: boolean; cropped: boolean }[] = [];
+  const extractor = (lib: Uint8Array): WindowSolverLike => {
+    const me = { lib: lib[0], freed: false, cropped: false };
+    extractors.push(me);
+    let win = -1;
+    let last = new Float32Array(0);
+    const bg = (k: number) => new Float32Array(k).fill(0.25);
+    return {
+      ids: () => Uint32Array.of(7),
+      get start() {
+        return 10 * win;
+      },
+      open: (bytes) => ((win = bytes[0]), 10),
+      neverValidUnder: () => win === 2 && !me.cropped,
+      crop: (keep) => void (me.cropped = keep.length === PX),
+      coldStart: () => {},
+      solve: (t0, k) => {
+        last = bg(k);
+        return Float32Array.from({ length: k }, (_, j) => 100 * me.lib + t0 + j);
+      },
+      solveFrames: (y, k) => {
+        last = bg(k);
+        return Float32Array.from({ length: k }, (_, j) => 200 * me.lib + y[j * PX]);
+      },
+      lastSigned: () => new Float32Array(0),
+      lastBackground: () => last,
+      free: () => void (me.freed = true),
+    };
+  };
+  const added: number[] = [];
+  const crop = () => ({
+    add: (bytes: Uint8Array) => void added.push(bytes[0]),
+    leftOut: () => leftOut,
+    keep: () => Uint8Array.of(1, 1, 0),
+    free: () => {},
+  });
+  const r = new FactorReader(files, windows, PX, { open, solver, extractor, crop });
+  return { r, reads, freed, extractors, added };
 }
 const F = (frame: number) => ({ frame, block: -1 });
+
+/** A window request's library: version `v`, its bytes `[v]` (the fakes read the version from them). */
+const L = (v: number) => ({ version: v, bytes: Uint8Array.of(v) });
 
 describe('FactorReader', () => {
   it('rebuilds the asked frames (NaN where never valid) and solves them with the newest library', async () => {
@@ -80,6 +130,12 @@ describe('FactorReader', () => {
         solver: () => {
           throw new Error();
         },
+        extractor: () => {
+          throw new Error();
+        },
+        crop: () => {
+          throw new Error();
+        },
       },
     );
     await expect(bad.serve([F(0)], new Float32Array(PX))).rejects.toThrow('f0.bin');
@@ -88,5 +144,74 @@ describe('FactorReader', () => {
     const t = setup();
     t.r.dispose();
     await expect(t.r.serve([F(0)], new Float32Array(PX))).rejects.toThrow('look-back stopped');
+  });
+  it('serves a whole window by projection: its file bytes, traces and background, frame-major', async () => {
+    const t = setup();
+    const s = await t.r.serveWindow({ index: 1, start: 10, frames: 10 }, L(2));
+    expect(s.version).toBe(2);
+    expect(s.projected).toBe(true);
+    expect([s.start, s.count, s.cells]).toEqual([10, 10, 1]);
+    expect([...s.factors]).toEqual([1]);
+    expect([...s.traces]).toEqual(Array.from({ length: 10 }, (_, k) => 200 + k));
+    expect([...s.background!]).toEqual(new Array(10).fill(0.25));
+    // Every window read once for the crop, then the window afresh, outside the frame cache;
+    // the frame solver is not built for it. Nothing to leave out: the library is not cropped.
+    expect(t.reads).toEqual(['f0.bin', 'f1.bin', 'f2.bin', 'f1.bin']);
+    expect(t.added).toEqual([0, 1, 2]);
+    expect(t.extractors).toEqual([{ lib: 2, freed: false, cropped: false }]);
+    expect(s.cropPx).toBe(0);
+  });
+  it('a window with a pixel without data under the library is solved on rebuilt frames', async () => {
+    const t = setup();
+    const s = await t.r.serveWindow({ index: 2, start: 20, frames: 10 }, L(3));
+    expect(s.projected).toBe(false);
+    expect([...s.traces]).toEqual(Array.from({ length: 10 }, (_, k) => 600 + 20 + k));
+    expect([...s.background!]).toEqual(new Array(10).fill(0.25));
+    // The rebuilt route opened the window for its frames and freed it.
+    expect(t.freed).toEqual([2]);
+  });
+  it('with pixels to leave out, the window solve is cropped and every window goes by projection', async () => {
+    const t = setup(1);
+    const s = await t.r.serveWindow({ index: 2, start: 20, frames: 10 }, L(3));
+    expect(s.projected).toBe(true);
+    expect(s.cropPx).toBe(1);
+    expect([...s.traces]).toEqual(Array.from({ length: 10 }, (_, k) => 300 + k));
+    // The crop is taken once per run; a later library is cropped too.
+    await t.r.serveWindow({ index: 1, start: 10, frames: 10 }, L(4));
+    expect(t.added).toEqual([0, 1, 2]);
+    expect(t.extractors.map((x) => [x.lib, x.cropped])).toEqual([
+      [3, true],
+      [4, true],
+    ]);
+  });
+  it("a window is solved with its request's library, never with one sent on its own", async () => {
+    const t = setup();
+    t.r.setLibrary(5, Uint8Array.of(5));
+    const s = await t.r.serveWindow({ index: 1, start: 10, frames: 10 }, L(4));
+    expect(s.version).toBe(4);
+    expect(t.extractors.map((x) => x.lib)).toEqual([4]);
+  });
+  it('a new library replaces the window solver (the old one is freed)', async () => {
+    const t = setup();
+    await t.r.serveWindow({ index: 0, start: 0, frames: 10 }, L(1));
+    await t.r.serveWindow({ index: 1, start: 10, frames: 10 }, L(1));
+    const s = await t.r.serveWindow({ index: 1, start: 10, frames: 10 }, L(2));
+    expect(s.version).toBe(2);
+    expect(t.extractors).toEqual([
+      { lib: 1, freed: true, cropped: false },
+      { lib: 2, freed: false, cropped: false },
+    ]);
+    t.r.dispose();
+    expect(t.extractors[1].freed).toBe(true);
+  });
+  it('a whole window before a library solves nothing (version 0); a window not listed is refused', async () => {
+    const t = setup();
+    const s = await t.r.serveWindow({ index: 0, start: 0, frames: 10 }, null);
+    expect(s.version).toBe(0);
+    expect(s.traces).toHaveLength(0);
+    expect(s.background).toBeUndefined();
+    await expect(t.r.serveWindow({ index: 0, start: 0, frames: 9 }, null)).rejects.toThrow(
+      'not a compressed window',
+    );
   });
 });

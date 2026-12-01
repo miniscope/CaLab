@@ -4,16 +4,21 @@ import type {
   FramePixels,
   SessionInput,
 } from '../lib/frame-source.ts';
-import type { PipelineStepResult } from '../lib/pipeline-engine.ts';
+import type { PipelineStepResult } from '../lib/pipeline-types.ts';
 import type { PipelineOptions, PipelinePlan } from '../lib/pipeline-plan.ts';
 import type { FlatFieldMap } from '../lib/flat-field.ts';
 import type { FrameView } from '../lib/preview.ts';
 import type { PaceStats } from '../lib/frame-pacer.ts';
 import type { ReplayInput } from '../lib/pipeline-stages.ts';
+import type { RunCells } from '../lib/run-cells.ts';
 import type { CompressTiling } from './compress-types.ts';
+import type { ProbeThumb } from '../lib/probe-thumb.ts';
 
-/** Fast-loop settings of a pipeline run. */
-export interface CellsSettings {
+/**
+ * Fast-loop settings of a pipeline run, with the slow loop's run options (`RunCells`; the trace
+ * worker normalizes them and adds `sessionStarts` from the plan, `lib/run-cells.ts`).
+ */
+export interface CellsSettings extends Omit<RunCells, 'sessionStarts'> {
   /** Tags the run's messages to the slow worker and the main thread. */
   session: number;
   /** Run cell discovery (forward frames to the slow worker). */
@@ -25,28 +30,13 @@ export interface CellsSettings {
    * with this library (`TraceLibrary.toBytes()`). Nothing goes to the slow loop.
    */
   library?: Uint8Array;
-  /**
-   * Look-back (experimental; Discover of a recording only): the slow loop
-   * runs with it (`SlowInit.lookback`) and stage C reports its back half's
-   * state now and then (`PipelineStepResult` `backState`) for the look-back
-   * worker. Pipelined workers only.
-   */
-  lookback?: boolean;
-  /**
-   * With `lookback`: settle during Discover may run below Max (`SlowInit.csettle`,
-   * `SlowInit.csettleYield`, `SlowInit.csettleNeedFirst`; the cap goes to the slow worker apart).
-   */
-  csettle?: boolean;
-  csettleYield?: number;
-  csettleNeedFirst?: boolean;
-  /** The share of the final settle pass to read (`SlowInit.settleFraction`; absent = all). */
-  settleFraction?: number;
   /** Batches in flight to the slow worker (default `FAST_LOOP_DEFAULTS.poolSize`). */
   forwardBuffers?: number;
-  /** The Discover visit cap, visits per observed frame (`SlowInit.visitRate`; absent or 0 = none). */
-  visitRate?: number;
-  /** The Final settle's visit rate, visits per settle frame (`SlowInit.settleVisitRate`; absent or 0 = none). */
-  settleVisitRate?: number;
+  /**
+   * A seeded or Apply run: the first forwarded batch also carries the mean of the registered
+   * frames before the background floor (`FastToSlow` `seedMoving`), what the seed is aligned by.
+   */
+  seeded?: boolean;
   /** Feed the compress worker (default off; needs its port). */
   compress?: boolean;
   /** With `compress`: how the frames are cut into tiles (default plain). */
@@ -55,37 +45,40 @@ export interface CellsSettings {
   compressPool?: { discover: number; after: number };
   /** With `compress`: the cap on window files waiting for compression, bytes (`?debug&cbacklog`). */
   compressBacklogCap?: number;
-  /** With `compress`: Extract on factors on rebuilt frames, as before slice 6 (`?debug&fextract=0`). */
+  /** With `compress`: Extract on rebuilt frames instead of the factors (`?debug&fextract=0`). */
   compressFrameExtract?: boolean;
   /** With `compress`: a recording on the GPU route (the default) compresses its windows on the GPU (`CompressInit.gpu`). */
   compressGpu?: boolean;
   /** With `compressGpu`: windows the CPU compresses too, to check the GPU's factors (`?debug&gpucheck=N`). */
   compressGpuCheck?: number;
-  /** A live stream with `?factors`: the slow loop settles on the factors after the stream ends (`SlowInit.factorSettle`). */
-  factorSettle?: boolean;
-  /** A recording with `?factors=file`: at Discover's end the settle may read the factors (`SlowRunner`). */
-  factorFile?: boolean;
   /** Return a residual preview with each batch (the residual view is shown). */
   residual?: boolean;
   /** Return the signed (unclipped) traces with each batch (Extract; `CellsBatch.signed`). */
   signed?: boolean;
   /**
    * Keep the mean and max projections of every frame and return them with the
-   * `done` step (Extract, for the export; pipelined workers only).
+   * `done` step (Extract, for the export).
    */
   projection?: boolean;
 }
 
-/** A probed session: its info, or the error opening it. */
-export type SessionProbeResult = { info: FrameSourceInfo } | { error: string };
+/**
+ * A probed session: its info and, when its first frame could be read, a thumbnail of it for the
+ * setup page; or the error opening it.
+ */
+export type SessionProbeResult = { info: FrameSourceInfo; thumb?: ProbeThumb } | { error: string };
 
-/** Main thread -> frame worker. `id` pairs a request with its response. */
+/**
+ * Main thread -> pipeline workers. `id` pairs a request with its response. The frame worker takes
+ * all but `connect-slow`, `connect-compress`, `release-compress`, `set-discovery` and
+ * `set-residual`, which go to the trace worker (`frame-client.ts`).
+ */
 export type FrameRequest =
   /** Entries carry their folder path as data: a File property would not survive structured clone. */
   | { type: 'open'; id: number; entries: FolderEntry[] }
   /** Open several sessions as one recording, in order (a Joint run; `FrameSource.openSessions`). */
   | { type: 'open-sessions'; id: number; sessions: SessionInput[] }
-  /** Read each session's headers and sidecars for the session list, without keeping any open. */
+  /** Read each session's headers and sidecars for the project's table, without keeping any open. */
   | { type: 'probe'; id: number; sessions: SessionInput[] }
   /** Connect to a live source (`lib/live-source.ts`) at a WebSocket URL. */
   | { type: 'open-live'; id: number; url: string }
@@ -97,9 +90,9 @@ export type FrameRequest =
       id: number;
       options: PipelineOptions;
       cells?: CellsSettings;
-      /** Pass 2: replay the recorded flicker and motion (pipelined workers only). */
+      /** Extract: replay the recorded flicker and motion. */
       replay?: ReplayInput;
-      /** Pass 1 flat field: a stored map of this sensor, in force from the first processed frame and seeding the estimator. */
+      /** Discover's flat field: a stored map of this sensor, in force from the first processed frame and seeding the estimator. */
       flat?: { seed?: FlatFieldMap };
     }
   /** Stop reading at the current position: the next step reports the end of the recording. */
@@ -111,10 +104,7 @@ export type FrameRequest =
    */
   | { type: 'pipeline-step'; id: number }
   /** Free the pipeline's WASM state. */
-  /**
-   * `keepSlow`: keep the slow loop (Extract may follow) instead of dropping it.
-   */
-  | { type: 'pipeline-stop'; id: number; keepSlow?: boolean }
+  | { type: 'pipeline-stop'; id: number }
   /** The port to the slow worker (transferred). */
   | { type: 'connect-slow'; id: number; port: MessagePort }
   /** The port to the compress worker (transferred). */
@@ -134,7 +124,7 @@ export type FrameRequest =
    * batches from now on (null: the last frame only). Held across pipeline starts.
    */
   | { type: 'set-frame-preview'; id: number; view: FrameView | null }
-  /** Pipelined run: the port to the motion worker (transferred). The frame worker then runs stage A only. */
+  /** The port to the motion worker (transferred), sent once when the client is created. */
   | { type: 'link'; id: number; down: MessagePort }
   /**
    * Smooth pacing (`lib/frame-pacer.ts`), answered at once, not in the queue: `fps` sets the
@@ -155,7 +145,7 @@ export type FrameRequestBody = FrameRequest extends infer R
 /** Frame worker -> main thread. */
 export type FrameResponse =
   | { type: 'opened'; id: number; info: FrameSourceInfo }
-  /** One entry per probed session: its info, or why it could not be opened. */
+  /** One entry per probed session: its info, or why it could not be opened. Thumbnails are transferred. */
   | { type: 'probed'; id: number; results: SessionProbeResult[] }
   | {
       type: 'frames';
@@ -172,4 +162,9 @@ export type FrameResponse =
   | { type: 'ok'; id: number }
   /** Unsolicited (`id` -1): the pace gate's readouts, about once a second while paced. */
   | { type: 'pace-stats'; id: number; stats: PaceStats }
+  /**
+   * Unsolicited (`id` -1): a repeatable run lost its guarantee in the frame worker (the flat-field
+   * schedule, `FrontStage.flatLostAt`) at stream frame `frame`, in run `session`.
+   */
+  | { type: 'repeatable-lost'; id: number; session: number; cause: 'flat-field'; frame: number }
   | { type: 'error'; id: number; message: string };

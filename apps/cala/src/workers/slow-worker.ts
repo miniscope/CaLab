@@ -6,10 +6,11 @@
  * With visit workers (one port each), tile visits run there (see
  * `SlowRunner`). Cells a history review found arrive from the main thread.
  */
-import { initCalaWasm, SlowLoop } from '../lib/cala-wasm.ts';
+import { initCalaWasm, SeedSource, SlowLoop } from '../lib/cala-wasm.ts';
 import { buildSlowLoop, SlowRunner, type SlowLoopLike } from '../lib/slow-runner.ts';
 import type { LookbackToSlow } from './lookback-types.ts';
-import type { FastToSlow, MainToSlow, SlowToMain, VisitToOwner } from './slow-types.ts';
+import type { FastToSlow, MainToSlow, SeedWire, SlowToMain, VisitToOwner } from './slow-types.ts';
+import { errMsg } from '../lib/errors.ts';
 
 const workerScope = globalThis as unknown as {
   postMessage(msg: SlowToMain, transfer?: Transferable[]): void;
@@ -26,6 +27,25 @@ let pace: { fps: number; paused: boolean } | null = null;
 /** The settle's cap and the settle pool, as last sent (a runner made later starts with them). */
 let cap: number | null = null;
 let pool: { session: number; workers: number } | null = null;
+/** The seed of the next run, as last sent (a runner made later gets it). */
+let seed: { session: number; wire: SeedWire } | null = null;
+
+/** The seed's arrays as the WASM `SeedSource` (the module is ready: a run's batch is being handled). */
+function seedSource(w: SeedWire): SeedSource {
+  const s = new SeedSource(
+    w.width,
+    w.height,
+    w.ids,
+    w.starts,
+    w.pixels,
+    w.values,
+    w.centers,
+    w.radii,
+  );
+  if (w.skirt) s.setSkirts(w.skirt.starts, w.skirt.blocks, w.skirt.values, w.skirt.blockPx);
+  if (w.reference) s.setReference(w.reference);
+  return s;
+}
 // Port messages (frames and visit results alike) are handled one at a time,
 // in arrival order, after the WASM module is ready.
 let queue: Promise<void> = Promise.resolve();
@@ -45,7 +65,7 @@ function report(session: number, err: unknown): void {
   workerScope.postMessage({
     type: 'error',
     session,
-    message: err instanceof Error ? err.message : String(err),
+    message: errMsg(err),
   });
 }
 
@@ -76,6 +96,12 @@ workerScope.onmessage = (e) => {
     cap = data.cap;
     return;
   }
+  // Not queued: it must be in place before the run's init, which is.
+  if (data.type === 'seed') {
+    runner?.setSeed(data.session, data.seed);
+    seed = { session: data.session, wire: data.seed };
+    return;
+  }
   if (data.type === 'settle-pool') {
     runner?.setSettlePool(data.session, data.workers);
     pool = { session: data.session, workers: data.workers };
@@ -86,7 +112,12 @@ workerScope.onmessage = (e) => {
     runner?.factors(data);
     return;
   }
-  // Not queued: settling runs between the queued messages (see `SlowRunner.drainPump`).
+  // Not queued: the run's requests to worker 0 would only end by their timeout.
+  if (data.type === 'lookback-failed') {
+    runner?.lookbackWorkerFailed(data.session, data.message);
+    return;
+  }
+  // Not queued: settling runs between the queued messages (see `FinalSettleDriver.settlePump`).
   if (data.type === 'stop-settling') {
     runner?.stopSettling(data.session);
     return;
@@ -98,21 +129,27 @@ workerScope.onmessage = (e) => {
   visits = data.visits ?? [];
   const toFast = port;
   runner = new SlowRunner({
-    // `new SlowLoop(..)` unless the run has look-back (`buildSlowLoop`).
-    create: (init) => buildSlowLoop(SlowLoop, init) as unknown as SlowLoopLike,
+    // Every option from the run's resolved params (`buildSlowLoop`).
+    create: (init): SlowLoopLike => buildSlowLoop(SlowLoop, init),
+    seedSource,
     toFast,
     toMain: { postMessage: (m, t) => workerScope.postMessage(m, t) },
     visits,
-    // Giving way inside an answer of the settle during Discover: a macrotask, unclamped.
+    // Giving way inside an answer of Background settle: a macrotask, unclamped.
     defer: (fn) => void pause().then(fn),
   });
   const r = runner;
   if (data.debugTiming) r.setDebugTiming(true);
+  if (data.detlog) r.setDetlog(true);
   if (pace) r.setPace(pace.fps, pace.paused);
   if (cap !== null) r.setCap(cap);
   if (pool) r.setSettlePool(pool.session, pool.workers);
+  if (seed) r.setSeed(seed.session, seed.wire);
   lookbackPorts.forEach((_, i) => connectLookback(i));
   toFast.onmessage = (ev: MessageEvent<FastToSlow>) => {
+    // Not only queued: a batch may be waiting at a repeatable run's barrier for an answer that a
+    // reset look-back or visit worker will never send.
+    if (ev.data.type === 'reset' || ev.data.type === 'init') r.abortBarrier(ev.data.session);
     queue = queue
       .then(() => initCalaWasm())
       .then(() => r.handleAsync(ev.data, pause))

@@ -5,7 +5,12 @@ import type { LookbackPrepared } from '../lib/lookback-reader.ts';
 import { LookbackService, type LookbackReaderLike } from '../lib/lookback-service.ts';
 import { StagePool } from '../lib/stage-pool.ts';
 import type { FlatFieldMap } from '../lib/flat-field.ts';
-import type { LookbackToSlow, MainToLookback, SlowToLookback } from '../workers/lookback-types.ts';
+import type {
+  LookbackToMain,
+  LookbackToSlow,
+  MainToLookback,
+  SlowToLookback,
+} from '../workers/lookback-types.ts';
 
 /** A macrotask later (a message from another thread arriving later). */
 const later = (ms = 0) => new Promise<void>((r) => setTimeout(r, ms));
@@ -18,7 +23,7 @@ const later = (ms = 0) => new Promise<void>((r) => setTimeout(r, ms));
 function fakeReader() {
   let back = 'none';
   let flat = 'none';
-  let pending = 0;
+  let pending: number[] = [];
   let version = 0;
   const prepared: { frames: number[]; back: string; flat: string }[] = [];
   const events: string[] = [];
@@ -28,15 +33,16 @@ function fakeReader() {
       back = `back${s[0]}`;
     },
     setSession: () => {},
+    setParams: (p) => events.push(`params:${p}`),
     setFlatField: (m) => {
       flat = m ? `flat${m.dark}` : 'none';
     },
     setLibrary: (v) => {
-      if (v > version && v > pending) pending = v;
+      if (v > (pending.at(-1) ?? version)) pending.push(v);
     },
-    applyLibrary: () => {
-      if (pending > version) version = pending;
-      pending = 0;
+    applyLibrary: (upTo = Infinity) => {
+      for (const v of pending) if (v <= upTo) version = v;
+      pending = pending.filter((v) => v > upTo);
     },
     async prepare(frames, out): Promise<LookbackPrepared> {
       // Reading takes a while (the file), as in the worker.
@@ -89,7 +95,10 @@ async function setup() {
   // (The worker has taken in the `begin` before any request: the main thread sent it at the start.)
   await settle();
   let id = 0;
-  const request = (frames: number[], opts: { final?: boolean; hold?: boolean } = {}) => {
+  const request = (
+    frames: number[],
+    opts: { final?: boolean; hold?: boolean; version?: number } = {},
+  ) => {
     const items = Float64Array.from(frames.flatMap((fr) => [fr, -1, 0]));
     const m: SlowToLookback = { type: 'request', session: 1, id: ++id, items, ...opts };
     s.handleSlow(m);
@@ -98,7 +107,7 @@ async function setup() {
   const backState = (k: number) =>
     main({ type: 'back-state', session: 1, frame: 100, state: Uint8Array.of(k) });
   const flatMap = (k: number) =>
-    main({ type: 'flat', session: 1, map: { dark: k } as unknown as FlatFieldMap });
+    main({ type: 'flat', session: 1, map: { dark: k } as unknown as FlatFieldMap, seq: k });
   return { s, ...f, toSlow, pool, main, request, backState, flatMap };
 }
 
@@ -106,6 +115,51 @@ async function setup() {
 async function settle() {
   for (let k = 0; k < 20; k++) await later();
 }
+
+describe('LookbackService: the run params', () => {
+  it('reach the reader of the run that began and the factor servers', async () => {
+    const f = fakeReader();
+    const seen: (string | null)[] = [];
+    const s = new LookbackService({
+      open: () =>
+        Promise.resolve({ server: f.reader, reader: f.reader, pool: new StagePool(1, 4) }),
+      factorServer: () => {
+        throw new Error('no factors here');
+      },
+      params: (p) => seen.push(p),
+      postSlow: () => {},
+      postMain: () => {},
+    });
+    s.handleMain({ type: 'begin', session: 1, source: { entries: [] } });
+    // Sent right after the pipeline resolved them: possibly before the recording is open.
+    s.handleMain({ type: 'params', session: 1, params: 'P1' });
+    // A late message of an earlier run is dropped.
+    s.handleMain({ type: 'params', session: 0, params: 'old' });
+    await settle();
+    expect(f.events).toEqual(['params:P1']);
+    // Cleared at the begin (it carried none), then the run's own.
+    expect(seen).toEqual([null, 'P1']);
+  });
+
+  it("a begin that carries the run's params puts them in force before its first request", async () => {
+    const f = fakeReader();
+    const seen: (string | null)[] = [];
+    const s = new LookbackService({
+      open: () =>
+        Promise.resolve({ server: f.reader, reader: f.reader, pool: new StagePool(1, 4) }),
+      factorServer: () => {
+        throw new Error('no factors here');
+      },
+      params: (p) => seen.push(p),
+      postSlow: () => {},
+      postMain: () => {},
+    });
+    s.handleMain({ type: 'begin', session: 1, source: { entries: [] }, params: 'P1' });
+    await settle();
+    expect(seen).toEqual(['P1']);
+    expect(f.events).toEqual(['params:P1']);
+  });
+});
 
 describe('LookbackService: the end settle waits for final inputs', () => {
   /**
@@ -176,6 +230,28 @@ describe('LookbackService: the end settle waits for final inputs', () => {
   });
 });
 
+describe('LookbackService: requests that name their library', () => {
+  it('a request waiting behind another is solved with its library, not a newer one that came meanwhile', async () => {
+    const t = await setup();
+    const lib = (version: number) =>
+      t.s.handleSlow({ type: 'library', session: 1, version, bytes: new Uint8Array(0) });
+    lib(1);
+    // (Without a version a request takes the newest in hand when its turn comes: `c`.)
+    const first = t.request([0], { version: 1 });
+    const a = t.request([8], { version: 1 });
+    lib(2);
+    const b = t.request([16], { version: 2 });
+    const c = t.request([24]);
+    await settle();
+    expect(t.toSlow.map((m) => [m.id, m.type === 'frames' && m.version])).toEqual([
+      [first, 1],
+      [a, 1],
+      [b, 2],
+      [c, 2],
+    ]);
+  });
+});
+
 describe('LookbackService: held requests', () => {
   it('prepares at once, solves on its cue with the newest library that came before the cue', async () => {
     const t = await setup();
@@ -243,6 +319,22 @@ function fakeFactorServer(tag: string) {
         version,
         cells: 1,
         traces: new Float32Array(frames.length),
+        timing: { readMs: 0, preprocessMs: 0, solveMs: 0, otherMs: 0, waitMs: 0 },
+      };
+    },
+    async serveWindow(w, library) {
+      await later();
+      const v = library?.version ?? 0;
+      served.push({ tag: `${tag}:window`, frames: [w.start], version: v });
+      return {
+        version: v,
+        start: w.start,
+        count: w.frames,
+        cells: 1,
+        factors: Uint8Array.of(w.index),
+        traces: new Float32Array(w.frames),
+        projected: true,
+        cropPx: 0,
         timing: { readMs: 0, preprocessMs: 0, solveMs: 0, otherMs: 0, waitMs: 0 },
       };
     },
@@ -353,6 +445,49 @@ describe('LookbackService on factors', () => {
     expect(u.toSlow.map((m) => m.type)).toEqual(['frames']);
   });
 
+  it('a window request is served whole by the factor server, in turn with the frame requests', async () => {
+    const t = await factorSetup(false);
+    t.s.handleSlow({ type: 'library', session: 1, version: 5, bytes: new Uint8Array(0) });
+    // On the recording's reader: refused (the window engine reads factors only).
+    t.s.handleSlow({
+      type: 'window',
+      session: 1,
+      id: 50,
+      window: { index: 0, start: 0, frames: 8 },
+      library: null,
+    });
+    await settle();
+    expect(t.toSlow.map((m) => [m.id, m.type])).toEqual([[50, 'error']]);
+    t.s.handleSlow({ type: 'factors', session: 1, factors: SRC });
+    t.s.handleSlow({ type: 'library', session: 1, version: 7, bytes: new Uint8Array(0) });
+    // Solved with the request's own library, not the newest that came on its own.
+    t.s.handleSlow({
+      type: 'window',
+      session: 1,
+      id: 51,
+      window: { index: 2, start: 16, frames: 8 },
+      library: { version: 6, bytes: new Uint8Array(0) },
+    });
+    await settle();
+    const m = t.toSlow.at(-1)!;
+    expect(m.type).toBe('window');
+    if (m.type !== 'window') return;
+    expect([m.id, m.version, m.start, m.count, m.cells, m.factors[0]]).toEqual([
+      51, 6, 16, 8, 1, 2,
+    ]);
+    expect(m.traces).toHaveLength(8);
+    expect(t.swapped.served).toEqual([{ tag: 'swap:window', frames: [16], version: 6 }]);
+    // A window request of a run that is not here is refused at once.
+    t.s.handleSlow({
+      type: 'window',
+      session: 0,
+      id: 52,
+      window: { index: 0, start: 0, frames: 8 },
+      library: null,
+    });
+    expect(t.toSlow.at(-1)).toMatchObject({ type: 'error', id: 52 });
+  });
+
   it('a reset disposes the recording and the server the switch put in its place', async () => {
     const t = await factorSetup(false);
     let readerDisposed = false;
@@ -365,5 +500,155 @@ describe('LookbackService on factors', () => {
     await settle();
     expect(readerDisposed).toBe(true);
     expect(t.swapped.disposed()).toBe(true);
+  });
+});
+
+describe("LookbackService: the slow worker's messages before the run's begin", () => {
+  /**
+   * The slow worker's port and the main thread's channel are two channels:
+   * a request of a run can arrive before that run's `begin` does.
+   */
+  function bare() {
+    const f = fakeReader();
+    const toSlow: LookbackToSlow[] = [];
+    const s: LookbackService = new LookbackService({
+      open: () =>
+        Promise.resolve({ server: f.reader, reader: f.reader, pool: new StagePool(2, 4) }),
+      factorServer: () => {
+        throw new Error('no factors here');
+      },
+      postSlow: (m) => toSlow.push(m),
+      postMain: () => {},
+    });
+    const request = (session: number, id: number): SlowToLookback => ({
+      type: 'request',
+      session,
+      id,
+      items: Float64Array.of(0, -1, 0),
+    });
+    return { s, f, toSlow, request };
+  }
+
+  it('a request (and its library) that comes before its begin waits for it and is served', async () => {
+    const t = bare();
+    t.s.handleSlow({ type: 'library', session: 1, version: 5, bytes: new Uint8Array(0) });
+    t.s.handleSlow(t.request(1, 1));
+    await settle();
+    expect(t.toSlow).toEqual([]);
+    t.s.handleMain({ type: 'begin', session: 1, source: { entries: [] } });
+    await settle();
+    expect(t.toSlow).toEqual([
+      expect.objectContaining({ type: 'frames', session: 1, id: 1, version: 5 }),
+    ]);
+  });
+
+  it("a reused worker: the next run's request before its begin waits; a stale one is refused at once", async () => {
+    const t = bare();
+    t.s.handleMain({ type: 'begin', session: 1, source: { entries: [] } });
+    t.s.handleMain({ type: 'reset', session: 1 });
+    await settle();
+    t.s.handleSlow(t.request(2, 1));
+    // Run 1 is over: its late request is refused, not kept.
+    t.s.handleSlow(t.request(1, 2));
+    await settle();
+    expect(t.toSlow).toEqual([
+      expect.objectContaining({
+        type: 'error',
+        session: 1,
+        id: 2,
+        message: expect.stringMatching(/not set up/),
+      }),
+    ]);
+    t.s.handleMain({ type: 'begin', session: 2, source: { entries: [] } });
+    await settle();
+    expect(t.toSlow.slice(1)).toEqual([
+      expect.objectContaining({ type: 'frames', session: 2, id: 1 }),
+    ]);
+  });
+
+  it('a waiting request whose run never began is refused once a later run begins or resets', async () => {
+    const t = bare();
+    t.s.handleSlow(t.request(3, 1));
+    t.s.handleSlow(t.request(5, 2));
+    t.s.handleMain({ type: 'begin', session: 4, source: { entries: [] } });
+    await settle();
+    expect(t.toSlow).toEqual([
+      expect.objectContaining({
+        type: 'error',
+        session: 3,
+        id: 1,
+        message: expect.stringMatching(/not set up/),
+      }),
+    ]);
+    t.s.handleMain({ type: 'reset', session: 5 });
+    await settle();
+    expect(t.toSlow.slice(1)).toEqual([
+      expect.objectContaining({
+        type: 'error',
+        session: 5,
+        id: 2,
+        message: expect.stringMatching(/not set up/),
+      }),
+    ]);
+    expect(t.f.prepared).toEqual([]);
+  });
+});
+
+describe('LookbackService: a throw in a handler is reported', () => {
+  async function throwing(opts: { applyLibrary?: boolean; pushRows?: boolean }) {
+    const f = fakeReader();
+    const reader: LookbackReaderLike = {
+      ...f.reader,
+      pushRows: () => {
+        if (opts.pushRows) throw new Error('rows are broken');
+      },
+      applyLibrary: (upTo) => {
+        if (opts.applyLibrary) throw new Error('library cannot be built');
+        f.reader.applyLibrary(upTo);
+      },
+    };
+    const toSlow: LookbackToSlow[] = [];
+    const toMain: LookbackToMain[] = [];
+    const s = new LookbackService({
+      open: () => Promise.resolve({ server: reader, reader, pool: new StagePool(2, 4) }),
+      factorServer: () => {
+        throw new Error('no factors here');
+      },
+      postSlow: (m) => toSlow.push(m),
+      postMain: (m) => toMain.push(m),
+    });
+    s.handleMain({ type: 'begin', session: 1, source: { entries: [] } });
+    await settle();
+    return { s, toSlow, toMain };
+  }
+
+  it('a throw in a main-thread message reaches the main thread with its cause', async () => {
+    const t = await throwing({ pushRows: true });
+    t.s.handleMain({
+      type: 'rows',
+      session: 1,
+      start: 0,
+      dy: new Float32Array(1),
+      dx: new Float32Array(1),
+      flags: new Uint8Array(1),
+      flickerOffset: new Float32Array(1),
+      flickerGain: new Float32Array(1),
+    });
+    await settle();
+    expect(t.toMain).toEqual([{ type: 'error', session: 1, message: 'rows are broken' }]);
+  });
+
+  it('a held request whose library cannot be applied is answered with the error at once', async () => {
+    const t = await throwing({ applyLibrary: true });
+    const items = Float64Array.from([0, -1, 0]);
+    t.s.handleSlow({ type: 'request', session: 1, id: 7, items, hold: true });
+    await settle();
+    t.s.handleSlow({ type: 'solve', session: 1, id: 7 });
+    await settle();
+    expect(t.toSlow).toEqual([
+      { type: 'error', session: 1, id: 7, message: 'library cannot be built' },
+    ]);
+    // The request carries the cause; nothing else is reported.
+    expect(t.toMain).toEqual([]);
   });
 });

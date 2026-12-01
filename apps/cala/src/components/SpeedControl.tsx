@@ -1,11 +1,21 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
 import type { JSX } from 'solid-js';
-import { SegmentedControl } from '@calab/ui';
+import { Icon, MeterRow, SegmentedBar, SegmentedControl } from '@calab/ui';
+import { placeAxisLabels } from '@calab/ui/chart';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import type { CellStore } from '../lib/cell-store.ts';
-import { curveWords, CURVE_PRESETS, presetCurve } from '../lib/speed-schedule.ts';
+import { curveWords, CURVE_PRESETS, planLine } from '../lib/speed-schedule.ts';
 import { AUTO_BUDGETS, budgetLabel } from '../lib/speed-auto.ts';
-import { VISIT_RATE, maxRepeatText, visitHoldText } from '../lib/visit-rate.ts';
+import { RAIL_VISIT_RANGE, VISIT_BAND } from '../lib/rail-view.ts';
+import { createSampled } from '../lib/sampled.ts';
+import {
+  VISIT_RATE,
+  fmtVisitRate,
+  maxRepeatText,
+  visitHoldText,
+  visitRateText,
+} from '../lib/visit-rate.ts';
+import { planPath, speedPos } from '../lib/work-display.ts';
 import {
   achievedSpeed,
   belowFloorNote,
@@ -33,8 +43,14 @@ import {
 /** Keyboard steps wait this long for the next one before they count as one change (a drag commits on release). */
 const KEY_DEBOUNCE_MS = 400;
 
-/** Two labels closer than this share of the track would overlap: the floor's goes to the left of its mark. */
-const LABEL_CLASH = 0.22;
+/** Live marks (floor, max now, achieved, refinement, Auto's budget) refresh at most this often, ms. */
+const SAMPLE_MS = 500;
+
+/** The track's inset from its row's ends, px (`.cala-speed__track` left and right). */
+const TRACK_INSET_PX = 8;
+
+/** The Curve preview's rows, px: the plot, then the share-of-recording labels. */
+const PREVIEW = { top: 4, bot: 40, axis: 52, height: 56, left: 28, right: 4 } as const;
 
 const NO_BUFFER_REASON =
   "Background settle on a live stream needs the stream's raw frames on disk, which is not built yet.";
@@ -53,12 +69,16 @@ const MODE_TITLES: Record<SpeedMode, string> = {
 };
 
 /**
- * The Speed block of the Run panel (Max and Fixed): a fixed log track from 10
- * to 500 fps with a separate Max stop, the floor and "max now" marks, the
- * status line, and the Background settle cap. Curve mode swaps the thumb for a preset (a step
- * schedule of the target over the recording, `lib/speed-schedule.ts`). Every change goes through the
- * store (`setPaceFps` logs the run-record event; the cap goes to the worker). Auto mode is a time
- * budget (`lib/speed-auto.ts`): the track gives way to a choice of extra time over a Max run.
+ * The Speed block of the Compute block (and the setup page). Max and Fixed: a fixed log track
+ * from 10 to 500 fps with a separate Max stop (the thumb sits on it at Max), the floor and max
+ * marks with collision-free labels, and the speed achieved. Curve: a preset (a step schedule of
+ * the target over the recording, `lib/speed-schedule.ts`) and its plan drawn in place of the
+ * track. Auto: a time budget (`lib/speed-auto.ts`), drawn as a bar before the run and as the
+ * budget used during it. On the setup page, while Discover runs, a Visit rate gauge on the rail's
+ * range and band; on both pages, the one sentence saying when the visit rate holds the speed down.
+ * Live marks are sampled at most twice a second. Every change goes through the store
+ * (`setPaceFps` logs the run-record event; the cap goes to the worker); the Background settle
+ * cap is under Advanced.
  */
 export function SpeedControl(props: {
   pipeline: PipelineStore;
@@ -67,18 +87,25 @@ export function SpeedControl(props: {
   live?: boolean;
   /** Frame rate of the recording or stream, Hz (0 when unknown). */
   fps: number;
+  /**
+   * On the setup page, before the recording is open: look-back's availability is not known yet,
+   * so the control is not pinned at Max (the run's start pins it if look-back cannot run).
+   */
+  setup?: boolean;
 }): JSX.Element {
   const s = () => props.pipeline;
   // What the user set in this block, as saved. Not read back from the store: a URL override
-  // (`?debug&pacefps`, `?csrate`) must never leak into the saved settings.
+  // (`?debug&pacefps`, `?csrate`) or a loaded config must never leak into the saved settings.
   let saved: SpeedSettings = loadSpeedSettings();
   const save = (patch: Partial<SpeedSettings>) => {
     saved = { ...saved, ...patch };
     saveSpeedSettings(saved);
   };
-  const [fixedFps, setFixedFps] = createSignal(saved.fixedFps);
-  const [preset, setPreset] = createSignal<CurvePresetId>(saved.preset);
-  const [budget, setBudget] = createSignal<number>(saved.autoBudget);
+  // The value each mode reads lives in the store (`speedChoice`), so a config file's Speed block
+  // and this control show one value.
+  const fixedFps = () => s().speedChoice().fixedFps;
+  const preset = (): CurvePresetId => s().speedChoice().preset;
+  const budget = (): number => s().speedChoice().autoBudget;
   /** The thumb while a change is in progress (not yet committed). */
   const [draft, setDraft] = createSignal<number | null>(null);
   let dragging = false;
@@ -86,7 +113,7 @@ export function SpeedControl(props: {
   onCleanup(() => clearTimeout(timer));
 
   /** Why a target cannot be chosen (no look-back workers); null when it can. Streams have their own state. */
-  const pinned = () => (props.live ? null : s().lookbackBlocked());
+  const pinned = () => (props.live || props.setup ? null : s().lookbackBlocked());
 
   // A pinned control stays at Max whatever was saved; when the pin lifts the saved speed returns.
   // Neither is a user change (their own sources), and neither is saved. A target that came from
@@ -143,10 +170,12 @@ export function SpeedControl(props: {
   };
   const words = createMemo(() => floorWords(floor()));
   const maxNow = () => (s().workMaxFps() > 0 ? Math.round(s().workMaxFps()) : null);
+  /** The Discover visit rate's target in force (the engine's schedule; the fixed value before). */
+  const visitTarget = () => s().visitTarget() ?? VISIT_RATE.target;
   /** What "max now" means: the fastest this machine reads frames, or keeps refinement up. */
   const maxTitle = () =>
     s().workMaxVisitLimited()
-      ? `The fastest this machine can go now while keeping refinement at ${VISIT_RATE.target} visits/frame. Reading frames alone could go faster.`
+      ? `The fastest this machine can go now while keeping refinement at ${fmtVisitRate(visitTarget())} visits/frame. Reading frames alone could go faster.`
       : 'The fastest this machine can go now.';
   const marks = () => [...SPEED_TICKS, floorFps()];
   const gov = () => props.cells.status()?.lookback?.csettle?.governor ?? null;
@@ -154,7 +183,12 @@ export function SpeedControl(props: {
   /** Discover has read its last frame: the block shows the setting for the next run, not a pre-run promise. */
   const done = () => s().status() === 'done';
   const lookbackOn = () => s().lookback() && s().lookbackBlocked() === null;
-  const cap = () => (s().csettle() ? s().csettleCeiling() : 0);
+  const cap = () => (s().bgSettleOn() ? s().bgSettleCeiling() : 0);
+  /** Frames in the recording (0 when unknown or a stream). */
+  const total = () => {
+    const n = s().plan()?.frameCount ?? 0;
+    return Number.isFinite(n) ? n : 0;
+  };
 
   const achieved = (): number | null =>
     achievedSpeed({
@@ -163,33 +197,25 @@ export function SpeedControl(props: {
       governor: gov(),
       maxFps: s().workMaxFps(),
     });
-  const timesReal = (fps: number) => (props.fps > 0 ? fps / props.fps : null);
 
   // ---- changes ----
 
   function commit(fps: number): void {
     const f = snapFps(fps, marks());
-    setFixedFps(f);
     s().setPaceFps(f, 'setting');
     save({ mode: 'fixed', fixedFps: f });
   }
   function setMode(m: SpeedMode): void {
-    if (m === 'curve') {
-      s().setSpeedCurve(presetCurve(preset()), { preset: preset() });
-      // Before the run the target stays where it was; the curve sets it when Discover starts.
-    } else if (m === 'auto') s().setAutoBudget(budget());
-    else if (m === 'max') s().setPaceFps(0, 'setting');
-    else s().setPaceFps(fixedFps(), 'setting');
+    // Curve: before the run the target stays where it was; the curve sets it when Discover starts.
+    s().setSpeedParam('mode', m, 'setting');
     save({ mode: m, fixedFps: fixedFps(), preset: preset(), autoBudget: budget() });
   }
   function choosePreset(id: CurvePresetId): void {
-    setPreset(id);
-    if (mode() === 'curve') s().setSpeedCurve(presetCurve(id), { preset: id });
+    s().setSpeedParam('curve', id, 'setting');
     save({ preset: id });
   }
   function chooseBudget(share: number): void {
-    setBudget(share);
-    if (mode() === 'auto') s().setAutoBudget(share);
+    s().setSpeedParam('auto_budget', share, 'setting');
     save({ autoBudget: share });
   }
   function commitDraft(): void {
@@ -226,20 +252,105 @@ export function SpeedControl(props: {
     holdDraft(next);
   }
   function setCap(v: number): void {
-    if (v === 0) s().setCsettle(false);
+    if (v === 0) s().setBgSettleOn(false);
     else {
-      s().setCsettleCeiling(v);
-      s().setCsettle(true);
+      s().setBgSettleCeiling(v);
+      s().setBgSettleOn(true);
     }
     save({ cap: v });
   }
 
-  // The floor's mark label moves left of its mark where it would meet "max now".
-  const clash = () => {
-    const m = maxNow();
-    return m !== null && Math.abs(fpsToPos(m) - fpsToPos(floorFps())) < LABEL_CLASH;
-  };
   const pct = (fps: number) => `${(100 * fpsToPos(fps)).toFixed(2)}%`;
+
+  // ---- live marks, sampled at most twice a second ----
+  const live = createSampled(
+    () => {
+      const visitOn = running() && !done() && s().visitMode() === 'on';
+      const t = visitOn ? (s().visitTarget() ?? VISIT_RATE.target) : null;
+      return {
+        floor: floorFps(),
+        floorPrior: s().floor().prior,
+        maxNow: maxNow(),
+        achieved: achieved(),
+        visits: {
+          on: visitOn,
+          achieved: visitOn ? s().visitAchieved() : null,
+          target: t,
+          hold: visitOn ? visitHoldText(s().visitHold(), s().paceTarget(), t ?? undefined) : null,
+          holdFps: s().visitHold(),
+          text: visitOn
+            ? visitRateText(
+                s().visitMode(),
+                s().visitSchedule(),
+                s().visitTarget(),
+                s().visitYield(),
+              )
+            : null,
+        },
+        budget: mode() === 'auto' && running() ? s().autoBudgetUse() : null,
+      };
+    },
+    () => `${s().status()}|${mode()}|${pinned() ?? ''}`,
+    SAMPLE_MS,
+  );
+
+  // ---- the track's width, for its labels and the Curve preview ----
+  const [trackW, setTrackW] = createSignal(0);
+  let trackRo: ResizeObserver | undefined;
+  const bindTrack = (el: HTMLDivElement) => {
+    const measure = () => {
+      const w = Math.floor(el.getBoundingClientRect().width);
+      if (w > 0) setTrackW(w);
+    };
+    queueMicrotask(measure);
+    if (typeof ResizeObserver === 'undefined') return;
+    trackRo?.disconnect();
+    trackRo = new ResizeObserver(measure);
+    trackRo.observe(el);
+  };
+  onCleanup(() => trackRo?.disconnect());
+
+  /** The labels over the track (floor, max now), placed so they never overlap. */
+  const topLabels = createMemo(() => {
+    const w = trackW();
+    if (!(w > 0) || props.live) return [];
+    const inner = Math.max(1, w - 2 * TRACK_INSET_PX);
+    const at = (fps: number) => TRACK_INSET_PX + inner * fpsToPos(fps);
+    const v = live();
+    // "≈" while the floor is only the prior (not measured yet).
+    const out = [
+      { x: at(v.floor), text: `floor ${v.floorPrior ? '≈' : ''}${v.floor}`, priority: 1 },
+    ];
+    if (v.maxNow !== null) out.push({ x: at(v.maxNow), text: `max ${v.maxNow}`, priority: 2 });
+    return placeAxisLabels(out, { x0: 0, x1: w, charPx: 6.2, gap: 6 });
+  });
+  const anchorShift = { start: '0', middle: '-50%', end: '-100%' } as const;
+
+  /** The Curve preview: the plan as a step line, share of the recording against fps (log). */
+  const curvePreview = createMemo(() => {
+    if (mode() !== 'curve') return null;
+    const w = trackW();
+    if (!(w > 0)) return null;
+    const armed = running() ? s().armedCurve() : null;
+    const c = armed?.curve ?? s().speedCurve()?.curve;
+    if (!c) return null;
+    const v = live();
+    const plan = planLine(c, { floorFps: v.floor, seeAllFps: s().floor().estimate.seeAllFps });
+    const seg = { x0: PREVIEW.left, x1: w - PREVIEW.right };
+    const y = (fps: number) => PREVIEW.bot - (PREVIEW.bot - PREVIEW.top) * speedPos(fps);
+    return {
+      w,
+      d: planPath(plan, seg, PREVIEW.top, PREVIEW.bot),
+      floorY: v.floor > 0 ? y(v.floor) : null,
+      grid: [30, 100, 300].map((f) => ({ f, y: y(f) })),
+      seg,
+      // Where Discover is now, as a share of the recording.
+      nowX:
+        running() && total() > 0
+          ? seg.x0 + (seg.x1 - seg.x0) * Math.min(1, untrack(s().processed) / total())
+          : null,
+    };
+  });
 
   const cappedReason = (): string | null =>
     props.live
@@ -249,32 +360,6 @@ export function SpeedControl(props: {
         : !s().lookback()
           ? 'Needs look-back refinement: tick it below.'
           : null;
-
-  const headline = () => {
-    if (props.live) return props.fps > 0 ? props.fps.toFixed(1) : '-';
-    const a = achieved();
-    if (a !== null) return a.toFixed(1);
-    if (mode() === 'curve') return !running() ? 'Curve' : target() > 0 ? String(target()) : 'Max';
-    if (mode() === 'auto') return !running() ? 'Auto' : target() > 0 ? String(target()) : 'Max';
-    return mode() === 'max' ? 'Max' : String(shown());
-  };
-  const unitText = () => {
-    if (props.live) return 'fps from the stream · sets the pace';
-    const curve = mode() === 'curve' || mode() === 'auto';
-    const t = curve
-      ? target() > 0
-        ? String(target())
-        : 'Max'
-      : mode() === 'max'
-        ? 'Max'
-        : String(shown());
-    const x = mode() === 'fixed' ? timesReal(shown() as number) : null;
-    const xt = x !== null ? ` · ${x.toFixed(1)}× real time` : '';
-    if (achieved() !== null) return `fps achieved · target ${t}${xt}`;
-    if (mode() === 'auto')
-      return running() ? `fps · Auto, ${budgetLabel(budget())} time budget` : '';
-    return curve ? (running() ? 'fps · following the curve' : '') : `fps target${xt}`;
-  };
 
   // What the run follows: the curve after the minimum-step rule, and a note when steps merged.
   const curveLine = () => {
@@ -311,9 +396,6 @@ export function SpeedControl(props: {
             ? `Following the curve: ${curveLine()}. ${speedLine()}`
             : speedLine();
   const belowNote = () => (mode() === 'fixed' ? belowFloorNote(shown() ?? 0, floorFps()) : null);
-  // The Discover visit rate's hold (`lib/visit-rate.ts`): the run goes slower than asked.
-  const holdLine = () =>
-    running() && !done() ? visitHoldText(s().visitHold(), s().paceTarget(), VISIT_RATE) : null;
 
   // Only at Max (mode 'max'; a curve or Auto run has its own target).
   const repeatLine = () => (mode() === 'max' ? maxRepeatText(target()) : null);
@@ -346,7 +428,9 @@ export function SpeedControl(props: {
       aria-label="Speed"
     >
       <div class="cala-speed__head">
-        <h3 class="cala-speed__title">Speed</h3>
+        <h3 classList={{ 'cala-speed__title': props.setup, 'cala-run__heading': !props.setup }}>
+          Speed
+        </h3>
         <Show
           when={!props.live}
           fallback={<span class="cala-muted cala-speed__tag">Live stream</span>}
@@ -402,10 +486,6 @@ export function SpeedControl(props: {
           </select>
         </label>
       </Show>
-      <div class="cala-speed__answer" data-testid="speed-headline">
-        <span class="cala-speed__figure">{headline()}</span>
-        <span class="cala-speed__unit">{unitText()}</span>
-      </div>
       <Show when={!props.live}>
         <p class="cala-speed__line" data-testid="speed-status">
           {pinned() !== null ? `Pinned at Max: ${pinned()}` : status()}
@@ -417,160 +497,290 @@ export function SpeedControl(props: {
             </p>
           )}
         </Show>
-        <Show when={holdLine()}>
-          {(line) => (
-            <p
-              class="cala-speed__line"
-              data-testid="speed-visit-hold"
-              title={`Discover keeps cell refinement between ${VISIT_RATE.floor} and ${VISIT_RATE.cap} visits per frame, so results do not depend on how fast this machine is. When the workers cannot keep up with ${VISIT_RATE.target}, the run is held slower than the Speed setting.`}
-            >
-              {line()}
-            </p>
-          )}
-        </Show>
       </Show>
 
-      <div
-        class="cala-speed__trackrow"
-        classList={{
-          'cala-speed__trackrow--off': props.live || done(),
-          'cala-speed__trackrow--curve': mode() === 'curve' || mode() === 'auto',
-        }}
-      >
-        <div class="cala-speed__trackwrap" aria-hidden={props.live ? 'true' : undefined}>
-          <div class="cala-speed__track">
-            <Show when={!props.live}>
-              <div
-                class="cala-speed__nogain"
-                data-testid="speed-nogain"
-                style={{ width: pct(floorFps()) }}
-                title="No gain here: every kind of work is already fully served, so going slower only adds idle time."
-              />
-              <Show when={maxNow()}>
-                {(m) => (
-                  <div
-                    class="cala-speed__above"
-                    style={{ left: pct(m()) }}
-                    title={`Above what this machine reaches now: a target here behaves as Max. ${maxTitle()}`}
-                  />
-                )}
-              </Show>
-              <Show when={achieved()}>
-                {(a) => <div class="cala-speed__achieved" style={{ width: pct(a()) }} />}
-              </Show>
-            </Show>
-            <For each={SPEED_TICKS}>
-              {(t) => (
-                <>
-                  <i class="cala-speed__tick" style={{ left: pct(t) }} />
-                  <span class="cala-speed__ticklabel" style={{ left: pct(t) }}>
-                    {t}
-                  </span>
-                </>
+      <Show when={props.live || mode() === 'max' || mode() === 'fixed'}>
+        <div
+          class="cala-speed__trackrow"
+          classList={{ 'cala-speed__trackrow--off': props.live || done() }}
+        >
+          <div
+            class="cala-speed__trackwrap"
+            ref={bindTrack}
+            aria-hidden={props.live ? 'true' : undefined}
+          >
+            <For each={topLabels()}>
+              {(l) => (
+                <span
+                  class="cala-speed__marklabel"
+                  style={{ left: `${l.x}px`, transform: `translateX(${anchorShift[l.anchor]})` }}
+                  data-testid={l.text.startsWith('floor') ? 'speed-floor-label' : 'speed-max-label'}
+                  title={l.text.startsWith('floor') ? words().detail : maxTitle()}
+                >
+                  {l.text}
+                </span>
               )}
             </For>
-            <Show when={!props.live}>
-              <i class="cala-speed__mark" style={{ left: pct(floorFps()) }} />
-              <span
-                class="cala-speed__marklabel"
-                classList={{ 'cala-speed__marklabel--left': clash() }}
-                style={{ left: pct(floorFps()) }}
-                data-testid="speed-floor-label"
-                title={words().line}
-              >
-                {words().mark}
-              </span>
-              <Show when={maxNow()}>
-                {(m) => (
-                  <>
-                    <i class="cala-speed__mark" style={{ left: pct(m()) }} />
-                    <span
-                      class="cala-speed__marklabel"
+            <div class="cala-speed__track">
+              <Show when={!props.live}>
+                <div
+                  class="cala-speed__nogain"
+                  data-testid="speed-nogain"
+                  style={{ width: pct(live().floor) }}
+                  title="No gain here: every kind of work is already fully served, so going slower only adds idle time."
+                />
+                <Show when={live().maxNow}>
+                  {(m) => (
+                    <div
+                      class="cala-speed__above"
                       style={{ left: pct(m()) }}
-                      data-testid="speed-max-label"
-                      title={maxTitle()}
-                    >
-                      max now {m()}
+                      title={`Above what this machine reaches now: a target here behaves as Max. ${maxTitle()}`}
+                    />
+                  )}
+                </Show>
+                <Show when={live().achieved}>
+                  {(a) => <div class="cala-speed__achieved" style={{ width: pct(a()) }} />}
+                </Show>
+              </Show>
+              <For each={SPEED_TICKS}>
+                {(t) => (
+                  <>
+                    <i class="cala-speed__tick" style={{ left: pct(t) }} />
+                    <span class="cala-speed__ticklabel num" style={{ left: pct(t) }}>
+                      {t}
                     </span>
                   </>
                 )}
+              </For>
+              <Show when={!props.live}>
+                <i class="cala-speed__mark" style={{ left: pct(live().floor) }} />
+                <Show when={live().maxNow}>
+                  {(m) => <i class="cala-speed__mark" style={{ left: pct(m()) }} />}
+                </Show>
               </Show>
-              <span
-                class="cala-speed__nogain-label"
-                data-testid="speed-nogain-label"
-                style={{ 'max-width': `calc(${pct(floorFps())} - 34px)` }}
-              >
-                no gain here
-              </span>
-            </Show>
-            <Show when={props.live && props.fps >= SPEED_SCALE.lo}>
-              <i
-                class="cala-speed__mark cala-speed__mark--stream"
-                style={{ left: pct(props.fps) }}
+              <Show when={props.live && props.fps >= SPEED_SCALE.lo}>
+                <i
+                  class="cala-speed__mark cala-speed__mark--stream"
+                  style={{ left: pct(props.fps) }}
+                />
+                <span
+                  class="cala-speed__marklabel cala-speed__marklabel--stream"
+                  style={{ left: pct(props.fps) }}
+                  data-testid="speed-stream-label"
+                >
+                  stream {Math.round(props.fps)}
+                </span>
+              </Show>
+            </div>
+            <Show when={!props.live}>
+              <input
+                type="range"
+                class="cala-speed__range"
+                classList={{ 'cala-speed__range--max': mode() === 'max' }}
+                data-testid="speed-slider"
+                min={fpsToStep(SPEED_SCALE.lo)}
+                max={TRACK_STEPS}
+                step={1}
+                value={fpsToStep(shown() ?? fixedFps())}
+                disabled={pinned() !== null || done()}
+                aria-label="Target speed, frames per second"
+                aria-valuetext={
+                  mode() === 'max'
+                    ? 'Max'
+                    : `${shown()} frames per second${(shown() as number) < floorFps() ? ', no gain here' : ''}`
+                }
+                onInput={onSlide}
+                onKeyDown={onKey}
+                onChange={commitDraft}
+                onPointerDown={(e) => {
+                  dragging = true;
+                  // Keeps the release coming here even when it happens outside the element.
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // No capture (a synthetic event): the change and blur commits still run.
+                  }
+                }}
+                onPointerUp={commitDraft}
+                onPointerCancel={commitDraft}
+                onLostPointerCapture={commitDraft}
+                onBlur={commitDraft}
               />
-              <span
-                class="cala-speed__marklabel cala-speed__marklabel--stream"
-                style={{ left: pct(props.fps) }}
-                data-testid="speed-stream-label"
-              >
-                stream {Math.round(props.fps)}
-              </span>
             </Show>
           </div>
-          <Show when={!props.live && (mode() === 'max' || mode() === 'fixed')}>
-            <input
-              type="range"
-              class="cala-speed__range"
-              classList={{ 'cala-speed__range--max': mode() === 'max' }}
-              data-testid="speed-slider"
-              min={fpsToStep(SPEED_SCALE.lo)}
-              max={TRACK_STEPS}
-              step={1}
-              value={fpsToStep(shown() ?? fixedFps())}
-              disabled={pinned() !== null || done()}
-              aria-label="Target speed, frames per second"
-              aria-valuetext={
-                mode() === 'max'
-                  ? 'Max'
-                  : `${shown()} frames per second${(shown() as number) < floorFps() ? ', no gain here' : ''}`
-              }
-              onInput={onSlide}
-              onKeyDown={onKey}
-              onChange={commitDraft}
-              onPointerDown={(e) => {
-                dragging = true;
-                // Keeps the release coming here even when it happens outside the element.
-                try {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                } catch {
-                  // No capture (a synthetic event): the change and blur commits still run.
-                }
-              }}
-              onPointerUp={commitDraft}
-              onPointerCancel={commitDraft}
-              onLostPointerCapture={commitDraft}
-              onBlur={commitDraft}
-            />
-          </Show>
-          <Show when={!props.live && (mode() === 'curve' || mode() === 'auto')}>
-            <span class="cala-muted" data-testid="speed-set-by">
-              {mode() === 'auto' ? 'set by Auto' : 'set by the curve'}
-            </span>
+          {/* The Max stop: at Max the thumb sits here, so the target is always visible. */}
+          <button
+            type="button"
+            class="cala-speed__maxstop"
+            classList={{ 'cala-speed__maxstop--on': mode() === 'max' && !props.live }}
+            data-testid="speed-max"
+            aria-pressed={mode() === 'max'}
+            disabled={props.live === true || done()}
+            title={MODE_TITLES.max}
+            onClick={() => setMode('max')}
+          >
+            <Show when={mode() === 'max' && !props.live}>
+              <span class="cala-speed__thumb" data-testid="speed-max-thumb" aria-hidden="true" />
+            </Show>
+            Max
+          </button>
+        </div>
+      </Show>
+
+      {/* Curve: the plan along the recording in place of the thumb. */}
+      <Show when={!props.live && mode() === 'curve'}>
+        <div class="cala-speed__preview" ref={bindTrack} data-testid="speed-curve-preview">
+          <Show when={curvePreview()}>
+            {(cp) => (
+              <svg
+                width={cp().w}
+                height={PREVIEW.height}
+                viewBox={`0 0 ${cp().w} ${PREVIEW.height}`}
+                role="img"
+                aria-label={`The curve's target over the recording: ${curveLine()}`}
+              >
+                <rect
+                  class="cala-speed__preview-ground"
+                  x={cp().seg.x0}
+                  y={PREVIEW.top}
+                  width={cp().seg.x1 - cp().seg.x0}
+                  height={PREVIEW.bot - PREVIEW.top}
+                />
+                <For each={cp().grid}>
+                  {(g) => (
+                    <>
+                      <line
+                        class="cala-speed__preview-grid"
+                        x1={cp().seg.x0}
+                        x2={cp().seg.x1}
+                        y1={g.y}
+                        y2={g.y}
+                      />
+                      <text x={cp().seg.x0 - 4} y={g.y + 3} text-anchor="end">
+                        {g.f}
+                      </text>
+                    </>
+                  )}
+                </For>
+                <Show when={cp().floorY}>
+                  {(y) => (
+                    <line
+                      class="cala-speed__preview-floor"
+                      x1={cp().seg.x0}
+                      x2={cp().seg.x1}
+                      y1={y()}
+                      y2={y()}
+                    />
+                  )}
+                </Show>
+                <path class="cala-speed__preview-plan" d={cp().d} />
+                <Show when={cp().nowX}>
+                  {(x) => (
+                    <line
+                      class="cala-speed__preview-now"
+                      x1={x()}
+                      x2={x()}
+                      y1={PREVIEW.top}
+                      y2={PREVIEW.bot}
+                    />
+                  )}
+                </Show>
+                <text x={cp().seg.x0} y={PREVIEW.axis} text-anchor="start">
+                  0 %
+                </text>
+                <text x={(cp().seg.x0 + cp().seg.x1) / 2} y={PREVIEW.axis} text-anchor="middle">
+                  of the recording, fps log 10–500 (dotted: floor)
+                </text>
+                <text x={cp().seg.x1} y={PREVIEW.axis} text-anchor="end">
+                  100 %
+                </text>
+              </svg>
+            )}
           </Show>
         </div>
-        <button
-          type="button"
-          class="cala-speed__maxstop"
-          classList={{ 'cala-speed__maxstop--on': mode() === 'max' && !props.live }}
-          data-testid="speed-max"
-          aria-pressed={mode() === 'max'}
-          disabled={props.live === true || done() || mode() === 'curve' || mode() === 'auto'}
-          title={MODE_TITLES.max}
-          onClick={() => setMode('max')}
-        >
-          Max
-        </button>
-      </div>
+      </Show>
+
+      {/* Auto: the time budget, before a run as a plan, during one as the share used. */}
+      <Show when={!props.live && mode() === 'auto'}>
+        <div class="cala-speed__budget" data-testid="speed-auto-budget">
+          <Show
+            when={live().budget}
+            fallback={
+              <div class="cala-speed__budget-plan">
+                <SegmentedBar
+                  parts={[
+                    { id: 'max', label: 'A Max run', value: 1, color: 'var(--stage-discover)' },
+                    {
+                      id: 'extra',
+                      label: `Extra time ${budgetLabel(budget())}`,
+                      value: budget(),
+                      color: 'var(--stage-discover-tint)',
+                    },
+                  ]}
+                  total={1 + budget()}
+                  format={(v) => `${v.toFixed(1)}× a Max run's time`}
+                  label="Auto time budget"
+                />
+                <span class="cala-speed__budget-note">
+                  Discover may take up to {1 + budget()}× a Max run's time
+                </span>
+              </div>
+            }
+          >
+            {(b) => (
+              <MeterRow
+                label="Budget used"
+                value={b().usedS}
+                min={0}
+                max={Math.max(1, b().budgetS)}
+                tone={b().usedS > b().budgetS ? 'warning' : 'discover'}
+                size="sm"
+                display={`${Math.round(b().usedS)} / ${Math.round(b().budgetS)}`}
+                unit="s"
+                format={(v) =>
+                  `${Math.round(v)} of ${Math.round(b().budgetS)} s of Discover's budget used`
+                }
+              />
+            )}
+          </Show>
+        </div>
+      </Show>
+
+      {/* Discover visit rate: the gauge on the setup page only; the held sentence on both. */}
+      <Show when={!props.live && live().visits.on && (props.setup || live().visits.hold)}>
+        <div class="cala-speed__refine" title={live().visits.text ?? undefined}>
+          <Show when={props.setup}>
+            <MeterRow
+              label="Visit rate"
+              value={live().visits.achieved}
+              min={RAIL_VISIT_RANGE.min}
+              max={RAIL_VISIT_RANGE.max}
+              target={live().visits.target ?? undefined}
+              band={
+                live().visits.target !== null
+                  ? [live().visits.target! * VISIT_BAND[0], live().visits.target! * VISIT_BAND[1]]
+                  : undefined
+              }
+              tone={live().visits.hold ? 'warning' : 'discover'}
+              size="sm"
+              display={
+                live().visits.achieved !== null ? live().visits.achieved!.toFixed(2) : undefined
+              }
+              unit="/frame"
+              format={(v) => `${v.toFixed(2)} visits per frame`}
+              testid="speed-visit-rate"
+            />
+          </Show>
+          <Show when={live().visits.hold}>
+            {(why) => (
+              <p class="cala-speed__hold" data-testid="speed-visit-hold" title={why()}>
+                <Icon name="warning" size={12} />
+                Held at {Math.round(live().visits.holdFps ?? 0)} fps to keep refinement up
+              </p>
+            )}
+          </Show>
+        </div>
+      </Show>
 
       <Show when={!props.live}>
         <Show when={belowNote()}>
@@ -612,9 +822,12 @@ export function SpeedControl(props: {
           <p
             class="cala-speed__line cala-muted"
             data-testid="speed-visit-live"
-            title={`On a recording, Discover keeps cell refinement at about ${VISIT_RATE.target} visits per frame and slows down when the workers fall behind. A live stream cannot slow down, so it keeps only the cap of ${VISIT_RATE.cap} visits per frame: on a slow machine it may refine less than a recording would.`}
+            title={`On a recording, Discover keeps cell refinement at its target (${VISIT_RATE.target} visits per frame while new cells turn up, lower once they stop) and slows down when the workers fall behind. A live stream cannot slow down, so it keeps only the cap of 4/3 of the target: on a slow machine it may refine less than a recording would.`}
           >
-            Refinement capped at {VISIT_RATE.cap} visits/frame (no floor on a live stream).
+            Visit rate capped at{' '}
+            {fmtVisitRate((visitTarget() * VISIT_RATE.cap) / VISIT_RATE.target)} visits/frame (no
+            floor on a live stream
+            {s().visitSchedule() === 'auto' ? '; Auto: follows the new cells' : ''}).
           </p>
         </Show>
       </Show>

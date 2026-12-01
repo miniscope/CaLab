@@ -5,13 +5,14 @@ import { TraceLibraryBuilder } from '../lib/cala-wasm.ts';
 import { LookbackReader, lookbackFrames } from '../lib/lookback-reader.ts';
 import { LookbackService } from '../lib/lookback-service.ts';
 import type { LookbackToSlow } from '../workers/lookback-types.ts';
-import type { PipelineStepResult } from '../lib/pipeline-engine.ts';
+import type { PipelineStepResult } from '../lib/pipeline-types.ts';
 import { BackStage, FrontStage, MotionStage, type ReplayInput } from '../lib/pipeline-stages.ts';
 import { RunRecord } from '../lib/run-record.ts';
 import type { SessionTransform } from '../lib/session-boundary.ts';
 import { StagePool } from '../lib/stage-pool.ts';
 import { buildAvi, expectedPixels, makeFile } from './synth-avi.ts';
 import { initTestWasm } from './wasm-test.ts';
+import { DEFAULT_PARAMS } from './params-fixtures.ts';
 
 beforeAll(initTestWasm);
 
@@ -22,7 +23,10 @@ const OPTIONS = { calibrationFrames: 16, motionWarmupFrames: 16, batchSize: 8, p
 
 const openAvi = () =>
   FrameSource.open(
-    entriesFromFiles([makeFile('0.avi', buildAvi({ width: W, height: H, frames: FRAMES }), 'rec')]),
+    entriesFromFiles([
+      makeFile('0.avi', buildAvi({ width: W, height: H, frames: FRAMES }), 'rec'),
+      makeFile('metaData.json', '{"frameRate": "20FPS"}', 'rec'),
+    ]),
   );
 
 /**
@@ -77,6 +81,7 @@ describe('LookbackReader', () => {
     ]);
     const src = await openAvi();
     const reader = new LookbackReader(src);
+    reader.setParams(DEFAULT_PARAMS);
     for (const s of batches)
       reader.pushRows(s.start, s.dy, s.dx, s.flags, s.flickerOffset, s.flickerGain);
     // Block 1 starts at frame 24 from C's state before that batch: 3 frames forward.
@@ -102,6 +107,49 @@ describe('LookbackReader', () => {
     await reader.serve([{ frame: 24, block: 3 }], z);
     expect(Array.from(z)).not.toEqual(Array.from(live.out.subarray(24 * px, 25 * px)));
     expect(z.some((v) => v !== 0)).toBe(true);
+    reader.dispose();
+    src.dispose();
+  });
+
+  it('a pinned request uses the snapshot and map it names, waiting for them, whatever came since', async () => {
+    const live = await liveRun();
+    const batches = live.steps.filter((s) => s.kind === 'batch');
+    const src = await openAvi();
+    const reader = new LookbackReader(src);
+    reader.setParams(DEFAULT_PARAMS);
+    for (const s of batches)
+      reader.pushRows(s.start, s.dy, s.dx, s.flags, s.flickerOffset, s.flickerGain);
+    const px = W * H;
+    const map = {
+      gain: new Float32Array(px).fill(0.5),
+      offset: new Float32Array(0),
+      dark: 0,
+      binsUsed: 1,
+      framesUsed: 1,
+      gainSd: 0,
+    };
+    reader.setBackState(live.before.get(24)!, 24);
+    // Newer inputs than the request names: a later snapshot and a first estimator map.
+    reader.setBackState(live.before.get(48)!, 48);
+    reader.setFlatField(map, 1);
+    const y = new Float32Array(3 * px);
+    const frames = [24, 25, 26].map((frame) => ({ frame, block: 1 }));
+    reader.solve(await reader.prepare(frames, y, { flat: 0, state: 24 }));
+    expect(Array.from(y)).toEqual(Array.from(live.out.subarray(24 * px, 27 * px)));
+    // Unpinned, the same frames come from the newest inputs: not what Discover saw.
+    const z = new Float32Array(px);
+    await reader.serve([{ frame: 24, block: 2 }], z);
+    expect(Array.from(z)).not.toEqual(Array.from(live.out.subarray(24 * px, 25 * px)));
+    // A snapshot that has not come yet is waited for.
+    let done = false;
+    const later = reader
+      .prepare([{ frame: 56, block: 3 }], z, { flat: 0, state: 56 })
+      .then(() => (done = true));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(done).toBe(false);
+    reader.setBackState(live.before.get(56)!, 56);
+    await later;
+    expect(Array.from(z)).toEqual(Array.from(live.out.subarray(56 * px, 57 * px)));
     reader.dispose();
     src.dispose();
   });
@@ -134,6 +182,7 @@ describe('LookbackReader', () => {
     const open = async () => {
       const src = await openAvi();
       const reader = new LookbackReader(src);
+      reader.setParams(DEFAULT_PARAMS);
       for (const s of batches)
         reader.pushRows(s.start, s.dy, s.dx, s.flags, s.flickerOffset, s.flickerGain);
       reader.setBackState(live.before.get(24)!);
@@ -163,7 +212,17 @@ describe('LookbackReader', () => {
     expect(Array.from(solved.traces)).toEqual(Array.from(served.traces));
     expect(Array.from(solved.background ?? [])).toEqual(Array.from(served.background ?? []));
     expect(served.traces.some((v) => v !== 0)).toBe(true);
-    for (const o of [one, two]) {
+    // A request that names its library (a repeatable run): a newer one in hand waits for a later request.
+    const three = await open();
+    three.reader.setLibrary(a.version, a.bytes);
+    three.reader.setLibrary(b.version, b.bytes);
+    three.reader.applyLibrary(a.version);
+    const pinned = three.reader.solve(await three.reader.prepare(frames, new Float32Array(3 * px)));
+    expect(pinned.cells).toBe(1);
+    three.reader.applyLibrary(b.version);
+    const next = three.reader.solve(await three.reader.prepare(frames, new Float32Array(3 * px)));
+    expect(next.cells).toBe(2);
+    for (const o of [one, two, three]) {
       o.reader.dispose();
       o.src.dispose();
     }
@@ -193,6 +252,7 @@ describe('LookbackReader', () => {
     const open = async () => {
       const src = await openAvi();
       const reader = new LookbackReader(src);
+      reader.setParams(DEFAULT_PARAMS);
       for (const s of batches)
         reader.pushRows(s.start, s.dy, s.dx, s.flags, s.flickerOffset, s.flickerGain);
       return { src, reader };
@@ -274,6 +334,7 @@ describe('LookbackReader', () => {
     const batches = live.steps.filter((s) => s.kind === 'batch');
     const src = await openAvi();
     const reader = new LookbackReader(src);
+    reader.setParams(DEFAULT_PARAMS);
     for (const s of batches)
       reader.pushRows(s.start, s.dy, s.dx, s.flags, s.flickerOffset, s.flickerGain);
     reader.setBackState(live.before.get(24)!);
@@ -296,6 +357,7 @@ describe('LookbackReader', () => {
     const batches = live.steps.filter((s) => s.kind === 'batch');
     const src = await openAvi();
     const reader = new LookbackReader(src);
+    reader.setParams(DEFAULT_PARAMS);
     for (const s of batches)
       reader.pushRows(s.start, s.dy, s.dx, s.flags, s.flickerOffset, s.flickerGain);
     reader.setBackState(live.before.get(24)!);
@@ -326,6 +388,7 @@ describe('LookbackReader', () => {
     const batches = live.steps.filter((s) => s.kind === 'batch');
     const src = await openAvi();
     const reader = new LookbackReader(src);
+    reader.setParams(DEFAULT_PARAMS);
     reader.setBackState(live.before.get(16)!);
     const first = batches[0];
     if (first.kind !== 'batch') throw new Error('no batch');
@@ -360,6 +423,7 @@ describe('LookbackReader', () => {
     if (!first || first.kind !== 'batch') throw new Error('no batch');
     const src = await openAvi();
     const reader = new LookbackReader(src);
+    reader.setParams(DEFAULT_PARAMS);
     reader.pushRows(
       first.start,
       first.dy,
@@ -403,6 +467,7 @@ describe('LookbackReader', () => {
           dir: `data/${name}`,
           entries: entriesFromFiles([
             makeFile('0.avi', buildAvi({ width: W, height: H, frames }), `data/${name}`),
+            makeFile('metaData.json', '{"frameRate": "20FPS"}', `data/${name}`),
           ]),
         })),
       );
@@ -412,7 +477,7 @@ describe('LookbackReader', () => {
       const len = OPTIONS.batchSize * W * H;
       const frontPool = new StagePool(3, len);
       const outPool = new StagePool(3, len);
-      const a = new FrontStage(src, OPTIONS, () => frontPool.acquire(), undefined, replay);
+      const a = new FrontStage(src, OPTIONS, () => frontPool.acquire(), replay);
       const b = new MotionStage(a.setup, () => outPool.acquire());
       const c = new BackStage(a.setup, null, null, 16);
       const total = src.info.frameCount;
@@ -453,6 +518,7 @@ describe('LookbackReader', () => {
     it("maps a global frame to its session and reads it from that session's file", async () => {
       const src = await openJoint();
       const reader = new LookbackReader(src);
+      reader.setParams(DEFAULT_PARAMS);
       expect(reader.sessionOf(0)).toBe(0);
       expect(reader.sessionOf(S0 - 1)).toBe(0);
       expect(reader.sessionOf(S0)).toBe(1);
@@ -467,6 +533,7 @@ describe('LookbackReader', () => {
       // A recording without sessions is one session.
       const plain = await openAvi();
       const one = new LookbackReader(plain);
+      one.setParams(DEFAULT_PARAMS);
       expect([0, FRAMES - 1].map((f) => one.sessionOf(f))).toEqual([0, 0]);
       one.dispose();
       plain.dispose();
@@ -487,7 +554,9 @@ describe('LookbackReader', () => {
         readFrames: src.readFrames.bind(src),
       };
       const pool = new LookbackReader(three, { keepSessions: 2 });
+      pool.setParams(DEFAULT_PARAMS);
       const all = new LookbackReader(three);
+      all.setParams(DEFAULT_PARAMS);
       const held = (r: LookbackReader) =>
         [...(r as unknown as { backStates: Map<number, Uint8Array> }).backStates.keys()].sort();
       for (const [frame, v] of [
@@ -522,6 +591,7 @@ describe('LookbackReader', () => {
       expect(join?.kind === 'batch' && join.session).toMatchObject({ frame: S0, transform: T1 });
       expect(join?.kind === 'batch' && join.session?.fitted).toBeUndefined();
       const reader = new LookbackReader(src);
+      reader.setParams(DEFAULT_PARAMS);
       for (const s of replay.batches)
         if (s.kind === 'batch')
           reader.pushRows(s.start, s.dy, s.dx, s.flags, s.flickerOffset, s.flickerGain);
@@ -547,6 +617,7 @@ describe('LookbackReader', () => {
 
       // The check has teeth: without the session's warp the frame is not what Extract saw.
       const bare = new LookbackReader(src);
+      bare.setParams(DEFAULT_PARAMS);
       for (const s of replay.batches)
         if (s.kind === 'batch')
           bare.pushRows(s.start, s.dy, s.dx, s.flags, s.flickerOffset, s.flickerGain);
@@ -555,6 +626,7 @@ describe('LookbackReader', () => {
       expect(Array.from(z)).not.toEqual(Array.from(replay.out.subarray(56 * px, 57 * px)));
       // Nor with session 0's state: a session-1 frame never borrows it.
       const other = new LookbackReader(src);
+      other.setParams(DEFAULT_PARAMS);
       for (const s of replay.batches)
         if (s.kind === 'batch')
           other.pushRows(s.start, s.dy, s.dx, s.flags, s.flickerOffset, s.flickerGain);

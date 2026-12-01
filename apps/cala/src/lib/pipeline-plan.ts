@@ -15,44 +15,52 @@
  *    front half, motion correction, back half.
  */
 import { MAX_FRAMES_PER_READ } from './frame-source.ts';
+import type { ParamsLayer, RunParams } from './run-params.ts';
 
+/**
+ * Run options of the pipeline. The run's params set the plan (`makePlan`); the numeric
+ * fields here override them: Extract passes its Discover plan's values, tests pass their own.
+ */
 export interface PipelineOptions {
-  /** Frames per processing batch (one preview and one message each). */
+  /** Discover: the run's params layer, resolved against the recording at the start. */
+  paramsLayer?: ParamsLayer;
+  /** Extract: the resolved params of the Discover run it replays (used as they are). */
+  resolvedParams?: string;
+  /**
+   * Frames per processing batch (one preview and one message each; default `PACE_BATCH`). A value
+   * other than `PACE_BATCH` is for unpaced tests: the pace gate, the apply barrier and the
+   * repeatable flat-field lag count in `PACE_BATCH`.
+   */
   batchSize?: number;
   /** Raw frames for the preprocessing calibration. */
   calibrationFrames?: number;
   /** Preprocessed frames averaged into the motion warm-up template. */
   motionWarmupFrames?: number;
-  /** Longest side of the preview images sent to the UI, px. */
+  /** Longest side of the preview images sent to the UI, px (default `PREVIEW_MAX_SIDE`). */
   previewMaxSide?: number;
   /**
-   * Divide out the sensor gain map estimated online from the recording's own
-   * motion (default on). Pipelined workers only: the single-worker
-   * `PipelineEngine` ignores it (see the note there).
+   * The online sensor flat field may run (default on; the params' `flat_field.enabled` must
+   * allow it too). The frame client starts its estimator worker only when this is on.
    */
   flatField?: boolean;
-  /**
-   * At a session boundary of a Joint run, re-register the new session and
-   * carry the preprocessing state into it (default on; see
-   * `session-boundary.ts`). Off: the run goes straight across.
-   */
-  sessionFix?: boolean;
 }
 
-export const PIPELINE_DEFAULTS: Required<PipelineOptions> = {
-  batchSize: 8,
-  calibrationFrames: 200,
-  // The Rust default (~200). The corrector keeps these frames band-passed and
-  // cropped inside WASM until the template is built, never as full f32 frames.
-  motionWarmupFrames: 200,
-  previewMaxSide: 320,
-  flatField: true,
-  sessionFix: true,
-};
+/**
+ * Frames per batch of every run (`PipelinePlan.batchSize`): the pacer releases this many at a
+ * time, and the apply barrier's lag and the repeatable flat-field lag are counted in it.
+ */
+export const PACE_BATCH = 8;
 
+/** Longest side of the preview images sent to the UI, px. */
+export const PREVIEW_MAX_SIDE = 320;
+
+/** The walks over the recording, in order. */
 export type PipelinePhase = 'calibrate' | 'motion-warmup' | 'process';
 
+/** The resolved options and frame counts of one run. */
 export interface PipelinePlan {
+  /** The run's resolved params (`run-params.ts`), as every worker gets them. */
+  params: string;
   frameCount: number;
   batchSize: number;
   calibrationFrames: number;
@@ -64,7 +72,11 @@ export interface PipelinePlan {
    * cut short, so each session starts a batch.
    */
   boundaries: number[];
-  /** `PipelineOptions.sessionFix`. */
+  /**
+   * At a session boundary of a Joint run, re-register the new session and carry the
+   * preprocessing state into it (`motion.session_fix`; see `session-boundary.ts`). Off: the run
+   * goes straight across.
+   */
   sessionFix: boolean;
 }
 
@@ -75,6 +87,12 @@ export interface PipelineStep {
   count: number;
   /** The last step of its phase (the stage is finalized after it). */
   last: boolean;
+  /**
+   * A warm-up phase that ended before this step without a `last` step: a live stream bounded
+   * (`limitPlan`) exactly where that phase's last handed-out step ended. The stage finalizes
+   * that phase on the frames it has before it runs this step. Absent otherwise.
+   */
+  closes?: PipelinePhase;
 }
 
 function positiveInt(name: string, v: number): number {
@@ -86,22 +104,30 @@ function positiveInt(name: string, v: number): number {
 export const UNBOUNDED = Infinity;
 
 /**
- * Resolve the options against a recording of `frameCount` frames
- * (`UNBOUNDED`: a stream whose length is learnt only when it ends; see
- * `limitPlan`).
+ * The plan of a recording of `frameCount` frames (`UNBOUNDED`: a stream whose length is learnt
+ * only when it ends; see `limitPlan`) under the run's resolved params: the warm-ups and the
+ * session fix come from them, the batch is `PACE_BATCH`, `options` over the batch and warm-ups.
  */
 export function makePlan(
   frameCount: number,
+  run: Pick<RunParams, 'json' | 'params' | 'engine'>,
   options: PipelineOptions = {},
   boundaries: readonly number[] = [],
 ): PipelinePlan {
-  const o = { ...PIPELINE_DEFAULTS, ...options };
+  const o = {
+    previewMaxSide: PREVIEW_MAX_SIDE,
+    batchSize: PACE_BATCH,
+    calibrationFrames: run.engine.preprocess.warmup_frames,
+    motionWarmupFrames: run.engine.motion.warmup_frames,
+    ...options,
+  };
   const n = frameCount === UNBOUNDED ? UNBOUNDED : positiveInt('frameCount', frameCount);
   return {
     boundaries: [...new Set(boundaries)]
       .filter((b) => Number.isInteger(b) && b > 0 && b < n)
       .sort((a, b) => a - b),
-    sessionFix: o.sessionFix,
+    params: run.json,
+    sessionFix: run.engine.motion.session_fix,
     frameCount: n,
     batchSize: Math.min(positiveInt('batchSize', o.batchSize), MAX_FRAMES_PER_READ),
     calibrationFrames: Math.min(positiveInt('calibrationFrames', o.calibrationFrames), n),
@@ -145,6 +171,8 @@ export function phaseSpan(plan: PipelinePlan, phase: PipelinePhase): [number, nu
 export class PipelineCursor {
   private phaseIndex = 0;
   private at = 0;
+  /** A step of the current phase was handed out and its `last` step was not. */
+  private open = false;
 
   readonly plan: PipelinePlan;
 
@@ -154,6 +182,7 @@ export class PipelineCursor {
 
   /** The next step, or `null` once every frame has been processed. */
   next(): PipelineStep | null {
+    let closes: PipelinePhase | undefined;
     while (this.phaseIndex < PHASES.length) {
       const phase = PHASES[this.phaseIndex];
       const [total, chunk] = phaseSpan(this.plan, phase);
@@ -165,8 +194,12 @@ export class PipelineCursor {
           if (next !== undefined) count = Math.min(count, next - start);
         }
         this.at += count;
-        return { phase, start, count, last: this.at >= total };
+        const last = this.at >= total;
+        this.open = !last;
+        return { phase, start, count, last, ...(closes ? { closes } : {}) };
       }
+      if (this.open) closes = phase;
+      this.open = false;
       this.phaseIndex++;
       this.at = 0;
     }
@@ -178,10 +211,11 @@ export class PipelineCursor {
    * for its frames first; the plan may be bounded in between, see `limit`).
    */
   peek(): PipelineStep | null {
-    const { phaseIndex, at } = this;
+    const { phaseIndex, at, open } = this;
     const step = this.next();
     this.phaseIndex = phaseIndex;
     this.at = at;
+    this.open = open;
     return step;
   }
 

@@ -26,8 +26,8 @@
  * archives.
  *
  * Format of `calaExport.npz` (N cells, T frames, H x W field of view). Keys,
- * dtypes and shapes are unchanged from format version 1; only the memory order
- * of `traces` differs (Fortran, see above):
+ * dtypes and shapes are the same in every format version; `traces` is stored in
+ * Fortran memory order (see above):
  *
  *   traces              float32 [N, T]   Extract's traces, one row per cell (preprocessed grey levels);
  *                                        stored Fortran-order (column per frame)
@@ -64,21 +64,23 @@
  *
  * Run stages (format version 3): `meta_json.stages` lists the runs of the
  * stages (docs/stages.md) since Discover started, in order: `stage`
- * (discover, extract; `refine` in an export from before Refine was removed),
+ * (discover, extract; older exports may also carry `refine`),
  * `index` (1-based per stage), `started_at`,
  * `ended_at` (ISO), `outcome`, `frames`, `cells`, `library_version`, and
  * Discover's counts (refines, refines_per_min, adds, merges, deletes, splits).
- * Exports from before Refine was removed may also carry Refine's footprint-change
+ * Older exports may also carry Refine's footprint-change
  * fields (footprints_refined, median_footprint_change, change_p90, refined_share,
  * series); readers ignore them.
- * Version 3 also renamed `pass2_seconds` to `extract_seconds` and the flat
- * field's `pass2` / `pass1_maps` to `extract` / `discover_maps`.
+ * The stage's duration is `extract_seconds`; the flat field's entries are
+ * `extract` / `discover_maps`.
  *
  * Field-of-view images (format version 5; optional to readers, absent when the
- * run kept none). Both are projections over Extract's frames (every frame of
- * the export's span, with the final flat field and Discover's motion; see
- * `fov-projection.ts`), at full resolution in preprocessed grey levels, NaN
- * where a pixel never had data:
+ * run kept none). Both are projections over every frame of the export's span
+ * (`fov-projection.ts`), at full resolution in preprocessed grey levels, NaN
+ * where a pixel never had data. Their frames are Extract's (the final flat
+ * field and Discover's motion) when Extract replayed the recording, and
+ * Discover's (the flat field in force at each frame) when Extract read the
+ * factors; `fov_images.pass` names which:
  *
  *   fov_mean            float32 [H, W]   mean of the registered, preprocessed frames, before the
  *                                        background floor is removed (anatomy; the glow is
@@ -94,9 +96,13 @@
  * `meta_json.flat_field.map` names the gain array, with `gain_sd` (SD of the
  * log gain inside the FOV) and its `display_range`.
  *
- * QC comes from the last online snapshot of Discover (cells added after it are
- * "not measured"); first-seen is the frame count when the library that first
- * held the cell arrived.
+ * QC (`qc_*`) is the snapshot named by `meta_json.qc_basis`: `extract` (Extract's
+ * QC, recomputed on the export's own traces over all its frames), `discover` (a
+ * run with no Extract: Discover's QC at its end) or `provisional` (the live QC of
+ * Discover, written when Extract's QC failed); null when the file has no QC. In the
+ * live QC, cells added after its last snapshot are "not measured". A file without
+ * the key does not say which QC it holds. First-seen is the frame count when the
+ * library that first held the cell arrived.
  *
  * ZIP64. Entries of 4 GiB or more (the trace matrix of a long recording:
  * 4000 cells x 270k frames) get ZIP64 records, which Python's `zipfile`,
@@ -127,6 +133,18 @@
  * `factor_windows_projected` (solved from the factors), `factor_windows_rebuilt` (on rebuilt
  * frames: a pixel without data lay under a cell) and `extract_workers`.
  *
+ * Footprint skirts (format version 9; absent when the library carried none, and in older
+ * exports, which readers take as "no skirt"): the block means of the light a cell's column
+ * carries outside its support, on the moat grid of side `footprint_skirt_block_px` (block index
+ * `by * ceil(W / side) + bx`). With them the footprint arrays rebuild the run's final library
+ * exactly against the same calibration, which seeding and Apply rely on
+ * (`crates/cala/src/discover/seed.rs`):
+ *
+ *   footprint_skirt_starts    uint32  [N+1]  cell i owns entries starts[i]..starts[i+1]
+ *   footprint_skirt_blocks    uint32  [m]    moat grid block, ascending within a cell
+ *   footprint_skirt_values    float32 [m]    block mean
+ *   footprint_skirt_block_px  int32   [1]    block side, px
+ *
  * Session-boundary flags (format version 6; Joint runs, sessions 2..):
  * `meta_json.session.boundary` is the health flag of the boundary the session
  * starts with (`boundary-flags.ts`, docs/stages.md "Boundary flags"):
@@ -148,8 +166,7 @@
  * non-ZIP64. Above that it is written streaming, Fortran-order, ZIP64 when
  * needed. CaDecon's own importer (fflate, 1 GiB decompressed cap, no ZIP64)
  * cannot open a file that large: use the cala `.npz` with `np.load` for very
- * long recordings, or export fewer cells (QC-passing only). A chunked CaDecon
- * importer is not built.
+ * long recordings, or export fewer cells (QC-passing only).
  */
 import {
   writeNpy,
@@ -159,6 +176,7 @@ import {
   type NpyWritable,
 } from '@calab/io';
 import { verdict, type QcSnapshot } from './qc.ts';
+import type { QcBasis } from './qc-view.ts';
 import type { Pass2Result } from './pass2-store.ts';
 import type { TraceFile } from './trace-file.ts';
 import { opfsUsable, OpfsWriterClient } from './opfs-writer.ts';
@@ -172,20 +190,25 @@ import { fovDisplayRanges } from './fov-display.ts';
 import type { RunSpan } from './run-record.ts';
 import type { StageRun } from './run-stages.ts';
 import type { HistoryExport } from '@calab/compute';
+import type { RunFile } from '@calab/project';
 
-/** The format of an export without the factor fields (see `exportFormatVersion`). */
-export const EXPORT_FORMAT_VERSION = 6;
-
-/** Version 7 adds optional fields (`traces_live`, `notes`, the stages' sources); an export without them stays 6. */
-export function exportFormatVersion(
-  input: Pick<ExportInput, 'liveTraces' | 'notes' | 'stages'>,
-): 6 | 7 {
-  const sourced = (input.stages ?? []).some((r) => r.settleSource || r.source);
-  return input.liveTraces || (input.notes?.length ?? 0) > 0 || sourced ? 7 : 6;
-}
+/**
+ * The export format this build writes. Version 9 adds the footprints' skirts; version 8 carries
+ * the run file as `meta_json.run`; the optional fields of version 7 (`traces_live`, `notes`, the
+ * stages' sources) stay optional.
+ */
+export const EXPORT_FORMAT_VERSION = 9;
 
 export const FACTORS_EXPORT_NOTE =
   "Settle and Extract read the factors Discover wrote during the stream; there was no file to re-read. Extract's traces (traces, traces_signed) are solved on low-rank frames and carry less per-frame noise than the live traces (traces_live).";
+
+/** `meta_json.notes` of a Discover-only run (`stages.extract` off). */
+export const DISCOVER_ONLY_EXPORT_NOTE =
+  "Discover only (stages.extract off): Extract was skipped. The traces are the ones Discover solved as the frames were read (no traces_signed); a cell's frames before it was found, and early frames a long run's trace memory did not keep, are NaN.";
+
+/** `meta_json.notes` of a stream's factor export whose live traces are for other cells than Extract's. */
+export const LIVE_TRACES_LEFT_OUT_NOTE =
+  "The live traces are for other cells than Extract's, so they are left out (no traces_live).";
 
 export function factorTailNote(frames: number, of: number): string {
   return `The stream's last ${of - frames} frame(s) formed a window too short to compress; this export covers frames 0-${frames - 1}.`;
@@ -223,8 +246,10 @@ export interface ExportInput {
   bitDepth?: number;
   /** The runs of the stages since Discover started (omit: none recorded). */
   stages?: readonly StageRun[];
-  /** The last QC snapshot, if any. */
+  /** The QC snapshot the export writes (`qc_*` columns), if any. */
   qc: QcSnapshot | null;
+  /** Where `qc` comes from (`qc-view.ts` `QcBasis`), written as `meta_json.qc_basis`; null without `qc`. */
+  qcBasis: QcBasis | null;
   /** Frame at which a cell was first seen. */
   firstSeen: (id: number) => number | undefined;
   /** The run's history and event log (omit: none written). */
@@ -235,14 +260,18 @@ export interface ExportInput {
   createdAt?: string;
   /**
    * Write only frames `[start, end)` of the result (one session of a Joint
-   * run): traces, motion and flicker are sliced; frame numbers elsewhere
+   * run): traces (both files), motion and flicker are sliced; frame numbers elsewhere
    * (`first_seen_frame`, stages, history) stay on the run's axis.
    */
   frameRange?: { start: number; end: number };
   /** Extra `meta_json.session` block (a multi-session run; see `session-export.ts`). */
   session?: Record<string, unknown>;
-  /** The run record (`run-provenance.ts`), written as `meta_json.run_record`. */
-  runRecord?: Record<string, unknown>;
+  /**
+   * The run file (`run-file.ts`) as it is when this export is written, as `meta_json.run`:
+   * `run.id` names the run folder's `calab-run.json`, and the copy keeps a lone export
+   * self-describing.
+   */
+  runFile?: RunFile;
 }
 
 /** Options of the writers. */
@@ -280,6 +309,7 @@ export function stageMeta(r: StageRun): Record<string, unknown> {
   if (r.settleSourceReason) out.settle_source_reason = r.settleSourceReason;
   if (r.source) out.source = r.source;
   if (r.sourceReason) out.source_reason = r.sourceReason;
+  if (r.motionBackend) out.motion_backend = r.motionBackend;
   if (r.factors) {
     out.factor_tiling = r.factors.tiling;
     out.factor_windows = r.factors.windows.length;
@@ -406,7 +436,6 @@ export async function* traceChunks(
   }
 }
 
-/** Approximate size of a cala export, bytes (the trace matrix plus a few MB of metadata). */
 /** The `history_*` and `run_events_json` entries of an export. */
 function historyEntries(h: ExportInput['history']): Record<string, Uint8Array> {
   if (!h) return {};
@@ -477,7 +506,7 @@ export async function writeCalaExport(
   const ranges = fovDisplayRanges(input.bitDepth ?? 8);
   const meta = {
     format: 'cala-export',
-    format_version: exportFormatVersion(input),
+    format_version: EXPORT_FORMAT_VERSION,
     app: 'cala',
     app_version: input.version,
     created: input.createdAt ?? new Date().toISOString(),
@@ -506,7 +535,8 @@ export async function writeCalaExport(
     footprints: 'sparse CSR over flat pixel index row * width + column, unfiltered weights',
     extract_seconds: result.seconds,
     stages: (input.stages ?? []).map(stageMeta),
-    ...(input.runRecord ? { run_record: input.runRecord } : {}),
+    qc_basis: input.qc ? input.qcBasis : null,
+    ...(input.runFile ? { run: input.runFile } : {}),
     ...(input.flatField && input.flatField.length > 0
       ? {
           flat_field: {
@@ -529,6 +559,7 @@ export async function writeCalaExport(
     ...(fovImages
       ? {
           fov_images: {
+            pass: result.projection?.pass ?? 'extract',
             full_scale: ranges.fullScale,
             images: [
               {
@@ -561,6 +592,14 @@ export async function writeCalaExport(
     'footprint_starts.npy': npy(library.starts, [library.starts.length]),
     'footprint_pixels.npy': npy(library.pixels, [library.pixels.length]),
     'footprint_values.npy': npy(library.values, [library.values.length]),
+    ...(library.skirt && library.skirt.starts.length === n + 1
+      ? {
+          'footprint_skirt_starts.npy': npy(library.skirt.starts, [n + 1]),
+          'footprint_skirt_blocks.npy': npy(library.skirt.blocks, [library.skirt.blocks.length]),
+          'footprint_skirt_values.npy': npy(library.skirt.values, [library.skirt.values.length]),
+          'footprint_skirt_block_px.npy': npy(Int32Array.of(library.skirt.blockPx), [1]),
+        }
+      : {}),
     'fov_shape.npy': npy(Int32Array.of(height, width), [2]),
     'motion_shift_yx.npy': npy(motion, [T, 2]),
     'motion_flags.npy': npy(run.flags.slice(F0, F0 + T), [T]),
@@ -637,6 +676,27 @@ export function cadeconCells(input: ExportInput, passOnly: boolean): number[] {
   return pass.some((p) => p >= 0) ? kept : all;
 }
 
+/**
+ * How many of the cells `cadeconCells` keeps CaDecon can use. CaDecon skips every cell with a
+ * non-finite sample, and live traces (`signed === null`) hold NaN before a cell was found and for
+ * frames a bounded history lost. A result with signed traces (Extract) is read as complete: all
+ * its kept cells. Counts over the exported frame range.
+ */
+export async function cadeconUsableCells(input: ExportInput, passOnly: boolean): Promise<number> {
+  const { result } = input;
+  const keep = cadeconCells(input, passOnly);
+  if (result.signed !== null) return keep.length;
+  const range = input.frameRange ?? { start: 0, end: result.frames };
+  const gapped = new Set<number>();
+  const step = Math.max(1, Math.floor(CHUNK_BYTES / (4 * Math.max(result.cells, 1))));
+  for (let f = range.start; f < range.end; f += step) {
+    const block = await result.traces.readFrames(f, Math.min(range.end, f + step));
+    for (let i = 0; i < block.length; i += result.cells)
+      for (const c of keep) if (!Number.isFinite(block[i + c])) gapped.add(c);
+  }
+  return keep.length - gapped.size;
+}
+
 /** Whether a CaDecon export of `cells` cells is the classic in-memory file (else it streams). */
 export function cadeconIsClassic(
   frames: number,
@@ -649,7 +709,8 @@ export function cadeconIsClassic(
 /**
  * The traces in the layout CaDecon imports (`.npz`, one cells x timepoints
  * matrix named `traces`, plus the 1-D `cell_ids` and `sampling_rate_hz`):
- * the signed traces when the result has them (Extract), else the clipped ones.
+ * the signed traces when the result has them (Extract), else the clipped ones (live traces,
+ * with NaN where a cell had no trace yet: CaDecon skips those cells, see `cadeconUsableCells`).
  * Classic C-order file for ordinary sizes; streamed Fortran-order (and ZIP64
  * when needed) above `CADECON_MEMORY_BYTES`, which CaDecon's importer cannot
  * open (see the file header).
@@ -661,7 +722,10 @@ export async function writeCaDeconExport(
   options: ExportWriteOptions = {},
 ): Promise<void> {
   const { result } = input;
-  const T = result.frames;
+  const range = input.frameRange ?? { start: 0, end: result.frames };
+  if (range.start < 0 || range.end > result.frames || range.end <= range.start)
+    throw new RangeError(`Frames ${range.start}..${range.end} are not in the result.`);
+  const T = range.end - range.start;
   // CaDecon wants a zero baseline with symmetric noise: the signed traces when there are any.
   const source = result.signed ?? result.traces;
   const keep = cadeconCells(input, passOnly);
@@ -674,7 +738,7 @@ export async function writeCaDeconExport(
     const step = Math.max(1, Math.floor(CHUNK_BYTES / (4 * Math.max(result.cells, 1))));
     for (let f = 0; f < T; f += step) {
       const to = Math.min(T, f + step);
-      const block = await source.readFrames(f, to);
+      const block = await source.readFrames(range.start + f, range.start + to);
       for (let k = 0; k < to - f; k++)
         for (let j = 0; j < keep.length; j++)
           traces[j * T + f + k] = block[k * result.cells + keep[j]];
@@ -682,17 +746,17 @@ export async function writeCaDeconExport(
     }
     await zip.addFile('traces.npy', npy(traces, [keep.length, T]));
   } else {
-    await addTraces(zip, 'traces.npy', source, keep, options);
+    await addTraces(zip, 'traces.npy', source, keep, options, range);
   }
   await zip.addFile('cell_ids.npy', npy(ids, [keep.length]));
   await zip.addFile(
     'sampling_rate_hz.npy',
     npy(Float32Array.of(input.fps > 0 ? input.fps : 0), [1]),
   );
-  // The run record as a vector beside the traces (a matrix among vectors stays the one candidate).
-  if (input.runRecord) {
-    const rec = new TextEncoder().encode(JSON.stringify(input.runRecord));
-    await zip.addFile('run_record_json.npy', npy(rec, [rec.length]));
+  // The run file as a vector beside the traces (a matrix among vectors stays the one candidate).
+  if (input.runFile) {
+    const rec = new TextEncoder().encode(JSON.stringify(input.runFile));
+    await zip.addFile('run_json.npy', npy(rec, [rec.length]));
   }
   await zip.finish();
 }

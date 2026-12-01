@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
+  flatFieldBadge,
   flatFieldChangeLine,
   flatFieldKey,
   flatFieldStatusLine,
@@ -23,10 +24,10 @@ import {
   type FlatFieldSink,
   type FlatFieldStart,
 } from '../lib/flat-field-runner.ts';
-import type { FramePixels } from '../lib/frame-source.ts';
 import { parseDeviceIdentity } from '../lib/miniscope-meta.ts';
-import type { FrameReader } from '../lib/pipeline-engine.ts';
+import type { FrameReader } from '../lib/pipeline-types.ts';
 import {
+  FLAT_APPLY_LAG,
   FrontStage,
   MotionStage,
   type FlatFieldRun,
@@ -34,7 +35,9 @@ import {
 } from '../lib/pipeline-stages.ts';
 import { RunRecord } from '../lib/run-record.ts';
 import { StagePool } from '../lib/stage-pool.ts';
+import { blobMovie } from './blob-movie.ts';
 import { initTestWasm } from './wasm-test.ts';
+import { resolvedParams } from './params-fixtures.ts';
 
 beforeAll(initTestWasm);
 
@@ -43,43 +46,31 @@ const H = 48;
 const PX = W * H;
 const OPTIONS = { calibrationFrames: 20, motionWarmupFrames: 20, batchSize: 8, previewMaxSide: 32 };
 const FRAMES = 70;
+/** Long enough for a map to come due `FLAT_APPLY_LAG` frames after the batch that made it. */
+const FLAT_FRAMES = 240;
 
 /** A textured scene panned over a lit disc: shifts change at frame 30. */
 function makeMovie(frames: number, gain?: Float32Array): FrameReader {
-  let seed = 5;
-  const rand = () => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return seed / 2147483648;
-  };
-  const blobs = Array.from({ length: 40 }, () => ({
-    y: rand() * H,
-    x: rand() * W,
-    a: 40 + rand() * 60,
-  }));
-  return {
-    info: { width: W, height: H, bitDepth: 8, frameCount: frames, fps: 20 },
-    async readFrames(start: number, count: number, out?: FramePixels) {
-      const dst = (out as Uint8Array | undefined) ?? new Uint8Array(count * PX);
-      for (let i = 0; i < count; i++) {
-        const f = start + i;
-        const sy = f < 30 ? 0 : 2;
-        const sx = f < 30 ? 0 : -3;
-        for (let y = 0; y < H; y++) {
-          for (let x = 0; x < W; x++) {
-            const lit = (y - H / 2) ** 2 + (x - W / 2) ** 2 < (0.48 * W) ** 2;
-            let v = 110;
-            for (const b of blobs) {
-              const d2 = (y - sy - b.y) ** 2 + (x - sx - b.x) ** 2;
-              if (d2 < 40) v += b.a * Math.exp(-d2 / 6);
-            }
-            const g = gain ? gain[y * W + x] : 1;
-            dst[i * PX + y * W + x] = lit ? Math.min(255, Math.round(g * v)) : 3;
-          }
+  return blobMovie({
+    width: W,
+    height: H,
+    frames,
+    seed: 5,
+    blobs: 40,
+    frame: (f, blobs) => {
+      const sy = f < 30 ? 0 : 2;
+      const sx = f < 30 ? 0 : -3;
+      return (y, x) => {
+        let v = 110;
+        for (const b of blobs) {
+          const d2 = (y - sy - b.y) ** 2 + (x - sx - b.x) ** 2;
+          if (d2 < 40) v += b.a * Math.exp(-d2 / 6);
         }
-      }
-      return dst;
+        const g = gain ? gain[y * W + x] : 1;
+        return g * v;
+      };
     },
-  };
+  });
 }
 
 /** A map that scales the left half of the frame down by 8%. */
@@ -139,7 +130,6 @@ async function chain(args: {
     args.movie ?? makeMovie(args.frames ?? FRAMES),
     args.options ?? OPTIONS,
     () => frontPool.acquire(),
-    undefined,
     args.replay,
     args.flat,
   );
@@ -237,16 +227,9 @@ describe('flat field in the stages', () => {
     const sink = new RecordingSink();
     const len = OPTIONS.batchSize * PX;
     const pool = new StagePool(3, len);
-    const a = new FrontStage(
-      makeMovie(FRAMES),
-      OPTIONS,
-      () => pool.acquire(),
-      undefined,
-      undefined,
-      {
-        sink,
-      },
-    );
+    const a = new FrontStage(makeMovie(FRAMES), OPTIONS, () => pool.acquire(), undefined, {
+      sink,
+    });
     const events: (FlatFieldApplied | undefined)[] = [];
     let n = 0;
     for (;;) {
@@ -265,6 +248,69 @@ describe('flat field in the stages', () => {
       { frame: 8, seq: 1, source: 'estimate', first: true },
       { frame: 32, seq: 2, source: 'estimate', first: false },
     ]);
+  });
+
+  it('a repeatable run applies a map at a frame set by the batch that made it, whatever the timing', async () => {
+    // The estimator answers each push after `delay(k)` ms; batch 2's push makes map 1.
+    const run = async (delay: (k: number) => number) => {
+      const len = OPTIONS.batchSize * PX;
+      const frontPool = new StagePool(3, len);
+      const outPool = new StagePool(3, len);
+      let a: FrontStage | null = null;
+      let pushes = 0;
+      const sink: FlatFieldSink = {
+        start: () => {},
+        // Never ready: a repeatable run feeds every batch anyway.
+        ready: () => false,
+        stop: () => {},
+        push: (b) => {
+          const k = pushes++;
+          setTimeout(() => {
+            if (k === 2) a!.offerFlatField(1, halfMap());
+            a!.onFlatPushed(b.start, k >= 2 ? 1 : 0);
+          }, delay(k));
+        },
+      };
+      a = new FrontStage(makeMovie(FLAT_FRAMES), OPTIONS, () => frontPool.acquire(), undefined, {
+        sink,
+        repeatable: true,
+      });
+      const b = new MotionStage(a.setup, () => outPool.acquire());
+      const events: { start: number; e: FlatFieldApplied | undefined }[] = [];
+      const fronts: number[] = [];
+      for (;;) {
+        const job = await a.next();
+        if (!job) break;
+        if (job.step.phase === 'process') {
+          events.push({ start: job.step.start, e: job.flatField });
+          fronts.push(sum(job.front!.subarray(0, job.step.count * PX)));
+        }
+        const done = await b.handle(job);
+        if (done.step.phase === 'process') a.onShifts(done.step.start, done.dy!, done.dx!);
+        if (done.front) frontPool.release(done.front);
+        if (done.corrected) outPool.release(done.corrected);
+      }
+      const waits = a.flatWaits;
+      a.dispose();
+      b.dispose();
+      return { events, fronts, pushes, waits };
+    };
+    const quick = await run(() => 0);
+    // Batch 2's answer comes late (after stage A reached its due point: A waits for it).
+    const slow = await run((k) => (k === 2 ? 60 : 0));
+    expect(slow.waits).toBeGreaterThan(0);
+    for (const r of [quick, slow]) {
+      expect(r.pushes).toBe(r.events.length);
+      const applied = r.events.filter((x) => x.e);
+      // Map 1 came from the third process batch; it is in force from the first batch that
+      // starts FLAT_APPLY_LAG frames after that batch's end.
+      const madeBy = r.events[2].start + OPTIONS.batchSize;
+      const at = r.events.find((x) => x.start >= madeBy + FLAT_APPLY_LAG)!.start;
+      expect(applied).toEqual([
+        { start: at, e: { frame: at, seq: 1, source: 'estimate', first: true } },
+      ]);
+    }
+    expect(slow.fronts).toEqual(quick.fronts);
   });
 
   it('flatField: false ignores the sink, a stored map and offers', async () => {
@@ -363,10 +409,8 @@ describe('flat-field runner (the estimator driver)', () => {
       width: W,
       height: H,
       fovMask: fov,
-      fps: 20,
+      params: resolvedParams({ flat_field: { first_map_s: 20, refine_every_s: 10 } }, 20, W, H),
       sixteen: false,
-      firstS: 20,
-      refineS: 10,
     });
     // Frames of a scene panned over four positions, 20 frames each.
     const positions: [number, number][] = [
@@ -627,7 +671,7 @@ describe('flat-field cache', () => {
 });
 
 describe('flat-field status line', () => {
-  const base = { ...initialFlatFieldState(), supported: true };
+  const base = { ...initialFlatFieldState(), supported: true, firstFrames: 3000 };
   const map: FlatFieldMap = { ...halfMap(), binsUsed: 5, framesUsed: 4321.4, gainSd: 0.0523 };
   const key = flatFieldKey({ width: W, height: H, device: { serial: 'S9' }, folder: 'f' });
 
@@ -652,6 +696,26 @@ describe('flat-field status line', () => {
     });
     expect(skipped).toBe('skipped: too little motion (keeping the previous map)');
     expect(flatFieldStatusLine({ ...base, supported: false })).toMatch(/^off/);
+  });
+
+  it('gives each state a badge, with progress only while the first map is estimated', () => {
+    const b = (s: Partial<typeof base>) => flatFieldBadge({ ...base, ...s });
+    expect(b({ enabled: false })).toEqual({ label: 'Off', tone: 'neutral', estimating: false });
+    expect(b({ supported: false }).estimating).toBe(false);
+    expect(b({ error: 'boom' }).tone).toBe('critical');
+    expect(b({ frames: 1000, fps: 20 })).toEqual({
+      label: 'Estimating',
+      tone: 'neutral',
+      estimating: true,
+    });
+    expect(b({ skipped: 'too little motion: x' })).toMatchObject({
+      tone: 'warning',
+      estimating: true,
+    });
+    expect(b({ map, skipped: 'too little motion: x' }).estimating).toBe(false);
+    expect(b({ map, updates: 1 })).toMatchObject({ label: 'Estimated', tone: 'ok' });
+    expect(b({ map, reused: true, key }).label).toBe('Reused');
+    expect(b({ map, reused: true, key, updates: 2 }).label).toBe('Reused + refined');
   });
 
   it('reports the change and shows the gain at a fixed range', () => {

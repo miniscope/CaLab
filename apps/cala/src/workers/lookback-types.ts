@@ -1,5 +1,5 @@
 /**
- * Messages of look-back (concurrent Refine inside Discover, experimental;
+ * Messages of look-back (concurrent Refine inside Discover;
  * see `lib/lookback-reader.ts`): between the slow worker, which owns the
  * scheduler (`SlowLoop.lookbackTake`), the look-back worker, which re-reads
  * the frames it asks for from the recording and preprocesses and solves
@@ -12,11 +12,26 @@
  * carries the pipeline `session`; stale ones are dropped.
  */
 import type { FlatFieldMap } from '../lib/flat-field.ts';
-import type { GovernorStatus } from '../lib/settle.ts';
+import type { GovernorStatus } from '../lib/settle-governor.ts';
 import type { LookbackTiming } from '../lib/work-meter.ts';
 import type { FolderEntry, SessionInput } from '../lib/frame-source.ts';
 import type { SessionTransform } from '../lib/session-boundary.ts';
 import type { CompressedWindow } from './compress-types.ts';
+import type { SettleEngine } from '../params/cala-params.d.ts';
+
+/** The window engine's windows observed, by the route of their trace solve (`SettleStatus.windows`). */
+export interface SettleWindows {
+  projected: number;
+  rebuilt: number;
+  /** Pixels the window solve left out (`SettleCrop`: without data in some window of the run). */
+  cropPx: number;
+  /** `settle.on_factors.window_refines`: refining visits per tile per window, the engine's budget. */
+  refines: number;
+  /** Sweeps over every tile made after the windows were observed (`SlowLoop.sweepStart`). */
+  sweeps: number;
+  /** Sweeps the windows taken up so far call for (`settle.on_factors.window_refines` refining visits each). */
+  sweepsPlanned: number;
+}
 
 /** Slow worker -> look-back worker. */
 export type SlowToLookback =
@@ -49,6 +64,17 @@ export type SlowToLookback =
        * answered) or `drop` (never answered).
        */
       hold?: boolean;
+      /**
+       * A repeatable run's request (it may wait behind others): solve with this library version,
+       * not a newer one that came meanwhile. Absent: the newest in hand.
+       */
+      version?: number;
+      /**
+       * A repeatable run's request: the inputs the live pipeline had at the batch end it was
+       * issued at (`LookbackPins`), so it is preprocessed the same whenever its turn comes.
+       * Absent: the newest in hand.
+       */
+      pins?: LookbackPins;
     }
   /** Solve the `hold` request `id` now, with the newest library that came before this message. */
   | { type: 'solve'; session: number; id: number }
@@ -58,8 +84,29 @@ export type SlowToLookback =
   | { type: 'library'; session: number; version: number; bytes: Uint8Array }
   /** The `frames` buffer of a reply, back for reuse (transferred). */
   | { type: 'release'; session: number; frames: Float32Array }
-  /** A recording's settle with `?factors=file`: serve every later request from these factors (slice 3). */
-  | { type: 'factors'; session: number; factors: FactorSource['factors'] };
+  /** A recording's settle with `?factors=file`: serve every later request from these factors. */
+  | { type: 'factors'; session: number; factors: FactorSource['factors'] }
+  /**
+   * The Final settle's window engine (`settle.on_factors.engine` `window`): solve every frame of
+   * factor window `window` (one of the run's compressed windows) with `library` (transferred; null:
+   * nothing published yet, nothing is solved), never with a library sent on its own. Answered by
+   * one `window` (or `error`) with the same `id`; served from factors only.
+   */
+  | {
+      type: 'window';
+      session: number;
+      id: number;
+      window: CompressedWindow;
+      library: { version: number; bytes: Uint8Array } | null;
+    };
+
+/** What a repeatable run's look-back request is preprocessed with (`FastToSlow` `frames` stamps). */
+export interface LookbackPins {
+  /** The flat-field map in force (its seq; 0: the map from the first frame, or none). */
+  flat: number;
+  /** The stream frame of the back-state snapshot a new block starts from (0: none taken yet). */
+  state: number;
+}
 
 /** Look-back worker -> slow worker. */
 export type LookbackToSlow =
@@ -80,7 +127,38 @@ export type LookbackToSlow =
       traces: Float32Array;
       /** The background coefficients of the same solve, frame after frame (absent: no cells). */
       background?: Float32Array;
-      /** What the worker spent on this answer (instrumentation only; absent from older builds). */
+      /** What the worker spent on this answer (instrumentation only; absent: not reported). */
+      timing?: LookbackTiming;
+      /** When the worker posted it, epoch ms (instrumentation only: the `?debug` relay timing). */
+      postedAt?: number;
+    }
+  /**
+   * The answer to a `window` request: the window's factor file and its traces. No pooled buffer
+   * (nothing goes back with `release`).
+   */
+  | {
+      type: 'window';
+      session: number;
+      /** The request answered. */
+      id: number;
+      /** Library version the traces were solved with (0: none yet, nothing solved). */
+      version: number;
+      /** Stream index of the window's first frame, and its frames. */
+      start: number;
+      count: number;
+      /** Cells per frame in `traces`. */
+      cells: number;
+      /** The window's factor file, a copy (transferred): what `SlowLoop.observeWindow` reads. */
+      factors: Uint8Array;
+      /** `count * cells` traces, frame-major, library slot order. */
+      traces: Float32Array;
+      /** The background coefficients of the same solve, frame-major (absent: no cells). */
+      background?: Float32Array;
+      /** Solved by projection (false: on rebuilt frames, a pixel without data under the library; or nothing solved). */
+      projected: boolean;
+      /** Pixels the solve left out (`SettleCrop`). */
+      cropPx: number;
+      /** What the worker spent on this answer (instrumentation only; absent: not reported). */
       timing?: LookbackTiming;
       /** When the worker posted it, epoch ms (instrumentation only: the `?debug` relay timing). */
       postedAt?: number;
@@ -103,9 +181,17 @@ export type MainToLookback =
    * A Discover run with look-back starts: open the recording. `prune`: a
    * settle-pool worker, which serves the current session only, keeps the
    * back states of the newest two sessions only (worker 0 keeps every
-   * session's, for the Final settle).
+   * session's, for the Final settle). `params`: the run's resolved params
+   * when they are known at the start (as a later `params`); a run begun
+   * without them has none until its `params` arrives, never an earlier run's.
    */
-  | { type: 'begin'; session: number; source: LookbackSource | FactorSource; prune?: boolean }
+  | {
+      type: 'begin';
+      session: number;
+      source: LookbackSource | FactorSource;
+      prune?: boolean;
+      params?: string;
+    }
   /** What the live pipeline recorded for frames `start..start + dy.length` (copies; transferred). */
   | {
       type: 'rows';
@@ -122,8 +208,16 @@ export type MainToLookback =
    * stream frame `frame`: a look-back block starts from the newest one.
    */
   | { type: 'back-state'; session: number; frame: number; state: Uint8Array }
-  /** The newest flat-field map (null: none). */
-  | { type: 'flat'; session: number; map: FlatFieldMap | null }
+  /**
+   * The run's resolved params (`run-params.ts`), sent once the pipeline resolved them, before
+   * any request: the motion corrector and trace engines are built from them.
+   */
+  | { type: 'params'; session: number; params: string }
+  /**
+   * The newest flat-field map (null: none) and its sequence number (the estimator's; 0: the map in
+   * force from the run's first frame). A pinned request names the seq it is preprocessed with.
+   */
+  | { type: 'flat'; session: number; map: FlatFieldMap | null; seq: number }
   /**
    * A Joint run: Discover re-registered session `index` (1-based) by
    * `transform` (`RunRecord.noteSession`); sent before the rows of the
@@ -166,16 +260,16 @@ export interface LookbackStatus {
   /** The settle pass (absent until it starts). */
   settle?: SettleStatus;
   /** Settle during Discover (absent: off for this run). */
-  csettle?: CsettleStatus;
+  csettle?: BgSettleStatus;
   /** Look-back stopped by an error (Discover goes on without it). */
   error?: string;
 }
 
 /**
- * Settle during Discover (experimental, frames only; `SlowRunner`): saved
+ * Settle during Discover (frames only; `SlowRunner`): saved
  * frames re-read while Discover runs, spread over the history seen so far.
  */
-export interface CsettleStatus {
+export interface BgSettleStatus {
   /** The ceiling: re-read frames per live frame the slow loop observes. */
   rate: number;
   /** Frames asked of the look-back worker. */
@@ -194,44 +288,61 @@ export interface CsettleStatus {
   maxBlockMs: number;
   /** Frames per piece when the slow worker gives way inside an answer (0: whole answers). */
   yieldFrames: number;
-  /** Pool look-back workers serving the settle now (0: it takes turns on worker 0). Absent from older builds. */
+  /** Pool look-back workers serving the settle now (0: it takes turns on worker 0). Absent: not reported. */
   settleWorkers?: number;
+  /**
+   * Why the settle stopped: on worker 0 it is off for the rest of Discover; for a pool worker
+   * (see `workersLost`) it is the cause of the latest one lost. Absent: nothing stopped.
+   */
+  error?: string;
+  /** Pool workers left out of the settle after a failed request (absent: none). */
+  workersLost?: number;
   /** The settle governor's state (absent: governor off, the per-live-frame dose). */
   governor?: GovernorStatus;
 }
 
-/** The settle pass of a look-back run (`lib/settle.ts`). */
 /**
- * The Final settle's tile visits on the visit workers (`SETTLE.visitRate`). In the pass, each
- * frame fed earns `rate` visits and a visit is handed out only against that credit; what was
- * earned and not yet handed out is handed out before the last round. So with a rate the pass
- * makes `floor(rate x fed)` visits whatever the timing (`handed`), unless `unpaid` > 0.
+ * The Final settle's tile visits on the visit workers. The frame engine's pass is budgeted by
+ * `rate` (`SETTLE.visitRate`): each frame fed earns `rate` visits and a visit is handed out only
+ * against that credit; what was earned and not yet handed out is handed out before the last
+ * round. So with a rate the pass makes `floor(rate x fed)` visits whatever the timing (`handed`),
+ * less `unpaid`. The window engine has no rate: it makes its windows' sweeps
+ * (`SettleWindows.sweeps`), each tile handed out once per sweep, and counts them in `handed`.
  */
 export interface SettleVisits {
-  /** Visits per settle frame fed (0: no rate, visits whenever a visit worker is free). */
+  /**
+   * Visits per settle frame fed (0: no rate, visits whenever a visit worker is free). The frame
+   * engine's budget; the window engine has none (0) and is budgeted per window (`SettleWindows`).
+   */
   rate: number;
   /** Visits handed out in the pass (paid at its end included). */
   handed: number;
   /** Of those, handed out after the last frame was fed (credit the pass could not spend in time). */
   paidAtEnd: number;
-  /** Earned and never handed out (nothing could be visited even with every tile due; 0 normally). */
+  /** Earned and never handed out: nothing could be visited even with every tile due (0 normally). */
   unpaid: number;
   /** The most visits owed at once (earned, not yet handed out). */
   owedMax: number;
   /** Waits of the settle's observation while the visits owed were above `SETTLE.visitOwedFrames`' worth, and their time, ms. */
   holds: number;
   heldMs: number;
+  /**
+   * A repeatable settle: of `holds`, those that waited to apply the oldest visit out before its
+   * due point because too many were owed (the rest waited for a visit at its due point).
+   */
+  holdsOwed?: number;
   /** Times credit was owed with no visit out and no tile due (it was carried to later frames). */
   starved: number;
   /** Visits handed out in the last round (every tile due; under its own caps, not the rate). */
   finalRound: number;
 }
 
+/** The settle pass of a look-back run (`lib/settle.ts`). */
 export interface SettleStatus {
-  /** Frames fed through `observe`, of the frames planned (one pass, at most `SETTLE.maxFrames`). */
+  /** Frames fed through `observe`, of the frames planned (one pass, at most the params' `settle.final.max_s`). */
   fed: number;
   total: number;
-  /** Frames in the recording (the plan samples it when longer than `SETTLE.maxFrames`). */
+  /** Frames in the recording (the plan samples it when longer than that cap). */
   recording: number;
   /**
    * At the last checkpoint: cells with a noise estimate, and of those the
@@ -247,11 +358,18 @@ export interface SettleStatus {
   /** With `?factors=file`: why the settle reads the file. */
   fileReason?: string;
   /**
+   * How the settle fed the slow loop: frame by frame, or one factor window at a time
+   * (`settle.on_factors.engine`, which applies only to a settle on factors). Absent: not reported.
+   */
+  engine?: SettleEngine;
+  /** The window engine: windows observed, solved by projection or on rebuilt frames. Absent: the frame engine. */
+  windows?: SettleWindows;
+  /**
    * Look-back workers that answered the settle's requests (worker 0 alone, or on a
-   * recording's factors the whole settle pool). Absent before the settle starts and from older builds.
+   * recording's factors the whole settle pool). Absent before the settle starts.
    */
   workers?: number;
-  /** The settle's tile visits (with visit workers; absent without them and from older builds). */
+  /** The settle's tile visits (with visit workers; absent without them). */
   visits?: SettleVisits;
   /** Discover is over and the factors are not ready yet (the settle has not started). */
   waiting?: boolean;

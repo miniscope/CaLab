@@ -5,7 +5,12 @@
 //!
 //! ```text
 //! cargo run --release --example history_review -- <run dir> [--threads N] [--stride S]
+//!     [--cell-diameter D]
 //! ```
+//!
+//! `--cell-diameter D`: the footprint diameter, px, the review's distances
+//! and scan step follow (`ReviewConfig::for_cell_diameter`; default 10).
+//! `--stride S` overrides that scan step.
 //!
 //! Writes `<run dir>/history_review.tsv` (one row per grid spot) and
 //! `history_review_candidates.tsv`, the tables
@@ -81,8 +86,13 @@ fn main() {
     }
     let cfg = ReviewConfig {
         threads: arg_value(&args, "--threads").map_or(8, |s| s.parse().unwrap()),
-        stride: arg_value(&args, "--stride").map_or(4, |s| s.parse().unwrap()),
-        ..ReviewConfig::default()
+        ..ReviewConfig::for_cell_diameter(
+            arg_value(&args, "--cell-diameter").map_or(10.0, |s| s.parse().unwrap()),
+        )
+    };
+    let cfg = ReviewConfig {
+        stride: arg_value(&args, "--stride").map_or(cfg.stride, |s| s.parse().unwrap()),
+        ..cfg
     };
     let cells: Vec<KnownCell> = lib
         .iter()

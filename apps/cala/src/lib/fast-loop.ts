@@ -1,5 +1,5 @@
 /**
- * The fast loop, inside the frame worker: solves every preprocessed,
+ * The fast loop, inside the trace worker: solves every preprocessed,
  * motion-corrected frame for the traces of the current footprint library,
  * forwards frames to the slow worker (cell discovery) without ever waiting
  * for it, and swaps in the libraries it publishes between batches.
@@ -8,15 +8,16 @@
  * arrived (a returned buffer, the newest library's bytes); the library is
  * read back and swapped at the start of the next `process` call, so a swap
  * always happens between frames, and warm starts follow cell ids. The bytes
- * carry the solver's precomputed terms, so the swap is a copy (a few ms at
- * hundreds of cells), not a rebuild.
+ * carry the solver's precomputed terms, so the swap is a copy, not a rebuild.
  */
 import type { CompressToFast } from '../workers/compress-types.ts';
 import type { FastToSlow, PortLike, SlowToFast } from '../workers/slow-types.ts';
+import type { LookbackPins } from '../workers/lookback-types.ts';
 import type { CompressFeedLike } from './compress-feed.ts';
 import { ForwardPool } from './forward-pool.ts';
-import { ASSUMED_FPS } from './miniscope-meta.ts';
+import { runParams } from './run-params.ts';
 import type { QcWire } from './qc.ts';
+import { normalizeRunCells, type RunCells } from './run-cells.ts';
 
 /** What the fast loop needs of a `TraceLibrary`. */
 export interface TraceLibraryLike {
@@ -31,7 +32,7 @@ export interface TraceEngineLike {
   processFrames(frames: Float32Array, count: number): Float32Array;
   /**
    * Background coefficients of the last solved batch (also through a QC monitor), frame
-   * after frame; the slow loop needs them with the traces. Absent in older fakes.
+   * after frame; the slow loop needs them with the traces. Absent in some test fakes.
    */
   lastBackground?(): Float32Array;
   /** Residual of the last solved frame (`frame` is that frame); empty when there is none. */
@@ -72,13 +73,15 @@ export interface QcSetup {
   height: number;
   fov: Uint8Array;
   noise: Float32Array;
-  fps: number;
+  /** The run's resolved params (`run-params.ts`). */
+  params: string;
 }
 
 /** Constructors of the WASM objects (the real ones, or fakes in tests). */
 export interface TraceBackend {
   libraryFromBytes(bytes: Uint8Array): TraceLibraryLike;
-  newEngine(lib: TraceLibraryLike): TraceEngineLike;
+  /** A trace engine on `lib`, with the solver settings of `params` (the run's resolved params). */
+  newEngine(lib: TraceLibraryLike, params: string): TraceEngineLike;
   /** Online QC (absent: no QC). */
   newQc?(setup: QcSetup): QcMonitorLike;
   /** `QcMonitor.cellFields()` / `globalFields()`, comma-separated. */
@@ -111,17 +114,24 @@ export interface RegisteredPreprocessor extends CalibrationSource {
   ): Float64Array;
 }
 
-export interface FastLoopOptions {
+/** The fast loop's settings; the slow loop's run options (`RunCells`) go to its `init`. */
+export interface FastLoopOptions extends RunCells {
   width: number;
   height: number;
   /** Frames per batch: the size of the forwarded buffers. */
   batchSize: number;
   session: number;
-  cellDiameterPx: number;
-  flattenSigmaPx: number;
+  /** The run's resolved params (`run-params.ts`): its frame rate, QC and slow loop. */
+  params: string;
   /** Run cell discovery (forward frames to the slow worker). */
   discover?: boolean;
-  /** Slow-loop work units per observed frame. */
+  /**
+   * A seeded run: the first forwarded batch carries the mean of the registered frames before the
+   * back half from the run's first frame to its end (`FastToSlow` `seedMoving`). Needs the
+   * registered path (`process`'s `registered`).
+   */
+  seedMoving?: boolean;
+  /** Slow-loop work units per observed frame (default the params' `discover.budget`). */
   budget?: number;
   /** First frame the slow loop sees (the noise map needs a few frames). */
   startFrame?: number;
@@ -131,30 +141,10 @@ export interface FastLoopOptions {
   poolSize?: number;
   /** Run online quality control on the traces (when the backend has it). */
   qc?: boolean;
-  /** Frame rate of the recording (QC rates are per minute). */
-  fps?: number;
   /** Stream time between QC snapshots sent to the main thread, s (paced by frames, not the wall clock). */
   qcEveryS?: number;
   /** Solve with this library (`TraceLibrary.toBytes()`) from the first frame (Extract: the final library). */
   initialLibrary?: Uint8Array;
-  /** Discover with look-back (experimental): the slow loop's `init` says so (`SlowInit.lookback`). */
-  lookback?: boolean;
-  /** A live stream with `?factors`: the slow loop's `init` says so (`SlowInit.factorSettle`; never with `lookback`). */
-  factorSettle?: boolean;
-  /** With `lookback`, a recording with `?factors=file`: the slow loop's `init` says so (`SlowInit.factorFile`). */
-  factorFile?: boolean;
-  /** With `lookback`: settle during Discover may run (`SlowInit.csettle`, `SlowInit.csettleYield`, `SlowInit.csettleNeedFirst`). */
-  csettle?: boolean;
-  csettleYield?: number;
-  csettleNeedFirst?: boolean;
-  /** With `lookback`: the share of the final settle pass to read (`SlowInit.settleFraction`; 1 = all). */
-  settleFraction?: number;
-  /** With `lookback`, a Joint run: the first frame of sessions 1.. (`SlowInit.sessionStarts`). */
-  sessionStarts?: readonly number[];
-  /** The Discover visit cap, visits per observed frame (`SlowInit.visitRate`; 0 = none). */
-  visitRate?: number;
-  /** The Final settle's visit rate, visits per settle frame (`SlowInit.settleVisitRate`; 0 = none). */
-  settleVisitRate?: number;
   /** Return the model residual of each batch's last frame (the app's residual view). */
   residual?: boolean;
   /**
@@ -164,28 +154,17 @@ export interface FastLoopOptions {
   signed?: boolean;
 }
 
+/** Defaults of `FastLoopOptions` (the params set the rest). */
 export const FAST_LOOP_DEFAULTS = {
-  // The slow loop's validated default (PR #281): ~11 ms per frame in WASM.
-  budget: 3e7,
   startFrame: 50,
   noiseEvery: 200,
   // One batch being observed, one queued.
   poolSize: 2,
   qc: true,
-  fps: ASSUMED_FPS,
   qcEveryS: 1,
   residual: false,
-  lookback: false,
-  factorSettle: false,
-  factorFile: false,
-  csettle: false,
-  csettleYield: 0,
-  csettleNeedFirst: false,
-  settleFraction: 1,
-  sessionStarts: [] as readonly number[],
   signed: false,
-  visitRate: 0,
-  settleVisitRate: 0,
+  seedMoving: false,
 } as const;
 
 /** The fast loop's output for one batch. */
@@ -230,7 +209,13 @@ export interface CellsBatch {
 const now = (): number => performance.now();
 
 export class FastLoop {
-  private readonly o: Required<Omit<FastLoopOptions, 'initialLibrary'>>;
+  private readonly o: Required<Omit<FastLoopOptions, 'initialLibrary' | 'budget' | keyof RunCells>>;
+  /** The run's frame rate, Hz (the params' `fps`: the recording's or the declared fallback). */
+  private readonly fps: number;
+  /** Slow-loop work units per observed frame. */
+  private readonly budget: number;
+  /** The slow loop's run options, normalized; sent as they are in its `init`. */
+  private readonly run: RunCells;
   private readonly frozenReplay: boolean;
   private readonly px: number;
   private readonly port: PortLike<FastToSlow> | null;
@@ -246,7 +231,23 @@ export class FastLoop {
   private qcFrame = 0;
   private qcRefreshDeferred = false;
   private pendingLibrary: Uint8Array | null = null;
+  /**
+   * A repeatable run: stamped libraries waiting for their adoption frame (`adoptFrame`), oldest
+   * first. An unstamped one goes to `pendingLibrary`.
+   */
+  private stamped: { version: number; bytes: Uint8Array; at: number }[] = [];
+  /** Stream frame the next batch starts at (the end of the last one solved). */
+  private nextStart = 0;
+  /** Stamped libraries that came after their adoption frame had been solved. */
+  private lateLibraries = 0;
   private initSent = false;
+  /**
+   * `seedMoving`: the sum of every frame before the back half (non-finite as 0) and their
+   * count, from the run's first frame until a batch is forwarded.
+   */
+  private seedSum: Float64Array | null = null;
+  private seedCount = 0;
+  private seedSent = false;
   private lastNoise = 0;
   private slowFrame = 0;
   /** Discovery was turned back on: frames skipped while it was off are not lag. */
@@ -260,17 +261,14 @@ export class FastLoop {
     /** The feed to the compress worker (`null`: no compression). */
     private readonly feed: CompressFeedLike | null = null,
   ) {
-    const { initialLibrary, ...rest } = options;
+    const { initialLibrary, budget, ...rest } = options;
+    this.run = normalizeRunCells(rest);
     this.o = { ...FAST_LOOP_DEFAULTS, discover: true, ...rest };
+    const engine = runParams(options.params).engine;
+    this.fps = engine.fps;
+    this.budget = budget ?? engine.slow_loop.budget;
     this.pendingLibrary = initialLibrary ?? null;
     this.frozenReplay = initialLibrary !== undefined;
-    if (!(this.o.fps > 0)) {
-      // The recording gave no rate (its warnings say so); QC durations assume this one.
-      console.warn(
-        `cala fast loop: no frame rate; QC durations assume ${FAST_LOOP_DEFAULTS.fps} Hz.`,
-      );
-      this.o.fps = FAST_LOOP_DEFAULTS.fps;
-    }
     this.px = options.width * options.height;
     this.port = port;
     this.backend = backend;
@@ -325,12 +323,29 @@ export class FastLoop {
       this.pool.release(msg.frames);
       this.slowFrame = Math.max(this.slowFrame, msg.start + msg.count);
     } else if (msg.type === 'library') {
+      if (msg.frame !== undefined) {
+        const at = this.adoptFrame(msg.frame);
+        // Too late for its frame: adopted at the next batch, and counted.
+        if (at < this.nextStart) this.lateLibraries++;
+        if (msg.version > this.version)
+          this.stamped.push({ version: msg.version, bytes: msg.bytes, at });
+      }
       // Only the newest matters: an older pending version is replaced.
-      if (msg.version > this.version) this.pendingLibrary = msg.bytes;
+      else if (msg.version > this.version) this.pendingLibrary = msg.bytes;
       // The compress worker back-fills with the newest library, also the
       // final one, which arrives after the last batch and is never applied here.
       this.feed?.library(msg.version, msg.bytes);
     }
+  }
+
+  /**
+   * A repeatable run: the first stream frame solved with a library published at the batch that
+   * ended at stream frame `frame`. One batch more than the forward buffers can hold: while no
+   * batch is dropped the fast loop has not started that batch when the library arrives, as the
+   * slow worker sends it before the ack that frees a buffer.
+   */
+  adoptFrame(frame: number): number {
+    return frame + (this.o.poolSize + 1) * this.o.batchSize;
   }
 
   /**
@@ -346,7 +361,9 @@ export class FastLoop {
     registered?: RegisteredPreprocessor,
   ): CellsBatch {
     const t0 = now();
+    this.takeStamped(start);
     this.applyPendingLibrary();
+    this.nextStart = start + count;
     const t1 = now();
     const n = count * this.px;
     const batch = frames.subarray(0, n);
@@ -357,6 +374,7 @@ export class FastLoop {
       this.ids.length &&
       this.backend.backAndTrace
     );
+    if (this.o.seedMoving && !this.seedSent && registered) this.addSeedFrames(batch, count);
     if (registered && shifts && !fused)
       registered.backFramesRegistered(batch, count, shifts.dy, shifts.dx);
     let traces: Float32Array = new Float32Array(0);
@@ -433,7 +451,7 @@ export class FastLoop {
         height: this.o.height,
         fov: calibration.fovMask(),
         noise: calibration.noiseSigma(),
-        fps: this.o.fps,
+        params: this.o.params,
       });
       this.qcNoise = start;
       this.qcRefreshDeferred = deferNoise;
@@ -453,7 +471,7 @@ export class FastLoop {
   private qcSnapshot(): QcWire | undefined {
     const qc = this.qc;
     const fields = this.qcFields;
-    if (!qc || !fields || this.qcFrame - this.qcLastFrame < this.o.qcEveryS * this.o.fps)
+    if (!qc || !fields || this.qcFrame - this.qcLastFrame < this.o.qcEveryS * this.fps)
       return undefined;
     this.qcLastFrame = this.qcFrame;
     const t = now();
@@ -496,20 +514,30 @@ export class FastLoop {
   }
 
   /**
-   * Free the loop. The slow loop is dropped, unless `keepSlow` (Extract follows): then it is only told to
-   * publish what it has (a no-op when it already did).
+   * Free the loop and drop the slow loop. Extract never talks to the slow loop: it solves with
+   * the library it is given, so the main thread ends the slow worker once that library is out
+   * (`App.tsx`).
    */
-  dispose(keepSlow = false): void {
+  dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    if (!keepSlow) this.port?.postMessage({ type: 'reset', session: this.o.session });
-    else if (this.initSent) this.port?.postMessage({ type: 'end', session: this.o.session });
+    this.port?.postMessage({ type: 'reset', session: this.o.session });
     this.feed?.reset();
     this.qc?.free();
     this.qc = null;
     this.engine?.free();
     this.engine = null;
     this.pendingLibrary = null;
+    this.stamped = [];
+  }
+
+  /** The newest stamped library due by the batch at `start` becomes the pending one (older ones go). */
+  private takeStamped(start: number): void {
+    let k = 0;
+    while (k < this.stamped.length && this.stamped[k].at <= start) k++;
+    if (k === 0) return;
+    const newest = this.stamped.splice(0, k).pop()!;
+    if (newest.version > this.version) this.pendingLibrary = newest.bytes;
   }
 
   private applyPendingLibrary(): void {
@@ -520,7 +548,7 @@ export class FastLoop {
     try {
       if (this.engine) this.engine.setLibrary(lib);
       else {
-        this.engine = this.backend.newEngine(lib);
+        this.engine = this.backend.newEngine(lib, this.o.params);
         if (this.frozenReplay) this.engine.setConsolidatedRingGradient?.(true);
         if (this.o.signed) this.engine.setSigned?.(true);
       }
@@ -530,6 +558,39 @@ export class FastLoop {
       // The engine holds its own reference to the library.
       lib.free();
     }
+  }
+
+  /**
+   * Look-back runs: the flat-field map and back-state snapshot in force after the next batch
+   * (stage C), sent with it to the slow worker (`FastToSlow` `pins`).
+   */
+  pins: LookbackPins | null = null;
+
+  private addSeedFrames(batch: Float32Array, count: number): void {
+    const px = this.px;
+    const sum = (this.seedSum ??= new Float64Array(px));
+    for (let f = 0; f < count; f++) {
+      const o = f * px;
+      for (let i = 0; i < px; i++) {
+        const v = batch[o + i];
+        if (Number.isFinite(v)) sum[i] += v;
+      }
+    }
+    this.seedCount += count;
+  }
+
+  /**
+   * The seed's moving image, once (the first forwarded batch of a seeded run): the mean of the
+   * frames before the back half so far, as `motion::session::frames_mean` takes it.
+   */
+  private seedMean(): Float32Array | null {
+    if (!this.seedSum || this.seedSent) return null;
+    const k = 1 / this.seedCount;
+    const mean = new Float32Array(this.px);
+    for (let i = 0; i < this.px; i++) mean[i] = this.seedSum[i] * k;
+    this.seedSum = null;
+    this.seedSent = true;
+    return mean;
   }
 
   private forward(
@@ -553,30 +614,9 @@ export class FastLoop {
           height: this.o.height,
           fov: calibration.fovMask(),
           noise: calibration.noiseSigma(),
-          cellDiameterPx: this.o.cellDiameterPx,
-          flattenSigmaPx: this.o.flattenSigmaPx,
-          budget: this.o.budget,
-          ...(this.o.visitRate && this.o.visitRate > 0 ? { visitRate: this.o.visitRate } : {}),
-          ...(this.o.settleVisitRate && this.o.settleVisitRate > 0
-            ? { settleVisitRate: this.o.settleVisitRate }
-            : {}),
-          ...(this.o.lookback ? { lookback: true } : {}),
-          ...(this.o.factorSettle && !this.o.lookback ? { factorSettle: true } : {}),
-          ...(this.o.factorFile && this.o.lookback ? { factorFile: true } : {}),
-          ...((this.o.lookback || this.o.factorSettle) && this.o.settleFraction < 1
-            ? { settleFraction: this.o.settleFraction }
-            : {}),
-          ...(this.o.lookback && this.o.sessionStarts?.length
-            ? { sessionStarts: [...this.o.sessionStarts] }
-            : {}),
-          ...(this.o.lookback && this.o.csettle
-            ? {
-                csettle: true,
-                csettlePool: this.o.poolSize,
-                ...(this.o.csettleYield > 0 ? { csettleYield: this.o.csettleYield } : {}),
-                ...(this.o.csettleNeedFirst ? { csettleNeedFirst: true } : {}),
-              }
-            : {}),
+          params: this.o.params,
+          budget: this.budget,
+          ...this.run,
         },
         [],
       );
@@ -600,6 +640,8 @@ export class FastLoop {
       transfer.push(noise.buffer as ArrayBuffer);
       this.lastNoise = start;
     }
+    const seedMoving = this.seedMean();
+    if (seedMoving) transfer.push(seedMoving.buffer as ArrayBuffer);
     port.postMessage(
       {
         type: 'frames',
@@ -612,7 +654,10 @@ export class FastLoop {
         traces: tr,
         ...(background ? { background } : {}),
         ...(noise ? { noise } : {}),
+        ...(seedMoving ? { seedMoving } : {}),
         sentAt: performance.timeOrigin + performance.now(),
+        ...(this.lateLibraries > 0 ? { lateLibraries: this.lateLibraries } : {}),
+        ...(this.pins ? { pins: { ...this.pins } } : {}),
       },
       transfer,
     );

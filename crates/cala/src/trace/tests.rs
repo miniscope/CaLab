@@ -9,28 +9,13 @@ use crate::preprocess::flatten::{FlattenConfig, GlowFlattener};
 use crate::preprocess::fov::FovMask;
 use crate::preprocess::hot_pixels::HotPixelMap;
 use crate::preprocess::{Calibration, Dims, NoRegistration, PreprocessConfig, Preprocessor};
+use crate::test_rng::Lcg;
 
 const W: usize = 64;
 const H: usize = 56;
 
 fn dims() -> Dims {
     Dims::new(W, H).unwrap()
-}
-
-/// Deterministic uniform numbers in [0, 1).
-struct Lcg(u64);
-impl Lcg {
-    fn next(&mut self) -> f32 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((self.0 >> 40) as f32) / (1u64 << 24) as f32
-    }
-    fn normal(&mut self) -> f32 {
-        // Sum of 12 uniforms − 6: unit variance, good enough here.
-        (0..12).map(|_| self.next()).sum::<f32>() - 6.0
-    }
 }
 
 /// Cell centres: two overlapping pairs and two isolated cells.
@@ -230,7 +215,7 @@ fn recovers_traces_through_the_high_pass() {
         }
     }
     // With the moat modelled (block means of `L a` out to 2σ) the model is
-    // all but exact: 0.05 % of the peak (1.1 % with the moat dropped).
+    // all but exact; dropping the moat would cost far more.
     assert!(worst < 0.002 * peak, "worst error {worst}, peak {peak}");
     // Clipping the filtered footprints at zero (the tempting shortcut) is
     // measurably worse on the same data.
@@ -510,7 +495,7 @@ fn reextraction_reproduces_the_online_pass() {
             cell_diameter_px: 4.0,
             ..FlattenConfig::default()
         },
-        ..PreprocessConfig::default()
+        ..PreprocessConfig::for_fps(20.0)
     };
     let cal = Calibration::new(FovMask::full(dims()), HotPixelMap::empty(dims())).unwrap();
     let mut pre = Preprocessor::new(cal.clone(), &cfg).unwrap();
@@ -621,8 +606,8 @@ fn library_bytes_round_trip_solves_identically() {
 
 /// The fast loop installs a published library from its bytes between
 /// frames. The bytes carry the precomputed terms, so the install is a copy;
-/// a library rebuilt from the footprints alone (the footprints-only layout,
-/// the install before the terms travelled) must solve bit-identically when
+/// a library rebuilt from the footprints alone (the footprints-only layout)
+/// must solve bit-identically when
 /// installed at the same frame, missing pixels (the EM refill) included.
 #[test]
 fn library_install_from_terms_matches_full_rebuild_at_the_same_frame() {
@@ -989,11 +974,10 @@ fn missing_pixels_get_zero_weight() {
 
 #[test]
 fn ring_self_term_that_dominates_the_curvature_does_not_diverge() {
-    // halo_s5: a large footprint at the FOV edge, its ring clipped to a few
-    // pixels that its own moat fills, had `ã_iᵀã_i − s_i q_ii < 0`. The
-    // curvature was floored at 1e-3 `ã_iᵀã_i`, so each SOR step was ~1000x
-    // too long with the wrong sign: traces ran to 1e37, then inf, which
-    // hung the QC event scan downstream. Reproduce the degenerate terms on
+    // A large footprint at the FOV edge, its ring clipped to a few pixels
+    // that its own moat fills, has `ã_iᵀã_i − s_i q_ii < 0`. Flooring that
+    // curvature makes each SOR step far too long with the wrong sign: traces
+    // run to inf, which would hang the QC event scan downstream. Reproduce the degenerate terms on
     // the ring probe by scaling `s_0` until the self term exceeds the Gram.
     let d = Dims::new(64, 64).unwrap();
     let cfg = FlattenConfig {
@@ -1054,15 +1038,14 @@ fn ring_self_term_that_dominates_the_curvature_does_not_diverge() {
 
 #[test]
 fn ring_self_term_that_nearly_cancels_the_curvature_does_not_diverge() {
-    // A Joint run in the app (two stitched sessions of a minisim motion
-    // recording): a 26 px footprint at the FOV edge had `ã_iᵀã_i − s_i q_ii`
-    // = 0.012 `ã_iᵀã_i` (positive, so the m <= 0 rule above left it alone)
-    // with `s_i` = −116. Its row of the coordinate system was then the
-    // small curvature against ring couplings `−s_i q_ij` of ~10 to its
-    // neighbours: projected SOR grew by ~11x per sweep, the traces ran to
-    // inf within one frame's 200 sweeps, and the next frame with missing
-    // pixels filled them with NaN ("frame N has non-finite pixels under
-    // cell M", which stopped Refine or Extract). Reproduce the terms: the
+    // A footprint at the FOV edge with `ã_iᵀã_i − s_i q_ii` = 0.012
+    // `ã_iᵀã_i` (positive, so the m <= 0 rule above leaves it alone) and a
+    // large negative `s_i`: its row of the coordinate system is a small
+    // curvature against ring couplings `−s_i q_ij` far above it to its
+    // neighbours. Projected SOR then grows geometrically per sweep, the
+    // traces run to inf within one frame's sweeps, and the next frame with
+    // missing pixels fills them with NaN ("non-finite pixels under cell M"),
+    // which would stop Refine or Extract. Reproduce the terms: the
     // ring probe plus a neighbour in its ring, `s_0` scaled to that ratio.
     let d = Dims::new(64, 64).unwrap();
     let cfg = FlattenConfig {
@@ -1094,12 +1077,12 @@ fn ring_self_term_that_nearly_cancels_the_curvature_does_not_diverge() {
             .binary_search(&1)
             .expect("the neighbour is in the ring")];
         assert!(q01 != 0.0 && s[0] != 0.0);
-        // `ã_0ᵀã_0 − s_0 q_00 = 0.012 ã_0ᵀã_0`, as in the app (its own moat
+        // `ã_0ᵀã_0 − s_0 q_00 = 0.012 ã_0ᵀã_0` (its own moat
         // filling a clipped ring: set `q_00`, the couplings stay as built).
         q.val[q.start[0] + k00] = (1.0 - 0.012) * gd / s[0];
     }
-    // As the old rule left it (that curvature kept): a library saved then
-    // must be repaired when it is read back.
+    // Terms built without the rule (that curvature kept), as in a library
+    // saved by a build that lacked it, must be repaired when read back.
     let mut saved = lib.clone();
     saved.trace_noise[0] *= lib.mdiag[0] / (0.012 * gd);
     saved.mdiag[0] = 0.012 * gd;
@@ -1468,6 +1451,120 @@ fn a_rejected_projection_leaves_the_engine_as_it_was() {
             assert_eq!(a.frame_index, b.frame_index);
             assert_eq!(a.traces, b.traces);
             assert_eq!(a.background, b.background);
+        }
+    }
+}
+
+/// A cell's filtered column and moat are a function of the cell alone:
+/// bit for bit the same built alone, with other cells (near and far), in
+/// another order, and when the others are reused from an earlier library.
+#[test]
+fn a_column_does_not_depend_on_the_other_cells() {
+    let d = Dims::new(400, 300).unwrap();
+    let mask: Vec<u8> = (0..d.pixels())
+        .map(|i| {
+            let (dy, dx) = ((i / 400) as f32 - 150.0, (i % 400) as f32 - 200.0);
+            u8::from((dy / 148.0).powi(2) + (dx / 198.0).powi(2) < 1.0)
+        })
+        .collect();
+    let cfg = FlattenConfig {
+        cell_diameter_px: 5.0,
+        ..FlattenConfig::default()
+    };
+    let mut flat = GlowFlattener::new(&FovMask::from_mask(d, &mask).unwrap(), &cfg).unwrap();
+    // The probe, a neighbour, and cells further than six low-pass σ away
+    // along both axes (where the recursive low-pass still has weight).
+    let centres = [
+        (150.0f32, 200.0f32),
+        (156.0, 209.0),
+        (150.0, 290.0),
+        (150.0, 60.0),
+        (60.0, 200.0),
+        (240.0, 200.0),
+        (70.0, 330.0),
+        (20.0, 200.0),
+    ];
+    let build = |flat: &mut GlowFlattener, ids: &[usize], prev: Option<Arc<Library>>| {
+        let mut b = LibraryBuilder::new(d).fov(mask.clone());
+        if let Some(p) = prev {
+            b = b.reuse(p);
+        }
+        for &i in ids {
+            let mut fp = footprint(i as u64, centres[i]);
+            fp.values.iter_mut().for_each(|v| *v *= 1.0 + i as f32);
+            b.push(fp);
+        }
+        b.build(flat).unwrap()
+    };
+    let bits = |lib: &Library, id: u64| {
+        let s = lib.slot(id).unwrap();
+        let b = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        (b(lib.filtered(s).1), b(lib.lowpass(s).1))
+    };
+    let alone = build(&mut flat, &[0], None);
+    let want = bits(&alone, 0);
+    assert!(want.1.iter().any(|&v| v != 0), "the probe has a moat");
+    let all = build(&mut flat, &[0, 1, 2, 3, 4, 5, 6, 7], None);
+    assert_eq!(bits(&all, 0), want);
+    let reordered = build(&mut flat, &[7, 3, 5, 0, 6, 2, 4, 1], None);
+    assert_eq!(bits(&reordered, 0), want);
+    // The others reused, the probe filtered on its own in the rebuild.
+    let others = Arc::new(build(&mut flat, &[1, 2, 3, 4, 5, 6, 7], None));
+    let rebuilt = build(&mut flat, &[1, 2, 3, 4, 5, 6, 7, 0], Some(others.clone()));
+    assert_eq!(bits(&rebuilt, 0), want);
+    for id in 1..8 {
+        assert_eq!(bits(&rebuilt, id), bits(&all, id), "cell {id}");
+        assert_eq!(bits(&rebuilt, id), bits(&others, id), "cell {id}");
+    }
+}
+
+/// The window the build filters a footprint on gives the terms of the
+/// whole frame filtered with that footprint alone, at rounding level, with
+/// or without a windowed filter.
+#[test]
+fn window_build_matches_the_whole_frame() {
+    struct WholeFrame(GlowFlattener);
+    impl LinearFilter for WholeFrame {
+        fn dims(&self) -> Dims {
+            self.0.dims()
+        }
+        fn lowpass_sigma_px(&self) -> f32 {
+            self.0.sigma()
+        }
+        fn apply(&mut self, frame: &mut [f32]) -> Result<(), crate::preprocess::PreprocessError> {
+            self.0.apply(frame).map(|_| ())
+        }
+    }
+    let ids = [0usize, 1, 2, 3, 4, 5];
+    // Every other cell carries a skirt on a few of its moat blocks.
+    let plain = library(&ids, BackgroundModel::None, 1);
+    let builder = || {
+        let mut b = LibraryBuilder::new(dims()).version(1);
+        for &i in &ids {
+            let fp = footprint(i as u64, CENTRES[i]);
+            let (c, r) = plain.support(i);
+            let skirt: Vec<(u32, f32)> = if i % 2 == 0 {
+                let blks = plain.lowpass(i).0;
+                blks.iter().step_by(3).map(|&q| (q, 0.02)).collect()
+            } else {
+                Vec::new()
+            };
+            b.push_disk_skirt(fp, c, r, skirt);
+        }
+        b
+    };
+    let windowed = builder().build(&mut flattener()).unwrap();
+    assert!(!windowed.skirt(0).0.is_empty());
+    let whole = builder().build(&mut WholeFrame(flattener())).unwrap();
+    for s in 0..ids.len() {
+        for (a, b) in [
+            (windowed.filtered(s).1, whole.filtered(s).1),
+            (windowed.lowpass(s).1, whole.lowpass(s).1),
+        ] {
+            assert_eq!(a.len(), b.len());
+            for (u, v) in a.iter().zip(b) {
+                assert!((u - v).abs() <= 4.0 * f32::EPSILON, "slot {s}: {u} vs {v}");
+            }
         }
     }
 }

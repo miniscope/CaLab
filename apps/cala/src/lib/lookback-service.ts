@@ -3,8 +3,10 @@
  * its thin shell): one run at a time, the main thread's messages in order,
  * and the slow worker's requests one after another on a chain of their own
  * (a request may wait for rows the main thread has not sent yet, which must
- * not hold up those rows). Pure apart from the frame servers it is given, so
- * it is unit-tested with fakes and scripted ports.
+ * not hold up those rows). The two come on separate channels, in no fixed
+ * order between them: what the slow worker sends for a run whose `begin` has
+ * not been handled yet waits for it. Pure apart from the frame servers it is
+ * given, so it is unit-tested with fakes and scripted ports.
  *
  * Requests are served by the run's frame server (`ServerSlot`): the
  * recording's `LookbackReader`, or a `FactorReader` on a run's factors (a
@@ -23,12 +25,15 @@
  *    Discover itself preprocessed, so back state and flat field play no part.
  *  - **Prepare ahead, solve on cue.** A `hold` request is read and
  *    preprocessed at once, then waits for its `solve` (or `drop`). The slow
- *    worker sends `solve` exactly where it used to send the request, so the
- *    library it is solved with (the newest that arrived before the `solve`)
- *    is the same as before, while the reading and preprocessing overlap
- *    with the slow worker's work on the answer before. (The slow worker
+ *    worker sends `solve` at the point an unheld request would go, so the
+ *    library a request is solved with is the newest that arrived before the
+ *    `solve`, while the reading and preprocessing overlap with the slow
+ *    worker's work on the preceding answer. (The slow worker
  *    holds only recording requests; were a factor server's request held, it
  *    would wait for its cue and then be served whole, with the same library.)
+ *
+ * The Final settle's window engine sends `window` requests instead: a whole
+ * factor window, solved by a factor server on the same request chain.
  */
 import { lookbackFrames, type LookbackPrepared, type LookbackSolved } from './lookback-reader.ts';
 import type { FrameServer } from './factor-reader.ts';
@@ -38,11 +43,13 @@ import { ServerSlot } from './server-slot.ts';
 import { LOOKBACK } from './slow-runner.ts';
 import type {
   FactorSource,
+  LookbackPins,
   LookbackToMain,
   LookbackToSlow,
   MainToLookback,
   SlowToLookback,
 } from '../workers/lookback-types.ts';
+import { errMsg } from './errors.ts';
 
 /** What the service needs of `LookbackReader` (a frame server that also splits `serve`). */
 export interface LookbackReaderLike extends FrameServer {
@@ -56,9 +63,15 @@ export interface LookbackReaderLike extends FrameServer {
   ): void;
   setBackState(state: Uint8Array, frame?: number): void;
   setSession(index: number, transform: SessionTransform): void;
-  setFlatField(map: FlatFieldMap | null): void;
-  applyLibrary(): void;
-  prepare(frames: { frame: number; block: number }[], out: Float32Array): Promise<LookbackPrepared>;
+  setFlatField(map: FlatFieldMap | null, seq?: number): void;
+  /** The run's resolved params (`run-params.ts`): its motion corrector and trace engine follow them. */
+  setParams(params: string): void;
+  applyLibrary(upTo?: number): void;
+  prepare(
+    frames: { frame: number; block: number }[],
+    out: Float32Array,
+    pins?: LookbackPins,
+  ): Promise<LookbackPrepared>;
   solve(p: LookbackPrepared, skip?: ArrayLike<number>): LookbackSolved;
 }
 
@@ -81,13 +94,18 @@ export interface LookbackServiceDeps {
   }>;
   /** A frame server on a run's factors (`factors` from the slow worker). */
   factorServer(f: FactorSource['factors']): FrameServer;
+  /**
+   * The run's resolved params (the factor servers' solvers are built from them); null at a
+   * `begin` without them, so no request of that run is solved with an earlier run's.
+   */
+  params?(params: string | null): void;
   postSlow(msg: LookbackToSlow, transfer: Transferable[]): void;
   postMain(msg: LookbackToMain): void;
   now?: () => number;
 }
 
-/** A `hold` request's cue: solve it, or drop it unanswered. */
-type Cue = 'solve' | 'drop';
+/** A `hold` request's cue: solve it, drop it unanswered, or answer it with the error that stopped its cue (`Run.cueErrors`). */
+type Cue = 'solve' | 'drop' | 'fail';
 
 interface Opened {
   slot: ServerSlot;
@@ -108,11 +126,13 @@ interface Run {
   finalWaiters: (() => void)[];
   /** Cues that came before their request was waiting for one, and the waits. */
   cues: Map<number, Cue>;
+  /** The error a `fail` cue of request `id` answers with. */
+  cueErrors: Map<number, unknown>;
   cueWaiters: Map<number, (c: Cue) => void>;
 }
 
 function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return errMsg(err);
 }
 
 export class LookbackService {
@@ -121,6 +141,13 @@ export class LookbackService {
   private mainQueue: Promise<void> = Promise.resolve();
   /** Requests, one after another. */
   private requests: Promise<void> = Promise.resolve();
+  /** The newest session a `begin` or `reset` named (pipeline sessions only grow). */
+  private known = 0;
+  /**
+   * The slow worker's messages of a session newer than `known`, in arrival order: they came on
+   * the port before the main thread's `begin` of their run (another channel) was handled.
+   */
+  private early: SlowToLookback[] = [];
   private readonly now: () => number;
 
   constructor(private readonly deps: LookbackServiceDeps) {
@@ -145,6 +172,7 @@ export class LookbackService {
     switch (msg.type) {
       case 'begin':
         this.begin(msg);
+        this.caughtUp(msg.session);
         return;
       case 'rows':
         this.withReader(msg.session, (reader) =>
@@ -157,8 +185,14 @@ export class LookbackService {
       case 'session':
         this.withReader(msg.session, (reader) => reader.setSession(msg.index, msg.transform));
         return;
+      case 'params':
+        this.withRun(msg.session, (_, o) => {
+          this.deps.params?.(msg.params);
+          o.reader?.setParams(msg.params);
+        });
+        return;
       case 'flat':
-        this.withReader(msg.session, (reader) => reader.setFlatField(msg.map));
+        this.withReader(msg.session, (reader) => reader.setFlatField(msg.map, msg.seq));
         return;
       case 'final':
         // In order after the back states and maps before it (the same chain).
@@ -169,12 +203,34 @@ export class LookbackService {
         return;
       case 'reset':
         if (this.run && msg.session >= this.run.session) this.stop();
+        this.caughtUp(msg.session);
         return;
     }
   }
 
-  /** A message from the slow worker. */
+  /**
+   * The main thread's messages up to session `session` are handled: the slow worker's messages
+   * held for it go on in arrival order (its own to its run; an older session's request is
+   * refused, as one that came late).
+   */
+  private caughtUp(session: number): void {
+    this.known = Math.max(this.known, session);
+    if (!this.early.some((m) => m.session <= this.known)) return;
+    const due = this.early.filter((m) => m.session <= this.known);
+    this.early = this.early.filter((m) => m.session > this.known);
+    for (const m of due) this.slow(m);
+  }
+
+  /**
+   * A message from the slow worker. One of a session the main thread has not begun yet waits for
+   * that `begin` (`caughtUp`), so a run's first request is never refused for arriving first.
+   */
   handleSlow(msg: SlowToLookback): void {
+    if (msg.session > this.known) this.early.push(msg);
+    else this.slow(msg);
+  }
+
+  private slow(msg: SlowToLookback): void {
     switch (msg.type) {
       case 'library':
         this.withRun(msg.session, (_, o) => o.slot.setLibrary(msg.version, msg.bytes));
@@ -197,17 +253,24 @@ export class LookbackService {
       case 'drop': {
         // In order with the libraries (the same chain): a `solve` takes the newest that came
         // before it. No solve runs meanwhile (`solve` is synchronous), and preparing reads no library.
-        const cue: Cue = msg.type;
+        const cue = msg.type;
         this.withRun(msg.session, (r, o) => {
-          if (cue === 'solve' && o.reader && o.slot.server === o.reader) o.reader.applyLibrary();
+          // A throw while applying the library still cues the request, as a failure it answers at once.
+          try {
+            if (cue === 'solve' && o.reader && o.slot.server === o.reader) o.reader.applyLibrary();
+          } catch (err) {
+            r.cueErrors.set(msg.id, err);
+            this.cue(r, msg.id, 'fail');
+            return;
+          }
           this.cue(r, msg.id, cue);
         });
         return;
       }
       case 'request': {
         const r = this.run;
-        // Not set up for this run (before its `begin`, or after a reset): say so now, never stay
-        // silent (the slow worker would wait for the request's timeout).
+        // Not set up for this run (a reset ended it, or a later run began first): say so now,
+        // never stay silent (the slow worker would wait for the request's timeout).
         if (!r || r.session !== msg.session) {
           this.deps.postSlow(
             {
@@ -223,11 +286,76 @@ export class LookbackService {
         this.requests = this.requests.then(() => this.serve(r, msg));
         return;
       }
+      case 'window': {
+        const r = this.run;
+        if (!r || r.session !== msg.session) {
+          this.deps.postSlow(
+            {
+              type: 'error',
+              session: msg.session,
+              id: msg.id,
+              message: 'look-back is not set up for this run',
+            },
+            [],
+          );
+          return;
+        }
+        this.requests = this.requests.then(() => this.serveWindow(r, msg));
+        return;
+      }
+    }
+  }
+
+  /**
+   * A whole factor window (the Final settle's window engine), on the request chain: solved by the
+   * run's server at its turn, which must be a factor server. Answered with the window's own file
+   * bytes and traces; no pooled buffer is used.
+   */
+  private async serveWindow(
+    r: Run,
+    msg: Extract<SlowToLookback, { type: 'window' }>,
+  ): Promise<void> {
+    const { session, id } = msg;
+    try {
+      const opened = await r.ready;
+      const server = opened.slot.server;
+      if (!server.serveWindow) throw new Error('the window engine reads factors only');
+      const solved = await server.serveWindow(msg.window, msg.library);
+      if (this.run !== r) return;
+      const f = solved.factors;
+      // The file's own buffer when the view spans it, else a copy: either way transferred whole.
+      const factors = f.byteOffset === 0 && f.byteLength === f.buffer.byteLength ? f : f.slice();
+      const transfer: Transferable[] = [factors.buffer, solved.traces.buffer];
+      if (solved.background) transfer.push(solved.background.buffer);
+      this.deps.postSlow(
+        {
+          type: 'window',
+          session,
+          id,
+          version: solved.version,
+          start: solved.start,
+          count: solved.count,
+          cells: solved.cells,
+          factors,
+          traces: solved.traces,
+          ...(solved.background ? { background: solved.background } : {}),
+          projected: solved.projected,
+          cropPx: solved.cropPx,
+          timing: solved.timing,
+        },
+        transfer,
+      );
+    } catch (err) {
+      if (this.run !== r) return;
+      this.deps.postSlow({ type: 'error', session, id, message: messageOf(err) }, []);
     }
   }
 
   private begin(msg: Extract<MainToLookback, { type: 'begin' }>): void {
     this.stop();
+    // In force before any request of the run is taken in (a request held for this `begin` is
+    // replayed right after it, ahead of any later `params`).
+    this.deps.params?.(msg.params ?? null);
     const r: Run = {
       session: msg.session,
       ready: null as unknown as Run['ready'],
@@ -237,6 +365,7 @@ export class LookbackService {
       final: false,
       finalWaiters: [],
       cues: new Map(),
+      cueErrors: new Map(),
       cueWaiters: new Map(),
     };
     r.ready = this.deps.open(msg).then((o) => {
@@ -246,6 +375,7 @@ export class LookbackService {
         throw new Error('look-back stopped');
       }
       r.dispose = o.dispose;
+      if (msg.params !== undefined) o.reader?.setParams(msg.params);
       r.opened = { slot: new ServerSlot(o.server), reader: o.reader, pool: o.pool };
       return r.opened;
     });
@@ -281,7 +411,13 @@ export class LookbackService {
     if (!r || r.session !== session) return;
     r.ready.then(
       (o) => {
-        if (this.run === r) fn(r, o);
+        if (this.run !== r) return;
+        try {
+          fn(r, o);
+        } catch (err) {
+          // Reported at once: a rejected promise in a worker does not reach `Worker.onerror`.
+          this.deps.postMain({ type: 'error', session, message: messageOf(err) });
+        }
       },
       () => {},
     );
@@ -347,19 +483,24 @@ export class LookbackService {
           finalWaitMs = this.now() - t0;
         }
         out = await pool.acquire();
-        // (Any other request: the libraries in hand once it has a buffer, as `serve` always did.)
-        if (!final && !msg.hold) reader.applyLibrary();
+        // (Any other request: the libraries in hand once it has a buffer, as `serve` does, up to
+        // the version it names.)
+        if (!final && !msg.hold) reader.applyLibrary(msg.version);
         let prepared: LookbackPrepared | null = null;
         let failed: unknown = null;
         try {
-          prepared = await reader.prepare(frames, out);
+          prepared = await reader.prepare(frames, out, msg.pins);
         } catch (err) {
           failed = err;
         }
         // A held request answers (even its failure) only on its cue: the slow worker waits for it then.
-        if (msg.hold && (await this.waitCue(r, id)) === 'drop') {
-          pool.release(out);
-          return;
+        if (msg.hold) {
+          const cue = await this.waitCue(r, id);
+          if (cue === 'drop') {
+            pool.release(out);
+            return;
+          }
+          if (cue === 'fail') failed = r.cueErrors.get(id) ?? new Error('look-back failed');
         }
         if (failed !== null) throw failed;
         if (this.run !== r) {
@@ -369,7 +510,11 @@ export class LookbackService {
         solved = reader.solve(prepared!, msg.skip);
       } else {
         // A factor server: nothing to prepare ahead; a held request is served whole on its cue.
-        if (msg.hold && (await this.waitCue(r, id)) === 'drop') return;
+        if (msg.hold) {
+          const cue = await this.waitCue(r, id);
+          if (cue === 'drop') return;
+          if (cue === 'fail') throw r.cueErrors.get(id) ?? new Error('look-back failed');
+        }
         out = await pool.acquire();
         solved = await server.serve(frames, out, msg.skip);
         if (this.run !== r) {

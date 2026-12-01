@@ -16,7 +16,7 @@ import {
   stepToFps,
   TRACK_STEPS,
 } from '../lib/speed-track.ts';
-import type { GovernorStatus } from '../lib/settle.ts';
+import type { GovernorStatus } from '../lib/settle-governor.ts';
 
 const gov = (o: Partial<GovernorStatus> = {}): GovernorStatus => ({
   rate: 122,
@@ -31,6 +31,7 @@ const gov = (o: Partial<GovernorStatus> = {}): GovernorStatus => ({
   credit: 0,
   halvings: 0,
   slowHalvings: 0,
+  backlog: 0,
   ...o,
 });
 

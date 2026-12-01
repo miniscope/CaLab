@@ -16,16 +16,15 @@ import {
   type TraceLibraryLike,
 } from '../lib/fast-loop.ts';
 import { ForwardPool } from '../lib/forward-pool.ts';
-import {
-  SlowRunner,
-  type PublishedLibrary,
-  type SlowLoopLike,
-  type SlowRunnerDeps,
-} from '../lib/slow-runner.ts';
+import { SlowRunner, type PublishedLibrary, type SlowRunnerDeps } from '../lib/slow-runner.ts';
 import { TraceHistory } from '../lib/trace-history.ts';
 import { parseQc } from '../lib/qc.ts';
 import type { FastToSlow, LibraryView, SlowToFast, SlowToMain } from '../workers/slow-types.ts';
+import { lcgClassic } from './blob-movie.ts';
 import { initTestWasm } from './wasm-test.ts';
+import { INIT as BASE_INIT, stubSlowLoop } from './slow-fixtures.ts';
+import { DEFAULT_PARAMS, DEFAULT_RUN, engineLayer, resolvedParams } from './params-fixtures.ts';
+import { paramsHandle } from '../lib/params-handle.ts';
 
 beforeAll(initTestWasm);
 
@@ -278,8 +277,7 @@ function fastLoop(
       height: 2,
       batchSize: 3,
       session: 5,
-      cellDiameterPx: 10,
-      flattenSigmaPx: 0,
+      params: DEFAULT_PARAMS,
       startFrame: 6,
       noiseEvery: 9,
       poolSize: 2,
@@ -328,10 +326,8 @@ describe('FastLoop online QC', () => {
         height: 2,
         batchSize: 3,
         session: 1,
-        cellDiameterPx: 10,
-        flattenSigmaPx: 0,
-        // 4 frames of stream between snapshots.
-        fps: 20,
+        // 4 frames of stream between snapshots (20 fps).
+        params: DEFAULT_PARAMS,
         qcEveryS: 0.2,
         noiseEvery: 6,
       },
@@ -380,8 +376,7 @@ describe('FastLoop online QC', () => {
         height: 2,
         batchSize: 3,
         session: 1,
-        cellDiameterPx: 10,
-        flattenSigmaPx: 0,
+        params: DEFAULT_PARAMS,
         qc: false,
       },
       null,
@@ -408,13 +403,47 @@ describe('FastLoop (fast worker side of the hand-off)', () => {
       session: 5,
       width: 2,
       height: 2,
-      cellDiameterPx: 10,
-      budget: 3e7,
+      params: DEFAULT_PARAMS,
+      budget: DEFAULT_RUN.engine.slow_loop.budget,
     });
     const [batch] = port.of('frames');
     expect(batch).toMatchObject({ session: 5, start: 3, count: 3, version: 0, cells: 0 });
     expect(Array.from(batch.frames)).toEqual(Array.from(frames));
     expect(port.sent[1].transfer).toContain(batch.frames.buffer);
+  });
+
+  it('a seeded run sends the mean before the back half up to its first forwarded batch, once', () => {
+    const port = recorder<FastToSlow>();
+    const fl = fastLoop(port, fakeBackend().backend, { seedMoving: true });
+    // The back half adds 100 in place (the background floor's stand-in).
+    const registered = {
+      ...calibration,
+      backFramesRegistered: (f: Float32Array, count: number) => {
+        for (let i = 0; i < count * 4; i++) f[i] += 100;
+        return new Float64Array(0);
+      },
+    };
+    const shifts = { dy: new Float32Array(3), dx: new Float32Array(3) };
+    // Frame t holds t at every pixel; frame 1 has a NaN pixel (counted as 0).
+    for (const start of [0, 3, 6]) {
+      const frames = new Float32Array(12).map((_, i) => start + Math.floor(i / 4));
+      if (start === 0) frames[4] = NaN;
+      fl.process(frames, start, 3, calibration, shifts, registered);
+    }
+    const batches = port.of('frames');
+    expect(batches.map((b) => b.start)).toEqual([3, 6]);
+    // Frames 0-5 (before startFrame 6 the first batch forwarded is 3-5).
+    expect(Array.from(batches[0].seedMoving!)).toEqual(
+      [14 / 6, 15 / 6, 15 / 6, 15 / 6].map(Math.fround),
+    );
+    expect(Array.from(batches[0].frames).slice(0, 4)).toEqual([103, 103, 103, 103]);
+    expect(port.sent[1].transfer).toContain(batches[0].seedMoving!.buffer);
+    expect(batches[1].seedMoving).toBeUndefined();
+    // Not seeded: no mean.
+    const plain = recorder<FastToSlow>();
+    const f2 = fastLoop(plain, fakeBackend().backend);
+    f2.process(new Float32Array(12), 3, 3, calibration, shifts, registered);
+    expect(plain.of('frames')[0].seedMoving).toBeUndefined();
   });
 
   it('a ?factors stream says so in the slow init, with the settle level; otherwise neither key', () => {
@@ -526,8 +555,8 @@ describe('FastLoop (fast worker side of the hand-off)', () => {
       fake.libs.set(3, [11]);
       const enabled: boolean[] = [];
       const newEngine = fake.backend.newEngine;
-      fake.backend.newEngine = (lib) => ({
-        ...newEngine(lib),
+      fake.backend.newEngine = (lib, p) => ({
+        ...newEngine(lib, p),
         setConsolidatedRingGradient: (on) => enabled.push(on),
       });
       const fl = new FastLoop(
@@ -535,9 +564,7 @@ describe('FastLoop (fast worker side of the hand-off)', () => {
           width: 2,
           height: 2,
           batchSize: 3,
-          cellDiameterPx: 1,
-          flattenSigmaPx: 1,
-          fps: 20,
+          params: DEFAULT_PARAMS,
           session: 5,
           qc: false,
           ...(mode !== 'discover' ? { initialLibrary: Uint8Array.of(3) } : {}),
@@ -559,8 +586,8 @@ describe('FastLoop (fast worker side of the hand-off)', () => {
     fake.libs.set(3, [11]);
     const seen: number[][] = [];
     const newEngine = fake.backend.newEngine;
-    fake.backend.newEngine = (l) => ({
-      ...newEngine(l),
+    fake.backend.newEngine = (l, p) => ({
+      ...newEngine(l, p),
       residualOfLast(f) {
         seen.push(Array.from(f));
         return f.map((v) => v - 1);
@@ -607,6 +634,10 @@ function fakeLib(version: number, ids: number[]): PublishedLibrary & { freed: bo
     supportStarts: () => Uint32Array.from(ids.map((_, i) => i).concat(ids.length)),
     supportPixels: () => Uint32Array.from(ids.map((_, i) => i)),
     footprintValues: () => new Float32Array(ids.length).fill(1),
+    skirtStarts: () => new Uint32Array(ids.length + 1),
+    skirtBlocks: () => new Uint32Array(0),
+    skirtValues: () => new Float32Array(0),
+    blockPx: 8,
     toBytes: () => Uint8Array.of(version),
     free() {
       lib.freed = true;
@@ -622,7 +653,7 @@ function runner(publishAt: Set<number>) {
     [];
   let steps = 0;
   const libs: ReturnType<typeof fakeLib>[] = [];
-  const loop: SlowLoopLike = {
+  const loop = stubSlowLoop({
     observe(frame, version, traces, background) {
       if (version === 99) return false;
       observed.push({
@@ -645,31 +676,19 @@ function runner(publishAt: Set<number>) {
       libs.push(l);
       return l;
     },
-    setNoise: vi.fn(),
     cellCount: 3,
     reservoirBytes: 1024,
     framesPerTile: 40,
     reservoirWarning: 'capped',
     stats: () => Float64Array.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11),
     cellStatus: () => Float64Array.of(1, 1, 3, 2, 0, 0),
-    free: vi.fn(),
-  };
+  });
   const create = vi.fn<SlowRunnerDeps['create']>(() => loop);
   const r = new SlowRunner({ create, toFast, toMain, now: () => 0 });
   return { r, toFast, toMain, observed, libs, loop, create };
 }
 
-const INIT: Extract<FastToSlow, { type: 'init' }> = {
-  type: 'init',
-  session: 2,
-  width: 2,
-  height: 1,
-  fov: Uint8Array.of(1, 1),
-  noise: Float32Array.of(1, 1),
-  cellDiameterPx: 10,
-  flattenSigmaPx: 0,
-  budget: 123,
-};
+const INIT: Extract<FastToSlow, { type: 'init' }> = { ...BASE_INIT, session: 2 };
 
 describe('SlowRunner (slow worker side of the hand-off)', () => {
   it('observes each frame with its own traces, steps, and returns the buffer', () => {
@@ -832,6 +851,21 @@ describe('cell overlay geometry', () => {
     expect(px(0)).toEqual([0, 0, 0, 0]);
   });
 
+  it('draws the selected cell with a 2 px white outline: its contour and the ring outside it', () => {
+    const g = buildGeometry(view);
+    const rgba = renderOverlay(g, { selected: 10, color: () => [1, 2, 3], fill: () => 0 });
+    const alpha = (p: number) => rgba[p * 4 + 3];
+    const white = (p: number) =>
+      Array.from(rgba.slice(p * 4, p * 4 + 4)).join() === '255,255,255,255';
+    // Cell 10 is the 3x3 block at x 0..2, y 1..3 minus its dim corner (pixel 20) on a 6x5 grid.
+    for (const p of g.shapes[0].contour) expect(white(p)).toBe(true);
+    // One pixel outside the block on each side: above (1), right (9), below (24).
+    for (const p of [1, 9, 24]) expect(white(p)).toBe(true);
+    // The interior stays a faint white wash, and two pixels out nothing is drawn.
+    expect(alpha(13)).toBe(Math.round(255 * 0.3));
+    expect(alpha(10)).toBe(0);
+  });
+
   it('keeps every support pixel with its value over the peak', () => {
     const g = buildGeometry(view);
     expect(Array.from(g.shapes[0].support)).toEqual([6, 7, 8, 12, 13, 14, 18, 19, 20]);
@@ -910,11 +944,7 @@ describe('fast and slow loop over the real WASM bindings', () => {
       [40, 44],
       [44, 18],
     ];
-    let seed = 3;
-    const rand = () => {
-      seed = (seed * 1103515245 + 12345) % 2147483648;
-      return seed / 2147483648;
-    };
+    const rand = lcgClassic(3);
     const gauss = () => {
       let s = 0;
       for (let k = 0; k < 12; k++) s += rand();
@@ -948,8 +978,7 @@ describe('fast and slow loop over the real WASM bindings', () => {
         height: H,
         batchSize: 8,
         session: 1,
-        cellDiameterPx: 6,
-        flattenSigmaPx: 0,
+        params: resolvedParams(engineLayer(6)),
         startFrame: 8,
         // Plenty of budget per frame for a 64 x 64 movie.
         budget: 1e8,
@@ -964,9 +993,9 @@ describe('fast and slow loop over the real WASM bindings', () => {
       },
       {
         libraryFromBytes: (b) => TraceLibrary.fromBytes(b),
-        newEngine: (l) => new TraceEngine(l as TraceLibrary, 0, 0),
+        newEngine: (l, p) => new TraceEngine(l as TraceLibrary, paramsHandle(p)),
         newQc: (q) => {
-          const m = new QcMonitor(q.width, q.height, q.fov, q.noise, q.fps, 0);
+          const m = new QcMonitor(q.width, q.height, q.fov, q.noise, paramsHandle(q.params));
           return {
             processFrames: (e, f, n) => m.processFrames(e as TraceEngine, f, n),
             setNoise: (n) => m.setNoise(n),
@@ -982,15 +1011,7 @@ describe('fast and slow loop over the real WASM bindings', () => {
       },
     );
     const slow = new SlowRunner({
-      create: (i) =>
-        new SlowLoop(
-          i.width,
-          i.height,
-          i.fov,
-          i.noise,
-          i.cellDiameterPx,
-          i.flattenSigmaPx,
-        ) as unknown as SlowLoopLike,
+      create: (i) => new SlowLoop(i.width, i.height, i.fov, i.noise, paramsHandle(i.params)),
       toFast: { postMessage: (msg) => toFast.push({ msg }) },
       toMain,
     });

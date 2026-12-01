@@ -11,7 +11,8 @@
  * Everything here is pure (clocks are passed in), so it is unit-tested.
  */
 
-import { GOVERNOR_LIMIT_TEXT, type GovernorStatus } from './settle.ts';
+import { GOVERNOR_LIMIT_TEXT, type GovernorStatus } from './settle-governor.ts';
+import type { SideShares } from './side-busy.ts';
 
 /** What the slow worker spends its time on (`SlowRunner`); whatever is left of the wall time is idle. */
 export const SLOW_DUTIES = [
@@ -26,7 +27,7 @@ export const SLOW_DUTIES = [
 ] as const;
 export type SlowDuty = (typeof SLOW_DUTIES)[number];
 
-/** The kinds of look-back request (`SlowRunner`): need-driven, settle during Discover, the end settle. */
+/** The kinds of look-back request (`SlowRunner`): need-driven, settle during Discover, the Final settle. */
 export const LOOKBACK_KINDS = ['need', 'csettle', 'end'] as const;
 export type LookbackKind = (typeof LOOKBACK_KINDS)[number];
 
@@ -38,21 +39,34 @@ export type LookbackKind = (typeof LOOKBACK_KINDS)[number];
  */
 export class DutyClock<K extends string> {
   private readonly totals: Record<string, number> = {};
+  private readonly taggedTotals: Record<string, number> = {};
   private stack: K[] = [];
   private mark: number;
 
+  /**
+   * `tagged`: read at each charge; while it is true, the time charged is also summed apart
+   * (`snapshotTagged`). A charge covers the time since the previous one, so a span that
+   * straddles a change of `tagged` goes wholly to the side it ends on.
+   */
   constructor(
     private readonly duties: readonly K[],
     private readonly now: () => number,
+    private readonly tagged?: () => boolean,
   ) {
-    for (const d of duties) this.totals[d] = 0;
+    for (const d of duties) {
+      this.totals[d] = 0;
+      this.taggedTotals[d] = 0;
+    }
     this.mark = now();
   }
 
   private charge(): void {
     const t = this.now();
     const top = this.stack[this.stack.length - 1];
-    if (top !== undefined) this.totals[top] += t - this.mark;
+    if (top !== undefined) {
+      this.totals[top] += t - this.mark;
+      if (this.tagged?.()) this.taggedTotals[top] += t - this.mark;
+    }
     this.mark = t;
   }
 
@@ -83,9 +97,18 @@ export class DutyClock<K extends string> {
     return { ...this.totals } as Record<K, number>;
   }
 
+  /** The part of `snapshot()` charged while `tagged` was true, by duty. */
+  snapshotTagged(): Record<K, number> {
+    this.charge();
+    return { ...this.taggedTotals } as Record<K, number>;
+  }
+
   /** A new run: zero everything, no open span. */
   reset(): void {
-    for (const d of this.duties) this.totals[d] = 0;
+    for (const d of this.duties) {
+      this.totals[d] = 0;
+      this.taggedTotals[d] = 0;
+    }
     this.stack = [];
     this.mark = this.now();
   }
@@ -178,7 +201,7 @@ export interface LookbackTiming {
   /** The rest of the worker's `serve` call: its total, less the waits and the three above. */
   otherMs: number;
   waitMs: number;
-  /** The end settle: the wait for the main thread's `final` (inputs final) before reading, ms. Not busy; not in `waitMs`. */
+  /** The Final settle: the wait for the main thread's `final` (inputs final) before reading, ms. Not busy; not in `waitMs`. */
   finalWaitMs?: number;
 }
 
@@ -212,16 +235,25 @@ export interface WorkStatus {
   batchWait: BatchWait;
   /** Visit workers: the sum of the `ms` of each one's visits, per worker. */
   visitBusyMs: number[];
+  /** The part of `visitBusyMs` spent on visits handed out in the Final settle, per worker; absent from older builds. */
+  settleVisitBusyMs?: number[];
+  /** The part of `busyMs` charged while the Final settle ran, by duty; absent from older builds. */
+  settleBusyMs?: Record<SlowDuty, number>;
   /** Look-back answers by kind, as the look-back worker timed them (all zero without look-back). */
   lookback: Record<LookbackKind, LookbackWork>;
   /** Look-back answers that arrived for a request no longer waited for (their worker time still counts as busy). */
   discarded: LookbackWork;
   /**
-   * Per look-back worker (0: need-driven and the end settle; 1..S: the
+   * Per look-back worker (0: need-driven and the Final settle; 1..S: the
    * settle pool): busy ms of its answers, discarded ones included. Absent
    * from older builds.
    */
   lookbackWorkerBusyMs?: number[];
+  /**
+   * The part of `lookbackWorkerBusyMs` spent on Final-settle (`end`) answers, per look-back
+   * worker (the settle pool serves the Final settle on factors too). Absent from older builds.
+   */
+  lookbackWorkerEndBusyMs?: number[];
   /** Settle pool workers still serving (a failed one is left out); absent from older builds. */
   settleWorkers?: number;
   /** Live frames the slow loop has observed since the run began (the speed floor's per-frame divisor); absent from older builds. */
@@ -258,14 +290,21 @@ export interface WorkRates {
   slow: Record<SlowDuty, number> & { idle: number };
   /** Each visit worker's busy share. */
   visit: number[];
+  /**
+   * The Final settle's part of the shares above: the slow worker's by duty (part of `slow`),
+   * and each visit worker's on the visits handed out in the Final settle (part of `visit[i]`).
+   */
+  settle: { slow: Record<SlowDuty, number>; visit: number[] };
   lookback: {
     /**
      * Busy share of the look-back workers (their `serve` time less waits for
      * Discover's rows), all kinds, summed over the workers (up to their count).
      */
     busy: number;
-    /** Per look-back worker (0: need-driven and the end settle; 1..S: the settle pool), its busy share. */
+    /** Per look-back worker (0: need-driven and the Final settle; 1..S: the settle pool), its busy share. */
     workers: number[];
+    /** Per look-back worker, the part of `workers[i]` on Final-settle (`end`) answers. */
+    workersEnd: number[];
     /**
      * Look-back workers able to be busy now (need-driven one plus the live
      * settle pool; a failed pool worker no longer counts). Set by `WorkRater`.
@@ -289,6 +328,12 @@ export interface WorkRates {
    * meter has a window, and on a run without a pipelined fast loop.
    */
   fast?: { stages: number[] };
+  /**
+   * The compress pool's and the review worker's busy shares over the same window (`SideBusyMeter`).
+   * Set by the caller; absent when neither runs. Not part of `workByKind`: the History and time
+   * strip keep Discover's kinds only, the worker squares add them (`squareWork`).
+   */
+  side?: SideShares;
 }
 
 const lbBusy = (w: LookbackWork) => w.readMs + w.preprocessMs + w.solveMs + w.otherMs;
@@ -309,6 +354,18 @@ export function workRates(prev: WorkStatus, cur: WorkStatus): WorkRates | null {
   }
   slow.idle = Math.max(0, 1 - sum);
   const visit = cur.visitBusyMs.map((v, i) => share(prev.visitBusyMs[i] ?? 0, v));
+  const settleSlow = {} as Record<SlowDuty, number>;
+  for (const d of SLOW_DUTIES)
+    settleSlow[d] = Math.min(
+      slow[d],
+      share(prev.settleBusyMs?.[d] ?? 0, cur.settleBusyMs?.[d] ?? 0),
+    );
+  const settle = {
+    slow: settleSlow,
+    visit: cur.visitBusyMs.map((_, i) =>
+      share(prev.settleVisitBusyMs?.[i] ?? 0, cur.settleVisitBusyMs?.[i] ?? 0),
+    ),
+  };
   const kinds = {} as WorkRates['lookback']['kinds'];
   let busy = 0;
   for (const k of LOOKBACK_KINDS) {
@@ -332,12 +389,16 @@ export function workRates(prev: WorkStatus, cur: WorkStatus): WorkRates | null {
   const workers = (cur.lookbackWorkerBusyMs ?? []).map((v, i) =>
     share(prev.lookbackWorkerBusyMs?.[i] ?? 0, v),
   );
+  const workersEnd = workers.map((_, i) =>
+    share(prev.lookbackWorkerEndBusyMs?.[i] ?? 0, cur.lookbackWorkerEndBusyMs?.[i] ?? 0),
+  );
   const nb = cur.batchWait.batches - prev.batchWait.batches;
   return {
     spanMs: span,
     slow,
     visit,
-    lookback: { busy, workers, kinds },
+    settle,
+    lookback: { busy, workers, workersEnd, kinds },
     batchWait: {
       meanMs: nb > 0 ? (cur.batchWait.sumMs - prev.batchWait.sumMs) / nb : 0,
       lastMs: cur.batchWait.lastMs,
@@ -355,54 +416,65 @@ export class WorkRater {
   private ref: WorkStatus | null = null;
   /** Busy time credited at an answer's arrival that a window could not hold (share > 1), carried on. */
   private carry = new Map<string, number>();
-  /** Settle pool workers still serving at the latest snapshot (undefined: not reported). */
-  private settleWorkers: number | undefined;
 
   constructor(private readonly everyMs = 1000) {}
 
-  /** The rates since the reference snapshot, or null while it is too young (or the run changed). */
-  push(w: WorkStatus): WorkRates | null {
+  /**
+   * The rates since the reference snapshot, or null while it is younger than `minMs` (default:
+   * the rater's period) or the run changed. A shorter `minMs` closes a last, partial interval.
+   */
+  push(w: WorkStatus, minMs = this.everyMs): WorkRates | null {
     const ref = this.ref;
     if (!ref || w.wallMs < ref.wallMs) {
       this.carry.clear();
       this.ref = w;
       return null;
     }
-    if (w.wallMs - ref.wallMs < this.everyMs) return null;
+    if (w.wallMs - ref.wallMs < minMs || w.wallMs === ref.wallMs) return null;
     this.ref = w;
-    this.settleWorkers = w.settleWorkers;
     const r = workRates(ref, w);
-    if (r) this.settle(r);
+    if (r) this.settle(r, this.carry, w.settleWorkers);
+    return r;
+  }
+
+  /**
+   * The rates of the open interval, from the reference snapshot to `w`, without closing it: the
+   * reference, the carry and the next `push` are untouched. Null while the interval is shorter
+   * than `minMs`, or before the first snapshot.
+   */
+  peek(w: WorkStatus, minMs: number): WorkRates | null {
+    const ref = this.ref;
+    if (!ref || !(w.wallMs - ref.wallMs >= minMs) || w.wallMs === ref.wallMs) return null;
+    const r = workRates(ref, w);
+    if (r) this.settle(r, new Map(this.carry), w.settleWorkers);
     return r;
   }
 
   /**
    * A visit's or an answer's ms is credited when it arrives, so one window can read above 100 %:
    * clamp each busy share at what the workers behind it can hold (1 per worker) and carry the
-   * excess into the next window. With a settle pool the settle's share is held by S workers,
-   * the total by S + 1.
+   * excess into the next window. With a settle pool the Background settle's share is held by S
+   * workers, the Final settle's and the total by S + 1.
    */
-  private settle(r: WorkRates): void {
+  private settle(r: WorkRates, carry: Map<string, number>, live: number | undefined): void {
     const fit = (key: string, v: number, cap = 1): number => {
-      const total = v + (this.carry.get(key) ?? 0);
+      const total = v + (carry.get(key) ?? 0);
       const shown = Math.min(cap, total);
-      this.carry.set(key, total - shown);
+      carry.set(key, total - shown);
       return shown;
     };
     // Failed pool workers hold nothing: count the live ones when the worker reports them.
-    const live = this.settleWorkers;
     const pool = live !== undefined ? live : Math.max(0, r.lookback.workers.length - 1);
     const n = 1 + pool;
     r.lookback.capacity = n;
     r.visit = r.visit.map((v, i) => fit(`v${i}`, v));
+    r.settle.visit = r.settle.visit.map((v, i) => fit(`vs${i}`, v));
+    const cap: Record<LookbackKind, number> = { need: 1, csettle: Math.max(1, pool), end: n };
     for (const k of LOOKBACK_KINDS)
-      r.lookback.kinds[k].busy = fit(
-        k,
-        r.lookback.kinds[k].busy,
-        k === 'csettle' ? Math.max(1, pool) : 1,
-      );
+      r.lookback.kinds[k].busy = fit(k, r.lookback.kinds[k].busy, cap[k]);
     r.lookback.busy = fit('lb', r.lookback.busy, n);
     r.lookback.workers = r.lookback.workers.map((v, i) => fit(`lb${i}`, v));
+    r.lookback.workersEnd = r.lookback.workersEnd.map((v, i) => fit(`lbe${i}`, v));
   }
 
   reset(): void {
@@ -449,6 +521,22 @@ export class MaxFpsEstimator {
 /** The fast loop's stage names, in the order of `stageBusyMs` (the pipelined run's stages A, B, C). */
 export const FAST_STAGE_NAMES = ['read and prepare', 'motion', 'traces'] as const;
 
+/** Shares of `busy` (+ `carry`) ms over `span` ms, at most 1 each, and what exceeds 1 (the next carry). */
+function stageShares(
+  busy: readonly number[],
+  carry: readonly number[],
+  span: number,
+): { shares: number[]; carry: number[] } {
+  const next: number[] = [];
+  const shares = busy.map((v, i) => {
+    const total = v + (carry[i] ?? 0);
+    const share = Math.min(1, total / span);
+    next[i] = total - share * span;
+    return share;
+  });
+  return { shares, carry: next };
+}
+
 /**
  * Per-stage busy shares of the fast loop. Each batch reports every stage's busy ms
  * (`stageBusyMs`), credited when the batch arrives, so one window can read above 100 %: like
@@ -487,12 +575,16 @@ export class StageBusyMeter {
       this.carry = busy.map((v, i) => v + (this.carry[i] ?? 0));
       return null;
     }
-    return busy.map((v, i) => {
-      const total = v + (this.carry[i] ?? 0);
-      const share = Math.min(1, total / span);
-      this.carry[i] = total - share * span;
-      return share;
-    });
+    const { shares, carry } = stageShares(busy, this.carry, span);
+    this.carry = carry;
+    return shares;
+  }
+
+  /** The busy share of each stage in the open window up to `nowMs`, without closing it (see `take`). */
+  peek(nowMs: number): number[] | null {
+    const span = this.t0 === null ? 0 : nowMs - this.t0;
+    if (!(span > 0)) return null;
+    return stageShares(this.busy, this.carry, span).shares;
   }
 
   reset(): void {
@@ -507,32 +599,78 @@ export const WORK_KINDS = ['live', 'discovery', 'lookback', 'bgSettle', 'finalSe
 export type WorkKind = (typeof WORK_KINDS)[number];
 
 /**
+ * Work of the workers outside Discover's accounting, shown in the worker squares only:
+ * compressing frames into factors (the compress pool) and the history review.
+ */
+export const SIDE_KINDS = ['compress', 'review'] as const;
+export type SideKind = (typeof SIDE_KINDS)[number];
+/** Every kind a worker square shows, in fill order (bottom up). */
+export const SQUARE_KINDS = [...WORK_KINDS, ...SIDE_KINDS] as const;
+export type SquareKind = (typeof SQUARE_KINDS)[number];
+
+/**
  * The kinds' names as the display uses them (the keys stay: they are history and export keys).
  * Discover is Read frames + Find cells + Look-back + Background settle; Final settle follows it.
  */
-export const WORK_KIND_LABELS: Record<WorkKind | 'spare', string> = {
+export const WORK_KIND_LABELS: Record<SquareKind | 'spare', string> = {
   live: 'Read frames',
   discovery: 'Find cells',
   lookback: 'Look-back',
   bgSettle: 'Background settle',
   finalSettle: 'Final settle',
+  compress: 'Compress',
+  review: 'Review',
   spare: 'Idle',
 };
 
+/**
+ * Colours of the kinds: the one source for the Work display, the time strip and the History
+ * series. Each is a CSS variable reference, so it follows the theme: HTML and SVG use it as a
+ * style value, canvas resolves it (`resolveCssColor` from `@calab/ui`). Each kind takes its
+ * stage's hue: Read frames a light step of Discover blue (`--work-read`), Find cells the
+ * Discover hue, Look-back a teal (`--work-lookback`), both settles the Final settle hue.
+ * Background settle shares the settle hue and is told apart by its hatch (HTML, SVG) or dash
+ * (History line), never by colour alone. The light and dark steps (`styles/global.css`) pass
+ * the palette validator's colour-vision checks on their surfaces, all pairs; the exceptions it
+ * reports are noted there. Compress and Review (`--work-compress`, `--work-review`) are not a
+ * stage's work; their squares sit in groups of their own.
+ */
+export const KIND_COLOR: Record<SquareKind, string> = {
+  live: 'var(--work-read)',
+  discovery: 'var(--stage-discover)',
+  lookback: 'var(--work-lookback)',
+  bgSettle: 'var(--stage-settle)',
+  finalSettle: 'var(--stage-settle)',
+  compress: 'var(--work-compress)',
+  review: 'var(--work-review)',
+};
+
+/** Colour of idle worker time (the "Idle" kind of the work bar and squares). */
+export const IDLE_COLOR = 'var(--work-idle)';
+
+/** Ground of Background settle's hatch: the settle tint, under stripes of the settle hue. */
+export const BG_SETTLE_GROUND = 'var(--stage-settle-tint)';
+
 /** Which worker a row is. */
-export type WorkerGroup = 'fast' | 'slow' | 'visit' | 'lookback';
+export type WorkerGroup = 'fast' | 'slow' | 'visit' | 'lookback' | 'compress' | 'review';
 
 export interface WorkerKindShares {
   name: string;
   group: WorkerGroup;
-  /** Share of this worker's wall time by kind; the sum is at most 1 (the rest is spare). */
-  shares: Record<WorkKind, number>;
+  /**
+   * Share of this worker's wall time by kind; the sum is at most 1 (the rest is spare). The side
+   * kinds are present only on the compress and review rows (`squareWork`).
+   */
+  shares: Record<WorkKind, number> & Partial<Record<SideKind, number>>;
 }
 
 export interface WorkByKind {
   workers: WorkerKindShares[];
-  /** Worker-seconds per second by kind, and what no duty claims; `spare` plus the kinds is `count`. */
-  totals: Record<WorkKind | 'spare', number>;
+  /**
+   * Worker-seconds per second by kind, and what no duty claims; `spare` plus the kinds is `count`.
+   * The side kinds are present only in `squareWork`'s totals.
+   */
+  totals: Record<WorkKind | 'spare', number> & Partial<Record<SideKind, number>>;
   /** The workers counted (rows). */
   count: number;
 }
@@ -561,13 +699,16 @@ function fitShares(shares: Record<WorkKind, number>): Record<WorkKind, number> {
  *
  * - fast loop stages: Live;
  * - slow worker duties `live`, `visit`, `housekeep`, `publish`, `setup`, and every visit worker:
- *   Discovery (the slow worker's `live` duty is Discovery, not Live);
+ *   Discovery (the slow worker's `live` duty is Discovery, not Live), except what they do while
+ *   the Final settle runs (its visits, library builds, publishing), which is Final settle: the
+ *   cell set is frozen then;
  * - `need` answers: Look-back; `csettle`: Background settle; `end`: Final settle (on the slow
  *   worker and on the look-back workers);
  * - wall time no duty claims: Spare.
  *
  * Look-back worker 0 serves need and end answers (and Background settle too when there is no
- * pool); pool workers 1..S serve Background settle only.
+ * pool); pool workers 1..S serve Background settle and, on factors, the Final settle: each pool
+ * worker's own `end` share is Final settle, the rest of its share Background settle.
  */
 export function workByKind(r: WorkRates): WorkByKind {
   const workers: WorkerKindShares[] = [];
@@ -579,46 +720,59 @@ export function workByKind(r: WorkRates): WorkByKind {
     }),
   );
   const s = r.slow;
+  const ss = r.settle.slow;
+  // The Discovery duties' Final-settle part (`end` is Final settle whenever it runs).
+  const inSettle = ss.live + ss.visit + ss.housekeep + ss.publish + ss.setup;
   workers.push({
     name: 'Slow worker',
     group: 'slow',
     shares: fitShares({
       ...noShares(),
-      discovery: s.live + s.visit + s.housekeep + s.publish + s.setup,
+      discovery: s.live + s.visit + s.housekeep + s.publish + s.setup - inSettle,
       lookback: s.need,
       bgSettle: s.csettle,
-      finalSettle: s.end,
+      finalSettle: s.end + inSettle,
     }),
   });
-  r.visit.forEach((v, i) =>
+  r.visit.forEach((v, i) => {
+    const settle = Math.min(v, r.settle.visit[i] ?? 0);
     workers.push({
       name: `Visit worker ${i + 1}`,
       group: 'visit',
-      shares: fitShares({ ...noShares(), discovery: v }),
-    }),
-  );
+      shares: fitShares({ ...noShares(), discovery: v - settle, finalSettle: settle }),
+    });
+  });
   const lb = r.lookback;
   const k = lb.kinds;
   const rows = Math.max(lb.workers.length, lb.capacity ?? 0);
   const anyBusy = k.need.busy + k.csettle.busy + k.end.busy > 0;
   const n = rows === 0 && anyBusy ? 1 : rows;
+  // A pool worker's share by kind: its own `end` share is Final settle, the rest Background settle.
+  const poolEnd = (i: number) => Math.min(lb.workers[i] ?? 0, lb.workersEnd[i] ?? 0);
+  const poolBg = (i: number) => (lb.workers[i] ?? 0) - poolEnd(i);
+  let poolEndSum = 0;
+  let poolBgSum = 0;
+  for (let i = 1; i < lb.workers.length; i++) {
+    poolEndSum += poolEnd(i);
+    poolBgSum += poolBg(i);
+  }
   for (let i = 0; i < n; i++) {
     const own = lb.workers[i];
     const shares = noShares();
     if (i === 0) {
       shares.lookback = k.need.busy;
-      shares.finalSettle = k.end.busy;
-      // Background settle on worker 0 is what the pool workers did not do (the whole of it
-      // with no pool, and the time after a pool worker failed).
-      const pool = lb.workers.slice(1).reduce((a, b) => a + b, 0);
-      shares.bgSettle = Math.max(0, k.csettle.busy - pool);
+      // Worker 0's settle shares are what the pool workers did not do (the whole of them with no
+      // pool, and the time after a pool worker failed).
+      shares.finalSettle = Math.max(0, k.end.busy - poolEndSum);
+      shares.bgSettle = Math.max(0, k.csettle.busy - poolBgSum);
       // Never claim more than the worker itself reported busy.
       if (own !== undefined) {
         const sum = shares.lookback + shares.finalSettle + shares.bgSettle;
         if (sum > own && sum > 0) for (const kind of WORK_KINDS) shares[kind] *= own / sum;
       }
     } else {
-      shares.bgSettle = own ?? 0;
+      shares.finalSettle = poolEnd(i);
+      shares.bgSettle = poolBg(i);
     }
     workers.push({
       name: n === 1 ? 'Look-back worker' : i === 0 ? 'Look-back worker 0' : `Settle worker ${i}`,
@@ -637,6 +791,46 @@ export function workByKind(r: WorkRates): WorkByKind {
   }
   return { workers, totals, count: workers.length };
 }
+
+/** The compress pool's workers by position: the compress worker, then its helpers. */
+export function compressWorkerName(i: number): string {
+  return i === 0 ? 'Compress worker' : `Compress helper ${i}`;
+}
+
+/**
+ * What the worker squares show: `workByKind`'s rows, then one row per compress-pool worker
+ * (kind Compress) and the review worker (kind Review) from `r.side`; the totals and count
+ * include them. Without `r.side` it is `workByKind(r)`.
+ */
+export function squareWork(r: WorkRates): WorkByKind {
+  const by = workByKind(r);
+  const side = r.side;
+  if (!side) return by;
+  const rows: WorkerKindShares[] = [
+    ...side.compress.map((v, i): WorkerKindShares => ({
+      name: compressWorkerName(i),
+      group: 'compress',
+      shares: { ...noShares(), compress: clamp01(v) },
+    })),
+    ...side.review.map((v): WorkerKindShares => ({
+      name: 'Review worker',
+      group: 'review',
+      shares: { ...noShares(), review: clamp01(v) },
+    })),
+  ];
+  if (rows.length === 0) return by;
+  const totals = { ...by.totals, compress: 0, review: 0 };
+  for (const w of rows) {
+    const used = (w.shares.compress ?? 0) + (w.shares.review ?? 0);
+    totals.compress += w.shares.compress ?? 0;
+    totals.review += w.shares.review ?? 0;
+    totals.spare += 1 - used;
+  }
+  const workers = [...by.workers, ...rows];
+  return { workers, totals, count: workers.length };
+}
+
+const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 
 /**
  * Cells born per 1,000 frames of stream over the last `windowFrames` frames, from the slow
@@ -696,12 +890,12 @@ export function workText(r: WorkRates | null, maxFps: number, gov?: GovernorStat
   return lines.join('\n') + g;
 }
 
-/** The settle governor's line of the readout: its rate, its limits, and what limits it now. */
+/** The settle governor's line of the readout: its dose as a rate, its limits, and what limits it now. */
 export function governorText(s: GovernorStatus): string {
   const fps = s.achieved === null ? '?' : s.achieved.toFixed(1);
   const target = s.target > 0 ? `${s.target}` : 'Max';
   return (
     `governor ${s.rate.toFixed(0)} frames/s · limit: ${GOVERNOR_LIMIT_TEXT[s.limit]}${s.paused ? ' (paused)' : ''}\n` +
-    `        cap ${s.capFps.toFixed(0)} (${s.cap} x ${fps} of ${target} fps), delivered ${s.deliveredFps.toFixed(0)}/s, settle workers busy ${pct(s.busy)}, owed ${s.credit.toFixed(0)}, halvings ${s.halvings} (${s.slowHalvings} wait or drop)`
+    `        cap ${s.capFps.toFixed(0)} (${s.cap} x ${fps} of ${target} fps), delivered ${s.deliveredFps.toFixed(0)}/s, settle workers busy ${pct(s.busy)}, owed ${s.credit.toFixed(0)}, backlog ${s.backlog.toFixed(0)}`
   );
 }

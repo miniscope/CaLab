@@ -5,7 +5,7 @@
  * status. Pure, unit-tested.
  *
  * The metrics come from `QcMonitor` (crates/cala/src/qc), validated against
- * ground truth in PR #284. Only some of them are judgements:
+ * ground truth. Only some of them are judgements:
  *   - pass/fail (`pass`, `flags`): enough history, peak SNR >= 5, and not the
  *     weaker member of a pair of overlapping cells whose traces correlate
  *     above 0.8 (a likely split or duplicate);
@@ -18,6 +18,7 @@
  *   - shape metrics (rise/decay, skew, slow share, zero share, event rate,
  *     footprint size and stability) are descriptive only, never a failure.
  */
+import { schemaDefaults } from '../params/schema.ts';
 
 /** `FLAG_*` bits of `CellQc.flags` (crates/cala/src/qc/mod.rs). */
 export const FLAG_LOW_SNR = 1;
@@ -27,18 +28,21 @@ export const FLAG_UNMEASURED = 8;
 /** Trace follows the frame's rigid shift (motion_r2 above MOTION_R2_FLAG). Display only, not in `pass`. */
 export const FLAG_FOLLOWS_MOTION = 16;
 
+/** The default pass rule (`qc.pass` of the params schema; the engine applies the run's own). */
+const PASS_RULE = schemaDefaults().qc.pass;
+
 /** `motion_r2` above which a cell is flagged "follows motion" (sensor-gain shimmer or motion artifact). */
-export const MOTION_R2_FLAG = 0.2;
+export const MOTION_R2_FLAG: number = PASS_RULE.motion_r2_flag;
 
 /** True when the cell's trace follows motion (from the value, so old wire formats without the flag bit work too). */
 export function followsMotion(r: Pick<CellQcRow, 'motionR2' | 'flags'>): boolean {
   return (r.flags & FLAG_FOLLOWS_MOTION) !== 0 || r.motionR2 > MOTION_R2_FLAG;
 }
 
-/** Peak SNR below which a cell fails (the Rust `PassRule.min_snr`). */
-export const MIN_SNR = 5;
-/** Trace r above which two overlapping cells are a correlated pair. */
-export const PAIR_R = 0.8;
+/** Peak SNR below which a cell fails (`qc.pass.min_snr`). */
+export const MIN_SNR: number = PASS_RULE.min_snr;
+/** Trace r above which two overlapping cells are a correlated pair (`qc.pass.pair_r`). */
+export const PAIR_R: number = PASS_RULE.pair_r;
 
 /** A QC snapshot as the fast worker sends it (buffers are transferred). */
 export interface QcWire {
@@ -98,6 +102,21 @@ export interface CellQcRow {
   fpRadiusPx: number;
   flags: number;
   pass: boolean;
+  /**
+   * Frames `[start, end)` the peak SNR, event rate, zero fraction and low-SNR
+   * flag were measured on, when not the QC monitor's window: `'live'` is the
+   * current session so far on Discover's traces (`live-qc.ts`, it settles at
+   * Extract), `'session'` the whole session on Extract's traces
+   * (`extract-qc.ts`). Absent: the monitor's last `window_frames` (60 s).
+   */
+  snrSpan?: SnrSpan;
+}
+
+/** See `CellQcRow.snrSpan`. */
+export interface SnrSpan {
+  scope: 'live' | 'session';
+  start: number;
+  end: number;
 }
 
 export interface Neighbour {
@@ -238,6 +257,8 @@ export type VerdictKind = 'pass' | 'fail' | 'pending';
 
 export interface Verdict {
   kind: VerdictKind;
+  /** A fail judged on live/Discover statistics before Extract's QC: shown muted, not as a failure. */
+  provisional: boolean;
   /** Short label, e.g. "passes", "low SNR", "possible duplicate of #12". */
   label: string;
   /** Plain-language reasons (validated judgements first, then cautions). */
@@ -249,10 +270,11 @@ export interface Verdict {
  * Rust) decides pass/fail; a correlated pair where this cell is the stronger
  * member, or low proj_r, are cautions, not failures.
  */
-export function verdict(row: CellQcRow | undefined): Verdict {
+export function verdict(row: CellQcRow | undefined, provisional = false): Verdict {
   if (!row || row.flags & FLAG_UNMEASURED) {
     return {
       kind: 'pending',
+      provisional: false,
       label: 'not measured yet',
       notes: ['QC needs about a minute of trace history for this cell.'],
     };
@@ -287,9 +309,15 @@ export function verdict(row: CellQcRow | undefined): Verdict {
     );
   }
   if (row.pass) {
-    return { kind: 'pass', label: 'passes', notes };
+    return { kind: 'pass', provisional: false, label: 'passes', notes };
   }
-  return { kind: 'fail', label: parts.join(', ') || 'fails', notes };
+  const label = parts.join(', ') || 'fails';
+  return {
+    kind: 'fail',
+    provisional,
+    label: provisional ? `${label} · provisional` : label,
+    notes,
+  };
 }
 
 /** Rank for "flagged first": failing, then caution (correlated pair), then passing, then unmeasured. */
@@ -534,12 +562,9 @@ export interface ConvergenceStatus {
 
 /**
  * Thresholds of the convergence rule. Cell discovery never stops on long
- * recordings (batch tools find nearly twice the cells in 30-120 min as in
- * 10-30 min), so converged means that the cells already found stopped
+ * recordings, so converged means that the cells already found stopped
  * changing and spurious churn died out, not that adds stopped: new-cell adds
  * are shown as their own slowly declining curve and never block it.
- * Validated against minisim ground truth (PR body: the rule says converged
- * once GT precision has plateaued).
  */
 export const CONVERGENCE_RULE = {
   /** Minutes of history the rule looks back over. */

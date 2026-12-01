@@ -35,6 +35,11 @@ All arms are 600 px, 480 s, seeds 5-9, generated with `make_trace_sim.py OUT --d
 
 **Halo.** 0.45 was tuned earlier to look like the real recording; the halo spec is `v2` plus that one field.
 
+**Miniscope V3 sims** (752 × 480 px at 1.0 µm/px, 480 s, seeds 5-9, `make_trace_sim.py OUT --dur 480 --npx 600 --seed S --spec SPEC`; static, no `--motion`):
+
+- `msv3_static`: `ca1_miniscope_v3_optics.spec.json`, the v3 cells and exposure behind a V3 sensor and magnification.
+- `msv3_halo`: `ca1_miniscope_v3_halo.spec.json`, the same plus an exponential scatter wing (`scatter_halo_fraction` 0.9, `scatter_halo_blur_per_um` 0.06, `scatter_halo_profile` "exponential") and a `local_neuropil` step (σ 16 µm, amplitude 0.3, `process_ratio` 3). Calibrated so that the event-triggered raw light around the cells falls about linearly out to 20 px, as on the real V3 recording (Minian's `pipeline-demo`); needs minisim `729438a` or later. Its in-focus peak-SNR proxy is about a quarter of `msv3_static`'s, because the wing takes 90 % of each cell's light from the footprint peak. Calibration and acceptance: `tools/cala-eval/results/2026-11-29-background-lengths.md` ("R4").
+
 **Out-of-focus population.** The oof spec adds a second entry to the `place_neurons` populations: `morphology: "soma"`, radius 7 um, depth 200-280 um, 4000 cells/mm3 (about 310 cells in the 600 px field, next to about 720 in-focus ones). At those depths minisim blurs a soma to a core sigma of 9-20 px, so it renders as a dim, extended, coreless blob, which is the "textured dim blob" the cala slow loop turns into false cells.
 
 - Density: the deep population is 12 % of the in-focus layer's density (33750/mm3). Below the pyramidal layer there are few labelled somata.

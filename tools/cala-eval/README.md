@@ -28,6 +28,16 @@ Design: sections 3.2 to 3.5 of the cala overhaul plan (not in the repo).
   13 Nov 2026). `qc_eval sim ... --rescore RUN` rescores an earlier `--churn-log` run's checkpoint
   footprints both ways (`rescore.tsv`) without running the loops
   (`results/2026-11-13-motion-offset.md`).
+- `presets/qc-eval-legacy.json`: the engine's own configuration as a params file (cluster replay
+  and merge guard off, no look-back, non-rigid motion), the no-flag arm of results notes written
+  before `qc_eval`'s flags were `CalaParams` overrides. With no flags `qc_eval` runs the app's default params (run-control flags keep their own defaults); pass
+  `--params tools/cala-eval/presets/qc-eval-legacy.json` to reproduce an older note's no-flag arm.
+  `--dump-params` prints what a command line resolves to.
+- `qc_eval --motion` registers rigidly, as the app does (the params' `/motion`, non-rigid off), since
+  28 Nov 2026. Before that, `--motion` also turned on non-rigid (patch) refinement, so every motion-arm
+  number in a qc_eval results note up to then (motion, halo, oof, fpn, v3/size motion arms and
+  `real --motion`) is non-rigid. `--motion nonrigid` reproduces those runs byte for byte
+  (`results/2026-11-28-qc-eval-rigid-motion.md`); `--motion rigid` forces rigid over a params file.
 - `gen_sims.py`: generates `<sims>/<arm>_s<seed>` (600 px, 480 s, 9600 frames).
   Existing recordings whose `spec.json` is byte-identical to what the generator
   would write are symlinked (`--reuse <dir>`) instead of regenerated. At most 2
@@ -64,6 +74,17 @@ Design: sections 3.2 to 3.5 of the cala overhaul plan (not in the repo).
   50k px and the pass-k / pass-1 ratios (S2.1). Needs numpy.
 - `demix_suite.py`, `demix_metrics.py`, `demix_report.py`, `make_pair_spec.py`: the demixing suite
   (next section). `test_demix.py` tests the metric and report code (numpy and scipy; skipped without).
+- `tile_visits.py RUN...  [--md]`: share of Discover visits, visit time and work on tiles whose core (and 8-tile
+  ring) never hosts a cell, overall and per tenth of the recording, from `qc_eval --tile-visits` runs (diagnostics
+  build; `results/2026-11-28-discover-visits-on-empty-tiles.md`).
+- `factors_default.sh pair|hold`, `factors_default_score.py sims|real`: the Final settle and Extract on Discover's
+  factors (the app's default for a recording) against the file (`?factors=0`), as paired `qc_eval` runs of one seed
+  (`--settle-source factors`, `--extract-factors`); paired differences on sims by `gt.tsv` `snr` third, truth-free
+  proxies on real recordings (`results/2026-11-29-factors-default.md`). Needs numpy and scipy.
+- `settle_step.sh run|hold`, `settle_step_score.py sims|real|cost`: Final settle arms (settle batch × observe mode)
+  on factors from one Discover per recording and seed (`--branch-after drain` children), scored against `b16-full`
+  by the gates of `results/2026-11-30-settle-step.md`. Needs numpy and scipy. Arm `window` (`--settle-engine window`) and
+  `ARMS` in the environment: `results/2026-11-30-settle-window.md`.
 - `test_summarize.py`: `python -m unittest discover tools/cala-eval`.
 
 ## Run
@@ -82,7 +103,7 @@ MS=<minisim venv>/bin/python   # or $MINISIM_PY from sims.env
 $MS tools/cala-eval/gen_sims.py --sims <sims> --arms static,motion --seeds 5-9 --reuse <old sims>
 
 python tools/cala-eval/run_arms.py --bin base=tools/cala-eval/bin/<base> \
-    --bin new=tools/cala-eval/bin/<new> --extra "new=--core-test trim" \
+    --bin new=tools/cala-eval/bin/<new> --extra "new=--joint" \
     --sims <sims> --arms static,motion --seeds 5-9 --out <runs> \
     -- --batch 8 --budget 30000000 --slow-seed 1
 
@@ -350,18 +371,21 @@ capped at 40.
 
 ## Support rule (S2.1)
 
-`qc_eval --support-rule basin-skirt|basin|rings` picks how the statistics path
-measures a footprint's pixel support (`SlowLoopConfig::support_rule`, default
-`basin-skirt` since the S2.1 default flip; `rings` is byte-identical to the
-rule before S2.1 and stays selectable for comparisons, and is the rule
-`--core-test` and `--basin-trim` need). `discover_eval` takes the same flag.
-Runs before the flip that did not pass the flag used `rings`. `basin` keeps the
-pixels where the PSF-smoothed measured light is significant (family-wise
-`--support-alpha`, default 0.05, per footprint; standard error measured from
-the split halves) in the single-peaked basin of the cell's peak; `basin-skirt`
-also gives the footprint a skirt: unfiltered light per 8 px moat block on the
-rest of the statistics disk, solved so that the column (the filter of support
-plus skirt, whose low-pass reaches the moat) matches the measured light there.
+The statistics path measures a footprint's pixel support with one rule,
+`basin-skirt`: the pixels where the PSF-smoothed measured light is significant
+(family-wise `--support-alpha`, default 0.05, per footprint; standard error
+measured from the split halves) in the single-peaked basin of the cell's peak,
+plus a skirt: unfiltered light per 8 px moat block on the rest of the
+statistics disk, solved so that the column (the filter of support plus skirt,
+whose low-pass reaches the moat) matches the measured light there.
+
+The other rules (`rings`, the rule before S2.1, and `basin`, without the
+skirt), the transient-band core test and the basin trim were measured and are
+not in the engine (`results/2026-11-12-support-rule.md`,
+`results/2026-11-12-skirt-stability.md`, `results/2026-11-11-e1-core-test-trim.md`).
+`qc_eval` and `discover_eval` accept `--support-rule basin-skirt` and
+`--core-test off` and refuse any other value and `--basin-trim`. Runs made
+before the S2.1 default flip that did not pass `--support-rule` used `rings`.
 
 ## Refine gate (S2.1c)
 
@@ -418,7 +442,8 @@ start, so the solve can be replayed offline.
   to compare with it.
 - Null comparison (same binary, `--slow-seed 1` vs `2`, seeds 5-9, both arms):
   `results/2026-11-11-e1-null.md`. The primary-metric CIs cover 0.
-- Demo comparison (`--core-test trim` vs off): `results/2026-11-11-e1-core-test-trim.md`.
+- Demo comparison (`--core-test trim` vs off; the test is not in the engine):
+  `results/2026-11-11-e1-core-test-trim.md`.
 - Seed-to-seed spread is larger than the binomial SE: on `motion` the P8 CI
   half-width is about .024 for the null, so one run decides nothing.
 
@@ -486,6 +511,13 @@ Refine pass feeds them); `--settle-observe frozen|stats` are the ablations (rese
 are in the header of `qc_eval.rs` (`--settle-batch`, `--settle-round`, `--settle-check`, the stop rule, `--settle-libs`).
 It writes `settle_checks.tsv` (per checkpoint: footprint change since the last checkpoint against split-half noise)
 and with `--settle-libs` the checkpoint libraries `footprints_settle{k}.bin` / `final_settle{k}.tsv`.
+
+`--settle-visit-rate R` (with `--via-jobs`, instead of `--settle-steps`) is the app's settle schedule: after each
+request the settle makes `floor(R x frames fed)` working tile visits in all (the app's `SETTLE.visitRate` is 0.4),
+each as a job applied at once. Without it the settle pays visits in `work` credit (`--settle-steps` x `--budget` per
+frame), so the number of visits depends on what a visit costs and changes with any change to the `work` counter; the
+flag makes the count independent of it. The settle prints the working visits made and the rate reached (before the
+last round of visits, which is unchanged).
 
 Settle on Discover's own factors, and a settle without look-back:
 

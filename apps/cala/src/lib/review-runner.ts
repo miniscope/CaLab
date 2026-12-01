@@ -12,6 +12,7 @@
  */
 import type { PortLike } from '../workers/slow-types.ts';
 import type { CompressToReview, ReviewStatus, ReviewToMain } from '../workers/review-types.ts';
+import { errMsg } from './errors.ts';
 
 /** What the runner needs of the WASM `HistoryReview`. */
 export interface HistoryReviewLike {
@@ -29,7 +30,8 @@ export interface HistoryReviewLike {
 }
 
 export interface ReviewRunnerDeps {
-  create(width: number, height: number): HistoryReviewLike;
+  /** A review of `width` x `height` frames with the run's resolved params (`ResolvedParams.toJson`). */
+  create(width: number, height: number, params: string): HistoryReviewLike;
   toMain: PortLike<ReviewToMain>;
   /** Bytes of the WASM heap, for the status (default: unknown, 0). */
   heapBytes?: () => number;
@@ -43,9 +45,9 @@ export interface ReviewRunnerDeps {
 /** Grid rows scanned between two looks at the message queue. */
 export const REVIEW_ROWS_PER_STEP = 4;
 /**
- * Factors the review worker holds at most: its WASM heap ends at 4 GB. A
- * 600-frame window of a real 600 x 600 recording is 15-30 MB, so this is
- * 1-2 h at 20 fps; a longer session is reviewed on its most recent windows.
+ * Factors the review worker holds at most: its WASM heap ends at 4 GB. Beyond
+ * the cap the oldest windows are dropped, so a long session is reviewed on its
+ * most recent windows.
  */
 export const MAX_REVIEW_FACTOR_BYTES = 3 * 2 ** 30;
 
@@ -77,6 +79,8 @@ export class ReviewRunner {
   private candidates = 0;
   private windows = 0;
   private seconds = 0;
+  /** Wall time of the finished reviews since the run began, ms (a review yields only between scan steps). */
+  private busyMs = 0;
 
   constructor(private readonly deps: ReviewRunnerDeps) {
     this.yieldNow = deps.yieldNow ?? macrotask;
@@ -89,7 +93,9 @@ export class ReviewRunner {
     if (msg.type === 'init') {
       this.drop();
       this.session = msg.session;
-      this.review = this.deps.create(msg.width, msg.height);
+      this.review = this.deps.create(msg.width, msg.height, msg.params);
+      // The worker is part of the run from its start (an idle square until its first review).
+      this.post(false);
       return;
     }
     if (msg.session !== this.session || !this.review) return;
@@ -161,6 +167,7 @@ export class ReviewRunner {
       }
     } finally {
       if (epoch === this.epoch) {
+        this.busyMs += this.now() - t0;
         review.cancel();
         for (const bytes of this.waiting.splice(0)) this.add(bytes);
         this.post(false);
@@ -178,6 +185,7 @@ export class ReviewRunner {
       seconds: this.seconds,
       factorBytes: this.review?.factorBytes ?? 0,
       heapBytes: this.deps.heapBytes?.() ?? 0,
+      busy: { ms: [this.busyMs], open: [running] },
     };
     this.deps.toMain.postMessage({ type: 'status', session: this.session, status });
   }
@@ -186,7 +194,7 @@ export class ReviewRunner {
     this.deps.toMain.postMessage({
       type: 'error',
       session,
-      message: err instanceof Error ? err.message : String(err),
+      message: errMsg(err),
     });
   }
 
@@ -202,5 +210,6 @@ export class ReviewRunner {
     this.candidates = 0;
     this.windows = 0;
     this.seconds = 0;
+    this.busyMs = 0;
   }
 }

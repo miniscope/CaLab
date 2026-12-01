@@ -36,15 +36,17 @@ export interface CompressFeedOptions {
   tiling?: CompressTiling;
   /** Which frames these are (default Discover's). */
   source?: CompressSource;
-  /** Frames per window. */
-  window?: number;
+  /** Frames per window (the run's `factors.window_frames`). */
+  window: number;
+  /** The run's resolved params (`run-params.ts`), for the compress worker's trace solver. */
+  params: string;
   /** Quantized values are `round(value * quant)`: 1/64 grey level, ±512 grey levels. */
   quant?: number;
   /** Compress workers while the recording runs and after its end (absent: one and one). */
   pool?: PoolWidth;
   /** The cap on window files waiting for compression, bytes (absent: the runner's own). */
   backlogCap?: number;
-  /** Extract on factors on rebuilt frames, as before slice 6 (`?debug&fextract=0`). */
+  /** Extract on rebuilt frames instead of on factors (`?debug&fextract=0`). */
   frameExtract?: boolean;
   /** Compress on the GPU (a recording's default; `CompressInit.gpu`). */
   gpu?: boolean;
@@ -57,9 +59,9 @@ export interface CompressFeedOptions {
 /** Discover stops waiting for a GPU compressor that made no progress for this long, s. */
 export const GPU_STALL_S = 30;
 
+/** Defaults of `CompressFeedOptions` (the window comes from the run's params). */
 export const COMPRESS_DEFAULTS = {
   tile: 64,
-  window: 600,
   quant: 64,
   tiling: 'plain',
   source: 'discover',
@@ -147,6 +149,7 @@ export class CompressFeed implements CompressFeedLike {
       session,
       width,
       height,
+      params,
       tile,
       window,
       quant,
@@ -164,6 +167,7 @@ export class CompressFeed implements CompressFeedLike {
         session,
         width,
         height,
+        params,
         tile,
         window,
         quant,
@@ -308,8 +312,8 @@ export class CompressFeed implements CompressFeedLike {
 
   /**
    * The fast loop is dropped. Before the end of the recording that is a stop
-   * or restart, and the compress worker drops its windows too. After it (pass
-   * 2 replaces the fast loop in the same worker) the windows stay: they are
+   * or restart, and the compress worker drops its windows too. After it (Extract
+   * replaces the fast loop in the same worker) the windows stay: they are
    * the record of the run, and the next run's `init` clears them.
    */
   reset(): void {

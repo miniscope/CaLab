@@ -23,12 +23,16 @@ use std::sync::Arc;
 
 use wasm_bindgen::prelude::*;
 
+use super::seed::{align, place, AlignMethod, ExportFootprints, Placement};
 use super::{
-    EditScope, HeldOutRecord, JointSign, JointUpdate, LookBack, LookbackConfig, LookbackNext,
-    LookbackOutcome, SettleSched, SlowLoop, SlowLoopConfig, VisitJob, VisitResult, VisitRunner,
+    EditScope, HeldOutRecord, LookBack, LookbackNext, LookbackOutcome, SettleSched, SlowLoop,
+    VisitJob, VisitResult, VisitRunner, VisitSchedule, VISIT_HOLD_FLOOR_RATIO,
 };
 use crate::compress::review::footprints_from_wire;
-use crate::preprocess::flatten::{FlattenConfig, GlowFlattener};
+use crate::js_util::{init_panic_hook, js_err};
+use crate::motion::SessionAlignConfig;
+use crate::params::js::ResolvedParams;
+use crate::preprocess::flatten::GlowFlattener;
 use crate::preprocess::fov::FovMask;
 use crate::preprocess::Dims;
 use crate::trace::js::JsTraceLibrary;
@@ -41,21 +45,21 @@ const KEEP_VERSIONS: usize = 6;
 /// (`SlowLoop.settleTake`).
 const SETTLE_BLOCK_BASE: f64 = 1_000_000.0;
 
-fn js_err(func: &str, e: impl std::fmt::Display) -> JsError {
-    JsError::new(&format!("{func}: {e}"))
-}
-
 /// Streaming cell discovery (see the `discover` module docs).
 #[wasm_bindgen(js_name = SlowLoop)]
 pub struct JsSlowLoop {
     inner: SlowLoop,
     /// Version 0 (empty) and the most recent published versions.
     libs: Vec<Arc<Library>>,
+    /// A published version kept in `libs` however many are published after it (`holdLibrary`).
+    held_version: Option<u64>,
     traces: FrameTraces,
     /// Held-out decision per stream frame (`observe` with `stream`).
     held: HeldOutRecord,
-    /// Look-back (concurrent Refine; off unless `enableLookback`).
+    /// Look-back (concurrent Refine; on when the params' `lookback.enabled`).
     lookback: Option<LookBack>,
+    /// The params' Discover visit schedule (`setVisitSchedule` installs it).
+    visit: VisitSchedule,
     lb: LbCounts,
     /// The concurrent settle, frames only (off unless `enableSettle`): its
     /// frame picker, the chunks started, and its counters.
@@ -64,6 +68,9 @@ pub struct JsSlowLoop {
     /// Feature `timing`: ms inside the Rust side of `observe` (all of it,
     /// lookup and trace copy included), summed. Measurement only.
     observe_rust_ms: f64,
+    /// The params' session registration settings (`seedFrom` registers the
+    /// new session onto the seed's reference with them).
+    session_align: SessionAlignConfig,
 }
 
 /// Counters of the concurrent settle's JS surface (`settleStats`).
@@ -82,107 +89,156 @@ struct LbCounts {
     pushed: u64,
     held_out: u64,
     dropped: u64,
-    idle: bool,
     /// The look-back floor (`setLookbackFloor`), for a settle enabled later.
     floor: usize,
 }
 
-/// Slow-loop options the app can set (see `SlowLoop.withConfig`).
-fn slow_config(
-    func: &str,
-    joint_update: &str,
-    joint_sign: &str,
-    merge_guard_min_sep: f32,
-) -> Result<impl Fn(&mut SlowLoopConfig), JsError> {
-    let ju = match joint_update {
-        "off" => JointUpdate::Off,
-        "refine" => JointUpdate::Refine,
-        "all" => JointUpdate::All,
-        o => {
-            return Err(js_err(
-                func,
-                format!("jointUpdate: off|refine|all, not {o:?}"),
-            ))
-        }
-    };
-    let js = match joint_sign {
-        "off" => JointSign::Off,
-        "own" => JointSign::Own,
-        "all" => JointSign::All,
-        o => return Err(js_err(func, format!("jointSign: off|own|all, not {o:?}"))),
-    };
-    if !(merge_guard_min_sep >= 0.0) {
-        return Err(js_err(
-            func,
-            "mergeGuardMinSep must be >= 0 (Infinity = off)",
-        ));
-    }
-    Ok(move |c: &mut SlowLoopConfig| {
-        c.joint_update = ju;
-        c.joint_sign_rule = js;
-        c.merge_guard_min_sep = merge_guard_min_sep;
-    })
+/// The footprints of a past run's export, for `SlowLoop.seedFrom` (see the
+/// Rust `discover::seed` module): the export's arrays, its skirts (format
+/// version 9; absent in older exports) and its `fov_mean`, the reference the
+/// new session is registered onto.
+#[wasm_bindgen(js_name = SeedSource)]
+pub struct JsSeedSource {
+    width: usize,
+    height: usize,
+    ids: Vec<u32>,
+    starts: Vec<u32>,
+    pixels: Vec<u32>,
+    values: Vec<f32>,
+    centers: Vec<f32>,
+    radii: Vec<f32>,
+    skirt_starts: Vec<u32>,
+    skirt_blocks: Vec<u32>,
+    skirt_values: Vec<f32>,
+    skirt_block_px: usize,
+    reference: Vec<f32>,
 }
+
+#[wasm_bindgen(js_class = SeedSource)]
+impl JsSeedSource {
+    /// The export's `fov_shape` (as width, height), `cell_ids`, CSR
+    /// footprints (`footprint_starts`, `_pixels`, `_values`),
+    /// `centroids_yx` and `radii_px`.
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        width: u32,
+        height: u32,
+        ids: Vec<u32>,
+        starts: Vec<u32>,
+        pixels: Vec<u32>,
+        values: Vec<f32>,
+        centers: Vec<f32>,
+        radii: Vec<f32>,
+    ) -> Result<JsSeedSource, JsError> {
+        init_panic_hook();
+        let s = JsSeedSource {
+            width: width as usize,
+            height: height as usize,
+            ids,
+            starts,
+            pixels,
+            values,
+            centers,
+            radii,
+            skirt_starts: Vec::new(),
+            skirt_blocks: Vec::new(),
+            skirt_values: Vec::new(),
+            skirt_block_px: 0,
+            reference: Vec::new(),
+        };
+        s.arrays().validate().map_err(|e| js_err("SeedSource", e))?;
+        Ok(s)
+    }
+
+    /// The export's skirts (`footprint_skirt_starts`, `_blocks`, `_values`,
+    /// `_block_px`).
+    #[wasm_bindgen(js_name = setSkirts)]
+    pub fn set_skirts(
+        &mut self,
+        starts: Vec<u32>,
+        blocks: Vec<u32>,
+        values: Vec<f32>,
+        block_px: u32,
+    ) -> Result<(), JsError> {
+        let old = (
+            std::mem::replace(&mut self.skirt_starts, starts),
+            std::mem::replace(&mut self.skirt_blocks, blocks),
+            std::mem::replace(&mut self.skirt_values, values),
+            std::mem::replace(&mut self.skirt_block_px, block_px as usize),
+        );
+        if let Err(e) = self.arrays().validate() {
+            (
+                self.skirt_starts,
+                self.skirt_blocks,
+                self.skirt_values,
+                self.skirt_block_px,
+            ) = old;
+            return Err(js_err("SeedSource.setSkirts", e));
+        }
+        Ok(())
+    }
+
+    /// The image the new session is registered onto (the export's
+    /// `fov_mean`, `height x width`; NaN where it had no data).
+    #[wasm_bindgen(js_name = setReference)]
+    pub fn set_reference(&mut self, image: Vec<f32>) -> Result<(), JsError> {
+        if image.len() != self.width * self.height {
+            return Err(JsError::new("SeedSource.setReference: image size"));
+        }
+        self.reference = image;
+        Ok(())
+    }
+
+    /// Cells in the source.
+    #[wasm_bindgen(getter, js_name = cellCount)]
+    pub fn cell_count(&self) -> u32 {
+        self.ids.len() as u32
+    }
+}
+
+impl JsSeedSource {
+    fn arrays(&self) -> ExportFootprints<'_> {
+        ExportFootprints {
+            width: self.width,
+            height: self.height,
+            ids: &self.ids,
+            starts: &self.starts,
+            pixels: &self.pixels,
+            values: &self.values,
+            centers: &self.centers,
+            radii: &self.radii,
+            skirt_starts: &self.skirt_starts,
+            skirt_blocks: &self.skirt_blocks,
+            skirt_values: &self.skirt_values,
+            skirt_block_px: self.skirt_block_px,
+        }
+    }
+}
+
+/// Values before the kept ids in `SlowLoop.seedFrom`'s answer.
+const SEED_REPORT_HEAD: usize = 12;
 
 #[wasm_bindgen(js_class = SlowLoop)]
 impl JsSlowLoop {
     /// `fov` and `noise` (per-pixel σ of the preprocessed frames) come from
-    /// the preprocessor; `cell_diameter_px` and `flatten_sigma_px` (0 =
-    /// derived from the diameter) must match its flattening settings.
+    /// the preprocessor, which must have been built from the same `params`
+    /// (the slow loop's flattening copies its). Look-back is on when the
+    /// params turn it on; `observe` then needs the stream index of every
+    /// frame (its held-out decision is recorded).
     #[wasm_bindgen(constructor)]
     pub fn new(
         width: u32,
         height: u32,
         fov: &[u8],
         noise: &[f32],
-        cell_diameter_px: f32,
-        flatten_sigma_px: f32,
+        params: &ResolvedParams,
     ) -> Result<JsSlowLoop, JsError> {
-        let (inner, empty) = build(
-            "SlowLoop",
-            width,
-            height,
-            fov,
-            noise,
-            cell_diameter_px,
-            flatten_sigma_px,
-            |_| {},
-        )?;
-        Ok(JsSlowLoop::wrap(inner, Arc::new(empty)))
-    }
-
-    /// As the constructor, with the slow-loop options look-back runs with:
-    /// `jointUpdate` (`off` = the default, `refine`, `all`: the cluster
-    /// history replay), `jointSign` (`off`, `own`, `all` = the default) and
-    /// `mergeGuardMinSep` (cell diameters; `Infinity` = the default, off).
-    /// Visit workers must be built with the same options
-    /// (`VisitWorker.withConfig`). The validated look-back configuration is
-    /// `all`, `all`, 0.6.
-    #[wasm_bindgen(js_name = withConfig)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn with_config(
-        width: u32,
-        height: u32,
-        fov: &[u8],
-        noise: &[f32],
-        cell_diameter_px: f32,
-        flatten_sigma_px: f32,
-        joint_update: &str,
-        joint_sign: &str,
-        merge_guard_min_sep: f32,
-    ) -> Result<JsSlowLoop, JsError> {
-        let set = slow_config("SlowLoop", joint_update, joint_sign, merge_guard_min_sep)?;
-        let (inner, empty) = build(
-            "SlowLoop",
-            width,
-            height,
-            fov,
-            noise,
-            cell_diameter_px,
-            flatten_sigma_px,
-            set,
-        )?;
-        Ok(JsSlowLoop::wrap(inner, Arc::new(empty)))
+        let (inner, empty) = build("SlowLoop", width, height, fov, noise, params)?;
+        let e = params.engine();
+        let mut out = JsSlowLoop::wrap(inner, Arc::new(empty), e.visit, e.session_align.clone());
+        out.lookback = e.lookback.clone().map(LookBack::new);
+        Ok(out)
     }
 
     /// Hand out the next tile visit for a `VisitWorker` (bytes), or
@@ -208,14 +264,45 @@ impl JsSlowLoop {
     }
 
     /// Cap ordinary Discover visits at `rate` per observed frame (0: off,
-    /// the default; see `discover/visitrate.rs`).
+    /// the default), with no schedule (see `discover/visitrate.rs`).
     #[wasm_bindgen(js_name = setVisitRate)]
     pub fn set_visit_rate(&mut self, rate: f64) {
         self.inner.set_visit_rate(rate);
     }
 
+    /// Run the Discover visit cap from the params' schedule
+    /// (`discover.visit`: fixed or Auto, and its target). Without this call
+    /// there is no schedule.
+    #[wasm_bindgen(js_name = setVisitSchedule)]
+    pub fn set_visit_schedule(&mut self) {
+        self.inner.set_visit_schedule(self.visit);
+    }
+
+    /// The schedule in force (empty: none): `[auto, target, steps,
+    /// fullYield, slowHalfLife, fastHalfLife, warmupVisitsPerTile,
+    /// capRatio, floor, holdFloorRatio]`.
+    #[wasm_bindgen(js_name = visitSchedule)]
+    pub fn visit_schedule(&self) -> Vec<f64> {
+        match self.inner.visit_schedule() {
+            None => Vec::new(),
+            Some(s) => vec![
+                f64::from(u8::from(s.auto)),
+                s.target,
+                f64::from(s.steps),
+                s.full_yield,
+                s.slow_half_life,
+                s.fast_half_life,
+                s.warmup_visits_per_tile,
+                s.cap_ratio,
+                s.floor(),
+                VISIT_HOLD_FLOOR_RATIO,
+            ],
+        }
+    }
+
     /// The visit cap's counters: `[rate, credit, frames, visits,
-    /// cappedFrames, dueTiles]`.
+    /// cappedFrames, dueTiles, earned, target, holdFloor, auto, rung,
+    /// yieldSlow, yieldFast, fedVisits, fedNew, rungChanges]`.
     #[wasm_bindgen(js_name = visitRateStats)]
     pub fn visit_rate_stats(&self) -> Vec<f64> {
         let v = self.inner.visit_rate_stats();
@@ -226,13 +313,17 @@ impl JsSlowLoop {
             v.visits as f64,
             v.capped_frames as f64,
             v.due_tiles as f64,
+            v.earned,
+            v.target,
+            v.hold_floor,
+            f64::from(u8::from(v.auto)),
+            f64::from(v.rung),
+            v.yield_slow,
+            v.yield_fast,
+            v.fed_visits as f64,
+            v.fed_new as f64,
+            v.rung_changes as f64,
         ]
-    }
-
-    /// Visits handed out and not yet applied.
-    #[wasm_bindgen(getter, js_name = jobsInFlight)]
-    pub fn jobs_in_flight(&self) -> u32 {
-        self.inner.jobs_in_flight() as u32
     }
 
     /// Work spent so far (about multiply-adds), visits included.
@@ -264,18 +355,6 @@ impl JsSlowLoop {
         Ok(())
     }
 
-    /// The current edit scope's name (`setEditScope`).
-    #[wasm_bindgen(getter, js_name = editScope)]
-    pub fn edit_scope(&self) -> String {
-        self.inner.edit_scope().name().to_string()
-    }
-
-    /// Whether frames solved with library `version` can still be observed.
-    #[wasm_bindgen(js_name = knowsVersion)]
-    pub fn knows_version(&self, version: f64) -> bool {
-        self.lib(version).is_some()
-    }
-
     /// Feed one preprocessed frame and its traces (library slot order) from
     /// the library with `version`, with the background coefficients the same
     /// solve gave (`TraceEngine.lastBackground`, one frame's worth: the
@@ -296,7 +375,7 @@ impl JsSlowLoop {
             // look-back re-read could fit on a test frame.
             return Err(js_err("observe", "look-back is on: pass the stream index"));
         }
-        let mut lap = super::timing::Lap::start();
+        let mut lap = crate::timing::Lap::start();
         let Some(lib) = self.lib(version) else {
             return Ok(false);
         };
@@ -322,7 +401,7 @@ impl JsSlowLoop {
     pub fn stage_timing(&self) -> Vec<f64> {
         let mut v = self.inner.stage.to_vec();
         v.push(self.observe_rust_ms);
-        v.push(f64::from(u8::from(super::timing::ON)));
+        v.push(f64::from(u8::from(crate::timing::ON)));
         v
     }
 
@@ -334,38 +413,6 @@ impl JsSlowLoop {
     // engine on a published library and hands them back with
     // `observeLookback`. Feed Discover's frames with `observe(.., stream)`
     // so re-read frames keep their held-out decision.
-
-    /// Turn look-back on: `rate` look-back frames per Discover frame, at
-    /// most `maxFrames` frames before its birth per cell (validated: 2,
-    /// 3000). Only before the first observed frame; from then on `observe`
-    /// must be given the stream index (so every re-read frame keeps the
-    /// held-out decision `observe` made, or the hashed one for frames the
-    /// slow loop never saw).
-    #[wasm_bindgen(js_name = enableLookback)]
-    pub fn enable_lookback(&mut self, rate: f64, max_frames: u32) -> Result<(), JsError> {
-        if !(rate > 0.0) || max_frames == 0 {
-            return Err(js_err("enableLookback", "rate and maxFrames must be > 0"));
-        }
-        if self.inner.frames() > 0 {
-            // Earlier frames' held-out decisions were not recorded.
-            return Err(js_err(
-                "enableLookback",
-                "call it before the first observed frame",
-            ));
-        }
-        self.lookback = Some(LookBack::new(LookbackConfig {
-            rate,
-            max_frames: max_frames as usize,
-            ..LookbackConfig::default()
-        }));
-        Ok(())
-    }
-
-    /// Whether look-back is on.
-    #[wasm_bindgen(getter, js_name = lookbackEnabled)]
-    pub fn lookback_enabled(&self) -> bool {
-        self.lookback.is_some()
-    }
 
     /// Discover has seen stream frames `0..seen`, `frames` of them new
     /// since the last call: note births in the newest published library and
@@ -396,21 +443,12 @@ impl JsSlowLoop {
         }
     }
 
-    /// Add look-back budget directly (frames; the drain after the last
-    /// frame).
-    #[wasm_bindgen(js_name = lookbackAddCredit)]
-    pub fn lookback_add_credit(&mut self, frames: f64) {
-        if let Some(lb) = self.lookback.as_mut() {
-            lb.add_credit(frames.max(0.0));
-        }
-    }
-
     /// Take up to `max` look-back frames to supply, flattened as
     /// `[frame, block, n, id_1..id_n, frame, block, n, ...]` (stream frame
     /// index; block sequence number: start a fresh copy of the live
     /// preprocessor state when it changes; the cell ids that take it). The
     /// budget is spent at hand-out. Empty when the budget is spent or no
-    /// cell needs anything (`lookbackIdle`).
+    /// cell needs anything.
     #[wasm_bindgen(js_name = lookbackTake)]
     pub fn lookback_take(&mut self, max: u32) -> Vec<f64> {
         let mut out = Vec::new();
@@ -418,7 +456,6 @@ impl JsSlowLoop {
         let Some(lb) = self.lookback.as_mut() else {
             return out;
         };
-        self.lb.idle = false;
         for _ in 0..max {
             match lb.next(&self.inner, &lib) {
                 LookbackNext::Frame(r) => {
@@ -428,21 +465,10 @@ impl JsSlowLoop {
                     out.extend(r.ids.iter().map(|&i| i as f64));
                     lb.frame_done(LookbackOutcome::Observed);
                 }
-                LookbackNext::NoCredit => break,
-                LookbackNext::Idle => {
-                    self.lb.idle = true;
-                    break;
-                }
+                LookbackNext::NoCredit | LookbackNext::Idle => break,
             }
         }
         out
-    }
-
-    /// Whether the last `lookbackTake` stopped because no cell needs
-    /// anything.
-    #[wasm_bindgen(getter, js_name = lookbackIdle)]
-    pub fn lookback_idle(&self) -> bool {
-        self.lb.idle
     }
 
     /// Feed a look-back frame (`lookbackTake`): the preprocessed stream
@@ -481,41 +507,99 @@ impl JsSlowLoop {
         Ok(fit)
     }
 
-    // ---- concurrent settle, frames only (settling while Discover runs) ---
-    //
-    // qc_eval's `--csettle S --csettle-mode frames` with visit workers
-    // (arm `CS2F`): while Discover runs, a driver re-reads saved frames
-    // spread over everything seen so far (`settleTake`), solves the ones
-    // on the fitting side with a published library and hands them back
-    // (`observeSettle`); they update the footprint statistics and cluster
-    // stores of every cell, and the ordinary visits do all the refining.
-    // No settle visits, no quiet rule, nothing offered to the reservoir.
-    // How many frames are due is the driver's business.
+    /// The Final settle's window engine (`settle.on_factors.engine`
+    /// `window`): one factor window of past frames, `factors` its file
+    /// bytes, solved with published library `version`: `traces` frame-major
+    /// (`frames x cells`) and `background` the ring levels the same way
+    /// (absent without a ring). Each frame keeps the held-out side
+    /// Discover's `observe` gave its stream index (`window start + t`); the
+    /// statistics and cluster stores take the fitting frames, the slow
+    /// loop's clocks do not move (`SlowLoop::observe_window`). Returns the
+    /// fitting frames taken; 0 when the version is no longer held.
+    #[wasm_bindgen(js_name = observeWindow)]
+    pub fn observe_window(
+        &mut self,
+        factors: &[u8],
+        version: f64,
+        traces: &[f32],
+        background: Option<Vec<f32>>,
+    ) -> Result<u32, JsError> {
+        const F: &str = "observeWindow";
+        let Some(lib) = self.lib(version) else {
+            self.lb.dropped += 1;
+            return Ok(0);
+        };
+        let wf = crate::compress::WindowFactors::from_bytes(factors)
+            .ok_or_else(|| js_err(F, "not a factor file"))?;
+        let (n, frames) = (lib.len(), wf.frames);
+        if traces.len() != n * frames {
+            return Err(js_err(
+                F,
+                format!("{} traces for {frames} frames of {n} cells", traces.len()),
+            ));
+        }
+        let nb = lib.background_len();
+        if let Some(bg) = &background {
+            if bg.len() != nb * frames {
+                return Err(js_err(
+                    F,
+                    format!("{} levels for {frames} frames of {nb}", bg.len()),
+                ));
+            }
+        }
+        let mut tr = crate::compress::moments::WindowTraces::new(n, frames);
+        let mut ft = crate::trace::FrameTraces {
+            library_version: lib.version(),
+            ..crate::trace::FrameTraces::default()
+        };
+        let mut held = Vec::with_capacity(frames);
+        for t in 0..frames {
+            ft.traces.clear();
+            ft.traces.extend_from_slice(&traces[t * n..(t + 1) * n]);
+            ft.background.clear();
+            if let Some(bg) = &background {
+                ft.background.extend_from_slice(&bg[t * nb..(t + 1) * nb]);
+            }
+            tr.set(t, &ft).map_err(|e| js_err(F, e))?;
+            held.push(self.held.held_out(wf.start + t as u64, &self.inner));
+        }
+        let step = self
+            .inner
+            .observe_window(&lib, &wf, &tr, &held)
+            .map_err(|e| js_err(F, e))?;
+        self.lb.pushed += step.fitting;
+        self.lb.held_out += step.held_out;
+        Ok(step.fitting as u32)
+    }
 
-    /// Turn the concurrent settle on (frames only): saved frames are
+    // ---- concurrent settle (settling while Discover runs) ---------------
+    //
+    // qc_eval's `--csettle S` with visit workers: while Discover runs, a
+    // driver re-reads saved frames spread over everything seen so far
+    // (`settleTake`), solves the ones on the fitting side with a published
+    // library and hands them back (`observeSettle`); they update the
+    // footprint statistics and cluster stores of every cell, and the
+    // ordinary visits do all the refining. How many frames are due is the
+    // driver's business.
+
+    /// Turn the concurrent settle on: saved frames are
     /// re-read `chunk` in a row, the chunks spread evenly over the history
-    /// (`SettleSched`). Needs look-back (`enableLookback`), whose record
+    /// (`SettleSched`). Needs look-back (on in the params), whose record
     /// holds every stream frame's held-out decision.
     #[wasm_bindgen(js_name = enableSettle)]
     pub fn enable_settle(&mut self, chunk: u32) -> Result<(), JsError> {
         if self.lookback.is_none() {
-            return Err(js_err("enableSettle", "call enableLookback first"));
+            return Err(js_err("enableSettle", "look-back is off in the params"));
         }
         if chunk == 0 {
             return Err(js_err("enableSettle", "chunk must be > 0"));
         }
-        self.inner.enable_settle(0);
+        self.inner.enable_settle();
         // The share is unused here: the driver keeps the dose.
         let mut sched = SettleSched::new(0.0, chunk as usize);
         sched.set_floor(self.lb.floor);
         self.settle = Some(sched);
         Ok(())
-    }
-
-    /// Whether the concurrent settle is on.
-    #[wasm_bindgen(getter, js_name = settleEnabled)]
-    pub fn settle_enabled(&self) -> bool {
-        self.settle.is_some()
     }
 
     /// Take up to `max` saved frames to re-read among stream frames
@@ -577,9 +661,8 @@ impl JsSlowLoop {
             return Ok(false);
         };
         self.fill_traces(&lib, traces, background, "observeSettle")?;
-        // Not offered to the reservoir, so the key is unused.
         self.inner
-            .observe_settle(frame, &lib, &self.traces, 0, false, false)
+            .observe_settle(frame, &lib, &self.traces, false)
             .map_err(|e| js_err("observeSettle", e))?;
         self.cs.fit += 1;
         Ok(true)
@@ -645,6 +728,43 @@ impl JsSlowLoop {
         self.inner.mark_all_due();
     }
 
+    /// Start a sweep: every tile is made due and, until `sweepEnd` or the
+    /// next `sweepStart`, `takeJob` hands each tile out once (a tile that a
+    /// visit's edits make due again waits). See `SlowLoop::begin_sweep`.
+    #[wasm_bindgen(js_name = sweepStart)]
+    pub fn sweep_start(&mut self) {
+        self.inner.begin_sweep();
+    }
+
+    /// End the sweep: `takeJob` hands out any due tile again.
+    #[wasm_bindgen(js_name = sweepEnd)]
+    pub fn sweep_end(&mut self) {
+        self.inner.end_sweep();
+    }
+
+    /// Tiles the sweep has not reached (a visit handed out counts, and so
+    /// does one passed over as idle); 0 without a sweep.
+    #[wasm_bindgen(js_name = sweepLeft)]
+    pub fn sweep_left(&self) -> u32 {
+        self.inner.sweep_left() as u32
+    }
+
+    /// `?debug`: of the visit handed out last, `[tile, zone px, cells, support
+    /// px, longest box side, statistics px, cells with per-pixel moments,
+    /// cluster store bytes, visits out, tiles due and not out, those free of
+    /// every visit out, px of the union box of the zones out]`
+    /// (`SlowLoop::hand_out_diag`); empty with no visit out.
+    #[wasm_bindgen(js_name = handOutDiag)]
+    pub fn hand_out_diag(&self) -> Vec<f64> {
+        self.inner.hand_out_diag()
+    }
+
+    /// `?debug`: every tile's zone now, `[y0, x0, h, w]` per tile.
+    #[wasm_bindgen(js_name = tileZones)]
+    pub fn tile_zones(&self) -> Vec<f64> {
+        self.inner.tile_zones()
+    }
+
     /// `[requested, pushed, heldOut, dropped, births, inNeed, recordBytes]`:
     /// look-back frames handed out, observed, held out, dropped (library
     /// version gone), births noted, cells still in need, held-out record
@@ -687,6 +807,24 @@ impl JsSlowLoop {
             .map(|l| JsTraceLibrary::from_arc(l.clone()))
     }
 
+    /// Keep published library `version` for `observeWindow` however many
+    /// libraries are published after it, until another version is held
+    /// (0: hold none). The window engine of the Final settle holds the
+    /// version a window request out is solved with. Returns false, holding
+    /// none, when the version is no longer kept.
+    #[wasm_bindgen(js_name = holdLibrary)]
+    pub fn hold_library(&mut self, version: f64) -> bool {
+        self.held_version = None;
+        if version == 0.0 {
+            return true;
+        }
+        let Some(lib) = self.lib(version) else {
+            return false;
+        };
+        self.held_version = Some(lib.version());
+        true
+    }
+
     /// Publish any accepted edits now (end of the recording).
     pub fn finalize(&mut self) -> Result<JsTraceLibrary, JsError> {
         let lib = self.inner.finalize().map_err(|e| js_err("finalize", e))?;
@@ -726,8 +864,9 @@ impl JsSlowLoop {
     /// Add the candidates of a history review (`HistoryReview.finish`) as
     /// new cells on probation; one on an existing cell or a recently deleted
     /// spot is skipped. Returns how many were added; they are published
-    /// with the next commit. Call it while no visit is out (`jobsInFlight`
-    /// 0): a visit in flight does not know the new cells.
+    /// with the next commit. Call it while no visit is out (every
+    /// `takeJob` answered by `applyJob`): a visit in flight does not know
+    /// the new cells.
     #[wasm_bindgen(js_name = addReviewed)]
     pub fn add_reviewed(&mut self, candidates: &[f32]) -> Result<u32, JsError> {
         let fps = footprints_from_wire(candidates)
@@ -737,6 +876,120 @@ impl JsSlowLoop {
             .add_reviewed(&fps)
             .map_err(|e| js_err("addReviewed", e))?;
         Ok(added as u32)
+    }
+
+    /// Start from the cells of a past run (`source`): those listed in `keep`
+    /// (empty: every cell), moved into this run's frame and added as they
+    /// are, ids kept (new cells get ids above them). `moving` holds this
+    /// run's first registered frames before the background floor (whole
+    /// frames, the reference's domain; the app sends their mean): their mean is
+    /// registered onto the source's reference (none, or no frames: no
+    /// transform) with the session settings of this run's params. Call it
+    /// before the first `observe`; the cells are published with the next
+    /// commit. Returns `[method (0 shift, 1 rotation, 2 failed, 3 none),
+    /// applied rotation°, dy, dx, fitted rotation°, dy, dx, ncc, chance ncc,
+    /// cells offered, cells kept, cells dropped, kept id...]`.
+    #[wasm_bindgen(js_name = seedFrom)]
+    pub fn seed_from(
+        &mut self,
+        source: &JsSeedSource,
+        keep: &[u32],
+        moving: &[f32],
+    ) -> Result<Vec<f64>, JsError> {
+        let dims = self.inner.dims();
+        let (h, w) = (dims.height, dims.width);
+        let px = h * w;
+        let src = source.arrays();
+        let aligned = if source.reference.is_empty() || moving.is_empty() {
+            None
+        } else {
+            if source.width != w || source.height != h {
+                return Err(JsError::new(
+                    "seedFrom: the source frame differs from this run's",
+                ));
+            }
+            if !moving.len().is_multiple_of(px) {
+                return Err(JsError::new("seedFrom: frame sizes"));
+            }
+            let mean = crate::motion::session::frames_mean(moving, px);
+            Some(
+                align(
+                    &source.reference,
+                    &mean,
+                    h,
+                    w,
+                    self.inner.fov_mask(),
+                    &self.session_align,
+                )
+                .map_err(|e| js_err("seedFrom", e))?,
+            )
+        };
+        let mut at = Placement::identity(dims);
+        if let Some(a) = aligned {
+            at.transform = a.transform;
+        }
+        let keep_set: std::collections::HashSet<u32> = keep.iter().copied().collect();
+        let offered = if keep.is_empty() {
+            src.len()
+        } else {
+            src.ids.iter().filter(|i| keep_set.contains(i)).count()
+        };
+        let placed = place(
+            &src,
+            |id| keep.is_empty() || keep_set.contains(&id),
+            &at,
+            dims,
+            self.inner.fov_mask(),
+            self.inner.moat_block_px(),
+        )
+        .map_err(|e| js_err("seedFrom", e))?;
+        let kept = self
+            .inner
+            .seed_placed(&placed.cells)
+            .map_err(|e| js_err("seedFrom", e))?;
+        let (method, t, f, ncc, chance) = match aligned {
+            Some(a) => (
+                f64::from(a.method.code()),
+                a.transform,
+                a.fitted,
+                a.ncc,
+                a.chance_ncc,
+            ),
+            None => (
+                3.0,
+                crate::motion::SessionTransform::IDENTITY,
+                crate::motion::SessionTransform::IDENTITY,
+                f32::NAN,
+                f32::NAN,
+            ),
+        };
+        debug_assert!(AlignMethod::Failed.code() == 2);
+        let mut out = Vec::with_capacity(SEED_REPORT_HEAD + kept.len());
+        out.push(method);
+        out.extend(
+            [
+                t.rotation_deg,
+                t.dy,
+                t.dx,
+                f.rotation_deg,
+                f.dy,
+                f.dx,
+                ncc,
+                chance,
+            ]
+            .map(f64::from),
+        );
+        out.extend([offered, kept.len(), placed.dropped.len()].map(|v| v as f64));
+        out.extend(kept.iter().map(|&id| id as f64));
+        debug_assert_eq!(out.len(), SEED_REPORT_HEAD + kept.len());
+        Ok(out)
+    }
+
+    /// Publish the cells again at the next commit, edited or not (an Apply
+    /// run, before `finalize`: its library is rebuilt against the newest
+    /// noise map).
+    pub fn touch(&mut self) {
+        self.inner.republish();
     }
 
     /// Counters: visits, proposals, adds, rejects, merges, merge tests,
@@ -792,32 +1045,21 @@ impl JsSlowLoop {
     }
 }
 
-/// The slow loop and the empty version-0 library, from the app's settings.
-#[allow(clippy::too_many_arguments)]
+/// The slow loop and the empty version-0 library, from the params.
 fn build(
     func: &str,
     width: u32,
     height: u32,
     fov: &[u8],
     noise: &[f32],
-    cell_diameter_px: f32,
-    flatten_sigma_px: f32,
-    set: impl Fn(&mut SlowLoopConfig),
+    params: &ResolvedParams,
 ) -> Result<(SlowLoop, Library), JsError> {
-    console_error_panic_hook::set_once();
+    init_panic_hook();
     let dims = Dims::new(width as usize, height as usize).map_err(|e| js_err(func, e))?;
     let mask = FovMask::from_mask(dims, fov).map_err(|e| js_err(func, e))?;
-    let fcfg = FlattenConfig {
-        cell_diameter_px,
-        sigma_px: (flatten_sigma_px > 0.0).then_some(flatten_sigma_px),
-        ..FlattenConfig::default()
-    };
-    let mut flat = GlowFlattener::new(&mask, &fcfg).map_err(|e| js_err(func, e))?;
-    let mut cfg = SlowLoopConfig {
-        cell_diameter_px,
-        ..SlowLoopConfig::default()
-    };
-    set(&mut cfg);
+    let e = params.engine();
+    let cfg = e.slow_loop.clone();
+    let mut flat = GlowFlattener::new(&mask, &e.preprocess.flatten).map_err(|e| js_err(func, e))?;
     let empty = LibraryBuilder::new(dims)
         .fov(fov.to_vec())
         .noise(noise.to_vec())
@@ -840,56 +1082,17 @@ pub struct JsVisitWorker {
 
 #[wasm_bindgen(js_class = VisitWorker)]
 impl JsVisitWorker {
+    /// The arguments of the `SlowLoop` it serves, and the same `params`
+    /// (a job from a loop with another fingerprint is refused).
     #[wasm_bindgen(constructor)]
     pub fn new(
         width: u32,
         height: u32,
         fov: &[u8],
         noise: &[f32],
-        cell_diameter_px: f32,
-        flatten_sigma_px: f32,
+        params: &ResolvedParams,
     ) -> Result<JsVisitWorker, JsError> {
-        let (inner, _) = build(
-            "VisitWorker",
-            width,
-            height,
-            fov,
-            noise,
-            cell_diameter_px,
-            flatten_sigma_px,
-            |_| {},
-        )?;
-        Ok(JsVisitWorker {
-            inner: VisitRunner::new(inner),
-        })
-    }
-
-    /// As the constructor, with the slow loop's options
-    /// (`SlowLoop.withConfig`; they must match).
-    #[wasm_bindgen(js_name = withConfig)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn with_config(
-        width: u32,
-        height: u32,
-        fov: &[u8],
-        noise: &[f32],
-        cell_diameter_px: f32,
-        flatten_sigma_px: f32,
-        joint_update: &str,
-        joint_sign: &str,
-        merge_guard_min_sep: f32,
-    ) -> Result<JsVisitWorker, JsError> {
-        let set = slow_config("VisitWorker", joint_update, joint_sign, merge_guard_min_sep)?;
-        let (inner, _) = build(
-            "VisitWorker",
-            width,
-            height,
-            fov,
-            noise,
-            cell_diameter_px,
-            flatten_sigma_px,
-            set,
-        )?;
+        let (inner, _) = build("VisitWorker", width, height, fov, noise, params)?;
         Ok(JsVisitWorker {
             inner: VisitRunner::new(inner),
         })
@@ -916,23 +1119,31 @@ impl JsVisitWorker {
     pub fn stage_timing(&self) -> Vec<f64> {
         let mut v = self.inner.stage_timing().to_vec();
         v.push(0.0);
-        v.push(f64::from(u8::from(super::timing::ON)));
+        v.push(f64::from(u8::from(crate::timing::ON)));
         v
     }
 }
 
 impl JsSlowLoop {
-    fn wrap(inner: SlowLoop, start: Arc<Library>) -> JsSlowLoop {
+    fn wrap(
+        inner: SlowLoop,
+        start: Arc<Library>,
+        visit: VisitSchedule,
+        session_align: SessionAlignConfig,
+    ) -> JsSlowLoop {
         JsSlowLoop {
             inner,
             libs: vec![start],
+            held_version: None,
             traces: FrameTraces::default(),
             held: HeldOutRecord::default(),
             lookback: None,
+            visit,
             lb: LbCounts::default(),
             settle: None,
             cs: CsCounts::default(),
             observe_rust_ms: 0.0,
+            session_align,
         }
     }
 
@@ -942,10 +1153,22 @@ impl JsSlowLoop {
         self.lookback.is_none() || stream.is_some()
     }
 
-    /// A loop built from parts (tests: another config, a seeded library).
+    /// A loop built from parts (tests: another config, a seeded library),
+    /// with look-back when `lookback` is given.
     #[cfg(test)]
-    pub(crate) fn from_parts(inner: SlowLoop, start: Arc<Library>) -> JsSlowLoop {
-        JsSlowLoop::wrap(inner, start)
+    pub(crate) fn from_parts(
+        inner: SlowLoop,
+        start: Arc<Library>,
+        lookback: Option<super::LookbackConfig>,
+    ) -> JsSlowLoop {
+        let mut out = JsSlowLoop::wrap(
+            inner,
+            start,
+            VisitSchedule::fixed(),
+            SessionAlignConfig::default(),
+        );
+        out.lookback = lookback.map(LookBack::new);
+        out
     }
 
     /// `self.traces` from a JS frame's traces and background.
@@ -991,13 +1214,74 @@ impl JsSlowLoop {
     }
 
     fn keep(&mut self, lib: Arc<Library>) -> JsTraceLibrary {
-        if !self.libs.iter().any(|l| l.version() == lib.version()) {
-            self.libs.push(lib.clone());
-            // Keep version 0 and the newest ones.
-            while self.libs.len() > KEEP_VERSIONS + 1 {
-                self.libs.remove(1);
-            }
-        }
+        keep_version(&mut self.libs, &lib, self.held_version);
         JsTraceLibrary::from_arc(lib)
+    }
+}
+
+/// Add `lib` to `libs` (its first entry is version 0) unless its version is
+/// there, then drop the oldest entries but the first and `held` until at
+/// most `KEEP_VERSIONS` others are left besides `held`.
+fn keep_version(libs: &mut Vec<Arc<Library>>, lib: &Arc<Library>, held: Option<u64>) {
+    if libs.iter().any(|l| l.version() == lib.version()) {
+        return;
+    }
+    libs.push(lib.clone());
+    let held_in = held.is_some_and(|v| libs[1..].iter().any(|l| l.version() == v));
+    while libs.len() > KEEP_VERSIONS + 1 + usize::from(held_in) {
+        let Some(k) = (1..libs.len()).find(|&k| Some(libs[k].version()) != held) else {
+            break;
+        };
+        libs.remove(k);
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+    use crate::trace::IdentityFilter;
+
+    fn lib(v: u64) -> Arc<Library> {
+        let dims = Dims::new(4, 4).unwrap();
+        Arc::new(
+            LibraryBuilder::new(dims)
+                .version(v)
+                .build(&mut IdentityFilter(dims))
+                .unwrap(),
+        )
+    }
+
+    fn versions(libs: &[Arc<Library>]) -> Vec<u64> {
+        libs.iter().map(|l| l.version()).collect()
+    }
+
+    #[test]
+    fn a_held_version_outlives_the_newest_ones() {
+        let mut libs = vec![lib(0)];
+        for v in 1..=3 {
+            keep_version(&mut libs, &lib(v), None);
+        }
+        for v in 4..=20 {
+            keep_version(&mut libs, &lib(v), Some(2));
+        }
+        let mut want = vec![0, 2];
+        want.extend(20 - KEEP_VERSIONS as u64 + 1..=20);
+        assert_eq!(versions(&libs), want);
+        // Released: it goes as the oldest.
+        keep_version(&mut libs, &lib(21), None);
+        let mut want = vec![0];
+        want.extend(21 - KEEP_VERSIONS as u64 + 1..=21);
+        assert_eq!(versions(&libs), want);
+    }
+
+    #[test]
+    fn a_held_version_already_gone_keeps_the_plain_count() {
+        let mut libs = vec![lib(0)];
+        for v in 1..=20 {
+            keep_version(&mut libs, &lib(v), Some(99));
+        }
+        assert_eq!(libs.len(), KEEP_VERSIONS + 1);
+        keep_version(&mut libs, &lib(20), Some(99));
+        assert_eq!(libs.len(), KEEP_VERSIONS + 1);
     }
 }

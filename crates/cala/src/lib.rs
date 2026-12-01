@@ -13,10 +13,13 @@
 //!   refine footprints) that publishes new library versions to the fast loop.
 //! * [`trace`]: the fast loop, per-frame cell traces from a (swappable)
 //!   footprint library, and re-extraction of past frames.
-//! * [`compress`]: windowed low-rank factors of the preprocessed frames
-//!   (prototype), so past frames can be revisited without the raw video.
+//! * [`compress`]: windowed low-rank factors of the preprocessed frames, so
+//!   past frames can be revisited without the raw video.
 //! * [`qc`]: online quality control of traces, footprints and demixing,
 //!   computed alongside the fast loop from the data alone.
+//!
+//! [`params`] defines the run parameters ([`params::CalaParams`]) and their
+//! JSON Schema.
 //!
 //! Errors are typed ([`AviError`]); nothing on a public path panics, because a
 //! panic is a trap that leaves the WASM module unusable in its worker.
@@ -25,8 +28,10 @@ pub mod avi;
 pub mod compress;
 pub mod discover;
 pub mod motion;
+pub mod params;
 pub mod preprocess;
 pub mod qc;
+pub mod timing;
 pub mod trace;
 
 pub use avi::{AviError, AviHeader, AviInfo, PixelFormat};
@@ -36,9 +41,14 @@ pub const CALA_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(feature = "jsbindings")]
 mod js_avi;
+#[cfg(feature = "jsbindings")]
+mod js_util;
 
 #[cfg(feature = "pybindings")]
 mod py_api;
+
+#[cfg(test)]
+mod test_rng;
 
 /// WASM export of [`CALA_VERSION`], so the app can report the core's version.
 #[cfg(feature = "jsbindings")]

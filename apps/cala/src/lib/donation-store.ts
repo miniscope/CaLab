@@ -10,6 +10,7 @@
  * app's sweep of leftover `cala-*` files removes those of a crashed tab and
  * never those of a running donation.
  */
+import { errMsg } from './errors.ts';
 import { createSignal, onCleanup } from 'solid-js';
 import {
   createDonation,
@@ -73,10 +74,6 @@ function newWorker(): WorkerLike {
   }) as unknown as WorkerLike;
 }
 
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
 const ACTIVE: ReadonlySet<DonationPhase['kind']> = new Set([
   'encoding',
   'creating',
@@ -114,7 +111,7 @@ export function createDonationStore() {
       setDonations(await listDonations());
       setListState({ loading: false, error: null });
     } catch (err) {
-      setListState({ loading: false, error: messageOf(err) });
+      setListState({ loading: false, error: errMsg(err) });
     }
   }
 
@@ -150,7 +147,7 @@ export function createDonationStore() {
     try {
       await withdrawDonation(id);
     } catch (err) {
-      setListState({ loading: false, error: messageOf(err) });
+      setListState({ loading: false, error: errMsg(err) });
       return;
     }
     await refresh();

@@ -1,28 +1,67 @@
-import { createSignal, For, Show, type JSX } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Show, type JSX } from 'solid-js';
+import { ThemeMenu } from './ThemeMenu.tsx';
 import type { ProjectStore } from '../lib/project-store.ts';
 import {
-  sharedIdGroups,
+  sessionName,
   type IdGroup,
   type SessionStatus,
   type StageState,
 } from '../lib/project-index.ts';
-import { planSummary } from '../lib/run-plan.ts';
+import { planSummary } from '@calab/project';
 import { LIBRARY_MODE_LABEL } from '../lib/session-run.ts';
 import { isPickerAbort, showPicker, supportsDirectoryPicker } from '../lib/directory-picker.ts';
 import type { ReadDirLike } from '../lib/project-io.ts';
 import type { ProjectResult } from '../lib/project-index.ts';
+import type { SeedPickerSource } from './SeedPicker.tsx';
+import { SavedRuns } from './SavedRuns.tsx';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
+import type { CellStore } from '../lib/cell-store.ts';
 import { BoundaryBadge } from './BoundaryBadge.tsx';
-import { DiscoverSettings } from './DiscoverSettings.tsx';
+import type { ProjectParams } from './RunSettings.tsx';
+import { SetupSettings } from './SetupSettings.tsx';
+import { errMsg } from '../lib/errors.ts';
+import { cluesOf, sharedScope } from '../lib/scope-detect.ts';
+import { FPS_OVERRIDE_POINTER, runHold, runScope, type StagePlan } from '../lib/setup-view.ts';
+import { PARAMS_SCHEMA } from '../lib/config-file.ts';
+import { schemaFields } from '@calab/core';
+import { SetupData } from './SetupData.tsx';
+import { SetupRunBar } from './SetupRunBar.tsx';
 
 interface ProjectViewProps {
   project: ProjectStore;
-  /** The pipeline whose start-time settings (Look-back, Final settle) the plan's runs use. */
-  pipeline?: PipelineStore;
+  /** The pipeline whose settings every run started here reads. */
+  pipeline: PipelineStore;
+  cells: CellStore;
+  /** Saving the settings into the project (Save as project defaults, This session only). */
+  projectParams?: ProjectParams;
   /** Back to the start screen. */
   onClose: () => void;
   /** Open a saved result in the read-only viewer (View results). */
   onView?: (result: ProjectResult) => void;
+  /** Past results a run can start from (the setup page's seed picker). */
+  seeds?: SeedPickerSource;
+  /** Run a one-session project (inside the click: write permission is asked for first). */
+  onRun: () => void;
+  /** Start the plan of a project of several sessions (inside the click). Resolves false when writing was refused. */
+  onStartPlan: () => Promise<boolean>;
+  /** A run was asked for and its recording or stream is being opened. */
+  starting: boolean;
+  /** Why the last Run did not start, or its recording or stream could not be opened (null: none). */
+  runError: string | null;
+}
+
+/** One frame width and rate shared by `infos` (0 where they differ or are unknown). */
+export function sharedFormat(infos: readonly ({ width: number; fps: number | null } | null)[]): {
+  width: number;
+  fps: number;
+} {
+  const known = infos.filter((i): i is { width: number; fps: number | null } => i !== null);
+  if (known.length === 0) return { width: 0, fps: 0 };
+  const same = <T,>(xs: T[]): T | null => (xs.every((x) => x === xs[0]) ? xs[0] : null);
+  return {
+    width: same(known.map((i) => i.width)) ?? 0,
+    fps: same(known.map((i) => i.fps ?? 0)) ?? 0,
+  };
 }
 
 /** A run id (`2026-11-13_14-02-33`) as `11-13 14:02`; other ids as they are. */
@@ -57,6 +96,8 @@ const STATE_TEXT: Record<StageState, string> = {
   error: 'error',
   cancelled: 'cancelled',
   running: 'not finished',
+  interrupted: 'interrupted',
+  skipped: 'skipped (Discover only)',
   none: '—',
 };
 
@@ -65,16 +106,79 @@ export function stageText(st: SessionStatus, stage: 'discover' | 'extract'): str
   return STATE_TEXT[st[stage]];
 }
 
-/** The project view: the animal's sessions, their cala status, and the run plan. */
+/** Titles of the params fields, by pointer, for the reason Run is held. */
+const FIELD_TITLES = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f.title]));
+
+/**
+ * The setup page (`docs/projects.md`): every project opens here, a single recording or a live
+ * stream as a project of one session. The data as a picture and facts, the sessions with their
+ * cala status and results, the settings every run reads, the run plan (several sessions), and
+ * the action bar with Run or Run plan, which stays on screen. Run is held, with the reason
+ * beside it, while the setup cannot start (`runHold`). Run opens the run page, which starts at
+ * once.
+ */
+
 export function ProjectView(props: ProjectViewProps): JSX.Element {
   const p = () => props.project;
+  /** A project of one session (a single recording or a live stream): Run, no plan to build. */
+  const single = () => p().single() !== null;
+  const format = () =>
+    sharedFormat(
+      p()
+        .rows()
+        .map((r) => r.planned.info),
+    );
+  // The microscope the project's recordings name (all the same one), for the setup page; each
+  // session's start sets its own recording's.
+  createEffect(() =>
+    props.pipeline.params.setDetected(
+      sharedScope(
+        p()
+          .rows()
+          .map((r) => cluesOf(r.planned.info)),
+      ),
+    ),
+  );
+  const live = () => p().opened()?.live !== undefined;
+  const setupRows = () =>
+    p()
+      .rows()
+      .map((r) => ({ stream: r.planned.stream, info: r.planned.info, error: r.planned.error }));
+  const planSteps = () => (single() ? null : p().plan());
+  const scope = createMemo(() => runScope(setupRows(), planSteps()));
+  const stages = (): StagePlan => ({
+    finalSettle: props.pipeline.lookback(),
+    extract: props.pipeline.params.value('/stages/extract') === true,
+    live: live(),
+  });
+  /** Fields holding text that is not a valid value: pointer to `Title: message`. */
+  const [invalid, setInvalid] = createSignal<Record<string, string>>({});
+  const onInvalid = (pointer: string, message: string | null) =>
+    setInvalid((m) => {
+      const { [pointer]: _gone, ...rest } = m;
+      return message === null
+        ? rest
+        : { ...rest, [pointer]: `${FIELD_TITLES.get(pointer) ?? pointer}: ${message}` };
+    });
+  const hold = createMemo(() =>
+    runHold({
+      loading: p().loading(),
+      starting: props.starting,
+      rows: setupRows(),
+      plan: planSteps(),
+      planErrors: p().planErrors(),
+      footprintIssue: (w) => props.pipeline.params.diameter(w).issues[0]?.message ?? null,
+      layerIssue: (w) => props.pipeline.params.layerIssue(w),
+      invalid: invalid(),
+      fpsOverridden: (ref) =>
+        props.pipeline.params.value(FPS_OVERRIDE_POINTER) != null ||
+        p().ownParam(ref, FPS_OVERRIDE_POINTER) != null,
+    }),
+  );
   const [details, setDetails] = createSignal<string | null>(null);
   const [startError, setStartError] = createSignal<string | null>(null);
   const rows = () => p().tableRows();
-  const idGroups = () => {
-    const idx = p().index();
-    return idx ? sharedIdGroups(idx) : new Map<string, IdGroup>();
-  };
+  const idGroups = (): Map<string, IdGroup> => p().idGroups();
   const idGroup = (id: string) => idGroups().get(id) ?? null;
   const selectable = () => rows().filter((r) => r.row !== null);
   const allSelected = () =>
@@ -86,28 +190,38 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
       const h = await showPicker('readwrite');
       if (h) await p().useResultsFolder(h as unknown as ReadDirLike);
     } catch (err) {
-      if (!isPickerAbort(err)) setStartError(err instanceof Error ? err.message : String(err));
+      if (!isPickerAbort(err)) setStartError(errMsg(err));
     }
   }
 
   async function start(): Promise<void> {
     setStartError(null);
     try {
-      if (!(await p().startPlan()))
-        setStartError('The browser did not allow writing to the results folder.');
+      if (!(await props.onStartPlan())) setStartError(p().startRefusal());
     } catch (err) {
-      setStartError(err instanceof Error ? err.message : String(err));
+      setStartError(errMsg(err));
     }
   }
 
   return (
     <div class="import-container cala-open cala-project" data-testid="project-view">
-      <div class="app-header">
+      <div class="app-header cala-app-header">
         <h1 class="app-header__title">Cala</h1>
+        <ThemeMenu />
         <p class="app-header__subtitle">
           Project <strong data-testid="project-name">{p().opened()?.rootName}</strong>
         </p>
       </div>
+
+      <SetupData
+        sessions={p()
+          .rows()
+          .map((r) => r.planned)}
+        loading={p().loading()}
+        live={live()}
+        pipeline={props.pipeline}
+        onInvalid={onInvalid}
+      />
 
       <section class="cala-sessions__card cala-project__card" aria-labelledby="project-sessions">
         <h2 id="project-sessions" class="cala-sessions__title">
@@ -115,7 +229,7 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
         </h2>
         <p class="cala-sessions__row cala-project__where" data-testid="project-results">
           Results: <code>{p().location().label}/</code>
-          {p().location().kind === 'default' ? ' (in the animal folder)' : ' (chosen folder)'}{' '}
+          {p().location().kind === 'default' ? ' (next to the data)' : ' (chosen folder)'}{' '}
           <Show when={supportsDirectoryPicker() && p().canWrite()}>
             <button type="button" class="btn-secondary btn-small" onClick={chooseResults}>
               Choose another folder...
@@ -124,11 +238,15 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
           <Show when={!p().canWrite()}>
             <span class="cala-muted">
               {' '}
-              This browser cannot write to the folder: each run downloads a zip of its run folder,
-              and changes to the index are not saved.
+              {p().declined()
+                ? 'Writing to the folder was declined'
+                : 'This browser cannot write to the folder'}
+              : each run downloads a zip of its run folder. Until then the project file and the run
+              file are saved in browser storage.
             </span>
           </Show>
         </p>
+        <SavedRuns project={p()} />
         <Show when={p().loading()}>
           <p class="cala-muted" role="status">
             Reading sessions...
@@ -149,7 +267,10 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
           )}
         </Show>
 
-        <div class="cala-project__scroll">
+        <p class="cala-project__scrollhint cala-muted" data-testid="project-scroll-hint">
+          Swipe the table sideways for more columns →
+        </p>
+        <div class="cala-project__scroll" data-testid="project-scroll">
           <table class="cala-project__table" data-testid="project-table">
             <thead>
               <tr>
@@ -193,14 +314,24 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
                         <input
                           type="checkbox"
                           data-testid="row-select"
-                          aria-label={`Select ${r.session.id}`}
+                          aria-label={`Select ${sessionName(r.session.id, p().opened()?.rootName ?? '')}`}
                           disabled={r.row === null}
                           checked={p().selected().has(r.session.id)}
                           onChange={(e) => p().toggle(r.session.id, e.currentTarget.checked)}
                         />
                       </td>
                       <td class="cala-project__session">
-                        {r.session.id}
+                        {sessionName(r.session.id, p().opened()?.rootName ?? '')}
+                        <Show when={p().hasOwnParams(r.session.id)}>
+                          <span
+                            class="cala-muted"
+                            data-testid="row-own-settings"
+                            title="This session has settings of its own in the project file: its runs use them over the project's defaults (values set on this page still win)."
+                          >
+                            {' '}
+                            (own settings)
+                          </span>
+                        </Show>
                         <Show when={r.session.missing}>
                           <span class="cala-muted"> (folder missing)</span>
                         </Show>
@@ -352,144 +483,137 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
             </tbody>
           </table>
         </div>
-        <p class="cala-sessions__row">
-          <button
-            type="button"
-            class="btn-secondary btn-small"
-            data-testid="plan-chain"
-            disabled={p().selected().size < 2}
-            title="One Joint run through the selected sessions in order: one set of cells, so cell ids match across them"
-            onClick={() => p().addToPlan('joint')}
-          >
-            Run selected jointly
-          </button>{' '}
-          <button
-            type="button"
-            class="btn-secondary btn-small"
-            data-testid="plan-separate"
-            disabled={p().selected().size === 0}
-            title="Each selected session gets its own Discover and Extract"
-            onClick={() => p().addToPlan('separate')}
-          >
-            Run selected separately
-          </button>{' '}
-          <span class="cala-muted">{p().selected().size} selected</span>
-        </p>
-      </section>
-
-      <section class="cala-sessions__card cala-project__card" aria-labelledby="project-plan">
-        <h2 id="project-plan" class="cala-sessions__title">
-          Run plan{' '}
-          <span class="cala-muted">
-            {p().plan().length > 0 ? `(${planSummary(p().plan())})` : ''}
-          </span>
-        </h2>
-        <Show
-          when={p().plan().length > 0}
-          fallback={
-            <p class="cala-muted">
-              Select sessions above, then <strong>Run selected jointly</strong> (one Joint run, one
-              library across them) or <strong>Run selected separately</strong>. Groups run one after
-              another.
-            </p>
-          }
-        >
-          <ol class="cala-sessions__list" data-testid="plan-list">
-            <For each={p().plan()}>
-              {(g, i) => (
-                <li class="cala-sessions__item" data-testid="plan-group">
-                  <span class="cala-sessions__index">{i() + 1}</span>
-                  <div class="cala-sessions__body">
-                    <strong>
-                      {g.kind === 'joint'
-                        ? `${LIBRARY_MODE_LABEL.joint}: ${g.sessions.length} sessions`
-                        : `${LIBRARY_MODE_LABEL.separate}: ${g.sessions.length} ${g.sessions.length === 1 ? 'session' : 'sessions'}`}
-                    </strong>
-                    <span class="cala-sessions__path">{g.sessions.join(', ')}</span>
-                  </div>
-                  <div class="cala-sessions__actions">
-                    <button
-                      type="button"
-                      class="btn-secondary btn-small"
-                      aria-label={`Move group ${i() + 1} up`}
-                      disabled={i() === 0}
-                      onClick={() => p().moveGroup(i(), i() - 1)}
-                    >
-                      Up
-                    </button>
-                    <button
-                      type="button"
-                      class="btn-secondary btn-small"
-                      data-testid="plan-remove"
-                      aria-label={`Remove group ${i() + 1}`}
-                      onClick={() => p().removeGroup(i())}
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </li>
-              )}
-            </For>
-          </ol>
-        </Show>
-        <For each={p().planErrors()}>
-          {(e) => (
-            <div class="error-card" role="alert" data-testid="plan-error">
-              <span>{e}</span>
-            </div>
-          )}
-        </For>
-        <Show when={props.pipeline}>
-          {(pl) => (
-            <fieldset class="cala-sessions__modes" data-testid="setup-discover-settings">
-              <legend>Discover settings (every run in the plan)</legend>
-              <DiscoverSettings pipeline={pl()} context="setup" />
-            </fieldset>
-          )}
-        </Show>
-        <Show when={p().planState().kind === 'stopped'}>
-          <p class="cala-sessions__warning" data-testid="plan-stopped">
-            The last plan stopped: {(p().planState() as { reason?: string }).reason ?? ''}. Results
-            already written are kept; the groups not finished are left in the plan.
+        <Show when={!single()}>
+          <p class="cala-sessions__row">
+            <button
+              type="button"
+              class="btn-secondary btn-small"
+              data-testid="plan-chain"
+              disabled={p().selected().size < 2}
+              title="One Joint run through the selected sessions in order: one set of cells, so cell ids match across them"
+              onClick={() => p().addToPlan('joint')}
+            >
+              Run selected jointly
+            </button>{' '}
+            <button
+              type="button"
+              class="btn-secondary btn-small"
+              data-testid="plan-separate"
+              disabled={p().selected().size === 0}
+              title="Each selected session gets its own Discover and Extract"
+              onClick={() => p().addToPlan('separate')}
+            >
+              Run selected separately
+            </button>{' '}
+            <span class="cala-muted">{p().selected().size} selected</span>
           </p>
         </Show>
-        <p class="cala-muted cala-sessions__note">
-          Each group is one run, written to <code>{p().location().label}/runs/&lt;run&gt;/</code> as
-          each session finishes; that session's newest result becomes its current one. Data folders
-          are only read.
-        </p>
-        <Show when={startError()}>
-          {(m) => (
-            <div class="error-card" role="alert">
-              <span>{m()}</span>
-            </div>
-          )}
-        </Show>
-        <p class="cala-sessions__row">
-          <button
-            type="button"
-            class="btn-primary"
-            data-testid="plan-start"
-            disabled={p().plan().length === 0 || p().planErrors().length > 0 || p().loading()}
-            onClick={() => void start()}
-          >
-            Start plan
-          </button>{' '}
-          <Show when={p().plan().length > 0}>
-            <button type="button" class="btn-secondary" onClick={() => p().clearPlan()}>
-              Clear plan
-            </button>{' '}
-          </Show>
-          <button
-            type="button"
-            class="btn-secondary"
-            data-testid="project-close"
-            onClick={() => props.onClose()}
-          >
-            Close project
-          </button>
-        </p>
       </section>
+
+      <SetupSettings
+        pipeline={props.pipeline}
+        cells={props.cells}
+        projectParams={props.projectParams}
+        frameWidth={format().width}
+        fps={format().fps}
+        live={live()}
+        sessions={p().rows().length}
+        stages={stages()}
+        onInvalid={onInvalid}
+        seeds={props.seeds}
+      />
+
+      <Show when={!single()}>
+        <section class="cala-sessions__card cala-project__card" aria-labelledby="project-plan">
+          <h2 id="project-plan" class="cala-sessions__title">
+            Run plan{' '}
+            <span class="cala-muted">
+              {p().plan().length > 0 ? `(${planSummary(p().plan())})` : ''}
+            </span>
+          </h2>
+          <Show
+            when={p().plan().length > 0}
+            fallback={
+              <p class="cala-muted">
+                Select sessions above, then <strong>Run selected jointly</strong> (one Joint run,
+                one library across them) or <strong>Run selected separately</strong> (one run each).
+                Steps run one after another.
+              </p>
+            }
+          >
+            <ol class="cala-sessions__list" data-testid="plan-list">
+              <For each={p().plan()}>
+                {(g, i) => (
+                  <li class="cala-sessions__item" data-testid="plan-group">
+                    <span class="cala-sessions__index">{i() + 1}</span>
+                    <div class="cala-sessions__body">
+                      <strong>
+                        {g.kind === 'joint'
+                          ? `${LIBRARY_MODE_LABEL.joint}: ${g.streams.length} sessions`
+                          : `${LIBRARY_MODE_LABEL.separate}: ${g.streams.length} ${g.streams.length === 1 ? 'session' : 'sessions'}`}
+                      </strong>
+                      <span class="cala-sessions__path">{g.streams.join(', ')}</span>
+                    </div>
+                    <div class="cala-sessions__actions">
+                      <button
+                        type="button"
+                        class="btn-secondary btn-small"
+                        aria-label={`Move step ${i() + 1} up`}
+                        disabled={i() === 0}
+                        onClick={() => p().moveGroup(i(), i() - 1)}
+                      >
+                        Up
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-secondary btn-small"
+                        data-testid="plan-remove"
+                        aria-label={`Remove step ${i() + 1}`}
+                        onClick={() => p().removeGroup(i())}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </li>
+                )}
+              </For>
+            </ol>
+          </Show>
+          <For each={p().planErrors()}>
+            {(e) => (
+              <div class="error-card" role="alert" data-testid="plan-error">
+                <span>{e}</span>
+              </div>
+            )}
+          </For>
+          <Show when={p().planState().kind === 'stopped'}>
+            <p class="cala-sessions__warning" data-testid="plan-stopped">
+              The last plan stopped: {(p().planState() as { reason?: string }).reason ?? ''}.
+              Results already written are kept; the steps not finished are left in the plan.
+            </p>
+          </Show>
+          <p class="cala-muted cala-sessions__note">
+            Each step is one run, written to <code>{p().location().label}/runs/&lt;run&gt;/</code>{' '}
+            as each session finishes; that session's newest result becomes its current one. Data
+            folders are only read.
+          </p>
+        </section>
+      </Show>
+
+      <SetupRunBar
+        pipeline={props.pipeline}
+        single={single()}
+        scope={scope()}
+        stages={stages()}
+        frameWidth={format().width}
+        hold={hold()}
+        runError={startError() ?? props.runError}
+        starting={props.starting}
+        hasPlan={p().plan().length > 0}
+        onRun={() => (single() ? props.onRun() : void start())}
+        onClearPlan={() => p().clearPlan()}
+        onClose={() => props.onClose()}
+      />
     </div>
   );
 }

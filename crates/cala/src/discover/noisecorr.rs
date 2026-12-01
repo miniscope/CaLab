@@ -34,6 +34,7 @@
 //! `ρ` is never taken below 1: white noise (no motion correction) leaves
 //! every test exactly as it was.
 
+use super::scales::noise_corr_scale_px;
 use crate::preprocess::Dims;
 
 /// Half-plane lags `(dy, dx)` within two pixels; with `(0, 0)` and their
@@ -200,7 +201,7 @@ impl NoiseCorr {
         if self.frames < 20.0 {
             return 1.0;
         }
-        let sc = (0.25 * cell_diameter_px).max(1.0) as f64;
+        let sc = noise_corr_scale_px(cell_diameter_px) as f64;
         let mut r = 1.0f64;
         for (&k, &(dy, dx)) in self.k.iter().zip(&LAGS) {
             let d2 = (dy * dy) as f64 + (dx * dx) as f64;

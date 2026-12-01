@@ -128,6 +128,11 @@ pub struct TraceEngine {
     /// dirty moat block).
     cell_box: Vec<[u32; 4]>,
     cell_dirty: Vec<bool>,
+    /// Per cell, a missing pixel lies in its box (the fill can reach its
+    /// support); and the missing pixels counted over `(0..=y, 0..=x)`, one
+    /// row and column of zeros first, for that test.
+    cell_inside: Vec<bool>,
+    miss_sum: Vec<u32>,
     block_flag: Vec<bool>,
     /// Compute [`FrameTraces::signed`] after each frame's solve.
     signed: bool,
@@ -172,6 +177,8 @@ impl TraceEngine {
             dirty_chunks: Vec::new(),
             cell_box: Vec::new(),
             cell_dirty: Vec::new(),
+            cell_inside: Vec::new(),
+            miss_sum: Vec::new(),
             block_flag: Vec::new(),
             signed: false,
             consolidated_ring_grad: false,
@@ -335,7 +342,7 @@ impl TraceEngine {
     /// with the new traces, up to [`EM_PASSES`] solves or until no trace
     /// moves by `tol` of its noise. At the fixed point the missing pixels
     /// pull no trace away from what the valid pixels say. Frames without
-    /// missing pixels take a single solve, as before. A solve that fails
+    /// missing pixels take a single solve. A solve that fails
     /// on a non-finite projection still advances the frame counter; a wrong
     /// frame length does not.
     pub fn process_into(&mut self, frame: &[f32], out: &mut FrameTraces) -> Result<(), TraceError> {
@@ -503,12 +510,33 @@ impl TraceEngine {
         for &bq in &self.dirty_blocks {
             self.block_flag[bq as usize] = true;
         }
+        // Missing pixels per box from a summed-area table: one pass over the
+        // frame instead of one over the missing pixels per cell.
+        let (wu, h) = (w as usize, lib.dims().height);
+        let sw = wu + 1;
+        self.miss_sum.clear();
+        self.miss_sum.resize(sw * (h + 1), 0);
+        for &q in &self.missing {
+            let (y, x) = (q as usize / wu, q as usize % wu);
+            self.miss_sum[(y + 1) * sw + x + 1] = 1;
+        }
+        for y in 1..=h {
+            let mut row = 0u32;
+            for x in 1..=wu {
+                row += self.miss_sum[y * sw + x];
+                self.miss_sum[y * sw + x] = self.miss_sum[(y - 1) * sw + x] + row;
+            }
+        }
         self.cell_dirty.clear();
+        self.cell_inside.clear();
         for (i, &[y0, y1, x0, x1]) in self.cell_box.iter().enumerate() {
-            let inside = self.missing.iter().any(|&q| {
-                let (y, x) = (q / w, q % w);
-                (y0..=y1).contains(&y) && (x0..=x1).contains(&x)
-            });
+            // An empty box (`y0 > y1`: no support or ring pixel) holds nothing.
+            let inside = y0 <= y1 && x0 <= x1 && {
+                let (y0, y1, x0, x1) = (y0 as usize, y1 as usize + 1, x0 as usize, x1 as usize + 1);
+                let m = &self.miss_sum;
+                m[y1 * sw + x1] + m[y0 * sw + x0] > m[y0 * sw + x1] + m[y1 * sw + x0]
+            };
+            self.cell_inside.push(inside);
             let moat = gl > 0
                 && lib
                     .lowpass(i)
@@ -545,14 +573,19 @@ impl TraceEngine {
         self.field.clear();
         self.field.resize(gl, 0.0);
         let mut moat = false;
+        // A cell with no missing pixel in its box adds nothing to the fill
+        // through its support (`mark_dirty` ran for this frame).
+        let inside = (self.cell_inside.len() == self.c.len()).then_some(&self.cell_inside);
         for (i, &c) in self.c.iter().enumerate() {
             if c == 0.0 {
                 continue;
             }
-            let (p, v) = lib.core_col(i);
-            for (&q, &a) in p.iter().zip(v) {
-                if self.miss_flag[q as usize] != 0 {
-                    filled[q as usize] += a * c;
+            if inside.is_none_or(|f| f[i]) {
+                let (p, v) = lib.core_col(i);
+                for (&q, &a) in p.iter().zip(v) {
+                    if self.miss_flag[q as usize] != 0 {
+                        filled[q as usize] += a * c;
+                    }
                 }
             }
             let (bi, li) = lib.lowpass(i);

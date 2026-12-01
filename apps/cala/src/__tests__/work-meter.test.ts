@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   addLookbackAnswer,
   BirthRate,
@@ -16,8 +16,8 @@ import {
   workText,
   type WorkStatus,
 } from '../lib/work-meter.ts';
-import { SettleGovernor } from '../lib/settle.ts';
-import { SlowRunner, type PublishedLibrary, type SlowLoopLike } from '../lib/slow-runner.ts';
+import { SettleGovernor } from '../lib/settle-governor.ts';
+import { SlowRunner } from '../lib/slow-runner.ts';
 import { createRunHistory, kindSeriesKey } from '../lib/run-history.ts';
 import type { LookbackToSlow, SlowToLookback } from '../workers/lookback-types.ts';
 import type {
@@ -27,6 +27,7 @@ import type {
   SlowToMain,
   VisitToOwner,
 } from '../workers/slow-types.ts';
+import { fakeLib, INIT as BASE_INIT, stubSlowLoop } from './slow-fixtures.ts';
 
 describe('DutyClock', () => {
   it('charges time to the open duty, nested spans to the inner one only', () => {
@@ -80,6 +81,28 @@ describe('DutyClock', () => {
     }
     const s = c.snapshot();
     expect(s.a + s.b).toBeLessThanOrEqual(t);
+  });
+});
+
+describe('DutyClock tagged time', () => {
+  it('sums apart the time charged while the tag holds, by duty, and a reset zeroes it', () => {
+    let t = 0;
+    let tag = false;
+    const c = new DutyClock(
+      ['a', 'b'] as const,
+      () => t,
+      () => tag,
+    );
+    c.span('a', () => (t += 10));
+    tag = true;
+    c.span('a', () => (t += 5));
+    c.span('b', () => (t += 7));
+    tag = false;
+    c.span('b', () => (t += 3));
+    expect(c.snapshot()).toEqual({ a: 15, b: 10 });
+    expect(c.snapshotTagged()).toEqual({ a: 5, b: 7 });
+    c.reset();
+    expect(c.snapshotTagged()).toEqual({ a: 0, b: 0 });
   });
 });
 
@@ -187,6 +210,29 @@ describe('workRates', () => {
   });
 });
 
+describe('WorkRater peek', () => {
+  it('reads the open interval without moving the reference or the carry', () => {
+    const rater = new WorkRater(1000);
+    expect(
+      rater.peek(
+        snap(0, () => {}),
+        200,
+      ),
+    ).toBeNull();
+    rater.push(snap(0, () => {}));
+    const visits = (ms: number) => (w: WorkStatus) => {
+      w.visitBusyMs = [ms, 0];
+    };
+    expect(rater.peek(snap(100, visits(50)), 200)).toBeNull();
+    expect(rater.peek(snap(500, visits(250)), 200)!.visit[0]).toBeCloseTo(0.5);
+    // A peek above 100 % is clamped, and its excess is not carried into the next reading.
+    expect(rater.peek(snap(500, visits(900)), 200)!.visit[0]).toBe(1);
+    expect(rater.push(snap(1000, visits(500)))!.visit[0]).toBeCloseTo(0.5);
+    // The reference moved to the reading.
+    expect(rater.peek(snap(1500, visits(750)), 200)!.visit[0]).toBeCloseTo(0.5);
+  });
+});
+
 describe('WorkRater carry', () => {
   it('clamps a busy share at 1 and carries the excess into the next window', () => {
     const rater = new WorkRater(1000);
@@ -229,6 +275,26 @@ describe('WorkRater carry', () => {
       }),
     )!;
     expect(r.lookback.busy).toBeCloseTo(0.3);
+  });
+});
+
+describe('WorkRater short interval', () => {
+  it('closes an interval shorter than its period when asked, never an empty one', () => {
+    const rater = new WorkRater(1000);
+    rater.push(snap(0, () => {}));
+    expect(rater.push(snap(300, (w) => (w.visitBusyMs = [150, 0])))).toBeNull();
+    const a = rater.push(
+      snap(300, (w) => (w.visitBusyMs = [150, 0])),
+      200,
+    );
+    expect(a!.visit[0]).toBeCloseTo(0.5);
+    // The reference moved to 300 ms: the same snapshot again is an empty interval.
+    expect(
+      rater.push(
+        snap(300, (w) => (w.visitBusyMs = [150, 0])),
+        0,
+      ),
+    ).toBeNull();
   });
 });
 
@@ -324,31 +390,7 @@ describe('run history work series', () => {
 
 // ---- the slow runner's accounting ----
 
-function lib(version: number): PublishedLibrary {
-  return {
-    version,
-    ids: () => Uint32Array.of(1),
-    centers: () => Float32Array.of(0, 0),
-    radii: () => Float32Array.of(1),
-    supportStarts: () => Uint32Array.of(0, 1),
-    supportPixels: () => Uint32Array.of(0),
-    footprintValues: () => Float32Array.of(1),
-    toBytes: () => Uint8Array.of(version),
-    free: vi.fn(),
-  };
-}
-
-const INIT: Extract<FastToSlow, { type: 'init' }> = {
-  type: 'init',
-  session: 1,
-  width: 2,
-  height: 1,
-  fov: Uint8Array.of(1, 1),
-  noise: Float32Array.of(1, 1),
-  cellDiameterPx: 10,
-  flattenSigmaPx: 0,
-  budget: 1,
-};
+const INIT: Extract<FastToSlow, { type: 'init' }> = { ...BASE_INIT, budget: 1 };
 
 function batch(start: number, sentAt?: number): Extract<FastToSlow, { type: 'frames' }> {
   return {
@@ -371,14 +413,12 @@ function rig(opts: { visits?: number; lookback?: boolean } = {}) {
   const toLb: SlowToLookback[] = [];
   const toVisit: OwnerToVisit[][] = Array.from({ length: opts.visits ?? 0 }, () => []);
   let wanted = 0;
-  const loop: SlowLoopLike = {
+  const loop = stubSlowLoop({
     observe: () => {
       t += 5; // each frame costs 5 ms
       return true;
     },
-    step: () => undefined,
-    finalize: () => lib(2),
-    setNoise: () => {},
+    finalize: () => fakeLib(2),
     takeJob: () => {
       t += 1;
       return Uint8Array.of(1);
@@ -386,11 +426,7 @@ function rig(opts: { visits?: number; lookback?: boolean } = {}) {
     applyJob: () => {
       t += 3;
     },
-    housekeep: () => undefined,
     cellCount: 1,
-    reservoirBytes: 0,
-    stats: () => new Float64Array(17),
-    free: () => {},
     lookbackNote: () => {
       wanted = 2;
     },
@@ -403,8 +439,7 @@ function rig(opts: { visits?: number; lookback?: boolean } = {}) {
       t += 2;
       return true;
     },
-    lookbackStats: () => new Float64Array(7),
-  } as SlowLoopLike;
+  });
   const r = new SlowRunner({
     create: () => loop,
     toFast: { postMessage: () => {} },
@@ -626,6 +661,60 @@ describe('workByKind', () => {
     expect(WORK_KINDS.reduce((a, k) => a + w0.shares[k], 0)).toBeLessThanOrEqual(1 + 1e-9);
   });
 
+  it("files a pool worker's Final-settle answers as Final settle, the rest of its share as Background settle", () => {
+    const r = rates((w) => {
+      w.lookbackWorkerBusyMs = [500, 600, 400];
+      w.lookbackWorkerEndBusyMs = [500, 600, 100];
+      w.lookback.end.solveMs = 1200;
+      w.lookback.csettle.solveMs = 300;
+    });
+    r.lookback.capacity = 3;
+    const lb = workByKind(r).workers.filter((w) => w.group === 'lookback');
+    expect(lb[0].shares.finalSettle).toBeCloseTo(0.5);
+    expect(lb[0].shares.bgSettle).toBe(0);
+    expect(lb[1].shares.finalSettle).toBeCloseTo(0.6);
+    expect(lb[1].shares.bgSettle).toBe(0);
+    expect(lb[2].shares.finalSettle).toBeCloseTo(0.1);
+    expect(lb[2].shares.bgSettle).toBeCloseTo(0.3);
+  });
+
+  it('holds the pooled Final settle at one share per worker, not one in all', () => {
+    const rater = new WorkRater(1000);
+    rater.push(snap(0, (w) => (w.lookbackWorkerBusyMs = [0, 0])));
+    const r = rater.push(
+      snap(1000, (w) => {
+        w.lookback.end = { ...emptyLookbackWork(), answers: 4, frames: 64, solveMs: 1100 };
+        w.lookbackWorkerBusyMs = [550, 550];
+        w.lookbackWorkerEndBusyMs = [550, 550];
+        w.settleWorkers = 1;
+      }),
+    )!;
+    expect(r.lookback.kinds.end.busy).toBeCloseTo(1.1);
+    const lb = workByKind(r).workers.filter((w) => w.group === 'lookback');
+    expect(lb.map((w) => +w.shares.finalSettle.toFixed(2))).toEqual([0.55, 0.55]);
+  });
+
+  it("files the Final settle's visits and the slow worker's time in it as Final settle, not Find cells", () => {
+    const r = rates((w) => {
+      w.busyMs.visit = 100;
+      w.busyMs.housekeep = 200;
+      w.busyMs.publish = 50;
+      w.busyMs.end = 500;
+      w.settleBusyMs = { ...emptyWork().busyMs, visit: 60, housekeep: 200, publish: 30, end: 500 };
+      w.visitBusyMs = [400, 300];
+      w.settleVisitBusyMs = [250, 300];
+    });
+    const k = workByKind(r);
+    const slow = k.workers.find((w) => w.group === 'slow')!;
+    expect(slow.shares.discovery).toBeCloseTo(0.04 + 0.02);
+    expect(slow.shares.finalSettle).toBeCloseTo(0.5 + 0.06 + 0.2 + 0.03);
+    const [v0, v1] = k.workers.filter((w) => w.group === 'visit');
+    expect(v0.shares.discovery).toBeCloseTo(0.15);
+    expect(v0.shares.finalSettle).toBeCloseTo(0.25);
+    expect(v1.shares.discovery).toBe(0);
+    expect(v1.shares.finalSettle).toBeCloseTo(0.3);
+  });
+
   it('has no look-back rows without look-back, and no fast rows without stage shares', () => {
     const k = workByKind(rates(() => {}));
     expect(k.workers.map((w) => w.group)).toEqual(['slow', 'visit', 'visit']);
@@ -676,6 +765,19 @@ describe('StageBusyMeter', () => {
     m.record([1500]);
     expect(m.take(1000)).toEqual([1]);
     expect(m.take(2000)).toEqual([0.5]);
+  });
+
+  it('peeks at the open window without closing it or spending the carry', () => {
+    const m = new StageBusyMeter();
+    expect(m.peek(500)).toBeNull();
+    m.start(0);
+    m.record([1500]);
+    expect(m.take(1000)).toEqual([1]);
+    m.record([100]);
+    expect(m.peek(1000)).toBeNull();
+    expect(m.peek(1500)).toEqual([1]);
+    expect(m.peek(2000)).toEqual([0.6]);
+    expect(m.take(2000)).toEqual([0.6]);
   });
 
   it('has no window before a start, and after a reset', () => {
@@ -738,6 +840,22 @@ describe('run history display series', () => {
       expect(spec.range).toEqual([0, 12]);
       expect(spec.rangeRule).toBe('fixed');
     }
+    // The kinds' series keep the Work display's names and colours, in the fixed kind order.
+    expect(
+      WORK_KINDS.map((k) => [
+        hist.spec(kindSeriesKey(k))!.label,
+        hist.spec(kindSeriesKey(k))!.color,
+      ]),
+    ).toEqual([
+      ['Work: Read frames', 'var(--work-read)'],
+      ['Work: Find cells', 'var(--stage-discover)'],
+      ['Work: Look-back', 'var(--work-lookback)'],
+      ['Work: Background settle', 'var(--stage-settle)'],
+      ['Work: Final settle', 'var(--stage-settle)'],
+    ]);
+    // Background settle shares the Final settle hue; only its dash tells the lines apart.
+    expect(hist.spec(kindSeriesKey('bgSettle'))!.dash).toEqual([4, 3]);
+    expect(hist.spec(kindSeriesKey('finalSettle'))!.dash).toBeUndefined();
     expect(hist.spec('target_fps')!.range).toEqual([10, 500]);
     expect(hist.spec('births_per_kframe')!.rangeRule).toBe('fixed');
     h.births(60, 400); // the opening burst clips; it does not step the range

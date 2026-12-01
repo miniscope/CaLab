@@ -10,6 +10,7 @@ import { jobTransferables, MotionStage } from '../lib/pipeline-stages.ts';
 import { StagePool } from '../lib/stage-pool.ts';
 import type { FrameResponse } from './frame-types.ts';
 import type { StageFree, StageLink, StageMsg, StageShifts } from './stage-types.ts';
+import { errMsg } from '../lib/errors.ts';
 
 /** Registered-frame buffers between this stage and the trace stage. */
 const OUT_BUFFERS = 3;
@@ -25,7 +26,7 @@ let stage: MotionStage | null = null;
 let pool: StagePool | null = null;
 let epoch = 0;
 let useGpu = true;
-// Pass 1 only: stage A needs the shifts for the flat-field estimator (pass 2 replays them).
+// Discover only: stage A needs the shifts for the flat-field estimator (Extract replays them).
 let sendShifts = false;
 // Finished jobs leave in arrival order; the GPU warp readback of one overlaps the next job's estimate.
 let outChain: Promise<void> = Promise.resolve();
@@ -91,7 +92,7 @@ async function handle(msg: StageMsg): Promise<void> {
             workerScope.postMessage({
               type: 'error',
               id: msg.id,
-              message: err instanceof Error ? err.message : String(err),
+              message: errMsg(err),
             });
           },
         );
@@ -124,7 +125,7 @@ workerScope.onmessage = (e) => {
           workerScope.postMessage({
             type: 'error',
             id: msg.id,
-            message: err instanceof Error ? err.message : String(err),
+            message: errMsg(err),
           });
         }
       }),

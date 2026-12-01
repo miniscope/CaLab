@@ -43,6 +43,13 @@
  *   each work reading and logged. `--lbpool S` overrides the pool size (`?debug&lbpool=S`, 0
  *   included); `--needfirst`: one worker, need-driven look-back first (`?debug&needfirst`);
  *   `--csettle-off`: no Background settle (`&csettle=0`).
+ *   `--detlog`: the slow worker's determinism log (`?debug&detlog`), saved as `<tag>-detlog.json`
+ *   once Discover has settled (`scripts/detlog-diff.mjs` names where two runs first differ).
+ *   Every run prints the page URL it opened and fails when `--pacefps`, `visits=` or `--lbpool`
+ *   did not take effect (`FLAGS_CHECK`).
+ *   `--settle-engine frame|window` (with `--single`; the default engine is the params default): loads a config file setting
+ *   `settle.on_factors.engine` on the setup page before Run, and fails unless the Final settle
+ *   reports that engine.
  *   `--headed` runs system Chrome with a real GPU (headless SwiftShader hides memory behaviour).
  *   `--profile-slow d20:10,s5:10` (measurement): CPU profiles of the slow worker, each
  *   `d<start>:<len>` seconds after Discover started or `s<start>:<len>` seconds after its last
@@ -96,6 +103,13 @@ const stopSettleAfter = Number(opt('--stop-settle-after', '0'));
 let settleStopped = false;
 // `--restart-after-settle S`: once settled, start Discover again and log look-back after S seconds.
 const restartAfter = Number(opt('--restart-after-settle', '0'));
+// `--again` (with `--extract`): after Extract, Discover and Extract once more in the same page
+// (workers ended after a run must come back); the second Extract's digest is `<tag>-extract2.json`.
+const again = args.includes('--again');
+// `--reextract` (with `--extract`): Extract once more in the same page with the same library; the
+// second digest is `<tag>-extract2.json` (equal to the first: Extract depends on the library only).
+const reextract = args.includes('--reextract');
+let round = 1;
 let restartAt = null;
 // `--pace-after S:N`: once Discover has run S seconds, set the target to N fps mid-run (0 = Max).
 const paceAfter = (opt('--pace-after', '') || '').split(':').map(Number);
@@ -106,6 +120,13 @@ const csQuery0 = csettle
 // `--smooth 0`: smooth playback off (the comparison run).
 const smoothOpt = opt('--smooth', '');
 const lbPool = opt('--lbpool', '');
+// `--settle-engine frame|window`: the Final settle's engine on factors, set by a config file.
+const settleEngine = opt('--settle-engine', '');
+if (settleEngine && !['frame', 'window'].includes(settleEngine))
+  throw new Error(`--settle-engine ${settleEngine}: frame or window`);
+// `--detlog`: the slow worker's determinism log (`?debug&detlog`), saved as `<tag>-detlog.json`
+// once Discover has settled; `scripts/detlog-diff.mjs` compares two of them.
+const detlog = args.includes('--detlog');
 // `--query '&a=b'`: extra URL parameters as given (e.g. `&visitrate=off`).
 const extraQuery = opt('--query', '');
 const csQuery =
@@ -115,7 +136,8 @@ const csQuery =
   (smoothOpt ? `&smooth=${smoothOpt}` : '') +
   (lbPool !== '' ? `&lbpool=${lbPool}` : '') +
   (args.includes('--needfirst') ? '&needfirst' : '') +
-  (args.includes('--csettle-off') ? '&csettle=0' : '');
+  (args.includes('--csettle-off') ? '&csettle=0' : '') +
+  (detlog ? '&detlog' : '');
 mkdirSync(out, { recursive: true });
 const udd = join(out, `udd-${tag}`);
 rmSync(udd, { recursive: true, force: true });
@@ -145,7 +167,8 @@ page.on('response', (r) => {
   if (r.status() >= 400) L(`[http ${r.status()}] ${r.url().slice(0, 200)}`);
 });
 page.on('console', (m) => {
-  if (m.type() === 'error' || m.type() === 'warning')
+  // (and the app's own `cala ...` notes, e.g. the flat-field waits of a repeatable run)
+  if (m.type() === 'error' || m.type() === 'warning' || m.text().startsWith('cala '))
     L(`[console.${m.type()}] ${m.text().slice(0, 300)}`);
 });
 let downloads = 0;
@@ -346,7 +369,7 @@ const fmt = (r) => {
     ? ` lb pushed ${st.lb.pushed} need ${st.lb.inNeed} births ${st.lb.births}${st.lb.settling ? ' settling' : ''}${st.lb.settle ? ` settle ${st.lb.settle.fed}/${st.lb.settle.total}${st.lb.settle.moving ? ` moving ${st.lb.settle.moving.above}/${st.lb.settle.moving.cells}` : ''}` : ''}${st.lb.error ? ` ERR ${st.lb.error}` : ''}${st.final ? ' final' : ''}`
     : '';
   const cs = st.lb?.csettle
-    ? ` cs ${st.lb.csettle.fit}+${st.lb.csettle.heldOut}+${st.lb.csettle.dropped}/${st.lb.csettle.requested} live ${st.lb.csettle.live} ans ${st.lb.csettle.answers} ${(st.lb.csettle.answerMs / Math.max(1, st.lb.csettle.answers)).toFixed(1)}ms max ${st.lb.csettle.maxBlockMs.toFixed(0)}ms${st.lb.csettle.governor ? ` gov ${st.lb.csettle.governor.rate.toFixed(0)}/s ${st.lb.csettle.governor.limit} halv ${st.lb.csettle.governor.halvings}(${st.lb.csettle.governor.slowHalvings})` : ''}`
+    ? ` cs ${st.lb.csettle.fit}+${st.lb.csettle.heldOut}+${st.lb.csettle.dropped}/${st.lb.csettle.requested} live ${st.lb.csettle.live} ans ${st.lb.csettle.answers} ${(st.lb.csettle.answerMs / Math.max(1, st.lb.csettle.answers)).toFixed(1)}ms max ${st.lb.csettle.maxBlockMs.toFixed(0)}ms${st.lb.csettle.governor ? ` gov ${st.lb.csettle.governor.rate.toFixed(0)}/s ${st.lb.csettle.governor.limit} backlog ${(st.lb.csettle.governor.backlog ?? 0).toFixed(0)}` : ''}`
     : '';
   const drop = st.batch ? ` drop ${st.batch.drop}/${st.batch.drop + st.batch.fwd}` : '';
   const slow = st.slow ? ` jobs ${st.slow.jobs} refines ${st.slow.refines}` : '';
@@ -365,7 +388,12 @@ const fmt = (r) => {
 };
 
 let t0 = Date.now();
-await page.goto(`${url}?debug${lookback && !toggle ? '' : '&lookback=0'}${csQuery}`);
+const pageUrl = `${url}?debug${lookback && !toggle ? '' : '&lookback=0'}${csQuery}`;
+L(`URL ${pageUrl}`);
+await page.goto(pageUrl);
+const pageHref = await page.evaluate(() => window.location.href);
+L(`PAGE_URL ${pageHref}`);
+if (pageHref !== pageUrl) throw new Error(`the page opened ${pageHref}, not ${pageUrl}`);
 await attachPage();
 
 // ---- `--profile-slow`: CPU profiles of the slow worker (measurement only) ----
@@ -570,6 +598,7 @@ await page.evaluate((withRelease) => {
         visitMode: c.pipeline.visitMode?.() ?? null,
         consumed: st?.consumed ?? null,
         visitRate: st?.visitRate ?? null,
+        repeatable: st?.repeatable ?? null,
         fwd: b?.forwardedFrames ?? 0,
         drop: b?.droppedFrames ?? 0,
         lb: lb ? JSON.parse(JSON.stringify(lb)) : null,
@@ -601,28 +630,33 @@ await page.evaluate((withRelease) => {
 }, Boolean(paceFps));
 const single = args.includes('--single');
 await page.setInputFiles('[data-testid=folder-input]', data);
+if (single && settleEngine) {
+  // `settle.on_factors.engine` is an internal param: a config file sets it.
+  const cfg = join(out, `${tag}-settle-engine.json`);
+  writeFileSync(
+    cfg,
+    JSON.stringify({ params: { settle: { on_factors: { engine: settleEngine } } } }),
+  );
+  const sheet = page.getByTestId('setup-settings');
+  await sheet.getByTestId('config-load-input').setInputFiles(cfg, { timeout: 120000 });
+  await sheet
+    .getByTestId('config-file')
+    .filter({ hasText: `${tag}-settle-engine.json` })
+    .waitFor({ timeout: 30000 });
+  L(`CONFIG settle.on_factors.engine = ${settleEngine}`);
+}
 if (single) {
-  // One recording folder: Discover starts by itself.
+  // One recording folder: it opens on its setup page; Run opens the run page and starts.
+  if (lookback && toggle) {
+    // The user's path: tick the checkbox on the setup page before Run.
+    await page.waitForSelector('[data-testid=lookback-toggle]', { timeout: 120000 });
+    await page.check('[data-testid=lookback-toggle]', { timeout: 10000 });
+    L('toggle: look-back ticked on the setup page');
+  }
+  await page.click('[data-testid=run-start]', { timeout: 120000 });
   await page.waitForFunction(() => window.__cala?.pipeline.status() === 'running', null, {
     timeout: 120000,
   });
-  if (lookback && toggle) {
-    // The user's path: tick the checkbox, then restart Discover from frame 0.
-    L(
-      'toggle: ' +
-        (await page.$eval(
-          '[data-testid=lookback-toggle]',
-          (e) => `disabled=${e.disabled} title=${e.closest('label')?.title}`,
-        )),
-    );
-    await page.check('[data-testid=lookback-toggle]', { timeout: 10000 });
-    await page.click('button[aria-label=Restart]');
-    await page.waitForFunction(() => window.__cala?.lookbackOn() === true, null, {
-      timeout: 60000,
-    });
-    t0 = Date.now();
-    L('toggle: look-back on after restart');
-  }
 } else {
   await page.waitForSelector('[data-testid=session-item]', { timeout: 120000 });
   await page.waitForTimeout(3000);
@@ -762,6 +796,55 @@ async function saveLibrary(kind) {
   }
 }
 
+/**
+ * `--extract`: what Extract produced, as FNV-1a digests of its bytes (cell ids, the footprints
+ * solved with, the clipped and the signed traces), written as `<tag>-<kind>.json`: two runs
+ * with equal digests produced the same results bit for bit.
+ */
+async function saveExtractDigest(kind) {
+  const d = await page
+    .evaluate(async () => {
+      const r = window.__cala.pass2.result();
+      if (!r) return null;
+      const fnv = () => {
+        let h = 0x811c9dc5;
+        return {
+          add(a) {
+            const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+            for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 0x01000193) >>> 0;
+          },
+          hex: () => h.toString(16).padStart(8, '0'),
+        };
+      };
+      const one = (a) => {
+        const f = fnv();
+        f.add(a);
+        return f.hex();
+      };
+      const file = async (t) => {
+        if (!t) return null;
+        const f = fnv();
+        for (let s = 0; s < r.frames; s += 1024)
+          f.add(await t.readFrames(s, Math.min(r.frames, s + 1024)));
+        return f.hex();
+      };
+      const l = r.library;
+      return {
+        frames: r.frames,
+        cells: r.cells,
+        version: r.version,
+        source: r.source ?? null,
+        ids: one(r.ids),
+        footprints: { starts: one(l.starts), pixels: one(l.pixels), values: one(l.values) },
+        traces: await file(r.traces),
+        signed: await file(r.signed),
+      };
+    })
+    .catch((e) => (L(`EXTRACT_DIGEST failed: ${e.message}`), null));
+  L(`EXTRACT_DIGEST ${JSON.stringify(d)}`);
+  if (d) writeFileSync(join(out, `${tag}-${kind}.json`), JSON.stringify(d));
+}
+
 /** The work readings of the page, saved (also when a run stops without settling). */
 async function saveWork() {
   const w = await page.evaluate(() => window.__calaWork).catch(() => null);
@@ -776,6 +859,36 @@ async function saveWork() {
     writeFileSync(join(out, `${tag}-display.json`), JSON.stringify(d));
 }
 
+/**
+ * Whether the page runs with the asked speed and visit workers, from its first work reading that
+ * has a pace readout (false: no such reading yet). Throws on a mismatch, so a run whose URL flags
+ * did not take effect never passes as the configuration it was asked for.
+ */
+async function checkFlags() {
+  const w = await page.evaluate(() => window.__calaWork?.at(-1) ?? null).catch(() => null);
+  if (!w?.work) return false;
+  const visitsAsked = new URLSearchParams(csQuery).get('visits');
+  const got = { pace: w.pace?.target ?? null, visitWorkers: w.work.visit?.length ?? null };
+  L(`FLAGS_CHECK ${JSON.stringify(got)}`);
+  if (paceFps && got.pace !== Number(paceFps))
+    throw new Error(`--pacefps ${paceFps} asked, the page paces at ${got.pace}`);
+  if (visitsAsked !== null && got.visitWorkers !== Number(visitsAsked))
+    throw new Error(`visits=${visitsAsked} asked, the page has ${got.visitWorkers} visit workers`);
+  return true;
+}
+
+/** The page's determinism log (`__calaDetlog`), as `<tag>-detlog.json`. */
+async function saveDetlog() {
+  const d = await page.evaluate(() => window.__calaDetlog ?? null).catch(() => null);
+  if (!d) {
+    L('DETLOG none');
+    return;
+  }
+  writeFileSync(join(out, `${tag}-detlog.json`), JSON.stringify(d));
+  L(`DETLOG ${d.rows.length} rows (session ${d.session})`);
+}
+
+let flagsChecked = false;
 let finishedEarly = false;
 let pacedLater = false;
 let poolJoinLogged = false;
@@ -794,6 +907,7 @@ while (!stop) {
     .evaluate(() => document.querySelector('[data-testid=work-debug]')?.textContent ?? '')
     .catch(() => '');
   if (wtxt) L(`WORK ${r.t.toFixed(0)}s\n${wtxt}`);
+  if (!flagsChecked) flagsChecked = await checkFlags();
   if (paceAfter.length === 2 && r.st?.pst === 'running' && r.t > paceAfter[0] && !pacedLater) {
     pacedLater = true;
     L(`PACE_AFTER ${r.t.toFixed(1)}s -> ${paceAfter[1]} fps`);
@@ -826,7 +940,7 @@ while (!stop) {
   ) {
     settleStopped = true;
     L(`STOP_SETTLE ${r.t.toFixed(1)}s ${JSON.stringify(r.st.lb.settle ?? null)}`);
-    await page.click('[data-testid=lookback-stop-settling]');
+    await page.click('[data-testid=strip-settle-stop]');
   }
   if (r.rendererFoot > 6000 || r.rendererRss > 6000) stop = 'cap';
   const key = `${r.st?.pst}|${r.st?.extract}`;
@@ -842,10 +956,25 @@ while (!stop) {
     if (settled && discoverDoneAt === null) {
       discoverDoneAt = r.t;
       L(`DISCOVER_SETTLED ${r.t.toFixed(1)}s ${JSON.stringify(r.st.lb)}`);
-      await probeReport();
+      if (settleEngine && r.st.lb?.settle?.engine !== settleEngine)
+        throw new Error(
+          `--settle-engine ${settleEngine} asked, the Final settle ran ${r.st.lb?.settle?.engine}`,
+        );
+      // `--lbpool S`: the Final settle runs on worker 0 and the S pool workers.
+      const settleWorkers = r.st.lb?.settle?.workers;
+      if (lbPool !== '' && round === 1 && settleWorkers !== Number(lbPool) + 1)
+        throw new Error(
+          `--lbpool ${lbPool} asked, the Final settle ran on ${settleWorkers} workers`,
+        );
+      if (detlog && round === 1) await saveDetlog();
+      if (round === 1) await probeReport();
       if (extract) {
         extractClicked = true;
-        await page.click('[data-testid=pass2-run]');
+        // "Extract after Discover" (on by default) starts it by itself: press it only if not.
+        await page.waitForTimeout(2000);
+        const ext = await page.evaluate(() => window.__cala.pass2.status());
+        if (ext === 'idle') await page.click('[data-testid=pass2-run]');
+        else L(`EXTRACT_AUTO ${ext}`);
       } else if (restartAfter > 0) {
         // Smoke: Discover again in the same page; the look-back worker must still serve.
         restartAt = r.t;
@@ -861,7 +990,30 @@ while (!stop) {
     }
     if (extractClicked && r.st?.extract === 'done') {
       L(`EXTRACT_DONE ${r.t.toFixed(1)}s`);
-      stop = 'done';
+      await saveExtractDigest(round === 1 ? 'extract' : 'extract2');
+      if (reextract && round === 1) {
+        // Extract once more with the same library (its helpers were ended after the first).
+        round = 2;
+        L(`REEXTRACT ${r.t.toFixed(1)}s`);
+        await page.click('[data-testid=pass2-run]');
+        await page.waitForFunction(() => window.__cala.pass2.status() === 'running', null, {
+          timeout: 60_000,
+        });
+        await page.waitForFunction(() => window.__cala.pass2.status() === 'done', null, {
+          timeout: 30 * 60_000,
+          polling: 1000,
+        });
+        L(`REEXTRACT_DONE`);
+        await saveExtractDigest('extract2');
+        stop = 'done';
+      } else if (again && round === 1) {
+        round = 2;
+        extractClicked = false;
+        discoverDoneAt = null;
+        framesDoneAt = null;
+        L(`AGAIN ${r.t.toFixed(1)}s`);
+        await page.evaluate(() => void window.__cala.pipeline.start());
+      } else stop = 'done';
     }
     if (r.st?.pst === 'error' || r.st?.extract === 'error') stop = 'error';
   } else if (single && args.includes('--discover-only')) {

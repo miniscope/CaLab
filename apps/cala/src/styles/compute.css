@@ -1,0 +1,713 @@
+/* The Compute tab: Compute.tsx, the Speed control, the worker squares and the time per frame. Loaded after layout.css. */
+
+/* Timing tab (components/TimingPanel.tsx): rows of label, bar on the shared log axis, figure. */
+.cala-timing {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  font-size: var(--font-size-md);
+}
+
+.cala-timing__intro {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.cala-timing__help {
+  top: 24px;
+  right: 0;
+}
+
+.cala-timing__help p {
+  margin: 0;
+}
+
+.cala-timing__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.cala-timing__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.cala-timing__title {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--ink-2);
+}
+
+.cala-timing__aside {
+  font-size: var(--font-size-xs);
+  color: var(--ink-3);
+}
+
+.cala-timing__row {
+  display: grid;
+  /* Fixed shares, not content widths: the bars of every group line up on one axis. */
+  grid-template-columns: 34% minmax(48px, 1fr) 7.5rem;
+  grid-template-areas: 'label bar fig';
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 20px;
+}
+
+.cala-timing__label {
+  grid-area: label;
+  color: var(--ink-2);
+  font-size: var(--font-size-sm);
+}
+
+.cala-timing__row > .range-bar,
+.cala-timing__row > .meter,
+.cala-timing__ticks {
+  grid-area: bar;
+}
+
+.cala-timing__fig,
+.cala-timing__unit {
+  grid-area: fig;
+}
+
+.cala-timing__fig {
+  text-align: right;
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
+}
+
+.cala-timing__axis {
+  min-height: 14px;
+}
+
+.cala-timing__ticks {
+  position: relative;
+  height: 14px;
+}
+
+.cala-timing__tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-size: var(--font-size-xs);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.cala-timing__tick:first-child {
+  transform: none;
+}
+
+.cala-timing__unit {
+  font-size: var(--font-size-xs);
+  color: var(--ink-3);
+  text-align: right;
+}
+
+.cala-timing__facts {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+}
+
+.cala-timing__counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+
+.cala-timing__counts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.cala-timing__counts dt {
+  color: var(--ink-2);
+  font-size: var(--font-size-sm);
+}
+
+.cala-timing__counts dd {
+  margin: 0;
+  text-align: right;
+}
+
+.cala-dash {
+  color: var(--ink-3);
+}
+
+/* A narrow column: label and figure on one line, the bar under them at full width. */
+@container (max-width: 480px) {
+  .cala-timing__row {
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      'label fig'
+      'bar bar';
+    row-gap: 2px;
+  }
+
+  .cala-timing__axis {
+    grid-template-areas: 'bar fig';
+  }
+}
+/* ---- Speed control (components/SpeedControl.tsx) ---- */
+.cala-speed {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-sm) 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.cala-speed__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.cala-speed__title {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: var(--font-weight-semibold, 600);
+  color: var(--text-secondary);
+}
+
+.cala-speed__tag,
+.cala-speed__hint {
+  font-size: 0.75rem;
+}
+
+.cala-speed__line {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.15rem;
+}
+
+.cala-speed__trackrow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  padding-top: 26px;
+  margin-bottom: 18px;
+}
+
+.cala-speed__trackrow--off {
+  opacity: 0.5;
+}
+
+.cala-speed__preset {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: var(--space-xs) 0;
+  font-size: 0.78rem;
+}
+
+.cala-speed__trackwrap {
+  position: relative;
+  flex: 1;
+  height: 24px;
+  min-width: 0;
+}
+
+.cala-speed__track {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 9px;
+  height: 6px;
+  background: var(--bg-secondary);
+  border-radius: 3px;
+}
+
+.cala-speed__nogain,
+.cala-speed__above,
+.cala-speed__achieved {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+
+.cala-speed__nogain {
+  left: 0;
+  border-radius: 3px 0 0 3px;
+  background: repeating-linear-gradient(
+    135deg,
+    var(--border-default) 0 2px,
+    var(--bg-inset) 2px 5px
+  );
+}
+
+.cala-speed__above {
+  right: 0;
+  background: var(--border-default);
+  border-radius: 0 3px 3px 0;
+}
+
+.cala-speed__achieved {
+  left: 0;
+  background: var(--stage-discover);
+  opacity: 0.3;
+  border-radius: 3px 0 0 3px;
+}
+
+.cala-speed__tick,
+.cala-speed__mark {
+  position: absolute;
+  width: 1px;
+  background: var(--text-tertiary);
+  pointer-events: none;
+}
+
+.cala-speed__tick {
+  top: -2px;
+  height: 10px;
+}
+
+.cala-speed__mark {
+  top: -6px;
+  height: 18px;
+  background: var(--text-primary);
+}
+
+.cala-speed__mark--stream {
+  width: 2px;
+  background: var(--ink-2);
+}
+
+.cala-speed__ticklabel,
+.cala-speed__marklabel {
+  position: absolute;
+  font-size: 0.6875rem;
+  line-height: 1;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.cala-speed__ticklabel {
+  top: 14px;
+}
+
+.cala-speed__marklabel {
+  top: -20px;
+  color: var(--text-primary);
+}
+
+/* Labels over the track are placed in px with their own anchor (see `topLabels`). */
+.cala-speed__trackwrap > .cala-speed__marklabel {
+  top: -11px;
+}
+
+.cala-speed__marklabel--stream {
+  color: var(--ink-2);
+}
+
+/* The native range sits over the whole track so the hatched zone is selectable. */
+.cala-speed__range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.cala-speed__range:disabled {
+  cursor: not-allowed;
+}
+
+.cala-speed__range::-webkit-slider-runnable-track {
+  height: 24px;
+  background: transparent;
+}
+
+.cala-speed__range::-moz-range-track {
+  height: 24px;
+  background: transparent;
+}
+
+.cala-speed__range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: var(--bg-primary);
+  border: 2px solid var(--accent);
+  box-sizing: border-box;
+}
+
+.cala-speed__range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--bg-primary);
+  border: 2px solid var(--accent);
+  box-sizing: border-box;
+}
+
+/* The thumb is hidden in Max: the focus ring goes around the track instead. */
+.cala-speed__trackwrap:has(.cala-speed__range--max:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+
+.cala-speed__range--max::-webkit-slider-thumb {
+  opacity: 0;
+}
+
+.cala-speed__range--max::-moz-range-thumb {
+  opacity: 0;
+}
+
+.cala-speed__range:focus-visible {
+  outline: none;
+}
+
+.cala-speed__range:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cala-speed__range:disabled::-webkit-slider-thumb {
+  border-color: var(--text-tertiary);
+}
+
+.cala-speed__maxstop {
+  flex: none;
+  min-width: 46px;
+  height: 24px;
+  margin-top: 0;
+  padding: 0 var(--space-sm);
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.cala-speed__maxstop--on {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  background: var(--bg-secondary);
+  font-weight: var(--font-weight-semibold, 600);
+}
+
+/* At Max the thumb sits on the Max stop: the same ring as the track's thumb. */
+.cala-speed__thumb {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--bg-primary);
+  border: 2px solid var(--accent);
+  box-sizing: border-box;
+}
+
+/* Curve: the plan along the recording; Auto: the time budget; refinement: the rail's gauge. */
+.cala-speed__preview {
+  min-width: 0;
+  margin: var(--space-1) 0;
+}
+
+.cala-speed__preview svg {
+  display: block;
+}
+
+.cala-speed__preview text {
+  font-family: var(--font-body);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  fill: var(--ink-2);
+}
+
+.cala-speed__preview-ground {
+  fill: var(--inset);
+}
+
+.cala-speed__preview-grid {
+  stroke: var(--border-subtle);
+}
+
+.cala-speed__preview-floor {
+  stroke: var(--ink-3);
+  stroke-dasharray: 1 3;
+}
+
+.cala-speed__preview-plan {
+  fill: none;
+  stroke: var(--stage-discover);
+  stroke-width: 2;
+}
+
+.cala-speed__preview-now {
+  stroke: var(--ink-1);
+}
+
+.cala-speed__budget,
+.cala-speed__refine {
+  margin: var(--space-1) 0;
+}
+
+.cala-speed__budget-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cala-speed__budget-note {
+  font-size: var(--font-size-xs);
+  color: var(--ink-2);
+}
+
+.cala-speed__hold {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 2px 0 0;
+  font-size: var(--font-size-xs);
+  color: var(--status-warning);
+}
+
+.cala-speed__maxstop:disabled {
+  cursor: default;
+  color: var(--text-tertiary);
+}
+
+.cala-speed__foot {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  font-size: 0.75rem;
+}
+
+.cala-speed__advanced {
+  font-size: 0.78rem;
+}
+
+.cala-speed__advanced summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.cala-speed__cap {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
+  font-size: 0.78rem;
+}
+
+.cala-speed__cap--main {
+  flex-wrap: wrap;
+  margin-top: 0;
+}
+
+.cala-speed__cap-name--main {
+  font-weight: var(--font-weight-semibold, 600);
+}
+
+.cala-speed__link {
+  padding: 0;
+  font: inherit;
+  color: var(--text-primary);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cala-speed--live .cala-speed__trackrow {
+  padding-top: 24px;
+}
+
+/* ---- Compute tab (components/Compute.tsx): Speed, Workers, Background jobs, Time per frame; each a `.cala-run__section` ---- */
+.cala-compute {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.cala-compute > .cala-speed {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.cala-compute__timing > summary {
+  cursor: pointer;
+}
+
+.cala-compute__timing[open] > summary {
+  margin-bottom: var(--space-2);
+}
+
+/* Background jobs: one row per job, name | figures | size, the names in one column. */
+.cala-jobs {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  gap: var(--space-1) var(--space-3);
+  align-items: baseline;
+}
+
+.cala-jobs__row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  font-size: var(--font-size-sm);
+}
+
+.cala-jobs__label {
+  color: var(--ink-1);
+}
+
+.cala-jobs__figs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  min-width: 0;
+}
+
+.cala-jobs__fig {
+  white-space: nowrap;
+  color: var(--ink-1);
+}
+
+.cala-jobs__unit {
+  color: var(--ink-2);
+}
+
+.cala-jobs__stopped {
+  grid-column: 2 / -1;
+  color: var(--ink-2);
+}
+
+/* ---- Worker squares (components/WorkDisplay.tsx) ---- */
+.cala-work {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.cala-work__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cala-work__count {
+  font-size: var(--font-size-sm);
+  color: var(--ink-3);
+}
+
+.cala-work__help {
+  top: 24px;
+  left: 0;
+}
+
+.cala-work__help p {
+  margin: 0;
+}
+
+/* Fixed height, so the block does not jump when the first reading adds the squares. */
+.cala-work__cores {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: var(--space-1) var(--space-3);
+  min-height: 58px;
+}
+
+.cala-work__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cala-work__group-label {
+  font-size: var(--font-size-xs);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.cala-work__squares {
+  display: flex;
+  gap: 3px;
+}
+
+.cala-work__cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.cala-work__sq {
+  position: relative;
+  display: block;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--work-idle);
+  overflow: hidden;
+}
+
+/* The jobs stacked bottom up, each as tall as its share of the last second. */
+.cala-work__fill {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.cala-work__fill > i {
+  display: block;
+  flex: none;
+}
+
+/* The busy percent, under the square in the text ink (never over the fill). */
+.cala-work__pct {
+  font-size: var(--font-size-xs);
+  line-height: 1;
+  color: var(--ink-2);
+}
+
+.cala-work__sq--stopped {
+  background: repeating-linear-gradient(45deg, var(--work-idle) 0 3px, var(--ink-3) 3px 4px);
+}
+
+.cala-work__empty {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--ink-3);
+}
+
+/* Paused or done: the squares keep their last values, dimmed. */
+.cala-work--dim .cala-work__cores {
+  opacity: 0.55;
+}

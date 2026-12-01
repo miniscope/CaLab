@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { boundaryFlagJson, summarize } from '../lib/boundary-flags.ts';
 import { render } from 'solid-js/web';
 import { StreamHistory } from '@calab/compute';
@@ -10,9 +10,13 @@ import { memoryTraceFile } from '../lib/trace-file.ts';
 import { RunRecord } from '../lib/run-record.ts';
 import { RunEvents } from '../lib/run-events.ts';
 import { openResult, qcFromColumns, stagesFromMeta } from '../lib/result-file.ts';
+import { seedWire } from '../lib/seed.ts';
 import { FLAG_LOW_SNR, FLAG_UNMEASURED, type CellQcRow, type QcSnapshot } from '../lib/qc.ts';
 import type { StageRun } from '../lib/run-stages.ts';
 import type { LibraryView } from '../workers/slow-types.ts';
+import { initTestWasm } from './wasm-test.ts';
+
+beforeAll(initTestWasm);
 
 // uPlot needs a real browser (matchMedia); the History plots render nothing here.
 vi.mock('uplot', () => ({ default: class {} }));
@@ -139,6 +143,7 @@ async function input(range?: { start: number; end: number }): Promise<ExportInpu
     },
     stages: STAGES,
     qc: { rows, byId: new Map(rows.map((r) => [r.id, r])) } as unknown as QcSnapshot,
+    qcBasis: 'extract',
     firstSeen: (id) => (id === 4 ? 2 : undefined),
     history: { bins: h.toExport(), eventsJson: ev.toJSON() },
     version: 'test',
@@ -228,11 +233,29 @@ describe('FovProjector', () => {
 });
 
 describe('export format 5 and the result reader', () => {
+  it("names the images' pass; Discover's images give a factor run's export a seed reference", async () => {
+    const extract = await openResult(new Blob([await buildCalaExport(await input())]));
+    expect((extract.meta.fov_images as { pass: string }).pass).toBe('extract');
+    const base = await input();
+    const discover = await openResult(
+      new Blob([
+        await buildCalaExport({
+          ...base,
+          result: { ...base.result, projection: { ...projections(), pass: 'discover' } },
+        }),
+      ]),
+    );
+    expect((discover.meta.fov_images as { pass: string }).pass).toBe('discover');
+    const wire = seedWire(discover, new Uint32Array(0), false);
+    expect(wire.reference).not.toBeNull();
+    expect(wire.reference![1]).toBeCloseTo(4.5);
+  });
+
   it('round-trips a session of a Joint run: images, flat field, traces, QC, stages, history', async () => {
     const blob = new Blob([await buildCalaExport(await input({ start: 5, end: 10 }))]);
     const r = await openResult(blob);
     expect(r.formatVersion).toBe(EXPORT_FORMAT_VERSION);
-    expect(r.formatVersion).toBe(6);
+    expect(r.formatVersion).toBe(9);
     expect([r.width, r.height, r.frames, r.fps]).toEqual([W, H, 5, 20]);
     expect(r.label).toBe('mouse1/s1');
     expect(r.missing.size).toBe(0);
@@ -396,6 +419,8 @@ describe('ResultView', () => {
         /Not in this export: field-of-view images/,
       );
       expect(root.querySelector('.cala-fov__empty')?.textContent).toMatch(/Not in this export/);
+      // No playback to read: the Onsets strip is left out.
+      expect(root.querySelector('[data-testid="activity-ribbon"]')).toBeNull();
       expect(root.querySelector('[data-testid="view-select"]')?.textContent).toMatch(/No image/);
       expect(root.querySelector('[data-testid="trace-mode"]')).toBeNull();
     } finally {

@@ -1,5 +1,5 @@
 /**
- * Look-back worker (experimental; created only for Discover runs with
+ * Look-back worker (created only for Discover runs with
  * look-back on): re-reads the past frames the slow loop's scheduler asks
  * for from the recording, with a `FrameSource` of its own opened from the
  * same `File`s (Discover's sequential reader is never touched), and
@@ -12,9 +12,16 @@
 import { initCalaWasm } from '../lib/cala-wasm.ts';
 import { FrameSource } from '../lib/frame-source.ts';
 import { FactorReader } from '../lib/factor-reader.ts';
-import { FactorWindow, TraceEngine, TraceLibrary } from '../lib/cala-wasm.ts';
+import {
+  FactorExtractor,
+  FactorWindow,
+  SettleCrop,
+  TraceEngine,
+  TraceLibrary,
+} from '../lib/cala-wasm.ts';
 import { LookbackReader } from '../lib/lookback-reader.ts';
 import { LookbackService } from '../lib/lookback-service.ts';
+import { paramsHandle } from '../lib/params-handle.ts';
 import { LOOKBACK } from '../lib/slow-runner.ts';
 import { StagePool } from '../lib/stage-pool.ts';
 import { factorFiles } from '../lib/window-store.ts';
@@ -34,10 +41,14 @@ const workerScope = globalThis as unknown as {
 /**
  * Frame buffers per worker: the answer the slow worker holds, the request
  * being served, and (worker 0, the end settle) the next one prepared ahead.
+ * A repeatable run holds up to `APPLY_LAG_BATCHES - 1` answers while the next
+ * is served (each is given back before the next request goes out), so two do.
  */
 const BUFFERS = { pool: 2, worker0: 3 };
 
 let slow: MessagePort | null = null;
+/** The run's resolved params (`MainToLookback` `params`); the factor servers' solvers use them. */
+let runParams: string | null = null;
 
 /** A frame server on a run's factors (it reads only the windows the compress status listed). */
 function factorServer(f: FactorSource['factors']): FactorReader {
@@ -46,8 +57,8 @@ function factorServer(f: FactorSource['factors']): FactorReader {
     solver: (bytes) => {
       const lib = TraceLibrary.fromBytes(bytes);
       try {
-        // 0, 0: the solver's default tolerance and sweep cap (as the fast loop's engine).
-        const engine = new TraceEngine(lib, 0, 0);
+        if (runParams === null) throw new Error("look-back: the run's params have not arrived.");
+        const engine = new TraceEngine(lib, paramsHandle(runParams));
         return {
           cells: lib.ids().length,
           processFrames: (y, n) => engine.processFrames(y, n),
@@ -58,6 +69,11 @@ function factorServer(f: FactorSource['factors']): FactorReader {
         lib.free();
       }
     },
+    extractor: (bytes) => {
+      if (runParams === null) throw new Error("look-back: the run's params have not arrived.");
+      return new FactorExtractor(bytes, paramsHandle(runParams));
+    },
+    crop: () => new SettleCrop(),
   });
 }
 
@@ -83,9 +99,13 @@ const service = new LookbackService({
     return { server: reader, reader, pool, dispose: () => src.dispose() };
   },
   factorServer,
+  params(p) {
+    runParams = p;
+  },
   postSlow(msg: LookbackToSlow, transfer: Transferable[]) {
     // When the answer left (epoch ms): the slow worker's `?debug` relay timing reads it.
-    if (msg.type === 'frames') msg.postedAt = performance.timeOrigin + performance.now();
+    if (msg.type === 'frames' || msg.type === 'window')
+      msg.postedAt = performance.timeOrigin + performance.now();
     slow?.postMessage(msg, transfer);
   },
   postMain: (msg) => workerScope.postMessage(msg),

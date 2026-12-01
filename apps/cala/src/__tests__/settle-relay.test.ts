@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The end settle's relay, the slow worker (`SlowRunner`) and look-back
+ * The Final settle's relay, the slow worker (`SlowRunner`) and look-back
  * worker 0 (`LookbackService`) wired by scripted ports: messages arrive in
  * order per port, each after a random delay, as between two threads. The
  * settle prepares the next request ahead and cues its solve; these tests
@@ -9,23 +9,17 @@
  * worker had posted before the point where that batch's request used to go
  * out (its cue now; the first batch's request itself).
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { LookbackPrepared } from '../lib/lookback-reader.ts';
 import { LookbackService, type LookbackReaderLike } from '../lib/lookback-service.ts';
 import { SETTLE } from '../lib/settle.ts';
-import { SlowRunner, type PublishedLibrary, type SlowLoopLike } from '../lib/slow-runner.ts';
+import { SlowRunner } from '../lib/slow-runner.ts';
 import { StagePool } from '../lib/stage-pool.ts';
 import type { LookbackToSlow, SlowToLookback } from '../workers/lookback-types.ts';
 import type { FastToSlow, OwnerToVisit, SlowToMain, VisitToOwner } from '../workers/slow-types.ts';
-
-/** A small seeded generator (the delays of a schedule). */
-function lcg(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 2 ** 32;
-  };
-}
+import { lcg } from './blob-movie.ts';
+import { fakeLib, stubSlowLoop } from './slow-fixtures.ts';
+import { DEFAULT_PARAMS } from './params-fixtures.ts';
 
 /** A port: in order, each message a random 0..`maxMs` ms after the one before is delivered. */
 function port<T>(deliver: (m: T) => void, rand: () => number, maxMs: number) {
@@ -40,20 +34,6 @@ function port<T>(deliver: (m: T) => void, rand: () => number, maxMs: number) {
   };
 }
 
-function fakeLib(version: number): PublishedLibrary {
-  return {
-    version,
-    ids: () => Uint32Array.of(1),
-    centers: () => Float32Array.of(0, 0),
-    radii: () => Float32Array.of(1),
-    supportStarts: () => Uint32Array.of(0, 1),
-    supportPixels: () => Uint32Array.of(0),
-    footprintValues: () => Float32Array.of(1),
-    toBytes: () => Uint8Array.of(version),
-    free: vi.fn(),
-  };
-}
-
 /**
  * The slow loop: publishes a library at every step (as visits commit edits),
  * so a cue sent after an answer's observation, not before it, would take a
@@ -62,7 +42,7 @@ function fakeLib(version: number): PublishedLibrary {
 function fakeLoop() {
   let version = 10;
   const seen: { stream: number | undefined; version: number }[] = [];
-  const loop: SlowLoopLike = {
+  const loop = stubSlowLoop({
     observe: (_f, v, _t, _b, stream) => {
       seen.push({ stream, version: v });
       due++;
@@ -70,28 +50,14 @@ function fakeLoop() {
     },
     step: () => fakeLib(++version),
     finalize: () => fakeLib(++version),
-    setNoise: () => {},
-    setEditScope: () => {},
     cellCount: 1,
-    reservoirBytes: 0,
-    stats: () => new Float64Array(17),
-    free: () => {},
-    enableLookback: () => {},
-    lookbackNote: () => {},
-    lookbackAddCredit: () => {},
-    lookbackTake: () => new Float64Array(0),
-    lookbackIdle: true,
-    observeLookback: () => true,
-    markAllDue: () => {},
-    lookbackStats: () => new Float64Array(7),
     footprintNoise: () => Float64Array.of(1, 0.1),
     footprintNoiseOn: () => 0.1,
     // With visit workers: a visit comes due with every observed frame, and a library at every
     // other housekeeping.
     takeJob: () => (due > 0 ? (due--, Uint8Array.of(1)) : undefined),
-    applyJob: () => {},
     housekeep: () => (++housekeeps % 2 === 0 ? fakeLib(++version) : undefined),
-  };
+  });
   let housekeeps = 0;
   let due = 0;
   /** A version as the loop's next publish would have it. */
@@ -108,6 +74,7 @@ function fakeReader(rand: () => number) {
     setBackState: () => {},
     setSession: () => {},
     setFlatField: () => {},
+    setParams: () => {},
     setLibrary: (v) => {
       if (v > version && v > pending) pending = v;
     },
@@ -140,7 +107,7 @@ function fakeReader(rand: () => number) {
 
 const FRAMES = 6 * SETTLE.batch + 5;
 
-/** One Discover run of `FRAMES` frames and its end settle, under schedule `seed`. */
+/** One Discover run of `FRAMES` frames and its Final settle, under schedule `seed`. */
 async function settleRun(seed: number, finalDelayMs: number, visitWorkers = 0) {
   const rand = lcg(seed);
   const { loop, seen, nextVersion } = fakeLoop();
@@ -217,8 +184,7 @@ async function settleRun(seed: number, finalDelayMs: number, visitWorkers = 0) {
     height: 1,
     fov: Uint8Array.of(1, 1),
     noise: Float32Array.of(1, 1),
-    cellDiameterPx: 10,
-    flattenSigmaPx: 0,
+    params: DEFAULT_PARAMS,
     budget: 1,
     ...(visitWorkers > 0 ? { settleVisitRate: 0.4 } : {}),
     lookback: true,
@@ -287,7 +253,7 @@ function librariesBeforeCues(sent: SlowToLookback[], arrivals: number[]): number
   return out;
 }
 
-describe('end settle relay (prepare ahead, solve on cue)', () => {
+describe('Final settle relay (prepare ahead, solve on cue)', () => {
   it('same frames in the same order, each solved with the library of the one-request relay', async () => {
     const runs = [];
     for (const [seed, finalDelay] of [

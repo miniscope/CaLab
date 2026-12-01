@@ -1,10 +1,13 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, onTestFinished, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
 import type { FrameClient } from '../lib/frame-client.ts';
-import type { PipelineStepResult } from '../lib/pipeline-engine.ts';
+import type { PipelineStepResult } from '../lib/pipeline-types.ts';
 import type { PipelinePlan } from '../lib/pipeline-plan.ts';
 import { makeFile } from './synth-avi.ts';
+import { MemDir } from './mem-dir.ts';
+import { fileText } from '@calab/project';
+import { calaRunFile } from '../lib/run-file.ts';
 
 // uPlot needs a real browser (matchMedia); the shared barrels pull it in but
 // this app draws no charts.
@@ -48,7 +51,12 @@ const fake = vi.hoisted(() => ({
 vi.mock('../lib/frame-client.ts', () => ({ createFrameClient: (): FrameClient => fake }));
 // No slow worker in jsdom; discovery itself is tested in cells.test.ts.
 vi.mock('../lib/slow-client.ts', () => ({
-  createSlowClient: () => ({ visitWorkers: 0, dispose() {} }),
+  createSlowClient: () => ({
+    visitWorkers: 0,
+    release() {},
+    ready: () => Promise.resolve(),
+    dispose() {},
+  }),
   RESERVED_THREADS: 5,
   PARALLEL_FORWARD_BUFFERS: 4,
   visitWorkerCount: () => 0,
@@ -56,15 +64,26 @@ vi.mock('../lib/slow-client.ts', () => ({
 
 // The compress worker exists on every page but `?factors=0` (a stream's factor default); none in jsdom.
 vi.mock('../lib/compress-client.ts', () => ({
-  createCompressClient: () => ({ backfill() {}, extract() {}, extractCancel() {}, dispose() {} }),
+  createCompressClient: () => ({
+    backfill() {},
+    extract() {},
+    extractCancel() {},
+    releaseHelpers() {},
+    helpersReady() {},
+    dispose() {},
+  }),
 }));
 
-// Look-back is on by default for recordings but needs worker threads, which jsdom has not.
+// Look-back is on by default for recordings but needs worker threads, which jsdom has not; a test
+// that checks the run's params as shipped lifts the block (`lookback.blocked = null`).
+const lookback = vi.hoisted(() => ({ blocked: 'No look-back worker in jsdom.' as string | null }));
 vi.mock('../lib/lookback-client.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/lookback-client.ts')>()),
   createLookbackClient: () => ({
-    blocked: () => 'No look-back worker in jsdom.',
-    begin: () => false,
+    blocked: () => lookback.blocked,
+    begin: () => lookback.blocked === null,
+    params() {},
+    cap() {},
     rows() {},
     flatField() {},
     backState() {},
@@ -74,6 +93,13 @@ vi.mock('../lib/lookback-client.ts', async (importOriginal) => ({
 }));
 
 import App from '../App.tsx';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { resolveRunParams } from '../lib/params-handle.ts';
+import { runParams, type ParamsLayer } from '../lib/run-params.ts';
+import { initTestWasm } from './wasm-test.ts';
+import { DEFAULT_PARAMS } from './params-fixtures.ts';
+import { ProjectWriter } from '../lib/project-store.ts';
 
 HTMLCanvasElement.prototype.getContext = (() =>
   null) as typeof HTMLCanvasElement.prototype.getContext;
@@ -86,6 +112,7 @@ const PLAN: PipelinePlan = {
   previewMaxSide: 320,
   boundaries: [],
   sessionFix: true,
+  params: DEFAULT_PARAMS,
 };
 
 const image = () => ({ width: 4, height: 3, data: new Float32Array(12) });
@@ -98,6 +125,10 @@ function fakePipeline(): void {
     return PLAN;
   });
   fake.stopPipeline.mockResolvedValue(undefined);
+  // Opening probes each session of the project (one for a recording folder).
+  fake.probe.mockImplementation(async (sessions: unknown[]) =>
+    sessions.map(() => ({ info: INFO })),
+  );
   fake.stepPipeline.mockImplementation(async (): Promise<PipelineStepResult> => {
     const timings = { readMs: 1, preprocessMs: 2, motionMs: 3, otherMs: 0, traceMs: 0 };
     if (next === 0) {
@@ -139,9 +170,12 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-/** Click a tab of the right-hand column. */
+/** Click a tab of the right-hand column (a diagnostics tab through the More menu). */
 function openTab(root: HTMLElement, id: string): void {
-  root.querySelector<HTMLButtonElement>(`[data-testid="tab-${id}"]`)!.click();
+  const sel = `[data-testid="tab-${id}"]`;
+  if (!root.querySelector(sel))
+    root.querySelector<HTMLButtonElement>('[data-testid="tab-more"]')!.click();
+  root.querySelector<HTMLButtonElement>(sel)!.click();
 }
 
 function mount(): HTMLElement {
@@ -151,11 +185,31 @@ function mount(): HTMLElement {
   return root;
 }
 
-async function pick(root: HTMLElement, files: File[]): Promise<void> {
+/** Pick a folder: its setup page shows (sessions, settings, Run); nothing is opened yet. */
+async function pickSetup(root: HTMLElement, files: File[]): Promise<void> {
   const input = root.querySelector<HTMLInputElement>('[data-testid="folder-input"]')!;
   Object.defineProperty(input, 'files', { value: files, configurable: true });
   input.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="run-start"]')).not.toBeNull());
+}
+
+/** Press Run on the setup page: the run page opens its recording and runs. */
+function run(root: HTMLElement): void {
+  root.querySelector<HTMLButtonElement>('[data-testid="run-start"]')!.click();
+}
+
+/** Pick a one-recording folder and press Run on its setup page. */
+async function pick(root: HTMLElement, files: File[]): Promise<void> {
+  await pickSetup(root, files);
+  run(root);
   await vi.waitFor(() => expect(fake.open).toHaveBeenCalled());
+}
+
+/** "Open another folder" in the header. */
+function leave(root: HTMLElement): void {
+  [...root.querySelectorAll<HTMLButtonElement>('.compact-header__actions button')]
+    .find((b) => b.textContent?.startsWith('Open another'))!
+    .click();
 }
 
 describe('App', () => {
@@ -192,9 +246,9 @@ describe('App', () => {
     await vi.waitFor(() => expect(fake.readFrame).toHaveBeenCalledWith(0));
     expect(root.querySelector('[data-testid="frame-readout"]')?.textContent).toContain('1 / 50');
 
-    openTab(root, 'recording');
+    openTab(root, 'settings');
     const info = root.querySelector('[data-panel-id="info"]')!.textContent!;
-    expect(info).toContain('4 x 3 px, 8-bit (GREY)');
+    expect(info).toContain('4 × 3 px, 8-bit (GREY)');
     expect(info).toContain('20.00 Hz from timeStamps.csv');
     expect(info).toContain('60.0 Hz (declared by the writer, ignored)');
     expect(info).toContain('0.avi');
@@ -207,46 +261,159 @@ describe('App', () => {
     expect(root.querySelector('[data-testid="frame-readout"]')?.textContent).toContain('26 / 50');
   });
 
-  it('runs the pipeline on open and shows progress and the history', async () => {
+  it('shows the settings on the setup page, runs on Run, and shows progress and the history', async () => {
     fake.open.mockResolvedValue(INFO);
     fake.readFrame.mockImplementation(async () => new Uint8Array(12));
     const root = mount();
-    await pick(root, [makeFile('0.avi', new Uint8Array(4))]);
+    await pickSetup(root, [makeFile('0.avi', new Uint8Array(4))]);
+    // The setup page: the one session, the settings with their hidden slots, and Run. Nothing
+    // is opened or started before Run.
+    expect(root.querySelector('[data-testid="setup-settings"]')).not.toBeNull();
+    expect(root.querySelectorAll('[data-testid="project-row"]')).toHaveLength(1);
+    expect(root.querySelector('[data-testid="plan-start"]')).toBeNull();
+    expect(root.querySelector('.dashboard-shell')).toBeNull();
+    expect(fake.open).not.toHaveBeenCalled();
+    expect(fake.startPipeline).not.toHaveBeenCalled();
+    // The settings come from the params schema: the main fields, and Advanced folded.
+    const main = root.querySelector('[data-testid="params-main"]');
+    expect(main?.querySelector('[data-testid="cell-body-diameter"]')).not.toBeNull();
+    expect(main?.querySelector('[data-testid="footprint-spread"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="footprint-readout"]')?.textContent).toMatch(
+      /Footprint ≈ 10 px \(16 µm\) at 1\.60 µm per pixel, assuming a Miniscope V4/,
+    );
+    expect(root.querySelector('[data-testid="scope-assumed-note"]')?.textContent).toBe(
+      'Microscope not identified — assuming Miniscope V4. Change it if this is wrong.',
+    );
+    expect(root.querySelector('[data-testid="scope-preset"]')).not.toBeNull();
+    expect(main?.querySelector('[data-testid="lookback-toggle"]')).not.toBeNull();
+    expect(main?.querySelector('[data-testid="extract-after-discover"]')).not.toBeNull();
+    expect(main?.querySelector('[data-testid="cell-diameter-px"]')).toBeNull();
+    expect(
+      root.querySelector('[data-testid="params-advanced"] [data-testid="cell-diameter-px"]'),
+    ).not.toBeNull();
+    // The seed slot holds the seed picker; the crop slot is still empty.
+    expect(root.querySelector<HTMLElement>('[data-testid="prerun-slot-seed"]')?.hidden).toBe(false);
+    expect(root.querySelector('[data-testid="seed-picker"]')).not.toBeNull();
+    // The picker sits in a settings card (Stages: it sets the cells Discover starts with), not
+    // loose below them.
+    expect(
+      root.querySelector('[data-testid="prerun-slot-seed"]')?.closest('.settings-section'),
+    ).not.toBeNull();
+    // Without folder access past runs are in downloaded zips: the picker says why none is listed.
+    expect(root.querySelector('[data-testid="seed-unlisted"]')?.textContent).toContain('zip');
+    // A phone-width scroll cue sits with the sessions table (CSS shows it only where it is cut).
+    expect(root.querySelector('[data-testid="project-scroll-hint"]')?.textContent).toContain(
+      'sideways',
+    );
+    expect(root.querySelector<HTMLElement>('[data-testid="prerun-slot-crop"]')?.hidden).toBe(true);
+    // Repeatable sits under Speed, off by default (the schema's default), with its note.
+    const repeatable = root.querySelector<HTMLInputElement>('[data-testid="repeatable-toggle"]');
+    expect(repeatable?.checked).toBe(false);
+    expect(root.querySelector('[data-testid="repeatable-note"]')?.textContent).toContain(
+      'No effect at Max',
+    );
+    // Run opens the run page, which starts at once.
+    run(root);
     await vi.waitFor(() => expect(fake.startPipeline).toHaveBeenCalledTimes(1));
+    expect(root.querySelector('[data-testid="setup-settings"]')).toBeNull();
     const status = () => root.querySelector('[data-testid="pipeline-status"]')?.textContent;
     await vi.waitFor(() => expect(status()).toMatch(/^(Discover done|Done)$/));
     expect(root.querySelector('[data-testid="pipeline-readout"]')?.textContent).toContain(
       'frame 50 / 50',
     );
-    // The Run panel's convergence plot (tiles in a narrow window, as jsdom's is) and the
-    // History tab (one group shown) are up.
-    expect(
-      root.querySelector('[data-testid="history-convergence"], [data-testid="tile-cells"]'),
-    ).not.toBeNull();
+    // The Run panel's convergence plot (in every layout) and the History tab (one group shown) are up.
+    expect(root.querySelector('[data-testid="history-convergence"]')).not.toBeNull();
     // Batch timings (3 ms of motion per 25 frames, twice) are averaged per frame.
-    openTab(root, 'timing');
-    expect(root.querySelector('[data-testid="pipeline-stages"]')?.textContent).toContain(
-      'motion 0.1',
+    openTab(root, 'compute');
+    const fold = root.querySelector<HTMLDetailsElement>('[data-testid="compute-timing"]')!;
+    fold.open = true;
+    fold.dispatchEvent(new Event('toggle'));
+    const motion = root.querySelector(
+      '[data-testid="pipeline-stages"] [data-testid="timing-stage-motion"]',
     );
+    expect(motion?.textContent).toBe('motion0.12');
     openTab(root, 'history');
     expect(root.querySelector('[data-testid="history-tab"]')).not.toBeNull();
     expect(root.querySelector('[data-testid="history-imaging"]')).not.toBeNull();
     expect(root.querySelectorAll('[data-testid="cells-view"]')).toHaveLength(1);
 
+    // The settings used are a read-only line; Discover is one line in its hue with ✓.
+    expect(root.querySelector('[data-testid="settings-summary"]')).not.toBeNull();
+    expect(
+      root.querySelector('[data-testid="settings-used"] [data-testid="params-main"]'),
+    ).toBeNull();
+    expect(root.querySelector('[data-testid="change-settings"]')).not.toBeNull();
+    const discover = root.querySelector('[data-testid="step-panel-discover"]')!;
+    expect(discover.getAttribute('data-state')).toBe('done');
+    expect(discover.textContent).toMatch(/^Discover0 cells/);
+    // The status line is for assistive tech only (the rail says it); Extract's status sits on
+    // Extract's block, and the Final settle has no stop button in the tab (the rail has it).
+    expect(
+      root
+        .querySelector('[data-testid="pipeline-status"]')
+        ?.classList.contains('cala-visually-hidden'),
+    ).toBe(true);
+    expect(
+      root.querySelector('[data-testid="run-results"] [data-testid="pass2-status"]'),
+    ).not.toBeNull();
+    expect(root.querySelector('[data-testid="lookback-stop-settling"]')).toBeNull();
+
     // Opening another folder stops the worker-side pipeline.
-    root.querySelectorAll<HTMLButtonElement>('.compact-header__actions button')[0].click();
+    leave(root);
     expect(fake.stopPipeline).toHaveBeenCalled();
+    // The next recording opens on its own setup page; its run shows nothing of the last run.
+    await pickSetup(root, [makeFile('0.avi', new Uint8Array(4))]);
+    expect(fake.startPipeline).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-testid="run-export"]')).toBeNull();
+    expect(root.querySelector('[data-testid="pipeline-status"]')).toBeNull();
   });
 
-  it('puts the run strip over one row of tabs, keyboard-operable and remembered', async () => {
+  it('Change settings and run again returns to the setup page with the settings kept', async () => {
+    fake.open.mockResolvedValue(INFO);
+    fake.readFrame.mockImplementation(async () => new Uint8Array(12));
+    const root = mount();
+    await pickSetup(root, [makeFile('0.avi', new Uint8Array(4))]);
+    const px = root.querySelector<HTMLInputElement>('[data-testid="cell-diameter-px"]')!;
+    px.value = '12';
+    px.dispatchEvent(new Event('change', { bubbles: true }));
+    run(root);
+    const status = () => root.querySelector('[data-testid="pipeline-status"]')?.textContent;
+    await vi.waitFor(() => expect(status()).toMatch(/^(Discover done|Done)$/));
+    // The run page names what was asked for and where it came from.
+    const row = root.querySelector(
+      '[data-testid="settings-used-row"][data-ptr="/scales/cell_diameter_px"]',
+    );
+    expect(row?.textContent).toContain('12');
+    expect(row?.textContent).toContain('Set on the setup page');
+    root.querySelector<HTMLButtonElement>('[data-testid="change-settings"]')!.click();
+    await vi.waitFor(() =>
+      expect(root.querySelector('[data-testid="setup-settings"]')).not.toBeNull(),
+    );
+    expect(root.querySelector<HTMLInputElement>('[data-testid="cell-diameter-px"]')!.value).toBe(
+      '12',
+    );
+    // Run again: a second run with the same settings.
+    run(root);
+    await vi.waitFor(() => expect(fake.startPipeline).toHaveBeenCalledTimes(2));
+  });
+
+  it('puts the run rail over one row of tabs, keyboard-operable and remembered', async () => {
     fake.open.mockResolvedValue(INFO);
     fake.readFrame.mockImplementation(async () => new Uint8Array(12));
     const root = mount();
     await pick(root, [makeFile('0.avi', new Uint8Array(4))]);
     const stage = () => root.querySelector('[data-testid="run-strip-stage"]')?.textContent;
     await vi.waitFor(() => expect(stage()).toBe('Discover done'));
-    expect(root.querySelector('[data-testid="run-strip-detail"]')?.textContent).toBe('0 cells');
-    // One tab row (the cell's Trace / Demixing is a switch, not a second row).
+    // The rail: the stage track with Discover done, and Cells at 0 on this cell-less recording.
+    expect(
+      root.querySelector('[data-testid="run-step-discover"]')?.getAttribute('data-state'),
+    ).toBe('done');
+    expect(root.querySelector('[data-testid="cells-readout"]')?.textContent).toBe('0');
+    expect(root.querySelector('[data-testid="pipeline-readout"]')?.textContent).toMatch(
+      /^frame 50 \/ 50 · /,
+    );
+    // One tab row (the cell's Trace / Demixing is a switch, not a second row): Run, Cell, QC,
+    // History, Compute and Settings, then More with the diagnostics.
     const lists = root.querySelectorAll('[role="tablist"]');
     expect(lists).toHaveLength(1);
     const tabs = [...lists[0].querySelectorAll<HTMLButtonElement>('[role="tab"]')];
@@ -255,12 +422,14 @@ describe('App', () => {
       'Cell',
       'QC',
       'History',
-      'Correlation',
-      'Flat field',
-      'Timing',
-      'Raw file',
-      'Recording',
+      'Compute',
+      'Settings',
+      'More▾',
     ]);
+    const more = root.querySelector<HTMLButtonElement>('[data-testid="tab-more"]')!;
+    expect(more).toBe(tabs[6]);
+    expect(more.getAttribute('aria-haspopup')).toBe('menu');
+    expect(root.querySelector('[data-testid="tab-more-menu"]')).toBeNull();
     const selected = () => tabs.find((t) => t.getAttribute('aria-selected') === 'true');
     expect(selected()?.textContent).toBe('Run');
     expect(selected()?.tabIndex).toBe(0);
@@ -277,23 +446,38 @@ describe('App', () => {
     tabs[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     expect(selected()?.textContent).toBe('QC');
     expect(root.querySelector('[data-testid="qc-table"]')).not.toBeNull();
+    // End reaches More without opening it; Enter opens its menu of the diagnostics.
     tabs[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-    expect(selected()?.textContent).toBe('Recording');
+    expect(selected()?.textContent).toBe('QC');
+    more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const menu = root.querySelector('[data-testid="tab-more-menu"]')!;
+    expect(menu.getAttribute('role')).toBe('menu');
+    const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+    expect(items.map((t) => t.textContent)).toEqual(['Correlation', 'Flat field', 'Raw file']);
+    expect(items.map((t) => t.dataset.testid)).toEqual(['tab-corr', 'tab-flatfield', 'tab-raw']);
+    items[2].click();
+    // The menu closes; More is the selected tab and shows the diagnostics tab it holds.
+    expect(root.querySelector('[data-testid="tab-more-menu"]')).toBeNull();
+    expect(selected()).toBe(more);
+    expect(more.textContent).toBe('Raw file▾');
+    expect(more.tabIndex).toBe(0);
+    expect(document.getElementById(more.getAttribute('aria-controls')!)?.dataset.tab).toBe('raw');
     // Run stays mounted (hidden) while another tab is shown: its state is kept.
     expect(root.querySelector('[data-testid="pipeline-status"]')).not.toBeNull();
-    expect(localStorage.getItem('cala.sideTab.run')).toBe('recording');
+    expect(localStorage.getItem('cala.sideTab.run')).toBe('raw');
   });
 
-  it('opens on the remembered tab', async () => {
+  it('opens the run page on the remembered tab', async () => {
     localStorage.setItem('cala.sideTab.run', 'qc');
     fake.open.mockResolvedValue(INFO);
     fake.readFrame.mockImplementation(async () => new Uint8Array(12));
     const root = mount();
     await pick(root, [makeFile('0.avi', new Uint8Array(4))]);
-    await vi.waitFor(() => expect(root.querySelector('[data-testid="qc-table"]')).not.toBeNull());
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="tab-qc"]')).not.toBeNull());
     expect(root.querySelector('[data-testid="tab-qc"]')?.getAttribute('aria-selected')).toBe(
       'true',
     );
+    expect(localStorage.getItem('cala.sideTab.run')).toBe('qc');
   });
 
   it('toggles play and pause', async () => {
@@ -301,25 +485,60 @@ describe('App', () => {
     fake.readFrame.mockImplementation(async () => new Uint8Array(12));
     const root = mount();
     await pick(root, [makeFile('0.avi', new Uint8Array(4))]);
-    await vi.waitFor(() => expect(root.querySelector('.cala-play')).not.toBeNull());
+    await vi.waitFor(() => expect(root.querySelector('.cala-viewer__play')).not.toBeNull());
 
-    const play = root.querySelector<HTMLButtonElement>('.cala-play')!;
-    expect(play.textContent).toBe('Play');
+    const play = root.querySelector<HTMLButtonElement>('.cala-viewer__play')!;
+    expect(play.getAttribute('aria-label')).toBe('Play');
     play.click();
-    expect(play.textContent).toBe('Pause');
+    expect(play.getAttribute('aria-label')).toBe('Pause');
     // Playback advances through the worker at the recording's frame rate.
     await vi.waitFor(() => expect(fake.readFrame).toHaveBeenCalledWith(2), { timeout: 2000 });
     play.click();
-    expect(play.textContent).toBe('Play');
+    expect(play.getAttribute('aria-label')).toBe('Play');
   });
 
-  it('shows an error from the frame source and stays on the picker', async () => {
+  it('shows an error from the frame source and stays on the setup page', async () => {
     fake.open.mockRejectedValue(new Error('0.avi: compressed codec MJPG'));
     const root = mount();
     await pick(root, [makeFile('0.avi', new Uint8Array(4))]);
-    await vi.waitFor(() => expect(root.querySelector('.error-card')).not.toBeNull());
-    expect(root.querySelector('.error-card')?.textContent).toContain('MJPG');
-    expect(root.querySelector('.drop-zone')).not.toBeNull();
+    await vi.waitFor(() =>
+      expect(root.querySelector('[data-testid="run-refused"]')?.textContent).toContain('MJPG'),
+    );
+    expect(root.querySelector('[data-testid="project-view"]')).not.toBeNull();
+    expect(root.querySelector('.dashboard-shell')).toBeNull();
+    // No run is left going: Run can be pressed again.
+    expect(root.querySelector<HTMLButtonElement>('[data-testid="run-start"]')!.disabled).toBe(
+      false,
+    );
+  });
+
+  it('shows why a Run did not start when the project folder cannot be written', async () => {
+    fake.open.mockResolvedValue(INFO);
+    const root = new MemDir('rec');
+    await root.put('0.avi', 'avi');
+    Object.assign(root, {
+      queryPermission: async () => 'granted',
+      requestPermission: async () => 'granted',
+    });
+    (window as unknown as { showDirectoryPicker: unknown }).showDirectoryPicker = async () => root;
+    onTestFinished(() => {
+      delete (window as { showDirectoryPicker?: unknown }).showDirectoryPicker;
+    });
+    const app = mount();
+    app.querySelector<HTMLElement>('.drop-zone')!.click();
+    await vi.waitFor(() => expect(app.querySelector('[data-testid="run-start"]')).not.toBeNull());
+    // The folder went away after it was opened: the project file cannot be written.
+    root.getDirectoryHandle = async () => {
+      throw new DOMException('A requested file or directory could not be found.', 'NotFoundError');
+    };
+    run(app);
+    await vi.waitFor(() =>
+      expect(app.querySelector('[data-testid="run-refused"]')?.textContent).toContain(
+        'could not be found',
+      ),
+    );
+    expect(fake.open).not.toHaveBeenCalled();
+    expect(app.querySelector<HTMLButtonElement>('[data-testid="run-start"]')!.disabled).toBe(false);
   });
 
   it('returns to the picker from "Open another folder"', async () => {
@@ -328,7 +547,7 @@ describe('App', () => {
     const root = mount();
     await pick(root, [makeFile('0.avi', new Uint8Array(4))]);
     await vi.waitFor(() => expect(root.querySelector('.dashboard-shell')).not.toBeNull());
-    root.querySelectorAll<HTMLButtonElement>('.compact-header__actions button')[0].click();
+    leave(root);
     expect(root.querySelector('.drop-zone')).not.toBeNull();
   });
 });
@@ -417,6 +636,9 @@ describe('App: video series chooser', () => {
     expect(options.every((o) => o.tagName === 'BUTTON' && o.type === 'button')).toBe(true);
 
     options[1].click();
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="run-start"]')).not.toBeNull());
+    expect(fake.open).not.toHaveBeenCalled();
+    run(root);
     await vi.waitFor(() => expect(fake.open).toHaveBeenCalled());
     const opened = fake.open.mock.calls[0][0] as { relPath: string }[];
     expect(opened.map((e) => e.relPath)).toEqual(a.map((f) => `rec/${f.name}`));
@@ -435,7 +657,7 @@ describe('App: video series chooser', () => {
   });
 });
 
-describe('App: multi-session run', () => {
+describe('App: one open path', () => {
   const v4 = (day: string, n: number) => [
     ...Array.from({ length: n }, (_, i) =>
       makeFile(`${i}.avi`, new Uint8Array(4), `data/${day}/12_00_00/My_V4_Miniscope`),
@@ -447,60 +669,93 @@ describe('App: multi-session run', () => {
       `data/${day}/12_00_00`,
     ),
   ];
-  const pickSessions = (root: HTMLElement, files: File[]) => {
+  const pickFolder = (root: HTMLElement, files: File[]) => {
     const input = root.querySelector<HTMLInputElement>('[data-testid="folder-input"]')!;
     Object.defineProperty(input, 'files', { value: files, configurable: true });
     input.dispatchEvent(new Event('change', { bubbles: true }));
   };
 
-  it('lists the sessions of a parent folder, ordered by start time, and checks them', async () => {
+  it('a parent folder of sessions opens as a project table', async () => {
     fake.probe.mockImplementation(async (sessions: unknown[]) =>
       sessions.map((_, i) => ({ info: { ...INFO, width: i === 0 ? 4 : 5 } })),
     );
     const root = mount();
-    pickSessions(root, [...v4('day1', 2), ...v4('day2', 3)]);
-    const items = await vi.waitFor(() => {
-      const el = root.querySelectorAll('[data-testid="session-item"]');
+    pickFolder(root, [...v4('day1', 2), ...v4('day2', 3)]);
+    const rows = await vi.waitFor(() => {
+      const el = root.querySelectorAll('[data-testid="project-row"]');
       expect(el).toHaveLength(2);
       return [...el];
     });
     expect(fake.open).not.toHaveBeenCalled();
-    // day2 started first (metaData.json recordingStartTime).
-    expect(items[0].textContent).toContain('day2/12_00_00/My_V4_Miniscope');
-    expect(items[0].textContent).toContain('cala-results/day2/12_00_00/My_V4_Miniscope');
-    // The behaviour camera is not a session; the two sizes differ: an error, no start.
-    await vi.waitFor(() =>
-      expect(root.querySelector('[data-testid="session-error"]')?.textContent).toContain(
-        'all sessions must match',
+    // The behaviour camera is not a session.
+    const text = rows.map((r) => r.textContent).join(' ');
+    expect(text).toContain('day1/12_00_00/My_V4_Miniscope');
+    expect(text).toContain('day2/12_00_00/My_V4_Miniscope');
+    expect(root.querySelector('[data-testid="session-setup"]')).toBeNull();
+  });
+
+  it('one recording opens on its setup page; Run starts its project run', async () => {
+    // As shipped: look-back and the flat field on (jsdom has the workers of neither).
+    lookback.blocked = null;
+    const flat = fake as { subscribeFlatField?: () => () => void };
+    flat.subscribeFlatField = () => () => {};
+    onTestFinished(() => {
+      lookback.blocked = 'No look-back worker in jsdom.';
+      delete flat.subscribeFlatField;
+    });
+    fake.open.mockResolvedValue(INFO);
+    fake.readFrame.mockImplementation(async () => new Uint8Array(12));
+    const root = mount();
+    await pickSetup(root, v4('day1', 2));
+    expect(fake.probe).toHaveBeenCalledTimes(1);
+    // The same setup page as a project of many sessions: its one session, the settings, Run.
+    expect(root.querySelectorAll('[data-testid="project-row"]')).toHaveLength(1);
+    expect(root.querySelector('[data-testid="setup-settings"]')).not.toBeNull();
+    expect(fake.open).not.toHaveBeenCalled();
+    run(root);
+    await vi.waitFor(() => expect(fake.startPipeline).toHaveBeenCalled());
+    expect(fake.open).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-testid="back-to-project"]')!.textContent).toBe(
+      'Back to setup',
+    );
+    // The project's run builds the engine the default settings always built.
+    await initTestWasm();
+    const { paramsLayer } = fake.startPipeline.mock.calls[0][0] as { paramsLayer: ParamsLayer };
+    const json = resolveRunParams(paramsLayer, { fps: 20, width: 600, height: 600 });
+    expect(runParams(json).engine).toEqual(
+      JSON.parse(
+        readFileSync(
+          resolve(
+            import.meta.dirname,
+            '../../../../crates/cala/tests/golden/engine-view-fps20.json',
+          ),
+          'utf8',
+        ),
       ),
     );
-    expect(root.querySelector<HTMLButtonElement>('[data-testid="sessions-start"]')!.disabled).toBe(
-      true,
-    );
-    // Removing one leaves a valid one-session list.
-    root.querySelectorAll<HTMLButtonElement>('[data-testid="session-remove"]')[1].click();
     await vi.waitFor(() =>
-      expect(root.querySelectorAll('[data-testid="session-item"]')).toHaveLength(1),
+      expect(root.querySelector('[data-testid="session-run-root"]')?.textContent).toContain(
+        'calab-project/runs/',
+      ),
     );
-    expect(root.querySelector('[data-testid="session-error"]')).toBeNull();
+    expect(root.querySelector('[data-testid="multi-session"]')).toBeNull();
   });
 
-  it('opens one session as a plain folder, as before', async () => {
+  it('shows a failed project update beside the run status', async () => {
+    const record = vi
+      .spyOn(ProjectWriter.prototype, 'record')
+      .mockRejectedValue(new Error('Index locked.'));
+    onTestFinished(() => record.mockRestore());
     fake.open.mockResolvedValue(INFO);
+    fake.readFrame.mockImplementation(async () => new Uint8Array(12));
     const root = mount();
-    await pick(root, v4('day1', 2));
-    expect(root.querySelector('[data-testid="session-setup"]')).toBeNull();
-    expect(fake.probe).not.toHaveBeenCalled();
-  });
-
-  it('offers an empty session list from the start screen', async () => {
-    const root = mount();
-    root.querySelector<HTMLButtonElement>('[data-testid="multi-session"]')!.click();
+    await pickSetup(root, v4('day1', 2));
+    run(root);
     await vi.waitFor(() =>
-      expect(root.querySelector('[data-testid="session-setup"]')).not.toBeNull(),
+      expect(
+        root.querySelector('[data-testid="session-run-progress-error"]')?.textContent,
+      ).toContain('Index locked.'),
     );
-    root.querySelector<HTMLButtonElement>('[data-testid="session-add"]')!.click();
-    await vi.waitFor(() => expect(root.querySelector('[data-testid="add-cancel"]')).not.toBeNull());
   });
 });
 
@@ -516,41 +771,57 @@ describe('App: animal project', () => {
         `mouse1/${d}/09_00_00`,
       ),
     ]);
-  /** Two earlier separate runs of the first session, as their folders hold them. */
+  /** Two earlier separate runs of the first session, as their run folders hold them. */
   const runFiles = () =>
     [
       ['r1', '2026-11-12T00:00:00.000Z'],
       ['r2', '2026-11-13T00:00:00.000Z'],
-    ].flatMap(([run, created]) => [
+    ].map(([run, created]) =>
       makeFile(
-        'cala-run.json',
-        JSON.stringify({
-          format: 'cala-run',
-          created,
-          mode: 'separate',
-          sessions: [
-            { path: `mouse1/${sid(days[0])}`, results_path: sid(days[0]), status: 'written' },
-          ],
-        }),
-        `mouse1/cala-results/runs/${run}`,
+        'calab-run.json',
+        fileText(
+          'run',
+          calaRunFile({
+            id: run,
+            project: null,
+            plan: null,
+            status: 'finished',
+            stopped: null,
+            created,
+            updated: created,
+            version: 'test',
+            joint: false,
+            record: {
+              stages: [
+                { stage: 'discover', outcome: 'done' },
+                { stage: 'extract', outcome: 'done' },
+              ],
+            },
+            sessions: [
+              {
+                stream: sid(days[0]),
+                info: null,
+                record: {
+                  index: 0,
+                  name: sid(days[0]),
+                  dir: `mouse1/${sid(days[0])}`,
+                  resultsPath: sid(days[0]),
+                  startFrame: 0,
+                  frames: 800,
+                  fps: 20,
+                  recordingStartMs: null,
+                  status: 'written',
+                },
+                written: { cells: 4, libraryVersion: 2, created },
+              },
+            ],
+          }),
+        ),
+        `mouse1/calab-project/runs/${run}`,
       ),
-      makeFile(
-        'cala-session.json',
-        JSON.stringify({
-          format: 'cala-session',
-          created,
-          cells: 4,
-          stages_run: [
-            { stage: 'discover', outcome: 'done' },
-            { stage: 'refine', outcome: 'done' },
-            { stage: 'extract', outcome: 'done' },
-          ],
-        }),
-        `mouse1/cala-results/runs/${run}/${sid(days[0])}`,
-      ),
-    ]);
+    );
   const openProject = (root: HTMLElement, files: File[]) => {
-    const input = root.querySelector<HTMLInputElement>('[data-testid="project-input"]')!;
+    const input = root.querySelector<HTMLInputElement>('[data-testid="folder-input"]')!;
     Object.defineProperty(input, 'files', { value: files, configurable: true });
     input.dispatchEvent(new Event('change', { bubbles: true }));
   };
@@ -566,7 +837,6 @@ describe('App: animal project', () => {
 
   it('shows every session with its status, current result and shared ids', async () => {
     const root = mount();
-    expect(root.querySelector('[data-testid="open-project"]')).not.toBeNull();
     openProject(root, [...animalFiles(), ...runFiles()]);
     await vi.waitFor(() => expect(rows(root)).toHaveLength(3));
     const [first, second] = rows(root);
@@ -577,10 +847,14 @@ describe('App: animal project', () => {
     expect(first.querySelector('[data-testid="cell-current"]')!.textContent).toContain('run r2');
     expect(first.querySelector('[data-testid="cell-ids"]')!.textContent).toBe('own');
     expect(second.querySelector('[data-testid="cell-current"]')!.textContent).toBe('—');
-    expect(root.querySelector('[data-testid="project-warning"]')!.textContent).toContain(
-      '2 existing run folders',
-    );
+    expect(root.querySelector('[data-testid="project-warning"]')).toBeNull();
     expect(fake.open).not.toHaveBeenCalled();
+    // The same setup page as one recording: the settings, with Save as project defaults.
+    expect(root.querySelector('[data-testid="setup-settings"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="config-save-defaults"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="config-session-only"]')).toBeNull();
+    expect(root.querySelector('[data-testid="run-start"]')).toBeNull();
+    expect(root.querySelector('[data-testid="plan-start"]')!.textContent).toBe('Run plan');
   });
 
   it('sets an older result current from the details', async () => {
@@ -594,7 +868,7 @@ describe('App: animal project', () => {
       return el;
     });
     expect(items[0].textContent).toContain('run r2 (current)');
-    expect(items[0].textContent).toContain('mouse1/cala-results/runs/r2/');
+    expect(items[0].textContent).toContain('mouse1/calab-project/runs/r2/');
     items[1].querySelector<HTMLButtonElement>('[data-testid="set-current"]')!.click();
     await vi.waitFor(() =>
       expect(rows(root)[0].querySelector('[data-testid="cell-current"]')!.textContent).toContain(
@@ -635,9 +909,30 @@ describe('App: animal project', () => {
       expect(root.querySelectorAll('[data-testid="plan-group"]')).toHaveLength(1),
     );
     root.querySelector<HTMLButtonElement>('[data-testid="project-close"]')!.click();
+    await vi.waitFor(() => expect(root.querySelector('.drop-zone')).not.toBeNull());
+  });
+
+  it("a plan whose session cannot be opened stops with the open's cause", async () => {
+    fake.open.mockRejectedValue(new Error('0.avi: compressed codec MJPG'));
+    const root = mount();
+    openProject(root, animalFiles());
+    await vi.waitFor(() => expect(rows(root)).toHaveLength(3));
+    for (const i of [0, 1]) {
+      const box = rows(root)[i].querySelector<HTMLInputElement>('[data-testid="row-select"]')!;
+      box.checked = true;
+      box.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    const separate = root.querySelector<HTMLButtonElement>('[data-testid="plan-separate"]')!;
+    await vi.waitFor(() => expect(separate.disabled).toBe(false));
+    separate.click();
+    const start = root.querySelector<HTMLButtonElement>('[data-testid="plan-start"]')!;
+    await vi.waitFor(() => expect(start.disabled).toBe(false));
+    start.click();
     await vi.waitFor(() =>
-      expect(root.querySelector('[data-testid="open-project"]')).not.toBeNull(),
+      expect(root.querySelector('[data-testid="plan-stopped"]')?.textContent).toContain('MJPG'),
     );
+    expect(fake.startPipeline).not.toHaveBeenCalled();
+    expect(root.querySelector('.dashboard-shell')).toBeNull();
   });
 
   it('offers one project per animal for an experiment folder', async () => {

@@ -3,10 +3,13 @@ import { createRoot } from 'solid-js';
 import type { FlatFieldEvent, FlatFieldMap } from '../lib/flat-field.ts';
 import { flatFieldStatusLine } from '../lib/flat-field.ts';
 import type { FlatFieldCache, FlatFieldRecord } from '../lib/flat-field-cache.ts';
+import { FLAT_FIELD_SOLVER_VERSION } from '../lib/flat-field-cache.ts';
 import type { PipelineClient } from '../lib/frame-client.ts';
-import type { PipelineStepResult } from '../lib/pipeline-engine.ts';
-import { makePlan } from '../lib/pipeline-plan.ts';
+import type { PipelineStepResult } from '../lib/pipeline-types.ts';
 import { createPipelineStore } from '../lib/pipeline-store.ts';
+import { createRunHistory } from '../lib/run-history.ts';
+import { stepBatch } from './step-fixtures.ts';
+import { testPlan } from './params-fixtures.ts';
 
 const W = 4;
 const H = 3;
@@ -43,20 +46,7 @@ function batchStep(
   count: number,
   flatField?: PipelineStepResult,
 ): PipelineStepResult {
-  const image = { width: 1, height: 1, data: new Float32Array(1) };
-  const base = {
-    kind: 'batch' as const,
-    start,
-    count,
-    dy: new Float32Array(count),
-    dx: new Float32Array(count),
-    quality: new Float32Array(count),
-    flags: new Uint32Array(count),
-    flickerOffset: new Float32Array(count),
-    flickerGain: new Float32Array(count),
-    previews: { frame: start, raw: image, preprocessed: image, corrected: image, output: image },
-    timings: { readMs: 0, preprocessMs: 0, motionMs: 0, otherMs: 0, traceMs: 0 },
-  };
+  const base = stepBatch(start, count);
   return flatField && flatField.kind === 'batch'
     ? { ...base, flatField: flatField.flatField }
     : base;
@@ -65,7 +55,7 @@ function batchStep(
 /** A pipelined-looking client: flat-field events are pushed by the test. */
 function fakeClient(steps: PipelineStepResult[]) {
   let listener: ((e: FlatFieldEvent) => void) | null = null;
-  const startPipeline = vi.fn(async () => makePlan(100));
+  const startPipeline = vi.fn(async () => testPlan(100));
   let i = 0;
   const client: PipelineClient = {
     startPipeline: startPipeline as unknown as PipelineClient['startPipeline'],
@@ -118,9 +108,15 @@ describe('flat field in the pipeline store', () => {
       expect(args[3]).toBeUndefined();
       expect(flatFieldStatusLine(store.flatField())).toBe('estimating (0 / 150 s of frames)');
 
-      emit({ type: 'progress', session: sid(startPipeline), frames: 400, fps: 20 });
+      emit({
+        type: 'progress',
+        session: sid(startPipeline),
+        frames: 400,
+        fps: 20,
+        firstFrames: 3000,
+      });
       // An event of another session is ignored.
-      emit({ type: 'progress', session: 99, frames: 1, fps: 20 });
+      emit({ type: 'progress', session: 99, frames: 1, fps: 20, firstFrames: 3000 });
       expect(flatFieldStatusLine(store.flatField())).toBe('estimating (20 / 150 s of frames)');
       emit({
         type: 'map',
@@ -158,6 +154,7 @@ describe('flat field in the pipeline store', () => {
 
   it('seeds the run from a stored map of the same device and frame size', async () => {
     const stored: FlatFieldRecord = {
+      solver: FLAT_FIELD_SOLVER_VERSION,
       key: 'device:SN1|4x3',
       keySource: 'device',
       width: W,
@@ -192,8 +189,48 @@ describe('flat field in the pipeline store', () => {
     });
   });
 
+  it('does not apply a stored map of an older solve version: it estimates fresh', async () => {
+    for (const solver of [undefined, FLAT_FIELD_SOLVER_VERSION - 1]) {
+      const stored: FlatFieldRecord = {
+        solver,
+        key: 'device:SN1|4x3',
+        keySource: 'device',
+        width: W,
+        height: H,
+        gain: new Float32Array(W * H).fill(0.97),
+        offset: new Float32Array(0),
+        dark: 2,
+        framesUsed: 9000,
+        binsUsed: 6,
+        gainSd: 0.04,
+        updatedAt: 1,
+      };
+      const { client, startPipeline, emit } = fakeClient([]);
+      const { cache, put } = memoryCache(stored);
+      let t = 0;
+      await createRoot(async (dispose) => {
+        const store = createPipelineStore(client, {}, undefined, undefined, true, undefined, {
+          cache,
+          identity,
+          writeIntervalMs: 60_000,
+          now: () => t,
+        });
+        await store.start();
+        expect((startPipeline.mock.calls[0] as unknown[])[3]).toBeUndefined();
+        expect(store.flatFieldMap()).toBeNull();
+        // The fresh estimate overwrites the stale record with the current version.
+        t = 100_000;
+        emit({ type: 'map', session: sid(startPipeline), seq: 1, map: map(), change: null });
+        expect(put).toHaveBeenCalledTimes(1);
+        expect((put.mock.calls[0][0] as FlatFieldRecord).solver).toBe(FLAT_FIELD_SOLVER_VERSION);
+        dispose();
+      });
+    }
+  });
+
   it('does not apply a stored map with implausible gain: it estimates fresh', async () => {
     const stored: FlatFieldRecord = {
+      solver: FLAT_FIELD_SOLVER_VERSION,
       key: 'device:SN1|4x3',
       keySource: 'device',
       width: W,
@@ -222,6 +259,7 @@ describe('flat field in the pipeline store', () => {
 
   it('a live source neither reads nor writes the cache', async () => {
     const stored: FlatFieldRecord = {
+      solver: FLAT_FIELD_SOLVER_VERSION,
       key: 'live-device:SN1|4x3',
       keySource: 'live-device',
       width: W,
@@ -252,6 +290,7 @@ describe('flat field in the pipeline store', () => {
 
   it('does not reuse a map of another frame size', async () => {
     const stored: FlatFieldRecord = {
+      solver: FLAT_FIELD_SOLVER_VERSION,
       key: 'device:SN1|4x3',
       keySource: 'device',
       width: 8,
@@ -323,9 +362,9 @@ describe('flat field in the pipeline store', () => {
     });
   });
 
-  it('works without a cache or an estimator (single-worker client)', async () => {
+  it('works without a cache or an estimator (a client without a flat-field worker)', async () => {
     const client: PipelineClient = {
-      startPipeline: async () => makePlan(100),
+      startPipeline: async () => testPlan(100),
       stepPipeline: async () => ({ kind: 'done' }),
       stopPipeline: async () => {},
     };
@@ -335,6 +374,35 @@ describe('flat field in the pipeline store', () => {
       expect(store.flatField().supported).toBe(false);
       expect(flatFieldStatusLine(store.flatField())).toMatch(/^off/);
       expect(store.flatFieldMap()).toBeNull();
+      dispose();
+    });
+  });
+
+  it('an estimator error is shown, put in History, and the run goes on', async () => {
+    const { client, startPipeline, emit } = fakeClient([batchStep(0, 8), batchStep(8, 8)]);
+    const history = createRunHistory();
+    await createRoot(async (dispose) => {
+      const store = createPipelineStore(
+        client,
+        {},
+        undefined,
+        undefined,
+        true,
+        undefined,
+        { identity },
+        history,
+      );
+      await store.start();
+      emit({ type: 'error', session: sid(startPipeline), message: 'WASM failed to load.' });
+      expect(store.flatField().error).toBe('WASM failed to load.');
+      const warnings = history.events().ofKind('warning');
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].detail).toBe(
+        'Flat field stopped: WASM failed to load. The run goes on without new flat-field maps.',
+      );
+      await flush();
+      expect(store.error()).toBeNull();
+      expect(store.status()).toBe('done');
       dispose();
     });
   });

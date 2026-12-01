@@ -1,5 +1,5 @@
 /**
- * The compress pool (docs/superpowers/plans/2026-11-23-cala-parallel-compress-slice5.md):
+ * The compress pool:
  * the compress worker (the coordinator) shares the tiles of each window with
  * helper workers. Only the coordinator touches OPFS: it reads a tile from the
  * window file and hands it to a free slot (itself or a helper); a helper
@@ -15,6 +15,7 @@
 import type { CoordinatorToHelper, HelperToCoordinator } from '../workers/compress-types.ts';
 import type { WindowResult } from './factor-solve.ts';
 import type { PortLike } from '../workers/slow-types.ts';
+import type { BusySnapshot } from './side-busy.ts';
 
 // ---- sizing ----
 
@@ -155,6 +156,11 @@ export interface TilePoolLike {
   reset(): void;
   /** Compress every tile and write them in order; false when reset, throws on a tile's error. */
   compressWindow(jobs: TileJob[], io: WindowIO): Promise<boolean>;
+  /**
+   * Tile compute time of the slots in use (the coordinator, then the live helpers up to the
+   * width), cumulative since `begin`; a helper holding a tile is open. Absent: not measured.
+   */
+  busy?(): BusySnapshot;
 }
 
 /** A tile a helper did not answer within this long: the helper is given up. */
@@ -167,6 +173,8 @@ interface Helper {
   busy: { gen: number; window: number; tile: number; timer: unknown } | null;
   /** A buffer it sent back, reused for its next tile. */
   spare: Int16Array | null;
+  /** Its tiles' compute time since `begin`, as it timed them, ms. */
+  busyMs: number;
 }
 
 interface WindowRun {
@@ -205,9 +213,19 @@ export class TilePool implements TilePoolLike {
   private wanted = 1;
   private run: WindowRun | null = null;
   private scratch = new Int16Array(0);
+  /** The quantisation of the current run (`begin`; null: none yet), for a helper that joins. */
+  private quant: number | null = null;
+  /** The coordinator's own tiles' compute time since `begin`, ms. */
+  private localMs = 0;
 
   constructor(deps: TilePoolDeps) {
-    this.helpers = deps.helpers.map((port) => ({ port, alive: true, busy: null, spare: null }));
+    this.helpers = deps.helpers.map((port) => ({
+      port,
+      alive: true,
+      busy: null,
+      spare: null,
+      busyMs: 0,
+    }));
     this.now = deps.now ?? (() => performance.now());
     this.timeoutMs = deps.timeoutMs ?? TILE_TIMEOUT_MS;
     this.setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
@@ -216,7 +234,25 @@ export class TilePool implements TilePoolLike {
 
   begin(quant: number): void {
     this.reset();
+    this.quant = quant;
+    this.localMs = 0;
+    for (const h of this.helpers) h.busyMs = 0;
     for (const h of this.helpers) if (h.alive) h.port.postMessage({ type: 'init', quant });
+  }
+
+  /**
+   * Helper `k` was lost (`lost`) and a new one runs on `port`: it takes tiles again, with the
+   * current run's compressor (`init`).
+   */
+  revive(k: number, port: PortLike<CoordinatorToHelper>): void {
+    const h = this.helpers[k];
+    if (!h || h.alive) return;
+    h.port = port;
+    h.busy = null;
+    h.spare = null;
+    h.alive = true;
+    if (this.quant !== null) port.postMessage({ type: 'init', quant: this.quant });
+    this.run?.wake?.();
   }
 
   setWidth(n: number): void {
@@ -227,6 +263,14 @@ export class TilePool implements TilePoolLike {
   width(): number {
     const live = this.helpers.filter((h) => h.alive).length;
     return Math.min(this.wanted, 1 + live);
+  }
+
+  busy(): BusySnapshot {
+    const used = this.helpers.filter((h) => h.alive).slice(0, this.width() - 1);
+    return {
+      ms: [this.localMs, ...used.map((h) => h.busyMs)],
+      open: [false, ...used.map((h) => h.busy !== null)],
+    };
   }
 
   reset(): void {
@@ -254,6 +298,7 @@ export class TilePool implements TilePoolLike {
     const run = this.run;
     if (!run || run.gen !== msg.epoch || run.jobs[0]?.window !== msg.window) return;
     if (msg.type === 'tile-done') {
+      h.busyMs += Math.max(0, msg.ms);
       run.results.set(msg.tile, { rank: msg.rank, ms: msg.ms, bytes: msg.bytes });
     } else {
       run.error ??= new Error(msg.message);
@@ -331,6 +376,7 @@ export class TilePool implements TilePoolLike {
     );
     try {
       const ms = this.now() - t0;
+      this.localMs += ms;
       return { rank: f.rank, ms, bytes: f.toBytes() };
     } finally {
       f.free();
@@ -424,6 +470,10 @@ export class WindowPool {
   private gen = 0;
   private wanted = 1;
   private run: JobRun | null = null;
+  /** The job between `begin` and `end` (null: none). */
+  private job: number | null = null;
+  /** Helpers revived while a job ran: they join at its `end` (they lack its library). */
+  private joining = new Map<number, PortLike<CoordinatorToHelper>>();
 
   constructor(deps: TilePoolDeps) {
     this.helpers = deps.helpers.map((port) => ({ port, alive: true, busy: null }));
@@ -443,12 +493,13 @@ export class WindowPool {
   }
 
   /** A job starts: every live helper gets its library (any of them may take a window). */
-  begin(job: number, library: Uint8Array, signed: boolean, px: number): void {
+  begin(job: number, library: Uint8Array, signed: boolean, px: number, params: string): void {
+    this.job = job;
     if (this.width() === 0) return;
     for (const h of this.helpers) {
       if (!h.alive) continue;
       const copy = library.slice();
-      h.port.postMessage({ type: 'extract-begin', job, library: copy, signed, px }, [
+      h.port.postMessage({ type: 'extract-begin', job, library: copy, signed, px, params }, [
         copy.buffer as ArrayBuffer,
       ]);
     }
@@ -457,6 +508,25 @@ export class WindowPool {
   /** The job is over: the helpers free its extractor. */
   end(job: number): void {
     for (const h of this.helpers) if (h.alive) h.port.postMessage({ type: 'extract-end', job });
+    if (this.job === job) this.job = null;
+    for (const [k, port] of this.joining) this.revive(k, port);
+    this.joining.clear();
+  }
+
+  /**
+   * Helper `k` was lost (`lost`) and a new one runs on `port`: it takes windows from the next
+   * job on (during a job it waits for that job's `end`, as it has no library of it).
+   */
+  revive(k: number, port: PortLike<CoordinatorToHelper>): void {
+    const h = this.helpers[k];
+    if (!h || h.alive) return;
+    if (this.job !== null) {
+      this.joining.set(k, port);
+      return;
+    }
+    h.port = port;
+    h.busy = null;
+    h.alive = true;
   }
 
   /** Drop what is in flight; a running `run` returns false. */
@@ -562,8 +632,11 @@ export class WindowPool {
             posted = true;
           }
           if (posted) continue;
+          // A reset or a loss during a read wakes nobody: wait only while a helper holds a window.
+          if (!current()) break;
+          if (r.queue.length > 0 && !this.helpers.some((h) => h.busy)) continue;
         }
-        // Every window out (or none to give): wait for an answer, a loss or a reset.
+        // A helper holds a window of this run: wait for an answer, a loss or a reset.
         if (r.results.has(r.emitted) || r.error) continue;
         await new Promise<void>((resolve) => {
           r.wake = resolve;

@@ -5,6 +5,8 @@ import {
   FactorWindow,
   factorHeader,
   quantizeTiles,
+  SettleCrop,
+  SlowLoop,
   tileLayout,
   TileCompressor,
   TraceEngine,
@@ -18,6 +20,8 @@ import { solveWindow } from '../lib/factor-solve.ts';
 import {
   backlogText,
   GPU_CHECK_SEED,
+  LOOP_STOP_MS,
+  LOOP_STUCK_TEXT,
   GPU_TEXT,
   GPU_WAIT_MIN_WINDOWS,
   GPU_WAIT_SHARE_MAX,
@@ -27,15 +31,17 @@ import {
   tilesOf,
   type CompressRunnerDeps,
 } from '../lib/compress-runner.ts';
-import { compressReadout, createCompressStore } from '../lib/compress-store.ts';
+import { createCompressStore } from '../lib/compress-store.ts';
+import { compressRow } from '../lib/compute-summary.ts';
 import { cutTile } from '../lib/factor-check.ts';
+import { rebuildFrames } from '../lib/factor-frames.ts';
 import {
   GpuSketchTooLarge,
   type GpuCompressorLike,
   type GpuWindowJob,
   type GpuWindowResult,
 } from '../lib/gpu-compress.ts';
-import { memoryStore } from '../lib/window-store.ts';
+import { memoryStore, type WindowStore } from '../lib/window-store.ts';
 import type {
   CompressToFast,
   CompressToMain,
@@ -43,6 +49,8 @@ import type {
   FastToCompress,
 } from '../workers/compress-types.ts';
 import { initTestWasm } from './wasm-test.ts';
+import { paramsHandle } from '../lib/params-handle.ts';
+import { DEFAULT_PARAMS } from './params-fixtures.ts';
 
 beforeAll(initTestWasm);
 
@@ -79,7 +87,7 @@ function batch(start: number, count: number): Float32Array {
 function collectingFeed(window: number) {
   const sent: FastToCompress[] = [];
   const feed = new CompressFeed(
-    { width: W, height: H, session: 7, tile: TILE, window, quant: QUANT },
+    { width: W, height: H, session: 7, params: DEFAULT_PARAMS, tile: TILE, window, quant: QUANT },
     { postMessage: (m) => sent.push(m) },
   );
   return { feed, sent };
@@ -95,7 +103,7 @@ function runner(store = memoryStore()) {
     create: (quant) => new TileCompressor(quant),
     engine: (bytes) => {
       const lib = TraceLibrary.fromBytes(bytes);
-      const engine = new TraceEngine(lib, 0, 0);
+      const engine = new TraceEngine(lib, paramsHandle(DEFAULT_PARAMS));
       const ids = lib.ids();
       lib.free();
       return {
@@ -231,7 +239,7 @@ describe('CompressRunner', () => {
     expect(last.status).toMatchObject({ windows: 3, frames: 120, pending: 0, final: true });
     const size = [...store.files.values()].reduce((s, f) => s + f.length, 0);
     expect(last.status.factorBytes).toBe(size);
-    expect(compressReadout(last.status)).toMatch(/^Compression: 3 windows · rank \d/);
+    expect(compressRow(last.status).figures[0]).toEqual({ value: '3', unit: 'windows' });
 
     const frames = [50, 50, 20];
     const starts = [0, 50, 100];
@@ -276,7 +284,16 @@ describe('CompressRunner', () => {
   function feedWith(options: Partial<ConstructorParameters<typeof CompressFeed>[0]>) {
     const sent: FastToCompress[] = [];
     const feed = new CompressFeed(
-      { width: W, height: H, session: 7, tile: TILE, window: 50, quant: QUANT, ...options },
+      {
+        width: W,
+        height: H,
+        session: 7,
+        params: DEFAULT_PARAMS,
+        tile: TILE,
+        window: 50,
+        quant: QUANT,
+        ...options,
+      },
       { postMessage: (m) => sent.push(m) },
     );
     return { feed, sent };
@@ -396,7 +413,16 @@ describe('CompressRunner', () => {
     const n = 33;
     const sent: FastToCompress[] = [];
     const feed = new CompressFeed(
-      { width: n, height: n, session: 7, tile: 16, window: 20, quant: QUANT, tiling: 'offset' },
+      {
+        width: n,
+        height: n,
+        session: 7,
+        params: DEFAULT_PARAMS,
+        tile: 16,
+        window: 20,
+        quant: QUANT,
+        tiling: 'offset',
+      },
       { postMessage: (m) => sent.push(m) },
     );
     const frames = new Float32Array(20 * n * n);
@@ -491,7 +517,15 @@ describe('the compress pool and the cap on waiting windows', () => {
 
     const again: FastToCompress[] = [];
     const next = new CompressFeed(
-      { width: W, height: H, session: 8, tile: TILE, window: 50, quant: QUANT },
+      {
+        width: W,
+        height: H,
+        session: 8,
+        params: DEFAULT_PARAMS,
+        tile: TILE,
+        window: 50,
+        quant: QUANT,
+      },
       { postMessage: (m) => again.push(m) },
     );
     next.push(batch(0, 10), 0, 10);
@@ -528,6 +562,7 @@ describe('the compress pool and the cap on waiting windows', () => {
         width: W,
         height: H,
         session: 7,
+        params: DEFAULT_PARAMS,
         tile: TILE,
         window: 50,
         quant: QUANT,
@@ -594,6 +629,32 @@ function cellLibrary(): { version: number; bytes: Uint8Array } {
   lib.free();
   b.free();
   return out;
+}
+
+/** The two cells as the slow loop publishes them: with the params' background model. */
+function ringLibrary(): Uint8Array {
+  const slow = new SlowLoop(
+    W,
+    H,
+    new Uint8Array(PX).fill(1),
+    new Float32Array(PX).fill(1),
+    paramsHandle(DEFAULT_PARAMS),
+  );
+  try {
+    for (const c of CELLS) {
+      const cand = new Float32Array(6 + PATCH * PATCH);
+      cand.set([c.cy - 4, c.cx - 4, PATCH, PATCH, 10, 10]);
+      for (let y = 0; y < PATCH; y++)
+        for (let x = 0; x < PATCH; x++) cand[6 + y * PATCH + x] = blob(y - 4, x - 4);
+      slow.addReviewed(cand);
+    }
+    const lib = slow.finalize();
+    const bytes = lib.toBytes();
+    lib.free();
+    return bytes;
+  } finally {
+    slow.free();
+  }
 }
 
 describe('back-fill from the factors', () => {
@@ -691,9 +752,7 @@ describe('back-fill from the factors', () => {
     });
     expect(cells.history().span(5)).toEqual({ first: 0, end: 50 });
     store.onMessage({ type: 'backfilled', session: 3, version: 4, frames: 100, msPerFrame: 2.5 });
-    expect(compressReadout(store.status(), store.backfill())).toMatch(
-      /traces back-filled \(100 frames, 2\.5 ms\/frame\)$/,
-    );
+    expect(store.backfill()).toEqual({ version: 4, frames: 100, msPerFrame: 2.5 });
   });
 });
 
@@ -772,17 +831,18 @@ describe('Extract on the factor extractor (slice 6)', () => {
   type Extracted = Extract<CompressToMain, { type: 'extracted' }>;
 
   /** A runner with the app's real engines; `extractor`: Extract through the `FactorExtractor`. */
-  function realRunner(o: { extractor: boolean; windows?: WindowPool }) {
+  function realRunner(o: { extractor: boolean; windows?: WindowPool; store?: WindowStore }) {
     const toMain: CompressToMain[] = [];
+    const store = memoryStore();
     const r = new CompressRunner({
-      store: memoryStore(),
+      store: o.store ?? store,
       quantize: quantizeTiles,
       layout: tileLayout,
       header: factorHeader,
       create: (quant) => new TileCompressor(quant),
       engine: (bytes, signed) => {
         const lib = TraceLibrary.fromBytes(bytes);
-        const engine = new TraceEngine(lib, 0, 0);
+        const engine = new TraceEngine(lib, paramsHandle(DEFAULT_PARAMS));
         if (signed) engine.setSigned(true);
         const ids = lib.ids();
         lib.free();
@@ -797,7 +857,7 @@ describe('Extract on the factor extractor (slice 6)', () => {
       ...(o.extractor
         ? {
             extractor: (bytes: Uint8Array, signed: boolean) => {
-              const x = new FactorExtractor(bytes, 0, 0);
+              const x = new FactorExtractor(bytes, paramsHandle(DEFAULT_PARAMS));
               if (signed) x.setSigned(true);
               return x;
             },
@@ -807,7 +867,7 @@ describe('Extract on the factor extractor (slice 6)', () => {
       toMain: { postMessage: (m) => toMain.push(m) },
       yieldNow: () => Promise.resolve(),
     });
-    return { r, toMain };
+    return { r, toMain, store };
   }
 
   /** 150 frames of the two cells in 50-frame windows on the offset grids; `nan`: a pixel missing in frames `from..to`. */
@@ -822,6 +882,7 @@ describe('Extract on the factor extractor (slice 6)', () => {
         width: W,
         height: H,
         session: 7,
+        params: DEFAULT_PARAMS,
         tile: TILE,
         window: 50,
         quant: QUANT,
@@ -897,6 +958,69 @@ describe('Extract on the factor extractor (slice 6)', () => {
     expect(gap(a[1].traces, b[1].traces, 20)).toBeLessThan(2e-4);
   });
 
+  it('gives the background of a window as the frame engine does, by projection and on rebuilt frames', async () => {
+    const pixel = CELLS[0].cy * W + CELLS[0].cx;
+    const run = realRunner({ extractor: true });
+    await feedCells(run.r, 1, { pixel, from: 50, to: 100 });
+    const lib = ringLibrary();
+    const names = [...run.store.files.keys()].filter((n) => /^f\d+\.bin$/.test(n)).sort();
+    expect(names).toHaveLength(3);
+    const routes: boolean[] = [];
+    for (const name of names) {
+      const bytes = run.store.files.get(name)!;
+      const x = new FactorExtractor(lib, paramsHandle(DEFAULT_PARAMS));
+      const got = solveWindow(x, bytes, (b) => FactorWindow.fromBytes(b), PX, false, true);
+      x.free();
+      routes.push(got.projected);
+      // The frame engine, cold, on the window's rebuilt frames (NaN where never valid).
+      const w = FactorWindow.fromBytes(bytes);
+      const frames = new Float32Array(got.count * PX);
+      rebuildFrames(w, w.neverValid(), 0, got.count, frames);
+      w.free();
+      const tl = TraceLibrary.fromBytes(lib);
+      const e = new TraceEngine(tl, paramsHandle(DEFAULT_PARAMS));
+      tl.free();
+      const traces = e.processFrames(frames, got.count);
+      const bg = e.lastBackground();
+      e.free();
+      expect(bg.length).toBeGreaterThan(0);
+      expect(got.background).toHaveLength(bg.length);
+      expect(gap(traces, got.traces)).toBeLessThan(2e-4);
+      expect(gap(bg, got.background!)).toBeLessThan(2e-4);
+    }
+    expect(routes).toEqual([true, false, true]);
+  });
+
+  it('a library cropped to the settle crop solves every window by projection', async () => {
+    const pixel = CELLS[0].cy * W + CELLS[0].cx;
+    const run = realRunner({ extractor: true });
+    await feedCells(run.r, 1, { pixel, from: 50, to: 100 });
+    const lib = ringLibrary();
+    const names = [...run.store.files.keys()].filter((n) => /^f\d+\.bin$/.test(n)).sort();
+    const crop = new SettleCrop();
+    for (const n of names) crop.add(run.store.files.get(n)!);
+    expect(crop.leftOut()).toBe(1);
+    const keep = crop.keep();
+    crop.free();
+    expect(keep[pixel]).toBe(0);
+    const x = new FactorExtractor(lib, paramsHandle(DEFAULT_PARAMS));
+    x.crop(keep);
+    for (const n of names) {
+      const got = solveWindow(
+        x,
+        run.store.files.get(n)!,
+        (b) => FactorWindow.fromBytes(b),
+        PX,
+        false,
+        true,
+      );
+      expect(got.projected).toBe(true);
+      expect(got.traces.every((v) => Number.isFinite(v))).toBe(true);
+      expect(got.background!.length).toBeGreaterThan(0);
+    }
+    x.free();
+  });
+
   it('gives the same traces with three helpers answering out of order as with none', async () => {
     const one = realRunner({ extractor: true });
     await feedCells(one.r, 1);
@@ -909,7 +1033,7 @@ describe('Extract on the factor extractor (slice 6)', () => {
     const ports = [0, 1, 2].map((k) => ({
       postMessage: (m: CoordinatorToHelper) => {
         if (m.type === 'extract-begin') {
-          const x = new FactorExtractor(m.library, 0, 0);
+          const x = new FactorExtractor(m.library, paramsHandle(m.params));
           if (m.signed) x.setSigned(true);
           xs.set(k, { x, px: m.px });
         } else if (m.type === 'extract-window') pending.push({ k, m });
@@ -938,6 +1062,104 @@ describe('Extract on the factor extractor (slice 6)', () => {
       expect([...b[k].traces]).toEqual([...a[k].traces]);
       expect([...(b[k].signed ?? [])]).toEqual([...(a[k].signed ?? [])]);
     }
+  });
+
+  /** The `init` of a run like `feedCells`'s, as session `session`. */
+  function initOf(session: number): FastToCompress {
+    const sent: FastToCompress[] = [];
+    const feed = new CompressFeed(
+      {
+        width: W,
+        height: H,
+        session,
+        params: DEFAULT_PARAMS,
+        tile: TILE,
+        window: 50,
+        quant: QUANT,
+        tiling: 'offset',
+      },
+      { postMessage: (m) => sent.push(m) },
+    );
+    feed.push(cellFrames(0, 10), 0, 10);
+    expect(sent[0].type).toBe('init');
+    return sent[0];
+  }
+
+  it('a cancel during the read of a window for a helper leaves the next Extract and run free', async () => {
+    const posted: { k: number; m: Extract<CoordinatorToHelper, { type: 'extract-window' }> }[] = [];
+    const ports = [0, 1].map((k) => ({
+      postMessage: (m: CoordinatorToHelper) => {
+        if (m.type === 'extract-window') posted.push({ k, m });
+      },
+    }));
+    const windows = new WindowPool({ helpers: ports });
+    const store = memoryStore();
+    const readAll = store.readAll.bind(store);
+    let hold = false;
+    let release: (() => void) | null = null;
+    store.readAll = (name) => {
+      if (!hold) return readAll(name);
+      hold = false;
+      return new Promise((resolve) => (release = () => void readAll(name).then(resolve)));
+    };
+    const { r, toMain } = realRunner({ extractor: true, windows, store });
+    await feedCells(r, 2);
+    hold = true;
+    r.extract(7, 3, 1, cellLibrary().bytes);
+    await new Promise((res) => setTimeout(res, 0));
+    expect(release).not.toBeNull();
+    r.extractCancel(7, 3);
+    release!();
+    await r.idle();
+    expect(posted).toEqual([]);
+
+    r.extract(7, 4, 1, cellLibrary().bytes);
+    for (let i = 0; i < 100 && !toMain.some((m) => m.type === 'extract-done'); i++) {
+      await new Promise((res) => setTimeout(res, 0));
+      for (const { k, m } of posted.splice(0)) {
+        windows.onHelper(k, {
+          type: 'window-done',
+          job: m.job,
+          index: m.index,
+          start: m.index * 50,
+          count: 50,
+          projected: true,
+          traces: new Float32Array(50 * CELLS.length),
+        });
+      }
+    }
+    expect(toMain.at(-1)).toMatchObject({ type: 'extract-done', job: 4, frames: 150 });
+    await r.handle(initOf(8));
+    expect(toMain.filter((m) => m.type === 'error')).toEqual([]);
+  });
+
+  it('a new run starts without factors when the last run never stops, and the run after has them', async () => {
+    const store = memoryStore();
+    const readAll = store.readAll.bind(store);
+    const { r, toMain } = realRunner({ extractor: true, store });
+    await feedCells(r);
+    // An OPFS read that never settles.
+    store.readAll = () => new Promise(() => {});
+    r.extract(7, 3, 1, cellLibrary().bytes);
+    vi.useFakeTimers();
+    try {
+      const started = r.handle(initOf(8));
+      await vi.advanceTimersByTimeAsync(LOOP_STOP_MS);
+      await started;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(toMain.filter((m) => m.type === 'error')).toEqual([
+      { type: 'error', session: 8, message: LOOP_STUCK_TEXT },
+    ]);
+    r.extract(8, 4, 1, cellLibrary().bytes);
+    expect(toMain.at(-1)).toEqual({ type: 'error', session: 8, job: 4, message: LOOP_STUCK_TEXT });
+    await r.idle();
+
+    store.readAll = readAll;
+    await feedCells(r);
+    await extractAll(r, toMain);
+    expect(toMain.at(-1)).toMatchObject({ type: 'extract-done', frames: 150 });
   });
 });
 
@@ -1032,6 +1254,7 @@ describe('a recording compressed on the GPU', () => {
         width: GW,
         height: GH,
         session,
+        params: DEFAULT_PARAMS,
         tile: GTILE,
         tiling: 'offset',
         window: 30,
@@ -1148,6 +1371,46 @@ describe('a recording compressed on the GPU', () => {
     expect(fakes[0].jobs).toHaveLength(1);
   });
 
+  it('a lost device whose give-up a new run overtakes leaves the new run its factors', async () => {
+    const { r, store, toMain, fakes } = gpuRunner();
+    const sent = gpuFeed(120);
+    const first = sent.findIndex((m) => m.type === 'chunk' && m.start === 50);
+    await feedAnswering(r, fakes, sent.slice(0, first));
+    const clear = store.clear.bind(store);
+    let release: (() => void) | null = null;
+    store.clear = () => {
+      store.clear = clear;
+      return new Promise((resolve) => (release = () => void clear().then(resolve)));
+    };
+    fakes[0].lose('gone');
+    await tick();
+    expect(release).not.toBeNull();
+    const next = gpuFeed(120, 8);
+    await r.handle(next[0]);
+    release!();
+    await tick();
+    await feedAnswering(r, fakes, next.slice(1));
+    expect(errors(toMain)).toEqual([]);
+    expect(fakes[1].jobs.length).toBeGreaterThan(0);
+    expect(store.files.has('f0.bin')).toBe(true);
+  });
+
+  it('a lost device says why even when its files cannot be removed', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { r, store, toMain, fakes } = gpuRunner();
+    const sent = gpuFeed(120);
+    const first = sent.findIndex((m) => m.type === 'chunk' && m.start === 50);
+    await feedAnswering(r, fakes, sent.slice(0, first));
+    store.clear = () => Promise.reject(new Error('disk'));
+    fakes[0].lose('gone');
+    await tick();
+    await tick();
+    expect(errors(toMain)).toEqual([{ type: 'error', session: 7, message: GPU_TEXT.lost('gone') }]);
+    r.extract(7, 1, 0, new Uint8Array(0));
+    expect(toMain.at(-1)).toMatchObject({ type: 'error', job: 1, message: GPU_TEXT.lost('gone') });
+    warn.mockRestore();
+  });
+
   it('a new run during a pending window writes nothing of the old run', async () => {
     const { r, store, toMain, fakes } = gpuRunner();
     for (const m of gpuFeed(50, 7, false)) await r.handle(m);
@@ -1159,7 +1422,10 @@ describe('a recording compressed on the GPU', () => {
     await tick();
     await tick();
     expect(store.files.has('f0.bin')).toBe(false);
-    expect(statuses(toMain).filter((m) => m.session === 7)).toEqual([]);
+    // Session 7 posted only while it ran (its start, idle): none of its window.
+    expect(
+      statuses(toMain).filter((m) => m.session === 7 && m.status.compressed.length > 0),
+    ).toEqual([]);
     await r.handle({ type: 'close', session: 8, final: true });
     const last = statuses(toMain).at(-1)!;
     expect(last.session).toBe(8);
@@ -1266,6 +1532,7 @@ describe('a recording compressed on the GPU', () => {
           width: GW,
           height: GH,
           session: 7,
+          params: DEFAULT_PARAMS,
           tile: GTILE,
           tiling: 'offset',
           window: 30,
@@ -1516,7 +1783,16 @@ describe('a recording compressed on the GPU', () => {
       const sent: FastToCompress[] = [];
       let clock = 0;
       const feed = new CompressFeed(
-        { width: GW, height: GH, session: 7, tile: GTILE, window: 30, quant: QUANT, gpu: true },
+        {
+          width: GW,
+          height: GH,
+          session: 7,
+          params: DEFAULT_PARAMS,
+          tile: GTILE,
+          window: 30,
+          quant: QUANT,
+          gpu: true,
+        },
         { postMessage: (m) => sent.push(m) },
         () => clock,
       );
@@ -1549,7 +1825,16 @@ describe('a recording compressed on the GPU', () => {
     it('a release before the wait: no batch of the run waits again', async () => {
       const sent: FastToCompress[] = [];
       const feed = new CompressFeed(
-        { width: GW, height: GH, session: 7, tile: GTILE, window: 30, quant: QUANT, gpu: true },
+        {
+          width: GW,
+          height: GH,
+          session: 7,
+          params: DEFAULT_PARAMS,
+          tile: GTILE,
+          window: 30,
+          quant: QUANT,
+          gpu: true,
+        },
         { postMessage: (m) => sent.push(m) },
       );
       feed.answer({ type: 'room', session: 7, ring: 63, window: 50, keepFrom: 0 });
@@ -1565,7 +1850,16 @@ describe('a recording compressed on the GPU', () => {
       // After the end, a release changes nothing: the windows are the record of the run.
       const after: FastToCompress[] = [];
       const ended = new CompressFeed(
-        { width: GW, height: GH, session: 7, tile: GTILE, window: 30, quant: QUANT, gpu: true },
+        {
+          width: GW,
+          height: GH,
+          session: 7,
+          params: DEFAULT_PARAMS,
+          tile: GTILE,
+          window: 30,
+          quant: QUANT,
+          gpu: true,
+        },
         { postMessage: (m) => after.push(m) },
       );
       ended.push(new Float32Array(10 * GW * GH), 0, 10);
@@ -1578,7 +1872,16 @@ describe('a recording compressed on the GPU', () => {
       vi.useFakeTimers();
       const sent: FastToCompress[] = [];
       const feed = new CompressFeed(
-        { width: GW, height: GH, session: 7, tile: GTILE, window: 30, quant: QUANT, gpu: true },
+        {
+          width: GW,
+          height: GH,
+          session: 7,
+          params: DEFAULT_PARAMS,
+          tile: GTILE,
+          window: 30,
+          quant: QUANT,
+          gpu: true,
+        },
         { postMessage: (m) => sent.push(m) },
         () => Date.now(),
       );
@@ -1760,6 +2063,7 @@ describe('a recording compressed on the GPU', () => {
           width: GW,
           height: GH,
           session: 7,
+          params: DEFAULT_PARAMS,
           tile: GTILE,
           tiling: 'offset',
           window: 30,

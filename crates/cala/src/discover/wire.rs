@@ -7,7 +7,7 @@ use super::ledger::{EditCounts, EditEvent, EditKind};
 use super::local::{Cell, Rect};
 use super::reservoir::{Probe, SharedFrames, Slot, Tile};
 use super::SlowStats;
-use crate::discover::fpstats::{Fast, FpStats, PixMoments, FAST_GROUPS};
+use crate::discover::fpstats::{FpStats, PixMoments, Plain, PlainSums, Sums};
 
 /// Format tag at the start of every buffer (bump on any layout change).
 pub(crate) const MAGIC: u32 = 0x5649_5341; // "VISA"
@@ -209,60 +209,44 @@ impl Writer {
         }
         self.u64(t.last_visit);
     }
-    pub fn fpstats(&mut self, s: &FpStats) {
+    /// Statistics with plain sums (the only form the wire carries).
+    pub fn fpstats(&mut self, s: &Plain<'_>) {
+        let sums = s.sums();
         self.f32(s.center.0);
         self.f32(s.center.1);
         self.f32(s.radius);
         self.u32s(&s.pix);
         self.u32(s.blk);
         self.put_all(&s.cls, |c| u32::from(c).to_le_bytes());
-        self.f32s(&s.rc);
-        self.f32s(&s.r);
+        self.f32s(&sums.rc);
+        self.f32s(&sums.r);
         for m in &s.m {
             self.f64s(m);
         }
         self.u64(s.version);
         self.f32s(&s.col);
-        // Transient-band sums (the moving averages stay with the owner,
-        // which is the only one that adds frames).
-        self.bool(s.fast.is_some());
-        if let Some(f) = &s.fast {
-            self.f32(f.alpha);
-            self.f64s(&f.ema_c);
-            for (rc, w) in f.rc.iter().zip(&f.w) {
-                self.f32s(rc);
-                for wc in w {
-                    self.f64s(wc);
-                }
-            }
-            // Per-pixel valid-frame weights (pixels with missing samples).
-            self.bool(f.wp.is_some());
-            if let Some(wp) = &f.wp {
-                for g in wp {
-                    self.f64s(g.as_flattened());
-                }
-            }
-        }
+        // The layout's transient-band slot: always absent.
+        self.bool(false);
         // Per-pixel moments (cells whose disk has seen missing samples).
-        self.bool(s.pm.is_some());
-        if let Some(pm) = &s.pm {
+        self.bool(sums.pm.is_some());
+        if let Some(pm) = &sums.pm {
             for v in [&pm.n, &pm.n2, &pm.s1, &pm.s2] {
                 self.f64s(v);
             }
         }
         // Split-half sums (the measured standard error of the support
         // rule), with their per-pixel moments when the full sums have them.
-        self.f32s(&s.half.0);
-        self.f32s(&s.half.1);
-        for m in &s.half.2 {
+        self.f32s(&sums.half_rc);
+        self.f32s(&sums.half_r);
+        for m in &s.half_m {
             self.f64s(m);
         }
-        if s.pm.is_some() {
+        if sums.pm.is_some() {
             let filled;
-            let hpm = match &s.half_pm {
+            let hpm = match &sums.half_pm {
                 Some(h) => h,
                 None => {
-                    filled = PixMoments::filled(&s.cls, &s.half.2);
+                    filled = PixMoments::filled(&s.cls, &s.half_m);
                     &filled
                 }
             };
@@ -349,32 +333,29 @@ impl<'a> Reader<'a> {
         let n = self.usize()?;
         (n.checked_mul(size)? <= self.buf.len() - self.pos).then_some(n)
     }
+    /// A length, then that many `N`-byte elements: one bounds check for the
+    /// whole slice and a loop over fixed-size chunks (vectorised), not a
+    /// check per element. The values are those of reading element by
+    /// element, bit for bit.
+    fn take_all<T, const N: usize>(&mut self, from: impl Fn([u8; N]) -> T) -> Option<Vec<T>> {
+        let n = self.len(N)?;
+        let b = self.take(n * N)?;
+        Some(b.as_chunks::<N>().0.iter().map(|c| from(*c)).collect())
+    }
     pub fn u32s(&mut self) -> Option<Vec<u32>> {
-        let n = self.len(4)?;
-        (0..n).map(|_| self.u32()).collect()
+        self.take_all(u32::from_le_bytes)
     }
     pub fn u64s(&mut self) -> Option<Vec<u64>> {
-        let n = self.len(8)?;
-        (0..n).map(|_| self.u64()).collect()
+        self.take_all(u64::from_le_bytes)
     }
     pub fn f32s(&mut self) -> Option<Vec<f32>> {
-        let n = self.len(4)?;
-        (0..n).map(|_| self.f32()).collect()
+        self.take_all(f32::from_le_bytes)
     }
     pub fn f64s(&mut self) -> Option<Vec<f64>> {
-        let n = self.len(8)?;
-        (0..n).map(|_| self.f64()).collect()
+        self.take_all(f64::from_le_bytes)
     }
     pub fn i16s(&mut self) -> Option<Vec<i16>> {
-        let n = self.len(2)?;
-        let b = self.take(n * 2)?;
-        Some(
-            b.as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| i16::from_le_bytes(*c))
-                .collect(),
-        )
+        self.take_all(i16::from_le_bytes)
     }
     /// A count of items at least `min` bytes each.
     pub fn count(&mut self, min: usize) -> Option<usize> {
@@ -450,101 +431,79 @@ impl<'a> Reader<'a> {
         t.last_visit = self.u64()?;
         Some(t)
     }
+    /// Statistics in plain form, as [`Writer::fpstats`] wrote them (the
+    /// frame counter is not carried: 0).
     pub fn fpstats(&mut self) -> Option<FpStats> {
         let mom = |r: &mut Self| -> Option<[f64; 6]> { r.f64s()?.try_into().ok() };
+        let pix_moments = |r: &mut Self, n: usize| -> Option<PixMoments> {
+            let pm = PixMoments {
+                n: r.f64s()?,
+                n2: r.f64s()?,
+                s1: r.f64s()?,
+                s2: r.f64s()?,
+            };
+            [&pm.n, &pm.n2, &pm.s1, &pm.s2]
+                .iter()
+                .all(|v| v.len() == n)
+                .then_some(pm)
+        };
+        let center = (self.f32()?, self.f32()?);
+        let radius = self.f32()?;
+        let pix = self.u32s()?;
+        let blk = self.u32()?;
+        let cls = self
+            .u32s()?
+            .into_iter()
+            .map(|c| u8::try_from(c).ok().filter(|&c| c < 2))
+            .collect::<Option<Vec<u8>>>()?;
+        let (rc, r) = (self.f32s()?, self.f32s()?);
+        let m = [mom(self)?, mom(self)?];
+        let version = self.u64()?;
+        let col = self.f32s()?;
+        let n = pix.len();
+        if cls.len() != n {
+            return None;
+        }
+        // The layout's transient-band slot: a buffer that sets it is
+        // malformed.
+        if self.bool()? {
+            return None;
+        }
+        let pm = if self.bool()? {
+            Some(pix_moments(self, n)?)
+        } else {
+            None
+        };
+        let (half_rc, half_r) = (self.f32s()?, self.f32s()?);
+        if half_rc.len() != n || half_r.len() != n {
+            return None;
+        }
+        let half_m = [mom(self)?, mom(self)?];
+        let half_pm = if pm.is_some() {
+            Some(pix_moments(self, n)?)
+        } else {
+            None
+        };
         Some(FpStats {
-            center: (self.f32()?, self.f32()?),
-            radius: self.f32()?,
-            pix: self.u32s()?,
-            blk: self.u32()?,
-            cls: self
-                .u32s()?
-                .into_iter()
-                .map(|c| u8::try_from(c).ok().filter(|&c| c < 2))
-                .collect::<Option<Vec<u8>>>()?,
-            rc: self.f32s()?,
-            r: self.f32s()?,
-            m: [mom(self)?, mom(self)?],
-            version: self.u64()?,
-            col: self.f32s()?,
-            half: (Vec::new(), Vec::new(), [[0.0; 6]; 2]),
+            center,
+            radius,
+            pix,
+            cls,
+            blk,
+            m,
+            half_m,
+            version,
+            col,
             k: 0,
-            pm: None,
-            half_pm: None,
-            fast: None,
             runs: Vec::new(),
-        })
-        .and_then(|mut s: FpStats| {
-            if s.cls.len() != s.pix.len() {
-                return None;
-            }
-            if self.bool()? {
-                let mut f = Fast::new(s.pix.len(), self.f32()?);
-                f.ema_c = self.f64s()?.try_into().ok()?;
-                for g in 0..FAST_GROUPS {
-                    f.rc[g] = self.f32s()?;
-                    for c in 0..2 {
-                        f.w[g][c] = self.f64s()?.try_into().ok()?;
-                    }
-                    if f.rc[g].len() != s.pix.len() {
-                        return None;
-                    }
-                }
-                if self.bool()? {
-                    let mut wp = Vec::with_capacity(FAST_GROUPS);
-                    for _ in 0..FAST_GROUPS {
-                        let flat = self.f64s()?;
-                        if flat.len() != 2 * s.pix.len() {
-                            return None;
-                        }
-                        wp.push(
-                            flat.as_chunks::<2>()
-                                .0
-                                .iter()
-                                .map(|c| [c[0], c[1]])
-                                .collect(),
-                        );
-                    }
-                    f.wp = Some(wp);
-                }
-                s.fast = Some(f);
-            }
-            if self.bool()? {
-                let pm = PixMoments {
-                    n: self.f64s()?,
-                    n2: self.f64s()?,
-                    s1: self.f64s()?,
-                    s2: self.f64s()?,
-                };
-                if [&pm.n, &pm.n2, &pm.s1, &pm.s2]
-                    .iter()
-                    .any(|v| v.len() != s.pix.len())
-                {
-                    return None;
-                }
-                s.pm = Some(pm);
-            }
-            let (h0, h1) = (self.f32s()?, self.f32s()?);
-            if h0.len() != s.pix.len() || h1.len() != s.pix.len() {
-                return None;
-            }
-            s.half = (h0, h1, [mom(self)?, mom(self)?]);
-            if s.pm.is_some() {
-                let pm = PixMoments {
-                    n: self.f64s()?,
-                    n2: self.f64s()?,
-                    s1: self.f64s()?,
-                    s2: self.f64s()?,
-                };
-                if [&pm.n, &pm.n2, &pm.s1, &pm.s2]
-                    .iter()
-                    .any(|v| v.len() != s.pix.len())
-                {
-                    return None;
-                }
-                s.half_pm = Some(pm);
-            }
-            Some(s)
+            sums: Sums::Plain(PlainSums {
+                rc,
+                r,
+                half_rc,
+                half_r,
+                pm,
+                half_pm,
+            }),
         })
     }
     pub fn stats(&mut self) -> Option<SlowStats> {
@@ -696,5 +655,100 @@ mod tests {
         write(&mut c);
         assert_eq!(c.len(), want.len());
         assert!(c.buf.is_empty());
+    }
+
+    /// The bulk slice readers give back, bit for bit, what the writers
+    /// wrote (NaN payloads, signed zeros, subnormals, empty slices), leave
+    /// the reader where element-by-element reads would, and refuse a
+    /// buffer cut anywhere inside a slice.
+    #[test]
+    fn slices_read_back_bit_for_bit_and_refuse_a_short_buffer() {
+        let u32s = [0u32, 1, 0xdead_beef, u32::MAX];
+        let u64s = [7u64, u64::MAX, 1 << 40];
+        let f32s = [
+            0.0f32,
+            -0.0,
+            -1.5,
+            f32::NAN,
+            f32::from_bits(0x7fc0_1234),
+            f32::from_bits(0xffa0_0001),
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            1e-40,
+        ];
+        let f64s = [
+            0.25f64,
+            -0.0,
+            f64::MAX,
+            f64::from_bits(0x7ff8_0000_dead_beef),
+            5e-320,
+        ];
+        let i16s = [0i16, -1, i16::MIN, i16::MAX, 300];
+        let mut w = Writer::default();
+        w.u32s(&u32s);
+        w.u64s(&u64s);
+        w.f32s(&f32s);
+        w.f64s(&f64s);
+        w.i16s(&i16s);
+        w.f32s(&[]);
+        w.f64s(&[]);
+        w.u8(9);
+        let buf = w.buf;
+
+        let mut r = Reader::new(&buf);
+        assert_eq!(r.u32s().unwrap(), u32s);
+        assert_eq!(r.u64s().unwrap(), u64s);
+        let bits32 = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        let bits64 = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits32(&r.f32s().unwrap()), bits32(&f32s));
+        assert_eq!(bits64(&r.f64s().unwrap()), bits64(&f64s));
+        assert_eq!(r.i16s().unwrap(), i16s);
+        assert!(r.f32s().unwrap().is_empty());
+        assert!(r.f64s().unwrap().is_empty());
+        assert_eq!(r.u8(), Some(9));
+        assert!(r.done());
+
+        // Element by element: the length, then one scalar read per element.
+        let mut e = Reader::new(&buf);
+        let n = e.usize().unwrap();
+        let one: Vec<u32> = (0..n).map(|_| e.u32().unwrap()).collect();
+        assert_eq!(one, u32s);
+        let n = e.usize().unwrap();
+        let one: Vec<u64> = (0..n).map(|_| e.u64().unwrap()).collect();
+        assert_eq!(one, u64s);
+        let n = e.usize().unwrap();
+        let one: Vec<f32> = (0..n).map(|_| e.f32().unwrap()).collect();
+        assert_eq!(bits32(&one), bits32(&f32s));
+        let mut bulk = Reader::new(&buf);
+        bulk.u32s().unwrap();
+        bulk.u64s().unwrap();
+        bulk.f32s().unwrap();
+        assert_eq!(bulk.pos, e.pos);
+
+        // A buffer cut inside any slice (or its length) is refused.
+        let read_all = |b: &[u8]| -> Option<()> {
+            let mut r = Reader::new(b);
+            r.u32s()?;
+            r.u64s()?;
+            r.f32s()?;
+            r.f64s()?;
+            r.i16s()?;
+            r.f32s()?;
+            r.f64s()?;
+            r.u8()?;
+            Some(())
+        };
+        assert!(read_all(&buf).is_some());
+        for cut in 0..buf.len() {
+            assert!(read_all(&buf[..cut]).is_none(), "cut at {cut}");
+        }
+        // A length larger than the rest of the buffer is refused before
+        // anything is allocated.
+        let mut huge = Writer::default();
+        huge.usize(usize::MAX / 2);
+        huge.f32(1.0);
+        assert!(Reader::new(&huge.buf).f32s().is_none());
+        assert!(Reader::new(&huge.buf).f64s().is_none());
+        assert!(Reader::new(&huge.buf).u32s().is_none());
     }
 }

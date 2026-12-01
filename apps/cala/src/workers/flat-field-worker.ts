@@ -10,6 +10,7 @@ import { initCalaWasm } from '../lib/cala-wasm.ts';
 import type { FlatFieldEvent } from '../lib/flat-field.ts';
 import { FlatFieldRunner } from '../lib/flat-field-runner.ts';
 import type { FlatFieldDown, FlatFieldLink, FlatFieldUp } from './flat-field-types.ts';
+import { errMsg } from '../lib/errors.ts';
 
 const scope = globalThis as unknown as {
   postMessage(msg: FlatFieldEvent): void;
@@ -39,7 +40,7 @@ async function handle(msg: FlatFieldDown): Promise<void> {
         scope.postMessage({
           type: 'error',
           session: msg.session,
-          message: err instanceof Error ? err.message : String(err),
+          message: errMsg(err),
         });
       }
       break;
@@ -48,6 +49,13 @@ async function handle(msg: FlatFieldDown): Promise<void> {
       // and a refine can take a second while the next ones arrive.
       port?.postMessage({ type: 'ack', session: msg.session } satisfies FlatFieldUp);
       if (msg.session === session) runner.push(msg);
+      // After the push (and any map it made): stage A of a repeatable run schedules maps by this.
+      port?.postMessage({
+        type: 'pushed',
+        session: msg.session,
+        start: msg.start,
+        seq: msg.session === session ? runner.seq : 0,
+      } satisfies FlatFieldUp);
       break;
     case 'finish':
       // In queue order, after every batch before it (a refine runs inside `push`): no map of
@@ -67,6 +75,16 @@ scope.onmessage = (e) => {
   port = e.data.port;
   port.onmessage = (ev: MessageEvent<FlatFieldDown>) => {
     const msg = ev.data;
-    queue = queue.then(() => handle(msg)).catch(() => {});
+    // Any failure, the module's init included, is the estimator's error for this message's run
+    // (-1, any run, for `stop`): the run goes on without new maps (`flat-field-store`).
+    queue = queue
+      .then(() => handle(msg))
+      .catch((err: unknown) =>
+        scope.postMessage({
+          type: 'error',
+          session: 'session' in msg ? msg.session : -1,
+          message: errMsg(err),
+        }),
+      );
   };
 };

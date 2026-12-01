@@ -1,9 +1,10 @@
 /**
  * The run record: everything needed to know exactly how a processing run was
- * made and to reproduce it. A versioned JSON document saved with every
- * result: `meta_json.run_record` inside each `cala-export.npz`, and as
- * `cala-run-record.json` at the root of an automatic run's results folder
- * (`multi-run.ts`). Documented in docs/run-record.md.
+ * made and to reproduce it. It is folded into the run file (`run-file.ts`):
+ * its `params` block becomes the run file's `config`, its stages and input the
+ * run file's `stages` and `inputs`, and the rest its `record` block, saved in
+ * `calab-run.json` and as `meta_json.run` in every `cala-export.npz`.
+ * Documented in docs/run-record.md.
  *
  * Three parts:
  *
@@ -17,30 +18,34 @@
  * own file names goes in. A `?live=` URL (a host) is never recorded, only
  * that the flag was present. Nothing here is sent anywhere (no analytics).
  *
- * Extending: the `slots` block holds clearly named places for the later
- * work-slider, curve and auto-mode PRs (`WORK_SLIDER_SLOTS`). A slot is
+ * Extending: the `slots` block holds clearly named places for the Speed
+ * control's data (`WORK_SLIDER_SLOTS`). A slot is
  * `null` until its feature fills it; add fields under the slot, and bump
  * `RUN_RECORD_VERSION` only when an existing field changes meaning.
  */
+import { psfRecord, type RunParams } from './run-params.ts';
 import type { VisitRateSummary } from './visit-rate.ts';
-import type { SettleVisits } from '../workers/lookback-types.ts';
-import { FINAL_SETTLE_LEVELS, type FinalSettleLevel, type GovernorStatus } from './settle.ts';
+import type { SettleVisits, SettleWindows } from '../workers/lookback-types.ts';
+import type { SettleEngine } from '../params/cala-params.d.ts';
+import { FINAL_SETTLE_LEVELS, type FinalSettleLevel } from './settle.ts';
+import type { GovernorStatus } from './settle-governor.ts';
 import type { StageRun } from './run-stages.ts';
+import type { QcBasis } from './qc-view.ts';
 import { stageMeta } from './export.ts';
-import { factorsFromPage } from './factor-run.ts';
+import { urlFlags } from './page-flags.ts';
 import { FLOOR_LADDER, type FloorInputs } from './speed-floor.ts';
 import { SPEED_SCALE } from './speed-track.ts';
+import { median } from './stats.ts';
 import type { SpeedCurve } from './speed-schedule.ts';
 import type { AutoDecision } from './speed-auto.ts';
 
-export const RUN_RECORD_FILE = 'cala-run-record.json';
-export const RUN_RECORD_FORMAT = 'cala-run-record';
 /** Bump when an existing field changes meaning (adding fields does not). */
 export const RUN_RECORD_VERSION = 2;
 
 /**
- * Places the later PRs fill. All `null` today; the record always has them so a
- * reader can tell "not run" from "not recorded".
+ * Named places for the Speed control's data. A slot is `null` until its feature
+ * fills it; the record always has them so a reader can tell "not run" from
+ * "not recorded".
  */
 export const WORK_SLIDER_SLOTS = [
   /** The Speed track the run was made with (scale and the floor's ladder); the position over the run is `target_speed.changes`. */
@@ -55,114 +60,6 @@ export const WORK_SLIDER_SLOTS = [
   'auto_extra_time_share',
 ] as const;
 export type WorkSliderSlot = (typeof WORK_SLIDER_SLOTS)[number];
-
-// ---- URL flags ----
-
-/**
- * The URL flags that change how a run is made, with what they mean here. A
- * flag not in this list is recorded by name only (`other_flags`).
- */
-export const KNOWN_FLAGS = [
-  'debug',
-  'lookback',
-  'csettle',
-  'csrate',
-  'pacefps',
-  'lbpool',
-  'lbpoolmax',
-  'settlevisits',
-  'cpool',
-  'cbacklog',
-  'fextract',
-  'fwait',
-  'gpucheck',
-  'needfirst',
-  'smooth',
-  'pipeline',
-  'gpu',
-  'flatfield',
-  'noqc',
-  'visits',
-  'compress',
-  'factors',
-  'review',
-  'pass2',
-  'live',
-  'visitrate',
-] as const;
-
-/** Flags whose value is never written (it can hold a host or address). */
-const REDACTED_FLAGS: ReadonlySet<string> = new Set(['live']);
-
-/** What `?debug` gates: these flags only take effect with it. */
-const DEBUG_ONLY: ReadonlySet<string> = new Set([
-  'lbpool',
-  'lbpoolmax',
-  'settlevisits',
-  'cpool',
-  'cbacklog',
-  'fextract',
-  'fwait',
-  'gpucheck',
-  'needfirst',
-  'pacefps',
-  'smooth',
-  'visitrate',
-]);
-
-/**
- * Whether a flag changes anything given the others (`App.tsx` reads them the
- * same way): look-back is on by default, so only `lookback=0` changes anything (off); `csettle` changes something only as
- * `csettle=0` (Background settle off) or `csettle=yieldN`, and needs look-back;
- * `review` needs `compress` and no `factors` other than `factors=0`; debug-only flags need `?debug`.
- */
-function inEffect(name: string, value: string, p: URLSearchParams): boolean {
-  if (DEBUG_ONLY.has(name) && !p.has('debug')) return false;
-  const lookbackOn = p.get('lookback') !== '0';
-  switch (name) {
-    case 'lookback':
-      return value === '0';
-    case 'csettle':
-      return lookbackOn && (value === '0' || /^yield\d*$/.test(value));
-    case 'csrate':
-      return lookbackOn;
-    case 'needfirst':
-      return value !== '0';
-    case 'visitrate':
-      return value === 'off';
-    case 'review':
-      return factorsFromPage(p).review;
-    default:
-      return true;
-  }
-}
-
-export interface UrlFlags {
-  /** `?debug` is present. */
-  debug: boolean;
-  /** Each known flag present: its raw value (`''` for a bare flag; `'(redacted)'` for `live`) and whether it is in effect. */
-  flags: Record<string, { value: string; in_effect: boolean }>;
-  /** Names of other query parameters (values not recorded). */
-  other_flags: string[];
-}
-
-/** Read the flags in a query string (`location.search`). */
-export function urlFlags(search: string): UrlFlags {
-  const p = new URLSearchParams(search);
-  const debug = p.has('debug');
-  const known = new Set<string>(KNOWN_FLAGS);
-  const flags: UrlFlags['flags'] = {};
-  const other: string[] = [];
-  for (const [k, v] of p) {
-    if (known.has(k)) {
-      flags[k] = {
-        value: REDACTED_FLAGS.has(k) ? '(redacted)' : v,
-        in_effect: inEffect(k, v, p),
-      };
-    } else if (!other.includes(k)) other.push(k);
-  }
-  return { debug, flags, other_flags: other };
-}
 
 // ---- Machine ----
 
@@ -188,12 +85,21 @@ export interface MachineContext {
 }
 
 let gpuCache: GpuInfo | null = null;
+/** WebGPU gave an adapter (its info may still be missing or blank). */
+let gpuFound = false;
+let gpuAsked: Promise<void> | null = null;
 
 /**
  * Ask once, early, for the GPU adapter's class (the record is built
- * synchronously). Best effort: no WebGPU leaves it null. Call at app start.
+ * synchronously). Best effort: no WebGPU leaves it null. Call at app start; later calls
+ * return the same answer.
  */
-export async function primeRunRecordContext(): Promise<void> {
+export function primeRunRecordContext(): Promise<void> {
+  gpuAsked ??= askGpu();
+  return gpuAsked;
+}
+
+async function askGpu(): Promise<void> {
   try {
     const gpu = (
       navigator as unknown as {
@@ -205,6 +111,7 @@ export async function primeRunRecordContext(): Promise<void> {
       }
     ).gpu;
     const adapter = gpu ? await gpu.requestAdapter({ powerPreference: 'high-performance' }) : null;
+    gpuFound = adapter !== null;
     const i = adapter?.info;
     if (i) gpuCache = { vendor: i.vendor ?? '', architecture: i.architecture ?? '' };
   } catch {
@@ -212,9 +119,20 @@ export async function primeRunRecordContext(): Promise<void> {
   }
 }
 
+/**
+ * The GPU adapter as the Compute block names it: whether WebGPU gave one, and its class
+ * (null: the browser gave none; blank strings: hidden by the browser). Resolves once asked.
+ */
+export async function gpuAdapterInfo(): Promise<{ found: boolean; info: GpuInfo | null }> {
+  await primeRunRecordContext();
+  return { found: gpuFound, info: gpuCache };
+}
+
 /** Test hook. */
 export function resetRunRecordContext(): void {
   gpuCache = null;
+  gpuFound = false;
+  gpuAsked = null;
 }
 
 /** Browser brands from `userAgentData`, else a coarse name and major version from the user agent. */
@@ -315,7 +233,7 @@ export interface CurveRecord {
 export interface WorkSample {
   /** Frame the run had processed. */
   frame: number;
-  /** The settle governor's limit now (null: no governor, e.g. a run at Max). */
+  /** The settle governor's current limit (null: no governor, e.g. a run at Max). */
   limit: string | null;
   /**
    * The run's top speed as the Speed block shows it (Max), fps (null: not known yet): the fast
@@ -367,13 +285,6 @@ export interface RunCounters {
 export const RECORD_LIST_CAP = 2000;
 
 /** Thin the oldest half of `rows` (keep every second one) once it is over `cap`; the newest stay whole. */
-function median(xs: readonly number[]): number | null {
-  const a = [...xs].sort((x, y) => x - y);
-  if (a.length === 0) return null;
-  const m = a.length >> 1;
-  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
-}
-
 export function thinOldest<T>(rows: T[], cap = RECORD_LIST_CAP): T[] {
   if (rows.length <= cap) return rows;
   const half = rows.length >> 1;
@@ -532,7 +443,7 @@ export class RunTrace {
     return median(this.fastMaxSamples);
   }
 
-  /** The settle cap is `cap` now (0: Off). Repeats of the same value are not recorded again. */
+  /** The settle cap becomes `cap` (0: Off). Repeats of the same value are not recorded again. */
   noteCap(cap: number, frame: number, source: string): void {
     const last = this.caps[this.caps.length - 1];
     if (last && last.cap === cap) return;
@@ -557,7 +468,7 @@ export class RunTrace {
     return this.pool ? { ...this.pool } : null;
   }
 
-  /** The target speed is `fps` now (0: Max). Repeats of the same value are not recorded again. */
+  /** The target speed becomes `fps` (0: Max). Repeats of the same value are not recorded again. */
   noteTargetSpeed(fps: number, frame: number, source: string): void {
     const last = this.speed[this.speed.length - 1];
     if (last && last.fps === fps) return;
@@ -599,6 +510,10 @@ export interface SettleSummary {
   source?: 'factors' | 'file' | null;
   /** Look-back workers that served it (absent: not reported). */
   workers?: number;
+  /** How it fed the slow loop: frame by frame, or one factor window at a time (absent: not reported). */
+  engine?: SettleEngine;
+  /** The window engine's windows by the route of their trace solve, and its sweeps (absent: the frame engine). */
+  windows?: SettleWindows;
   /** Its tile visits on the visit workers (`SettleVisits`; absent without visit workers). */
   visits?: SettleVisits;
 }
@@ -618,7 +533,7 @@ function settleVisitsRecord(v: SettleVisits, fed: number): Record<string, number
   };
 }
 
-/** What a run realised, as against what was set (section 5 of the speed control design). Null where not known. */
+/** What a run realised, as against what was set Null where not known. */
 export interface RealisedWork {
   /** Discover's frames over its wall time, fps. */
   achieved_fps_mean: number | null;
@@ -642,9 +557,67 @@ export interface RealisedWork {
   max_fps_median: number | null;
   /** Median of the fast loop's own top-speed estimate, fps (equal to `max_fps_median` with the visit rate off). */
   fast_max_fps_median?: number | null;
+  /** Look-back and settle requests given up or failed, each with the stream frame the run had reached (every run, empty: none). */
+  lookback_drops: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
+  /** Why Background settle stopped (a worker lost or off for the rest of Discover); null: it did not. */
+  background_settle_stopped: string | null;
 }
 
 /** The Speed block's mode for a run: `stream` for a live source, else what was set. */
+/** Why a run that started repeatable is not (`settings.repeatable_result.lost`). */
+export interface RepeatableLoss {
+  /**
+   * `max`: the target was Max at some point (results apply as they arrive); `auto`: Auto picks
+   * targets from the machine's speed (conservative: it starts by measuring at Max; a change
+   * between two target speeds is not a cause, the barriers are frame-indexed); `barrier`: the fast loop dropped a batch, so the slow
+   * worker's apply barrier ended; `late-libraries`: the fast loop adopted libraries after their
+   * stamped frame; `flat-field`: the flat-field estimator stopped answering, so its maps applied
+   * as they arrived; `lookback-timeout`: a look-back or settle request got no answer within
+   * `lookbackTimeoutMs` and was given up; `worker-failed`: a look-back or settle worker answered
+   * with an error (look-back or that settle worker is off for the rest of the run).
+   */
+  cause:
+    | 'max'
+    | 'auto'
+    | 'barrier'
+    | 'late-libraries'
+    | 'flat-field'
+    | 'lookback-timeout'
+    | 'worker-failed';
+  /** Stream frame from which it applies (null: the whole run, or not known). */
+  frame: number | null;
+  /** How many (`late-libraries`). */
+  count?: number;
+}
+
+/**
+ * A repeatable run's outcome: `repeatable` false with the causes when it lost its guarantee.
+ * The ask stays in `settings.repeatable` and `params.requested` (a replay asks again).
+ */
+export function repeatableResult(o: {
+  speedMode: string;
+  targetSpeed: readonly { frame: number; fps: number }[];
+  slow: {
+    lateLibraries: number;
+    lostAt: number | null;
+    drops?: readonly { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
+  } | null;
+  frameWorker: readonly { cause: 'flat-field'; frame: number }[];
+}): { repeatable: boolean; lost: RepeatableLoss[] } {
+  const lost: RepeatableLoss[] = [];
+  if (o.speedMode === 'auto') lost.push({ cause: 'auto', frame: null });
+  else {
+    const atMax = o.targetSpeed.find((c) => !(c.fps > 0));
+    if (atMax) lost.push({ cause: 'max', frame: atMax.frame });
+  }
+  if (o.slow?.lostAt != null) lost.push({ cause: 'barrier', frame: o.slow.lostAt });
+  if ((o.slow?.lateLibraries ?? 0) > 0)
+    lost.push({ cause: 'late-libraries', frame: null, count: o.slow!.lateLibraries });
+  for (const d of o.slow?.drops ?? []) lost.push({ cause: d.cause, frame: d.frame });
+  for (const e of o.frameWorker) lost.push({ cause: e.cause, frame: e.frame });
+  return { repeatable: lost.length === 0, lost };
+}
+
 export function speedModeOf(o: {
   live: boolean;
   targetSpeed: readonly TargetSpeedChange[];
@@ -684,8 +657,26 @@ export interface RunRecordInput {
   search: string;
   /** User-facing settings and their values, defaults included. */
   settings: Record<string, unknown>;
-  /** Fixed engine tunables worth keeping (`CSETTLE`, `GOVERNOR`, `SETTLE`). */
+  /** Fixed engine tunables worth keeping (`BG_SETTLE`, `GOVERNOR`, `SETTLE`). */
   tunables?: Record<string, unknown>;
+  /** The run's resolved params (`run-params.ts`; absent: no run started yet). */
+  params?: {
+    fingerprint: string;
+    context: unknown;
+    values: unknown;
+    /** The values the user asked for (setup page, config file); every other value is a default. */
+    requested?: Record<string, unknown>;
+    /** JSON pointer → where each requested value came from (`ui`, `file:<name>`). */
+    sources?: Record<string, string>;
+    /** Asked for, but set by the app's own settings at the start: pointer → `{ asked, used }`. */
+    overridden?: Record<string, unknown>;
+    /** Pointers of loaded keys that are not params fields (never resolved). */
+    ignored?: string[];
+    /** The cell diameter in force: px, and whether it came from µm through the optics. */
+    cell_diameter: unknown;
+    /** The point-spread σ in force and its source (`psfRecord` in `run-params.ts`). */
+    psf_sigma: unknown;
+  };
   input: {
     label: string;
     live: boolean;
@@ -703,7 +694,15 @@ export interface RunRecordInput {
       frames: number;
       fps: number | null;
       files: RecordFile[];
+      /** Rows in the session's timeStamps.csv; null when it has none. */
+      timestamp_rows: number | null;
+      /** Warnings its files raised on opening (a cut file, dropped frames, a missing index). */
+      warnings: string[];
     }[];
+    /** Rows in a plain folder's timeStamps.csv; null when it has none (see `sessions` otherwise). */
+    timestamp_rows: number | null;
+    /** A plain folder's opening warnings (a multi-session recording lists them per session). */
+    warnings: string[];
     mode: string | null;
     /** Separate: the 0-based session this record belongs to. */
     session_index: number | null;
@@ -715,6 +714,8 @@ export interface RunRecordInput {
     flat_field: { enabled: boolean; reused_from_cache: boolean; key_source: string | null };
   };
   stages: readonly StageRun[];
+  /** A Discover-only run (`stages.extract` off): Extract is listed as skipped. */
+  extractSkipped?: boolean;
   settle: SettleSummary | null;
   settleTimes: SettleTimes;
   targetSpeed: readonly TargetSpeedChange[];
@@ -733,9 +734,18 @@ export interface RunRecordInput {
   /** Discover's mean processing rate over the run, frames per second (null: not known). */
   achievedFps: number | null;
   machine: MachineContext;
-  /** What the later PRs fill (`WORK_SLIDER_SLOTS`); absent slots are written as null. */
+  /** The Speed control's slots (`WORK_SLIDER_SLOTS`); absent slots are written as null. */
   slots?: Partial<Record<WorkSliderSlot, unknown>>;
 }
+
+/** The stage row of a Discover-only run's skipped Extract (written, never in the stage log). */
+export const EXTRACT_SKIPPED_STAGE = {
+  stage: 'extract',
+  outcome: 'skipped',
+  started_at: null,
+  ended_at: null,
+  reason: 'Discover only: stages.extract is off',
+} as const;
 
 /** The run record document (snake_case JSON). */
 export function buildRunRecord(i: RunRecordInput): Record<string, unknown> {
@@ -744,7 +754,6 @@ export function buildRunRecord(i: RunRecordInput): Record<string, unknown> {
   for (const k of WORK_SLIDER_SLOTS) slots[k] = i.slots?.[k] ?? null;
   const gov = i.governor;
   return {
-    format: RUN_RECORD_FORMAT,
     record_version: RUN_RECORD_VERSION,
     created: i.createdAt,
     software: {
@@ -757,10 +766,11 @@ export function buildRunRecord(i: RunRecordInput): Record<string, unknown> {
     },
     settings: i.settings,
     ...(i.tunables ? { tunables: i.tunables } : {}),
+    ...(i.params ? { params: i.params } : {}),
     url_flags: flags,
     input: i.input,
     runtime: i.runtime,
-    stages: i.stages.map(stageMeta),
+    stages: [...i.stages.map(stageMeta), ...(i.extractSkipped ? [EXTRACT_SKIPPED_STAGE] : [])],
     final_settle: {
       ...(i.settle
         ? {
@@ -771,8 +781,16 @@ export function buildRunRecord(i: RunRecordInput): Record<string, unknown> {
             done: i.settle.done,
             source: i.settle.source ?? null,
             lookback_workers: i.settle.workers ?? null,
-            // Visits per settle frame: the rate (0: none, visits whenever a worker is free) and what the pass made.
-            visit_rate: i.settle.visits?.rate ?? null,
+            engine: i.settle.engine ?? null,
+            windows_projected: i.settle.windows?.projected ?? null,
+            windows_rebuilt: i.settle.windows?.rebuilt ?? null,
+            crop_px: i.settle.windows?.cropPx ?? null,
+            // The window engine's budget, made: sweeps over every tile after its windows, of those planned.
+            window_sweeps: i.settle.windows?.sweeps ?? null,
+            window_sweeps_planned: i.settle.windows?.sweepsPlanned ?? null,
+            // The frame engine's visits per settle frame (0: none, visits whenever a worker is free;
+            // null under the window engine, which has no rate) and what the pass made.
+            visit_rate: i.settle.windows ? null : (i.settle.visits?.rate ?? null),
             visits: i.settle.visits ? settleVisitsRecord(i.settle.visits, i.settle.fed) : null,
           }
         : { frames_fed: null, stopped_early_by_user: null, done: false }),
@@ -829,10 +847,14 @@ export interface RunRecordSources {
     lookback(): boolean;
     /** Look-back actually ran in the current run (the setting can be on while it is blocked). */
     lookbackRun?(): boolean;
-    csettle(): boolean;
-    csettleCeiling(): number;
-    csettleYield(): number;
-    csettleNeedFirst(): boolean;
+    /** The current run is repeatable (`RunCells.repeatable`). */
+    repeatableRun?(): boolean;
+    /** Where the current repeatable run lost its guarantee in the frame worker. */
+    repeatableLost?(): readonly { cause: 'flat-field'; frame: number }[];
+    bgSettleOn(): boolean;
+    bgSettleCeiling(): number;
+    bgSettleYield(): number;
+    bgSettleNeedFirst(): boolean;
     finalSettleLevel(): string;
     paceFps(): number;
     smoothPlayback(): boolean;
@@ -840,6 +862,13 @@ export interface RunRecordSources {
     flatField(): { reused: boolean; keySource: string | null };
   };
   slowStatus(): {
+    /** A repeatable run's barrier counters (`SlowStatus.repeatable`). */
+    repeatable?: {
+      lateLibraries: number;
+      lostAt: number | null;
+    };
+    /** Look-back and settle work dropped (`SlowStatus.drops`). */
+    drops?: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
     lookback?: {
       settle?: {
         fed: number;
@@ -849,10 +878,12 @@ export interface RunRecordSources {
         done: boolean;
         source?: 'factors' | 'file';
         workers?: number;
+        engine?: SettleEngine;
+        windows?: SettleWindows;
         visits?: SettleVisits;
       };
       settling?: boolean;
-      csettle?: { governor?: GovernorStatus };
+      csettle?: { governor?: GovernorStatus; error?: string };
     };
   } | null;
   stageRuns(): readonly StageRun[];
@@ -865,12 +896,18 @@ export interface RunRecordSources {
     live?: unknown;
     fpsSource?: string;
     files: { name: string; frames: number }[];
+    /** Rows in a plain folder's timeStamps.csv (null or absent: none). */
+    timestampCount?: number | null;
+    /** What opening a plain folder warned about (a multi-session recording keeps them per session). */
+    warnings?: string[];
     sessions?: {
       index: number;
       name: string;
       startFrame: number;
       frameCount: number;
       fps: number | null;
+      timestampRows?: number | null;
+      warnings?: string[];
     }[];
   } | null;
   label(): string;
@@ -884,20 +921,66 @@ export interface RunRecordSources {
   /** The settle pool's size S on this machine (`settlePoolSize`; started or not), and visit workers. */
   lookbackPoolSize(): number;
   visitWorkers(): number;
-  tunables?: Record<string, unknown>;
+  /** Read at each gather: it may depend on the run's params. */
+  tunables?(): Record<string, unknown>;
+  /** The current run's resolved params (null: none yet). */
+  params?(): RunParams | null;
+  /** What the current run asked for and the source of each value (null: none yet). */
+  request?(): {
+    requested: Record<string, unknown>;
+    sources: Record<string, string>;
+    overridden: Record<string, unknown>;
+    ignored?: string[];
+  } | null;
 }
 
-/** Settings that live in a panel rather than a store (`RunPanel`, the session setup). */
+/** The record's `params` block of a run's resolved params (empty: none). */
+function paramsOf(
+  run: RunParams | null,
+  request: {
+    requested: Record<string, unknown>;
+    sources: Record<string, string>;
+    overridden: Record<string, unknown>;
+    ignored?: string[];
+  } | null,
+): Pick<RunRecordInput, 'params'> {
+  return run
+    ? {
+        params: {
+          fingerprint: run.fingerprint,
+          context: run.context,
+          values: run.params,
+          ...(request
+            ? {
+                requested: request.requested,
+                sources: request.sources,
+                overridden: request.overridden,
+                ignored: request.ignored ?? [],
+              }
+            : {}),
+          cell_diameter: run.engine.cell_diameter,
+          psf_sigma: psfRecord(run.engine.psf_sigma, request?.sources),
+        },
+      }
+    : {};
+}
+
+/** Settings that live in a panel rather than a store (`RunPanel`, the plan step). */
 export interface RunRecordExtras {
   /** Joint or Separate (a recording of several sessions). */
   mode?: string;
   /** Separate: the 0-based session this record is for. */
   sessionIndex?: number;
-  /** "Extract after Discover". */
+  /** "Extract after Discover" (`stages.extract`); false: a Discover-only run, Extract skipped. */
   extractAfterDiscover?: boolean;
   /** Export only cells that pass QC (the Run tab's single export only; automatic runs export every session's QC-flagged cells). */
   passQcOnly?: boolean;
   slots?: Partial<Record<WorkSliderSlot, unknown>>;
+  /**
+   * Which QC the exports written with this record carry (`qc-view.ts` `QcBasis`; null: no QC),
+   * written as `qc_basis`; omitted when not known (no export yet, or files of mixed bases).
+   */
+  qcBasis?: QcBasis | null;
 }
 
 /**
@@ -951,21 +1034,35 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       residual_preview: p.residual(),
       lookback: p.lookback(),
       // The setting above is on by default; this says whether the run really had look-back
-      // (not for a live stream or ?pipeline=0; a Joint run has it).
+      // (not for a live stream; a Joint run has it).
       lookback_ran: p.lookbackRun ? p.lookbackRun() : p.lookback(),
-      // Background settle (v2): runs whenever the target is below Max, at most `settle_cap`
+      // Background settle: runs whenever the target is below Max, at most `settle_cap`
       // re-read frames per live frame; 'off' (the checkbox unticked, `csettle=0`) never.
-      background_settle: p.csettle() ? 'auto-below-max' : 'off',
+      background_settle: p.bgSettleOn() ? 'auto-below-max' : 'off',
       settle_cap:
         startCap !== undefined
           ? startCap > 0
             ? startCap
             : 'off'
-          : p.csettle()
-            ? p.csettleCeiling()
+          : p.bgSettleOn()
+            ? p.bgSettleCeiling()
             : 'off',
-      settle_yield_frames: p.csettleYield(),
-      need_first: p.csettleNeedFirst(),
+      settle_yield_frames: p.bgSettleYield(),
+      need_first: p.bgSettleNeedFirst(),
+      ...(p.repeatableRun ? { repeatable: p.repeatableRun() } : {}),
+      // Whether a run that started repeatable kept its guarantee to the end, and if not, why.
+      ...(p.repeatableRun?.()
+        ? {
+            repeatable_result: repeatableResult({
+              speedMode,
+              targetSpeed: src.trace.targetSpeedChanges().length
+                ? src.trace.targetSpeedChanges()
+                : [{ frame: 0, fps: startFps }],
+              slow: st?.repeatable ? { ...st.repeatable, drops: st.drops } : null,
+              frameWorker: p.repeatableLost?.() ?? [],
+            }),
+          }
+        : {}),
       // The pool actually started (a run that stayed at Max: started_S 0, started_at_frame null).
       lookback_pool: {
         planned_S: src.lookbackPoolSize(),
@@ -985,7 +1082,8 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
         : {}),
       ...(extras.passQcOnly !== undefined ? { export_pass_qc_only: extras.passQcOnly } : {}),
     },
-    ...(src.tunables ? { tunables: src.tunables } : {}),
+    ...(src.tunables ? { tunables: src.tunables() } : {}),
+    ...paramsOf(src.params?.() ?? null, src.request?.() ?? null),
     input: {
       label: src.label(),
       live: info?.live !== undefined,
@@ -1010,7 +1108,11 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
         frames: s.frameCount,
         fps: s.fps,
         files: (perSession[s.index] ?? []).map((f, position) => ({ position, ...f })),
+        timestamp_rows: s.timestampRows ?? null,
+        warnings: s.warnings ?? [],
       })),
+      timestamp_rows: info?.sessions ? null : (info?.timestampCount ?? null),
+      warnings: info?.sessions ? [] : (info?.warnings ?? []),
       mode: extras.mode ?? null,
       session_index: extras.sessionIndex ?? null,
       fps_source: info?.fpsSource ?? null,
@@ -1024,6 +1126,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       },
     },
     stages: src.stageRuns(),
+    extractSkipped: extras.extractAfterDiscover === false,
     settle: settle
       ? {
           fed: settle.fed,
@@ -1033,6 +1136,8 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
           done: settle.done,
           source: settle.source ?? null,
           ...(settle.workers !== undefined ? { workers: settle.workers } : {}),
+          ...(settle.engine !== undefined ? { engine: settle.engine } : {}),
+          ...(settle.windows ? { windows: settle.windows } : {}),
           ...(settle.visits ? { visits: settle.visits } : {}),
         }
       : null,
@@ -1040,7 +1145,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
     targetSpeed: src.trace.targetSpeedChanges(),
     capChanges: src.trace.capChanges(),
     work: {
-      cap: p.csettle() ? p.csettleCeiling() : 0,
+      cap: p.bgSettleOn() ? p.bgSettleCeiling() : 0,
       pool: 1 + (pool?.workers ?? 0),
       visit_workers: src.visitWorkers(),
     },
@@ -1060,6 +1165,8 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       pace_reanchors: n?.paceReanchors ?? null,
       max_fps_median: src.trace.maxFpsMedian(),
       fast_max_fps_median: src.trace.fastMaxFpsMedian(),
+      lookback_drops: st?.drops ?? [],
+      background_settle_stopped: st?.lookback?.csettle?.error ?? null,
     },
     achievedFps: achieved,
     machine: machineContext(),
@@ -1073,7 +1180,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       ...extras.slots,
     },
   });
-  return record;
+  return extras.qcBasis !== undefined ? { ...record, qc_basis: extras.qcBasis } : record;
 }
 
 // ---- Reproducing from a record ----
@@ -1088,15 +1195,17 @@ export interface AppliedSettings {
   discover?: boolean;
   lookback?: boolean;
   /** Background settle on (false: cap Off). */
-  csettle?: boolean;
-  csettleCeiling?: number;
-  csettleYield?: number;
-  csettleNeedFirst?: boolean;
+  bgSettleOn?: boolean;
+  bgSettleCeiling?: number;
+  bgSettleYield?: number;
+  bgSettleNeedFirst?: boolean;
+  /** Repeatable runs (`RunCells.repeatable`; recordings only). */
+  repeatable?: boolean;
   finalSettleLevel?: FinalSettleLevel;
   paceFps?: number;
   smoothPlayback?: boolean;
   /**
-   * The settle pool size S the run had planned (v2). It cannot be applied (it
+   * The settle pool size S the run had planned. It cannot be applied (it
    * is fixed at page load from the core count, or `?debug&lbpool=S`); the app
    * reports a mismatch.
    */
@@ -1110,9 +1219,8 @@ export interface AppliedSettings {
    */
   curve?: ReplayCurve;
   /**
-   * The record says Refine ran (`settings.refine_runs` above 0, or a `refine` stage run). That stage
-   * was removed: look-back and the Final settle replace it, so the replay has no Refine run and
-   * `lookback` is forced on.
+   * The record says Refine ran (`settings.refine_runs` above 0, or a `refine` stage run). The replay
+   * has no Refine run: look-back and the Final settle cover it, so `lookback` is forced on.
    */
   refineUsed?: boolean;
   /** The run changed its settle cap part-way (`work.cap_changes` has more than one distinct value); not replayed. */
@@ -1150,8 +1258,9 @@ export function curveFromChanges(
 
 export function settingsFromRecord(rec: unknown): AppliedSettings | null {
   if (!rec || typeof rec !== 'object') return null;
-  const r = rec as Record<string, unknown>;
-  if (r.format !== RUN_RECORD_FORMAT) return null;
+  let r = rec as Record<string, unknown>;
+  // A whole run file (`calab-run.json`, or an export's `meta_json.run`) carries the record inside.
+  if (r.format === 'calab-run') r = (r.record ?? {}) as Record<string, unknown>;
   const v = r.record_version;
   if (typeof v !== 'number' || v < 1 || v > RUN_RECORD_VERSION) return null;
   const s = r.settings;
@@ -1169,23 +1278,24 @@ export function settingsFromRecord(rec: unknown): AppliedSettings | null {
   bool('discovery', 'discover');
   bool('lookback', 'lookback');
   if (v === 1) {
-    // v1: `settle_during_discover` false was the cap Off; true is Background settle as now
-    // (the default), at the recorded ceiling. `settle_governor` has no meaning any more.
-    bool('settle_during_discover', 'csettle');
-    num('settle_ceiling_per_live_frame', 'csettleCeiling');
+    // Record version 1: `settle_during_discover` false is the cap Off; true is Background settle
+    // (the default), at the recorded ceiling. `settle_governor` is ignored.
+    bool('settle_during_discover', 'bgSettleOn');
+    num('settle_ceiling_per_live_frame', 'bgSettleCeiling');
   } else {
-    if (o.background_settle === 'off' || o.settle_cap === 'off') out.csettle = false;
-    else if (o.background_settle === 'auto-below-max') out.csettle = true;
+    if (o.background_settle === 'off' || o.settle_cap === 'off') out.bgSettleOn = false;
+    else if (o.background_settle === 'auto-below-max') out.bgSettleOn = true;
     if (finite(o.settle_cap) && o.settle_cap > 0) {
-      out.csettle ??= true;
-      out.csettleCeiling = o.settle_cap;
+      out.bgSettleOn ??= true;
+      out.bgSettleCeiling = o.settle_cap;
     }
-    bool('need_first', 'csettleNeedFirst');
+    bool('need_first', 'bgSettleNeedFirst');
+    bool('repeatable', 'repeatable');
     const pool = o.lookback_pool as Record<string, unknown> | null | undefined;
     if (pool && typeof pool === 'object' && finite(pool.planned_S))
       out.lookbackPoolPlanned = pool.planned_S;
   }
-  num('settle_yield_frames', 'csettleYield');
+  num('settle_yield_frames', 'bgSettleYield');
   // Only a known level is restored (a record from a newer build with another name is left alone).
   if (
     typeof o.final_settle_level === 'string' &&
@@ -1221,7 +1331,7 @@ export function settingsFromRecord(rec: unknown): AppliedSettings | null {
     stages.some((x) => (x as Record<string, unknown> | null)?.stage === 'refine')
   )
     out.refineUsed = true;
-  // Look-back with its Final settle is the modern equivalent of a Refine run: keep it on for such a record.
+  // Look-back with its Final settle covers what a Refine run did: keep it on for such a record.
   if (out.refineUsed) out.lookback = true;
   const work = r.work as { cap_changes?: unknown } | undefined;
   if (Array.isArray(work?.cap_changes)) {

@@ -19,7 +19,7 @@ use wasm_bindgen::prelude::*;
 
 use super::blend::{grid_of, BlendLayout, Tiling};
 use super::gpu::GpuTile;
-use super::project::{never_valid_under, FactorExtractor, WindowProjector};
+use super::project::{never_valid_under, FactorExtractor, SettleCrop, WindowProjector};
 use super::review::{
     candidates, candidates_to_wire, scan_band, scan_rows, KnownCell, ReviewConfig, SpotStats,
 };
@@ -27,8 +27,9 @@ use super::{
     chol_inv_upper, compress_tile, quantize, quantize_tiles, tile_config, CompressConfig,
     TileFactors, WindowFactors, WindowStats,
 };
+use crate::params::js::ResolvedParams;
 use crate::preprocess::Dims;
-use crate::trace::{FrameTraces, Library, SolverConfig, TraceState};
+use crate::trace::{FrameTraces, Library, TraceState};
 
 fn js_err(func: &str, e: impl std::fmt::Display) -> JsError {
     JsError::new(&format!("{func}: {e}"))
@@ -547,23 +548,19 @@ pub struct JsFactorExtractor {
     never: bool,
     /// The signed traces of the last solve (empty unless `setSigned(true)`).
     signed: Vec<f32>,
+    /// The background coefficients of the last solve, frame after frame.
+    background: Vec<f32>,
 }
 
 #[wasm_bindgen(js_class = FactorExtractor)]
 impl JsFactorExtractor {
-    /// `library`: `TraceLibrary.toBytes()`. `tol` (noise units) and
-    /// `max_sweeps`: 0 = defaults.
+    /// `library`: `TraceLibrary.toBytes()`. The solver's settings come
+    /// from `params` (`trace`).
     #[wasm_bindgen(constructor)]
-    pub fn new(library: &[u8], tol: f32, max_sweeps: u32) -> Result<JsFactorExtractor, JsError> {
+    pub fn new(library: &[u8], params: &ResolvedParams) -> Result<JsFactorExtractor, JsError> {
         console_error_panic_hook::set_once();
         let lib = Library::from_bytes(library).map_err(|e| js_err("FactorExtractor", e))?;
-        let mut cfg = SolverConfig::default();
-        if tol > 0.0 {
-            cfg.tol = tol;
-        }
-        if max_sweeps > 0 {
-            cfg.max_sweeps = max_sweeps;
-        }
+        let cfg = params.engine().solver;
         let ids = lib.ids().iter().map(|&v| v as u32).collect();
         let inner =
             FactorExtractor::new(Arc::new(lib), cfg).map_err(|e| js_err("FactorExtractor", e))?;
@@ -573,6 +570,7 @@ impl JsFactorExtractor {
             window: None,
             never: false,
             signed: Vec::new(),
+            background: Vec::new(),
         })
     }
 
@@ -594,6 +592,22 @@ impl JsFactorExtractor {
             .engine_mut()
             .restore(&TraceState::default())
             .map_err(|e| js_err("FactorExtractor.coldStart", e))
+    }
+
+    /// Solve with the library cropped to `keep` (`SettleCrop.keep`; 1 keeps a
+    /// pixel): the same cells in the same slots, no functional reading a
+    /// pixel left out (`Library::cropped`). Closes the open window. The
+    /// traces keep the uncropped library's id order.
+    pub fn crop(&mut self, keep: &[u8]) -> Result<(), JsError> {
+        self.window = None;
+        let lib = self
+            .inner
+            .library()
+            .cropped(keep)
+            .map_err(|e| js_err("FactorExtractor.crop", e))?;
+        self.inner
+            .set_library(Arc::new(lib))
+            .map_err(|e| js_err("FactorExtractor.crop", e))
     }
 
     /// Read a factor file and prepare its solve; returns the window's frames.
@@ -647,11 +661,14 @@ impl JsFactorExtractor {
         };
         let mut out = Vec::with_capacity(len);
         let signed = &mut self.signed;
+        let background = &mut self.background;
         signed.clear();
+        background.clear();
         self.inner
             .solve(wf, proj, t0 as usize, count as usize, |tr| {
                 out.extend_from_slice(&tr.traces);
                 signed.extend_from_slice(&tr.signed);
+                background.extend_from_slice(&tr.background);
             })
             .map_err(|e| js_err("FactorExtractor.solve", e))?;
         Ok(out)
@@ -673,6 +690,7 @@ impl JsFactorExtractor {
         };
         let mut out = Vec::with_capacity((count as usize).saturating_mul(self.ids.len()));
         self.signed.clear();
+        self.background.clear();
         let mut tr = FrameTraces::default();
         for frame in frames[..n].chunks(px) {
             self.inner
@@ -681,6 +699,7 @@ impl JsFactorExtractor {
                 .map_err(|e| js_err("FactorExtractor.solveFrames", e))?;
             out.extend_from_slice(&tr.traces);
             self.signed.extend_from_slice(&tr.signed);
+            self.background.extend_from_slice(&tr.background);
         }
         Ok(out)
     }
@@ -690,6 +709,60 @@ impl JsFactorExtractor {
     #[wasm_bindgen(js_name = lastSigned)]
     pub fn last_signed(&self) -> Vec<f32> {
         self.signed.clone()
+    }
+
+    /// The background coefficients of the last `solve` or `solveFrames`,
+    /// frame after frame: `count x` the library's background length (one
+    /// local level per cell under the ring model, in slot order), as
+    /// `TraceEngine.lastBackground` lays them out.
+    #[wasm_bindgen(js_name = lastBackground)]
+    pub fn last_background(&self) -> Vec<f32> {
+        self.background.clone()
+    }
+}
+
+/// The window settle's crop (`compress::project::SettleCrop`): the pixels
+/// without data in some window of the settle, which a library cropped to
+/// `keep` (`FactorExtractor.crop`) never reads, so every window added is
+/// solved by projection.
+#[wasm_bindgen(js_name = SettleCrop)]
+pub struct JsSettleCrop {
+    inner: SettleCrop,
+}
+
+#[wasm_bindgen(js_class = SettleCrop)]
+impl JsSettleCrop {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> JsSettleCrop {
+        JsSettleCrop {
+            inner: SettleCrop::new(),
+        }
+    }
+
+    /// Take one factor file's pixels without data into the crop.
+    pub fn add(&mut self, bytes: &[u8]) -> Result<(), JsError> {
+        let wf = WindowFactors::from_bytes(bytes)
+            .ok_or_else(|| js_err("SettleCrop.add", "truncated or corrupt factor file"))?;
+        self.inner
+            .add(&wf)
+            .map_err(|e| js_err("SettleCrop.add", format!("{e:?}")))
+    }
+
+    /// Pixels left out so far.
+    #[wasm_bindgen(js_name = leftOut)]
+    pub fn left_out(&self) -> u32 {
+        self.inner.left_out().iter().filter(|&&n| n).count() as u32
+    }
+
+    /// Per pixel, 1 to keep it, 0 to leave it out (empty before any `add`).
+    pub fn keep(&self) -> Vec<u8> {
+        self.inner.keep()
+    }
+}
+
+impl Default for JsSettleCrop {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -734,14 +807,19 @@ pub struct JsHistoryReview {
 
 #[wasm_bindgen(js_class = HistoryReview)]
 impl JsHistoryReview {
+    /// The review's distances follow the cell diameter of `params`.
     #[wasm_bindgen(constructor)]
-    pub fn new(width: u32, height: u32) -> Result<JsHistoryReview, JsError> {
+    pub fn new(
+        width: u32,
+        height: u32,
+        params: &ResolvedParams,
+    ) -> Result<JsHistoryReview, JsError> {
         console_error_panic_hook::set_once();
         let dims =
             Dims::new(width as usize, height as usize).map_err(|e| js_err("HistoryReview", e))?;
         Ok(JsHistoryReview {
             dims,
-            cfg: ReviewConfig::default(),
+            cfg: params.engine().review.clone(),
             windows: Vec::new(),
             run: None,
         })
@@ -888,7 +966,16 @@ mod tests {
     #[test]
     fn factor_bytes_counts_every_array_a_window_holds() {
         let w = window(Tiling::Plain);
-        let mut review = JsHistoryReview::new(8, 8).unwrap();
+        let params = ResolvedParams::new(
+            crate::params::CalaParams::default(),
+            crate::params::resolve::Context {
+                fps: Some(20.0),
+                frame: [8, 8],
+            },
+        )
+        .unwrap();
+        let mut review = JsHistoryReview::new(8, 8, &params).unwrap();
+        assert_eq!(review.cfg, ReviewConfig::default());
         review.add_window(&w.to_bytes()).unwrap();
         review.add_window(&w.to_bytes()).unwrap();
         let per_window: usize = w

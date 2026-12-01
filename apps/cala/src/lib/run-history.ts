@@ -10,15 +10,27 @@
  */
 import { createSignal } from 'solid-js';
 import { StreamHistory, type HistoryExport, type SeriesSpec } from '@calab/compute';
+import { OKABE_ITO } from '@calab/ui/palette';
 import { RunEvents, type RunEvent } from './run-events.ts';
-import { WORK_KINDS, workByKind, type WorkKind, type WorkRates } from './work-meter.ts';
+import {
+  KIND_COLOR,
+  WORK_KIND_LABELS,
+  WORK_KINDS,
+  workByKind,
+  type WorkKind,
+  type WorkRates,
+} from './work-meter.ts';
 
 /** Motion record flag bits (crates/cala/src/motion/corrector.rs) that count as a flagged frame. */
+/** Colour of the series Okabe-Ito draws in black: the text ink, so it stays visible in every theme. */
+const INK_SERIES = 'var(--ink-1)';
+
 const MOTION_FLAG_ANOMALOUS = 2;
 const MOTION_FLAG_HELD = 4;
 const MOTION_FLAG_BRIGHTNESS_OUTLIER = 16;
 const MOTION_FLAG_LOW_QUALITY = 32;
-const FLAGGED =
+/** Motion-correction flags that mark a frame as not to be trusted. */
+export const MOTION_FLAGGED =
   MOTION_FLAG_ANOMALOUS |
   MOTION_FLAG_HELD |
   MOTION_FLAG_BRIGHTNESS_OUTLIER |
@@ -37,17 +49,6 @@ export const HISTORY_GROUPS: { id: HistoryGroup; label: string }[] = [
 
 type Spec = Omit<SeriesSpec, 'group'>;
 
-/** Okabe-Ito (as `OKABE_ITO` in @calab/ui/chart; repeated so this store stays free of UI imports). */
-const C = {
-  black: '#000000',
-  orange: '#e69f00',
-  skyBlue: '#56b4e9',
-  bluishGreen: '#009e73',
-  blue: '#0072b2',
-  vermillion: '#d55e00',
-  reddishPurple: '#cc79a7',
-} as const;
-
 /**
  * The series of each group, at most six, each with its own Okabe-Ito hue.
  * Initial ranges are DESIGN §3.5; they never come from the data.
@@ -56,15 +57,15 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
   convergence: [
     {
       key: 'cells',
-      label: 'Cells in the library',
-      short: 'Cells',
+      label: 'Cells at frame',
+      short: 'Cells at frame',
       unit: 'cells',
       kind: 'value',
       range: [0, 200],
       rangeRule: 'ladder125',
-      color: C.blue,
+      color: OKABE_ITO.blue,
       digits: 0,
-      hint: 'Cells in the library the fast loop solves.',
+      hint: "Cells in the fast loop's library at each QC snapshot (once per second of recording). The Final settle takes none, so after Discover the run rail's Cells is the current count.",
     },
     {
       key: 'new_per_min',
@@ -74,7 +75,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'value',
       range: [0, 50],
       rangeRule: 'ladder125',
-      color: C.bluishGreen,
+      color: OKABE_ITO.bluishGreen,
       digits: 1,
       hint: 'Cells added where nothing was just removed, per minute of stream (last minute). It slows but need not reach zero.',
     },
@@ -86,7 +87,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'value',
       range: [0, 10],
       rangeRule: 'ladder125',
-      color: C.orange,
+      color: OKABE_ITO.orange,
       digits: 1,
       hint: 'Spurious edits per minute of stream: re-adds + adds removed again within 2 min + established cells merged or deleted (each also exported). Should die out; it feeds the status.',
     },
@@ -98,7 +99,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'value',
       range: [0, 1],
       rangeRule: 'fixed',
-      color: C.reddishPurple,
+      color: OKABE_ITO.reddishPurple,
       digits: 2,
       hint: 'Share of cells older than 2 min whose footprint (cosine >= 0.95) and trace noise (within 10%) match 1-2 min ago. Should rise to a plateau; it feeds the status.',
     },
@@ -110,7 +111,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'value',
       range: [0, 1],
       rangeRule: 'fixed',
-      color: C.skyBlue,
+      color: OKABE_ITO.skyBlue,
       digits: 2,
       hint: 'Share of the signal variance above noise that the model explains.',
     },
@@ -122,7 +123,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'value',
       range: [0, 5],
       rangeRule: 'ladder125',
-      color: C.vermillion,
+      color: OKABE_ITO.vermillion,
       digits: 2,
       hint: 'Residual variance above noise, averaged over the field of view. Falls as the model explains more.',
     },
@@ -138,7 +139,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'value',
       range: [0, 5],
       rangeRule: 'ladder125',
-      color: C.blue,
+      color: OKABE_ITO.blue,
       digits: 2,
       hint: 'Per-pixel noise σ (MAD of frame-to-frame differences, the SNR convention), median over the FOV.',
     },
@@ -151,7 +152,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       // The floor is estimated after flattening, so it sits near zero and can go below it.
       range: [-50, 50],
       rangeRule: 'ladder125',
-      color: C.orange,
+      color: OKABE_ITO.orange,
       digits: 1,
       hint: 'Background floor removed by preprocessing (after flattening), median over the FOV.',
     },
@@ -163,7 +164,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'value',
       range: [-5, 5],
       rangeRule: 'ladder125',
-      color: C.bluishGreen,
+      color: OKABE_ITO.bluishGreen,
       digits: 2,
       hint: 'Global LED gain removed per frame, relative to the last ~second.',
     },
@@ -175,7 +176,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'value',
       range: [-2, 2],
       rangeRule: 'ladder125',
-      color: C.reddishPurple,
+      color: OKABE_ITO.reddishPurple,
       digits: 2,
       hint: 'Global sensor offset removed per frame, relative to the last ~second.',
     },
@@ -187,7 +188,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'stem',
       range: [0, 2],
       rangeRule: 'ladder125',
-      color: C.black,
+      color: INK_SERIES,
       digits: 2,
       hint: 'How much the sensor flat field moved at each new map: the median change in units of its own uncertainty.',
     },
@@ -201,7 +202,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'value',
       range: [-10, 10],
       rangeRule: 'ladder125',
-      color: C.blue,
+      color: OKABE_ITO.blue,
       digits: 2,
       hint: 'Registering shift per frame, rows.',
     },
@@ -213,7 +214,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'value',
       range: [-10, 10],
       rangeRule: 'ladder125',
-      color: C.vermillion,
+      color: OKABE_ITO.vermillion,
       digits: 2,
       hint: 'Registering shift per frame, columns.',
     },
@@ -225,7 +226,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'value',
       range: [0, 100],
       rangeRule: 'fixed',
-      color: C.orange,
+      color: OKABE_ITO.orange,
       digits: 1,
       hint: 'Share of frames flagged by motion correction (low quality, anomalous, held or brightness outlier).',
     },
@@ -237,7 +238,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'value',
       range: [0, 1],
       rangeRule: 'ladder125',
-      color: C.bluishGreen,
+      color: OKABE_ITO.bluishGreen,
       digits: 2,
       hint: 'Correlation peak quality of the registration per frame.',
     },
@@ -251,7 +252,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'value',
       range: [0, 120],
       rangeRule: 'ladder125',
-      color: C.blue,
+      color: OKABE_ITO.blue,
       digits: 1,
       hint: 'Frames processed per second of wall time (3 s window).',
     },
@@ -263,7 +264,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'value',
       range: [0, 60],
       rangeRule: 'ladder125',
-      color: C.orange,
+      color: OKABE_ITO.orange,
       digits: 1,
       hint: 'Seconds of stream the slow loop (discovery) is behind the fast loop.',
     },
@@ -275,7 +276,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'rate',
       range: [0, 50],
       rangeRule: 'ladder125',
-      color: C.vermillion,
+      color: OKABE_ITO.vermillion,
       digits: 0,
       hint: 'Live frames dropped or missed at the source, per minute.',
     },
@@ -287,7 +288,7 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
       kind: 'value',
       range: [0, 10],
       rangeRule: 'ladder125',
-      color: C.skyBlue,
+      color: OKABE_ITO.skyBlue,
       digits: 2,
       hint: 'How far processing is behind the live stream, seconds.',
     },
@@ -298,15 +299,15 @@ const SERIES: Record<HistoryGroup, Spec[]> = {
 const WORK_SERIES: SeriesSpec[] = [
   ...(
     [
-      ['work_live', 'Slow worker: live batches', C.blue],
-      ['work_visit', 'Slow worker: visit hand-out and apply', C.bluishGreen],
-      ['work_need', 'Slow worker: need-driven look-back answers', C.orange],
-      ['work_settle', 'Slow worker: settle answers and end settle', C.reddishPurple],
-      ['work_publish', 'Slow worker: publishing', C.skyBlue],
-      ['work_other', 'Slow worker: housekeeping, set-up and replay', C.vermillion],
-      ['work_idle', 'Slow worker: idle', C.black],
-      ['work_visit_busy', 'Visit workers: mean busy share', C.bluishGreen],
-      ['work_lookback_busy', 'Look-back worker: busy share', C.orange],
+      ['work_live', 'Slow worker: live batches', OKABE_ITO.blue],
+      ['work_visit', 'Slow worker: visit hand-out and apply', OKABE_ITO.bluishGreen],
+      ['work_need', 'Slow worker: need-driven look-back answers', OKABE_ITO.orange],
+      ['work_settle', 'Slow worker: settle answers and Final settle', OKABE_ITO.reddishPurple],
+      ['work_publish', 'Slow worker: publishing', OKABE_ITO.skyBlue],
+      ['work_other', 'Slow worker: housekeeping, set-up and replay', OKABE_ITO.vermillion],
+      ['work_idle', 'Slow worker: idle', INK_SERIES],
+      ['work_visit_busy', 'Visit workers: mean busy share', OKABE_ITO.bluishGreen],
+      ['work_lookback_busy', 'Look-back worker: busy share', OKABE_ITO.orange],
     ] as const
   ).map(([key, label, color]): SeriesSpec => ({
     key,
@@ -327,19 +328,17 @@ const WORK_SERIES: SeriesSpec[] = [
     kind: 'value',
     range: [0, 120],
     rangeRule: 'ladder125',
-    color: C.blue,
+    color: OKABE_ITO.blue,
     digits: 0,
   },
 ];
 
-/** The work-by-kind series (`workByKind` totals, worker-seconds per second), in the display's colours. */
-const KIND_SERIES: [WorkKind, string, string][] = [
-  ['live', 'Read frames', '#0072b2'],
-  ['discovery', 'Find cells', '#009e73'],
-  ['lookback', 'Look-back', '#e69f00'],
-  ['bgSettle', 'Background settle', '#e3b1cb'],
-  ['finalSettle', 'Final settle', '#a8497d'],
-];
+/** The work-by-kind series (`workByKind` totals, worker-seconds per second), in the display's names and colours. */
+const KIND_SERIES: [WorkKind, string, string][] = WORK_KINDS.map((k) => [
+  k,
+  WORK_KIND_LABELS[k],
+  KIND_COLOR[k],
+]);
 
 /** The history key of a kind's series. */
 export const kindSeriesKey = (k: WorkKind): string =>
@@ -360,6 +359,8 @@ function displaySeries(workers: number): SeriesSpec[] {
       range: [0, Math.max(1, workers)],
       rangeRule: 'fixed',
       color,
+      // Background settle shares the Final settle hue; the dash tells the lines apart.
+      ...(kind === 'bgSettle' ? { dash: [4, 3] } : {}),
       digits: 2,
       hint: 'Worker-seconds of work per second of wall time.',
     })),
@@ -371,7 +372,7 @@ function displaySeries(workers: number): SeriesSpec[] {
       kind: 'value',
       range: [10, 500],
       rangeRule: 'fixed',
-      color: C.blue,
+      color: OKABE_ITO.blue,
       dash: [4, 3],
       digits: 0,
       hint: 'The speed the run is paced to; 0 is Max (no pacing).',
@@ -385,7 +386,7 @@ function displaySeries(workers: number): SeriesSpec[] {
       range: [0, 50],
       // Fixed: the opening burst of a run clips instead of stepping the range and flagging History.
       rangeRule: 'fixed',
-      color: C.bluishGreen,
+      color: OKABE_ITO.bluishGreen,
       digits: 1,
       hint: 'Cells added by the slow loop per 1,000 frames of stream (last 2,000 frames).',
     },
@@ -402,7 +403,7 @@ const EXTRA: SeriesSpec[] = [
     kind: 'value',
     range: [0, 200],
     rangeRule: 'ladder125',
-    color: C.bluishGreen,
+    color: OKABE_ITO.bluishGreen,
     digits: 0,
   },
   ...(['reAdds', 'churned', 'establishedRemovals'] as const).map((k): SeriesSpec => ({
@@ -413,7 +414,7 @@ const EXTRA: SeriesSpec[] = [
     kind: 'value',
     range: [0, 10],
     rangeRule: 'ladder125',
-    color: C.orange,
+    color: OKABE_ITO.orange,
     digits: 1,
   })),
   {
@@ -424,7 +425,7 @@ const EXTRA: SeriesSpec[] = [
     kind: 'value',
     range: [0, 1],
     rangeRule: 'fixed',
-    color: C.reddishPurple,
+    color: OKABE_ITO.reddishPurple,
     digits: 2,
   },
   {
@@ -435,7 +436,7 @@ const EXTRA: SeriesSpec[] = [
     kind: 'value',
     range: [0, 20],
     rangeRule: 'ladder125',
-    color: C.blue,
+    color: OKABE_ITO.blue,
     digits: 1,
   },
   {
@@ -446,7 +447,7 @@ const EXTRA: SeriesSpec[] = [
     kind: 'value',
     range: [0, 1],
     rangeRule: 'fixed',
-    color: C.blue,
+    color: OKABE_ITO.blue,
     digits: 2,
   },
   {
@@ -457,7 +458,7 @@ const EXTRA: SeriesSpec[] = [
     kind: 'value',
     range: [0, 50],
     rangeRule: 'ladder125',
-    color: C.blue,
+    color: OKABE_ITO.blue,
     digits: 1,
   },
   // Who is doing what (`lib/work-meter.ts`): the slow worker's shares of wall time by duty, the
@@ -471,7 +472,7 @@ const EXTRA: SeriesSpec[] = [
     kind: 'value',
     range: [0, 1],
     rangeRule: 'double',
-    color: C.black,
+    color: INK_SERIES,
     digits: 0,
   },
 ];
@@ -541,13 +542,18 @@ function freshStore(workers: number): StreamHistory {
 export function createRunHistory(clock: () => number = () => Date.now()) {
   let history = freshStore(1);
   let events = new RunEvents();
-  let fps = 20;
+  /** The run's frame rate, Hz (NaN until `reset` or `load` gives one). */
+  let fps = Number.NaN;
+  /** The recording's frame count `reset` was given (undefined: live, or not known). */
+  let frameCount: number | undefined;
   let live = false;
   let wall0 = clock();
   let processedS = 0;
   let lastDropped = 0;
   let gapPending = 0;
   let lastGapT = -Infinity;
+  /** Stream s where the first work reading's interval opened (null: no reading yet, or a saved run). */
+  let workStart: number | null = null;
   const [tick, setTick] = createSignal(0);
   const [runEnd, setRunEnd] = createSignal<number | null>(null);
   /** Bumped when a group gains something to look at (a range step or a warning). */
@@ -561,13 +567,14 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
 
   /** A new pass-1 run: empty store and log at this frame rate. */
   function reset(o: { fps: number; live: boolean; frameCount?: number; workers: number }): void {
-    fps = o.fps > 0 ? o.fps : 20;
+    fps = o.fps > 0 ? o.fps : Number.NaN;
     live = o.live;
     wall0 = clock();
     processedS = 0;
     lastDropped = 0;
     gapPending = 0;
     lastGapT = -Infinity;
+    workStart = null;
     history = freshStore(o.workers);
     events = new RunEvents();
     history.onRangeStep = (key, e) => {
@@ -588,8 +595,8 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
       if (spec) flag(spec.group);
     };
     setAttention(new Set<string>());
-    const n = o.frameCount;
-    setRunEnd(n !== undefined && Number.isFinite(n) && n > 0 ? n / fps : null);
+    frameCount = o.frameCount;
+    setRunEnd(lengthS());
     events.push({
       frame: 0,
       t: 0,
@@ -601,17 +608,37 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
     bump();
   }
 
+  /** The recording's length in stream seconds at the current rate (null: not known). */
+  function lengthS(): number | null {
+    const n = frameCount;
+    return n !== undefined && Number.isFinite(n) && n > 0 && fps > 0 ? n / fps : null;
+  }
+
+  /**
+   * The run's frame rate in force, Hz, once its params resolve (`time.fps_override` when set,
+   * which `reset` at open cannot know): stream times from here on, and the recording's length,
+   * use it. A non-positive rate is ignored.
+   */
+  function setFps(f: number): void {
+    if (!(f > 0) || f === fps) return;
+    fps = f;
+    if (frameCount !== undefined) setRunEnd(lengthS());
+    bump();
+  }
+
   /**
    * Show a saved run (read-only viewer): its history bins and event log as
    * exported (`StreamHistory.toExport`, `RunEvents.toJSON`), or an empty
    * history when the export has none.
    */
   function load(o: { bins: HistoryExport | null; events: readonly RunEvent[]; fps: number }): void {
-    fps = o.fps > 0 ? o.fps : 20;
+    fps = o.fps > 0 ? o.fps : Number.NaN;
+    frameCount = undefined;
     live = false;
     lastDropped = 0;
     gapPending = 0;
     lastGapT = -Infinity;
+    workStart = null;
     history = o.bins ? StreamHistory.fromExport(o.bins, allSeries(1)) : freshStore(1);
     // (A saved run keeps the ranges it was exported with; the 1 only fills series an old export lacks.)
     events = new RunEvents();
@@ -634,7 +661,7 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
   function batch(b: HistoryBatch, rate: number, fastMs: number, lagFrames: number | null): void {
     const f = b.flags;
     const flagged = new Float32Array(b.count);
-    for (let i = 0; i < b.count; i++) flagged[i] = f[i] & FLAGGED ? 100 : 0;
+    for (let i = 0; i < b.count; i++) flagged[i] = f[i] & MOTION_FLAGGED ? 100 : 0;
     history.pushFrames('shift_dy', b.start, b.dy, fps);
     history.pushFrames('shift_dx', b.start, b.dx, fps);
     history.pushFrames('motion_quality', b.start, b.quality, fps);
@@ -706,12 +733,19 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
 
   /**
    * The work shares of the last second or so (`WorkRates`) and the fast loop's top-speed estimate.
-   * Pushed at the stream time Discover has reached, so the caller stops after its last frame (the
-   * final settle's accounting lives in the `?debug` readout and the `-work.json` log only: stream
-   * time stands still then and every sample would land in one bin).
+   * Pushed at the stream time Discover has reached; `kindsOnly` writes only the work by kind
+   * (the reading that closes Discover's last interval, after the speed target was let go). The
+   * caller stops after the first reading
+   * that follows Discover's last frame (the Final settle's accounting lives in the `?debug`
+   * readout and the `-work.json` log only: stream time stands still then and every sample would
+   * land in one bin).
    */
-  function work(r: WorkRates, maxFps: number): void {
+  function work(r: WorkRates, maxFps: number, kindsOnly = false): void {
     const t = processedS;
+    if (kindsOnly) {
+      pushKinds(r, t);
+      return;
+    }
     const s = r.slow;
     history.push('work_live', t, s.live);
     history.push('work_visit', t, s.visit);
@@ -729,10 +763,20 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
       r.lookback.busy / Math.max(1, r.lookback.capacity ?? r.lookback.workers.length),
     );
     if (maxFps > 0) history.push('fast_max_fps', t, maxFps);
+    pushKinds(r, t);
+  }
+
+  /** The work-by-kind series of one reading at `t`. */
+  function pushKinds(r: WorkRates, t: number): void {
     const { totals: byKind, count } = workByKind(r);
     // The pool can grow mid-run: widen the (fixed) range before a value needs it.
     for (const k of WORK_KINDS) history.widenFixedRange(kindSeriesKey(k), count);
     for (const k of WORK_KINDS) history.push(kindSeriesKey(k), t, byKind[k]);
+  }
+
+  /** The work readings' first interval opens now (once per run; later calls are ignored). */
+  function workOpen(): void {
+    workStart ??= processedS;
   }
 
   /** The speed target now, fps (0 = Max), at the stream time Discover has reached. */
@@ -778,11 +822,15 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
 
   return {
     reset,
+    setFps,
     load,
     batch,
     liveCounters,
     convergence,
     work,
+    workOpen,
+    /** Stream s where the first work reading's interval opened (null: none yet). */
+    workStart: () => workStart,
     target,
     births,
     speedSetting,

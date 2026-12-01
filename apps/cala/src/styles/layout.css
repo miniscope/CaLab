@@ -1,15 +1,19 @@
 /* ========================
    Layout C: the field of view sized by the window height on the left; on the
-   right the run strip over one row of tabs (Run, Cell, QC, History, details),
-   one panel at a time with the column's height. One screen, no page scroll;
-   narrow or portrait windows stack and scroll.
+   right the run rail over one row of tabs (Run, Cell, QC, History, details),
+   one panel at a time with the column's height. One screen, no page scroll.
+   Narrow or portrait windows stack rail, image and tabs, in that order, and
+   scroll: the run state stays at the top.
    ======================== */
 .cala-main {
   position: relative;
   display: grid;
   grid-template-columns: var(--cala-fov-w, 60%) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  gap: var(--space-sm);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    'fov rail'
+    'fov side';
+  gap: var(--space-xs) var(--space-sm);
   height: 100%;
   padding: var(--space-sm) var(--space-md) var(--space-md);
   overflow: hidden;
@@ -34,20 +38,33 @@
 }
 
 .cala-main__fov {
+  grid-area: fov;
   display: flex;
   flex-direction: column;
 }
 
+.cala-main__rail {
+  grid-area: rail;
+  min-width: 0;
+  container: rail / inline-size;
+}
+
 .cala-main__side {
+  grid-area: side;
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
   overflow: hidden;
+  container: side-tabs / inline-size;
 }
 
 .cala-main--narrow {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto;
+  grid-template-rows: auto auto auto;
+  grid-template-areas:
+    'rail'
+    'fov'
+    'side';
   overflow-y: auto;
 }
 
@@ -55,6 +72,12 @@
 .cala-main--narrow .cala-main__side {
   min-height: auto;
   overflow: visible;
+}
+
+/* Stacked: the view picker wraps rather than run past a phone-wide panel. */
+.cala-main--narrow .cala-fov__toolbar .segmented {
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 /* Stacked: the image keeps the window's height in view. */
@@ -95,6 +118,7 @@
 }
 
 .cala-fov__stage {
+  container: fov-stage / inline-size;
   position: relative;
   width: min(100cqw, calc(100cqh * var(--cala-aspect, 1)));
   background: #000;
@@ -138,7 +162,11 @@
 
 .cala-fov__empty {
   position: absolute;
-  inset: 40% 10% auto;
+  inset: 34% 10% auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
   margin: 0;
   text-align: center;
   color: #ddd;
@@ -146,12 +174,16 @@
   pointer-events: none;
 }
 
+.cala-fov__empty p {
+  margin: 0;
+}
+
 /* Overlay card, zoom bar, HUD and minimap float on the image. */
 .cala-fov__card,
 .cala-fov__zoom,
 .cala-fov__hud {
   position: absolute;
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--surface-float);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   font-size: 0.75rem;
@@ -160,24 +192,75 @@
 .cala-fov__card {
   top: var(--space-sm);
   left: var(--space-sm);
-  max-width: min(330px, calc(100% - 2 * var(--space-sm)));
-  padding: var(--space-xs) var(--space-sm);
+  max-width: min(300px, calc(100% - 2 * var(--space-sm)));
+  padding: 2px;
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
   cursor: default;
 }
 
-.cala-fov__card-head {
-  display: flex;
+/* The legend chip: the colour-by mode's marks and name; it opens and closes the card. */
+.cala-fov__chip {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-xs);
+  align-self: flex-start;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: 1px var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-1);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.cala-fov__chip:hover {
+  background: var(--inset);
+}
+
+.cala-fov__chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.cala-fov__chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cala-fov__chip-caret {
+  color: var(--ink-2);
+}
+
+.cala-fov__chip-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.cala-fov__chip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+
+.cala-fov__chip-ramp {
+  width: 24px;
+  height: 8px;
+  border-radius: 1px;
 }
 
 .cala-fov__card-body {
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
+  padding: 0 var(--space-xs) var(--space-xs);
 }
 
 .cala-fov__card-body[hidden] {
@@ -263,6 +346,46 @@
   pointer-events: none;
 }
 
+/* The scale bar floats over the image (an overlay only), above the zoom bar, on a backdrop that
+   reads over bright and dark video. */
+.cala-fov__scale {
+  position: absolute;
+  right: var(--space-sm);
+  bottom: calc(2 * var(--space-sm) + 26px);
+  max-width: calc(100% - 2 * var(--space-sm));
+  padding: 3px 8px 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  background: var(--surface-float);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-elevated);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-primary);
+  pointer-events: none;
+}
+
+.cala-fov__scale-bar {
+  height: 3px;
+  background: var(--text-primary);
+  border-radius: 1px;
+}
+
+/* An image too narrow for the readout and the zoom bar side by side: the readout sits above the bar. */
+@container fov-stage (max-width: 460px) {
+  .cala-fov__hud {
+    bottom: calc(2 * var(--space-sm) + 26px);
+  }
+
+  /* The scale bar then sits a row higher, clear of the readout. */
+  .cala-fov__scale {
+    bottom: calc(3 * var(--space-sm) + 52px);
+  }
+}
+
 .cala-fov__minimap {
   position: absolute;
   top: var(--space-sm);
@@ -304,7 +427,7 @@
   flex-basis: 100%;
 }
 
-/* ---- Right-hand column: collapsible panels ---- */
+/* ---- Right-hand column: panels ---- */
 .cala-side-panel {
   flex: none;
   display: flex;
@@ -318,61 +441,6 @@
   flex-wrap: wrap;
   gap: var(--space-xs) var(--space-sm);
   min-height: 26px;
-}
-
-.cala-side-panel__toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-xs);
-  padding: 0;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  color: var(--text-secondary);
-}
-
-.cala-side-panel__toggle:hover .panel-label {
-  color: var(--accent);
-}
-
-/* The chevron sits in a small bordered button so the panels read as
-   collapsible: it points down when open and right when collapsed. */
-.cala-side-panel__chev {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  transition:
-    background var(--transition-fast),
-    border-color var(--transition-fast),
-    color var(--transition-fast);
-}
-
-.cala-side-panel__chev-icon {
-  transition: transform var(--transition-fast);
-}
-
-.cala-side-panel--closed .cala-side-panel__chev-icon {
-  transform: rotate(-90deg);
-}
-
-.cala-side-panel__toggle:hover .cala-side-panel__chev,
-.cala-side-panel__toggle:focus-visible .cala-side-panel__chev {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-}
-
-/* A collapsed panel says so, and its whole header is the target. */
-.cala-side-panel--closed .cala-side-panel__title::after {
-  content: ' · collapsed';
-  font-weight: var(--font-weight-normal, 400);
-  color: var(--text-tertiary);
 }
 
 .cala-side-panel__title {
@@ -402,11 +470,7 @@
   margin-top: var(--space-xs);
 }
 
-.cala-side-panel__body[hidden] {
-  display: none;
-}
-
-/* ---- Run strip: the run on one line, always in view ---- */
+/* ---- Result strip: a saved result on one line, in the rail's place (ResultView) ---- */
 .cala-strip {
   flex: none;
   display: flex;
@@ -428,21 +492,13 @@
 }
 
 .cala-strip[data-state='error'] .cala-strip__stage {
-  color: var(--error);
+  color: var(--status-critical);
 }
 
 .cala-strip__bar.progress-bar {
   flex: 1 1 4rem;
   min-width: 3rem;
   margin: 0;
-}
-
-.cala-strip__pct {
-  flex: none;
-  min-width: 2.6em;
-  text-align: right;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
 }
 
 .cala-strip__detail {
@@ -459,244 +515,9 @@
   flex: 1 1 auto;
 }
 
-.cala-strip__session {
-  flex: none;
-  padding: 1px 6px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-size: 0.72rem;
-  white-space: nowrap;
-}
-
 .cala-strip .btn-small {
   flex: none;
   padding-block: 1px;
-}
-
-/* ---- The three steps (Discover -> Final settle -> Extract): fixed size, each fills ---- */
-.cala-steps {
-  flex: 1 1 auto;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.cala-steps__arrow {
-  flex: none;
-  color: var(--text-tertiary);
-  font-size: 0.8rem;
-}
-
-.cala-steps__box {
-  --step-ink: var(--accent, #5b4bb7);
-  position: relative;
-  flex: 1 1 0;
-  min-width: 0;
-  height: 30px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm, 4px);
-  overflow: hidden;
-  background: var(--bg-primary, #fff);
-}
-
-.cala-steps__fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  background: color-mix(in srgb, var(--step-ink) 22%, transparent);
-  transition: width 0.4s linear;
-}
-
-.cala-steps__text {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  height: 100%;
-  padding: 0 8px;
-  white-space: nowrap;
-  font-size: 0.78rem;
-}
-
-.cala-steps__name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: var(--font-weight-semibold, 600);
-}
-
-.cala-steps__num {
-  flex: none;
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  color: var(--text-secondary);
-}
-
-/* Running: the step's colour, a strong edge and moving stripes, so work is visibly happening. */
-.cala-steps__box--running {
-  border-color: var(--step-ink);
-  box-shadow: 0 0 0 1px var(--step-ink);
-}
-
-.cala-steps__box--running .cala-steps__fill {
-  background-color: color-mix(in srgb, var(--step-ink) 30%, transparent);
-  background-image: repeating-linear-gradient(
-    -45deg,
-    transparent 0 8px,
-    color-mix(in srgb, var(--step-ink) 22%, transparent) 8px 16px
-  );
-  background-size: 22.6px 22.6px;
-  animation: cala-steps-stripe 1s linear infinite;
-}
-
-@keyframes cala-steps-stripe {
-  to {
-    background-position: 22.6px 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cala-steps__box--running .cala-steps__fill {
-    animation: none;
-  }
-}
-
-.cala-steps__box--paused {
-  border-color: var(--step-ink);
-  border-style: dashed;
-}
-
-.cala-steps__box--done {
-  --step-ink: var(--success, #2e7d32);
-}
-
-.cala-steps__box--done .cala-steps__name {
-  color: var(--success, #2e7d32);
-}
-
-.cala-steps__box--off {
-  opacity: 0.45;
-  border-style: dashed;
-}
-
-.cala-steps__box--error {
-  --step-ink: var(--error, #c62828);
-  border-color: var(--error, #c62828);
-}
-
-/* ---- The step panels in the Run tab: one structure for all three ---- */
-.cala-step {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm, 4px);
-}
-
-.cala-step--running {
-  border-color: var(--accent, #5b4bb7);
-}
-
-.cala-step--off {
-  opacity: 0.55;
-}
-
-.cala-step__head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-sm);
-}
-
-.cala-step__state {
-  font-size: 0.75rem;
-  color: var(--text-secondary);
-}
-
-.cala-step__nums {
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-}
-
-.cala-step__bar {
-  height: 6px;
-  border-radius: 3px;
-  overflow: hidden;
-  background: var(--k-spare, #ececec);
-}
-
-.cala-step__bar > i {
-  display: block;
-  height: 100%;
-  background: var(--accent, #5b4bb7);
-  transition: width 0.4s linear;
-}
-
-.cala-step--done .cala-step__bar > i {
-  background: var(--success, #2e7d32);
-}
-
-.cala-step__note {
-  margin: 0;
-  font-size: 0.75rem;
-  color: var(--text-tertiary);
-}
-
-.cala-step__body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.cala-step__chart {
-  width: 100%;
-  height: 36px;
-  background: var(--bg-secondary, #f7f7f7);
-  border-radius: 3px;
-}
-
-.cala-step__line {
-  fill: none;
-  stroke: var(--accent, #5b4bb7);
-  stroke-width: 1.5;
-}
-
-.cala-step__grid {
-  stroke: var(--border-default);
-  stroke-dasharray: 2 3;
-  vector-effect: non-scaling-stroke;
-}
-
-/* Fixed-height rows in the step panels, so nothing jumps as lines and buttons come and go. */
-.cala-step__note,
-.cala-step__facts {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Chart, facts and one control row: the room is kept before the first status arrives. */
-.cala-step__body {
-  min-height: 86px;
-}
-
-.cala-step__body .cala-run__footer {
-  min-height: 26px;
-  flex-wrap: nowrap;
-}
-
-.cala-step__facts {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 2px var(--space-md);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  color: var(--text-secondary);
 }
 
 /* ---- The column's tabs: one row, one panel with the remaining height ---- */
@@ -714,7 +535,8 @@
 .cala-side-tabs__bar.tab-strip {
   flex: none;
   padding: 0 7px;
-  border-bottom-color: var(--border-subtle);
+  border-bottom-color: var(--border-default);
+  background: var(--bg-secondary);
   scrollbar-width: thin;
 }
 
@@ -723,17 +545,24 @@
   font-size: 0.8rem;
 }
 
+/* A narrow column keeps all seven tabs in the row: tighter tabs instead of a sideways scroll. */
+@container side-tabs (max-width: 480px) {
+  .cala-side-tabs__bar .tab-strip__tab {
+    padding-inline: 5px;
+  }
+}
+
 .cala-side-tabs__bar .tab-strip__tab:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
 .cala-side-tabs__panel {
+  --scroll-cover: var(--panel-bg-data);
   flex: 1 1 0;
   flex-direction: column;
   gap: var(--space-sm);
   min-height: 0;
-  overflow-y: auto;
   padding: var(--space-sm) var(--space-md) var(--space-md);
 }
 
@@ -810,7 +639,9 @@
   overflow: visible;
 }
 
+/* Stacked, the panel takes its content's height (a zero flex basis would collapse it). */
 .cala-main--narrow .cala-side-tabs__panel {
+  flex: none;
   overflow: visible;
 }
 
@@ -826,39 +657,13 @@
   flex: none;
 }
 
-.cala-tab-note {
-  margin: var(--space-xs) 0 0;
-}
-
-.cala-timing p {
-  margin: 0 0 var(--space-sm);
-}
-
-.cala-block {
-  display: block;
-}
-
 .cala-wrap {
   white-space: normal;
 }
 
 .cala-status {
   font-size: 0.85rem;
-  font-weight: var(--font-weight-medium, 500);
-}
-
-/* ---- Run panel ---- */
-.cala-run__conv {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-  min-width: 0;
-}
-
-.cala-run .cala-conv-chip {
-  flex: none;
-  font-size: 0.75rem;
-  white-space: nowrap;
+  font-weight: var(--font-weight-medium);
 }
 
 .cala-run__status,
@@ -870,7 +675,7 @@
 }
 
 .cala-run__status .cala-readout,
-.cala-run__footer .cala-readout,
+.cala-run__footer .cala-muted,
 .cala-run__line {
   font-size: 0.78rem;
 }
@@ -903,17 +708,6 @@
   color: var(--text-secondary);
 }
 
-.cala-run__settings {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px var(--space-sm);
-}
-
-.cala-check--off {
-  color: var(--text-tertiary);
-}
-
 .cala-run__more {
   font-size: 0.8125rem;
 }
@@ -933,43 +727,12 @@
   font-size: 0.8rem;
 }
 
-.cala-run__timeline {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: var(--space-xs) 0;
-}
-
-.cala-run__window {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-}
-
-.cala-run__timeline .progress-bar {
-  margin: 2px 0 0;
-}
-
 /* Icon-only run controls (their names are aria-labels and titles). */
 .cala-icon-btn {
   min-width: 1.9rem;
   padding-inline: 0.35rem;
   font-size: 0.85rem;
   line-height: 1;
-}
-
-/* The inspected time: violet (UI state), click to return to now. */
-.cala-inspected {
-  margin-left: auto;
-  padding: 1px 8px;
-  border: 1px solid var(--accent);
-  border-radius: 999px;
-  background: var(--accent-muted);
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  cursor: pointer;
-  white-space: nowrap;
 }
 
 .cala-visually-hidden {
@@ -1068,79 +831,6 @@
   margin: 0 0 2px;
 }
 
-.cala-run__tiles {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-sm) var(--space-md);
-  margin: var(--space-xs) 0;
-}
-
-.cala-stepper {
-  display: flex;
-  gap: var(--space-xs);
-  margin: var(--space-xs) 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.cala-stepper__step {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-  padding: 4px 6px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  min-width: 0;
-}
-
-.cala-stepper__step--active {
-  border-color: var(--accent);
-  background: var(--accent-muted);
-}
-
-.cala-stepper__dot {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.7rem;
-  background: var(--border-default);
-  color: var(--text-primary);
-}
-
-.cala-stepper__step--active .cala-stepper__dot {
-  background: var(--accent);
-  color: #fff;
-}
-
-.cala-stepper__step--done .cala-stepper__dot {
-  background: var(--success);
-  color: #fff;
-}
-
-.cala-stepper__text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.cala-stepper__label {
-  font-size: 0.8rem;
-  font-weight: var(--font-weight-medium);
-}
-
-.cala-stepper__sub {
-  font-size: 0.7rem;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* Export menu */
 .cala-menu {
   position: relative;
@@ -1205,6 +895,88 @@
   max-width: 80ch;
 }
 
+/* The selected cell's QC metrics: bullet bars on fixed ranges, two columns where there is room. */
+.cala-cellqc__bars {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 2px var(--space-4);
+}
+
+.cala-cellqc__bars .meter-row {
+  grid-template-columns: 7.5rem minmax(48px, 1fr) 3.5rem;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+  min-height: 20px;
+}
+
+.cala-cellqc__bars .meter-row__label {
+  color: var(--ink-2);
+}
+
+.cala-selected__help {
+  position: relative;
+}
+
+.cala-selected__help-pop {
+  top: 22px;
+  left: 0;
+}
+
+.cala-selected__help-pop p {
+  margin: 0;
+}
+
+/* The empty Cell tab: the cells with the highest SNR, each a button. */
+.cala-top-cells {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.cala-top-cells__lead {
+  margin: 0;
+}
+
+.cala-top-cells__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-width: 420px;
+}
+
+.cala-top-cells__row {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(48px, 1fr) 3rem;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 2px var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-1);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cala-top-cells__row:hover {
+  background: var(--inset);
+}
+
+.cala-top-cells__row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.cala-top-cells__row .num:last-child {
+  text-align: right;
+}
+
 .cala-footprint-zoom {
   width: 150px;
   height: 150px;
@@ -1220,7 +992,7 @@
 }
 
 /* Stacked: every panel takes its natural height; the page scrolls. */
-.cala-main--narrow .cala-side-panel:not(.cala-side-panel--closed) {
+.cala-main--narrow .cala-side-panel {
   flex: none;
 }
 
@@ -1229,7 +1001,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
-  overflow-y: auto;
 }
 
 .cala-corr__bar {
@@ -1276,7 +1047,7 @@
 }
 
 .cala-corr__far {
-  stroke: #d55e00;
+  stroke: var(--corr-far);
   stroke-width: 1.25;
   stroke-dasharray: 2 3;
 }
@@ -1286,638 +1057,716 @@
   font-size: 9px;
 }
 
-/* ---- Speed control (components/SpeedControl.tsx) ---- */
-.cala-speed {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: var(--space-sm) 0;
-  border-top: 1px solid var(--border-subtle);
+.cala-corr__scatter {
+  color: var(--mark-neutral);
 }
 
-.cala-speed__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-sm);
-}
-
-.cala-speed__title {
-  margin: 0;
-  font-size: 0.75rem;
-  font-weight: var(--font-weight-semibold, 600);
-  color: var(--text-secondary);
-}
-
-.cala-speed__tag,
-.cala-speed__hint {
-  font-size: 0.75rem;
-}
-
-.cala-speed__answer {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-sm);
-  flex-wrap: wrap;
-}
-
-.cala-speed__figure {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 1.4rem;
-  line-height: 1.8rem;
-  font-weight: var(--font-weight-semibold, 600);
-}
-
-.cala-speed__unit {
-  font-size: 0.75rem;
-  color: var(--text-secondary);
-}
-
-.cala-speed__line {
-  margin: 0;
-  font-size: 0.78rem;
-  line-height: 1.15rem;
-}
-
-.cala-speed__trackrow {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-sm);
-  padding-top: 26px;
-  margin-bottom: 18px;
-}
-
-.cala-speed__trackrow--off {
-  opacity: 0.5;
-}
-
-/* Curve mode: the marks stay, the thumb and the Max stop are gone (the curve sets the target). */
-.cala-speed__trackrow--curve .cala-speed__maxstop {
-  visibility: hidden;
-}
-
-.cala-speed__preset {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-sm);
-  margin: var(--space-xs) 0;
-  font-size: 0.78rem;
-}
-
-.cala-speed__trackwrap {
-  position: relative;
-  flex: 1;
-  height: 24px;
-  min-width: 0;
-}
-
-.cala-speed__track {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  top: 9px;
-  height: 6px;
-  background: var(--bg-secondary);
-  border-radius: 3px;
-}
-
-.cala-speed__nogain,
-.cala-speed__above,
-.cala-speed__achieved {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  pointer-events: none;
-}
-
-.cala-speed__nogain {
-  left: 0;
-  border-radius: 3px 0 0 3px;
-  background: repeating-linear-gradient(
-    135deg,
-    var(--border-default) 0 2px,
-    var(--bg-inset) 2px 5px
-  );
-}
-
-.cala-speed__above {
-  right: 0;
-  background: var(--border-default);
-  border-radius: 0 3px 3px 0;
-}
-
-.cala-speed__achieved {
-  left: 0;
-  background: var(--accent);
-  opacity: 0.3;
-  border-radius: 3px 0 0 3px;
-}
-
-.cala-speed__tick,
-.cala-speed__mark {
-  position: absolute;
-  width: 1px;
-  background: var(--text-tertiary);
-  pointer-events: none;
-}
-
-.cala-speed__tick {
-  top: -2px;
-  height: 10px;
-}
-
-.cala-speed__mark {
-  top: -6px;
-  height: 18px;
-  background: var(--text-primary);
-}
-
-.cala-speed__mark--stream {
-  width: 2px;
-  background: var(--accent);
-}
-
-.cala-speed__ticklabel,
-.cala-speed__marklabel,
-.cala-speed__nogain-label {
-  position: absolute;
-  font-size: 0.6875rem;
-  line-height: 1;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  transform: translateX(-50%);
-  pointer-events: none;
-}
-
-.cala-speed__ticklabel {
-  top: 14px;
-}
-
-.cala-speed__marklabel {
-  top: -20px;
-  color: var(--text-primary);
-}
-
-.cala-speed__marklabel--left {
-  transform: translateX(-100%);
-  padding-right: 4px;
-}
-
-.cala-speed__marklabel--stream {
-  color: var(--accent);
-}
-
-.cala-speed__nogain-label {
-  left: 0;
-  top: -20px;
-  transform: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--text-tertiary);
-}
-
-/* The native range sits over the whole track so the hatched zone is selectable. */
-.cala-speed__range {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 24px;
-  margin: 0;
-  background: transparent;
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
-}
-
-.cala-speed__range:disabled {
-  cursor: not-allowed;
-}
-
-.cala-speed__range::-webkit-slider-runnable-track {
-  height: 24px;
-  background: transparent;
-}
-
-.cala-speed__range::-moz-range-track {
-  height: 24px;
-  background: transparent;
-}
-
-.cala-speed__range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 16px;
-  height: 16px;
-  margin-top: 4px;
-  border-radius: 50%;
-  background: var(--bg-primary);
-  border: 2px solid var(--accent);
-  box-sizing: border-box;
-}
-
-.cala-speed__range::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--bg-primary);
-  border: 2px solid var(--accent);
-  box-sizing: border-box;
-}
-
-/* The thumb is hidden in Max: the focus ring goes around the track instead. */
-.cala-speed__trackwrap:has(.cala-speed__range--max:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: var(--radius-md);
-}
-
-.cala-speed__range--max::-webkit-slider-thumb {
-  opacity: 0;
-}
-
-.cala-speed__range--max::-moz-range-thumb {
-  opacity: 0;
-}
-
-.cala-speed__range:focus-visible {
-  outline: none;
-}
-
-.cala-speed__range:focus-visible::-webkit-slider-thumb {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.cala-speed__range:disabled::-webkit-slider-thumb {
-  border-color: var(--text-tertiary);
-}
-
-.cala-speed__maxstop {
-  flex: none;
-  min-width: 46px;
-  height: 24px;
-  margin-top: 0;
-  padding: 0 var(--space-sm);
-  font: inherit;
-  font-size: 0.75rem;
-  color: var(--text-primary);
-  background: var(--bg-primary);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-}
-
-.cala-speed__maxstop--on {
-  background: var(--bg-secondary);
-  font-weight: var(--font-weight-semibold, 600);
-}
-
-.cala-speed__maxstop:disabled {
-  cursor: default;
-  color: var(--text-tertiary);
-}
-
-.cala-speed__foot {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-sm);
-  font-size: 0.75rem;
-}
-
-.cala-speed__advanced {
-  font-size: 0.78rem;
-}
-
-.cala-speed__advanced summary {
-  cursor: pointer;
-  color: var(--text-secondary);
-}
-
-.cala-speed__cap {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-sm);
-  margin-top: var(--space-xs);
-  font-size: 0.78rem;
-}
-
-.cala-speed__cap--main {
-  flex-wrap: wrap;
-  margin-top: 0;
-}
-
-.cala-speed__cap-name--main {
-  font-weight: var(--font-weight-semibold, 600);
-}
-
-.cala-speed__link {
-  padding: 0;
-  font: inherit;
-  color: var(--text-primary);
-  background: none;
-  border: 0;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.cala-speed--live .cala-speed__trackrow {
-  padding-top: 24px;
-}
-
-/* ---- Work display (components/WorkDisplay.tsx). Kind colours are set on the root (`--k-*`). ---- */
-.cala-work {
-  --k-spare: #ececec;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-  min-width: 0;
-}
-
-.cala-work .cala-num {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.cala-work__block {
-  border-top: 1px solid var(--border-subtle);
-  padding-top: var(--space-sm);
-  min-width: 0;
-}
-
-.cala-work__head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0 var(--space-sm);
-}
-
-.cala-work__title {
-  margin: 0 0 4px;
-  font-size: 0.75rem;
-  font-weight: var(--font-weight-semibold, 600);
-  color: var(--text-secondary);
-}
-
-.cala-work__aside,
-.cala-work__small {
-  font-size: 0.75rem;
-  line-height: 18px;
-  color: var(--text-secondary);
-}
-
-.cala-work__status {
-  margin: 0 0 4px;
-  font-size: 0.78rem;
-}
-
-.cala-work__legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-  margin: 0 0 6px;
-  padding: 0;
-  list-style: none;
-  font-size: 0.75rem;
-  color: var(--text-secondary);
-}
-
-.cala-work__sw {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  margin-right: 4px;
-  border-radius: 2px;
-  vertical-align: -1px;
-}
-
-.cala-work__sw--spare {
-  background: var(--k-spare);
-  border: 1px solid var(--border-default);
-}
-
-/* The worker grid: one square per worker, like a multi-core CPU monitor. Fixed height, so the
-   panel does not jump when the first reading adds the squares. */
-.cala-work__caption {
-  margin: 0 0 6px;
-  font-size: 0.72rem;
-  color: var(--text-tertiary);
-  line-height: 1.35;
-}
-
-.cala-work__cores {
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  gap: 4px 14px;
-  min-height: 52px;
-  margin: 0 0 6px;
-}
-
-.cala-work__group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.cala-work__group-label {
-  font-size: 0.68rem;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-
-.cala-work__squares {
-  display: flex;
-  gap: 3px;
-}
-
-.cala-work__sq {
-  position: relative;
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--border-default);
-  border-radius: 3px;
-  background: var(--k-spare);
-  overflow: hidden;
-}
-
-/* The jobs stacked bottom up, each as tall as its share of the last second. */
-.cala-work__fill {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column-reverse;
-}
-
-.cala-work__fill > i {
-  display: block;
-  flex: none;
-}
-
-/* The busy percent, legible over both the fill and the empty part. */
-.cala-work__pct {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.66rem;
-  font-weight: 600;
-  color: #fff;
-  text-shadow:
-    0 0 2px #000,
-    0 0 2px #000,
-    0 0 1px #000;
-  pointer-events: none;
-}
-
-.cala-work__sq--stopped {
-  background: repeating-linear-gradient(45deg, var(--k-spare) 0 3px, var(--text-tertiary) 3px 4px);
-}
-
-.cala-work__empty {
-  margin: 0;
-  font-size: 0.75rem;
-  color: var(--text-tertiary);
-}
-
-.cala-work__strip {
-  min-width: 0;
-}
-
-.cala-work__strip svg {
-  display: block;
-  max-width: 100%;
-}
-
-.cala-work__strip text {
-  font-family: var(--font-body);
-  font-size: 10px;
-  fill: var(--text-secondary);
-}
-
-.cala-work__grid {
-  stroke: var(--border-subtle);
-}
-
-.cala-work__track {
-  fill: var(--k-spare);
-}
-
-.cala-work__track--final {
+.cala-corr__median {
   fill: none;
-  stroke: var(--border-default);
-  stroke-dasharray: 2 3;
-}
-
-.cala-work__line {
-  fill: none;
-}
-
-.cala-work__line--target {
-  stroke: var(--text-primary);
-  stroke-width: 1;
-  stroke-dasharray: 3 3;
-}
-
-/* The planned target of a curve, over the whole recording: violet, long dashes (UI state). */
-.cala-work__line--plan {
-  stroke: var(--accent);
-  stroke-width: 1.5;
-  stroke-dasharray: 7 3;
-}
-
-.cala-work__line--achieved {
-  stroke: var(--k-live);
+  stroke: var(--corr-series);
   stroke-width: 2;
 }
 
-/* Violet is UI state: target-change marks and the inspected time. */
-.cala-work__mark {
-  stroke: var(--accent);
+.cala-corr__iqr {
+  stroke: var(--corr-series);
+  stroke-width: 1.5;
+}
+
+.cala-corr__dot {
+  fill: var(--corr-series);
+  stroke: var(--surface);
   stroke-width: 1;
 }
 
-.cala-work__mark--dotted {
-  stroke-dasharray: 1 3;
+.cala-corr__bar {
+  position: relative;
 }
 
-.cala-work__strip .cala-work__mark-label {
-  fill: var(--text-primary);
-}
-
-.cala-work__now {
-  stroke: var(--text-primary);
-  stroke-width: 1;
-}
-
-.cala-work__kv {
-  display: grid;
-  grid-template-columns: minmax(64px, 96px) 1fr;
-  gap: 2px 8px;
+.cala-corr__title {
   margin: 0;
-  font-size: 0.75rem;
-  line-height: 18px;
 }
 
-.cala-work__kv dt {
-  color: var(--text-secondary);
+.cala-corr__compute {
+  margin-left: auto;
 }
 
-.cala-work__kv dd {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
+.cala-corr__help {
+  top: 28px;
+  left: 0;
 }
 
-.cala-work__prog {
-  height: 6px;
-  margin: 3px 0 2px;
-  border-radius: 3px;
-  overflow: hidden;
-  background: var(--k-spare);
+.cala-corr__help p {
+  margin: 0 0 var(--space-1);
 }
 
-.cala-work__prog > i {
-  display: block;
-  height: 100%;
-  background: var(--text-primary);
-}
-
-.cala-work__prog > i.cala-work__prog-settle {
-  background: var(--k-final-settle);
-}
-
-.cala-work__slot {
-  margin-top: 6px;
-  padding: 4px 8px;
-  border: 1px dashed var(--border-default);
-  border-radius: var(--radius-md);
-}
-
-.cala-work__tri {
-  display: flex;
-  height: 8px;
-  margin: 3px 0;
-  border-radius: 2px;
-  overflow: hidden;
-  background: var(--k-spare);
-}
-
-.cala-work__tri > i {
-  display: block;
-  height: 100%;
-  border-right: 1px solid #fff;
-}
-
-/* Paused or done: the bars keep their last values, dimmed. */
-.cala-work--dim .cala-work__cores,
-.cala-work--dim .cala-work__strip {
+/* Before Compute: the axes drawn faint, the message in the plot area. */
+.cala-corr__ghost-axes {
   opacity: 0.55;
 }
 
-.cala-work__floor {
-  stroke: var(--text-tertiary);
-  stroke-width: 1;
-  stroke-dasharray: 1 3;
+.cala-corr__ghost-text {
+  fill: var(--ink-3);
+  font-size: 11px;
+}
+
+.cala-corr__readout {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+}
+
+/* ---- Setup page settings: config files, the fields, Speed, the slots for further pre-run choices ---- */
+.cala-sheet {
+  gap: var(--space-3);
+}
+
+.cala-sheet__lede {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+}
+
+.cala-sheet__slot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.cala-sheet__slot[hidden] {
+  display: none;
+}
+
+.cala-sheet__slot-title {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--ink-1);
+}
+
+/* ---- Settings tab (components/SettingsTab.tsx): Settings used, the seed line, the recording ---- */
+.cala-settings-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.cala-settings-tab > .cala-run__summary {
+  padding-top: 0;
+  border-top: none;
+}
+
+/* The recording's facts sit flat under Settings used, at its size. */
+.cala-settings-tab > .dashboard-panel {
+  padding: var(--space-sm) 0 0;
+  border: none;
+  border-top: 1px solid var(--border-default);
+  border-radius: 0;
+  background: transparent;
+  animation: none;
+}
+
+.cala-settings-tab .cala-info {
+  font-size: 0.8125rem;
+}
+
+/* ---- Settings used (Settings tab): one line of chips that opens to the values and their sources ---- */
+.cala-run__summary > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.cala-run__summary > summary::-webkit-details-marker {
+  display: none;
+}
+
+.cala-run__summary-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--font-size-sm);
+}
+
+.cala-run__summary-name {
+  font-weight: var(--font-weight-semibold);
+  color: var(--ink-1);
+}
+
+.cala-run__summary-name::before {
+  content: '▸ ';
+  color: var(--ink-3);
+}
+
+.cala-run__summary[open] .cala-run__summary-name::before {
+  content: '▾ ';
+}
+
+/* Opened, the rows below list each value with its source: its chip would say it twice. */
+.cala-run__summary[open] .cala-run__summary-param {
+  display: none;
+}
+
+.cala-run__summary-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+}
+
+.cala-run__used {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.cala-run__used-row {
+  display: contents;
+}
+
+.cala-run__used dt {
+  color: var(--ink-2);
+}
+
+.cala-run__used dd {
+  margin: 0;
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+/* The trace's key for the shaded frames before the cell was found. */
+.cala-trace-before-found {
+  display: inline-block;
+  width: 12px;
+  height: 8px;
+  border-radius: 1px;
+  vertical-align: -1px;
+}
+
+/* ---- Setup page (ProjectView): the Data card, the settings, the footprint and the run bar ---- */
+.cala-setup__data {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4) var(--space-6);
+  align-items: center;
+  max-width: 76rem;
+  margin: var(--space-4) auto;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  text-align: left;
+}
+
+@media (min-width: 640px) {
+  .cala-setup__data {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+}
+
+.cala-setup__thumb {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  min-width: 0;
+}
+
+.cala-setup__thumb figcaption {
+  font-size: var(--font-size-xs);
+  color: var(--ink-2);
+}
+
+/* The camera's image keeps its dark ground and light marks in every theme, as the FOV does. */
+.cala-setup__thumb-image {
+  position: relative;
+  width: 100%;
+  max-height: 260px;
+  border-radius: var(--radius-control);
+  background: #000;
+  overflow: hidden;
+}
+
+.cala-setup__thumb-image canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.cala-setup__thumb-marks {
+  position: absolute;
+  inset: auto var(--space-2) var(--space-2) var(--space-2);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: #fff;
+  font-size: var(--font-size-xs);
+  line-height: 1.2;
+  text-shadow: 0 0 3px #000;
+  pointer-events: none;
+}
+
+.cala-setup__scalebar,
+.cala-setup__fpmark {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.cala-setup__scalebar i {
+  display: block;
+  height: 3px;
+  background: #fff;
+  box-shadow: 0 0 2px #000;
+}
+
+/* The footprint at the image's scale: a ring whose width is the footprint's share of the frame. */
+.cala-setup__fpmark {
+  flex: 1 1 auto;
+  align-items: flex-end;
+}
+
+.cala-setup__fpmark i {
+  display: block;
+  aspect-ratio: 1;
+  min-width: 4px;
+  border: 1.5px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 2px #000;
+}
+
+.cala-setup__thumb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 140px;
+  padding: var(--space-3);
+  border: 1px dashed var(--line-control);
+  border-radius: var(--radius-control);
+  color: var(--ink-2);
+  font-size: var(--font-size-sm);
+  text-align: center;
+}
+
+.cala-setup__facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.cala-setup__scope {
+  font-size: var(--font-size-title);
+}
+
+/* The frame rate override beside the Frame rate tile; marked while a recording needs it. */
+.cala-setup__fps-override {
+  border-left: 3px solid var(--border-subtle);
+  padding-left: var(--space-2);
+  min-width: 0;
+}
+
+.cala-setup__fps-override--needed {
+  border-left-color: var(--error);
+  background: var(--error-bg);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+}
+
+.cala-setup__share {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--font-size-xs);
+}
+
+.cala-setup__settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 76rem;
+  margin: var(--space-6) auto var(--space-4);
+  text-align: left;
+}
+
+.cala-setup__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+.cala-setup__title {
+  margin: 0;
+  font-size: var(--font-size-figure);
+  font-weight: var(--font-weight-semibold);
+}
+
+.cala-setup__head .cala-sheet__lede {
+  margin: 0;
+}
+
+.cala-setup__speed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* The footprint the run will use: the figure, its place on the declared range, how it is found. */
+.cala-fpgauge {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.cala-fpgauge__figure {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cala-fpgauge__label {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.cala-fpgauge__value {
+  font-size: var(--font-size-hero);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-1);
+}
+
+.cala-fpgauge--bad .cala-fpgauge__value {
+  color: var(--status-critical);
+}
+
+.cala-fpgauge__value small {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-normal);
+  color: var(--ink-2);
+}
+
+.cala-fpgauge__um {
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+}
+
+.cala-fpgauge__scale {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cala-fpgauge__ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--font-size-xs);
+  color: var(--ink-2);
+}
+
+.cala-fpgauge__how {
+  grid-column: 1 / -1;
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+}
+
+.cala-fpgauge__how b {
+  font-weight: var(--font-weight-medium);
+  color: var(--ink-1);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The run bar: its top edge is the run's stages in their hues (one that will not run is grey). */
+.cala-project > .cala-runbar {
+  max-width: 76rem;
+  margin: var(--space-6) auto 0;
+}
+
+.cala-runbar__stages {
+  display: flex;
+  gap: 2px;
+  height: 4px;
+}
+
+.cala-runbar__stages span {
+  flex: 2 1 0;
+}
+
+.cala-runbar__stages span[data-off] {
+  flex-grow: 1;
+  background: var(--track) !important;
+}
+
+.cala-runbar__stages span[data-stage='discover'] {
+  background: var(--stage-discover);
+}
+
+.cala-runbar__stages span[data-stage='settle'] {
+  background: var(--stage-settle);
+}
+
+.cala-runbar__stages span[data-stage='extract'] {
+  background: var(--stage-extract);
+}
+
+.cala-runbar__fact {
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+
+.cala-runbar__fact b {
+  font-weight: var(--font-weight-semibold);
+  color: var(--ink-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.cala-runbar__flow {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.cala-runbar__arrow {
+  color: var(--ink-3);
+}
+
+.cala-runbar__hold {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--status-critical-tint);
+  color: var(--status-critical);
+  text-align: left;
+}
+
+.cala-runbar__hold--wait {
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.cala-runbar .status-note {
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .cala-runbar__fact--extra {
+    display: none;
+  }
+}
+
+.cala-sheet__issue {
+  color: var(--status-critical);
+}
+
+.cala-sheet__config {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.cala-sheet__config-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--font-size-sm);
+}
+
+.cala-sheet__config-file {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.cala-sheet__config-clear {
+  padding: 0 var(--space-1);
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.cala-sheet__config-count {
+  margin-left: auto;
+  font-size: var(--font-size-xs);
+  color: var(--ink-3);
+}
+
+.cala-sheet__config-warn,
+.cala-sheet__config-error {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.cala-sheet__config-warn {
+  list-style: none;
+  background: var(--status-warning-tint);
+  color: var(--status-warning);
+}
+
+.cala-sheet__config-error {
+  background: var(--status-critical-tint);
+  color: var(--status-critical);
+}
+
+.cala-sheet__preset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.cala-sheet__preset-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--ink-2);
+}
+
+.cala-sheet__preset-note {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--ink-3);
+}
+
+/* The key to a QC bar's markers: dashed tick = threshold, triangle = median of the measured cells. */
+.cala-bar-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3, 12px);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.cala-bar-key__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cala-bar-key__tick {
+  width: 2px;
+  height: 10px;
+  background: repeating-linear-gradient(180deg, var(--ink-1) 0 2px, transparent 2px 4px);
+}
+
+.cala-bar-key__median {
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-bottom: 5px solid var(--accent);
+}
+
+/* "Start from footprints of…" (SeedPicker) */
+.cala-seed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+.cala-seed__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: var(--font-size-sm);
+}
+.cala-seed__label {
+  min-width: 5.5em;
+  color: var(--ink-2);
+}
+.cala-seed__row select,
+.cala-seed__row input[type='text'] {
+  flex: 1 1 14em;
+  min-width: 0;
+}
+.cala-seed__seg {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-primary);
+  color: var(--ink-2);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+.cala-seed__seg--on {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: var(--font-weight-semibold);
+}
+.cala-seed__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  font-size: var(--font-size-xs);
+  color: var(--ink-2);
+}
+.cala-seed__bar {
+  flex: 1 1 8em;
+  height: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+.cala-seed__fill {
+  height: 100%;
+  background: var(--stage-discover);
+}
+.cala-seed__count {
+  font-family: var(--font-mono);
+}
+.cala-seed__chip {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+}
+.cala-seed__chip--off {
+  border-color: var(--border-default);
+  color: var(--ink-3);
+}
+.cala-seed__error {
+  margin: 0;
+  color: var(--status-critical);
+  font-size: var(--font-size-sm);
+}
+.cala-seed__note {
+  margin: 0;
+  font-size: var(--font-size-sm);
 }

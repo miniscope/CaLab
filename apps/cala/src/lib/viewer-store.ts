@@ -7,15 +7,18 @@
 import { createSignal, onCleanup } from 'solid-js';
 import type { FrameClient } from './frame-client.ts';
 import type { FolderEntry, FramePixels, FrameSourceInfo, SessionInput } from './frame-source.ts';
+import { errMsg } from './errors.ts';
 
 /** Playback rate when the recording has neither timestamps nor metadata. */
 export const FALLBACK_PLAYBACK_FPS = 20;
 
+/** The frame on display: its stream index and pixels. */
 export interface CurrentFrame {
   index: number;
   pixels: FramePixels;
 }
 
+/** Creates the viewer state (opened recording, current frame, playback) over a frame client. */
 export function createViewerStore(client: FrameClient) {
   const [info, setInfo] = createSignal<FrameSourceInfo | null>(null);
   const [label, setLabel] = createSignal('');
@@ -43,7 +46,7 @@ export function createViewerStore(client: FrameClient) {
     } catch (err) {
       if (gen === generation) {
         setPlaying(false);
-        setError(err instanceof Error ? err.message : String(err));
+        setError(errMsg(err));
       }
     } finally {
       inFlight = false;
@@ -111,6 +114,19 @@ export function createViewerStore(client: FrameClient) {
     if (ok) setOpenedFrom({ sessions });
   }
 
+  /**
+   * A failed open leaves no recording: the frame client closed the previous source before
+   * opening this one, so its info, label and frame go too; `error` says why.
+   */
+  function failOpen(err: unknown): void {
+    wanted = null;
+    setInfo(null);
+    setLabel('');
+    setFrame(null);
+    setFrameIndex(0);
+    setError(errMsg(err));
+  }
+
   /** Returns whether the recording opened. */
   async function openWith(open: () => Promise<FrameSourceInfo>, name: string): Promise<boolean> {
     pause();
@@ -125,7 +141,7 @@ export function createViewerStore(client: FrameClient) {
       showFrame(0);
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      failOpen(err);
       return false;
     } finally {
       setLoading(false);
@@ -148,7 +164,7 @@ export function createViewerStore(client: FrameClient) {
       setFrame(null);
       setFrameIndex(0);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      failOpen(err);
     } finally {
       setLoading(false);
     }
@@ -193,4 +209,5 @@ export function createViewerStore(client: FrameClient) {
   };
 }
 
+/** The viewer store's API. */
 export type ViewerStore = ReturnType<typeof createViewerStore>;

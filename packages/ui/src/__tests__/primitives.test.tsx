@@ -92,6 +92,82 @@ describe('TabStrip', () => {
   });
   /* eslint-enable solid/reactivity */
 
+  /* eslint-disable solid/reactivity -- the test reads the selection untracked */
+  it('folds `more` tabs under a More menu: keys, pick, Escape and outside click', async () => {
+    const [active, setActive] = createSignal('a');
+    const host = mount(() => (
+      <TabStrip
+        tabs={[
+          { id: 'a', label: 'A' },
+          { id: 'b', label: 'B' },
+          { id: 'x', label: 'X', more: true, testid: 'tab-x' },
+          { id: 'y', label: 'Y', more: true, testid: 'tab-y' },
+        ]}
+        active={active()}
+        onSelect={setActive}
+        idBase="t"
+        moreTestid="tab-more"
+      />
+    ));
+    const tick = () => new Promise<void>((r) => queueMicrotask(r));
+    const key = (el: Element, k: string) =>
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+    const [a, b, more] = tabButtons(host);
+    expect(tabButtons(host)).toHaveLength(3);
+    expect(host.querySelector('.tab-strip--has-more')).not.toBeNull();
+    expect(more.dataset.testid).toBe('tab-more');
+    expect(more.textContent).toBe('More▾');
+    expect(more.getAttribute('aria-selected')).toBe('false');
+    expect(host.querySelector('[data-testid="tab-x"]')).toBeNull();
+    // Arrows reach More without selecting it, and wrap past it.
+    key(a, 'ArrowRight');
+    expect(active()).toBe('b');
+    key(b, 'ArrowRight');
+    expect(active()).toBe('b');
+    await tick();
+    expect(document.activeElement).toBe(more);
+    key(more, 'ArrowRight');
+    expect(active()).toBe('a');
+    // Down opens the menu on its first item; Down/Up move, Escape closes back to More.
+    key(more, 'ArrowDown');
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    const menu = host.querySelector('[data-testid="tab-more-menu"]')!;
+    expect(menu.getAttribute('aria-labelledby')).toBe('t-more');
+    await tick();
+    const [x, y] = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+    expect(document.activeElement).toBe(x);
+    key(x, 'ArrowDown');
+    expect(document.activeElement).toBe(y);
+    key(y, 'Escape');
+    expect(host.querySelector('[data-testid="tab-more-menu"]')).toBeNull();
+    expect(document.activeElement).toBe(more);
+    expect(active()).toBe('a');
+    // Picking an item selects it; More then stands for it (selected, labelled, the tab stop).
+    more.click();
+    host.querySelector<HTMLElement>('[data-testid="tab-y"]')!.click();
+    expect(active()).toBe('y');
+    expect(host.querySelector('[data-testid="tab-more-menu"]')).toBeNull();
+    expect(more.getAttribute('aria-selected')).toBe('true');
+    expect(more.textContent).toBe('Y▾');
+    expect(more.getAttribute('aria-controls')).toBe('t-panel-y');
+    expect([a.tabIndex, more.tabIndex]).toEqual([-1, 0]);
+    // The open menu marks the active item; a click outside closes it.
+    more.click();
+    const checked = host.querySelector('[aria-checked="true"]');
+    expect(checked?.getAttribute('data-testid')).toBe('tab-y');
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(host.querySelector('[data-testid="tab-more-menu"]')).toBeNull();
+  });
+  /* eslint-enable solid/reactivity */
+
+  it('has no More button without `more` tabs', () => {
+    const host = mount(() => (
+      <TabStrip tabs={[{ id: 'a', label: 'A' }]} active="a" onSelect={() => {}} />
+    ));
+    expect(host.querySelector('.tab-strip__more')).toBeNull();
+    expect(host.querySelector('.tab-strip--has-more')).toBeNull();
+  });
+
   it('defaults to the underline variant', () => {
     const host = mount(() => <TabStrip tabs={[]} active={null} onSelect={() => {}} />);
     expect(host.querySelector('.tab-strip--underline')).not.toBeNull();
@@ -276,15 +352,15 @@ describe('ProgressBar', () => {
   });
 
   it.each([
-    ['idle', false, null],
-    ['stopping', false, null],
-    ['running', true, null],
-    ['paused', false, 'progress-bar__fill--paused'],
-    ['complete', false, 'progress-bar__fill--complete'],
-    ['error', false, 'progress-bar__fill--error'],
-  ] as const)('state %s sets the right classes', (state, pulses, modifier) => {
+    ['idle', null],
+    ['stopping', null],
+    ['running', null],
+    ['paused', 'progress-bar__fill--paused'],
+    ['complete', 'progress-bar__fill--complete'],
+    ['error', 'progress-bar__fill--error'],
+  ] as const)('state %s sets the right classes', (state, modifier) => {
     const host = mount(() => <ProgressBar fraction={0.2} state={state} />);
-    expect(track(host).classList.contains('progress-bar__track--running')).toBe(pulses);
+    expect(Array.from(track(host).classList)).toEqual(['progress-bar__track']);
     const mods = Array.from(fill(host).classList).filter((c) =>
       c.startsWith('progress-bar__fill--'),
     );
@@ -321,6 +397,10 @@ describe('sparkPath', () => {
     expect(sparkPath([0], [5], 0, 0, 1, 100, 10)).toBe('M0.0,1.0');
   });
 
+  it('clamps below lo to the bottom edge', () => {
+    expect(sparkPath([0], [-5], 0, 0, 1, 100, 10)).toBe('M0.0,9.0');
+  });
+
   it('generalises to w and h', () => {
     expect(sparkPath([0, 2], [0, 1], 2, 0, 1, 20, 10)).toBe('M0.0,9.0L20.0,1.0');
   });
@@ -351,5 +431,64 @@ describe('MetricTile', () => {
     document.body.replaceChildren();
     const bare = mount(() => <MetricTile title="T" value="v" />);
     expect(bare.querySelector('svg')).toBeNull();
+  });
+});
+
+describe('setup-page pieces', () => {
+  it('ProvenanceBadge names the kind of source and keeps the short label', async () => {
+    const { ProvenanceBadge, provenanceKind } = await import('../ProvenanceBadge.tsx');
+    expect(provenanceKind('preset:v4')).toBe('preset');
+    expect(provenanceKind('detected:miniscope-v3')).toBe('detected');
+    expect(provenanceKind('assumed:miniscope-v4')).toBe('assumed');
+    expect(provenanceKind('stream')).toBe('session');
+    expect(provenanceKind('ui')).toBe('edited');
+    const host = document.createElement('div');
+    const stop = render(() => <ProvenanceBadge source="file:a.json" testid="src" />, host);
+    const el = host.querySelector('[data-testid="src"]')!;
+    expect(el.textContent).toBe('file');
+    expect(el.getAttribute('title')).toBe('From the config file a.json');
+    stop();
+  });
+
+  it('SettingsSection folds as a details with one summary, and counts changed values', async () => {
+    const { SettingsSection } = await import('../SettingsSection.tsx');
+    const host = document.createElement('div');
+    const stop = render(
+      () => (
+        <SettingsSection title="Advanced" changed={2} collapsible testid="adv">
+          <p>body</p>
+        </SettingsSection>
+      ),
+      host,
+    );
+    const d = host.querySelector('details[data-testid="adv"]')!;
+    expect(d.querySelectorAll('summary')).toHaveLength(1);
+    expect(d.querySelector('.settings-section__changed')?.textContent).toBe('2 set');
+    stop();
+  });
+
+  it('ActionBar shows the held reason beside the primary action; FactTile dashes an unknown', async () => {
+    const { ActionBar } = await import('../ActionBar.tsx');
+    const { FactTile } = await import('../FactTile.tsx');
+    const host = document.createElement('div');
+    const stop = render(
+      () => (
+        <>
+          <ActionBar
+            label="Run"
+            status={<span id="why">Too small</span>}
+            primary={<button aria-describedby="why">Run</button>}
+          />
+          <FactTile label="Frame rate" note="assumed" tone="warning" />
+        </>
+      ),
+      host,
+    );
+    expect(host.querySelector('[role="region"][aria-label="Run"] #why')?.textContent).toBe(
+      'Too small',
+    );
+    expect(host.querySelector('.fact-tile__value')?.textContent).toBe('—');
+    expect(host.querySelector('.fact-tile__note--warning svg')).not.toBeNull();
+    stop();
   });
 });

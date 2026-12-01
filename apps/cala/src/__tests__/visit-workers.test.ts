@@ -4,7 +4,7 @@ import { QcMonitor, SlowLoop, TraceEngine, TraceLibrary, VisitWorker } from '../
 import { buildGeometry, pickCell } from '../lib/cell-overlay.ts';
 import { FastLoop } from '../lib/fast-loop.ts';
 import { RESERVED_THREADS, visitWorkerCount } from '../lib/slow-client.ts';
-import { SlowRunner, type PublishedLibrary, type SlowLoopLike } from '../lib/slow-runner.ts';
+import { SlowRunner } from '../lib/slow-runner.ts';
 import type {
   FastToSlow,
   OwnerToVisit,
@@ -12,7 +12,13 @@ import type {
   SlowToMain,
   VisitToOwner,
 } from '../workers/slow-types.ts';
+import { visitRateCounters } from '../workers/slow-types.ts';
+import { VISIT_RATE } from '../lib/visit-rate.ts';
+import { lcgClassic } from './blob-movie.ts';
 import { initTestWasm } from './wasm-test.ts';
+import { fakeLib, INIT, stubSlowLoop } from './slow-fixtures.ts';
+import { DEFAULT_PARAMS, engineLayer, resolvedParams } from './params-fixtures.ts';
+import { paramsHandle } from '../lib/params-handle.ts';
 
 beforeAll(initTestWasm);
 
@@ -26,32 +32,6 @@ describe('visitWorkerCount', () => {
     expect(visitWorkerCount(Number.NaN)).toBe(0);
   });
 });
-
-function fakeLib(version: number): PublishedLibrary {
-  return {
-    version,
-    ids: () => Uint32Array.of(1),
-    centers: () => Float32Array.of(0, 0),
-    radii: () => Float32Array.of(1),
-    supportStarts: () => Uint32Array.of(0, 1),
-    supportPixels: () => Uint32Array.of(0),
-    footprintValues: () => Float32Array.of(1),
-    toBytes: () => Uint8Array.of(version),
-    free: vi.fn(),
-  };
-}
-
-const INIT: Extract<FastToSlow, { type: 'init' }> = {
-  type: 'init',
-  session: 1,
-  width: 2,
-  height: 1,
-  fov: Uint8Array.of(1, 1),
-  noise: Float32Array.of(1, 1),
-  cellDiameterPx: 10,
-  flattenSigmaPx: 0,
-  budget: 123,
-};
 
 function frames(start: number, noise?: Float32Array): Extract<FastToSlow, { type: 'frames' }> {
   return {
@@ -75,19 +55,14 @@ describe('SlowRunner with visit workers (fakes)', () => {
     let due = jobsDue;
     const applied: number[] = [];
     let housekeeps = 0;
-    const loop: SlowLoopLike = {
-      observe: () => true,
-      step: vi.fn(() => undefined),
+    const loop = stubSlowLoop({
       finalize: () => fakeLib(900),
-      setNoise: vi.fn(),
       takeJob: () => (due-- > 0 ? Uint8Array.of(due) : undefined),
       applyJob: (b) => applied.push(b[0]),
       housekeep: () => (++housekeeps === 3 ? fakeLib(7) : undefined),
       cellCount: 0,
-      reservoirBytes: 0,
       stats: () => new Float64Array(16),
-      free: vi.fn(),
-    };
+    });
     const r = new SlowRunner({
       create: () => loop,
       toFast: { postMessage: (m) => toFast.push(m) },
@@ -181,11 +156,7 @@ describe('parallel tile visits over the real WASM bindings', () => {
       [48, 50],
       [50, 14],
     ];
-    let seed = 3;
-    const rand = () => {
-      seed = (seed * 1103515245 + 12345) % 2147483648;
-      return seed / 2147483648;
-    };
+    const rand = lcgClassic(3);
     const gauss = () => {
       let s = 0;
       for (let k = 0; k < 12; k++) s += rand();
@@ -217,8 +188,7 @@ describe('parallel tile visits over the real WASM bindings', () => {
         height: H,
         batchSize: 8,
         session: 1,
-        cellDiameterPx: 6,
-        flattenSigmaPx: 0,
+        params: resolvedParams(engineLayer(6)),
         startFrame: 8,
         budget: 1e8,
         qc: false,
@@ -226,9 +196,9 @@ describe('parallel tile visits over the real WASM bindings', () => {
       { postMessage: (msg) => toSlow.push(msg) },
       {
         libraryFromBytes: (b) => TraceLibrary.fromBytes(b),
-        newEngine: (l) => new TraceEngine(l as TraceLibrary, 0, 0),
+        newEngine: (l, p) => new TraceEngine(l as TraceLibrary, paramsHandle(p)),
         newQc: (q) => {
-          const m = new QcMonitor(q.width, q.height, q.fov, q.noise, q.fps, 0);
+          const m = new QcMonitor(q.width, q.height, q.fov, q.noise, paramsHandle(q.params));
           return {
             processFrames: (e, f, n) => m.processFrames(e as TraceEngine, f, n),
             setNoise: (n) => m.setNoise(n),
@@ -256,8 +226,7 @@ describe('parallel tile visits over the real WASM bindings', () => {
             msg.height,
             msg.fov,
             msg.noise,
-            msg.cellDiameterPx,
-            msg.flattenSigmaPx,
+            paramsHandle(msg.params),
           );
         } else if (msg.type === 'noise') workers[i]!.setNoise(msg.noise);
         else if (msg.type === 'job') {
@@ -267,15 +236,7 @@ describe('parallel tile visits over the real WASM bindings', () => {
       }
     };
     const slow = new SlowRunner({
-      create: (i) =>
-        new SlowLoop(
-          i.width,
-          i.height,
-          i.fov,
-          i.noise,
-          i.cellDiameterPx,
-          i.flattenSigmaPx,
-        ) as unknown as SlowLoopLike,
+      create: (i) => new SlowLoop(i.width, i.height, i.fov, i.noise, paramsHandle(i.params)),
       toFast: { postMessage: (msg) => toFast.push(msg) },
       toMain: { postMessage: (msg) => toMain.push(msg) },
       visits: [0, 1].map((i) => ({ postMessage: (m: OwnerToVisit) => inbox[i].push(m) })),
@@ -314,36 +275,35 @@ describe('parallel tile visits over the real WASM bindings', () => {
 });
 
 describe('SlowRunner and the Discover visit cap', () => {
-  function run(visitRate?: number) {
+  function run(visitSchedule?: 'auto' | 'fixed') {
     const toMain: SlowToMain[] = [];
-    const setVisitRate = vi.fn();
-    const loop: SlowLoopLike = {
-      observe: () => true,
-      step: vi.fn(() => undefined),
+    const setVisitSchedule = vi.fn();
+    const loop = stubSlowLoop({
       finalize: () => fakeLib(900),
-      setNoise: vi.fn(),
-      setVisitRate,
+      setVisitSchedule,
       visitRateStats: () => Float64Array.of(1, 0.5, 10, 7, 3, 2),
       cellCount: 0,
-      reservoirBytes: 0,
       stats: () => new Float64Array(16),
-      free: vi.fn(),
-    };
+    });
     const r = new SlowRunner({
       create: () => loop,
       toFast: { postMessage: () => {} },
       toMain: { postMessage: (m) => toMain.push(m) },
       now: () => 0,
     });
-    r.handle({ ...INIT, ...(visitRate !== undefined ? { visitRate } : {}) });
+    r.handle({ ...INIT, ...(visitSchedule ? { visitSchedule } : {}) });
     r.handle(frames(0));
     const st = toMain.filter((m) => m.type === 'status').at(-1)!;
-    return { setVisitRate, status: st.type === 'status' ? st.status : null };
+    return { setVisitSchedule, status: st.type === 'status' ? st.status : null };
   }
 
-  it('sets the cap from the init and reports its counters', () => {
-    const a = run(1);
-    expect(a.setVisitRate).toHaveBeenCalledWith(1);
+  it('starts the params schedule when the init asks for one', () => {
+    expect(run('auto').setVisitSchedule).toHaveBeenCalledWith();
+    expect(run('fixed').setVisitSchedule).toHaveBeenCalledWith();
+  });
+
+  it('reports the cap counters', () => {
+    const a = run('fixed');
     expect(a.status?.visitRate).toEqual({
       rate: 1,
       credit: 0.5,
@@ -352,17 +312,45 @@ describe('SlowRunner and the Discover visit cap', () => {
       cappedFrames: 3,
       dueTiles: 2,
     });
-    // No cap asked for (`?debug&visitrate=off`): the loop is never told.
-    expect(run().setVisitRate).not.toHaveBeenCalled();
-    expect(run(0).setVisitRate).not.toHaveBeenCalled();
+    // No schedule asked for (`?debug&visitrate=off`): the loop is never told.
+    expect(run().setVisitSchedule).not.toHaveBeenCalled();
   });
 
   it('the WASM slow loop has the cap', () => {
     const n = 64 * 64;
-    const s = new SlowLoop(64, 64, new Uint8Array(n).fill(1), new Float32Array(n).fill(1), 10, 0);
-    expect(Array.from(s.visitRateStats())).toEqual([0, 0, 0, 0, 0, 0]);
+    const fov = new Uint8Array(n).fill(1);
+    const noise = new Float32Array(n).fill(1);
+    const s = new SlowLoop(64, 64, fov, noise, paramsHandle(DEFAULT_PARAMS));
+    expect(Array.from(s.visitRateStats())).toEqual(new Array(16).fill(0));
+    expect(Array.from(s.visitSchedule())).toEqual([]);
     s.setVisitRate(0.5);
     expect(s.visitRateStats()[0]).toBe(0.5);
+    // A bare cap: its target is the cap, no schedule.
+    expect(s.visitRateStats()[7]).toBe(0.5);
+    // Auto (opt-in, `discover.visit.mode`): the cap at 4/3 of the 0.15 target, the hold's floor at 2/3.
+    const auto = new SlowLoop(
+      64,
+      64,
+      fov,
+      noise,
+      paramsHandle(resolvedParams({ discover: { visit: { mode: 'auto' } } })),
+    );
+    auto.setVisitRate(0.5);
+    auto.setVisitSchedule();
+    const c = visitRateCounters(auto.visitRateStats(), auto.visitSchedule());
+    expect(c.rate).toBeCloseTo(0.2, 12);
+    expect(c.target).toBeCloseTo(VISIT_RATE.target, 12);
+    expect(c.holdFloor).toBeCloseTo(VISIT_RATE.floor, 12);
+    expect(c.auto).toBe(true);
+    expect(c.rung).toBe(0);
+    expect(c.schedule?.[0]).toBe(1);
+    // The TS mirror of the engine's constants agrees with the engine.
+    expect(c.schedule?.[1]).toBeCloseTo(VISIT_RATE.target, 12);
+    expect(c.schedule?.[8]).toBeCloseTo(VISIT_RATE.autoFloor, 12);
+    expect((c.schedule?.[1] ?? 0) * (c.schedule?.[7] ?? 0)).toBeCloseTo(VISIT_RATE.cap, 12);
+    auto.free();
+    s.setVisitSchedule();
+    expect(visitRateCounters(s.visitRateStats()).auto).toBe(false);
     s.free();
   });
 });

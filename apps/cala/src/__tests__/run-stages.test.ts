@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   createStageLog,
+  discoverDoneText,
+  EXTRACT_CANCELLED_TEXT,
   EXTRACT_AFTER_DISCOVER_DEFAULT,
   LIVE_NOTE,
   NEXT_STEP_HINT,
@@ -110,5 +112,15 @@ describe('Extract after Discover default and the next-step hint', () => {
     expect(showNextStepHint({ ...HINT_IN, discover: 'running' })).toBe(false);
     expect(showNextStepHint({ ...HINT_IN, extract: 'running' })).toBe(false);
     expect(showNextStepHint({ ...HINT_IN, extract: 'done' })).toBe(false);
+  });
+});
+
+describe('the Progress heading after Discover', () => {
+  it('says how an unfinished Extract ended, and how to run it again', () => {
+    expect(discoverDoneText('idle')).toBe('Discover done');
+    expect(discoverDoneText('done')).toBe('Discover done');
+    expect(discoverDoneText('cancelled')).toBe('Discover done, Extract cancelled');
+    expect(discoverDoneText('error')).toContain('Extract stopped');
+    expect(EXTRACT_CANCELLED_TEXT).toContain('press Extract');
   });
 });

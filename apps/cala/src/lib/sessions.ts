@@ -2,7 +2,7 @@
  * Several recordings (sessions) under one selected folder.
  *
  * Miniscope V4 writes one folder per device inside a time-stamped experiment
- * folder: `data/2026_11_10/14_02_33/My_V4_Miniscope/0.avi, 1.avi, ...` with the
+ * folder: `data/<date>/<time>/My_V4_Miniscope/0.avi, 1.avi, ...` with the
  * device `metaData.json` and `timeStamps.csv` beside the videos, a behaviour
  * camera in `BehavCam_0/` next to it, and an experiment-level `metaData.json`
  * (with `recordingStartTime`) one folder up. Older DAQ software writes
@@ -17,20 +17,15 @@
  * `discoverKinds`), else from the names. Apart from `discoverKinds`, pure
  * functions on names and strings; nothing reads a file.
  */
-import type { FolderEntry } from './frame-source.ts';
+import type { FolderEntry, SessionInput } from './frame-source.ts';
 import { readDeviceRoles, roleFromName, type RoleInfo, type RoleSource } from './device-roles.ts';
 import { naturalCompare } from './natural-sort.ts';
-import { detectSeries, dirOf, seriesLabel, type VideoSeries } from './video-series.ts';
+import { baseOf, detectSeries, dirOf, seriesLabel, type VideoSeries } from './video-series.ts';
 
 /** Same patterns as the sidecar lookup in `frame-source.ts`. */
 const METADATA_NAME = /(?:^|[_-])metadata\.json$/i;
 const TIMESTAMPS_NAME = /(?:^|[_-])time_?stamps?\.csv$/i;
 const MINISCOPE_DIR = /miniscope/i;
-
-function basename(dir: string): string {
-  const slash = dir.lastIndexOf('/');
-  return slash < 0 ? dir : dir.slice(slash + 1);
-}
 
 /** Series that are "the same kind of recording" across sessions. */
 export interface SeriesKind {
@@ -70,7 +65,7 @@ export function seriesKindKey(s: VideoSeries): string {
   const ext = s.ext.toLowerCase();
   return s.prefix !== ''
     ? `p:${s.prefix.toLowerCase()}:${ext}`
-    : `d:${basename(s.dir).toLowerCase()}:${ext}`;
+    : `d:${baseOf(s.dir).toLowerCase()}:${ext}`;
 }
 
 /**
@@ -87,9 +82,9 @@ export function groupKinds(
     let k = byKey.get(key);
     if (!k) {
       const label =
-        s.prefix !== '' || basename(s.dir) === ''
+        s.prefix !== '' || baseOf(s.dir) === ''
           ? seriesLabel(s)
-          : `${basename(s.dir)}/${seriesLabel(s)}`;
+          : `${baseOf(s.dir)}/${seriesLabel(s)}`;
       k = { key, label, series: [], files: 0, role: null };
       byKey.set(key, k);
     }
@@ -171,6 +166,7 @@ export function chooseKind(kinds: SeriesKind[]): {
   return { chosen: ordered.length === 1 ? ordered[0] : null, candidates: ordered };
 }
 
+/** A session found under the selected folder: its videos and sidecars. */
 export interface SessionCandidate {
   /** = series.key */
   id: string;
@@ -200,6 +196,7 @@ function dirChain(dir: string): string[] {
   return out;
 }
 
+/** The session candidates of one kind, one per series. */
 export function sessionsForKind(entries: FolderEntry[], kind: SeriesKind): SessionCandidate[] {
   return kind.series.map((series) => {
     const dir = series.dir;
@@ -304,6 +301,7 @@ export function removeItem<T>(items: readonly T[], index: number): T[] {
   return items.filter((_, i) => i !== index);
 }
 
+/** What `validateSessions` compares between sessions. */
 export interface SessionGeometry {
   name: string;
   width: number;
@@ -311,6 +309,7 @@ export interface SessionGeometry {
   bitDepth: number;
   fps: number | null;
 }
+/** The outcome of `validateSessions`: errors block the run, warnings do not. */
 export interface SessionCheck {
   errors: string[];
   warnings: string[];
@@ -344,8 +343,6 @@ export function validateSessions(
   return { errors, warnings };
 }
 
-export const RESULTS_DIR = 'cala-results';
-
 function sanitizeSegment(seg: string): string {
   const s = seg.replace(/[^A-Za-z0-9._ -]/g, '_');
   return s === '.' || s === '..' ? '_' : s;
@@ -371,15 +368,20 @@ export function uniqueResultsPaths(dirs: readonly string[]): string[] {
   });
 }
 
-/** The run folder: `cala-results`, or a timestamped sibling when that name is taken. */
-export function runFolderName(existing: ReadonlySet<string>, now: Date): string {
-  if (!existing.has(RESULTS_DIR)) return RESULTS_DIR;
-  const p = (n: number) => String(n).padStart(2, '0');
-  const stamp =
-    `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}` +
-    `_${p(now.getHours())}-${p(now.getMinutes())}-${p(now.getSeconds())}`;
-  const base = `${RESULTS_DIR}_${stamp}`;
-  let name = base;
-  for (let n = 2; existing.has(name); n++) name = `${base}_${n}`;
-  return name;
+/** `recordingStartTime` from the nearest metaData.json that has one. */
+export async function readStartMs(c: SessionCandidate): Promise<number | null> {
+  for (const e of c.metaEntries) {
+    try {
+      const ms = parseRecordingStart(await e.file.text());
+      if (ms !== null) return ms;
+    } catch {
+      // unreadable: try the next one
+    }
+  }
+  return null;
+}
+
+/** The probe input of a discovered session candidate. */
+export function toSessionInput(c: SessionCandidate): SessionInput {
+  return { name: c.name, dir: c.dir, entries: c.entries };
 }

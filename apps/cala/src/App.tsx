@@ -1,7 +1,10 @@
 import type { Component } from 'solid-js';
-import { leaveWarning, resultExported } from './lib/export-state.ts';
+import { clearResultExported, leaveWarning, resultExported } from './lib/export-state.ts';
 import { createEffect, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js';
-import { CompactHeader, DashboardShell } from '@calab/ui';
+import { Badge, CompactHeader, DashboardShell, MeterRow } from '@calab/ui';
+import { ThemeMenu } from './components/ThemeMenu.tsx';
+import { soul } from './lib/soul.ts';
+import { focusPageTitle } from './lib/focus.ts';
 import { AuthCallback, CommunityAuthMenu, FeedbackMenu, isAuthCallback } from '@calab/community-ui';
 import {
   authLoading,
@@ -19,11 +22,10 @@ import { createPipelineStore } from './lib/pipeline-store.ts';
 import { createCellStore } from './lib/cell-store.ts';
 import { extractQc, QC_SCOPE_DEFAULT } from './lib/extract-qc.ts';
 import { loadSpanStats } from './lib/extract-qc-wasm.ts';
-import { ASSUMED_FPS } from './lib/miniscope-meta.ts';
+import { effectiveFps, type RunParams } from './lib/run-params.ts';
 import type { QcSnapshot } from './lib/qc.ts';
 import { createCompressClient } from './lib/compress-client.ts';
-import { compressPoolSize, helpersFor, parsePoolOverride } from './lib/compress-pool.ts';
-import { COMPRESS_DEFAULTS } from './lib/compress-feed.ts';
+import { helpersFor } from './lib/compress-pool.ts';
 import {
   createCompressStore,
   fileFactorsBlocked,
@@ -33,7 +35,7 @@ import {
 import { createFactorExtract } from './lib/factor-extract.ts';
 import { FACTOR_STALL_TEXT, FactorSettle, FileSettleChoice } from './lib/factor-settle.ts';
 import { STOPPED_TEXT } from './lib/compress-runner.ts';
-import { factorsFromPage } from './lib/factor-run.ts';
+import { parsePageFlags } from './lib/page-flags.ts';
 import { createPass2Store, replayBlocked } from './lib/pass2-store.ts';
 import {
   createStageLog,
@@ -46,12 +48,8 @@ import {
 import { createReviewClient } from './lib/review-client.ts';
 import { createReviewStore, reviewEvery } from './lib/review-store.ts';
 import { createIndexedDbFlatFieldCache } from './lib/flat-field-cache.ts';
-import {
-  createSlowClient,
-  PARALLEL_FORWARD_BUFFERS,
-  RESERVED_THREADS,
-  visitWorkerCount,
-} from './lib/slow-client.ts';
+import { createSlowClient, PARALLEL_FORWARD_BUFFERS } from './lib/slow-client.ts';
+import { threadBudget } from './lib/thread-budget.ts';
 import { FovPanel, pipelineFovSource } from './components/FovPanel.tsx';
 import { SelectedCellPanel } from './components/CellsPanel.tsx';
 import { BoundaryBadge } from './components/BoundaryBadge.tsx';
@@ -59,24 +57,27 @@ import { detailTabs, SideColumn } from './components/SideTabs.tsx';
 import { createQcTableState } from './components/QcTable.tsx';
 import { createSideTab, showPickedCell } from './lib/side-tab.ts';
 import { OpenFolder } from './components/OpenFolder.tsx';
-import { RunPanel, RunStatusStrip } from './components/RunPanel.tsx';
+import { RunPanel } from './components/RunPanel.tsx';
+import { Compute } from './components/Compute.tsx';
+import { SettingsTab } from './components/SettingsTab.tsx';
+import { ExportMenu } from './components/ExportMenu.tsx';
+import { createLiveResult } from './lib/live-export.ts';
+import { extractQcError, extractQcLanded, qcBasis, type ExtractQcRun } from './lib/qc-view.ts';
+import type { LiveResultState } from './lib/session-run.ts';
+import { RunRail, type RailSession } from './components/RunRail.tsx';
 import { createFovLayout } from './lib/fov-layout.ts';
 import { createRunHistory } from './lib/run-history.ts';
 import { createHistoryUi, HistoryExpanded } from './components/HistoryPanel.tsx';
-import { SessionSetup } from './components/SessionSetup.tsx';
-import { createSessionList, toSessionInput } from './lib/session-list.ts';
+import { toSessionInput, type SessionCandidate } from './lib/sessions.ts';
 import { createMultiRun } from './lib/multi-run.ts';
 import { setupAnalyticsEffects } from './lib/analytics-integration.ts';
 import { sessionBoundaries, sessionOfFrame } from './lib/frame-source.ts';
-import {
-  directoryResultsSink,
-  ensureReadwrite,
-  zipResultsSink,
-  type WritableDirLike,
-} from './lib/session-export.ts';
 import { supportsDirectoryPicker } from './lib/directory-picker.ts';
 import { ProjectView } from './components/ProjectView.tsx';
-import { createProjectStore } from './lib/project-store.ts';
+import { createProjectStore, type ProjectOpen } from './lib/project-store.ts';
+import { createIdbDraftStore, createOpfsRunCopyStore } from './lib/browser-store.ts';
+import { SavedRuns } from './components/SavedRuns.tsx';
+import type { RunFile } from '@calab/project';
 import {
   createIndexedDbRecentStore,
   rememberProject,
@@ -85,20 +86,12 @@ import {
 import { LIBRARY_MODE_LABEL } from './lib/session-run.ts';
 import { createLookbackClient } from './lib/lookback-client.ts';
 import { loadSpeedSettings } from './lib/speed-track.ts';
-import { presetCurve } from './lib/speed-schedule.ts';
-import { PACE_BATCH, PACE_SLACK } from './lib/frame-pacer.ts';
+import { PACE_SLACK } from './lib/frame-pacer.ts';
+import { PACE_BATCH } from './lib/pipeline-plan.ts';
 import { FLOOR, TRACKER } from './lib/speed-floor.ts';
 import { LOOKBACK } from './lib/slow-runner.ts';
-import {
-  CSETTLE,
-  GOVERNOR,
-  noiseMap,
-  SETTLE,
-  settleChange,
-  settlePoolSize,
-  settleVisitRate,
-  unitFootprints,
-} from './lib/settle.ts';
+import { BG_SETTLE, noiseMap, SETTLE, settleChange, unitFootprints } from './lib/settle.ts';
+import { GOVERNOR } from './lib/settle-governor.ts';
 import {
   gatherRunRecord,
   primeRunRecordContext,
@@ -108,14 +101,19 @@ import {
   type RunRecordSources,
 } from './lib/run-provenance.ts';
 import type { LibraryView } from './workers/slow-types.ts';
-import type { ExportInput } from './lib/export.ts';
+import { DISCOVER_ONLY_EXPORT_NOTE, type ExportInput } from './lib/export.ts';
 import type { ProjectResult } from './lib/project-index.ts';
 import { openResult, type LoadedResult } from './lib/result-file.ts';
+import { plannedSeedLink, prepareSeed, seedLink, type SeedRequest } from './lib/seed.ts';
+import type { SeedPickerSource } from './components/SeedPicker.tsx';
+import { CALA_APP, CALA_EXPORT_FILE } from './lib/run-file.ts';
+import { isRefusal, readConfigFile } from './lib/config-file.ts';
 import { ResultView, type ResultOrigin } from './components/ResultView.tsx';
 import { DonatePanel, MyDonationsEntry } from './components/DonatePanel.tsx';
 import { BrowseDonationsEntry } from './components/BrowseDonations.tsx';
 import { createDonationStore } from './lib/donation-store.ts';
 import type { DonationSource } from './workers/donation-types.ts';
+import { errMsg } from './lib/errors.ts';
 
 const App: Component = () => {
   // Magic-link redirect: show the sign-in confirmation instead of the app.
@@ -132,13 +130,12 @@ const App: Component = () => {
   // eslint-disable-next-line solid/components-return-once
   if (isAuthCallback()) return <AuthCallback user={user} loading={authLoading} />;
 
-  // The worker (and the files it holds) lives as long as the app.
-  // `?pipeline=0`: the old single-worker path (to compare frame rates).
-  const params = new URLSearchParams(window.location.search);
+  // The page's URL flags, read once (`lib/page-flags.ts`).
+  const flags = parsePageFlags(window.location.search);
+  // The workers (and the files they hold) live as long as the app.
   const client = createFrameClient(undefined, {
-    pipelined: params.get('pipeline') !== '0',
     // `?gpu=0`: WASM motion correction (to compare with WebGPU).
-    gpu: params.get('gpu') !== '0',
+    gpu: flags.gpu,
   });
   const store = createViewerStore(client);
   // The run's history over stream time: fed by the cell and pipeline stores, read by the History views.
@@ -148,27 +145,37 @@ const App: Component = () => {
   // Cell discovery runs in a worker of its own, fed directly by the frame
   // worker, with its tile visits spread over the spare cores.
   // `?visits=N`: that many visit workers (0 = the slow worker visits itself).
-  const visits = params.get('visits');
   // `?review` (with `?compress`): the history review, every 8 compressed windows
   // (`?review=N`: every N), in a worker of its own. One core is left for it.
   // A live stream settles and extracts on the factors Discover writes, and a recording
   // on the factors the GPU compresses while Discover runs, by default (`?factors=0`: off;
   // `?compress&review` turns it off for the review). On a recording `?factors` runs as
-  // with `?compress`, and `?factors=file` (experimental) compresses on the CPU.
-  const pageFactors = factorsFromPage(params);
+  // with `?compress`, and `?factors=file` compresses on the CPU.
+  const pageFactors = flags.factors;
   if (pageFactors.warn) console.warn(pageFactors.warn);
-  const reviewWindows = pageFactors.review ? reviewEvery(params.get('review')) : null;
+  const reviewWindows = pageFactors.review ? reviewEvery(flags.review) : null;
+  // The visit workers, the settle pool and the compress pool from one core count
+  // (`lib/thread-budget.ts`). The settle pool: S more look-back workers that take only the
+  // settle's chunks (worker 0 keeps need-driven look-back and the Final settle), started when a
+  // run first goes below Max; `?debug&lbpool=S` overrides S (measurement). The compress pool: a
+  // recording's windows are compressed by the compress worker and its helpers, few while
+  // Discover reads and more after its last frame; `?debug&cpool=D,E` sets both (measurement).
+  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined;
+  const threads = threadBudget(cores, {
+    visits: flags.visits,
+    review: reviewWindows !== null,
+    lbpool: flags.lbpool,
+    cpool: flags.cpool,
+  });
   const slow = createSlowClient(
     client,
     (msg) => cells.onSlowMessage(msg),
     undefined,
-    visits !== null && visits !== ''
-      ? visitWorkerCount(Number(visits) + RESERVED_THREADS)
-      : visitWorkerCount(navigator.hardwareConcurrency - (reviewWindows === null ? 0 : 1)),
+    threads.visitWorkers,
   );
   // `?noqc`: run without online quality control (to measure its cost).
   // `?compress`: also compress the preprocessed frames into low-rank factors, window by
-  // window, in a worker of its own (experimental; windows and factors are files in OPFS).
+  // window, in a worker of its own (windows and factors are files in OPFS).
   const compress = pageFactors.compressWorker ? createCompressStore(cells) : undefined;
   // The review worker gets the factors from the compress worker; the cells it
   // finds go to the slow loop, which takes them on probation.
@@ -179,23 +186,8 @@ const App: Component = () => {
           slow.addReviewed(session, candidates),
         );
   const reviewClient = review ? createReviewClient((msg) => review.onMessage(msg)) : undefined;
-  // The settle pool: S more look-back workers that take only the settle's chunks (worker 0
-  // keeps need-driven look-back and the end settle), started when a run first goes below
-  // Max. S from the core count (`settlePoolSize`); `?debug&lbpool=S` overrides it (measurement).
-  const lbPool = settlePoolSize(
-    typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined,
-    params.has('debug') && params.has('lbpool') ? Number(params.get('lbpool')) || 0 : null,
-  );
-  // The compress pool: a recording's windows are compressed by the compress worker and its
-  // helpers, few while Discover reads and more after its last frame (`compressPoolSize`);
-  // `?debug&cpool=D,E` sets both (measurement).
-  const cpool =
-    (params.has('debug') ? parsePoolOverride(params.get('cpool')) : null) ??
-    compressPoolSize(
-      typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined,
-      slow.visitWorkers,
-      lbPool,
-    );
+  const lbPool = threads.settlePool;
+  const cpool = threads.compressPool;
   const compressHelpers = helpersFor(cpool);
   const compressClient = compress
     ? createCompressClient(
@@ -208,15 +200,13 @@ const App: Component = () => {
     : undefined;
   // Look-back: Discover refines footprints as it goes by re-reading past frames in a
   // worker of its own, and settles at the end (the Final settle).
-  // A recording on disk (one session or a Joint run of several), pipelined workers only.
-  const pipelined = params.get('pipeline') !== '0';
+  // A recording on disk (one session or a Joint run of several) only.
   const lookbackClient = createLookbackClient({
     slow,
     pool: lbPool,
     source: () => store.source(),
     blocked: () => {
       const i = store.info();
-      if (!pipelined) return 'Look-back needs the pipelined workers (not ?pipeline=0).';
       if (!i) return 'Open a recording first.';
       if (i.live) return 'Look-back needs a recording on disk (not a live stream).';
       return null;
@@ -234,12 +224,60 @@ const App: Component = () => {
     },
   });
   // `?flatfield=0`: start with the sensor flat field off (to compare frame rates).
+  /** Export files picked as a seed source (by name; `seed.from.file`), while the page is open. */
+  const seedFiles = new Map<string, File>();
+  /** A seed's source: the export of a run of the open project, or a picked export file. */
+  async function openSeedSource(
+    from: SeedRequest['from'],
+  ): Promise<{ result: LoadedResult; artifact: string }> {
+    if (from.file) {
+      const f = seedFiles.get(from.file);
+      if (!f) throw new Error(`Pick ${from.file} again: the file is no longer open.`);
+      return { result: await openResult(f, f.name), artifact: f.name };
+    }
+    const r = project
+      .index()
+      ?.results.find(
+        (x) =>
+          x.app === CALA_APP &&
+          x.run === from.run &&
+          (from.stream === null || x.stream === from.stream),
+      );
+    if (!r) throw new Error(`The seed run ${from.run} has no result in this project.`);
+    const file = await project.resultFile({ export_path: r.path });
+    return { result: await openResult(file, r.stream), artifact: CALA_EXPORT_FILE };
+  }
+  /** The setup page's seed picker: the project's results, picked files, and a look at each. */
+  const seedPicker: SeedPickerSource = {
+    results: () =>
+      [...(project.index()?.results ?? [])]
+        .filter((r) => r.app === CALA_APP)
+        .sort((a, b) => (a.created < b.created ? 1 : -1))
+        .map((r) => ({ run: r.run, stream: r.stream, cells: r.cells, created: r.created })),
+    unlistedNote: () =>
+      project.canWrite()
+        ? null
+        : "Runs saved as zip downloads aren't listed here: this browser can't read them back. Unzip one and pick its cala-export.npz with “An export file…”.",
+    addFile: (f) => {
+      seedFiles.set(f.name, f);
+      return f.name;
+    },
+    inspect: async (from) => {
+      const { result } = await openSeedSource(from);
+      return {
+        cells: result.ids.length,
+        qcPass: result.qc ? result.qc.rows.filter((r) => r.pass).length : null,
+        reference: result.images.some((i) => i.key === 'fov_mean'),
+        skirts: result.library.skirt !== undefined,
+      };
+    },
+  };
   const pipeline = createPipelineStore(
     client,
-    params.get('flatfield') === '0' ? { flatField: false } : {},
+    flags.flatFieldOff ? { flatField: false } : {},
     undefined,
     cells,
-    !params.has('noqc'),
+    !flags.noqc,
     slow.visitWorkers > 0 ? PARALLEL_FORWARD_BUFFERS : undefined,
     {
       // The sensor flat field is stored per device in this browser (IndexedDB).
@@ -268,29 +306,54 @@ const App: Component = () => {
         }
       : compress,
     lookbackClient,
+    // Workers ended after the previous run (`releaseAfterDiscover`, `releaseAfterExtract`).
+    async () => {
+      compressClient?.helpersReady();
+      await slow.ready();
+    },
+    // Seeded and Apply runs: the past result is a run of the open project, or a picked export.
+    {
+      prepare: (request) => prepareSeed(request, openSeedSource),
+      send: (session, wire) => slow.seed(session, wire),
+    },
   );
+  // The compress and review workers' busy time joins the work readings (the worker squares).
+  if (compress) {
+    createEffect(
+      on(compress.status, (st) => {
+        if (st?.busy) pipeline.noteSideBusy('compress', st.busy);
+      }),
+    );
+  }
+  if (review) {
+    createEffect(
+      on(review.status, (st) => {
+        if (st?.busy) pipeline.noteSideBusy('review', st.busy);
+      }),
+    );
+  }
   // The Speed block's saved settings (mode, last Fixed speed, Background settle cap); the URL
   // parameters below win for this page.
   const speed = loadSpeedSettings();
-  if (speed.mode === 'fixed') pipeline.setPaceFps(speed.fixedFps, 'setting');
-  if (speed.mode === 'curve')
-    pipeline.setSpeedCurve(presetCurve(speed.preset), { preset: speed.preset });
-  if (speed.mode === 'auto') pipeline.setAutoBudget(speed.autoBudget);
-  if (speed.cap === 0) pipeline.setCsettle(false);
-  else pipeline.setCsettleCeiling(speed.cap);
+  // Each mode's value first (remembered while another mode is chosen), then the mode.
+  pipeline.setSpeedParam('fps', speed.fixedFps, 'setting');
+  pipeline.setSpeedParam('curve', speed.preset, 'setting');
+  pipeline.setSpeedParam('auto_budget', speed.autoBudget, 'setting');
+  pipeline.setSpeedParam('mode', speed.mode, 'setting');
+  if (speed.cap === 0) pipeline.setBgSettleOn(false);
+  else pipeline.setBgSettleCeiling(speed.cap);
   // Look-back (with its Final settle) is on by default for recordings; `?lookback=0` turns it off.
-  if (params.get('lookback') === '0') pipeline.setLookback(false);
+  if (flags.lookbackOff) pipeline.setLookback(false);
   if (pageFactors.factors) pipeline.setFactors(true);
   pipeline.setFactorsDefault(pageFactors.factorsDefault);
   pipeline.setCompressAsked(pageFactors.compressAsked);
   pipeline.setCompressPool(cpool);
   // `?debug&cbacklog=GB`: the cap on window files waiting for compression (measurement).
-  const cbacklog = params.has('debug') ? Number(params.get('cbacklog')) : NaN;
-  if (cbacklog > 0) pipeline.setCompressBacklogCap(cbacklog * 2 ** 30);
-  // `?debug&fextract=0`: Extract on factors on rebuilt frames, as before slice 6 (measurement).
-  pipeline.setFrameExtract(params.has('debug') && params.get('fextract') === '0');
+  if (flags.cbacklogGb > 0) pipeline.setCompressBacklogCap(flags.cbacklogGb * 2 ** 30);
+  // `?debug&fextract=0`: Extract on factors on rebuilt frames, (measurement).
+  pipeline.setFrameExtract(flags.frameExtract);
   // `?debug&lbpoolmax`: the settle pool starts at Max too (measurement: the pooled Final settle at Max).
-  pipeline.setPoolAtMax(params.has('debug') && params.has('lbpoolmax'));
+  pipeline.setPoolAtMax(flags.poolAtMax);
   if (pageFactors.factorsFile)
     pipeline.setFactorsFile(true, () => {
       const s = store.source();
@@ -298,38 +361,35 @@ const App: Component = () => {
     });
   pipeline.setFactorsGpu(pageFactors.factorsGpu);
   // `?debug&gpucheck=N`: the GPU's factors of the first N windows against the CPU's (measurement).
-  const gpucheck = params.has('debug') ? Math.floor(Number(params.get('gpucheck'))) : NaN;
-  pipeline.setGpuCheck(gpucheck > 0 ? gpucheck : 0);
+  pipeline.setGpuCheck(flags.gpucheck > 0 ? flags.gpucheck : 0);
   // Background settle (settle during Discover) is on under look-back whenever the target is
   // below Max; `csettle=0` turns it off, `csettle=yield` or `csettle=yieldN` feeds each answer
   // N frames at a time (1 by default), `csrate=1|0.5` lowers the cap from 2 re-read frames
   // per live frame.
-  const cs = params.get('csettle');
   // The URL decides the settle when it says anything about it, over the Speed block's saved cap.
-  if (cs !== null || params.has('csrate')) pipeline.setCsettle(cs !== '0', 'url');
-  if (cs !== null && cs !== '0') {
-    const y = /^yield(\d*)$/.exec(cs);
-    if (y) pipeline.setCsettleYield(y[1] ? Number(y[1]) : 1);
+  if (flags.csettle) {
+    pipeline.setBgSettleOn(flags.csettle.on, 'url');
+    if (flags.csettle.yield !== null) pipeline.setBgSettleYield(flags.csettle.yield);
+    if (flags.csettle.ceiling !== null) pipeline.setBgSettleCeiling(flags.csettle.ceiling, 'url');
   }
-  if (params.has('csrate')) pipeline.setCsettleCeiling(Number(params.get('csrate')), 'url');
   // `?debug&needfirst` (measurement only): with one look-back worker, need-driven look-back
   // goes first and Background settle asks only when it has nothing to ask.
-  if (params.has('debug') && params.has('needfirst') && params.get('needfirst') !== '0')
-    pipeline.setCsettleNeedFirst(true);
-  // `?debug&visitrate=off` (measurement only): no Discover visit cap and no hold (the behaviour
-  // before the fixed visit rate; `lib/visit-rate.ts`).
-  if (params.has('debug') && params.get('visitrate') === 'off') pipeline.setVisitRateOff(true);
-  // `?debug&settlevisits=R` (measurement only): the Final settle's visit rate, visits per settle
+  if (flags.needFirst) pipeline.setBgSettleNeedFirst(true);
+  // `?debug&repeatable=0|1` (measurement only): every start is not / is repeatable, whatever the
+  // Repeatable setting says.
+  if (flags.repeatable !== null) pipeline.setRepeatableDebug(flags.repeatable);
+  // `?debug&visitrate=off|auto` (measurement only): no Discover visit cap and no hold (the
+  // behaviour before the fixed visit rate), or the opt-in Auto schedule instead of the fixed rate (`lib/visit-rate.ts`).
+  if (flags.visitRate !== null) pipeline.setVisitRateSetting(flags.visitRate);
+  // `?debug&settlevisits=R` (measurement only): the frame engine's Final settle visit rate, visits per settle
   // frame; `off` hands out visits whenever a visit worker is free (the behaviour before).
-  if (params.has('debug') && params.has('settlevisits'))
-    pipeline.setSettleVisitRate(settleVisitRate(params.get('settlevisits')));
+  if (flags.settleVisits !== null) pipeline.setSettleVisitRate(flags.settleVisits);
   // `?debug&pacefps=30` (measurement only): read the recording at a stream's rate.
-  if (params.has('debug') && params.has('pacefps'))
-    pipeline.setPaceFps(Number(params.get('pacefps')), 'url');
+  if (flags.paceFps !== null) pipeline.setPaceFps(flags.paceFps, 'url');
   // `?debug`: log the time of each displayed frame change; `smooth=0` turns smooth playback off.
-  if (params.has('debug')) {
+  if (flags.debug) {
     pipeline.setDisplayLog(true);
-    if (params.get('smooth') === '0') pipeline.setSmoothPlayback(false);
+    if (flags.smoothOff) pipeline.setSmoothPlayback(false);
   }
   // ---- Run stages (docs/stages.md): Discover (look-back and Final settle), Extract ----
   const stageLog = createStageLog();
@@ -360,7 +420,37 @@ const App: Component = () => {
           () => pipeline.factorFileRun(),
         )
       : undefined;
-  const pass2 = createPass2Store(client, pipeline, cells, undefined, undefined, factorExtract);
+  const pass2 = createPass2Store(client, pipeline, cells, undefined, factorExtract);
+  // ---- Workers with no job left: ending a worker is what returns its WASM memory ----
+  // Once Discover's final library is out, nothing talks to the slow worker, its visit workers or
+  // the look-back workers until the next Discover start: Extract solves with the library the main
+  // thread holds, and the export reads the slow loop's last status kept here. They end now, before
+  // Extract's memory peak; the next start brings them back (`workersReady` above).
+  let releasedFor = 0;
+  createEffect(() => {
+    const session = cells.session();
+    if (cells.status()?.final !== true || session === releasedFor) return;
+    releasedFor = session;
+    lookbackClient.release?.();
+    slow.release();
+  });
+  // A slow-worker error ends the run (`pipeline-store`); the workers that raised it are not reused,
+  // so the next start brings up fresh ones.
+  cells.onError(() => {
+    lookbackClient.release?.();
+    slow.release();
+  });
+  // A finished Extract on factors leaves the compress helpers nothing to do until the next run,
+  // back-fill or Extract (`helpersReady`).
+  createEffect(
+    on(
+      () => pass2.status(),
+      (st) => {
+        if (st === 'done' && untrack(pass2.result)?.source === 'factors')
+          compressClient?.releaseHelpers();
+      },
+    ),
+  );
   /** Log a stage event on the run's timeline (at the end of what Discover read). */
   const logStage = (stage: StageName, detail: string) =>
     runHistory.log({
@@ -423,22 +513,66 @@ const App: Component = () => {
         ...(cs.waitS !== undefined ? { waitS: cs.waitS, waits: cs.waits ?? 0 } : {}),
       };
     }
+    // Every cell's live SNR on the final snapshot, independent of the round-robin.
+    cells.settleLiveQc();
     stageLog.end('discover', 'done', data);
     logStage('discover', `Discover done: ${data.cells} cells`);
   });
+  /** The run's frame rate (the recording's, or the override); null before either is known. */
+  const runFps = (): number | null => pipeline.runParams()?.engine.fps ?? store.info()?.fps ?? null;
+  // Live QC: peak SNR on the current session so far, the Extract definition on
+  // Discover's traces (live-qc.ts). The statistics function (and with it the
+  // main thread's wasm module) is loaded at the run's first QC snapshot, not
+  // before: a run without QC never loads it.
+  let liveQcFor: RunParams | null = null;
+  createEffect(
+    on([() => pipeline.runParams(), () => cells.qc() !== null], ([run, hasQc]) => {
+      if (run !== liveQcFor) {
+        cells.setLiveQc(null);
+        liveQcFor = null;
+      }
+      if (!run || !hasQc || liveQcFor === run) return;
+      liveQcFor = run;
+      void loadSpanStats(run.json)
+        .then((backend) => {
+          if (pipeline.runParams() !== run) return;
+          cells.setLiveQc({
+            backend,
+            sessionAt: (frame) => {
+              const info = store.info();
+              const span = info?.sessions?.[sessionOfFrame(info, frame)];
+              const fps = effectiveFps(run.params.time.fps_override, span?.fps ?? info?.fps);
+              return { start: span?.startFrame ?? 0, fps: fps?.fps ?? run.engine.fps };
+            },
+          });
+        })
+        .catch((err: unknown) => console.warn('Live QC unavailable:', err));
+    }),
+  );
   // Extract's QC: the trace statistics recomputed on the extracted traces
   // (extract-qc.ts). Discover's last snapshot supplies the other metrics.
   let qcBase: QcSnapshot | null = null;
+  // Extract's QC of the latest Extract result: until it lands the verdicts are provisional (qc-view.ts
+  // `qcBasis`) and the manual export waits (`exportQcGate`). Keyed by the result object, so a new
+  // session's result starts provisional again.
+  const [extractQcRun, setExtractQcRun] = createSignal<ExtractQcRun | null>(null);
   async function extractQcFor(
     range: { start: number; end: number },
     fps: number,
   ): Promise<QcSnapshot | null> {
     const r = pass2.result();
-    if (!r) return null;
-    const backend = await loadSpanStats();
-    const rate = fps > 0 ? fps : ASSUMED_FPS;
+    const run = pipeline.runParams();
+    if (!r || !run) return null;
+    const backend = await loadSpanStats(run.json);
+    // The span's rate in force (the override, else its session's own), else the run's.
+    const rate = fps > 0 ? fps : run.engine.fps;
     return extractQc(r.traces, r.ids, range, rate, QC_SCOPE_DEFAULT, qcBase, backend);
   }
+  /** Extract's motion backend for its stage-log entry (none: Extract did not correct motion). */
+  const extractMotionBackend = () => {
+    const b = pass2.motionBackend();
+    return b ? { motionBackend: b } : {};
+  };
   // Extract: its store's status, into the stage log.
   createEffect(
     on(
@@ -464,17 +598,30 @@ const App: Component = () => {
             ...(r?.source === 'file'
               ? { source: 'file' as const, sourceReason: r.sourceReason }
               : {}),
+            ...extractMotionBackend(),
           });
           logStage('extract', 'Extract done');
           const result = r;
-          if (result)
-            void extractQcFor({ start: 0, end: result.frames }, store.info()?.fps ?? 0)
+          if (result) {
+            setExtractQcRun({ of: result, state: 'pending' });
+            void extractQcFor({ start: 0, end: result.frames }, runFps() ?? 0)
               .then((snap) => {
-                if (snap && pass2.result() === result) cells.replaceQc(snap);
+                if (pass2.result() !== result) return;
+                if (snap) cells.replaceQc(snap);
+                setExtractQcRun({ of: result, state: snap ? 'landed' : 'none' });
               })
-              .catch((err: unknown) => console.warn('Extract QC failed:', err));
+              .catch((err: unknown) => {
+                if (pass2.result() !== result) return;
+                setExtractQcRun({ of: result, state: 'failed', error: errMsg(err) });
+                runHistory.log({
+                  frame: result.frames,
+                  kind: 'warning',
+                  detail: `Extract's QC failed: ${errMsg(err)}`,
+                });
+              });
+          }
         } else if (st === 'error' || st === 'cancelled') {
-          stageLog.end('extract', st, { frames: pass2.processed() });
+          stageLog.end('extract', st, { frames: pass2.processed(), ...extractMotionBackend() });
           logStage('extract', `Extract ${st === 'error' ? 'stopped by an error' : 'cancelled'}`);
         }
       },
@@ -489,7 +636,20 @@ const App: Component = () => {
       },
     ),
   );
-  createEffect(() => cells.setFps(store.info()?.fps ?? FALLBACK_PLAYBACK_FPS));
+  createEffect(() => {
+    const f = runFps();
+    if (f !== null) cells.setFps(f);
+  });
+  // The history opens at the recording's detected rate; its stream times follow the run's rate
+  // in force (the override, when set) once the run's params resolve, before its first frame.
+  createEffect(
+    on(
+      () => pipeline.runParams(),
+      (run) => {
+        if (run) runHistory.setFps(run.engine.fps);
+      },
+    ),
+  );
   // Recording read, final library out, every window compressed: solve the
   // traces of the whole recording again from the factors, with that library.
   createEffect(() => {
@@ -502,7 +662,7 @@ const App: Component = () => {
     }
   });
   // A factor run: when the slow loop waits for the factors, begin the settle on them or end
-  // the wait; a watchdog gives up on a compressor that stopped.
+  // the wait; a watchdog gives up on a compressor that stopped while the settle or Extract waits.
   if (compress) {
     const factorSettle = new FactorSettle();
     const fileChoice = new FileSettleChoice();
@@ -518,7 +678,7 @@ const App: Component = () => {
       const frames = pipeline.processed();
       const waiting = st?.lookback?.settle?.waiting === true;
       const now = performance.now();
-      if (waiting) {
+      if (waiting || pass2.waiting() !== null) {
         watchdog.note(compress.status(), now);
         const stallState = pipeline.factorFileRun()
           ? compress.fileFactors(ended, frames)
@@ -542,8 +702,9 @@ const App: Component = () => {
         height: i?.height ?? 0,
       });
       if (a.kind === 'begin') {
-        lookbackClient.beginFactors?.(a.session, a.factors);
-        slow.factorsReady(a.session, a.frames);
+        lookbackClient.beginFactors?.(a.session, a.factors, pipeline.runParams()?.json);
+        // With the factors' windows: the window engine's plan is taken from them.
+        slow.factorsReady(a.session, a.frames, a.factors);
       } else if (a.kind === 'fail') slow.factorsFailed(a.session, a.reason);
       else if (a.kind === 'release') lookbackClient.reset(a.session);
       const fileState = compress.fileFactors(ended, frames);
@@ -555,11 +716,11 @@ const App: Component = () => {
         reason: fileFactorsBlocked(fileState, compress.status(), compress.error(), frames),
         info: compress.factorInfo(),
         behind: compress.behind(frames),
-        window: COMPRESS_DEFAULTS.window,
+        window: pipeline.runParams()?.engine.factors.window_frames ?? 0,
         msPerFrame: compress.status()?.msPerFrame ?? 0,
         workers: pipeline.runPool()?.after ?? 1,
         // A GPU run is never more than a window and its slack behind: wait for its last window.
-        wait: (params.has('debug') && params.has('fwait')) || pipeline.gpuFactorRun(),
+        wait: flags.fwait || pipeline.gpuFactorRun(),
         width: i?.width ?? 0,
         height: i?.height ?? 0,
       });
@@ -592,9 +753,11 @@ const App: Component = () => {
       'version' | 'frame' | 'width' | 'height' | 'ids' | 'starts' | 'pixels' | 'values'
     >;
   } | null = null;
-  if (params.has('debug')) {
+  if (flags.debug) {
     (globalThis as { __cala?: unknown }).__cala = {
       cells,
+      /** The ambient-life hub (the activity ribbon's columns, the heartbeat). */
+      soul: soul(),
       pipeline,
       pass2,
       stageLog,
@@ -607,7 +770,7 @@ const App: Component = () => {
       lookbackOn: () => pipeline.lookbackRun(),
       /**
        * A look-back run's library at the end of Discover's frames, before the
-       * end settle (null: not there yet), and how far the end settle moved it
+       * Final settle (null: not there yet), and how far the Final settle moved it
        * against the final library's split-half noise (null until final).
        */
       discoverEnd: () => discoverEnd,
@@ -654,20 +817,39 @@ const App: Component = () => {
   /** The open recording's files, for a donation (null: live, or nothing open). */
   const [donationSource, setDonationSource] = createSignal<DonationSource | null>(null);
 
-  // Opening a folder starts preprocessing and motion correction right away.
-  async function open(files: Parameters<typeof store.openFiles>[0], label: string) {
-    pipeline.stop();
-    await store.openFiles(files, label);
-    setDonationSource(store.info() ? { entries: files } : null);
-    if (store.info()) void pipeline.start();
+  /** The session whose recording is open on its own (null: none, a Joint run's, or a stream). */
+  let openCandidate: SessionCandidate | null = null;
+  /** After an open for a run: rejects with the store's cause when no recording is open. */
+  function openedOrThrow(): void {
+    if (!store.info()) throw new Error(store.error() ?? 'The recording could not be opened.');
   }
 
-  // ---- Multi-session runs (docs/stages.md, "Sessions") ----
-  /** The start screen: open a folder, the session list, or adding to the list. */
-  const [screen, setScreen] = createSignal<'open' | 'sessions' | 'add' | 'project'>('open');
-  const sessionList = createSessionList((s) =>
-    client.probe ? client.probe(s) : Promise.reject(new Error('Sessions cannot be read here.')),
-  );
+  // Opening a session loads its recording (a run's session, from Run on the setup page). The
+  // previous recording's Extract result, stage log, run history and export mark are dropped, so
+  // nothing of it shows or exports under the new label.
+  async function openRecording(candidate: SessionCandidate, label: string) {
+    pipeline.stop();
+    pass2.clear();
+    stageLog.reset();
+    clearResultExported();
+    openCandidate = null;
+    await store.openFiles(candidate.entries, label);
+    const info = store.info();
+    if (info) {
+      openCandidate = candidate;
+      runHistory.reset({
+        fps: info.fps ?? 0,
+        live: false,
+        frameCount: info.frameCount,
+        workers: 0,
+      });
+    }
+    setDonationSource(info ? { entries: candidate.entries } : null);
+  }
+
+  // ---- Runs of plan steps (docs/stages.md, "Sessions") ----
+  /** The start screen, or the setup page (`ProjectView`) of the open project. */
+  const [screen, setScreen] = createSignal<'open' | 'project'>('open');
   const version = import.meta.env.VITE_APP_VERSION || 'dev';
   // ---- Run record (docs/run-record.md): how this run was made, saved with every result ----
   const runTrace = new RunTrace();
@@ -722,10 +904,12 @@ const App: Component = () => {
       residual: pipeline.residual,
       lookback: pipeline.lookback,
       lookbackRun: pipeline.lookbackRun,
-      csettle: pipeline.csettle,
-      csettleCeiling: pipeline.csettleCeiling,
-      csettleYield: pipeline.csettleYield,
-      csettleNeedFirst: pipeline.csettleNeedFirst,
+      repeatableRun: pipeline.repeatableRun,
+      repeatableLost: pipeline.repeatableLost,
+      bgSettleOn: pipeline.bgSettleOn,
+      bgSettleCeiling: pipeline.bgSettleCeiling,
+      bgSettleYield: pipeline.bgSettleYield,
+      bgSettleNeedFirst: pipeline.bgSettleNeedFirst,
       finalSettleLevel: pipeline.runFinalSettleLevel,
       paceFps: pipeline.paceFps,
       smoothPlayback: pipeline.smoothPlayback,
@@ -752,20 +936,85 @@ const App: Component = () => {
     },
     lookbackPoolSize: () => lbPool,
     visitWorkers: () => slow.visitWorkers,
-    tunables: {
-      settle: SETTLE,
-      csettle: CSETTLE,
-      governor: GOVERNOR,
-      lookback: LOOKBACK,
-      pacer: { PACE_BATCH, PACE_SLACK },
-      floor: { FLOOR, TRACKER },
+    // The engine values among them come from the run's resolved params.
+    tunables: () => {
+      const e = pipeline.runParams()?.engine;
+      return {
+        settle: { ...SETTLE, maxFrames: e?.settle.final_max_frames ?? null },
+        csettle: BG_SETTLE,
+        governor: GOVERNOR,
+        lookback: {
+          ...LOOKBACK,
+          jointUpdate: e?.slow_loop.joint_update ?? null,
+          jointSign: e?.slow_loop.joint_sign_rule ?? null,
+          mergeGuardMinSep: e ? (e.slow_loop.merge_guard_min_sep ?? Infinity) : null,
+          rate: e?.lookback.rate ?? null,
+          maxFrames: e?.lookback.max_frames ?? null,
+        },
+        pacer: { PACE_BATCH, PACE_SLACK },
+        floor: { FLOOR, TRACKER },
+      };
     },
+    params: () => pipeline.runParams(),
+    request: () => pipeline.runRequest(),
   };
   const runRecord = (extras?: RunRecordExtras) => gatherRunRecord(runRecordSources, extras);
+  // A Discover-only run of a recording (`stages.extract` off): it writes Discover's traces.
+  const discoverOnly = (): boolean => {
+    const i = store.info();
+    return i !== null && i.live === undefined && !pipeline.extractRun();
+  };
+  // Discover's traces once its run has ended: what a live run writes when it has no Extract,
+  // and what a Discover-only run writes.
+  const liveResult = createLiveResult(
+    pipeline,
+    cells,
+    () => store.info()?.live !== undefined || discoverOnly(),
+  );
+  const liveState = (): LiveResultState | null => {
+    if (!store.info()?.live && !discoverOnly()) return null;
+    if (liveResult.result()) return 'ready';
+    if (liveResult.error()) return 'failed';
+    const ended = pipeline.status() === 'done' && (cells.status()?.final ?? true);
+    return ended && (cells.library()?.ids.length ?? 0) === 0 ? 'empty' : 'waiting';
+  };
+  // Which QC the verdicts are: provisional until Extract's QC lands (and for good if it fails); a run
+  // with no Extract (Discover-only, live) is final at its end, from Discover's traces. Exports write it.
+  createEffect(() => {
+    const noExtract = store.info()?.live !== undefined || discoverOnly();
+    const ended = pipeline.status() === 'done' && (cells.status()?.final ?? true);
+    cells.setQcBasis(
+      qcBasis({
+        extractQcLanded: extractQcLanded(extractQcRun(), pass2.result()),
+        extractExpected: !noExtract,
+        ended,
+      }),
+    );
+    cells.setQcError(extractQcError(extractQcRun(), pass2.result()));
+  });
   const multiRun = createMultiRun({
-    runRecord: (settings) => runRecord({ mode: settings.mode }),
+    // A seeded or Apply run links to its source; an Apply run's results keep the source's ids.
+    links: () => {
+      const s = pipeline.seedRun();
+      if (!s) return { links: [], idSpace: null, kept: null };
+      const report = cells.seedReport();
+      const link = report
+        ? seedLink(s.origin, s.request.select, report)
+        : plannedSeedLink(s.origin, s.request, s.wire);
+      return {
+        links: [link],
+        idSpace: s.request.apply ? s.origin.idSpace : null,
+        kept: report && !report.apply ? report.keptIds : null,
+      };
+    },
+    runRecord: (kind, _session, qcBasis) =>
+      runRecord({ mode: kind, extractAfterDiscover: !discoverOnly(), qcBasis }),
+    liveResult: liveState,
+    liveError: () => liveResult.error(),
+    discoverOnly,
     async openJoint(sessions) {
       pipeline.stop();
+      openCandidate = null;
       const n = sessions.length;
       const inputs = sessions.map((s) => toSessionInput(s.candidate));
       await store.openSessions(
@@ -773,36 +1022,54 @@ const App: Component = () => {
         `${sessions[0].candidate.name} + ${n - 1} more (${n} sessions)`,
       );
       setDonationSource(store.info() ? { sessions: inputs } : null);
-      if (store.info()) void pipeline.start();
+      openedOrThrow();
+      void pipeline.start();
     },
     async openOne(session, index) {
-      pipeline.stop();
+      if (session.live) {
+        await connectLive(session.live);
+        return;
+      }
       const n = multiRun.plan()?.sessions.length ?? 1;
-      await store.openFiles(
-        session.candidate.entries,
-        `Session ${index + 1} of ${n}: ${session.candidate.name}`,
-      );
-      setDonationSource(store.info() ? { entries: session.candidate.entries } : null);
-      if (store.info()) void pipeline.start();
+      // The recording a one-session project shows before its Run is already open.
+      if (openCandidate === session.candidate && store.info()) pipeline.stop();
+      else
+        await openRecording(
+          session.candidate,
+          n === 1
+            ? (project.opened()?.rootName ?? session.candidate.name)
+            : `Session ${index + 1} of ${n}: ${session.candidate.name}`,
+        );
+      openedOrThrow();
+      void pipeline.start();
     },
     stages: () => ({
       discover: discoverActivity(),
       extract: pass2.status(),
       availability: availability(),
       runs: stageLog.runs(),
+      errors: { discover: pipeline.error(), extract: pass2.error() },
     }),
     runExtract: () => void pass2.run(),
-    sessionQc: (range, fps) => extractQcFor(range, fps),
+    sessionQc: async (range, fps) => {
+      // A Discover-only run has no Extract: its export carries Discover's QC at its end.
+      const qc = discoverOnly() ? cells.qc() : await extractQcFor(range, fps);
+      return qc ? { qc, basis: discoverOnly() ? 'discover' : 'extract' } : null;
+    },
     boundaryFlags: () => pipeline.boundaryFlags(),
     exportInput: (): ExportInput | null => {
-      const r = pass2.result();
       const i = store.info();
+      // A Discover-only run writes Discover's traces, never an Extract result left from before.
+      const only = discoverOnly();
+      const r = only
+        ? liveResult.result()
+        : (pass2.result() ?? (i?.live ? liveResult.result() : null));
       if (!r || !i) return null;
       return {
         label: store.label(),
         width: i.width,
         height: i.height,
-        fps: i.fps ?? 0,
+        fps: runFps() ?? 0,
         result: r,
         run: pipeline.record().snapshot(),
         flatField: pipeline.record().flatFieldApplied,
@@ -810,15 +1077,18 @@ const App: Component = () => {
         bitDepth: i.bitDepth,
         stages: stageLog.runs(),
         qc: cells.qc(),
+        qcBasis: cells.qcBasis(),
         firstSeen: cells.firstSeen,
         history: {
           bins: runHistory.history().toExport(),
           eventsJson: runHistory.events().toJSON(),
         },
         version,
+        ...(only ? { notes: [DISCOVER_ONLY_EXPORT_NOTE] } : {}),
       };
     },
     info: () => store.info(),
+    fpsOverride: () => pipeline.runParams()?.params.time.fps_override ?? null,
     version,
   });
   // Anonymous usage analytics (docs/analytics.md): aggregate events only.
@@ -826,6 +1096,7 @@ const App: Component = () => {
     stageRuns: () => stageLog.runs(),
     info: () => store.info(),
     plan: () => multiRun.plan(),
+    project: () => project.summary(),
     throughput: (stage) => (stage === 'discover' ? pipeline.fps() : pass2.fps()),
     stageError: (stage) => (stage === 'discover' ? pipeline.error() : pass2.error()),
     boundaryFlags: () => pipeline.boundaryFlags(),
@@ -842,12 +1113,17 @@ const App: Component = () => {
       client.probe ? client.probe(s) : Promise.reject(new Error('Sessions cannot be read here.')),
     multiRun,
     recent: recentStore,
+    drafts: createIdbDraftStore(),
+    runCopies: createOpfsRunCopyStore(),
+    setBase: (layers) => pipeline.params.setBase(layers),
     version,
   });
   // ---- View results (docs/projects.md): a saved export, read-only ----
   const [viewing, setViewing] = createSignal<{
     result: LoadedResult;
     origin: ResultOrigin;
+    /** The export file, to load its settings back for another run. */
+    file: File;
   } | null>(null);
   const [viewState, setViewState] = createSignal<{ busy: boolean; error: string | null }>({
     busy: false,
@@ -860,6 +1136,7 @@ const App: Component = () => {
       const result = await openResult(file, r.session);
       setViewing({
         result,
+        file,
         origin: {
           session: r.session,
           run: r.run,
@@ -871,36 +1148,149 @@ const App: Component = () => {
     } catch (err) {
       setViewState({
         busy: false,
-        error: `This result could not be opened: ${err instanceof Error ? err.message : String(err)}`,
+        error: `This result could not be opened: ${errMsg(err)}`,
       });
     }
   }
 
-  /** From the viewer back to the open project (a running plan stops). */
+  /**
+   * From the run page back to the setup page (a running plan stops). The settings stay as they
+   * were, so a changed run starts from them.
+   */
   function backToProject(): void {
     pipeline.stop();
     multiRun.stop();
     store.close();
+    setRunRefused(null);
     setScreen('project');
-    void project.refresh();
+    void project.refresh().then(() => project.setupLayers());
   }
 
-  /** Ask for `readwrite` on the results location; inside the Start click. */
-  async function grantResults(): Promise<boolean> {
-    if (!supportsDirectoryPicker()) return true;
-    const loc = sessionList.location();
-    return loc?.handle ? ensureReadwrite(loc.handle) : false;
+  /** Why loading a saved result's settings failed (null: it did not). */
+  const [rerunError, setRerunError] = createSignal<string | null>(null);
+  /** From the result viewer to the setup page with that result's settings loaded. */
+  async function rerunFromResult(file: File): Promise<void> {
+    const r = await readConfigFile(file);
+    if (isRefusal(r)) {
+      setRerunError(`${file.name}: ${r.message}`);
+      return;
+    }
+    setRerunError(null);
+    pipeline.params.load(r);
+    setViewing(null);
+    void project.refresh().then(() => project.setupLayers());
   }
-  function startSessions(settings: Parameters<typeof multiRun.start>[0]['settings']): void {
-    const loc = sessionList.location();
-    const handle = loc?.handle as unknown as WritableDirLike | null | undefined;
-    void multiRun.start({
-      sessions: sessionList.items(),
-      settings,
-      locationLabel: handle ? `${handle.name}/` : 'a zip download',
-      openSink: () => (handle ? directoryResultsSink(handle) : Promise.resolve(zipResultsSink())),
-    });
+
+  // A run writes its run file before its first frame.
+  pipeline.setBeforeFrames(() => multiRun.beforeFrames());
+  /** The run file a manual export carries: the run's own (null: no run has started). */
+  const exportRunFile = (): RunFile | null => multiRun.runFile();
+
+  /**
+   * Open what was picked (`docs/projects.md`): the project's files are read or made in memory and
+   * the setup page shows its sessions (one or many) and the settings. Nothing is opened or run
+   * until Run.
+   */
+  async function openProject(o: ProjectOpen): Promise<void> {
+    leaveRun();
+    store.close();
+    setScreen('project');
+    await project.open(o);
+    loadRecent();
   }
+
+  /** The sheet's Save as project defaults / This session only (DESIGN §3.5). */
+  const projectParams = {
+    canSave: () => project.project() !== null && !project.readOnly() && !!project.layersFor(),
+    session: () => {
+      const refs = project.layersFor()?.refs ?? [];
+      return refs.length === 1 ? refs[0] : null;
+    },
+    save: (scope: 'project' | 'stream', layer: Record<string, unknown>) =>
+      project.saveParams(scope, layer),
+  };
+
+  /** Why the last Run or Restart did not start a run (null: it did, or none was asked for). */
+  const [runRefused, setRunRefused] = createSignal<string | null>(null);
+  /** A Run was clicked and its first recording or stream is being opened. */
+  const [starting, setStarting] = createSignal(false);
+  /**
+   * After a Run on the setup page or a Restart: the run page shows once its first recording or
+   * stream is open. When it could not be opened (or its run file not written), no run is left
+   * going and the setup page says why.
+   */
+  function afterSetupRun(): void {
+    setStarting(false);
+    if (store.info()) return;
+    const why = multiRun.error() ?? store.error();
+    if (multiRun.plan()) multiRun.stop();
+    if (why && !runRefused()) setRunRefused(why);
+  }
+  // The Run button that opened the run page is gone with the setup page: focus moves to the title.
+  createEffect(
+    on(
+      () => Boolean(store.info()),
+      (open, was) => {
+        if (open && !was) requestAnimationFrame(() => focusPageTitle());
+      },
+      { defer: true },
+    ),
+  );
+  /** Start a run of `refs` through the project; when it cannot start, say why. Never rejects. */
+  async function runProject(refs: string[], kind: 'joint' | 'separate' = 'separate') {
+    setRunRefused(null);
+    try {
+      if (await project.runStreams(refs, kind)) return;
+      setRunRefused(project.startRefusal());
+    } catch (err) {
+      setRunRefused(errMsg(err));
+    }
+  }
+  /** The setup page's Run (one session; inside the click): the run page opens and runs. */
+  function runFromSetup(): void {
+    const one = project.single();
+    if (!one) return;
+    setStarting(true);
+    void runProject([one.planned.stream]).finally(afterSetupRun);
+  }
+  /** The setup page's Run plan (several sessions; inside the click). */
+  async function startPlanFromSetup(): Promise<boolean> {
+    setRunRefused(null);
+    setStarting(true);
+    try {
+      return await project.startPlan();
+    } finally {
+      afterSetupRun();
+    }
+  }
+  /** Leave the current run (a new source is opened): an unfinished run's file says it stopped. */
+  function leaveRun(): void {
+    pipeline.stop();
+    multiRun.stop();
+    setRunRefused(null);
+  }
+
+  /**
+   * Restart: Discover again from frame 0. While a run is going it is the same run; once it has
+   * ended it is a new run of the same streams (Separate: the session that is open).
+   */
+  function restart(): void {
+    const p = multiRun.plan();
+    if (p && !multiRun.finished() && !multiRun.stopped()) {
+      void pipeline.start();
+      return;
+    }
+    const refs = p
+      ? p.kind === 'joint'
+        ? p.sessions.map((x) => x.stream)
+        : [p.sessions[multiRun.current()].stream]
+      : project.single()
+        ? [project.single()!.planned.stream]
+        : [];
+    if (refs.length > 0)
+      void runProject(refs, p?.kind === 'joint' ? 'joint' : 'separate').finally(afterSetupRun);
+  }
+
   // Joint: each session boundary goes into the run's event log as Discover reaches it.
   const loggedBoundaries = new Set<number>();
   createEffect(
@@ -928,10 +1318,9 @@ const App: Component = () => {
       });
     }
   });
-  if (params.has('debug')) {
+  if (flags.debug) {
     Object.assign((globalThis as { __cala?: object }).__cala ?? {}, {
       multiRun,
-      sessionList,
       project,
       /** The run record of the run so far (a JSON object). */
       runRecord: () => runRecord(),
@@ -945,10 +1334,11 @@ const App: Component = () => {
         if (a.flatField !== undefined) pipeline.setFlatEnabled(a.flatField);
         if (a.discover !== undefined) pipeline.setDiscover(a.discover);
         if (a.lookback !== undefined) pipeline.setLookback(a.lookback);
-        if (a.csettle !== undefined) pipeline.setCsettle(a.csettle);
-        if (a.csettleCeiling !== undefined) pipeline.setCsettleCeiling(a.csettleCeiling);
-        if (a.csettleYield !== undefined) pipeline.setCsettleYield(a.csettleYield);
-        if (a.csettleNeedFirst !== undefined) pipeline.setCsettleNeedFirst(a.csettleNeedFirst);
+        if (a.bgSettleOn !== undefined) pipeline.setBgSettleOn(a.bgSettleOn);
+        if (a.bgSettleCeiling !== undefined) pipeline.setBgSettleCeiling(a.bgSettleCeiling);
+        if (a.bgSettleYield !== undefined) pipeline.setBgSettleYield(a.bgSettleYield);
+        if (a.bgSettleNeedFirst !== undefined) pipeline.setBgSettleNeedFirst(a.bgSettleNeedFirst);
+        if (a.repeatable !== undefined) pipeline.params.set('/compute/repeatable', a.repeatable);
         if (a.finalSettleLevel !== undefined) pipeline.setFinalSettleLevel(a.finalSettleLevel);
         if (a.paceFps !== undefined) pipeline.setPaceFps(a.paceFps, 'run record');
         // A Curve or Auto run replays as a curve: exactly its realised steps (the pace above is
@@ -978,96 +1368,224 @@ const App: Component = () => {
     const i = store.info();
     return i ? sessionBoundaries(i) : [];
   };
-  // So does connecting to a live source (`?live=<url>` connects on load).
-  async function openLive(url: string) {
+  /** Connect to a live source and start Discover: its frames arrive whether or not a run reads them. */
+  async function connectLive(url: string) {
     pipeline.stop();
+    openCandidate = null;
     setDonationSource(null);
     await store.openLive(url);
     if (store.info()) void pipeline.start();
   }
-  const liveParam = params.get('live');
+  /**
+   * A live stream is a one-session project with no folder; its files go into a zip at the end.
+   * Connecting from the start screen opens its setup page (settings, then Run); `?live=<url>`
+   * connects and runs at once.
+   */
+  async function openLive(url: string, runNow = false) {
+    leaveRun();
+    store.close();
+    setScreen('project');
+    await project.open({
+      rootName: 'live stream',
+      entries: [],
+      handle: null,
+      sessions: [],
+      live: url,
+    });
+    if (!runNow) return;
+    try {
+      await project.runStreams(['.']);
+    } catch (e) {
+      setRunRefused(errMsg(e));
+    }
+    // Not connected (the error shows on the start screen): no run is going.
+    if (!store.info()) {
+      multiRun.stop();
+      project.close();
+      setScreen('open');
+    }
+  }
+  const liveParam = flags.live;
 
-  /** "Session 3/8" in a multi-session run: the session being read (Joint: the one the frame is in). */
+  /** "Session 3/8" in a run of several sessions: the session being read (Joint: the one the frame is in). */
   const sessionLabel = (): string | null => {
     const p = multiRun.plan();
-    if (!p) return null;
+    if (!p || p.sessions.length < 2) return null;
     const n = p.sessions.length;
-    if (p.settings.mode !== 'joint') return `Session ${multiRun.current() + 1}/${n}`;
+    if (p.kind !== 'joint') return `Session ${multiRun.current() + 1}/${n}`;
     const info = store.info();
     return `Session ${(info ? sessionOfFrame(info, pipeline.processed()) : 0) + 1}/${n}`;
+  };
+
+  /** The rail's session ribbon: each session's state in a multi-session run (null: not one). */
+  const railSessions = (): { label: string; items: RailSession[] } | null => {
+    const label = sessionLabel();
+    const p = multiRun.plan();
+    if (!label || !p) return null;
+    const joint = p.kind === 'joint';
+    const info = store.info();
+    const now = joint
+      ? info
+        ? sessionOfFrame(info, pipeline.processed())
+        : 0
+      : multiRun.current();
+    return {
+      label,
+      items: multiRun.records().map((r) => ({
+        name: r.name,
+        status: `${r.status}${r.note ? ` (${r.note})` : ''}`,
+        state:
+          r.status === 'written'
+            ? 'done'
+            : r.status === 'failed'
+              ? 'error'
+              : r.status === 'skipped'
+                ? 'off'
+                : r.index === now
+                  ? 'running'
+                  : r.index < now
+                    ? 'done'
+                    : 'waiting',
+      })),
+    };
+  };
+
+  /** A session's state word and badge tone in the session list. */
+  const sessionBadge = (r: { status: string; index: number }, current: boolean, read: boolean) => {
+    if (r.status === 'written')
+      return { tone: 'neutral' as const, icon: 'check' as const, word: 'written' };
+    if (r.status === 'failed')
+      return { tone: 'critical' as const, icon: undefined, word: 'failed' };
+    if (r.status === 'skipped')
+      return { tone: 'neutral' as const, icon: undefined, word: 'skipped' };
+    if (current) return { tone: 'discover' as const, icon: undefined, word: 'running' };
+    // A Joint run writes every session at its end; a session Discover has read past is read.
+    if (read) return { tone: 'neutral' as const, icon: 'check' as const, word: 'read' };
+    return { tone: 'neutral' as const, icon: undefined, word: r.status };
   };
 
   /** A multi-session run's state, in the Run tab under the Run panel. */
   function SessionRunStatus() {
     return (
       <Show when={multiRun.plan()}>
-        {(p) => (
-          <section class="cala-session-run" data-testid="session-run" aria-label="Sessions">
-            <div class="cala-session-run__head">
-              <strong>
-                {LIBRARY_MODE_LABEL[p().settings.mode]} run, {p().sessions.length} sessions
-              </strong>{' '}
-              <span class="cala-muted" data-testid="session-run-status">
-                {multiRun.statusText()}
-              </span>
-            </div>
-            <Show when={project.running() && project.planState().kind === 'running'}>
-              <p class="cala-muted" data-testid="plan-progress">
-                Plan: group {(project.planState() as { group: number }).group + 1} of{' '}
-                {project.running()!.length}
-              </p>
-            </Show>
-            <ol class="cala-session-run__list">
-              <For each={multiRun.records()}>
-                {(r) => (
-                  <li
-                    classList={{
-                      'cala-session-run__current':
-                        p().settings.mode === 'separate' && r.index === multiRun.current(),
-                    }}
-                    data-testid="session-run-item"
-                  >
-                    {r.name}{' '}
-                    <span class="cala-muted">
-                      {r.status}
-                      {r.note ? ` (${r.note})` : ''}
+        {(p) => {
+          const joint = () => p().kind === 'joint';
+          const nowIndex = () => {
+            const info = store.info();
+            return joint()
+              ? info
+                ? sessionOfFrame(info, pipeline.processed())
+                : 0
+              : multiRun.current();
+          };
+          const written = () => multiRun.records().filter((r) => r.status === 'written').length;
+          return (
+            <section class="cala-session-run" data-testid="session-run" aria-label="Sessions">
+              <div class="cala-session-run__head">
+                <h3 class="cala-session-run__title">Sessions</h3>
+                <Badge tone="neutral">{LIBRARY_MODE_LABEL[p().kind]}</Badge>
+                <span class="cala-session-run__status" data-testid="session-run-status">
+                  {multiRun.statusText()}
+                </span>
+              </div>
+              <Show when={multiRun.progressError()}>
+                {(message) => (
+                  <div class="error-card" role="alert" data-testid="session-run-progress-error">
+                    <span>
+                      The project files could not be updated; the run goes on: {message()}
                     </span>
-                    <Show
-                      when={
-                        p().settings.mode === 'joint' &&
-                        pipeline.boundaryFlags().find((f) => f.index === r.index)
-                      }
-                    >
-                      {(f) => (
-                        <>
-                          {' '}
-                          <BoundaryBadge flag={f()} />
-                        </>
-                      )}
-                    </Show>
-                  </li>
+                  </div>
                 )}
-              </For>
-            </ol>
-            <Show when={multiRun.root()}>
-              {(root) => (
-                <p class="cala-muted" data-testid="session-run-root">
-                  Results: {p().locationLabel}
-                  {root()}/
-                </p>
-              )}
-            </Show>
-          </section>
-        )}
+              </Show>
+              <MeterRow
+                label="Results written"
+                value={written()}
+                min={0}
+                max={Math.max(1, p().sessions.length)}
+                display={`${written()} / ${p().sessions.length}`}
+                size="sm"
+                format={(v) => `${v} of ${p().sessions.length} sessions written`}
+              />
+              <Show when={project.running() && project.planState().kind === 'running'}>
+                <MeterRow
+                  label="Plan groups"
+                  value={(project.planState() as { step: number }).step + 1}
+                  min={0}
+                  max={Math.max(1, project.running()!.length)}
+                  display={`${(project.planState() as { step: number }).step + 1} / ${project.running()!.length}`}
+                  size="sm"
+                  testid="plan-progress"
+                  format={(v) => `Plan: step ${v} of ${project.running()!.length}`}
+                />
+              </Show>
+              <ol class="cala-session-run__list">
+                <For each={multiRun.records()}>
+                  {(r) => {
+                    const current = () =>
+                      r.status !== 'written' &&
+                      r.status !== 'failed' &&
+                      r.status !== 'skipped' &&
+                      r.index === nowIndex() &&
+                      pipeline.status() !== 'idle';
+                    const badge = () =>
+                      sessionBadge(
+                        r,
+                        current(),
+                        joint() && r.status === 'pending' && r.index < nowIndex(),
+                      );
+                    return (
+                      <li
+                        class="cala-session-run__item"
+                        classList={{ 'cala-session-run__current': current() }}
+                        data-testid="session-run-item"
+                      >
+                        <span class="cala-session-run__index num">{r.index + 1}</span>
+                        <span class="cala-session-run__name" title={r.name}>
+                          {r.name}
+                        </span>
+                        <Badge tone={badge().tone} icon={badge().icon} title={r.note ?? undefined}>
+                          {badge().word}
+                        </Badge>
+                        <Show when={r.note}>
+                          <span class="cala-session-run__note">{r.note}</span>
+                        </Show>
+                        <Show
+                          when={
+                            joint() && pipeline.boundaryFlags().find((f) => f.index === r.index)
+                          }
+                        >
+                          {(f) => <BoundaryBadge flag={f()} />}
+                        </Show>
+                      </li>
+                    );
+                  }}
+                </For>
+              </ol>
+              <Show when={multiRun.root()}>
+                {(root) => (
+                  <p class="cala-session-run__root" data-testid="session-run-root">
+                    Results:{' '}
+                    <span class="cala-session-run__path">
+                      {p().locationLabel}
+                      {root()}/
+                    </span>
+                  </p>
+                )}
+              </Show>
+            </section>
+          );
+        }}
       </Show>
     );
   }
 
   /**
    * One screen, no page scroll: the field of view, square-ish and as tall as
-   * the window, on the left; on the right the run strip over one row of tabs
-   * (Run, Cell, QC, History, details), one panel with the column's height.
-   * Narrow windows stack the column under the image and scroll.
+   * the window, on the left; on the right the run rail over one row of tabs
+   * (Run, Cell, QC, History, Compute, Settings, details), one panel with the
+   * column's height.
+   * Narrow windows stack rail, image and tabs, in that order, and scroll. The
+   * rail is one element in both layouts (CSS places it), so its history stays.
    */
   function Layout(lp: { info: NonNullable<ReturnType<typeof store.info>> }) {
     let main!: HTMLDivElement;
@@ -1079,11 +1597,12 @@ const App: Component = () => {
     const qcState = createQcTableState();
     const fov = () => (
       <FovPanel
-        source={pipelineFovSource(pipeline)}
+        source={pipelineFovSource(pipeline, lp.info.width)}
         cells={cells}
         width={lp.info.width}
         height={lp.info.height}
-        fps={lp.info.fps ?? FALLBACK_PLAYBACK_FPS}
+        fps={runFps() ?? FALLBACK_PLAYBACK_FPS}
+        name={store.label()}
       />
     );
     /* eslint-disable solid/reactivity -- built once per opened recording */
@@ -1102,20 +1621,10 @@ const App: Component = () => {
               availability={availability()}
               cells={cells}
               live={lp.info.live !== undefined}
-              label={store.label()}
-              width={lp.info.width}
-              height={lp.info.height}
-              fps={lp.info.fps ?? 0}
-              bitDepth={lp.info.bitDepth}
-              narrow={layout().narrow}
+              liveResult={liveResult.result}
+              fps={runFps() ?? 0}
               ui={historyUi}
               factorRun={pipeline.factorRun()}
-              compress={pipeline.compressRun() ? compress : undefined}
-              review={review}
-              onStopSettling={() => slow.stopSettling(cells.session())}
-              runRecord={runRecord}
-              sessionMode={multiRun.plan()?.settings.mode ?? null}
-              fixed
               visible={tab.active() === 'run'}
             />
             <SessionRunStatus />
@@ -1143,7 +1652,7 @@ const App: Component = () => {
             boundaries={boundaries()}
             boundaryFlags={pipeline.boundaryFlags()}
             displayedFrame={pipeline.displayedFrame}
-            fps={lp.info.fps ?? FALLBACK_PLAYBACK_FPS}
+            fps={runFps() ?? FALLBACK_PLAYBACK_FPS}
           />
         ),
       },
@@ -1155,6 +1664,28 @@ const App: Component = () => {
         info: lp.info,
         ui: historyUi,
         fov: () => (expanded() ? fov() : null),
+        compute: () => (
+          <Compute
+            pipeline={pipeline}
+            cells={cells}
+            live={lp.info.live !== undefined}
+            fps={runFps() ?? 0}
+            cores={cores}
+            compress={pipeline.compressRun() ? compress : undefined}
+            review={review}
+          />
+        ),
+        settings: () => (
+          <SettingsTab
+            pipeline={pipeline}
+            cells={cells}
+            info={lp.info}
+            sessionMode={multiRun.plan()?.kind ?? null}
+            sessions={multiRun.plan()?.sessions.length ?? 1}
+            extractRunning={pass2.status() === 'running'}
+            onChangeSettings={backToProject}
+          />
+        ),
       }),
     ];
     /* eslint-enable solid/reactivity */
@@ -1175,42 +1706,64 @@ const App: Component = () => {
         classList={{ 'cala-main--narrow': layout().narrow }}
         style={layout().narrow ? {} : { '--cala-fov-w': `${layout().fovWidth}px` }}
       >
-        <Show when={store.error()}>
+        <Show when={store.error() ?? runRefused()}>
           {(message) => (
-            <div class="error-card cala-main__error" role="alert">
+            <div class="error-card cala-main__error" role="alert" data-testid="run-refused">
               <span>{message()}</span>
             </div>
           )}
         </Show>
+        <SavedRuns project={project} />
         <div class="cala-main__fov">
           <Show when={expanded()} fallback={fov()}>
             <HistoryExpanded ui={historyUi} />
           </Show>
         </div>
-        <div class="cala-main__side">
-          <SideColumn
-            strip={
-              <RunStatusStrip
+        <div class="cala-main__rail">
+          <RunRail
+            pipeline={pipeline}
+            pass2={pass2}
+            cells={cells}
+            live={lp.info.live !== undefined}
+            fps={runFps() ?? 0}
+            sessions={railSessions()}
+            onStopSettling={() => slow.stopSettling(cells.session())}
+            onRestart={restart}
+            cores={cores}
+            compress={pipeline.compressRun() ? compress : undefined}
+            warnings={lp.info.warnings}
+            export={
+              <ExportMenu
                 pipeline={pipeline}
                 pass2={pass2}
-                stages={stageLog}
                 cells={cells}
+                stages={stageLog}
+                ui={historyUi}
                 live={lp.info.live !== undefined}
-                session={sessionLabel()}
+                liveResult={liveResult.result}
+                liveError={liveResult.error}
+                discoverOnly={discoverOnly()}
+                label={store.label()}
+                width={lp.info.width}
+                height={lp.info.height}
+                fps={runFps() ?? 0}
+                bitDepth={lp.info.bitDepth}
+                runFile={exportRunFile}
+                extractQc={extractQcRun}
               />
             }
-            tabs={tabs}
-            active={tab.active()}
-            onActive={tab.set}
           />
+        </div>
+        <div class="cala-main__side">
+          <SideColumn tabs={tabs} active={tab.active()} onActive={tab.set} />
         </div>
       </div>
     );
   }
-  if (liveParam) void openLive(liveParam);
+  if (liveParam) void openLive(liveParam, true);
 
   /** A saved result in the viewer (read-only), with Back to project. */
-  const resultScreen = (v: { result: LoadedResult; origin: ResultOrigin }) => (
+  const resultScreen = (v: { result: LoadedResult; origin: ResultOrigin; file: File }) => (
     <DashboardShell
       header={
         <CompactHeader
@@ -1221,7 +1774,7 @@ const App: Component = () => {
               <span class="compact-header__file">{v.result.label}</span>
               <span class="compact-header__sep">&middot;</span>
               <span>
-                {v.result.width} x {v.result.height}
+                {v.result.width} &times; {v.result.height}
               </span>
               <span class="compact-header__sep">&middot;</span>
               <span>{v.result.frames.toLocaleString()} frames</span>
@@ -1233,15 +1786,25 @@ const App: Component = () => {
             <>
               <button
                 class="btn-secondary btn-small"
+                data-testid="rerun-from-result"
+                title="Back to the setup page with the settings this run asked for loaded, to change them and run again"
+                onClick={() => void rerunFromResult(v.file)}
+              >
+                Run again with these settings
+              </button>
+              <button
+                class="btn-secondary btn-small"
                 data-testid="back-to-project"
-                title="Back to the project's session table"
+                title="Back to the setup page: the project's sessions, settings and results"
                 onClick={() => {
+                  setRerunError(null);
                   setViewing(null);
                   void project.refresh();
                 }}
               >
-                Back to project
+                Back to setup
               </button>
+              <ThemeMenu />
               <FeedbackMenu appId={__APP_ID__} />
               <CommunityAuthMenu />
             </>
@@ -1249,6 +1812,13 @@ const App: Component = () => {
         />
       }
     >
+      <Show when={rerunError()}>
+        {(m) => (
+          <div class="error-card" role="alert" data-testid="rerun-error">
+            <span>{m()}</span>
+          </div>
+        )}
+      </Show>
       <ResultView result={v.result} origin={v.origin} />
     </DashboardShell>
   );
@@ -1265,14 +1835,11 @@ const App: Component = () => {
         when={store.info()}
         fallback={
           <Show
-            when={screen() === 'sessions' || screen() === 'project'}
+            when={screen() === 'project'}
             fallback={
               <>
                 <OpenFolder
-                  onProject={(o) => {
-                    setScreen('project');
-                    void project.open(o).then(loadRecent);
-                  }}
+                  onProject={(o) => void openProject(o)}
                   onAnimals={(handles) =>
                     void (async () => {
                       for (const h of handles)
@@ -1282,17 +1849,10 @@ const App: Component = () => {
                   }
                   recent={supportsDirectoryPicker() ? recent() : []}
                   onForget={(r) => void recentStore.remove(r.id).then(loadRecent)}
-                  loading={store.loading()}
-                  error={store.error()}
-                  onOpen={(files, label) => void open(files, label)}
-                  onOpenLive={screen() === 'add' ? undefined : (url) => void openLive(url)}
+                  loading={store.loading() || project.loading()}
+                  error={store.error() ?? project.error()}
+                  onOpenLive={(url) => void openLive(url)}
                   liveUrl={liveParam ?? undefined}
-                  addMode={screen() === 'add'}
-                  onCancel={() => setScreen('sessions')}
-                  onSessions={(found, handle) => {
-                    setScreen('sessions');
-                    void sessionList.add(found, handle);
-                  }}
                 />
                 <Show when={donation && screen() === 'open'}>
                   <>
@@ -1303,22 +1863,7 @@ const App: Component = () => {
               </>
             }
           >
-            <Show
-              when={screen() === 'project'}
-              fallback={
-                <SessionSetup
-                  list={sessionList}
-                  pipeline={pipeline}
-                  onAdd={() => setScreen('add')}
-                  onCancel={() => {
-                    sessionList.clear();
-                    setScreen('open');
-                  }}
-                  grant={grantResults}
-                  onStart={startSessions}
-                />
-              }
-            >
+            <>
               <Show when={viewState().busy || viewState().error}>
                 <div
                   class={viewState().error ? 'error-card' : 'cala-muted'}
@@ -1331,15 +1876,24 @@ const App: Component = () => {
               <ProjectView
                 project={project}
                 pipeline={pipeline}
+                cells={cells}
+                projectParams={projectParams}
+                onRun={runFromSetup}
+                onStartPlan={startPlanFromSetup}
+                starting={starting()}
+                runError={runRefused()}
                 onView={(r) => void viewResult(r)}
+                seeds={seedPicker}
                 onClose={() => {
                   setViewState({ busy: false, error: null });
+                  setRunRefused(null);
+                  store.close();
                   project.close();
                   setScreen('open');
                   loadRecent();
                 }}
               />
-            </Show>
+            </>
           </Show>
         }
       >
@@ -1354,7 +1908,7 @@ const App: Component = () => {
                     <span class="compact-header__file">{store.label()}</span>
                     <span class="compact-header__sep">&middot;</span>
                     <span>
-                      {info().width} x {info().height}
+                      {info().width} &times; {info().height}
                     </span>
                     <span class="compact-header__sep">&middot;</span>
                     <span>
@@ -1368,10 +1922,10 @@ const App: Component = () => {
                       <button
                         class="btn-secondary btn-small"
                         data-testid="back-to-project"
-                        title="Back to the project's session table (a running plan stops)"
+                        title="The setup page: the project's sessions, settings and results (a running run stops)"
                         onClick={backToProject}
                       >
-                        Back to project
+                        Back to setup
                       </button>
                     </Show>
                     <button
@@ -1380,12 +1934,11 @@ const App: Component = () => {
                         const warn = leaveWarning({
                           extractDone: pass2.status() === 'done',
                           exported: resultExported(),
-                          multiSession: sessionList.items().length > 1,
+                          written: multiRun.records().some((r) => r.status === 'written'),
                         });
                         if (warn && !window.confirm(warn)) return;
                         pipeline.stop();
                         multiRun.stop();
-                        sessionList.clear();
                         project.close();
                         setScreen('open');
                         store.close();
@@ -1393,6 +1946,7 @@ const App: Component = () => {
                     >
                       {info().live ? 'Open another source' : 'Open another folder'}
                     </button>
+                    <ThemeMenu />
                     <FeedbackMenu appId={__APP_ID__} />
                     <CommunityAuthMenu />
                   </>

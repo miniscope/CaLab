@@ -1,13 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import {
-  buildSlowLoop,
-  FACTOR_NO_ANSWER,
-  framesFrom,
-  SlowRunner,
-  type PublishedLibrary,
-  type SlowLoopLike,
-} from '../lib/slow-runner.ts';
+import { FACTOR_NO_ANSWER, framesFrom, SlowRunner } from '../lib/slow-runner.ts';
 import { lookbackFrames } from '../lib/lookback-reader.ts';
 import { SETTLE } from '../lib/settle.ts';
 import type { LookbackToSlow, SlowToLookback } from '../workers/lookback-types.ts';
@@ -19,32 +12,9 @@ import type {
   SlowToMain,
   VisitToOwner,
 } from '../workers/slow-types.ts';
-
-function fakeLib(version: number): PublishedLibrary {
-  return {
-    version,
-    ids: () => Uint32Array.of(1),
-    centers: () => Float32Array.of(0, 0),
-    radii: () => Float32Array.of(1),
-    supportStarts: () => Uint32Array.of(0, 1),
-    supportPixels: () => Uint32Array.of(0),
-    footprintValues: () => Float32Array.of(1),
-    toBytes: () => Uint8Array.of(version),
-    free: vi.fn(),
-  };
-}
-
-const INIT: Extract<FastToSlow, { type: 'init' }> = {
-  type: 'init',
-  session: 1,
-  width: 2,
-  height: 1,
-  fov: Uint8Array.of(1, 1),
-  noise: Float32Array.of(1, 1),
-  cellDiameterPx: 10,
-  flattenSigmaPx: 0,
-  budget: 123,
-};
+import { fakeLib, INIT, stubSlowLoop } from './slow-fixtures.ts';
+import { DEFAULT_RUN } from './params-fixtures.ts';
+import { factorWindows, frameParams, windowParams } from './settle-fixtures.ts';
 
 function frames(start: number, count = 2): Extract<FastToSlow, { type: 'frames' }> {
   return {
@@ -63,41 +33,27 @@ function frames(start: number, count = 2): Extract<FastToSlow, { type: 'frames' 
 function fakeLoop(need: number) {
   let credit = 0;
   let left = need;
-  let idle = false;
   const calls: string[] = [];
   const observed: { stream: number; ids: number[] }[] = [];
   const streams: (number | undefined)[] = [];
   let version = 10;
-  const loop: SlowLoopLike = {
+  const loop = stubSlowLoop({
     observe: (_f, _v, _t, _b, stream) => {
       streams.push(stream);
       calls.push('observe');
       return true;
     },
-    step: vi.fn(() => undefined),
     finalize: vi.fn(() => fakeLib(++version)),
     publishedLibrary: vi.fn(() => fakeLib(version)),
-    setNoise: vi.fn(),
     setEditScope: vi.fn((s: string) => void calls.push(`scope:${s}`)),
     cellCount: 1,
-    reservoirBytes: 0,
-    stats: () => new Float64Array(17),
-    free: vi.fn(),
-    enableLookback: vi.fn(),
     lookbackNote: vi.fn((_seen: number, n: number) => {
       credit += 2 * n;
     }),
-    lookbackAddCredit: vi.fn((n: number) => {
-      credit += n;
-    }),
     lookbackTake: vi.fn((max: number) => {
       const out: number[] = [];
-      idle = false;
       for (let k = 0; k < max; k++) {
-        if (left === 0) {
-          idle = true;
-          break;
-        }
+        if (left === 0) break;
         if (credit < 1) break;
         credit--;
         out.push(need - left, 0, 1, 7);
@@ -105,9 +61,6 @@ function fakeLoop(need: number) {
       }
       return Float64Array.from(out);
     }),
-    get lookbackIdle() {
-      return idle;
-    },
     observeLookback: vi.fn((_f, _v, _t, _b, stream: number, ids: Float64Array) => {
       observed.push({ stream, ids: [...ids] });
       return true;
@@ -116,7 +69,7 @@ function fakeLoop(need: number) {
     lookbackStats: () => Float64Array.of(need - left, observed.length, 0, 0, 1, left, 8),
     footprintNoise: vi.fn(() => Float64Array.of(1, 0.1)),
     footprintNoiseOn: vi.fn(() => 0.1),
-  };
+  });
   return { loop, calls, observed, streams };
 }
 
@@ -192,67 +145,6 @@ function setup(
 const statuses = (t: { toMain: SlowToMain[] }) =>
   t.toMain.flatMap((m) => (m.type === 'status' ? [m.status] : []));
 const finals = (t: { toMain: SlowToMain[] }) => statuses(t).filter((s) => s.final);
-
-describe('buildSlowLoop', () => {
-  class Fake {
-    args: unknown[];
-    lookback: unknown[] | null = null;
-    constructor(...args: unknown[]) {
-      this.args = ['new', ...args];
-    }
-    static withConfig(...args: unknown[]) {
-      const f = new Fake();
-      f.args = ['withConfig', ...args];
-      return f;
-    }
-    enableLookback(...a: unknown[]) {
-      this.lookback = a;
-    }
-  }
-  const init: SlowInit = {
-    width: 4,
-    height: 3,
-    fov: new Uint8Array(12),
-    noise: new Float32Array(12),
-    cellDiameterPx: 9,
-    flattenSigmaPx: 0,
-    budget: 1,
-  };
-
-  it('uses the plain constructor with look-back off', () => {
-    const l = buildSlowLoop(Fake, init);
-    expect(l.args).toEqual(['new', 4, 3, init.fov, init.noise, 9, 0]);
-    expect(l.lookback).toBeNull();
-  });
-
-  it('a ?factors stream builds with the replay in refine visits only and no look-back', () => {
-    const l = buildSlowLoop(Fake, { ...init, factorSettle: true });
-    expect(l.args).toEqual([
-      'withConfig',
-      4,
-      3,
-      init.fov,
-      init.noise,
-      9,
-      0,
-      'refine',
-      'all',
-      Infinity,
-    ]);
-    expect(l.lookback).toBeNull();
-  });
-
-  it('look-back wins over factorSettle (they never come together)', () => {
-    const l = buildSlowLoop(Fake, { ...init, lookback: true, factorSettle: true });
-    expect(l.args.slice(-3)).toEqual(['all', 'all', 0.6]);
-  });
-
-  it('builds with the look-back options and enables it', () => {
-    const l = buildSlowLoop(Fake, { ...init, lookback: true });
-    expect(l.args).toEqual(['withConfig', 4, 3, init.fov, init.noise, 9, 0, 'all', 'all', 0.6]);
-    expect(l.lookback).toEqual([2, 3000]);
-  });
-});
 
 describe('SlowRunner look-back in a Joint run (fake loop)', () => {
   it('drops look-back frames before a floor, request by request', () => {
@@ -476,13 +368,14 @@ describe('SlowRunner look-back (fake loop)', () => {
   it('a long recording is sampled up to the cap', () => {
     const t = setup(0);
     t.r.handle({ ...INIT, lookback: true });
-    const n = SETTLE.maxFrames + 6400;
+    const cap = DEFAULT_RUN.engine.settle.final_max_frames;
+    const n = cap + 6400;
     t.r.handle(frames(0, n));
     t.r.handle({ type: 'end', session: 1 });
     t.run();
     const st = statuses(t).at(-1)!.lookback!.settle!;
     expect(st.recording).toBe(n);
-    expect(st.total).toBeLessThanOrEqual(SETTLE.maxFrames + SETTLE.block);
+    expect(st.total).toBeLessThanOrEqual(cap + SETTLE.block);
     expect(st.fed).toBe(st.total);
     // Blocks restart the preprocessor at each gap.
     const blocks = new Set(settleReqs(t).flatMap((r) => r.map((f) => f.block)));
@@ -521,6 +414,53 @@ describe('SlowRunner look-back (fake loop)', () => {
     t.run();
     expect(finals(t)).toHaveLength(1);
     expect(statuses(t).at(-1)!.lookback?.error).toBe('no file');
+  });
+
+  it('a look-back error and a look-back timeout are recorded as dropped work, in a repeatable run or not', () => {
+    const errored = setup(50);
+    errored.r.handle({ ...INIT, lookback: true });
+    errored.r.handle(frames(0, 1));
+    const req = errored.toLb.find((m) => m.type === 'request')!;
+    const id = req.type === 'request' ? req.id : 0;
+    errored.r.handleLookback({ type: 'error', session: 1, id, message: 'no file' });
+    errored.r.handle(frames(1, 1));
+    expect(statuses(errored).at(-1)!.drops).toEqual([{ cause: 'worker-failed', frame: 1 }]);
+
+    const fns: (() => void)[] = [];
+    const slow = setup(50, { timer: (fn) => (fns.push(fn), () => {}) });
+    slow.r.handle({ ...INIT, lookback: true, repeatable: true });
+    slow.r.handle(frames(0, 1));
+    expect(fns.length).toBeGreaterThan(0);
+    // The request goes unanswered for the timeout: the last timer armed is its.
+    fns.at(-1)!();
+    slow.r.handle(frames(1, 1));
+    expect(statuses(slow).at(-1)!.drops).toEqual([{ cause: 'lookback-timeout', frame: 1 }]);
+
+    // Not a repeatable run: no repeatable block.
+    const plain = setup(50);
+    plain.r.handle({ ...INIT, lookback: true });
+    plain.r.handle(frames(0, 1));
+    expect(statuses(plain).every((s) => s.repeatable === undefined)).toBe(true);
+    expect(statuses(plain).every((s) => s.drops.length === 0)).toBe(true);
+  });
+
+  it('a crash of look-back worker 0 told to the slow worker ends look-back with its cause at once', () => {
+    const fns: (() => void)[] = [];
+    const t = setup(50, { timer: (fn) => (fns.push(fn), () => {}) });
+    t.r.handle({ ...INIT, lookback: true });
+    t.r.handle(frames(0, 1));
+    expect(t.toLb.some((m) => m.type === 'request')).toBe(true);
+    // A crash of another session's worker is not this run's.
+    t.r.lookbackWorkerFailed(99, 'stale');
+    t.r.handle(frames(1, 1));
+    expect(statuses(t).at(-1)!.lookback?.error).toBeUndefined();
+    t.r.lookbackWorkerFailed(1, 'script failed to load');
+    t.r.handle(frames(2, 1));
+    const last = statuses(t).at(-1)!;
+    expect(last.lookback?.error).toBe('script failed to load');
+    expect(last.drops).toEqual([{ cause: 'worker-failed', frame: expect.any(Number) }]);
+    // The request out on it does not wait for its timeout: no more requests go out.
+    expect(t.toLb.filter((m) => m.type === 'request')).toHaveLength(1);
   });
 
   it('without a look-back worker the run still settles and ends', () => {
@@ -623,7 +563,7 @@ describe('SlowRunner look-back (fake loop)', () => {
 });
 
 describe("SlowRunner settle on a stream's factors (fake loop)", () => {
-  const FINIT = { ...INIT, factorSettle: true } as const;
+  const FINIT = { ...INIT, factorSettle: true, params: frameParams() } as const;
   const ready = (n: number) => ({ type: 'factors', session: 1, ready: true, frames: n }) as const;
   const requests = (t: { toLb: SlowToLookback[] }) => t.toLb.filter((m) => m.type === 'request');
 
@@ -676,6 +616,69 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
     expect(t.toLb.some((m) => m.type === 'solve' || m.type === 'drop')).toBe(false);
   });
 
+  it('with the window engine it asks for whole windows of the factors named in `factors`', () => {
+    const t = setup(0);
+    t.r.handle({ ...FINIT, params: windowParams() });
+    t.r.handle(frames(0, 20));
+    t.r.handle(frames(20, 20));
+    t.r.handle({ type: 'end', session: 1 });
+    const observed: number[][] = [];
+    (t.loop.observeWindow as ReturnType<typeof vi.fn>).mockImplementation(
+      (f: Uint8Array, v: number, tr: Float32Array) => {
+        observed.push([f[0], v, tr.length]);
+        return tr.length;
+      },
+    );
+    let published = 0;
+    (t.loop.finalize as ReturnType<typeof vi.fn>).mockImplementation(() => fakeLib(++published));
+    (t.loop.publishedLibrary as ReturnType<typeof vi.fn>).mockImplementation(() =>
+      published > 0 ? fakeLib(published) : undefined,
+    );
+    t.r.factors({
+      ...ready(40),
+      source: { folder: 'f', windows: factorWindows(40, 16), width: 2, height: 1 },
+    });
+    // One window out at a time, answered with its traces, solved with the library it carries;
+    // the next goes out as the one before is taken up.
+    for (let k = 0; k < 10; k++) {
+      const w = t.toLb.filter((m) => m.type === 'window').at(-1);
+      if (!w || w.type !== 'window' || observed.length > w.window.index) break;
+      t.r.handleLookback({
+        type: 'window',
+        session: 1,
+        id: w.id,
+        version: w.library?.version ?? 0,
+        projected: true,
+        cropPx: 0,
+        start: w.window.start,
+        count: w.window.frames,
+        cells: 1,
+        factors: Uint8Array.of(w.window.index),
+        traces: new Float32Array(w.window.frames),
+      });
+    }
+    expect(requests(t)).toHaveLength(0);
+    expect(observed.map(([i, , n]) => [i, n])).toEqual([
+      [0, 16],
+      [1, 16],
+      [2, 8],
+    ]);
+    // Windows 0 and 1 with the library the settle started from, window 2 with the one published
+    // after window 0's visits.
+    const v = observed.map(([, ver]) => ver);
+    expect(v[0]).toBe(v[1]);
+    expect(v[2]).toBeGreaterThan(v[1]);
+    expect(t.loop.holdLibrary).toHaveBeenLastCalledWith(0);
+    expect(finals(t)).toHaveLength(1);
+    expect(statuses(t).at(-1)!.lookback!.settle).toMatchObject({
+      fed: 40,
+      total: 40,
+      engine: 'window',
+      source: 'factors',
+      done: true,
+    });
+  });
+
   it("factors that cannot be read end the wait with Discover's library as the final one", () => {
     const t = setup(0);
     t.r.handle(FINIT);
@@ -724,7 +727,7 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
 });
 
 describe("SlowRunner settle on a recording's factors (?factors=file, fake loop)", () => {
-  const FINIT = { ...INIT, lookback: true, factorFile: true } as const;
+  const FINIT = { ...INIT, lookback: true, factorFile: true, params: frameParams() } as const;
   const SRC = {
     folder: 'run-a',
     windows: [{ index: 0, start: 0, frames: 40 }],

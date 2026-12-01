@@ -12,18 +12,18 @@
 //!
 //! # Streaming the median
 //!
-//! An exact per-pixel median needs every past |Δy| (or a histogram per pixel:
-//! 32 bins x 360 k pixels x 2 bytes = 23 MB at 600x600, plus a choice of bin
-//! range). Two O(1)-memory estimators are offered:
+//! An exact per-pixel median needs every past |Δy| (or a histogram per pixel: tens of
+//! bins per pixel, plus a choice of bin range). Two O(1)-memory estimators are offered:
 //!
 //! * [`NoiseEstimator::MedianTracker`] (default): a stochastic-approximation
 //!   ("frugal") median, `m ← m · (1 ± η)` as |Δy| is above or below `m`.
 //!   Its fixed point is exactly the median, so it is robust to transients
 //!   like the batch estimator. With multiplicative steps it is scale-free;
 //!   for half-normal |Δy| its relative spread is ≈ 0.76·√η and its time
-//!   constant ≈ 1.2/η frames. Default η = 0.002: ±3.4 % per pixel, adapting
-//!   over ~600 frames (30 s at 20 fps), slow enough to be steady and fast
-//!   enough to follow bleaching and brightness steps. It starts from the
+//!   constant ≈ 1.2/η frames. η = 1 / ([`TRACKER_STEP_S`] × fps)
+//!   ([`NoiseConfig::for_fps`]), so the time constant is ~30 s at any frame
+//!   rate: slow enough to be steady and fast enough to follow bleaching and
+//!   brightness steps (±3.4 % per pixel at 20 fps, less at higher rates). It starts from the
 //!   mean-absolute-difference estimate of the first `init_frames` differences
 //!   (converted to a median by the Gaussian ratio), so it is usable after a
 //!   second instead of after its time constant. Before that, the running mean
@@ -32,30 +32,29 @@
 //!   `√π / 2` (the Gaussian mean-to-σ factor for a difference, after the √2).
 //!   Exact (no step-size noise) and order-independent, but not robust: every
 //!   transient onset adds its full size, so it reads high on active pixels
-//!   (measured on the minisim fixture in the integration tests).
+//!   (the integration tests show it).
 //!
 //! # Quantized input: dither
 //!
 //! 8-bit frames make |Δy| (nearly) integer-valued, and a median of a discrete
 //! distribution is not a smooth function of σ: on integer-valued noise of
-//! σ = 3 the undithered tracker reads 4 % high (3.13 against 3.01, see the
+//! σ = 3 the undithered tracker reads several percent high (see the
 //! tests). With `dither` (default on), the tracker
 //! compares `|Δy + u|` instead, `u` uniform in (−½, ½) from a hash of the
 //! pixel index and frame number (so replay is exact). That turns the
 //! integer-valued difference back into a continuous one whose median tracks
-//! σ smoothly (3.03); the dither adds 1/12 to the variance of Δy, a bias of
-//! +0.5 % at σ = 3 grey levels (+4 % at σ = 1). After flattening, real frames
-//! are no longer exactly integer and the dither makes no measurable
-//! difference there; it matters for raw integer input.
+//! σ smoothly; the dither adds 1/12 to the variance of Δy, a bias that shrinks
+//! as σ grows. After flattening, frames are not exactly integer and the
+//! dither makes no measurable difference there; it matters for raw integer
+//! input.
 //!
-//! # Measured
+//! # Agreement with the batch estimator
 //!
-//! On the workshop CA1 data (`examples/preprocess_eval.rs`, 4000 frames) the
-//! tracker equals the batch MAD-diff of the last 600 frames to 0.1 %. It reads
-//! 4 % below the batch value over all 4000 frames, correctly: the noise fell
-//! with the brightness step at frame 2000 (shot noise), and the tracker
-//! follows the present. On the minisim fixture it matches the simulator's
-//! per-pixel σ to 0.3 % off cells.
+//! `examples/preprocess_eval.rs` compares the tracker with the batch MAD-diff.
+//! Over the last window they agree closely; over a whole recording the
+//! tracker reads the present noise level, so it differs from a batch value
+//! when the noise changed (a brightness step changes shot noise). Off cells it
+//! matches the simulator's per-pixel σ.
 //!
 //! The state is the previous frame plus one (or two) floats per pixel, so it
 //! is snapshot-able like the background ([`NoiseState`]).
@@ -106,6 +105,22 @@ pub struct NoiseConfig {
     pub init_frames: u32,
     /// Dither the differences seen by the median tracker (see the module docs).
     pub dither: bool,
+}
+
+/// Step horizon of the median tracker, s: η = 1 / (this × fps), a time
+/// constant of ≈ 1.2 × this.
+pub const TRACKER_STEP_S: f32 = 25.0;
+
+impl NoiseConfig {
+    /// The defaults with the median tracker's step at `fps` (positive, Hz).
+    pub fn for_fps(fps: f32) -> NoiseConfig {
+        NoiseConfig {
+            estimator: NoiseEstimator::MedianTracker {
+                eta: crate::params::resolve::per_frame_rate(TRACKER_STEP_S, fps),
+            },
+            ..NoiseConfig::default()
+        }
+    }
 }
 
 impl Default for NoiseConfig {
@@ -523,28 +538,13 @@ impl NoiseMap {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct Lcg(u64);
-    impl Lcg {
-        fn uniform(&mut self) -> f32 {
-            self.0 = self
-                .0
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            ((self.0 >> 40) as f32 + 0.5) / (1u64 << 24) as f32
-        }
-        /// Box-Muller.
-        fn normal(&mut self) -> f32 {
-            let (u, v) = (self.uniform(), self.uniform());
-            (-2.0 * u.ln()).sqrt() * (2.0 * std::f32::consts::PI * v).cos()
-        }
-    }
+    use crate::test_rng::LcgBoxMuller;
 
     /// Returns the streamed σ map and the exact batch MAD-diff σ (pooled).
     fn feed(cfg: &NoiseConfig, frames: usize, sigma: f32, spikes: bool) -> (Vec<f32>, f32) {
         let dims = Dims::new(16, 16).unwrap();
         let mut nm = NoiseMap::new(dims, cfg).unwrap();
-        let mut rng = Lcg(3);
+        let mut rng = LcgBoxMuller(3);
         let mut prev: Option<Vec<f32>> = None;
         let mut diffs = Vec::new();
         for t in 0..frames {
@@ -617,7 +617,7 @@ mod tests {
                 ..NoiseConfig::default()
             };
             let mut nm = NoiseMap::new(dims, &cfg).unwrap();
-            let mut rng = Lcg(17);
+            let mut rng = LcgBoxMuller(17);
             for _ in 0..4000 {
                 let f: Vec<f32> = (0..256)
                     .map(|_| (50.0 + 3.0 * rng.normal()).floor())
@@ -674,7 +674,7 @@ mod tests {
         for _ in 0..30 {
             nm.update(&[5.0]).unwrap();
         }
-        let mut rng = Lcg(5);
+        let mut rng = LcgBoxMuller(5);
         for _ in 0..4000 {
             nm.update(&[5.0 + 2.0 * rng.normal()]).unwrap();
         }
@@ -690,7 +690,7 @@ mod tests {
         let dims = Dims::new(1, 3).unwrap();
         let mut masked = NoiseMap::new(dims, &NoiseConfig::default()).unwrap();
         let mut plain = NoiseMap::new(dims, &NoiseConfig::default()).unwrap();
-        let mut rng = Lcg(9);
+        let mut rng = LcgBoxMuller(9);
         for t in 0..6000 {
             // Pixel 0 always valid, 1 valid in runs (4 on, 4 off), 2 never.
             let on1 = t % 8 < 4;

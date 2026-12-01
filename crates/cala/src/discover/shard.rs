@@ -20,8 +20,9 @@
 //! owner hands out a tile only when its zone overlaps no zone in flight, so
 //! two concurrent visits never read or edit the same cell, and every cell a
 //! visit creates lies inside its zone (adds and splits inside the patch,
-//! merges inside the union of two copied cells, refinements 2 px beyond a
-//! copied support; the zone has a 4 px guard). This is checkerboard
+//! merges inside the union of two copied cells, refinements
+//! `scales::REFINE_DISK_GROWTH_PX` beyond a copied support; the zone's guard,
+//! `scales::zone_guard_px`, exceeds that and the cluster reach). This is checkerboard
 //! scheduling decided at run time: neighbouring tiles never run together,
 //! tiles about three apart can. The owner's own edits while a visit is out
 //! are the trimming decisions of `prune`; a cell copied into a job in
@@ -52,6 +53,7 @@ use super::ledger::TestEvent;
 use super::ledger::{EditCounts, EditEvent, EditKind, Evidence};
 use super::local::{Cell, Rect};
 use super::reservoir::{SharedFrames, Tile};
+use super::scales::zone_guard_px;
 use super::wire::{Reader, Writer, MAGIC};
 use super::{EditScope, ReplayStats, SlowLoop, SlowStats};
 use crate::trace::{Library, TraceError};
@@ -86,9 +88,6 @@ pub(crate) enum Op {
     ChurnSplit(u64),
 }
 
-/// The settle flag of a job on the wire (in the scope byte).
-const SETTLE_BIT: u8 = 0x80;
-
 /// A visit handed out and not yet applied.
 #[derive(Debug, Clone)]
 pub(crate) struct InFlight {
@@ -97,8 +96,6 @@ pub(crate) struct InFlight {
     pub zone: Rect,
     /// Cells copied into the job (not deleted while it is out).
     pub ids: Vec<u64>,
-    /// A settle visit ([`SlowLoop::take_settle_job`]).
-    pub settle: bool,
 }
 
 /// A tile visit to run elsewhere ([`VisitRunner::run`]).
@@ -111,15 +108,11 @@ pub struct VisitJob {
     visits: u32,
     id_base: u64,
     noise_gen: u64,
-    /// The owner's visit-relevant options ([`SlowLoopConfig::visit_fingerprint`]):
+    /// The owner's visit-relevant options ([`SlowLoopConfig::fingerprint`]):
     /// a runner built with other options refuses the job.
     cfg_fp: u64,
     /// The owner's edit scope when the job was made.
     scope: EditScope,
-    /// A settle visit ([`SlowLoop::take_settle_job`]): it refines whatever
-    /// its visit number. On the wire it is the top bit of the scope byte,
-    /// so the bytes of an ordinary job are unchanged.
-    settle: bool,
     tile: Tile,
     /// Rejected spots and tombstones of the other tiles the zone reaches.
     others: Vec<(usize, Vec<(f32, f32, u64, u32)>, Vec<(f32, f32, u64, u32)>)>,
@@ -127,6 +120,7 @@ pub struct VisitJob {
     /// Cells with an evidence record (the visit only needs to know which).
     ledger: Vec<u64>,
     lives: Vec<(u64, u32)>,
+    /// The cells' running statistics, in plain form.
     fpstats: Vec<(u64, FpStats)>,
     merge_rejected: Vec<(u64, u64, u64)>,
     forced: Vec<(u64, u64)>,
@@ -172,12 +166,7 @@ impl VisitJob {
     /// options, to replay the same job with other options (warm starts on
     /// or off). A live loop never needs this.
     pub fn retarget(&mut self, runner: &VisitRunner) {
-        self.cfg_fp = runner.inner.cfg.visit_fingerprint();
-    }
-
-    /// A settle visit ([`SlowLoop::take_settle_job`]).
-    pub fn is_settle(&self) -> bool {
-        self.settle
+        self.cfg_fp = runner.inner.cfg.fingerprint;
     }
 
     /// The tile this job visits.
@@ -217,7 +206,7 @@ impl VisitJob {
         w.u64(self.id_base);
         w.u64(self.noise_gen);
         w.u64(self.cfg_fp);
-        w.u8(self.scope.code() | if self.settle { SETTLE_BIT } else { 0 });
+        w.u8(self.scope.code());
         w.tile(&self.tile, slots, shared);
         w.usize(self.others.len());
         for (ti, rej, tombs) in &self.others {
@@ -235,8 +224,16 @@ impl VisitJob {
             w.u64(id);
             w.u32(n);
         }
-        w.usize(self.fpstats.len());
-        for (id, s) in &self.fpstats {
+        // The job's statistics are plain (`build_job`); a mean-field one
+        // would need the owner's field and is left out (the visit then sees
+        // no statistics for that cell).
+        let plain: Vec<_> = self
+            .fpstats
+            .iter()
+            .filter_map(|(id, s)| Some((*id, s.as_plain()?)))
+            .collect();
+        w.usize(plain.len());
+        for (id, s) in &plain {
             w.u64(*id);
             w.fpstats(s);
         }
@@ -274,9 +271,7 @@ impl VisitJob {
         let id_base = r.u64()?;
         let noise_gen = r.u64()?;
         let cfg_fp = r.u64()?;
-        let scope_byte = r.u8()?;
-        let settle = scope_byte & SETTLE_BIT != 0;
-        let scope = EditScope::from_code(scope_byte & !SETTLE_BIT)?;
+        let scope = EditScope::from_code(r.u8()?)?;
         let tile = r.tile()?;
         let n = r.count(24)?;
         let others = (0..n)
@@ -315,7 +310,6 @@ impl VisitJob {
             noise_gen,
             cfg_fp,
             scope,
-            settle,
             tile,
             others,
             cells,
@@ -579,10 +573,6 @@ pub(super) fn grow(r: Rect, by: usize, dims: crate::preprocess::Dims) -> Rect {
     }
 }
 
-/// Extra pixels around a job's copied cells (refinement grows a support by
-/// 2 px; the rest is a guard).
-const ZONE_GUARD_PX: usize = 4;
-
 impl SlowLoop {
     /// Pixels around a tile's patch whose cells a job copies.
     fn reach_px(&self) -> usize {
@@ -590,7 +580,7 @@ impl SlowLoop {
     }
 
     /// The cells a visit of tile `ti` may read or edit, and its zone.
-    fn zone(&self, ti: usize) -> (Vec<usize>, Rect) {
+    pub(super) fn zone(&self, ti: usize) -> (Vec<usize>, Rect) {
         let wide = grow(self.tiles[ti].rect, self.reach_px(), self.dims);
         let mut zone = wide;
         let mut idx = Vec::new();
@@ -600,7 +590,10 @@ impl SlowLoop {
                 idx.push(i);
             }
         }
-        (idx, grow(zone, ZONE_GUARD_PX, self.dims))
+        (
+            idx,
+            grow(zone, zone_guard_px(self.cfg.cell_diameter_px), self.dims),
+        )
     }
 
     /// Visits handed out and not yet applied.
@@ -615,9 +608,10 @@ impl SlowLoop {
     }
 
     /// The tile `step` would visit next among those whose zone overlaps no
-    /// job in flight.
+    /// job in flight; in a sweep (`handout.rs`), among those it has not
+    /// reached.
     fn next_free_tile(&self) -> Option<usize> {
-        if self.inflight.is_empty() {
+        if self.inflight.is_empty() && self.sweep_from.is_none() {
             return self.next_tile();
         }
         let due = self.cfg.visit_after_slots;
@@ -625,7 +619,9 @@ impl SlowLoop {
             .tiles
             .iter()
             .enumerate()
-            .filter(|(i, t)| t.fresh >= due && !self.inflight.iter().any(|f| f.ti == *i))
+            .filter(|(i, t)| {
+                t.fresh >= due && self.in_sweep(*i) && !self.inflight.iter().any(|f| f.ti == *i)
+            })
             .map(|(i, t)| (i, t.fresh))
             .collect();
         // Most fresh first; ties to the lower index (as `next_tile`).
@@ -682,69 +678,13 @@ impl SlowLoop {
     /// only with `slots`.
     fn make_job(&mut self, ti: usize, slots: bool) -> VisitJob {
         self.visit_begin(ti);
-        self.build_job(ti, slots, false)
+        self.build_job(ti, slots)
     }
 
-    /// Concurrent settle: hand out a settle visit (refinement only, as
-    /// [`SlowLoop::step_settle`] runs it on the owner) for a visit worker,
-    /// or `None`. A tile qualifies when it has a visit's worth of new
-    /// reservoir slots since its last settle visit, its cell set has been
-    /// stable for the quiet period, the settle has credit
-    /// ([`SlowLoop::settle_credit`]), and its zone overlaps no job in
-    /// flight. Ordinary visits come first: a tile that is itself due for
-    /// one, or whose zone reaches a tile that is, is passed over (call
-    /// this only after [`SlowLoop::take_job`] returned `None`). The tile's
-    /// ordinary visit state (due counter, visit number, probes) stays as
-    /// it is. Apply the result with [`SlowLoop::apply_job`].
-    pub fn take_settle_job(&mut self) -> Option<VisitJob> {
-        if self.cs_fresh.is_empty() || self.cs_credit <= 0 {
-            return None;
-        }
-        let due = self.cfg.visit_after_slots;
-        let now = self.frames;
-        let mut quiet = false;
-        let mut order: Vec<(usize, u32)> = Vec::new();
-        for ti in 0..self.tiles.len() {
-            let f = self.cs_fresh[ti];
-            if f < due || self.tiles[ti].fresh >= due || self.inflight.iter().any(|j| j.ti == ti) {
-                continue;
-            }
-            if self.cs_quiet > 0
-                && self.cs_struct[ti] > 0
-                && self.cs_struct[ti] + self.cs_quiet > now
-            {
-                quiet = true;
-                continue;
-            }
-            order.push((ti, f));
-        }
-        order.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        let pick = order.into_iter().map(|(ti, _)| ti).find(|&ti| {
-            let (_, z) = self.zone(ti);
-            !self.inflight.iter().any(|f| f.zone.intersects(&z))
-                && !self
-                    .tiles
-                    .iter()
-                    .any(|t| t.fresh >= due && t.rect.intersects(&z))
-        });
-        let Some(ti) = pick else {
-            self.cs_stats.quiet_skips += u64::from(quiet);
-            return None;
-        };
-        self.cs_fresh[ti] = 0;
-        Some(self.build_job(ti, true, true))
-    }
-
-    /// The job for tile `ti` (see [`SlowLoop::make_job`]); `settle`: a
-    /// settle visit, which leaves the tile's probes with the owner (only
-    /// keep tests read them) and always carries the cluster stores.
-    fn build_job(&mut self, ti: usize, slots: bool, settle: bool) -> VisitJob {
+    /// The job for tile `ti` (see [`SlowLoop::make_job`]).
+    fn build_job(&mut self, ti: usize, slots: bool) -> VisitJob {
         let (idx, zone) = self.zone(ti);
-        let probes = if settle {
-            Default::default()
-        } else {
-            std::mem::take(&mut self.tiles[ti].probes)
-        };
+        let probes = std::mem::take(&mut self.tiles[ti].probes);
         let t = &self.tiles[ti];
         let mut tile = Tile::new(t.core, t.rect);
         if slots {
@@ -777,23 +717,17 @@ impl SlowLoop {
             .collect();
         let fpstats = ids
             .iter()
-            .filter_map(|id| self.fpstats.get(id).map(|s| (*id, s.clone())))
+            .filter_map(|id| self.stats_of(*id).map(|s| (*id, s.into_stats())))
             .collect();
         // (Only a refining visit reads the clusters.)
-        let clusters = if settle || self.refines_on(self.tile_visits[ti]) {
+        let clusters = if self.refines_on(self.tile_visits[ti]) {
             self.job_clusters_counted(ti, &ids)
         } else {
             Vec::new()
         };
         self.job_seq += 1;
         let seq = self.job_seq;
-        self.inflight.push(InFlight {
-            seq,
-            ti,
-            zone,
-            ids,
-            settle,
-        });
+        self.inflight.push(InFlight { seq, ti, zone, ids });
         VisitJob {
             seq,
             ti,
@@ -802,13 +736,8 @@ impl SlowLoop {
             visits: self.tile_visits[ti],
             id_base: self.next_id,
             noise_gen: self.noise_gen,
-            cfg_fp: self.cfg.visit_fingerprint(),
-            scope: if settle {
-                EditScope::Refine
-            } else {
-                self.scope
-            },
-            settle,
+            cfg_fp: self.cfg.fingerprint,
+            scope: self.scope,
             tile,
             others,
             cells,
@@ -834,20 +763,6 @@ impl SlowLoop {
         if own.ti != r.ti {
             return Err(TraceError::Incompatible("visit result tile".into()));
         }
-        if own.settle {
-            // A settle visit: counted on the settle's side and paid from
-            // its credit.
-            self.cs_stats.visits += 1;
-            self.cs_stats.refines += r.stats.refines;
-            self.cs_stats.work += r.work;
-            self.cs_credit = self.cs_credit.saturating_sub(r.work.max(1) as i64);
-        } else if !self.cs_struct.is_empty() {
-            // The quiet period's clock, as `visit` keeps it on the owner.
-            let s = &r.stats;
-            if s.adds + s.merges + s.splits + s.absorbs + s.deletes > 0 {
-                self.cs_struct[r.ti] = self.frames.max(1);
-            }
-        }
         let base = r.id_base;
         let next = self.next_id;
         let map = |id: u64| if id >= base { id - base + next } else { id };
@@ -855,6 +770,7 @@ impl SlowLoop {
         let ti = r.ti;
         let now = self.frames;
         self.merge_rejected.retain(|p| p.2 > now);
+        let new0 = self.churn.counts().adds_new;
         for op in r.ops {
             match op {
                 Op::Push(mut c) => {
@@ -950,6 +866,8 @@ impl SlowLoop {
                 Op::ChurnSplit(id) => self.churn.on_split(self.frames, map(id)),
             }
         }
+        // The Discover visit rate's schedule (`visitrate.rs`).
+        self.visit_rate_done(new0);
         for mut e in r.log {
             e.id = map(e.id);
             if matches!(e.kind, EditKind::Add | EditKind::Merge | EditKind::Split) {
@@ -1019,6 +937,48 @@ impl SlowLoop {
         Ok(None)
     }
 
+    /// Run the job `bytes` on `runner` and apply its result, both through the
+    /// byte encoding, as the parallel protocol does. Returns the visit's work.
+    fn run_and_apply(&mut self, bytes: &[u8], runner: &mut VisitRunner) -> Result<u64, TraceError> {
+        let job = VisitJob::from_bytes(bytes)?;
+        let res = runner.run(job)?;
+        // The test log is not on the wire; this in-process round trip
+        // keeps it.
+        #[cfg(feature = "diagnostics")]
+        let tests = res.tests.clone();
+        #[allow(unused_mut)]
+        let mut res = VisitResult::from_bytes(&res.to_bytes())?;
+        #[cfg(feature = "diagnostics")]
+        {
+            res.tests = tests;
+        }
+        let w = res.work;
+        self.apply_job(res)?;
+        Ok(w)
+    }
+
+    /// Hand out, run on `runner` and apply up to `visits` working tile visits
+    /// one after another (idle due visits are made without a job and are not
+    /// counted, as in [`SlowLoop::take_job`]). Returns the number run: fewer
+    /// than `visits` when nothing more is due. Publishing is left to
+    /// [`SlowLoop::housekeep`]. Visits are counted, not paid for in work, so
+    /// the number made does not depend on what a visit costs.
+    pub fn visits_via(
+        &mut self,
+        visits: usize,
+        runner: &mut VisitRunner,
+    ) -> Result<usize, TraceError> {
+        let mut made = 0;
+        while made < visits {
+            let Some(bytes) = self.take_job_bytes() else {
+                break;
+            };
+            self.run_and_apply(&bytes, runner)?;
+            made += 1;
+        }
+        Ok(made)
+    }
+
     /// `step(budget)` with every visit run as a job by `runner` (through
     /// the byte encoding) and applied at once: the single-worker case of
     /// the parallel protocol, identical to `step`.
@@ -1053,20 +1013,7 @@ impl SlowLoop {
             let job = self.make_job(ti, false);
             let bytes = job.encode(&self.tiles[ti], &self.shared);
             tap(&bytes);
-            let job = VisitJob::from_bytes(&bytes)?;
-            let res = runner.run(job)?;
-            // The test log is not on the wire; this in-process round trip
-            // keeps it.
-            #[cfg(feature = "diagnostics")]
-            let tests = res.tests.clone();
-            #[allow(unused_mut)]
-            let mut res = VisitResult::from_bytes(&res.to_bytes())?;
-            #[cfg(feature = "diagnostics")]
-            {
-                res.tests = tests;
-            }
-            let w = res.work;
-            self.apply_job(res)?;
+            let w = self.run_and_apply(&bytes, runner)?;
             self.credit -= w as i64;
         }
         if self.pending && self.frames >= self.last_commit + self.cfg.commit_interval_frames {
@@ -1120,7 +1067,7 @@ impl VisitRunner {
                 "visit job from a slow loop with another tile layout".into(),
             ));
         }
-        if job.cfg_fp != s.cfg.visit_fingerprint() {
+        if job.cfg_fp != s.cfg.fingerprint {
             return Err(TraceError::Incompatible(
                 "visit job from a slow loop with other options (joint update, sign rule or merge \
                  guard): build the visit workers with the slow loop's options"
@@ -1154,7 +1101,6 @@ impl VisitRunner {
         s.tile_visits[ti] = job.visits;
         s.frames = job.frames;
         s.scope = job.scope;
-        s.cs_visiting = job.settle;
         s.rho = job.rho;
         s.next_id = job.id_base;
         s.cells = job.cells;
@@ -1179,11 +1125,10 @@ impl VisitRunner {
             .filter(|&w| s.tiles[ti].slot(w).proj.is_none())
             .collect();
         let out = s.visit_body(ti);
-        s.cs_visiting = false;
-        // The tile's background basis is a pure function of its rectangle
-        // (rebuilt by the next visit that needs it). Kept, every runner would
-        // end up holding the bases of all tiles (about 40 MB at 600 x 600)
-        // on top of the owning loop's copy.
+        // The tile's background basis is copied back from the runner's
+        // per-shape table by the next visit that needs it. Kept, every runner
+        // would end up holding the bases of all tiles (about 40 MB at
+        // 600 x 600) on top of the owning loop's copy.
         s.bgs[ti] = None;
         let ops = s.journal.take().unwrap_or_default();
         let (clusters, replay) = s.take_cluster_outs();

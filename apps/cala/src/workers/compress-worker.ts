@@ -9,6 +9,7 @@
  * A recording's GPU run (the default) compresses its windows on the GPU (`openGpuCompressor`).
  */
 /// <reference types="@webgpu/types" />
+import { paramsHandle } from '../lib/params-handle.ts';
 import {
   FactorExtractor,
   FactorWindow,
@@ -32,6 +33,7 @@ import type {
   MainToCompress,
 } from './compress-types.ts';
 import type { CompressToReview } from './review-types.ts';
+import { errMsg } from '../lib/errors.ts';
 
 const workerScope = globalThis as unknown as {
   postMessage(msg: CompressToMain, transfer?: Transferable[]): void;
@@ -48,11 +50,36 @@ let helperPorts: MessagePort[] = [];
 let queue: Promise<void> = Promise.resolve();
 const store = opfsStore();
 
+/** Helper `k`'s messages to the pools (a helper that cannot start is lost to both). */
+function listenHelper(k: number, p: MessagePort): void {
+  p.onmessage = (ev: MessageEvent<HelperToCoordinator>) => {
+    const m = ev.data;
+    if (m.type === 'window-done' || m.type === 'window-error') windowPool?.onHelper(k, m);
+    else if (m.type === 'helper-error') {
+      pool?.onHelper(k, m);
+      windowPool?.onHelper(k, m);
+    } else pool?.onHelper(k, m);
+  };
+}
+
 workerScope.onmessage = (e) => {
   const data = e.data;
   if (data.type === 'helper-lost') {
     pool?.lost(data.helper);
     windowPool?.lost(data.helper);
+    return;
+  }
+  if (data.type === 'helper-revive') {
+    const k = data.helper;
+    helperPorts[k]?.close();
+    helperPorts[k] = data.port;
+    listenHelper(k, data.port);
+    const side = {
+      postMessage: (m: CoordinatorToHelper, t?: Transferable[]) =>
+        data.port.postMessage(m, t ?? []),
+    };
+    pool?.revive(k, side);
+    windowPool?.revive(k, side);
     return;
   }
   if (data.type === 'stop') {
@@ -75,7 +102,7 @@ workerScope.onmessage = (e) => {
           type: 'error',
           session: data.session,
           ...(data.type === 'backfill' ? {} : { job: data.job }),
-          message: err instanceof Error ? err.message : String(err),
+          message: errMsg(err),
         });
       });
     return;
@@ -96,19 +123,9 @@ workerScope.onmessage = (e) => {
     postMessage: (m: CoordinatorToHelper, t?: Transferable[]) => p.postMessage(m, t ?? []),
   }));
   const windows = new WindowPool({ helpers: helperSide });
-  helperPorts.forEach((p, k) => {
-    // A helper that cannot start is lost to both pools.
-    p.onmessage = (ev: MessageEvent<HelperToCoordinator>) => {
-      const m = ev.data;
-      if (m.type === 'window-done' || m.type === 'window-error') windows.onHelper(k, m);
-      else if (m.type === 'helper-error') {
-        tilePool.onHelper(k, m);
-        windows.onHelper(k, m);
-      } else tilePool.onHelper(k, m);
-    };
-  });
   pool = tilePool;
   windowPool = windows;
+  helperPorts.forEach((p, k) => listenHelper(k, p));
   const toReview = reviewPort;
   const r = new CompressRunner({
     store,
@@ -116,12 +133,11 @@ workerScope.onmessage = (e) => {
     layout: tileLayout,
     header: factorHeader,
     create: (quant) => new TileCompressor(quant),
-    engine: (bytes, signed) => {
+    engine: (bytes, signed, params) => {
       const lib = TraceLibrary.fromBytes(bytes);
       try {
-        // 0, 0: the solver's default tolerance and sweep cap. The engine
-        // holds its own reference to the library.
-        const engine = new TraceEngine(lib, 0, 0);
+        // The engine holds its own reference to the library.
+        const engine = new TraceEngine(lib, paramsHandle(params));
         if (signed) engine.setSigned(true);
         const ids = lib.ids();
         return {
@@ -140,8 +156,8 @@ workerScope.onmessage = (e) => {
     toFast: { postMessage: (m) => fastPort.postMessage(m) },
     pool: tilePool,
     windows,
-    extractor: (bytes, signed) => {
-      const x = new FactorExtractor(bytes, 0, 0);
+    extractor: (bytes, signed, params) => {
+      const x = new FactorExtractor(bytes, paramsHandle(params));
       if (signed) x.setSigned(true);
       return x;
     },
@@ -174,7 +190,7 @@ workerScope.onmessage = (e) => {
         workerScope.postMessage({
           type: 'error',
           session: ev.data.session,
-          message: err instanceof Error ? err.message : String(err),
+          message: errMsg(err),
         });
       });
   };

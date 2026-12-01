@@ -5,7 +5,7 @@
  * median Pearson r of far pairs sits near 0; neighbours whose light is shared
  * between their traces show excess r at close range.
  *
- * Definitions (the PI's reference analysis):
+ * Definitions:
  * - traces are high-passed by subtracting a 15 s centred moving average (edges
  *   extended with the nearest sample), so slow drift does not correlate cells;
  * - r is the Pearson correlation of two high-passed traces over all frames;
@@ -255,7 +255,8 @@ export interface CorrInput {
  */
 export function computeCorrDistance(input: CorrInput): CorrDistanceResult {
   const { traces, cells, frames } = input;
-  const win = Math.max(2, Math.round(HP_SECONDS * (input.fps > 0 ? input.fps : 20)));
+  if (!(input.fps > 0)) throw new RangeError(`Frame rate ${input.fps} is not positive.`);
+  const win = Math.max(2, Math.round(HP_SECONDS * input.fps));
   const minFrames = MIN_FRAMES_FACTOR * win;
   const x = new Float64Array(frames);
   const y = new Float64Array(frames);

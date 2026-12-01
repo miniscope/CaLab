@@ -1,7 +1,7 @@
 # Cala user guide (beta)
 
 Cala turns raw 1-photon Miniscope video into cell footprints and traces, in your
-browser. Open it at [miniscope.github.io/CaLab/Cala](https://miniscope.github.io/CaLab/Cala/).
+browser. Open it at [calab.miniscope.org/Cala](https://calab.miniscope.org/Cala/).
 It is a **beta**: the pipeline works end to end, and the limits are listed at the
 bottom. Developer notes are in [README.md](README.md).
 
@@ -41,11 +41,12 @@ A **Miniscope recording folder**: a numbered series of `.avi` files, plus the si
 - `metaData.json` and `timeStamps.csv` are read from the folder of the chosen series.
 
 - The frame rate comes from `timeStamps.csv`, else from `metaData.json`. The frame
-  rate in the AVI header is ignored (real 20 fps files declare 60). The Recording tab
-  shows which source was used.
-- With neither sidecar, the recording still opens and plays back at an assumed 20 fps,
-  but time-based settings and the exported sampling rate then rest on that assumption.
-  Keep the metadata with your recordings.
+  rate in the AVI header is ignored (real 20 fps files declare 60). The Settings tab's
+  Recording section shows which source was used.
+- With neither sidecar, the recording still opens, but Run is held until you set the
+  **Frame rate override** (under the Data card's facts on the setup page, or in a config
+  file): every duration in seconds is converted at that rate. Keep the metadata with your
+  recordings.
 - Files with a prefix (`neural_metaData.json`, `neural_timestamp.csv`) are recognised.
 - Open the folder with the picker, or drop it on the page. **Choose individual files**
   is there for odd layouts: those files open in natural order (`clip 2` before `clip 10`)
@@ -63,7 +64,7 @@ A **Miniscope recording folder**: a numbered series of `.avi` files, plus the si
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Chrome, Edge (desktop) | Recommended. WebGPU motion correction when a GPU is available, and a save dialog that writes exports straight to a file you choose.                                             |
 | Firefox, Safari        | Run the full pipeline with motion correction on the CPU (Safari itself has not been tested). Exports are built in the browser's private file system and handed to the download. |
-| Any browser, no WebGPU | Motion correction falls back to the CPU. The badge in the Run tab says **Motion: CPU** or **Motion: WebGPU**. Throughput is lower; the method is the same.                      |
+| Any browser, no WebGPU | Motion correction falls back to the CPU. The rail's GPU line then shows **motion on the CPU** instead of **motion correction**. Throughput is lower; the method is the same.    |
 
 Needed in any browser: WebAssembly, module Web Workers, and a folder picker
 (`showDirectoryPicker` in Chrome and Edge, else `<input webkitdirectory>`). Several CPU cores help: cell discovery uses the spare
@@ -74,20 +75,117 @@ few batches of frames is plenty.
 
 ## The screen
 
-The field of view fills the left of the window, as tall as the window allows. The
-right-hand column has the **run strip** at the top, always in view, and below it one
-row of tabs: **Run**, **Cell**, **QC**, **History**, **Correlation**, **Flat field**,
-**Timing**, **Raw file** and **Recording**. One tab shows at a time, with the column's whole
-height. Selecting a cell (in the field of view, the QC table or a neighbour link)
-opens the **Cell** tab. The arrow keys move between the tabs (Home and End to the
-first and last), and the app remembers the tab you were on. Below about 1000 px of
-width, or in a portrait window, the column moves under the image and the page scrolls.
+The field of view fills the left of the window, as tall as the window allows, with the
+**Onsets** strip under it. The right-hand column has the **run rail** at the top, always in
+view, and below it one row of tabs: **Run**, **Cell**, **QC**, **History**, **Compute** and
+**Settings**, then **More ▾**, a menu of the diagnostics: **Correlation**, **Flat field** and
+**Raw file**. While one of those is shown, the More tab carries its name. Each question you
+have during a run has one place:
 
-**Run strip.** Above the tabs, three boxes with arrows show the run's main steps:
-**Discover** → **Final settle** → **Extract**. Each fills with its own progress and shows
-its percent and, while it runs, its frames per second; the running step has a coloured
-edge and moving stripes, a finished one a ✓, and a step that will not run (look-back
-off, Extract unticked) is dimmed. A live stream gets the Final settle and Extract after it
+| Question                      | Where                                                                                                                                     |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Is it working, how far along? | The rail's stage track and status line, with the run's buttons and any problem; the **Run** tab's steps for the detail                    |
+| What is it finding?           | The field of view and Onsets; the rail's **Cells**; the **Run** tab's plots over the recording; the **Cell**, **QC** and **History** tabs |
+| Is my computer coping?        | The rail's **Speed** and its CPU, Memory and GPU lines; the **Compute** tab for the Speed control, the workers and the time per frame     |
+| What exactly did the run do?  | The **Settings** tab (settings used and the recording's facts); **Export** on the rail when the run is done                               |
+
+The rail and the tab row never scroll, and the rail keeps one height through every
+stage: only a problem (the alert line) or a run of several sessions (the session ribbon)
+adds a row. Only the open
+tab's panel scrolls, with a shadow at an edge that has more. One tab shows at a time, with
+the column's whole height. Selecting a cell (in the field of view, the QC table or a
+neighbour link) opens the **Cell** tab. The arrow keys move between the tabs (Home and End
+to the first and last); on **More**, Down, Enter or Space opens its menu, Up and Down move
+in it and Escape closes it. The app remembers the tab you were on. A 1024 px window keeps
+the image and the column side by side (the column is at least 440 px wide). Narrower, or in
+a portrait window, the page stacks the run rail, the image and the tabs, in that order, and
+scrolls up and down (never sideways), so the run's state is at the top.
+
+**Theme.** The three small buttons at the top right of every screen choose the colour
+theme: follow the system (the default), light or dark. The choice is remembered in this
+browser. The theme changes only the page around the image: the field of view keeps its
+fixed display range and its overlay colours in both themes.
+
+**Fun touches.** The sparkle button next to the theme buttons turns the app's small
+moments on or off (on by default; remembered in this browser). They all come from the run
+itself:
+
+- every new cell arrives with a soft bloom at its place in the field of view;
+- cell-count milestones (the first cell, 50, 100, 250, 500, 1,000) stand over the field of
+  view for a moment, with how far into the recording they came, and pop on the Cells figure;
+  so do convergence, the hand-over to Final settle and to Extract, and the end of the run;
+- the dot after the Cala name beats with the cells while a stage runs (one beat per update
+  with onsets, larger when more of them fire at once) and rests when idle;
+- the stage track's running bar shines, its leading edge glows, and it throws embers while
+  the run is fast (at its target, or above 150 fps unpaced); a finished stage gives off a few
+  sparks and the next one lights up as it takes over;
+- the footprint under the mouse gets a soft halo, and buttons lift a little on hover;
+- at the end of a run, a **session portrait**: the footprints in your colour scheme (with
+  Live activity, or no scheme picked, each cell coloured by how often it fired over the run)
+  with the cell count, recording length, run time and most active cell, and **Save PNG**;
+- the neuron on the start screen fires now and then, more often with the cursor near;
+- the playful overlay colour schemes, and a few small surprises, which we leave for you to
+  find.
+
+None of them touch the data, the image's display range or any result, nothing makes a sound
+unless you ask for it, and with the system's "reduce motion" setting the moments stay but
+nothing moves.
+
+**Run rail.** Above the tabs and always in view: is the run working, what is it finding,
+is the computer coping. From top to bottom:
+
+- **Stage track**: one bar in three segments, **Discover**, **Final settle** and
+  **Extract**, each sized by how long it is expected to take and filling with its own
+  progress in its own colour (Discover blue, Final settle plum, Extract orange). A waiting
+  stage shows its pale tint, the running one has an edge in its colour, a finished one is
+  filled with its colour and has a ✓ (green is kept for QC pass and other status), a stage
+  that will not run (look-back off, Extract unticked, a live stream) is hatched grey, and
+  one stopped by an error has a red outline and ✕. The hatched start of Discover is the
+  setup (**Calibrating**, **Motion template**). Hover a segment for its exact frames and
+  percent. In a run of several sessions a thin ribbon above it shows each session (done ✓,
+  running, waiting) and "Session 2/3".
+- **The status line under it**: where the running stage is and how long is left, for the
+  stage and, while a later stage still waits, for the whole run (`frame 824 / 1,000 ·
+Discover 26 s left · whole run about 2 min`; a live stream has no "/"). Times left are
+  estimated from the current stage's speed. When the run is done it reads `frame 1,000 /
+1,000 · finished · 1:00`, with the run time. Beside it are the run's only buttons: pause
+  and **End Discover** (**Stop the live run** for a stream), **Stop Final settle**, **Cancel
+  Extract**, and **Restart** (↻: run again from frame 0 with the same settings). When the
+  run is done, **Export ▾** takes the buttons' place, before Restart; its menu opens with
+  "Includes the run record" and has **Export (.npz)**, **Export for CaDecon** and **Config
+  (.json)**. While an export runs, its progress (or a failure) is one line beside the button.
+- **The alert line**, only while there is a problem: one line with an icon, in red for an
+  error or amber for a warning, naming the worst one (the run's error, cell discovery's,
+  the warning that cell discovery's frame memory is capped on a large sensor, or a warning
+  about the recording such as a missing frame rate). Hover
+  it for the full text; the full card is at the top of the **Run** tab.
+- **Cells**: the cell count of the live library, with a sparkline of it along the run
+  (the same left-to-right as the stage track). Its range starts at 0 and ends at the
+  number printed beside it (10, 20, 50, 100, ...): it rounds up and never shrinks during a
+  run. Beside the name, a mark and a word say where the cell set is: **waiting** (no
+  cells yet), **still finding**, **converged** (a green ✓), **set frozen** during the
+  Final settle, **final** once Discover's set is done. Hover for the reason, the library
+  version and its lag.
+- **Speed**: the running stage's speed now (Discover's frames per second, the Final
+  settle's re-read rate, Extract's rate), on a fixed log scale from 10 to 500 fps. The
+  black tick is the target (none at Max), the grey tick the floor (the slowest speed that
+  still gains anything). It turns amber with ⚠ while Discover is held slower than your
+  Speed setting to keep its visit rate up. A grey dash while paused and once the run is
+  done.
+- **CPU**: one square per CPU thread the browser reports (a meter above 32 threads), as
+  many filled, in the running stage's colour, as cala's workers kept busy over the last
+  second, and the figure ("5.8 of 18 busy", or "idle"). A browser cannot read other
+  programs' load, so this is cala's own work only. **Memory** beside it: the WebAssembly
+  memory of the page and its workers together, on a fixed 0 to 4 GB scale. It is not the
+  tab's whole footprint (JavaScript heaps in the workers, transferred buffers and GPU memory
+  are invisible to the page) and it never shrinks during a run; hover the ⓘ for these limits.
+- **GPU**: the WebGPU adapter's vendor and architecture (**not exposed** where the browser
+  hides them), then one chip per cala job that runs on it: **motion correction**, and
+  **window compressor** when a recording's factors are compressed on the GPU. Without
+  WebGPU the chip reads **motion on the CPU** (dashed), amber with ⚠ if WebGPU failed
+  during the run; hover it for why.
+
+The figures update at most twice a second; a grey dash means not measured. A live stream gets the Final settle and Extract after it
 ends, on the factors it wrote. A recording's frames are compressed on the GPU while Discover runs (the GPU
 route, by default; `?factors=gpu` asks for the same), and its Final settle and Extract read those factors
 when they are complete; when not they say "re-reads the file" with the reason. Without WebGPU or with too
@@ -98,85 +196,375 @@ panel and the export say "the GPU compressor made Discover wait N % of its time;
 export's `compress_wait_s` says how long Discover waited. `?factors=0` turns factors off for streams and
 recordings: Discover only for a stream, and a recording's settle and Extract read the file, as before.
 `?factors=file` (experimental) compresses a recording's factors on the CPU instead. Look-back and Background settle run
-inside Discover. The cell count, the session (in a multi-session run) and the pause and
-stop controls sit beside the boxes.
-
-While a run sets up (**Calibrating**, **Motion template**) the setup progress shows
-beside the boxes, and Extract has a **Cancel** button there.
+inside Discover.
 
 **Field of view.**
 
 - **View** (toolbar): **Raw**, **Preprocessed** (hot pixels, flicker, glow and lines
   removed), **Motion-corrected**, **Bg removed** (motion-corrected with the background
-  floor removed, the default) and **Residual**. The residual is the background-removed
+  floor removed, the default), **Max so far** and **Residual**. Max so far is the
+  brightest each pixel has been in Bg removed since the run started, so every cell that
+  has fired stays lit: with the footprints drawn over it, light that no footprint covers
+  is activity no cell has claimed yet. It is built from the frames shown (one per batch,
+  two averaged), skips frames that motion correction flagged, and is a display only: the
+  export's `fov_max` is built from every frame. The residual is the background-removed
   frame minus every footprint times its trace: light that no cell explains yet. It is
   computed only while you look at it, from the next batch of a running pass once the
   model has cells.
-- **Display range**: each view has its own fixed range. It is fitted once from the
-  first frames and then held: changes in brightness stay visible. Type a range, or
-  press **Re-fit range** to fit once more from the most recent frames.
-- **Overlay** (card on the image): **Off**, **Contours** (the outline at 35% of each
-  cell's peak, the default), **Footprints** (each footprint over its full extent,
-  opacity = value over its own peak, no threshold) or **Both**. **Colour by** picks
+- **Display range** (toolbar, right): each view has its own fixed range, drawn as a
+  grey colour bar between its two end values. It is fitted once from the first frames
+  and then held: changes in brightness stay visible. Type an end value to change it,
+  or press the re-fit icon (four corners) to fit once more from the most recent
+  frames. Nothing else changes it.
+- **Overlay legend** (a chip in the image's top left: the colour mode's marks and
+  name). Click it to open the card: **Off**, **Contours** (the outline at 35% of each
+  cell's peak, the default over a frame), **Footprints** (the default over Max so far: each footprint over its full extent,
+  opacity = value over its own peak, no threshold; with Live activity, lit by the light
+  its cell adds, so a quiet cell is not drawn) or **Both**. **Colour by** picks
   the colouring (when found, slow-loop status, QC pass/fail, peak SNR, trace fidelity,
   crosstalk, footprint error). The legend shows the scale, which is fixed per mode.
+  Under **Display**: **Live activity** lights each footprint up by the light its cell
+  adds to the image while the run plays: each pixel by the cell's largest trace value
+  since the last update times the footprint's value there, on the fixed display range of
+  the **Bg removed** view, whatever view is shown (so a flash looks the same in every view,
+  a dim cell looks dim, a bright one bright, and a cell whose transients shrink gets dimmer;
+  Refit or a typed range on Bg removed changes it). It then fades and updates twice a second. Until you pick a colouring
+  yourself, Live activity is the colouring while Discover runs (over Max so far: when found, since Live activity would hide the quiet cells) and QC pass/fail otherwise;
+  your pick is remembered in this browser. **Rainbow by ID**,
+  **Neon** (glowing outlines) and **Candy** give every cell its own colour; these three
+  are hidden while Fun touches are off. They change only the overlay colours.
+  A cell that left the library (deleted, or merged into another) keeps a dotted orange
+  outline for 300 frames, and the legend counts the run's removed and merged cells.
   **Residual heat map** lays the per-block residual (noise units, log scale) over the
-  image. The **-** button folds the card away.
+  image. Click the chip again to fold the card. On a narrow image (a phone-wide
+  window) the card starts folded so it does not cover the cells.
+- **Onsets** (the strip under the field of view): the population's activity over the last
+  minute of recording, one column per half second. A column's height is the share of the
+  cells read there whose trace rose 8 noise sigmas over its baseline in that half second, on
+  a fixed scale of 0 to 25% of cells; a column of 15% or more is drawn warm (many cells at
+  once: a real burst, or often motion). Columns are placed by recording time and read from
+  solved traces only, so the speed of the run changes little; an empty column was not read. The line above it says what the
+  last two seconds show. **Show on cells** switches the colouring to Live activity.
 - **Zoom and pan**: scroll to zoom around the pointer, or use **-**, **+**, **Fit** and
   **1:1** (one recording pixel per screen pixel). Drag to pan. While zoomed, a minimap
   in the top right shows where you are; click it to jump. Click a cell to select it.
+- **Scale bar**: a bar of a round length (for example 100 µm) over the image, above the zoom
+  bar, in every view (video, footprints, contours); it spans about 10 to 20% of the width in
+  view and follows the zoom. The µm per pixel comes from the **Microscope** settings (a preset,
+  the microscope the recording names, or your own optics); when none of them gives it, the
+  Miniscope V4 is assumed and the bar says so ("100 µm (assumed V4)"). Only a footprint set in
+  pixels without optics leaves the bar in pixels, saying "µm per pixel not set". It is drawn over the image and does not change it.
 
-**Run tab.** The header has the convergence status and icon buttons to pause (⏸),
-restart (↻) and end Discover or stop the live run (■). Below it, three sections in the
-order you use them:
+**Setup page.** Opening a folder (one recording or an animal's sessions) or connecting
+to a live stream does not start a run. It shows the **setup page**, from top to bottom:
 
-- **Settings**: **Look-back**, **Final settle** (Thorough, Standard, Quick) and
-  **Extract after Discover**. Look-back and the Final settle level are read when
-  Discover starts: change them, then restart (↻); in a Separate multi-session run a
-  change applies from the next session. **More settings** holds **Find new cells**
-  (on by default; off, Discover keeps tracking the cells it has but finds no new ones).
-- **Progress**: one panel per step, **Discover**, **Final settle** and **Extract**, each
-  with the same header (name, state, percent, frames per second, time left) and bar.
-  Discover's panel has the status line (percent read, frame, frames per second), the
-  time-window control (**Run** and, when the run is long enough, **24 h**, **1 h**,
-  **10 min**, **1 min**), the whole-run strip and one overlaid plot of the convergence
-  metrics (cells, new cells per minute, churn, stable, explained, residual). The Final
-  settle and Extract panels each have a frames-per-second trace over the step (fixed
-  10 to 500 fps, log) and their facts: cells still moving and footprints settled, or
-  the traces solved so far. Then **Speed** and **Workers**. Workers is a grid of small
-  squares, one per worker (a browser thread), grouped as Frame loop, Cell model,
-  Footprint helpers and Look-back and settle. Each square fills from the bottom with
-  one colour per job (**Read frames**, **Find cells**, **Look-back**, **Background
-  settle**, **Final settle**; grey is **Idle**), each as tall as that job's share of
-  the last second, and shows how busy the worker was as a percent; hover a square for
-  the split. Read frames, Find cells, Look-back and Background settle are the jobs of
-  Discover; Extract runs after it and is not in the grid.
-- **Results**: **Extract** and the **Export** menu.
+- **The data**: the first frame of the recording (raw, on the full range of its bit depth,
+  with a scale bar and a ring the size of the footprint), and the sessions, frames, recording
+  length, frame rate, field of view and microscope. Each fact says where it comes from: a
+  frame rate that is not in the files is marked until you set the override, and a
+  microscope the recording does not name reads "assumed" (a Miniscope V4). The scale bar
+  is in pixels only when the footprint is set in pixels and no optics are set.
+- **Sessions** (one or many) with their results.
+- **Settings**, read when Discover starts, as cards: **Microscope and cell size**, **Stages**,
+  **Speed** (with **Repeatable**) and **Advanced** (folded). A value that is not the default
+  has a rule at its left and a badge with its source (**preset**, **project**, **session**,
+  **step**, **file**, or **set** for a value set on the page; the tooltip gives the detail),
+  and each card counts them.
+- The **Run plan** (several sessions; see
+  [Projects](#projects-one-recording-an-animals-sessions-a-live-stream)).
+- **The run bar**, which stays at the bottom of the window however far the page is scrolled:
+  what will run (sessions, frames, recording length, the stages in order, the speed, the
+  footprint) and **Run** (one session) or **Run plan** (several). When the run cannot start,
+  the button is greyed and the reason is written beside it: the sessions are still being read,
+  the plan is empty or has an error, the footprint is outside 4 to 64 px on the frames of a
+  session in the run, or a field holds text that is not a valid value. **Show** scrolls to the
+  field to change.
 
-In a narrow window the stages
-show as a stepper (Calibrate, Discover, Extract, Export) and the metrics as
-small tiles on the same fixed ranges. A live stream with `?factors=0` shows Discover only. In a
-multi-session run the session list (with each boundary's health badge in a Joint run)
-follows.
+**Run** opens the run page, which starts at once. The **Microscope and cell size** card shows
+the **footprint** the run will use as a figure on its 4 to 64 px range, with how it is found
+(cell body × spread ÷ µm per pixel, a value set in pixels, or the default when the microscope
+is not set); the **Stages** card shows the stages that will run, in order. The settings are
+grouped:
 
-**Cell tab.** The selected cell's footprint over its full extent (its own peak = 1,
-no threshold), on a **linear** or **log** scale (the log scale spans the 2.4 decades
-the stored 8-bit footprint holds). The white line is its support and the grey lines
-are its neighbours' outlines. The slider steps through the footprint's versions. Next
-to it are the QC verdict and numbers. The **Trace** / **Demixing** switch picks the
-view below: **Trace** shows the whole session as an overview with a live detail
-window that takes the rest of the tab's height; **Demixing** shows the overlapping
-neighbours. The arrows step through the cells by id.
+- **Microscope preset** (above the fields): **Miniscope V4** or **Miniscope V3** fills the
+  optics, the cell body diameter and the point-spread σ (each stays editable; the field shows
+  **preset**). With none
+  picked, the recording picks it when it names its microscope: a Miniscope DAQ `metaData.json`
+  whose `deviceType` (or `deviceName`) names a Miniscope V4 or V3 (`Miniscope_V4_BNO`,
+  `Miniscope_V3`) or its sensor (Python480, MT9V032), or a live source whose hello does. The
+  page then says **Detected Miniscope V4 from the recording (deviceType "Miniscope_V4_BNO" in
+  metaData.json)**, the fields show **detected**, and the run file records `detected:<id>`. A
+  detection is never saved into a config file or the project defaults, and any optics value
+  you, a file or the project set replaces it whole. When nothing names the microscope, the page
+  says **Microscope not identified — assuming Miniscope V4. Change it if this is wrong.** and
+  sizes the footprint at the V4's 1.6 µm per pixel (binning 1, whatever the frame width). The V4
+  is a Python480 sensor (4.8 µm pixels, 608 px wide) at 3×: 1.6 µm per pixel, or 3.2 µm when
+  its frames are 2 × 2 subsampled to 304 px (the binning follows the frame width when it is a
+  whole fraction of the sensor's, within 3 %; any other width is taken as a crop, binning 1).
+  With no microscope set, a frame that is a whole fraction of the V4's 608 px, or wider than
+  it, gets a warning on the footprint readout and the Field of view tile: the assumed scale is
+  probably wrong, pick the microscope. The V3 is an
+  MT9V032 (6 µm pixels, 752 px wide) at about 6×: 1.0 µm per pixel. The run file records the
+  preset as the source of those values (`preset:miniscope-v4`). Presets are files in
+  `crates/cala/presets/`; another microscope is one more file.
+- **Cell size**: **Cell body diameter** in µm at the sample (default 10 µm), what you would
+  measure, and **Footprint spread**, how much larger a cell's footprint looks than its body
+  (mostly scattering: deeper or blurrier imaging spreads more). The engine works on the
+  footprint, and the page shows it live under them ("Footprint ≈ 10 px (16 µm) at 1.60 µm per
+  pixel" at the defaults). The defaults are physical: 10 µm bodies and a spread of 1.6, so a Miniscope V4
+  (1.6 µm per pixel) gives a 10 px footprint and a V3 (1.0 µm per pixel) 16 px. When unsure, err large: a footprint set too small loses far more cells than one too large.
+- **Microscope**: **Sensor pixel size** (µm), **Magnification**, **Binning** and **Sensor
+  width** (px). One frame pixel is sensor pixel size × binning ÷ magnification at the
+  sample; with the sensor width and no binning given, the binning is the sensor width over
+  the frame width when that is within 3 % of a whole number of at least 2, else 1 (a crop), and
+  the readout says which it took. These optics are used once the sensor pixel size and the magnification are
+  both set (else the assumed Miniscope V4's are, and the readout says so); a footprint out of range (4–64 px) holds the run and the readout
+  says why.
+- **Look-back**, **Final settle** (Thorough, Standard, Quick), and under **Stages**,
+  **Find new cells** (on by default; off, Discover keeps tracking the cells it has but finds
+  no new ones; this one applies at once, also during a run) and **Extract after Discover**
+  (on by default; off, the run is **Discover only**: it writes the footprints with the traces
+  Discover solved as it read, and skips Extract, for when you only want the footprints).
+- **Advanced** (folded): **Footprint diameter in pixels** set directly (it then overrides the
+  cell body, the spread and the optics, and the run record says so), **Point-spread σ** (µm at
+  the sample: the blur of the imaging, optics, scattering and defocus together; light is smoothed
+  at it before a footprint's outline is traced. The V4 preset gives 2.4 µm, 1.5 px at full frame;
+  the V3 preset 2.5 µm, an estimate from its optics. With no preset it is the V4's 2.4 µm through
+  your optics. A value you set overrides the preset; the run record states the σ used and whether
+  it came from the preset, an override or the V4's value scaled), motion correction (largest shift, in µm at
+  the sample: 24 µm, 15 px on a V4; the template time constant), preprocessing, the cell finder's thresholds and memory, the look-back
+  horizon and the QC pass rule. Each field's **?** explains it and gives its range; a value
+  outside the range is refused with a message under the field.
+- **Start from footprints of a past run** (in the **Stages** card): pick a result of the project or an export file,
+  which cells (**All**, **Pass QC** or **Listed ids**) and what the run does with them:
+  **Refine + find new** (Discover starts with those cells, refines them and finds new ones,
+  which get ids above theirs) or **Apply unchanged** (the cells are traced through the
+  recording as they are, with their ids, then Extract). The cells are aligned to the new
+  session first; cells that leave the frame are dropped and counted, and the run page shows
+  the source, the cells kept and the shift.
+- **Repeatable runs** (under **Speed**; off by default): **Repeatable** on makes two runs of
+  the same recording with the same settings at a target speed give identical results. The
+  run applies its results at fixed points in the frames and waits there for a late one, so
+  the Final settle can be noticeably slower on long recordings (about +40 % on a 10-file
+  30 fps recording). It has no effect at **Max** or on a live stream (the field is greyed
+  out for a stream). It is saved and loaded with config files and project defaults, and the
+  run file records it with where it came from (`config.sources`). If a repeatable run could
+  not keep its guarantee (it was at Max for a while, the fast loop dropped a batch, the
+  flat-field estimator stopped answering), the run record says so in
+  `settings.repeatable_result` with the cause and the frame. A second run of the same
+  recording starts from the flat-field map the first one stored, so it can still differ from
+  the first.
 
-**The other tabs.** **QC** (the cell table: click a row to select the cell; its sort
-and filter stay while you look at other tabs), **History** (see below), **Correlation** (the
-pairwise trace correlation against distance plot; see below), **Flat field**,
-**Timing** (per-stage times and the slow loop's counters), **Raw file** (scrub the
-recording as read from disk) and **Recording**.
+A setting that is not its default shows where it came from (**set** here, **file**,
+**preset**, or **project**, **step** or **stream** for a value the project gives: see below) and a ↺ to
+return it to its default. Settings set elsewhere in the app (the Background settle
+cap, the flat field, the QC pass/fail export filter) are not repeated on the setup page.
 
-**Correlation tab.** A check for incomplete demixing of neighbouring cells. Press
-**Compute** (once, on demand; it never runs with the pipeline, and **Recompute**
-repeats it): for every pair of cells it takes the Pearson correlation of their traces
+**Settings on the run page.** The run page has no settings to edit: the **Settings** tab
+lists each value the run asked for and where it came from (set on the setup page, a file,
+the project, the step or the session). Only **Find new cells** can change there, as it
+applies at once. **Restart** (↻ on the rail) runs again with the same settings; **Change
+settings and run again** (in the Settings tab) and **Back to setup** in the header go back
+to the setup page with the settings as they were (a running run stops). A
+saved result opened with **View results** has **Run again with these settings**: the setup
+page with that run's settings loaded, as **Load config…** would.
+
+**Config files.** **Save config…** writes the values you set (not the defaults) and where
+each came from to `cala-config.json`; **Load config…** reads one back, for another
+recording or another animal. A config file is JSON, may carry `//` comments, and may list
+only some settings: the rest keep their defaults. Load refuses a file with a value outside
+a setting's range and names it; a key that is not a setting is listed (with the setting it
+probably meant) and kept in the file, but not used. The **Speed** block is part of the
+settings: a file that sets any of its fields sets the block (the fields it leaves out take
+their defaults). A setting the app does not apply (the worker counts, the crop region, non-rigid motion, the
+Export menu's QC filter) is named under the buttons as not used, and the run uses its
+default. **Clear** returns every setting, the Speed block included, to its
+default. An example is in `apps/cala/docs/example-config.json`; every setting, its unit and
+its range are in `crates/cala/schema/cala-params.schema.json`. The export's run record
+holds what was asked for, where each value came from, and the footprint diameter in pixels
+the run used. Config files of the older layout (params version 1, an **Expected cell
+diameter** in µm) still load: that diameter becomes the cell body with a spread of 1, so it
+gives the same pixels.
+
+**Load config…** also takes a run's `calab-run.json` or a past export (`.npz`): it loads
+what that run **asked for** and the speed it ran at, not what its data set, so the new run
+reads its frame rate and microscope from its own recording. **Also pin what the data set**
+loads the microscope that run's recording named too, as settings. The frame rate is never
+pinned: it belongs to the recording, and a run always reads its own. **Config (.json)** in the Export
+menu saves a run's settings as a config file.
+
+**Project defaults.** **Save as project defaults** moves the values you set (and a loaded
+file's) into the project: every run of the project starts from them, in this and later
+visits. Tick **This session only** first to save them for this session alone (**Save for
+this session**). A run's settings are, from lowest to highest: the defaults, the project's
+defaults, the plan step's settings, the session's own, a loaded config file, then what you
+set on the setup page (a microscope preset sits between the session's own values and a loaded
+file; picking one replaces a file's or your values of the same fields). With several sessions the setup page starts from the project's
+defaults; a session with values of its own is marked **(own settings)** in the table, and a
+value you set on the page wins over them in every run. They are kept in `calab-project.json` (`defaults`, each stream's
+`overrides`, each step's `params`; it can be edited by hand) and the run file names the
+layer each value came from.
+
+**Run tab.** The tab that opens with the run: the stages first, then the run over the
+recording. A problem (the run's error, cell discovery's, the frame-memory warning) is a
+card at the top of the tab; the rail's alert line names it too.
+
+- **Progress**: one row per step, **Discover**, **Final settle** and **Extract**. The
+  running step is a panel with its header (name, state, percent), its bar and its meter
+  rows, each on a fixed range (the rail has its speed and time left):
+  - Discover: **Visit rate** first (visits per frame on a fixed 0 to 0.5 scale, the target
+    tick and its allowed band, 2/3 to 4/3 of the target, shaded; amber with ⚠ and a note
+    while the run is held slower than your Speed setting to keep it up), then, with
+    look-back, **Cells waiting for data** (of the cells found), **Look-back re-read**
+    (frames) and **Background settle** (saved frames re-read per live frame, 0 to 2, the
+    tick at the ceiling in force), and **Lag behind reading**: how many frames the cell
+    model is behind the frames read (fixed 0 to 60 s of recording).
+  - Final settle: **Cells still moving** (the tick marks where the footprints count as
+    settled), **Footprints settled** and **Visits per frame** (0 to 1; on factors, where
+    the settle goes window by window, **Refining visits per window**), with a note when it
+    reads the factors or re-reads the file (and why). **Stop Final settle** is on the rail.
+  - Extract: its frames-per-second trace and **Traces** (the number of cells it solves).
+
+  Every other step is one line: a finished step is its stage colour with ✓ and its result
+  and time ("✓ Discover · 383 cells · 0:48"), a waiting one says waiting, one that will
+  not run says off and why (a live stream with `?factors=0` shows Discover only).
+  Extract's line carries its button, **Extract** (or **Extract
+  again** once it has run), and under it Extract's status ("Extract done …", or what it
+  waits for) and, when they apply, a hint about the next step.
+
+- **Over the recording** (**Over the stream** for a live run): one strip with three rows on
+  the same time axis, so a moment lines up in all of them, and one set of time labels under
+  the last row (stream time, m:ss). The **Plot window** control (**Whole run** and, when the
+  run is long enough, **24 h**, **1 h**, **10 min**, **1 min**) and the whole-run strip
+  above it set the window for all three rows. Click the convergence plot to inspect a time
+  (the other rows mark it; its time shows as a violet chip in the strip's header, and ✕ or
+  Esc clears it), or drag on it or on the whole-run strip to brush one.
+  - The convergence plot: the overlaid metrics (cells at frame, new cells per minute,
+    churn, stable, explained, residual). **Cells at frame** is the count at each QC
+    snapshot (once per second of recording); it stops at the end of Discover, so
+    afterwards the rail's **Cells** is the current count.
+  - **fps** on a fixed 10 to 500 log scale: the target dashed (Max at the top), the speed
+    achieved solid, the floor dotted, and in Curve mode the plan in long dashes; a thin
+    line marks each change of target.
+  - **Workers busy, by kind**, 0 to the number of workers: each reading (about once a
+    second) covers the time since the reading before it, so the bands are steps; the
+    interval since the last reading is drawn up to the playhead and settles when its
+    reading comes in. The colours are the worker squares' (see the Compute tab).
+
+  A recording with look-back adds a **Final settle** column on the right, on its own axis
+  (the frames it re-read, 0 to its plan), because no recording time passes then: its
+  frames per second (fixed 10 to 500, log) and its work by kind. The strip redraws at most
+  twice a second.
+
+- **Sessions**, with where the run's results go. In a run of several sessions it holds the
+  mode, the run's status, a meter of the results written (and, for a project's plan, of its
+  groups), and one row per session with its state (written ✓, running, pending, skipped,
+  failed) and, in a Joint run, each boundary's health badge. A session is written only once
+  its file is on disk; when the project's files cannot be updated after a run file is
+  written, a red card under the status says so (the run goes on).
+- **Share recording** (a recording opened from files, when the app is connected to the
+  CaLab community backend): see [Sharing a recording](#sharing-a-recording).
+
+**Export** is on the rail, in the place of the run's buttons, once there is a result
+(Extract done, or a live run ended).
+
+**Cell tab.** From top to bottom:
+
+- The selected cell's **footprint** over its full extent (its own peak = 1, no
+  threshold), on a **linear** or **log** scale (the log scale spans the 2.4 decades the
+  stored 8-bit footprint holds). The white line is its support and the grey lines are
+  its neighbours' outlines. The slider steps through the footprint's versions. Next to
+  it: the QC verdict (one status mark and a short label, with the reasons), where the
+  cell sits, and the frame at which it was found.
+- Its **QC metrics as bullet bars**, each on a fixed range; where a rule has a
+  threshold, a tick marks it: peak SNR (log scale 1 to 100, tick at the pass level 5),
+  neighbour r (tick at 0.8, the pair level), motion R² (tick at 0.2, the motion flag),
+  then trace fidelity, crosstalk (vif) and max overlap (no threshold). Footprint error
+  and events per minute have no absolute scale, so they are figures only. A grey dash
+  means not measured yet.
+- The **Trace** / **Demixing** switch picks the view below: **Trace** shows the whole
+  session as an overview with a live detail window that takes the rest of the tab's
+  height. The frames before the cell was found are shaded grey on both. **Demixing**
+  shows the overlapping neighbours.
+
+The arrows step through the cells by id. With no cell selected, the tab lists the
+cells with the highest peak SNR, each with its status mark and SNR bar; click one to
+select it.
+
+**QC and History.** **QC** is the cell table (see
+[Reading the quality-control indicators](#reading-the-quality-control-indicators)); click
+a row to select the cell; its sort, filter and columns stay while you look at other tabs.
+**History** is described [below](#the-history-view-how-the-run-evolves).
+
+**Compute tab.** Where the run's machine time goes, in four sections:
+
+- **Speed** (also on the setup page): **Max**, **Fixed**, **Curve** or **Auto**. Max and
+  Fixed show the track, fixed 10 to 500 fps on a log scale: the hatched start is where
+  going slower gains nothing, the **floor** tick is the slowest useful speed, the **max**
+  tick what this machine reaches now (a target above it behaves as Max), and a light fill
+  shows the speed achieved. The labels over the track never overlap: when they would, the
+  max label wins. Drag the thumb, or use the arrow keys, to set a Fixed target; at Max the
+  thumb sits on the **Max** stop. **Curve** shows its plan instead of the track: the target
+  over the recording (0 to 100 %, same fps scale, the floor dotted, a line where Discover is
+  now). **Auto** shows its time budget: before the run, a bar of a Max run's time plus the
+  extra time you allow; during the run, **Budget used** in seconds of the budget (paused
+  time does not count). When the run is held slower than this setting to keep Discover's
+  visit rate up, a line here says why. The setup page also shows the **Visit rate** gauge;
+  on the run page it is the first row of Discover's panel in the Run tab.
+- **Workers**, with how many run on your CPU threads (e.g. `11 on your 10 CPU threads`:
+  there can be more workers than threads; the system shares the threads out, and many
+  workers wait for work most of the time): one 28 px square per worker (a browser thread),
+  grouped as Frame loop, Cell model, Footprint helpers, Look-back and settle, and, when the
+  run compresses its frames or reviews its history, **Compress** (the compress worker and
+  its helpers; their time waiting on the GPU does not count) and **Review** (the history
+  review). Each square fills from the bottom with one colour per job (**Read frames** light
+  blue and **Find cells** blue, the Discover colour; **Look-back** teal; **Background
+  settle** plum stripes and **Final settle** plum, the Final settle colour; **Compress**
+  olive; **Review** amber; grey is **Idle**), each as tall as that job's share of the last
+  second; the figure under the square is how busy the worker was, in percent. The **?**
+  beside Workers explains the squares; hover a square for the split. Read frames, Find
+  cells, Look-back and Background settle are the jobs of Discover; while the Final settle
+  runs, all the work of the Discover workers is Final settle. Compress and Review are in
+  the squares and the rail's CPU figure only; the History and the time strip plot
+  Discover's jobs. Extract runs after it and is not in the grid. A browser cannot read the
+  whole machine's CPU load or the GPU's utilisation, so these are cala's own workers only.
+- **Background jobs**, one row each when the run has them: **Compress** (windows, workers,
+  fps, windows waiting, and the factor files' size) and **History review** (how often,
+  reviews, cells added). Hover a row for the detail (mean rank, time per frame, the last
+  review's time). A stopped job says why.
+- **Time per frame** (folded; open it to see): where the time per frame goes, as rows on
+  one fixed log axis in ms (0.01 to 1,000): the pipeline stages (one dot each, the mean per
+  frame), then the fast loop, online QC and slow loop over recent batches, each a bar from
+  the mean to the max with a dot at the 99th percentile and the figures mean · p99 · max
+  beside it. The dashed line on per-frame rows is the frame budget, the time one frame
+  lasts at the recording's frame rate: a stage to its right is slower than real time. A
+  series with no samples is a grey dash. Under them are the slow loop's counts (working
+  set, adds, merges, refines, rejects, library versions, reservoir size) and a meter of the
+  frames it dropped. It refreshes at most twice a second.
+
+**Settings tab.** What the run was asked to do, from top to bottom:
+
+- **Settings used**: the settings the run started with (for example "Look-back on · Final
+  settle Thorough · Extract after Discover"), and each further value the run asked for
+  ("Cell body diameter 12 µm") with its source. **Find new cells** can change here (it
+  applies at once), and **Change settings and run again** goes back to the setup page with
+  these settings.
+- For a run seeded from a past run's footprints (**Seeded**, or **Apply**), the seed line:
+  the source, a bar of the cells kept of those offered, and the shift that placed them
+  (or **not aligned**, **alignment failed**).
+- **Recording**: the recording's facts (**Frame size**, **Frames**, **Frame rate** with its
+  source, **AVI header rate**, **Row order**, **Files**),
+  with any warning about them, such as a missing frame rate, as an amber line with a ⚠
+  above them (the rail's alert line shows it too).
+
+**More ▾.** The diagnostics: **Correlation** (below), **Flat field** (the sensor gain map;
+see [The flat field](#the-flat-field)) and **Raw file** (scrub the recording as read from
+disk; not for a live stream). A saved result opened with **View results** has no Compute or
+Settings tab; its recording's facts are under More, as **Recording**.
+
+**Correlation tab.** A check for incomplete demixing of neighbouring cells. Until you
+press **Compute** the tab shows the plot's empty axes. Press **Compute** (once, on
+demand; it never runs with the pipeline, and **Recompute** repeats it): for every pair of cells it takes the Pearson correlation of their traces
 (each minus a 15 s moving average) and plots the median per bin of centre distance,
 in soma diameters D (the median equivalent diameter of the footprints at half
 maximum), with the interquartile range as bars, over a faint scatter of the individual
@@ -207,8 +595,9 @@ Every quantity the run tracks is kept over the whole run, from a 5-minute file t
   full with its min/max envelope, and the y axis shows its units and range; the
   others are dimmed. Hover a chip for its full name, range and unit.
 - **Hover** shows every series' value at that time, with the clock time. **Click**
-  pins the time: the chips show the values then, in violet, and the Run tab shows
-  a violet pill; **Esc** or the pill returns to now.
+  pins the time: the chips show the values then, in violet, and the Run tab's
+  **Over the recording** header shows it as a violet chip; **Esc** or the chip's ✕
+  returns to now.
 - **Zoom.** Drag on the whole-run strip, or drag or scroll inside a plot, to choose a
   window; double-click returns to the whole run. The window and the pinned time are
   shared by every plot.
@@ -231,7 +620,8 @@ Every quantity the run tracks is kept over the whole run, from a 5-minute file t
 A run has two named stages: **Discover** and **Extract** (see
 [docs/stages.md](docs/stages.md)).
 
-1. **Opening starts Discover.** The recording is walked in batches. Preprocessing and
+1. **Run starts Discover.** Opening a recording shows its setup page; pick the settings and
+   press **Run**. The run page opens and the recording is walked in batches. Preprocessing and
    motion correction run in workers, so the page stays responsive. The field of view
    shows the frame being processed at the stage you pick, with the cells over it.
 2. **Discover finds cells.** A slow loop looks for new cells and prunes bad ones
@@ -239,35 +629,53 @@ A run has two named stages: **Discover** and **Extract** (see
    emitted early were solved with the cells known at that moment. **End Discover**
    (■) ends it at the frames read so far.
    How many cells Discover finds depends on how often it revisits each part of the
-   field of view (its **visit rate**), so Discover keeps that rate fixed: about 0.15
-   refinement visits per frame, never more than 0.2 and, on a recording, never below 0.1.
-   On a fast Speed setting or at **Max**, when the workers cannot keep up, the run is
-   held slower than asked and the Speed block says so ("Held at N fps to keep
-   refinement at 0.15 visits/frame"); a slow or paced run no longer over-visits. The
-   same recording then gives about the same cells at any speed and on any machine. A
-   live stream cannot slow down, so it keeps only the upper limit.
+   field of view (its **visit rate**), so Discover keeps that rate fixed, not tied to how
+   fast the machine is: 0.15 visits per frame. (An experimental **Auto** schedule,
+   opt in with `?debug&visitrate=auto`, instead keeps 0.15 while new cells keep turning up,
+   slides down to about 0.04 as they stop, and goes back up if new cells appear later.
+   Once the field is mapped it saves visits (about half on a
+   30,000-frame recording), but Discover is only a little faster for it (3–8 % at Max in our tests on long
+   recordings, little on short ones), and it finds a few fewer cells: the late,
+   rarely active cells that extra visits still pick up (1–2 % of matched cells on
+   simulations, about 5 % of cells on real data), so it is not the default.) The **Visit rate**
+   row of Discover's panel (Run tab; a gauge in Speed on the setup page) shows the visits
+   per frame achieved (0 to 0.5), the target in force ticked and the allowed band shaded;
+   its tooltip says which schedule runs.
+   Within the rate, a run never makes more than 4/3 and, on a recording, never fewer
+   than 2/3 of its visits per frame: on a fast Speed setting or at **Max**, when the
+   workers cannot keep up, the run is held slower than asked: the visit rate and the
+   rail's Speed turn amber with ⚠, and the Speed control (Compute tab) says "Held at N fps
+   to keep refinement up"; a slow or paced run no
+   longer over-visits. The same recording then gives about the same cells at any speed
+   and on any machine. A live stream cannot slow down, so it keeps only the upper limit.
 3. **The Final settle ends Discover (recordings).** For a recording, Discover runs with
    **look-back**: it also re-reads earlier frames for each new cell, so footprints
    converge as it goes, and after the last frame it runs a **Final settle** (Thorough by
    default; pick Quick, Standard or Thorough under **Final settle**) before it publishes
-   the final library. The status reads **Final settle** while that runs, and **Stop final
-   settle** keeps what was refined so far. Look-back needs a recording on disk with
-   one session; on a live stream, a Joint run of several sessions or with `?pipeline=0`
+   the final library. The stage track shows **Final settle** while that runs, and **Stop Final
+   settle** on the rail keeps what was refined so far. Look-back needs a recording on disk with
+   one session; on a live stream or a Joint run of several sessions
    it is off and the Run tab says why (the footprints then get no refinement after
    Discover). Untick **Look-back refinement** or open the page with `?lookback=0` to
    turn it off. There is no separate Refine stage any more: look-back and the Final
    settle replaced it.
 4. **Extract extracts traces.** It replays the recording with the final library, using
    the motion and flicker recorded during Discover, so a cell found late has a trace from
-   frame 0. Run it with **Extract** once the footprints have settled. It starts by itself when Discover (and its Final settle) ends while **Extract after Discover** is on (the default); turn it off to inspect the footprints first.
-5. **Export.** Once Extract has finished, the **Export** menu has **Export (.npz)**, which writes the main file: traces (cells x frames), cell
+   frame 0. Run it with **Extract** once the footprints have settled. It starts by itself when Discover (and its Final settle) ends while **Extract after Discover** is on (the default). Turn it off for a **Discover only** run: the export then holds the footprints and the traces Discover solved as it read (frames before a cell was found, and early frames of a long run that the trace memory did not keep, are NaN; no signed traces), and the run file lists Extract as skipped.
+5. **Export.** Once Extract has finished, the **Export** button on the run rail opens a menu with **Export (.npz)**, which writes the main file: traces (cells x frames), cell
    ids and centroids, sparse footprints, per-frame motion and flicker, per-cell QC,
    and a JSON block with the run's provenance and the stages that ran. It holds two
    trace matrices: `traces`, which never goes below 0 (a quiet cell sits at exactly 0),
    and `traces_signed`, the same traces without that clip, so a quiet cell's noise
    is centred on 0 and can go negative. **Export for CaDecon (N cells)** writes just
    the signed traces of the cells that pass QC (untick **QC-passing cells only** to include
-   every cell), for CaDecon, which needs the zero baseline. Python:
+   every cell), for CaDecon, which needs the zero baseline. On live traces (a live stream or a
+   Discover-only run) it reads **(k of N cells usable)**: CaDecon skips a cell with gaps,
+   and Extract gives complete traces. Both wait ("QC finishing…") for
+   Extract's QC of the whole recording, which follows Extract by a moment; if that QC
+   fails, the run rail says so and the export carries the provisional live QC. The
+   `.npz` names its QC in `meta_json.qc_basis` (`extract`, `discover` for a run with no
+   Extract, or `provisional`). Python:
    `np.load("<folder>_cala.npz")["traces"]` (or `["traces_signed"]`). A live run has no
    Extract and no signed traces. The `.npz` also holds a mean and a max
    image of the field of view (`fov_mean`, `fov_max`), the flat-field gain map
@@ -275,12 +683,25 @@ A run has two named stages: **Discover** and **Extract** (see
    (`history_L0` … `history_L4`) and event log (`run_events_json`); see
    [Reading the run history in Python](#reading-the-run-history-in-python).
 
-## An animal's sessions: projects
+## Projects: one recording, an animal's sessions, a live stream
 
-Most experiments are many sessions from one animal. **Open animal project** on the
-start screen opens the animal's folder (for a Miniscope V4 tree, the folder that holds
-`date/time/My_V4_Miniscope/`) as a project: one table of all its sessions, what cala
-has done with each, and every result kept in `<animal>/cala-results/`.
+Everything Cala opens is a **project**, and every run writes its results the same way,
+into the project's `calab-project/` folder next to the data (raw data folders are only
+read). What you open decides how big the project is:
+
+- **One recording folder** is a project with one session. It opens on its setup page (its
+  one session, the settings and **Run**); **Run** asks (in Chrome and Edge) for permission
+  to save into the folder, then runs Discover, Extract and writes the results. **Back to
+  setup** in the header returns to it; **Restart** (↻) after a run ended starts a new run.
+- **An animal folder** (for a Miniscope V4 tree, the folder that holds
+  `date/time/My_V4_Miniscope/`) is a project with one session per recording folder, at
+  any depth; behaviour cameras are left out (see above). It opens on the same setup page,
+  with its session table and the run plan.
+- **A live stream** (the live-source field) is a project with one session and no folder:
+  connecting opens its setup page, **Run** connects and runs, and its results download as a
+  zip when it ends. With `?live=<url>` in the address the stream connects and runs at once.
+
+The project's table:
 
 - **If the folder holds several animals** (an experiment folder with one subfolder per
   animal, each with several sessions), the app offers to open one animal at a time.
@@ -293,15 +714,20 @@ has done with each, and every result kept in `<animal>/cala-results/`.
   are its own (a Separate run). **Results** on a row lists every result of that session
   with its run, date, cell count and file path.
 - **Run plan.** Tick sessions, then **Run selected jointly** (one Joint run through them: one
-  library, shared cell ids) or **Run selected separately** (each its own run). Repeat to
+  library, shared cell ids; Discover runs through all sessions in order, look-back re-reads
+  frames of the session it is in, the Final settle at the end covers every session, and
+  Extract solves each session with the final library) or **Run selected separately** (each
+  its own run). Sessions of a Joint run must have the same size and bit depth. Repeat to
   build a plan, e.g. sessions 1 to 3 chained, 4 and 5 separately, 6 to 8 chained; and
-  **Start plan**. **Discover settings** (Look-back, Final settle) under the plan are used
-  by every run in it; choose them before **Start plan**. Chrome and Edge ask
-  once for permission to save into the animal folder. The groups run one after another;
+  **Run plan**. The **Settings** above the plan are used by every run in it; choose them
+  before **Run plan**. Chrome and Edge ask
+  once for permission to save into the animal folder. The steps run one after another;
   each session's results are written, and its current result updated, as soon as it is
   done. If a stage fails or is cancelled the plan stops, keeps what is written, and
-  leaves the unfinished groups in the plan. **Back to project** in the header returns to
-  the table.
+  leaves the unfinished steps in the plan; the run file and History give the error (a
+  failed cell-discovery worker reads "Cell discovery failed: …"). **Back to setup** in the header returns to
+  the setup page. A rig with two Miniscopes gives one session per Miniscope; run those as
+  **Separate**.
 - **Current result.** A session's newest result is its current one. Older results are
   kept; **Set current** in its results makes an older one current again.
 - **View results.** Opens a result in the viewer as it looked right after its run:
@@ -309,68 +735,47 @@ has done with each, and every result kept in `<animal>/cala-results/`.
   clicked cell's footprint and trace, the History plots and event log, the stages that
   ran and the flat field, in the same tabs (the first, **Result**, says what was
   saved; the strip shows the traces being read). It is read-only: to Discover or Extract again, start a new run
-  from the table. **Back to project** returns to the table. Results saved by older
+  from the table. **Back to setup** returns to the table. Results saved by older
   versions open too; what they lack (the images, the History) says "not in this
   export".
-- **Where results go.** Each run gets its own folder, `cala-results/runs/<date>_<time>/`,
-  laid out like a multi-session run's results, and `cala-results/cala-project.json`
-  indexes them. Raw data folders are only read. **Choose another folder...** saves the
-  results elsewhere. If the index is lost or damaged it is rebuilt from the run folders
-  (with a note), and results written by a multi-session run before projects existed are
-  picked up the same way. A renamed session folder is recognised by its start time and
-  frame count; a folder that is gone is marked missing.
+- **Where results go.** Each run gets its own folder below `calab-project/runs/`, with
+  each session's export at the session's path (a single recording's at the run folder's
+  root):
+
+  ```
+  calab-project/
+    calab-project.json                     the project: its sessions and the plan
+    calab-index.json                       a cache of the runs (rebuilt when lost)
+    runs/2026-11-28_09-14-03_cala/
+      calab-run.json                       the run: settings, inputs, stages, results, record
+      2026_11_10/14_02_33/My_V4_Miniscope/
+        cala-export.npz                    the usual export, for this session's frames
+  ```
+
+  **Choose another folder...** saves the results elsewhere. A renamed session folder is
+  recognised by its start time and frame count; a folder that is gone is marked missing.
+  Results of older Cala versions (`cala-results/`) are named in a warning and not read.
+
 - **Reopening.** Chrome and Edge list **Recent projects** on the start screen: one click
   (and a permission prompt) reopens one. Other browsers pick the folder again; there each
-  run downloads a zip of its run folder, to unpack into the animal folder.
+  run downloads a zip of its run folder (with the project file), to unpack into the
+  picked folder.
+- **Saved in browser storage.** Until the project file can be written to the folder (before
+  the first Run's permission, or always in Firefox and Safari), the plan, the project
+  defaults and the session settings are kept in the browser, and come back when the same
+  folder is opened again, even after a reload. In Firefox and Safari a run's file is also
+  kept in the browser until its zip downloads: if the tab closes or crashes during the run,
+  the next open of the project offers **Download run file**, and the step it was running
+  stays in the plan.
 
-Saved libraries (applying one session's cells to another) and matching cells across
-Separate runs come in later versions. Details:
+A run can start from the footprints of a past run (**Start from footprints of a past
+run** on the setup page, see above). Matching cells across Separate runs comes in a later
+version. Details:
 [docs/projects.md](docs/projects.md).
 
-## Several sessions of one animal
+### Joint runs: session boundaries
 
-To track the same cells across days, run the sessions together instead of
-renumbering files into one folder. An animal project (above) does the same from its
-session table and keeps the results indexed; the steps below are the one-off route.
-
-1. **Pick the parent folder** (for a Miniscope V4 tree, the animal's folder that holds
-   `date/time/My_V4_Miniscope/`). Every recording folder in it, at any depth, becomes a
-   session; behaviour cameras are left out (see above). A rig with two Miniscopes
-   gives one session per Miniscope; run those as **Separate**. If the kind of
-   recording is unclear, the app asks which one is the Miniscope. Or click **Multi-session run** on the start
-   screen and **Add session** for each folder.
-2. **Review the session list.** Each session shows its path, frames, frame rate,
-   size and recording start (from `metaData.json`). The default order is the
-   recording start, else the path. **Up**, **Down** and **Remove** change the list;
-   **Add session** appends more folders. Sessions must have the same size and bit
-   depth (an error); a different frame rate is a warning.
-3. **Choose the library mode.** **Joint**: one library. Discover runs through all
-   sessions in order (look-back re-reads frames of the session it is in, and the Final
-   settle at the end covers every session), and Extract solves
-   each session with the final library, so a cell has the same id in every session. **Separate**:
-   each session is its own run, one after another.
-4. **Results location.** By default the results go next to the data, in
-   `<picked folder>/cala-results/`; **Choose...** picks another folder. Chrome and
-   Edge ask once for permission to save there when you press **Start**. Other browsers
-   download one `cala-results.zip` with the same layout when the run ends.
-5. **Start.** The run is automatic. The panel above the cell shows the mode, the
-   session being run and each session's state. Each session's results are written
-   as soon as they are final: after its Extract (Separate), or for all sessions after
-   the Extract (Joint).
-
-The results mirror each session's path, so nothing is ever written into a data folder:
-
-```
-cala-results/
-  cala-run.json                          the run: mode, settings, sessions, boundaries
-  cala-run-record.json                   how the run was made (settings, flags, versions, stages, machine)
-  2026_11_10/14_02_33/My_V4_Miniscope/
-    cala-export.npz                      the usual export, for this session's frames
-    cala-session.json                    the session: index, path, stages run, cell ids
-```
-
-If `cala-results` already exists, a new `cala-results_<date>_<time>` folder is made
-instead. In a Joint run the History plots and the cell trace mark where each session
+In a Joint run the History plots and the cell trace mark where each session
 starts. At each boundary cala lines the new session up with the previous one (it
 finds a rotation of up to 3° and a shift of up to 40 px), and adjusts its background
 and noise estimates to the new session's brightness, so a change of LED level or a
@@ -394,27 +799,46 @@ run plan that way (it never switches by itself).
 
 ## Reading the quality-control indicators
 
-**Convergence status** (Run tab header, with the convergence plot below it). Cell discovery does not stop on long
+**Convergence status** (the mark and word beside the rail's **Cells**, with the
+convergence plot in the Run tab; hover the mark for the reason). Cell discovery does not stop on long
 recordings, so "converged" means the cells already found stopped changing, not that
 no new cells appear.
 
-- **Waiting for cells**: nothing to judge yet.
-- **Discovering cells**: less than two minutes of history, or most cells are under a
-  minute old.
-- **Cells still changing**: some cells' footprints or traces are still changing against 1 to 2
-  minutes ago, or churn is high. The line says how many.
-- **Converged**: at least 85% of cells are stable and churn is under 3.5% of the
+- **waiting** (Waiting for cells): nothing to judge yet.
+- **still finding**, in one of two states (the tooltip names it): **Discovering cells**,
+  less than two minutes of history, or most cells are under a minute old; or **Cells still
+  changing**, some cells' footprints or traces are still changing against 1 to 2 minutes
+  ago, or churn is high (the tooltip says how many).
+- **converged** (✓): at least 85% of cells are stable and churn is under 3.5% of the
   library per minute, over the last two minutes. The rate of new cells is shown but
   never blocks this. It says nothing about cells Cala cannot see.
+- **set frozen** during the Final settle and **final** after it: Discover's cell set is
+  fixed, so the word says the stage, not a verdict.
 
-**QC tab.** One row per cell, failing cells first. A cell is **not measured
-yet** until it has about a minute of trace history. The pass/fail rule is: peak SNR of
+**QC tab.** At the top, a bar splits the cells into **pass**, **fail** and **not
+measured**; the buttons under it carry the counts and filter the table (click the
+active one again, or **All**, to show every cell; a click on the bar's part does the
+same). One row per cell, failing cells first: the cell id with its status mark (a
+dot: pass, a diamond: fail, a ring: not measured), its peak SNR as a bar with the pass
+threshold tick, then four key columns: **Flag** (why it is flagged: low SNR,
+duplicate?, pair, motion), neighbour r (with a link to that neighbour), trace fidelity
+(proj r) and motion R². **Columns ▾** adds the others (vif, footprint error, events
+per minute, age, still moving, slow-loop status). Figures are right-aligned. A cell is
+**not measured yet** until it has about a minute of trace history. While a run is
+under way, and until Extract's QC lands, a fail is **provisional**: it is drawn muted
+and outlined ("low SNR · provisional"), not red, because the live numbers read lower
+than Extract's and a few late-found cells fail that pass later. If Extract's QC fails,
+the verdicts stay provisional and the note says so. A run with no Extract
+(Discover only, or a live stream) is final at its end, from Discover's traces. The pass/fail rule is: peak SNR of
 at least 5, and not the weaker of two overlapping cells whose traces correlate above
-0.8. During Discover the peak SNR is read on each cell's last minute of trace (in
-seconds, at the recording's frame rate). After Extract, it is
-recomputed on the extracted traces over the whole recording (over
-each session in that session's export). Before, the table kept the last minute of Discover. A clean cell that happens
-to be quiet in its last minute no longer fails on a low SNR.
+0.8. During Discover the peak SNR is read on each cell's trace over the current session so
+far, from the session's start (or the first frame the trace view still holds) to now. Values
+are refreshed a few cells at a time (in a 10-minute session of 400 cells, each about every
+30 s of recording; less often in long sessions), and all of them when Discover ends. Until a cell has a minute of trace in the session (a new cell, or the first
+minute of a session in a Joint run), it is read on its last minute. After Extract, it is
+recomputed on the extracted traces over the whole recording, or over each session in that
+session's export. The Cell tab's SNR tooltip names the frames the value was measured on. A
+clean cell that happens to be quiet for a minute does not fail on a low SNR.
 
 | Verdict or flag       | Meaning                                                                                                                                          |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -436,7 +860,10 @@ estimates the pattern from the recording's own motion:
   frames before that are uncorrected, and the frame where the map switches on is
   recorded in the run (Flat field tab, export `meta_json`). Later refinements come about
   every 60 s and are small.
-- The **Flat field** tab shows the map on a fixed 0.9 to 1.1 scale and its status.
+- The **Flat field** tab shows the map on a fixed 0.9 to 1.1 scale, with a badge for its
+  state (Estimating, Estimated, Reused, Skipped, Off). Until there is a map the image is a
+  striped placeholder and a **First map** meter counts the seconds of recording seen,
+  out of 150.
   The flat field is on by default. To run without it, untick **Divide out the
   sensor gain map** (takes effect at the next Restart) or open the page with
   `?flatfield=0`.
@@ -487,7 +914,7 @@ published versions are permanent.
 
 - **Beta.** Expect rough edges, and check the results against your own data.
 - **Footprints still changing.** At the end of a 20-minute pass about 1 footprint in 10
-  may still be changing; the convergence status in the Run tab says where a run stands.
+  may still be changing; the convergence status beside the rail's **Cells** says where a run stands.
 - **Somatic footprints only.** Cala looks for compact, single-peaked cell bodies, not
   dendrites or neuropil.
 - **Gain stability over days is untested.** The cached flat field assumes the sensor's
@@ -496,13 +923,13 @@ published versions are permanent.
   available. On an Apple-silicon laptop, Chrome with WebGPU ran roughly 175 to 215
   frames/s on a 600 x 600 recording and CPU-only runs about 110 to 160. Extract
   repeats the walk, so a long recording takes a while.
-- **Live acquisition is experimental.** The live-source field on the start page
+- **Live acquisition is in beta.** The live-source field on the start page
   streams frames from a WebSocket (see the README). Apart from
   [testing with a simulated stream](#testing-with-a-simulated-stream), it is not
   covered by this guide. A stream keeps its factors in the browser's storage, about
   55 MB per 1,000 frames at 600 x 600 (about 2 GB for 30 minutes at 20 fps), with no
   check of free space; if a write fails, the stream ends with Discover's cells and
-  traces, without the Final settle and Extract. Its export is format version 7 and
+  traces, without the Final settle and Extract. Its export (format version 9)
   holds the live traces as `traces_live` beside Extract's `traces`.
 - **Everything stays in the tab.** Closing the page discards a run that was not
   exported.

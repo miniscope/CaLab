@@ -1,22 +1,21 @@
 /**
- * The Extract stage (docs/stages.md; "pass 2" in the code's older names), on
- * the main thread: with the final cell library, extract the traces of every
+ * The Extract stage (docs/stages.md), on the main thread: with the final cell library, extract the traces of every
  * frame from the recording on disk, footprints frozen.
  *
- * The recording is walked again through the same three workers as pass 1, but
- * nothing is estimated: the frame worker replays the flicker pass 1 recorded
- * (`Preprocessor.frontFramesReplay`), the motion worker warps by the recorded
- * shifts (the GPU warp when pass 1 used it), and the trace worker solves every
+ * The recording is walked again through the same three workers as Discover,
+ * but nothing is estimated: the frame worker replays the flicker Discover
+ * recorded (`Preprocessor.frontFramesReplay`), the motion worker warps by the
+ * recorded shifts (the GPU warp when Discover used it), and the trace worker solves every
  * frame with the final library from frame 0. Background and noise restart from
  * the calibrated state (calibration is a pure function of the first frames,
  * so it is recomputed identically) and are rebuilt by the same frames in the
- * same order, which gives the same state pass 1 had at each frame: that is why
+ * same order, which gives the same state Discover had at each frame: that is why
  * no checkpoints are needed when the whole recording is replayed.
  *
- * The one deliberate difference is the sensor flat field: pass 1 switched from
- * uncorrected to corrected frames when its first map arrived (and refined it
- * after); pass 2 applies pass 1's newest map from frame 0, so the whole
- * recording is corrected the same way. Nothing is estimated in pass 2.
+ * The one deliberate difference is the sensor flat field: Discover switches
+ * from uncorrected to corrected frames when its first map arrives (and refines
+ * it after); Extract applies Discover's newest map from frame 0, so the whole
+ * recording is corrected the same way.
  *
  * Traces go straight to a `TraceFile` (trace-file.ts), and the signed
  * (unclipped) traces of the same solve to a second one: frame-major (frames x
@@ -29,6 +28,8 @@ import { createSignal } from 'solid-js';
 import type { CellStore } from './cell-store.ts';
 import type { PipelineClient } from './frame-client.ts';
 import type { PipelinePlan } from './pipeline-plan.ts';
+import type { MotionBackend } from './pipeline-types.ts';
+import { parsePageFlags } from './page-flags.ts';
 import { MAX_IN_FLIGHT, ThroughputMeter, type PipelineStore } from './pipeline-store.ts';
 import { createTraceFile, type TraceFile } from './trace-file.ts';
 import type { LibraryView } from '../workers/slow-types.ts';
@@ -36,6 +37,7 @@ import type { FovProjections } from './fov-projection.ts';
 import { startReplayPipeline } from './replay-pipeline.ts';
 import type { FactorInfo } from './compress-store.ts';
 import type { FactorExtractPort, FactorJob } from './factor-extract.ts';
+import { errMsg } from './errors.ts';
 
 export type Pass2Status = 'idle' | 'running' | 'done' | 'error' | 'cancelled';
 
@@ -53,7 +55,7 @@ export function replayBlocked(pipeline: Pick<PipelineStore, 'record' | 'plan'>):
   return null;
 }
 
-/** What pass 2 produced. */
+/** What Extract produced. */
 export interface Pass2Result {
   /** Cell ids in column order of `traces`. */
   ids: Uint32Array;
@@ -92,8 +94,6 @@ export function createPass2Store(
   pipeline: PipelineStore,
   cells: CellStore,
   clock: () => number = () => performance.now(),
-  /** Another stage's reason to wait (a Refine run going on), checked after Discover's. */
-  blocked?: () => string | null,
   /** A `?factors` stream's factors: Extract solves on them in the compress worker (absent: never). */
   factors?: FactorExtractPort,
 ) {
@@ -104,7 +104,7 @@ export function createPass2Store(
   const [stageBusy, setStageBusy] = createSignal<number[]>([]);
   const [error, setError] = createSignal<string | null>(null);
   const [result, setResult] = createSignal<Pass2Result | null>(null);
-  const [motionBackend, setMotionBackend] = createSignal<string | null>(null);
+  const [motionBackend, setMotionBackend] = createSignal<MotionBackend | null>(null);
   /** Why a factor run waits (the compressor is not done), or null. */
   const [waiting, setWaiting] = createSignal<string | null>(null);
   /** A `?factors=file` run replays the file: why (the factors were not ready), or null. */
@@ -137,8 +137,6 @@ export function createPass2Store(
     if (st === 'running' || st === 'paused' || st === 'starting')
       return 'Extract runs after Discover finishes.';
     if (st !== 'done') return 'Extract runs after Discover finishes.';
-    const other = blocked?.();
-    if (other) return other;
     // A factor run reads no file, so no record to replay; it waits for the factors itself.
     const replay =
       factors?.active() || (factors?.mode?.() === 'file' && factors.state() === 'ready')
@@ -168,12 +166,7 @@ export function createPass2Store(
           if (c.signed && c.signed.length === c.traces.length) {
             ctx.signed.append(step.start, c.signed);
           } else {
-            // A solver without signed traces: the export keeps the clipped ones only.
-            console.warn('Extract: the solver returned no signed traces; exporting clipped only.');
-            const s = ctx.signed;
-            ctx.signed = null;
-            signedFile = null;
-            void s.dispose().catch(() => {});
+            throw new Error('Extract: the solver returned no signed traces.');
           }
         }
         ctx.done = step.start + step.count;
@@ -245,7 +238,7 @@ export function createPass2Store(
         .catch((err: unknown) => {
           if (gen !== generation) return;
           generation++;
-          setError(err instanceof Error ? err.message : String(err));
+          setError(errMsg(err));
           setStatus('error');
           void discard();
         })
@@ -259,12 +252,12 @@ export function createPass2Store(
 
   /**
    * Re-extract every recorded frame with the final library (or `use`, a
-   * library published earlier: lets a run be compared with pass 1, which
+   * library published earlier: lets a run be compared with Discover, which
    * solved its last frames with an earlier version than the final one).
    */
   async function run(use?: { library: LibraryView; bytes: Uint8Array }): Promise<void> {
     const mode = factors?.mode?.() ?? (factors?.active() ? 'stream' : null);
-    // A recording never waits for its factors (spec decision 4): the factors when ready, else the file.
+    // A recording never waits for its factors (the factors when ready, else the file).
     factorMode = mode === 'stream' || (mode === 'file' && factors!.state() === 'ready');
     setFileReason(
       mode === 'file' && !factorMode ? (factors!.blocked() ?? 'The factors cannot be read.') : null,
@@ -297,10 +290,9 @@ export function createPass2Store(
     let traces: TraceFile | undefined;
     let signed: TraceFile;
     try {
-      // `?pass2=memory` keeps the matrix in memory (the pre-OPFS behaviour), for measurements.
+      // `?pass2=memory` keeps the matrix in memory (the no-OPFS path), for measurements.
       const forceMemory =
-        typeof location !== 'undefined' &&
-        new URLSearchParams(location.search).get('pass2') === 'memory';
+        typeof location !== 'undefined' && parsePageFlags(location.search).pass2Memory;
       // Room for both matrices is checked up front (the signed one is the same size).
       traces = await createTraceFile(frames, cellCount, {
         forceMemory,
@@ -310,7 +302,7 @@ export function createPass2Store(
     } catch (err) {
       void traces?.dispose();
       if (gen !== generation) return;
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errMsg(err));
       setStatus('error');
       return;
     }
@@ -352,7 +344,7 @@ export function createPass2Store(
     } catch (err) {
       if (gen !== generation) return;
       generation++;
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errMsg(err));
       setStatus('error');
     }
   }
@@ -388,6 +380,7 @@ export function createPass2Store(
     const library = cells.library()!;
     const bytes = cells.libraryBytes()!;
     const n = library.ids.length;
+    const projection = pipeline.discoverProjection();
     setTotal(info.frames);
     let traces: TraceFile;
     let signed: TraceFile | null;
@@ -397,7 +390,7 @@ export function createPass2Store(
     } catch (err) {
       if (gen !== generation) return;
       generation++;
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errMsg(err));
       setStatus('error');
       return;
     }
@@ -413,15 +406,18 @@ export function createPass2Store(
         factorJob?.cancel();
         return;
       }
-      traces.append(start, tr);
-      if (signed && sg && sg.length === tr.length) signed.append(start, sg);
-      else if (signed) {
-        // A solver without signed traces: the export keeps the clipped ones only.
-        console.warn('Extract: the solver returned no signed traces; exporting clipped only.');
-        const s = signed;
-        signed = null;
-        signedFile = null;
-        void s.dispose().catch(() => {});
+      // Thrown here it would land in the compress store's message handler: end the job instead.
+      try {
+        traces.append(start, tr);
+        if (signed) {
+          if (!sg || sg.length !== tr.length)
+            throw new Error('Extract: the solver returned no signed traces.');
+          signed.append(start, sg);
+        }
+      } catch (err) {
+        failure = err instanceof Error ? err : new Error(errMsg(err));
+        factorJob?.cancel();
+        return;
       }
       setProcessed(start + count);
     });
@@ -430,6 +426,9 @@ export function createPass2Store(
       const ended = await job.done.catch((err: unknown) => {
         throw failure ?? err;
       });
+      if (failure) throw failure;
+      if (ended.frames !== info.frames)
+        throw new Error(`Extract ended after ${ended.frames} of ${info.frames} frames.`);
       await traces.finish();
       if (signed) await signed.finish();
       if (gen !== generation) return;
@@ -444,6 +443,8 @@ export function createPass2Store(
         seconds: (clock() - t0) / 1000,
         source: 'factors',
         factors: info,
+        // The factors hold no frames before the background floor: the images are Discover's.
+        ...(projection ? { projection } : {}),
         ...(ended.projected !== undefined && ended.rebuilt !== undefined
           ? {
               extractor: {
@@ -458,7 +459,7 @@ export function createPass2Store(
     } catch (err) {
       if (gen !== generation) return;
       generation++;
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errMsg(err));
       setStatus('error');
       void discard();
     } finally {
@@ -466,7 +467,7 @@ export function createPass2Store(
     }
   }
 
-  /** Stop a running pass 2 (its partial traces are dropped). */
+  /** Stop a running Extract (its partial traces are dropped). */
   function cancel(): void {
     if (status() !== 'running') return;
     generation++;
@@ -476,10 +477,10 @@ export function createPass2Store(
     void discard();
     // A factor run (waiting or solving) has no replay pipeline to stop.
     if (factorMode) factorJob?.cancel();
-    else void client.stopPipeline({ keepSlow: true }).catch(() => {});
+    else void client.stopPipeline().catch(() => {});
   }
 
-  /** Forget the result (pass 1 restarted, or another recording opened). */
+  /** Forget the result (Discover restarted, or another recording opened). */
   function clear(): void {
     if (status() === 'running') generation++;
     factorJob?.cancel();

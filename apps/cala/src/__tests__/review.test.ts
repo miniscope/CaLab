@@ -19,19 +19,17 @@ import {
   ReviewRunner,
   type HistoryReviewLike,
 } from '../lib/review-runner.ts';
-import {
-  createReviewStore,
-  REVIEW_EVERY_WINDOWS,
-  reviewEvery,
-  reviewReadout,
-} from '../lib/review-store.ts';
+import { createReviewStore, REVIEW_EVERY_WINDOWS, reviewEvery } from '../lib/review-store.ts';
 import { createSlowClient } from '../lib/slow-client.ts';
-import { SlowRunner, type PublishedLibrary, type SlowLoopLike } from '../lib/slow-runner.ts';
+import { SlowRunner } from '../lib/slow-runner.ts';
 import { memoryStore } from '../lib/window-store.ts';
 import type { CompressToMain, FastToCompress } from '../workers/compress-types.ts';
 import type { CompressToReview, ReviewStatus, ReviewToMain } from '../workers/review-types.ts';
 import type { FastToSlow, OwnerToVisit, SlowToMain, VisitToOwner } from '../workers/slow-types.ts';
 import { initTestWasm } from './wasm-test.ts';
+import { fakeLib, INIT, stubSlowLoop } from './slow-fixtures.ts';
+import { paramsHandle } from '../lib/params-handle.ts';
+import { DEFAULT_PARAMS } from './params-fixtures.ts';
 
 beforeAll(initTestWasm);
 
@@ -111,7 +109,7 @@ describe('ReviewRunner (fake review)', () => {
     });
     const statuses = (): ReviewStatus[] =>
       toMain.flatMap((m) => (m.type === 'status' ? [m.status] : []));
-    r.handle({ type: 'init', session: 3, width: 40, height: 24 });
+    r.handle({ type: 'init', session: 3, width: 40, height: 24, params: DEFAULT_PARAMS });
     return { r, toMain, calls, step, window, due, statuses };
   }
 
@@ -121,7 +119,11 @@ describe('ReviewRunner (fake review)', () => {
     t.r.handle(t.due());
     // The first rows are scanned at once; the rest after each yield.
     expect(t.calls.slice(-2)).toEqual(['begin 3', `scan ${REVIEW_ROWS_PER_STEP}`]);
-    expect(t.statuses().at(-1)).toMatchObject({ running: true, reviews: 0 });
+    expect(t.statuses().at(-1)).toMatchObject({
+      running: true,
+      reviews: 0,
+      busy: { ms: [0], open: [true] },
+    });
     await t.step();
     await t.step();
     await t.step();
@@ -140,6 +142,7 @@ describe('ReviewRunner (fake review)', () => {
       seconds: 0.5,
       factorBytes: 400,
       heapBytes: 4096,
+      busy: { ms: [1000], open: [false] },
     });
   });
 
@@ -149,7 +152,14 @@ describe('ReviewRunner (fake review)', () => {
     t.r.handle(t.due());
     await t.r.idle();
     expect(t.calls.at(-1)).toBe('begin 3');
-    expect(t.toMain).toEqual([]);
+    // Only the status the worker posts at its start: idle, nothing reviewed.
+    expect(t.toMain).toEqual([
+      {
+        type: 'status',
+        session: 3,
+        status: expect.objectContaining({ running: false, busy: { ms: [0], open: [false] } }),
+      },
+    ]);
   });
 
   it('reviews without a library before the first one is published', async () => {
@@ -234,7 +244,7 @@ describe('ReviewRunner (fake review)', () => {
       toMain: { postMessage: (m) => toMain.push(m) },
       yieldNow: () => Promise.resolve(),
     });
-    r.handle({ type: 'init', session: 1, width: 4, height: 4 });
+    r.handle({ type: 'init', session: 1, width: 4, height: 4, params: DEFAULT_PARAMS });
     r.handle({ type: 'review', session: 1, version: 1, library: null });
     await r.idle();
     expect(toMain.at(-1)).toEqual({ type: 'error', session: 1, message: 'boom' });
@@ -261,7 +271,16 @@ describe('CompressRunner feeding the review worker', () => {
   function run(every: number, tiling: 'plain' | 'offset' = 'plain') {
     const sent: FastToCompress[] = [];
     const feed = new CompressFeed(
-      { width: W, height: H, session: 7, tile: 16, window: 10, quant: 64, tiling },
+      {
+        width: W,
+        height: H,
+        session: 7,
+        tile: 16,
+        window: 10,
+        quant: 64,
+        params: DEFAULT_PARAMS,
+        tiling,
+      },
       { postMessage: (m) => sent.push(m) },
     );
     const toReview: CompressToReview[] = [];
@@ -297,7 +316,13 @@ describe('CompressRunner feeding the review worker', () => {
       'review',
       'window',
     ]);
-    expect(t.toReview[0]).toEqual({ type: 'init', session: 7, width: W, height: H });
+    expect(t.toReview[0]).toEqual({
+      type: 'init',
+      session: 7,
+      width: W,
+      height: H,
+      params: DEFAULT_PARAMS,
+    });
     // A window message is the factor file.
     const windows = t.toReview.flatMap((m) => (m.type === 'window' ? [m.bytes] : []));
     windows.forEach((bytes, k) => expect(bytes).toEqual(t.store.files.get(`f${k}.bin`)));
@@ -335,7 +360,7 @@ describe('CompressRunner feeding the review worker', () => {
     t.feed.push(batch(0, 10), 0, 10);
     for (const m of t.sent) await t.r.handle(m);
     await t.r.idle();
-    const review = new HistoryReview(W, H);
+    const review = new HistoryReview(W, H, paramsHandle(DEFAULT_PARAMS));
     try {
       expect(() => review.addWindow(t.store.files.get('f0.bin')!)).toThrow(/plain/);
       expect(review.windows).toBe(0);
@@ -356,32 +381,6 @@ describe('CompressRunner feeding the review worker', () => {
   });
 });
 
-function fakeLib(version: number): PublishedLibrary {
-  return {
-    version,
-    ids: () => Uint32Array.of(1),
-    centers: () => Float32Array.of(0, 0),
-    radii: () => Float32Array.of(1),
-    supportStarts: () => Uint32Array.of(0, 1),
-    supportPixels: () => Uint32Array.of(0),
-    footprintValues: () => Float32Array.of(1),
-    toBytes: () => Uint8Array.of(version),
-    free: vi.fn(),
-  };
-}
-
-const INIT: Extract<FastToSlow, { type: 'init' }> = {
-  type: 'init',
-  session: 1,
-  width: 2,
-  height: 1,
-  fov: Uint8Array.of(1, 1),
-  noise: Float32Array.of(1, 1),
-  cellDiameterPx: 10,
-  flattenSigmaPx: 0,
-  budget: 123,
-};
-
 const FRAMES: Extract<FastToSlow, { type: 'frames' }> = {
   type: 'frames',
   session: 1,
@@ -398,20 +397,14 @@ describe('SlowRunner taking reviewed cells', () => {
     const log: string[] = [];
     const toMain: SlowToMain[] = [];
     let due = 4;
-    const loop: SlowLoopLike = {
-      observe: () => true,
-      step: () => undefined,
+    const loop = stubSlowLoop({
       finalize: () => fakeLib(9),
-      setNoise: () => {},
       takeJob: () => (due-- > 0 ? (log.push('take'), Uint8Array.of(due)) : undefined),
       applyJob: () => void log.push('apply'),
-      housekeep: () => undefined,
       addReviewed: (c) => (log.push(`add ${c[0]}`), 1),
       cellCount: 0,
-      reservoirBytes: 0,
       stats: () => Float64Array.from({ length: 17 }, (_, i) => (i === 16 ? 5 : 0)),
-      free: () => {},
-    };
+    });
     const r = new SlowRunner({
       create: () => loop,
       toFast: { postMessage: () => {} },
@@ -511,25 +504,6 @@ describe('review store and readout', () => {
     store.reset(5);
     expect(store.status()).toBeNull();
     expect(store.error()).toBeNull();
-  });
-
-  it('says what the reviews did', () => {
-    expect(reviewReadout(null, 0, 8)).toBe('History review: every 8 windows, none yet');
-    expect(reviewReadout(status({ running: true }), 0, 8)).toBe(
-      'History review: first review · reviewing',
-    );
-    expect(reviewReadout(status({ reviews: 1, candidates: 1, seconds: 12.34 }), 1, 8)).toBe(
-      'History review: 1 review · 1 candidate · 1 cell added · last 12.3 s',
-    );
-    expect(
-      reviewReadout(
-        status({ reviews: 3, candidates: 14, seconds: 38.2, skipped: 2, running: true }),
-        6,
-        8,
-      ),
-    ).toBe(
-      'History review: 3 reviews · 14 candidates · 6 cells added · last 38.2 s · 2 skipped · reviewing',
-    );
   });
 });
 
@@ -655,7 +629,15 @@ describe('history review on real factors (WASM)', () => {
     ];
     const sent: FastToCompress[] = [];
     const feed = new CompressFeed(
-      { width: N, height: N, session: 1, tile: 64, window: WINDOW, quant: 64 },
+      {
+        width: N,
+        height: N,
+        session: 1,
+        params: DEFAULT_PARAMS,
+        tile: 64,
+        window: WINDOW,
+        quant: 64,
+      },
       { postMessage: (m) => sent.push(m) },
     );
     const BATCH = 50;
@@ -680,7 +662,7 @@ describe('history review on real factors (WASM)', () => {
     // Compress worker -> review worker -> slow loop, as in the app.
     const toMain: ReviewToMain[] = [];
     const review = new ReviewRunner({
-      create: (w, h) => new HistoryReview(w, h),
+      create: (w, h, params) => new HistoryReview(w, h, paramsHandle(params)),
       toMain: { postMessage: (m) => toMain.push(m) },
       yieldNow: () => Promise.resolve(),
     });
@@ -726,7 +708,7 @@ describe('history review on real factors (WASM)', () => {
 
     const fov = new Uint8Array(N * N).fill(1);
     const noise = new Float32Array(N * N).fill(1);
-    const slow = new SlowLoop(N, N, fov, noise, 10, 0);
+    const slow = new SlowLoop(N, N, fov, noise, paramsHandle(DEFAULT_PARAMS));
     try {
       expect(slow.addReviewed(c)).toBe(1);
       expect(slow.cellCount).toBe(1);

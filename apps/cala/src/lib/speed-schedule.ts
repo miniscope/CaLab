@@ -1,6 +1,6 @@
 /**
- * Speed curves (beta speed control, PR G; `beta_speed_control_design.md` section 4): a step schedule
- * of the target speed over a recording, and the driver that applies a schedule (or, later, Auto)
+ * Speed curves: a step schedule
+ * of the target speed over a recording, and the driver that applies a schedule (or Auto)
  * during a run. Pure: no store and no DOM; the clock is passed in.
  *
  * - `SpeedCurve` is what the user sets and what the run record keeps: points `{ at, fps }`, `at` the
@@ -9,21 +9,23 @@
  * - `normalizeCurve` merges steps too short for the governor's ramp (an authored curve only; a
  *   replayed curve passes through untouched).
  * - `TargetPolicy` is the seam: a policy turns the run's state into a target. `SpeedSchedule` is
- *   one; Auto (PR I) is another that plugs into the same `SpeedDriver` and the same record fields.
+ *   one; Auto is another that plugs into the same `SpeedDriver` and the same record fields.
  */
-import { GOVERNOR } from './settle.ts';
+import { GOVERNOR } from './settle-governor.ts';
 import { snapToLadder } from './speed-floor.ts';
-import { CURVE_PRESET_IDS, SPEED_SCALE, type CurvePresetId } from './speed-track.ts';
+import { SPEED_SCALE, type CurvePresetId } from './speed-track.ts';
 
 /** A target: frames per second, `'max'` (unpaced), or a symbol resolved against the live floor. */
 export type CurveFps = number | 'max' | 'floor' | 'seeAll';
 
+/** One step of a curve: from `at` on, the target is `fps`. */
 export interface CurvePoint {
   /** Position in the recording, 0 to 1 (the share of its frames). */
   at: number;
   fps: CurveFps;
 }
 
+/** A step schedule of the target over a recording. */
 export interface SpeedCurve {
   points: CurvePoint[];
 }
@@ -33,18 +35,18 @@ export const MAX_CURVE_POINTS = 8;
 
 /**
  * A paced step must last at least `baseS` plus `rampFactor` times the Background settle's climb from
- * 0 to its cap (the governor climbs `GOVERNOR.stepFps` re-read frames per second, once a second), or
+ * 0 to its cap (`climbSeconds`), or
  * it is merged into its neighbour. A Max step has no pacer to re-anchor and no governor to climb,
  * so it is exempt.
  */
 export const MIN_STEP = { baseS: 20, rampFactor: 2 } as const;
 
-/** The governor's climb, re-read frames per second per second. */
-const RAMP_PER_S = (GOVERNOR.stepFps * 1000) / GOVERNOR.checkMs;
-
-/** Seconds the Background settle takes to climb to `cap` x `fps` re-read frames per second. */
+/**
+ * Seconds the Background settle takes to climb to its cap read at `fps`: `cap x
+ * GOVERNOR.rampFrames` live frames.
+ */
 export function climbSeconds(fps: number, cap: number): number {
-  return cap > 0 && fps > 0 ? (cap * fps) / RAMP_PER_S : 0;
+  return cap > 0 && fps > 0 ? (cap * GOVERNOR.rampFrames) / fps : 0;
 }
 
 /** The shortest a step paced at `fps` may last, seconds. */
@@ -54,6 +56,7 @@ export function minStepSeconds(fps: number, cap: number): number {
 
 // ---- presets ----
 
+/** The curve presets of the Curve mode. */
 export const CURVE_PRESETS: Record<
   CurvePresetId,
   { label: string; title: string; curve: SpeedCurve }
@@ -81,19 +84,16 @@ export const CURVE_PRESETS: Record<
   },
 };
 
+/** A copy of a preset's curve. */
 export function presetCurve(id: CurvePresetId): SpeedCurve {
   return { points: CURVE_PRESETS[id].curve.points.map((p) => ({ ...p })) };
-}
-
-export function isPresetId(x: unknown): x is CurvePresetId {
-  return typeof x === 'string' && (CURVE_PRESET_IDS as readonly string[]).includes(x);
 }
 
 // ---- resolving ----
 
 const clampFps = (x: number) => Math.min(SPEED_SCALE.hi, Math.max(SPEED_SCALE.lo, x));
 
-/** What a symbol or number means now, as a pacer target: fps, 0 for Max. */
+/** What a symbol or number means at this moment, as a pacer target: fps, 0 for Max. */
 export function resolveFps(f: CurveFps, live: { floorFps: number; seeAllFps: number }): number {
   if (f === 'max') return 0;
   // The ladder keeps the symbols from drifting with the raw estimates (each change re-anchors the pacer).
@@ -233,7 +233,7 @@ export interface PolicyTarget {
 }
 
 /**
- * The seam between a rule and the pacer: `SpeedSchedule` follows a curve, Auto will decide from the
+ * The seam between a rule and the pacer: `SpeedSchedule` follows a curve, Auto decides from the
  * run. `source` is what the run record's `target_speed.changes` names.
  */
 export interface TargetPolicy {

@@ -25,10 +25,10 @@
 //!   cell's activity into the floor. While fewer than k frames have been
 //!   seen, the floor is just the running average.
 //! * **Upward relaxation.** A pure minimum only ever goes down. That handles
-//!   a downward step in baseline brightness (the workshop CA1 data drops from
-//!   ~53 to ~41 at file 2) and bleaching, but it has two failure modes:
+//!   a downward step in baseline brightness (at a file boundary, say) and
+//!   bleaching, but it has two failure modes:
 //!   1. *A rising baseline is never tracked.* If the floor rises (LED drift
-//!      up, a change of focus, recovery after a dim period) the old, lower
+//!      up, a change of focus, recovery after a dim period) the earlier, lower
 //!      minimum stays, and everything after the rise reads as permanent
 //!      activity above background.
 //!   2. *The floor keeps sinking.* Over a long recording the minimum of the
@@ -39,19 +39,20 @@
 //!   The leak `b += α (s − b)` when `s ≥ b` fixes both: a rise is followed
 //!   with time constant `relax_frames`, and the floor settles at a stationary
 //!   low quantile of `s` (balance of the slow leak against the downward
-//!   snaps; about 2.7 σ_s below the mean for α = 1/2400) instead of drifting.
+//!   snaps; a fixed number of σ_s below the mean for a given α) instead of drifting.
 //!   The leak must be slow next to sustained activity, which it would
 //!   otherwise absorb: a cell held on for `d` frames lifts its own floor by a
 //!   fraction ≈ d/relax_frames of its amplitude, and the floor snaps back down
-//!   as soon as the cell returns to rest. Default `relax_frames` = 2400
-//!   (120 s at 20 fps): a 5 s burst loses about 4 % of its amplitude at its
-//!   end, while a baseline rise is 95 % tracked after 3 · 120 s = 6 min.
+//!   as soon as the cell returns to rest. Default relaxation time
+//!   [`DEFAULT_RELAX_S`] = 120 s: a burst of `d` frames loses about `d / relax_frames` of
+//!   its amplitude at its end, while a baseline rise is 95 % tracked after
+//!   3 · `relax_frames`.
 //!   `relax_frames = 0` disables the leak (pure running minimum).
 //!
 //! # State, snapshots and replay
 //!
 //! The state ([`BackgroundState`]) is the k-frame ring buffer, the floor image
-//! and a frame counter: `(k + 1) · W · H` floats (8.6 MB at 600x600, k = 5).
+//! and a frame counter: `(k + 1) · W · H` floats.
 //! Restoring a state and feeding the same frames reproduces the outputs bit
 //! for bit. With `snapshot_every > 0` the stage keeps a copy of its state
 //! every that many frames, so pass 2 can replay any frame by restoring the
@@ -68,8 +69,6 @@ pub const DEFAULT_BOXCAR: usize = 5;
 pub const DEFAULT_RELAX_S: f32 = 120.0;
 /// Pixels per block of the fused update loop.
 const BLOCK: usize = 1024;
-/// Default frame rate used when none is given.
-pub const DEFAULT_FPS: f32 = 20.0;
 
 /// Settings for [`RunningMinBackground`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -82,21 +81,10 @@ pub struct BackgroundConfig {
     pub snapshot_every: u32,
 }
 
-impl Default for BackgroundConfig {
-    fn default() -> BackgroundConfig {
-        BackgroundConfig::for_fps(DEFAULT_FPS)
-    }
-}
-
 impl BackgroundConfig {
-    /// Defaults with the relaxation time converted at `fps` (falls back to
-    /// [`DEFAULT_FPS`] for a non-positive or non-finite rate).
+    /// Defaults with the relaxation time converted at `fps` (Hz, positive
+    /// and finite).
     pub fn for_fps(fps: f32) -> BackgroundConfig {
-        let fps = if fps.is_finite() && fps > 0.0 {
-            fps
-        } else {
-            DEFAULT_FPS
-        };
         BackgroundConfig {
             boxcar: DEFAULT_BOXCAR,
             relax_frames: DEFAULT_RELAX_S * fps,
@@ -343,9 +331,8 @@ impl RunningMinBackground {
     ///   missing one gets its recent level, `s − b` with `s` the boxcar of
     ///   its latest valid samples: no data, but no step either. (Filled with
     ///   0, a pixel that switches between data and none would switch between
-    ///   its level above the floor, about 1.3 σ, and 0, an edge of false
-    ///   events along the FOV edge; measured on the minisim motion
-    ///   recordings.) It is NaN while the pixel has no valid sample yet, and
+    ///   its level above the floor and 0, an edge of false events along the
+    ///   FOV edge.) It is NaN while the pixel has no valid sample yet, and
     ///   when frozen (pass 2), where the boxcar is not current.
     ///
     /// Start a recording in this mode (the first frame sets it up) and do
@@ -572,21 +559,7 @@ impl RunningMinBackground {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Deterministic standard-normal-ish noise (sum of 12 uniforms − 6).
-    struct Lcg(u64);
-    impl Lcg {
-        fn uniform(&mut self) -> f32 {
-            self.0 = self
-                .0
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            ((self.0 >> 40) as f32) / (1u64 << 24) as f32
-        }
-        fn normal(&mut self) -> f32 {
-            (0..12).map(|_| self.uniform()).sum::<f32>() - 6.0
-        }
-    }
+    use crate::test_rng::Lcg;
 
     fn run(cfg: &BackgroundConfig, frames: usize, level: impl Fn(usize) -> f32) -> Vec<f32> {
         let dims = Dims::new(8, 8).unwrap();
@@ -603,7 +576,7 @@ mod tests {
 
     #[test]
     fn recovers_static_floor_and_ignores_flash_and_dim_frame() {
-        let cfg = BackgroundConfig::default();
+        let cfg = BackgroundConfig::for_fps(20.0);
         let floor = run(&cfg, 3000, |t| match t {
             1000 => 15.0 + 40.0, // bright flash
             2000 => 15.0 - 40.0, // dim frame
@@ -621,11 +594,11 @@ mod tests {
         let level = |t: usize| if t < 500 { 20.0 } else { 40.0 };
         let pure = BackgroundConfig {
             relax_frames: 0.0,
-            ..BackgroundConfig::default()
+            ..BackgroundConfig::for_fps(20.0)
         };
         let leaky = BackgroundConfig {
             relax_frames: 300.0,
-            ..BackgroundConfig::default()
+            ..BackgroundConfig::for_fps(20.0)
         };
         let f_pure = run(&pure, 2000, level);
         let f_leaky = run(&leaky, 2000, level);
@@ -643,10 +616,10 @@ mod tests {
     fn pure_minimum_keeps_sinking_leaky_is_stationary() {
         let pure = BackgroundConfig {
             relax_frames: 0.0,
-            ..BackgroundConfig::default()
+            ..BackgroundConfig::for_fps(20.0)
         };
         let f_pure = run(&pure, 6000, |_| 0.0);
-        let f_leaky = run(&BackgroundConfig::default(), 6000, |_| 0.0);
+        let f_leaky = run(&BackgroundConfig::for_fps(20.0), 6000, |_| 0.0);
         assert!(
             f_pure[5999] < f_pure[999] - 0.2,
             "{} vs {}",
@@ -661,7 +634,7 @@ mod tests {
         let dims = Dims::new(5, 4).unwrap();
         let cfg = BackgroundConfig {
             snapshot_every: 7,
-            ..BackgroundConfig::default()
+            ..BackgroundConfig::for_fps(20.0)
         };
         let mut bg = RunningMinBackground::new(dims, &cfg).unwrap();
         let mut rng = Lcg(9);
@@ -697,18 +670,18 @@ mod tests {
         let dims = Dims::new(3, 3).unwrap();
         let bad = BackgroundConfig {
             boxcar: 0,
-            ..BackgroundConfig::default()
+            ..BackgroundConfig::for_fps(20.0)
         };
         assert!(RunningMinBackground::new(dims, &bad).is_err());
         let bad = BackgroundConfig {
             relax_frames: 0.5,
-            ..BackgroundConfig::default()
+            ..BackgroundConfig::for_fps(20.0)
         };
         assert!(RunningMinBackground::new(dims, &bad).is_err());
-        let mut bg = RunningMinBackground::new(dims, &BackgroundConfig::default()).unwrap();
+        let mut bg = RunningMinBackground::new(dims, &BackgroundConfig::for_fps(20.0)).unwrap();
         assert!(bg.process(&mut [0.0; 2]).is_err());
         let other =
-            RunningMinBackground::new(Dims::new(2, 2).unwrap(), &BackgroundConfig::default())
+            RunningMinBackground::new(Dims::new(2, 2).unwrap(), &BackgroundConfig::for_fps(20.0))
                 .unwrap();
         assert!(bg.restore(&other.state()).is_err());
     }
@@ -721,7 +694,7 @@ mod tests {
     #[test]
     fn masked_floor_uses_valid_samples_only() {
         let dims = Dims::new(1, 2).unwrap();
-        let cfg = BackgroundConfig::default();
+        let cfg = BackgroundConfig::for_fps(20.0);
         let mut masked = RunningMinBackground::new(dims, &cfg).unwrap();
         let mut plain = RunningMinBackground::new(dims, &cfg).unwrap();
         let mut rng = Lcg(3);

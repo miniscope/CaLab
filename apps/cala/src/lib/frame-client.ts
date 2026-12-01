@@ -1,10 +1,12 @@
 /**
- * Main-thread handle on the frame worker: promise-based `open` / `readFrame`
+ * Main-thread handle on the pipeline workers: promise-based `open` / `readFrame`
  * and the pipeline calls, over the message protocol in
- * `workers/frame-types.ts`.
+ * `workers/frame-types.ts`. The per-frame work is split across three workers
+ * (frame -> motion -> trace, see `lib/pipeline-stages.ts`), with the flat-field
+ * estimator in a fourth.
  */
 import type { FolderEntry, FramePixels, FrameSourceInfo, SessionInput } from './frame-source.ts';
-import type { PipelineStepResult } from './pipeline-engine.ts';
+import type { PipelineStepResult } from './pipeline-types.ts';
 import type { PipelineOptions, PipelinePlan } from './pipeline-plan.ts';
 import type { FlatFieldEvent, FlatFieldMap } from './flat-field.ts';
 import type { ReplayInput } from './pipeline-stages.ts';
@@ -19,27 +21,36 @@ import type {
 } from '../workers/frame-types.ts';
 
 /** The preprocess + motion pipeline, as the UI drives it. */
+/** A repeatable run's guarantee lost in the frame worker: why, and from which stream frame. */
+export interface RepeatableLost {
+  /** The run (`CellsSettings.session`). */
+  session: number;
+  cause: 'flat-field';
+  frame: number;
+}
+
 export interface PipelineClient {
   /** Set up the pipeline over the open recording (replacing a running one). */
   startPipeline(
     options?: PipelineOptions,
     cells?: CellsSettings,
-    /** Pass 2: replay the recorded flicker and motion over the first `replay.frameCount` frames. */
+    /** Extract: replay the recorded flicker and motion over the first `replay.frameCount` frames. */
     replay?: ReplayInput,
-    /** Pass 1 flat field: a stored map of this sensor to start from. */
+    /** Discover flat field: a stored map of this sensor to start from. */
     flat?: { seed?: FlatFieldMap },
   ): Promise<PipelinePlan>;
-  /** End the running pipeline's recording at the current position (finish pass 1 early). */
+  /** End the running pipeline's recording at the current position (finish Discover early). */
   truncatePipeline?(): Promise<void>;
   /** Run one step in the worker. Calls are answered in order. */
   stepPipeline(): Promise<PipelineStepResult>;
   /** Free the worker-side pipeline. */
-  /** `keepSlow`: keep the slow loop (an Extract run is stopped; see `pipeline-stop`). */
-  stopPipeline(opts?: { keepSlow?: boolean }): Promise<void>;
+  stopPipeline(): Promise<void>;
   /** Pace the running pipeline (`fps`, 0 = unpaced) or hold and resume its gate (`paused`). */
   setPace?(pace: { fps?: number; paused?: boolean }): Promise<void>;
   /** The pace gate's readouts (wait, lateness, re-anchors), pushed by the frame worker. Returns an unsubscribe. */
   readonly subscribePaceStats?: (listener: (s: PaceStats) => void) => () => void;
+  /** A repeatable run lost its guarantee in the frame worker (`repeatable-lost`). Returns an unsubscribe. */
+  readonly subscribeRepeatableLost?: (listener: (e: RepeatableLost) => void) => () => void;
   /** Turn cell discovery on or off in the running pipeline. */
   setDiscovery?(on: boolean): Promise<void>;
   /** Return (or stop returning) the residual preview in the running pipeline. */
@@ -47,11 +58,16 @@ export interface PipelineClient {
   /** Preview this view of every frame of the next batches (null: the last frame only); smooth playback. */
   setFramePreview?(view: FrameView | null): Promise<void>;
   /**
-   * The flat-field estimator's status events (pipelined clients with the
-   * estimator worker only; absent: no online flat field). Returns an unsubscribe.
+   * The flat-field estimator's status events (absent: no estimator worker, so no
+   * online flat field). Returns an unsubscribe.
    */
   readonly subscribeFlatField?: (listener: (e: FlatFieldEvent) => void) => () => void;
-  /** Step requests the caller may keep outstanding (default 2; a pipelined client needs more to keep every stage busy). */
+  /**
+   * End the flat-field estimator's worker (its run is over: no map follows), so it holds no
+   * memory; the next Discover start with the flat field on starts and links another.
+   */
+  releaseFlatField?(): void;
+  /** Step requests the caller may keep outstanding (default 2; `createFrameClient` sets `PIPELINED_IN_FLIGHT`). */
   readonly maxInFlight?: number;
 }
 
@@ -60,16 +76,16 @@ export interface FrameClient extends PipelineClient {
   open(entries: FolderEntry[]): Promise<FrameSourceInfo>;
   /** Open sessions as one recording, in order (a Joint run). */
   openSessions?(sessions: SessionInput[]): Promise<FrameSourceInfo>;
-  /** Each session's info (or error) for the session list; nothing stays open. */
+  /** Each session's info (or error) for the project's table; nothing stays open. */
   probe?(sessions: SessionInput[]): Promise<SessionProbeResult[]>;
   /** Connect to a live source at a WebSocket URL (the worker owns the socket). */
   openLive?(url: string): Promise<FrameSourceInfo>;
   readFrame(index: number): Promise<FramePixels>;
   /** `count` consecutive frames in one buffer of `count * width * height` samples. */
   readFrames(start: number, count: number): Promise<FramePixels>;
-  /** Hand the frame worker its port to the slow worker (cell discovery). */
+  /** Hand the trace worker its port to the slow worker (cell discovery). */
   connectSlow?(port: MessagePort): Promise<void>;
-  /** Hand the fast worker its port to the compress worker. */
+  /** Hand the trace worker its port to the compress worker. */
   connectCompress?(port: MessagePort): Promise<void>;
   dispose(): void;
 }
@@ -90,57 +106,50 @@ function expectType<T extends FrameResponse['type']>(
   return res as Extract<FrameResponse, { type: T }>;
 }
 
-/** Step requests outstanding on a pipelined client: one per stage plus one in transit. */
+/** Step requests outstanding on the client: one per stage plus one in transit. */
 export const PIPELINED_IN_FLIGHT = 4;
 
+/** Worker factories (tests pass fakes) and the motion backend. */
 export interface FrameClientOptions {
-  /**
-   * Split the per-frame work across three workers (frame -> motion -> trace,
-   * see `lib/pipeline-stages.ts`). Off: the frame worker runs it all, as before.
-   */
-  pipelined?: boolean;
   /** WebGPU motion correction (default true; falls back to WASM when unavailable). */
   gpu?: boolean;
   makeMotionWorker?: () => WorkerLike;
   makeTraceWorker?: () => WorkerLike;
-  /** The flat-field estimator's worker (pipelined only; `false`: none, so no online flat field). */
+  /** The flat-field estimator's worker (`false`: none, so no online flat field). */
   makeFlatFieldWorker?: (() => WorkerLike) | false;
 }
 
+/** Create the pipeline workers, wire their stage and flat-field links, and return the client. */
 export function createFrameClient(
   makeWorker: () => WorkerLike = () =>
     new Worker(new URL('../workers/frame-worker.ts', import.meta.url), { type: 'module' }),
   options: FrameClientOptions = {},
 ): FrameClient {
   const worker = makeWorker();
-  const pipelined = options.pipelined === true;
-  const stageWorkers: WorkerLike[] = pipelined
-    ? [
-        (
-          options.makeMotionWorker ??
-          (() =>
-            new Worker(new URL('../workers/motion-worker.ts', import.meta.url), { type: 'module' }))
-        )(),
-        (
-          options.makeTraceWorker ??
-          (() =>
-            new Worker(new URL('../workers/trace-worker.ts', import.meta.url), { type: 'module' }))
-        )(),
-      ]
-    : [];
-  const flatWorker: WorkerLike | null =
-    pipelined && options.makeFlatFieldWorker !== false
-      ? (
-          options.makeFlatFieldWorker ??
-          (() =>
-            new Worker(new URL('../workers/flat-field-worker.ts', import.meta.url), {
-              type: 'module',
-            }))
-        )()
+  const stageWorkers: WorkerLike[] = [
+    (
+      options.makeMotionWorker ??
+      (() =>
+        new Worker(new URL('../workers/motion-worker.ts', import.meta.url), { type: 'module' }))
+    )(),
+    (
+      options.makeTraceWorker ??
+      (() => new Worker(new URL('../workers/trace-worker.ts', import.meta.url), { type: 'module' }))
+    )(),
+  ];
+  const makeFlatWorker: (() => WorkerLike) | null =
+    options.makeFlatFieldWorker !== false
+      ? (options.makeFlatFieldWorker ??
+        (() =>
+          new Worker(new URL('../workers/flat-field-worker.ts', import.meta.url), {
+            type: 'module',
+          })))
       : null;
+  /** The flat-field worker (null: none on this page, or ended by `releaseFlatField`). */
+  let flatWorker: WorkerLike | null = null;
   const flatListeners = new Set<(e: FlatFieldEvent) => void>();
   /** The worker that owns the slow-worker port and the discovery switch. */
-  const traceTarget = pipelined ? stageWorkers[1] : worker;
+  const traceTarget = stageWorkers[1];
   const pending = new Map<number, Pending>();
   let nextId = 1;
   let terminalError: Error | null = null;
@@ -151,8 +160,7 @@ export function createFrameClient(
    * compressor's ring (trace worker, answered at once) must not hold it up.
    */
   function releaseGpuWait(): void {
-    if (pipelined && gpuRun)
-      void call({ type: 'release-compress' }, [], traceTarget).catch(() => {});
+    if (gpuRun) void call({ type: 'release-compress' }, [], traceTarget).catch(() => {});
     gpuRun = false;
   }
 
@@ -163,9 +171,15 @@ export function createFrameClient(
   }
 
   const paceListeners = new Set<(s: PaceStats) => void>();
+  const lostListeners = new Set<(e: RepeatableLost) => void>();
   const onmessage = (e: MessageEvent<FrameResponse>) => {
     if (e.data.type === 'pace-stats') {
       for (const l of paceListeners) l(e.data.stats);
+      return;
+    }
+    if (e.data.type === 'repeatable-lost') {
+      const { session, cause, frame } = e.data;
+      for (const l of lostListeners) l({ session, cause, frame });
       return;
     }
     const p = pending.get(e.data.id);
@@ -181,33 +195,34 @@ export function createFrameClient(
     w.onmessage = onmessage;
     w.onerror = onerror;
   }
-  if (flatWorker) {
-    flatWorker.onmessage = (e: MessageEvent<FlatFieldEvent>) => {
+  /** Start the flat-field worker and link it to the frame worker. */
+  function startFlatWorker(make: () => WorkerLike): void {
+    const w = make();
+    flatWorker = w;
+    w.onmessage = (e: MessageEvent<FlatFieldEvent>) => {
       for (const l of flatListeners) l(e.data);
     };
     // The estimator failing must never stop the pipeline: it is reported, not fatal.
-    flatWorker.onerror = (e: ErrorEvent) => {
+    w.onerror = (e: ErrorEvent) => {
       for (const l of flatListeners)
         l({ type: 'error', session: -1, message: e.message || 'The flat-field worker crashed.' });
     };
+    // frame (A) <-> flat-field worker: raw batches with shifts go out, maps and acks come back.
+    const af = new MessageChannel();
+    w.postMessage({ type: 'flat-link', port: af.port2 }, [af.port2]);
+    // The frame worker handles `link-flat` at once, so a request sent after it sees the link.
+    void call({ type: 'link-flat', port: af.port1 }, [af.port1]).catch(() => {});
   }
-  if (pipelined) {
-    // frame (A) -> motion (B) -> trace (C): jobs go down, freed buffers come back up.
-    const ab = new MessageChannel();
-    const bc = new MessageChannel();
-    stageWorkers[0].postMessage(
-      { type: 'stage-link', up: ab.port2, down: bc.port1, gpu: options.gpu },
-      [ab.port2, bc.port1],
-    );
-    stageWorkers[1].postMessage({ type: 'stage-link', up: bc.port2 }, [bc.port2]);
-    void call({ type: 'link', down: ab.port1 }, [ab.port1]).catch(() => {});
-    if (flatWorker) {
-      // frame (A) <-> flat-field worker: raw batches with shifts go out, maps and acks come back.
-      const af = new MessageChannel();
-      flatWorker.postMessage({ type: 'flat-link', port: af.port2 }, [af.port2]);
-      void call({ type: 'link-flat', port: af.port1 }, [af.port1]).catch(() => {});
-    }
-  }
+  // frame (A) -> motion (B) -> trace (C): jobs go down, freed buffers come back up.
+  const ab = new MessageChannel();
+  const bc = new MessageChannel();
+  stageWorkers[0].postMessage(
+    { type: 'stage-link', up: ab.port2, down: bc.port1, gpu: options.gpu },
+    [ab.port2, bc.port1],
+  );
+  stageWorkers[1].postMessage({ type: 'stage-link', up: bc.port2 }, [bc.port2]);
+  void call({ type: 'link', down: ab.port1 }, [ab.port1]).catch(() => {});
+  if (makeFlatWorker) startFlatWorker(makeFlatWorker);
 
   function call(
     req: FrameRequestBody,
@@ -230,16 +245,24 @@ export function createFrameClient(
   }
 
   return {
-    ...(pipelined ? { maxInFlight: PIPELINED_IN_FLIGHT } : {}),
+    maxInFlight: PIPELINED_IN_FLIGHT,
     subscribePaceStats(listener: (s: PaceStats) => void) {
       paceListeners.add(listener);
       return () => void paceListeners.delete(listener);
     },
-    ...(flatWorker
+    subscribeRepeatableLost(listener: (e: RepeatableLost) => void) {
+      lostListeners.add(listener);
+      return () => void lostListeners.delete(listener);
+    },
+    ...(makeFlatWorker
       ? {
           subscribeFlatField(listener: (e: FlatFieldEvent) => void) {
             flatListeners.add(listener);
             return () => void flatListeners.delete(listener);
+          },
+          releaseFlatField() {
+            flatWorker?.terminate();
+            flatWorker = null;
           },
         }
       : {}),
@@ -266,6 +289,9 @@ export function createFrameClient(
     },
     async startPipeline(options = {}, cells, replay, flat) {
       releaseGpuWait();
+      // A Discover run with the flat field on needs its estimator: started again if it was ended.
+      if (makeFlatWorker && !flatWorker && !replay && options.flatField !== false)
+        startFlatWorker(makeFlatWorker);
       gpuRun = cells?.compressGpu === true;
       return expectType(
         await call({
@@ -302,12 +328,9 @@ export function createFrameClient(
     async stepPipeline() {
       return expectType(await call({ type: 'pipeline-step' }), 'pipeline-step').step;
     },
-    async stopPipeline(opts) {
+    async stopPipeline() {
       releaseGpuWait();
-      expectType(
-        await call({ type: 'pipeline-stop', ...(opts?.keepSlow ? { keepSlow: true } : {}) }),
-        'pipeline-stopped',
-      );
+      expectType(await call({ type: 'pipeline-stop' }), 'pipeline-stopped');
     },
     dispose() {
       // Terminating drops the worker's wasm memory along with its tables.

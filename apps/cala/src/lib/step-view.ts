@@ -1,15 +1,17 @@
 /**
- * The three main steps of a run as the stepper and the step panels show them: Discover, Final
- * settle, Extract (docs/stages.md). Pure: numbers in, words and fractions out, so the stepper and
+ * The three main steps of a run as the run rail and the step panels show them: Discover, Final
+ * settle, Extract (docs/stages.md). Pure: numbers in, words and fractions out, so the rail and
  * the panels agree and are tested without a DOM. Look-back and Background settle run inside
  * Discover and are its sub-line, not steps of their own.
  */
 
+/** The main steps of a run. */
 export type StepKey = 'discover' | 'settle' | 'extract';
 
 /** waiting: not started; off: will not run (look-back off, Extract unticked, a live stream). */
 export type StepState = 'waiting' | 'running' | 'paused' | 'done' | 'off' | 'error';
 
+/** What a step's header and panel show. */
 export interface StepView {
   key: StepKey;
   label: string;
@@ -24,12 +26,14 @@ export interface StepView {
   note: string;
 }
 
+/** The display name of each step. */
 export const STEP_LABEL: Record<StepKey, string> = {
   discover: 'Discover',
   settle: 'Final settle',
   extract: 'Extract',
 };
 
+/** What the step views are worked from. */
 export interface StepInput {
   live: boolean;
   /** The pipeline: idle, starting, running, paused, done, error. */
@@ -48,14 +52,12 @@ export interface StepInput {
   settleFps: number;
   /** The final library is out (after the Final settle, or right after Discover without it). */
   finalLibrary: boolean;
-  /** Look-back sub-line: cells still waiting for look-back data (null: none). */
-  inNeed: number | null;
   /** Extract: idle, running, done, error, cancelled; frames solved of its total; rate. */
   extract: string;
   extractDone: number;
   extractTotal: number;
   extractFps: number;
-  /** Extract follows Discover by itself (the setting, or always in a session run). */
+  /** Extract follows Discover in this run (`stages.extract`; off: a Discover-only run). */
   autoExtract: boolean;
   /** A `?factors` stream: its Final settle and Extract run on the stream's own factors. */
   factorRun?: boolean;
@@ -69,7 +71,7 @@ const left = (framesLeft: number, fps: number): number | null =>
 const frac = (a: number, b: number): number | null =>
   b > 0 && Number.isFinite(b) ? Math.min(1, Math.max(0, a / b)) : null;
 
-/** The three steps now. */
+/** The three steps. */
 export function stepViews(i: StepInput): StepView[] {
   const busy = i.discover === 'running' || i.discover === 'paused' || i.discover === 'starting';
   const dState: StepState =
@@ -93,7 +95,7 @@ export function stepViews(i: StepInput): StepView[] {
     note: i.live
       ? 'live stream'
       : i.lookbackRun && busy
-        ? `with look-back${i.inNeed !== null && i.inNeed > 0 ? ` (${i.inNeed.toLocaleString('en-US')} cells waiting)` : ''} and Background settle`
+        ? 'with look-back and Background settle'
         : '',
   };
   if (busy && !i.live && i.visitHold != null && i.visitHold > 0) {
@@ -138,7 +140,7 @@ export function stepViews(i: StepInput): StepView[] {
       i.live && !i.factorRun
         ? 'not for a live stream'
         : eState === 'off'
-          ? 'run it from Results'
+          ? 'Discover only'
           : i.extract === 'cancelled'
             ? 'cancelled'
             : '',
@@ -146,15 +148,15 @@ export function stepViews(i: StepInput): StepView[] {
   return [discover, settle, extract];
 }
 
-/** "45 % · 180 frames/s · 1 min 10 s left" for a step's header ('' parts left out). */
-export function stepNumbers(v: StepView, fmtDuration: (s: number) => string): string {
-  const parts: string[] = [];
-  if (v.fraction !== null && v.state !== 'off') parts.push(`${Math.floor(100 * v.fraction)} %`);
-  if (v.fps !== null) parts.push(`${Math.round(v.fps).toLocaleString('en-US')} frames/s`);
-  if (v.secondsLeft !== null) parts.push(`${fmtDuration(v.secondsLeft)} left`);
-  return parts.join(' · ');
+/**
+ * "45 %" for a step's header ('' when there is no end or the step is off). The rail's line says
+ * the frames per second and the time left (`fps`, `secondsLeft`), so the header does not.
+ */
+export function stepPercent(v: StepView): string {
+  return v.fraction !== null && v.state !== 'off' ? `${Math.floor(100 * v.fraction)} %` : '';
 }
 
+/** The word for each step state. */
 export const STATE_WORD: Record<StepState, string> = {
   waiting: 'waiting',
   running: 'running',
@@ -163,3 +165,37 @@ export const STATE_WORD: Record<StepState, string> = {
   off: 'off',
   error: 'stopped',
 };
+
+/**
+ * Wall time each step took, from its first running (or paused) view to its first done view.
+ * A step that runs again after done (Extract again) starts its clock over; `reset` forgets all.
+ */
+export class StepClock {
+  private readonly start = new Map<StepKey, number>();
+  private readonly end = new Map<StepKey, number>();
+
+  reset(): void {
+    this.start.clear();
+    this.end.clear();
+  }
+
+  /** Note the steps' states at `nowMs` (any monotonic ms clock). */
+  note(views: readonly StepView[], nowMs: number): void {
+    for (const v of views) {
+      const active = v.state === 'running' || v.state === 'paused';
+      if (active && (!this.start.has(v.key) || this.end.has(v.key))) {
+        this.start.set(v.key, nowMs);
+        this.end.delete(v.key);
+      } else if (v.state === 'done' && this.start.has(v.key) && !this.end.has(v.key)) {
+        this.end.set(v.key, nowMs);
+      }
+    }
+  }
+
+  /** Seconds the step took (null: not run to done while noted). */
+  seconds(key: StepKey): number | null {
+    const a = this.start.get(key);
+    const b = this.end.get(key);
+    return a === undefined || b === undefined ? null : (b - a) / 1000;
+  }
+}

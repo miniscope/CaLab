@@ -87,7 +87,7 @@ export interface FileSettleInput {
   info: FactorInfo | null;
   /** Frames Discover read minus frames compressed (`CompressStore.behind`). */
   behind: number;
-  /** Frames per window (`COMPRESS_DEFAULTS.window`). */
+  /** Frames per window (the run's `factors.window_frames`). */
   window: number;
   /** The compressor's last ms per frame (for the reason's seconds). */
   msPerFrame: number;
@@ -109,7 +109,7 @@ export type FileSettleAction =
 
 /**
  * The main thread's answer when a recording's slow loop asks at Discover's
- * end (spec decision 4, slice 3): the factors when they cover every frame;
+ * end: the factors when they cover every frame;
  * at the first look, the file at once when the compressor is more than one
  * window behind; otherwise wait for that last window. One answer per session.
  */

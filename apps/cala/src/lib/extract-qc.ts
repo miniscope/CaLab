@@ -2,20 +2,14 @@
  * Trace QC of the extracted traces, per session.
  *
  * The live QC (`QcMonitor`, Discover) reads each cell's last
- * `window_frames` (60 s) of Discover's traces. Extract runs no
- * monitor, so before this module the app kept showing, and exported, the
- * QC of the last minute of Discover: for a cell that happened to be quiet
- * then a low SNR, and in a Joint run the same numbers (the end of the last
- * session) for every session.
- *
- * After Extract this recomputes the trace statistics (peak SNR, events, the
+ * `window_frames` (60 s) of Discover's traces. Extract runs no monitor, so
+ * this module recomputes the trace statistics (peak SNR, events, the
  * low-SNR flag) from the extracted traces, per session span, with the
  * monitor's own function (`QcMonitor.spanStats`, Rust `QcConfig::trace_stats`)
  * at the recording's frame rate:
- *   - scope `'session'` (default, PI decision 13 Nov 2026): the whole span,
- *     the span CaLab's shipped SNR convention reads (crates/solver/src/snr.rs).
- *     On minisim it ranks GT-matched cells and GT trace quality better
- *     (results note tools/cala-eval/results/2026-11-13-qc-snr.md);
+ *   - scope `'session'` (default): the whole span, the span CaLab's SNR
+ *     convention reads (crates/solver/src/snr.rs). See
+ *     tools/cala-eval/results/2026-11-13-qc-snr.md;
  *   - scope `'window'`: the last 60 s of the span, the monitor's definition.
  * The other metrics (demixing, neighbours, motion) stay those of Discover;
  * the duplicate flag is kept, the pass rule is recomputed from the new
@@ -29,13 +23,14 @@ import {
   type CellQcRow,
   type GlobalQcRow,
   type QcSnapshot,
+  type SnrSpan,
 } from './qc.ts';
 
 export type QcScope = 'window' | 'session';
 
 /**
- * Scope of the after-Extract QC: the whole session (PI decision 13 Nov
- * 2026). `'window'` would keep the monitor's last-60-s definition.
+ * Scope of the after-Extract QC: `'session'` is the whole session span;
+ * `'window'` keeps the monitor's last-60-s definition.
  */
 export const QC_SCOPE_DEFAULT: QcScope = 'session';
 
@@ -55,7 +50,7 @@ export interface SpanStatsBackend {
 }
 
 /** Fewest frames a span needs to be measured (the monitor's `min_frames`, 5 s). */
-const MIN_SPAN_S = 5;
+export const MIN_SPAN_S = 5;
 
 /** Largest block of traces held while computing, floats (64 MB). */
 const GROUP_FLOATS = 16 * 1048576;
@@ -106,41 +101,44 @@ export async function spanStatsOf(
 }
 
 /**
- * `base` (Discover's last QC snapshot, or null) with the trace statistics of
- * the extracted cells `ids` replaced by `stats` (same order). Rows of cells
- * Extract did not solve (removed before Extract) are dropped; cells without a
- * Discover row get one with only the trace statistics.
+ * `old` with the trace statistics `s` of a span of `frames` frames in place of
+ * its own: peak SNR, event rate, zero fraction and the low-SNR flag (the
+ * span is unmeasured below `minFrames`), and pass recomputed from them and
+ * the kept duplicate flag. `span` is recorded as `snrSpan`.
  */
-export function withSpanStats(
-  base: QcSnapshot | null,
-  ids: Uint32Array,
-  stats: readonly SpanStats[],
+export function rowWithSpanStats(
+  old: CellQcRow,
+  s: SpanStats | undefined,
   frames: number,
   minFrames: number,
-): QcSnapshot {
-  const rows: CellQcRow[] = [];
+  span?: SnrSpan,
+): CellQcRow {
+  const measured = frames >= minFrames && s !== undefined;
+  let flags = old.flags & ~(FLAG_LOW_SNR | FLAG_UNMEASURED);
+  if (!measured) flags |= FLAG_UNMEASURED;
+  else if (s.lowSnr) flags |= FLAG_LOW_SNR;
+  const row: CellQcRow = {
+    ...old,
+    frames,
+    peakSnr: measured ? s.peakSnr : NaN,
+    eventRate: measured ? s.eventRate : NaN,
+    zeroFrac: measured ? s.zeroFrac : NaN,
+    flags,
+    pass: measured && (flags & (FLAG_LOW_SNR | FLAG_LIKELY_DUPLICATE)) === 0,
+  };
+  if (span) row.snrSpan = span;
+  else delete row.snrSpan;
+  return row;
+}
+
+/**
+ * A snapshot of `rows` with `base`'s other parts (neighbours, residual, the
+ * global metrics that do not come from the rows); the row counts, pass
+ * fraction and SNR median are recomputed from `rows`.
+ */
+export function snapshotWithRows(base: QcSnapshot | null, rows: CellQcRow[]): QcSnapshot {
   const byId = new Map<number, CellQcRow>();
-  for (let i = 0; i < ids.length; i++) {
-    const id = ids[i];
-    const old = base?.byId.get(id);
-    const s = stats[i];
-    const measured = frames >= minFrames && s !== undefined;
-    let flags = (old?.flags ?? 0) & ~(FLAG_LOW_SNR | FLAG_UNMEASURED);
-    if (!measured) flags |= FLAG_UNMEASURED;
-    else if (s.lowSnr) flags |= FLAG_LOW_SNR;
-    const row: CellQcRow = {
-      ...(old ?? emptyRow(id)),
-      slot: i,
-      frames,
-      peakSnr: measured ? s.peakSnr : NaN,
-      eventRate: measured ? s.eventRate : NaN,
-      zeroFrac: measured ? s.zeroFrac : NaN,
-      flags,
-      pass: measured && (flags & (FLAG_LOW_SNR | FLAG_LIKELY_DUPLICATE)) === 0,
-    };
-    rows.push(row);
-    byId.set(id, row);
-  }
+  for (const r of rows) byId.set(r.id, r);
   const passing = rows.filter((r) => r.pass).length;
   const measuredCount = rows.filter((r) => (r.flags & FLAG_UNMEASURED) === 0).length;
   const snrs = rows.map((r) => r.peakSnr).filter(Number.isFinite);
@@ -166,8 +164,33 @@ export function withSpanStats(
       blockPx: 1,
       values: new Float32Array(0),
     },
-    buildMs: 0,
+    buildMs: base?.buildMs ?? 0,
   };
+}
+
+/**
+ * `base` (Discover's last QC snapshot, or null) with the trace statistics of
+ * the extracted cells `ids` replaced by `stats` (same order), measured on
+ * `span` when given. Rows of cells Extract did not solve (removed before
+ * Extract) are dropped; cells without a Discover row get one with only the
+ * trace statistics.
+ */
+export function withSpanStats(
+  base: QcSnapshot | null,
+  ids: Uint32Array,
+  stats: readonly SpanStats[],
+  frames: number,
+  minFrames: number,
+  span?: { start: number; end: number },
+): QcSnapshot {
+  const rows: CellQcRow[] = [];
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i];
+    const old = base?.byId.get(id) ?? emptyRow(id);
+    const s = span ? { scope: 'session' as const, start: span.start, end: span.end } : undefined;
+    rows.push({ ...rowWithSpanStats(old, stats[i], frames, minFrames, s), slot: i });
+  }
+  return { ...snapshotWithRows(base, rows), buildMs: 0 };
 }
 
 /**
@@ -186,7 +209,7 @@ export async function extractQc(
   const span = statsSpan(range, scope, backend.windowFrames(fps));
   const stats = await spanStatsOf(traces, span, fps, backend);
   const len = span.end - span.start;
-  return withSpanStats(base, ids, stats, len, Math.round(MIN_SPAN_S * fps));
+  return withSpanStats(base, ids, stats, len, Math.round(MIN_SPAN_S * fps), span);
 }
 
 function median(v: number[]): number {

@@ -1,33 +1,33 @@
 /**
- * Pure layout and text helpers of the work display (`components/WorkDisplay.tsx`;
- * `beta_speed_control_design.md`, section 3). Everything here is a function of numbers, so the
- * display's fixed ranges and its words are tested without a DOM.
+ * Pure layout and text helpers of the worker squares (`components/WorkDisplay.tsx`) and the
+ * time strip (`components/TimeStrip.tsx`). Everything here is a function of numbers, so the
+ * fixed ranges and the words are tested without a DOM.
  *
- * Every range is fixed (the PI forbids auto-scaling): the work bar and the work plot run 0 to the
- * number of workers, the speed plot runs over the slider's 10 to 500 fps log scale, the rows
- * 0 to 100 %.
+ * Every range is fixed (no auto-scaling): the work plot runs 0 to the number of workers, the
+ * speed plot over the Speed track's 10 to 500 fps log scale, the squares 0 to 100 %.
  */
 import { SPEED_SCALE } from './speed-track.ts';
 import {
+  BG_SETTLE_GROUND,
   FAST_STAGE_NAMES,
+  IDLE_COLOR,
+  KIND_COLOR,
+  SIDE_KINDS,
+  SQUARE_KINDS,
   WORK_KIND_LABELS,
   WORK_KINDS,
+  type SideKind,
+  type SquareKind,
   type WorkByKind,
   type WorkerKindShares,
   type WorkKind,
 } from './work-meter.ts';
 
-/** Colours of the kinds (Okabe-Ito; the same as the History series and the mock's CSS variables). */
-export const KIND_COLOR: Record<WorkKind, string> = {
-  live: '#0072b2',
-  discovery: '#009e73',
-  lookback: '#e69f00',
-  bgSettle: '#e3b1cb',
-  finalSettle: '#a8497d',
-};
+/** Colours of the kinds (defined next to their labels in `work-meter.ts`, shared with the History series). */
+export { BG_SETTLE_GROUND, IDLE_COLOR, KIND_COLOR };
 
-/** Background settle's HTML fill: a hatch of the settle hue over its pale tint (not lightness alone). */
-export const BG_SETTLE_HATCH = `repeating-linear-gradient(135deg, ${KIND_COLOR.bgSettle} 0 3px, ${KIND_COLOR.finalSettle} 3px 4px)`;
+/** Background settle's HTML fill: stripes of the settle hue over its tint, so it differs from Final settle by more than colour. */
+export const BG_SETTLE_HATCH = `repeating-linear-gradient(135deg, ${BG_SETTLE_GROUND} 0 3px, ${KIND_COLOR.bgSettle} 3px 5px)`;
 
 /** Where the Final settle segment sits: a fixed quarter of the strip's width (PI decision Q8). */
 export const FINAL_SEGMENT_SHARE = 0.25;
@@ -59,48 +59,21 @@ export function planPath(
   return linePath(xs, ys);
 }
 
-/** One slice of the stacked bar. */
-export interface Segment {
-  kind: WorkKind;
-  /** Worker-seconds per second. */
-  value: number;
-  /** Share of the bar's full width (0..1 of `count`). */
-  frac: number;
-}
+/** A kind's share in a row's shares or totals (an absent side kind: 0). */
+const shareOf = (o: Partial<Record<SquareKind, number>>, k: SquareKind): number =>
+  Math.max(0, o[k] || 0);
 
-/**
- * The stacked work bar: each kind's share of `count` workers, in the fixed kind order, zeros left
- * out. A sum above `count` (a rounding hair) is scaled down so the bar never overflows.
- */
-export function stackSegments(totals: Record<WorkKind, number>, count: number): Segment[] {
-  const n = Math.max(1, count);
+/** Workers busy: the kinds' sum (side kinds included), never above the count. */
+export function busyWorkers(totals: Partial<Record<SquareKind, number>>, count: number): number {
   let sum = 0;
-  for (const k of WORK_KINDS) sum += Math.max(0, totals[k] || 0);
-  const scale = sum > n ? n / sum : 1;
-  const out: Segment[] = [];
-  for (const kind of WORK_KINDS) {
-    const v = Math.max(0, totals[kind] || 0);
-    if (v > 0) out.push({ kind, value: v * scale, frac: (v * scale) / n });
-  }
-  return out;
-}
-
-/** The kinds the legend lists: all of them, but Background settle is absent at Max (nothing settles during Discover). */
-export function legendKinds(atMax: boolean): WorkKind[] {
-  return WORK_KINDS.filter((k) => !(atMax && k === 'bgSettle'));
-}
-
-/** Workers busy: the kinds' sum, never above the count. */
-export function busyWorkers(totals: Record<WorkKind, number>, count: number): number {
-  let sum = 0;
-  for (const k of WORK_KINDS) sum += Math.max(0, totals[k] || 0);
+  for (const k of SQUARE_KINDS) sum += shareOf(totals, k);
   return Math.min(sum, count);
 }
 
 /** A worker's busy share, 0..1 (the kinds' sum). */
 export function rowBusy(w: WorkerKindShares): number {
   let sum = 0;
-  for (const k of WORK_KINDS) sum += w.shares[k];
+  for (const k of SQUARE_KINDS) sum += shareOf(w.shares, k);
   return Math.min(1, sum);
 }
 
@@ -113,11 +86,12 @@ export function rowLabel(w: WorkerKindShares): string {
   }
   if (w.group === 'slow') return 'cell model';
   if (w.group === 'visit') return n.replace(/^Visit worker /, 'footprint helper ');
+  if (w.group === 'compress') return n.replace(/^Compress /, 'compress ');
+  if (w.group === 'review') return 'review';
   if (n.startsWith('Settle worker ')) return n.replace('Settle worker ', 'settle helper ');
   return n.replace('Look-back worker', 'look-back').trim();
 }
 
-/** The rows, with a flag where a new group starts (a hair of space between groups). */
 /** What a row's worker does, for its tooltip. */
 export function rowTitle(w: WorkerKindShares): string {
   if (w.group === 'fast')
@@ -126,11 +100,16 @@ export function rowTitle(w: WorkerKindShares): string {
     return 'The cell model: finds new cells and keeps the footprints and background up to date.';
   if (w.group === 'visit')
     return 'A helper that updates the footprints of cells, in parallel with the cell model.';
+  if (w.group === 'compress')
+    return 'Compresses the preprocessed frames into factors, which the settle, the review and Extract read back. Its time waiting on the GPU is not counted.';
+  if (w.group === 'review')
+    return 'The history review: looks for cells the cell model missed in the compressed history.';
   if (w.name.startsWith('Settle worker '))
     return 'A helper that runs the Background settle, and the Final settle at the end.';
   return 'Look-back: re-reads earlier frames for each new cell so its footprint and trace are complete.';
 }
 
+/** The rows, with a flag where a new group starts (a hair of space between groups). */
 export function groupedRows(
   by: WorkByKind | null,
 ): { row: WorkerKindShares; label: string; groupStart: boolean }[] {
@@ -167,49 +146,9 @@ export function formatDuration(sec: number | null | undefined): string {
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
 }
 
-/**
- * The speed Discover finishes at: the slower of the target and what the machine achieves (a
- * target it cannot hold is not the speed). At Max, or with no achieved reading, whichever exists.
- */
-export function discoverRate(targetFps: number, achievedFps: number): number {
-  const t = targetFps > 0 ? targetFps : 0;
-  const a = achievedFps > 0 && Number.isFinite(achievedFps) ? achievedFps : 0;
-  if (t > 0 && a > 0) return Math.min(t, a);
-  return t > 0 ? t : a;
-}
-
-/** Seconds of Discover left: frames left over `discoverRate` (null: not known). */
-export function discoverSecondsLeft(o: {
-  framesLeft: number;
-  targetFps: number;
-  achievedFps: number;
-}): number | null {
-  const rate = discoverRate(o.targetFps, o.achievedFps);
-  if (!(rate > 0) || !Number.isFinite(o.framesLeft)) return null;
-  return Math.max(0, o.framesLeft) / rate;
-}
-
-/** The Final settle's planned frames: the recording, at most the settle's cap (`SETTLE.maxFrames`). */
+/** The Final settle's planned frames: the recording, at most the settle's cap (the run's `settle.final.max_s`, frames). */
 export function plannedSettleFrames(recordingFrames: number, cap: number): number {
   return Number.isFinite(recordingFrames) ? Math.min(recordingFrames, cap) : 0;
-}
-
-/**
- * The Final settle line: frames fed of planned, and the time after Discover. The time uses the last
- * measured settle rate; before any it reads "about one pass".
- */
-export function finalSettleText(o: {
-  fed: number;
-  total: number;
-  fps: number | null;
-  settling: boolean;
-}): string {
-  const frames = `${o.fed.toLocaleString('en-US')} of ${o.total.toLocaleString('en-US')} frames`;
-  if (o.fps === null || !(o.fps > 0)) return `${frames} · about one pass after Discover`;
-  const left = formatDuration(Math.max(0, o.total - o.fed) / o.fps);
-  return o.settling
-    ? `${frames} · ${left} left at ${Math.round(o.fps)} frames/s`
-    : `${frames} · about ${left} after Discover`;
 }
 
 /** One footprint's settledness, as the engine or the slow worker will report it (measure defined elsewhere). */
@@ -263,17 +202,24 @@ export function stripLayout(
   };
 }
 
-/** x of `v` in a segment over 0..`total` (clamped). */
-export function segX(seg: { x0: number; x1: number }, v: number, total: number): number {
-  if (!(total > 0)) return seg.x0;
-  const f = Math.min(1, Math.max(0, v / total));
-  return seg.x0 + (seg.x1 - seg.x0) * f;
-}
-
 /** A sample of the stacked work plot. */
 export interface StackPoint {
   x: number;
   values: Record<WorkKind, number>;
+}
+
+/**
+ * Work readings as steps. Each reading is the mean over the interval since the one before it,
+ * so it is drawn flat back to the previous reading's x (the first reading only marks its own x:
+ * the caller stamps a run's first reading also where its interval opened). Input sorted by x.
+ */
+export function stepPoints(points: readonly StackPoint[]): StackPoint[] {
+  const out: StackPoint[] = [];
+  points.forEach((p, i) => {
+    if (i > 0) out.push({ x: points[i - 1].x, values: p.values });
+    out.push(p);
+  });
+  return out;
 }
 
 /**
@@ -339,42 +285,13 @@ export function thinIndices(n: number, max: number): number[] {
   return out;
 }
 
-/** Round tick values over 0..`total`: a 1, 2 or 5 times a power of ten step giving at most `maxTicks` ticks. */
-export function frameTicks(total: number, maxTicks: number): number[] {
-  if (!(total > 0) || maxTicks < 2) return [0];
-  let step = 0;
-  for (let mag = 1; step === 0; mag *= 10) {
-    for (const m of [1, 2, 5]) {
-      if (Math.floor(total / (m * mag)) + 1 <= maxTicks) {
-        step = m * mag;
-        break;
-      }
-    }
-  }
-  const out: number[] = [];
-  for (let v = 0; v <= total; v += step) out.push(v);
-  return out;
-}
-
 /** A row's busy split as words, for the bar's accessible name (the tooltips are not enough). */
 export function rowAriaLabel(label: string, w: WorkerKindShares): string {
-  const parts = WORK_KINDS.filter((k) => w.shares[k] > 0).map(
-    (k) => `${WORK_KIND_LABELS[k]} ${Math.round(100 * w.shares[k])}%`,
+  const parts = SQUARE_KINDS.filter((k) => shareOf(w.shares, k) > 0).map(
+    (k) => `${WORK_KIND_LABELS[k]} ${Math.round(100 * shareOf(w.shares, k))}%`,
   );
   const busy = Math.round(100 * rowBusy(w));
   return `${label}: ${busy}% busy${parts.length > 0 ? `, ${parts.join(', ')}` : ''}`;
-}
-
-/** The work bar's accessible name: each kind's worker-seconds of the fixed 0 to count range. */
-export function totalAriaLabel(
-  totals: Record<WorkKind | 'spare', number> | undefined,
-  count: number,
-): string {
-  if (!totals || count <= 0) return 'Workers busy by kind of work: no reading yet';
-  const parts = WORK_KINDS.filter((k) => totals[k] > 0).map(
-    (k) => `${WORK_KIND_LABELS[k]} ${totals[k].toFixed(2)}`,
-  );
-  return `Workers busy by kind of work, of ${count} workers: ${parts.join(', ')}${parts.length > 0 ? ', ' : ''}Idle ${totals.spare.toFixed(2)}`;
 }
 
 /**
@@ -433,6 +350,8 @@ export const GRID_GROUP_LABEL: Record<WorkerKindShares['group'], string> = {
   slow: 'Cell model',
   visit: 'Footprint helpers',
   lookback: 'Look-back and settle',
+  compress: 'Compress',
+  review: 'Review',
 };
 
 /**
@@ -440,18 +359,18 @@ export const GRID_GROUP_LABEL: Record<WorkerKindShares['group'], string> = {
  * job's share of the worker's last second (percent of the square). The segments add up to the
  * busy share; a hair over 100 % is scaled down so the fill never overflows.
  */
-export function squareStack(w: WorkerKindShares): { kind: WorkKind; pct: number }[] {
+export function squareStack(w: WorkerKindShares): { kind: SquareKind; pct: number }[] {
   let sum = 0;
-  for (const k of WORK_KINDS) sum += Math.max(0, w.shares[k] || 0);
+  for (const k of SQUARE_KINDS) sum += shareOf(w.shares, k);
   const scale = sum > 1 ? 1 / sum : 1;
-  return WORK_KINDS.map((kind) => ({ kind, pct: 100 * Math.max(0, w.shares[kind] || 0) * scale }));
+  return SQUARE_KINDS.map((kind) => ({ kind, pct: 100 * shareOf(w.shares, kind) * scale }));
 }
 
 /** A square's hover text: which worker, what it does, and its last second split by job. */
 export function squareTitle(label: string, w: WorkerKindShares): string {
   const busy = Math.round(100 * rowBusy(w));
-  const parts = WORK_KINDS.filter((k) => w.shares[k] > 0.005).map(
-    (k) => `${WORK_KIND_LABELS[k]} ${Math.round(100 * w.shares[k])} %`,
+  const parts = SQUARE_KINDS.filter((k) => shareOf(w.shares, k) > 0.005).map(
+    (k) => `${WORK_KIND_LABELS[k]} ${Math.round(100 * shareOf(w.shares, k))} %`,
   );
   return `${label}: ${rowTitle(w)}\nBusy ${busy} % of the last second${parts.length > 0 ? ` (${parts.join(', ')})` : ''}.`;
 }
@@ -475,4 +394,9 @@ export function gridGroups(
     else out.push({ group: r.row.group, label: GRID_GROUP_LABEL[r.row.group], squares: [sq] });
   });
   return out;
+}
+
+/** The side kinds (Compress, Review) that have squares in `by`, in legend order. */
+export function sideKindsShown(by: WorkByKind | null): SideKind[] {
+  return SIDE_KINDS.filter((k) => by?.workers.some((w) => w.group === k) === true);
 }

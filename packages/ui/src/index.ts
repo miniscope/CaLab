@@ -30,3 +30,58 @@ export { ProgressBar } from './ProgressBar.tsx';
 export type { ProgressBarProps, ProgressState } from './ProgressBar.tsx';
 export { MetricTile, sparkRange, sparkPath } from './MetricTile.tsx';
 export type { SparkLine, MetricTileProps } from './MetricTile.tsx';
+
+export { OKABE_ITO } from './palette.ts';
+export { assertRange, pct, rangePosition } from './range.ts';
+export type { FixedRange, RangePosition, RangeScale } from './range.ts';
+export { isStatusTone, STATUS_ICON, toneColor, toneTint } from './tones.ts';
+export type { StageHue, StatusTone, Tone } from './tones.ts';
+export { Icon, ICON_NAMES } from './Icon.tsx';
+export { ThemeToggle } from './ThemeToggle.tsx';
+export type { ThemeToggleProps } from './ThemeToggle.tsx';
+export {
+  THEMES,
+  BASE_THEMES,
+  THEME_STORAGE_KEY,
+  applyThemeChoice,
+  createThemeVersion,
+  onThemeChange,
+  readThemeChoice,
+  resolveCssColor,
+  saveThemeChoice,
+} from './theme.ts';
+export type { Theme, ThemeChoice } from './theme.ts';
+export type { IconName, IconProps } from './Icon.tsx';
+export { Badge } from './Badge.tsx';
+export { HelpTip } from './HelpTip.tsx';
+export type { HelpTipProps } from './HelpTip.tsx';
+export type { BadgeProps } from './Badge.tsx';
+export { StatusNote } from './StatusNote.tsx';
+export type { StatusNoteProps } from './StatusNote.tsx';
+export { Meter, MeterRow } from './Meter.tsx';
+export type { MeterProps, MeterRowProps } from './Meter.tsx';
+export { Sparkline } from './Sparkline.tsx';
+export type { SparklineProps } from './Sparkline.tsx';
+export { SegmentedBar } from './SegmentedBar.tsx';
+export type { SegmentPart, SegmentedBarProps } from './SegmentedBar.tsx';
+export { RangeBar } from './RangeBar.tsx';
+export type { RangeBarProps } from './RangeBar.tsx';
+export { Legend } from './Legend.tsx';
+export type { LegendItem, LegendProps } from './Legend.tsx';
+export { StageTrack, stageFill, stageMeasured } from './StageTrack.tsx';
+export type { StageSegment, StageState, StageTrackProps } from './StageTrack.tsx';
+export { ParamForm, formatParam, unitText } from './ParamForm.tsx';
+export type { ParamFormProps, ParamFieldExtras, ParamSourceTag } from './ParamForm.tsx';
+export {
+  ProvenanceBadge,
+  provenanceKind,
+  provenanceLabel,
+  provenanceTitle,
+} from './ProvenanceBadge.tsx';
+export type { ProvenanceBadgeProps, ProvenanceKind } from './ProvenanceBadge.tsx';
+export { SettingsSection } from './SettingsSection.tsx';
+export type { SettingsSectionProps } from './SettingsSection.tsx';
+export { ActionBar } from './ActionBar.tsx';
+export type { ActionBarProps } from './ActionBar.tsx';
+export { FactTile } from './FactTile.tsx';
+export type { FactTileProps } from './FactTile.tsx';

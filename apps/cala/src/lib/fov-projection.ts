@@ -4,8 +4,10 @@
  *
  * Extract feeds every frame of the recording once, in order, with the final
  * flat field from frame 0 and Discover's recorded motion, so the images match
- * the traces in the same export. Each image lives in the domain where it says
- * most, both in preprocessed grey levels at full resolution:
+ * the traces in the same export. A run whose Extract may read factors (which
+ * replays no frames) builds them in Discover instead, from every frame
+ * Discover reads (`FovProjections.pass`). Each image lives in the domain
+ * where it says most, both in preprocessed grey levels at full resolution:
  *
  *   mean: the registered, preprocessed frame before the background floor is
  *         removed (the "Motion-corrected" view): the anatomy, vessels and
@@ -19,8 +21,9 @@
  * A multi-session (Joint) run keeps one pair per session, split at the
  * session boundaries, so each session's export gets its own images. Memory:
  * per session a float64 sum, a uint32 count and a float32 max per pixel
- * (16 bytes per pixel: 5.8 MB for 600 x 600).
+ * (16 bytes per pixel: 5.8 MB for 600 x 600), in the WASM heap.
  */
+import { FovAccumulator } from './cala-wasm.ts';
 
 /** The projections of one span of frames. */
 export interface FovProjectionSpan {
@@ -37,16 +40,24 @@ export interface FovProjections {
   width: number;
   height: number;
   spans: FovProjectionSpan[];
+  /**
+   * Which pass fed the images: 'extract' (absent too) every frame once with the final flat field,
+   * 'discover' every frame Discover read with the flat field in force at that frame.
+   */
+  pass?: 'extract' | 'discover';
 }
 
+/** One session's accumulator: the WASM images of its frames (`FovAccumulator`). */
 interface Acc {
   start: number;
-  frames: number;
-  sum: Float64Array;
-  count: Uint32Array;
-  max: Float32Array;
+  images: FovAccumulator;
 }
 
+/**
+ * Feeds the frames of a run into one `FovAccumulator` per session. The
+ * per-pixel work runs in WASM (it is on the trace stage, Discover's slowest);
+ * the rules are the ones stated above. Call `free` when done with it.
+ */
 export class FovProjector {
   private readonly px: number;
   private readonly accs: Acc[] = [];
@@ -60,23 +71,38 @@ export class FovProjector {
     this.px = width * height;
   }
 
-  /** The accumulator of the session holding `frame`. */
-  private accFor(frame: number): Acc {
+  /** First frame of the session holding `frame`. */
+  private sessionStart(frame: number): number {
     let s = 0;
     while (s < this.boundaries.length && frame >= this.boundaries[s]) s++;
-    const start = s === 0 ? 0 : this.boundaries[s - 1];
+    return s === 0 ? 0 : this.boundaries[s - 1];
+  }
+
+  /** The accumulator of the session starting at `start`. */
+  private accAt(start: number): Acc {
     let a = this.accs.find((x) => x.start === start);
     if (!a) {
-      a = {
-        start,
-        frames: 0,
-        sum: new Float64Array(this.px),
-        count: new Uint32Array(this.px),
-        max: new Float32Array(this.px).fill(-Infinity),
-      };
+      a = { start, images: new FovAccumulator(this.px) };
       this.accs.push(a);
     }
     return a;
+  }
+
+  /** Hands `fold` each run of frames `[k0, k1)` of the batch that lies in one session. */
+  private bySession(
+    frames: Float32Array,
+    start: number,
+    count: number,
+    fold: (a: FovAccumulator, part: Float32Array, n: number) => void,
+  ): void {
+    let k0 = 0;
+    while (k0 < count) {
+      const s = this.sessionStart(start + k0);
+      let k1 = k0 + 1;
+      while (k1 < count && this.sessionStart(start + k1) === s) k1++;
+      fold(this.accAt(s).images, frames.subarray(k0 * this.px, k1 * this.px), k1 - k0);
+      k0 = k1;
+    }
   }
 
   /**
@@ -84,49 +110,31 @@ export class FovProjector {
    * background floor is removed: they feed the mean.
    */
   addRegistered(frames: Float32Array, start: number, count: number): void {
-    const px = this.px;
-    for (let k = 0; k < count; k++) {
-      const a = this.accFor(start + k);
-      a.frames++;
-      const o = k * px;
-      const { sum, count: n } = a;
-      for (let i = 0; i < px; i++) {
-        const v = frames[o + i];
-        if (Number.isFinite(v)) {
-          sum[i] += v;
-          n[i]++;
-        }
-      }
-    }
+    this.bySession(frames, start, count, (a, part, n) => a.addMean(part, n));
   }
 
   /** The same frames with the background floor removed: they feed the max. */
   addOutput(frames: Float32Array, start: number, count: number): void {
-    const px = this.px;
-    for (let k = 0; k < count; k++) {
-      const m = this.accFor(start + k).max;
-      const o = k * px;
-      for (let i = 0; i < px; i++) {
-        const v = frames[o + i];
-        if (v > m[i]) m[i] = v;
-      }
-    }
+    this.bySession(frames, start, count, (a, part, n) => a.addMax(part, n));
   }
 
   /** The images so far, one span per session seen, in frame order. */
   result(): FovProjections {
     const spans = [...this.accs]
       .sort((a, b) => a.start - b.start)
-      .map((a) => {
-        const mean = new Float32Array(this.px);
-        const max = new Float32Array(this.px);
-        for (let i = 0; i < this.px; i++) {
-          mean[i] = a.count[i] > 0 ? a.sum[i] / a.count[i] : NaN;
-          max[i] = a.max[i] === -Infinity ? NaN : a.max[i];
-        }
-        return { start: a.start, frames: a.frames, mean, max };
-      });
+      .map((a) => ({
+        start: a.start,
+        frames: a.images.frames,
+        mean: a.images.mean(),
+        max: a.images.max(),
+      }));
     return { width: this.width, height: this.height, spans };
+  }
+
+  /** Frees the WASM accumulators; the projector is unusable afterwards. */
+  free(): void {
+    for (const a of this.accs) a.images.free();
+    this.accs.length = 0;
   }
 }
 

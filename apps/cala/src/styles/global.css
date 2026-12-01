@@ -1,12 +1,92 @@
 /* App-specific styles and design token overrides */
 
-/* Cala's accent: violet, so it reads apart from CaTune (blue) and CaDecon
-   (teal) at a glance. 7.6:1 on white, 6.7:1 on the grey chrome; no colour-by
-   palette (viridis on the image, Okabe-Ito) uses a violet for UI meaning. */
+/* Cala's accent: violet, so it reads apart from CaTune (blue) and CaDecon (teal) at a glance.
+   At least 4.5:1 on the surfaces of its theme. It marks selection and focus only: run stages
+   use the --stage-* hues, status the --status-* colours. */
 :root {
   --accent: #6a3d9a;
   --accent-hover: #573182;
   --accent-muted: rgba(106, 61, 154, 0.1);
+  /* Work kinds that are not a stage hue (`KIND_COLOR` in lib/work-meter.ts): Read frames a light
+     step of Discover blue, Look-back a teal, Compress an olive, Review an amber, idle worker time
+     a neutral. With the stage hues they pass the palette validator's colour-vision and
+     normal-vision checks, all pairs; Read frames sits above its lightness band. */
+  --work-read: #84b9f3;
+  --work-lookback: #00a888;
+  --work-compress: #7b6a00;
+  --work-review: #c99700;
+  --work-idle: #e9e9e9;
+  /* Joint-run id groups (project view): Okabe-Ito in its fixed order, each with the label ink
+     that reaches 4.5:1 on it. Validated as a set (dataviz palette validator, all pairs). */
+  --ids-0: #0072b2;
+  --ids-0-ink: var(--ink-on-fill);
+  --ids-1: #d55e00;
+  --ids-1-ink: var(--ink-on-bright);
+  --ids-2: #009e73;
+  --ids-2-ink: var(--ink-on-bright);
+  --ids-3: #cc79a7;
+  --ids-3-ink: var(--ink-on-bright);
+  --ids-4: #e69f00;
+  --ids-4-ink: var(--ink-on-bright);
+  --ids-5: #56b4e9;
+  --ids-5-ink: var(--ink-on-bright);
+}
+
+/* Dark values of cala's own tokens, on the selectors of the shared dark set (tokens.css); the
+   two blocks are identical. With the dark stage hues, the work steps pass the palette
+   validator's colour-vision, normal-vision and contrast checks on the dark surface, all pairs;
+   Read frames, Look-back and Review sit above its lightness band (lighter than a series step), and
+   Background settle is told apart from Final settle by its hatch or dash. Joint id 0 takes a
+   lighter blue so the dark label ink reaches 4.5:1. The hidden themes (synthwave, lab notebook;
+   `tokens.css`) get their own values after these two blocks. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --accent: #a98bd6;
+    --accent-hover: #bda5e0;
+    --accent-muted: rgba(169, 139, 214, 0.16);
+    --work-read: #86bcfa;
+    --work-lookback: #40c99a;
+    --work-compress: #8a7f1c;
+    --work-review: #e0a81c;
+    --work-idle: #3a3a3a;
+    --ids-0: #2a8fd6;
+  }
+}
+
+:root[data-theme='dark'] {
+  --accent: #a98bd6;
+  --accent-hover: #bda5e0;
+  --accent-muted: rgba(169, 139, 214, 0.16);
+  --work-read: #86bcfa;
+  --work-lookback: #40c99a;
+  --work-compress: #8a7f1c;
+  --work-review: #e0a81c;
+  --work-idle: #3a3a3a;
+  --ids-0: #2a8fd6;
+}
+
+:root[data-theme='synthwave'] {
+  --accent: #ff6ad5;
+  --accent-hover: #ff93e2;
+  --accent-muted: rgba(255, 106, 213, 0.16);
+  --work-read: #8fdcff;
+  --work-lookback: #4ef0c0;
+  --work-compress: #8a7f1c;
+  --work-review: #e0a81c;
+  --work-idle: #3a2858;
+  --ids-0: #2a8fd6;
+}
+
+/* Lab notebook: blue-black fountain-pen ink for selection and focus. */
+:root[data-theme='notebook'] {
+  --accent: #2f4f86;
+  --accent-hover: #233c68;
+  --accent-muted: rgba(47, 79, 134, 0.1);
+  --work-read: #7fa6d6;
+  --work-lookback: #2f8a73;
+  --work-compress: #7b6a00;
+  --work-review: #c99700;
+  --work-idle: #dcdfd5;
 }
 
 .cala-hidden-input {
@@ -24,25 +104,54 @@
 .cala-canvas {
   display: block;
   max-width: 100%;
-  max-height: 150px;
+  max-height: 100%;
   width: auto;
   height: auto;
   image-rendering: pixelated;
 }
 
-.cala-controls {
+/* Raw file tab (components/FrameViewer.tsx): the frame fills the panel's width up to a
+   height that leaves the controls in view. */
+.cala-viewer__stage .cala-canvas {
+  width: 100%;
+  height: auto;
+  max-height: min(48vh, 480px);
+  object-fit: contain;
+}
+
+.cala-viewer__transport {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.cala-viewer__play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+}
+
+.cala-viewer__readout {
+  flex: none;
+  font-size: var(--font-size-md);
+  color: var(--ink-1);
+  white-space: nowrap;
+}
+
+.cala-viewer__display {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-xs) var(--space-md);
-  margin-top: var(--space-md);
-}
-
-.cala-play {
-  min-width: 4.5rem;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-2);
 }
 
 .cala-slider {
+  accent-color: var(--ink-2);
   flex: 1 1 160px;
   min-width: 120px;
 }
@@ -52,21 +161,6 @@
   font-size: 0.85rem;
   color: var(--text-secondary);
   white-space: nowrap;
-}
-
-.cala-backend-badge {
-  font-size: 0.75rem;
-  padding: 1px 6px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  white-space: nowrap;
-  cursor: help;
-}
-
-.cala-backend-badge--gpu {
-  border-color: var(--success);
-  color: var(--success);
 }
 
 .cala-contrast {
@@ -94,8 +188,6 @@
 .cala-files {
   margin: var(--space-xs) 0 0;
   padding-left: var(--space-lg);
-  max-height: 10rem;
-  overflow: auto;
 }
 
 .cala-muted {
@@ -105,7 +197,7 @@
 
 .cala-warning {
   margin: var(--space-sm) 0 0;
-  color: var(--warning);
+  color: var(--status-warning);
   font-size: 0.85rem;
 }
 
@@ -199,31 +291,6 @@
   white-space: nowrap;
 }
 
-.cala-conv-chip {
-  align-self: flex-start;
-  font-size: 0.85rem;
-  font-weight: var(--font-weight-medium, 500);
-  padding: 1px 8px;
-  border-radius: 10px;
-  border: 1px solid currentColor;
-}
-
-.cala-conv-chip--waiting {
-  color: var(--text-secondary);
-}
-
-.cala-conv-chip--discovering {
-  color: #b07800;
-}
-
-.cala-conv-chip--settling {
-  color: #0072b2;
-}
-
-.cala-conv-chip--converged {
-  color: #007a59;
-}
-
 /* Overlay modes */
 .cala-heat-layer {
   position: absolute;
@@ -258,48 +325,191 @@
 .cala-qc-table {
   display: flex;
   flex-direction: column;
+  gap: var(--space-xs);
   height: 195px;
+}
+
+/* The summary: a segmented bar of pass / fail / not measured, its filter buttons, the column picker. */
+.cala-qc-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  font-size: var(--font-size-sm);
+}
+
+.cala-qc-summary .segmented-bar {
+  max-width: 420px;
+}
+
+.cala-qc-summary__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.cala-qc-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 1px var(--space-sm);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink-1);
+  font: inherit;
+  cursor: pointer;
+}
+
+.cala-qc-filter .num {
+  color: var(--ink-2);
+}
+
+.cala-qc-filter[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.cala-qc-columns {
+  position: relative;
+  margin-left: auto;
+}
+
+.cala-qc-columns > summary {
+  padding: 1px var(--space-sm);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+  cursor: pointer;
+  list-style: none;
+}
+
+.cala-qc-columns > summary::after {
+  content: ' ▾';
+}
+
+.cala-qc-columns__menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 2px);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-sm);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-elevated);
+}
+
+/* One status mark: dot = pass, diamond = fail, hollow ring = not measured (shape and colour). */
+.cala-qc-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--space-xs);
+  border-radius: 50%;
+  vertical-align: 0;
+}
+
+.cala-qc-dot--pass {
+  background: var(--status-ok);
+}
+
+.cala-qc-dot--fail {
+  background: var(--status-critical);
+  border-radius: 1px;
+  transform: rotate(45deg) scale(0.9);
+}
+
+/* A fail not yet confirmed by Extract: the diamond, hollow and muted (never the critical red). */
+.cala-qc-dot--fail.cala-qc-dot--provisional {
+  background: transparent;
+  border: 1.5px solid color-mix(in srgb, var(--status-critical) 40%, var(--mark-neutral));
+}
+
+.cala-qc-dot--unmeasured {
+  border: 1.5px solid var(--mark-neutral);
 }
 
 .cala-qc-table__scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  margin-top: var(--space-xs);
 }
 
 .cala-qc-table table,
 .cala-demix__table {
   border-collapse: collapse;
-  font-size: 0.8rem;
-  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
   width: 100%;
+}
+
+.cala-demix__table {
+  font-family: var(--font-mono);
 }
 
 .cala-qc-table th {
   position: sticky;
   top: 0;
-  background: var(--bg-elevated, var(--bg-primary, #fff));
+  background: var(--surface);
   z-index: 1;
   text-align: left;
+  font-weight: var(--font-weight-normal);
 }
 
-.cala-qc-table th button {
+.cala-qc-table th button,
+.cala-qc-table__th {
   background: none;
   border: none;
-  padding: 2px 6px 2px 0;
+  padding: 2px 0;
   font: inherit;
-  color: var(--text-secondary);
+  color: var(--ink-2);
   cursor: pointer;
   white-space: nowrap;
 }
 
+.cala-qc-table__th {
+  cursor: default;
+}
+
+.cala-qc-table th,
 .cala-qc-table td,
 .cala-demix__table td,
 .cala-demix__table th {
-  padding: 1px 6px 1px 0;
+  padding: 1px var(--space-sm) 1px 0;
   white-space: nowrap;
   text-align: left;
+}
+
+/* Figures: right-aligned tabular numbers. */
+.cala-qc-table th.num,
+.cala-qc-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.cala-qc-table__id {
+  font-variant-numeric: tabular-nums;
+}
+
+/* SNR: a 4 px bullet bar on its fixed scale (tick = the pass threshold), then the figure. */
+.cala-qc-table__snr {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-sm);
+}
+
+.cala-qc-table__snr .meter {
+  width: 64px;
+  flex: none;
+}
+
+.cala-qc-table__snr > span {
+  min-width: 2.6em;
 }
 
 .cala-qc-table tbody tr {
@@ -307,7 +517,7 @@
 }
 
 .cala-qc-table tbody tr:hover {
-  background: var(--bg-hover, rgba(0, 0, 0, 0.05));
+  background: var(--inset);
 }
 
 .cala-qc-row--selected {
@@ -322,23 +532,31 @@
   white-space: nowrap;
 }
 
+/* QC verdicts are status: each status ink on its tint. */
 .cala-qc-badge--pass {
-  background: rgba(0, 158, 115, 0.18);
-  color: #007a59;
+  background: var(--status-ok-tint);
+  color: var(--status-ok);
 }
 
 .cala-qc-badge--fail {
-  background: rgba(213, 94, 0, 0.16);
-  color: #b04c00;
+  background: var(--status-critical-tint);
+  color: var(--status-critical);
+}
+
+/* Provisional: outlined and muted, so it never reads as a failure. */
+.cala-qc-badge--provisional {
+  background: transparent;
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--status-critical) 40%, var(--mark-neutral));
 }
 
 .cala-qc-badge--warn {
-  background: rgba(230, 159, 0, 0.2);
-  color: #8a5f00;
+  background: var(--status-warning-tint);
+  color: var(--status-warning);
 }
 
 .cala-qc-badge--pending {
-  background: var(--border-subtle);
+  background: var(--inset);
   color: var(--text-secondary);
 }
 
@@ -359,25 +577,9 @@
 }
 
 .cala-cellqc__verdict .cala-qc-badge {
-  font-size: 0.85rem;
-}
-
-.cala-cellqc__grid {
-  display: grid;
-  /* Values capped at 6em so each label keeps its value close on a wide column. */
-  grid-template-columns: repeat(3, max-content minmax(3.5em, 6em));
-  gap: 0 var(--space-sm);
-  margin: var(--space-xs) 0 0;
-  font-size: 0.8rem;
-}
-
-.cala-cellqc__grid dt {
-  color: var(--text-secondary);
-}
-
-.cala-cellqc__grid dd {
-  margin: 0;
-  font-family: var(--font-mono);
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--font-size-md);
 }
 
 .cala-cellqc__note {
@@ -409,7 +611,7 @@
 }
 
 .cala-demix__pair td {
-  color: #b04c00;
+  color: var(--status-warning);
   font-weight: var(--font-weight-medium, 500);
 }
 
@@ -426,24 +628,60 @@
   width: auto;
 }
 
-/* Fixed display range control (lo / hi / re-fit) */
+/* Fixed display range: a grey colour bar between its end values, then the re-fit icon. */
 .cala-range {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-xs);
+  gap: var(--space-1);
   margin-left: auto;
-  font-size: 0.75rem;
-  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  color: var(--ink-2);
 }
 
+/* End values read as figures; the control's border shows on hover and focus. */
 .cala-range__input {
-  width: 4.5rem;
-  padding: 1px 4px;
-  border: 1px solid var(--border-default);
+  width: 3.6rem;
+  padding: 1px 2px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: 0.75rem;
+  background: transparent;
+  color: var(--ink-1);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.cala-range__input:first-child {
+  text-align: right;
+}
+
+.cala-range__input:hover,
+.cala-range__input:focus {
+  border-color: var(--line-control);
+  background: var(--surface);
+}
+
+.cala-range__input::-webkit-inner-spin-button,
+.cala-range__input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.cala-range__bar {
+  display: inline-block;
+  width: 64px;
+  height: 8px;
+  border: 1px solid var(--line-control);
+  border-radius: 1px;
+  background: linear-gradient(90deg, #000, #fff);
+}
+
+.cala-range__refit {
+  margin-left: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* Live source row on the open screen. */
@@ -503,7 +741,7 @@
 
 .cala-series-chooser__role--camera {
   font-weight: 600;
-  color: var(--warning, #b26a00);
+  color: var(--status-warning);
 }
 
 /* Sensor flat field panel */
@@ -554,7 +792,7 @@
   font-size: 0.9rem;
 }
 
-/* ---- Multi-session run: the session list (SessionSetup) ---- */
+/* ---- Session lists (ProjectView) ---- */
 .cala-sessions__card {
   max-width: 46rem;
   margin: var(--space-lg, 1rem) auto;
@@ -614,19 +852,9 @@
 .cala-sessions__row {
   margin: 0.5rem 0;
 }
-.cala-sessions__modes {
-  margin: 0 0 0.5rem;
-  padding: 0.5rem;
-  border: 1px solid var(--border-default);
-  border-radius: 4px;
-}
-.cala-sessions__mode {
-  display: block;
-  margin: 0.25rem 0;
-}
 .cala-sessions__warning {
   margin: 0.25rem 0;
-  color: var(--warning, #b26a00);
+  color: var(--status-warning);
 }
 .cala-sessions__note {
   font-size: 0.85rem;
@@ -637,21 +865,78 @@
   }
 }
 .cala-session-run {
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  font-size: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--panel-radius);
+  background: var(--surface);
+  font-size: var(--font-size-sm);
+}
+.cala-session-run__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+.cala-session-run__title {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--ink-1);
+}
+.cala-session-run__status {
+  color: var(--ink-2);
 }
 .cala-session-run__list {
-  margin: 0.25rem 0 0;
-  padding-left: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
 }
-.cala-session-run__current {
-  font-weight: 600;
+.cala-session-run__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 26px;
+  border-bottom: 1px solid var(--line);
 }
-.cala-session-run p {
-  margin: 0.25rem 0 0;
+.cala-session-run__index {
+  flex: none;
+  width: 1.5rem;
+  text-align: right;
+  color: var(--ink-3);
+}
+.cala-session-run__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-1);
+}
+.cala-session-run__current .cala-session-run__name {
+  font-weight: var(--font-weight-semibold);
+}
+.cala-session-run__note {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  color: var(--ink-2);
+}
+.cala-session-run__root {
+  margin: 0;
+  color: var(--ink-2);
   overflow-wrap: anywhere;
+}
+.cala-session-run__path {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
 }
 
 /* ---- Animal projects (ProjectView, start screen) ---- */
@@ -685,6 +970,23 @@
 .cala-project__scroll {
   overflow-x: auto;
   margin: 0.5rem 0;
+  max-width: 100%;
+}
+/* Shown only where the table is cut by the viewport (see the media query below). */
+.cala-project__scrollhint {
+  display: none;
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+}
+@media (max-width: 600px) {
+  .cala-project__scrollhint {
+    display: block;
+  }
+  /* The session id wraps inside the viewport; the other columns scroll beside it. */
+  .cala-project__table td.cala-project__session {
+    min-width: 8rem;
+    max-width: 12rem;
+  }
 }
 .cala-project__table {
   width: 100%;
@@ -707,13 +1009,13 @@
   min-width: 12rem;
   font-family: var(--font-mono, monospace);
   white-space: normal;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 .cala-project__row--missing td {
   color: var(--text-secondary);
 }
 .cala-project__row--selected td {
-  background: color-mix(in srgb, var(--accent, #3b82f6) 8%, transparent);
+  background: var(--accent-muted);
 }
 .cala-project__table td.cala-project__wrap {
   white-space: normal;
@@ -738,46 +1040,51 @@
   display: inline-block;
   min-width: 1.4em;
   padding: 0 0.35em;
-  border-radius: 3px;
+  border-radius: var(--radius-control);
   font-weight: 700;
   text-align: center;
-  color: #fff;
 }
 .cala-project__ids--0 {
-  background: #2563eb;
+  background: var(--ids-0);
+  color: var(--ids-0-ink);
 }
 .cala-project__ids--1 {
-  background: #c2410c;
+  background: var(--ids-1);
+  color: var(--ids-1-ink);
 }
 .cala-project__ids--2 {
-  background: #15803d;
+  background: var(--ids-2);
+  color: var(--ids-2-ink);
 }
 .cala-project__ids--3 {
-  background: #7c3aed;
+  background: var(--ids-3);
+  color: var(--ids-3-ink);
 }
 .cala-project__ids--4 {
-  background: #be185d;
+  background: var(--ids-4);
+  color: var(--ids-4-ink);
 }
 .cala-project__ids--5 {
-  background: #0e7490;
+  background: var(--ids-5);
+  color: var(--ids-5-ink);
 }
 .cala-project__row--ids0 td:first-child {
-  box-shadow: inset 4px 0 #2563eb;
+  box-shadow: inset 4px 0 var(--ids-0);
 }
 .cala-project__row--ids1 td:first-child {
-  box-shadow: inset 4px 0 #c2410c;
+  box-shadow: inset 4px 0 var(--ids-1);
 }
 .cala-project__row--ids2 td:first-child {
-  box-shadow: inset 4px 0 #15803d;
+  box-shadow: inset 4px 0 var(--ids-2);
 }
 .cala-project__row--ids3 td:first-child {
-  box-shadow: inset 4px 0 #7c3aed;
+  box-shadow: inset 4px 0 var(--ids-3);
 }
 .cala-project__row--ids4 td:first-child {
-  box-shadow: inset 4px 0 #be185d;
+  box-shadow: inset 4px 0 var(--ids-4);
 }
 .cala-project__row--ids5 td:first-child {
-  box-shadow: inset 4px 0 #0e7490;
+  box-shadow: inset 4px 0 var(--ids-5);
 }
 
 /* A saved result in the viewer (ResultView): the stages that ran. */
@@ -850,7 +1157,7 @@
   border: 1px solid var(--success);
   border-radius: var(--radius-md);
   background: var(--success);
-  color: #fff;
+  color: var(--ink-on-fill);
   font-weight: 600;
   cursor: pointer;
 }
@@ -990,4 +1297,96 @@
 }
 .cala-donate__preset select {
   max-width: 100%;
+}
+
+/* Recording tab (components/InfoPanel.tsx): the warning pairs above the facts. */
+.cala-info__warnings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-3);
+}
+
+/* Flat field tab (components/FlatFieldPanel.tsx): a badge by the title, a hatched placeholder
+   over the canvas until there is a map. */
+.cala-flatfield__head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.cala-flatfield__head .panel-label {
+  margin: 0;
+}
+
+.cala-flatfield__help {
+  top: 24px;
+  left: 0;
+}
+
+.cala-flatfield__help p {
+  margin: 0;
+}
+
+.cala-flatfield__frame {
+  position: relative;
+}
+
+.cala-flatfield__frame .cala-flat__canvas {
+  display: block;
+}
+
+.cala-flatfield__frame[data-state='empty'] .cala-flat__canvas {
+  background: transparent;
+}
+
+.cala-flatfield__placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: repeating-linear-gradient(-45deg, var(--inset) 0 6px, var(--surface) 6px 12px);
+  border: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: var(--font-size-sm);
+}
+
+.cala-flatfield__status {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+}
+
+.cala-flatfield .cala-flat__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.cala-flatfield .cala-flat__text .cala-info {
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.cala-flatfield__note {
+  margin: 0;
+}
+
+/* Start, session and project screens: the theme toggle sits at the header's top right. */
+.cala-app-header {
+  position: relative;
+}
+
+.cala-app-header > .theme-toggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+/* The page scrollbar never shifts the setup layout when the page grows past the viewport. */
+html {
+  scrollbar-gutter: stable;
 }

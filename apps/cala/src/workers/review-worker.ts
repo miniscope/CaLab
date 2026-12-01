@@ -5,8 +5,10 @@
  * thread connects; candidates and status go to the main thread.
  */
 import { calaWasmHeapBytes, HistoryReview, initCalaWasm } from '../lib/cala-wasm.ts';
+import { paramsHandle } from '../lib/params-handle.ts';
 import { ReviewRunner } from '../lib/review-runner.ts';
 import type { CompressToReview, ReviewConnect, ReviewToMain } from './review-types.ts';
+import { errMsg } from '../lib/errors.ts';
 
 const workerScope = globalThis as unknown as {
   postMessage(msg: ReviewToMain, transfer?: Transferable[]): void;
@@ -22,7 +24,7 @@ workerScope.onmessage = (e) => {
   port?.close();
   port = e.data.port;
   const runner = new ReviewRunner({
-    create: (width, height) => new HistoryReview(width, height),
+    create: (width, height, params) => new HistoryReview(width, height, paramsHandle(params)),
     toMain: { postMessage: (m, t) => workerScope.postMessage(m, t) },
     heapBytes: calaWasmHeapBytes,
   });
@@ -34,7 +36,7 @@ workerScope.onmessage = (e) => {
         workerScope.postMessage({
           type: 'error',
           session: ev.data.session,
-          message: err instanceof Error ? err.message : String(err),
+          message: errMsg(err),
         });
       });
   };

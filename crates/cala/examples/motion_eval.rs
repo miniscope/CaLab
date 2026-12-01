@@ -27,6 +27,16 @@
 //! Set `MOTION_UPSAMPLE`, `MOTION_ANCHOR`, `MOTION_ALPHA` (temporal), `MOTION_GRID`
 //! (e.g. `5x5`), `MOTION_SAVE=<dir>` (write rigid shifts as .npy), `MOTION_STRATEGY`, `MOTION_VARW=1`, `MOTION_BILINEAR=1`, `MOTION_NOSHRINK=1`, `MOTION_TAU`, `MOTION_SIGMA2` to vary the
 //! configuration.
+//!
+//! By default the corrector sees the raw 8-bit frames. `MOTION_FRONT=1`
+//! feeds it the way qc_eval and the app do: through the preprocessor's front
+//! half (calibrated on the first frames at 20 fps) with the sensor FOV mask
+//! set. `MOTION_FRONT=ff` adds qc_eval's default online sensor flat field,
+//! learned from the corrector's rigid shifts and applied as it updates;
+//! `MOTION_FRONT=fov` sets only the FOV mask. In `minisim` mode
+//! `MOTION_SAVE=<dir>` writes both runs' rigid shifts and the non-rigid run's
+//! displacement and the true motion at the patch centres
+//! (`tools/cala-eval/motion_bias.py` scores them).
 
 #[path = "../tests/common/metrics.rs"]
 mod metrics;
@@ -41,6 +51,12 @@ use calab_cala::motion::{
     Frame, Frames, Interpolation, MotionConfig, MotionCorrector, MotionGeometry, MotionRecord,
     NonRigidConfig, TemplateStrategy, Warper,
 };
+use calab_cala::preprocess::flatfield::{
+    FlatField, OnlineFlatField, OnlineFlatFieldConfig, RefineOutcome, FIRST_MAP_S,
+    GAIN_HALF_LIFE_S, OFFSET_HALF_LIFE_S, REFINE_EVERY_S,
+};
+use calab_cala::preprocess::warmup::WarmupAccumulator;
+use calab_cala::preprocess::{Calibration, Dims, PreprocessConfig, Preprocessor};
 use metrics::{patch_rmse_aligned, shift_rmse_aligned, Truth};
 use npy::Npy;
 
@@ -214,7 +230,110 @@ fn run(src: &AviFrames, cfg: MotionConfig, max: usize, warm: usize) -> Res<Run> 
     let mut mc = MotionCorrector::new(h, w, cfg)?;
     let t0 = Instant::now();
     let warm_frames = src.first(warm.min(max))?;
-    mc.initialize(Frames::U8(&warm_frames))?;
+    // MOTION_FRONT=1: feed the corrector the way qc_eval and the app do,
+    // through the preprocessor's front half (calibrated on the first frames,
+    // 20 fps) with the sensor FOV mask set; the online flat field is off.
+    // MOTION_FRONT=fov: only the FOV mask. MOTION_FRONT=ff: the front half
+    // plus qc_eval's default online sensor flat field, learned from the
+    // corrector's rigid shifts and applied to the preprocessor as it updates.
+    let front_mode = std::env::var("MOTION_FRONT").ok();
+    let mut pre = None;
+    let mut online_ff = None;
+    if let Some(mode) = &front_mode {
+        let pcfg = PreprocessConfig::for_fps(20.0);
+        let dims = Dims::new(w, h)?;
+        let all = src.first(pcfg.warmup_frames.min(max))?;
+        let mut acc = WarmupAccumulator::new(dims);
+        for f in all.chunks_exact(h * w) {
+            acc.push(f)?;
+        }
+        let cal = Calibration::from_warmup(&acc, &pcfg)?;
+        mc.set_fov_mask(cal.fov().mask())?;
+        if mode == "ff" {
+            let fps = 20.0f32;
+            let fr = |s: f32| (s * fps).round();
+            let mut c = OnlineFlatFieldConfig::for_fps(fps);
+            c.estimator.half_life_frames = f64::from(fr(GAIN_HALF_LIFE_S));
+            c.estimator.offset_half_life_frames = f64::from(fr(OFFSET_HALF_LIFE_S));
+            c.first_frames = fr(FIRST_MAP_S).max(1.0) as u64;
+            c.refine_every_frames = fr(REFINE_EVERY_S).max(1.0) as u64;
+            online_ff = Some(OnlineFlatField::new(dims, cal.fov().mask(), c, None)?);
+        }
+        if mode != "fov" {
+            pre = Some(Preprocessor::new(cal, &pcfg)?);
+        }
+        // MOTION_FF_FIXED=<dir>: a stored map (`MOTION_FF_OUT`'s `final_*`)
+        // applied from the first frame (before the warm-up template is
+        // built), with no online learning.
+        if let (Ok(d), Some(p)) = (std::env::var("MOTION_FF_FIXED"), pre.as_mut()) {
+            let d = Path::new(&d);
+            let f32v = |n: &str| -> Res<Vec<f32>> {
+                Ok(Npy::read(d.join(n))?
+                    .into_f64()
+                    .iter()
+                    .map(|&v| v as f32)
+                    .collect())
+            };
+            let dims = Dims::new(w, h)?;
+            let offset = if d.join("final_offset.npy").exists() {
+                Some(f32v("final_offset.npy")?)
+            } else {
+                None
+            };
+            let ff = FlatField {
+                gain: f32v("final_gain.npy")?,
+                log_gain: f32v("final_log_gain.npy")?,
+                offset,
+                dark: std::fs::read_to_string(d.join("final_dark.txt"))?
+                    .trim()
+                    .parse()?,
+                ..FlatField::identity(dims)
+            };
+            ff.apply(p)?;
+            online_ff = None;
+        }
+    }
+    // Flat-field diagnostics (ff mode):
+    // MOTION_FF_SHIFTS=<npy>: feed the estimator these registering shifts
+    //   (e.g. the plain arm's `cala_rigid.npy`) instead of the corrector's.
+    // MOTION_FF_COLD=1: every solve from zero (30 iterations), not warm.
+    // MOTION_FF_OUT=<dir>: save every applied map and the last one.
+    let ff_shifts: Option<Vec<(f64, f64)>> = match std::env::var("MOTION_FF_SHIFTS") {
+        Ok(p) => Some(pairs(Npy::read(p)?.into_f64())),
+        Err(_) => None,
+    };
+    let ff_cold = std::env::var("MOTION_FF_COLD").is_ok_and(|v| v == "1");
+    let ff_out = std::env::var("MOTION_FF_OUT").ok().map(PathBuf::from);
+    let mut ff_k = 0usize;
+    let save_map = |dir: &Path, tag: &str, ff: &FlatField| -> Res<()> {
+        let f = |v: &[f32]| v.iter().map(|&x| f64::from(x)).collect::<Vec<f64>>();
+        save_image(&dir.join(format!("{tag}_gain.npy")), &f(&ff.gain), h, w)?;
+        save_image(
+            &dir.join(format!("{tag}_log_gain.npy")),
+            &f(&ff.log_gain),
+            h,
+            w,
+        )?;
+        if let Some(o) = &ff.offset {
+            save_image(&dir.join(format!("{tag}_offset.npy")), &f(o), h, w)?;
+        }
+        std::fs::write(dir.join(format!("{tag}_dark.txt")), format!("{}", ff.dark))?;
+        Ok(())
+    };
+    let mut fbuf = vec![0.0f32; h * w];
+    match pre.as_mut() {
+        Some(p) => {
+            let mut fr = vec![0.0f32; warm_frames.len()];
+            for (r, o) in warm_frames
+                .chunks_exact(h * w)
+                .zip(fr.chunks_exact_mut(h * w))
+            {
+                p.front(r, o)?;
+            }
+            mc.initialize(Frames::F32(&fr))?;
+        }
+        None => mc.initialize(Frames::U8(&warm_frames))?,
+    }
     let warmup_s = t0.elapsed().as_secs_f64();
     drop(warm_frames);
     let mut out = vec![0.0f32; h * w];
@@ -238,9 +357,48 @@ fn run(src: &AviFrames, cfg: MotionConfig, max: usize, warm: usize) -> Res<Run> 
         }),
         ..MotionConfig::default()
     };
-    src.for_each(max, |_, px| {
+    src.for_each(max, |fi, px| {
         let t = Instant::now();
-        let r = mc.process(Frame::U8(px), &mut out)?;
+        let r = match pre.as_mut() {
+            Some(p) => {
+                p.front(px, &mut fbuf)?;
+                mc.process(Frame::F32(&fbuf), &mut out)?
+            }
+            None => mc.process(Frame::U8(px), &mut out)?,
+        };
+        if let (Some(o), Some(p)) = (online_ff.as_mut(), pre.as_mut()) {
+            let sh = match &ff_shifts {
+                Some(v) => (v[fi].0 as f32, v[fi].1 as f32),
+                None => (r.dy, r.dx),
+            };
+            o.push(px, sh)?;
+            if o.due() {
+                if let RefineOutcome::Updated(u) = o.refine() {
+                    let cold;
+                    let ff = if ff_cold {
+                        let mut c = o.estimator().solve()?;
+                        if let Some(cur) = o.current() {
+                            c.offset = cur.offset.clone();
+                            c.dark = cur.dark;
+                        }
+                        cold = c;
+                        &cold
+                    } else {
+                        o.current().ok_or("no flat field")?
+                    };
+                    ff.apply(p)?;
+                    if let Some(d) = &ff_out {
+                        save_map(d, &format!("update{ff_k:02}"), ff)?;
+                        save_map(d, "final", ff)?;
+                        ff_k += 1;
+                        println!(
+                            "    ff update {ff_k} at frame {}: gain sd {:.4}, tissue sd {:.4}, change median {:.3}",
+                            u.frame, ff.gain_sd, ff.tissue_sd, u.change_median
+                        );
+                    }
+                }
+            }
+        }
         busy += t.elapsed().as_secs_f64();
         records.push(r);
         for (m, &v) in mean.iter_mut().zip(&out) {
@@ -381,6 +539,26 @@ fn minisim(dir: &Path, gt: &Path, max: usize) -> Res<()> {
     let n = max.min(truth.frames());
     let rg = run(&src, config(false), n, 200)?;
     summary("rigid", &rg);
+    // MOTION_RIGID_ONLY=1 (with MOTION_SAVE): write the rigid shifts and the
+    // true motion at the patch centres (geometry from a short non-rigid run)
+    // and stop.
+    if std::env::var("MOTION_RIGID_ONLY").is_ok_and(|v| v == "1") {
+        let dir =
+            std::env::var("MOTION_SAVE").map_err(|_| "MOTION_RIGID_ONLY needs MOTION_SAVE")?;
+        let dir = Path::new(&dir);
+        let g = run(&src, config(true), 201, 200)?.geometry;
+        let ptsf: Vec<(f64, f64)> = g
+            .node_ys
+            .iter()
+            .flat_map(|&y| g.node_xs.iter().map(move |&x| (y.round(), x.round())))
+            .collect();
+        save_shifts(&dir.join("cala_rigid.npy"), &rigid(&rg))?;
+        let tru: Vec<(f64, f64)> = (0..rg.records.len())
+            .flat_map(|f| truth.displacement(f, &ptsf))
+            .collect();
+        save_shifts(&dir.join("true_patch.npy"), &tru)?;
+        return Ok(());
+    }
     let nr = run(&src, config(true), n, 200)?;
     summary("non-rigid", &nr);
     let shifts = &truth.shifts[..rg.records.len()];
@@ -414,6 +592,21 @@ fn minisim(dir: &Path, gt: &Path, max: usize) -> Res<()> {
         .collect();
     let ptsf: Vec<(f64, f64)> = pts.iter().map(|&(y, x)| (y as f64, x as f64)).collect();
     let frames: Vec<usize> = (0..nr.records.len()).collect();
+    if let Ok(dir) = std::env::var("MOTION_SAVE") {
+        // Rigid shifts of both runs, and the non-rigid run's registering
+        // displacement at every patch centre with the true content motion
+        // there (frame-major, `(frames * points, 2)`).
+        let dir = Path::new(&dir);
+        save_shifts(&dir.join("cala_rigid.npy"), &rigid(&rg))?;
+        save_shifts(&dir.join("cala_nonrigid.npy"), &rigid(&nr))?;
+        let est: Vec<(f64, f64)> = at_points(&nr, &pts)?.into_iter().flatten().collect();
+        let tru: Vec<(f64, f64)> = frames
+            .iter()
+            .flat_map(|&f| truth.displacement(f, &ptsf))
+            .collect();
+        save_shifts(&dir.join("cala_patch_est.npy"), &est)?;
+        save_shifts(&dir.join("true_patch.npy"), &tru)?;
+    }
     let e_on = patch_rmse_aligned(&at_points(&nr, &pts)?, &truth, &frames, &ptsf);
     let e_off = patch_rmse_aligned(&at_points(&rg, &pts)?, &truth, &frames, &ptsf);
     println!(

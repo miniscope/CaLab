@@ -128,15 +128,45 @@ export type Rgb = [number, number, number];
  */
 export type OverlayMode = 'off' | 'contours' | 'footprints' | 'both';
 
+/**
+ * A fill that varies per pixel (Live activity). Every footprint is filled over its full
+ * support, a pixel at level `min(1, level(id) * rel)` with `rel` its value over the cell's
+ * peak; levels under 1/255 are not drawn. It replaces `OverlayStyle.fill` and the footprint
+ * fill of the `footprints` and `both` modes; outlines are drawn as the mode says.
+ */
+export interface PixelFill {
+  /** The cell's level at its footprint's peak, >= 0 (unclamped). */
+  level(id: number): number;
+  /** Colour of a pixel at level `t` in [0, 1]. */
+  color(t: number): Rgb;
+  /** Opacity 0..1 of a pixel at level `t` in [0, 1]. */
+  alpha(t: number): number;
+}
+
+/** Levels per `PixelFill` lookup table (colour and opacity are read from it, not per pixel). */
+const PIXEL_FILL_STEPS = 256;
+
 export interface OverlayStyle {
   /** Outline colour of a cell. */
   color(id: number): Rgb;
   /** Fill opacity 0..1 of a cell (0 = outline only), e.g. new cells. */
   fill(id: number): number;
+  /** A per-pixel fill instead of `fill` and the footprint fill (Live activity). */
+  pixelFill?: PixelFill;
   selected: number | null;
   /** Default `contours`. */
   mode?: OverlayMode;
+  /**
+   * A soft halo around each outline (the Neon scheme only; the theme never changes the overlay): pixels within
+   * `GLOW_RADIUS` of an outline, outside its cell, in the outline colour at a falling opacity.
+   * Overlay only, drawn under the outlines.
+   */
+  glow?: boolean;
 }
+
+/** Halo reach of `glow`, px, and its opacity at 1 and 2 px from the outline. */
+export const GLOW_RADIUS = 2;
+const GLOW_ALPHA = [0, 0.55, 0.26];
 
 const SELECTED: Rgb = [255, 255, 255];
 /** Opacity of a footprint fill at the cell's peak. */
@@ -159,7 +189,9 @@ export function renderOverlay(g: CellGeometry, style: OverlayStyle, out?: Uint8C
   const mode = style.mode ?? 'contours';
   const outlines = mode === 'contours' || mode === 'both';
   let sel: CellShape | null = null;
-  if (mode === 'footprints' || mode === 'both') {
+  const pf = style.pixelFill;
+  if (pf && mode !== 'off') drawPixelFill(g, pf, style.selected, rgba);
+  else if (mode === 'footprints' || mode === 'both') {
     // Full extent: where footprints overlap, the one brighter there (relative
     // to its own peak) shows.
     for (const shape of g.shapes) {
@@ -178,6 +210,7 @@ export function renderOverlay(g: CellGeometry, style: OverlayStyle, out?: Uint8C
       }
     }
   }
+  if (outlines && style.glow) drawGlow(g, style, rgba);
   for (const shape of g.shapes) {
     if (shape.id === style.selected) {
       sel = shape;
@@ -185,14 +218,113 @@ export function renderOverlay(g: CellGeometry, style: OverlayStyle, out?: Uint8C
     }
     if (!outlines) continue;
     const c = style.color(shape.id);
-    const f = style.fill(shape.id);
+    const f = pf ? 0 : style.fill(shape.id);
     if (f > 0) for (const p of shape.inside) put(p, c, f);
     for (const p of shape.contour) put(p, c, 0.95);
   }
-  // The selected cell on top.
+  // The selected cell on top: a 2 px white outline (its contour plus the ring just outside it),
+  // so the selection reads over any QC colour.
   if (sel) {
     for (const p of sel.inside) put(p, SELECTED, 0.3);
-    for (const p of sel.contour) put(p, SELECTED, 1);
+    const inside = new Set(sel.inside);
+    const { width, height } = g;
+    for (const p of sel.contour) {
+      put(p, SELECTED, 1);
+      const x = p % width;
+      const y = (p - x) / width;
+      if (x > 0 && !inside.has(p - 1)) put(p - 1, SELECTED, 1);
+      if (x < width - 1 && !inside.has(p + 1)) put(p + 1, SELECTED, 1);
+      if (y > 0 && !inside.has(p - width)) put(p - width, SELECTED, 1);
+      if (y < height - 1 && !inside.has(p + width)) put(p + width, SELECTED, 1);
+    }
   }
   return rgba;
+}
+
+/** `OverlayStyle.pixelFill` over every footprint's support; where two meet, the more opaque pixel shows. */
+function drawPixelFill(
+  g: CellGeometry,
+  pf: PixelFill,
+  selected: number | null,
+  rgba: Uint8ClampedArray,
+): void {
+  const top = PIXEL_FILL_STEPS - 1;
+  const lutRgb = new Uint8Array(PIXEL_FILL_STEPS * 3);
+  const lutA = new Uint8Array(PIXEL_FILL_STEPS);
+  for (let i = 0; i < PIXEL_FILL_STEPS; i++) {
+    const c = pf.color(i / top);
+    lutRgb.set(c, i * 3);
+    lutA[i] = Math.round(255 * Math.min(1, Math.max(0, pf.alpha(i / top))));
+  }
+  for (const shape of g.shapes) {
+    if (shape.id === selected) continue;
+    const lv = pf.level(shape.id);
+    if (!(lv * top >= 0.5)) continue;
+    const { support, rel } = shape;
+    for (let k = 0; k < support.length; k++) {
+      const i = Math.min(top, Math.round(lv * rel[k] * top));
+      const a = lutA[i];
+      const o = support[k] * 4;
+      if (i === 0 || a <= rgba[o + 3]) continue;
+      rgba[o] = lutRgb[i * 3];
+      rgba[o + 1] = lutRgb[i * 3 + 1];
+      rgba[o + 2] = lutRgb[i * 3 + 2];
+      rgba[o + 3] = a;
+    }
+  }
+}
+
+/** The halo of `OverlayStyle.glow`: keeps the strongest halo where two meet, never overwrites a fill. */
+function drawGlow(g: CellGeometry, style: OverlayStyle, rgba: Uint8ClampedArray): void {
+  const { width, height } = g;
+  for (const shape of g.shapes) {
+    if (shape.id === style.selected) continue;
+    const c = style.color(shape.id);
+    const inside = new Set(shape.inside);
+    for (const p of shape.contour) {
+      const x0 = p % width;
+      const y0 = (p - x0) / width;
+      for (let dy = -GLOW_RADIUS; dy <= GLOW_RADIUS; dy++) {
+        const y = y0 + dy;
+        if (y < 0 || y >= height) continue;
+        for (let dx = -GLOW_RADIUS; dx <= GLOW_RADIUS; dx++) {
+          const x = x0 + dx;
+          if (x < 0 || x >= width) continue;
+          const d = Math.max(Math.abs(dx), Math.abs(dy));
+          if (d === 0) continue;
+          const q = y * width + x;
+          if (inside.has(q)) continue;
+          const a = Math.round(255 * GLOW_ALPHA[d]);
+          const o = q * 4;
+          if (a > rgba[o + 3]) {
+            rgba[o] = c[0];
+            rgba[o + 1] = c[1];
+            rgba[o + 2] = c[2];
+            rgba[o + 3] = a;
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Draw the outline of a cell that left the library over the overlay: every other outline pixel
+ * (a dotted line, so it cannot be read as a cell that is there), at opacity `alpha` (0..1).
+ */
+export function drawDeparted(
+  rgba: Uint8ClampedArray,
+  contour: Uint32Array,
+  color: Rgb,
+  alpha: number,
+): void {
+  const a = Math.round(255 * Math.min(1, Math.max(0, alpha)));
+  for (let k = 0; k < contour.length; k += 2) {
+    const o = contour[k] * 4;
+    if (o + 3 >= rgba.length) continue;
+    rgba[o] = color[0];
+    rgba[o + 1] = color[1];
+    rgba[o + 2] = color[2];
+    rgba[o + 3] = a;
+  }
 }

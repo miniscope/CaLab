@@ -9,6 +9,8 @@
  * is dropped: a window with a missing frame could not be replayed.
  */
 
+import type { BusySnapshot } from '../lib/side-busy.ts';
+
 /** How a frame is cut into tiles (`Tiling` in crates/cala): side by side, or on two grids offset by half a tile. */
 export type CompressTiling = 'plain' | 'offset';
 /**
@@ -21,6 +23,8 @@ export type CompressSource = 'discover' | 'replay';
 export interface CompressInit {
   width: number;
   height: number;
+  /** The run's resolved params (`run-params.ts`): the trace solver of back-fill and Extract. */
+  params: string;
   /** Tile edge, px. */
   tile: number;
   /** Frames per window. */
@@ -35,7 +39,7 @@ export interface CompressInit {
   pool?: { discover: number; after: number; extract?: number };
   /** The cap on window files waiting for compression, bytes (absent: from the storage estimate; `?debug&cbacklog`). */
   backlogCap?: number;
-  /** Extract on factors on rebuilt frames with one engine, as before slice 6 (`?debug&fextract=0`). */
+  /** Extract on rebuilt frames with one engine instead of on the factors (`?debug&fextract=0`). */
   frameExtract?: boolean;
   /**
    * Compress on the GPU (a recording's default): windows of the GPU
@@ -136,6 +140,7 @@ export interface CompressedWindow {
   frames: number;
 }
 
+/** The compress worker's status: progress, rates, sizes and the compressed windows. */
 export interface CompressStatus {
   /** Windows compressed so far, and the frames they hold. */
   windows: number;
@@ -182,6 +187,11 @@ export interface CompressStatus {
   waits?: number;
   /** `?debug&gpucheck=N`: the GPU's factors against the CPU's (absent: no check, or none done yet). */
   check?: GpuCheck;
+  /**
+   * Compute time of the compress workers in use (the compress worker, then its helpers),
+   * cumulative since the run began (`SideBusyMeter`); absent from older builds.
+   */
+  busy?: BusySnapshot;
 }
 
 /** Compress worker -> main thread. */
@@ -245,8 +255,10 @@ export type MainToCompress =
       /** One port per compress helper (`compress-helper-worker.ts`). */
       helpers?: MessagePort[];
     }
-  /** Helper `helper` crashed: its tile is redone elsewhere. */
+  /** Helper `helper` crashed or was ended: its tile is redone elsewhere. */
   | { type: 'helper-lost'; helper: number }
+  /** A new helper `helper` runs on `port` (after `helper-lost`): it takes work again. */
+  | { type: 'helper-revive'; helper: number; port: MessagePort }
   /**
    * Solve the traces of every compressed window with the library `version`
    * (or a newer one), once that library has arrived and no window is waiting.
@@ -269,7 +281,15 @@ export type MainToCompress =
 export type CoordinatorToHelper =
   | { type: 'init'; quant: number }
   /** An Extract job: the library its windows are solved with (`TraceLibrary.toBytes()`). */
-  | { type: 'extract-begin'; job: number; library: Uint8Array; signed: boolean; px: number }
+  | {
+      type: 'extract-begin';
+      job: number;
+      library: Uint8Array;
+      signed: boolean;
+      px: number;
+      /** The run's resolved params (`run-params.ts`): the extractor's solver settings. */
+      params: string;
+    }
   /** Solve window `index` of the job from its factor file (transferred), cold. */
   | { type: 'extract-window'; job: number; index: number; bytes: Uint8Array }
   | { type: 'extract-end'; job: number }

@@ -1,40 +1,140 @@
-/* CaLab Design Tokens — shared custom properties for both apps */
+/* CaLab design tokens: the custom properties every app and shared component styles with.
+
+   Two layers:
+   - Role tokens (spacing steps, type sizes, radii, ground/surface/inset, ink tiers, lines,
+     status, stage hues) hold the values. New CSS uses these.
+   - The older names (--bg-*, --text-*, --border-*, --space-xs..xl, --radius-sm..lg) are
+     aliases of the role tokens, so existing app CSS and app overrides keep working. An app
+     that overrides an alias (Admin's dark blocks, an app's --accent) changes only the
+     consumers of that alias.
+
+   Apps set their own --accent (selection and focus only). Status colours are reserved for
+   status and always appear with an icon and a label. Stage hues mark the cala run stages;
+   a finished stage is its full hue plus a check mark, never the ok green.
+
+   Themes: `:root` holds the light set. Each further theme is one self-contained block that
+   redefines the colour role tokens and color-scheme, selected by `data-theme` on the root
+   element (`theme.ts`). No attribute means "system": light, or the dark set when the OS
+   prefers dark. Only colour role tokens change between themes; spacing, type and radii do
+   not. Apps that are not checked in dark pin `<html data-theme="light">`. */
 
 :root {
-  /* Typography — system fonts for scientific tool feel */
+  color-scheme: light;
+
+  /* Typography: system UI text face; monospace only for IDs, paths and debug output. */
   --font-body: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+  --font-mono:
+    ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, 'Cascadia Code', Consolas, monospace;
   --font-weight-normal: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
 
-  /* Background layers — white content, grey chrome */
-  --bg-primary: #ffffff;
-  --bg-secondary: #f0f0f0;
-  --bg-inset: #fafafa;
+  /* Type scale, px. */
+  --font-size-xs: 11px; /* chips, axis ticks */
+  --font-size-sm: 12px; /* labels, meta */
+  --font-size-md: 13px; /* body, table cells */
+  --font-size-title: 16px; /* panel titles, weight 600 */
+  --font-size-figure: 20px; /* KPI figures, weight 500 */
+  --font-size-hero: 28px; /* at most one figure per screen */
 
-  /* Text hierarchy */
-  --text-primary: #1a1a1a;
-  --text-secondary: #616161;
-  --text-tertiary: #9e9e9e;
+  /* Spacing steps, px. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
 
-  /* Accent — muted blue, used sparingly */
+  /* Radii: controls and chips, or panels. No other radius. */
+  --radius-control: 3px;
+  --radius-panel: 6px;
+
+  /* Grounds: the page, a raised surface on it, an inset well inside a surface. */
+  --ground: #f6f6f6;
+  --surface: #ffffff;
+  --inset: #f2f2f2;
+
+  /* Ink tiers; each is at least 4.5:1 on --surface, --ground and --inset. */
+  --ink-1: #1a1a1a;
+  --ink-2: #5c5c5c;
+  --ink-3: #6b6b6b;
+  /* Text on a saturated fill (primary button, Discover and Final settle segments); flips with
+     the theme because the fills do. */
+  --ink-on-fill: #ffffff;
+  /* Text on a bright fill (Extract orange, light series chips): dark in every theme. */
+  --ink-on-bright: #1a1a1a;
+
+  /* Lines: dividers and panel edges, then control borders. */
+  --line: #e6e6e6;
+  --line-control: #cfcfcf;
+
+  /* Status inks (text, icons, small marks) and their pale tints. */
+  --status-ok: #17703a;
+  --status-ok-tint: #dcf5e3;
+  --status-warning: #8a5a00;
+  --status-warning-tint: #fff3d6;
+  /* Warning as a filled mark (status dot, meter fill): the ink reads brown at dot size. Never text. */
+  --status-warning-mark: #e09800;
+  --status-critical: #c62828;
+  --status-critical-tint: #ffe9e7;
+
+  /* cala run stages: full hue (fill, done) and tint (waiting). Validated as one set with the
+     dataviz palette validator. Canvas code resolves them from the computed style
+     (`resolveCssColor` in theme.ts), so it follows the theme. */
+  --stage-discover: #1f75d7;
+  --stage-discover-tint: #dceafb;
+  --stage-settle: #b8407e;
+  --stage-settle-tint: #f5e1eb;
+  --stage-extract: #e0701f;
+  --stage-extract-tint: #fbe6d8;
+  /* Label ink over each stage's full hue (>= 4.5:1). */
+  --stage-discover-ink: var(--ink-on-fill);
+  --stage-settle-ink: var(--ink-on-fill);
+  --stage-extract-ink: var(--ink-on-bright);
+
+  /* Neutral marks (not text): a meter's empty track, a not-measured or neutral fill. */
+  --track: #ececec;
+  --mark-neutral: #8a8a8a;
+  /* Chrome floating over an image or plot (zoom bar, HUD): the surface, slightly see-through. */
+  --surface-float: rgba(255, 255, 255, 0.94);
+  /* Chart furniture: axis tick marks, and a dimmed span (a pause) over a plot. */
+  --chart-tick: rgba(0, 0, 0, 0.15);
+  --chart-dim: rgba(0, 0, 0, 0.05);
+
+  /* Accent: the app's selection and focus colour. Apps override all three. */
   --accent: #2171b5;
   --accent-hover: #185a92;
   --accent-muted: rgba(33, 113, 181, 0.08);
-  --accent-warm: #1a1a1a;
+  --focus-ring: var(--accent);
+  /* Primary action fill (near-black in every app). */
+  --accent-warm: var(--ink-1);
   --accent-warm-hover: #333333;
+  --accent-warm-active: #000000;
 
-  /* Status */
-  --warning: #e09800;
+  /* Status fills and borders used across the apps; status text uses the --status-* inks. */
+  --warning: var(--status-warning-mark);
   --warning-bg: rgba(224, 152, 0, 0.08);
   --error: #d32f2f;
   --error-bg: rgba(211, 47, 47, 0.06);
   --success: #2e7d32;
 
-  /* Semantic borders — thin, neutral */
-  --border-subtle: #e8e8e8;
-  --border-default: #d4d4d4;
+  /* Aliases of the role tokens. */
+  --bg-primary: var(--surface);
+  --bg-secondary: var(--ground);
+  --bg-inset: var(--inset);
+  --text-primary: var(--ink-1);
+  --text-secondary: var(--ink-2);
+  --text-tertiary: var(--ink-3);
+  --border-subtle: var(--line);
+  --border-default: var(--line-control);
+  --space-xs: var(--space-1);
+  --space-sm: var(--space-2);
+  --space-md: var(--space-4);
+  --space-lg: var(--space-6);
+  --space-xl: var(--space-8);
+  --radius-sm: var(--radius-control);
+  --radius-md: var(--radius-panel);
+  --radius-lg: var(--radius-panel);
 
   /* Panel tokens */
   --panel-bg: var(--bg-primary);
@@ -42,29 +142,196 @@
   --panel-bg-data: var(--bg-primary);
   --panel-bg-interactive: var(--bg-primary);
   --panel-border: var(--border-subtle);
-  --panel-radius: var(--radius-md);
+  --panel-radius: var(--radius-panel);
   --panel-padding: var(--space-lg);
   --panel-gap: var(--space-md);
 
-  /* Shadows — flat UI, minimal */
+  /* Shadows: only on what floats (menus, dialogs, popovers). */
   --shadow-panel: none;
   --shadow-elevated: 0 2px 8px rgba(0, 0, 0, 0.12);
   --shadow-inset: none;
 
-  /* Transitions */
+  /* Transitions: feedback only. */
   --transition-fast: 0.1s ease;
   --transition-normal: 0.2s ease;
   --transition-slow: 0.35s ease;
+}
 
-  /* Spacing */
-  --space-xs: 4px;
-  --space-sm: 8px;
-  --space-md: 16px;
-  --space-lg: 24px;
-  --space-xl: 32px;
+/* Dark theme: the OS preference when the page pins no theme, or data-theme="dark". The two
+   blocks are identical (a test keeps them so). Inks are at least 4.5:1 on --surface, --ground
+   and --inset; the dark stage hues pass the dataviz palette validator as a set on the dark
+   surface. Stage labels take the dark ink on every stage hue. Apps
+   keep their own --accent; an app that runs in dark sets its dark accent in its own blocks on
+   the same two selectors. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --ground: #111111;
+    --surface: #1a1a1a;
+    --inset: #222222;
+    --ink-1: #f0f0f0;
+    --ink-2: #b4b4b4;
+    --ink-3: #949494;
+    --ink-on-fill: #111111;
+    --line: #2e2e2e;
+    --line-control: #4a4a4a;
+    --status-ok: #3fc07a;
+    --status-ok-tint: #15301f;
+    --status-warning: #e0a030;
+    --status-warning-tint: #33270f;
+    --status-warning-mark: #e0a030;
+    --status-critical: #ef6b6b;
+    --status-critical-tint: #3a1a1a;
+    --stage-discover: #338ced;
+    --stage-discover-tint: #17304d;
+    --stage-settle: #d6609c;
+    --stage-settle-tint: #3d1f30;
+    --stage-extract: #e7782c;
+    --stage-extract-tint: #43281a;
+    --track: #333333;
+    --mark-neutral: #8a8a8a;
+    --surface-float: rgba(26, 26, 26, 0.94);
+    --chart-tick: rgba(255, 255, 255, 0.2);
+    --chart-dim: rgba(255, 255, 255, 0.06);
+    --accent-warm-hover: #d0d0d0;
+    --accent-warm-active: #bdbdbd;
+    --warning-bg: rgba(224, 160, 48, 0.12);
+    --error: #ef6b6b;
+    --error-bg: rgba(239, 107, 107, 0.1);
+    --success: #3fc07a;
+    --shadow-elevated: 0 2px 8px rgba(0, 0, 0, 0.5);
+  }
+}
 
-  /* Border radius — tight for scientific feel */
-  --radius-sm: 2px;
-  --radius-md: 4px;
-  --radius-lg: 6px;
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ground: #111111;
+  --surface: #1a1a1a;
+  --inset: #222222;
+  --ink-1: #f0f0f0;
+  --ink-2: #b4b4b4;
+  --ink-3: #949494;
+  --ink-on-fill: #111111;
+  --line: #2e2e2e;
+  --line-control: #4a4a4a;
+  --status-ok: #3fc07a;
+  --status-ok-tint: #15301f;
+  --status-warning: #e0a030;
+  --status-warning-tint: #33270f;
+  --status-warning-mark: #e0a030;
+  --status-critical: #ef6b6b;
+  --status-critical-tint: #3a1a1a;
+  --stage-discover: #338ced;
+  --stage-discover-tint: #17304d;
+  --stage-settle: #d6609c;
+  --stage-settle-tint: #3d1f30;
+  --stage-extract: #e7782c;
+  --stage-extract-tint: #43281a;
+  --track: #333333;
+  --mark-neutral: #8a8a8a;
+  --surface-float: rgba(26, 26, 26, 0.94);
+  --chart-tick: rgba(255, 255, 255, 0.2);
+  --chart-dim: rgba(255, 255, 255, 0.06);
+  --accent-warm-hover: #d0d0d0;
+  --accent-warm-active: #bdbdbd;
+  --warning-bg: rgba(224, 160, 48, 0.12);
+  --error: #ef6b6b;
+  --error-bg: rgba(239, 107, 107, 0.1);
+  --success: #3fc07a;
+  --shadow-elevated: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+/* Hidden themes, unlocked in cala by an Easter egg and offered by its toggle only then. Each is
+   one more self-contained block on the dark-theme recipe: colour role tokens and color-scheme
+   only, every token the dark set redefines.
+
+   Synthwave: a night drive. Indigo grounds, lavender inks, the stage hues as neon (cyan,
+   hot pink, sunset amber) and a pink glow under floating panels. Inks at least 4.5:1 on all
+   three grounds. */
+:root[data-theme='synthwave'] {
+  color-scheme: dark;
+  --ground: #120a22;
+  --surface: #1b1030;
+  --inset: #251640;
+  --ink-1: #f7edff;
+  --ink-2: #cdb6ec;
+  --ink-3: #ad94d4;
+  --ink-on-fill: #120a22;
+  --line: #36215a;
+  --line-control: #5d3d8c;
+  --status-ok: #3ee6a8;
+  --status-ok-tint: #0f2f28;
+  --status-warning: #ffc552;
+  --status-warning-tint: #362611;
+  --status-warning-mark: #ffc552;
+  --status-critical: #ff6a92;
+  --status-critical-tint: #3a1228;
+  --stage-discover: #3fd0ff;
+  --stage-discover-tint: #142a4c;
+  --stage-settle: #ff4fd8;
+  --stage-settle-tint: #3c1240;
+  --stage-extract: #ffa94d;
+  --stage-extract-tint: #3d2318;
+  --track: #2c1a48;
+  --mark-neutral: #8f7bb0;
+  --surface-float: rgba(27, 16, 48, 0.94);
+  --chart-tick: rgba(236, 200, 255, 0.22);
+  --chart-dim: rgba(236, 200, 255, 0.07);
+  --accent-warm-hover: #e6d6ff;
+  --accent-warm-active: #d2bbf7;
+  --warning-bg: rgba(255, 197, 82, 0.12);
+  --error: #ff6a92;
+  --error-bg: rgba(255, 106, 146, 0.12);
+  --success: #3ee6a8;
+  --shadow-elevated: 0 2px 14px rgba(255, 79, 216, 0.28);
+}
+
+/* Lab notebook: graph paper and pen. Paper grounds with a faint blue-grey cast (no cream),
+   iron-gall sepia inks, and blue-black fountain-pen ink for Discover; the hand-drawn touches
+   (ruled ground, pen-weight titles) are app CSS on the same selector. Inks at least 4.5:1 on
+   all three grounds. */
+:root[data-theme='notebook'] {
+  color-scheme: light;
+  --ground: #eceee8;
+  --surface: #f8f9f4;
+  --inset: #e4e7df;
+  --ink-1: #2b2118;
+  --ink-2: #5a4632;
+  --ink-3: #6a553f;
+  --ink-on-fill: #fbfbf7;
+  --line: #d3d8cc;
+  --line-control: #a9b0a0;
+  --status-ok: #2c6a35;
+  --status-ok-tint: #dcebd6;
+  --status-warning: #7a5000;
+  --status-warning-tint: #f4e8c8;
+  --status-warning-mark: #c98a00;
+  --status-critical: #a8312b;
+  --status-critical-tint: #f5dcd6;
+  --stage-discover: #24508f;
+  --stage-discover-tint: #d9e2ee;
+  --stage-settle: #8a3566;
+  --stage-settle-tint: #eedbe5;
+  --stage-extract: #d07a1e;
+  --stage-extract-tint: #f2e2cd;
+  --track: #dde1d6;
+  --mark-neutral: #8a8576;
+  --surface-float: rgba(248, 249, 244, 0.95);
+  --chart-tick: rgba(43, 33, 24, 0.16);
+  --chart-dim: rgba(43, 33, 24, 0.05);
+  --accent-warm-hover: #46382a;
+  --accent-warm-active: #1d160f;
+  --warning-bg: rgba(201, 138, 0, 0.1);
+  --error: #a8312b;
+  --error-bg: rgba(168, 49, 43, 0.07);
+  --success: #2c6a35;
+  --shadow-elevated: 1px 2px 0 rgba(43, 33, 24, 0.18);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --transition-fast: 0s;
+    --transition-normal: 0s;
+    --transition-slow: 0s;
+  }
 }

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::*;
 use crate::preprocess::flatten::{FlattenConfig, GlowFlattener};
 use crate::preprocess::fov::FovMask;
+use crate::test_rng::Lcg;
 use crate::trace::{Footprint, LibraryBuilder, SolverConfig, TraceEngine};
 
 const N: usize = 96;
@@ -20,20 +21,6 @@ fn flattener() -> GlowFlattener {
         ..FlattenConfig::default()
     };
     GlowFlattener::new(&FovMask::full(dims()), &cfg).unwrap()
-}
-
-struct Lcg(u64);
-impl Lcg {
-    fn next(&mut self) -> f32 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((self.0 >> 40) as f32) / (1u64 << 24) as f32
-    }
-    fn normal(&mut self) -> f32 {
-        (0..12).map(|_| self.next()).sum::<f32>() - 6.0
-    }
 }
 
 /// Gaussian soma (σ 2.5 px, peak 1) as an unfiltered footprint.
@@ -330,27 +317,39 @@ fn a_true_cell_is_never_deleted_over_a_long_run() {
     }
 }
 
+/// Under either merge rule a duplicate of an established cell is merged
+/// (under the split-half rule: its light and the cell's form one basin).
 #[test]
 fn a_duplicate_of_an_established_cell_is_merged() {
     let t = 1200;
     let mut rng = Lcg(41);
     let cells = vec![(blob(0, 47.0, 47.0), trace(&mut rng, t, 0.03, 6.0))];
     let m = movie(&cells, t, 43);
-    let (mut slow, mut eng) = start(v2_config(), &[blob(1, 47.0, 47.0)]);
-    let mut deleted = Vec::new();
-    drive(&m, 0..600, &mut slow, &mut eng, &mut deleted);
-    assert_eq!(
-        slow.cell_info(1).map(|c| c.status),
-        Some(CellStatus::Established)
-    );
-    // A second copy, 2 px off, appears later (as a late add would).
-    assert_eq!(slow.seed(&[blob(9, 49.0, 48.0)]).unwrap(), 1);
-    assert_eq!(slow.finalize().unwrap().len(), 2);
-    drive(&m, 600..t, &mut slow, &mut eng, &mut deleted);
-    let lib = slow.finalize().unwrap();
-    assert_eq!(lib.ids(), &[1], "stats {:?}", slow.stats());
-    assert!(slow.stats().merges >= 1);
-    assert!(deleted.is_empty(), "merged, not deleted: {deleted:?}");
+    for rule in [MergeRule::Legacy, MergeRule::SplitHalf] {
+        let cfg = SlowLoopConfig {
+            merge_rule: rule,
+            ..v2_config()
+        };
+        let (mut slow, mut eng) = start(cfg, &[blob(1, 47.0, 47.0)]);
+        let mut deleted = Vec::new();
+        drive(&m, 0..600, &mut slow, &mut eng, &mut deleted);
+        assert_eq!(
+            slow.cell_info(1).map(|c| c.status),
+            Some(CellStatus::Established),
+            "{rule:?}"
+        );
+        // A second copy, 2 px off, appears later (as a late add would).
+        assert_eq!(slow.seed(&[blob(9, 49.0, 48.0)]).unwrap(), 1);
+        assert_eq!(slow.finalize().unwrap().len(), 2);
+        drive(&m, 600..t, &mut slow, &mut eng, &mut deleted);
+        let lib = slow.finalize().unwrap();
+        assert_eq!(lib.ids(), &[1], "{rule:?}: stats {:?}", slow.stats());
+        assert!(slow.stats().merges >= 1, "{rule:?}");
+        assert!(
+            deleted.is_empty(),
+            "{rule:?}: merged, not deleted: {deleted:?}"
+        );
+    }
 }
 
 #[test]
@@ -952,16 +951,26 @@ fn visit_reuse_matches_the_plain_computation_without_warm_starts() {
 }
 
 /// Warm starts change the visits' numbers, so visit workers must be built
-/// with the slow loop's setting: it is part of the visit fingerprint.
+/// with the slow loop's setting: it is part of the fingerprint the configs
+/// built from params carry.
 #[test]
 fn warm_start_is_a_visit_option() {
-    let on = shard_config();
-    let off = SlowLoopConfig {
-        warm_start: false,
-        ..shard_config()
+    use crate::params::engine::Engine;
+    use crate::params::resolve::Context;
+    use crate::params::CalaParams;
+    let ctx = Context {
+        fps: Some(20.0),
+        frame: [64, 64],
     };
-    assert!(on.warm_start);
-    assert_ne!(on.visit_fingerprint(), off.visit_fingerprint());
+    let on = CalaParams::default();
+    let mut off = on.clone();
+    off.discover.warm_start = false;
+    let (on, off) = (
+        Engine::build(&on, ctx).unwrap().slow_loop,
+        Engine::build(&off, ctx).unwrap().slow_loop,
+    );
+    assert!(on.warm_start && !off.warm_start);
+    assert_ne!(on.fingerprint, off.fingerprint);
 }
 
 fn visit_reuse_matches_the_plain_computation(warm_start: bool) {
@@ -1104,6 +1113,8 @@ fn a_result_from_elsewhere_or_a_bad_buffer_is_an_error() {
     }
     let job = job.expect("a tile became due");
     let bytes = job.to_bytes();
+    // A decoded job encodes to the same bytes.
+    assert!(VisitJob::from_bytes(&bytes).unwrap().to_bytes() == bytes);
     for cut in [0, 3, bytes.len() / 2, bytes.len() - 1] {
         assert!(VisitJob::from_bytes(&bytes[..cut]).is_err());
     }
@@ -1188,8 +1199,9 @@ fn random_slots_share_one_uniform_sample() {
     job_tile.fill_randoms(&s.shared);
     let (mut a, mut b) = (Vec::new(), Vec::new());
     for j in 0..3 {
-        t.slot_values((false, j), &s.shared, &mut a);
-        job_tile.slot((false, j)).values(&mut b);
+        let ma = t.slot_values((false, j), &s.shared, &mut a);
+        let mb = job_tile.slot((false, j)).values(&mut b);
+        assert_eq!(ma, mb);
         assert_eq!(a.len(), t.rect.len());
         assert_eq!(a, b);
     }
@@ -1336,15 +1348,10 @@ fn joint_neighbour_fit_sees_mixtures_not_noise() {
 }
 
 #[test]
-fn config_defaults_have_no_trim_and_no_core_test() {
+fn config_defaults_are_valid_without_joint_neighbours() {
     let cfg = SlowLoopConfig::default();
-    assert_eq!(cfg.core_test, CoreTest::Off);
-    assert!(!cfg.core_test.collects() && !cfg.core_test.trims());
-    assert!(!cfg.basin_trim);
     assert!(!cfg.joint_neighbours);
     cfg.validate().unwrap();
-    assert!(CoreTest::Report.collects() && !CoreTest::Report.trims());
-    assert!(CoreTest::Trim.trims() && CoreTest::Delete.trims());
 }
 
 /// Mark a band of columns as missing (NaN) in every frame of `m`; the band
@@ -1402,12 +1409,11 @@ fn a_cell_under_a_sweeping_band_is_kept() {
 }
 
 /// A missing sample survives the reservoir (event slot, shared random slot,
-/// the wire encoding of a visit's tile) as NaN, is zeroed with its index
-/// handed to the solves by `take_missing`, and no real value collides with
-/// the marker.
+/// the wire encoding of a visit's tile), is read as `0.0` with its index
+/// handed to the solves, and no real value collides with the marker.
 #[test]
 fn missing_samples_round_trip_through_the_reservoir() {
-    use reservoir::{take_missing, SharedFrames, Tile, MISSING};
+    use reservoir::{SharedFrames, Tile, MISSING};
     let rect = Rect {
         y0: 0,
         x0: 0,
@@ -1425,12 +1431,11 @@ fn missing_samples_round_trip_through_the_reservoir() {
     tile.set_random(j, 10, false);
     for which in [(true, 0), (false, 0)] {
         let mut v = Vec::new();
-        tile.slot_values(which, &shared, &mut v);
-        assert!(v[2].is_nan() && v[7].is_nan(), "{v:?}");
+        let miss = tile.slot_values(which, &shared, &mut v);
         assert_eq!(v[11], -32767.0 / 16.0);
-        let miss = take_missing(&mut v);
         assert_eq!(miss, vec![2, 7]);
-        assert!(v.iter().all(|x| x.is_finite()) && v[2] == 0.0 && v[7] == 0.0);
+        assert!(v.iter().all(|x| x.is_finite()));
+        assert!(v[2].to_bits() == 0.0f32.to_bits() && v[7].to_bits() == 0.0f32.to_bits());
     }
     assert_ne!(tile.events[0].data[11], MISSING);
     // The wire carries the marker verbatim.
@@ -1440,6 +1445,46 @@ fn missing_samples_round_trip_through_the_reservoir() {
     let back = wire::Reader::new(&w.buf).i16s().unwrap();
     assert_eq!(back[2], MISSING);
     assert_eq!(back[7], MISSING);
+}
+
+/// A tile inside a larger shared store reads its patch row by row: the
+/// missing samples' indices are patch-local, and the event slot and the
+/// shared random slot read the same values.
+#[test]
+fn missing_samples_of_a_sub_patch_are_patch_local() {
+    use reservoir::{SharedFrames, Tile};
+    let full = Rect {
+        y0: 0,
+        x0: 0,
+        h: 4,
+        w: 5,
+    };
+    let rect = Rect {
+        y0: 1,
+        x0: 1,
+        h: 2,
+        w: 3,
+    };
+    let mut z: Vec<f32> = (0..20).map(|i| i as f32 * 0.25 - 2.0).collect();
+    z[5 + 2] = f32::NAN; // patch (0, 1)
+    z[2 * 5 + 3] = f32::NAN; // patch (1, 2)
+    z[0] = f32::NAN; // outside the patch
+    let mut tile = Tile::new(rect, rect);
+    tile.offer(&z, 5, 10, 1.0, false, 4, -0.01);
+    let mut shared = SharedFrames::new(full);
+    let j = shared.offer(&z, 5, 10, false, 4, 1).unwrap();
+    tile.set_random(j, 10, false);
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    let ma = tile.slot_values((true, 0), &shared, &mut a);
+    let mb = tile.slot_values((false, 0), &shared, &mut b);
+    assert_eq!(ma, vec![1, 5]);
+    assert_eq!(mb, ma);
+    assert!(local::bits_eq(&a, &b), "{a:?} {b:?}");
+    for (p, &v) in a.iter().enumerate() {
+        let g = (1 + p / 3) * 5 + 1 + p % 3;
+        let want = if z[g].is_nan() { 0.0 } else { z[g] };
+        assert_eq!(v.to_bits(), want.to_bits(), "pixel {p}");
+    }
 }
 
 #[test]
@@ -1475,7 +1520,65 @@ fn a_refine_only_scope_freezes_the_cell_set() {
     );
 }
 
-// ---- S2.1: the support rule ------------------------------------------------
+/// A visit that only refines loads and solves its fitting side when a
+/// reservoir refinement reads it: the same edits as solving it up front on
+/// every visit, for less work. Every due tile is visited on every frame
+/// (an unbounded budget), so the visits made do not depend on their work.
+#[test]
+fn refine_only_visits_solve_the_fitting_side_on_demand() {
+    let t = 1500;
+    let (m, seed) = busy_movie(t);
+    let n_px = N * N;
+    // Running statistics that never give an estimate: every refinement
+    // takes the reservoir path, the reader of the fitting side.
+    let cfg = SlowLoopConfig {
+        stats_min_snr: 1e9,
+        ..shard_config()
+    };
+    let (mut a, mut ea) = start(cfg.clone(), &seed);
+    let (mut b, mut eb) = start(cfg, &seed);
+    b.set_fit_on_demand(false);
+    let mut before = None;
+    for k in 0..t {
+        if k == t / 3 {
+            a.set_edit_scope(EditScope::Refine);
+            b.set_edit_scope(EditScope::Refine);
+            before = Some((a.stats(), b.stats()));
+        }
+        let f = &m[k * n_px..(k + 1) * n_px];
+        let (ta, tb) = (ea.process(f).unwrap(), eb.process(f).unwrap());
+        assert_eq!(ta.traces, tb.traces, "frame {k}");
+        let (la, lb) = (ea.library().clone(), eb.library().clone());
+        a.observe(f, &la, &ta).unwrap();
+        b.observe(f, &lb, &tb).unwrap();
+        let pa = a.step(u64::MAX >> 2).unwrap();
+        let pb = b.step(u64::MAX >> 2).unwrap();
+        assert_eq!(pa.is_some(), pb.is_some(), "frame {k}");
+        if let (Some(la), Some(lb)) = (pa, pb) {
+            // (Bytes 8..16: the version, from a process-wide counter.)
+            assert!(la.to_bytes()[16..] == lb.to_bytes()[16..], "frame {k}");
+            ea.set_library(la).unwrap();
+            eb.set_library(lb).unwrap();
+        }
+    }
+    assert_eq!(a.take_edit_log(), b.take_edit_log());
+    assert_eq!(a.cell_infos(), b.cell_infos());
+    let (sa, sb) = (a.stats(), b.stats());
+    let (a0, b0) = before.expect("scope set");
+    assert_eq!(a0, b0);
+    assert!(sa.refines > a0.refines, "{a0:?} -> {sa:?}");
+    // On demand: the fitting side was solved inside some refinements
+    // (charged to them), and skipped by the other visits.
+    assert!(
+        sa.work_refine - a0.work_refine > sb.work_refine - b0.work_refine,
+        "{sa:?} {sb:?}"
+    );
+    assert!(sa.work_load - a0.work_load < sb.work_load - b0.work_load);
+    assert!(a.work() < b.work());
+    assert!(a.finalize().unwrap().to_bytes()[16..] == b.finalize().unwrap().to_bytes()[16..]);
+}
+
+// ---- the support rule ------------------------------------------------
 
 /// A library cell's filtered column at global pixel `g`: the support
 /// values, `−low` of the pixel's block off it, 0 beyond the moat.
@@ -1642,7 +1745,7 @@ fn wire_round_trips_halves_and_skirt() {
     assert_eq!(back.skirt, cell.skirt);
     assert_eq!(back.low, cell.low);
     for missing in [false, true] {
-        let mut st = fpstats::FpStats::new((8.0, 8.0), 6.0, 17, 17, &[1u8; 289], false, 5);
+        let mut st = fpstats::FpStats::new((8.0, 8.0), 6.0, 17, 17, &[1u8; 289], 5);
         let m = st.pix.len();
         let mut rng = Lcg(5);
         for t in 0..1100usize {
@@ -1656,12 +1759,14 @@ fn wire_round_trips_halves_and_skirt() {
                     }
                 })
                 .collect();
-            st.push(&r, [c, c], c, 1.0);
+            st.push(&[], &r, [c, c], c, 1.0);
         }
+        let st = st.as_plain().unwrap();
         let mut w = wire::Writer::default();
         w.fpstats(&st);
         let back = wire::Reader::new(&w.buf).fpstats().unwrap();
-        assert_eq!(back.half_pm.is_some(), missing);
+        let back = back.as_plain().unwrap();
+        assert_eq!(back.sums().half_pm.is_some(), missing);
         assert_eq!(
             format!("{:?}", st.halves()),
             format!("{:?}", back.halves()),
@@ -1671,8 +1776,8 @@ fn wire_round_trips_halves_and_skirt() {
     }
 }
 
-/// A loop on a `side`² frame (full FOV, unit noise) under `rule`.
-fn basin_loop(side: usize, rule: SupportRule) -> SlowLoop {
+/// A loop on a `side`² frame (full FOV, unit noise).
+fn basin_loop(side: usize) -> SlowLoop {
     let d = Dims::new(side, side).unwrap();
     let cfg = FlattenConfig {
         cell_diameter_px: 10.0,
@@ -1684,10 +1789,7 @@ fn basin_loop(side: usize, rule: SupportRule) -> SlowLoop {
         vec![1; side * side],
         vec![1.0; side * side],
         flat,
-        SlowLoopConfig {
-            support_rule: rule,
-            ..config()
-        },
+        config(),
     )
     .unwrap()
 }
@@ -1805,7 +1907,7 @@ fn outside_lobe(side: usize, set: &[bool], lobe: &[bool]) -> usize {
 #[test]
 fn basin_support_holds_the_declared_error_rate() {
     let side = 64;
-    let mut slow = basin_loop(side, SupportRule::Basin);
+    let mut slow = basin_loop(side);
     let alpha = f64::from(slow.cfg.support_alpha);
     let truth = filtered(side, &gauss(side, 32.0, 32.0, 2.5, 1.0, 12.0));
     let lobe: Vec<bool> = truth.iter().map(|&v| v > 0.0).collect();
@@ -1843,8 +1945,7 @@ fn basin_support_holds_the_declared_error_rate() {
 /// A cell with a faint scatter halo (0.04 of its peak, decaying over
 /// 15 px): as frames accumulate (standard error ∝ 1 / sqrt(n)) the basin
 /// support grows toward its limit, the part of the positive lobe of `H a*`
-/// reached from the peak, and never leaves that fixed, finite set; the ring
-/// rule's support (`h + L a`, whose limit is `{a* > 0}`) leaves it.
+/// reached from the peak, and never leaves that fixed, finite set.
 #[test]
 fn support_converges_as_frames_accumulate() {
     let side = 128;
@@ -1860,55 +1961,38 @@ fn support_converges_as_frames_accumulate() {
         .collect();
     let truth = filtered(side, &a);
     let lobe: Vec<bool> = truth.iter().map(|&v| v > 0.0).collect();
-    let (mut sizes, mut outside) = (Vec::new(), Vec::new());
-    for rule in [SupportRule::Basin, SupportRule::Rings] {
-        let mut slow = basin_loop(side, rule);
-        let mut row = Vec::new();
-        for n in [2_000.0f32, 8_000.0, 32_000.0, 128_000.0] {
-            let se = 40.0 / n.sqrt();
-            let mut rng = Lcg(5);
-            let (h, halves) = measure(&truth, se, &mut rng);
-            let (pix, mask) = disk_mask(side, c, c, 48.0);
-            let hp: Vec<f32> = pix.iter().map(|&g| h[g as usize]).collect();
-            let ha: Vec<f32> = pix.iter().map(|&g| halves.0[g as usize]).collect();
-            let hb: Vec<f32> = pix.iter().map(|&g| halves.1[g as usize]).collect();
-            slow.support_tmp = Some((pix.clone(), ha, hb, halves.2, halves.3));
-            let cell = slow
-                .make_cell_global(1, &pix, &hp, None, Some(f64::from(se)))
-                .unwrap();
-            slow.support_tmp = None;
-            let mut s = vec![false; side * side];
-            for (&g, &v) in cell.pix.iter().zip(&cell.raw) {
-                s[g as usize] = v > 0.0;
-            }
-            let out = outside_lobe(side, &s, &lobe);
-            if rule == SupportRule::Basin {
-                assert_eq!(out, 0, "n {n}");
-            } else {
-                outside.push(out);
-            }
-            let _ = &mask;
-            row.push(s.iter().filter(|&&v| v).count());
+    let mut slow = basin_loop(side);
+    let mut basin = Vec::new();
+    for n in [2_000.0f32, 8_000.0, 32_000.0, 128_000.0] {
+        let se = 40.0 / n.sqrt();
+        let mut rng = Lcg(5);
+        let (h, halves) = measure(&truth, se, &mut rng);
+        let (pix, _) = disk_mask(side, c, c, 48.0);
+        let hp: Vec<f32> = pix.iter().map(|&g| h[g as usize]).collect();
+        let ha: Vec<f32> = pix.iter().map(|&g| halves.0[g as usize]).collect();
+        let hb: Vec<f32> = pix.iter().map(|&g| halves.1[g as usize]).collect();
+        slow.support_tmp = Some((pix.clone(), ha, hb, halves.2, halves.3));
+        let cell = slow
+            .make_cell_global(1, &pix, &hp, None, Some(f64::from(se)))
+            .unwrap();
+        slow.support_tmp = None;
+        let mut s = vec![false; side * side];
+        for (&g, &v) in cell.pix.iter().zip(&cell.raw) {
+            s[g as usize] = v > 0.0;
         }
-        sizes.push(row);
+        assert_eq!(outside_lobe(side, &s, &lobe), 0, "n {n}");
+        basin.push(s.iter().filter(|&&v| v).count());
     }
-    let (basin, rings) = (&sizes[0], &sizes[1]);
     let n_lobe = lobe.iter().filter(|&&v| v).count();
     assert!(
         basin.windows(2).all(|w| w[0] <= w[1]) && basin[3] <= n_lobe,
-        "basin sizes {basin:?}, lobe {n_lobe}, rings {rings:?}"
-    );
-    assert!(
-        outside[3] > n_lobe,
-        "rings leave the lobe by only {} px (lobe {n_lobe}, rings {rings:?})",
-        outside[3]
+        "basin sizes {basin:?}, lobe {n_lobe}"
     );
 }
 
-/// Under the skirt rule the moat carries the faint light outside the
-/// support: on a halo cell, the block-mean leftover `h − column` over the
-/// disk outside the support is significant under `Basin` and within noise
-/// under `BasinSkirt`.
+/// The skirt carries the faint light outside the support: on a halo cell,
+/// the block-mean leftover `h − column` over the disk outside the support
+/// is within noise, and significant for the same support without its skirt.
 #[test]
 fn skirt_blocks_carry_the_truncated_light() {
     let side = 96;
@@ -1919,26 +2003,44 @@ fn skirt_blocks_carry_the_truncated_light() {
         .map(|(&v, w)| v + w)
         .collect();
     let truth = filtered(side, &a);
+    let mut slow = basin_loop(side);
+    let b = slow.filter.moat().unwrap().0;
+    let se = 0.2f32;
+    let mut rng = Lcg(11);
+    // White noise: a block sum then averages it down (8 px blocks).
+    let (h, halves) = measure_with(&truth, se, &mut rng, false);
+    let (pix, _) = disk_mask(side, c, c, 30.0);
+    let pick = |v: &[f32]| -> Vec<f32> { pix.iter().map(|&g| v[g as usize]).collect() };
+    slow.support_tmp = Some((
+        pix.clone(),
+        pick(&halves.0),
+        pick(&halves.1),
+        halves.2,
+        halves.3,
+    ));
+    let skirted = slow
+        .make_cell_global(1, &pix, &pick(&h), None, Some(f64::from(se)))
+        .unwrap();
+    assert!(!skirted.skirt_blk.is_empty());
+    // The same support without a skirt.
+    let mut raw = vec![0.0f32; side * side];
+    for (&g, &v) in skirted.pix.iter().zip(&skirted.raw) {
+        raw[g as usize] = v;
+    }
+    let bare = Cell::from_canvas(
+        1,
+        full(side),
+        &raw,
+        slow.dims,
+        &slow.fov,
+        &slow.cfg.library,
+        Extent::Given,
+        &mut slow.filter,
+        &[],
+    )
+    .unwrap();
     let mut worst = Vec::new();
-    for rule in [SupportRule::Basin, SupportRule::BasinSkirt] {
-        let mut slow = basin_loop(side, rule);
-        let b = slow.filter.moat().unwrap().0;
-        let se = 0.2f32;
-        let mut rng = Lcg(11);
-        // White noise: a block sum then averages it down (8 px blocks).
-        let (h, halves) = measure_with(&truth, se, &mut rng, false);
-        let (pix, _) = disk_mask(side, c, c, 30.0);
-        let pick = |v: &[f32]| -> Vec<f32> { pix.iter().map(|&g| v[g as usize]).collect() };
-        slow.support_tmp = Some((
-            pix.clone(),
-            pick(&halves.0),
-            pick(&halves.1),
-            halves.2,
-            halves.3,
-        ));
-        let cell = slow
-            .make_cell_global(1, &pix, &pick(&h), None, Some(f64::from(se)))
-            .unwrap();
+    for cell in [&bare, &skirted] {
         // The column's scale: least squares on the support.
         let (mut hc, mut cc) = (0.0f64, 0.0f64);
         for (&g, &v) in cell.pix.iter().zip(&cell.raw) {
@@ -1972,7 +2074,7 @@ fn skirt_blocks_carry_the_truncated_light() {
         }
         worst.push(z_max);
     }
-    assert!(worst[0] > 3.0, "basin leftover max |z| {:.2}", worst[0]);
+    assert!(worst[0] > 3.0, "no-skirt leftover max |z| {:.2}", worst[0]);
     assert!(worst[1] < 2.0, "skirt leftover max |z| {:.2}", worst[1]);
 }
 
@@ -1988,7 +2090,7 @@ fn neighbour_light_is_not_skirt() {
         .map(|(&v, w)| v + w)
         .collect();
     let truth = filtered(side, &a);
-    let mut slow = basin_loop(side, SupportRule::BasinSkirt);
+    let mut slow = basin_loop(side);
     let b = slow.filter.moat().unwrap().0;
     let mut rng = Lcg(3);
     let (h, halves) = measure(&truth, 0.5, &mut rng);
@@ -2006,11 +2108,11 @@ fn neighbour_light_is_not_skirt() {
         halves.2,
         halves.3,
     ));
-    let seconds = slow.basin_diag.2;
+    let seconds = slow.basin_diag.1;
     let cell = slow
         .make_cell_global(1, &pix, &pick(&h), Some(&start), Some(0.5))
         .unwrap();
-    assert_eq!(slow.basin_diag.2, seconds + 1, "second peak counted");
+    assert_eq!(slow.basin_diag.1, seconds + 1, "second peak counted");
     let g2 = (48 * side + 58) as u32;
     assert!(
         cell.pix
@@ -2046,7 +2148,7 @@ fn elongated_single_cell_is_not_cut() {
     let side = 96;
     let a = gauss(side, 48.0, 48.0, 2.5, 2.0, 20.0);
     let truth = filtered(side, &a);
-    let mut slow = basin_loop(side, SupportRule::Basin);
+    let mut slow = basin_loop(side);
     let mut rng = Lcg(19);
     let (h, halves) = measure(&truth, 0.5, &mut rng);
     let (pix, _) = disk_mask(side, 48.0, 48.0, 24.0);
@@ -2081,7 +2183,7 @@ fn largest_support(slow: &SlowLoop) -> usize {
         .unwrap_or(0)
 }
 
-/// Under the skirt rule, refinement-only passes over the same movie keep
+/// Refinement-only passes over the same movie keep
 /// the supports bounded: the refinements the later passes keep accepting
 /// move the largest support up to a plateau (at most 15 % over pass 1,
 /// and within 5 % over passes 5 to 7: no runaway, no oscillation), and
@@ -2092,11 +2194,7 @@ fn largest_support(slow: &SlowLoop) -> usize {
 fn refine_only_passes_keep_supports_bounded() {
     let t = 1500;
     let (m, seed) = busy_movie(t);
-    let cfg = SlowLoopConfig {
-        support_rule: SupportRule::BasinSkirt,
-        ..shard_config()
-    };
-    let (mut slow, mut eng) = start(cfg, &seed);
+    let (mut slow, mut eng) = start(shard_config(), &seed);
     let mut deleted = Vec::new();
     drive(&m, 0..t, &mut slow, &mut eng, &mut deleted);
     let pass1 = largest_support(&slow);
@@ -2136,7 +2234,7 @@ fn refine_only_passes_keep_supports_bounded() {
 
 /// When the outer light goes, the support follows: a cell seeded with a
 /// footprint much wider than its light ends with a compact support (no
-/// memory of the old extent) under the basin rule.
+/// memory of the old extent).
 #[test]
 fn support_shrinks_when_light_goes() {
     let t = 3000;
@@ -2144,11 +2242,7 @@ fn support_shrinks_when_light_goes() {
     let cells = vec![(blob(0, 48.0, 48.0), trace(&mut rng, t, 0.03, 6.0))];
     let m = movie(&cells, t, 43);
     let wide = blob_w(1, 48.0, 48.0, 6.0);
-    let cfg = SlowLoopConfig {
-        support_rule: SupportRule::BasinSkirt,
-        ..v2_config()
-    };
-    let (mut slow, mut eng) = start(cfg, std::slice::from_ref(&wide));
+    let (mut slow, mut eng) = start(v2_config(), std::slice::from_ref(&wide));
     let before = largest_support(&slow);
     let mut deleted = Vec::new();
     drive(&m, 0..t, &mut slow, &mut eng, &mut deleted);
@@ -2160,59 +2254,13 @@ fn support_shrinks_when_light_goes() {
     );
 }
 
-/// Under the ring rule the basin settings change nothing: the same run
-/// with another `support_alpha` gives byte-identical libraries, written as
-/// CALALIB3 with no skirt, under either refine gate and either merge rule.
-/// (Identity with the code before S2.1 is `SupportRule::Rings` with
-/// `RefineGate::Legacy` and `MergeRule::Legacy`, checked end to end with
-/// `qc_eval`; see the results notes.)
-#[test]
-fn rule_off_is_byte_identical() {
-    let t = 1200;
-    let (m, seed) = busy_movie(t);
-    for gate in [RefineGate::Legacy, RefineGate::SplitHalf] {
-        for rule in [MergeRule::Legacy, MergeRule::SplitHalf] {
-            let run_with = |alpha: f32| {
-                let cfg = SlowLoopConfig {
-                    support_rule: SupportRule::Rings,
-                    support_alpha: alpha,
-                    refine_gate: gate,
-                    merge_rule: rule,
-                    ..shard_config()
-                };
-                let (mut slow, mut eng) = start(cfg, &seed);
-                let mut deleted = Vec::new();
-                drive(&m, 0..t, &mut slow, &mut eng, &mut deleted);
-                (slow.finalize().unwrap(), slow.stats())
-            };
-            let (a, sa) = run_with(0.05);
-            let (b, sb) = run_with(0.5);
-            assert!(sa.refines > 0, "{gate:?} {rule:?} {sa:?}");
-            assert_eq!(sa, sb, "{gate:?} {rule:?}");
-            assert_eq!(sa.support_no_se, 0, "{gate:?} {rule:?}");
-            assert_eq!(&a.to_bytes()[..8], b"CALALIB3");
-            assert!(
-                a.to_bytes()[16..] == b.to_bytes()[16..],
-                "{gate:?} {rule:?}"
-            );
-            assert!(
-                (0..a.len()).all(|s| a.skirt(s).0.is_empty()),
-                "{gate:?} {rule:?}"
-            );
-        }
-    }
-}
-
-/// Visits run as jobs under the skirt rule give the same libraries as
-/// `step` (the halves and the skirts cross the wire).
+/// Visits run as jobs give the same libraries as `step` (the halves and
+/// the skirts cross the wire).
 #[test]
 fn basin_skirt_visits_run_as_jobs_match_step_exactly() {
     let t = 1200;
     let (m, seed) = busy_movie(t);
-    let cfg = SlowLoopConfig {
-        support_rule: SupportRule::BasinSkirt,
-        ..shard_config()
-    };
+    let cfg = shard_config();
     let n_px = N * N;
     let (mut a, mut ea) = start(cfg.clone(), &seed);
     let (mut b, mut eb) = start(cfg.clone(), &seed);
@@ -2295,8 +2343,16 @@ fn js_observe_with_background_levels_matches_native() {
     let js = |cfg: &SlowLoopConfig| {
         let (s, e) = start(cfg.clone(), &seed);
         let lib = e.library().clone();
-        let eng = JsTraceEngine::new(&JsTraceLibrary::from_arc(lib.clone()), 0.0, 0).unwrap();
-        (super::js::JsSlowLoop::from_parts(s, lib), eng)
+        let params = crate::params::js::ResolvedParams::new(
+            crate::params::CalaParams::default(),
+            crate::params::resolve::Context {
+                fps: Some(20.0),
+                frame: [N as u32, N as u32],
+            },
+        )
+        .unwrap();
+        let eng = JsTraceEngine::new(&JsTraceLibrary::from_arc(lib.clone()), &params).unwrap();
+        (super::js::JsSlowLoop::from_parts(s, lib, None), eng)
     };
     let (mut b, mut eb) = js(&cfg);
     let (mut c, mut ec) = js(&cfg);
@@ -2310,7 +2366,7 @@ fn js_observe_with_background_levels_matches_native() {
         for (js, eng, levels) in [(&mut b, &mut eb, true), (&mut c, &mut ec, false)] {
             let tr = eng.process_frames(f, 1).unwrap();
             let bg = eng.last_background();
-            assert_eq!(bg.len(), eng.background_len() as usize);
+            assert_eq!(bg.len(), eng.inner.library().background_len());
             let version = eng.inner.library().version() as f64;
             assert!(js
                 .observe(f, version, &tr, levels.then_some(bg), None)
@@ -2432,7 +2488,7 @@ fn refine_js(
     use super::js::JsSlowLoop;
     let n_px = N * N;
     let (slow, mut eng) = start(shard_config(), seed);
-    let mut js = JsSlowLoop::from_parts(slow, eng.library().clone());
+    let mut js = JsSlowLoop::from_parts(slow, eng.library().clone(), None);
     let feed = |js: &mut JsSlowLoop, eng: &mut TraceEngine, out: &mut Vec<Vec<u8>>, keep: bool| {
         for k in 0..t {
             let f = &m[k * n_px..(k + 1) * n_px];
@@ -2459,7 +2515,7 @@ fn refine_js(
     let after_discover = structural(&js.inner().stats());
     let ids_discover: Vec<u64> = js.inner().cell_infos().iter().map(|c| c.id).collect();
     js.set_edit_scope("refine").unwrap();
-    assert_eq!(js.edit_scope(), "refine");
+    assert_eq!(js.inner().edit_scope().name(), "refine");
     for _ in 0..refines {
         feed(&mut js, &mut eng, &mut out, true);
         let lib = js.finalize().unwrap();
@@ -2652,28 +2708,6 @@ fn take_job_bytes_equal_the_plain_encoding() {
     assert!(shared > 0, "no job read random slots from the shared store");
 }
 
-/// Under the split-half merge rule a duplicate of an established cell is
-/// still merged (its light and the cell's form one basin).
-#[test]
-fn split_half_merge_rule_still_merges_a_duplicate() {
-    let t = 1200;
-    let mut rng = Lcg(41);
-    let cells = vec![(blob(0, 47.0, 47.0), trace(&mut rng, t, 0.03, 6.0))];
-    let m = movie(&cells, t, 43);
-    let cfg = SlowLoopConfig {
-        merge_rule: MergeRule::SplitHalf,
-        ..v2_config()
-    };
-    let (mut slow, mut eng) = start(cfg, &[blob(1, 47.0, 47.0)]);
-    let mut deleted = Vec::new();
-    drive(&m, 0..600, &mut slow, &mut eng, &mut deleted);
-    assert_eq!(slow.seed(&[blob(9, 49.0, 48.0)]).unwrap(), 1);
-    drive(&m, 600..t, &mut slow, &mut eng, &mut deleted);
-    let lib = slow.finalize().unwrap();
-    assert_eq!(lib.ids(), &[1], "stats {:?}", slow.stats());
-    assert!(slow.stats().merges >= 1);
-}
-
 /// The split-half merge statistic: two independent neighbours (supports
 /// overlapping, 7 px apart) have measured shapes that differ far beyond
 /// their split-half noise (`Î > 0`, the rule keeps them apart), while a
@@ -2839,58 +2873,55 @@ fn a_bitten_footprint_is_refilled_from_its_statistics() {
 /// travel in the job; the visit no longer falls back to the per-cell path).
 #[test]
 fn the_cluster_replay_runs_in_visit_jobs_and_matches_step() {
-    for carry in [false, true] {
-        let t = 4000;
-        let mut rng = Lcg(411);
-        let (a, b) = ((46.0, 44.0), (46.0, 47.5));
-        let cells = vec![
-            (blob_w(0, a.0, a.1, 2.5), trace(&mut rng, t, 0.03, 6.0)),
-            (blob_w(1, b.0, b.1, 2.5), trace(&mut rng, t, 0.03, 6.0)),
-        ];
-        let m = movie(&cells, t, 423);
-        let mut bitten = blob_w(2, b.0, b.1, 2.5);
-        for y in 0..bitten.height {
-            for x in 0..bitten.width {
-                let (dy, dx) = ((bitten.y0 + y) as f32 - a.0, (bitten.x0 + x) as f32 - a.1);
-                if dy * dy + dx * dx <= 2.5 * 2.5 {
-                    bitten.values[y * bitten.width + x] = 0.0;
-                }
+    let t = 4000;
+    let mut rng = Lcg(411);
+    let (a, b) = ((46.0, 44.0), (46.0, 47.5));
+    let cells = vec![
+        (blob_w(0, a.0, a.1, 2.5), trace(&mut rng, t, 0.03, 6.0)),
+        (blob_w(1, b.0, b.1, 2.5), trace(&mut rng, t, 0.03, 6.0)),
+    ];
+    let m = movie(&cells, t, 423);
+    let mut bitten = blob_w(2, b.0, b.1, 2.5);
+    for y in 0..bitten.height {
+        for x in 0..bitten.width {
+            let (dy, dx) = ((bitten.y0 + y) as f32 - a.0, (bitten.x0 + x) as f32 - a.1);
+            if dy * dy + dx * dx <= 2.5 * 2.5 {
+                bitten.values[y * bitten.width + x] = 0.0;
             }
         }
-        let cfg = SlowLoopConfig {
-            refine_z: 0.0,
-            joint_update: JointUpdate::Refine,
-            joint_carry: carry,
-            ..v2_config()
-        };
-        let seed = [blob_w(1, a.0, a.1, 2.5), bitten];
-        let (mut sa, mut ea) = start(cfg.clone(), &seed);
-        let (mut sb, mut eb) = start(cfg.clone(), &seed);
-        let mut runner = VisitRunner::new(new_loop(&cfg));
-        sa.set_edit_scope(EditScope::Refine);
-        sb.set_edit_scope(EditScope::Refine);
-        let n_px = N * N;
-        for k in 0..t {
-            let f = &m[k * n_px..(k + 1) * n_px];
-            let (ta, tb) = (ea.process(f).unwrap(), eb.process(f).unwrap());
-            let (la, lb) = (ea.library().clone(), eb.library().clone());
-            sa.observe(f, &la, &ta).unwrap();
-            sb.observe(f, &lb, &tb).unwrap();
-            let pa = sa.step(5_000_000).unwrap();
-            let pb = sb.step_via(5_000_000, &mut runner).unwrap();
-            assert_eq!(pa.is_some(), pb.is_some(), "frame {k}");
-            if let (Some(la), Some(lb)) = (pa, pb) {
-                assert!(la.to_bytes()[16..] == lb.to_bytes()[16..], "frame {k}");
-                ea.set_library(la).unwrap();
-                eb.set_library(lb).unwrap();
-            }
-        }
-        let (ra, rb) = (sa.replay_stats, sb.replay_stats);
-        assert!(ra.replays > 0 && ra.accepted > 0, "{ra:?}");
-        assert_eq!(ra.visit_fields(), rb.visit_fields(), "{ra:?} vs {rb:?}");
-        assert!(rb.job_stores > 0 && rb.job_store_bytes > 0, "{rb:?}");
-        assert!(sa.finalize().unwrap().to_bytes()[16..] == sb.finalize().unwrap().to_bytes()[16..]);
     }
+    let cfg = SlowLoopConfig {
+        refine_z: 0.0,
+        joint_update: JointUpdate::Refine,
+        ..v2_config()
+    };
+    let seed = [blob_w(1, a.0, a.1, 2.5), bitten];
+    let (mut sa, mut ea) = start(cfg.clone(), &seed);
+    let (mut sb, mut eb) = start(cfg.clone(), &seed);
+    let mut runner = VisitRunner::new(new_loop(&cfg));
+    sa.set_edit_scope(EditScope::Refine);
+    sb.set_edit_scope(EditScope::Refine);
+    let n_px = N * N;
+    for k in 0..t {
+        let f = &m[k * n_px..(k + 1) * n_px];
+        let (ta, tb) = (ea.process(f).unwrap(), eb.process(f).unwrap());
+        let (la, lb) = (ea.library().clone(), eb.library().clone());
+        sa.observe(f, &la, &ta).unwrap();
+        sb.observe(f, &lb, &tb).unwrap();
+        let pa = sa.step(5_000_000).unwrap();
+        let pb = sb.step_via(5_000_000, &mut runner).unwrap();
+        assert_eq!(pa.is_some(), pb.is_some(), "frame {k}");
+        if let (Some(la), Some(lb)) = (pa, pb) {
+            assert!(la.to_bytes()[16..] == lb.to_bytes()[16..], "frame {k}");
+            ea.set_library(la).unwrap();
+            eb.set_library(lb).unwrap();
+        }
+    }
+    let (ra, rb) = (sa.replay_stats, sb.replay_stats);
+    assert!(ra.replays > 0 && ra.accepted > 0, "{ra:?}");
+    assert_eq!(ra.visit_fields(), rb.visit_fields(), "{ra:?} vs {rb:?}");
+    assert!(rb.job_stores > 0 && rb.job_store_bytes > 0, "{rb:?}");
+    assert!(sa.finalize().unwrap().to_bytes()[16..] == sb.finalize().unwrap().to_bytes()[16..]);
 }
 
 /// A live stream with `?factors` runs Discover with `JointUpdate::Refine`:
@@ -2995,111 +3026,6 @@ fn frozen_reservoir_takes_no_frames_but_statistics_and_clock_run() {
     }
     assert_eq!(slow.frames(), t as u64);
     assert!(slow.reservoir_bytes() > 0);
-}
-
-/// Look-back frames offered to the reservoir (experimental switch) keep
-/// the held-out side they had as live frames: a held-out frame becomes a
-/// test slot only and leaves the footprint statistics untouched, a fitting
-/// frame becomes a fitting slot only, no tile stores a frame twice, and
-/// `Test` mode adds no fitting slot. Off (the default) stores nothing.
-#[test]
-fn lookback_reservoir_keeps_the_held_out_side_and_stores_no_frame_twice() {
-    let t = 90;
-    let mut rng = Lcg(5);
-    let cells = vec![(blob(0, 30.0, 30.0), trace(&mut rng, t, 0.05, 6.0))];
-    let m = movie(&cells, t, 7);
-    let seed: Vec<Footprint> = cells.iter().map(|(f, _)| f.clone()).collect();
-    let n_px = N * N;
-    // Live frames with the reservoir frozen (the clock runs, nothing is
-    // stored), then the same frames as look-back frames, twice.
-    let run = |mode: LookbackReservoir, skip_held: bool| {
-        let (mut slow, mut eng) = start(config(), &seed);
-        let lib = eng.library().clone();
-        slow.set_reservoir_frozen(true);
-        for k in 0..t {
-            let f = &m[k * n_px..(k + 1) * n_px];
-            let tr = eng.process(f).unwrap();
-            slow.observe(f, &lib, &tr).unwrap();
-        }
-        slow.set_reservoir_frozen(false);
-        slow.set_lookback_reservoir(mode, 1.0);
-        for _ in 0..2 {
-            for k in 0..t {
-                let held = slow.is_test(k as u64);
-                let f = &m[k * n_px..(k + 1) * n_px];
-                let tr = eng.process(f).unwrap();
-                if held && skip_held {
-                    continue;
-                }
-                let pushed = slow.observe_lookback(f, &lib, &tr, k as u64, None).unwrap();
-                assert_eq!(pushed, !held);
-            }
-        }
-        // A frame that was never live (index beyond the clock) is not stored.
-        let f = &m[..n_px];
-        let tr = eng.process(f).unwrap();
-        let before = slow.lookback_reservoir_counts();
-        slow.observe_lookback(f, &lib, &tr, t as u64 + 5, None)
-            .unwrap();
-        assert_eq!(slow.lookback_reservoir_counts(), before);
-        slow
-    };
-    let slots = |slow: &SlowLoop| -> Vec<Vec<(u64, bool)>> {
-        slow.tiles
-            .iter()
-            .map(|tile| {
-                tile.slots()
-                    .into_iter()
-                    .map(|w| (tile.slot(w).frame, tile.slot(w).test))
-                    .collect()
-            })
-            .collect()
-    };
-    let off = run(LookbackReservoir::Off, false);
-    assert_eq!(off.reservoir_bytes(), 0);
-    assert_eq!(off.lookback_reservoir_counts(), [0; 3]);
-
-    let all = run(LookbackReservoir::All, false);
-    let (mut n_test, mut n_fit) = (0, 0);
-    for tile in slots(&all) {
-        let mut seen = std::collections::HashSet::new();
-        for (frame, test) in tile {
-            assert!(frame < t as u64);
-            assert_eq!(test, all.is_test(frame), "frame {frame} changed side");
-            assert!(seen.insert(frame), "frame {frame} stored twice");
-            n_test += usize::from(test);
-            n_fit += usize::from(!test);
-        }
-    }
-    assert!(n_test > 0 && n_fit > 0, "{n_test} test, {n_fit} fit slots");
-    for tile in &all.tiles {
-        let mut ev: Vec<u64> = tile.events.iter().map(|s| s.frame).collect();
-        ev.sort_unstable();
-        assert!(ev.windows(2).all(|w| w[0] != w[1]));
-    }
-    // Held-out frames never reach the statistics: the same run without them
-    // (or with the switch off) has the same statistics.
-    let no_held = run(LookbackReservoir::All, true);
-    let id = all.fpstats.keys().next().copied().unwrap();
-    // (The library version is a process-wide counter: left out.)
-    let dbg = |s: &SlowLoop| {
-        let mut st = s.fpstats[&id].clone();
-        st.version = 0;
-        format!("{st:?}")
-    };
-    assert!(dbg(&all) == dbg(&no_held));
-    assert!(dbg(&all) == dbg(&off));
-
-    let test_only = run(LookbackReservoir::Test, false);
-    let mut n = 0;
-    for tile in slots(&test_only) {
-        for (frame, test) in tile {
-            assert!(test && test_only.is_test(frame));
-            n += 1;
-        }
-    }
-    assert!(n > 0);
-    assert!(dbg(&test_only) == dbg(&off));
 }
 
 // ---- look-back scheduler (`lookback.rs`) ----------------------------------
@@ -3303,8 +3229,7 @@ fn js_lookback_matches_the_native_driver() {
 
     // JS surface.
     let (slow, mut eng) = start(cfg, seed);
-    let mut js = JsSlowLoop::from_parts(slow, eng.library().clone());
-    js.enable_lookback(2.0, 3000).unwrap();
+    let mut js = JsSlowLoop::from_parts(slow, eng.library().clone(), Some(lookback_2_3000()));
     let mut lb_eng = eng.clone();
     let mut via_js = Vec::new();
     for k in 0..t {
@@ -3374,9 +3299,19 @@ fn js_lookback_matches_the_native_driver() {
     assert!(native == via_js, "libraries differ");
 }
 
+/// The app's look-back: two look-back frames per Discover frame, at most
+/// 3000 frames before a cell's birth.
+#[cfg(feature = "jsbindings")]
+fn lookback_2_3000() -> super::LookbackConfig {
+    super::LookbackConfig {
+        rate: 2.0,
+        max_frames: 3000,
+        ..super::LookbackConfig::default()
+    }
+}
+
 /// Hardening: a visit runner built with other slow-loop options refuses the
-/// job; with look-back on, `observe` needs the stream index and
-/// `enableLookback` must come before the first frame.
+/// job; with look-back on, `observe` needs the stream index.
 #[cfg(feature = "jsbindings")]
 #[test]
 fn lookback_misuse_is_refused() {
@@ -3384,9 +3319,25 @@ fn lookback_misuse_is_refused() {
     let t = 400;
     let (m, seed) = busy_movie(t);
     let n_px = N * N;
+    // The fingerprints of the default params and of params with the
+    // cluster replay and the merge guard off.
+    use crate::params::engine::Engine;
+    use crate::params::resolve::Context;
+    use crate::params::{CalaParams, ClusterUpdate};
+    let fp = |p: &CalaParams| {
+        let ctx = Context {
+            fps: Some(20.0),
+            frame: [N as u32, N as u32],
+        };
+        Engine::build(p, ctx).unwrap().slow_loop.fingerprint
+    };
+    let mut off = CalaParams::default();
+    off.discover.cluster.update = ClusterUpdate::Off;
+    off.discover.merge.guard_min_sep_d = None;
     let cfg = SlowLoopConfig {
         joint_update: JointUpdate::All,
         merge_guard_min_sep: 0.6,
+        fingerprint: fp(&CalaParams::default()),
         ..shard_config()
     };
     let (mut sl, mut eng) = start(cfg.clone(), &seed);
@@ -3395,7 +3346,10 @@ fn lookback_misuse_is_refused() {
         vec![1; n_px],
         vec![1.0; n_px],
         flattener(),
-        shard_config(),
+        SlowLoopConfig {
+            fingerprint: fp(&off),
+            ..shard_config()
+        },
     )
     .unwrap();
     let mut runner = VisitRunner::new(plain);
@@ -3415,19 +3369,19 @@ fn lookback_misuse_is_refused() {
     assert!(err.to_string().contains("other options"), "{err}");
 
     // (The JS error paths themselves need a wasm target; their guards:)
-    let (slow, _) = start(cfg, &seed);
-    let mut js = JsSlowLoop::from_parts(slow, eng.library().clone());
+    let (slow, _) = start(cfg.clone(), &seed);
+    let js = JsSlowLoop::from_parts(slow, eng.library().clone(), None);
     assert!(js.stream_ok(None));
-    js.enable_lookback(2.0, 3000).unwrap();
+    let (slow, _) = start(cfg, &seed);
+    let js = JsSlowLoop::from_parts(slow, eng.library().clone(), Some(lookback_2_3000()));
     assert!(!js.stream_ok(None));
     assert!(js.stream_ok(Some(0.0)));
 }
 
-/// The concurrent settle's frames: a re-read frame keeps the side it had
-/// live (a held-out frame becomes a test slot only and never reaches the
-/// footprint statistics), no tile stores a frame twice, the slots count
-/// towards settle visits only, and the loop's frame clock does not move.
-/// Before `enable_settle` the calls are refused.
+/// The concurrent settle's frames: a held-out frame never reaches the
+/// footprint statistics, nothing enters the reservoir, no tile comes due
+/// and the loop's frame clock does not move. Before `enable_settle` the
+/// call is refused.
 #[test]
 fn settle_frames_keep_their_side_and_leave_discover_clocks_alone() {
     let t = 90;
@@ -3436,14 +3390,13 @@ fn settle_frames_keep_their_side_and_leave_discover_clocks_alone() {
     let m = movie(&cells, t, 7);
     let seed: Vec<Footprint> = cells.iter().map(|(f, _)| f.clone()).collect();
     let n_px = N * N;
-    let run = |reservoir: bool, skip_held: bool| {
+    let run = |skip_held: bool| {
         let (mut slow, mut eng) = start(config(), &seed);
         let lib = eng.library().clone();
         let f = &m[..n_px];
         let tr = eng.process(f).unwrap();
-        assert!(slow.observe_settle(f, &lib, &tr, 0, false, true).is_err());
-        assert!(slow.step_settle(1).is_err());
-        slow.enable_settle(0);
+        assert!(slow.observe_settle(f, &lib, &tr, false).is_err());
+        slow.enable_settle();
         // Live frames with the reservoir frozen: the clock runs, nothing
         // is stored.
         slow.set_reservoir_frozen(true);
@@ -3463,8 +3416,7 @@ fn settle_frames_keep_their_side_and_leave_discover_clocks_alone() {
                 if held && skip_held {
                     continue;
                 }
-                slow.observe_settle(f, &lib, &tr, k as u64, held, reservoir)
-                    .unwrap();
+                slow.observe_settle(f, &lib, &tr, held).unwrap();
             }
         }
         assert_eq!(slow.frames(), frames);
@@ -3472,38 +3424,18 @@ fn settle_frames_keep_their_side_and_leave_discover_clocks_alone() {
         assert_eq!(after, fresh, "a settle frame made a tile due for Discover");
         slow
     };
-    let full = run(true, false);
+    let full = run(false);
     let st = full.settle_stats();
-    assert!(st.frames_fit > 0 && st.frames_test > 0 && st.slots > 0);
-    assert_eq!(
-        full.cs_fresh.iter().map(|&c| u64::from(c)).sum::<u64>(),
-        st.slots
-    );
-    let (mut n_test, mut n_fit) = (0, 0);
-    for tile in &full.tiles {
-        let mut seen = std::collections::HashSet::new();
-        for w in tile.slots() {
-            let (frame, test) = (tile.slot(w).frame, tile.slot(w).test);
-            assert_eq!(test, full.is_test(frame), "frame {frame} changed side");
-            assert!(seen.insert(frame), "frame {frame} stored twice");
-            n_test += usize::from(test);
-            n_fit += usize::from(!test);
-        }
-    }
-    assert!(n_test > 0 && n_fit > 0, "{n_test} test, {n_fit} fit slots");
-    // Held-out frames never reach the statistics, with or without the
-    // reservoir.
+    assert!(st.frames_fit > 0 && st.frames_test > 0);
+    assert_eq!(full.reservoir_bytes(), 0);
+    // Held-out frames never reach the statistics.
     let id = full.fpstats.keys().next().copied().unwrap();
     let dbg = |s: &SlowLoop| {
         let mut st = s.fpstats[&id].clone();
         st.version = 0;
         format!("{st:?}")
     };
-    let no_held = run(true, true);
-    let stats_only = run(false, false);
-    assert!(dbg(&full) == dbg(&no_held));
-    assert!(dbg(&full) == dbg(&stats_only));
-    assert_eq!(stats_only.reservoir_bytes(), 0);
+    assert!(dbg(&full) == dbg(&run(true)));
 }
 
 /// The app's concurrent settle (frames only; `SlowLoop.enableSettle`,
@@ -3523,14 +3455,11 @@ fn js_settle_frames_only_feeds_fitting_frames_to_the_statistics() {
     let seed: Vec<Footprint> = cells.iter().map(|(f, _)| f.clone()).collect();
     let n_px = N * N;
     let (slow, mut eng) = start(config(), &seed);
-    let mut js = JsSlowLoop::from_parts(slow, eng.library().clone());
+    let mut js = JsSlowLoop::from_parts(slow, eng.library().clone(), Some(lookback_2_3000()));
     let v = eng.library().version() as f64;
-    // Off: nothing to take, and (look-back off) it cannot be turned on.
+    // Off: nothing to take.
     assert!(js.settle_take(96.0, 16).is_empty());
-    assert!(!js.settle_enabled());
-    js.enable_lookback(2.0, 3000).unwrap();
     js.enable_settle(16).unwrap();
-    assert!(js.settle_enabled());
     // Live frames at stream indices 100.. (frames before the slow loop
     // started get the hashed decision).
     let off = 100usize;
@@ -3615,69 +3544,6 @@ fn js_settle_frames_only_feeds_fitting_frames_to_the_statistics() {
         .observe_settle(y, 9999.0, &[0.0], None, f as f64)
         .unwrap());
     assert_eq!(js.settle_stats()[3], 1.0);
-}
-
-/// A settle visit refines and nothing else: the cell set, the tiles'
-/// ordinary due counters and visit numbers are as before it, and with the
-/// quiet period a tile whose cell set just changed is passed over.
-#[test]
-fn settle_visits_only_refine() {
-    let t = 240;
-    let mut rng = Lcg(11);
-    let cells = vec![
-        (blob(0, 30.0, 30.0), trace(&mut rng, t, 0.05, 6.0)),
-        (blob(1, 34.0, 36.0), trace(&mut rng, t, 0.05, 6.0)),
-    ];
-    let m = movie(&cells, t, 3);
-    let seed: Vec<Footprint> = cells.iter().map(|(f, _)| f.clone()).collect();
-    let n_px = N * N;
-    let (mut slow, mut eng) = start(config(), &seed);
-    slow.enable_settle(0);
-    let lib = eng.library().clone();
-    for k in 0..t {
-        let f = &m[k * n_px..(k + 1) * n_px];
-        let tr = eng.process(f).unwrap();
-        slow.observe(f, &lib, &tr).unwrap();
-    }
-    let ids: Vec<u64> = slow.cells.iter().map(|c| c.id).collect();
-    let fresh: Vec<u32> = slow.tiles.iter().map(|t| t.fresh).collect();
-    let visits = slow.tile_visits.clone();
-    let s0 = slow.stats();
-    slow.step_settle(u64::MAX / 4).unwrap();
-    let s1 = slow.stats();
-    let st = slow.settle_stats();
-    assert!(st.visits > 0, "no settle visit ran");
-    assert_eq!(slow.cells.iter().map(|c| c.id).collect::<Vec<_>>(), ids);
-    assert_eq!(
-        (s1.adds, s1.merges, s1.splits, s1.deletes, s1.absorbs, s1.visits),
-        (s0.adds, s0.merges, s0.splits, s0.deletes, s0.absorbs, s0.visits)
-    );
-    assert_eq!(s1.refines - s0.refines, st.refines);
-    assert_eq!(slow.tile_visits, visits);
-    for (tile, f0) in slow.tiles.iter().zip(&fresh) {
-        assert!(
-            tile.fresh >= *f0,
-            "a settle visit cancelled an ordinary visit"
-        );
-    }
-    assert!(slow
-        .cs_fresh
-        .iter()
-        .all(|&c| c < slow.cfg.visit_after_slots));
-    assert_eq!(slow.scope, EditScope::All);
-
-    // The quiet period: every due tile whose cell set changed recently
-    // is passed over.
-    let due = slow.cfg.visit_after_slots;
-    slow.enable_settle(1000);
-    for ti in 0..slow.tiles.len() {
-        slow.cs_fresh[ti] = due;
-        slow.cs_struct[ti] = slow.frames;
-    }
-    let v = slow.settle_stats().visits;
-    slow.step_settle(u64::MAX / 4).unwrap();
-    assert_eq!(slow.settle_stats().visits, v);
-    assert!(slow.settle_stats().quiet_skips > 0);
 }
 
 /// The settle scheduler: the share sets the frames owed per live frame,
@@ -3772,95 +3638,6 @@ fn settle_sched_floor_keeps_chunks_in_the_current_session() {
     assert!(s.next_frame(seen).unwrap().0 >= 1000);
 }
 
-/// A settle visit run as a job on a visit worker (through the byte
-/// encoding both ways) does what the owner's own settle visit does: the
-/// same footprints, the same counters, and the tiles' ordinary visit
-/// state untouched. An ordinary job's bytes carry no settle flag.
-#[test]
-fn settle_jobs_equal_settle_visits() {
-    let t = 600;
-    let mut rng = Lcg(11);
-    let cells = vec![
-        (blob(0, 30.0, 30.0), trace(&mut rng, t, 0.05, 6.0)),
-        (blob(1, 34.0, 36.0), trace(&mut rng, t, 0.05, 6.0)),
-    ];
-    let m = movie(&cells, t, 3);
-    // Seeded too narrow, so the settle visits have something to refine.
-    let seed = vec![blob_w(0, 30.0, 30.0, 1.6), blob_w(1, 34.0, 36.0, 1.6)];
-    let n_px = N * N;
-    let make = || {
-        let (mut slow, mut eng) = start(config(), &seed);
-        slow.enable_settle(0);
-        let lib = eng.library().clone();
-        for k in 0..t {
-            let f = &m[k * n_px..(k + 1) * n_px];
-            let tr = eng.process(f).unwrap();
-            slow.observe(f, &lib, &tr).unwrap();
-        }
-        // No ordinary visit is due (they come first at hand-out).
-        for tile in &mut slow.tiles {
-            tile.fresh = 0;
-        }
-        slow
-    };
-    let (mut a, mut b) = (make(), make());
-    let mut runner = VisitRunner::new(
-        SlowLoop::new(
-            dims(),
-            vec![1; n_px],
-            vec![1.0; n_px],
-            flattener(),
-            config(),
-        )
-        .unwrap(),
-    );
-    a.step_settle(u64::MAX / 4).unwrap();
-    assert!(b.take_settle_job().is_none(), "a settle job without credit");
-    b.settle_credit(u64::MAX / 4, u64::MAX / 4);
-    let visits = b.tile_visits.clone();
-    let probes: Vec<usize> = b.tiles.iter().map(|t| t.probes.len()).collect();
-    let mut n = 0;
-    while let Some(job) = b.take_settle_job() {
-        assert_eq!(b.jobs_in_flight(), 1);
-        assert!(job.is_settle());
-        let job = VisitJob::from_bytes(&job.to_bytes()).unwrap();
-        assert!(job.is_settle());
-        let res = runner.run(job).unwrap();
-        let res = VisitResult::from_bytes(&res.to_bytes()).unwrap();
-        b.apply_job(res).unwrap();
-        n += 1;
-    }
-    assert!(n > 0, "no settle job was handed out");
-    let (sa, sb) = (a.settle_stats(), b.settle_stats());
-    assert_eq!((sa.visits, sa.refines), (sb.visits, sb.refines));
-    assert!(sb.refines > 0, "no settle job refined a footprint");
-    assert_eq!(sb.visits, n);
-    assert_eq!(a.stats().refines, b.stats().refines);
-    assert_eq!(a.stats().visits, b.stats().visits);
-    assert_eq!(b.tile_visits, visits);
-    assert_eq!(
-        b.tiles.iter().map(|t| t.probes.len()).collect::<Vec<_>>(),
-        probes
-    );
-    let (la, lb) = (a.finalize().unwrap(), b.finalize().unwrap());
-    assert!(la.to_bytes()[16..] == lb.to_bytes()[16..]);
-    // The quiet period holds a settle job back as it holds a settle visit.
-    let due = b.cfg.visit_after_slots;
-    b.enable_settle(1000);
-    for ti in 0..b.tiles.len() {
-        b.cs_fresh[ti] = due;
-        b.cs_struct[ti] = b.frames;
-    }
-    assert!(b.take_settle_job().is_none());
-    assert!(b.settle_stats().quiet_skips > 0);
-    // An ordinary job is not a settle job after the round trip.
-    b.enable_settle(0);
-    b.tiles[0].fresh = due;
-    let job = b.take_job().unwrap();
-    assert!(!job.is_settle());
-    assert!(!VisitJob::from_bytes(&job.to_bytes()).unwrap().is_settle());
-}
-
 /// The Discover visit cap (`visitrate.rs`): with a large work budget, a
 /// capped loop makes at most `rate` ordinary visits per observed frame (plus
 /// the bank), an uncapped one more; a rate of 0 or less is off and changes
@@ -3919,6 +3696,86 @@ fn visit_rate_caps_ordinary_visits_per_frame() {
     );
 }
 
+/// The Auto schedule (`visitrate.rs`) is fed where a visit's result lands:
+/// visits made in place (`step`) and run as jobs (`step_via`) give the same
+/// curve, the same visits and the same library; it counts every ordinary
+/// visit and the new cells they found, and a fixed schedule with the cap at
+/// its target behaves exactly as the bare cap.
+#[test]
+fn visit_schedule_same_in_place_and_as_jobs() {
+    let t = 1500;
+    let (m, seed) = busy_movie(t);
+    let cfg = shard_config();
+    let n_px = N * N;
+    let sched = VisitSchedule {
+        // Small enough that the busy movie's few tiles leave the warm-up and move the target.
+        slow_half_life: 8.0,
+        fast_half_life: 4.0,
+        cap_ratio: 1.0,
+        target: 0.5,
+        ..VisitSchedule::auto()
+    };
+    let run = |via: bool, s: Option<VisitSchedule>, rate: f64| {
+        let (mut a, mut ea) = start(cfg.clone(), &seed);
+        let mut runner = VisitRunner::new(new_loop(&cfg));
+        a.set_visit_rate(rate);
+        if let Some(s) = s {
+            a.set_visit_schedule(s);
+        }
+        let mut targets = Vec::new();
+        for k in 0..t {
+            let f = &m[k * n_px..(k + 1) * n_px];
+            let tr = ea.process(f).unwrap();
+            let lib = ea.library().clone();
+            a.observe(f, &lib, &tr).unwrap();
+            let p = if via {
+                a.step_via(1_000_000_000, &mut runner).unwrap()
+            } else {
+                a.step(1_000_000_000).unwrap()
+            };
+            if let Some(l) = p {
+                ea.set_library(l).unwrap();
+            }
+            targets.push(a.visit_rate_stats().target);
+        }
+        let lib = a.finalize().unwrap().to_bytes()[16..].to_vec();
+        (
+            a.visit_rate_stats(),
+            a.stats(),
+            a.churn_counts(),
+            targets,
+            lib,
+        )
+    };
+    let (va, sa, ca, ta, la) = run(false, Some(sched), 0.0);
+    let (vb, sb, _, tb, lb) = run(true, Some(sched), 0.0);
+    assert_eq!(va, vb);
+    assert_eq!(sa, sb);
+    assert_eq!(ta, tb);
+    assert!(la == lb);
+    assert!(va.auto);
+    assert_eq!(va.fed_visits, sa.visits);
+    assert_eq!(va.fed_new, ca.adds_new);
+    assert!(va.fed_new > 0);
+    assert!(
+        va.rung_changes > 0,
+        "the target never moved: {va:?} over {} visits",
+        sa.visits
+    );
+    // Fixed at the bare cap's rate: the same visits and library as the bare cap.
+    let fixed = VisitSchedule {
+        auto: false,
+        ..sched
+    };
+    let (vf, sf, _, tf, lf) = run(false, Some(fixed), 0.0);
+    let (vc, sc, _, _, lc) = run(false, None, 0.5);
+    assert_eq!(sf, sc);
+    assert!(lf == lc);
+    assert_eq!(vf.visits, vc.visits);
+    assert!(tf.iter().all(|&x| x == 0.5));
+    assert_eq!(vf.rung_changes, 0);
+}
+
 /// The cap holds visits handed out as jobs as well (`take_job_bytes`), and
 /// leaves Refine-scope visits alone.
 #[test]
@@ -3973,48 +3830,664 @@ fn visit_rate_caps_jobs_and_not_refine() {
     );
 }
 
-/// Feature `threads` (stage-0 kill test): the per-cell and per-cluster
-/// footprint statistics on a rayon pool give bit-identical libraries and
-/// counters for 1 and 4 threads (a Discover run with the joint update on,
-/// so both the per-cell and the cluster paths run).
-#[cfg(feature = "threads")]
+/// The mean-field statistics read back (`stats_of`) as the plain sums a loop
+/// that keeps every cell plain accumulates, to rounding: live frames on one
+/// library interleaved with look-back frames on another (alternating
+/// versions fold the own-signal sums; a cell of the live library misses
+/// the look-back frames' field pushes; a shifted footprint moves its disk), look-back pushes to a subset, missing samples on one cell's disk
+/// (it turns plain) and elsewhere, forgetting rescales and split-half block
+/// changes.
 #[test]
-fn threaded_statistics_are_bit_identical_for_any_thread_count() {
-    let t = 1500;
-    let mut rng = Lcg(97);
+fn mean_field_statistics_match_the_plain_sums() {
+    let t = 1100;
+    let mut rng = Lcg(11);
     let cells = vec![
-        (blob_w(0, 30.0, 30.0, 2.5), trace(&mut rng, t, 0.03, 6.0)),
-        (blob_w(1, 30.0, 33.5, 2.5), trace(&mut rng, t, 0.03, 6.0)),
-        (blob_w(2, 60.0, 64.0, 2.5), trace(&mut rng, t, 0.03, 6.0)),
-        (blob_w(3, 70.0, 40.0, 2.5), trace(&mut rng, t, 0.03, 6.0)),
+        (blob(0, 30.0, 30.0), trace(&mut rng, t, 0.05, 6.0)),
+        (blob(1, 70.0, 70.0), trace(&mut rng, t, 0.05, 6.0)),
+        (blob(2, 48.0, 20.0), trace(&mut rng, t, 0.05, 6.0)),
+        (blob(3, 75.0, 25.0), trace(&mut rng, t, 0.05, 6.0)),
     ];
-    let m = movie(&cells, t, 31);
-    let go = |threads: usize| {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap();
-        pool.install(|| {
-            let cfg = SlowLoopConfig {
-                joint_update: JointUpdate::All,
-                ..v2_config()
-            };
-            let (mut slow, mut eng) = start(cfg, &[]);
-            let mut deleted = Vec::new();
-            drive(&m, 0..t, &mut slow, &mut eng, &mut deleted);
-            let lib = slow.finalize().unwrap();
-            (lib.to_bytes(), slow.stats(), slow.replay_stats, slow.work())
-        })
+    let n_px = N * N;
+    let mut m = movie(&cells, t, 3);
+    for k in 0..t {
+        let f = &mut m[k * n_px..(k + 1) * n_px];
+        // A missing sample away from every disk on some frames, and a
+        // missing patch on cell 2 on a few.
+        if k % 5 == 0 {
+            f[2 * N + 93] = f32::NAN;
+        }
+        if (700..720).contains(&k) {
+            for y in 46..51 {
+                for x in 18..23 {
+                    f[y * N + x] = f32::NAN;
+                }
+            }
+        }
+    }
+    let ring = crate::trace::BackgroundModel::Ring {
+        inner_px: 12.0,
+        outer_px: 20.0,
     };
-    let one = go(1);
-    let four = go(4);
-    assert!(one.1.adds > 0, "nothing discovered: {:?}", one.1);
-    assert_eq!(one.1, four.1);
-    assert_eq!(one.2, four.2);
-    assert_eq!(one.3, four.3);
-    // Bytes 8..16 hold the process-global library version (differs per run).
-    assert!(
-        one.0[16..] == four.0[16..],
-        "libraries differ between 1 and 4 threads"
+    let build = |fps: Vec<Footprint>, v: u64| {
+        let mut b = LibraryBuilder::new(dims())
+            .background(ring.clone())
+            .version(v);
+        for fp in fps {
+            b = b.footprint(fp);
+        }
+        Arc::new(b.build(&mut flattener()).unwrap())
+    };
+    let live_a = build(
+        vec![
+            blob(0, 30.0, 30.0),
+            blob(1, 70.0, 70.0),
+            blob(3, 75.0, 25.0),
+        ],
+        1,
     );
+    let live_b = build(
+        vec![
+            blob_w(0, 30.0, 36.0, 3.0),
+            blob(1, 70.0, 70.0),
+            blob(2, 48.0, 20.0),
+        ],
+        3,
+    );
+    let back = build(
+        vec![
+            blob_w(0, 30.0, 36.0, 3.0),
+            blob(1, 70.0, 70.0),
+            blob(2, 48.0, 20.0),
+        ],
+        2,
+    );
+    let cfg = SlowLoopConfig {
+        stats_half_life_frames: 40.0,
+        ..config()
+    };
+    let new_loop = || {
+        SlowLoop::new(
+            dims(),
+            vec![1; n_px],
+            vec![1.0; n_px],
+            flattener(),
+            cfg.clone(),
+        )
+    };
+    let (mut sm, mut sp) = (new_loop().unwrap(), new_loop().unwrap());
+    sp.stats_plain = true;
+    let mut eng_a = TraceEngine::new(live_a.clone(), SolverConfig::default()).unwrap();
+    let mut eng_b = TraceEngine::new(live_b.clone(), SolverConfig::default()).unwrap();
+    let mut eng_back = TraceEngine::new(back.clone(), SolverConfig::default()).unwrap();
+    let frame = |k: usize| &m[k * n_px..(k + 1) * n_px];
+    let check = |sm: &SlowLoop, sp: &SlowLoop, at: usize| {
+        assert_eq!(
+            sm.fpstats.keys().collect::<std::collections::BTreeSet<_>>(),
+            sp.fpstats.keys().collect::<std::collections::BTreeSet<_>>()
+        );
+        for id in sp.fpstats.keys() {
+            let (got, want) = (sm.stats_of(*id).unwrap(), sp.stats_of(*id).unwrap());
+            assert_eq!(got.pix, want.pix, "cell {id} frame {at}");
+            assert_eq!(got.k, want.k);
+            let (gs, ws) = (got.sums(), want.sums());
+            assert_eq!(gs.pm.is_some(), ws.pm.is_some());
+            let close_tol = |a: &[f32], b: &[f32], what: &str, tol: f32| {
+                let top = b.iter().fold(0.0f32, |t, v| t.max(v.abs())).max(1e-6);
+                for (x, y) in a.iter().zip(b) {
+                    assert!(
+                        (x - y).abs() <= tol * top,
+                        "cell {id} frame {at} {what}: {x} vs {y} (top {top})"
+                    );
+                }
+            };
+            let close = |a: &[f32], b: &[f32], what: &str| close_tol(a, b, what, 1e-5);
+            close(&gs.rc, &ws.rc, "rc");
+            close(&gs.r, &ws.r, "r");
+            close(&gs.half_rc, &ws.half_rc, "half rc");
+            close(&gs.half_r, &ws.half_r, "half r");
+            if want.k < 100 {
+                // Too few frames: the estimates are ill-conditioned.
+                continue;
+            }
+            match (got.estimate(), want.estimate()) {
+                (Some(a), Some(b)) => close(&a, &b, "estimate"),
+                (a, b) => assert_eq!(a.is_some(), b.is_some()),
+            }
+            match (got.halves(), want.halves()) {
+                (Some(a), Some(b)) => {
+                    // Half B is total − A of f32 sums: the reference's own
+                    // rounding is amplified there.
+                    close_tol(&a.0, &b.0, "half A", 1e-4);
+                    close_tol(&a.1, &b.1, "half B", 1e-4);
+                    assert!((a.2 - b.2).abs() <= 1e-5 * b.2 && (a.3 - b.3).abs() <= 1e-5 * b.3);
+                }
+                (a, b) => assert_eq!(a.is_some(), b.is_some()),
+            }
+            let (ea, eb) = (got.std_err(), want.std_err());
+            assert!(ea == eb || (ea - eb).abs() <= 1e-5 * eb, "{ea} vs {eb}");
+        }
+    };
+    let mut plain_seen = false;
+    for k in 0..t {
+        let (eng, lib) = if k < 600 {
+            (&mut eng_a, &live_a)
+        } else {
+            (&mut eng_b, &live_b)
+        };
+        let tr = eng.process(frame(k)).unwrap();
+        sm.observe(frame(k), lib, &tr).unwrap();
+        sp.observe(frame(k), lib, &tr).unwrap();
+        if k >= 50 {
+            let j = k - 50;
+            let tr = eng_back.process(frame(j)).unwrap();
+            let only = [1u64];
+            let only = (k % 2 == 0).then_some(&only[..]);
+            sm.observe_lookback(frame(j), &back, &tr, j as u64, only)
+                .unwrap();
+            sp.observe_lookback(frame(j), &back, &tr, j as u64, only)
+                .unwrap();
+        }
+        plain_seen |= sm.fpstats.get(&2).is_some_and(|s| s.as_plain().is_some());
+        if k % 100 == 99 {
+            check(&sm, &sp, k);
+        }
+    }
+    check(&sm, &sp, t);
+    // The paths the test is meant to cover were taken.
+    assert!(plain_seen && sm.fpstats[&2].pix_moments().is_some());
+    assert!(sm.fpstats[&1].as_plain().is_none());
+    assert!(sm.stats_gen > 0 && sm.fpstats[&1].k > 600);
+}
+
+/// The cluster stores of a loop on the mean-field push hold what a loop on
+/// the plain push accumulates, to rounding: overlapping cells (two
+/// clusters), live frames on one library interleaved with look-back frames
+/// on another (a moved member: its columns change at every alternation;
+/// the other cluster's columns do not), look-back pushes to a subset,
+/// missing samples on a cluster's pixels (skipped frames), forgetting
+/// rescales, and a new live library with a moved member. (Moved stores are
+/// covered by `cluster::push_frame_tests::push_mean_matches_the_plain_push`.)
+#[test]
+fn mean_field_cluster_stores_match_the_plain_push() {
+    let t = 900;
+    let mut rng = Lcg(5);
+    let cells = vec![
+        (blob_w(0, 30.0, 30.0, 2.5), trace(&mut rng, t, 0.05, 6.0)),
+        (blob_w(1, 30.0, 34.0, 2.5), trace(&mut rng, t, 0.05, 6.0)),
+        (blob_w(2, 70.0, 66.0, 2.5), trace(&mut rng, t, 0.05, 6.0)),
+        (blob_w(3, 70.0, 70.0, 2.5), trace(&mut rng, t, 0.05, 6.0)),
+    ];
+    let n_px = N * N;
+    let mut m = movie(&cells, t, 4);
+    for k in 0..t {
+        if (300..310).contains(&k) {
+            m[k * n_px + 70 * N + 68] = f32::NAN;
+        }
+    }
+    let ring = crate::trace::BackgroundModel::Ring {
+        inner_px: 12.0,
+        outer_px: 20.0,
+    };
+    let build = |fps: Vec<Footprint>, v: u64| {
+        let mut b = LibraryBuilder::new(dims())
+            .background(ring.clone())
+            .version(v);
+        for fp in fps {
+            b = b.footprint(fp);
+        }
+        Arc::new(b.build(&mut flattener()).unwrap())
+    };
+    let live_a = build(
+        vec![
+            blob_w(0, 30.0, 30.0, 2.5),
+            blob_w(1, 30.0, 34.0, 2.5),
+            blob_w(2, 70.0, 66.0, 2.5),
+            blob_w(3, 70.0, 70.0, 2.5),
+        ],
+        1,
+    );
+    let back = build(
+        vec![
+            blob_w(0, 31.0, 30.0, 2.5),
+            blob_w(1, 30.0, 34.0, 2.5),
+            blob_w(2, 70.0, 66.0, 2.5),
+            blob_w(3, 70.0, 70.0, 2.5),
+        ],
+        2,
+    );
+    let live_b = build(
+        vec![
+            blob_w(0, 31.0, 30.0, 2.5),
+            blob_w(1, 30.0, 34.0, 2.5),
+            blob_w(2, 70.0, 66.0, 2.5),
+            blob_w(3, 70.0, 73.0, 2.5),
+        ],
+        3,
+    );
+    let cfg = SlowLoopConfig {
+        stats_half_life_frames: 40.0,
+        joint_update: JointUpdate::All,
+        ..config()
+    };
+    let new_loop = || {
+        SlowLoop::new(
+            dims(),
+            vec![1; n_px],
+            vec![1.0; n_px],
+            flattener(),
+            cfg.clone(),
+        )
+    };
+    let (mut sm, mut sp) = (new_loop().unwrap(), new_loop().unwrap());
+    sp.stats_plain = true;
+    let mut eng_a = TraceEngine::new(live_a.clone(), SolverConfig::default()).unwrap();
+    let mut eng_b = TraceEngine::new(live_b.clone(), SolverConfig::default()).unwrap();
+    let mut eng_back = TraceEngine::new(back.clone(), SolverConfig::default()).unwrap();
+    let frame = |k: usize| &m[k * n_px..(k + 1) * n_px];
+    let rel = |x: &[f32], y: &[f32]| -> f32 {
+        let top = y.iter().fold(0.0f32, |a, v| a.max(v.abs())).max(1e-6);
+        x.iter()
+            .zip(y)
+            .fold(0.0f32, |a, (p, q)| a.max((p - q).abs()))
+            / top
+    };
+    let check = |sm: &SlowLoop, sp: &SlowLoop, at: usize| {
+        assert_eq!(sm.clusters.len(), sp.clusters.len(), "frame {at}");
+        for (a, b) in sm.clusters.iter().zip(&sp.clusters) {
+            assert_eq!(a.ids, b.ids);
+            assert_eq!((a.k, &a.pix), (b.k, &b.pix), "frame {at}");
+            let ((cya, sra, va), (cyb, srb, vb)) = (a.sums(), b.sums());
+            assert!(rel(&cya, &cyb) < 1e-5, "cy {:?} frame {at}", a.ids);
+            assert!(rel(&sra, &srb) < 1e-5, "sr {:?} frame {at}", a.ids);
+            assert!(rel(va, vb) < 1e-5, "v {:?} frame {at}", a.ids);
+        }
+        assert_eq!(
+            sm.replay_stats.skipped_frames,
+            sp.replay_stats.skipped_frames
+        );
+    };
+    for k in 0..t {
+        let (eng, lib) = if k < 500 {
+            (&mut eng_a, &live_a)
+        } else {
+            (&mut eng_b, &live_b)
+        };
+        let tr = eng.process(frame(k)).unwrap();
+        sm.observe(frame(k), lib, &tr).unwrap();
+        sp.observe(frame(k), lib, &tr).unwrap();
+        if k >= 50 {
+            let j = k - 50;
+            let tr = eng_back.process(frame(j)).unwrap();
+            let only = [2u64];
+            let only = (k % 3 == 0).then_some(&only[..]);
+            sm.observe_lookback(frame(j), &back, &tr, j as u64, only)
+                .unwrap();
+            sp.observe_lookback(frame(j), &back, &tr, j as u64, only)
+                .unwrap();
+        }
+        if k % 100 == 99 {
+            check(&sm, &sp, k);
+        }
+    }
+    check(&sm, &sp, t);
+    // The paths the test is meant to cover were taken.
+    eprintln!(
+        "clusters {} skipped {} moves {} k {:?}",
+        sm.clusters.len(),
+        sm.replay_stats.skipped_frames,
+        sm.replay_stats.moves,
+        sm.clusters.iter().map(|c| c.k).collect::<Vec<_>>()
+    );
+    assert!(!sm.clusters.is_empty());
+    assert!(sm.replay_stats.skipped_frames > 0);
+    assert!(sm.clusters.iter().all(|c| c.k > 600));
+}
+
+/// The ledger's run-wise eight-lane sum is the serial sum to rounding, and
+/// NaN when a sample on the pixels is missing (the ledger then takes the
+/// masked sum, which skips it).
+#[test]
+fn runs_dot_matches_the_serial_sum() {
+    use super::evidence::{masked_dot, runs_dot};
+    use super::fpstats::pixel_runs;
+    let mut rng = Lcg(3);
+    let d: Vec<f32> = (0..4000).map(|_| rng.normal()).collect();
+    for len in [0usize, 1, 7, 9, 33, 700] {
+        let pix: Vec<u32> = (0..len as u32).map(|i| 5 + i + (i / 13) * 40).collect();
+        let w: Vec<f32> = (0..len).map(|_| rng.next()).collect();
+        let runs = pixel_runs(&pix);
+        let got = runs_dot(&d, &runs, &w);
+        let (want, n_miss, w_miss) = masked_dot(&d, &pix, &w, &w);
+        assert_eq!((n_miss, w_miss), (0.0, 0.0));
+        let scale: f32 = pix
+            .iter()
+            .zip(&w)
+            .map(|(&p, &k)| (k * d[p as usize]).abs())
+            .sum();
+        assert!(
+            (got - want).abs() <= 1e-5 * scale.max(1.0),
+            "{len}: {got} vs {want}"
+        );
+        if len > 0 {
+            let mut dm = d.clone();
+            dm[pix[len / 2] as usize] = f32::NAN;
+            assert!(runs_dot(&dm, &runs, &w).is_nan());
+            let (g, n_miss, _) = masked_dot(&dm, &pix, &w, &w);
+            assert!(g.is_finite() && n_miss == w[len / 2]);
+        }
+    }
+}
+
+/// The cluster reach and zone guard follow d while the refinement disk stays
+/// a fixed number of px; the guard strictly exceeds both at every d.
+#[test]
+fn zone_margins_follow_the_diameter() {
+    use super::scales::{cluster_reach_px, zone_guard_px, REFINE_DISK_GROWTH_PX};
+    for (d, reach, guard) in [(2.0f32, 1, 4), (5.0, 1, 4), (10.0, 2, 4), (16.0, 4, 8)] {
+        assert_eq!(cluster_reach_px(d), reach, "reach at d = {d}");
+        assert_eq!(zone_guard_px(d), guard, "guard at d = {d}");
+    }
+    for i in 0..=980 {
+        let d = 2.0 + 0.1 * i as f32;
+        assert!(zone_guard_px(d) as f32 > REFINE_DISK_GROWTH_PX, "d = {d}");
+        assert!(zone_guard_px(d) > cluster_reach_px(d), "d = {d}");
+    }
+}
+
+/// `observe_window` (a factor window at once, from the factors) holds what
+/// `observe_lookback_flagged` of every rebuilt frame of the window holds,
+/// to rounding, given the same traces: footprint statistics (mean-field
+/// and plain), the shared field, the forgetting clock and the cluster
+/// stores, through their replays. Four windows: held-out frames, a
+/// renormalisation of the forgetting weights, a new library with a moved
+/// cell (a disk move and new columns), a ring background, offset tiles and a
+/// pixel without a sample in one window (a disk that turns plain, a cluster
+/// store that skips the window).
+#[test]
+fn observe_window_matches_the_frame_path() {
+    use crate::compress::blend::Tiling;
+    use crate::compress::moments::WindowTraces;
+    use crate::compress::{CompressConfig, WindowCompressor};
+    let (t_win, wins) = (150usize, 4usize);
+    let t = t_win * wins;
+    let mut rng = Lcg(11);
+    let cells = vec![
+        (blob_w(0, 30.0, 30.0, 2.5), trace(&mut rng, t, 0.05, 6.0)),
+        (blob_w(1, 30.0, 34.0, 2.5), trace(&mut rng, t, 0.05, 6.0)),
+        (blob_w(2, 70.0, 66.0, 2.5), trace(&mut rng, t, 0.05, 6.0)),
+        (blob_w(3, 70.0, 70.0, 2.5), trace(&mut rng, t, 0.05, 6.0)),
+        (blob_w(4, 50.0, 80.0, 3.0), trace(&mut rng, t, 0.05, 6.0)),
+    ];
+    let n_px = N * N;
+    let mut m = movie(&cells, t, 7);
+    // A pixel on cluster {2, 3} without a sample through window 1.
+    let gap = 70 * N + 68;
+    for k in t_win..2 * t_win {
+        m[k * n_px + gap] = f32::NAN;
+    }
+    let mut wc = WindowCompressor::new(
+        dims(),
+        CompressConfig {
+            window: t_win,
+            tiling: Tiling::Offset,
+            ..CompressConfig::default()
+        },
+    );
+    let mut wfs = Vec::new();
+    for k in 0..t {
+        if let Some(wf) = wc.push(&m[k * n_px..(k + 1) * n_px]) {
+            wfs.push(wf);
+        }
+    }
+    assert_eq!(wfs.len(), wins);
+    assert!(wfs[1].never_valid()[gap] && !wfs[0].never_valid()[gap]);
+    let ring = crate::trace::BackgroundModel::Ring {
+        inner_px: 12.0,
+        outer_px: 20.0,
+    };
+    let build = |fps: Vec<Footprint>, v: u64| {
+        let mut b = LibraryBuilder::new(dims())
+            .background(ring.clone())
+            .version(v);
+        for fp in fps {
+            b = b.footprint(fp);
+        }
+        Arc::new(b.build(&mut flattener()).unwrap())
+    };
+    let fps = |dx: f32| {
+        vec![
+            blob_w(0, 30.0, 30.0 + dx, 2.5),
+            blob_w(1, 30.0, 34.0, 2.5),
+            blob_w(2, 70.0, 66.0, 2.5),
+            blob_w(3, 70.0, 70.0, 2.5),
+            blob_w(4, 50.0, 80.0, 3.0),
+        ]
+    };
+    let libs = [build(fps(0.0), 1), build(fps(6.0), 2)];
+    let cfg = SlowLoopConfig {
+        stats_half_life_frames: 40.0,
+        joint_update: JointUpdate::All,
+        ..config()
+    };
+    let new_loop = || {
+        SlowLoop::new(
+            dims(),
+            vec![1; n_px],
+            vec![1.0; n_px],
+            flattener(),
+            cfg.clone(),
+        )
+        .unwrap()
+    };
+    let (mut sw, mut sf) = (new_loop(), new_loop());
+    let rel = |x: &[f32], y: &[f32]| -> f32 {
+        let top = y.iter().fold(0.0f32, |a, v| a.max(v.abs())).max(1e-6);
+        x.iter()
+            .zip(y)
+            .fold(0.0f32, |a, (p, q)| a.max((p - q).abs()))
+            / top
+    };
+    let check = |sw: &SlowLoop, sf: &SlowLoop, at: usize| {
+        assert_eq!(sw.stats_w, sf.stats_w, "window {at}");
+        assert_eq!(sw.stats_gen, sf.stats_gen, "window {at}");
+        let p: Vec<f32> = sf.stats_p.iter().map(|&v| v as f32).collect();
+        let q: Vec<f32> = sw.stats_p.iter().map(|&v| v as f32).collect();
+        assert!(rel(&q, &p) < 1e-4, "field window {at}");
+        assert_eq!(
+            sw.fpstats.keys().collect::<std::collections::BTreeSet<_>>(),
+            sf.fpstats.keys().collect::<std::collections::BTreeSet<_>>()
+        );
+        for id in sf.fpstats.keys() {
+            let (got, want) = (sw.stats_of(*id).unwrap(), sf.stats_of(*id).unwrap());
+            assert_eq!(got.pix, want.pix, "cell {id} window {at}");
+            assert_eq!(got.k, want.k, "cell {id} window {at}");
+            let (gs, ws) = (got.sums(), want.sums());
+            assert_eq!(gs.pm.is_some(), ws.pm.is_some(), "cell {id} window {at}");
+            for (a, b, what) in [
+                (&gs.rc, &ws.rc, "rc"),
+                (&gs.r, &ws.r, "r"),
+                (&gs.half_rc, &ws.half_rc, "half rc"),
+                (&gs.half_r, &ws.half_r, "half r"),
+            ] {
+                assert!(
+                    rel(a, b) < 1e-4,
+                    "cell {id} window {at} {what}: {}",
+                    rel(a, b)
+                );
+            }
+            for c in 0..2 {
+                for j in 0..6 {
+                    let (a, b) = (got.m[c][j], want.m[c][j]);
+                    assert!((a - b).abs() <= 1e-9 * b.abs().max(1.0), "m cell {id}");
+                    let (a, b) = (got.half_m[c][j], want.half_m[c][j]);
+                    assert!((a - b).abs() <= 1e-9 * b.abs().max(1.0), "half m cell {id}");
+                }
+            }
+            if let (Some(a), Some(b)) = (got.estimate(), want.estimate()) {
+                assert!(rel(&a, &b) < 1e-3, "estimate cell {id} window {at}");
+            }
+        }
+        assert_eq!(sw.clusters.len(), sf.clusters.len(), "window {at}");
+        for (a, b) in sw.clusters.iter().zip(&sf.clusters) {
+            assert_eq!(a.ids, b.ids);
+            assert_eq!((a.k, &a.pix), (b.k, &b.pix), "window {at}");
+            let ((cya, sra, va), (cyb, srb, vb)) = (a.sums(), b.sums());
+            assert!(rel(&cya, &cyb) < 1e-4, "cy {:?} window {at}", a.ids);
+            assert!(rel(&sra, &srb) < 1e-4, "sr {:?} window {at}", a.ids);
+            assert!(rel(va, vb) < 1e-4, "v {:?} window {at}", a.ids);
+        }
+        assert_eq!(
+            sw.replay_stats.skipped_frames,
+            sf.replay_stats.skipped_frames
+        );
+    };
+    let mut y = vec![0.0f32; n_px];
+    let mut steps = Vec::new();
+    for (wi, wf) in wfs.iter().enumerate() {
+        let lib = &libs[usize::from(wi >= 2)];
+        let mut eng = TraceEngine::new(lib.clone(), SolverConfig::default()).unwrap();
+        let never = wf.never_valid();
+        let layout = wf.layout();
+        let mut tr = WindowTraces::new(lib.len(), wf.frames);
+        let mut held = vec![false; wf.frames];
+        for f in 0..wf.frames {
+            layout.reconstruct(wf, f, &mut y);
+            for (v, &nv) in y.iter_mut().zip(&never) {
+                if nv {
+                    *v = f32::NAN;
+                }
+            }
+            let ft = eng.process(&y).unwrap();
+            tr.set(f, &ft).unwrap();
+            held[f] = (wi * t_win + f) % 7 == 3;
+            sf.observe_lookback_flagged(&y, lib, &ft, held[f], None)
+                .unwrap();
+        }
+        steps.push(sw.observe_window(lib, wf, &tr, &held).unwrap());
+        check(&sw, &sf, wi);
+    }
+    // The paths the test is meant to cover were taken.
+    assert!(steps[1].plain > 0 && steps[1].clusters_skipped > 0);
+    assert!(steps.iter().all(|s| s.clusters > 0 && s.held_out > 0));
+    assert!(sw.fpstats.values().any(|s| s.pix_moments().is_some()));
+    assert!(sw.replay_stats.moves > 0 || sw.replay_stats.restarts > 0);
+    // `stats_w` was renormalised (it grows by 2 every 40 fitting frames).
+    assert!(sw.stats_w < 2f32.powf(t as f32 / 40.0));
+    // The replays agree.
+    let mut replayed = 0;
+    for (a, b) in sw.clusters.iter_mut().zip(sf.clusters.iter_mut()) {
+        let ra = a.replay(0.99, JointSign::All, 0.0);
+        let rb = b.replay(0.99, JointSign::All, 0.0);
+        assert_eq!(ra.is_some(), rb.is_some(), "replay {:?}", a.ids);
+        let (Some(ra), Some(rb)) = (ra, rb) else {
+            continue;
+        };
+        replayed += 1;
+        for k in 0..a.ids.len() {
+            assert!(rel(&ra.h[k], &rb.h[k]) < 1e-3, "replay {:?} k {k}", a.ids);
+        }
+    }
+    assert!(replayed > 0);
+}
+
+/// A sweep hands each tile out once: `sweep_left` counts the tiles it has
+/// not reached, a tile made due again inside the sweep is not handed out
+/// until the sweep ends, and without a sweep nothing is held back.
+#[test]
+fn a_sweep_hands_each_tile_out_once() {
+    let (mut slow, _eng) = start(config(), &[blob(0, 30.0, 30.0)]);
+    let n = slow.tile_visits.len();
+    assert_eq!(slow.sweep_left(), 0);
+    slow.begin_sweep();
+    assert_eq!(slow.sweep_left(), n);
+    let mut out = Vec::new();
+    while let Some(job) = slow.take_job() {
+        out.push(job.tile_index());
+        // (Its result is never applied: the zone stays taken, as a visit out.)
+    }
+    assert!(!out.is_empty());
+    let reached = n - slow.sweep_left();
+    assert!(reached >= out.len());
+    // Every tile is made due again: none of those reached is handed out.
+    slow.mark_all_due();
+    slow.inflight.clear();
+    let mut again = Vec::new();
+    while let Some(job) = slow.take_job() {
+        again.push(job.tile_index());
+    }
+    assert!(again.iter().all(|t| !out.contains(t)));
+    assert!(slow.sweep_left() <= n - reached - again.len());
+    // After the sweep any due tile goes out again.
+    slow.inflight.clear();
+    slow.end_sweep();
+    slow.mark_all_due();
+    assert!(slow.take_job().is_some());
+}
+
+/// `settle.on_factors.window_refines` means what it says: the window
+/// engine's sweeps per window (`on_factors_window_sweeps` of the resolved
+/// params) give every tile exactly that many refining visits, though the
+/// visits' edits make tiles due again within a sweep.
+#[test]
+fn window_sweeps_give_each_tile_its_refining_visits() {
+    use crate::params::{resolve, CalaParams};
+    let t = 1200;
+    let (m, seed) = busy_movie(t);
+    let cfg = shard_config();
+    let (mut s, mut eng) = start(cfg.clone(), &seed);
+    drive(&m, 0..t, &mut s, &mut eng, &mut Vec::new());
+    let lib = s.finalize().unwrap();
+    eng.set_library(lib).unwrap();
+    s.set_edit_scope(EditScope::Refine);
+    let mut runner = VisitRunner::new(new_loop(&cfg));
+    let mut held_back = 0;
+    for refines in [1, 2] {
+        let mut p = CalaParams::default();
+        p.settle.on_factors.window_refines = refines;
+        let ctx = resolve::Context {
+            fps: Some(20.0),
+            frame: resolve::GOLDEN_FRAME,
+        };
+        let sweeps = resolve::resolve(&p, ctx)
+            .unwrap()
+            .settle
+            .on_factors_window_sweeps;
+        // A window's frames observed, as `observe_window` takes them up.
+        for k in (refines as usize - 1) * 300..refines as usize * 300 {
+            let f = &m[k * N * N..(k + 1) * N * N];
+            let tr = eng.process(f).unwrap();
+            let lib = eng.library().clone();
+            s.observe(f, &lib, &tr).unwrap();
+        }
+        let before = s.tile_visits.clone();
+        for _ in 0..sweeps {
+            s.begin_sweep();
+            while s.sweep_left() > 0 {
+                // (`None`: the tiles left were passed over as idle visits.)
+                let Some(b) = s.take_job_bytes() else {
+                    assert_eq!(
+                        s.sweep_left(),
+                        0,
+                        "a tile left in the sweep was not handed out"
+                    );
+                    break;
+                };
+                let r = runner.run(VisitJob::from_bytes(&b).unwrap()).unwrap();
+                s.apply_job(VisitResult::from_bytes(&r.to_bytes()).unwrap())
+                    .unwrap();
+            }
+            held_back += s
+                .tiles
+                .iter()
+                .filter(|t| t.fresh >= s.cfg.visit_after_slots)
+                .count();
+        }
+        s.end_sweep();
+        for (i, (&a, &b)) in before.iter().zip(&s.tile_visits).enumerate() {
+            assert_eq!(b - a, sweeps, "tile {i}: visits");
+            let refining = (a + 1..=b).filter(|&v| s.refines_on(v)).count();
+            assert_eq!(refining, refines as usize, "tile {i}: refining visits");
+        }
+    }
+    assert!(held_back > 0, "no visit made a tile due again");
 }

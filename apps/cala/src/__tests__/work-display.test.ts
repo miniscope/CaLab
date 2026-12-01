@@ -2,38 +2,42 @@ import { describe, expect, it } from 'vitest';
 import {
   bandPath,
   busyWorkers,
-  discoverRate,
-  discoverSecondsLeft,
   displayState,
-  finalSettleText,
   formatDuration,
-  frameTicks,
   squareStack,
   gridGroups,
   groupedRows,
   squareTitle,
-  legendKinds,
   linePath,
   planPath,
   plannedSettleFrames,
   rowAriaLabel,
   rowBusy,
   rowLabel,
-  segX,
   settledSummary,
+  sideKindsShown,
   speedPos,
   settlednessFromHints,
   stackBands,
-  stackSegments,
+  stepPoints,
   stoppedLookbackRows,
-  totalAriaLabel,
+  BG_SETTLE_GROUND,
   BG_SETTLE_HATCH,
   KIND_COLOR,
   stripLayout,
   thinIndices,
   FINAL_SEGMENT_SHARE,
 } from '../lib/work-display.ts';
-import { workByKind, WORK_KINDS, type WorkKind, type WorkRates } from '../lib/work-meter.ts';
+import {
+  emptyWork,
+  SQUARE_KINDS,
+  squareWork,
+  workByKind,
+  workRates,
+  WORK_KINDS,
+  type WorkKind,
+  type WorkRates,
+} from '../lib/work-meter.ts';
 
 const vals = (o: Partial<Record<WorkKind, number>>): Record<WorkKind, number> => ({
   live: 0,
@@ -56,29 +60,10 @@ describe('speedPos', () => {
   });
 });
 
-describe('stackSegments', () => {
-  it('shares of the worker count, in kind order, zeros left out', () => {
-    const seg = stackSegments(vals({ live: 0.5, lookback: 1, finalSettle: 2 }), 10);
-    expect(seg.map((s) => s.kind)).toEqual(['live', 'lookback', 'finalSettle']);
-    expect(seg.map((s) => s.frac)).toEqual([0.05, 0.1, 0.2]);
-  });
-  it('never overflows the bar', () => {
-    const seg = stackSegments(vals({ live: 6, discovery: 6 }), 10);
-    expect(seg.reduce((a, s) => a + s.frac, 0)).toBeCloseTo(1, 10);
-  });
-  it('ignores negatives and NaN', () => {
-    expect(stackSegments(vals({ live: -1, discovery: NaN }), 4)).toEqual([]);
-  });
-  it('busyWorkers is capped at the count', () => {
+describe('busyWorkers', () => {
+  it('is capped at the count', () => {
     expect(busyWorkers(vals({ live: 3, discovery: 3 }), 5)).toBe(5);
     expect(busyWorkers(vals({ live: 1 }), 5)).toBe(1);
-  });
-});
-
-describe('legendKinds', () => {
-  it('drops Background settle at Max only', () => {
-    expect(legendKinds(false)).toEqual([...WORK_KINDS]);
-    expect(legendKinds(true)).toEqual(['live', 'discovery', 'lookback', 'finalSettle']);
   });
 });
 
@@ -97,9 +82,14 @@ describe('rows', () => {
       idle: 0.4,
     },
     visit: [0.5, 0.6],
+    settle: {
+      slow: { live: 0, visit: 0, housekeep: 0, need: 0, csettle: 0, end: 0, publish: 0, setup: 0 },
+      visit: [0, 0],
+    },
     lookback: {
       busy: 1.5,
       workers: [0.7, 0.8],
+      workersEnd: [0, 0],
       capacity: 2,
       kinds: {
         need: {
@@ -124,7 +114,7 @@ describe('rows', () => {
     },
     batchWait: { meanMs: 0, lastMs: 0, max1sMs: 0 },
     fast: { stages: [0.16, 0.12, 0.24] },
-  } as unknown as WorkRates;
+  } satisfies WorkRates;
   const by = workByKind(rates);
 
   it('short labels and a flag where a group starts', () => {
@@ -169,7 +159,7 @@ describe('rows', () => {
     });
     const st = squareStack(w({ discovery: 0.3, bgSettle: 0.36 }));
     // Every kind, in the fixed order (stable segments), zero where the worker did not do it.
-    expect(st.map((x) => x.kind)).toEqual([...WORK_KINDS]);
+    expect(st.map((x) => x.kind)).toEqual([...SQUARE_KINDS]);
     expect(st.find((x) => x.kind === 'discovery')!.pct).toBeCloseTo(30, 10);
     expect(st.find((x) => x.kind === 'bgSettle')!.pct).toBeCloseTo(36, 10);
     expect(st.find((x) => x.kind === 'live')!.pct).toBe(0);
@@ -212,27 +202,6 @@ describe('text', () => {
     expect(formatDuration(null)).toBe('-');
     expect(formatDuration(-1)).toBe('-');
   });
-  it('time left is frames left over the target, or over the achieved speed at Max', () => {
-    // The slower of target and achieved: a target the machine cannot hold is not the speed.
-    expect(discoverSecondsLeft({ framesLeft: 8000, targetFps: 80, achievedFps: 100 })).toBe(100);
-    expect(discoverSecondsLeft({ framesLeft: 8000, targetFps: 80, achievedFps: 40 })).toBe(200);
-    expect(discoverRate(80, 0)).toBe(80);
-    expect(discoverRate(0, 55)).toBe(55);
-    expect(discoverSecondsLeft({ framesLeft: 300, targetFps: 0, achievedFps: 100 })).toBe(3);
-    expect(discoverSecondsLeft({ framesLeft: 300, targetFps: 0, achievedFps: 0 })).toBeNull();
-    expect(discoverSecondsLeft({ framesLeft: -5, targetFps: 10, achievedFps: 0 })).toBe(0);
-  });
-  it('the Final settle line: one pass before any measured rate, then the time', () => {
-    expect(finalSettleText({ fed: 0, total: 17879, fps: null, settling: false })).toBe(
-      '0 of 17,879 frames · about one pass after Discover',
-    );
-    expect(finalSettleText({ fed: 0, total: 9000, fps: 100, settling: false })).toBe(
-      '0 of 9,000 frames · about 1 min 30 s after Discover',
-    );
-    expect(finalSettleText({ fed: 4500, total: 9000, fps: 100, settling: true })).toBe(
-      '4,500 of 9,000 frames · 45 s left at 100 frames/s',
-    );
-  });
   it('plans at most the settle cap', () => {
     expect(plannedSettleFrames(30000, 18000)).toBe(18000);
     expect(plannedSettleFrames(5000, 18000)).toBe(5000);
@@ -270,19 +239,6 @@ describe('strip layout', () => {
     // The segment does not move while Discover runs: same layout for any frame count.
     expect(stripLayout(526, 34, 6, true, 8)).toEqual(l);
   });
-  it('segX is clamped to its segment', () => {
-    const seg = { x0: 10, x1: 110 };
-    expect(segX(seg, 0, 50)).toBe(10);
-    expect(segX(seg, 25, 50)).toBe(60);
-    expect(segX(seg, 99, 50)).toBe(110);
-    expect(segX(seg, 5, 0)).toBe(10);
-  });
-  it('frame ticks are round and bounded', () => {
-    expect(frameTicks(17879, 5)).toEqual([0, 5000, 10000, 15000]);
-    expect(frameTicks(17879, 3)).toEqual([0, 10000]);
-    expect(frameTicks(0, 5)).toEqual([0]);
-    expect(frameTicks(7, 5).length).toBeLessThanOrEqual(5);
-  });
 });
 
 describe('stack bands', () => {
@@ -311,6 +267,29 @@ describe('stack bands', () => {
   });
 });
 
+describe('work readings as steps', () => {
+  const p = (x: number, live: number) => ({ x, values: vals({ live }) });
+  it('draws each reading flat back to the one before it', () => {
+    const out = stepPoints([p(0, 1), p(10, 3), p(30, 2)]);
+    expect(out.map((q) => [q.x, q.values.live])).toEqual([
+      [0, 1],
+      [0, 3],
+      [10, 3],
+      [10, 2],
+      [30, 2],
+    ]);
+  });
+  it('keeps a single reading and an empty list as they are', () => {
+    expect(stepPoints([p(5, 1)]).map((q) => q.x)).toEqual([5]);
+    expect(stepPoints([])).toEqual([]);
+  });
+  it('the stacked band of steps has a vertical edge at each reading', () => {
+    const [live] = stackBands(stepPoints([p(0, 1), p(10, 3)]), 10, 0, 100);
+    expect(live.x).toEqual([0, 0, 10]);
+    expect(live.top).toEqual([90, 70, 70]);
+  });
+});
+
 describe('paths', () => {
   it('lifts the pen at a gap', () => {
     expect(linePath([0, 1, 2, 3], [5, NaN, 6, 7])).toBe('M0.0,5.0M2.0,6.0L3.0,7.0');
@@ -336,13 +315,6 @@ describe('accessible names and stopped rows', () => {
     );
     expect(rowAriaLabel('traces', w('t', 'fast'))).toBe('traces: 0% busy');
   });
-  it('the work bar names its values and its fixed range', () => {
-    const label = totalAriaLabel({ ...vals({ live: 0.5, lookback: 1 }), spare: 8.5 }, 10);
-    expect(label).toBe(
-      'Workers busy by kind of work, of 10 workers: Read frames 0.50, Look-back 1.00, Idle 8.50',
-    );
-    expect(totalAriaLabel(undefined, 0)).toContain('no reading');
-  });
   const rows = [
     w('Slow worker', 'slow'),
     w('Look-back worker 0', 'lookback'),
@@ -363,6 +335,8 @@ describe('accessible names and stopped rows', () => {
   it('Background settle differs from Final settle by more than lightness', () => {
     expect(BG_SETTLE_HATCH).toContain('repeating-linear-gradient');
     expect(BG_SETTLE_HATCH).toContain(KIND_COLOR.finalSettle);
+    expect(BG_SETTLE_HATCH).toContain(BG_SETTLE_GROUND);
+    expect(BG_SETTLE_GROUND).not.toBe(KIND_COLOR.finalSettle);
   });
 });
 
@@ -404,5 +378,61 @@ describe('the plan line', () => {
 
   it('is empty for an empty plan', () => {
     expect(planPath([], { x0: 0, x1: 10 }, 0, 10)).toBe('');
+  });
+});
+
+describe('the compress and review squares', () => {
+  /** A reading of the slow worker alone (no visit or look-back workers), with the side shares. */
+  const reading = (side?: WorkRates['side']): WorkRates => {
+    const b = emptyWork();
+    b.wallMs = 1000;
+    b.busyMs.live = 300;
+    const r = workRates(emptyWork(), b)!;
+    if (side) r.side = side;
+    return r;
+  };
+
+  it('adds one row per compress worker and the review worker, after the Discover rows', () => {
+    const by = squareWork(reading({ compress: [0.75, 0.5], review: [1] }));
+    expect(by.workers.map((w) => [w.group, rowLabel(w)])).toEqual([
+      ['slow', 'cell model'],
+      ['compress', 'compress worker'],
+      ['compress', 'compress helper 1'],
+      ['review', 'review'],
+    ]);
+    expect(by.count).toBe(4);
+    expect(by.totals.compress).toBeCloseTo(1.25);
+    expect(by.totals.review).toBe(1);
+    // Spare is what no kind claims, over every row.
+    expect(by.totals.spare).toBeCloseTo(0.7 + 0.25 + 0.5 + 0);
+    expect(busyWorkers(by.totals, by.count)).toBeCloseTo(0.3 + 1.25 + 1);
+    expect(gridGroups(by).map((g) => g.label)).toEqual(['Cell model', 'Compress', 'Review']);
+    expect(sideKindsShown(by)).toEqual(['compress', 'review']);
+  });
+
+  it('fills a side square with its kind and names it in the hover text', () => {
+    const by = squareWork(reading({ compress: [0.6], review: [] }));
+    const row = by.workers[1];
+    expect(rowBusy(row)).toBeCloseTo(0.6);
+    expect(squareStack(row).filter((s) => s.pct > 0)).toEqual([{ kind: 'compress', pct: 60 }]);
+    expect(squareTitle('compress worker', row)).toMatch(
+      /Busy 60 % of the last second \(Compress 60 %\)/,
+    );
+    expect(rowAriaLabel('compress worker', row)).toBe('compress worker: 60% busy, Compress 60%');
+    expect(sideKindsShown(by)).toEqual(['compress']);
+  });
+
+  it('clamps a side share to [0, 1]', () => {
+    const by = squareWork(reading({ compress: [1.4, -0.2, Number.NaN], review: [] }));
+    expect(by.workers.slice(1).map((w) => w.shares.compress)).toEqual([1, 0, 0]);
+  });
+
+  it('is workByKind without side shares, so the History and time strip keep their kinds', () => {
+    const r = reading({ compress: [0.5], review: [0.5] });
+    expect(workByKind(r).count).toBe(1);
+    expect(workByKind(r).totals).not.toHaveProperty('compress');
+    expect(squareWork(reading())).toEqual(workByKind(reading()));
+    expect(squareWork(reading({ compress: [], review: [] }))).toEqual(workByKind(reading()));
+    expect(sideKindsShown(workByKind(r))).toEqual([]);
   });
 });
