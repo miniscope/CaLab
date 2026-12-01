@@ -19,6 +19,9 @@ pybindings = ["pyo3"]
 
 [dependencies]
 calab-numerics = { path = "../numerics" }
+# Pure-Rust transcendentals (log2, exp, ln, cos): the same bits on every
+# target, which the platform libm does not promise.
+libm = "0.2"
 # The run parameters (`src/params`): serde for their JSON, schemars for the
 # JSON Schema generated from the structs. The schema is built only by the
 # generator example and the tests.

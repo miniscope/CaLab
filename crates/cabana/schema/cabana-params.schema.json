@@ -16,7 +16,8 @@
       "title": "Inference",
       "description": "How p-values are read.",
       "default": {
-        "alpha": 0.05
+        "alpha": 0.05,
+        "correction": "benjamini_hochberg"
       }
     },
     "preprocess": {
@@ -52,6 +53,25 @@
         "grid": {
           "bin_cm": 3.0
         }
+      }
+    },
+    "place": {
+      "$ref": "#/$defs/Place",
+      "title": "Place cells",
+      "description": "The place-cell analysis.",
+      "default": {
+        "bin_cm": 2.5,
+        "min_speed_cm_s": 2.0,
+        "min_occupancy_s": 0.2,
+        "smoothing": "fixed",
+        "smooth_sigma_cm": 3.0,
+        "smooth_sigma_candidates_cm": [0.0, 2.0, 4.0, 6.0, 8.0],
+        "cv_folds": 5,
+        "stability_split": "interleaved",
+        "stability_block_s": 30.0,
+        "rule": "information_and_stability",
+        "field_threshold": 0.5,
+        "min_field_area_cm2": 12.5
       }
     }
   },
@@ -110,9 +130,46 @@
           "default": 0.05,
           "x-unit": "ratio",
           "x-level": "main"
+        },
+        "correction": {
+          "$ref": "#/$defs/Correction",
+          "title": "Correction across cells",
+          "description": "The correction across cells applied to each statistic's p-values before a cell is classified.",
+          "default": "benjamini_hochberg",
+          "x-unit": "none",
+          "x-level": "main"
         }
       },
       "description": "How p-values are read."
+    },
+    "Correction": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "none",
+          "title": "None",
+          "description": "No correction: each cell is tested at the significance level."
+        },
+        {
+          "type": "string",
+          "const": "bonferroni",
+          "title": "Bonferroni",
+          "description": "Bonferroni: controls the chance of any false positive among the cells."
+        },
+        {
+          "type": "string",
+          "const": "benjamini_hochberg",
+          "title": "Benjamini-Hochberg (false discovery rate)",
+          "description": "Benjamini-Hochberg: controls the expected fraction of false positives among the cells called significant."
+        },
+        {
+          "type": "string",
+          "const": "min_p",
+          "title": "Westfall-Young min-p",
+          "description": "Westfall-Young min-p: controls the chance of any false positive, using the dependence between cells that share the shifts. It keeps every null value in memory (cells × shuffles)."
+        }
+      ],
+      "description": "A correction of p-values across the cells of a session."
     },
     "Preprocess": {
       "type": "object",
@@ -399,6 +456,182 @@
         }
       },
       "description": "The grid of position bins."
+    },
+    "Place": {
+      "type": "object",
+      "properties": {
+        "bin_cm": {
+          "type": "number",
+          "format": "double",
+          "title": "Bin size",
+          "description": "Side of a square spatial bin.",
+          "minimum": 0.1,
+          "maximum": 100.0,
+          "default": 2.5,
+          "x-unit": "cm",
+          "x-level": "main"
+        },
+        "min_speed_cm_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Minimum speed",
+          "description": "Frames where the animal moves slower than this are left out of every map: place coding is a property of locomotion, and immobile frames carry other activity (rest, grooming, sharp-wave events).",
+          "minimum": 0.0,
+          "default": 2.0,
+          "x-unit": "cm/s",
+          "x-level": "main"
+        },
+        "min_occupancy_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Minimum occupancy per bin",
+          "description": "A bin counts in a map only when the animal spent at least this long in it (in each half, for stability); rates from shorter visits are too noisy.",
+          "minimum": 0.0,
+          "default": 0.2,
+          "x-unit": "s",
+          "x-level": "advanced"
+        },
+        "smoothing": {
+          "$ref": "#/$defs/Smoothing2",
+          "title": "Smoothing",
+          "description": "How the smoothing width is chosen.",
+          "default": "fixed",
+          "x-unit": "none",
+          "x-level": "advanced"
+        },
+        "smooth_sigma_cm": {
+          "type": "number",
+          "format": "double",
+          "title": "Smoothing width",
+          "description": "Standard deviation of the Gaussian that smooths every rate map when the smoothing is fixed; 0 means no smoothing.",
+          "minimum": 0.0,
+          "default": 3.0,
+          "x-unit": "cm",
+          "x-level": "main"
+        },
+        "smooth_sigma_candidates_cm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "title": "Smoothing widths to try",
+          "description": "The widths the cross-validated smoothing chooses from.",
+          "default": [0.0, 2.0, 4.0, 6.0, 8.0],
+          "x-unit": "cm",
+          "x-level": "advanced"
+        },
+        "cv_folds": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 2,
+          "title": "Cross-validation folds",
+          "description": "Contiguous folds of the session for the cross-validated smoothing.",
+          "maximum": 20,
+          "default": 5,
+          "x-unit": "count",
+          "x-level": "advanced"
+        },
+        "stability_split": {
+          "$ref": "#/$defs/StabilitySplit",
+          "title": "Stability split",
+          "description": "How the session is cut into the two halves whose maps the stability test correlates.",
+          "default": "interleaved",
+          "x-unit": "none",
+          "x-level": "advanced"
+        },
+        "stability_block_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Stability block length",
+          "description": "Length of each block of the interleaved split: consecutive blocks alternate between the two halves.",
+          "minimum": 0.0,
+          "default": 30.0,
+          "x-unit": "s",
+          "x-level": "advanced"
+        },
+        "rule": {
+          "$ref": "#/$defs/PlaceRule",
+          "title": "Place-cell rule",
+          "description": "Which tests a place cell must pass.",
+          "default": "information_and_stability",
+          "x-unit": "none",
+          "x-level": "main"
+        },
+        "field_threshold": {
+          "type": "number",
+          "format": "double",
+          "title": "Field threshold",
+          "description": "A place field is a connected set of bins at or above this fraction of the map's peak rate.",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.5,
+          "x-unit": "ratio",
+          "x-level": "advanced"
+        },
+        "min_field_area_cm2": {
+          "type": "number",
+          "format": "double",
+          "title": "Minimum field area",
+          "description": "Smaller connected sets of bins are not fields.",
+          "minimum": 0.0,
+          "default": 12.5,
+          "x-unit": "cm2",
+          "x-level": "advanced"
+        }
+      },
+      "description": "The place-cell analysis: spatial information and map stability, each tested against the circular-shift null."
+    },
+    "Smoothing2": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "fixed",
+          "title": "Fixed width",
+          "description": "The width set in `smooth_sigma_cm`."
+        },
+        {
+          "type": "string",
+          "const": "cross_validated",
+          "title": "Cross-validated",
+          "description": "The candidate width whose maps, built from all but one fold, best predict the held-out fold's activity (squared error summed over cells and folds). Chosen once per session from the observed alignment and then used for the observed and every null map."
+        }
+      ],
+      "description": "How the smoothing width of the rate maps is chosen."
+    },
+    "StabilitySplit": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "interleaved",
+          "title": "Interleaved blocks",
+          "description": "Blocks of `stability_block_s` alternate between the halves, so both halves sample the whole session."
+        },
+        {
+          "type": "string",
+          "const": "first_second_half",
+          "title": "First vs second half",
+          "description": "The first half of the session against the second."
+        }
+      ],
+      "description": "How the session is cut into two halves for the stability test."
+    },
+    "PlaceRule": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "information_and_stability",
+          "title": "Information and stability",
+          "description": "Significant spatial information and significant map stability."
+        },
+        {
+          "type": "string",
+          "const": "information",
+          "title": "Information only",
+          "description": "Significant spatial information only."
+        }
+      ],
+      "description": "Which tests a place cell must pass, each on its corrected p-value."
     }
   },
   "x-params-version": 1
