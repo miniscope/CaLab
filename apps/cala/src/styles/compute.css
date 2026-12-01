@@ -599,12 +599,9 @@
   color: var(--ink-2);
 }
 
-.cala-jobs__error {
-  display: flex;
+.cala-jobs__stopped {
   grid-column: 2 / -1;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--status-warning);
+  color: var(--ink-2);
 }
 
 /* ---- Worker squares (components/WorkDisplay.tsx) ---- */

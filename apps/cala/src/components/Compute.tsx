@@ -6,7 +6,6 @@
  * count appears here once, in the Workers heading.
  */
 import { createSignal, For, Show, type JSX } from 'solid-js';
-import { Icon } from '@calab/ui';
 import type { CellStore } from '../lib/cell-store.ts';
 import type { CompressStore } from '../lib/compress-store.ts';
 import { compressRow, reviewRow, type JobFigure, type JobRow } from '../lib/compute-summary.ts';
@@ -47,7 +46,11 @@ function Figure(p: { f: JobFigure }): JSX.Element {
   );
 }
 
-/** One background job: its name, then its figures (or its error, or what it waits for), its size at the end. */
+/**
+ * One background job: its name, then its figures (or what it waits for), its size at the end.
+ * A job that stopped shows why instead, in the secondary ink: a stopped compressor is also the
+ * normal end of a recording whose Final settle re-read the file.
+ */
 function JobLine(p: {
   label: string;
   row: JobRow;
@@ -62,20 +65,11 @@ function JobLine(p: {
   return (
     <div
       class="cala-jobs__row"
-      classList={{ 'cala-jobs__row--error': p.error !== null }}
       data-testid={p.testid}
       title={p.error ?? (p.row.detail || undefined)}
     >
       <span class="cala-jobs__label">{p.label}</span>
-      <Show
-        when={p.error === null}
-        fallback={
-          <span class="cala-jobs__error">
-            <Icon name="warning" size={12} />
-            {error()}
-          </span>
-        }
-      >
+      <Show when={p.error === null} fallback={<span class="cala-jobs__stopped">{error()}</span>}>
         <span class="cala-jobs__figs">
           <Show when={p.row.waiting}>{(w) => <span class="cala-jobs__unit">{w()}</span>}</Show>
           <For each={p.row.figures}>{(f) => <Figure f={f} />}</For>
