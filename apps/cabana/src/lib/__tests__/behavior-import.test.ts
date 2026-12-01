@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   fileText,
-  readBehaviorText,
+  importBehavior,
+  readBehavior,
   readIndexFile,
   readProjectFile,
   readRunFile,
@@ -12,13 +13,22 @@ import { MemDir } from '../../../../../packages/project/src/__tests__/mem-dir.ts
 import {
   findCandidates,
   openQuestions,
+  importSummary,
   runImport,
   unanswered,
   writeBehaviorImport,
   type Answers,
 } from '../behavior-import.ts';
 import { exampleFolder } from './example-folder.ts';
-import { exampleProject, SESSION_B } from './example-project.ts';
+import {
+  BEHAV_CAM,
+  BEHAVIOR_RUN_A,
+  exampleAnimalFiles,
+  exampleProject,
+  SESSION_A,
+  SESSION_B,
+} from './example-project.ts';
+import { sha256Hex, ZipArchive } from '@calab/io';
 
 const NOW = new Date('2026-12-03T10:00:00.000Z');
 const none: Answers = { position_units: null, event_clock: null, camera_timestamps: null };
@@ -41,16 +51,49 @@ describe('behaviour import from CSV files', () => {
 
   it('imports with the answers and refuses without them', async () => {
     const chosen = (await findCandidates(await exampleFolder(), SESSION_B)).filter((c) => c.format);
-    const refused = runImport(chosen, none, SESSION_B, null, NOW);
+    const refused = await runImport(chosen, none, SESSION_B, null, NOW);
     expect(refused.ok).toBe(false);
-    const ok = runImport(
+    const ok = await runImport(
       chosen,
       { ...none, position_units: 'cm', event_clock: 'camera' },
       SESSION_B,
       null,
       NOW,
     );
-    expect(ok.ok && ok.value.doc.position?.units).toBe('cm');
+    expect(ok.ok && ok.value.behavior.doc.position?.x_cm).toBe('position.x_cm');
+    expect(ok.ok && importSummary(ok.value.behavior)).toMatch(
+      /^\d+ position samples \(cm\), 1 epoch sets, 0 marker sets\.$/,
+    );
+  });
+});
+
+describe("the example project's imported behaviour", () => {
+  it("is what the importer writes from session A's files", async () => {
+    const files = await exampleAnimalFiles();
+    const names = ['behavior_timestamps.csv', 'position.csv', 'zone_annotations.csv', 'tones.csv'];
+    const inputs = await Promise.all(
+      names.map(async (n) => {
+        const bytes = files.get(`${SESSION_A}/${n}`)!;
+        return {
+          path: `${SESSION_A}/${n}`,
+          text: new TextDecoder().decode(bytes),
+          bytes: bytes.length,
+          sha256: await sha256Hex(bytes),
+        };
+      }),
+    );
+    const { behavior } = await importBehavior(inputs, {
+      session: SESSION_A,
+      stream: `${SESSION_A}/${BEHAV_CAM}`,
+      created: new Date('2026-12-01T12:30:00.000Z'),
+      positionUnits: 'px',
+      eventClock: 'camera',
+      exclusiveEpochs: ['zone_annotations'],
+    });
+    const base = `calab-project/runs/${BEHAVIOR_RUN_A}/${SESSION_A}`;
+    const text = new TextDecoder().decode(files.get(`${base}/calab-behavior.json`));
+    expect(JSON.parse(text)).toEqual(behavior.doc);
+    expect(files.get(`${base}/calab-behavior.npz`)).toEqual(behavior.npz);
   });
 });
 
@@ -62,7 +105,7 @@ describe('writing an import', () => {
       event_clock: 'camera',
       camera_timestamps: null,
     };
-    const r = runImport(chosen, answers, SESSION_B, null, NOW);
+    const r = await runImport(chosen, answers, SESSION_B, null, NOW);
     if (!r.ok) throw new Error(r.error);
     return { value: r.value, answers };
   }
@@ -87,11 +130,13 @@ describe('writing an import', () => {
     );
     const runDir = dir.dirs.get('runs')?.dirs.get(out.run.run.id);
     expect(runDir).toBeDefined();
-    const artifact = await await runDir!.dirs
+    const sessionDir = runDir!.dirs
       .get(SESSION_B.split('/')[0])!
-      .dirs.get(SESSION_B.split('/')[1])!
-      .files.get('calab-behavior.json');
-    expect(artifact && readBehaviorText(artifact).ok).toBe(true);
+      .dirs.get(SESSION_B.split('/')[1])!;
+    const artifact = sessionDir.files.get('calab-behavior.json');
+    expect(sessionDir.bytes.has('calab-behavior.npz')).toBe(true);
+    const read = await readBehavior(artifact!, async (f) => sessionDir.bytes.get(f)!.slice());
+    expect(read.ok).toBe(true);
     const run = readRunFile(runDir!.files.get('calab-run.json') as string);
     expect(run.ok && run.value.run.app).toBe('behavior');
     expect(run.ok && run.value.config.requested).toMatchObject({
@@ -119,7 +164,11 @@ describe('writing an import', () => {
       NOW,
     );
     expect(delivered).not.toBeNull();
-    expect((delivered as unknown as { blob: Blob }).blob.size).toBeGreaterThan(0);
+    const zip = await ZipArchive.open((delivered as unknown as { blob: Blob }).blob);
+    const base = `calab-project/${out.folder}/${SESSION_B}`;
+    expect(zip.has(`${base}/calab-behavior.json`) && zip.has(`${base}/calab-behavior.npz`)).toBe(
+      true,
+    );
     expect(out.project.sessions.find((s) => s.id === SESSION_B)?.files.length).toBe(3);
     expect(fileText('index', out.index)).toContain(out.run.run.id);
   });

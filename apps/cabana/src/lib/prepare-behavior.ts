@@ -1,11 +1,12 @@
 /**
  * A session's behaviour on its neural frames: the position series from the `calab-behavior`
  * artifact, preprocessing and the position checks through the worker, and epochs and markers
- * placed on the neural clock. A series on the neural clock skips the clock map; one on the
- * camera's goes through `preprocess.clock`.
+ * placed on the neural clock. Each series goes through {@link clockFor}: a series on the neural
+ * clock is identity, one with the artifact's sync to it takes that sync, any other takes
+ * `preprocess.clock`.
  */
 import { errMsg } from '@calab/core';
-import type { BehaviorFile } from '@calab/project';
+import { behaviorF64, clockToNeural, type Behavior, type BehaviorFile } from '@calab/project';
 import type { CabanaClient } from './cabana-client.ts';
 import type {
   PositionQcResult,
@@ -30,7 +31,7 @@ export interface NeuralMarkerSet {
 /** Behaviour on the neural frames and its checks; each part is null with its error when it failed. */
 export interface PreparedBehavior {
   series: PositionSeries | null;
-  /** The clock the position is on. */
+  /** Whether the position is on the neural clock (`neural`) or another (`camera`). */
   positionClock: 'camera' | 'neural' | null;
   pre: PreprocessedArrays | null;
   preError: string | null;
@@ -40,44 +41,70 @@ export interface PreparedBehavior {
   markers: NeuralMarkerSet[];
 }
 
-/** The position series of an artifact (null: no position), a lost sample as NaN. */
-export function positionSeries(doc: BehaviorFile): PositionSeries | null {
-  const p = doc.position;
+/**
+ * The position series of an artifact (null: no position), a lost sample as NaN. Centimetres when
+ * the artifact has them, else pixels (scaled by `preprocess.arena`).
+ */
+export function positionSeries(b: Behavior): PositionSeries | null {
+  const p = b.doc.position;
   if (!p) return null;
-  const nan = (v: number | null) => (v === null ? Number.NaN : v);
+  const cm = p.x_cm !== null && p.y_cm !== null;
+  const x = cm ? p.x_cm : p.x_px;
+  const y = cm ? p.y_cm : p.y_px;
+  if (x === null || y === null) return null;
   return {
-    cameraT: Float64Array.from(p.t_s),
-    x: Float64Array.from(p.x, nan),
-    y: Float64Array.from(p.y, nan),
-    units: p.units,
+    cameraT: behaviorF64(b, p.t_s).slice(),
+    x: behaviorF64(b, x).slice(),
+    y: behaviorF64(b, y).slice(),
+    units: cm ? 'cm' : 'px',
   };
 }
 
-/** The params the WASM calls read: `preprocess` and `qc`, with an identity clock for a neural series. */
-export function behaviorParams(
-  params: CabanaParams,
-  clock: 'camera' | 'neural' | null,
-): { preprocess: CabanaParams['preprocess']; qc: CabanaParams['qc'] } {
-  const pre =
-    clock === 'neural'
-      ? { ...params.preprocess, clock: { offset_s: 0, scale: 1 } }
-      : params.preprocess;
-  return { preprocess: pre, qc: params.qc };
+type ClockParams = CabanaParams['preprocess']['clock'];
+
+/**
+ * The camera-to-neural map for times on clock `clock` of `doc`: identity for the neural clock, the
+ * artifact's sync to it when there is one, else `preprocess.clock`. Throws when the artifact has a
+ * sync and `preprocess.clock` is set as well (not identity): one of them would be ignored.
+ */
+export function clockFor(params: CabanaParams, doc: BehaviorFile, clock: string): ClockParams {
+  const route = clockToNeural(doc, clock);
+  if (route.kind === 'identity') return { offset_s: 0, scale: 1 };
+  if (route.kind === 'unsynced') return params.preprocess.clock;
+  const set = params.preprocess.clock;
+  if (set.offset_s !== 0 || set.scale !== 1)
+    throw new Error(
+      `The behaviour artifact maps clock "${clock}" to the neural clock (${route.sync.method} sync), and preprocess.clock is set too: clear preprocess.clock to use the artifact's sync.`,
+    );
+  return { offset_s: route.sync.offset_s, scale: route.sync.scale };
 }
 
-/** Preprocess and check `doc`'s behaviour against the neural frame times. */
+/** The params the WASM calls read: `preprocess` (with `clock` from {@link clockFor}) and `qc`. */
+export function behaviorParams(
+  params: CabanaParams,
+  doc: BehaviorFile,
+  clock: string,
+): { preprocess: CabanaParams['preprocess']; qc: CabanaParams['qc'] } {
+  return {
+    preprocess: { ...params.preprocess, clock: clockFor(params, doc, clock) },
+    qc: params.qc,
+  };
+}
+
+/** Preprocess and check `b`'s behaviour against the neural frame times. */
 export async function prepareBehavior(
   client: CabanaClient,
-  doc: BehaviorFile,
+  b: Behavior,
   neuralT: Float64Array,
   params: CabanaParams,
 ): Promise<PreparedBehavior> {
-  const series = positionSeries(doc);
+  const { doc } = b;
+  const series = positionSeries(b);
   const clock = doc.position?.clock ?? null;
-  const p = behaviorParams(params, clock);
   const out: PreparedBehavior = {
     series,
-    positionClock: clock,
+    positionClock:
+      clock === null ? null : clockToNeural(doc, clock).kind === 'identity' ? 'neural' : 'camera',
     pre: null,
     preError: null,
     qc: null,
@@ -85,37 +112,52 @@ export async function prepareBehavior(
     epochs: [],
     markers: [],
   };
-  if (series) {
-    // Each call is independent: a settings error in one does not hide the other.
-    const [pre, qc] = await Promise.allSettled([
-      client.preprocess(neuralT, { ...series, cameraT: series.cameraT.slice() }, p.preprocess),
-      client.qc({ ...series, cameraT: series.cameraT.slice() }, p),
-    ]);
-    if (pre.status === 'fulfilled') out.pre = pre.value;
-    else out.preError = errMsg(pre.reason);
-    if (qc.status === 'fulfilled') out.qc = qc.value;
-    else out.qcError = errMsg(qc.reason);
+  if (series && clock !== null) {
+    let p: ReturnType<typeof behaviorParams> | null = null;
+    try {
+      p = behaviorParams(params, doc, clock);
+    } catch (e) {
+      out.preError = out.qcError = errMsg(e);
+    }
+    if (p) {
+      const settings = p;
+      // Each call is independent: a settings error in one does not hide the other.
+      const [pre, qc] = await Promise.allSettled([
+        client.preprocess(
+          neuralT,
+          { ...series, cameraT: series.cameraT.slice() },
+          settings.preprocess,
+        ),
+        client.qc({ ...series, cameraT: series.cameraT.slice() }, settings),
+      ]);
+      if (pre.status === 'fulfilled') out.pre = pre.value;
+      else out.preError = errMsg(pre.reason);
+      if (qc.status === 'fulfilled') out.qc = qc.value;
+      else out.qcError = errMsg(qc.reason);
+    }
   }
-  const neural = async (times: number[], clockOf: 'camera' | 'neural') =>
-    clockOf === 'neural'
+  const neural = async (times: number[], clockOf: string) => {
+    const route = clockToNeural(doc, clockOf);
+    return route.kind === 'identity'
       ? times
       : Array.from(
-          await client.toNeural(Float64Array.from(times), behaviorParams(params, 'camera')),
+          await client.toNeural(Float64Array.from(times), behaviorParams(params, doc, clockOf)),
         );
+  };
   out.epochs = await Promise.all(
     doc.epochs.map(async (e) => {
       const starts = await neural(
-        e.bouts.map((b) => b.start_s),
+        e.bouts.map((x) => x.start_s),
         e.clock,
       );
       const stops = await neural(
-        e.bouts.map((b) => b.stop_s),
+        e.bouts.map((x) => x.stop_s),
         e.clock,
       );
       return {
         name: e.name,
         exclusive: e.exclusive === true,
-        bouts: e.bouts.map((b, i) => ({ label: b.label, start_s: starts[i], stop_s: stops[i] })),
+        bouts: e.bouts.map((x, i) => ({ label: x.label, start_s: starts[i], stop_s: stops[i] })),
       };
     }),
   );

@@ -8,10 +8,10 @@ import { parseNpy, parseNpz, sha256Hex } from '@calab/io';
 import {
   BehaviorImportError,
   buildBehavior,
+  importedProvenance,
   listDataFiles,
-  type BehaviorClock,
-  type BehaviorFile,
   type BehaviorImport,
+  type ImportClock,
   type BehaviorSource,
   type ProjectFolder,
 } from '@calab/project';
@@ -217,7 +217,7 @@ function values(a: NumpyArray): number[] {
  * the user's answers: the clock applies to the position and to every epoch and marker set. Throws
  * {@link BehaviorImportError} with the first problem when the mapping does not fit the arrays.
  */
-export function buildNumpyBehavior(
+export async function buildNumpyBehavior(
   arrays: ReadonlyMap<string, NumpyArray>,
   m: NumpyMapping,
   opts: {
@@ -225,9 +225,9 @@ export function buildNumpyBehavior(
     stream?: string | null;
     created: Date;
     units?: PositionUnits;
-    clock: BehaviorClock;
+    clock: ImportClock;
   },
-): BehaviorImport {
+): Promise<BehaviorImport> {
   const problems = mappingProblems(arrays, m);
   if (problems.length > 0) throw new BehaviorImportError(problems.join(' '));
   if (m.position && !opts.units)
@@ -241,6 +241,7 @@ export function buildNumpyBehavior(
     used.set(a.path, (used.get(a.path) ?? new Set()).add(role));
   };
 
+  const provenance = importedProvenance('numpy-array');
   let position: Parameters<typeof buildBehavior>[0]['position'] = null;
   let samples = 0;
   if (m.position && m.time) {
@@ -279,6 +280,7 @@ export function buildNumpyBehavior(
       },
       units: opts.units as PositionUnits,
       clock: opts.clock,
+      provenance,
     };
   }
 
@@ -297,6 +299,8 @@ export function buildNumpyBehavior(
               ),
             };
           }),
+          clock: opts.clock,
+          provenance,
         }
       : null;
   if (frameLabels) {
@@ -317,6 +321,7 @@ export function buildNumpyBehavior(
       name: e.name,
       clock: opts.clock,
       source: arr(e.starts).path,
+      provenance,
       bouts: a.map((s, i) => ({ label: e.label, start_s: s, stop_s: b[i] })),
     };
   });
@@ -326,6 +331,7 @@ export function buildNumpyBehavior(
       name: k.name,
       clock: opts.clock,
       source: arr(k.times).path,
+      provenance,
       events: values(arr(k.times)).map((t) => ({ label: k.label, time_s: t })),
     };
   });
@@ -336,7 +342,7 @@ export function buildNumpyBehavior(
     for (const role of roles)
       sources.push({ path, role, format: 'numpy-array', bytes: any.bytes, sha256: any.sha256 });
   }
-  const doc: BehaviorFile = buildBehavior({
+  const behavior = await buildBehavior({
     session: opts.session,
     stream: opts.stream,
     created: opts.created,
@@ -351,5 +357,5 @@ export function buildNumpyBehavior(
     warnings.push(
       `${position.table.n_lost} of ${samples} position samples are not finite and count as lost.`,
     );
-  return { doc, warnings };
+  return { behavior, warnings };
 }

@@ -21,6 +21,7 @@ import {
   writeProject,
   BehaviorImportError,
   RUN_FILE,
+  type Behavior,
   type BehaviorFileInput,
   type BehaviorImport,
   type IndexFile,
@@ -105,17 +106,17 @@ export function unanswered(q: OpenQuestions, a: Answers): string[] {
 }
 
 /** Import `chosen` with the user's `answers`; a refusal is returned as its message. */
-export function runImport(
+export async function runImport(
   chosen: readonly Candidate[],
   answers: Answers,
   session: string,
   stream: string | null,
   now: Date,
-): { ok: true; value: BehaviorImport } | { ok: false; error: string } {
+): Promise<{ ok: true; value: BehaviorImport } | { ok: false; error: string }> {
   try {
     return {
       ok: true,
-      value: importBehavior(chosen, {
+      value: await importBehavior(chosen, {
         session,
         stream,
         created: now,
@@ -128,6 +129,17 @@ export function runImport(
     if (e instanceof BehaviorImportError) return { ok: false, error: e.message };
     throw e;
   }
+}
+
+/** One line on what an import holds: position samples and units, epoch, marker and label sets. */
+export function importSummary(b: Behavior): string {
+  const { doc } = b;
+  const p = doc.position;
+  const pos = p
+    ? `${b.arrays.get(p.t_s)?.shape[0] ?? 0} position samples (${p.x_cm !== null ? 'cm' : 'px'}), `
+    : '';
+  const labels = doc.frame_labels ? `, ${doc.frame_labels.columns.length} label columns` : '';
+  return `${pos}${doc.epochs.length} epoch sets, ${doc.markers.length} marker sets${labels}.`;
 }
 
 /** Where an import is written: the project folder (writable), or a zip handed to `deliver`. */
@@ -163,7 +175,8 @@ export async function writeBehaviorImport(
   input: ImportWriteInput,
   now: Date,
 ): Promise<ImportWritten> {
-  const { doc, warnings } = input.imported;
+  const { behavior, warnings } = input.imported;
+  const { doc } = behavior;
   const taken = new Set(input.index.runs.map((r) => r.id));
   const wanted = runIdFor(now, BEHAVIOR_APP, taken);
   const opened: OpenedRunFolder =
@@ -182,7 +195,15 @@ export async function writeBehaviorImport(
     },
     now,
   );
-  await opened.sink.writeText(behaviorArtifactPath(doc.session), behaviorText(doc));
+  const artifact = behaviorArtifactPath(doc.session);
+  await opened.sink.writeText(artifact, behaviorText(behavior));
+  const npz = behavior.npz;
+  if (doc.arrays && npz) {
+    const path = `${artifact.slice(0, artifact.lastIndexOf('/') + 1)}${doc.arrays.file}`;
+    await opened.sink.writeFile(path, async (sink) => {
+      await sink.write(npz);
+    });
+  }
   await opened.sink.writeText(RUN_FILE, fileText('run', run));
   const project = registerBehaviorFiles(input.project, doc.session, doc.sources, doc.stream, now);
   const index = withRun(input.index, run, opened.folder, now);

@@ -5,6 +5,8 @@ export class MemDir implements WritableDirLike {
   readonly kind = 'directory' as const;
   dirs = new Map<string, MemDir>();
   files = new Map<string, string>();
+  /** The bytes of each file written through a handle (`files` holds them decoded as text). */
+  bytes = new Map<string, Uint8Array>();
   writes: string[] = [];
   /** Files whose write was aborted (never stored). */
   aborts: string[] = [];
@@ -31,18 +33,26 @@ export class MemDir implements WritableDirLike {
     if (!this.files.has(name) && !o?.create) throw new DOMException('not found', 'NotFoundError');
     return {
       createWritable: async () => {
-        let buf = '';
+        const chunks: Uint8Array[] = [];
         return {
           write: async (d: Uint8Array | string | Blob) => {
-            buf +=
+            chunks.push(
               typeof d === 'string'
-                ? d
+                ? new TextEncoder().encode(d)
                 : d instanceof Blob
-                  ? await d.text()
-                  : new TextDecoder().decode(d);
+                  ? new Uint8Array(await d.arrayBuffer())
+                  : d.slice(),
+            );
           },
           close: async () => {
-            this.files.set(name, buf);
+            const all = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+            let at = 0;
+            for (const c of chunks) {
+              all.set(c, at);
+              at += c.length;
+            }
+            this.bytes.set(name, all);
+            this.files.set(name, new TextDecoder().decode(all));
             this.writes.push(name);
           },
           abort: async () => {
