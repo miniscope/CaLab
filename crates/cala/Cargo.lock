@@ -33,6 +33,7 @@ checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 name = "calab-cala"
 version = "0.1.0"
 dependencies = [
+ "calab-numerics",
  "console_error_panic_hook",
  "matrixmultiply",
  "proptest",
@@ -45,6 +46,10 @@ dependencies = [
  "sha2",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "calab-numerics"
+version = "0.1.0"
 
 [[package]]
 name = "cfg-if"
