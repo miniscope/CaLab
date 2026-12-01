@@ -1,4 +1,4 @@
-/* The run rail: RunRail.tsx, its machine block (MachineRow.tsx) and the export on it. Loaded after layout.css, before delight.css. */
+/* The run rail: RunRail.tsx, its machine block (MachineRow.tsx) and the export in its buttons' slot. Loaded after layout.css, before delight.css. */
 
 /* ---- Run rail: the stage track, its line, and the live figures, always in view ---- */
 .cala-rail {
@@ -36,11 +36,13 @@
   padding: 0 var(--space-1);
 }
 
+/* One fixed height whether it holds the run's icon buttons or Export ▾ ↻, so the rail never
+   changes height between stages. */
 .cala-rail__line {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 22px;
+  height: 26px;
 }
 
 .cala-rail__label {
@@ -53,22 +55,70 @@
 }
 
 .cala-rail__controls {
-  flex: none;
+  flex: 0 1 auto;
   display: flex;
+  align-items: center;
   gap: var(--space-1);
+  min-width: 0;
 }
 
 .cala-rail__controls .cala-icon-btn {
+  flex: none;
   margin-left: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  height: 26px;
+}
+
+.cala-rail__export {
+  display: flex;
+  min-width: 0;
+}
+
+.cala-rail__export[hidden] {
+  display: none;
+}
+
+/* The alert: one line in the status hue with its icon; the full text is in the tooltip and the
+   whole card in the Run tab. */
+.cala-rail__alert {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  min-width: 0;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-control);
+  font-size: var(--font-size-sm);
+}
+
+.cala-rail__alert[data-state='warning'] {
+  color: var(--status-warning);
+  background: var(--status-warning-tint);
+}
+
+.cala-rail__alert[data-state='error'] {
+  color: var(--status-critical);
+  background: var(--status-critical-tint);
+}
+
+.cala-rail__alert svg {
+  flex: none;
+}
+
+.cala-rail__alert-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The figures in one row, each a name, a number and its mark on a fixed range. */
+/* Cells gets the wider column (its sparkline is the run's shape); Speed the narrower. */
 .cala-rail__figs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   border-top: 1px solid var(--line);
   padding-top: var(--space-2);
 }
@@ -95,19 +145,6 @@
 
 .cala-fig + .cala-fig {
   border-left: 1px solid var(--line);
-}
-
-/* A phone-wide rail puts the figures in rows of two. */
-@container rail (max-width: 400px) {
-  .cala-rail__figs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    row-gap: var(--space-2);
-  }
-
-  .cala-fig:nth-child(odd) {
-    padding-left: 0;
-    border-left: none;
-  }
 }
 
 .cala-fig__name {
@@ -157,6 +194,7 @@
 .cala-fig__spark {
   position: relative;
   display: block;
+  overflow: hidden;
 }
 
 /* The Cells sparkline's range, printed at the right of the name because its end steps
@@ -188,6 +226,17 @@
 
 .cala-fig__status--converged {
   color: var(--status-ok);
+}
+
+/* The final cell set: a neutral check (done is not "ok"). */
+.cala-fig__status--final {
+  color: var(--ink-2);
+}
+
+.cala-fig__status-word {
+  margin-left: 3px;
+  color: var(--ink-2);
+  font-size: var(--font-size-xs);
 }
 
 .cala-fig__warn {
@@ -359,26 +408,59 @@
   color: var(--status-warning);
 }
 
-/* ---- Export on the run rail ---- */
-.cala-rail__export:empty {
-  display: none;
-}
-
+/* ---- Export in the rail's buttons' slot: its one-line note to the left of the button ---- */
 .cala-export {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  min-width: 0;
 }
 
 .cala-export__note {
+  order: -1;
   min-width: 0;
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--font-size-xs);
   color: var(--ink-2);
 }
 
-/* On the rail the menu opens downward, over the tabs. */
+.cala-export__note:empty {
+  display: none;
+}
+
+.cala-export__note [data-state='error'] {
+  color: var(--status-critical);
+}
+
+.cala-export__note [data-state='warning'] {
+  color: var(--status-warning);
+}
+
+.cala-rail .cala-menu {
+  flex: none;
+}
+
+.cala-rail .cala-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  box-sizing: border-box;
+  padding-block: 0;
+}
+
+/* On the rail the menu opens downward over the tabs, its right edge on the button's. */
 .cala-rail .cala-menu__body {
   top: calc(100% + 4px);
   bottom: auto;
+  left: auto;
+  right: 0;
   z-index: 20;
+}
+
+.cala-menu__note {
+  color: var(--ink-2);
+  font-size: var(--font-size-xs);
 }
