@@ -1,0 +1,461 @@
+//! The auROC analysis: how well each cell's activity separates the frames of
+//! a behaviour state from the rest of the scored frames, or from another
+//! state's, tested against a shift null and corrected across cells.
+//!
+//! The auROC of a comparison is the Mann-Whitney probability that the
+//! activity at a random frame of the first group exceeds the activity at a
+//! random frame of the second, ties counting one half: 1 when the groups
+//! separate completely with higher activity in the first, 0.5 at chance.
+//! It is computed exactly from integer rank counts ([`kernels::rank`]), so
+//! the observed value and every null value are exact and identical on every
+//! target.
+//!
+//! Speed-stratified auROC: with a stratum width set, frames are put in speed
+//! bands of that width (frames of unknown speed in a band of their own) and
+//! only pairs of frames in the same band count, so a cell that follows speed
+//! does not separate states that differ in speed.
+//!
+//! Inputs are per frame: activity (cells × frames, cell-major), the frame
+//! rate, the [`States`] and the speed (needed by the speed strata, and used
+//! to report the speed confound). A cell
+//! with any non-finite sample gets `NaN` auROC and p-values. With a time bin,
+//! activity is summed per bin, speed averaged per bin and states read per bin
+//! ([`crate::rebin`]); every duration then converts at the bin rate.
+//!
+//! The null is the circular shift: one plan shared by every comparison
+//! (stream [`StreamKind::ShiftPlan`] of the analysis id).
+//!
+//! Speed confound: for every comparison the speed is compared between the two
+//! groups ([`crate::confound`]) and reported with a flag; it does not change
+//! the test.
+//!
+//! [`kernels::rank`]: crate::kernels::rank
+
+use std::fmt;
+
+use crate::confound::speed_ks;
+use crate::kernels::rank::{auroc_of, two_u, Grouping, RankScratch, RankedTrace};
+use crate::nullplan::{circular_shift_plan, CircularSpec, PlanError};
+use crate::params::{CabanaParams, Correction};
+use crate::rebin::{bin_states, frames_per_bin, mean_bins, sum_bins, RebinError};
+use crate::rng::{stream, StreamKind};
+use crate::shuffle::{
+    run, Cancelled, Control, PlanSlice, Progress, RunOptions, ShiftStatistic, ShuffleRun,
+};
+use crate::states::{groups, Comparison, States, StatesError};
+use crate::stats::{benjamini_hochberg, bonferroni, Tail};
+
+/// The stable id of the auROC analysis: the `analysis` coordinate of its
+/// null plans' draws.
+pub const AUROC_ANALYSIS_ID: u32 = 2;
+
+/// One session's inputs to the auROC analysis.
+#[derive(Clone, Copy, Debug)]
+pub struct AurocInput<'a> {
+    /// Activity, `n_cells` rows of one sample per frame.
+    pub activity: &'a [f64],
+    /// Cells in `activity`.
+    pub n_cells: usize,
+    /// Frame rate, Hz.
+    pub fs_hz: f64,
+    /// The behaviour states per frame.
+    pub states: &'a States,
+    /// The states' names, one per state (`params.auroc.pairs` names them).
+    pub state_names: &'a [String],
+    /// Speed per frame (cm/s; `NaN` where unknown): needed by the speed
+    /// strata; with it, every comparison reports its speed confound.
+    pub speed: Option<&'a [f64]>,
+}
+
+/// Why the analysis cannot run.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AurocError {
+    /// The inputs or parameters do not fit together.
+    Input(String),
+    /// The states cannot be grouped.
+    States(StatesError),
+    /// The time bin does not fit the session.
+    Rebin(RebinError),
+    /// A null plan cannot be made.
+    Plan(PlanError),
+    /// The progress hook cancelled the run.
+    Cancelled,
+}
+
+impl fmt::Display for AurocError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Input(m) => f.write_str(m),
+            Self::States(e) => write!(f, "{e}"),
+            Self::Rebin(e) => write!(f, "{e}"),
+            Self::Plan(e) => write!(f, "{e}"),
+            Self::Cancelled => write!(f, "{Cancelled}"),
+        }
+    }
+}
+
+impl std::error::Error for AurocError {}
+
+/// The auROC of a set of cells for a set of comparisons, ready to evaluate
+/// under any shift: a [`ShiftStatistic`] with one statistic per comparison.
+#[derive(Clone, Debug)]
+pub struct AurocStatistic {
+    traces: Vec<Option<RankedTrace>>,
+    /// Per comparison: its groups within strata.
+    groups: Vec<Grouping>,
+    /// Per comparison: whether both groups are large enough.
+    defined: Vec<bool>,
+}
+
+impl AurocStatistic {
+    /// The statistic of the `n_cells` rows of `activity` for the comparisons
+    /// `groups`; a comparison whose `defined` is false gives `NaN`.
+    pub fn new(
+        activity: &[f64],
+        n_cells: usize,
+        groups: Vec<Grouping>,
+        defined: Vec<bool>,
+    ) -> Self {
+        let n = activity.len().checked_div(n_cells).unwrap_or(0).max(1);
+        let traces = activity.chunks_exact(n).map(RankedTrace::new).collect();
+        Self {
+            traces,
+            groups,
+            defined,
+        }
+    }
+
+    fn value(&self, cell: usize, j: usize, shift: u32, s: &mut RankScratch) -> f64 {
+        let (Some(trace), true) = (&self.traces[cell], self.defined[j]) else {
+            return f64::NAN;
+        };
+        let g = &self.groups[j];
+        auroc_of(two_u(trace, g, shift, s), g.pairs2())
+    }
+}
+
+impl ShiftStatistic for AurocStatistic {
+    type Scratch = RankScratch;
+
+    fn n_cells(&self) -> usize {
+        self.traces.len()
+    }
+
+    fn n_stats(&self) -> usize {
+        self.groups.len()
+    }
+
+    fn scratch(&self) -> RankScratch {
+        RankScratch::default()
+    }
+
+    fn eval(&self, cell: usize, shift: u32, s: &mut RankScratch, out: &mut [f64]) {
+        for (j, o) in out.iter_mut().enumerate() {
+            *o = self.value(cell, j, shift, s);
+        }
+    }
+}
+
+/// The results of one comparison.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComparisonResult {
+    /// What was compared.
+    pub comparison: Comparison,
+    /// `"<state> vs rest"` or `"<a> vs <b>"`.
+    pub name: String,
+    /// Samples (frames, or bins) in the first group.
+    pub n_pos: u32,
+    /// Samples in the second group.
+    pub n_neg: u32,
+    /// Pairs of samples the auROC compares: `n_pos · n_neg`, or with speed
+    /// strata the pairs within a stratum.
+    pub n_pairs: u64,
+    /// Whether both groups hold at least `min_group_s` and some pair is
+    /// compared; when not, every value is `NaN`.
+    pub defined: bool,
+    /// auROC per cell.
+    pub auroc: Vec<f64>,
+    /// Its p-value per cell.
+    pub p: Vec<f64>,
+    /// Its p-value corrected across cells.
+    pub p_adj: Vec<f64>,
+    /// Per cell: 1 when the corrected p-value is below the significance
+    /// level and the auROC is above 0.5, −1 when below 0.5, otherwise 0.
+    pub selective: Vec<i8>,
+    /// Surrogates in the null. The smallest p-value is
+    /// `1 / (n_shuffles + 1)` (twice that, two-sided).
+    pub n_shuffles: u32,
+    /// Hash of the null plan.
+    pub plan_hash: u64,
+    /// The Kolmogorov-Smirnov distance between the speeds of the two groups,
+    /// in `[0, 1]` (`NaN` when a group has no known speed); `None` when no
+    /// speed was given.
+    pub speed_ks: Option<f64>,
+    /// Whether `speed_ks` exceeds `params.auroc.speed_confound_ks`: the
+    /// comparison's states differ in speed enough that a cell that follows
+    /// speed can look state-selective.
+    pub speed_confound_warn: bool,
+}
+
+impl ComparisonResult {
+    /// Group sizes, pairs, shuffles, whether defined and the speed confound,
+    /// as a JSON object (the bindings' `info_json`; a `NaN` is `null`).
+    pub fn info_json(&self) -> String {
+        serde_json::json!({
+            "n_pos": self.n_pos,
+            "n_neg": self.n_neg,
+            "n_pairs": self.n_pairs,
+            "defined": self.defined,
+            "n_shuffles": self.n_shuffles,
+            "speed_ks": self.speed_ks,
+            "speed_confound_warn": self.speed_confound_warn,
+        })
+        .to_string()
+    }
+}
+
+/// The auROC results of one session.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AurocResult {
+    /// Frames per sample: 1, or the frames of a time bin.
+    pub frames_per_bin: u32,
+    /// Samples analysed (frames, or bins).
+    pub n_samples: u32,
+    /// Scored bins left out because a state held in only part of them.
+    pub n_mixed_dropped: u32,
+    /// Smallest shift of the null plans, samples.
+    pub min_shift_samples: u32,
+    /// One entry per comparison, in the order they were asked for.
+    pub comparisons: Vec<ComparisonResult>,
+}
+
+/// The comparisons `params.auroc` asks for, given the states' names.
+pub fn comparisons_of(
+    params: &CabanaParams,
+    names: &[String],
+) -> Result<Vec<Comparison>, AurocError> {
+    let mut out = Vec::new();
+    if params.auroc.each_vs_rest {
+        out.extend((0..names.len()).map(Comparison::VsRest));
+    }
+    let index = |name: &String| {
+        names
+            .iter()
+            .position(|n| n == name)
+            .ok_or_else(|| AurocError::Input(format!("no state is named {name:?}")))
+    };
+    for [a, b] in &params.auroc.pairs {
+        out.push(Comparison::Pair(index(a)?, index(b)?));
+    }
+    Ok(out)
+}
+
+fn name_of(c: Comparison, names: &[String]) -> String {
+    match c {
+        Comparison::VsRest(a) => format!("{} vs rest", names[a]),
+        Comparison::Pair(a, b) => format!("{} vs {}", names[a], names[b]),
+    }
+}
+
+fn check(input: &AurocInput<'_>) -> Result<usize, AurocError> {
+    let n = input.states.n_frames;
+    if input.activity.len() != input.n_cells * n || n < 2 {
+        return Err(AurocError::Input(format!(
+            "activity of length {} is not {} cells of {n} frames",
+            input.activity.len(),
+            input.n_cells
+        )));
+    }
+    if input.state_names.len() != input.states.n_states {
+        return Err(AurocError::Input(format!(
+            "{} state names for {} states",
+            input.state_names.len(),
+            input.states.n_states
+        )));
+    }
+    if input.speed.is_some_and(|s| s.len() != n) {
+        return Err(AurocError::Input("speed needs one value per frame".into()));
+    }
+    if !(input.fs_hz.is_finite() && input.fs_hz > 0.0) {
+        return Err(AurocError::Input(format!(
+            "the frame rate {} Hz is not positive",
+            input.fs_hz
+        )));
+    }
+    Ok(n)
+}
+
+/// `p` corrected across cells by `correction`; min-p reads the kept null of
+/// statistic `stat` of `shuffled`.
+fn correct(
+    correction: Correction,
+    p: &[f64],
+    shuffled: &ShuffleRun,
+    stat: usize,
+    tail: Tail,
+) -> Result<Vec<f64>, AurocError> {
+    Ok(match correction {
+        Correction::None => p.to_vec(),
+        Correction::Bonferroni => bonferroni(p),
+        Correction::BenjaminiHochberg => benjamini_hochberg(p),
+        Correction::MinP => shuffled
+            .min_p_adjusted(stat, tail)
+            .ok_or_else(|| AurocError::Input("min-p needs the kept null".into()))?,
+    })
+}
+
+/// The speed band of every sample: `0` for an unknown speed, `1 + ⌊v / w⌋`
+/// for a speed `v` (cm/s) and band width `w`; and the number of bands.
+pub fn speed_strata(speed: &[f64], width_cm_s: f64) -> Result<(Vec<u16>, usize), AurocError> {
+    let band = |v: f64| {
+        if v.is_finite() {
+            1.0 + (v.max(0.0) / width_cm_s).floor()
+        } else {
+            0.0
+        }
+    };
+    let top = speed.iter().map(|&v| band(v)).fold(0.0, f64::max);
+    if top >= f64::from(u16::MAX) {
+        return Err(AurocError::Input(format!(
+            "speed bands of {width_cm_s} cm/s make more than {} bands",
+            u16::MAX
+        )));
+    }
+    let strata = speed.iter().map(|&v| band(v) as u16).collect();
+    Ok((strata, top as usize + 1))
+}
+
+/// Runs the auROC analysis of `input` for `comparisons` under `params`.
+/// `analysis` keys the null plans ([`AUROC_ANALYSIS_ID`] in the app and in
+/// Python). `on_batch` is called between batches of shuffles and may cancel.
+pub fn analyze(
+    input: &AurocInput<'_>,
+    comparisons: &[Comparison],
+    params: &CabanaParams,
+    analysis: u32,
+    on_batch: &mut dyn FnMut(Progress) -> Control,
+) -> Result<AurocResult, AurocError> {
+    let n = check(input)?;
+    let a = &params.auroc;
+    a.check().map_err(AurocError::Input)?;
+
+    // Samples: frames, or time bins.
+    let k = if a.time_bin_s > 0.0 {
+        frames_per_bin(a.time_bin_s, input.fs_hz, n).map_err(AurocError::Rebin)?
+    } else {
+        1
+    };
+    let fs = input.fs_hz / k as f64;
+    let (activity, states, speed, n_mixed) = if k > 1 {
+        let (st, mixed) = bin_states(input.states, k, a.mixed_bins.into());
+        (
+            sum_bins(input.activity, input.n_cells, k),
+            st,
+            input.speed.map(|s| mean_bins(s, k)),
+            mixed,
+        )
+    } else {
+        (
+            input.activity.to_vec(),
+            input.states.clone(),
+            input.speed.map(<[f64]>::to_vec),
+            0,
+        )
+    };
+    let ns = states.n_frames;
+
+    let (stratum, n_strata) = if a.speed_strata {
+        let sp = speed
+            .as_deref()
+            .ok_or_else(|| AurocError::Input("speed strata need the speed".into()))?;
+        speed_strata(sp, a.speed_stratum_cm_s)?
+    } else {
+        (vec![0; ns], 1)
+    };
+    let mut grouped = Vec::with_capacity(comparisons.len());
+    let mut defined = Vec::with_capacity(comparisons.len());
+    let mut ks = Vec::with_capacity(comparisons.len());
+    let min_samples = a.min_group_s * fs;
+    for &c in comparisons {
+        let (code, n_pos, n_neg) =
+            groups(&states, c, a.overlap.into()).map_err(AurocError::States)?;
+        ks.push(speed.as_deref().map(|sp| speed_ks(sp, &code)));
+        let g = Grouping::new(code, stratum.clone(), n_strata);
+        defined.push(
+            g.pairs2() > 0 && f64::from(n_pos) >= min_samples && f64::from(n_neg) >= min_samples,
+        );
+        grouped.push(g);
+    }
+    let stat = AurocStatistic::new(&activity, input.n_cells, grouped, defined.clone());
+
+    let min_shift = (params.null.min_shift_s * fs).round().max(0.0) as u32;
+    let st = stream(params.null.seed, analysis, StreamKind::ShiftPlan);
+    let tail: Tail = a.tail.into();
+    let correction = params.inference.correction;
+    let options = RunOptions {
+        batch: 50,
+        keep_null: correction == Correction::MinP,
+    };
+    let spec = CircularSpec {
+        n_frames: ns as u32,
+        min_shift,
+        n_shuffles: params.null.n_shuffles,
+    };
+    let plan = circular_shift_plan(&st, &spec).map_err(AurocError::Plan)?;
+    let r = run(
+        &stat,
+        0..input.n_cells,
+        PlanSlice {
+            shifts: &plan.shifts,
+            first: 0,
+        },
+        options,
+        on_batch,
+    )
+    .map_err(|_| AurocError::Cancelled)?;
+    let hash = plan.hash();
+
+    let alpha = params.inference.alpha;
+    let mut out = Vec::with_capacity(comparisons.len());
+    for j in 0..comparisons.len() {
+        let auroc = r.observed_of(j);
+        let p = r.p_values(j, tail);
+        let p_adj = correct(correction, &p, &r, j, tail)?;
+        let selective = auroc
+            .iter()
+            .zip(&p_adj)
+            .map(|(&v, &q)| match (q < alpha, v > 0.5, v < 0.5) {
+                (true, true, _) => 1,
+                (true, _, true) => -1,
+                _ => 0,
+            })
+            .collect();
+        let g = &stat.groups[j];
+        out.push(ComparisonResult {
+            comparison: comparisons[j],
+            name: name_of(comparisons[j], input.state_names),
+            n_pos: g.total_pos(),
+            n_neg: g.total_neg(),
+            n_pairs: g.pairs2() / 2,
+            defined: defined[j],
+            auroc,
+            p,
+            p_adj,
+            selective,
+            n_shuffles: params.null.n_shuffles,
+            plan_hash: hash,
+            speed_ks: ks[j],
+            speed_confound_warn: ks[j].is_some_and(|d| d > a.speed_confound_ks),
+        });
+    }
+    Ok(AurocResult {
+        frames_per_bin: k as u32,
+        n_samples: ns as u32,
+        n_mixed_dropped: n_mixed as u32,
+        min_shift_samples: min_shift.max(1),
+        comparisons: out,
+    })
+}
+
+#[cfg(test)]
+mod tests;

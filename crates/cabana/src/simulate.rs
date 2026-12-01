@@ -188,7 +188,7 @@ pub struct SimSession {
 }
 
 /// A standard normal draw (Box-Muller, one of the pair).
-fn normal(rng: &mut Rng) -> f64 {
+pub(crate) fn normal(rng: &mut Rng) -> f64 {
     let u1 = 1.0 - rng.next_f64();
     let u2 = rng.next_f64();
     libm::sqrt(-2.0 * libm::log(u1)) * libm::cos(std::f64::consts::TAU * u2)
@@ -196,7 +196,7 @@ fn normal(rng: &mut Rng) -> f64 {
 
 /// A Poisson draw of mean `lambda` (Knuth's product of uniforms; the means
 /// here are at most a few per frame).
-fn poisson(rng: &mut Rng, lambda: f64) -> u32 {
+pub(crate) fn poisson(rng: &mut Rng, lambda: f64) -> u32 {
     if lambda.is_nan() || lambda <= 0.0 {
         return 0;
     }
