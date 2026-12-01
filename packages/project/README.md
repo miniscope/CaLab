@@ -53,8 +53,8 @@ change. What binds is the `required` lists and the enums.
 - `identity[]`: the cell-match files, by path.
 
 A scan of the data folder updates the sessions (`reconcileStreams`) only for the
-stream roles it looked for: cala's scan looks for Miniscopes, so a behaviour
-camera registered by another app is kept, never reported missing, and a
+stream roles it looked for (cala's scan looks for Miniscopes and behaviour
+cameras); a stream of another role is kept, never reported missing, and a
 session's files and label are kept.
 
 ## The run file
@@ -191,3 +191,9 @@ an animal project stays movable and can be in several cohorts.
   unknown one).
 - A cohort's own runs go in `runs/` beside the file; their links to project runs
   carry `project`.
+
+## Known limitations
+
+- Renaming a session folder keeps its streams (matched by start time and frame
+  count, the old id in `previous_ids`) but drops the session's registered files:
+  a session file's `path` is not rewritten.

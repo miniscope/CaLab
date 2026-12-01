@@ -103,6 +103,8 @@ function animalDir(granted: boolean): MemDir {
 async function setup(
   o: {
     granted?: boolean;
+    /** More files in the animal folder (e.g. behaviour cameras). */
+    extra?: File[];
     prepare?: (root: MemDir) => Promise<void>;
     /** Open this folder again (a reopen) instead of a new one. */
     root?: MemDir;
@@ -111,7 +113,7 @@ async function setup(
   const fake = fakeRunner();
   const root = o.root ?? animalDir(o.granted ?? true);
   await o.prepare?.(root);
-  const { entries, sessions } = animal();
+  const { entries, sessions } = animal(o.extra);
   let t = Date.UTC(2026, 10, 28, 12);
   const store = createRoot(() =>
     createProjectStore({
@@ -189,6 +191,57 @@ describe('project store', () => {
     expect(p.project.name).toBe('mouse1');
     expect(p.sessions.map((s) => s.id)).toEqual(ids.map((x) => x.split('/').slice(0, 2).join('/')));
     expect(savedIndex(root).streams.map((s) => s.ref)).toEqual(ids);
+  });
+
+  it('registers the behaviour cameras as streams of their sessions; they are never rows', async () => {
+    const cams = DAYS.map((d) =>
+      makeFile('0.avi', new Uint8Array(4), `mouse1/${d}/09_00_00/BehavCam_0`),
+    );
+    const { store, root } = await setup({ extra: cams });
+    expect(store.tableRows().map((r) => r.session.id)).toEqual(ids);
+    expect(store.summary()?.sessions).toBe(3);
+    const p = savedProject(root);
+    for (const s of p.sessions)
+      expect(s.streams.map((x) => [x.id, x.role])).toEqual([
+        ['My_V4_Miniscope', 'miniscope'],
+        ['BehavCam_0', 'behavior-camera'],
+      ]);
+    const cam = savedIndex(root).streams.find((x) => x.ref.endsWith('BehavCam_0'))!;
+    expect(cam).toMatchObject({ role: 'behavior-camera', missing: false, frames: null });
+    // Opened again without the cameras (a copy of the Miniscope folders only): kept, not lost.
+    const again = await setup({ root });
+    expect(again.store.tableRows()).toHaveLength(3);
+    expect(savedProject(root).sessions[0].streams.map((x) => x.role)).toEqual([
+      'miniscope',
+      'behavior-camera',
+    ]);
+  });
+
+  it('leaves out a behaviour camera in the same folder as the Miniscope (one ref for both)', async () => {
+    const fake = fakeRunner();
+    const entries = entriesFromFiles([
+      makeFile('msCam1.avi', new Uint8Array(4), 'mouse1/day1'),
+      makeFile('behavCam1.avi', new Uint8Array(4), 'mouse1/day1'),
+    ]);
+    const sessions = discoverSessions(entries).sessions!;
+    expect(sessions).toHaveLength(1);
+    const root = animalDir(true);
+    const store = createRoot(() =>
+      createProjectStore({
+        probe: async (s) => s.map(() => ({ info: INFO })),
+        multiRun: fake.runner,
+        version: 'test',
+      }),
+    );
+    await store.open({
+      rootName: 'mouse1',
+      entries,
+      handle: root as unknown as ReadDirLike,
+      sessions,
+    });
+    expect(savedProject(root).sessions.flatMap((s) => s.streams.map((x) => x.role))).toEqual([
+      'miniscope',
+    ]);
   });
 
   it('without readwrite nothing is written until a change asks for it', async () => {
@@ -440,6 +493,45 @@ describe('project store', () => {
     expect(projectDir(root)!.files.get('calab-project.json')).toBe(bad);
     // The index is still kept in line.
     expect(projectDir(root)!.files.has('calab-index.json')).toBe(true);
+  });
+
+  it('an older version opens read-only; Start fresh sets it aside and starts a new project', async () => {
+    const old = JSON.stringify({ ...emptyProject('mouse1', new Date(0)), version: 1 });
+    const { store, root } = await setup({
+      prepare: async (r) => {
+        await r.put('calab-project/calab-project.json', old);
+        await r.put('calab-project/runs/r1_cala/s1/cala-export.npz', 'npz bytes');
+      },
+    });
+    expect(store.readOnly()).toBe(true);
+    expect(store.olderVersion()).toBe(1);
+    expect(store.canStartFresh()).toBe(true);
+    expect(await store.startFresh()).toBe(true);
+    const aside = [...root.dirs.keys()].find((k) => k.startsWith('calab-project-v1-'))!;
+    expect(aside).toMatch(/^calab-project-v1-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$/);
+    // Nothing deleted: the old file and its runs are in the folder set aside.
+    expect(root.dirs.get(aside)!.files.get('calab-project.json')).toBe(old);
+    expect(root.dirs.get(aside)!.dirs.get('runs')!.dirs.has('r1_cala')).toBe(true);
+    // A new project, written and writable.
+    expect(store.readOnly()).toBe(false);
+    expect(store.olderVersion()).toBeNull();
+    expect(savedProject(root).version).toBe(2);
+    expect(store.tableRows().map((r) => r.session.id)).toEqual(ids);
+    expect(store.warnings()[0]).toContain(`copied to ${aside}`);
+  });
+
+  it('offers Start fresh only for an older version, not a broken or newer file', async () => {
+    for (const text of [
+      '{"format":"calab-project", trunc',
+      '{"format":"calab-project","version":3}',
+    ]) {
+      const { store } = await setup({
+        prepare: (r) => r.put('calab-project/calab-project.json', text),
+      });
+      expect(store.readOnly()).toBe(true);
+      expect(store.olderVersion()).toBeNull();
+      expect(await store.startFresh()).toBe(false);
+    }
   });
 
   it('an unreadable project folder is an error, not a new project: nothing is written', async () => {

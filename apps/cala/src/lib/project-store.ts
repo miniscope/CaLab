@@ -11,6 +11,7 @@ import { createEffect, createSignal, on, untrack } from 'solid-js';
 import { checkLayer, deleteAt, getAt, layerEntries, mergeLayer } from '@calab/core';
 import {
   afterStep,
+  asideName,
   emptyProject,
   existingDir,
   fileAt,
@@ -26,7 +27,6 @@ import {
   projectDefaults,
   projectFilesFromEntries,
   projectRunSink,
-  projectStreamRefs,
   projectZipSink,
   matchPath,
   nextMatchId,
@@ -35,6 +35,7 @@ import {
   readProjectFile,
   rebuildIndex,
   reconcileStreams,
+  setFolderAside,
   removeStep,
   runIdFor,
   runIsGoing,
@@ -54,6 +55,7 @@ import {
   type FoundRun,
   type IndexFile,
   type IndexStream,
+  type MovableDirLike,
   type PlanState,
   type PlanStep,
   type ProjectFile,
@@ -79,6 +81,8 @@ import {
 } from './project-index.ts';
 import { ensurePermission } from './fs-handles.ts';
 import {
+  cameraSessions,
+  discoverKinds,
   readStartMs,
   toSessionInput,
   validateSessions,
@@ -89,8 +93,26 @@ import { addCalaSteps, CALA_APP, CALA_SPEC, isCalaStepKind } from './cala-app.ts
 import { errMsg } from './errors.ts';
 import { downloadBlob } from './export.ts';
 
-/** The stream roles cala's folder scan looks for; a stream of another role is kept as it is. */
-const SCANNED_ROLES: ReadonlySet<ProjectStream['role']> = new Set(['miniscope', 'live']);
+/**
+ * The stream roles cala's folder scan looks for; a stream of another role is kept as it is.
+ * Behaviour cameras are registered (`behavior-camera`) so other apps find them; cala never runs
+ * them.
+ */
+const SCANNED_ROLES: ReadonlySet<ProjectStream['role']> = new Set([
+  'miniscope',
+  'live',
+  'behavior-camera',
+]);
+
+/** The stream roles cala runs: the rows of its table. */
+const RUN_ROLES: ReadonlySet<ProjectStream['role']> = new Set(['miniscope', 'live']);
+
+/** The refs of the streams cala runs, in the project's order. */
+function runStreamRefs(p: Pick<ProjectFile, 'sessions'>): string[] {
+  return p.sessions.flatMap((s) =>
+    s.streams.filter((x) => RUN_ROLES.has(x.role)).map((x) => streamRef(s.id, x.id)),
+  );
+}
 
 /** What `openProject` opens: a picked folder (or files), or a live stream. */
 export interface ProjectOpen {
@@ -366,8 +388,40 @@ export class ProjectWriter {
   }
 }
 
+/**
+ * The behaviour cameras of an opened folder as scanned streams: the camera kinds beside the
+ * Miniscope sessions. A camera whose ref is a Miniscope stream's (a flat folder holding both
+ * `msCam*.avi` and `behavCam*.avi`) is left out: the two would be one stream.
+ */
+async function cameraStreams(o: ProjectOpen): Promise<ScannedStream[]> {
+  if (o.entries.length === 0) return [];
+  const cams = cameraSessions(o.entries, await discoverKinds(o.entries), o.sessions);
+  const scopes = new Set(o.sessions.map((c) => projectSessionId(c.dir)));
+  const out: ScannedStream[] = [];
+  for (const c of cams) {
+    const ref = projectSessionId(c.dir);
+    if (scopes.has(ref) || out.some((x) => x.ref === ref)) continue;
+    out.push({ ref, role: 'behavior-camera', startMs: await readStartMs(c), frames: null });
+  }
+  return out;
+}
+
+/** The integer `version` of a JSON file's text; null when it has none. */
+function fileVersion(text: string): number | null {
+  try {
+    const v = (JSON.parse(text) as { version?: unknown }).version;
+    return typeof v === 'number' && Number.isInteger(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The project's streams as the index lists them: the scan's facts, missing ones flagged. */
-function indexStreams(project: ProjectFile, rows: readonly ProjectSessionRow[]): IndexStream[] {
+function indexStreams(
+  project: ProjectFile,
+  rows: readonly ProjectSessionRow[],
+  cameras: ReadonlySet<string>,
+): IndexStream[] {
   const byRef = new Map(rows.map((r) => [r.planned.stream, r.planned]));
   return project.sessions.flatMap((s) =>
     s.streams.map((x) => {
@@ -382,7 +436,7 @@ function indexStreams(project: ProjectFile, rows: readonly ProjectSessionRow[]):
         width: p?.info?.width ?? null,
         height: p?.info?.height ?? null,
         bit_depth: p?.info?.bitDepth ?? null,
-        missing: !p,
+        missing: x.role === 'behavior-camera' ? !cameras.has(ref) : !p,
         previous_refs: x.previous_ids,
       };
     }),
@@ -408,6 +462,8 @@ export function createProjectStore(deps: ProjectDeps) {
   const now = deps.now ?? (() => new Date());
   const [opened, setOpened] = createSignal<ProjectOpen | null>(null);
   const [rows, setRows] = createSignal<ProjectSessionRow[]>([]);
+  /** The behaviour cameras the scan found, as streams (never rows: cala does not run them). */
+  const [cameras, setCameras] = createSignal<ScannedStream[]>([]);
   const [project, setProject] = createSignal<ProjectFile | null>(null);
   const [index, setIndex] = createSignal<IndexFile | null>(null);
   /** The run files this page wrote into zips since the project was opened, by run id. */
@@ -417,6 +473,8 @@ export function createProjectStore(deps: ProjectDeps) {
   const [error, setError] = createSignal<string | null>(null);
   /** The project file could not be read (or is newer): it is shown, never written. */
   const [readOnly, setReadOnly] = createSignal(false);
+  /** The version of a project file made by an older CaLab (opened read-only); null otherwise. */
+  const [olderVersion, setOlderVersion] = createSignal<number | null>(null);
   /** The files in memory differ from the folder (saved at the next write). */
   const [dirty, setDirty] = createSignal(false);
   const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set());
@@ -516,12 +574,15 @@ export function createProjectStore(deps: ProjectDeps) {
   }
 
   function scanned(): ScannedStream[] {
-    return rows().map(({ planned: p }) => ({
-      ref: p.stream,
-      role: p.live ? 'live' : 'miniscope',
-      startMs: p.startMs,
-      frames: p.info?.frameCount ?? null,
-    }));
+    return [
+      ...rows().map(({ planned: p }): ScannedStream => ({
+        ref: p.stream,
+        role: p.live ? 'live' : 'miniscope',
+        startMs: p.startMs,
+        frames: p.info?.frameCount ?? null,
+      })),
+      ...cameras(),
+    ];
   }
 
   function makeWriter(p: ProjectFile, idx: IndexFile): ProjectWriter {
@@ -608,11 +669,13 @@ export function createProjectStore(deps: ProjectDeps) {
     setReadOnly(false);
     const pf = files.find((f) => f.path === PROJECT_FILE);
     let p: ProjectFile;
+    if (!pf) setOlderVersion(null);
     if (!pf) {
       p = emptyProject(o.rootName, t);
       changed = true;
     } else {
       const r = readProjectFile(pf.text);
+      setOlderVersion(r.ok || r.reason !== 'older' ? null : fileVersion(pf.text));
       if (r.ok) {
         p = r.value;
       } else {
@@ -673,7 +736,11 @@ export function createProjectStore(deps: ProjectDeps) {
     if (fresh) zipRuns.clear();
     const onDisk = new Set(foundRuns.map((r) => r.run.run.id));
     const runs = [...foundRuns, ...[...zipRuns.values()].filter((r) => !onDisk.has(r.run.run.id))];
-    const idx = rebuildIndex(runs, indexStreams(p, rows()), t);
+    const idx = rebuildIndex(
+      runs,
+      indexStreams(p, rows(), new Set(cameras().map((c) => c.ref))),
+      t,
+    );
     if (changed) p = { ...p, project: { ...p.project, updated: t.toISOString() } };
     writer = makeWriter(p, idx);
     setProject(p);
@@ -790,6 +857,7 @@ export function createProjectStore(deps: ProjectDeps) {
     setIndex(null);
     setSummary(null);
     setSavedRuns([]);
+    setCameras([]);
     setLayersFor(null);
     deps.setBase?.([]);
     writer = null;
@@ -818,6 +886,7 @@ export function createProjectStore(deps: ProjectDeps) {
             .probe(o.sessions.map(toSessionInput))
             .catch((err: unknown) => o.sessions.map(() => ({ error: errMsg(err) }))),
         ]);
+        setCameras(await cameraStreams(o));
         setRows(
           o.sessions.map((candidate, i) => {
             const r = probed[i];
@@ -841,7 +910,7 @@ export function createProjectStore(deps: ProjectDeps) {
       const existing = await load(true);
       if (!error()) setupLayers();
       setSummary({
-        sessions: projectStreamRefs(writer!.project).length,
+        sessions: runStreamRefs(writer!.project).length,
         live: o.live !== undefined,
         existing,
       });
@@ -851,6 +920,42 @@ export function createProjectStore(deps: ProjectDeps) {
       setError(errMsg(err));
     } finally {
       setLoading(false);
+    }
+  }
+
+  /**
+   * Whether "Start fresh" can run: the project file is an older CaLab's, the project folder is
+   * the default `calab-project/` of a folder opened through a handle, and it may be written.
+   */
+  const canStartFresh = () =>
+    olderVersion() !== null && !resultsHandle() && !!opened()?.handle && canWrite();
+
+  /**
+   * Set an older CaLab's `calab-project/` aside (`calab-project-v<version>-<time>`; nothing is
+   * deleted, see `setFolderAside`) and open the folder again as a new project. The caller asks
+   * the user first. Resolves false when it could not (the reason is in `error`).
+   */
+  async function startFresh(): Promise<boolean> {
+    const v = olderVersion();
+    const o = opened();
+    if (v === null || !o?.handle || !canStartFresh()) return false;
+    if (!(await grant())) {
+      setError('Writing to the folder was declined; the old project is left as it is.');
+      return false;
+    }
+    const aside = asideName(v, now());
+    try {
+      const how = await setFolderAside(o.handle as unknown as MovableDirLike, PROJECT_DIR, aside);
+      await load(true);
+      setupLayers();
+      setWarnings([
+        `The version ${v} project folder was ${how === 'moved' ? 'renamed' : 'copied'} to ${aside}; nothing in it was deleted. This is a new project.`,
+        ...warnings(),
+      ]);
+      return true;
+    } catch (err) {
+      setError(`Could not set the old project aside: ${errMsg(err)}`);
+      return false;
     }
   }
 
@@ -878,6 +983,7 @@ export function createProjectStore(deps: ProjectDeps) {
     setSavedRuns([]);
     setOpened(null);
     setRows([]);
+    setCameras([]);
     setProject(null);
     setIndex(null);
     setWarnings([]);
@@ -896,7 +1002,7 @@ export function createProjectStore(deps: ProjectDeps) {
     if (!p || !idx) return [];
     const byId = new Map(rows().map((r) => [r.planned.stream, r]));
     const facts = new Map(idx.streams.map((s) => [s.ref, s]));
-    return projectStreamRefs(p).map((ref) => {
+    return runStreamRefs(p).map((ref) => {
       const f = facts.get(ref);
       return {
         session: {
@@ -1093,7 +1199,7 @@ export function createProjectStore(deps: ProjectDeps) {
   function single(): ProjectSessionRow | null {
     const p = writer?.project ?? project();
     if (!p || rows().length !== 1) return null;
-    return projectStreamRefs(p).length === 1 ? rows()[0] : null;
+    return runStreamRefs(p).length === 1 ? rows()[0] : null;
   }
 
   /** Why `startPlan` or `runStreams` returned false: the first thing that keeps the plan from running. */
@@ -1223,6 +1329,9 @@ export function createProjectStore(deps: ProjectDeps) {
     loading,
     error,
     readOnly,
+    olderVersion,
+    canStartFresh,
+    startFresh,
     dirty,
     canWrite,
     /** Writing to the folder was declined: runs go into zips. */
