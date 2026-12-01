@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  cpuThreads,
-  gpuJobs,
-  gpuJobsText,
-  gpuName,
-  workersOnThreads,
-} from '../lib/compute-summary.ts';
+import { cpuThreads, gpuJobs, gpuName, workersOnThreads } from '../lib/compute-summary.ts';
 
 describe('cpuThreads', () => {
   it('is the reported count, or null when the browser reports none', () => {
@@ -19,16 +13,16 @@ describe('cpuThreads', () => {
 describe('gpuName', () => {
   it('names the vendor and architecture, and what the browser hides', () => {
     expect(gpuName({ found: true, info: { vendor: 'apple', architecture: 'metal-3' } })).toBe(
-      'GPU apple · metal-3',
+      'apple · metal-3',
     );
     expect(gpuName({ found: true, info: { vendor: 'intel', architecture: '' } })).toBe(
-      'GPU intel · architecture not exposed',
+      'intel · architecture not exposed',
     );
     expect(gpuName({ found: true, info: { vendor: '', architecture: '' } })).toBe(
-      'GPU (vendor and architecture not exposed)',
+      'vendor and architecture not exposed',
     );
-    expect(gpuName({ found: true, info: null })).toBe('GPU (vendor and architecture not exposed)');
-    expect(gpuName({ found: false, info: null })).toBe('no GPU available to the browser');
+    expect(gpuName({ found: true, info: null })).toBe('vendor and architecture not exposed');
+    expect(gpuName({ found: false, info: null })).toBe('none available to the browser');
   });
 });
 
@@ -36,20 +30,12 @@ describe('the GPU jobs', () => {
   it('lists motion and the window compressor where they run on the GPU', () => {
     expect(gpuJobs({ motionBackend: 'webgpu', compressBackend: 'gpu' })).toEqual([
       'motion correction',
-      'the window compressor',
+      'window compressor',
     ]);
     expect(gpuJobs({ motionBackend: 'wasm-failed', compressBackend: 'gpu' })).toEqual([
-      'the window compressor',
+      'window compressor',
     ]);
     expect(gpuJobs({ motionBackend: 'wasm-off', compressBackend: undefined })).toEqual([]);
-  });
-
-  it('says them in one line, before a run and with nothing on the GPU', () => {
-    expect(gpuJobsText(['motion correction', 'the window compressor'])).toBe(
-      'motion correction and the window compressor',
-    );
-    expect(gpuJobsText([])).toBe("nothing of cala's (all on the CPU)");
-    expect(gpuJobsText(null)).toBe('shows once a run starts');
   });
 });
 

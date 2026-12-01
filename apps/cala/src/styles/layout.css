@@ -55,6 +55,7 @@
   flex-direction: column;
   gap: var(--space-xs);
   overflow: hidden;
+  container: side-tabs / inline-size;
 }
 
 .cala-main--narrow {
@@ -537,6 +538,13 @@
 .cala-side-tabs__bar .tab-strip__tab {
   padding: 6px 9px 5px;
   font-size: 0.8rem;
+}
+
+/* A narrow column keeps all seven tabs in the row: tighter tabs instead of a sideways scroll. */
+@container side-tabs (max-width: 480px) {
+  .cala-side-tabs__bar .tab-strip__tab {
+    padding-inline: 5px;
+  }
 }
 
 .cala-side-tabs__bar .tab-strip__tab:focus-visible {
@@ -1132,7 +1140,15 @@
   color: var(--ink-1);
 }
 
-/* ---- Settings used (Run tab): one line of chips that opens to the values and their sources ---- */
+/* ---- Settings tab (components/SettingsTab.tsx): Settings used, the seed line, the recording ---- */
+.cala-settings-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* ---- Settings used (Settings tab): one line of chips that opens to the values and their sources ---- */
 .cala-run__summary > summary {
   list-style: none;
   cursor: pointer;

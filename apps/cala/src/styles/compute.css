@@ -542,91 +542,22 @@
   padding-top: 24px;
 }
 
-/* ---- Compute (components/Compute.tsx): motion, Speed, worker squares ---- */
+/* ---- Compute tab (components/Compute.tsx): Speed, worker squares, background jobs, time per frame ---- */
 .cala-compute {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--border-subtle);
   min-width: 0;
 }
 
-.cala-compute__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-2);
-}
-
-.cala-compute__aside {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
+.cala-compute__timing > summary {
+  cursor: pointer;
   font-size: var(--font-size-sm);
   color: var(--ink-2);
 }
 
-/* What the computer has (CPU threads, GPU) and which of cala's jobs run on the GPU. */
-.cala-compute__machine {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--space-1) var(--space-2);
-  margin: 0;
-  font-size: var(--font-size-sm);
-  color: var(--ink-2);
-}
-
-.cala-compute__line {
-  display: contents;
-}
-
-.cala-compute__line dt {
-  color: var(--ink-3);
-}
-
-.cala-compute__line dd {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-/* "Your computer": one square per CPU thread before the count; the busy ones, cala's busy workers, in the running stage's hue. */
-.cala-compute__threads {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  vertical-align: middle;
-}
-
-.cala-compute__blocks {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 3px 2px;
-  min-width: 0;
-}
-
-.cala-compute__core {
-  display: block;
-  width: 8px;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--line-control);
-}
-
-.cala-compute__core.is-busy {
-  background: var(--stage-discover);
-}
-
-.cala-compute__blocks[data-stage='settle'] .cala-compute__core.is-busy {
-  background: var(--stage-settle);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .cala-compute__core {
-    transition: background-color 0.3s;
-  }
+.cala-compute__timing[open] > summary {
+  margin-bottom: var(--space-2);
 }
 
 /* ---- Worker squares (components/WorkDisplay.tsx) ---- */

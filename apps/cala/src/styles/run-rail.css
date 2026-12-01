@@ -1,4 +1,4 @@
-/* The run rail: RunRail.tsx and the export on it. Loaded after layout.css, before delight.css. */
+/* The run rail: RunRail.tsx, its machine block (MachineRow.tsx) and the export on it. Loaded after layout.css, before delight.css. */
 
 /* ---- Run rail: the stage track, its line, and the live figures, always in view ---- */
 .cala-rail {
@@ -65,10 +65,10 @@
   justify-content: center;
 }
 
-/* Four figures in one row, each a name, a number and its mark on a fixed range. */
+/* The figures in one row, each a name, a number and its mark on a fixed range. */
 .cala-rail__figs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   border-top: 1px solid var(--line);
   padding-top: var(--space-2);
 }
@@ -97,7 +97,7 @@
   border-left: 1px solid var(--line);
 }
 
-/* A phone-wide rail puts the four figures in two rows of two. */
+/* A phone-wide rail puts the figures in rows of two. */
 @container rail (max-width: 400px) {
   .cala-rail__figs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -195,26 +195,168 @@
   color: var(--status-warning);
 }
 
-.cala-rail__memory {
+.cala-rail__info {
+  color: var(--ink-3);
+}
+
+/* ---- The machine block (components/MachineRow.tsx): CPU and Memory, then the GPU ---- */
+.cala-machine {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+}
+
+.cala-machine__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-height: 18px;
+  min-width: 0;
+}
+
+.cala-machine__name {
+  flex: none;
+  width: 2.25rem;
+  color: var(--ink-2);
+}
+
+.cala-machine__cpu {
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
 }
 
-.cala-rail__memory .meter-row {
+.cala-machine__threads {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.cala-machine__threads .meter {
+  width: 8rem;
+}
+
+.cala-machine__busy {
+  flex: none;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+
+/* One square per CPU thread; the busy ones, cala's busy workers, in the running stage's hue. */
+.cala-machine__cores {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cala-machine__core {
+  display: block;
+  flex: 0 1 7px;
+  min-width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--line-control);
+}
+
+.cala-machine__core.is-busy {
+  background: var(--stage-discover);
+}
+
+.cala-machine__cores[data-stage='settle'] .cala-machine__core.is-busy {
+  background: var(--stage-settle);
+}
+
+.cala-machine__cores[data-stage='extract'] .cala-machine__core.is-busy {
+  background: var(--stage-extract);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cala-machine__core {
+    transition: background-color 0.3s;
+  }
+}
+
+.cala-machine__memory {
+  flex: 0 1 13rem;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 9rem;
+  margin-left: auto;
+}
+
+.cala-machine__memory .meter-row {
   flex: 1;
   min-width: 0;
-  grid-template-columns: 4.5rem minmax(64px, 1fr) 4.5rem;
+  grid-template-columns: auto minmax(40px, 1fr) auto;
   font-size: var(--font-size-sm);
   min-height: 18px;
 }
 
-.cala-rail__memory .meter-row__label {
+.cala-machine__memory .meter-row__label {
   color: var(--ink-2);
 }
 
-.cala-rail__info {
+/* A phone-wide rail gives Memory a line of its own under the CPU. */
+@container rail (max-width: 400px) {
+  .cala-machine__memory {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
+
+.cala-machine__gpu {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.cala-machine__gpu-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-1);
+}
+
+.cala-machine__jobs {
+  flex: none;
+  display: flex;
+  gap: var(--space-1);
+}
+
+/* A job on the GPU: a chip; motion that runs on the CPU: a muted one, amber when WebGPU failed. */
+.cala-machine__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px;
+  border: 1px solid var(--line-control);
+  border-radius: 999px;
+  font-size: var(--font-size-xs);
+  color: var(--ink-1);
+  white-space: nowrap;
+}
+
+.cala-machine__chip--cpu {
   color: var(--ink-3);
+  border-style: dashed;
+}
+
+.cala-machine__chip--warning {
+  border: 1px solid var(--status-warning-mark);
+  background: var(--status-warning-tint);
+  color: var(--status-warning);
 }
 
 /* ---- Export on the run rail ---- */

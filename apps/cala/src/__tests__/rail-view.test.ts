@@ -187,14 +187,6 @@ describe('RailHistory', () => {
     expect(h.x).toEqual([0.5, 0.6]);
     expect(h.cells).toEqual([338, 383]);
   });
-
-  it('holds the most workers counted in the run', () => {
-    const h = new RailHistory();
-    h.addWorkers(9);
-    h.addWorkers(7);
-    h.addWorkers(10);
-    expect(h.workers).toBe(10);
-  });
 });
 
 describe('formatting', () => {
