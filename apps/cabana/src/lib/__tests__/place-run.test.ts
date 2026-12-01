@@ -113,7 +113,7 @@ describe('a place run of the example session', () => {
       },
       warnings: [],
     });
-    const back = readResultsNpz(npz.buffer.slice(npz.byteOffset, npz.byteOffset + npz.byteLength), {
+    const back = readResultsNpz(npz.slice().buffer, {
       ...record,
     } as never);
     expect(Array.from(back.results.informationPAdj)).toEqual(Array.from(a.informationPAdj));
