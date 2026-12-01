@@ -540,9 +540,11 @@ a row to select the cell; its sort, filter and columns stay while you look at ot
   ("Cell body diameter 12 µm") with its source. **Find new cells** can change here (it
   applies at once), and **Change settings and run again** goes back to the setup page with
   these settings.
-- For a run seeded from a past run's footprints, the seed line: which run, and how many
-  footprints it gave.
-- **Recording**: the recording's facts (frames, length, frame rate, field of view, files),
+- For a run seeded from a past run's footprints (**Seeded**, or **Apply**), the seed line:
+  the source, a bar of the cells kept of those offered, and the shift that placed them
+  (or **not aligned**, **alignment failed**).
+- **Recording**: the recording's facts (**Frame size**, **Frames**, **Frame rate** with its
+  source, **AVI header rate**, **Row order**, **Files**),
   with any warning about them, such as a missing frame rate, as an amber line with a ⚠
   above them (the rail's alert line shows it too).
 
