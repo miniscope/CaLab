@@ -29,7 +29,7 @@ from typing import Annotated, Literal, Union
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from ._native import _solver
+from ._ext import _solver
 
 _simulate_traces = _solver.py_simulate_traces
 

@@ -16,6 +16,7 @@ import numpy.testing as npt
 import pytest
 
 import calab
+from calab._ext import _solver
 from calab._bridge import _apps, _registry
 from calab._bridge._handshake import (
     BridgeResult,
@@ -204,7 +205,7 @@ def test_status_advertises_routes_and_versions(cadecon_server: BridgeServer) -> 
     assert status == 200
     data = json.loads(body)
     assert data["app"] == "cadecon"
-    assert data["solver_version"] == calab._solver.__version__
+    assert data["solver_version"] == _solver.__version__
     assert data["results"] == {
         "path": "/api/v1/results/cadecon",
         "arrays": {"activity": "/api/v1/results/cadecon/activity"},
@@ -309,8 +310,8 @@ def test_is_compatible_uses_caret_rule(
 
 
 def test_local_solver_version_comes_from_extension() -> None:
-    assert local_solver_version() == calab._solver.__version__
-    assert calab._solver.protocol_version() == calab._solver.__version__
+    assert local_solver_version() == _solver.__version__
+    assert _solver.protocol_version() == _solver.__version__
 
 
 def test_handshake_accepts_exact_match() -> None:

@@ -19,7 +19,9 @@ import pytest
 
 from calab import build_kernel, run_deconvolution, run_deconvolution_full, bandpass_filter
 from calab._io import deconvolve_from_export
-from calab._solver import PySolver
+from calab._ext import _solver
+
+PySolver = _solver.PySolver
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 

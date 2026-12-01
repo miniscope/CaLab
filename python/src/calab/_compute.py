@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from ._native import _solver
+from ._ext import _solver
 
 PySolver = _solver.PySolver
 _deconvolve_batch = _solver.deconvolve_batch

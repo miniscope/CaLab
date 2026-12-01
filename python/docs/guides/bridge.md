@@ -11,10 +11,10 @@ The web apps at calab.miniscope.org always run their latest build, while `calab`
 whatever version you installed with pip. Before the bridge accepts results it
 compares two versions:
 
-| Check          | App sends                            | Compared against                        | Required |
-| -------------- | ------------------------------------ | --------------------------------------- | -------- |
-| Result schema  | `schema_version` in the results JSON | the schema this `calab` was written for | yes      |
-| Solver version | `solver_version` in the results JSON | `calab._solver.protocol_version()`      | no       |
+| Check          | App sends                            | Compared against                           | Required |
+| -------------- | ------------------------------------ | ------------------------------------------ | -------- |
+| Result schema  | `schema_version` in the results JSON | the schema this `calab` was written for    | yes      |
+| Solver version | `solver_version` in the results JSON | `calab._native._solver.protocol_version()` | no       |
 
 Both use Cargo's caret rule: versions are compatible when the major matches
 (and, while the major is `0`, the minor too).
@@ -43,8 +43,8 @@ warnings.simplefilter("error", calab.BridgeVersionWarning)
 
 The solver's version is `version` in `crates/solver/Cargo.toml`. It is
 exported once (`SOLVER_VERSION` in the crate) and surfaced as
-`solver_version()` in the WASM build and as `calab._solver.__version__` /
-`calab._solver.protocol_version()` in the Python extension. The `calab`
+`solver_version()` in the WASM build and as `calab._native._solver.__version__` /
+`calab._native._solver.protocol_version()` in the Python extension. The `calab`
 package version (`py/v*` tags) and the web app release (`v*` tags) are
 separate and are not compared.
 

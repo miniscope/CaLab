@@ -1,3 +1,6 @@
+//! The Python surface of the solver (`pybindings`): numpy arrays in and out over
+//! the core. `calab-pyext` builds it into the wheel as `calab._native._solver`.
+
 use numpy::{PyArray1, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::prelude::*;
 
@@ -360,7 +363,7 @@ fn deconvolve_single<'py>(
     let filter = hp_enabled || lp_enabled;
 
     let r = py
-        .allow_threads(|| solve_in_input_frame(&mut solver, &trace_f32, filter, max_iters))
+        .detach(|| solve_in_input_frame(&mut solver, &trace_f32, filter, max_iters))
         .map_err(py_err)?;
 
     Ok((
@@ -420,7 +423,7 @@ fn deconvolve_batch<'py>(
     debug_assert!(rows.iter().all(|r| r.len() == n_timepoints));
 
     let results = py
-        .allow_threads(|| {
+        .detach(|| {
             rows.iter()
                 .map(|row| solve_in_input_frame(&mut solver, row, filter, max_iters))
                 .collect::<Result<Vec<_>, _>>()
@@ -609,7 +612,7 @@ fn py_indeca_solve_trace<'py>(
     .map_err(py_err)?;
 
     // Pure Rust on owned buffers: release the GIL for the solve.
-    let result = py.allow_threads(|| {
+    let result = py.detach(|| {
         indeca::solve_trace_opts(
             &trace_f32,
             tau_rise,
@@ -702,7 +705,7 @@ fn py_indeca_estimate_kernel<'py>(
     // never reads memory another Python thread could mutate.
     let alphas_v = alphas_slice.to_vec();
     let baselines_v = baselines_slice.to_vec();
-    let result = py.allow_threads(|| {
+    let result = py.detach(|| {
         kernel_est::estimate_free_kernel(
             &traces_f32,
             &spikes_f32,
@@ -760,9 +763,8 @@ fn py_indeca_fit_biexponential(
     )
     .map_err(py_err)?;
 
-    let result = py.allow_threads(|| {
-        biexp_fit::fit_biexponential(&h_f32, fs, refine, skip, warm_start.as_ref())
-    });
+    let result =
+        py.detach(|| biexp_fit::fit_biexponential(&h_f32, fs, refine, skip, warm_start.as_ref()));
 
     Ok((
         result.tau_rise,
@@ -805,7 +807,7 @@ fn py_simulate_traces<'py>(
     validate::validate_simulation_config(&config).map_err(py_err)?;
 
     // Pure Rust on an owned config: release the GIL for the simulation.
-    let result = py.allow_threads(|| simulate::simulate(&config));
+    let result = py.detach(|| simulate::simulate(&config));
     let n_cells = result.num_cells;
     let n_tp = result.num_timepoints;
 
@@ -921,10 +923,9 @@ fn protocol_version() -> &'static str {
     crate::SOLVER_VERSION
 }
 
-/// Register the Python module.
-/// The function name must match the leaf of module-name in pyproject.toml: "calab._solver" → "_solver".
-#[pymodule]
-fn _solver(m: &Bound<'_, PyModule>) -> PyResult<()> {
+/// Fills the module `calab._native._solver`; the `calab-pyext` crate creates
+/// it and calls this.
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySolver>()?;
     m.add_function(wrap_pyfunction!(py_build_kernel, m)?)?;
     m.add_function(wrap_pyfunction!(py_compute_lipschitz, m)?)?;
