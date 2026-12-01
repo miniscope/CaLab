@@ -26,7 +26,7 @@
  *
  * History review (`review`): each compressed window's factor file also goes
  * to the review worker, and after every `every` windows the newest library
- * with the request to review (see `review-runner.ts`). The review itself
+ * with the request to review (see `review-history.ts`). The review itself
  * never runs here: it would hold up the writes of the incoming batches.
  *
  * Compress pool (`compress-pool.ts`): a window's tiles are shared with the
@@ -89,6 +89,7 @@ import {
 } from './gpu-compress.ts';
 import type { StoreFile, WindowStore } from './window-store.ts';
 import type { BusySnapshot } from './side-busy.ts';
+import { historyFrames, recentWindows } from './review-history.ts';
 import { errMsg } from './errors.ts';
 
 /** `quantizeTiles` of the WASM module: `count` frames into `out`, in tile order. */
@@ -1000,7 +1001,7 @@ export class CompressRunner {
     } finally {
       close();
     }
-    await this.feedReview(job.index, epoch);
+    if (epoch === this.epoch) this.feedReview();
   }
 
   /** The review worker's port, if there is one and a run is set up. */
@@ -1009,24 +1010,26 @@ export class CompressRunner {
   }
 
   /**
-   * Hand window `index`'s factors to the review worker and, every `every`
-   * windows, ask for a review against the newest library. Not after the end
-   * of the recording: the slow loop takes no more cells then.
+   * Every `every` compressed windows, ask the review worker for a review of
+   * the factor files of the last `REVIEW_HISTORY_S` against the newest
+   * library. Not after the end of the recording: the final review
+   * (`final-review.ts`) takes over then.
    */
-  private async feedReview(index: number, epoch: number): Promise<void> {
+  private feedReview(): void {
     const review = this.reviewOf(this.init);
-    if (!review || this.final) return;
-    const file = await this.deps.store.open(factorName(index));
-    const bytes = new Uint8Array(file.size());
-    file.read(bytes, 0);
-    file.close();
-    if (epoch !== this.epoch) return;
-    const session = this.session;
-    review.port.postMessage({ type: 'window', session, bytes }, [bytes.buffer as ArrayBuffer]);
+    if (!review || this.final || !this.init) return;
     if (this.done.length % Math.max(1, review.every) !== 0) return;
+    const names = recentWindows(this.done, historyFrames(this.init.params)).map(factorName);
     const library = this.library?.bytes.slice() ?? null;
     review.port.postMessage(
-      { type: 'review', session, version: this.library?.version ?? 0, library },
+      {
+        type: 'review',
+        session: this.session,
+        version: this.library?.version ?? 0,
+        library,
+        folder: this.deps.store.folder,
+        names,
+      },
       library ? [library.buffer as ArrayBuffer] : [],
     );
   }
@@ -1194,8 +1197,7 @@ export class CompressRunner {
       const w = this.gpending[0];
       const ok = await this.compressGpu(g, w, epoch);
       if (!ok || epoch !== this.epoch) return;
-      await this.feedReview(w.index, epoch);
-      if (epoch !== this.epoch) return;
+      this.feedReview();
       const share = this.waitShare();
       if (share !== null) {
         // Not awaited: the give-up waits for this loop to end.

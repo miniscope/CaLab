@@ -601,6 +601,48 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
     });
   });
 
+  it("adds the final review's cells before the settle, waiting for a visit out", () => {
+    const t = setup(0, { visits: 1 });
+    let due = 0;
+    t.loop.takeJob = () => (due-- > 0 ? Uint8Array.of(1) : undefined);
+    t.loop.applyJob = vi.fn();
+    t.loop.housekeep = () => undefined;
+    const added = vi.fn(() => 1);
+    t.loop.addReviewed = added;
+    t.r.handle(FINIT);
+    t.r.handle(frames(0, 20));
+    due = 1;
+    t.r.handle(frames(20, 20));
+    t.r.handle({ type: 'end', session: 1 });
+    expect(t.toVisit[0].filter((m) => m.type === 'job')).toHaveLength(1);
+    const cells = Float32Array.of(1, 2, 3);
+    t.r.handleReviewed({ type: 'reviewed', session: 1, candidates: cells });
+    // The visit is out: the cells wait, and so does the settle on the factors.
+    expect(added).not.toHaveBeenCalled();
+    t.r.factors(ready(39));
+    expect(requests(t)).toHaveLength(0);
+    const res: VisitToOwner = { type: 'result', session: 1, bytes: Uint8Array.of(1), ms: 1 };
+    t.r.handleVisit(0, res);
+    expect(added).toHaveBeenCalledWith(cells);
+    expect(requests(t).length).toBeGreaterThan(0);
+    t.run();
+    expect(finals(t)).toHaveLength(1);
+  });
+
+  it("adds the final review's cells at once when no visit is out", () => {
+    const t = setup(0);
+    const added = vi.fn(() => 1);
+    t.loop.addReviewed = added;
+    t.r.handle(FINIT);
+    t.r.handle(frames(0, 20));
+    t.r.handle({ type: 'end', session: 1 });
+    t.r.handleReviewed({ type: 'reviewed', session: 1, candidates: Float32Array.of(1) });
+    expect(added).toHaveBeenCalledTimes(1);
+    t.r.factors(ready(19));
+    t.run();
+    expect(finals(t)).toHaveLength(1);
+  });
+
   it('its requests neither wait for final inputs (no recording: none is ever sent) nor are held', () => {
     const t = setup(0);
     t.r.handle(FINIT);

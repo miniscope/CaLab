@@ -284,6 +284,143 @@ pub fn scan_rows(windows: &[WindowFactors], dims: Dims, cfg: &ReviewConfig) -> V
     (0..dims.height).step_by(cfg.stride.max(1)).collect()
 }
 
+/// Part `part` of `parts` of the grid rows (contiguous, in order; the last
+/// parts may be empty): the rows one of several workers scans.
+pub fn band(rows: &[usize], part: usize, parts: usize) -> &[usize] {
+    let per = rows.len().div_ceil(parts.max(1)).max(1);
+    let lo = (part * per).min(rows.len());
+    &rows[lo..(lo + per).min(rows.len())]
+}
+
+/// Every grid row of a frame of `dims` (what [`scan_rows`] returns once the
+/// history can be reviewed).
+pub fn grid_rows(dims: Dims, cfg: &ReviewConfig) -> Vec<usize> {
+    (0..dims.height).step_by(cfg.stride.max(1)).collect()
+}
+
+/// The frame rows `lo..hi` the patches of the spots on grid rows `rows`
+/// cover (`None`: no rows, or a frame smaller than a patch).
+pub fn rows_covered(rows: &[usize], dims: Dims, cfg: &ReviewConfig) -> Option<(usize, usize)> {
+    let size = 2 * cfg.patch_half + 1;
+    if rows.is_empty() || dims.height < size {
+        return None;
+    }
+    let y0 = |y: usize| y.saturating_sub(cfg.patch_half).min(dims.height - size);
+    let lo = rows.iter().map(|&y| y0(y)).min()?;
+    let hi = rows.iter().map(|&y| y0(y) + size).max()?;
+    Some((lo, hi))
+}
+
+/// Keep only what the review reads of `w`: the per-pixel means, discarded
+/// variances and valid shares go. With `rows` (`lo..hi`, a band's), every
+/// tile keeps only its pixels on those rows (one outside them keeps nothing,
+/// rank 0), so a band's worker holds only its rows. A blended window's tiles
+/// are multiplied by their blending weights first (`weights`: the layout's,
+/// per tile) and the window is then marked plain: its tiles are summed as
+/// they are, as the review sums plain tiles, with the same products as the
+/// weighted scan.
+pub fn keep_for_review(
+    w: &mut WindowFactors,
+    rows: Option<(usize, usize)>,
+    weights: Option<&[Vec<f32>]>,
+) {
+    for (i, t) in w.tiles.iter_mut().enumerate() {
+        t.mean = Vec::new();
+        t.discarded = Vec::new();
+        t.valid = Vec::new();
+        let Some((lo, hi)) = rows else { continue };
+        let (a, b) = (t.y0.max(lo), (t.y0 + t.h).min(hi));
+        if a >= b {
+            t.rank = 0;
+            t.spatial = Vec::new();
+            t.temporal = Vec::new();
+            continue;
+        }
+        let r = t.rank;
+        let mut spatial = Vec::with_capacity((b - a) * t.w * r);
+        for y in a..b {
+            let row = (y - t.y0) * t.w;
+            for x in 0..t.w {
+                let px = row + x;
+                let src = &t.spatial[px * r..(px + 1) * r];
+                match weights.and_then(|ws| ws.get(i)) {
+                    Some(wt) => spatial.extend(src.iter().map(|&v| wt[px] * v)),
+                    None => spatial.extend_from_slice(src),
+                }
+            }
+        }
+        t.spatial = spatial;
+        t.y0 = a;
+        t.h = b - a;
+    }
+    if rows.is_some() && weights.is_some() {
+        w.tiling = Tiling::Plain;
+    }
+}
+
+/// Values before a spot's pattern in the stats wire format.
+const STATS_HEADER: usize = 11;
+
+/// Spot statistics as one `f32` array, for a message between workers: per
+/// spot `[y, x, cos, gain, events, width, shift, neighbour_corr, y0, x0, n]`,
+/// then its pattern's `n` values (`n` 0 without one).
+pub fn stats_to_wire(stats: &[SpotStats]) -> Vec<f32> {
+    let mut out = Vec::new();
+    for s in stats {
+        let n = s.pattern.as_ref().map_or(0, Vec::len);
+        out.extend([
+            s.y as f32,
+            s.x as f32,
+            s.cos,
+            s.gain,
+            s.events,
+            s.width,
+            s.shift,
+            s.neighbour_corr,
+            s.y0 as f32,
+            s.x0 as f32,
+            n as f32,
+        ]);
+        if let Some(p) = &s.pattern {
+            out.extend_from_slice(p);
+        }
+    }
+    out
+}
+
+/// The spot statistics in [`stats_to_wire`] data; `None` when it is cut
+/// short or a position is not a whole, non-negative number.
+pub fn stats_from_wire(wire: &[f32]) -> Option<Vec<SpotStats>> {
+    let whole = |v: f32| (v >= 0.0 && v.fract() == 0.0 && v < 16_777_216.0).then_some(v as usize);
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < wire.len() {
+        let h = wire.get(at..at + STATS_HEADER)?;
+        let n = whole(h[10])?;
+        at += STATS_HEADER;
+        let pattern = if n > 0 {
+            Some(wire.get(at..at + n)?.to_vec())
+        } else {
+            None
+        };
+        at += n;
+        out.push(SpotStats {
+            y: whole(h[0])?,
+            x: whole(h[1])?,
+            cos: h[2],
+            gain: h[3],
+            events: h[4],
+            width: h[5],
+            shift: h[6],
+            neighbour_corr: h[7],
+            y0: whole(h[8])?,
+            x0: whole(h[9])?,
+            pattern,
+        });
+    }
+    Some(out)
+}
+
 /// The part of [`scan`] on the grid rows `rows` (some of [`scan_rows`]).
 /// Bands scanned one after the other, in order, give the statistics of
 /// `scan`; a caller that must not block for a whole review scans a few rows
@@ -1592,6 +1729,72 @@ mod tests {
             let want: f64 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
             assert!((dot4(&a, &b) - want).abs() < 1e-12, "n {n}");
         }
+    }
+
+    #[test]
+    fn bands_on_trimmed_windows_give_the_whole_review() {
+        let dims = Dims::new(N, N).unwrap();
+        let cfg = ReviewConfig::default();
+        for tiling in [Tiling::Plain, Tiling::Offset] {
+            let (windows, cells) = movie_on(8, tiling);
+            let lib = known(&cells[..1]);
+            let whole = scan(&windows, &lib, dims, &cfg);
+            let rows = scan_rows(&windows, dims, &cfg);
+            for parts in [1, 2, 3, 5] {
+                let mut wire = Vec::new();
+                let mut trimmed_any = false;
+                for part in 0..parts {
+                    let mine = band(&rows, part, parts);
+                    let mut trimmed = windows.clone();
+                    let covered = rows_covered(mine, dims, &cfg).unwrap_or((0, 0));
+                    let layout = (tiling != Tiling::Plain).then(|| windows[0].layout());
+                    let weights = layout.as_ref().map(|l| l.weights());
+                    trimmed
+                        .iter_mut()
+                        .for_each(|w| keep_for_review(w, Some(covered), weights));
+                    let held: usize = trimmed[0].tiles.iter().map(|t| t.spatial.len()).sum();
+                    let all: usize = windows[0].tiles.iter().map(|t| t.spatial.len()).sum();
+                    if parts > 1 {
+                        assert!(held < all, "{tiling:?} {part}/{parts}: {held} of {all}");
+                    }
+                    let kept = trimmed[0].tiles.iter().filter(|t| t.rank > 0).count();
+                    trimmed_any |= kept < windows[0].tiles.len();
+                    wire.extend(stats_to_wire(&scan_band(&trimmed, &lib, dims, &cfg, mine)));
+                }
+                // More than one band leaves tiles out of some band.
+                assert_eq!(trimmed_any, parts > 1, "{tiling:?} {parts}");
+                let merged = stats_from_wire(&wire).unwrap();
+                assert_eq!(merged.len(), whole.len(), "{tiling:?} {parts}");
+                for (a, b) in whole.iter().zip(&merged) {
+                    assert_eq!((a.y, a.x, a.y0, a.x0), (b.y, b.x, b.y0, b.x0));
+                    assert_eq!(
+                        (a.cos, a.gain, a.events, a.width, a.shift, a.neighbour_corr),
+                        (b.cos, b.gain, b.events, b.width, b.shift, b.neighbour_corr),
+                        "{tiling:?} {parts} spot ({}, {})",
+                        a.y,
+                        a.x
+                    );
+                    assert_eq!(a.pattern, b.pattern);
+                }
+                let c1 = candidates(&whole, &lib, dims, &cfg);
+                let c2 = candidates(&merged, &lib, dims, &cfg);
+                assert_eq!(
+                    c1.iter().map(|c| c.center).collect::<Vec<_>>(),
+                    c2.iter().map(|c| c.center).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bands_split_the_rows_in_order() {
+        let rows: Vec<usize> = (0..10).collect();
+        let parts: Vec<&[usize]> = (0..3).map(|p| band(&rows, p, 3)).collect();
+        assert_eq!(parts, [&[0, 1, 2, 3][..], &[4, 5, 6, 7], &[8, 9]]);
+        assert!(band(&rows[..2], 2, 3).is_empty());
+        assert_eq!(band(&rows, 0, 1), &rows[..]);
+        assert!(stats_from_wire(&[1.0; 5]).is_none());
+        assert!(stats_from_wire(&[]).unwrap().is_empty());
     }
 
     #[test]

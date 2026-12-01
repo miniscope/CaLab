@@ -71,7 +71,7 @@
 import { chromium } from '@playwright/test';
 
 /* global window, document */ // the page.evaluate callbacks run in the browser
-import { execFileSync, execSync } from 'node:child_process';
+import { execFileSync, execSync, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync, rmSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -150,7 +150,8 @@ const L = (s) => {
 
 const ctx = await chromium.launchPersistentContext(udd, {
   headless: !args.includes('--headed'),
-  ...(args.includes('--headed') ? { channel: 'chrome' } : {}),
+  // `--chrome`: system Chrome headless (a real GPU for WebGPU; Playwright's headless shell has none).
+  ...(args.includes('--headed') || args.includes('--chrome') ? { channel: 'chrome' } : {}),
   args: [
     '--enable-precise-memory-info',
     '--enable-unsafe-webgpu',
@@ -162,6 +163,10 @@ const ctx = await chromium.launchPersistentContext(udd, {
 });
 const page = ctx.pages()[0] ?? (await ctx.newPage());
 page.on('pageerror', (e) => L(`[pageerror] ${e.message}`));
+// The app's own console lines (`cala ...`: the final history review's outcome, worker notes).
+page.on('console', (m) => {
+  if (m.text().startsWith('cala ')) L(`[console] ${m.text()}`);
+});
 page.on('crash', () => L('[PAGE CRASH]'));
 page.on('response', (r) => {
   if (r.status() >= 400) L(`[http ${r.status()}] ${r.url().slice(0, 200)}`);
@@ -178,6 +183,34 @@ page.on('download', async (d) => {
   downloads++;
   L(`download ${p}`);
 });
+// `--cores N`: the page sees N logical cores (`navigator.hardwareConcurrency`), so the app sizes
+// its workers for a smaller machine; `--burn K`: K busy-loop processes for the whole run take K of
+// this machine's cores (a rough smaller machine: they compete with the page's threads, and the
+// OS still schedules over every core).
+const coresOpt = opt('--cores', '');
+if (coresOpt) {
+  const n = Number(coresOpt);
+  await page.addInitScript((c) => {
+    Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => c });
+  }, n);
+  L(`CORES ${n}`);
+}
+// `--burn-nice N`: the busy loops run at niceness N (19: they take only CPU the page leaves).
+const burnNice = Number(opt('--burn-nice', '0'));
+const burners = Array.from({ length: Number(opt('--burn', '0')) }, () => {
+  const b =
+    burnNice > 0
+      ? spawn('nice', ['-n', String(burnNice), process.execPath, '-e', 'for (;;) {}'], {
+          stdio: 'ignore',
+        })
+      : spawn(process.execPath, ['-e', 'for (;;) {}'], { stdio: 'ignore' });
+  // Not holding the driver open: they end with it (`exit` below).
+  b.unref();
+  return b;
+});
+if (burners.length) L(`BURN ${burners.length} nice ${burnNice}`);
+process.on('exit', () => burners.forEach((b) => b.kill()));
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130));
 await page.addInitScript(() => {
   // The Speed block saves its target and cap in the browser and applies them at page load: a
   // measurement run takes its speed from the URL (`--pacefps`, `--csrate`) only.
@@ -755,6 +788,9 @@ async function probeReport() {
       join(out, `${tag}-final.json`),
       JSON.stringify({ ...libs.final, noise: libs.noise }),
     );
+  // The history review's candidates as they went to the slow loop (null: the review is off).
+  const reviewed = await page.evaluate(() => window.__cala.reviewed ?? null).catch(() => null);
+  if (reviewed) writeFileSync(join(out, `${tag}-reviewed.json`), JSON.stringify(reviewed));
   writeFileSync(join(out, `${tag}-probe.json`), JSON.stringify({ probe: p, endSettleChange: ch }));
 }
 
@@ -951,6 +987,10 @@ while (!stop) {
     if (r.st?.pst === 'done' && framesDoneAt === null) {
       framesDoneAt = r.t;
       L(`DISCOVER_FRAMES_DONE ${r.t.toFixed(1)}s`);
+      L(
+        'REVIEW_AT_DISCOVER_END ' +
+          JSON.stringify(await page.evaluate(() => window.__cala?.review?.status() ?? null)),
+      );
     }
     const settled = r.st?.pst === 'done' && r.st?.final && !r.st?.lb?.settling;
     if (settled && discoverDoneAt === null) {
@@ -1061,8 +1101,20 @@ await page.waitForTimeout(5000);
 const end = await sample(true);
 samples.push({ ...end, gc: true });
 L('end(gc) ' + fmt(end));
+// The history review's status and error at the end (null: the review is off).
+L(
+  'REVIEW ' +
+    JSON.stringify(
+      await page.evaluate(() => {
+        const r = window.__cala?.review;
+        const f = window.__cala?.finalReview;
+        return r ? { status: r.status(), error: r.error(), final: f?.result() ?? null } : null;
+      }),
+    ),
+);
 writeFileSync(join(out, `${tag}.json`), JSON.stringify(samples));
 if (process.env.HOLD) await page.waitForTimeout(+process.env.HOLD * 1000);
 ws.close();
+burners.forEach((b) => b.kill());
 await ctx.close();
 rmSync(udd, { recursive: true, force: true });

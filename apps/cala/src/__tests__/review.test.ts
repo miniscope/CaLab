@@ -12,13 +12,23 @@ import {
 import { createCompressClient } from '../lib/compress-client.ts';
 import { CompressFeed } from '../lib/compress-feed.ts';
 import { CompressRunner } from '../lib/compress-runner.ts';
-import { createReviewClient } from '../lib/review-client.ts';
+import { BandRunner, type BandToMain, type MainToBand } from '../lib/review-band.ts';
 import {
+  createPeriodicReview,
+  REVIEW_PARTS,
+  reviewWorkers,
+  runBands,
+  type BandJob,
+  type BandWorkerLike,
+} from '../lib/review-pool.ts';
+import {
+  candidateCentres,
   candidateCount,
+  historyFrames,
+  recentWindows,
+  REVIEW_HISTORY_S,
   REVIEW_ROWS_PER_STEP,
-  ReviewRunner,
-  type HistoryReviewLike,
-} from '../lib/review-runner.ts';
+} from '../lib/review-history.ts';
 import { createReviewStore, REVIEW_EVERY_WINDOWS, reviewEvery } from '../lib/review-store.ts';
 import { createSlowClient } from '../lib/slow-client.ts';
 import { SlowRunner } from '../lib/slow-runner.ts';
@@ -38,222 +48,233 @@ function candidate(y0: number, x0: number): number[] {
   return [y0, x0, 2, 2, 9, 7, 1, 0.5, 0.5, 0.25];
 }
 
-describe('ReviewRunner (fake review)', () => {
-  function setup(rows = 10, maxFactorBytes?: number) {
-    const toMain: ReviewToMain[] = [];
-    const calls: string[] = [];
-    let windows = 0;
-    let left = 0;
-    let turn: (() => void) | null = null;
-    const review: HistoryReviewLike = {
-      addWindow: (b) => {
-        calls.push(`add ${b[0]}`);
-        return ++windows;
+/** Band workers that answer at once (a microtask later): a band with its part number as statistics, the merge with `candidates`. */
+function fakeBands(o: { running?: boolean; fail?: number; candidates?: Float32Array } = {}) {
+  const made: { sent: MainToBand[]; terminated: boolean }[] = [];
+  let inFlight = 0;
+  let most = 0;
+  const makeWorker = (): BandWorkerLike => {
+    const rec = { sent: [] as MainToBand[], terminated: false };
+    made.push(rec);
+    const w = {
+      onmessage: null as ((e: MessageEvent<BandToMain>) => void) | null,
+      onerror: null,
+      postMessage: (m: MainToBand) => {
+        rec.sent.push(m);
+        if (m.type === 'band') most = Math.max(most, ++inFlight);
+        queueMicrotask(() => {
+          if (rec.terminated) return;
+          const reply = (r: BandToMain) => w.onmessage?.({ data: r } as MessageEvent<BandToMain>);
+          if (m.type === 'band') {
+            inFlight--;
+            if (o.fail === m.part) {
+              reply({ type: 'error', session: m.session, message: 'OPFS gone' });
+              return;
+            }
+            reply({
+              type: 'stats',
+              session: m.session,
+              part: m.part,
+              stats: Float32Array.of(m.part),
+              running: o.running ?? true,
+              factorBytes: 10 + m.part,
+            });
+          } else {
+            reply({
+              type: 'candidates',
+              session: m.session,
+              candidates:
+                o.candidates ?? Float32Array.from([...candidate(3, 4), ...candidate(20, 9)]),
+            });
+          }
+        });
       },
-      dropOldest: () => {
-        calls.push('drop');
-        windows--;
-      },
-      get windows() {
-        return windows;
-      },
-      get factorBytes() {
-        return 100 * windows;
-      },
-      begin: (lib) => {
-        calls.push(`begin ${lib.length}`);
-        left = windows >= 4 ? rows : 0;
-        return left;
-      },
-      scan: (n) => {
-        calls.push(`scan ${n}`);
-        left = Math.max(0, left - n);
-        return left;
-      },
-      finish: () => Float32Array.from([...candidate(3, 4), ...candidate(20, 9)]),
-      cancel: () => calls.push('cancel'),
-      free: () => calls.push('free'),
+      terminate: () => void (rec.terminated = true),
     };
-    const r = new ReviewRunner({
-      create: (w, h) => {
-        calls.push(`create ${w}x${h}`);
-        windows = 0;
-        return review;
-      },
-      toMain: { postMessage: (m) => toMain.push(m) },
-      heapBytes: () => 4096,
-      ...(maxFactorBytes === undefined ? {} : { maxFactorBytes }),
-      // Each yield waits for the test to let the review go on.
-      yieldNow: () => new Promise<void>((done) => (turn = done)),
+    return w as unknown as BandWorkerLike;
+  };
+  return { makeWorker, made, most: () => most };
+}
+
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 200; i++) await Promise.resolve();
+};
+
+const JOB: BandJob = {
+  session: 3,
+  folder: 'run-7',
+  names: ['f0.bin', 'f1.bin', 'f2.bin', 'f3.bin'],
+  width: 40,
+  height: 24,
+  params: DEFAULT_PARAMS,
+  library: Uint8Array.of(1, 2, 3),
+  concurrency: 2,
+};
+
+describe('review pool (fake band workers)', () => {
+  it('runs the bands at most `concurrency` at a time, reuses workers, merges on band 0 in band order', async () => {
+    const f = fakeBands();
+    const done = vi.fn();
+    const fail = vi.fn();
+    runBands(JOB, f.makeWorker, { done, fail });
+    await flush();
+    expect(f.most()).toBe(2);
+    // Band 0's worker waits for the merge; two others are reused for bands 1 to 7.
+    expect(f.made).toHaveLength(3);
+    const bands = f.made.flatMap((w) => w.sent.filter((m) => m.type === 'band'));
+    expect(bands.map((m) => m.type === 'band' && m.part).sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(
+      bands.every((m) => m.type === 'band' && m.parts === REVIEW_PARTS && m.folder === 'run-7'),
+    ).toBe(true);
+    const merge = f.made[0].sent.at(-1);
+    expect(merge?.type === 'merge' && Array.from(merge.stats)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(fail).not.toHaveBeenCalled();
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(done.mock.calls[0][0]).toMatchObject({ reviewed: true, bandBytes: 17 });
+    expect(candidateCount(done.mock.calls[0][0].candidates)).toBe(2);
+    expect(f.made.every((w) => w.terminated)).toBe(true);
+  });
+
+  it('a band error fails the review and ends every worker; cancel ends it without a callback', async () => {
+    const f = fakeBands({ fail: 1 });
+    const done = vi.fn();
+    const fail = vi.fn();
+    runBands(JOB, f.makeWorker, { done, fail });
+    await flush();
+    expect(fail).toHaveBeenCalledWith('OPFS gone');
+    expect(done).not.toHaveBeenCalled();
+    expect(f.made.every((w) => w.terminated)).toBe(true);
+
+    const g = fakeBands();
+    const cancel = runBands(JOB, g.makeWorker, { done, fail });
+    cancel();
+    await flush();
+    expect(done).not.toHaveBeenCalled();
+    expect(g.made.every((w) => w.terminated)).toBe(true);
+  });
+
+  it('nothing to review: done at once, no worker', () => {
+    const f = fakeBands();
+    const done = vi.fn();
+    runBands({ ...JOB, names: [] }, f.makeWorker, { done, fail: vi.fn() });
+    expect(done).toHaveBeenCalledWith({
+      candidates: new Float32Array(0),
+      reviewed: false,
+      bandBytes: 0,
+    });
+    expect(f.made).toHaveLength(0);
+  });
+
+  function periodic(o: Parameters<typeof fakeBands>[0] = {}) {
+    const f = fakeBands(o);
+    const toMain: ReviewToMain[] = [];
+    const p = createPeriodicReview({
+      makeWorker: f.makeWorker,
+      concurrency: 2,
+      toMain: (m) => toMain.push(m),
       now: (() => {
         let t = 0;
         return () => (t += 500);
       })(),
     });
-    const step = async (): Promise<void> => {
-      turn?.();
-      turn = null;
-      await Promise.resolve();
-      await Promise.resolve();
-    };
-    const window = (i: number, session = 3): CompressToReview => ({
-      type: 'window',
-      session,
-      bytes: Uint8Array.of(i),
-    });
-    const due = (session = 3): CompressToReview => ({
+    p.handle({ type: 'init', session: 3, width: 40, height: 24, params: DEFAULT_PARAMS });
+    const due = (n = 4, session = 3): CompressToReview => ({
       type: 'review',
       session,
       version: 5,
       library: Uint8Array.of(1, 2, 3),
+      folder: 'run-7',
+      names: Array.from({ length: n }, (_, i) => `f${i}.bin`),
     });
     const statuses = (): ReviewStatus[] =>
       toMain.flatMap((m) => (m.type === 'status' ? [m.status] : []));
-    r.handle({ type: 'init', session: 3, width: 40, height: 24, params: DEFAULT_PARAMS });
-    return { r, toMain, calls, step, window, due, statuses };
+    return { f, p, toMain, due, statuses };
   }
 
-  it('scans a due review a few rows at a time and posts what it found', async () => {
-    const t = setup(10);
-    for (let i = 0; i < 4; i++) t.r.handle(t.window(i));
-    t.r.handle(t.due());
-    // The first rows are scanned at once; the rest after each yield.
-    expect(t.calls.slice(-2)).toEqual(['begin 3', `scan ${REVIEW_ROWS_PER_STEP}`]);
-    expect(t.statuses().at(-1)).toMatchObject({
-      running: true,
-      reviews: 0,
-      busy: { ms: [0], open: [true] },
-    });
-    await t.step();
-    await t.step();
-    await t.step();
-    await t.r.idle();
-    expect(t.calls.filter((c) => c.startsWith('scan')).length).toBe(3);
+  it('a periodic review posts running, its candidates and its status', async () => {
+    const t = periodic();
+    t.p.handle(t.due(4));
+    expect(t.statuses().at(-1)).toMatchObject({ running: true, reviews: 0 });
+    await t.p.handle(t.due(5));
+    expect(t.statuses().at(-1)).toMatchObject({ running: true, skipped: 1 });
+    await flush();
     const found = t.toMain.find((m) => m.type === 'candidates');
     expect(found).toMatchObject({ session: 3, version: 5 });
-    if (found?.type !== 'candidates') return;
-    expect(candidateCount(found.candidates)).toBe(2);
-    expect(t.statuses().at(-1)).toEqual({
+    const last = t.statuses().at(-1)!;
+    expect(last).toMatchObject({
       reviews: 1,
-      skipped: 0,
+      skipped: 1,
       candidates: 2,
       running: false,
       windows: 4,
-      seconds: 0.5,
-      factorBytes: 400,
-      heapBytes: 4096,
-      busy: { ms: [1000], open: [false] },
+      factorBytes: 17,
+      heapBytes: 0,
     });
+    expect(last.seconds).toBeGreaterThan(0);
+    // Busy time per band worker slot (2 at a time), none open once the review ended.
+    expect(last.busy?.open).toEqual([false, false]);
+    expect(last.busy!.ms.every((ms) => ms > 0)).toBe(true);
+    // While it ran, a status showed its workers open.
+    expect(t.statuses().some((st) => st.busy?.open.some(Boolean))).toBe(true);
+    expect(t.p.running()).toBe(false);
   });
 
-  it('does not start a review on too little history', async () => {
-    const t = setup();
-    t.r.handle(t.window(0));
-    t.r.handle(t.due());
-    await t.r.idle();
-    expect(t.calls.at(-1)).toBe('begin 3');
-    // Only the status the worker posts at its start: idle, nothing reviewed.
-    expect(t.toMain).toEqual([
-      {
-        type: 'status',
-        session: 3,
-        status: expect.objectContaining({ running: false, busy: { ms: [0], open: [false] } }),
-      },
-    ]);
+  it('too little history is no review; an error is reported and the next one runs', async () => {
+    const t = periodic({ running: false, candidates: new Float32Array(0) });
+    t.p.handle(t.due(2));
+    await flush();
+    expect(t.toMain.some((m) => m.type === 'candidates')).toBe(false);
+    expect(t.statuses().at(-1)).toMatchObject({ reviews: 0, running: false });
+
+    const u = periodic({ fail: 0 });
+    u.p.handle(u.due());
+    await flush();
+    expect(u.toMain.some((m) => m.type === 'error' && m.message === 'OPFS gone')).toBe(true);
+    expect(u.p.running()).toBe(false);
   });
 
-  it('reviews without a library before the first one is published', async () => {
-    const t = setup(1);
-    for (let i = 0; i < 4; i++) t.r.handle(t.window(i));
-    t.r.handle({ type: 'review', session: 3, version: 0, library: null });
-    expect(t.calls).toContain('begin 0');
-    await t.step();
-    await t.r.idle();
-    expect(t.statuses().at(-1)).toMatchObject({ reviews: 1 });
-  });
-
-  it('skips a review that is due while one runs, and adds the windows after it', async () => {
-    const t = setup(8);
-    for (let i = 0; i < 4; i++) t.r.handle(t.window(i));
-    t.r.handle(t.due());
-    t.r.handle(t.window(4));
-    t.r.handle(t.due());
-    expect(t.calls).not.toContain('add 4');
-    expect(t.statuses().at(-1)).toMatchObject({ running: true, skipped: 1 });
-    await t.step();
-    await t.step();
-    await t.r.idle();
-    // One review, not two; the window that waited is in for the next one.
-    expect(t.calls.filter((c) => c.startsWith('begin')).length).toBe(1);
-    expect(t.calls.slice(-2)).toEqual(['cancel', 'add 4']);
-    expect(t.statuses().at(-1)).toMatchObject({
-      reviews: 1,
-      skipped: 1,
-      running: false,
-      windows: 4,
-      factorBytes: 500,
-    });
-    t.r.handle(t.due());
-    expect(t.calls.at(-1)).toBe(`scan ${REVIEW_ROWS_PER_STEP}`);
-  });
-
-  it('stops a running review on reset and ignores another session', async () => {
-    const t = setup(8);
-    for (let i = 0; i < 4; i++) t.r.handle(t.window(i));
-    t.r.handle(t.window(9, 99));
-    expect(t.calls).not.toContain('add 9');
-    t.r.handle(t.due());
-    t.r.handle({ type: 'reset', session: 99 });
-    expect(t.calls).not.toContain('free');
-    t.r.handle({ type: 'reset', session: 3 });
-    expect(t.calls.at(-1)).toBe('free');
-    const before = t.toMain.length;
-    await t.step();
-    await t.r.idle();
-    // The dropped review touches nothing and reports nothing.
-    expect(t.calls.at(-1)).toBe('free');
-    expect(t.toMain.length).toBe(before);
-    t.r.handle(t.window(5));
-    expect(t.calls.at(-1)).toBe('free');
-  });
-
-  it('drops the oldest windows beyond its memory budget', () => {
-    const t = setup(8, 250);
-    for (let i = 0; i < 4; i++) t.r.handle(t.window(i));
-    expect(t.calls.filter((c) => c === 'drop').length).toBe(2);
-  });
-
-  it('reports a failing review and takes the next one', async () => {
-    const toMain: ReviewToMain[] = [];
-    let fail = true;
-    const r = new ReviewRunner({
-      create: () => ({
-        addWindow: () => 1,
-        dropOldest: () => {},
-        windows: 4,
-        factorBytes: 0,
-        begin: () => 1,
-        scan: () => {
-          if (fail) throw new Error('boom');
-          return 0;
-        },
-        finish: () => new Float32Array(0),
-        cancel: () => {},
-        free: () => {},
+  it('a reset or a stop ends the running review; another session is ignored', async () => {
+    const t = periodic();
+    t.p.handle(t.due(4, 99));
+    // Only the status of the run's start: the band workers idle, nothing reviewed.
+    expect(t.statuses()).toEqual([
+      expect.objectContaining({
+        reviews: 0,
+        running: false,
+        busy: { ms: [0, 0], open: [false, false] },
       }),
-      toMain: { postMessage: (m) => toMain.push(m) },
-      yieldNow: () => Promise.resolve(),
-    });
-    r.handle({ type: 'init', session: 1, width: 4, height: 4, params: DEFAULT_PARAMS });
-    r.handle({ type: 'review', session: 1, version: 1, library: null });
-    await r.idle();
-    expect(toMain.at(-1)).toEqual({ type: 'error', session: 1, message: 'boom' });
-    fail = false;
-    r.handle({ type: 'review', session: 1, version: 1, library: null });
-    await r.idle();
-    // No candidates: only the status goes out.
-    expect(toMain.filter((m) => m.type === 'candidates')).toEqual([]);
-    expect(toMain.at(-1)).toMatchObject({ type: 'status', status: { reviews: 1, running: false } });
+    ]);
+    t.p.handle(t.due());
+    t.p.stop(99);
+    expect(t.p.running()).toBe(true);
+    t.p.stop(3);
+    expect(t.p.running()).toBe(false);
+    expect(t.f.made.every((w) => w.terminated)).toBe(true);
+    // A stop posts the idle status, with the time the workers had worked.
+    expect(t.statuses().at(-1)).toMatchObject({ running: false, busy: { open: [false, false] } });
+    const before = t.toMain.length;
+    await flush();
+    expect(t.toMain.length).toBe(before);
+    t.p.handle({ type: 'reset', session: 3 });
+    t.p.handle(t.due());
+    expect(t.toMain.length).toBe(before);
+  });
+
+  it('band workers while Discover runs: what the visit workers and loops leave, 1 to 4', () => {
+    expect([4, 8, 10, 12, 16, 32].map(reviewWorkers)).toEqual([1, 1, 2, 4, 4, 4]);
+    expect(reviewWorkers(undefined)).toBe(1);
+  });
+
+  it('looks back over the last REVIEW_HISTORY_S of windows, in stream order', () => {
+    expect(historyFrames(JSON.stringify({ engine: { fps: 20 } }))).toBe(REVIEW_HISTORY_S * 20);
+    expect(historyFrames('not json')).toBe(REVIEW_HISTORY_S * 20);
+    expect(historyFrames(JSON.stringify({ engine: { fps: 30 } }))).toBe(REVIEW_HISTORY_S * 30);
+    const w = (index: number, frames = 600) => ({ index, start: index * 600, frames });
+    // Out of order (a compress pool), the last ones covering 1,500 frames.
+    expect(recentWindows([w(2), w(0), w(3), w(1)], 1500)).toEqual([1, 2, 3]);
+    expect(recentWindows([w(0), w(1)], 10_000)).toEqual([0, 1]);
+    expect(recentWindows([w(0), w(1, 5)], 1)).toEqual([1]);
+    expect(recentWindows([], 100)).toEqual([]);
   });
 });
 
@@ -299,23 +320,15 @@ describe('CompressRunner feeding the review worker', () => {
     return { feed, sent, toReview, store, r };
   }
 
-  it('sends every window and, every few windows, the newest library', async () => {
+  it('every few windows asks for a review of the recent factor files, with the newest library', async () => {
     const t = run(2);
     t.feed.push(batch(0, 20), 0, 20);
     t.feed.library(4, Uint8Array.of(4, 4));
     t.feed.push(batch(20, 30), 20, 30);
     for (const m of t.sent) await t.r.handle(m);
     await t.r.idle();
-    expect(t.toReview.map((m) => m.type)).toEqual([
-      'init',
-      'window',
-      'window',
-      'review',
-      'window',
-      'window',
-      'review',
-      'window',
-    ]);
+    // No factors are sent: the review worker reads the files it is named.
+    expect(t.toReview.map((m) => m.type)).toEqual(['init', 'review', 'review']);
     expect(t.toReview[0]).toEqual({
       type: 'init',
       session: 7,
@@ -323,10 +336,13 @@ describe('CompressRunner feeding the review worker', () => {
       height: H,
       params: DEFAULT_PARAMS,
     });
-    // A window message is the factor file.
-    const windows = t.toReview.flatMap((m) => (m.type === 'window' ? [m.bytes] : []));
-    windows.forEach((bytes, k) => expect(bytes).toEqual(t.store.files.get(`f${k}.bin`)));
     const reviews = t.toReview.flatMap((m) => (m.type === 'review' ? [m] : []));
+    expect(reviews.map((m) => m.names)).toEqual([
+      ['f0.bin', 'f1.bin'],
+      ['f0.bin', 'f1.bin', 'f2.bin', 'f3.bin'],
+    ]);
+    expect(reviews[0].folder).toBe(t.store.folder);
+    for (const m of reviews) for (const n of m.names) expect(t.store.files.has(n)).toBe(true);
     expect(reviews.map((m) => m.version)).toEqual([4, 4]);
     expect(reviews[0].library).toEqual(Uint8Array.of(4, 4));
     // Each request has its own copy (it is transferred).
@@ -341,18 +357,22 @@ describe('CompressRunner feeding the review worker', () => {
     t.feed.push(batch(0, 10), 0, 10);
     for (const m of t.sent) await t.r.handle(m);
     await t.r.idle();
-    expect(t.toReview.at(-1)).toEqual({ type: 'review', session: 7, version: 0, library: null });
+    expect(t.toReview.at(-1)).toMatchObject({
+      type: 'review',
+      session: 7,
+      version: 0,
+      library: null,
+      names: ['f0.bin'],
+    });
   });
 
-  it('sends the offset-grid windows to the review as well', async () => {
+  it('asks for reviews of the offset-grid windows as well', async () => {
     const t = run(1, 'offset');
     t.feed.push(batch(0, 20), 0, 20);
     for (const m of t.sent) await t.r.handle(m);
     await t.r.idle();
     expect(t.store.files.size).toBe(2);
-    expect(t.toReview.map((m) => m.type)).toEqual(['init', 'window', 'review', 'window', 'review']);
-    const windows = t.toReview.flatMap((m) => (m.type === 'window' ? [m.bytes] : []));
-    windows.forEach((bytes, k) => expect(bytes).toEqual(t.store.files.get(`f${k}.bin`)));
+    expect(t.toReview.map((m) => m.type)).toEqual(['init', 'review', 'review']);
     await t.r.handle({ type: 'reset', session: 7 });
     expect(t.toReview.at(-1)).toEqual({ type: 'reset', session: 7 });
   });
@@ -522,36 +542,23 @@ describe('clients', () => {
     onerror: null,
   });
 
-  it('hands the compress worker the port to the review worker', () => {
-    const reviewWorker = fakeWorker();
-    const got: ReviewToMain[] = [];
-    const review = createReviewClient(
-      (m) => got.push(m),
-      () => reviewWorker,
-    );
-    const [connect, transfer] = reviewWorker.postMessage.mock.calls[0];
-    expect(connect.type).toBe('connect');
-    expect(transfer.length).toBe(1);
-    expect(transfer[0]).toBe(connect.port);
-
+  it("hands the compress worker the port to the main thread's review", () => {
+    const channel = new MessageChannel();
     const compressWorker = fakeWorker();
     const frames = { connectCompress: vi.fn(() => Promise.resolve()) };
     createCompressClient(
       frames,
       () => {},
       () => compressWorker,
-      { port: review.port, every: 8 },
+      { port: channel.port1, every: 8 },
     );
     const [msg, ports] = compressWorker.postMessage.mock.calls[0];
-    expect(msg.review.port).toBe(review.port);
+    expect(msg.review.port).toBe(channel.port1);
     expect(msg.review.every).toBe(8);
     expect(ports.length).toBe(2);
-    expect(ports[1]).toBe(review.port);
-
-    (reviewWorker.onerror as unknown as (e: { message: string }) => void)({ message: '' });
-    expect(got).toEqual([{ type: 'error', session: -1, message: 'The review worker crashed.' }]);
-    review.dispose();
-    expect(reviewWorker.terminate).toHaveBeenCalled();
+    expect(ports[1]).toBe(channel.port1);
+    channel.port1.close();
+    channel.port2.close();
   });
 
   it('sends reviewed candidates to the slow worker', () => {
@@ -569,6 +576,33 @@ describe('clients', () => {
     slow.dispose();
   });
 });
+
+/** Band workers running `BandRunner` on the real WASM in this thread, reading `store`'s files. */
+function wasmBandWorkers(store: ReturnType<typeof memoryStore>): () => BandWorkerLike {
+  return () => {
+    const w = {
+      onmessage: null as ((e: MessageEvent<BandToMain>) => void) | null,
+      onerror: null,
+      terminated: false,
+      postMessage: (m: MainToBand) => {
+        queue = queue.then(() => (w.terminated ? undefined : runner.handle(m)));
+      },
+      terminate: () => void (w.terminated = true),
+    };
+    let queue: Promise<void> = Promise.resolve();
+    const runner = new BandRunner({
+      create: (wd, h, params) => new HistoryReview(wd, h, paramsHandle(params)),
+      files: () => ({ read: async (name) => store.files.get(name)!.slice() }),
+      toMain: {
+        postMessage: (m) => {
+          if (!w.terminated) w.onmessage?.({ data: m } as MessageEvent<BandToMain>);
+        },
+      },
+      yieldNow: () => Promise.resolve(),
+    });
+    return w as unknown as BandWorkerLike;
+  };
+}
 
 describe('history review on real factors (WASM)', () => {
   const N = 96;
@@ -626,6 +660,128 @@ describe('history review on real factors (WASM)', () => {
     b.addFootprint(id, cy - 8, cx - 8, 17, 17, values);
   }
 
+  it('bands over separate workers give the candidates of one whole review (offset grids)', async () => {
+    const next = rng(11);
+    const frames = WINDOWS * WINDOW;
+    const cells = [
+      { ...soma(30, 30), c: trace(next, frames, 8) },
+      { ...soma(60, 62), c: trace(next, frames, 4) },
+    ];
+    const sent: FastToCompress[] = [];
+    const feed = new CompressFeed(
+      {
+        width: N,
+        height: N,
+        session: 1,
+        params: DEFAULT_PARAMS,
+        tile: 64,
+        window: WINDOW,
+        quant: 64,
+        tiling: 'offset',
+      },
+      { postMessage: (m) => sent.push(m) },
+    );
+    const BATCH = 50;
+    const buf = new Float32Array(BATCH * N * N);
+    for (let s = 0; s < frames; s += BATCH) {
+      for (let i = 0; i < buf.length; i += 2) {
+        const r = Math.sqrt(-2 * Math.log(next()));
+        const a = 2 * Math.PI * next();
+        buf[i] = r * Math.cos(a);
+        buf[i + 1] = r * Math.sin(a);
+      }
+      for (let k = 0; k < BATCH; k++) {
+        for (const cell of cells) {
+          const amp = cell.c[s + k];
+          for (let j = 0; j < cell.pix.length; j++)
+            buf[k * N * N + cell.pix[j]] += amp * cell.val[j];
+        }
+      }
+      feed.push(buf, s, BATCH);
+    }
+    const store = memoryStore();
+    const compress = new CompressRunner({
+      store,
+      quantize: quantizeTiles,
+      layout: tileLayout,
+      header: factorHeader,
+      create: (quant) => new TileCompressor(quant),
+      toMain: { postMessage: () => {} },
+      yieldNow: () => Promise.resolve(),
+    });
+    for (const m of sent) await compress.handle(m);
+    await compress.idle();
+    const names = Array.from({ length: WINDOWS }, (_, i) => `f${i}.bin`);
+    expect(names.every((n) => store.files.has(n))).toBe(true);
+    const builder = new TraceLibraryBuilder(N, N);
+    addSoma(builder, 1, 30, 30);
+    const lib = builder.buildUnfiltered();
+    const library = lib.toBytes();
+    lib.free();
+
+    // One whole review, as the periodic review runs it.
+    const whole = new HistoryReview(N, N, paramsHandle(DEFAULT_PARAMS));
+    for (const n of names) whole.addWindow(store.files.get(n)!);
+    let left = whole.begin(library);
+    while (left > 0) left = whole.scan(REVIEW_ROWS_PER_STEP);
+    const want = whole.finish();
+    whole.free();
+    expect(candidateCount(want)).toBe(1);
+
+    // The same review in three bands, each on its own runner (worker), merged by band 0.
+    const parts = 3;
+    const out: BandToMain[] = [];
+    const runners = Array.from(
+      { length: parts },
+      () =>
+        new BandRunner({
+          create: (w, h, params) => new HistoryReview(w, h, paramsHandle(params)),
+          files: () => ({ read: async (name) => store.files.get(name)!.slice() }),
+          toMain: { postMessage: (m) => out.push(m) },
+          yieldNow: () => Promise.resolve(),
+        }),
+    );
+    for (let part = 0; part < parts; part++) {
+      await runners[part].handle({
+        type: 'band',
+        session: 1,
+        folder: 'run',
+        names,
+        width: N,
+        height: N,
+        params: DEFAULT_PARAMS,
+        library: library.slice(),
+        part,
+        parts,
+      });
+    }
+    const stats = out.flatMap((m) => (m.type === 'stats' ? [m] : []));
+    expect(stats.map((m) => [m.part, m.running])).toEqual([
+      [0, true],
+      [1, true],
+      [2, true],
+    ]);
+    // A band holds only its rows' tiles (on this small frame the middle band needs them all).
+    const wholeBytes = (() => {
+      const r = new HistoryReview(N, N, paramsHandle(DEFAULT_PARAMS));
+      for (const n of names) r.addWindow(store.files.get(n)!);
+      const b = r.factorBytes;
+      r.free();
+      return b;
+    })();
+    for (const m of stats) expect(m.factorBytes).toBeLessThanOrEqual(wholeBytes);
+    expect(Math.min(...stats.map((m) => m.factorBytes))).toBeLessThan(wholeBytes);
+    const all = new Float32Array(stats.reduce((n, m) => n + m.stats.length, 0));
+    let at = 0;
+    for (const m of stats) {
+      all.set(m.stats, at);
+      at += m.stats.length;
+    }
+    await runners[0].handle({ type: 'merge', session: 1, stats: all });
+    const got = out.find((m) => m.type === 'candidates');
+    expect(got?.type === 'candidates' && Array.from(got.candidates)).toEqual(Array.from(want));
+  });
+
   it('finds the cell the library lacks and the slow loop takes it', async () => {
     // Unit noise, a bright cell the library has and a dimmer one on a tile edge that it lacks.
     const next = rng(11);
@@ -666,15 +822,16 @@ describe('history review on real factors (WASM)', () => {
       feed.push(buf, s, BATCH);
     }
 
-    // Compress worker -> review worker -> slow loop, as in the app.
+    // Compress worker -> periodic review (band workers reading the run folder) -> slow loop, as in the app.
     const toMain: ReviewToMain[] = [];
-    const review = new ReviewRunner({
-      create: (w, h, params) => new HistoryReview(w, h, paramsHandle(params)),
-      toMain: { postMessage: (m) => toMain.push(m) },
-      yieldNow: () => Promise.resolve(),
+    const store = memoryStore();
+    const review = createPeriodicReview({
+      makeWorker: wasmBandWorkers(store),
+      concurrency: 3,
+      toMain: (m) => toMain.push(m),
     });
     const compress = new CompressRunner({
-      store: memoryStore(),
+      store,
       quantize: quantizeTiles,
       layout: tileLayout,
       header: factorHeader,
@@ -693,7 +850,8 @@ describe('history review on real factors (WASM)', () => {
     await compress.handle({ type: 'library', session: 1, version: 1, bytes: libBytes });
     for (const m of sent.slice(1)) await compress.handle(m);
     await compress.idle();
-    await review.idle();
+    for (let i = 0; i < 2000 && review.running(); i++) await new Promise((r) => setTimeout(r, 1));
+    expect(review.running()).toBe(false);
 
     const status = toMain.findLast((m) => m.type === 'status');
     expect(status).toMatchObject({
@@ -730,4 +888,16 @@ describe('history review on real factors (WASM)', () => {
       slow.free();
     }
   }, 120_000);
+});
+
+describe('candidateCentres', () => {
+  it("gives each candidate its footprint's weighted centre in frame px and its scores", () => {
+    // Two candidates: a 2 x 2 at (10, 20) weighted to its right column, a 1 x 3 at (5, 7) peaked in the middle.
+    const wire = Float32Array.of(10, 20, 2, 2, 9, 7, 0, 1, 0, 1, 5, 7, 1, 3, 4, 3, 0, 1, 0);
+    expect(candidateCentres(wire)).toEqual([
+      { y: 10.5, x: 21, gainZ: 9, eventsZ: 7 },
+      { y: 5, x: 8, gainZ: 4, eventsZ: 3 },
+    ]);
+    expect(candidateCentres(new Float32Array(0))).toEqual([]);
+  });
 });

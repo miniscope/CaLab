@@ -1345,14 +1345,15 @@ describe('a recording compressed on the GPU', () => {
     expect([...b.store.files.keys()].sort()).toEqual(['f0.bin', 'f1.bin']);
   });
 
-  it("a GPU run hands each window's offset-grid factors to the history review", async () => {
+  it('a GPU run asks the history review to read its offset-grid factor files', async () => {
     const toReview: CompressToReview[] = [];
     const review = { port: { postMessage: (m: CompressToReview) => toReview.push(m) }, every: 1 };
     const { r, store, fakes } = gpuRunner(undefined, undefined, undefined, review);
     await feedAnswering(r, fakes, gpuFeed(120, 7, false));
-    expect(toReview.map((m) => m.type)).toEqual(['init', 'window', 'review', 'window', 'review']);
-    const windows = toReview.flatMap((m) => (m.type === 'window' ? [m.bytes] : []));
-    windows.forEach((bytes, k) => expect(bytes).toEqual(store.files.get(`f${k}.bin`)));
+    expect(toReview.map((m) => m.type)).toEqual(['init', 'review', 'review']);
+    const names = toReview.flatMap((m) => (m.type === 'review' ? [m.names] : []));
+    expect(names).toEqual([['f0.bin'], ['f0.bin', 'f1.bin']]);
+    for (const n of names.flat()) expect(store.files.has(n)).toBe(true);
   });
 
   it('a GPU that falls behind gives the factors up and never blocks', async () => {
