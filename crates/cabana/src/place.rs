@@ -582,6 +582,50 @@ mod tests {
         }
     }
 
+    /// A 2 × 2 arena of 1 cm bins, 8 frames of 0.5 s, always running:
+    /// frames 0–3 in bin 0, 4–5 in bin 1, 6 in bin 2, 7 in bin 3.
+    fn tiny(activity: &[f64]) -> PlaceStatistic {
+        let x = [0.5, 0.5, 0.5, 0.5, 1.5, 1.5, 0.5, 1.5];
+        let y = [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 1.5, 1.5];
+        let input = PlaceInput {
+            activity,
+            n_cells: activity.len() / 8,
+            fs_hz: 2.0,
+            x_cm: &x,
+            y_cm: &y,
+            speed_cm_s: &[5.0; 8],
+            arena: Arena {
+                x_min_cm: 0.0,
+                x_max_cm: 2.0,
+                y_min_cm: 0.0,
+                y_max_cm: 2.0,
+            },
+        };
+        let place = Place {
+            bin_cm: 1.0,
+            min_occupancy_s: 0.0,
+            ..Place::default()
+        };
+        PlaceStatistic::new(&input, &place, 0.0).unwrap()
+    }
+
+    #[test]
+    fn analytic_information_through_the_pipeline() {
+        // Row 0: activity 1 in every frame, a uniform rate: 0 bits.
+        // Row 1: activity only while in bin 1 (frames 4, 5), whose share of
+        // the occupancy is 2/8: log2(8/2) = 2 bits.
+        let mut a = vec![1.0; 8];
+        a.extend([0.0, 0.0, 0.0, 0.0, 3.0, 1.0, 0.0, 0.0]);
+        let stat = tiny(&a);
+        assert_eq!(stat.occupancy().occupancy_s, vec![2.0, 1.0, 0.5, 0.5]);
+        let mut s = stat.scratch();
+        let mut out = [0.0; 2];
+        stat.eval(0, 0, &mut s, &mut out);
+        assert!(out[STAT_INFORMATION].abs() < 1e-15, "{}", out[0]);
+        stat.eval(1, 0, &mut s, &mut out);
+        assert!((out[STAT_INFORMATION] - 2.0).abs() < 1e-15, "{}", out[0]);
+    }
+
     #[test]
     fn strong_place_cells_are_found_and_untuned_ones_mostly_not() {
         let s = small(

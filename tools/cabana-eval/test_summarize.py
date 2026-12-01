@@ -48,6 +48,9 @@ class Summarize(unittest.TestCase):
         self.assertEqual(m["fpr_place"], 0.25)
         self.assertEqual(m["power_place_g5"], 0.5)
         self.assertEqual(m["power_information_g5"], 1.0)
+        self.assertEqual(m["power_stability_g5"], 0.5)
+        self.assertEqual(m["power_stability_adj_g5"], 0.5)
+        self.assertEqual(m["power_information_adj_g5"], 1.0)
         self.assertEqual(m["fdp"], 0.5)
 
     def test_interval_is_over_seeds(self):

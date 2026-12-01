@@ -6,8 +6,10 @@ prints Markdown:
 - calibration: per arm (regime, activity, duration, variant), the
   false-positive rate on untuned cells (gain 0) of each raw test at ALPHA and
   of the place-cell call, mean over seeds with a 95 % t interval;
-- power: the place-cell call rate per planted gain, same interval, and the
-  false discovery proportion among called cells;
+- power: per planted gain, the rate at which each test passes raw
+  (`power_<test>`) and corrected (`power_<test>_adj`), and the place-cell
+  call rate (`power_place`), same interval; and the false discovery
+  proportion among called cells;
 - paired differences of each variant against `default` on the same seeds.
 
 Cells of one session share the trajectory and the shifts, so they are not
@@ -90,9 +92,13 @@ def per_seed(rows: list[dict], alpha: float) -> dict:
             for g in gains:
                 gc = [c for c in cs if float(c["gain"]) == g]
                 m[f"power_place_g{g:g}"] = sum(c["is_place"] == "1" for c in gc) / len(gc)
-                m[f"power_information_g{g:g}"] = sum(
-                    float(c["p_information"]) < alpha for c in gc
-                ) / len(gc)
+                for test in ("information", "stability"):
+                    m[f"power_{test}_g{g:g}"] = sum(
+                        float(c[f"p_{test}"]) < alpha for c in gc
+                    ) / len(gc)
+                    m[f"power_{test}_adj_g{g:g}"] = sum(
+                        float(c[f"padj_{test}"]) < alpha for c in gc
+                    ) / len(gc)
             out[arm][seed] = m
     return out
 

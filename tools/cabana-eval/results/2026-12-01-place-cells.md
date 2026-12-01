@@ -12,15 +12,17 @@ place cells (power), per gain and length.
 
 Answer: **calibrated in every arm and variant** (both tests, both regimes, events
 and calcium, 5 to 20 min). Power depends mostly on the regime: at the same mean rate, Markov bursts
-need about four times the gain or session length of Poisson firing. The conjunction rule
-(information and stability, each BH-corrected across cells) is limited by stability. Interleaved blocks
+need much more data than Poisson firing (Markov at 20 min matches Poisson at 5 min). The conjunction
+rule (information and stability, each BH-corrected across cells) follows the stability test, the weaker
+of the two. Interleaved blocks
 and first vs second half are equivalent on this simulator (it has no drift). Cross-validated smoothing
 picks wide kernels on bursty data and costs power. Min-p across cells has no power at 500 shuffles.
 
 ## 1. Setup
 
 Reproduce with `tools/cabana-eval/run_place.sh OUTDIR` (through the heavy-run wrapper; 3.6 min on 4
-threads), then `python3 tools/cabana-eval/summarize.py OUTDIR/*.tsv`. Branch `feat/cabana-b1-place-cells`.
+threads), then `python3 tools/cabana-eval/summarize.py OUTDIR/*.tsv`. Rerunning the Markov 5 min arm
+on one thread gives a byte-identical TSV. Branch `feat/cabana-b1-place-cells`.
 
 - **Session** (`simulate::SimSpec` defaults): 50 × 50 cm arena, 30 Hz, Ornstein-Uhlenbeck velocity
   (10 cm/s per axis, τ 1 s), reflecting walls, pauses (mean run 10 s, pause 2 s).
@@ -71,23 +73,27 @@ null the two tests are positively dependent: both pass on 1–2 % of untuned cel
 independent tests. The conjunction is still below α (it is an intersection-union test). The false
 discovery proportion among called cells is at most 0.008 in every default arm.
 
-## 4. Power (planted cells called place cells, default variant)
+## 4. Power (planted cells, default variant)
 
-| regime  | activity | length | info, gain 5 | info, gain 10 | info, gain 20 | place, gain 5 | place, gain 10 | place, gain 20 |
-| ------- | -------- | -----: | -----------: | ------------: | ------------: | ------------: | -------------: | -------------: |
-| Markov  | events   |  5 min |         0.21 |          0.48 |          0.77 |          0.00 |           0.08 |           0.21 |
-| Markov  | events   | 10 min |         0.40 |          0.80 |          0.96 |          0.09 |           0.40 |           0.83 |
-| Markov  | events   | 20 min |         0.69 |          0.96 |          1.00 |          0.34 |           0.82 |           0.99 |
-| Markov  | calcium  | 10 min |         0.33 |          0.68 |          0.96 |          0.06 |           0.25 |           0.72 |
-| Poisson | events   |  5 min |         0.89 |          0.98 |          1.00 |          0.63 |           0.89 |           0.95 |
-| Poisson | events   | 10 min |         0.99 |          1.00 |          1.00 |          0.94 |           0.99 |           1.00 |
-| Poisson | events   | 20 min |         1.00 |          1.00 |          1.00 |          1.00 |           1.00 |           1.00 |
-| Poisson | calcium  | 10 min |         0.99 |          1.00 |          1.00 |          0.95 |           0.99 |           1.00 |
+Each test corrected across cells (BH), and the shipped call (both corrected p < 0.05):
 
-"info" is the raw information test at 0.05; "place" is the shipped call. Intervals are in the summary
-output; half-widths are 0.02–0.08. Bursts carry about one sixth as many independent events as Poisson
-spikes at the same rate, which is why the Markov arm needs a longer session for the same power.
-The stability test, not information, limits the call.
+| regime  | activity | length | info, g 5 | info, g 10 | info, g 20 | stab, g 5 | stab, g 10 | stab, g 20 | place, g 5 | place, g 10 | place, g 20 |
+| ------- | -------- | -----: | --------: | ---------: | ---------: | --------: | ---------: | ---------: | ---------: | ----------: | ----------: |
+| Markov  | events   |  5 min |      0.07 |       0.30 |       0.59 |      0.02 |       0.09 |       0.23 |       0.00 |        0.08 |        0.21 |
+| Markov  | events   | 10 min |      0.26 |       0.68 |       0.94 |      0.12 |       0.43 |       0.83 |       0.09 |        0.40 |        0.83 |
+| Markov  | events   | 20 min |      0.57 |       0.93 |       0.99 |      0.38 |       0.82 |       0.98 |       0.34 |        0.82 |        0.98 |
+| Markov  | calcium  | 10 min |      0.18 |       0.54 |       0.92 |      0.07 |       0.28 |       0.72 |       0.06 |        0.25 |        0.72 |
+| Poisson | events   |  5 min |      0.83 |       0.97 |       0.99 |      0.64 |       0.89 |       0.94 |       0.63 |        0.89 |        0.94 |
+| Poisson | events   | 10 min |      0.98 |       0.99 |       1.00 |      0.94 |       0.99 |       1.00 |       0.94 |        0.99 |        1.00 |
+| Poisson | events   | 20 min |      1.00 |       1.00 |       1.00 |      1.00 |       1.00 |       1.00 |       1.00 |        1.00 |        1.00 |
+| Poisson | calcium  | 10 min |      0.98 |       1.00 |       1.00 |      0.95 |       0.99 |       1.00 |       0.95 |        0.99 |        1.00 |
+
+Means over 20 seeds; the summary output has the intervals (half-widths 0.02–0.08). The call tracks the
+corrected stability test, which passes fewer planted cells than the corrected information test in
+every Markov arm (gain 10, 10 min: 0.43 against 0.68). At the same mean rate, Markov bursts need much
+more data than Poisson: Markov at 20 min and gain 10 (0.82) is about where Poisson is at 5 min and gain
+10 (0.89), and Markov at 5 min reaches only 0.21 at gain 20. A likely reason, not tested here, is that a
+burst of six spikes is one event in time, so bursts carry about a sixth as many independent samples.
 
 ## 5. Paired comparisons (variant − default, same seeds)
 
@@ -116,6 +122,14 @@ The stability test, not information, limits the call.
 
 - Kept defaults: bits per event; interleaved 30 s blocks; fixed 3 cm smoothing; smallest shift 20 s;
   BH across cells per test; conjunction rule.
+- Sample-size floor (D11): `min_occupancy_s` per bin, in seconds, applied to the full map and to each
+  stability half separately; a correlation needs at least 3 bins valid in both halves.
+- Negative samples are read as 0 (Skaggs information is undefined for negative rates). The PI should
+  confirm this contract for continuous traces; the alternative is to require non-negative input
+  (CaDecon's events) and refuse traces.
+- Scope of the calibration: stationary untuned cells. Not tested: untuned cells whose rate drifts over
+  the session, or speed-modulated cells in an arena where speed depends on position (both can make a
+  shift null reject for reasons other than place tuning).
 - Not built: an automatic smallest shift from the autocorrelation time. On these sessions the smallest
   shift changes power only, and 20 s and 60 s agree; a rule would add settings (multiple, cap) without a
   measured benefit.

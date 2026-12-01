@@ -166,7 +166,7 @@
           "type": "string",
           "const": "min_p",
           "title": "Westfall-Young min-p",
-          "description": "Westfall-Young min-p: controls the chance of any false positive, using the dependence between cells that share the shifts. It keeps every null value in memory (cells × shuffles)."
+          "description": "Westfall-Young min-p: controls the chance of any false positive, using the dependence between cells that share the shifts. It keeps every null value in memory (cells × shuffles), and it can call a cell only when the shuffles far outnumber cells / significance level: with fewer, the smallest null p-value of almost every shuffle is the floor `1 / (shuffles + 1)` and no cell passes."
         }
       ],
       "description": "A correction of p-values across the cells of a session."

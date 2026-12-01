@@ -115,6 +115,7 @@ test('simulated sessions and place-cell results', () => {
     );
     assert.equal(bitsOf(r.sigmaCm), c.sigma_cm[0]);
     assert.equal(r.planHash.toString(), c.plan_hash);
+    assert.equal(r.minShiftFrames, c.min_shift_frames);
     for (const [key, got] of [
       ['information', r.information],
       ['information_p', r.informationP],

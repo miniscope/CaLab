@@ -96,6 +96,7 @@ fn place_case(case: &mut Value) {
     ]);
     case["sigma_cm"] = bits(&[r.sigma_cm]);
     case["plan_hash"] = json!(r.plan_hash.to_string());
+    case["min_shift_frames"] = json!(r.min_shift_frames);
     case["information"] = bits(&r.information);
     case["information_p"] = bits(&r.information_p);
     case["information_p_adj"] = bits(&r.information_p_adj);

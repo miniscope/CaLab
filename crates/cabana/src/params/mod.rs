@@ -135,7 +135,10 @@ pub enum Correction {
     BenjaminiHochberg,
     /// Westfall-Young min-p: controls the chance of any false positive, using
     /// the dependence between cells that share the shifts. It keeps every null
-    /// value in memory (cells × shuffles).
+    /// value in memory (cells × shuffles), and it can call a cell only when
+    /// the shuffles far outnumber cells / significance level: with fewer, the
+    /// smallest null p-value of almost every shuffle is the floor
+    /// `1 / (shuffles + 1)` and no cell passes.
     #[schemars(title = "Westfall-Young min-p")]
     MinP,
 }

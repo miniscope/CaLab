@@ -52,6 +52,10 @@ pub struct Grid {
     pub x_min_cm: f64,
     /// Bottom edge of bin row 0, cm.
     pub y_min_cm: f64,
+    /// The arena's right edge, cm: positions beyond it are in no bin.
+    pub x_max_cm: f64,
+    /// The arena's top edge, cm: positions beyond it are in no bin.
+    pub y_max_cm: f64,
     /// Side of a bin, cm.
     pub bin_cm: f64,
     /// Bin columns; the last one may reach past the arena's right edge.
@@ -62,8 +66,9 @@ pub struct Grid {
 
 impl Grid {
     /// The grid of `arena` with square bins of `bin_cm`: `ceil(width / bin_cm)`
-    /// columns and `ceil(height / bin_cm)` rows, so every point of the arena
-    /// (its far edges included) is in a bin.
+    /// columns and `ceil(height / bin_cm)` rows (a relative tolerance of `1e-9`
+    /// keeps `30 / 0.1` from gaining a bin through rounding), so every point
+    /// of the arena, its far edges included, is in a bin.
     pub fn new(arena: Arena, bin_cm: f64) -> Result<Self, GridError> {
         let w = arena.x_max_cm - arena.x_min_cm;
         let h = arena.y_max_cm - arena.y_min_cm;
@@ -73,14 +78,16 @@ impl Grid {
         if !(bin_cm.is_finite() && bin_cm > 0.0) {
             return Err(GridError::BadBin(bin_cm));
         }
-        let nx = (w / bin_cm).ceil().max(1.0);
-        let ny = (h / bin_cm).ceil().max(1.0);
+        let nx = (w / bin_cm * (1.0 - 1e-9)).ceil().max(1.0);
+        let ny = (h / bin_cm * (1.0 - 1e-9)).ceil().max(1.0);
         if nx * ny > f64::from(i32::MAX) {
             return Err(GridError::TooManyBins);
         }
         Ok(Self {
             x_min_cm: arena.x_min_cm,
             y_min_cm: arena.y_min_cm,
+            x_max_cm: arena.x_max_cm,
+            y_max_cm: arena.y_max_cm,
             bin_cm,
             nx: nx as usize,
             ny: ny as usize,
@@ -97,29 +104,14 @@ impl Grid {
         self.bin_cm * self.bin_cm
     }
 
-    /// The bin holding `(x, y)` (cm), or `None` outside the grid or for a
-    /// non-finite position.
+    /// The bin holding `(x, y)` (cm), or `None` for a non-finite position or
+    /// one outside the arena. A position on the arena's far edge is in the
+    /// last bin; the last bin may reach past the arena, but only the arena's
+    /// part of it is binned. The same rule as the preprocessing's grid binning.
     pub fn bin_of(&self, x: f64, y: f64) -> Option<usize> {
-        let fx = (x - self.x_min_cm) / self.bin_cm;
-        let fy = (y - self.y_min_cm) / self.bin_cm;
-        if !(fx.is_finite() && fy.is_finite()) || fx < 0.0 || fy < 0.0 {
-            return None;
-        }
-        let ix = fx as usize;
-        let iy = fy as usize;
-        // A point on the arena's far edge lands one past the last bin when
-        // the arena is a whole number of bins wide: it belongs to the last.
-        let ix = if ix == self.nx && fx == self.nx as f64 {
-            ix - 1
-        } else {
-            ix
-        };
-        let iy = if iy == self.ny && fy == self.ny as f64 {
-            iy - 1
-        } else {
-            iy
-        };
-        (ix < self.nx && iy < self.ny).then_some(iy * self.nx + ix)
+        let ix = axis_index(x, self.x_min_cm, self.x_max_cm, self.bin_cm, self.nx)?;
+        let iy = axis_index(y, self.y_min_cm, self.y_max_cm, self.bin_cm, self.ny)?;
+        Some(iy * self.nx + ix)
     }
 
     /// Centre of bin `bin`, cm.
@@ -130,6 +122,14 @@ impl Grid {
             self.y_min_cm + (iy as f64 + 0.5) * self.bin_cm,
         )
     }
+}
+
+/// The bin along one axis of `v` in `[lo, hi]` with bins of `bin` (`n` of them).
+fn axis_index(v: f64, lo: f64, hi: f64, bin: f64, n: usize) -> Option<usize> {
+    if !(v >= lo && v <= hi) {
+        return None;
+    }
+    Some((((v - lo) / bin).floor() as usize).min(n - 1))
 }
 
 /// The bin of every frame, or [`NO_BIN`] when its position is not finite,
@@ -196,6 +196,10 @@ mod tests {
         let g = Grid::new(square(10.0), 3.0).unwrap();
         assert_eq!((g.nx, g.ny), (4, 4));
         assert_eq!(g.bin_of(10.0, 0.0), Some(3));
+        // The last bin reaches 12 cm, but past the arena's edge is no bin.
+        assert_eq!(g.bin_of(10.5, 0.0), None);
+        // Rounding does not add a bin: 30 / 0.1 is 300 bins.
+        assert_eq!(Grid::new(square(30.0), 0.1).unwrap().nx, 300);
     }
 
     #[test]
