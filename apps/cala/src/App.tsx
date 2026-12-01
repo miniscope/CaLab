@@ -1639,8 +1639,8 @@ const App: Component = () => {
               visible={tab.active() === 'run'}
             />
             <SessionRunStatus />
-            {/* Donate data: a recording opened from files, with a community backend. */}
-            <Show when={donation && !lp.info.live}>
+            {/* Donate data: a recording opened from local files (not a stream or the hosted example), with a community backend. */}
+            <Show when={donation && !lp.info.live && !streamed()}>
               <DonatePanel
                 donation={donation!}
                 info={lp.info}
