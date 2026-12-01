@@ -125,6 +125,23 @@ s on the branch (the rule adds one inverse FFT per template refresh and one pass
 Minian demo recording (V3 optics, 6 fps, 2,000 frames, app arm, slow seed 1): 212 cells on both, largest shift 4.68 px
 on both, `motion.tsv` identical on all 2,000 frames.
 
+## 6. Real recordings
+
+`qc_eval real --motion` on main (`7841b1e4`) and on the branch after its rebase, the app arm's Discover flags (as
+`demo.sh`: fixed visit rate, batch 8, look-back 2, `--csettle 0.667`, settle batch 16), whole recording, slow seed 1.
+Both builds write `motion_flags.tsv` (each frame's record flags). Largest shift resolves to 15 px on both
+recordings. Runs and `score.py`: `~/Projects/cala-data/runs/motion-static/real679/`.
+
+| recording                     | frames | held (branch) | flagged, main / branch | shift difference, max / RMS (px) | largest shift, main (px) | cells, main / branch | last checkpoint: explained, residual, SNR median, pass share |
+| ----------------------------- | -----: | ------------: | ---------------------: | -------------------------------: | -----------------------: | -------------------: | ------------------------------------------------------------ |
+| workshop, `--fps 20`          | 23,711 |             0 |                  0 / 0 |                        0.0 / 0.0 |                     5.08 |            833 / 833 | .866, 1.714, 11.2, .85 on both                               |
+| Samara `14_30_33`, `--fps 30` | 17,874 |             0 |                  0 / 0 |                        0.0 / 0.0 |                     4.25 |            338 / 338 | .717, 0.665, 9.2, .76 on both                                |
+| Minian demo, V3, `--fps 6`    |  2,000 |             0 |                  2 / 2 |                        0.0 / 0.0 |                     4.68 |            212 / 212 | .395, 4.920, 7.3, .65 on both                                |
+
+`motion.tsv` and `final.tsv` are byte-identical between main and the branch on all three. No frame is held, so there
+is nothing to localise; main never comes near the 15 px bound, so the bounded search does not bind either. Peak
+RSS 1.2 to 1.65 GB per run.
+
 ## Open
 
 - **FOV threshold 0.01 (region about 160 px, inferred) still wanders**, sd 13 px, within the 40 px search. There the frames do
