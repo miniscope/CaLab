@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
@@ -184,5 +184,80 @@ test('CaBaNA: settings download as a config file and load back', async ({ page }
     await expect(
       page.locator('[data-pointer="/preprocess/tracking/smoothing_window_s"] input'),
     ).toHaveValue('0.4');
+  });
+});
+
+test('CaBaNA: the example session runs the place-cell analysis, shows and exports the results', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('tab-place').click();
+    await expect(page.getByTestId('place-run-start')).toBeEnabled();
+    await page.getByTestId('place-run-start').click();
+    await expect(page.getByTestId('place-results')).toBeVisible({ timeout: 120_000 });
+
+    // Population: the planted cells are among the place cells, and the scatter has a dot per tested cell.
+    await expect(page.getByTestId('place-overview')).toContainText('Place cells');
+    await expect(page.getByTestId('place-scatter').locator('circle')).toHaveCount(24);
+
+    // The gallery lists place cells with a stated colour scale; a click opens the cell.
+    await expect(page.getByTestId('gallery-scale-note')).toContainText('own peak');
+    const cells = page.getByTestId('gallery-cell');
+    expect(await cells.count()).toBeGreaterThan(0);
+    await cells.first().locator('canvas').click();
+    await expect(page.getByTestId('place-inspector')).toContainText('p corrected');
+
+    // The record keeps what makes the run reproducible.
+    await expect(page.getByTestId('place-details')).toContainText('Null plan hash');
+    await expect(page.getByTestId('place-details')).toContainText('Negative samples read as 0');
+
+    if (process.env.CABANA_SHOTS) {
+      await page.setViewportSize({ width: 1280, height: 1400 });
+      await page
+        .getByTestId('place-view')
+        .screenshot({ path: join(process.env.CABANA_SHOTS, 'place-workspace.png') });
+    }
+
+    // Exports download real files.
+    const csv = page.waitForEvent('download');
+    await page.getByTestId('export-csv').click();
+    const dl = await csv;
+    expect(dl.suggestedFilename()).toMatch(/-cells\.csv$/);
+    const path = await dl.path();
+    const text = readFileSync(path, 'utf8').trim().split('\n');
+    expect(text[0]).toContain('information_p_adj');
+    expect(text).toHaveLength(25);
+
+    // A folder picked through a file input is read-only: saving the run downloads a zip.
+    const zip = page.waitForEvent('download');
+    await page.getByTestId('save-run').click();
+    expect((await zip).suggestedFilename()).toMatch(/\.zip$/);
+  });
+});
+
+test('CaBaNA: the tutorial advances with the user through session, tab and run', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await page.getByTestId('tutorial-start').click();
+    const next = page.locator('.driver-popover-next-btn');
+    await expect(page.locator('.driver-popover-title')).toHaveText('Place cells in an open field');
+    await next.click();
+    await expect(page.locator('.driver-popover-title')).toHaveText('The sessions');
+    await openSession(page, 0);
+    await expect(page.locator('.driver-popover-title')).toHaveText('Check the position first');
+    await next.click();
+    await expect(page.locator('.driver-popover-title')).toHaveText('Place cells');
+    await page.getByTestId('tab-place').click();
+    await expect(page.locator('.driver-popover-title')).toHaveText('The settings');
+    await next.click();
+    await expect(page.locator('.driver-popover-title')).toHaveText('Run');
+    await page.getByTestId('place-run-start').click();
+    await expect(page.locator('.driver-popover-title')).toHaveText('The population', {
+      timeout: 120_000,
+    });
   });
 });

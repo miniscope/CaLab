@@ -15,10 +15,11 @@ import {
   unit,
   type TimeWindow,
   type ValueRange,
+  defaultSpeedMax,
 } from '../lib/timeline-model.ts';
 import { Note } from './Note.tsx';
 
-const GUTTER = 84;
+const GUTTER = 120;
 const PAD_R = 8;
 const AXIS_H = 20;
 const LANE = { heat: 170, trace: 90, pos: 64, speed: 54, set: 16, marker: 18 } as const;
@@ -44,6 +45,14 @@ function ticks(a: number, b: number, n: number): number[] {
 
 const fmt = (v: number): string =>
   Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toPrecision(2);
+
+/** The text cut to `maxPx` wide with an ellipsis, as little as it takes; whole when it fits. */
+function fitText(ctx: CanvasRenderingContext2D, text: string, maxPx: number): string {
+  if (ctx.measureText(text).width <= maxPx) return text;
+  let n = text.length - 1;
+  while (n > 1 && ctx.measureText(`${text.slice(0, n)}…`).width > maxPx) n--;
+  return `${text.slice(0, n)}…`;
+}
 
 /**
  * The session on the neural clock: heatmap of every cell, the selected cells' traces, position,
@@ -80,7 +89,7 @@ export const Timeline: Component = () => {
     return a ? defaultValueRange(a.values) : null;
   });
   const hm = (): ValueRange => fitted()?.hm ?? loadHm() ?? { lo: 0, hi: 1 };
-  const loadSpeed = (): ValueRange => ({ lo: 0, hi: params().qc.max_speed_cm_s });
+  const loadSpeed = (): ValueRange => ({ lo: 0, hi: defaultSpeedMax(params()) });
   const speed = (): ValueRange => fitted()?.speed ?? loadSpeed();
   const [picked, setPicked] = createSignal<number[]>([0, 1, 2]);
   const [hover, setHover] = createSignal<number | null>(null);
@@ -165,7 +174,7 @@ export const Timeline: Component = () => {
     const label = (text: string, y0: number, y1: number) => {
       ctx.fillStyle = ink2;
       ctx.textAlign = 'right';
-      ctx.fillText(text.length > 13 ? `${text.slice(0, 12)}…` : text, GUTTER - 6, (y0 + y1) / 2);
+      ctx.fillText(fitText(ctx, text, GUTTER - 10), GUTTER - 6, (y0 + y1) / 2);
     };
     const frame = (y0: number, y1: number) => {
       ctx.strokeStyle = line;

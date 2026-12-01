@@ -18,7 +18,7 @@ scope.onmessage = (e) => {
   queue = queue
     .then(() => initCabanaWasm())
     .then(() => {
-      const result = handle(m);
+      const result = handle(m, (progress) => scope.postMessage({ id: m.id, progress }));
       scope.postMessage({ id: m.id, ok: true, result }, transferablesOf(result));
     })
     .catch((err: unknown) => {

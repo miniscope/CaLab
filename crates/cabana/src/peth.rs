@@ -820,16 +820,12 @@ fn band(
     }
 }
 
-/// `p` corrected across its cells; min-p takes the kept null of the tested
-/// statistic of every cell from `run`.
-fn correct(correction: Correction, p: &[f64], run: &ShuffleRun, tail: Tail) -> Vec<f64> {
+/// `p` corrected across its cells.
+fn correct(correction: Correction, p: &[f64]) -> Vec<f64> {
     match correction {
         Correction::None => p.to_vec(),
         Correction::Bonferroni => bonferroni(p),
         Correction::BenjaminiHochberg => benjamini_hochberg(p),
-        Correction::MinP => run
-            .min_p_adjusted(0, tail)
-            .unwrap_or_else(|| vec![f64::NAN; p.len()]),
     }
 }
 
@@ -974,20 +970,20 @@ pub fn analyze(
         out.response_null_mean[c] = m;
         out.response_null_sd[c] = s;
         out.response[c] = r.observed[STAT_RESPONSE];
-        // Keep only the tested statistic's null for the correction across cells.
+        // The tested statistic's counts, for the p-value of each cell.
         parts.push(ShuffleRun {
             cells: c..c + 1,
             surrogates: r.surrogates.clone(),
             n_stats: 1,
             observed: vec![r.observed[STAT_STUDENT]],
             counts: vec![r.counts[STAT_STUDENT]],
-            null: Some(null(STAT_STUDENT).to_vec()),
+            null: None,
         });
     }
     let all = ShuffleRun::concat_cells(parts).map_err(|e| PethError::Input(e.to_string()))?;
     out.response_t = all.observed_of(0);
     out.response_p = all.p_values(0, tail);
-    out.response_p_adj = correct(params.inference.correction, &out.response_p, &all, tail);
+    out.response_p_adj = correct(params.inference.correction, &out.response_p);
     out.responsive = out.response_p_adj.iter().map(|&q| q < alpha).collect();
     Ok(out)
 }

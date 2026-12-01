@@ -28,6 +28,10 @@ export interface CabanaParams {
    * The place-cell analysis.
    */
   place: Place;
+  /**
+   * The peri-event time histogram (PETH) analysis.
+   */
+  peth: Peth;
 }
 
 /**
@@ -68,7 +72,7 @@ export interface Inference {
 /**
  * A correction of p-values across the cells of a session.
  */
-export type Correction = 'none' | 'bonferroni' | 'benjamini_hochberg' | 'min_p';
+export type Correction = 'none' | 'bonferroni' | 'benjamini_hochberg';
 
 /**
  * All behaviour preprocessing parameters.
@@ -255,34 +259,15 @@ export interface PositionQc {
  */
 export interface Place {
   /**
-   * Side of a square spatial bin.
-   * Unit: cm.
-   */
-  bin_cm: number;
-  /**
    * A bin counts in a map only when the animal spent at least this long in it (in each half, for stability); rates from shorter visits are too noisy.
    * Unit: s.
    */
   min_occupancy_s: number;
   /**
-   * How the smoothing width is chosen.
-   */
-  smoothing: Smoothing2;
-  /**
-   * Standard deviation of the Gaussian that smooths every rate map when the smoothing is fixed; 0 means no smoothing.
+   * Standard deviation of the Gaussian that smooths every rate map, in cm (the bins are `preprocess.grid.bin_cm` wide); 0 means no smoothing.
    * Unit: cm.
    */
   smooth_sigma_cm: number;
-  /**
-   * The widths the cross-validated smoothing chooses from.
-   * Unit: cm.
-   */
-  smooth_sigma_candidates_cm: number[];
-  /**
-   * Contiguous folds of the session for the cross-validated smoothing.
-   * Unit: count.
-   */
-  cv_folds: number;
   /**
    * How the session is cut into the two halves whose maps the stability test correlates.
    */
@@ -309,11 +294,6 @@ export interface Place {
 }
 
 /**
- * How the smoothing width of the rate maps is chosen.
- */
-export type Smoothing2 = 'fixed' | 'cross_validated';
-
-/**
  * How the session is cut into two halves for the stability test.
  */
 export type StabilitySplit = 'interleaved' | 'first_second_half';
@@ -322,3 +302,77 @@ export type StabilitySplit = 'interleaved' | 'first_second_half';
  * Which tests a place cell must pass, each on its corrected p-value.
  */
 export type PlaceRule = 'information_and_stability' | 'information';
+
+/**
+ * The peri-event time histogram (PETH) analysis: each cell's mean activity around events, and a test of its response.
+ */
+export interface Peth {
+  /**
+   * Seconds of the curve before each event.
+   * Unit: s.
+   */
+  pre_s: number;
+  /**
+   * Seconds of the curve after each event.
+   * Unit: s.
+   */
+  post_s: number;
+  /**
+   * Start of the baseline window, relative to the event. Each event's response is measured against its own baseline, so slow changes of the activity cancel.
+   * Unit: s.
+   */
+  baseline_start_s: number;
+  /**
+   * End of the baseline window (excluded), relative to the event.
+   * Unit: s.
+   */
+  baseline_end_s: number;
+  /**
+   * Start of the response window, relative to the event.
+   * Unit: s.
+   */
+  response_start_s: number;
+  /**
+   * End of the response window (excluded), relative to the event.
+   * Unit: s.
+   */
+  response_end_s: number;
+  /**
+   * Width of a curve bin. It sets the resolution of the curve, its null band and the latency; the response test does not depend on it.
+   * Unit: s.
+   */
+  bin_s: number;
+  /**
+   * Which responses the test looks for.
+   */
+  direction: Direction;
+  /**
+   * Fewer events than this leave every result of the event set undefined.
+   * Unit: count.
+   */
+  min_events: number;
+  /**
+   * What happens to an event whose window overlaps the window of the event before it.
+   */
+  overlap: Overlap;
+  /**
+   * The curve must stay outside the simultaneous null band this long for a latency to count.
+   * Unit: s.
+   */
+  latency_hold_s: number;
+  /**
+   * Epochs shorter than this give no onset or offset event. Marker events are not filtered.
+   * Unit: s.
+   */
+  min_epoch_s: number;
+}
+
+/**
+ * Which responses a test looks for.
+ */
+export type Direction = 'two' | 'excited' | 'inhibited';
+
+/**
+ * What happens to events whose windows overlap.
+ */
+export type Overlap = 'drop' | 'keep';
