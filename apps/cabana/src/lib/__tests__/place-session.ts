@@ -1,6 +1,8 @@
 /** The example animal's session A prepared for a place run, and the run through the worker's calls. */
 import { mergeLayer } from '@calab/core';
 import { handle } from '../cabana-core.ts';
+import type { CabanaClient } from '../cabana-client.ts';
+import { prepareBehavior } from '../prepare-behavior.ts';
 import { schemaDefaults } from '../../params/schema.ts';
 import { resolveSessions } from '../resolve-inputs.ts';
 import { readActivity, readBehavior } from '../session-data.ts';
@@ -57,5 +59,26 @@ export async function run(
       params: JSON.stringify(i.params),
     },
     (p) => progress?.(p.done, p.total),
+  );
+}
+
+/** A client that answers in this thread (no worker), for tests that prepare behaviour. */
+export const inProcessClient = (): Pick<CabanaClient, 'preprocess' | 'qc' | 'toNeural'> => ({
+  preprocess: async (neuralT, series, params) =>
+    handle({ type: 'preprocess', id: 0, neuralT, series, params: JSON.stringify(params) }),
+  qc: async (series, params) =>
+    handle({ type: 'qc', id: 0, series, params: JSON.stringify(params) }),
+  toNeural: async (cameraT, params) =>
+    handle({ type: 'toNeural', id: 0, cameraT, params: JSON.stringify(params) }),
+});
+
+/** Session A's behaviour prepared on its neural frames, through {@link inProcessClient}. */
+export async function preparedSession(i: Awaited<ReturnType<typeof sessionInputs>>) {
+  const behavior = await readBehavior((await exampleOpened()).folder, i.r);
+  return prepareBehavior(
+    inProcessClient() as CabanaClient,
+    behavior,
+    i.activity.frameTimes,
+    i.params,
   );
 }

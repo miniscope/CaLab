@@ -3,52 +3,30 @@
  * worker (progress, cancel), its results and record, and runs read back from the project.
  * Nothing here computes a statistic: the analysis is `crates/cabana`, called through the worker.
  */
-import { createMemo, createSignal } from 'solid-js';
+import { createMemo } from 'solid-js';
 import { errMsg } from '@calab/core';
-import {
-  RUN_FILE,
-  projectFile,
-  readRunFile,
-  resultsFor,
-  runFolder,
-  type RunFile,
-} from '@calab/project';
 import { notifyIfWaiting } from './tutorial-actions.ts';
 import { ACTION_RUN_FINISHED } from '../tutorials/place-cells.ts';
-import { cabanaClient, resetCabanaClient } from './cabana-client.ts';
-import { CABANA_APP } from './app-ids.ts';
+import { cabanaClient } from './cabana-client.ts';
+import { CABANA_RESULTS } from './cabana-app.ts';
+import { createRunSlot, type RunState, type RunViewBase } from './run-slot.ts';
 import { params } from './settings-store.ts';
-import { load, opened, prepared, session } from './project-store.ts';
+import { load, prepared, session } from './project-store.ts';
 import { readResultsNpz, type PlaceRecordFields, type PlaceResults } from './place-results.ts';
-import { inputLinks, placeRecord, type PlaceRecord, type PlaceRunInputs } from './place-run.ts';
+import { activitySourceOf, inputLinks } from './run-file.ts';
+import { placeRecord, type PlaceRecord, type PlaceRunInputs } from './place-run.ts';
 
 /** One finished (or read back) place run of the selected session. */
-export interface PlaceRunView {
-  results: PlaceResults;
-  /** Library cell ids, the row order of every per-cell array. */
-  cellIds: Uint32Array;
-  record: PlaceRecord;
-  /** The full params of the run. */
-  params: Record<string, unknown>;
+export interface PlaceRunView extends RunViewBase<PlaceResults, PlaceRecord> {
   inputs: PlaceRunInputs;
-  /** When it ran, ISO time. */
-  started: string;
-  /** The run id once written into the project, else null. */
-  savedAs: string | null;
-  /** The session the run belongs to. */
-  session: string;
 }
 
 /** Where a run stands. */
-export type PlaceState =
-  | { state: 'idle' }
-  | { state: 'running'; done: number; total: number }
-  | { state: 'failed'; error: string }
-  | { state: 'cancelled' };
+export type PlaceState = RunState;
 
-const [placeState, setPlaceState] = createSignal<PlaceState>({ state: 'idle' });
-const [placeRun, setPlaceRun] = createSignal<PlaceRunView | null>(null);
-const [selectedCell, setSelectedCell] = createSignal<number | null>(null);
+const slot = createRunSlot<PlaceRunView>(CABANA_RESULTS);
+const { state: placeState, run: placeRun, selectedCell, setSelectedCell } = slot;
+const setPlaceState = slot.setState;
 export { placeState, placeRun, selectedCell, setSelectedCell };
 
 /** Why a run cannot start now, or null when it can. */
@@ -96,25 +74,20 @@ export async function startPlaceRun(): Promise<void> {
     const inputs: PlaceRunInputs = {
       session: s.session,
       stream: s.stream,
-      activitySource:
-        a.kind === 'CaDecon activity'
-          ? 'cadecon'
-          : a.kind === 'cala traces'
-            ? 'cala:traces'
-            : 'attached',
+      activitySource: activitySourceOf(a.kind),
       cells: a.cellIds.length,
       frames: a.frames,
       framesMoving: moving,
       fsHz: a.fs,
       links: inputLinks(s),
     };
-    setPlaceRun({
+    slot.setRun({
       results,
       cellIds: a.cellIds,
       record: placeRecord(results, {
         seed: prm.null.seed,
         inputs,
-        warnings: runWarnings(results),
+        warnings: runWarnings(results, prm.place.rule),
       }),
       params: prm as unknown as Record<string, unknown>,
       inputs,
@@ -130,9 +103,14 @@ export async function startPlaceRun(): Promise<void> {
   }
 }
 
+/** The warning on the "Information only" place call (miscalibrated for rest-modulated cells). */
+export const INFORMATION_ONLY_WARNING =
+  'The call uses spatial information only: for cells whose rate follows rest or speed it calls false place cells far more often than the corrected p-value says (see tools/cabana-eval/results/2026-12-01-place-cells.md). Use "Information and stability" unless every cell is known to be stationary.';
+
 /** What a reader of the results should know about the input. */
-export function runWarnings(r: PlaceResults): string[] {
+export function runWarnings(r: PlaceResults, rule?: string): string[] {
   const out: string[] = [];
+  if (rule === 'information') out.push(INFORMATION_ONLY_WARNING);
   if (r.negativeSamplesClipped > 0)
     out.push(
       `${r.negativeSamplesClipped} negative activity samples were read as 0 (noise below a trace's baseline).`,
@@ -144,60 +122,29 @@ export function runWarnings(r: PlaceResults): string[] {
   return out;
 }
 
-/** Stop the running analysis: its worker is stopped at once and a fresh one starts on next use. */
-export function cancelPlaceRun(): void {
-  if (placeState().state !== 'running') return;
-  setPlaceState({ state: 'cancelled' });
-  resetCabanaClient();
-}
-
+/** Stop the running analysis. */
+export const cancelPlaceRun = slot.cancel;
 /** Forget the shown run (when the session changes). */
-export function clearPlaceRun(): void {
-  setPlaceRun(null);
-  setSelectedCell(null);
-  setPlaceState({ state: 'idle' });
-}
-
+export const clearPlaceRun = slot.clear;
 /** Mark the shown run as written into the project as `runId`. */
-export function markSaved(runId: string): void {
-  setPlaceRun((r) => (r ? { ...r, savedAs: runId } : r));
-}
-
+export const markSaved = slot.markSaved;
 /** The session's written place runs, newest first. */
-export const savedRuns = createMemo(() => {
-  const p = opened();
-  const s = session();
-  if (!p || !s) return [];
-  return resultsFor(p.index, CABANA_APP, {
-    scope: 'session',
-    stream: null,
-    sessions: [s.session],
-  });
-});
+export const savedRuns = slot.saved;
 
 /** Read a written run back from the project: its run file's record and its results file. */
 export async function openSavedRun(runId: string): Promise<void> {
-  const p = opened();
   const s = session();
-  if (!p || !s) return;
-  const res = savedRuns().find((r) => r.run === runId);
-  if (!res) return;
+  if (!s) return;
   try {
-    const read = readRunFile(
-      await (await projectFile(p.folder, `${runFolder(runId)}/${RUN_FILE}`)).text(),
-    );
-    if (!read.ok) throw new Error(`${runId}: ${read.error}`);
-    const run: RunFile = read.value;
-    const record = run.record as unknown as PlaceRecord & PlaceRecordFields;
-    const { results, cellIds } = readResultsNpz(
-      await (await projectFile(p.folder, res.path)).arrayBuffer(),
-      record,
-    );
-    setPlaceRun({
+    const read = await slot.readSaved(runId);
+    if (!read) return;
+    const record = read.run.record as unknown as PlaceRecord & PlaceRecordFields;
+    const { results, cellIds } = readResultsNpz(read.results, record);
+    slot.setRun({
       results,
       cellIds,
       record,
-      params: run.config.resolved,
+      params: read.run.config.resolved,
       inputs: {
         session: s.session,
         stream: s.stream,
@@ -206,9 +153,9 @@ export async function openSavedRun(runId: string): Promise<void> {
         frames: record.frames,
         framesMoving: record.frames_moving,
         fsHz: 0,
-        links: run.links,
+        links: read.run.links,
       },
-      started: run.run.created,
+      started: read.run.run.created,
       savedAs: runId,
       session: s.session,
     });

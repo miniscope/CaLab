@@ -21,6 +21,9 @@ const DATA_BLOCKS = ['preprocess', 'qc'] as const;
 /** Blocks of the place-cell run builder, and the one setting of `preprocess` its maps depend on. */
 export const PLACE_BLOCKS = ['null', 'inference', 'place'] as const;
 export const PLACE_EXTRA_POINTERS = ['/preprocess/grid/bin_cm'] as const;
+/** Blocks of the auROC and PETH run builders. */
+export const AUROC_BLOCKS = ['null', 'inference', 'auroc'] as const;
+export const PETH_BLOCKS = ['null', 'inference', 'peth'] as const;
 
 /** The value of `params` at a JSON pointer. */
 const valueAt = (pointer: string): unknown =>
@@ -60,6 +63,8 @@ export const SettingsView: Component<{ scope?: SettingsScope }> = (props) => {
       null: 'Shuffles',
       inference: 'Inference',
       place: 'Place cells',
+      auroc: 'auROC',
+      peth: 'Peri-event responses',
     },
   };
   const download = () => {

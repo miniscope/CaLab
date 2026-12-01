@@ -71,6 +71,11 @@ export interface Inference {
    * The correction across cells applied to each statistic's p-values before a cell is classified.
    */
   correction: Correction;
+  /**
+   * The auROC and PETH workspaces warn when the session is shorter than this: Benjamini-Hochberg discoveries are unreliable in short sessions where every cell may be untuned. A display setting: no statistic reads it. See `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md`.
+   * Unit: s.
+   */
+  short_session_s: number;
 }
 
 /**

@@ -240,6 +240,7 @@ createRoot(() => {
             qcError: errMsg(e),
             epochs: [],
             markers: [],
+            frameLabels: null,
           });
       })
       .finally(() => {

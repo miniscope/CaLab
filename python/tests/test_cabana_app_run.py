@@ -21,14 +21,30 @@ ANIMAL = Path(__file__).parent / "fixtures" / "ts" / "cabana-app"
 SESSION = "2026_12_01/10_00_00"
 
 
-def _app_run() -> tuple[dict, dict[str, np.ndarray]]:
-    runs = sorted((ANIMAL / "calab-project" / "runs").glob("*_cabana"))
-    assert len(runs) == 1
-    doc = json.loads((runs[0] / "calab-run.json").read_text())
-    folder = runs[0] / SESSION.replace("/", "__")
-    with np.load(folder / cabana.RESULTS_FILE) as z:
-        arrays = {k: z[k] for k in z.files}
-    return doc, arrays
+FILES = {
+    "place": cabana.RESULTS_FILE,
+    "auroc": "cabana-auroc.npz",
+    "peth": "cabana-peth.npz",
+}
+
+
+def _app_run(analysis: str = "place") -> tuple[dict, dict[str, np.ndarray]]:
+    """The app-written run of ``analysis``: its run file and the arrays of its results file."""
+    for run in sorted((ANIMAL / "calab-project" / "runs").glob("*_cabana")):
+        doc = json.loads((run / "calab-run.json").read_text())
+        if doc["record"]["analysis"] != analysis:
+            continue
+        folder = run / SESSION.replace("/", "__")
+        with np.load(folder / FILES[analysis]) as z:
+            return doc, {k: z[k] for k in z.files}
+    raise AssertionError(f"no {analysis} run in the fixture")
+
+
+def _same_bits(got: object, want: np.ndarray, label: str) -> None:
+    g = np.asarray(got, dtype=np.float64)
+    w = want.astype(np.float64)
+    assert g.shape == w.shape, label
+    assert np.array_equal(g.view(np.uint64), w.view(np.uint64)), label
 
 
 def test_the_app_run_re_runs_headless_with_identical_results():
@@ -64,6 +80,52 @@ def test_the_app_run_re_runs_headless_with_identical_results():
     assert np.array_equal(p.n_fields, app["n_fields"])
     assert np.array_equal(p.fields, app["fields"])
     assert int(p.is_place.sum()) > 0
+
+
+def test_the_app_auroc_run_re_runs_headless_with_identical_p_values():
+    doc, app = _app_run("auroc")
+    record = doc["record"]
+    session = cabana.load_session(Project.open(ANIMAL), SESSION)
+    run = cabana.analyze_auroc_session(session, doc["config"]["resolved"], record["states"])
+    a = run.auroc
+    assert record["analysis_id"] == cabana.AUROC_ANALYSIS_ID
+    assert record["plan_hash"] == run.record["plan_hash"]
+    assert [c["plan_hash"] for c in record["comparisons"]] == [
+        c["plan_hash"] for c in run.record["comparisons"]
+    ]
+    assert record["warnings"] == run.record["warnings"]
+    for key, name in (("auroc", "auroc"), ("p", "p"), ("p_adj", "p_adj")):
+        _same_bits(np.stack([getattr(c, name) for c in a.comparisons]), app[key], f"auroc {key}")
+    assert np.array_equal(
+        np.stack([c.selective for c in a.comparisons]).astype(np.int32), app["selective"]
+    )
+
+
+def test_the_app_peth_run_re_runs_headless_with_identical_results():
+    doc, app = _app_run("peth")
+    record = doc["record"]
+    session = cabana.load_session(Project.open(ANIMAL), SESSION)
+    run = cabana.analyze_peth_session(session, doc["config"]["resolved"], record["events"])
+    p = run.peth
+    assert record["analysis_id"] == cabana.PETH_ANALYSIS_ID
+    assert record["plan_hash"] == str(p.plan_hash)
+    assert record["n_events"] == len(p.event_frames)
+    assert record["warnings"] == run.record["warnings"]
+    for key in (
+        "response",
+        "response_t",
+        "response_p",
+        "response_p_adj",
+        "curve",
+        "curve_sem",
+        "band_lo",
+        "band_hi",
+        "sim_threshold",
+        "trial_diffs",
+    ):
+        _same_bits(getattr(p, key), app[key], f"peth {key}")
+    assert np.array_equal(p.responsive, app["responsive"])
+    assert np.array_equal(p.event_frames, app["event_frames"])
 
 
 def test_a_headless_run_writes_the_keys_the_app_reads(tmp_path):

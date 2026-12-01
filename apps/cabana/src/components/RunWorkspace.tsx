@@ -1,0 +1,166 @@
+/**
+ * The parts every analysis workspace shares: the run button with progress and Cancel, the export
+ * and save bar, the list of saved runs, the run-details table and the warning list.
+ */
+import type { Component, JSX } from 'solid-js';
+import { For, Show, createSignal } from 'solid-js';
+import { ProgressBar, StatusNote } from '@calab/ui';
+import type { RunFile } from '@calab/project';
+import type { RunState } from '../lib/run-slot.ts';
+
+/** Run button, progress with Cancel while running, why a run cannot start, and how the last one ended. */
+export const RunPanel: Component<{
+  testid: string;
+  label: string;
+  state: RunState;
+  block: string | null;
+  progressLabel?: (done: number, total: number) => string;
+  onStart: () => void;
+  onCancel: () => void;
+}> = (props) => (
+  <div class="place-run" data-testid={`${props.testid}-run`}>
+    <button
+      type="button"
+      class="btn-primary"
+      data-testid={`${props.testid}-run-start`}
+      disabled={props.block !== null}
+      title={props.block ?? undefined}
+      onClick={props.onStart}
+    >
+      {props.label}
+    </button>
+    <Show when={props.state.state === 'running'}>
+      {(() => {
+        const s = () => props.state as { done: number; total: number };
+        return (
+          <>
+            <ProgressBar
+              fraction={s().total > 0 ? s().done / s().total : 0}
+              state="running"
+              label={
+                props.progressLabel?.(s().done, s().total) ?? `Shuffle ${s().done} of ${s().total}`
+              }
+              testid={`${props.testid}-progress`}
+            />
+            <button
+              type="button"
+              class="btn-secondary"
+              data-testid={`${props.testid}-run-cancel`}
+              onClick={props.onCancel}
+            >
+              Cancel
+            </button>
+          </>
+        );
+      })()}
+    </Show>
+    <Show when={props.block !== null && props.state.state !== 'running'}>
+      <span class="place-run__hint" data-testid={`${props.testid}-run-block`}>
+        {props.block}
+      </span>
+    </Show>
+    <Show when={props.state.state === 'cancelled'}>
+      <StatusNote tone="warning">The run was cancelled.</StatusNote>
+    </Show>
+    <Show when={props.state.state === 'failed'}>
+      <StatusNote tone="critical">{(props.state as { error: string }).error}</StatusNote>
+    </Show>
+  </div>
+);
+
+/** Warnings that apply now, each always visible; nothing is drawn when there are none. */
+export const WarningList: Component<{ items: readonly string[]; testid: string }> = (props) => (
+  <Show when={props.items.length > 0}>
+    <div class="run-warnings" data-testid={props.testid}>
+      <For each={props.items}>{(w) => <StatusNote tone="warning">{w}</StatusNote>}</For>
+    </div>
+  </Show>
+);
+
+/** Export buttons (children) and the save-into-the-project button with its outcome note. */
+export const ExportBar: Component<{
+  testid: string;
+  savedAs: string | null;
+  save: () => Promise<{ run: RunFile; inFolder: boolean }>;
+  onSaved: (runId: string) => void;
+  children: JSX.Element;
+}> = (props) => {
+  const [note, setNote] = createSignal<{ tone: 'ok' | 'critical'; text: string } | null>(null);
+  const save = async () => {
+    try {
+      const { run, inFolder } = await props.save();
+      props.onSaved(run.run.id);
+      setNote({
+        tone: 'ok',
+        text: inFolder
+          ? `Saved as run ${run.run.id} in the project.`
+          : `Run ${run.run.id} downloaded as a zip: unpack it into the animal folder.`,
+      });
+    } catch (e) {
+      setNote({ tone: 'critical', text: e instanceof Error ? e.message : String(e) });
+    }
+  };
+  return (
+    <div class="place-export" data-testid={`${props.testid}-export`}>
+      {props.children}
+      <button
+        type="button"
+        class="btn-secondary"
+        data-testid={`${props.testid}-save-run`}
+        disabled={props.savedAs !== null}
+        onClick={() => void save()}
+      >
+        Save run into the project
+      </button>
+      <Show when={note()}>{(n) => <StatusNote tone={n().tone}>{n().text}</StatusNote>}</Show>
+    </div>
+  );
+};
+
+/** The runs the project holds for the session; a click reads one back. */
+export const SavedRuns: Component<{
+  testid: string;
+  runs: { run: string }[];
+  onOpen: (runId: string) => void;
+}> = (props) => (
+  <Show when={props.runs.length > 0}>
+    <div class="place-saved" data-testid={`${props.testid}-saved`}>
+      Saved runs:{' '}
+      <For each={props.runs}>
+        {(r) => (
+          <button
+            type="button"
+            class="link-button"
+            data-testid={`${props.testid}-open-saved-run`}
+            onClick={() => props.onOpen(r.run)}
+          >
+            {r.run}
+          </button>
+        )}
+      </For>
+    </div>
+  </Show>
+);
+
+/** A run's record as a table of label and value rows, then its warnings. */
+export const RunDetails: Component<{
+  testid: string;
+  rows: [string, string][];
+  warnings: readonly string[];
+}> = (props) => (
+  <div class="place-details" data-testid={`${props.testid}-details`}>
+    <table>
+      <tbody>
+        <For each={props.rows}>
+          {([k, v]) => (
+            <tr>
+              <th>{k}</th>
+              <td>{v}</td>
+            </tr>
+          )}
+        </For>
+      </tbody>
+    </table>
+    <WarningList items={props.warnings} testid={`${props.testid}-warnings`} />
+  </div>
+);

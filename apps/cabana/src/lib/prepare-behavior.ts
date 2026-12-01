@@ -28,6 +28,17 @@ export interface NeuralMarkerSet {
   events: { label: string; time_s: number }[];
 }
 
+/** The per-frame label columns of an artifact, each row placed in time on the neural clock. */
+export interface NeuralFrameLabels {
+  /** Neural-clock time of each row, s; NaN where the row's camera frame has no time. */
+  timesS: Float64Array;
+  columns: {
+    name: string;
+    kind: 'binary' | 'categorical' | 'signal';
+    values: (number | string | null)[];
+  }[];
+}
+
 /** Behaviour on the neural frames and its checks; each part is null with its error when it failed. */
 export interface PreparedBehavior {
   series: PositionSeries | null;
@@ -39,6 +50,7 @@ export interface PreparedBehavior {
   qcError: string | null;
   epochs: NeuralEpochSet[];
   markers: NeuralMarkerSet[];
+  frameLabels: NeuralFrameLabels | null;
 }
 
 /**
@@ -111,6 +123,7 @@ export async function prepareBehavior(
     qcError: null,
     epochs: [],
     markers: [],
+    frameLabels: null,
   };
   if (series && clock !== null) {
     let p: ReturnType<typeof behaviorParams> | null = null;
@@ -170,5 +183,37 @@ export async function prepareBehavior(
       return { name: m.name, events: m.events.map((v, i) => ({ label: v.label, time_s: t[i] })) };
     }),
   );
+  out.frameLabels = await frameLabelsOf(b, neural);
   return out;
+}
+
+/**
+ * The per-frame label table with each row placed in time: the time of the row's camera frame (from
+ * the artifact's camera frame times, else the position's frame numbers) on the neural clock. Null
+ * when there is no table or no frame numbers to place its rows.
+ */
+async function frameLabelsOf(
+  b: Behavior,
+  toNeural: (times: number[], clock: string) => Promise<number[]>,
+): Promise<NeuralFrameLabels | null> {
+  const { doc } = b;
+  const l = doc.frame_labels;
+  const ref = doc.camera ?? (doc.position?.frames ? doc.position : null);
+  if (!l || !ref || !ref.frames) return null;
+  const frames = b.arrays.get(ref.frames)?.data;
+  if (!frames) return null;
+  const t = behaviorF64(b, ref.t_s);
+  const at = new Map<number, number>();
+  for (let i = 0; i < frames.length; i++) at.set(frames[i], t[i]);
+  const cameraT = l.frames.map((f) => at.get(f) ?? Number.NaN);
+  const placed = await toNeural(
+    cameraT.filter((v) => Number.isFinite(v)),
+    ref.clock,
+  );
+  const timesS = new Float64Array(cameraT.length).fill(Number.NaN);
+  let k = 0;
+  cameraT.forEach((v, i) => {
+    if (Number.isFinite(v)) timesS[i] = placed[k++];
+  });
+  return { timesS, columns: l.columns.map((c) => ({ ...c })) };
 }

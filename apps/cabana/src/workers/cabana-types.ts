@@ -4,6 +4,9 @@
  */
 
 import type { PlaceResults } from '../lib/place-results.ts';
+import type { AurocResults } from '../lib/auroc-results.ts';
+import type { PethResults } from '../lib/peth-results.ts';
+import type { EventsInput, StatesInput } from '../lib/behavior-sources.ts';
 
 /** Position units of a behaviour file. */
 export type PositionUnitsName = 'px' | 'cm';
@@ -112,12 +115,36 @@ export interface PlaceRequest {
   params: string;
 }
 
+/** What an auROC run takes: one session's activity, its states and the speed on the neural frames. */
+export interface AurocRequest {
+  activity: Float64Array;
+  nCells: number;
+  fsHz: number;
+  frameT: Float64Array;
+  states: StatesInput;
+  stateNames: string[];
+  /** Speed per neural frame, cm/s, or null when the session has no position. */
+  speed: Float64Array | null;
+  params: string;
+}
+
+/** What a PETH run takes: one session's activity, its frame times and where the events come from. */
+export interface PethRequest {
+  activity: Float64Array;
+  nCells: number;
+  neuralT: Float64Array;
+  events: EventsInput;
+  params: string;
+}
+
 /** The calls the worker answers. `params` is a (partial) params object as JSON text. */
 export type CabanaRequest =
   | { type: 'preprocess'; neuralT: Float64Array; series: PositionSeries; params: string }
   | { type: 'qc'; series: PositionSeries; params: string }
   | { type: 'toNeural'; cameraT: Float64Array; params: string }
   | ({ type: 'place' } & PlaceRequest)
+  | ({ type: 'auroc' } & AurocRequest)
+  | ({ type: 'peth' } & PethRequest)
   | { type: 'version' };
 
 /** A request with its correlation id. */
@@ -129,10 +156,12 @@ export interface CabanaReplies {
   qc: PositionQcResult;
   toNeural: Float64Array;
   place: PlaceResults;
+  auroc: AurocResults;
+  peth: PethResults;
   version: string;
 }
 
-/** Shuffles done of the run, reported between batches. */
+/** Shuffles done of a run, reported between batches. */
 export interface PlaceProgress {
   done: number;
   total: number;
