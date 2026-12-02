@@ -17,7 +17,8 @@ import {
   type RunViewBase,
 } from './run-slot.ts';
 import { params } from './settings-store.ts';
-import { load, prepared, session } from './project-store.ts';
+import { load, prepared, session, type SessionLoad } from './project-store.ts';
+import type { PreparedBehavior } from './prepare-behavior.ts';
 import { readResultsNpz, type PlaceRecordFields, type PlaceResults } from './place-results.ts';
 import { activitySourceOf, inputLinks } from './run-file.ts';
 import { placeRecord, type PlaceRecord, type PlaceRunInputs } from './place-run.ts';
@@ -35,19 +36,21 @@ const { state: placeState, run: placeRun, selectedCell, setSelectedCell } = slot
 const setPlaceState = slot.setState;
 export { placeState, placeRun, selectedCell, setSelectedCell };
 
-/** Why a run cannot start now, or null when it can. */
-export const runBlock = createMemo<string | null>(() => {
-  if (placeState().state === 'running') return 'A run is going.';
-  const l = load();
+/** Why a place run cannot start on the session read as `l` and prepared as `p`, or null. */
+export function placeInputsBlock(l: SessionLoad, p: PreparedBehavior | null): string | null {
   if (l.state !== 'ready') return 'The session is still being read.';
   if (!l.activity) return l.activityError ?? 'The session has no neural activity.';
   if (!l.behavior) return l.behaviorError ?? 'The session has no behaviour: import it first.';
-  const p = prepared();
   if (!p) return 'The behaviour is being prepared on the neural frames.';
   if (!p.series) return 'The behaviour has no position.';
   if (!p.pre) return p.preError ?? 'The position could not be prepared.';
   return null;
-});
+}
+
+/** Why a run cannot start now, or null when it can. */
+export const runBlock = createMemo<string | null>(() =>
+  placeState().state === 'running' ? 'A run is going.' : placeInputsBlock(load(), prepared()),
+);
 
 /** Run the place-cell analysis of the selected session with the params in force. */
 export async function startPlaceRun(opts: RunOptions = {}): Promise<void> {
