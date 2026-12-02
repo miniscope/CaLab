@@ -57,8 +57,10 @@ use crate::trace::Footprint;
 
 /// Polynomial order of the background removed from every frame.
 const BG_ORDER: usize = 2;
-/// Power iterations for a half's leading pattern.
-const POWER_ITERATIONS: usize = 60;
+/// Most Lanczos steps for a half's leading pattern (the disk has about 150 pixels).
+const LANCZOS_STEPS: usize = 40;
+/// A Ritz pair is taken once its residual is below this share of its value.
+const LANCZOS_TOL: f64 = 1e-9;
 /// Values before a candidate's footprint in the wire format.
 const WIRE_HEADER: usize = 6;
 
@@ -585,10 +587,162 @@ struct GroupCache {
     grams: Vec<Gram>,
 }
 
+/// The leading eigenvector of a symmetric positive semi-definite operator
+/// (`apply(x, out)`: `out = H x`) by Lanczos with full reorthogonalisation,
+/// started from `start`. `None` when `H start` is zero (nothing to find).
+fn lanczos_leading(start: &[f64], mut apply: impl FnMut(&[f64], &mut [f64])) -> Option<Vec<f64>> {
+    let d = start.len();
+    let norm0 = start.iter().map(|x| x * x).sum::<f64>().sqrt();
+    if norm0 <= 0.0 {
+        return None;
+    }
+    let mut basis: Vec<Vec<f64>> = vec![start.iter().map(|x| x / norm0).collect()];
+    let (mut alpha, mut beta) = (Vec::new(), Vec::new());
+    let mut w = vec![0.0f64; d];
+    for step in 0..LANCZOS_STEPS.min(d) {
+        apply(&basis[step], &mut w);
+        if step == 0 && w.iter().all(|&x| x == 0.0) {
+            return None;
+        }
+        let a = dot4(&basis[step], &w);
+        alpha.push(a);
+        // Full reorthogonalisation, twice (classical Gram-Schmidt keeps the basis orthogonal).
+        for _ in 0..2 {
+            for q in &basis {
+                let c = dot4(q, &w);
+                for (o, &qv) in w.iter_mut().zip(q) {
+                    *o -= c * qv;
+                }
+            }
+        }
+        let b = w.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let (theta, y) = tridiagonal_top(&alpha, &beta);
+        let done = b <= 1e-14 * theta.abs().max(1e-300)
+            || b * y[step].abs() <= LANCZOS_TOL * theta.abs()
+            || step + 1 == LANCZOS_STEPS.min(d);
+        if done {
+            let mut out = vec![0.0f64; d];
+            for (q, &c) in basis.iter().zip(&y) {
+                for (o, &qv) in out.iter_mut().zip(q) {
+                    *o += c * qv;
+                }
+            }
+            return Some(out);
+        }
+        beta.push(b);
+        basis.push(w.iter().map(|x| x / b).collect());
+    }
+    None
+}
+
+/// The largest eigenvalue of the symmetric tridiagonal matrix with diagonal
+/// `a` and off-diagonal `b` (`b.len() == a.len() - 1`) and its unit
+/// eigenvector: the value by bisection on Sturm counts, the vector by
+/// inverse iteration just above it (where `σ I − T` is positive definite, so
+/// the tridiagonal solve needs no pivoting).
+fn tridiagonal_top(a: &[f64], b: &[f64]) -> (f64, Vec<f64>) {
+    let k = a.len();
+    if k == 1 {
+        return (a[0], vec![1.0]);
+    }
+    let off = |i: usize| -> f64 {
+        let l = if i > 0 { b[i - 1].abs() } else { 0.0 };
+        let r = if i + 1 < k { b[i].abs() } else { 0.0 };
+        l + r
+    };
+    let mut lo = (0..k).map(|i| a[i] - off(i)).fold(f64::INFINITY, f64::min);
+    let mut hi = (0..k)
+        .map(|i| a[i] + off(i))
+        .fold(f64::NEG_INFINITY, f64::max);
+    // Eigenvalues below x (Sturm sequence of T − x I).
+    let below = |x: f64| -> usize {
+        let mut n = 0;
+        let mut q = a[0] - x;
+        if q < 0.0 {
+            n += 1;
+        }
+        for i in 1..k {
+            let qq = if q == 0.0 {
+                f64::EPSILON * (b[i - 1].abs() + 1e-300)
+            } else {
+                q
+            };
+            q = a[i] - x - b[i - 1] * b[i - 1] / qq;
+            if q < 0.0 {
+                n += 1;
+            }
+        }
+        n
+    };
+    for _ in 0..100 {
+        let mid = 0.5 * (lo + hi);
+        if mid <= lo || mid >= hi {
+            break;
+        }
+        if below(mid) == k {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let theta = hi;
+    let scale = a
+        .iter()
+        .chain(b)
+        .map(|v| v.abs())
+        .fold(0.0f64, f64::max)
+        .max(1e-300);
+    let sigma = theta + 1e-10 * scale;
+    // Solve (σ I − T) x = y, three times from a flat start.
+    let mut x = vec![1.0f64; k];
+    for _ in 0..3 {
+        let mut c = vec![0.0f64; k];
+        let mut z = vec![0.0f64; k];
+        let mut piv = sigma - a[0];
+        c[0] = if k > 1 { -b[0] / piv } else { 0.0 };
+        z[0] = x[0] / piv;
+        for i in 1..k {
+            piv = sigma - a[i] + b[i - 1] * c[i - 1];
+            if i + 1 < k {
+                c[i] = -b[i] / piv;
+            }
+            z[i] = (x[i] + b[i - 1] * z[i - 1]) / piv;
+        }
+        for i in (0..k - 1).rev() {
+            z[i] -= c[i] * z[i + 1];
+        }
+        let n = z.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if !(n > 0.0 && n.is_finite()) {
+            break;
+        }
+        x = z.into_iter().map(|v| v / n).collect();
+    }
+    (theta, x)
+}
+
+/// `a · b` with four running sums, so the loop vectorises (a plain `f64`
+/// sum keeps its order and does not).
+fn dot4(a: &[f64], b: &[f64]) -> f64 {
+    let n = a.len().min(b.len());
+    let (a, b) = (&a[..n], &b[..n]);
+    let mut acc = [0.0f64; 4];
+    let ((ca, ra), (cb, rb)) = (a.as_chunks::<4>(), b.as_chunks::<4>());
+    for (x, y) in ca.iter().zip(cb) {
+        for l in 0..4 {
+            acc[l] += x[l] * y[l];
+        }
+    }
+    let mut tail = 0.0f64;
+    for (x, y) in ra.iter().zip(rb) {
+        tail += x * y;
+    }
+    (acc[0] + acc[1]) + (acc[2] + acc[3]) + tail
+}
+
 /// One window's factors at a spot, with the model removed.
 struct SpotWindow {
-    /// `A` on the disk: `D x rank`.
-    a: Vec<f32>,
+    /// `A` on the disk: `D x rank` (values rounded to `f32`, held as `f64`).
+    a: Vec<f64>,
     /// `S` on the disk: `D x rank`.
     s: Vec<f32>,
     /// `Mᵀ S` and `M⁺ S`: `m x rank`.
@@ -868,19 +1022,24 @@ impl<'a> Context<'a> {
                     w[k * r + j] = rhs[k];
                 }
             }
-            // A = S − M W on the disk.
+            // A = S − M W on the disk (each element's terms in the order of the model's columns).
             let mut s = vec![0.0f32; d * r];
-            let mut a = vec![0.0f32; d * r];
+            let mut a = vec![0.0f64; d * r];
+            let mut acc = vec![0.0f64; r];
             for (di, &k) in self.disk.iter().enumerate() {
                 let srow = &s_patch[k * r..(k + 1) * r];
                 s[di * r..(di + 1) * r].copy_from_slice(srow);
-                let arow = &mut a[di * r..(di + 1) * r];
-                for (j, o) in arow.iter_mut().enumerate() {
-                    let mut v = f64::from(srow[j]);
-                    for c in 0..m {
-                        v -= f64::from(m_disk[di * m + c]) * w[c * r + j];
+                for (o, &v) in acc.iter_mut().zip(srow) {
+                    *o = f64::from(v);
+                }
+                for c in 0..m {
+                    let mc = f64::from(m_disk[di * m + c]);
+                    for (o, &wv) in acc.iter_mut().zip(&w[c * r..(c + 1) * r]) {
+                        *o -= mc * wv;
                     }
-                    *o = v as f32;
+                }
+                for (o, &v) in a[di * r..(di + 1) * r].iter_mut().zip(&acc) {
+                    *o = f64::from(v as f32);
                 }
             }
             wins.push(SpotWindow { a, s, z, w });
@@ -896,20 +1055,14 @@ impl<'a> Context<'a> {
                 let mut t = vec![0.0f64; r];
                 for (di, &vd) in v.iter().enumerate() {
                     for (o, &a) in t.iter_mut().zip(&sw.a[di * r..(di + 1) * r]) {
-                        *o += vd * f64::from(a);
+                        *o += vd * a;
                     }
                 }
-                let mut t2 = vec![0.0f64; r];
-                for i in 0..r {
-                    let row = &gram.g[i * r..(i + 1) * r];
-                    t2[i] = row.iter().zip(&t).map(|(a, b)| a * b).sum();
-                }
+                let t2: Vec<f64> = (0..r)
+                    .map(|i| dot4(&gram.g[i * r..(i + 1) * r], &t))
+                    .collect();
                 for (di, o) in out.iter_mut().enumerate() {
-                    let mut sacc = 0.0f64;
-                    for (&a, &b) in sw.a[di * r..(di + 1) * r].iter().zip(&t2) {
-                        sacc += f64::from(a) * b;
-                    }
-                    *o += sacc;
+                    *o += dot4(&sw.a[di * r..(di + 1) * r], &t2);
                 }
             }
         };
@@ -923,22 +1076,8 @@ impl<'a> Context<'a> {
                     (-r2 / 18.0).exp()
                 })
                 .collect();
-            let mut next = vec![0.0f64; d];
-            for _ in 0..POWER_ITERATIONS {
-                apply(half_id, &v, &mut next);
-                let norm = next.iter().map(|x| x * x).sum::<f64>().sqrt();
-                if norm <= 0.0 {
-                    break;
-                }
-                let mut change = 0.0f64;
-                for (a, b) in v.iter_mut().zip(&next) {
-                    let n = b / norm;
-                    change += (n - *a) * (n - *a);
-                    *a = n;
-                }
-                if change < 1e-12 {
-                    break;
-                }
+            if let Some(top) = lanczos_leading(&v, |x, out| apply(half_id, x, out)) {
+                v = top;
             }
             let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-30);
             let sign = if v.iter().sum::<f64>() >= 0.0 {
@@ -962,23 +1101,26 @@ impl<'a> Context<'a> {
             let r = gram.rank;
             let other = if k % 2 == 0 { &hb } else { &ha };
             let mut v = vec![0.0f64; r];
+            // tr(A G Aᵀ) = Σ G ∘ (Aᵀ A), with Aᵀ A summed row by row (upper triangle).
+            let mut ata = vec![0.0f64; r * r];
             for (di, &h) in other.iter().enumerate() {
                 let arow = &sw.a[di * r..(di + 1) * r];
                 for (o, &a) in v.iter_mut().zip(arow) {
-                    *o += h * f64::from(a);
+                    *o += h * a;
                 }
-                // tr(A G Aᵀ), row by row.
                 for i in 0..r {
-                    let ai = f64::from(arow[i]);
+                    let ai = arow[i];
                     if ai != 0.0 {
-                        let grow = &gram.g[i * r..(i + 1) * r];
-                        let mut s = 0.0f64;
-                        for (&g, &a) in grow.iter().zip(arow) {
-                            s += g * f64::from(a);
+                        for (o, &a) in ata[i * r + i..(i + 1) * r].iter_mut().zip(&arow[i..]) {
+                            *o += ai * a;
                         }
-                        energy += ai * s;
                     }
                 }
+            }
+            for i in 0..r {
+                let row = i * r;
+                energy += gram.g[row + i] * ata[row + i];
+                energy += 2.0 * dot4(&gram.g[row + i + 1..row + r], &ata[row + i + 1..row + r]);
             }
             let out = if k % 2 == 0 { &mut ca } else { &mut cb };
             self.time_course(win, &tiles, gram, &v, out);
@@ -1389,6 +1531,67 @@ mod tests {
         // Cut short, or a header that is no pixel count.
         assert!(footprints_from_wire(&wire[..wire.len() - 1]).is_none());
         assert!(footprints_from_wire(&[0.0, 0.0, 2.5, 2.0, 0.0, 0.0]).is_none());
+    }
+
+    #[test]
+    fn tridiagonal_top_matches_a_known_spectrum() {
+        // Eigenvalues of tridiag(-1, 2, -1) of size n: 2 − 2 cos(kπ/(n+1)).
+        let n = 7;
+        let (theta, v) = tridiagonal_top(&vec![2.0; n], &vec![-1.0; n - 1]);
+        let want = 2.0 - 2.0 * (n as f64 * std::f64::consts::PI / (n + 1) as f64).cos();
+        assert!((theta - want).abs() < 1e-12, "{theta} vs {want}");
+        // T v = θ v.
+        for i in 0..n {
+            let mut tv = 2.0 * v[i];
+            if i > 0 {
+                tv -= v[i - 1];
+            }
+            if i + 1 < n {
+                tv -= v[i + 1];
+            }
+            assert!((tv - theta * v[i]).abs() < 1e-9, "row {i}");
+        }
+        assert_eq!(tridiagonal_top(&[3.5], &[]), (3.5, vec![1.0]));
+    }
+
+    #[test]
+    fn lanczos_finds_the_leading_eigenvector() {
+        // H = B Bᵀ (60 x 60, rank 12), compared with many power iterations.
+        let (d, k) = (60, 12);
+        let mut rng = Lcg(11);
+        let b: Vec<f64> = (0..d * k).map(|_| f64::from(rng.normal())).collect();
+        let apply = |x: &[f64], out: &mut [f64]| {
+            let t: Vec<f64> = (0..k)
+                .map(|j| (0..d).map(|i| b[i * k + j] * x[i]).sum())
+                .collect();
+            for (i, o) in out.iter_mut().enumerate() {
+                *o = (0..k).map(|j| b[i * k + j] * t[j]).sum();
+            }
+        };
+        let start = vec![1.0f64; d];
+        let top = lanczos_leading(&start, apply).unwrap();
+        let mut v = start.clone();
+        let mut next = vec![0.0; d];
+        for _ in 0..5000 {
+            apply(&v, &mut next);
+            let n = next.iter().map(|x| x * x).sum::<f64>().sqrt();
+            v.iter_mut().zip(&next).for_each(|(a, b)| *a = b / n);
+        }
+        let n = top.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let cos: f64 = top.iter().zip(&v).map(|(a, b)| a * b).sum::<f64>() / n;
+        assert!(cos.abs() > 1.0 - 1e-9, "cos {cos}");
+        // Nothing to find on a zero operator.
+        assert!(lanczos_leading(&start, |_, out| out.fill(0.0)).is_none());
+    }
+
+    #[test]
+    fn dot4_is_the_dot_product() {
+        for n in [0, 1, 3, 4, 5, 9, 37] {
+            let a: Vec<f64> = (0..n).map(|i| i as f64 * 0.5 - 1.0).collect();
+            let b: Vec<f64> = (0..n).map(|i| 2.0 - i as f64 * 0.25).collect();
+            let want: f64 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
+            assert!((dot4(&a, &b) - want).abs() < 1e-12, "n {n}");
+        }
     }
 
     #[test]
