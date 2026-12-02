@@ -6,6 +6,7 @@ import { trackEvent } from '@calab/community';
 import { placeCellsTutorial } from '../tutorials/place-cells.ts';
 import {
   closeProject,
+  example,
   opened,
   prepared,
   selectSession,
@@ -173,7 +174,11 @@ export const Shell: Component = () => {
     goTo('project');
   };
   const savedState = () =>
-    folderWritable() ? 'Settings save in the project' : 'Read-only: settings save as a config file';
+    example()
+      ? 'Example project, not saved'
+      : folderWritable()
+        ? 'Settings save in the project'
+        : 'Read-only: settings save as a config file';
   return (
     <div class="cabana-app">
       <CompactHeader

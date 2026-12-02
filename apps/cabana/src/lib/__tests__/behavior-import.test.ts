@@ -9,6 +9,7 @@ import {
   emptyIndex,
   type ProjectFile,
 } from '@calab/project';
+// MemDir is a test fixture of @calab/project, not part of its public exports.
 import { MemDir } from '../../../../../packages/project/src/__tests__/mem-dir.ts';
 import {
   findCandidates,
@@ -27,7 +28,7 @@ import {
   exampleProject,
   SESSION_A,
   SESSION_B,
-} from './example-project.ts';
+} from '../examples/example-project.ts';
 import { sha256Hex, ZipArchive } from '@calab/io';
 
 const NOW = new Date('2026-12-03T10:00:00.000Z');

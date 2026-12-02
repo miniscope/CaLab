@@ -8,7 +8,7 @@ import {
   sourceAt,
   useProjectDefaults,
 } from '../settings-store.ts';
-import { exampleProject } from './example-project.ts';
+import { exampleProject } from '../examples/example-project.ts';
 
 const SCALE = '/preprocess/arena/cm_per_px';
 const WIN = '/preprocess/tracking/smoothing_window_s';

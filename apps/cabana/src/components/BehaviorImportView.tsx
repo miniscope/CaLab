@@ -3,7 +3,7 @@ import { For, Show, createMemo, createResource, createSignal } from 'solid-js';
 import { Badge, SegmentedControl, StatusNote } from '@calab/ui';
 import { errMsg } from '@calab/core';
 import { streamRef, type BehaviorImport } from '@calab/project';
-import { opened, keepImported, session } from '../lib/project-store.ts';
+import { example, opened, keepImported, session } from '../lib/project-store.ts';
 import {
   findCandidates,
   openQuestions,
@@ -178,9 +178,11 @@ export const BehaviorImportView: Component = () => {
       useHere();
       setMessage({
         tone: 'ok',
-        text: inFolder
-          ? `Saved as run ${written.run.run.id} in the project.`
-          : 'This folder is read-only here: the run was downloaded as a zip. Unpack it into the animal folder.',
+        text: !inFolder
+          ? 'This folder is read-only here: the run was downloaded as a zip. Unpack it into the animal folder.'
+          : example()
+            ? `Kept as run ${written.run.run.id} in the example, in memory: save a copy to keep it.`
+            : `Saved as run ${written.run.run.id} in the project.`,
       });
     } catch (e) {
       setMessage({ tone: 'critical', text: errMsg(e) });

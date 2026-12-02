@@ -6,12 +6,17 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { parsePositionCsv } from '../../../../../packages/io/src/behavior/tables.ts';
-import { parseMiniscopeTimestamps } from '../../../../../packages/io/src/behavior/timestamps.ts';
+import { parsePositionCsv, parseMiniscopeTimestamps } from '@calab/io';
 import { handle, initCabanaWasm, runQc } from '../cabana-core.ts';
 import { schemaDefaults } from '../../params/schema.ts';
-import { exampleAnimalFiles, FRAMES, FPS, PLANTED, SESSION_A } from './example-project.ts';
-import { exampleProject } from './example-project.ts';
+import {
+  exampleAnimalFiles,
+  FRAMES,
+  FPS,
+  PLANTED,
+  SESSION_A,
+} from '../examples/example-project.ts';
+import { exampleProject } from '../examples/example-project.ts';
 import { mergeLayer } from '@calab/core';
 import { behaviorParams, clockFor, prepareBehavior } from '../prepare-behavior.ts';
 import type { CabanaClient } from '../cabana-client.ts';

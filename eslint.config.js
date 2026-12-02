@@ -112,6 +112,32 @@ export default tseslint.config(
     },
   },
 
+  // Apps reach a package through its `@calab/<pkg>` entry, also when the path is relative.
+  {
+    files: ['apps/**/*.{ts,tsx}'],
+    // Tests may import the packages' non-exported fixtures by path.
+    ignores: [
+      'apps/**/__tests__/**',
+      'apps/cala/src/lib/cala-wasm.ts',
+      'apps/cabana/src/lib/cabana-wasm.ts',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            ...BOUNDARY_PATTERNS,
+            {
+              regex: '(^|/)packages/[^/]+/src(/|$)',
+              message:
+                'Import packages as @calab/<pkg>, not by a relative path into packages/*/src.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+
   // @calab/ui is the backend-free shell: dashboard layout, charts, styles. Community
   // and auth widgets live in @calab/community-ui so an app can use @calab/ui
   // without loading Supabase or auth code.

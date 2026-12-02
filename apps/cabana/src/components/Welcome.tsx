@@ -4,6 +4,7 @@ import { StatusNote } from '@calab/ui';
 import { startTutorial } from '@calab/tutorials';
 import { trackEvent } from '@calab/community';
 import { Box } from './Box.tsx';
+import { ExampleMenu } from './ExampleMenu.tsx';
 import { placeCellsTutorial } from '../tutorials/place-cells.ts';
 import {
   busy,
@@ -15,7 +16,8 @@ import {
 
 /**
  * Getting started: open an animal folder (a CaLab project made by cala, or any folder of
- * sessions), and three guides. CaBaNA makes no projects of its own: the folder is the project.
+ * sessions) or a built-in example, and three guides. CaBaNA makes no projects of its own: the
+ * folder is the project.
  */
 export const Welcome: Component = () => (
   <main class="cabana-welcome" data-testid="project-open">
@@ -52,10 +54,19 @@ export const Welcome: Component = () => (
             />
           </label>
         </div>
-        <Show when={busy()}>{(b) => <p>{b()}</p>}</Show>
-        <Show when={openError()}>{(m) => <StatusNote tone="critical">{m()}</StatusNote>}</Show>
+      </Box>
+      <Box title="Try the example project" class="cabana-welcome__card">
+        <p>
+          A simulated animal made in this page, nothing downloaded: two 10 min open-field sessions
+          with place, tone and zone cells. Each example plants one problem for CaBaNA to find.
+        </p>
+        <div class="cabana-welcome__actions">
+          <ExampleMenu />
+        </div>
       </Box>
     </div>
+    <Show when={busy()}>{(b) => <p data-testid="open-busy">{b()}</p>}</Show>
+    <Show when={openError()}>{(m) => <StatusNote tone="critical">{m()}</StatusNote>}</Show>
     <div class="cabana-welcome__guides">
       <Box title="Data requirements">
         <p>
@@ -72,7 +83,10 @@ export const Welcome: Component = () => (
         </p>
       </Box>
       <Box title="Quick start guide">
-        <p>Open a folder, then follow the guided tour from a session to a place-cell result.</p>
+        <p>
+          Open a folder or the tuned example, then follow the guided tour from a session to a
+          place-cell result.
+        </p>
         <button
           type="button"
           class="btn-secondary btn-small"

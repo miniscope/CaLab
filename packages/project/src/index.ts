@@ -23,3 +23,4 @@ export * from './cohort.ts';
 export * from './behavior.ts';
 export { validate, describeErrors, type SchemaError, type SchemaNode } from './json-schema.ts';
 export type * from './generated/files';
+export * from './memory-dir.ts';

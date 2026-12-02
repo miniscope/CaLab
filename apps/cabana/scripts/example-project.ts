@@ -7,7 +7,16 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { FPS, exampleAnimalFiles } from '../src/lib/__tests__/example-project.ts';
+import { runnerImport } from 'vite';
+
+// Vite's module runner resolves the workspace packages (extensionless TS imports) that Node cannot.
+const { module: example } = await runnerImport<
+  typeof import('../src/lib/examples/example-project.ts')
+>(resolve(import.meta.dirname, '../src/lib/examples/example-project.ts'), {
+  configFile: false,
+  logLevel: 'error',
+});
+const { FPS, exampleAnimalFiles } = example;
 
 const [out, minutesArg] = process.argv.slice(2);
 if (!out) {

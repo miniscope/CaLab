@@ -11,7 +11,7 @@ import { handle, initCabanaWasm } from '../cabana-core.ts';
 import { placeRecord, placeRunFile } from '../place-run.ts';
 import { readResultsNpz, resultsCsv, resultsNpz, fieldsOf } from '../place-results.ts';
 import { PLANTED_CELLS, run, sessionInputs } from './place-session.ts';
-import { SESSION_A } from './example-project.ts';
+import { SESSION_A } from '../examples/example-project.ts';
 
 const wasm = resolve(import.meta.dirname, '../../../../../crates/cabana/pkg/calab_cabana_bg.wasm');
 

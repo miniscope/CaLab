@@ -20,7 +20,7 @@ export const placeCellsTutorial: Tutorial = {
     {
       title: 'Place cells in an open field',
       description:
-        'A place cell fires mostly where the animal is in the arena. CaBaNA tests every cell against shuffles of its own activity (shifted in time against the behaviour), so a cell is called only when its spatial information and the stability of its map beat chance. Open an animal folder made by cala to follow along.',
+        'A place cell fires mostly where the animal is in the arena. CaBaNA tests every cell against shuffles of its own activity (shifted in time against the behaviour), so a cell is called only when its spatial information and the stability of its map beat chance. Open an animal folder made by cala, or choose Tuned open field under Try example data on Getting started, to follow along.',
     },
     {
       element: '[data-testid="session-table"]',
