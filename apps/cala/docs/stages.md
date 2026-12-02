@@ -188,8 +188,8 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   library.
 - **`?factors=0` runs a stream on Discover only**:
   no compression, no settle, no Extract (save the stream and load it as a
-  recording to Extract it). `?compress&review` also turns the default off
-  (the history review reads plain tiles only).
+  recording to Extract it). With `?compress` it compresses plain tiles, and
+  `?review` reviews the history on them.
 - **A recording settles and extracts on factors compressed on the GPU** by
   default (WebGPU; `src/lib/factor-run.ts`): its Final settle and Extract read
   the factors when they are complete, and the run re-reads the file, saying

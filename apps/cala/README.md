@@ -216,7 +216,9 @@ Safari build the file in OPFS and hand it to the download (disk-backed, no RAM).
 Extract's file, no transpose): `np.load` still returns the (cells, frames) array.
 `meta_json.stages` lists the stages that ran, with counts and timestamps.
 
-- `<folder>_cala.npz`, self-describing (format version 9, `EXPORT_FORMAT_VERSION`): `traces` (cells x
+- `<folder>_cala.npz`, self-describing (format version 10, `EXPORT_FORMAT_VERSION`; read by
+  `openCalaExport` in `@calab/io`, which refuses any other version): `frame_times_s` and
+  `um_per_pixel` (each frame's time on the session clock and the pixel size, `docs/projects.md`), `traces` (cells x
   frames, float32), `traces_signed` (the same, unclipped; absent from a live
   run, which has no Extract), `cell_ids`, `centroids_yx`, `radii_px`, sparse footprints
   (`footprint_starts` / `footprint_pixels` / `footprint_values`, CSR over the
