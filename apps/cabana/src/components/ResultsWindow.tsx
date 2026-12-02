@@ -1,6 +1,15 @@
 import type { Component, JSX } from 'solid-js';
 import { For, Match, Show, Switch, createSignal } from 'solid-js';
-import { DataTable, Dialog, FactTile, Menu, StatusNote, TabStrip } from '@calab/ui';
+import {
+  DataTable,
+  Dialog,
+  FactTile,
+  Menu,
+  StatusNote,
+  TabStrip,
+  confirmAction,
+  showToast,
+} from '@calab/ui';
 import { errMsg, getAt } from '@calab/core';
 import { ANALYSES, statusOf, type AnalysisId, type ShownRun } from '../lib/analyses.ts';
 import { headline, runTypeText } from '../lib/headline.ts';
@@ -232,7 +241,7 @@ export const ResultsWindow: Component<{ id: AnalysisId }> = (p) => {
     const f = parts()?.figures ?? [];
     return f[Math.min(plot(), f.length - 1)];
   };
-  const [note, setNote] = createSignal<{ tone: 'ok' | 'critical'; text: string } | null>(null);
+  const [note, setNote] = createSignal<string | null>(null);
   const run = () => def.run();
   const parts = () => (run() ? partsOf(p.id) : null);
   const status = () => {
@@ -244,20 +253,24 @@ export const ResultsWindow: Component<{ id: AnalysisId }> = (p) => {
     try {
       await def.openSaved(runId);
     } catch (e) {
-      setNote({ tone: 'critical', text: errMsg(e) });
+      setNote(errMsg(e));
     }
   };
-  const apply = () => {
+  const apply = async () => {
     const r = run();
     if (!r) return;
-    setParams(runSettings(p.id, r));
-    setNote({
-      tone: 'ok',
-      text:
-        p.id === 'place'
-          ? `The settings of this run are in force for ${def.title}: Run on the card makes a new run with them.`
-          : `The settings of this run are in force for ${def.title}; its ${p.id === 'auroc' ? 'states' : 'events'} are chosen in Configure.`,
+    const ok = await confirmAction({
+      title: 'Apply settings to new run',
+      message: `The ${def.title} settings of this run replace the ones in force, project-wide: every session's next ${def.title} run reads them. Preprocessing is not changed.`,
+      confirmLabel: 'Apply settings',
     });
+    if (!ok) return;
+    setParams(runSettings(p.id, r));
+    showToast(
+      p.id === 'place'
+        ? `The settings of this run are in force for ${def.title}: Run on the card makes a new run with them.`
+        : `The settings of this run are in force for ${def.title}; its ${p.id === 'auroc' ? 'states' : 'events'} are chosen in Configure.`,
+    );
   };
   return (
     <Dialog
@@ -315,7 +328,7 @@ export const ResultsWindow: Component<{ id: AnalysisId }> = (p) => {
             {
               label: 'Apply settings to new run',
               disabled: run() ? undefined : 'No run is shown.',
-              onSelect: apply,
+              onSelect: () => void apply(),
               testid: 'rw-apply-settings',
             },
             {
@@ -342,7 +355,7 @@ export const ResultsWindow: Component<{ id: AnalysisId }> = (p) => {
           onSelect={(v) => setView(v as View)}
           aria-label="Results views"
         />
-        <Show when={note()}>{(n) => <StatusNote tone={n().tone}>{n().text}</StatusNote>}</Show>
+        <Show when={note()}>{(n) => <StatusNote tone="critical">{n()}</StatusNote>}</Show>
         <div class="rw-view" data-testid={`rw-view-${view()}`}>
           <Switch>
             <Match when={view() === 'overview'}>

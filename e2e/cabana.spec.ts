@@ -433,6 +433,17 @@ test('CaBaNA: the PETH workspace runs on epoch onsets and shows curves, counts a
     await page.getByTestId('configure-open-peth').click();
     await page.getByRole('radio', { name: 'Epoch onsets' }).click();
     await page.getByTestId('peth-value').selectOption('center');
+    // The events table counts each label as a run would take it; a row click chooses it.
+    const rows = page.getByTestId('peth-events-row');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.filter({ hasText: 'center' })).toHaveClass(/is-selected/);
+    await expect(rows.filter({ hasText: 'center' })).toContainText(/Ready|Too few/);
+    await expect(page.getByTestId('peth-event-summary')).toContainText('analysed');
+    await expect(page.getByTestId('peth-events-timeline').locator('circle').first()).toBeVisible();
+    await rows.filter({ hasText: 'periphery' }).click();
+    await expect(page.getByTestId('peth-value')).toHaveValue('periphery');
+    await rows.filter({ hasText: 'center' }).click();
+    await expect(page.getByTestId('peth-value')).toHaveValue('center');
     await page.getByTestId('configure-save').click();
     await runFromCard(page, 'peth');
     await openResultsPage(page, 'peth');
@@ -717,6 +728,25 @@ test('CaBaNA: a saved run opens in the Results window, whose views switch and ex
     await expect(page.getByTestId('rw-figure-expanded')).toBeVisible();
     await page.getByTestId('rw-figure-expanded-close').click();
     await expect(win).toBeVisible();
+    // A second figure from the Plot list, with its own export and How to read note.
+    await expect(page.getByTestId('rw-plot-type').locator('option')).toHaveCount(2);
+    await page.getByTestId('rw-plot-type').selectOption({ label: 'Rate maps of the place cells' });
+    await expect(page.getByTestId('place-map-grid')).toBeVisible();
+    await expect(page.getByTestId('rw-figure-csv')).toHaveCount(0);
+    const grid = page.waitForEvent('download');
+    await page.getByTestId('rw-figure-png').click();
+    expect((await grid).suggestedFilename()).toMatch(/-place-maps\.png$/);
+    const how = page.getByTestId('rw-figure').getByTestId('how-to-read');
+    await how.locator('summary').click();
+    await expect(how).toContainText('shares one colour range');
+    // The Summary's cell list sorts by a column.
+    const cells = page.getByTestId('rw-cell-list');
+    await expect(page.getByTestId('rw-cell-list-count')).toHaveText('24 rows');
+    await cells.locator('thead button', { hasText: 'Information (bits)' }).click();
+    await cells.locator('thead button', { hasText: 'Information (bits)' }).click();
+    const first = Number(await cells.locator('tbody tr').first().locator('td').nth(2).textContent());
+    const second = Number(await cells.locator('tbody tr').nth(1).locator('td').nth(2).textContent());
+    expect(first).toBeGreaterThanOrEqual(second);
     // Tables: two files; the filter narrows the rows; the download leads with its notes.
     await page.getByTestId('rw-tab-tables').click();
     await expect(page.getByTestId('rw-table-file')).toHaveCount(2);
