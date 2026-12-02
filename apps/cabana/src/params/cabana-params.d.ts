@@ -1,0 +1,452 @@
+// Generated from crates/cabana/schema/cabana-params.schema.json by `npm run gen:params`.
+// Do not edit: change the Rust structs in crates/cabana/src/params and regenerate.
+
+/** The params layout version this file describes. */
+export type CabanaParamsVersion = 1;
+
+/**
+ * All run parameters of CaBaNA.
+ */
+export interface CabanaParams {
+  /**
+   * How null values are drawn.
+   */
+  null: Null;
+  /**
+   * How p-values are read.
+   */
+  inference: Inference;
+  /**
+   * How behaviour becomes position, speed, bins and masks on the neural clock.
+   */
+  preprocess: Preprocess;
+  /**
+   * What counts as a problem in the tracked position (lost samples, gaps, jumps, speed outliers, dropped camera frames).
+   */
+  qc: PositionQc;
+  /**
+   * The place-cell analysis.
+   */
+  place: Place;
+  /**
+   * The auROC analysis of behaviour states.
+   */
+  auroc: Auroc;
+  /**
+   * The peri-event time histogram (PETH) analysis.
+   */
+  peth: Peth;
+}
+
+/**
+ * How null values are drawn.
+ */
+export interface Null {
+  /**
+   * The seed of every random draw of the run. Recorded with the results: the same seed, data and parameters give the same plans and p-values in the browser and in Python.
+   */
+  seed: number;
+  /**
+   * Shuffles per test. The smallest p-value a test can give is `1 / (shuffles + 1)`.
+   * Unit: count.
+   */
+  n_shuffles: number;
+  /**
+   * The smallest circular shift of the activity against the behaviour. It must exceed the slowest autocorrelation worth preserving.
+   * Unit: s.
+   */
+  min_shift_s: number;
+}
+
+/**
+ * How p-values are read.
+ */
+export interface Inference {
+  /**
+   * A cell is significant when its p-value is below this.
+   * Unit: ratio.
+   */
+  alpha: number;
+  /**
+   * The correction across cells applied to each statistic's p-values before a cell is classified.
+   */
+  correction: Correction;
+}
+
+/**
+ * A correction of p-values across the cells of a session.
+ */
+export type Correction = 'none' | 'bonferroni' | 'benjamini_hochberg';
+
+/**
+ * All behaviour preprocessing parameters.
+ */
+export interface Preprocess {
+  /**
+   * How the behaviour camera's clock maps to the neural clock.
+   */
+  clock: ClockParams;
+  /**
+   * How lost tracking is bridged and positions are smoothed.
+   */
+  tracking: Tracking;
+  /**
+   * How positions become centimetres in the arena frame.
+   */
+  arena: Arena;
+  /**
+   * How speed is measured and which frames count as moving.
+   */
+  speed: Speed;
+  /**
+   * The grid of position bins.
+   */
+  grid: Grid;
+}
+
+/**
+ * How the behaviour camera's clock maps to the neural clock.
+ */
+export interface ClockParams {
+  /**
+   * The camera time that is neural time zero: neural time is `scale × (camera time − offset)`.
+   * Unit: s.
+   */
+  offset_s: number;
+  /**
+   * Neural seconds per camera second: 1 when the clocks run at the same speed, `1.0004` when the camera clock runs 0.04 % slow.
+   * Unit: ratio.
+   */
+  scale: number;
+}
+
+/**
+ * How lost tracking is bridged and positions are smoothed.
+ */
+export interface Tracking {
+  /**
+   * The longest stretch of missing position that is bridged by a straight line, measured in time between the last and the next tracked sample. A longer stretch, a dropped-camera-frame gap included, stays missing.
+   * Unit: s.
+   */
+  max_gap_s: number;
+  /**
+   * How positions are smoothed after gaps are bridged.
+   */
+  smoothing: Smoothing;
+  /**
+   * The span of frames that enter each smoothed position. It becomes an odd number of neural frames, at least one; one frame leaves the positions unchanged. The Gaussian weights fall to two standard deviations at the span's ends.
+   * Unit: s.
+   */
+  smoothing_window_s: number;
+}
+
+/**
+ * How a position series is smoothed.
+ */
+export type Smoothing = 'none' | 'median' | 'gaussian';
+
+/**
+ * How positions become centimetres in the arena frame.  A position `(x, y)` in the file's units maps to arena centimetres by: subtract the origin (pixel positions only), flip `y` if asked, multiply by the scale (pixel positions only), rotate counterclockwise by the rotation, add the offset. Positions already in cm start from the arena origin.
+ */
+export interface Arena {
+  /**
+   * Centimetres per pixel, for positions in pixels. There is no default scale: positions in pixels without one are an error. Positions already in cm ignore it.
+   * Unit: cm/px.
+   */
+  cm_per_px: number | null;
+  /**
+   * The pixel of the arena origin, `x`. Pixel positions only.
+   * Unit: px.
+   */
+  origin_x_px: number;
+  /**
+   * The pixel of the arena origin, `y`. Pixel positions only.
+   * Unit: px.
+   */
+  origin_y_px: number;
+  /**
+   * Image rows grow downward, arena `y` upward: set this for positions tracked on an image, so that `y` is measured upward from the origin. For positions in cm it negates `y` before the offset is added.
+   */
+  flip_y: boolean;
+  /**
+   * Counterclockwise rotation of the arena frame.
+   * Unit: deg.
+   */
+  rotation_deg: number;
+  /**
+   * Added to `x` after the rotation.
+   * Unit: cm.
+   */
+  offset_x_cm: number;
+  /**
+   * Added to `y` after the rotation.
+   * Unit: cm.
+   */
+  offset_y_cm: number;
+  /**
+   * The arena's extent along `x`, from 0. Unset: the range of the tracked positions.
+   * Unit: cm.
+   */
+  width_cm: number | null;
+  /**
+   * The arena's extent along `y`, from 0. Unset: the range of the tracked positions.
+   * Unit: cm.
+   */
+  height_cm: number | null;
+}
+
+/**
+ * How speed is measured and which frames count as moving.
+ */
+export interface Speed {
+  /**
+   * The span of the position difference that gives the speed. It becomes a whole number of neural frames, at least one.
+   * Unit: s.
+   */
+  window_s: number;
+  /**
+   * Frames slower than this are not moving. 0 keeps every frame with a speed.
+   * Unit: cm/s.
+   */
+  min_cm_s: number;
+  /**
+   * Frames faster than this are not moving (tracking jumps). Unset: no ceiling.
+   * Unit: cm/s.
+   */
+  max_cm_s: number | null;
+}
+
+/**
+ * The grid of position bins.
+ */
+export interface Grid {
+  /**
+   * The side of a square bin. The grid covers the arena from its lower-left corner; the last bin along an axis may reach past the arena's far edge.
+   * Unit: cm.
+   */
+  bin_cm: number;
+}
+
+/**
+ * What counts as a problem in a tracked position series. The checks read the raw samples, before bridging and smoothing hide them.
+ */
+export interface PositionQc {
+  /**
+   * The share of lost samples above which tracking is flagged.
+   * Unit: ratio.
+   */
+  max_lost_fraction: number;
+  /**
+   * Speed between two tracked samples above this, and up to the jump speed, is a speed outlier: faster than the animal plausibly runs.
+   * Unit: cm/s.
+   */
+  max_speed_cm_s: number;
+  /**
+   * Speed between two tracked samples above this is a jump: the tracker moved to another place, not the animal. At least the fastest plausible speed.
+   * Unit: cm/s.
+   */
+  jump_speed_cm_s: number;
+  /**
+   * An interval between camera frames longer than this many median intervals means camera frames were dropped.
+   * Unit: ratio.
+   */
+  dropped_frame_factor: number;
+  /**
+   * Jumps or outliers closer together than this are one event (a jump out and the jump back).
+   * Unit: s.
+   */
+  event_merge_s: number;
+}
+
+/**
+ * The place-cell analysis: spatial information and map stability, each tested against the circular-shift null.
+ */
+export interface Place {
+  /**
+   * A bin counts in a map only when the animal spent at least this long in it (in each half, for stability); rates from shorter visits are too noisy.
+   * Unit: s.
+   */
+  min_occupancy_s: number;
+  /**
+   * Standard deviation of the Gaussian that smooths every rate map, in cm (the bins are `preprocess.grid.bin_cm` wide); 0 means no smoothing.
+   * Unit: cm.
+   */
+  smooth_sigma_cm: number;
+  /**
+   * How the session is cut into the two halves whose maps the stability test correlates.
+   */
+  stability_split: StabilitySplit;
+  /**
+   * Length of each block of the interleaved split: consecutive blocks alternate between the two halves.
+   * Unit: s.
+   */
+  stability_block_s: number;
+  /**
+   * Which tests a place cell must pass.
+   */
+  rule: PlaceRule;
+  /**
+   * A place field is a connected set of bins at or above this fraction of the map's peak rate.
+   * Unit: ratio.
+   */
+  field_threshold: number;
+  /**
+   * Smaller connected sets of bins are not fields.
+   * Unit: cm2.
+   */
+  min_field_area_cm2: number;
+}
+
+/**
+ * How the session is cut into two halves for the stability test.
+ */
+export type StabilitySplit = 'interleaved' | 'first_second_half';
+
+/**
+ * Which tests a place cell must pass, each on its corrected p-value.
+ */
+export type PlaceRule = 'information_and_stability' | 'information';
+
+/**
+ * The auROC analysis: how well each cell's activity separates a behaviour state from the rest, or from another state.
+ */
+export interface Auroc {
+  /**
+   * Compare every state with the rest of the scored time.
+   */
+  each_vs_rest: boolean;
+  /**
+   * Pairs of states compared with each other, by name: the first state's time against the second's, so higher activity in the first gives an auROC above 0.5.
+   */
+  pairs: string[][];
+  /**
+   * What happens to time in more than one state.
+   */
+  overlap: OverlapPolicy;
+  /**
+   * A comparison is made only when each of its two groups holds at least this much time; a shorter group gives no auROC.
+   * Unit: s.
+   */
+  min_group_s: number;
+  /**
+   * Which departures from chance count.
+   */
+  tail: AurocTail;
+  /**
+   * Speed-stratified auROC, the control for a speed confound: only samples in the same speed band are compared, so a cell that follows speed does not look state-selective because the states differ in speed. It compares fewer pairs and so costs power. Calcium traces lag speed: to be calibrated under a confound they also need a time bin of 2 to 4 s (longer for a stronger confound). Off, every pair is compared.
+   */
+  speed_strata: boolean;
+  /**
+   * Width of the speed bands of the speed-stratified auROC. Narrower bands remove more of the speed effect and compare fewer pairs.
+   * Unit: cm/s.
+   */
+  speed_stratum_cm_s: number;
+  /**
+   * A comparison is flagged as speed-confounded when the Kolmogorov-Smirnov distance between its two groups' speeds exceeds this; the app then suggests speed bands. The distance is reported for every comparison whatever this is set to.
+   * Unit: ratio.
+   */
+  speed_confound_ks: number;
+  /**
+   * Activity is summed over bins of this length before the auROC, and states are read per bin; 0 keeps the frames.
+   * Unit: s.
+   */
+  time_bin_s: number;
+  /**
+   * What a time bin partly in a state becomes.
+   */
+  mixed_bins: MixedBinsPolicy;
+  /**
+   * A per-frame behaviour label holds until the next one, but at most this long; later frames are unscored.
+   * Unit: s.
+   */
+  label_max_gap_s: number;
+}
+
+/**
+ * What happens to time in more than one state.
+ */
+export type OverlapPolicy = 'allow' | 'exclude' | 'error';
+
+/**
+ * Which departures of the auROC from its null count.
+ */
+export type AurocTail = 'two_sided' | 'higher' | 'lower';
+
+/**
+ * What a time bin partly in a state becomes.
+ */
+export type MixedBinsPolicy = 'drop_mixed' | 'majority';
+
+/**
+ * The peri-event time histogram (PETH) analysis: each cell's mean activity around events, and a test of its response.
+ */
+export interface Peth {
+  /**
+   * Seconds of the curve before each event.
+   * Unit: s.
+   */
+  pre_s: number;
+  /**
+   * Seconds of the curve after each event.
+   * Unit: s.
+   */
+  post_s: number;
+  /**
+   * Start of the baseline window, relative to the event. Each event's response is measured against its own baseline, so slow changes of the activity cancel.
+   * Unit: s.
+   */
+  baseline_start_s: number;
+  /**
+   * End of the baseline window (excluded), relative to the event.
+   * Unit: s.
+   */
+  baseline_end_s: number;
+  /**
+   * Start of the response window, relative to the event.
+   * Unit: s.
+   */
+  response_start_s: number;
+  /**
+   * End of the response window (excluded), relative to the event.
+   * Unit: s.
+   */
+  response_end_s: number;
+  /**
+   * Width of a curve bin. It sets the resolution of the curve, its null band and the latency; the response test does not depend on it.
+   * Unit: s.
+   */
+  bin_s: number;
+  /**
+   * Which responses the test looks for.
+   */
+  direction: Direction;
+  /**
+   * Fewer events than this leave every result of the event set undefined.
+   * Unit: count.
+   */
+  min_events: number;
+  /**
+   * What happens to an event whose window overlaps the window of the event before it.
+   */
+  overlap: Overlap;
+  /**
+   * The curve must stay outside the simultaneous null band this long for a latency to count.
+   * Unit: s.
+   */
+  latency_hold_s: number;
+  /**
+   * Epochs shorter than this give no onset or offset event. Marker events are not filtered.
+   * Unit: s.
+   */
+  min_epoch_s: number;
+}
+
+/**
+ * Which responses a test looks for.
+ */
+export type Direction = 'two' | 'excited' | 'inhibited';
+
+/**
+ * What happens to events whose windows overlap.
+ */
+export type Overlap = 'drop' | 'keep';

@@ -44,6 +44,7 @@ export {
   CALA_EXPORT_FORMAT_VERSION,
   calaExportRunFile,
   openCalaExport,
+  qcPassRows,
 } from './cala-export.ts';
 export type {
   CalaExport,
@@ -82,3 +83,4 @@ export type {
 } from './calaraw.ts';
 
 export * from './behavior/index.ts';
+export * from './download.ts';

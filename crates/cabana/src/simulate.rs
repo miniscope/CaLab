@@ -13,14 +13,23 @@
 //!   `rate · dt / spikes per burst` per frame, lasts an exponential time of
 //!   mean `burst_s`, and fires Poisson spikes at `burst_rate_hz` while it
 //!   lasts, so the mean rate is the same and the spikes come in bursts.
+//! * Modulation (off by default): the rate of a modulated cell is multiplied
+//!   by a drift factor `max(0, 1 + σ_c d (t/T − ½))`, a linear ramp over the
+//!   session of relative change `d` and random sign `σ_c`, and by a speed
+//!   factor `max(0, 1 + k (v_t / v̄ − 1))`, with `v̄` the session's mean speed
+//!   (pauses included). Both factors average 1 unless clamped, so a
+//!   modulated cell keeps the base cell's mean rate; neither depends on
+//!   position. [`Modulated`] picks the cells they apply to.
 //! * Activity: the spike counts (`Events`), or a calcium-like trace (`Calcium`):
 //!   spikes convolved with an exponential decay plus Gaussian noise (a spike
 //!   adds 1).
 //!
 //! Every draw comes from the [`StreamKind::Simulation`] stream of the spec's
-//! seed: surrogate 0 is the trajectory, surrogate `1 + c` is cell `c`. A cell's
-//! draws do not depend on the other cells, so adding cells leaves the first
-//! ones unchanged. Transcendentals come from `libm`, so a simulation has the
+//! seed: surrogate 0 is the trajectory, surrogate `1 + c` is cell `c`, and
+//! surrogate [`DRIFT_SURROGATE`]` + c` is the drift sign of cell `c`, drawn
+//! only when drift is on. A cell's draws do not depend on the other cells, so
+//! adding cells leaves the first ones unchanged, and a modulation that is off
+//! draws nothing and changes no bit. Transcendentals come from `libm`, so a simulation has the
 //! same bits on every target.
 
 use crate::kernels::grid::Arena;
@@ -55,6 +64,19 @@ pub enum ActivityKind {
         noise_sd: f64,
     },
 }
+
+/// The cells that rate drift and speed modulation apply to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Modulated {
+    /// Untuned cells (gain 0) only.
+    Untuned,
+    /// Every cell.
+    All,
+}
+
+/// First surrogate of the drift-sign draws: cell `c` uses `DRIFT_SURROGATE + c`,
+/// a range disjoint from the per-cell surrogates `1 + c` for any session size.
+pub const DRIFT_SURROGATE: u32 = 1 << 31;
 
 /// A group of cells with the same gain.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -97,6 +119,14 @@ pub struct SimSpec {
     pub regime: Regime,
     /// What the activity is.
     pub activity: ActivityKind,
+    /// Relative rate change over the session of a modulated cell (a linear
+    /// ramp centred on mid-session, sign random per cell); 0 is no drift.
+    pub drift: f64,
+    /// Speed modulation `k` of a modulated cell's rate, `1 + k (v / v̄ − 1)`;
+    /// negative `k` fires more at rest; 0 is none.
+    pub speed_mod: f64,
+    /// The cells `drift` and `speed_mod` apply to.
+    pub modulated: Modulated,
 }
 
 impl Default for SimSpec {
@@ -122,6 +152,9 @@ impl Default for SimSpec {
                 burst_rate_hz: 20.0,
             },
             activity: ActivityKind::Events,
+            drift: 0.0,
+            speed_mod: 0.0,
+            modulated: Modulated::Untuned,
         }
     }
 }
@@ -155,7 +188,7 @@ pub struct SimSession {
 }
 
 /// A standard normal draw (Box-Muller, one of the pair).
-fn normal(rng: &mut Rng) -> f64 {
+pub(crate) fn normal(rng: &mut Rng) -> f64 {
     let u1 = 1.0 - rng.next_f64();
     let u2 = rng.next_f64();
     libm::sqrt(-2.0 * libm::log(u1)) * libm::cos(std::f64::consts::TAU * u2)
@@ -163,7 +196,7 @@ fn normal(rng: &mut Rng) -> f64 {
 
 /// A Poisson draw of mean `lambda` (Knuth's product of uniforms; the means
 /// here are at most a few per frame).
-fn poisson(rng: &mut Rng, lambda: f64) -> u32 {
+pub(crate) fn poisson(rng: &mut Rng, lambda: f64) -> u32 {
     if lambda.is_nan() || lambda <= 0.0 {
         return 0;
     }
@@ -235,7 +268,24 @@ pub fn simulate(spec: &SimSpec) -> SimSession {
     let mut center_cm = Vec::with_capacity(n_cells);
     let mut base = Vec::with_capacity(n_cells);
     let two_var = 2.0 * spec.field_sd_cm * spec.field_sd_cm;
+    let mean_speed = speed.iter().sum::<f64>() / n.max(1) as f64;
+    // Speed factor per frame; `None` leaves the rate untouched (no multiply).
+    let speed_factor: Option<Vec<f64>> = (spec.speed_mod != 0.0 && mean_speed > 0.0).then(|| {
+        speed
+            .iter()
+            .map(|&v| (1.0 + spec.speed_mod * (v / mean_speed - 1.0)).max(0.0))
+            .collect()
+    });
     for (c, &gain) in gains.iter().enumerate() {
+        let modulated = gain == 0.0 || spec.modulated == Modulated::All;
+        let drift_sign = (modulated && spec.drift != 0.0).then(|| {
+            if st.surrogate(DRIFT_SURROGATE + c as u32).next_f64() < 0.5 {
+                -spec.drift
+            } else {
+                spec.drift
+            }
+        });
+        let speed_factor = speed_factor.as_deref().filter(|_| modulated);
         let mut rng = st.surrogate(1 + c as u32);
         let r0 = spec.base_rate_hz * libm::exp(spec.base_rate_log_sd * normal(&mut rng));
         let (mx, my) = (side * rng.next_f64(), side * rng.next_f64());
@@ -250,7 +300,13 @@ pub fn simulate(spec: &SimSpec) -> SimSession {
         };
         for t in 0..n {
             let d2 = (x[t] - mx) * (x[t] - mx) + (y[t] - my) * (y[t] - my);
-            let rate = r0 * (1.0 + gain * libm::exp(-d2 / two_var));
+            let mut rate = r0 * (1.0 + gain * libm::exp(-d2 / two_var));
+            if let Some(d) = drift_sign {
+                rate *= (1.0 + d * ((t as f64 + 0.5) / n as f64 - 0.5)).max(0.0);
+            }
+            if let Some(f) = speed_factor {
+                rate *= f[t];
+            }
             let spikes = match spec.regime {
                 Regime::Poisson => poisson(&mut rng, rate * dt),
                 Regime::MarkovBursts {
@@ -407,5 +463,107 @@ mod tests {
         let (sa, sb) = (simulate(&a), simulate(&b));
         assert_eq!(sa.activity[..], sb.activity[..sa.activity.len()]);
         assert_eq!(sa.x_cm, sb.x_cm);
+    }
+
+    /// Spikes of cell `c` in the first and the second half, and in moving and
+    /// still frames.
+    fn halves_and_motion(s: &SimSession, c: usize) -> ([f64; 2], [f64; 2]) {
+        let n = s.x_cm.len();
+        let (mut h, mut m) = ([0.0; 2], [0.0; 2]);
+        for t in 0..n {
+            let a = s.activity[c * n + t];
+            h[usize::from(t >= n / 2)] += a;
+            m[usize::from(s.speed_cm_s[t] == 0.0)] += a;
+        }
+        (h, m)
+    }
+
+    #[test]
+    fn modulation_off_changes_no_bit() {
+        let base = SimSpec {
+            groups: vec![CellGroup { n: 4, gain: 0.0 }, CellGroup { n: 4, gain: 5.0 }],
+            ..SimSpec::default()
+        };
+        let off = SimSpec {
+            modulated: Modulated::All,
+            ..base.clone()
+        };
+        assert_eq!(simulate(&base), simulate(&off));
+    }
+
+    #[test]
+    fn modulation_leaves_the_trajectory_and_unmodulated_cells_unchanged() {
+        let base = SimSpec {
+            groups: vec![CellGroup { n: 4, gain: 0.0 }, CellGroup { n: 4, gain: 5.0 }],
+            ..SimSpec::default()
+        };
+        let (s0, n) = (simulate(&base), 18000);
+        for (drift, speed_mod) in [(1.0, 0.0), (0.0, 1.0), (1.0, -1.0)] {
+            let s = simulate(&SimSpec {
+                drift,
+                speed_mod,
+                ..base.clone()
+            });
+            assert_eq!(s.x_cm, s0.x_cm);
+            assert_eq!(s.speed_cm_s, s0.speed_cm_s);
+            assert_eq!(s.activity[4 * n..], s0.activity[4 * n..]);
+            assert_ne!(s.activity[..4 * n], s0.activity[..4 * n]);
+        }
+    }
+
+    #[test]
+    fn cells_do_not_depend_on_later_cells_under_modulation() {
+        let a = SimSpec {
+            groups: vec![CellGroup { n: 3, gain: 0.0 }],
+            drift: 1.0,
+            speed_mod: 1.0,
+            ..SimSpec::default()
+        };
+        let mut b = a.clone();
+        b.groups.push(CellGroup { n: 5, gain: 0.0 });
+        let (sa, sb) = (simulate(&a), simulate(&b));
+        assert_eq!(sa.activity[..], sb.activity[..sa.activity.len()]);
+    }
+
+    #[test]
+    fn drift_ramps_the_rate_and_keeps_its_mean() {
+        let s = simulate(&SimSpec {
+            drift: 1.0,
+            ..spec(Regime::Poisson, ActivityKind::Events)
+        });
+        // A ramp from 0.5 to 1.5 of the rate: the halves differ by a factor
+        // of 1.25 / 0.75 in either direction.
+        let mut up = 0;
+        for c in 0..s.n_cells {
+            let (h, _) = halves_and_motion(&s, c);
+            let r = h[1] / h[0];
+            assert!(!(0.75..1.33).contains(&r), "cell {c}: {r}");
+            up += usize::from(r > 1.0);
+        }
+        assert!((5..25).contains(&up), "{up}");
+        let rate = s.activity.iter().sum::<f64>() / (30.0 * 1200.0);
+        assert!((rate - 0.5).abs() < 0.06, "{rate}");
+    }
+
+    #[test]
+    fn speed_modulation_follows_its_sign() {
+        let rate_moving_over_still = |speed_mod| {
+            let s = simulate(&SimSpec {
+                speed_mod,
+                ..spec(Regime::Poisson, ActivityKind::Events)
+            });
+            let still = s.speed_cm_s.iter().filter(|&&v| v == 0.0).count() as f64;
+            let moving = s.speed_cm_s.len() as f64 - still;
+            let (mut m, mut z) = (0.0, 0.0);
+            for c in 0..s.n_cells {
+                let (_, a) = halves_and_motion(&s, c);
+                m += a[0];
+                z += a[1];
+            }
+            (m / moving) / (z / still)
+        };
+        assert!(rate_moving_over_still(1.0) > 3.0);
+        assert!(rate_moving_over_still(-1.0) < 0.6);
+        assert!((rate_moving_over_still(0.0) - 1.0).abs() < 0.15);
     }
 }

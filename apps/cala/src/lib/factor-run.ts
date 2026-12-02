@@ -76,9 +76,6 @@ export function fileBehindText(behind: number, msPerFrame: number, workers = 1):
   return `the compressor was ${behind.toLocaleString('en-US')} frames${s} behind when Discover ended`;
 }
 
-export const FACTORS_REVIEW_OFF =
-  'cala: ?review is off with ?factors (the history review reads plain tiles only; a stream with ?factors compresses on offset grids).';
-
 /** What the page's factor, compress and review switches ask for. */
 export interface PageFactors {
   /** `?factors` or `?factors=file` (not `?factors=0`). */
@@ -87,39 +84,43 @@ export interface PageFactors {
   factorsFile: boolean;
   /** A recording's windows are compressed on the GPU: `?factors=gpu`, or the default. */
   factorsGpu: boolean;
-  /** No factor switch and no `?compress&review`: a live stream is a factor run, a recording a GPU one. */
+  /** No factor switch: a live stream is a factor run, a recording a GPU one. */
   factorsDefault: boolean;
   /** `?compress`. */
   compressAsked: boolean;
   /** The page needs the compress worker (every page but `?factors=0` without `?compress`). */
   compressWorker: boolean;
-  /** The history review runs (`?compress&review`, without an explicit `?factors`). */
+  /**
+   * `?review` (not `=0`) on a page that compresses (every page but `?factors=0` without
+   * `?compress`): every run reviews its history, whatever its `factors.history_review`.
+   */
   review: boolean;
-  /** A console warning (null: none). */
-  warn: string | null;
+  /** `?review=0` on a page that compresses: no run reviews its history. */
+  reviewOff: boolean;
 }
 
 /**
  * Read the page's switches once. A stream is a factor run and a recording a GPU
- * factor run unless `?factors=0`; `?compress&review` asks for the review, which
- * reads plain tiles only, so it turns the default off. An explicit `?factors`
- * wins over `?review`.
+ * factor run unless `?factors=0`. The history review (a run's
+ * `factors.history_review`, off by default) reads whatever the run compresses
+ * (offset grids on the factor routes, plain tiles with `?factors=0&compress`);
+ * `?review` turns it on for every run of the page, `?review=0` off.
  */
 export function factorsFromPage(p: URLSearchParams): PageFactors {
   const off = p.get('factors') === '0';
   const factors = p.has('factors') && !off;
   const compressAsked = p.has('compress');
-  const reviewAsked = compressAsked && p.has('review');
-  const factorsDefault = !p.has('factors') && !reviewAsked;
+  const factorsDefault = !p.has('factors');
+  const compressWorker = compressAsked || factors || factorsDefault;
   return {
     factors,
     factorsFile: p.get('factors') === 'file' || p.get('factors') === 'gpu' || factorsDefault,
     factorsGpu: p.get('factors') === 'gpu' || factorsDefault,
     factorsDefault,
     compressAsked,
-    compressWorker: compressAsked || factors || factorsDefault,
-    review: reviewAsked && !factors,
-    warn: factors && p.has('review') ? FACTORS_REVIEW_OFF : null,
+    compressWorker,
+    review: compressWorker && p.has('review') && p.get('review') !== '0',
+    reviewOff: compressWorker && p.get('review') === '0',
   };
 }
 

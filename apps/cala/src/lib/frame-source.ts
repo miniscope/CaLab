@@ -16,6 +16,7 @@
  * because it depends on the cala WASM module, which `@calab/core` must not
  * import.
  */
+import { frameTimesFallbackText } from './frame-times-fallback.ts';
 import { AviHeader, aviIdx1PayloadLen, aviIsAvixContinuation } from './cala-wasm.ts';
 import type { DeviceIdentity } from './flat-field.ts';
 import { chooseSeries, detectSeries, dirOf, looseAvis, numberingWarnings } from './video-series.ts';
@@ -479,7 +480,12 @@ async function openRecording(
   }
   if (stamps && stamps.ms.length !== start) {
     warnings.push(
-      `timeStamps.csv has ${stamps.ms.length} rows but the videos have ${start} frames.`,
+      frameTimesFallbackText({
+        session: null,
+        timestamp_rows: stamps.ms.length,
+        frames: start,
+        times: 'rate',
+      }),
     );
   }
   if (fps === null) {

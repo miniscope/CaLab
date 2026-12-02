@@ -431,10 +431,10 @@ the first frame on, and the trace viewer shows the back-filled traces.
 
 The files are factor format v2 (`CALAFAC2`: the tiling in the header, and per
 pixel the variance the rank cut discarded and the share of valid frames; v1
-files still read). A non-finite pixel is a missing sample. The app cuts plain
-tiles (the history review reads plain tiles only); the crate can also cut the
-frame on two grids offset by half a tile and blend them (`compress/blend.rs`),
-which removes the jump at tile lines. The randomized SVD runs two power
+files still read). A non-finite pixel is a missing sample. `?compress` with
+`?factors=0` cuts plain tiles; the factor runs cut the frame on two grids
+offset by half a tile and blend them (`compress/blend.rs`), which removes the
+jump at tile lines. The randomized SVD runs two power
 iterations.
 
 - `src/lib/compress-feed.ts`: in the fast worker, cuts the stream into windows,
@@ -526,13 +526,13 @@ stream ends at Discover's library.
 
 The switches on a stream: `?factors=0` runs it on Discover only, as before
 (with `?compress`: plain tiles and the back-fill). `?compress` alone is a
-factor run. `?compress&review` turns the default off and keeps the review
-(it reads plain tiles only); an explicit `?factors` with `?review` drops the
-review with a console warning. The compress worker exists on every page
-but `?factors=0`. A recording compresses on the GPU by default (`?factors=gpu`;
-see `src/lib/factor-run.ts`): its Final settle and Extract read those factors
-when they are complete, and `?factors=0` makes them re-read the file.
-`?factors` alone on a recording runs as with `?compress`.
+factor run. `?review` adds the history review to whatever the run compresses
+(offset grids on the factor routes, plain tiles with `?factors=0&compress`).
+The compress worker exists on every page but `?factors=0`. A recording
+compresses on the GPU by default (`?factors=gpu`; see `src/lib/factor-run.ts`):
+its Final settle and Extract read those factors when they are complete, and
+`?factors=0` makes them re-read the file. `?factors` alone on a recording runs
+as with `?compress`.
 
 ### A recording's settle and Extract on factors compressed on the CPU (`?factors=file`)
 
@@ -564,22 +564,41 @@ marks the factors unusable and both stages re-read the file. A Joint run
 with `?factors=file` runs as with `?compress`. `?factors=file` on a live
 stream means `?factors`.
 
-### History review (`?compress&review`)
+### History review (Advanced: **History review**, off by default)
 
-With `&review` as well (`review=N`: every N windows, default 8), the run looks
-through its compressed history for cells the slow loop missed
+With **History review** on (`factors.history_review`, under Advanced ›
+Factors), the run looks every 8 compressed windows, and once more before the
+Final settle, through the last 10 minutes of its compressed history
+(`REVIEW_HISTORY_S`) for cells the slow loop missed
 (`crates/cala/src/compress/review.rs`; not the History tab, which plots a
-run's metrics). It needs `?compress` and is off without it.
+run's metrics). It reviews whatever the run compresses: the offset-grid
+factors of a stream or a recording by default (each tile's spatial factors
+weighted by its blending weights), plain tiles with `?factors=0&compress`.
+It is off on a page without the compress worker (`?factors=0` alone).
+`?review` turns it on for every run of the page (`review=N`: every N
+windows) and `?review=0` off, whatever the setting (measurements). It is off
+by default because on sims its candidates are real cells but the final
+library does not change beyond run-to-run noise
+(`tools/cala-eval/results/2026-12-01-history-review-quality.md`). With
+`?review` one core is left for it: below 10 cores Discover has one visit
+worker fewer (8 cores: 2 instead of 3, never fewer than
+`MIN_VISIT_WORKERS`); the setting leaves the counts alone (they are fixed
+when the page loads).
 
-- `src/lib/compress-runner.ts`: after compressing a window, sends its factor
-  file to the review worker and, every N windows, the newest library with the
-  request to review.
-- `src/workers/review-worker.ts` + `src/lib/review-runner.ts`: keep the factors
-  of every window in memory (`HistoryReview`) and scan them a few grid rows at
-  a time. One review at a time: one that comes due meanwhile is skipped. A
-  review takes seconds to minutes, which is why it has a worker to itself;
-  one core is left free for it when the visit workers are counted (there is
-  always at least one visit worker: `MIN_VISIT_WORKERS`).
+- `src/lib/compress-runner.ts`: every N compressed windows (on the CPU or the
+  GPU) asks for a review of the factor files covering the last 10 minutes
+  (`recentWindows`, `src/lib/review-history.ts`), with the newest library,
+  over a port to the main thread. None after Discover's last frame (the final
+  review takes over).
+- `src/lib/review-pool.ts`: runs a review in 8 bands of grid rows over band
+  workers (`src/workers/review-band-worker.ts`, `src/lib/review-band.ts`), at
+  most `reviewWorkers` at a time while Discover runs (logical cores − 8, 1
+  to 4). Each band reads the files from the run folder in OPFS and keeps only
+  its rows of every tile, blending weights applied (`HistoryReview.setBand`);
+  band 0's worker picks the candidates from every band's statistics
+  (`finishBands`). Nothing is kept between reviews, so a run of any length
+  (days, weeks) costs the same memory. One review at a time: one that comes
+  due meanwhile is skipped.
 - `src/lib/review-store.ts`: passes the candidates to the slow worker
   (`SlowClient.addReviewed`) and counts the cells added; the Compute tab's
   History review row (`reviewRow` in `src/lib/compute-summary.ts`) shows how often,
@@ -588,7 +607,26 @@ run's metrics). It needs `?compress` and is off without it.
 - `src/lib/slow-runner.ts`: adds the candidates (`SlowLoop.addReviewed`, on
   probation like any add) once no tile visit is out.
 
-Beyond 3 GB of factors the review worker drops its oldest windows.
+A review keeps only what it reads of each window (the factors, not the
+per-pixel means, discarded variances and valid shares).
+
+**The final review.** The periodic reviews run every few windows, so the
+last minutes of a run would never be reviewed. When Discover has read its
+last frame and the slow loop waits for the factors, the main thread runs one
+more review over the last 10 minutes (`src/lib/final-review.ts`), and only then
+answers the slow loop, so the Final settle refines what it found too:
+
+- A periodic review still running stops (`PeriodicReview.stop`), and the
+  final review runs on the same band pool with `finalBands` workers at a
+  time (logical cores minus 2, 1 to 4): the same candidates as one whole
+  review.
+- The candidates go to the slow loop; if a visit is out, the slow loop holds
+  the factors' answer until they are added (`SlowRunner.factorsHeld`).
+- The final review's work is bounded (the last 10 min, in 8 bands), so the
+  settle waits as long as it makes progress. One that finishes no band within
+  60 s (`FINAL_REVIEW_STALL_MS`), or fails, is dropped with a run warning, and
+  the settle starts without it. Runs without a factor wait
+  (`?factors=0&compress`) have no final review.
 
 A window waits on disk (432 MB at 600 x 600) until it is compressed, so a
 replay faster than the compressor (about 8 ms per frame) queues windows there.

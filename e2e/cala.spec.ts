@@ -282,6 +282,40 @@ test("Cala: a recording whose files don't record the frame rate runs once the ov
   await expect(page.locator('.cala-run .error-card')).toHaveCount(0);
 });
 
+test('Cala: a timeStamps.csv that does not match the frames is a warning on the setup page and in the run record', async ({
+  page,
+}) => {
+  await page.goto('Cala/?debug');
+  const folder = mkdtempSync(join(tmpdir(), 'cala-stamps-e2e-'));
+  writeFileSync(join(folder, '0.avi'), buildAvi({ width: 24, height: 16, frames: 6 }));
+  writeFileSync(join(folder, 'metaData.json'), '{"frameRate":"20FPS"}');
+  // Five rows for six frames: a dropped frame.
+  const rows = Array.from({ length: 5 }, (_, f) => `${f},${f * 50},0`);
+  writeFileSync(
+    join(folder, 'timeStamps.csv'),
+    `Frame Number,Time Stamp (ms),Buffer Index\n${rows.join('\n')}\n`,
+  );
+  await page.getByTestId('folder-input').setInputFiles(folder);
+  const warning = page.getByTestId('timestamp-fallback');
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText('5 rows but the videos have 6 frames');
+  await expect(warning).toContainText('frame rate');
+  await startRun(page);
+  await page.getByTestId('tab-settings').click();
+  await expect(page.getByTestId('recording-warnings')).toContainText(
+    '5 rows but the videos have 6',
+  );
+  const record = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __cala: { runRecord(): { input: { frame_times_fallback: unknown } } };
+        }
+      ).__cala.runRecord().input.frame_times_fallback,
+  );
+  expect(record).toEqual([{ session: null, timestamp_rows: 5, frames: 6, times: 'rate' }]);
+});
+
 test('Cala: a target speed chosen on the setup page is what the run starts with', async ({
   page,
 }) => {

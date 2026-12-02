@@ -99,7 +99,7 @@ mod version_tests {
 mod degenerate_tests;
 
 #[cfg(feature = "pybindings")]
-mod py_api;
+pub mod py_api;
 
 #[cfg(feature = "jsbindings")]
 mod js_indeca;

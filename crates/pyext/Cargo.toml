@@ -1,0 +1,25 @@
+[package]
+name = "calab-pyext"
+version = "0.1.0"
+edition = "2021"
+
+# The one extension module of the `calab` wheel: `calab._native`, holding the
+# solver (`_solver`) and the CaBaNA core (`_cabana`) as submodules. It only
+# registers what the two crates expose under their `pybindings` feature.
+[lib]
+name = "_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+calab-solver = { path = "../solver", default-features = false, features = ["pybindings"] }
+calab-cabana = { path = "../cabana", default-features = false, features = ["pybindings"] }
+# `abi3-py311` builds against CPython's stable ABI, so one wheel per platform
+# serves 3.11 and every later interpreter. Keep in sync with `requires-python`
+# in python/pyproject.toml.
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py311"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

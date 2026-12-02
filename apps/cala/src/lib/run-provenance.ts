@@ -32,6 +32,7 @@ import type { GovernorStatus } from './settle-governor.ts';
 import type { StageRun } from './run-stages.ts';
 import type { QcBasis } from './qc-view.ts';
 import { stageMeta } from './export.ts';
+import { frameTimesFallbacks, type FrameTimesFallback } from './frame-times-fallback.ts';
 import { urlFlags } from './page-flags.ts';
 import { FLOOR_LADDER, type FloorInputs } from './speed-floor.ts';
 import { SPEED_SCALE } from './speed-track.ts';
@@ -703,6 +704,11 @@ export interface RunRecordInput {
     timestamp_rows: number | null;
     /** A plain folder's opening warnings (a multi-session recording lists them per session). */
     warnings: string[];
+    /**
+     * The sessions (or the plain folder) whose `timeStamps.csv` rows differ from the frames: the
+     * export's frame times fall back to the frame rate for them. Empty when none does.
+     */
+    frame_times_fallback: FrameTimesFallback[];
     mode: string | null;
     /** Separate: the 0-based session this record belongs to. */
     session_index: number | null;
@@ -1113,6 +1119,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       })),
       timestamp_rows: info?.sessions ? null : (info?.timestampCount ?? null),
       warnings: info?.sessions ? [] : (info?.warnings ?? []),
+      frame_times_fallback: frameTimesFallbacks(info),
       mode: extras.mode ?? null,
       session_index: extras.sessionIndex ?? null,
       fps_source: info?.fpsSource ?? null,

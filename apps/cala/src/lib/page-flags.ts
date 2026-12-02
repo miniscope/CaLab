@@ -181,7 +181,7 @@ const DEFAULT_FACTORS = JSON.stringify(factorsFromPage(new URLSearchParams()));
 /**
  * Whether a flag changes the run, from `parsePageFlags` (the app's own reading): a debug-only flag
  * needs `?debug`, the off switches (`gpu`, `flatfield`, `lookback`) only at `0`, `visitrate` only
- * as `off` or `auto`, `review` needs `compress` and no `factors` other than `factors=0`. Background
+ * as `off` or `auto`, `review` needs a compress worker (every page but `factors=0` without `compress`). Background
  * settle (`csettle`, `csrate`) needs look-back.
  */
 function inEffect(name: string, p: URLSearchParams): boolean {
@@ -233,7 +233,7 @@ function inEffect(name: string, p: URLSearchParams): boolean {
     case 'factors':
       return JSON.stringify(f.factors) !== DEFAULT_FACTORS;
     case 'review':
-      return f.factors.review;
+      return f.factors.review || f.factors.reviewOff;
     case 'pass2':
       return f.pass2Memory;
     case 'live':

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Writes `apps/cala/src/params/cala-params.d.ts` from the params schema
- * (`crates/cala/schema/cala-params.schema.json`). Part of `npm run gen:params`.
+ * Writes `apps/<app>/src/params/<app>-params.d.ts` from each params schema
+ * (`crates/<app>/schema/<app>-params.schema.json`, apps cala and cabana). Part of
+ * `npm run gen:params`.
  *
  * `--stdout` prints the file instead of writing it (the vitest drift test
  * compares that with the checked-in file).
@@ -17,8 +18,19 @@ import { fileURLToPath } from 'node:url';
 import * as prettier from 'prettier';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '../../..');
-const SCHEMA = join(repoRoot, 'crates/cala/schema/cala-params.schema.json');
-const OUT = join(repoRoot, 'apps/cala/src/params/cala-params.d.ts');
+/** The params schemas that get a `.d.ts`: the Rust crate, the app, the root type's name. */
+export const TARGETS = {
+  cala: { crate: 'cala', app: 'cala', root: 'CalaParams', version: 'CalaParamsVersion' },
+  cabana: { crate: 'cabana', app: 'cabana', root: 'CabanaParams', version: 'CabanaParamsVersion' },
+};
+
+/** The schema file and the `.d.ts` of a target. */
+export function targetPaths(t) {
+  return {
+    schema: join(repoRoot, `crates/${t.crate}/schema/${t.app}-params.schema.json`),
+    out: join(repoRoot, `apps/${t.app}/src/params/${t.app}-params.d.ts`),
+  };
+}
 
 /** A TS doc comment from a schema description (and its unit, when it has one). */
 function doc(s, indent = '') {
@@ -76,30 +88,37 @@ function iface(name, s) {
 }
 
 /** The `.d.ts` text for `schema`, formatted with the repo's prettier config. */
-export async function paramsDts(schema) {
+export async function paramsDts(schema, target = TARGETS.cala) {
+  const { out } = targetPaths(target);
   const parts = [
-    '// Generated from crates/cala/schema/cala-params.schema.json by `npm run gen:params`.',
-    '// Do not edit: change the Rust structs in crates/cala/src/params and regenerate.',
+    `// Generated from crates/${target.crate}/schema/${target.app}-params.schema.json by \`npm run gen:params\`.`,
+    `// Do not edit: change the Rust structs in crates/${target.crate}/src/params and regenerate.`,
     '',
     `/** The params layout version this file describes. */`,
-    `export type CalaParamsVersion = ${schema['x-params-version']};`,
+    `export type ${target.version} = ${schema['x-params-version']};`,
     '',
-    iface('CalaParams', schema),
+    iface(target.root, schema),
   ];
   for (const [name, def] of Object.entries(schema.$defs ?? {})) {
     if (def.type === 'object') parts.push(iface(name, def));
     else parts.push(`${doc(def)}export type ${name} = ${typeOf(def)};\n`);
   }
-  const options = (await prettier.resolveConfig(OUT)) ?? {};
+  const options = (await prettier.resolveConfig(out)) ?? {};
   return prettier.format(parts.join('\n'), { ...options, parser: 'typescript' });
 }
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 if (isMain) {
-  const text = await paramsDts(JSON.parse(readFileSync(SCHEMA, 'utf8')));
-  if (process.argv.includes('--stdout')) process.stdout.write(text);
-  else {
-    writeFileSync(OUT, text);
-    console.log(`wrote ${OUT}`);
+  const only = process.argv.slice(2).find((a) => !a.startsWith('--'));
+  const stdout = process.argv.includes('--stdout');
+  for (const [name, target] of Object.entries(TARGETS)) {
+    if (only && only !== name) continue;
+    const { schema, out } = targetPaths(target);
+    const text = await paramsDts(JSON.parse(readFileSync(schema, 'utf8')), target);
+    if (stdout) process.stdout.write(text);
+    else {
+      writeFileSync(out, text);
+      console.log(`wrote ${out}`);
+    }
   }
 }

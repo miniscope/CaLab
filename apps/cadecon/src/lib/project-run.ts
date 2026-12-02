@@ -115,25 +115,33 @@ export interface ProjectRunInput {
   project: ProjectFile;
   index: IndexFile;
   source: Omit<StreamTraces, 'traces'>;
-  rows: ActivityRows;
+  /** The solved results; null before the run's results are written (the run file says `pending`). */
+  rows: ActivityRows | null;
   /** Frames per second the run solved at, Hz (> 0). */
   fs: number;
   /** Where `fs` came from: the cala export, or the user (the export did not know it). */
   fsSource: 'export' | 'user';
   params: CadeconParams;
   sources: Record<string, string>;
-  kernel: KernelSummary;
-  convergence: ConvergenceSummary;
+  /** The last kernel; null while the run is going. */
+  kernel: KernelSummary | null;
+  /** How the run ended; null while it is going. */
+  convergence: ConvergenceSummary | null;
   /** When the run started, ISO time. */
   started: string;
-  /** The user stopped the run before it ended. */
-  stoppedByUser: boolean;
+  /** `running` from the run's start, then `finished`, or `stopped` with its reason in `stopped`. */
+  status: RunFile['run']['status'];
+  /** Why the run stopped (null unless `status` is `stopped`). */
+  stopped: string | null;
   appVersion: string;
 }
 
 /** The `stopped` reason of a run the user stopped. */
 export const STOPPED_BY_USER =
   'Stopped by the user before the iterations ended; the results gathered so far were kept.';
+
+/** The `stopped` reason of a run that was reset, or replaced by another run, before it ended. */
+export const RESET_REASON = 'The run was reset or replaced by another run before it ended.';
 
 /** The run file of a CaDecon run `id` whose activity is written at `now`. */
 export function cadeconRunFile(id: string, input: ProjectRunInput, now: Date): RunFile {
@@ -151,8 +159,8 @@ export function cadeconRunFile(id: string, input: ProjectRunInput, now: Date): R
       git_commit: null,
       project: input.project.project.id,
       plan: null,
-      status: input.stoppedByUser ? 'stopped' : 'finished',
-      stopped: input.stoppedByUser ? STOPPED_BY_USER : null,
+      status: input.status,
+      stopped: input.status === 'stopped' ? input.stopped : null,
       created: input.started,
       updated: t,
     },
@@ -185,9 +193,9 @@ export function cadeconRunFile(id: string, input: ProjectRunInput, now: Date): R
         scope: 'stream',
         stream: s.ref,
         sessions: [],
-        status: 'written',
+        status: input.rows ? 'written' : 'pending',
         artifact: CADECON_ARTIFACT,
-        path: `${s.ref}/${ACTIVITY_FILE}`,
+        path: input.rows ? `${s.ref}/${ACTIVITY_FILE}` : null,
         id_space: s.idSpace,
         cells,
         created: t,
@@ -197,7 +205,8 @@ export function cadeconRunFile(id: string, input: ProjectRunInput, now: Date): R
       fs: { value: input.fs, source: input.fsSource },
       kernel: input.kernel,
       convergence: input.convergence,
-      skipped_cells: input.rows.skippedReason.filter((r) => r !== null).length,
+      cells: input.source.selection,
+      skipped_cells: input.rows ? input.rows.skippedReason.filter((r) => r !== null).length : null,
     },
   };
 }
@@ -207,57 +216,93 @@ export type ProjectRunTarget =
   | { kind: 'folder'; dir: WritableDirLike; label: string }
   | { kind: 'zip'; deliver: (name: string, blob: Blob) => void };
 
+/** A run's folder, opened: its id and sink are kept from the run's start to its save. */
+export interface OpenedProjectRun {
+  target: ProjectRunTarget;
+  opened: OpenedRunFolder;
+}
+
 /**
- * Write a CaDecon run: the activity, the run file, then the index with the run added (the
- * project file is never written). Returns the run file and the new index.
+ * The folder of a new run `at` (its start time): a free id, never an existing folder. Nothing is
+ * written yet; `recordProjectRun` writes the run file.
+ */
+export async function openProjectRun(
+  target: ProjectRunTarget,
+  index: IndexFile,
+  at: Date,
+): Promise<OpenedProjectRun> {
+  const taken = new Set(index.runs.map((r) => r.id));
+  const wanted = runIdFor(at, CADECON_APP, taken);
+  const opened: OpenedRunFolder =
+    target.kind === 'folder'
+      ? await projectRunSink(target.dir, wanted, target.label)
+      : projectZipSink(wanted, target.deliver);
+  return { target, opened };
+}
+
+/**
+ * Write the run file as `input` says (and the index with the run in it; the project file is
+ * never written). With `input.rows` the activity is written first, and `finish` delivers a zip
+ * target's files. Call it again with the same `run` to update the run file in place.
+ * Returns the run file and the new index.
+ */
+export async function recordProjectRun(
+  run: OpenedProjectRun,
+  input: ProjectRunInput,
+  now: Date,
+  finish: boolean,
+): Promise<{ run: RunFile; index: IndexFile; folder: string }> {
+  const { opened, target } = run;
+  const file = cadeconRunFile(opened.id, input, now);
+  const { source: s, rows } = input;
+  if (rows && input.kernel && input.convergence) {
+    const meta = {
+      app_version: input.appVersion,
+      created: now.toISOString(),
+      source: {
+        run: s.calaRun,
+        stream: s.ref,
+        id_space: s.idSpace,
+        artifact: 'cala-export',
+        array: s.array,
+      },
+      skipped_reason: rows.skippedReason,
+      kernel: input.kernel,
+      fs: input.fs,
+      convergence: input.convergence,
+      run: file,
+    };
+    await opened.sink.writeFile(`${s.ref}/${ACTIVITY_FILE}`, (sink) =>
+      writeCadeconActivity(sink, {
+        activity: rows.activity,
+        frames: s.frames,
+        cellIds: s.ids,
+        alpha: rows.alpha,
+        baseline: rows.baseline,
+        pve: rows.pve,
+        samplingRateHz: input.fs,
+        frameTimes: s.frameTimes,
+        meta,
+      }),
+    );
+  }
+  await opened.sink.writeText(RUN_FILE, fileText('run', file));
+  const index = withRun(input.index, file, opened.folder, now);
+  if (opened.sink.writeProjectText)
+    await opened.sink.writeProjectText(INDEX_FILE, fileText('index', index));
+  else if (target.kind === 'folder') await writeProject(target.dir, null, index);
+  if (finish) await opened.sink.finish();
+  return { run: file, index, folder: opened.folder };
+}
+
+/**
+ * Write a whole CaDecon run at once: its folder (id from `now`), the activity, the run file, then
+ * the index (the project file is never written). Returns the run file and the new index.
  */
 export async function writeProjectRun(
   target: ProjectRunTarget,
   input: ProjectRunInput,
   now: Date,
 ): Promise<{ run: RunFile; index: IndexFile; folder: string }> {
-  const taken = new Set(input.index.runs.map((r) => r.id));
-  const wanted = runIdFor(now, CADECON_APP, taken);
-  const opened: OpenedRunFolder =
-    target.kind === 'folder'
-      ? await projectRunSink(target.dir, wanted, target.label)
-      : projectZipSink(wanted, target.deliver);
-  const run = cadeconRunFile(opened.id, input, now);
-  const { source: s, rows } = input;
-  const meta = {
-    app_version: input.appVersion,
-    created: now.toISOString(),
-    source: {
-      run: s.calaRun,
-      stream: s.ref,
-      id_space: s.idSpace,
-      artifact: 'cala-export',
-      array: s.array,
-    },
-    skipped_reason: rows.skippedReason,
-    kernel: input.kernel,
-    fs: input.fs,
-    convergence: input.convergence,
-    run,
-  };
-  await opened.sink.writeFile(`${s.ref}/${ACTIVITY_FILE}`, (sink) =>
-    writeCadeconActivity(sink, {
-      activity: rows.activity,
-      frames: s.frames,
-      cellIds: s.ids,
-      alpha: rows.alpha,
-      baseline: rows.baseline,
-      pve: rows.pve,
-      samplingRateHz: input.fs,
-      frameTimes: s.frameTimes,
-      meta,
-    }),
-  );
-  await opened.sink.writeText(RUN_FILE, fileText('run', run));
-  const index = withRun(input.index, run, opened.folder, now);
-  if (opened.sink.writeProjectText)
-    await opened.sink.writeProjectText(INDEX_FILE, fileText('index', index));
-  else if (target.kind === 'folder') await writeProject(target.dir, null, index);
-  await opened.sink.finish();
-  return { run, index, folder: opened.folder };
+  return recordProjectRun(await openProjectRun(target, input.index, now), input, now, true);
 }

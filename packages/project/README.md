@@ -16,7 +16,7 @@ same files through this package. What cala shows and does with them is in
 | `identity/m-NNNN.json` | `calab-cell-match` | `<project folder>/identity/`                | pairs of cell ids that are the same cell in two id spaces     |
 | any name               | `calab-config`     | anywhere                                    | one app's partial params, movable between animals             |
 | `calab-cohort.json`    | `calab-cohort`     | a folder above the animals' project folders | the animals of a cohort and their groups (designed, not used) |
-| `calab-behavior.json`  | `calab-behavior`   | a behaviour run's folder                    | one session's behaviour, normalised from its imported files   |
+| `calab-behavior.json`  | `calab-behavior`   | a behaviour run's folder                    | one session's behaviour; its arrays in `calab-behavior.npz`   |
 
 Each file has a JSON Schema in `src/schema/`; the TypeScript types are generated
 from them (`npm run gen:types -w @calab/project`, with a drift test). Every file
@@ -129,12 +129,12 @@ registerApp({
   register is kept as it is.
 - `artifacts`: the files its runs write, with the scope of each.
 
-| App       | Step kinds                             | Artifacts (scope)                         |
-| --------- | -------------------------------------- | ----------------------------------------- |
-| cala      | `separate`, `joint`, `apply`           | `cala-export` (stream)                    |
-| CaDecon   | `session`                              | `cadecon-activity` (stream)               |
-| CaBaNA    | `session`, `across-sessions` (planned) | results per session or sessions (planned) |
-| behaviour | `import` (planned)                     | `calab-behavior` per session (planned)    |
+| App       | Step kinds                            | Artifacts (scope)                      |
+| --------- | ------------------------------------- | -------------------------------------- |
+| cala      | `separate`, `joint`, `apply`          | `cala-export` (stream)                 |
+| CaDecon   | `session`                             | `cadecon-activity` (stream)            |
+| CaBaNA    | `session` (`across-sessions` planned) | `cabana-results` per session (planned) |
+| behaviour | `import` (app id `behavior`)          | `calab-behavior` per session           |
 
 The shared readers take the spec: `readConfigJson(json, name, spec)`,
 `configText(spec, params, sources)`, `projectDefaults(project, spec)`.
@@ -149,30 +149,58 @@ on read and never written.
 
 ## Behaviour: the `calab-behavior` artifact
 
-One session's behaviour in one file (`src/behavior.ts`, schema `src/schema/calab-behavior.schema.json`,
-its own `version`, 1; read and written checked like the other files, plus `behaviorProblems` for what a
-schema cannot say: equal lengths, increasing times, a lost sample lost in both coordinates).
+One session's behaviour in two files (`src/behavior.ts`, schema `src/schema/calab-behavior.schema.json`,
+its own `version`, 2): `calab-behavior.json` holds metadata, clocks, geometry, epochs, markers and
+per-frame labels; `calab-behavior.npz` beside it holds the per-sample arrays (`<f8` for times,
+coordinates and values with `NaN` for lost, `<i4` for frame numbers). The JSON names each array by its
+npz key, lists every array with its dtype and shape in `arrays.entries`, and records the npz's SHA-256
+in `arrays.sha256`; a side file that is missing or does not match is refused. Both files are read and
+written checked, plus `behaviorProblems` for what a schema cannot say: every reference resolves, lengths
+and shapes agree, times increase, a lost sample is lost in both coordinates, geometry is well formed.
+Version 1 is refused (import the session's behaviour files again); there is no migration.
 
+- `individuals`: the animals in view, one name for a single animal. `pose` has an individuals axis and
+  `position` an `individual` index; no analysis uses more than the first.
+- `clocks[]`: `{id, kind, stream}` with `kind` `neural` (the session's neural frames, at most one),
+  `camera`, `daq`, `node`, `wall` or `media`. Every series names a clock id. A behaviour-only artifact
+  has no `neural` clock.
+- `sync[]`: `{from, to, method, offset_s, scale, residual_s, n_points}`: a `to` time is
+  `scale × (t − offset_s)` of a `from` time `t` (the formula of CaBaNA's `preprocess.clock`). `method`
+  is `shared` (one acquisition board), `ttl` (TTL or LED edges fitted), `fit` or `manual`.
 - `camera`: the behaviour camera's frame numbers and times (seconds, its own clock, never shifted).
-- `position`: `units` (`px` or `cm`), `clock`, `frames`, `t_s`, `x`, `y`; `null` is a lost sample.
-- `head_orientation`: the miniscope IMU's quaternion per sample (`clock` `neural`).
-- `epochs[]`, `markers[]`: one set per file, each with its `clock`; out-of-session, overlapping and very
+- `position`: the track analyses use: `clock`, `t_s`, `frames`, `x_px`/`y_px` as measured and
+  `x_cm`/`y_cm` as calibrated (either pair may be absent, not both; stored unsmoothed), `confidence`.
+- `pose`: `keypoints`, `skeleton`, `units`, `clock`, `t_s`, `frames`, `xy` (T × I × K × 2),
+  `confidence` (T × I × K), `model`.
+- `head_orientation`: the miniscope IMU's quaternion per sample.
+- `arena`: the outline in cm and the pixel-to-cm calibration it came from (`scale` with `cm_per_px`, or a
+  3 × 3 `homography`), with a `version` raised by every edit; `zones[]`: polygons or circles in cm,
+  `kind` `zone` or `object`, an optional `exclusive_group`.
+- `epochs[]`, `markers[]`: one set per file or scorer, each with its `clock`, `origin` (`manual`, `auto`,
+  `imported`) and `scorer` for epochs; a bout's `start_s` and a marker's `time_s` are the onset, and an
+  optional `emit_s` is when a live run could first know of it. Out-of-session, overlapping and very
   short epochs are kept.
-- `frame_labels`: per-frame binary, categorical or signal columns; a frame the file lacks is unscored
-  and a blank value is `null`, never 0.
+- `frame_labels`: per-frame binary, categorical or signal columns on a clock; a frame the file lacks is
+  unscored and a blank value is `null`, never 0. Kept in the JSON (categorical values are text).
+- Every series and set carries `provenance`: `{run, method, params_fingerprint, causal, edited}`;
+  `causal` is true when every value used only samples at or before its own time (what a live run would
+  have produced).
 - `sources[]`: the files it was made from, as registered on the session.
 
-Nothing is aligned in the artifact. Each series names its clock; preprocessing (`crates/cabana`,
-`preprocess`) puts them on the neural frame clock with the camera clock's offset and scale.
+Nothing is aligned in the artifact. `clockToNeural(doc, clock)` says how a series reaches the neural
+clock: identity on it, the artifact's sync when there is one, else unsynced. CaBaNA maps an unsynced
+series with its `preprocess.clock` setting, and refuses a sync and a non-identity `preprocess.clock`
+together.
 
 `importBehavior(files, options)` recognises each file by its header (readers in `@calab/io`: Miniscope
 `timeStamps.csv` and `headOrientation.csv`; `frame,x,y` or `time_s,x,y` position, with `-1,-1` for a lost
 frame; `label,start_s,stop_s` epochs; `label,time_s` markers; per-frame labels), joins position frames to
-the camera's time stamps by frame number, and returns the artifact with warnings. It never assumes what
-the files do not say: position units, and which of several Miniscope-format time-stamp files is the
-camera's, are options and a missing answer is an error. `registerBehaviorFiles` records the sources on
-the session (`role` `behavior-timestamps`, `-position`, `-head-orientation`, `-epochs`, `-markers`,
-`-frame-labels`; `format` the reader).
+the camera's time stamps by frame number, declares the `camera` and `neural` clocks its series use (with
+no sync: a file does not say how they relate) and returns the artifact with warnings. It never assumes
+what the files do not say: position units, the clock epochs and markers were scored on, and which of
+several Miniscope-format time-stamp files is the camera's, are options and a missing answer is an
+error. `registerBehaviorFiles` records the sources on the session (`role` `behavior-timestamps`,
+`-position`, `-head-orientation`, `-epochs`, `-markers`, `-frame-labels`; `format` the reader).
 
 ## Cell identity
 

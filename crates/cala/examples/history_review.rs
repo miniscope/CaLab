@@ -1,7 +1,7 @@
 //! Run the history review ([`calab_cala::compress::review`]) on a finished
 //! run: `footprints.bin` (`CALAFP01`) and `factors/w*.fac` (`CALAFAC2`, v1 still reads, from
-//! `discover_eval --factors-out`). The factors must be on plain tiles; a
-//! folder on the offset grids (`qc_eval --tiling offset`) is refused.
+//! `discover_eval --factors-out`). Plain tiles or a blended tiling (the
+//! offset grids of `qc_eval --factors-tiling offset`), one for every window.
 //!
 //! ```text
 //! cargo run --release --example history_review -- <run dir> [--threads N] [--stride S]
@@ -20,7 +20,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use calab_cala::compress::blend::Tiling;
 use calab_cala::compress::review::{candidates, scan, KnownCell, ReviewConfig};
 use calab_cala::compress::WindowFactors;
 use calab_cala::preprocess::Dims;
@@ -70,17 +69,17 @@ fn main() {
         .iter()
         .map(|p| WindowFactors::from_bytes(&fs::read(p).unwrap()).expect("factor file"))
         .collect();
-    // The review reads side-by-side tiles; it would stack both offset grids
-    // without their weights.
+    // One tiling for the whole history (the review refuses a mix).
     if let Some((p, w)) = files
         .iter()
         .zip(&windows)
-        .find(|(_, w)| w.tiling != Tiling::Plain)
+        .find(|(_, w)| w.tiling != windows[0].tiling)
     {
         eprintln!(
-            "{}: tiling {}; the history review reads plain tiles only",
+            "{}: tiling {}, the first window {}; one tiling per history",
             p.display(),
-            w.tiling.name()
+            w.tiling.name(),
+            windows[0].tiling.name()
         );
         std::process::exit(2);
     }

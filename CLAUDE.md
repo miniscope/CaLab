@@ -19,6 +19,7 @@ in those folders). Human docs: `README.md`, `docs/ARCHITECTURE.md`, `docs/CONTRI
 | `apps/_template`    | Scaffold for `npm run new-app` (see `docs/NEW_APP.md`)                                                               |
 | `packages/*`        | Shared TS (`@calab/core`, `compute`, `io`, `project`, `ui`, `community`, `community-ui`, `tutorials`, `vite-config`) |
 | `crates/solver`     | Rust deconvolution solver: WASM (`jsbindings`) and the Python extension (`pybindings`)                               |
+| `crates/pyext`      | The wheel's one extension module `calab._native` (solver and cabana `pybindings` as submodules)                      |
 | `crates/cala`       | Rust cala engine (WASM); eval binaries in `crates/cala/examples`                                                     |
 | `crates/cabana`     | Rust CaBaNA core (WASM): null plans, p-values, params schema                                                         |
 | `crates/numerics`   | Rust rlib shared by cala and cabana: linear algebra, counter-based RNG, quantiles                                    |
@@ -52,12 +53,13 @@ cargo fmt --all --check
 cargo clippy --all-targets --no-default-features --features jsbindings -- -D warnings
 cargo clippy --all-targets --no-default-features --features pybindings -- -D warnings
 cargo test --no-default-features --features jsbindings   # pybindings cannot link under cargo test
-# crates/cabana: as above (jsbindings, pybindings); crates/numerics: fmt, clippy, test.
+# crates/cabana: as above (jsbindings, pybindings); crates/numerics: fmt, clippy, test;
+# crates/pyext (the wheel's module): fmt, `cargo clippy --all-targets -- -D warnings`.
 # crates/cala also: clippy with --features diagnostics, and
 cargo test --no-default-features --features diagnostics --lib discover::diagnostics
 ```
 
-Python (in `python/`, after `maturin develop --features pybindings` in a venv):
+Python (in `python/`, after `maturin develop` in a venv):
 `ruff check src/ tests/`, `mypy src/`, `pytest -m "not integration"`.
 
 Before pushing: format, lint, typecheck, the tests of what you touched, and the Rust/Python

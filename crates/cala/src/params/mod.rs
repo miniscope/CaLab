@@ -1674,6 +1674,16 @@ pub struct Factors {
         extend("x-unit" = "frames", "x-level" = "internal")
     )]
     pub window_frames: u32,
+    /// Look back over the last 10 minutes of the compressed recording, every
+    /// 8 factor windows and once more before the Final settle, for cells
+    /// Discover missed; they join on probation. On sims its candidates are
+    /// real cells, but mostly ones Discover finds later anyway. Costs about
+    /// 0.4 GB and a short wait before the Final settle. Needs factors.
+    #[schemars(
+        title = "History review",
+        extend("x-unit" = "none", "x-level" = "advanced")
+    )]
+    pub history_review: bool,
 }
 
 impl Default for Factors {
@@ -1681,6 +1691,7 @@ impl Default for Factors {
         Factors {
             mode: FactorsMode::Auto,
             window_frames: 600,
+            history_review: false,
         }
     }
 }

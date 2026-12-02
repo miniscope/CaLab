@@ -55,22 +55,67 @@
         }
       }
     },
+    "qc": {
+      "$ref": "#/$defs/PositionQc",
+      "title": "Position checks",
+      "description": "What counts as a problem in the tracked position (lost samples, gaps, jumps, speed outliers, dropped camera frames).",
+      "default": {
+        "max_lost_fraction": 0.05,
+        "max_speed_cm_s": 100.0,
+        "jump_speed_cm_s": 300.0,
+        "dropped_frame_factor": 1.5,
+        "event_merge_s": 0.5
+      }
+    },
     "place": {
       "$ref": "#/$defs/Place",
       "title": "Place cells",
       "description": "The place-cell analysis.",
       "default": {
-        "bin_cm": 2.5,
         "min_occupancy_s": 0.2,
-        "smoothing": "fixed",
         "smooth_sigma_cm": 3.0,
-        "smooth_sigma_candidates_cm": [0.0, 2.0, 4.0, 6.0, 8.0],
-        "cv_folds": 5,
         "stability_split": "interleaved",
         "stability_block_s": 30.0,
         "rule": "information_and_stability",
         "field_threshold": 0.5,
         "min_field_area_cm2": 12.5
+      }
+    },
+    "auroc": {
+      "$ref": "#/$defs/Auroc",
+      "title": "auROC",
+      "description": "The auROC analysis of behaviour states.",
+      "default": {
+        "each_vs_rest": true,
+        "pairs": [],
+        "overlap": "allow",
+        "min_group_s": 1.0,
+        "tail": "two_sided",
+        "speed_strata": false,
+        "speed_stratum_cm_s": 2.0,
+        "speed_confound_ks": 0.1,
+        "time_bin_s": 0.0,
+        "mixed_bins": "drop_mixed",
+        "label_max_gap_s": 0.5
+      }
+    },
+    "peth": {
+      "$ref": "#/$defs/Peth",
+      "title": "Peri-event responses",
+      "description": "The peri-event time histogram (PETH) analysis.",
+      "default": {
+        "pre_s": 5.0,
+        "post_s": 5.0,
+        "baseline_start_s": -2.0,
+        "baseline_end_s": 0.0,
+        "response_start_s": 0.0,
+        "response_end_s": 2.0,
+        "bin_s": 0.1,
+        "direction": "two",
+        "min_events": 5,
+        "overlap": "drop",
+        "latency_hold_s": 0.2,
+        "min_epoch_s": 0.0
       }
     }
   },
@@ -160,12 +205,6 @@
           "const": "benjamini_hochberg",
           "title": "Benjamini-Hochberg (false discovery rate)",
           "description": "Benjamini-Hochberg: controls the expected fraction of false positives among the cells called significant."
-        },
-        {
-          "type": "string",
-          "const": "min_p",
-          "title": "Westfall-Young min-p",
-          "description": "Westfall-Young min-p: controls the chance of any false positive, using the dependence between cells that share the shifts. It keeps every null value in memory (cells × shuffles), and it can call a cell only when the shuffles far outnumber cells / significance level: with fewer, the smallest null p-value of almost every shuffle is the floor `1 / (shuffles + 1)` and no cell passes."
         }
       ],
       "description": "A correction of p-values across the cells of a session."
@@ -456,20 +495,66 @@
       },
       "description": "The grid of position bins."
     },
+    "PositionQc": {
+      "type": "object",
+      "properties": {
+        "max_lost_fraction": {
+          "type": "number",
+          "format": "double",
+          "title": "Most lost",
+          "description": "The share of lost samples above which tracking is flagged.",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.05,
+          "x-unit": "ratio",
+          "x-level": "main"
+        },
+        "max_speed_cm_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Fastest plausible speed",
+          "description": "Speed between two tracked samples above this, and up to the jump speed, is a speed outlier: faster than the animal plausibly runs.",
+          "minimum": 0.0,
+          "default": 100.0,
+          "x-unit": "cm/s",
+          "x-level": "main"
+        },
+        "jump_speed_cm_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Jump speed",
+          "description": "Speed between two tracked samples above this is a jump: the tracker moved to another place, not the animal. At least the fastest plausible speed.",
+          "minimum": 0.0,
+          "default": 300.0,
+          "x-unit": "cm/s",
+          "x-level": "main"
+        },
+        "dropped_frame_factor": {
+          "type": "number",
+          "format": "double",
+          "title": "Dropped-frame interval",
+          "description": "An interval between camera frames longer than this many median intervals means camera frames were dropped.",
+          "minimum": 1.0,
+          "default": 1.5,
+          "x-unit": "ratio",
+          "x-level": "advanced"
+        },
+        "event_merge_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Event merge window",
+          "description": "Jumps or outliers closer together than this are one event (a jump out and the jump back).",
+          "minimum": 0.0,
+          "default": 0.5,
+          "x-unit": "s",
+          "x-level": "advanced"
+        }
+      },
+      "description": "What counts as a problem in a tracked position series. The checks read the raw samples, before bridging and smoothing hide them."
+    },
     "Place": {
       "type": "object",
       "properties": {
-        "bin_cm": {
-          "type": "number",
-          "format": "double",
-          "title": "Bin size",
-          "description": "Side of a square spatial bin.",
-          "minimum": 0.1,
-          "maximum": 100.0,
-          "default": 2.5,
-          "x-unit": "cm",
-          "x-level": "main"
-        },
         "min_occupancy_s": {
           "type": "number",
           "format": "double",
@@ -480,46 +565,15 @@
           "x-unit": "s",
           "x-level": "advanced"
         },
-        "smoothing": {
-          "$ref": "#/$defs/Smoothing2",
-          "title": "Smoothing",
-          "description": "How the smoothing width is chosen.",
-          "default": "fixed",
-          "x-unit": "none",
-          "x-level": "advanced"
-        },
         "smooth_sigma_cm": {
           "type": "number",
           "format": "double",
           "title": "Smoothing width",
-          "description": "Standard deviation of the Gaussian that smooths every rate map when the smoothing is fixed; 0 means no smoothing.",
+          "description": "Standard deviation of the Gaussian that smooths every rate map, in cm (the bins are `preprocess.grid.bin_cm` wide); 0 means no smoothing.",
           "minimum": 0.0,
           "default": 3.0,
           "x-unit": "cm",
           "x-level": "main"
-        },
-        "smooth_sigma_candidates_cm": {
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "title": "Smoothing widths to try",
-          "description": "The widths the cross-validated smoothing chooses from.",
-          "default": [0.0, 2.0, 4.0, 6.0, 8.0],
-          "x-unit": "cm",
-          "x-level": "advanced"
-        },
-        "cv_folds": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 2,
-          "title": "Cross-validation folds",
-          "description": "Contiguous folds of the session for the cross-validated smoothing.",
-          "maximum": 20,
-          "default": 5,
-          "x-unit": "count",
-          "x-level": "advanced"
         },
         "stability_split": {
           "$ref": "#/$defs/StabilitySplit",
@@ -571,23 +625,6 @@
       },
       "description": "The place-cell analysis: spatial information and map stability, each tested against the circular-shift null."
     },
-    "Smoothing2": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "fixed",
-          "title": "Fixed width",
-          "description": "The width set in `smooth_sigma_cm`."
-        },
-        {
-          "type": "string",
-          "const": "cross_validated",
-          "title": "Cross-validated",
-          "description": "The candidate width whose maps, built from all but one fold, best predict the held-out fold's activity (squared error summed over cells and folds). Chosen once per session from the observed alignment and then used for the observed and every null map."
-        }
-      ],
-      "description": "How the smoothing width of the rate maps is chosen."
-    },
     "StabilitySplit": {
       "oneOf": [
         {
@@ -621,6 +658,341 @@
         }
       ],
       "description": "Which tests a place cell must pass, each on its corrected p-value."
+    },
+    "Auroc": {
+      "type": "object",
+      "properties": {
+        "each_vs_rest": {
+          "type": "boolean",
+          "title": "Each state vs the rest",
+          "description": "Compare every state with the rest of the scored time.",
+          "default": true,
+          "x-unit": "none",
+          "x-level": "main"
+        },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "title": "State pairs",
+          "description": "Pairs of states compared with each other, by name: the first state's time against the second's, so higher activity in the first gives an auROC above 0.5.",
+          "default": [],
+          "x-unit": "none",
+          "x-level": "main"
+        },
+        "overlap": {
+          "$ref": "#/$defs/OverlapPolicy",
+          "title": "Overlapping states",
+          "description": "What happens to time in more than one state.",
+          "default": "allow",
+          "x-unit": "none",
+          "x-level": "advanced"
+        },
+        "min_group_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Minimum time per group",
+          "description": "A comparison is made only when each of its two groups holds at least this much time; a shorter group gives no auROC.",
+          "minimum": 0.0,
+          "default": 1.0,
+          "x-unit": "s",
+          "x-level": "advanced"
+        },
+        "tail": {
+          "$ref": "#/$defs/AurocTail",
+          "title": "Direction tested",
+          "description": "Which departures from chance count.",
+          "default": "two_sided",
+          "x-unit": "none",
+          "x-level": "main"
+        },
+        "speed_strata": {
+          "type": "boolean",
+          "title": "Speed-stratified auROC",
+          "description": "Speed-stratified auROC, the control for a speed confound: only samples in the same speed band are compared, so a cell that follows speed does not look state-selective because the states differ in speed. It compares fewer pairs and so costs power. Calcium traces lag speed: to be calibrated under a confound they also need a time bin of 2 to 4 s (longer for a stronger confound). Off, every pair is compared.",
+          "default": false,
+          "x-unit": "none",
+          "x-level": "main"
+        },
+        "speed_stratum_cm_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Speed band width",
+          "description": "Width of the speed bands of the speed-stratified auROC. Narrower bands remove more of the speed effect and compare fewer pairs.",
+          "minimum": 0.0,
+          "default": 2.0,
+          "x-unit": "cm/s",
+          "x-level": "advanced"
+        },
+        "speed_confound_ks": {
+          "type": "number",
+          "format": "double",
+          "title": "Speed confound warning level",
+          "description": "A comparison is flagged as speed-confounded when the Kolmogorov-Smirnov distance between its two groups' speeds exceeds this; the app then suggests speed bands. The distance is reported for every comparison whatever this is set to.",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.1,
+          "x-unit": "ratio",
+          "x-level": "advanced"
+        },
+        "time_bin_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Time bin",
+          "description": "Activity is summed over bins of this length before the auROC, and states are read per bin; 0 keeps the frames.",
+          "minimum": 0.0,
+          "default": 0.0,
+          "x-unit": "s",
+          "x-level": "advanced"
+        },
+        "mixed_bins": {
+          "$ref": "#/$defs/MixedBinsPolicy",
+          "title": "Bins partly in a state",
+          "description": "What a time bin partly in a state becomes.",
+          "default": "drop_mixed",
+          "x-unit": "none",
+          "x-level": "advanced"
+        },
+        "label_max_gap_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Longest label gap",
+          "description": "A per-frame behaviour label holds until the next one, but at most this long; later frames are unscored.",
+          "minimum": 0.0,
+          "default": 0.5,
+          "x-unit": "s",
+          "x-level": "advanced"
+        }
+      },
+      "description": "The auROC analysis: how well each cell's activity separates a behaviour state from the rest, or from another state."
+    },
+    "OverlapPolicy": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "allow",
+          "title": "Keep in each state",
+          "description": "Each state keeps all its time; a pair of states leaves out the time in both."
+        },
+        {
+          "type": "string",
+          "const": "exclude",
+          "title": "Leave out",
+          "description": "Time in more than one state is left out of every comparison."
+        },
+        {
+          "type": "string",
+          "const": "error",
+          "title": "Refuse",
+          "description": "Overlapping states are an error."
+        }
+      ],
+      "description": "What happens to time in more than one state."
+    },
+    "AurocTail": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "two_sided",
+          "title": "Either",
+          "description": "Higher or lower activity in the state."
+        },
+        {
+          "type": "string",
+          "const": "higher",
+          "title": "Higher in the state",
+          "description": "Higher activity in the state (the first of a pair)."
+        },
+        {
+          "type": "string",
+          "const": "lower",
+          "title": "Lower in the state",
+          "description": "Lower activity in the state (the first of a pair)."
+        }
+      ],
+      "description": "Which departures of the auROC from its null count."
+    },
+    "MixedBinsPolicy": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "drop_mixed",
+          "title": "Leave out",
+          "description": "Left out: only bins wholly in or out of every state are compared."
+        },
+        {
+          "type": "string",
+          "const": "majority",
+          "title": "Majority",
+          "description": "In the state when at least half of the bin is."
+        }
+      ],
+      "description": "What a time bin partly in a state becomes."
+    },
+    "Peth": {
+      "type": "object",
+      "properties": {
+        "pre_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Before the event",
+          "description": "Seconds of the curve before each event.",
+          "minimum": 0.0,
+          "default": 5.0,
+          "x-unit": "s",
+          "x-level": "main"
+        },
+        "post_s": {
+          "type": "number",
+          "format": "double",
+          "title": "After the event",
+          "description": "Seconds of the curve after each event.",
+          "minimum": 0.0,
+          "default": 5.0,
+          "x-unit": "s",
+          "x-level": "main"
+        },
+        "baseline_start_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Baseline start",
+          "description": "Start of the baseline window, relative to the event. Each event's response is measured against its own baseline, so slow changes of the activity cancel.",
+          "default": -2.0,
+          "x-unit": "s",
+          "x-level": "main"
+        },
+        "baseline_end_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Baseline end",
+          "description": "End of the baseline window (excluded), relative to the event.",
+          "default": 0.0,
+          "x-unit": "s",
+          "x-level": "main"
+        },
+        "response_start_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Response start",
+          "description": "Start of the response window, relative to the event.",
+          "default": 0.0,
+          "x-unit": "s",
+          "x-level": "main"
+        },
+        "response_end_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Response end",
+          "description": "End of the response window (excluded), relative to the event.",
+          "default": 2.0,
+          "x-unit": "s",
+          "x-level": "main"
+        },
+        "bin_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Curve bin",
+          "description": "Width of a curve bin. It sets the resolution of the curve, its null band and the latency; the response test does not depend on it.",
+          "minimum": 0.0,
+          "default": 0.1,
+          "x-unit": "s",
+          "x-level": "advanced"
+        },
+        "direction": {
+          "$ref": "#/$defs/Direction",
+          "title": "Response direction",
+          "description": "Which responses the test looks for.",
+          "default": "two",
+          "x-unit": "none",
+          "x-level": "main"
+        },
+        "min_events": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "title": "Minimum events",
+          "description": "Fewer events than this leave every result of the event set undefined.",
+          "maximum": 100000,
+          "default": 5,
+          "x-unit": "count",
+          "x-level": "advanced"
+        },
+        "overlap": {
+          "$ref": "#/$defs/Overlap",
+          "title": "Overlapping windows",
+          "description": "What happens to an event whose window overlaps the window of the event before it.",
+          "default": "drop",
+          "x-unit": "none",
+          "x-level": "advanced"
+        },
+        "latency_hold_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Latency hold",
+          "description": "The curve must stay outside the simultaneous null band this long for a latency to count.",
+          "minimum": 0.0,
+          "default": 0.2,
+          "x-unit": "s",
+          "x-level": "advanced"
+        },
+        "min_epoch_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Shortest epoch",
+          "description": "Epochs shorter than this give no onset or offset event. Marker events are not filtered.",
+          "minimum": 0.0,
+          "default": 0.0,
+          "x-unit": "s",
+          "x-level": "advanced"
+        }
+      },
+      "description": "The peri-event time histogram (PETH) analysis: each cell's mean activity around events, and a test of its response."
+    },
+    "Direction": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "two",
+          "title": "Either (two-sided)",
+          "description": "Activity rises or falls after the event."
+        },
+        {
+          "type": "string",
+          "const": "excited",
+          "title": "Excited",
+          "description": "Activity rises after the event."
+        },
+        {
+          "type": "string",
+          "const": "inhibited",
+          "title": "Inhibited",
+          "description": "Activity falls after the event."
+        }
+      ],
+      "description": "Which responses a test looks for."
+    },
+    "Overlap": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "drop",
+          "title": "Drop the later event",
+          "description": "An event whose window starts before the window of the last kept event ends is dropped and counted: every frame belongs to at most one event's window, so a baseline never holds the previous event's response and the events are separate trials."
+        },
+        {
+          "type": "string",
+          "const": "keep",
+          "title": "Keep every event",
+          "description": "Every event is kept; overlapping windows share frames."
+        }
+      ],
+      "description": "What happens to events whose windows overlap."
     }
   },
   "x-params-version": 1

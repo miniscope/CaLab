@@ -23,7 +23,7 @@ import math
 import numpy as np
 import pytest
 
-import calab._solver as _solver
+from calab._ext import _solver
 
 NAN = float("nan")
 INF = float("inf")

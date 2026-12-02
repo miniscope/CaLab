@@ -1,4 +1,5 @@
 // @vitest-environment node
+import type { CompressToReview } from '../workers/review-types.ts';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   FactorExtractor,
@@ -1221,6 +1222,7 @@ describe('a recording compressed on the GPU', () => {
     open?: CompressRunnerDeps['openGpu'],
     toFast?: CompressRunnerDeps['toFast'],
     now?: () => number,
+    review?: CompressRunnerDeps['review'],
   ) {
     const store = memoryStore();
     const toMain: CompressToMain[] = [];
@@ -1234,6 +1236,7 @@ describe('a recording compressed on the GPU', () => {
       toMain: { postMessage: (m) => toMain.push(m) },
       ...(toFast ? { toFast } : {}),
       ...(now ? { now } : {}),
+      ...(review ? { review } : {}),
       yieldNow: () => Promise.resolve(),
       openGpu:
         open ??
@@ -1340,6 +1343,21 @@ describe('a recording compressed on the GPU', () => {
       { index: 1, start: 50, frames: 50 },
     ]);
     expect([...b.store.files.keys()].sort()).toEqual(['f0.bin', 'f1.bin']);
+  });
+
+  it('a GPU run asks the history review to read its offset-grid factor files', async () => {
+    const toReview: CompressToReview[] = [];
+    const review = {
+      port: { postMessage: (m: CompressToReview) => toReview.push(m) },
+      every: 1,
+      force: true,
+    };
+    const { r, store, fakes } = gpuRunner(undefined, undefined, undefined, review);
+    await feedAnswering(r, fakes, gpuFeed(120, 7, false));
+    expect(toReview.map((m) => m.type)).toEqual(['init', 'review', 'review']);
+    const names = toReview.flatMap((m) => (m.type === 'review' ? [m.names] : []));
+    expect(names).toEqual([['f0.bin'], ['f0.bin', 'f1.bin']]);
+    for (const n of names.flat()) expect(store.files.has(n)).toBe(true);
   });
 
   it('a GPU that falls behind gives the factors up and never blocks', async () => {

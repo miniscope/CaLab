@@ -1,0 +1,650 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "calab-behavior.schema.json",
+  "title": "BehaviorFile",
+  "description": "`calab-behavior` (version 2): one session's behaviour. Two files: this JSON (metadata, clocks, geometry, epochs, markers, per-frame labels) and, when any per-sample series is present, the `calab-behavior.npz` beside it that `arrays` describes. A per-sample array is named here by its entry in that npz (an `ArrayRef`); times are seconds on the clock its series names, distances are centimetres or pixels as each field says, and a lost sample is `NaN`. The neural side is optional: an artifact with no `neural` clock is a behaviour-only session. Lengths, shapes, increasing times and references between parts are checked by `behaviorProblems` (TS) and `behavior_problems` (Python).",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "created",
+    "session",
+    "stream",
+    "sources",
+    "individuals",
+    "clocks",
+    "sync",
+    "arrays",
+    "camera",
+    "position",
+    "pose",
+    "head_orientation",
+    "arena",
+    "zones",
+    "epochs",
+    "markers",
+    "frame_labels"
+  ],
+  "properties": {
+    "format": {
+      "const": "calab-behavior"
+    },
+    "version": {
+      "type": "integer",
+      "const": 2,
+      "description": "Artifact version."
+    },
+    "created": {
+      "type": "string",
+      "description": "ISO time."
+    },
+    "session": {
+      "type": "string",
+      "description": "The session id this behaviour belongs to."
+    },
+    "stream": {
+      "type": ["string", "null"],
+      "description": "The behaviour camera's stream ref (`<session id>/<stream id>`) when the tracking was made from a registered camera, or null."
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/BehaviorSource"
+      },
+      "description": "The files this artifact was made from, as they are registered on the session."
+    },
+    "individuals": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string" },
+      "description": "The animals in view, by name; the `individuals` axis of `pose` and the `individual` index of `position` refer to it. One name for a single animal; no analysis uses more than the first."
+    },
+    "clocks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/BehaviorClock"
+      },
+      "description": "Every clock a series' times are on, by id. At most one is of kind `neural`."
+    },
+    "sync": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/BehaviorSync"
+      },
+      "description": "How one clock's times map onto another's; at most one entry per (`from`, `to`). Empty when no clock was synchronised (a series on a clock with no sync to the neural clock is aligned by the consumer's own setting)."
+    },
+    "arrays": {
+      "anyOf": [{ "$ref": "#/$defs/BehaviorArrays" }, { "type": "null" }],
+      "description": "The npz side file and the arrays it holds, or null when no series needs one."
+    },
+    "camera": {
+      "anyOf": [{ "$ref": "#/$defs/BehaviorFrameTimes" }, { "type": "null" }],
+      "description": "The behaviour camera's frame times, or null when none were given."
+    },
+    "position": {
+      "anyOf": [{ "$ref": "#/$defs/BehaviorPosition" }, { "type": "null" }],
+      "description": "The tracked position analyses use, or null."
+    },
+    "pose": {
+      "anyOf": [{ "$ref": "#/$defs/BehaviorPose" }, { "type": "null" }],
+      "description": "Keypoints per frame, or null."
+    },
+    "head_orientation": {
+      "anyOf": [{ "$ref": "#/$defs/BehaviorHeadOrientation" }, { "type": "null" }],
+      "description": "The miniscope IMU's head orientation, or null."
+    },
+    "arena": {
+      "anyOf": [{ "$ref": "#/$defs/BehaviorArena" }, { "type": "null" }],
+      "description": "The arena's outline in centimetres and the pixel-to-centimetre calibration it came from, or null."
+    },
+    "zones": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/BehaviorZone"
+      },
+      "description": "Zones and objects in the arena's centimetres; empty without an `arena`."
+    },
+    "epochs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/BehaviorEpochSet"
+      },
+      "description": "Labelled stretches of time, one set per file or scorer (zones, investigation, freezing, ...)."
+    },
+    "markers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/BehaviorMarkerSet"
+      },
+      "description": "Labelled instants, one set per file (tones, TTLs, ...)."
+    },
+    "frame_labels": {
+      "anyOf": [{ "$ref": "#/$defs/BehaviorFrameLabels" }, { "type": "null" }],
+      "description": "Labels per behaviour-camera frame, or null."
+    }
+  },
+  "$defs": {
+    "ArrayRef": {
+      "type": "string",
+      "description": "The name of an entry of `arrays.entries` (its npz key, without `.npy`)."
+    },
+    "ClockRef": {
+      "type": "string",
+      "description": "The `id` of an entry of `clocks`."
+    },
+    "BehaviorSource": {
+      "type": "object",
+      "required": ["path", "role", "format", "bytes", "sha256"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative to the data root, as in the session's file list."
+        },
+        "role": {
+          "type": "string",
+          "description": "The session-file role (`behavior-position`, ...)."
+        },
+        "format": {
+          "type": "string",
+          "description": "The reader (`position-csv`, ...)."
+        },
+        "bytes": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "sha256": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "BehaviorClock": {
+      "type": "object",
+      "required": ["id", "kind", "stream"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique among `clocks`; what series name in their `clock`."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["neural", "camera", "daq", "node", "wall", "media"],
+          "description": "`neural`: the clock of the session's neural frames (the miniscope's time stamps), what analyses align to. `camera`: a behaviour camera's own frame times. `daq`: an acquisition board's clock. `node`: a lab node's clock. `wall`: wall time. `media`: a video file's presentation times."
+        },
+        "stream": {
+          "type": ["string", "null"],
+          "description": "The stream ref whose frames this clock times, when it is one stream's."
+        }
+      }
+    },
+    "BehaviorSync": {
+      "type": "object",
+      "required": ["from", "to", "method", "offset_s", "scale", "residual_s", "n_points"],
+      "properties": {
+        "from": { "$ref": "#/$defs/ClockRef" },
+        "to": { "$ref": "#/$defs/ClockRef" },
+        "method": {
+          "type": "string",
+          "enum": ["shared", "ttl", "fit", "manual"],
+          "description": "`shared`: both clocks are one acquisition board's (offset a measured grab delay or 0, scale 1). `ttl`: TTL or LED edges seen on both, paired and fitted by least squares. `fit`: fitted from other paired events. `manual`: given by the user."
+        },
+        "offset_s": {
+          "type": "number",
+          "description": "A `to` time is `scale × (t − offset_s)` of a `from` time `t`; seconds on the `from` clock."
+        },
+        "scale": {
+          "type": "number",
+          "description": "`to` seconds per `from` second; above 0."
+        },
+        "residual_s": {
+          "type": ["number", "null"],
+          "description": "Root-mean-square residual of the fit, seconds; null for `shared` and `manual`."
+        },
+        "n_points": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "The paired points the fit used; null for `shared` and `manual`."
+        }
+      }
+    },
+    "BehaviorArrays": {
+      "type": "object",
+      "required": ["file", "sha256", "entries"],
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The npz's file name, in the folder of this JSON (`calab-behavior.npz`)."
+        },
+        "sha256": {
+          "type": "string",
+          "description": "SHA-256 of the npz's bytes, 64 lower-case hex digits; a side file that does not match is refused."
+        },
+        "entries": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/BehaviorArrayEntry" },
+          "description": "Every array of the npz, each referenced at least once."
+        }
+      }
+    },
+    "BehaviorArrayEntry": {
+      "type": "object",
+      "required": ["name", "dtype", "shape"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The npz key (the `.npy` entry without its extension)."
+        },
+        "dtype": {
+          "type": "string",
+          "enum": ["<f8", "<i4"],
+          "description": "`<f8` for times, coordinates and values (`NaN` is lost), `<i4` for frame numbers."
+        },
+        "shape": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 },
+          "description": "C order."
+        }
+      }
+    },
+    "BehaviorProvenance": {
+      "type": "object",
+      "required": ["run", "method", "params_fingerprint", "causal", "edited"],
+      "properties": {
+        "run": {
+          "type": ["string", "null"],
+          "description": "The id of the run that made the series, when it is not the run holding this artifact (a series carried forward from an earlier run); null for this run."
+        },
+        "method": {
+          "type": "string",
+          "description": "How the series was made: the reader for an import (`position-csv`, `numpy-array`, ...), else the tracker or scorer."
+        },
+        "params_fingerprint": {
+          "type": ["string", "null"],
+          "description": "The fingerprint of the settings that made it, or null when it took none."
+        },
+        "causal": {
+          "type": "boolean",
+          "description": "True when every value used only samples at or before its own time: what a live run would have produced. An import is not causal unless its source says so."
+        },
+        "edited": {
+          "type": "boolean",
+          "description": "True when a person changed values by hand after the method made them."
+        }
+      }
+    },
+    "BehaviorFrameTimes": {
+      "type": "object",
+      "required": ["clock", "frames", "t_s", "provenance"],
+      "properties": {
+        "clock": { "$ref": "#/$defs/ClockRef" },
+        "frames": {
+          "$ref": "#/$defs/ArrayRef",
+          "description": "`<i4` (n,): the frame number of each row, as the DAQ counted them."
+        },
+        "t_s": {
+          "$ref": "#/$defs/ArrayRef",
+          "description": "`<f8` (n,): seconds, strictly increasing; may start below zero."
+        },
+        "provenance": { "$ref": "#/$defs/BehaviorProvenance" }
+      }
+    },
+    "BehaviorPosition": {
+      "type": "object",
+      "required": [
+        "individual",
+        "point",
+        "clock",
+        "frames",
+        "t_s",
+        "x_px",
+        "y_px",
+        "x_cm",
+        "y_cm",
+        "confidence",
+        "provenance"
+      ],
+      "properties": {
+        "individual": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Index into `individuals`."
+        },
+        "point": {
+          "type": "string",
+          "description": "What was tracked: `centroid`, or a keypoint name of `pose`."
+        },
+        "clock": { "$ref": "#/$defs/ClockRef" },
+        "frames": {
+          "anyOf": [{ "$ref": "#/$defs/ArrayRef" }, { "type": "null" }],
+          "description": "`<i4` (n,): the camera frame of each row, when the source had frame numbers."
+        },
+        "t_s": {
+          "$ref": "#/$defs/ArrayRef",
+          "description": "`<f8` (n,): the time of each row, strictly increasing."
+        },
+        "x_px": {
+          "anyOf": [{ "$ref": "#/$defs/ArrayRef" }, { "type": "null" }],
+          "description": "`<f8` (n,): image pixels as measured; `NaN` is lost (in `y_px` too). Null when the source was in centimetres."
+        },
+        "y_px": {
+          "anyOf": [{ "$ref": "#/$defs/ArrayRef" }, { "type": "null" }],
+          "description": "Null exactly when `x_px` is."
+        },
+        "x_cm": {
+          "anyOf": [{ "$ref": "#/$defs/ArrayRef" }, { "type": "null" }],
+          "description": "`<f8` (n,): centimetres in the arena's frame, unsmoothed; `NaN` is lost. Null when no calibration was known; at least one of the px and cm pairs is given."
+        },
+        "y_cm": {
+          "anyOf": [{ "$ref": "#/$defs/ArrayRef" }, { "type": "null" }],
+          "description": "Null exactly when `x_cm` is."
+        },
+        "confidence": {
+          "anyOf": [{ "$ref": "#/$defs/ArrayRef" }, { "type": "null" }],
+          "description": "`<f8` (n,): the tracker's confidence in [0, 1], or null."
+        },
+        "provenance": { "$ref": "#/$defs/BehaviorProvenance" }
+      }
+    },
+    "BehaviorPoseModel": {
+      "type": "object",
+      "required": ["name", "sha256", "source"],
+      "properties": {
+        "name": { "type": "string" },
+        "sha256": { "type": ["string", "null"], "description": "Of the model's weights file." },
+        "source": {
+          "type": ["string", "null"],
+          "description": "Where it came from (a path or URL)."
+        }
+      }
+    },
+    "BehaviorPose": {
+      "type": "object",
+      "required": [
+        "keypoints",
+        "skeleton",
+        "units",
+        "clock",
+        "frames",
+        "t_s",
+        "xy",
+        "confidence",
+        "model",
+        "provenance"
+      ],
+      "properties": {
+        "keypoints": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Keypoint names, unique; the K axis."
+        },
+        "skeleton": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": { "type": "integer", "minimum": 0 },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "Edges between keypoints, as index pairs into `keypoints`."
+        },
+        "units": {
+          "type": "string",
+          "enum": ["px", "cm"],
+          "description": "The units of `xy`."
+        },
+        "clock": { "$ref": "#/$defs/ClockRef" },
+        "frames": {
+          "anyOf": [{ "$ref": "#/$defs/ArrayRef" }, { "type": "null" }],
+          "description": "`<i4` (T,): the camera frame of each row, when known."
+        },
+        "t_s": {
+          "$ref": "#/$defs/ArrayRef",
+          "description": "`<f8` (T,): strictly increasing."
+        },
+        "xy": {
+          "$ref": "#/$defs/ArrayRef",
+          "description": "`<f8` (T, I, K, 2): x and y per frame, individual and keypoint; `NaN` is not found (in both)."
+        },
+        "confidence": {
+          "$ref": "#/$defs/ArrayRef",
+          "description": "`<f8` (T, I, K): the model's likelihood, in [0, 1]."
+        },
+        "model": {
+          "anyOf": [{ "$ref": "#/$defs/BehaviorPoseModel" }, { "type": "null" }],
+          "description": "The network that made it, when known."
+        },
+        "provenance": { "$ref": "#/$defs/BehaviorProvenance" }
+      }
+    },
+    "BehaviorHeadOrientation": {
+      "type": "object",
+      "required": ["clock", "t_s", "qw", "qx", "qy", "qz", "provenance"],
+      "properties": {
+        "clock": { "$ref": "#/$defs/ClockRef" },
+        "t_s": {
+          "$ref": "#/$defs/ArrayRef",
+          "description": "`<f8` (n,): strictly increasing."
+        },
+        "qw": { "$ref": "#/$defs/ArrayRef", "description": "`<f8` (n,), as `qx`, `qy`, `qz`." },
+        "qx": { "$ref": "#/$defs/ArrayRef" },
+        "qy": { "$ref": "#/$defs/ArrayRef" },
+        "qz": { "$ref": "#/$defs/ArrayRef" },
+        "provenance": { "$ref": "#/$defs/BehaviorProvenance" }
+      }
+    },
+    "BehaviorCalibration": {
+      "type": "object",
+      "required": ["method", "image_width_px", "image_height_px", "cm_per_px", "homography"],
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": ["scale", "homography"],
+          "description": "`scale`: centimetres are `cm_per_px` × pixels from the image's top-left corner, y downwards. `homography`: the 3×3 `homography` maps homogeneous pixels to centimetres (corrects a tilted camera)."
+        },
+        "image_width_px": { "type": "integer", "minimum": 1 },
+        "image_height_px": { "type": "integer", "minimum": 1 },
+        "cm_per_px": {
+          "type": ["number", "null"],
+          "description": "Above 0; given exactly for `scale`."
+        },
+        "homography": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": { "type": "number" }
+              }
+            },
+            { "type": "null" }
+          ],
+          "description": "Row-major 3×3; given exactly for `homography`."
+        }
+      }
+    },
+    "BehaviorArena": {
+      "type": "object",
+      "required": ["calibration", "outline_cm", "version"],
+      "properties": {
+        "calibration": { "$ref": "#/$defs/BehaviorCalibration" },
+        "outline_cm": {
+          "type": "array",
+          "minItems": 3,
+          "items": { "$ref": "#/$defs/PointCm" },
+          "description": "The arena's boundary as a closed polygon (the last point joins the first), centimetres."
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Raised by every edit of the arena or its zones, so a live subscriber can tell which geometry a zone id refers to."
+        }
+      }
+    },
+    "PointCm": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "type": "number" },
+      "description": "[x, y] in centimetres."
+    },
+    "BehaviorZone": {
+      "type": "object",
+      "required": ["id", "name", "kind", "shape", "points_cm", "radius_cm", "exclusive_group"],
+      "properties": {
+        "id": { "type": "string", "description": "Unique among `zones`." },
+        "name": { "type": "string" },
+        "kind": {
+          "type": "string",
+          "enum": ["zone", "object"],
+          "description": "A region the animal enters, or an object it investigates."
+        },
+        "shape": {
+          "type": "string",
+          "enum": ["polygon", "circle"],
+          "description": "`polygon`: `points_cm` are its corners (three or more). `circle`: `points_cm` is its centre alone and `radius_cm` its radius."
+        },
+        "points_cm": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/PointCm" }
+        },
+        "radius_cm": {
+          "type": ["number", "null"],
+          "description": "Above 0 for a circle; null for a polygon."
+        },
+        "exclusive_group": {
+          "type": ["string", "null"],
+          "description": "Zones of one group do not overlap: the animal is in at most one at a time."
+        }
+      }
+    },
+    "BehaviorEpoch": {
+      "type": "object",
+      "required": ["label", "start_s", "stop_s"],
+      "properties": {
+        "label": { "type": "string" },
+        "start_s": {
+          "type": "number",
+          "description": "The onset: when the bout began."
+        },
+        "stop_s": {
+          "type": "number",
+          "description": "At or after `start_s`."
+        },
+        "emit_s": {
+          "type": ["number", "null"],
+          "description": "When a live run could first know of the bout, at or after `start_s`; absent or null when not known (a scored or imported bout)."
+        }
+      }
+    },
+    "BehaviorEpochSet": {
+      "type": "object",
+      "required": [
+        "name",
+        "clock",
+        "exclusive",
+        "source",
+        "origin",
+        "scorer",
+        "provenance",
+        "bouts"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The set's name (the file's name without its extension unless the importer was told another)."
+        },
+        "clock": { "$ref": "#/$defs/ClockRef" },
+        "exclusive": {
+          "type": ["boolean", "null"],
+          "description": "True when at most one label holds at a time (zones), false when labels may overlap, null when not said."
+        },
+        "source": {
+          "type": ["string", "null"],
+          "description": "The file's path, when the set came from one."
+        },
+        "origin": {
+          "type": "string",
+          "enum": ["manual", "auto", "imported"],
+          "description": "Scored by a person in CaLab, detected by an algorithm, or read from another tool's file."
+        },
+        "scorer": {
+          "type": ["string", "null"],
+          "description": "Who scored a manual set, when said."
+        },
+        "provenance": { "$ref": "#/$defs/BehaviorProvenance" },
+        "bouts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/BehaviorEpoch" },
+          "description": "In the file's order. Overlapping, very short and out-of-session epochs are kept."
+        }
+      }
+    },
+    "BehaviorMarker": {
+      "type": "object",
+      "required": ["label", "time_s"],
+      "properties": {
+        "label": { "type": "string" },
+        "time_s": { "type": "number", "description": "The onset." },
+        "emit_s": {
+          "type": ["number", "null"],
+          "description": "When a live run could first know of it, at or after `time_s`; absent or null when not known."
+        }
+      }
+    },
+    "BehaviorMarkerSet": {
+      "type": "object",
+      "required": ["name", "clock", "source", "provenance", "events"],
+      "properties": {
+        "name": { "type": "string" },
+        "clock": { "$ref": "#/$defs/ClockRef" },
+        "source": {
+          "type": ["string", "null"]
+        },
+        "provenance": { "$ref": "#/$defs/BehaviorProvenance" },
+        "events": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/BehaviorMarker" },
+          "description": "In the file's order."
+        }
+      }
+    },
+    "BehaviorFrameLabelColumn": {
+      "type": "object",
+      "required": ["name", "kind", "values"],
+      "properties": {
+        "name": { "type": "string" },
+        "kind": {
+          "type": "string",
+          "enum": ["binary", "categorical", "signal"],
+          "description": "How the values read: 0 or 1, text, or a number."
+        },
+        "values": {
+          "type": "array",
+          "items": { "type": ["number", "string", "null"] },
+          "description": "One per row of `frames`; `null` is missing, never 0 or an empty label."
+        }
+      }
+    },
+    "BehaviorFrameLabels": {
+      "type": "object",
+      "required": ["clock", "frames", "columns", "provenance"],
+      "properties": {
+        "clock": { "$ref": "#/$defs/ClockRef" },
+        "frames": {
+          "type": "array",
+          "items": { "type": "integer" },
+          "description": "The camera frames the file scored, strictly increasing. A frame not listed is unscored. Kept in this JSON, like the values, because categorical values are text."
+        },
+        "columns": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/BehaviorFrameLabelColumn" }
+        },
+        "provenance": { "$ref": "#/$defs/BehaviorProvenance" }
+      }
+    }
+  }
+}

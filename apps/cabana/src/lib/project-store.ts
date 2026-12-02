@@ -1,0 +1,251 @@
+/**
+ * The open animal project, the session on screen and what was read for it: the resolved inputs of
+ * every session, the session's activity and behaviour, and the behaviour prepared on its neural
+ * frames. Nothing here writes to the project (`behavior-import.ts` does).
+ */
+import { batch, createEffect, createMemo, createRoot, createSignal, on } from 'solid-js';
+import { errMsg } from '@calab/core';
+import {
+  openProject,
+  type Behavior,
+  type OpenedProject,
+  type PickedFile,
+  type ProjectFolder,
+  type ReadDirLike,
+} from '@calab/project';
+import { notifyIfWaiting } from './tutorial-actions.ts';
+import { ACTION_OPEN_SESSION } from '../tutorials/place-cells.ts';
+import { cabanaClient } from './cabana-client.ts';
+import { params, useProjectDefaults } from './settings-store.ts';
+import { resolveSessions, type LooseActivity, type ResolvedSession } from './resolve-inputs.ts';
+import { describeLoose, readActivity, readBehavior, type SessionActivity } from './session-data.ts';
+import { prepareBehavior, type PreparedBehavior } from './prepare-behavior.ts';
+
+const [opened, setOpened] = createSignal<OpenedProject | null>(null);
+const [openError, setOpenError] = createSignal<string | null>(null);
+const [busy, setBusy] = createSignal<string | null>(null);
+const [selected, setSelected] = createSignal<string | null>(null);
+const [streamChoice, setStreamChoice] = createSignal<ReadonlyMap<string, string>>(new Map());
+const [loose, setLoose] = createSignal<
+  ReadonlyMap<string, LooseActivity & { file: File; fs: number | null }>
+>(new Map());
+/** Behaviour imported in this page and not yet saved into the project (session id → artifact). */
+const [unsaved, setUnsaved] = createSignal<ReadonlyMap<string, Behavior>>(new Map());
+
+export { opened, openError, busy, selected, unsaved };
+
+/** The resolved inputs of every session of the open project. */
+export const sessions = createMemo<ResolvedSession[]>(() => {
+  const p = opened();
+  if (!p) return [];
+  return resolveSessions(p.project, p.index, {
+    streamChoice: streamChoice(),
+    loose: loose(),
+  });
+});
+
+/** The selected session's resolved inputs, or null. */
+export const session = createMemo<ResolvedSession | null>(
+  () => sessions().find((s) => s.session === selected()) ?? null,
+);
+
+/** What was read for the selected session. */
+export type SessionLoad =
+  | { state: 'idle' }
+  | { state: 'loading' }
+  | {
+      state: 'ready';
+      activity: SessionActivity | null;
+      activityError: string | null;
+      behavior: Behavior | null;
+      behaviorError: string | null;
+    };
+
+const [load, setLoad] = createSignal<SessionLoad>({ state: 'idle' });
+const [prepared, setPrepared] = createSignal<PreparedBehavior | null>(null);
+const [preparing, setPreparing] = createSignal(false);
+export { load, prepared, preparing };
+
+type PickerWindow = { showDirectoryPicker?: (o: { mode: 'read' }) => Promise<ReadDirLike> };
+
+/** Whether this browser opens folders through the File System Access API. */
+export function supportsFolderHandle(): boolean {
+  return typeof (window as PickerWindow).showDirectoryPicker === 'function';
+}
+
+async function openFolder(folder: ProjectFolder): Promise<void> {
+  setOpenError(null);
+  setBusy('Reading the project...');
+  try {
+    const p = await openProject(folder, new Date());
+    batch(() => {
+      setOpened(p);
+      setSelected(null);
+      setStreamChoice(new Map());
+      setLoose(new Map());
+      setUnsaved(new Map());
+      useProjectDefaults(p.project);
+    });
+  } catch (e) {
+    setOpened(null);
+    setOpenError(errMsg(e));
+  } finally {
+    setBusy(null);
+  }
+}
+
+/** Open an animal folder through the directory picker. Resolves when cancelled. */
+export async function pickProjectFolder(): Promise<void> {
+  const show = (window as PickerWindow).showDirectoryPicker;
+  if (!show) return;
+  let handle: ReadDirLike;
+  try {
+    handle = await show.call(window, { mode: 'read' });
+  } catch (e) {
+    if ((e as { name?: string }).name === 'AbortError') return;
+    setOpenError(`Could not open the folder: ${errMsg(e)}`);
+    return;
+  }
+  await openFolder({ rootName: handle.name, handle, entries: [] });
+}
+
+/** Open an animal folder from the files of a `webkitdirectory` input (read-only). */
+export async function openProjectFiles(files: readonly File[]): Promise<void> {
+  const entries: PickedFile[] = files.map((file) => ({
+    file,
+    relPath: file.webkitRelativePath || file.name,
+  }));
+  const rootName = entries[0]?.relPath.split('/')[0] ?? '';
+  await openFolder({ rootName, handle: null, entries });
+}
+
+/** Close the project. */
+export function closeProject(): void {
+  batch(() => {
+    setOpened(null);
+    setSelected(null);
+    setOpenError(null);
+    useProjectDefaults(null);
+  });
+}
+
+/** Replace the open project's files after a write (the index and the project file). */
+export function updateOpened(next: OpenedProject): void {
+  setOpened(next);
+}
+
+/** Choose the Miniscope stream of a session that has several. */
+export function chooseStream(sessionId: string, ref: string): void {
+  setStreamChoice((m) => new Map(m).set(sessionId, ref));
+}
+
+/** Attach a file as a session's activity (a CaDecon file, a cala export, or a `.npy` at `fs` Hz). */
+export async function attachActivity(
+  sessionId: string,
+  file: File,
+  fs: number | null,
+): Promise<void> {
+  const info = await describeLoose(file);
+  setLoose((m) => new Map(m).set(sessionId, { ...info, file, fs }));
+}
+
+/** Keep behaviour imported in this page, so the views use it before it is saved. */
+export function keepImported(sessionId: string, behavior: Behavior): void {
+  setUnsaved((m) => new Map(m).set(sessionId, behavior));
+}
+
+/** Select a session (null: back to the table). */
+export function selectSession(id: string | null): void {
+  setSelected(id);
+  if (id !== null) notifyIfWaiting(ACTION_OPEN_SESSION);
+}
+
+let loadToken = 0;
+
+createRoot(() => {
+  // Read the selected session's activity and behaviour when it is selected or its inputs change.
+  createEffect(
+    on(
+      () => {
+        const s = session();
+        // Re-read only when what is read changes, not on every unrelated project update.
+        return s
+          ? JSON.stringify([
+              s.session,
+              s.activity.result?.path ?? null,
+              s.activity.loose?.sha256 ?? null,
+              s.behavior.result?.path ?? null,
+              unsaved().has(s.session),
+            ])
+          : null;
+      },
+      () => {
+        const s = session();
+        const p = opened();
+        const token = ++loadToken;
+        setPrepared(null);
+        if (!s || !p) {
+          setLoad({ state: 'idle' });
+          return;
+        }
+        setLoad({ state: 'loading' });
+        void (async () => {
+          let activity: SessionActivity | null = null;
+          let activityError: string | null = null;
+          let behavior: Behavior | null = null;
+          let behaviorError: string | null = null;
+          try {
+            const l = loose().get(s.session);
+            activity = await readActivity(p.folder, s, l ? { file: l.file, fs: l.fs } : undefined);
+          } catch (e) {
+            activityError = errMsg(e);
+          }
+          const kept = unsaved().get(s.session);
+          if (kept) behavior = kept;
+          else if (s.behavior.status === 'ok') {
+            try {
+              behavior = await readBehavior(p.folder, s);
+            } catch (e) {
+              behaviorError = errMsg(e);
+            }
+          }
+          if (token === loadToken)
+            setLoad({ state: 'ready', activity, activityError, behavior, behaviorError });
+        })();
+      },
+    ),
+  );
+  // Preprocess and check the behaviour on the neural frames when it or the settings change.
+  createEffect(() => {
+    const l = load();
+    const prm = params();
+    if (l.state !== 'ready' || !l.behavior || !l.activity) {
+      setPrepared(null);
+      return;
+    }
+    const token = ++prepToken;
+    setPreparing(true);
+    void prepareBehavior(cabanaClient(), l.behavior, l.activity.frameTimes, prm)
+      .then((r) => {
+        if (token === prepToken) setPrepared(r);
+      })
+      .catch((e: unknown) => {
+        if (token === prepToken)
+          setPrepared({
+            series: null,
+            positionClock: null,
+            pre: null,
+            preError: errMsg(e),
+            qc: null,
+            qcError: errMsg(e),
+            epochs: [],
+            markers: [],
+          });
+      })
+      .finally(() => {
+        if (token === prepToken) setPreparing(false);
+      });
+  });
+});
+
+let prepToken = 0;

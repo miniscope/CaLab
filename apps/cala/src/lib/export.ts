@@ -177,6 +177,7 @@ import {
   CALA_EXPORT_FORMAT,
   CALA_EXPORT_FORMAT_VERSION,
   memorySink,
+  qcPassRows,
   writeNpy,
   writeNpyHeader,
   ZipStreamWriter,
@@ -741,12 +742,7 @@ async function addTraces(
 
 /** The cells a CaDecon export keeps: those that pass QC, or all when QC has not judged any. */
 export function cadeconCells(input: ExportInput, passOnly: boolean): number[] {
-  const n = input.result.ids.length;
-  const all = Array.from({ length: n }, (_, i) => i);
-  if (!passOnly) return all;
-  const { pass } = qcColumns(input.result.ids, input.qc);
-  const kept = all.filter((i) => pass[i] === 1);
-  return pass.some((p) => p >= 0) ? kept : all;
+  return qcPassRows(qcColumns(input.result.ids, input.qc).pass, passOnly).rows;
 }
 
 /**

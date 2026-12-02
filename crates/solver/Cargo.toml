@@ -26,8 +26,8 @@ console_error_panic_hook = { version = "0.1", optional = true }
 # has no matching wheel and pip falls back to this sdist — which forces a Rust
 # toolchain download on the user's machine. Keep in sync with
 # `requires-python` in python/pyproject.toml.
-pyo3 = { version = "0.23", features = ["extension-module", "abi3-py311"], optional = true }
-numpy = { version = "0.23", optional = true }
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py311"], optional = true }
+numpy = { version = "0.30", optional = true }
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }

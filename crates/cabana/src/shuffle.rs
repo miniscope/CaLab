@@ -15,7 +15,6 @@
 use std::fmt;
 use std::ops::Range;
 
-use crate::stats::correction::min_p;
 use crate::stats::{p_value, NullCounts, Tail};
 
 /// Statistics of one cell under a shift of its activity.
@@ -91,7 +90,11 @@ pub struct RunOptions {
     /// Surrogates between two progress reports (at least 1). It changes
     /// nothing in the results.
     pub batch: u32,
-    /// Keep every null value (needed by min-p).
+    /// Keep every surrogate's value of every statistic of every cell, for
+    /// analyses that read the whole null distribution (the PETH's simulation
+    /// band, threshold and latency). Off by default: it costs
+    /// `cells x statistics x surrogates` `f64`s of memory, where the counts
+    /// alone cost a constant per cell and statistic.
     pub keep_null: bool,
 }
 
@@ -108,7 +111,7 @@ pub struct ShuffleRun {
     pub observed: Vec<f64>,
     /// Null counts against the observed values, `[cell][stat]`.
     pub counts: Vec<NullCounts>,
-    /// Null values, `[cell][stat][surrogate]`, when kept.
+    /// Null values, `[cell][stat][surrogate]`, when `keep_null` was set.
     pub null: Option<Vec<f64>>,
 }
 
@@ -186,6 +189,14 @@ impl ShuffleRun {
             .collect()
     }
 
+    /// The kept null values of `stat` for the run's `i`-th cell, one per
+    /// surrogate in plan order; `None` unless the run set `keep_null`.
+    pub fn null_of(&self, i: usize, stat: usize) -> Option<&[f64]> {
+        let n = self.n_sur();
+        let at = (i * self.n_stats + stat) * n;
+        self.null.as_ref().map(|v| &v[at..at + n])
+    }
+
     /// The observed values of statistic `stat`, one per cell.
     pub fn observed_of(&self, stat: usize) -> Vec<f64> {
         self.observed
@@ -194,13 +205,6 @@ impl ShuffleRun {
             .step_by(self.n_stats)
             .copied()
             .collect()
-    }
-
-    /// The kept null values of `stat` for the run's `i`-th cell.
-    pub fn null_of(&self, i: usize, stat: usize) -> Option<&[f64]> {
-        let n = self.n_sur();
-        let at = (i * self.n_stats + stat) * n;
-        self.null.as_ref().map(|v| &v[at..at + n])
     }
 
     /// This run followed by `next`, the run of the same cells over the plan
@@ -272,45 +276,6 @@ impl ShuffleRun {
         }
         Ok(acc)
     }
-
-    /// Westfall-Young min-p adjusted p-values of statistic `stat` across the
-    /// run's cells (the family), from the kept null; `None` without it.
-    ///
-    /// Each null value's p-value ranks it among the `n_valid + 1` finite
-    /// values of its test, the observed one included, with the same tail rule
-    /// as the observed p-value. A cell whose observed value is not finite is
-    /// not a test: its p-value and its null p-values are `NaN`.
-    pub fn min_p_adjusted(&self, stat: usize, tail: Tail) -> Option<Vec<f64>> {
-        self.null.as_ref()?;
-        let n_cells = self.cells.len();
-        let n_sur = self.n_sur();
-        let observed_p = self.p_values(stat, tail);
-        let mut null_p = vec![f64::NAN; n_sur * n_cells];
-        for i in 0..n_cells {
-            let obs = self.observed[i * self.n_stats + stat];
-            if !obs.is_finite() {
-                continue;
-            }
-            let null = self.null_of(i, stat)?;
-            let mut sorted: Vec<f64> = null.iter().copied().filter(|v| v.is_finite()).collect();
-            sorted.push(obs);
-            sorted.sort_by(f64::total_cmp);
-            let denom = sorted.len() as f64;
-            for (s, &v) in null.iter().enumerate() {
-                if !v.is_finite() {
-                    continue;
-                }
-                let le = sorted.partition_point(|&u| u <= v) as f64;
-                let ge = denom - sorted.partition_point(|&u| u < v) as f64;
-                null_p[s * n_cells + i] = match tail {
-                    Tail::Upper => ge / denom,
-                    Tail::Lower => le / denom,
-                    Tail::Two => (2.0 * ge.min(le) / denom).min(1.0),
-                };
-            }
-        }
-        min_p(&observed_p, &null_p).ok()
-    }
 }
 
 #[cfg(test)]
@@ -341,14 +306,24 @@ mod tests {
         }
     }
 
-    fn go(p: &Probe, cells: Range<usize>, shifts: &[u32], first: u32, keep: bool) -> ShuffleRun {
+    fn go(p: &Probe, cells: Range<usize>, shifts: &[u32], first: u32) -> ShuffleRun {
+        go_with(p, cells, shifts, first, false)
+    }
+
+    fn go_with(
+        p: &Probe,
+        cells: Range<usize>,
+        shifts: &[u32],
+        first: u32,
+        keep_null: bool,
+    ) -> ShuffleRun {
         run(
             p,
             cells,
             PlanSlice { shifts, first },
             RunOptions {
                 batch: 3,
-                keep_null: keep,
+                keep_null,
             },
             &mut |_| Control::Continue,
         )
@@ -361,7 +336,7 @@ mod tests {
             x: vec![vec![5.0, 1.0, 9.0, 5.0, f64::NAN]],
         };
         // Shifts 1..=4 put x[4], x[3], x[2], x[1] at frame 0: NaN, 5, 9, 1.
-        let r = go(&p, 0..1, &[1, 2, 3, 4], 0, true);
+        let r = go_with(&p, 0..1, &[1, 2, 3, 4], 0, true);
         assert_eq!(r.observed, vec![5.0, -5.0]);
         assert_eq!(
             r.counts[0],
@@ -373,6 +348,7 @@ mod tests {
         );
         assert_eq!(r.p_values(0, Tail::Upper), vec![0.75]);
         assert_eq!(r.null_of(0, 0).unwrap()[2], 9.0);
+        assert!(go(&p, 0..1, &[1, 2, 3, 4], 0).null_of(0, 0).is_none());
     }
 
     #[test]
@@ -405,33 +381,6 @@ mod tests {
         assert_eq!(seen, vec![0, 3]);
     }
 
-    #[test]
-    fn min_p_ranks_each_null_value_among_its_tests_values() {
-        // One cell, observed 5, nulls 1, 9, 5: the n + 1 values are 1, 5, 5, 9.
-        // Null p (upper): 1 -> 4/4, 9 -> 1/4, 5 -> 3/4. With one cell the
-        // adjusted p is (1 + #{null p <= p_obs}) / 4 with p_obs = 3/4: 3/4.
-        let p = Probe {
-            x: vec![vec![5.0, 5.0, 9.0, 1.0]],
-        };
-        let r = go(&p, 0..1, &[1, 2, 3], 0, true);
-        assert_eq!(r.p_values(0, Tail::Upper), vec![0.75]);
-        assert_eq!(r.min_p_adjusted(0, Tail::Upper), Some(vec![0.75]));
-        // Two cells: the second, observed 0 with nulls 1, 2, 3, has
-        // p = 4/4 and null p 3/4, 2/4, 1/4; the row minima are
-        // min(1, 3/4), min(1/4, 2/4), min(3/4, 1/4) = 3/4, 1/4, 1/4.
-        let p = Probe {
-            x: vec![vec![5.0, 5.0, 9.0, 1.0], vec![0.0, 3.0, 2.0, 1.0]],
-        };
-        let r = go(&p, 0..2, &[1, 2, 3], 0, true);
-        // Cell 0: p = 3/4, rows with min <= 3/4: all 3 -> 4/4.
-        assert_eq!(r.min_p_adjusted(0, Tail::Upper), Some(vec![1.0, 1.0]));
-        // Lower tail of cell 0: p = 3/4 (values <= 5: 1, 5, 5).
-        assert_eq!(r.p_values(0, Tail::Lower)[0], 0.75);
-        assert!(go(&p, 0..2, &[1], 0, false)
-            .min_p_adjusted(0, Tail::Upper)
-            .is_none());
-    }
-
     proptest! {
         #[test]
         fn slices_merge_to_the_whole(
@@ -442,12 +391,12 @@ mod tests {
             let p = Probe { x: data.iter().map(|r| r.iter().map(|&v| f64::from(v)).collect()).collect() };
             let n = p.x.len();
             let shifts: Vec<u32> = (1..=8).collect();
-            let whole = go(&p, 0..n, &shifts, 0, true);
-            let a = go(&p, 0..n, &shifts[..cut_plan.min(8)], 0, true);
-            let b = go(&p, 0..n, &shifts[cut_plan.min(8)..], cut_plan.min(8) as u32, true);
+            let whole = go(&p, 0..n, &shifts, 0);
+            let a = go(&p, 0..n, &shifts[..cut_plan.min(8)], 0);
+            let b = go(&p, 0..n, &shifts[cut_plan.min(8)..], cut_plan.min(8) as u32);
             prop_assert_eq!(&a.append_surrogates(b).unwrap(), &whole);
             let cut = ((cut_cells_frac * n as f64) as usize).min(n);
-            let parts = vec![go(&p, 0..cut, &shifts, 0, true), go(&p, cut..n, &shifts, 0, true)];
+            let parts = vec![go(&p, 0..cut, &shifts, 0), go(&p, cut..n, &shifts, 0)];
             prop_assert_eq!(&ShuffleRun::concat_cells(parts).unwrap(), &whole);
         }
     }

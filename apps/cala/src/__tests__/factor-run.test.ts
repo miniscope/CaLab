@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  FACTOR_TILING,
-  FACTORS_REVIEW_OFF,
-  factorRunPlan,
-  factorsFromPage,
-} from '../lib/factor-run.ts';
+import { FACTOR_TILING, factorRunPlan, factorsFromPage } from '../lib/factor-run.ts';
 
 describe('factorRunPlan', () => {
   const base = { live: false, factors: false, compress: false, discover: true };
@@ -152,24 +147,30 @@ describe('factorsFromPage: the stream default and its switches', () => {
     expect(plan('factors=gpu', false)).toEqual(gpu);
     expect(plan('factors=gpu', false)).toEqual(plan('', false));
   });
-  it('?compress&review turns the default off and keeps the review', () => {
-    expect(page('compress&review')).toMatchObject({ factorsDefault: false, review: true });
-    expect(plan('compress&review', true)).toEqual(plain);
+  it('?review keeps the factor default and reviews its offset-grid factors', () => {
+    expect(page('review')).toMatchObject({ factorsDefault: true, review: true });
+    expect(plan('review', true)).toEqual(settle);
+    expect(plan('review', false)).toEqual(gpu);
+    expect(page('compress&review')).toMatchObject({ factorsDefault: true, review: true });
+    // `?review=0` forces it off for every run; no switch leaves it to each run's setting.
+    expect(page('review=0')).toMatchObject({ review: false, reviewOff: true });
+    expect(page('')).toMatchObject({ review: false, reviewOff: false });
+    expect(plan('compress&review', false)).toEqual(gpu);
   });
-  it('an explicit ?factors wins over ?review, with a warning', () => {
-    expect(page('factors&compress&review')).toMatchObject({
-      review: false,
-      warn: FACTORS_REVIEW_OFF,
-    });
-    expect(page('compress&review').warn).toBeNull();
+  it('?review goes with an explicit ?factors route', () => {
+    expect(page('factors&review').review).toBe(true);
+    expect(page('factors=file&review').review).toBe(true);
+    expect(plan('factors=file&review', false)).toEqual(cpuFile);
+  });
+  it('?review needs a compress worker: off with ?factors=0 alone, plain tiles with ?compress', () => {
+    expect(page('factors=0&review')).toMatchObject({ compressWorker: false, review: false });
+    expect(page('factors=0&compress&review')).toMatchObject({ review: true });
+    expect(plan('factors=0&compress&review', false)).toEqual(plain);
+    expect(plan('factors=0&compress&review', true)).toEqual(plain);
   });
   it('?compress alone changes no default: a stream is a factor run, a recording a GPU factor run', () => {
     expect(plan('compress', true)).toEqual(settle);
     expect(plan('compress', false)).toEqual(gpu);
-  });
-  it('?compress&review keeps a recording on plain tiles for the review', () => {
-    expect(page('compress&review')).toMatchObject({ factorsFile: false, factorsGpu: false });
-    expect(plan('compress&review', false)).toEqual(plain);
   });
   it('?factors=gpu is ?factors=file compressed on the GPU, for a recording only', () => {
     expect(page('factors=gpu')).toMatchObject({

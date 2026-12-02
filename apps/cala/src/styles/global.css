@@ -1299,8 +1299,9 @@
   max-width: 100%;
 }
 
-/* Recording tab (components/InfoPanel.tsx): the warning pairs above the facts. */
-.cala-info__warnings {
+/* Recording tab (components/InfoPanel.tsx) and the setup Data card: the warning pairs by the facts. */
+.cala-info__warnings,
+.cala-setup__warnings {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);

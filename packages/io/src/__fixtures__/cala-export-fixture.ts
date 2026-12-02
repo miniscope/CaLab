@@ -22,6 +22,12 @@ export interface CalaExportFixture {
   /** `meta_json.format_version` (default 10). */
   formatVersion?: number;
   recording?: string;
+  /** `qc_pass` per cell (1 pass, 0 fail, -1 not measured); default: every cell passes. */
+  qcPass?: number[];
+  /** Per-frame times, seconds (read from the recording's time stamps); absent: frame / fps. */
+  frameTimes?: Float64Array;
+  /** Footprint centres, `(row, column)` per cell, px (default: the middle of the 8 x 8 field). */
+  centroidsYx?: Float32Array;
 }
 
 /** Cell-major traces of `cells` x `frames`: cell `c` at frame `f` is `c + f / 1000`. */
@@ -55,13 +61,13 @@ export async function buildCalaExport(fx: CalaExportFixture): Promise<Uint8Array
     format_version: fx.formatVersion ?? 10,
     recording: fx.recording ?? 'fixture',
     frames: t,
-    frame_times: { source: fx.fps > 0 ? 'rate' : 'none' },
+    frame_times: { source: fx.frameTimes ? 'timestamps' : fx.fps > 0 ? 'rate' : 'none' },
     um_per_pixel_source: 'assumed:miniscope-v4',
     run: fx.run ?? null,
   };
   const metaBytes = new TextEncoder().encode(JSON.stringify(meta));
   const times = new Float64Array(t);
-  for (let f = 0; f < t; f++) times[f] = fx.fps > 0 ? f / fx.fps : NaN;
+  for (let f = 0; f < t; f++) times[f] = fx.frameTimes?.[f] ?? (fx.fps > 0 ? f / fx.fps : NaN);
   const sink = memorySink();
   const zip = new ZipStreamWriter(sink);
   const add = (name: string, bytes: Uint8Array) => zip.addFile(`${name}.npy`, bytes);
@@ -71,14 +77,14 @@ export async function buildCalaExport(fx: CalaExportFixture): Promise<Uint8Array
   await add('sampling_rate_hz', npy(Float32Array.of(fx.fps), [1]));
   await add('frame_times_s', npy(times, [t]));
   await add('um_per_pixel', npy(Float32Array.of(2.5), [1]));
-  await add('centroids_yx', npy(new Float32Array(2 * n).fill(4), [n, 2]));
+  await add('centroids_yx', npy(fx.centroidsYx ?? new Float32Array(2 * n).fill(4), [n, 2]));
   await add('radii_px', npy(new Float32Array(n).fill(2), [n]));
   await add('footprint_starts', npy(new Uint32Array(n + 1), [n + 1]));
   await add('footprint_pixels', npy(new Uint32Array(0), [0]));
   await add('footprint_values', npy(new Float32Array(0), [0]));
   await add('first_seen_frame', npy(new Int32Array(n), [n]));
   await add('qc_peak_snr', npy(new Float32Array(n).fill(10), [n]));
-  await add('qc_pass', npy(new Int8Array(n).fill(1), [n]));
+  await add('qc_pass', npy(fx.qcPass ? Int8Array.from(fx.qcPass) : new Int8Array(n).fill(1), [n]));
   await add('qc_flags', npy(new Uint32Array(n), [n]));
   await add('traces', fortranNpy(fx.traces, n, t));
   if (fx.signed) await add('traces_signed', fortranNpy(fx.signed, n, t));

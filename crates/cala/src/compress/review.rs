@@ -38,6 +38,12 @@
 //! Removing the model is a projection of `S` (`A = P⊥ S`), and every
 //! statistic needs only `A`, the small Gram matrix `G = Cᵀ C` and, for the
 //! event score, one time course `C (Aᵀ h)`.
+//!
+//! On a blended tiling (offset or overlap grids) the tiles under the patch
+//! overlap and a frame is their weighted sum (`super::blend`), so each
+//! tile's spatial factors enter `S` multiplied by its blending weights:
+//! `X = Σ_k C_k (diag(b_k) S_k)ᵀ`, still `C Sᵀ` with the tiles' columns side
+//! by side.
 
 // Index loops over factor columns read more clearly here.
 #![allow(clippy::needless_range_loop)]
@@ -51,8 +57,10 @@ use crate::trace::Footprint;
 
 /// Polynomial order of the background removed from every frame.
 const BG_ORDER: usize = 2;
-/// Power iterations for a half's leading pattern.
-const POWER_ITERATIONS: usize = 60;
+/// Most Lanczos steps for a half's leading pattern (the disk has about 150 pixels).
+const LANCZOS_STEPS: usize = 40;
+/// A Ritz pair is taken once its residual is below this share of its value.
+const LANCZOS_TOL: f64 = 1e-9;
 /// Values before a candidate's footprint in the wire format.
 const WIRE_HEADER: usize = 6;
 
@@ -261,20 +269,156 @@ pub fn scan(
 
 /// The grid rows [`scan`] visits, top to bottom. Empty when the history
 /// cannot be reviewed: fewer than `min_windows` windows, a frame smaller
-/// than a patch, windows with different tiles, or a window whose tiling is
-/// not plain (the review reads tiles side by side; on blended tilings it
-/// would stack overlapping tiles without their weights).
+/// than a patch, windows with different tiles or tilings, or blended tiles
+/// that do not fit their tiling's layout (their weights would be wrong).
 pub fn scan_rows(windows: &[WindowFactors], dims: Dims, cfg: &ReviewConfig) -> Vec<usize> {
     let size = 2 * cfg.patch_half + 1;
     if windows.len() < cfg.min_windows.max(4)
         || dims.height < size
         || dims.width < size
-        || windows.iter().any(|w| w.tiling != Tiling::Plain)
         || !same_layout(windows)
+        || !fits_layout(&windows[0])
     {
         return Vec::new();
     }
     (0..dims.height).step_by(cfg.stride.max(1)).collect()
+}
+
+/// Part `part` of `parts` of the grid rows (contiguous, in order; the last
+/// parts may be empty): the rows one of several workers scans.
+pub fn band(rows: &[usize], part: usize, parts: usize) -> &[usize] {
+    let per = rows.len().div_ceil(parts.max(1)).max(1);
+    let lo = (part * per).min(rows.len());
+    &rows[lo..(lo + per).min(rows.len())]
+}
+
+/// Every grid row of a frame of `dims` (what [`scan_rows`] returns once the
+/// history can be reviewed).
+pub fn grid_rows(dims: Dims, cfg: &ReviewConfig) -> Vec<usize> {
+    (0..dims.height).step_by(cfg.stride.max(1)).collect()
+}
+
+/// The frame rows `lo..hi` the patches of the spots on grid rows `rows`
+/// cover (`None`: no rows, or a frame smaller than a patch).
+pub fn rows_covered(rows: &[usize], dims: Dims, cfg: &ReviewConfig) -> Option<(usize, usize)> {
+    let size = 2 * cfg.patch_half + 1;
+    if rows.is_empty() || dims.height < size {
+        return None;
+    }
+    let y0 = |y: usize| y.saturating_sub(cfg.patch_half).min(dims.height - size);
+    let lo = rows.iter().map(|&y| y0(y)).min()?;
+    let hi = rows.iter().map(|&y| y0(y) + size).max()?;
+    Some((lo, hi))
+}
+
+/// Keep only what the review reads of `w`: the per-pixel means, discarded
+/// variances and valid shares go. With `rows` (`lo..hi`, a band's), every
+/// tile keeps only its pixels on those rows (one outside them keeps nothing,
+/// rank 0), so a band's worker holds only its rows. A blended window's tiles
+/// are multiplied by their blending weights first (`weights`: the layout's,
+/// per tile) and the window is then marked plain: its tiles are summed as
+/// they are, as the review sums plain tiles, with the same products as the
+/// weighted scan.
+pub fn keep_for_review(
+    w: &mut WindowFactors,
+    rows: Option<(usize, usize)>,
+    weights: Option<&[Vec<f32>]>,
+) {
+    for (i, t) in w.tiles.iter_mut().enumerate() {
+        t.mean = Vec::new();
+        t.discarded = Vec::new();
+        t.valid = Vec::new();
+        let Some((lo, hi)) = rows else { continue };
+        let (a, b) = (t.y0.max(lo), (t.y0 + t.h).min(hi));
+        if a >= b {
+            t.rank = 0;
+            t.spatial = Vec::new();
+            t.temporal = Vec::new();
+            continue;
+        }
+        let r = t.rank;
+        let mut spatial = Vec::with_capacity((b - a) * t.w * r);
+        for y in a..b {
+            let row = (y - t.y0) * t.w;
+            for x in 0..t.w {
+                let px = row + x;
+                let src = &t.spatial[px * r..(px + 1) * r];
+                match weights.and_then(|ws| ws.get(i)) {
+                    Some(wt) => spatial.extend(src.iter().map(|&v| wt[px] * v)),
+                    None => spatial.extend_from_slice(src),
+                }
+            }
+        }
+        t.spatial = spatial;
+        t.y0 = a;
+        t.h = b - a;
+    }
+    if rows.is_some() && weights.is_some() {
+        w.tiling = Tiling::Plain;
+    }
+}
+
+/// Values before a spot's pattern in the stats wire format.
+const STATS_HEADER: usize = 11;
+
+/// Spot statistics as one `f32` array, for a message between workers: per
+/// spot `[y, x, cos, gain, events, width, shift, neighbour_corr, y0, x0, n]`,
+/// then its pattern's `n` values (`n` 0 without one).
+pub fn stats_to_wire(stats: &[SpotStats]) -> Vec<f32> {
+    let mut out = Vec::new();
+    for s in stats {
+        let n = s.pattern.as_ref().map_or(0, Vec::len);
+        out.extend([
+            s.y as f32,
+            s.x as f32,
+            s.cos,
+            s.gain,
+            s.events,
+            s.width,
+            s.shift,
+            s.neighbour_corr,
+            s.y0 as f32,
+            s.x0 as f32,
+            n as f32,
+        ]);
+        if let Some(p) = &s.pattern {
+            out.extend_from_slice(p);
+        }
+    }
+    out
+}
+
+/// The spot statistics in [`stats_to_wire`] data; `None` when it is cut
+/// short or a position is not a whole, non-negative number.
+pub fn stats_from_wire(wire: &[f32]) -> Option<Vec<SpotStats>> {
+    let whole = |v: f32| (v >= 0.0 && v.fract() == 0.0 && v < 16_777_216.0).then_some(v as usize);
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < wire.len() {
+        let h = wire.get(at..at + STATS_HEADER)?;
+        let n = whole(h[10])?;
+        at += STATS_HEADER;
+        let pattern = if n > 0 {
+            Some(wire.get(at..at + n)?.to_vec())
+        } else {
+            None
+        };
+        at += n;
+        out.push(SpotStats {
+            y: whole(h[0])?,
+            x: whole(h[1])?,
+            cos: h[2],
+            gain: h[3],
+            events: h[4],
+            width: h[5],
+            shift: h[6],
+            neighbour_corr: h[7],
+            y0: whole(h[8])?,
+            x0: whole(h[9])?,
+            pattern,
+        });
+    }
+    Some(out)
 }
 
 /// The part of [`scan`] on the grid rows `rows` (some of [`scan_rows`]).
@@ -444,13 +588,31 @@ pub fn candidates(
     out
 }
 
-/// Every window has the same tiles in the same order.
+/// Every window has the same tiling and the same tiles in the same order.
 fn same_layout(windows: &[WindowFactors]) -> bool {
     let rect = |t: &TileFactors| (t.x0, t.y0, t.w, t.h);
     let first: Vec<_> = windows[0].tiles.iter().map(rect).collect();
-    windows
-        .iter()
-        .all(|w| w.tiles.len() == first.len() && w.tiles.iter().map(rect).eq(first.iter().copied()))
+    let (tiling, tile) = (windows[0].tiling, windows[0].tile);
+    windows.iter().all(|w| {
+        w.tiling == tiling
+            && (tiling == Tiling::Plain || w.tile == tile)
+            && w.tiles.len() == first.len()
+            && w.tiles.iter().map(rect).eq(first.iter().copied())
+    })
+}
+
+/// A blended window's tiles are its layout's (plain: always).
+fn fits_layout(win: &WindowFactors) -> bool {
+    if win.tiling == Tiling::Plain {
+        return true;
+    }
+    let layout = win.layout();
+    layout.grid().len() == win.tiles.len()
+        && layout
+            .grid()
+            .iter()
+            .zip(&win.tiles)
+            .all(|(g, t)| *g == (t.x0, t.y0, t.w, t.h))
 }
 
 fn centroid(c: &KnownCell, width: usize) -> (f32, f32) {
@@ -562,10 +724,162 @@ struct GroupCache {
     grams: Vec<Gram>,
 }
 
+/// The leading eigenvector of a symmetric positive semi-definite operator
+/// (`apply(x, out)`: `out = H x`) by Lanczos with full reorthogonalisation,
+/// started from `start`. `None` when `H start` is zero (nothing to find).
+fn lanczos_leading(start: &[f64], mut apply: impl FnMut(&[f64], &mut [f64])) -> Option<Vec<f64>> {
+    let d = start.len();
+    let norm0 = start.iter().map(|x| x * x).sum::<f64>().sqrt();
+    if norm0 <= 0.0 {
+        return None;
+    }
+    let mut basis: Vec<Vec<f64>> = vec![start.iter().map(|x| x / norm0).collect()];
+    let (mut alpha, mut beta) = (Vec::new(), Vec::new());
+    let mut w = vec![0.0f64; d];
+    for step in 0..LANCZOS_STEPS.min(d) {
+        apply(&basis[step], &mut w);
+        if step == 0 && w.iter().all(|&x| x == 0.0) {
+            return None;
+        }
+        let a = dot4(&basis[step], &w);
+        alpha.push(a);
+        // Full reorthogonalisation, twice (classical Gram-Schmidt keeps the basis orthogonal).
+        for _ in 0..2 {
+            for q in &basis {
+                let c = dot4(q, &w);
+                for (o, &qv) in w.iter_mut().zip(q) {
+                    *o -= c * qv;
+                }
+            }
+        }
+        let b = w.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let (theta, y) = tridiagonal_top(&alpha, &beta);
+        let done = b <= 1e-14 * theta.abs().max(1e-300)
+            || b * y[step].abs() <= LANCZOS_TOL * theta.abs()
+            || step + 1 == LANCZOS_STEPS.min(d);
+        if done {
+            let mut out = vec![0.0f64; d];
+            for (q, &c) in basis.iter().zip(&y) {
+                for (o, &qv) in out.iter_mut().zip(q) {
+                    *o += c * qv;
+                }
+            }
+            return Some(out);
+        }
+        beta.push(b);
+        basis.push(w.iter().map(|x| x / b).collect());
+    }
+    None
+}
+
+/// The largest eigenvalue of the symmetric tridiagonal matrix with diagonal
+/// `a` and off-diagonal `b` (`b.len() == a.len() - 1`) and its unit
+/// eigenvector: the value by bisection on Sturm counts, the vector by
+/// inverse iteration just above it (where `σ I − T` is positive definite, so
+/// the tridiagonal solve needs no pivoting).
+fn tridiagonal_top(a: &[f64], b: &[f64]) -> (f64, Vec<f64>) {
+    let k = a.len();
+    if k == 1 {
+        return (a[0], vec![1.0]);
+    }
+    let off = |i: usize| -> f64 {
+        let l = if i > 0 { b[i - 1].abs() } else { 0.0 };
+        let r = if i + 1 < k { b[i].abs() } else { 0.0 };
+        l + r
+    };
+    let mut lo = (0..k).map(|i| a[i] - off(i)).fold(f64::INFINITY, f64::min);
+    let mut hi = (0..k)
+        .map(|i| a[i] + off(i))
+        .fold(f64::NEG_INFINITY, f64::max);
+    // Eigenvalues below x (Sturm sequence of T − x I).
+    let below = |x: f64| -> usize {
+        let mut n = 0;
+        let mut q = a[0] - x;
+        if q < 0.0 {
+            n += 1;
+        }
+        for i in 1..k {
+            let qq = if q == 0.0 {
+                f64::EPSILON * (b[i - 1].abs() + 1e-300)
+            } else {
+                q
+            };
+            q = a[i] - x - b[i - 1] * b[i - 1] / qq;
+            if q < 0.0 {
+                n += 1;
+            }
+        }
+        n
+    };
+    for _ in 0..100 {
+        let mid = 0.5 * (lo + hi);
+        if mid <= lo || mid >= hi {
+            break;
+        }
+        if below(mid) == k {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let theta = hi;
+    let scale = a
+        .iter()
+        .chain(b)
+        .map(|v| v.abs())
+        .fold(0.0f64, f64::max)
+        .max(1e-300);
+    let sigma = theta + 1e-10 * scale;
+    // Solve (σ I − T) x = y, three times from a flat start.
+    let mut x = vec![1.0f64; k];
+    for _ in 0..3 {
+        let mut c = vec![0.0f64; k];
+        let mut z = vec![0.0f64; k];
+        let mut piv = sigma - a[0];
+        c[0] = if k > 1 { -b[0] / piv } else { 0.0 };
+        z[0] = x[0] / piv;
+        for i in 1..k {
+            piv = sigma - a[i] + b[i - 1] * c[i - 1];
+            if i + 1 < k {
+                c[i] = -b[i] / piv;
+            }
+            z[i] = (x[i] + b[i - 1] * z[i - 1]) / piv;
+        }
+        for i in (0..k - 1).rev() {
+            z[i] -= c[i] * z[i + 1];
+        }
+        let n = z.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if !(n > 0.0 && n.is_finite()) {
+            break;
+        }
+        x = z.into_iter().map(|v| v / n).collect();
+    }
+    (theta, x)
+}
+
+/// `a · b` with four running sums, so the loop vectorises (a plain `f64`
+/// sum keeps its order and does not).
+fn dot4(a: &[f64], b: &[f64]) -> f64 {
+    let n = a.len().min(b.len());
+    let (a, b) = (&a[..n], &b[..n]);
+    let mut acc = [0.0f64; 4];
+    let ((ca, ra), (cb, rb)) = (a.as_chunks::<4>(), b.as_chunks::<4>());
+    for (x, y) in ca.iter().zip(cb) {
+        for l in 0..4 {
+            acc[l] += x[l] * y[l];
+        }
+    }
+    let mut tail = 0.0f64;
+    for (x, y) in ra.iter().zip(rb) {
+        tail += x * y;
+    }
+    (acc[0] + acc[1]) + (acc[2] + acc[3]) + tail
+}
+
 /// One window's factors at a spot, with the model removed.
 struct SpotWindow {
-    /// `A` on the disk: `D x rank`.
-    a: Vec<f32>,
+    /// `A` on the disk: `D x rank` (values rounded to `f32`, held as `f64`).
+    a: Vec<f64>,
     /// `S` on the disk: `D x rank`.
     s: Vec<f32>,
     /// `Mᵀ S` and `M⁺ S`: `m x rank`.
@@ -585,6 +899,9 @@ struct Context<'a> {
     disk: Vec<usize>,
     /// The background columns, `n_bg x size²`.
     bg: Vec<Vec<f32>>,
+    /// Blended tilings: each tile's blending weights (`w * h`, row-major);
+    /// `None` on plain tiles (weight 1).
+    weights: Option<Vec<Vec<f32>>>,
 }
 
 impl<'a> Context<'a> {
@@ -623,6 +940,10 @@ impl<'a> Context<'a> {
                 b
             })
             .collect();
+        let weights = windows
+            .first()
+            .filter(|w| w.tiling != Tiling::Plain)
+            .map(|w| w.layout().weights().to_vec());
         Context {
             windows,
             cells,
@@ -632,6 +953,7 @@ impl<'a> Context<'a> {
             size,
             disk,
             bg,
+            weights,
         }
     }
 
@@ -791,13 +1113,25 @@ impl<'a> Context<'a> {
             for (k, &ti) in tiles.iter().enumerate() {
                 let t = &win.tiles[ti];
                 let off = gram.offsets[k];
+                let wt = self.weights.as_ref().map(|w| &w[ti]);
                 let (ya, yb) = (y0.max(t.y0), (y0 + size).min(t.y0 + t.h));
                 let (xa, xb) = (x0.max(t.x0), (x0 + size).min(t.x0 + t.w));
                 for yy in ya..yb {
                     for xx in xa..xb {
-                        let src = ((yy - t.y0) * t.w + (xx - t.x0)) * t.rank;
+                        let px = (yy - t.y0) * t.w + (xx - t.x0);
+                        let src = px * t.rank;
                         let dst = ((yy - y0) * size + (xx - x0)) * r + off;
-                        s_patch[dst..dst + t.rank].copy_from_slice(&t.spatial[src..src + t.rank]);
+                        let from = &t.spatial[src..src + t.rank];
+                        let to = &mut s_patch[dst..dst + t.rank];
+                        match wt {
+                            None => to.copy_from_slice(from),
+                            Some(w) => {
+                                let b = w[px];
+                                for (o, &v) in to.iter_mut().zip(from) {
+                                    *o = b * v;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -825,19 +1159,24 @@ impl<'a> Context<'a> {
                     w[k * r + j] = rhs[k];
                 }
             }
-            // A = S − M W on the disk.
+            // A = S − M W on the disk (each element's terms in the order of the model's columns).
             let mut s = vec![0.0f32; d * r];
-            let mut a = vec![0.0f32; d * r];
+            let mut a = vec![0.0f64; d * r];
+            let mut acc = vec![0.0f64; r];
             for (di, &k) in self.disk.iter().enumerate() {
                 let srow = &s_patch[k * r..(k + 1) * r];
                 s[di * r..(di + 1) * r].copy_from_slice(srow);
-                let arow = &mut a[di * r..(di + 1) * r];
-                for (j, o) in arow.iter_mut().enumerate() {
-                    let mut v = f64::from(srow[j]);
-                    for c in 0..m {
-                        v -= f64::from(m_disk[di * m + c]) * w[c * r + j];
+                for (o, &v) in acc.iter_mut().zip(srow) {
+                    *o = f64::from(v);
+                }
+                for c in 0..m {
+                    let mc = f64::from(m_disk[di * m + c]);
+                    for (o, &wv) in acc.iter_mut().zip(&w[c * r..(c + 1) * r]) {
+                        *o -= mc * wv;
                     }
-                    *o = v as f32;
+                }
+                for (o, &v) in a[di * r..(di + 1) * r].iter_mut().zip(&acc) {
+                    *o = f64::from(v as f32);
                 }
             }
             wins.push(SpotWindow { a, s, z, w });
@@ -853,20 +1192,14 @@ impl<'a> Context<'a> {
                 let mut t = vec![0.0f64; r];
                 for (di, &vd) in v.iter().enumerate() {
                     for (o, &a) in t.iter_mut().zip(&sw.a[di * r..(di + 1) * r]) {
-                        *o += vd * f64::from(a);
+                        *o += vd * a;
                     }
                 }
-                let mut t2 = vec![0.0f64; r];
-                for i in 0..r {
-                    let row = &gram.g[i * r..(i + 1) * r];
-                    t2[i] = row.iter().zip(&t).map(|(a, b)| a * b).sum();
-                }
+                let t2: Vec<f64> = (0..r)
+                    .map(|i| dot4(&gram.g[i * r..(i + 1) * r], &t))
+                    .collect();
                 for (di, o) in out.iter_mut().enumerate() {
-                    let mut sacc = 0.0f64;
-                    for (&a, &b) in sw.a[di * r..(di + 1) * r].iter().zip(&t2) {
-                        sacc += f64::from(a) * b;
-                    }
-                    *o += sacc;
+                    *o += dot4(&sw.a[di * r..(di + 1) * r], &t2);
                 }
             }
         };
@@ -880,22 +1213,8 @@ impl<'a> Context<'a> {
                     (-r2 / 18.0).exp()
                 })
                 .collect();
-            let mut next = vec![0.0f64; d];
-            for _ in 0..POWER_ITERATIONS {
-                apply(half_id, &v, &mut next);
-                let norm = next.iter().map(|x| x * x).sum::<f64>().sqrt();
-                if norm <= 0.0 {
-                    break;
-                }
-                let mut change = 0.0f64;
-                for (a, b) in v.iter_mut().zip(&next) {
-                    let n = b / norm;
-                    change += (n - *a) * (n - *a);
-                    *a = n;
-                }
-                if change < 1e-12 {
-                    break;
-                }
+            if let Some(top) = lanczos_leading(&v, |x, out| apply(half_id, x, out)) {
+                v = top;
             }
             let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-30);
             let sign = if v.iter().sum::<f64>() >= 0.0 {
@@ -919,23 +1238,26 @@ impl<'a> Context<'a> {
             let r = gram.rank;
             let other = if k % 2 == 0 { &hb } else { &ha };
             let mut v = vec![0.0f64; r];
+            // tr(A G Aᵀ) = Σ G ∘ (Aᵀ A), with Aᵀ A summed row by row (upper triangle).
+            let mut ata = vec![0.0f64; r * r];
             for (di, &h) in other.iter().enumerate() {
                 let arow = &sw.a[di * r..(di + 1) * r];
                 for (o, &a) in v.iter_mut().zip(arow) {
-                    *o += h * f64::from(a);
+                    *o += h * a;
                 }
-                // tr(A G Aᵀ), row by row.
                 for i in 0..r {
-                    let ai = f64::from(arow[i]);
+                    let ai = arow[i];
                     if ai != 0.0 {
-                        let grow = &gram.g[i * r..(i + 1) * r];
-                        let mut s = 0.0f64;
-                        for (&g, &a) in grow.iter().zip(arow) {
-                            s += g * f64::from(a);
+                        for (o, &a) in ata[i * r + i..(i + 1) * r].iter_mut().zip(&arow[i..]) {
+                            *o += ai * a;
                         }
-                        energy += ai * s;
                     }
                 }
+            }
+            for i in 0..r {
+                let row = i * r;
+                energy += gram.g[row + i] * ata[row + i];
+                energy += 2.0 * dot4(&gram.g[row + i + 1..row + r], &ata[row + i + 1..row + r]);
             }
             let out = if k % 2 == 0 { &mut ca } else { &mut cb };
             self.time_course(win, &tiles, gram, &v, out);
@@ -1196,9 +1518,18 @@ mod tests {
     /// Unit noise plus the given cells, compressed in windows of 200 frames
     /// (64 px tiles: the 96 px frame has four, so patches cross tile edges).
     fn history(cells: &[(Soma, Vec<f32>)], windows: usize) -> Vec<WindowFactors> {
+        history_on(cells, windows, Tiling::Plain)
+    }
+
+    fn history_on(
+        cells: &[(Soma, Vec<f32>)],
+        windows: usize,
+        tiling: Tiling,
+    ) -> Vec<WindowFactors> {
         let dims = Dims::new(N, N).unwrap();
         let cfg = CompressConfig {
             window: WINDOW,
+            tiling,
             ..CompressConfig::default()
         };
         let mut wc = WindowCompressor::new(dims, cfg);
@@ -1220,6 +1551,10 @@ mod tests {
     }
 
     fn movie(windows: usize) -> (Vec<WindowFactors>, [Soma; 2]) {
+        movie_on(windows, Tiling::Plain)
+    }
+
+    fn movie_on(windows: usize, tiling: Tiling) -> (Vec<WindowFactors>, [Soma; 2]) {
         let mut rng = Lcg(3);
         let t = windows * WINDOW;
         // One bright cell the library has, one dimmer cell on a tile edge
@@ -1229,7 +1564,7 @@ mod tests {
             (known.clone(), trace(&mut rng, t, 8.0)),
             (hidden.clone(), trace(&mut rng, t, 4.0)),
         ];
-        (history(&cells, windows), [known, hidden])
+        (history_on(&cells, windows, tiling), [known, hidden])
     }
 
     fn known(cells: &[Soma]) -> Vec<KnownCell<'_>> {
@@ -1336,7 +1671,134 @@ mod tests {
     }
 
     #[test]
-    fn a_history_with_a_window_not_on_plain_tiles_is_not_reviewed() {
+    fn tridiagonal_top_matches_a_known_spectrum() {
+        // Eigenvalues of tridiag(-1, 2, -1) of size n: 2 − 2 cos(kπ/(n+1)).
+        let n = 7;
+        let (theta, v) = tridiagonal_top(&vec![2.0; n], &vec![-1.0; n - 1]);
+        let want = 2.0 - 2.0 * (n as f64 * std::f64::consts::PI / (n + 1) as f64).cos();
+        assert!((theta - want).abs() < 1e-12, "{theta} vs {want}");
+        // T v = θ v.
+        for i in 0..n {
+            let mut tv = 2.0 * v[i];
+            if i > 0 {
+                tv -= v[i - 1];
+            }
+            if i + 1 < n {
+                tv -= v[i + 1];
+            }
+            assert!((tv - theta * v[i]).abs() < 1e-9, "row {i}");
+        }
+        assert_eq!(tridiagonal_top(&[3.5], &[]), (3.5, vec![1.0]));
+    }
+
+    #[test]
+    fn lanczos_finds_the_leading_eigenvector() {
+        // H = B Bᵀ (60 x 60, rank 12), compared with many power iterations.
+        let (d, k) = (60, 12);
+        let mut rng = Lcg(11);
+        let b: Vec<f64> = (0..d * k).map(|_| f64::from(rng.normal())).collect();
+        let apply = |x: &[f64], out: &mut [f64]| {
+            let t: Vec<f64> = (0..k)
+                .map(|j| (0..d).map(|i| b[i * k + j] * x[i]).sum())
+                .collect();
+            for (i, o) in out.iter_mut().enumerate() {
+                *o = (0..k).map(|j| b[i * k + j] * t[j]).sum();
+            }
+        };
+        let start = vec![1.0f64; d];
+        let top = lanczos_leading(&start, apply).unwrap();
+        let mut v = start.clone();
+        let mut next = vec![0.0; d];
+        for _ in 0..5000 {
+            apply(&v, &mut next);
+            let n = next.iter().map(|x| x * x).sum::<f64>().sqrt();
+            v.iter_mut().zip(&next).for_each(|(a, b)| *a = b / n);
+        }
+        let n = top.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let cos: f64 = top.iter().zip(&v).map(|(a, b)| a * b).sum::<f64>() / n;
+        assert!(cos.abs() > 1.0 - 1e-9, "cos {cos}");
+        // Nothing to find on a zero operator.
+        assert!(lanczos_leading(&start, |_, out| out.fill(0.0)).is_none());
+    }
+
+    #[test]
+    fn dot4_is_the_dot_product() {
+        for n in [0, 1, 3, 4, 5, 9, 37] {
+            let a: Vec<f64> = (0..n).map(|i| i as f64 * 0.5 - 1.0).collect();
+            let b: Vec<f64> = (0..n).map(|i| 2.0 - i as f64 * 0.25).collect();
+            let want: f64 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
+            assert!((dot4(&a, &b) - want).abs() < 1e-12, "n {n}");
+        }
+    }
+
+    #[test]
+    fn bands_on_trimmed_windows_give_the_whole_review() {
+        let dims = Dims::new(N, N).unwrap();
+        let cfg = ReviewConfig::default();
+        for tiling in [Tiling::Plain, Tiling::Offset] {
+            let (windows, cells) = movie_on(8, tiling);
+            let lib = known(&cells[..1]);
+            let whole = scan(&windows, &lib, dims, &cfg);
+            let rows = scan_rows(&windows, dims, &cfg);
+            for parts in [1, 2, 3, 5] {
+                let mut wire = Vec::new();
+                let mut trimmed_any = false;
+                for part in 0..parts {
+                    let mine = band(&rows, part, parts);
+                    let mut trimmed = windows.clone();
+                    let covered = rows_covered(mine, dims, &cfg).unwrap_or((0, 0));
+                    let layout = (tiling != Tiling::Plain).then(|| windows[0].layout());
+                    let weights = layout.as_ref().map(|l| l.weights());
+                    trimmed
+                        .iter_mut()
+                        .for_each(|w| keep_for_review(w, Some(covered), weights));
+                    let held: usize = trimmed[0].tiles.iter().map(|t| t.spatial.len()).sum();
+                    let all: usize = windows[0].tiles.iter().map(|t| t.spatial.len()).sum();
+                    if parts > 1 {
+                        assert!(held < all, "{tiling:?} {part}/{parts}: {held} of {all}");
+                    }
+                    let kept = trimmed[0].tiles.iter().filter(|t| t.rank > 0).count();
+                    trimmed_any |= kept < windows[0].tiles.len();
+                    wire.extend(stats_to_wire(&scan_band(&trimmed, &lib, dims, &cfg, mine)));
+                }
+                // More than one band leaves tiles out of some band.
+                assert_eq!(trimmed_any, parts > 1, "{tiling:?} {parts}");
+                let merged = stats_from_wire(&wire).unwrap();
+                assert_eq!(merged.len(), whole.len(), "{tiling:?} {parts}");
+                for (a, b) in whole.iter().zip(&merged) {
+                    assert_eq!((a.y, a.x, a.y0, a.x0), (b.y, b.x, b.y0, b.x0));
+                    assert_eq!(
+                        (a.cos, a.gain, a.events, a.width, a.shift, a.neighbour_corr),
+                        (b.cos, b.gain, b.events, b.width, b.shift, b.neighbour_corr),
+                        "{tiling:?} {parts} spot ({}, {})",
+                        a.y,
+                        a.x
+                    );
+                    assert_eq!(a.pattern, b.pattern);
+                }
+                let c1 = candidates(&whole, &lib, dims, &cfg);
+                let c2 = candidates(&merged, &lib, dims, &cfg);
+                assert_eq!(
+                    c1.iter().map(|c| c.center).collect::<Vec<_>>(),
+                    c2.iter().map(|c| c.center).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bands_split_the_rows_in_order() {
+        let rows: Vec<usize> = (0..10).collect();
+        let parts: Vec<&[usize]> = (0..3).map(|p| band(&rows, p, 3)).collect();
+        assert_eq!(parts, [&[0, 1, 2, 3][..], &[4, 5, 6, 7], &[8, 9]]);
+        assert!(band(&rows[..2], 2, 3).is_empty());
+        assert_eq!(band(&rows, 0, 1), &rows[..]);
+        assert!(stats_from_wire(&[1.0; 5]).is_none());
+        assert!(stats_from_wire(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_history_on_mixed_tilings_is_not_reviewed() {
         let (mut windows, cells) = movie(6);
         let dims = Dims::new(N, N).unwrap();
         let cfg = ReviewConfig::default();
@@ -1345,6 +1807,46 @@ mod tests {
             windows[2].tiling = tiling;
             assert!(scan_rows(&windows, dims, &cfg).is_empty(), "{tiling:?}");
             assert!(scan(&windows, &known(&cells[..1]), dims, &cfg).is_empty());
+        }
+    }
+
+    #[test]
+    fn blended_tiles_that_do_not_fit_their_layout_are_not_reviewed() {
+        let (mut windows, _) = movie_on(6, Tiling::Offset);
+        let dims = Dims::new(N, N).unwrap();
+        let cfg = ReviewConfig::default();
+        assert!(!scan_rows(&windows, dims, &cfg).is_empty());
+        // Plain tiles labelled offset: the weights would be the wrong ones.
+        let (plain, _) = movie(6);
+        for (w, p) in windows.iter_mut().zip(plain) {
+            w.tiles = p.tiles;
+        }
+        assert!(scan_rows(&windows, dims, &cfg).is_empty());
+    }
+
+    #[test]
+    fn on_blended_tilings_the_missed_cell_is_found_and_a_known_one_is_not() {
+        let dims = Dims::new(N, N).unwrap();
+        let cfg = ReviewConfig::default();
+        for tiling in [Tiling::Offset, Tiling::Overlap(8)] {
+            let (windows, cells) = movie_on(8, tiling);
+            assert_eq!(windows[0].tiling, tiling);
+            let found = review(&windows, &known(&cells[..1]), dims, &cfg);
+            assert_eq!(
+                found.len(),
+                1,
+                "{tiling:?}: {:?}",
+                found.iter().map(|c| c.center).collect::<Vec<_>>()
+            );
+            let c = found[0].center;
+            assert!(
+                (c.0 - 60.0).abs() <= 2.0 && (c.1 - 62.0).abs() <= 2.0,
+                "{tiling:?}: {c:?}"
+            );
+            assert!(
+                review(&windows, &known(&cells), dims, &cfg).is_empty(),
+                "{tiling:?}"
+            );
         }
     }
 

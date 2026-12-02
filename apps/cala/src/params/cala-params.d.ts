@@ -868,6 +868,10 @@ export interface Factors {
    * Unit: frames.
    */
   window_frames: number;
+  /**
+   * Look back over the last 10 minutes of the compressed recording, every 8 factor windows and once more before the Final settle, for cells Discover missed; they join on probation. On sims its candidates are real cells, but mostly ones Discover finds later anyway. Costs about 0.4 GB and a short wait before the Final settle. Needs factors.
+   */
+  history_review: boolean;
 }
 
 /**

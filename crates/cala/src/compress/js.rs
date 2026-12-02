@@ -21,7 +21,8 @@ use super::blend::{grid_of, BlendLayout, Tiling};
 use super::gpu::GpuTile;
 use super::project::{never_valid_under, FactorExtractor, SettleCrop, WindowProjector};
 use super::review::{
-    candidates, candidates_to_wire, scan_band, scan_rows, KnownCell, ReviewConfig, SpotStats,
+    band, candidates, candidates_to_wire, grid_rows, keep_for_review, rows_covered, scan_band,
+    scan_rows, stats_from_wire, stats_to_wire, KnownCell, ReviewConfig, SpotStats,
 };
 use super::{
     chol_inv_upper, compress_tile, quantize, quantize_tiles, tile_config, CompressConfig,
@@ -766,15 +767,19 @@ impl Default for JsSettleCrop {
     }
 }
 
-/// The history review reads side-by-side tiles only; a blended tiling is refused.
-fn ensure_plain(w: &WindowFactors) -> Result<(), String> {
-    if w.tiling == Tiling::Plain {
-        Ok(())
-    } else {
-        Err(format!(
-            "the review reads plain tiles, this window is {}",
-            w.tiling.name()
-        ))
+/// A session's windows share one tiling (the review weighs blended tiles by
+/// their tiling's layout); a window on another tiling or tile size is refused.
+/// `held`: the session's tiling and tile size (from its first window).
+fn ensure_same_tiling(held: Option<(Tiling, usize)>, w: &WindowFactors) -> Result<(), String> {
+    match held {
+        Some((tiling, tile)) if tiling != w.tiling || tile != w.tile => Err(format!(
+            "the history is on {} tiles of {} px, this window on {} tiles of {} px",
+            tiling.name(),
+            tile,
+            w.tiling.name(),
+            w.tile
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -803,6 +808,13 @@ pub struct JsHistoryReview {
     cfg: ReviewConfig,
     windows: Vec<WindowFactors>,
     run: Option<ReviewRun>,
+    /// `(part, parts)`: this instance scans one band of the grid rows (`setBand`).
+    band: Option<(usize, usize)>,
+    /// The session's tiling and tile size, from its first window (a band's
+    /// windows are held as plain tiles, weights applied).
+    tiling: Option<(Tiling, usize)>,
+    /// A band's blending weights per tile (blended tilings), from the first window.
+    weights: Option<Vec<Vec<f32>>>,
 }
 
 #[wasm_bindgen(js_class = HistoryReview)]
@@ -822,7 +834,33 @@ impl JsHistoryReview {
             cfg: params.engine().review.clone(),
             windows: Vec::new(),
             run: None,
+            band: None,
+            tiling: None,
+            weights: None,
         })
+    }
+
+    /// Scan only band `part` of `parts` of the grid rows (one of several
+    /// workers sharing a review), and keep of each window only the tiles
+    /// under that band's patches. Before the first window.
+    #[wasm_bindgen(js_name = setBand)]
+    pub fn set_band(&mut self, part: u32, parts: u32) -> Result<(), JsError> {
+        if !self.windows.is_empty() || self.run.is_some() {
+            return Err(js_err("setBand", "set the band before the first window"));
+        }
+        if parts == 0 || part >= parts {
+            return Err(js_err("setBand", format!("part {part} of {parts}")));
+        }
+        self.band = Some((part as usize, parts as usize));
+        Ok(())
+    }
+
+    /// The grid rows this instance scans: all, or its band's.
+    fn my_rows(&self, rows: Vec<usize>) -> Vec<usize> {
+        match self.band {
+            Some((part, parts)) => band(&rows, part, parts).to_vec(),
+            None => rows,
+        }
     }
 
     /// Add the next window, in stream order: a whole factor file
@@ -837,7 +875,25 @@ impl JsHistoryReview {
         if w.dims != self.dims {
             return Err(js_err("addWindow", "window of another frame size"));
         }
-        ensure_plain(&w).map_err(|e| js_err("addWindow", e))?;
+        ensure_same_tiling(self.tiling, &w).map_err(|e| js_err("addWindow", e))?;
+        self.tiling.get_or_insert((w.tiling, w.tile));
+        let mut w = w;
+        let covered = self.band.map(|_| {
+            rows_covered(
+                &self.my_rows(grid_rows(self.dims, &self.cfg)),
+                self.dims,
+                &self.cfg,
+            )
+        });
+        if covered.is_some() && w.tiling != Tiling::Plain && self.weights.is_none() {
+            self.weights = Some(w.layout().weights().to_vec());
+        }
+        // A band with no rows keeps no tile.
+        keep_for_review(
+            &mut w,
+            covered.map(|c| c.unwrap_or((0, 0))),
+            self.weights.as_deref(),
+        );
         self.windows.push(w);
         Ok(self.windows.len() as u32)
     }
@@ -885,9 +941,12 @@ impl JsHistoryReview {
                 cells.push((pix.to_vec(), val.to_vec()));
             }
         }
-        let rows = scan_rows(&self.windows, self.dims, &self.cfg);
+        // A band may hold no rows while the review runs (`running`).
+        let all = scan_rows(&self.windows, self.dims, &self.cfg);
+        let reviewable = !all.is_empty();
+        let rows = self.my_rows(all);
         let n = rows.len() as u32;
-        self.run = (n > 0).then_some(ReviewRun {
+        self.run = reviewable.then_some(ReviewRun {
             cells,
             rows,
             next: 0,
@@ -923,6 +982,37 @@ impl JsHistoryReview {
             return Err(js_err("finish", "no review is running"));
         };
         let found = candidates(&run.stats, &known(&run.cells), self.dims, &self.cfg);
+        Ok(candidates_to_wire(&found))
+    }
+
+    /// A review runs (`begin` found enough history; a band may have no rows).
+    #[wasm_bindgen(getter)]
+    pub fn running(&self) -> bool {
+        self.run.is_some()
+    }
+
+    /// The statistics of the spots this review scanned so far
+    /// (`stats_to_wire`), for the worker that merges the bands. The review
+    /// keeps running.
+    #[wasm_bindgen(js_name = bandStats)]
+    pub fn band_stats(&self) -> Result<Vec<f32>, JsError> {
+        let Some(run) = self.run.as_ref() else {
+            return Err(js_err("bandStats", "no review is running"));
+        };
+        Ok(stats_to_wire(&run.stats))
+    }
+
+    /// End the review on the statistics of every band, in band order
+    /// (`bandStats` of each, concatenated), against this review's library:
+    /// the candidates, as `finish` gives them.
+    #[wasm_bindgen(js_name = finishBands)]
+    pub fn finish_bands(&mut self, stats: &[f32]) -> Result<Vec<f32>, JsError> {
+        let Some(run) = self.run.take() else {
+            return Err(js_err("finishBands", "no review is running"));
+        };
+        let all = stats_from_wire(stats)
+            .ok_or_else(|| js_err("finishBands", "truncated or corrupt statistics"))?;
+        let found = candidates(&all, &known(&run.cells), self.dims, &self.cfg);
         Ok(candidates_to_wire(&found))
     }
 
@@ -964,7 +1054,7 @@ mod tests {
     }
 
     #[test]
-    fn factor_bytes_counts_every_array_a_window_holds() {
+    fn factor_bytes_counts_the_arrays_the_review_keeps() {
         let w = window(Tiling::Plain);
         let params = ResolvedParams::new(
             crate::params::CalaParams::default(),
@@ -978,20 +1068,34 @@ mod tests {
         assert_eq!(review.cfg, ReviewConfig::default());
         review.add_window(&w.to_bytes()).unwrap();
         review.add_window(&w.to_bytes()).unwrap();
+        // The review keeps the factors, not the per-pixel means, discarded variances and valid shares.
         let per_window: usize = w
             .tiles
             .iter()
-            .map(|t| 4 * (t.spatial.len() + t.temporal.len() + 3 * t.pixels()))
+            .map(|t| 4 * (t.spatial.len() + t.temporal.len()))
             .sum();
-        assert_eq!(per_window, w.bytes());
+        assert_eq!(
+            per_window + w.tiles.iter().map(|t| 12 * t.pixels()).sum::<usize>(),
+            w.bytes()
+        );
         assert_eq!(review.factor_bytes(), (2 * per_window) as f64);
+        // A band keeps only the tiles under its patches.
+        let mut half = JsHistoryReview::new(8, 8, &params).unwrap();
+        half.set_band(0, 2).unwrap();
+        half.add_window(&w.to_bytes()).unwrap();
+        assert!(half.factor_bytes() <= per_window as f64);
     }
 
     #[test]
-    fn the_review_takes_plain_windows_only() {
-        assert!(ensure_plain(&window(Tiling::Plain)).is_ok());
-        let err = ensure_plain(&window(Tiling::Offset)).unwrap_err();
-        assert!(err.contains("offset"), "{err}");
-        assert!(ensure_plain(&window(Tiling::Overlap(2))).is_err());
+    fn the_review_takes_one_tiling_per_session() {
+        let (plain, offset) = (window(Tiling::Plain), window(Tiling::Offset));
+        let of = |w: &WindowFactors| Some((w.tiling, w.tile));
+        for w in [&plain, &offset, &window(Tiling::Overlap(2))] {
+            assert!(ensure_same_tiling(None, w).is_ok());
+            assert!(ensure_same_tiling(of(w), w).is_ok());
+        }
+        let err = ensure_same_tiling(of(&plain), &offset).unwrap_err();
+        assert!(err.contains("plain") && err.contains("offset"), "{err}");
+        assert!(ensure_same_tiling(of(&offset), &plain).is_err());
     }
 }

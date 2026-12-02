@@ -105,7 +105,7 @@ def _fmt(v: tuple[int, int, int]) -> str:
 def local_solver_version() -> str | None:
     """Version of the bundled native solver, or ``None`` if it is not importable."""
     try:
-        from .. import _solver  # type: ignore[attr-defined]
+        from .._ext import _solver
     except ImportError:
         return None
     getter = getattr(_solver, "protocol_version", None)
