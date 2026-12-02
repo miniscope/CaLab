@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { ORIGINS, PORT } from './e2e/site.ts';
+import { PORT, SERVED_PORTS } from './e2e/site.ts';
 
 /**
  * Browser smoke tests for the combined static site (see e2e/README.md).
@@ -36,7 +36,7 @@ export default defineConfig({
     { name: 'webkit', use: { ...devices['Desktop Safari'] } },
   ],
   webServer: {
-    command: `node e2e/serve.mjs ${PORT} ${ORIGINS}`,
+    command: `node e2e/serve.mjs ${SERVED_PORTS.join(' ')}`,
     url: `http://127.0.0.1:${PORT}/CaLab/`,
     reuseExistingServer: !isCI,
     timeout: 10_000,

@@ -23,7 +23,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test as base, expect, type Page } from '@playwright/test';
-import { ORIGINS } from './site.ts';
+import { ORIGINS, WORKER_PORT } from './site.ts';
 
 /**
  * console.error / pageerror messages that are benign and unavoidable. Each
@@ -160,7 +160,7 @@ export const test = base.extend<{ health: PageHealth }>({
       throw new Error(`${browserName} runs at most ${ORIGINS} workers (ORIGINS in e2e/site.ts)`);
     }
     const url = new URL(baseURL!);
-    url.port = String(Number(url.port) + testInfo.parallelIndex);
+    url.port = String(WORKER_PORT + testInfo.parallelIndex);
     await use(url.href);
   },
   // The base context is still created (a fixture cannot depend on it conditionally); in a

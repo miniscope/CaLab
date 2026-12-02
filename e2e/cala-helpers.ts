@@ -3,6 +3,13 @@ import type { Page } from '@playwright/test';
 import { expect } from './fixtures.ts';
 
 /**
+ * Frames of a synthetic cell movie (`cellMovie`) whose run must find cells: long enough that
+ * Discover finds them before its last frame in every browser. At Max speed a browser without
+ * WebGPU reads a shorter movie before the slow loop has found any cell.
+ */
+export const CELL_MOVIE_FRAMES = 1500;
+
+/**
  * Press Run on the setup page: opening a folder shows its sessions and the settings, and Run
  * opens the run page, which starts at once.
  */

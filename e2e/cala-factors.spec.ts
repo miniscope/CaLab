@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures.ts';
 import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
-import { exportNpz, hasEntry, metaText, startRun } from './cala-helpers.ts';
+import { CELL_MOVIE_FRAMES, exportNpz, hasEntry, metaText, startRun } from './cala-helpers.ts';
 
 // Shorter than one compress window (600 frames): its only window is the last one, so the
 // settle reads the factors whatever the machine's speed (slice 3 plan, decision 2).
@@ -14,25 +14,25 @@ const FRAMES = 590;
 // (the fastest, nothing compressed) found no cells on a busy 10-core Mac.
 test.describe.configure({ mode: 'default' });
 
-function writeMovie(): string {
+function writeMovie(frames = FRAMES): string {
   const folder = join(mkdtempSync(join(tmpdir(), 'cala-factors-e2e-')), 'My_V4_Miniscope');
   mkdirSync(folder);
-  const movie = cellMovie(96, 96, FRAMES);
+  const movie = cellMovie(96, 96, frames);
   writeFileSync(
     join(folder, '0.avi'),
-    buildAvi({ width: 96, height: 96, frames: FRAMES, payload: (f) => movie.payload(f) }),
+    buildAvi({ width: 96, height: 96, frames, payload: (f) => movie.payload(f) }),
   );
-  writeFileSync(join(folder, 'metaData.json'), `{"frameRate":"20FPS","framesPerFile":${FRAMES}}`);
+  writeFileSync(join(folder, 'metaData.json'), `{"frameRate":"20FPS","framesPerFile":${frames}}`);
   return folder;
 }
 
-async function openAndExtract(page: Page, query: string): Promise<void> {
+async function openAndExtract(page: Page, query: string, frames = FRAMES): Promise<void> {
   // The export then downloads instead of asking for a place.
   await page.addInitScript(() => {
     delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
   });
   await page.goto(`Cala/${query}`);
-  await page.getByTestId('folder-input').setInputFiles(writeMovie());
+  await page.getByTestId('folder-input').setInputFiles(writeMovie(frames));
   await startRun(page);
   await expect(page.getByTestId('pass2-status')).toContainText('Extract done', {
     timeout: 180_000,
@@ -195,17 +195,12 @@ test('Cala: a ?factors=file recording compressed and extracted by a pool of thre
 
 test('Cala: a recording without a switch is a GPU factor run; without WebGPU it reads the file and says why', async ({
   page,
-  browserName,
 }) => {
-  // In Firefox (no WebGPU adapter) this run mostly ends with "No cells were found", where
-  // Chromium on the same path and Firefox with ?factors=file find cells: a Firefox bug in cala,
-  // not in the test. Delete the skip with its fix.
-  test.skip(browserName === 'firefox', 'Firefox: the default factor run finds no cells');
   test.setTimeout(300_000);
   // No switch: the GPU route (what ?factors=gpu asks for). Headless Chromium and Firefox have no
   // WebGPU adapter: the compressor cannot start, so the settle and Extract read the file.
   // Playwright's WebKit can have one; with a GPU the run may take either way.
-  await openAndExtract(page, '?debug');
+  await openAndExtract(page, '?debug', CELL_MOVIE_FRAMES);
   const webgpu = await page.evaluate(async () => {
     const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
     return gpu !== undefined && (await gpu.requestAdapter()) !== null;
