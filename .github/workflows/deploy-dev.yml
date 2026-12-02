@@ -126,7 +126,8 @@ jobs:
 
       # Remote paths are relative to /srv/calab/releases/dev (the key's rrsync
       # root on the server), which cannot delete: everything but the HTML first, then the HTML, then
-      # `.files`, the list of this build's files that the server's weekly
+      # `.files`, the list of this build's files (sent as a folder: rrsync's
+      # no-delete refuses to replace a file named as the destination) that the server's weekly
       # calab-dev-cleanup uses to remove older builds' files.
       - name: Upload to dev.calab.miniscope.org
         if: steps.tip.outputs.deploy == 'true'
@@ -147,7 +148,7 @@ jobs:
           set -x
           rsync -rlz --checksum -e "$ssh_cmd" "$assets/" "$dest:"
           rsync -rlz --checksum -e "$ssh_cmd" "$site/" "$dest:"
-          rsync -rlz --checksum -e "$ssh_cmd" "$list/.files" "$dest:.files"
+          rsync -rlz --checksum -e "$ssh_cmd" "$list/" "$dest:"
 
       - name: Summary
         if: steps.tip.outputs.deploy == 'true'
