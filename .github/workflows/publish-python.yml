@@ -239,18 +239,19 @@ jobs:
           import sys
           import numpy as np
           import calab
-          from calab import _solver, build_kernel, run_deconvolution
+          from calab import _native, build_kernel, run_deconvolution
 
           print(f"python  {sys.version.split()[0]}")
           print(f"calab   {calab.__version__}")
 
           # Prove we loaded the compiled abi3 extension and not a pure-Python
-          # build. calab 0.1.0 on PyPI is py3-none-any with no _solver at all,
-          # so this is the assertion that catches a resolver falling back to
-          # the index.
-          ext = _solver.__file__ or ""
+          # build. calab 0.1.0 on PyPI is py3-none-any with no extension at
+          # all, so this is the assertion that catches a resolver falling back
+          # to the index. The one extension module holds both Rust crates.
+          ext = _native.__file__ or ""
           assert ext.endswith((".so", ".pyd", ".dylib")), f"not a compiled extension: {ext!r}"
-          print(f"solver  {ext.rsplit('/', 1)[-1].rsplit(chr(92), 1)[-1]}")
+          assert hasattr(_native, "_solver") and hasattr(_native, "_cabana"), "extension lacks a crate"
+          print(f"native  {ext.rsplit('/', 1)[-1].rsplit(chr(92), 1)[-1]}")
 
           k = build_kernel(0.1, 0.5, 30.0)
           assert k.ndim == 1 and k.size > 0, f"bad kernel shape: {k.shape}"
