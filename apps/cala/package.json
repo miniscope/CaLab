@@ -41,7 +41,7 @@
     "@calab/tutorials": "*",
     "@calab/ui": "*",
     "@dschz/solid-uplot": "^0.6.1",
-    "solid-js": "^1.9.18",
+    "solid-js": "^1.9.20",
     "uplot": "^1.6.32"
   },
   "devDependencies": {
