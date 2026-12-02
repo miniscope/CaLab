@@ -6,14 +6,16 @@
  * directories serve index.html, unknown paths 404, and .wasm is served as
  * application/wasm (WebAssembly.instantiateStreaming rejects anything else).
  *
- * Zero dependencies on purpose. Usage: node e2e/serve.mjs [port]
+ * Zero dependencies on purpose. Usage: node e2e/serve.mjs [port ...] serves
+ * the same site on every port given (default 4173), so a test worker can have
+ * an origin, and so browser storage, of its own.
  */
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 
 const root = resolve(import.meta.dirname, '../dist');
-const port = Number(process.argv[2] ?? process.env.PORT ?? 4173);
+const ports = process.argv.length > 2 ? process.argv.slice(2).map(Number) : [4173];
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -35,7 +37,8 @@ if (!existsSync(join(root, 'CaLab', 'index.html'))) {
   process.exit(1);
 }
 
-createServer((req, res) => {
+/** Serves one request the way GitHub Pages would. */
+function serve(req, res) {
   const url = new URL(req.url ?? '/', 'http://localhost');
   let pathname;
   try {
@@ -68,6 +71,10 @@ createServer((req, res) => {
     'Cache-Control': 'no-store',
   });
   createReadStream(target).pipe(res);
-}).listen(port, '127.0.0.1', () => {
-  console.log(`Serving ${root} at http://127.0.0.1:${port}/CaLab/`);
-});
+}
+
+for (const p of ports) {
+  createServer(serve).listen(p, '127.0.0.1', () => {
+    console.log(`Serving ${root} at http://127.0.0.1:${p}/CaLab/`);
+  });
+}
