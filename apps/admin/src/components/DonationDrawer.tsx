@@ -9,7 +9,7 @@ import {
   reviewDonation,
   setDonationBenchmark,
 } from '@calab/community';
-import { Drawer } from './Drawer.tsx';
+import { Drawer } from '@calab/ui';
 import {
   type DonationPreview,
   type StretchedImage,

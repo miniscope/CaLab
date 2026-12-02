@@ -1,0 +1,76 @@
+import type { Component } from 'solid-js';
+import { For, Show } from 'solid-js';
+import { Badge, StatusNote, type StatusTone } from '@calab/ui';
+import { opened, selectSession, selected, sessions } from '../lib/project-store.ts';
+import { defaultsNote } from '../lib/settings-store.ts';
+import type { InputStatus } from '../lib/resolve-inputs.ts';
+import { Box } from './Box.tsx';
+
+const tone = (s: InputStatus | 'importable'): StatusTone =>
+  s === 'ok' ? 'ok' : s === 'missing' || s === 'blocked' ? 'critical' : 'warning';
+
+/**
+ * The Project page: one row per session of the animal folder, with the state of each resolved
+ * input and of the session's CaBaNA runs. "Open" selects the session the four steps act on.
+ */
+export const ProjectPage: Component = () => (
+  <div class="cabana-project" data-testid="project-page">
+    <h2 class="cabana-page__title">Project</h2>
+    <Show when={defaultsNote()}>{(m) => <StatusNote tone="warning">{m()}</StatusNote>}</Show>
+    <Box
+      title={opened()?.folder.rootName ?? ''}
+      summary={`${sessions().length} sessions · inputs are found in the project; settings are the project's, for every session`}
+    >
+      <table class="cabana-table" data-testid="session-table">
+        <thead>
+          <tr>
+            <th>Session</th>
+            <th>Activity</th>
+            <th>Footprints</th>
+            <th>Behaviour</th>
+            <th>CaBaNA runs</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          <For each={sessions()}>
+            {(s) => (
+              <tr
+                data-testid="session-row"
+                classList={{ 'cabana-table__row--selected': selected() === s.session }}
+              >
+                <td class="cabana-mono">{s.label ?? s.session}</td>
+                <td>
+                  <Badge tone={tone(s.activity.status)}>
+                    {s.activity.source ?? 'missing'} {s.activity.status}
+                  </Badge>
+                </td>
+                <td>
+                  <Badge tone={tone(s.footprints.status)}>{s.footprints.status}</Badge>
+                </td>
+                <td>
+                  <Badge tone={tone(s.behavior.status)}>{s.behavior.status}</Badge>
+                </td>
+                <td>
+                  {s.cabana.runs === 0
+                    ? 'none'
+                    : `${s.cabana.runs} · ${s.cabana.state === 'stale' ? 'need a rerun' : 'current'}`}
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    class="btn-secondary btn-small"
+                    data-testid="open-session"
+                    onClick={() => selectSession(s.session)}
+                  >
+                    Open
+                  </button>
+                </td>
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+    </Box>
+  </div>
+);

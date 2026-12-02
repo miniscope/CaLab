@@ -77,6 +77,9 @@
   --status-warning-mark: #e09800;
   --status-critical: #c62828;
   --status-critical-tint: #ffe9e7;
+  /* Review colour: a value changed by preprocessing settings (ink, and its tint). */
+  --review-prep: #7b3fb3;
+  --review-prep-tint: #f1e8fa;
 
   /* cala run stages: full hue (fill, done) and tint (waiting). Validated as one set with the
      dataviz palette validator. Canvas code resolves them from the computed style
@@ -182,6 +185,9 @@
     --status-warning-mark: #e0a030;
     --status-critical: #ef6b6b;
     --status-critical-tint: #3a1a1a;
+    /* Review colour: a value changed by preprocessing settings (ink, and its tint). */
+    --review-prep: #c59bf0;
+    --review-prep-tint: #2c2238;
     --stage-discover: #338ced;
     --stage-discover-tint: #17304d;
     --stage-settle: #d6609c;
@@ -221,6 +227,9 @@
   --status-warning-mark: #e0a030;
   --status-critical: #ef6b6b;
   --status-critical-tint: #3a1a1a;
+  /* Review colour: a value changed by preprocessing settings (ink, and its tint). */
+  --review-prep: #c59bf0;
+  --review-prep-tint: #2c2238;
   --stage-discover: #338ced;
   --stage-discover-tint: #17304d;
   --stage-settle: #d6609c;
@@ -266,6 +275,9 @@
   --status-warning-mark: #ffc552;
   --status-critical: #ff6a92;
   --status-critical-tint: #3a1228;
+  /* Review colour: a value changed by preprocessing settings (ink, and its tint). */
+  --review-prep: #d9a6ff;
+  --review-prep-tint: #2e1f3d;
   --stage-discover: #3fd0ff;
   --stage-discover-tint: #142a4c;
   --stage-settle: #ff4fd8;
@@ -308,6 +320,9 @@
   --status-warning-mark: #c98a00;
   --status-critical: #a8312b;
   --status-critical-tint: #f5dcd6;
+  /* Review colour: a value changed by preprocessing settings (ink, and its tint). */
+  --review-prep: #6c3aa0;
+  --review-prep-tint: #efe6f7;
   --stage-discover: #24508f;
   --stage-discover-tint: #d9e2ee;
   --stage-settle: #8a3566;

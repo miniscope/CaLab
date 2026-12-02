@@ -409,3 +409,408 @@
 .peth-overview .place-overview__tiles {
   margin: var(--space-2) 0;
 }
+
+/* Shell: header, step sidebar, page, bottom bar */
+.cabana-app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background: var(--bg-primary, var(--surface));
+}
+.compact-header__info .cabana-facts {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+}
+.cabana-facts__sep {
+  color: var(--ink-3);
+}
+.cabana-facts__nav {
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink-1);
+  padding: 0 6px;
+  cursor: pointer;
+  font: inherit;
+}
+.cabana-facts__nav:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+.cabana-saved {
+  font-size: var(--font-size-xs);
+  color: var(--ink-3);
+}
+.cabana-shell {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.cabana-shell__nav {
+  background: var(--inset);
+  border-right: 1px solid var(--line);
+}
+.cabana-shell__page {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cabana-page {
+  flex: 1;
+  padding: var(--space-4);
+  min-width: 0;
+}
+.cabana-page__title {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-title);
+}
+.cabana-hint {
+  font-size: var(--font-size-sm);
+  color: var(--ink-3);
+}
+@media (max-width: 760px) {
+  .cabana-shell {
+    grid-template-columns: 1fr;
+  }
+  .cabana-shell__nav .step-nav {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+  .cabana-shell__nav .step-nav__item {
+    width: auto;
+    flex: none;
+  }
+}
+
+/* Boxes */
+.cabana-box {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  min-width: 0;
+}
+.cabana-box__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+.cabana-box__title {
+  margin: 0;
+  font-size: var(--font-size-base, 0.95rem);
+  font-weight: var(--font-weight-semibold);
+}
+.cabana-box__pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.cabana-box__actions {
+  display: inline-flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+.cabana-box__summary {
+  margin: 0;
+  padding: var(--space-1) var(--space-3) 0;
+  font-size: var(--font-size-sm);
+  color: var(--ink-3);
+}
+.cabana-box__body {
+  padding: var(--space-3);
+}
+.cabana-mono {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+.cabana-chip {
+  padding: 0 6px;
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  white-space: nowrap;
+}
+.cabana-file {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+.cabana-file input[type='file'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* Getting started */
+.cabana-welcome {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: var(--space-5, 32px) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.cabana-welcome h1 {
+  margin: 0;
+}
+.cabana-welcome__lead {
+  margin: 0;
+  color: var(--ink-2);
+}
+.cabana-welcome__actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-top: var(--space-2);
+}
+.cabana-welcome__guides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-3);
+}
+.cabana-welcome .cabana-box p {
+  margin: 0 0 var(--space-2);
+}
+
+/* Tables */
+.cabana-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+.cabana-table th {
+  text-align: left;
+  font-weight: var(--font-weight-medium);
+  color: var(--ink-3);
+  border-bottom: 1px solid var(--line);
+  padding: var(--space-1) var(--space-2);
+}
+.cabana-table td {
+  border-bottom: 1px solid var(--line);
+  padding: var(--space-2);
+}
+.cabana-table__row--selected td {
+  background: var(--accent-muted);
+}
+
+/* Data setup */
+.cabana-setup__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: var(--space-3);
+}
+.cabana-inputs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.cabana-input {
+  display: grid;
+  grid-template-columns: 18px minmax(120px, auto) minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+.cabana-input:last-child {
+  border-bottom: 0;
+}
+.cabana-input__from {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-3);
+}
+.cabana-input__notes {
+  grid-column: 2 / -1;
+  font-size: var(--font-size-xs);
+  color: var(--ink-3);
+}
+.cabana-input__glyph--ok {
+  color: var(--status-ok);
+}
+.cabana-input__glyph--stale,
+.cabana-input__glyph--importable {
+  color: var(--status-warning);
+}
+.cabana-input__glyph--missing,
+.cabana-input__glyph--blocked {
+  color: var(--status-critical);
+}
+.cabana-facts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: var(--space-3);
+}
+.cabana-setup__timing {
+  margin: var(--space-3) 0 0;
+  font-size: var(--font-size-sm);
+}
+
+/* Dialog sections */
+.cabana-sections {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.cabana-sections__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--ink-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cabana-sections__item--active {
+  background: var(--surface);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.cabana-sections__summary {
+  font-size: var(--font-size-xs);
+  color: var(--ink-3);
+}
+.cabana-dialog-heading {
+  margin: 0 0 var(--space-2);
+}
+
+/* Data visualization */
+.cabana-viz__bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.cabana-viz__bar .cabana-page__title {
+  margin: 0;
+}
+.cabana-viz__cell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+}
+.cabana-viz__changes {
+  margin-left: auto;
+}
+.cabana-viz__grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(0, 2.4fr);
+  gap: var(--space-3);
+  align-items: start;
+}
+.cabana-viz__left {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+@media (max-width: 1000px) {
+  .cabana-viz__grid {
+    grid-template-columns: 1fr;
+  }
+}
+.cabana-footprints {
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  cursor: crosshair;
+  background: #000;
+}
+.cabana-arena-canvas,
+.cabana-prep-canvas {
+  width: 100%;
+  display: block;
+}
+.cabana-legend-line {
+  margin: var(--space-1) 0;
+  font-size: var(--font-size-xs);
+  color: var(--ink-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+}
+.cabana-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  border-radius: 1px;
+}
+.cabana-swatch--grey {
+  background: var(--mark-neutral);
+}
+.cabana-swatch--prep {
+  background: var(--review-prep);
+}
+.cabana-swatch--track {
+  background: var(--track);
+}
+.cabana-swatch--accent {
+  background: var(--accent);
+}
+.cabana-swatch--cursor {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-critical);
+}
+
+/* Changes drawer */
+.cabana-changes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.cabana-changes__item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.cabana-changes__head {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.cabana-changes__values {
+  grid-column: 1;
+}
+.cabana-changes__item button {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.cabana-drawer-hint {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--ink-3);
+}
+.cabana-analysis__body {
+  margin-top: var(--space-3);
+}
+.cabana-results .cabana-facts-grid {
+  margin-bottom: var(--space-3);
+}

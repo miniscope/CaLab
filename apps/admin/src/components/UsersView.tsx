@@ -1,9 +1,8 @@
 import { type JSX, createMemo, createSignal, For, Show } from 'solid-js';
-import { SegmentedControl } from '@calab/ui';
+import { Drawer, SegmentedControl } from '@calab/ui';
 import { ChartCard, Empty } from './charts/ChartCard.tsx';
 import { StackedColumns } from './charts/StackedColumns.tsx';
 import { DataTable } from './DataTable.tsx';
-import { Drawer } from './Drawer.tsx';
 import { slot } from './charts/palette.ts';
 import { cur, dataset, events, nowMs, scopedAll, win } from '../lib/admin-store.ts';
 import {

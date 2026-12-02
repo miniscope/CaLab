@@ -1,0 +1,154 @@
+import type { Component } from 'solid-js';
+import { Show, createEffect, createSignal } from 'solid-js';
+import { Badge, Dialog, StatusNote, createThemeVersion, resolveCssColor } from '@calab/ui';
+import { load, prepared } from '../lib/project-store.ts';
+import { params } from '../lib/settings-store.ts';
+import { framesIn } from '../lib/timeline-model.ts';
+import { hover, lenS, start } from '../lib/viz-window.ts';
+import { insideFraction, pathBounds } from '../lib/arena-geometry.ts';
+import { ArenaView } from './ArenaView.tsx';
+import { Box } from './Box.tsx';
+
+const H = 260;
+
+/**
+ * The tracked path in arena cm: the whole session in grey, the timeline's window in blue and the
+ * hovered moment as a red dot. "Edit arena" opens the arena editor (scale, origin, size).
+ */
+export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> = (p) => {
+  let canvas!: HTMLCanvasElement;
+  const theme = createThemeVersion();
+  const [editing, setEditing] = createSignal(false);
+  const activity = () => {
+    const l = load();
+    return l.state === 'ready' ? l.activity : null;
+  };
+  const arena = () => params().preprocess.arena;
+
+  const draw = () => {
+    theme();
+    lenS();
+    start();
+    const pre = prepared()?.pre;
+    const a = activity();
+    if (!canvas || !pre || !a) return;
+    const dpr = window.devicePixelRatio || 1;
+    const cw = canvas.clientWidth || 300;
+    canvas.width = cw * dpr;
+    canvas.height = H * dpr;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, cw, H);
+    const b = pathBounds(pre.xCm, pre.yCm, arena().width_cm, arena().height_cm);
+    const pad = 8;
+    const k = Math.min((cw - 2 * pad) / (b.x1 - b.x0), (H - 2 * pad) / (b.y1 - b.y0));
+    const X = (x: number) => pad + (x - b.x0) * k;
+    // Arena y grows upward; the canvas grows downward.
+    const Y = (y: number) => H - pad - (y - b.y0) * k;
+    if (arena().width_cm && arena().height_cm) {
+      ctx.strokeStyle = resolveCssColor(canvas, 'var(--line-control)');
+      ctx.strokeRect(X(0), Y(arena().height_cm!), arena().width_cm! * k, arena().height_cm! * k);
+    }
+    const line = (i0: number, i1: number, color: string, width: number) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      let pen = false;
+      const step = Math.max(1, Math.floor((i1 - i0) / 4000));
+      for (let i = i0; i < i1; i += step) {
+        const x = pre.xCm[i];
+        const y = pre.yCm[i];
+        if (!Number.isFinite(x) || !Number.isFinite(y)) {
+          pen = false;
+          continue;
+        }
+        if (pen) ctx.lineTo(X(x), Y(y));
+        else ctx.moveTo(X(x), Y(y));
+        pen = true;
+      }
+      ctx.stroke();
+    };
+    line(0, a.frames, resolveCssColor(canvas, 'var(--track)'), 1);
+    const [w0, w1] = framesIn(a.frameTimes, p.window());
+    line(w0, w1, resolveCssColor(canvas, 'var(--accent)'), 1.5);
+    const h = hover();
+    if (h !== null) {
+      const [f] = framesIn(a.frameTimes, { t0: h, t1: h + 1 });
+      const i = Math.min(f, a.frames - 1);
+      if (Number.isFinite(pre.xCm[i]) && Number.isFinite(pre.yCm[i])) {
+        ctx.fillStyle = resolveCssColor(canvas, 'var(--status-critical)');
+        ctx.beginPath();
+        ctx.arc(X(pre.xCm[i]), Y(pre.yCm[i]), 4, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+    }
+  };
+  createEffect(draw);
+
+  const inside = () => {
+    const pre = prepared()?.pre;
+    return pre ? insideFraction(pre.tracked, pre.info.n_positioned) : null;
+  };
+  const summary = () => {
+    const ar = arena();
+    const size =
+      ar.width_cm && ar.height_cm ? `${ar.width_cm} × ${ar.height_cm} cm` : 'size not set';
+    const scale = ar.cm_per_px ? `${(1 / ar.cm_per_px).toFixed(2)} px/cm` : 'positions in cm';
+    return `${size} · ${scale}`;
+  };
+  return (
+    <>
+      <Box
+        title="Arena"
+        testid="arena-box"
+        summary={summary()}
+        pills={
+          <Show when={inside()}>
+            {(f) => (
+              <Badge tone={f() >= 0.99 ? 'ok' : 'warning'} testid="arena-inside">
+                {(f() * 100).toFixed(0)} % of tracked positions inside
+              </Badge>
+            )}
+          </Show>
+        }
+        actions={
+          <button
+            type="button"
+            class="btn-secondary btn-small"
+            data-testid="arena-edit"
+            onClick={() => setEditing(true)}
+          >
+            Edit arena
+          </button>
+        }
+      >
+        <Show
+          when={prepared()?.pre}
+          fallback={
+            <StatusNote tone="warning">
+              No position: the path is drawn once behaviour is imported.
+            </StatusNote>
+          }
+        >
+          <canvas ref={canvas} class="cabana-arena-canvas" style={{ height: `${H}px` }} />
+          <p class="cabana-legend-line">
+            <span class="cabana-swatch cabana-swatch--track" /> whole session{' '}
+            <span class="cabana-swatch cabana-swatch--accent" /> window{' '}
+            <span class="cabana-swatch cabana-swatch--cursor" /> cursor
+          </p>
+        </Show>
+      </Box>
+      <Show when={editing()}>
+        <Dialog
+          title="Arena editor"
+          size="wide"
+          testid="arena-dialog"
+          onClose={() => setEditing(false)}
+        >
+          <ArenaView />
+        </Dialog>
+      </Show>
+    </>
+  );
+};

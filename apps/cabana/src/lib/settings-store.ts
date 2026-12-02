@@ -12,6 +12,7 @@ import {
   type ProjectFile,
 } from '@calab/project';
 import { CABANA_SPEC } from './cabana-app.ts';
+import { listChanges, revertChange } from './changes.ts';
 import {
   emptyLayers,
   resetValue,
@@ -28,6 +29,14 @@ const [defaultsNote, setDefaultsNote] = createSignal<string | null>(null);
 
 /** The params in force. */
 export const params = createMemo(() => resolveLayers(layers()));
+
+/** Every setting a loaded config file or the page sets over the project's (`changes.ts`). */
+export const changes = createMemo(() => listChanges(layers()));
+
+/** Undo one change: the project's value (or the schema's default) is in force again. */
+export function revertSetting(pointer: string): void {
+  setLayers((l) => revertChange(l, pointer));
+}
 
 /** Where the value at `pointer` comes from. */
 export const sourceAt = (pointer: string): string => sourceOf(layers(), pointer);
