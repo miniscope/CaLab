@@ -181,7 +181,9 @@ versioned or not (Supabase's redirect allowlist must include
 <https://dev.calab.miniscope.org> serves the newest commit on `main`, to try changes before a
 release. `deploy-dev.yml` runs after each CI run that passes on a push to `main` (or by hand on
 `main`). It skips a commit that is no longer the tip of `main`, builds the site like a release
-with app version `dev`, and uploads it to `/srv/calab/releases/dev/` with the same deploy key.
+with app version `dev`, and uploads it to `/srv/calab/releases/dev/` with its own deploy key
+(secret `CALAB_DEV_DEPLOY_KEY`), which the server forces to write-only, no-delete rsync into
+that folder; the release key is never exposed to runs of `main`.
 
 - **Analytics**: dev sessions are recorded with version `dev`; Admin hides them unless "Include
   dev builds" is on. Community submissions from the dev site carry version `dev` too.
@@ -191,9 +193,9 @@ with app version `dev`, and uploads it to `/srv/calab/releases/dev/` with the sa
 - **Cleanup**: the deploy key cannot delete, so each deploy also uploads `.files`, the list of
   that build's files. On the server, `calab-dev-cleanup` (weekly systemd timer, as
   `calab-deploy`) removes files that are not on the list and are older than 7 days.
-- **Server setup**: `scripts/hosting/setup-dev-site.sh` (run once as root on the server, next
-  to `scripts/hosting/calab-dev-cleanup.sh`) creates the folder, adds the Caddy site and
-  installs the timer. The DNS record for `dev.calab.miniscope.org` must exist first. Sign-in on
+- **Server setup**: `scripts/hosting/setup-dev-site.sh <public key>` (run once as root on the
+  server, next to `scripts/hosting/calab-dev-cleanup.sh`) creates the folder, authorises the dev
+  key, adds the Caddy site and installs the timer. The DNS record for `dev.calab.miniscope.org` must exist first. Sign-in on
   the dev site needs `https://dev.calab.miniscope.org/**` in Supabase's redirect allowlist.
 
 ## Commit Conventions

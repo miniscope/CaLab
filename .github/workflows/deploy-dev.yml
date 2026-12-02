@@ -42,11 +42,11 @@ jobs:
     steps:
       - name: Check deploy secrets
         env:
-          CALAB_DEPLOY_KEY: ${{ secrets.CALAB_DEPLOY_KEY }}
+          CALAB_DEV_DEPLOY_KEY: ${{ secrets.CALAB_DEV_DEPLOY_KEY }}
           CALAB_DEPLOY_KNOWN_HOSTS: ${{ secrets.CALAB_DEPLOY_KNOWN_HOSTS }}
         run: |
-          if [ -z "$CALAB_DEPLOY_KEY" ] || [ -z "$CALAB_DEPLOY_KNOWN_HOSTS" ]; then
-            echo "::error::Secrets CALAB_DEPLOY_KEY and CALAB_DEPLOY_KNOWN_HOSTS must be set."
+          if [ -z "$CALAB_DEV_DEPLOY_KEY" ] || [ -z "$CALAB_DEPLOY_KNOWN_HOSTS" ]; then
+            echo "::error::Secrets CALAB_DEV_DEPLOY_KEY and CALAB_DEPLOY_KNOWN_HOSTS must be set."
             exit 1
           fi
 
@@ -115,24 +115,24 @@ jobs:
       - name: Set up SSH
         if: steps.tip.outputs.deploy == 'true'
         env:
-          CALAB_DEPLOY_KEY: ${{ secrets.CALAB_DEPLOY_KEY }}
+          CALAB_DEV_DEPLOY_KEY: ${{ secrets.CALAB_DEV_DEPLOY_KEY }}
           CALAB_DEPLOY_KNOWN_HOSTS: ${{ secrets.CALAB_DEPLOY_KNOWN_HOSTS }}
         run: |
           install -d -m 700 ~/.ssh
-          printf '%s\n' "$CALAB_DEPLOY_KEY" > ~/.ssh/calab_deploy
-          chmod 600 ~/.ssh/calab_deploy
+          printf '%s\n' "$CALAB_DEV_DEPLOY_KEY" > ~/.ssh/calab_dev_deploy
+          chmod 600 ~/.ssh/calab_dev_deploy
           printf '%s\n' "$CALAB_DEPLOY_KNOWN_HOSTS" > ~/.ssh/calab_known_hosts
           chmod 644 ~/.ssh/calab_known_hosts
 
-      # Remote paths are relative to /srv/calab/releases (rrsync on the server),
-      # which cannot delete: everything but the HTML first, then the HTML, then
+      # Remote paths are relative to /srv/calab/releases/dev (the key's rrsync
+      # root on the server), which cannot delete: everything but the HTML first, then the HTML, then
       # `.files`, the list of this build's files that the server's weekly
       # calab-dev-cleanup uses to remove older builds' files.
       - name: Upload to dev.calab.miniscope.org
         if: steps.tip.outputs.deploy == 'true'
         run: |
           site="dist/${{ github.event.repository.name }}"
-          ssh_cmd="ssh -i $HOME/.ssh/calab_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/calab_known_hosts -o BatchMode=yes"
+          ssh_cmd="ssh -i $HOME/.ssh/calab_dev_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/calab_known_hosts -o BatchMode=yes"
           dest="$DEPLOY_USER@$DEPLOY_HOST"
 
           assets="$RUNNER_TEMP/site-assets"
@@ -145,9 +145,9 @@ jobs:
           (cd "$site" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$list/.files"
 
           set -x
-          rsync -rlz --checksum -e "$ssh_cmd" "$assets/" "$dest:dev/"
-          rsync -rlz --checksum -e "$ssh_cmd" "$site/" "$dest:dev/"
-          rsync -rlz --checksum -e "$ssh_cmd" "$list/.files" "$dest:dev/.files"
+          rsync -rlz --checksum -e "$ssh_cmd" "$assets/" "$dest:"
+          rsync -rlz --checksum -e "$ssh_cmd" "$site/" "$dest:"
+          rsync -rlz --checksum -e "$ssh_cmd" "$list/.files" "$dest:.files"
 
       - name: Summary
         if: steps.tip.outputs.deploy == 'true'
