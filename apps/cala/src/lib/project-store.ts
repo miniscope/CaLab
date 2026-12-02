@@ -17,6 +17,7 @@ import {
   fileAt,
   fileInEntries,
   fileText,
+  type PickedFile,
   findRunFiles,
   IDENTITY_DIR,
   INDEX_FILE,
@@ -71,7 +72,7 @@ import type { BaseLayer } from './param-layers.ts';
 import type { ParamsLayer } from './run-params.ts';
 import { projectKey, type DraftStore, type RunCopyStore, type SavedRun } from './browser-store.ts';
 import type { FolderEntry, SessionInput } from './frame-source.ts';
-import type { SessionProbeResult } from '../workers/frame-types.ts';
+import type { ProbeProgress, SessionProbeResult } from '../workers/frame-types.ts';
 import type { MultiRun, OpenedRun, PlannedSession, RunProgress } from './multi-run.ts';
 import {
   projectSessionId,
@@ -92,6 +93,11 @@ import { rememberProject, type RecentStore } from './recent-projects.ts';
 import { addCalaSteps, CALA_APP, CALA_SPEC, isCalaStepKind } from './cala-app.ts';
 import { errMsg } from './errors.ts';
 import { downloadBlob } from './export.ts';
+
+/** The picked entries that are local files; a hosted recording (`UrlFile`s) has no project files. */
+function localEntries(entries: readonly FolderEntry[]): PickedFile[] {
+  return entries.filter((e): e is FolderEntry & PickedFile => e.file instanceof File);
+}
 
 /**
  * The stream roles cala's folder scan looks for; a stream of another role is kept as it is.
@@ -149,7 +155,10 @@ export interface ProjectSessionRow {
 }
 
 export interface ProjectDeps {
-  probe(sessions: SessionInput[]): Promise<SessionProbeResult[]>;
+  probe(
+    sessions: SessionInput[],
+    onProgress?: (p: ProbeProgress) => void,
+  ): Promise<SessionProbeResult[]>;
   multiRun: MultiRun;
   recent?: RecentStore;
   /** The draft project file while it is not in a folder (IndexedDB; absent: none kept). */
@@ -470,6 +479,8 @@ export function createProjectStore(deps: ProjectDeps) {
   const zipRuns = new Map<string, FoundRun>();
   const [warnings, setWarnings] = createSignal<string[]>([]);
   const [loading, setLoading] = createSignal(false);
+  /** How far the open's probe has got; null when no probe is running. */
+  const [probeProgress, setProbeProgress] = createSignal<ProbeProgress | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   /** The project file could not be read (or is newer): it is shown, never written. */
   const [readOnly, setReadOnly] = createSignal(false);
@@ -506,8 +517,9 @@ export function createProjectStore(deps: ProjectDeps) {
     return projectKey(
       o.live ? `${o.rootName}@${o.live}` : o.rootName,
       rows().map((r) => {
-        const f = (r.candidate.series.files[0]?.entry as { file?: File } | undefined)?.file;
-        return f ? `${r.planned.stream}:${f.size}:${f.lastModified}` : r.planned.stream;
+        const f = r.candidate.series.files[0]?.entry.file;
+        if (!f) return r.planned.stream;
+        return `${r.planned.stream}:${f.size}:${f instanceof File ? f.lastModified : 0}`;
       }),
     );
   };
@@ -558,7 +570,7 @@ export function createProjectStore(deps: ProjectDeps) {
       const dir = await projectDirForRead();
       return dir ? readProjectFiles(dir) : [];
     }
-    return projectFilesFromEntries(o.entries, o.rootName);
+    return projectFilesFromEntries(localEntries(o.entries), o.rootName);
   }
 
   /** The export file of a result (for View results). */
@@ -570,7 +582,7 @@ export function createProjectStore(deps: ProjectDeps) {
       if (!dir) throw new Error('The project folder is gone.');
       return fileAt(dir, r.export_path);
     }
-    return fileInEntries(o.entries, o.rootName, r.export_path);
+    return fileInEntries(localEntries(o.entries), o.rootName, r.export_path);
   }
 
   function scanned(): ScannedStream[] {
@@ -883,8 +895,9 @@ export function createProjectStore(deps: ProjectDeps) {
         const [starts, probed] = await Promise.all([
           Promise.all(o.sessions.map(readStartMs)),
           deps
-            .probe(o.sessions.map(toSessionInput))
-            .catch((err: unknown) => o.sessions.map(() => ({ error: errMsg(err) }))),
+            .probe(o.sessions.map(toSessionInput), setProbeProgress)
+            .catch((err: unknown) => o.sessions.map(() => ({ error: errMsg(err) })))
+            .finally(() => setProbeProgress(null)),
         ]);
         setCameras(await cameraStreams(o));
         setRows(
@@ -1327,6 +1340,7 @@ export function createProjectStore(deps: ProjectDeps) {
     idGroups,
     warnings,
     loading,
+    probeProgress,
     error,
     readOnly,
     olderVersion,

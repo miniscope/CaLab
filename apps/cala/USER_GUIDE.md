@@ -55,6 +55,16 @@ A **Miniscope recording folder**: a numbered series of `.avi` files, plus the si
   Chrome and Edge the picker asks permission to "view files" in the folder (read-only).
   Firefox and Safari show their own upload-worded confirmation, which is misleading:
   nothing is uploaded.
+- **No recording at hand?** Where the start page shows **Open the example recording**,
+  it opens a real UCLA Miniscope V4 recording of mouse hippocampal CA1 (CC0, from
+  [Dataverse](https://doi.org/10.25346/S6SGHPCZ)) straight from the web: nothing is
+  downloaded first, and frames are fetched as the run reads them. It runs like a folder
+  of your own, except that results download as zips (there is no folder to write to).
+  It streams about 7 MB per second of recording, more at Max speed, so use a fast
+  connection. It runs slower than files on your computer, by how much depends on your
+  connection and where you are; the run screen's header says **Streamed from the web** with the download speed of
+  the last 3 s. While it opens, the preview shows how many of its video files are open and how much has downloaded; the first open
+  after nobody has used it for a while can take 10–20 s while the host fetches the files.
 - The start page also has an optional live-source field (a WebSocket address, see the
   README). Leave it empty to work from files.
 
@@ -192,8 +202,9 @@ when they are complete; when not they say "re-reads the file" with the reason. W
 little GPU memory the run reads the file and says why. When the GPU falls behind, Discover waits for it (at
 most 30 s without progress, then the run reads the file). A GPU that makes Discover wait more than 10 % of its
 time (judged after each window, from the third on, while the recording runs) gives its factors up, and the Run
-panel and the export say "the GPU compressor made Discover wait N % of its time; the file is read instead". The
-export's `compress_wait_s` says how long Discover waited. `?factors=0` turns factors off for streams and
+panel and the export say "the GPU compressor made Discover wait N % of its time; the file is read instead". A
+streamed recording (the example) keeps its factors however long Discover waits: reading it again would download
+it again. The export's `compress_wait_s` says how long Discover waited. `?factors=0` turns factors off for streams and
 recordings: Discover only for a stream, and a recording's settle and Extract read the file, as before.
 `?factors=file` (experimental) compresses a recording's factors on the CPU instead. Look-back and Background settle run
 inside Discover.

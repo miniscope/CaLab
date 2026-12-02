@@ -1345,14 +1345,19 @@ describe('a recording compressed on the GPU', () => {
     expect([...b.store.files.keys()].sort()).toEqual(['f0.bin', 'f1.bin']);
   });
 
-  it("a GPU run hands each window's offset-grid factors to the history review", async () => {
+  it('a GPU run asks the history review to read its offset-grid factor files', async () => {
     const toReview: CompressToReview[] = [];
-    const review = { port: { postMessage: (m: CompressToReview) => toReview.push(m) }, every: 1 };
+    const review = {
+      port: { postMessage: (m: CompressToReview) => toReview.push(m) },
+      every: 1,
+      force: true,
+    };
     const { r, store, fakes } = gpuRunner(undefined, undefined, undefined, review);
     await feedAnswering(r, fakes, gpuFeed(120, 7, false));
-    expect(toReview.map((m) => m.type)).toEqual(['init', 'window', 'review', 'window', 'review']);
-    const windows = toReview.flatMap((m) => (m.type === 'window' ? [m.bytes] : []));
-    windows.forEach((bytes, k) => expect(bytes).toEqual(store.files.get(`f${k}.bin`)));
+    expect(toReview.map((m) => m.type)).toEqual(['init', 'review', 'review']);
+    const names = toReview.flatMap((m) => (m.type === 'review' ? [m.names] : []));
+    expect(names).toEqual([['f0.bin'], ['f0.bin', 'f1.bin']]);
+    for (const n of names.flat()) expect(store.files.has(n)).toBe(true);
   });
 
   it('a GPU that falls behind gives the factors up and never blocks', async () => {
@@ -1523,7 +1528,10 @@ describe('a recording compressed on the GPU', () => {
      * worker does. The fake GPU (window 50, slack 13: a ring of 63) answers
      * only when the test says.
      */
-    function connected(frames: number, o: { stallMs?: number; batchMs?: number } = {}) {
+    function connected(
+      frames: number,
+      o: { stallMs?: number; batchMs?: number; gpuKeepOnWait?: boolean } = {},
+    ) {
       const { batchMs = 0, ...feedOptions } = o;
       let clock = 0;
       let feed: CompressFeed | null = null;
@@ -1699,6 +1707,33 @@ describe('a recording compressed on the GPU', () => {
       expect(c.store.files.size).toBe(0);
       expect(statuses(c.toMain).at(-1)!.status).toMatchObject({ waits: 3 });
       expect(statuses(c.toMain).at(-1)!.status.waitS).toBeCloseTo(4.5, 9);
+    });
+
+    it('a streamed recording keeps its factors however long Discover waits for the GPU', async () => {
+      // The waits of the run above that gives up at 22 %: 2.5 s, then 1 s per window.
+      const c = connected(200, { batchMs: 1000, gpuKeepOnWait: true });
+      for (let guard = 0; !c.stage.ended; guard++) {
+        expect(guard).toBeLessThan(100);
+        await c.settle();
+        if (c.stage.waitingAt !== null) {
+          c.advance(c.stage.waits === 1 ? 2500 : 1000);
+          c.fakes[0].answer(GTILES);
+        }
+      }
+      await c.done;
+      await c.settle();
+      while (c.fakes[0].pending.length > 0) {
+        c.fakes[0].answer(GTILES);
+        await c.settle();
+      }
+      expect(c.sent[0]).toMatchObject({ type: 'init', gpu: true, gpuKeepOnWait: true });
+      expect(errors(c.toMain)).toEqual([]);
+      expect(statuses(c.toMain).at(-1)!.status).toMatchObject({
+        final: true,
+        windows: 4,
+        frames: 200,
+      });
+      expect(c.store.files.size).toBe(4);
     });
 
     it('a GPU that keeps Discover waiting less than 10 % of its time keeps its factors', async () => {

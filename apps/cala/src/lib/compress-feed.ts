@@ -52,6 +52,8 @@ export interface CompressFeedOptions {
   gpu?: boolean;
   /** With `gpu`: windows the CPU compresses too, to check the GPU's factors (`?debug&gpucheck=N`). */
   gpuCheck?: number;
+  /** With `gpu`: keep the factors however long Discover waits for the GPU (`CompressInit.gpuKeepOnWait`). */
+  gpuKeepOnWait?: boolean;
   /** With `gpu`: a wait for room gives up after this long without progress, ms (default `GPU_STALL_S`). */
   stallMs?: number;
 }
@@ -101,7 +103,7 @@ export class CompressFeed implements CompressFeedLike {
   private readonly o: Required<
     Omit<
       CompressFeedOptions,
-      'pool' | 'backlogCap' | 'frameExtract' | 'gpu' | 'gpuCheck' | 'stallMs'
+      'pool' | 'backlogCap' | 'frameExtract' | 'gpu' | 'gpuCheck' | 'gpuKeepOnWait' | 'stallMs'
     >
   > & {
     pool?: PoolWidth;
@@ -109,6 +111,7 @@ export class CompressFeed implements CompressFeedLike {
     frameExtract?: boolean;
     gpu?: boolean;
     gpuCheck?: number;
+    gpuKeepOnWait?: boolean;
     stallMs?: number;
   };
   private readonly px: number;
@@ -160,6 +163,7 @@ export class CompressFeed implements CompressFeedLike {
       frameExtract,
       gpu,
       gpuCheck,
+      gpuKeepOnWait,
     } = this.o;
     if (!this.initSent) {
       this.port.postMessage({
@@ -178,6 +182,7 @@ export class CompressFeed implements CompressFeedLike {
         ...(frameExtract ? { frameExtract } : {}),
         ...(gpu ? { gpu } : {}),
         ...(gpu && gpuCheck ? { gpuCheck } : {}),
+        ...(gpu && gpuKeepOnWait ? { gpuKeepOnWait } : {}),
       });
       this.initSent = true;
     }

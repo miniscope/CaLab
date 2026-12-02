@@ -17,8 +17,9 @@ What is here:
   folder it finds the numbered `.avi` series (`0.avi` or `msCam0.avi`, optionally
   zero-padded; `src/lib/video-series.ts` groups, ranks and sorts them), parses each header from a 64 KB prefix and
   the `idx1` region with the wasm `AviHeader` (`crates/cala/src/avi.rs`), and
-  exposes `readFrame(globalIndex)` using `File.slice`; a whole video is never
-  loaded. The frame rate comes from `timeStamps.csv`, else `metaData.json`,
+  exposes `readFrame(globalIndex)` using `slice` on each file; a whole video is never
+  loaded. A file is a local `File` or a hosted `UrlFile` (`src/lib/url-file.ts`),
+  whose byte ranges `src/lib/range-reader.ts` fetches with HTTP `Range` requests. The frame rate comes from `timeStamps.csv`, else `metaData.json`,
   never from the AVI header (real 20 fps files declare 60).
 - `src/lib/cala-wasm.ts`: the only importer of `crates/cala/pkg/`.
 - `src/workers/frame-worker.ts` + `src/lib/frame-client.ts`: the worker that
@@ -70,6 +71,67 @@ What is here:
   headless on the first frames (`StageChain`, no flat field)
   (`--motion N`, `--motion-only`) and prints shift and flicker statistics and
   throughput (`--flicker-mode 0` turns the flicker stage off, for timing it).
+
+## The example recording
+
+The start page's **Open the example recording** opens a Miniscope folder served
+over HTTP, so people can try cala without data of their own. It is shown only
+when the build sets `VITE_CALA_EXAMPLE_URL` to the folder's base URL. The
+deploy (`.github/workflows/deploy.yml`) points it at the public Cloudflare R2
+bucket `calab-example`, folder `ucla-v4-ca1/` (the full 20-minute UCLA
+Miniscope V4 CA1 recording, CC0), through the URL in the repository variable
+`CALA_EXAMPLE_URL`: a custom domain on the bucket with a Cloudflare cache rule
+(eligible for cache, edge TTL one month), so the files are served from
+Cloudflare's edge cache. Without the variable the deploy falls back to the
+bucket's r2.dev URL, which has no edge cache and streams too slowly for a
+smooth run. The bucket is separate from the private donation bucket. The
+same files are on Hugging Face,
+[`MarcelMB/cala-example-v4-ca1`](https://huggingface.co/datasets/MarcelMB/cala-example-v4-ca1),
+as a download mirror: its CDN is too slow over the single connection a browser
+uses to stream the example.
+
+- The folder holds the AVIs, a `metaData.json` (for its frame rate) and a
+  `manifest.json` listing each file's path and size in bytes
+  (`src/lib/example-recording.ts`). The files open as `UrlFile`s and run like a
+  picked folder: random access, look-back, Final settle and Extract read byte
+  ranges on demand. There is no folder handle, so runs download as zips.
+- The host must answer `Range: bytes=a-b` with `206` and allow it over CORS:
+  `Access-Control-Allow-Origin` for the app's origin, methods `GET, HEAD,
+OPTIONS`, `Access-Control-Allow-Headers: Range`. Any static bucket or server
+  that does this works (Cloudflare R2, S3, nginx), if it is fast over few
+  connections: browsers send every request to one host over one HTTP/2
+  connection (six with HTTP/1.1). `src/lib/range-reader.ts` reads small
+  requests ahead to 1 MB blocks (except a file's header at byte 0, so opening a
+  recording downloads a few MB), keeps up to 32 MB of sequential reads in
+  flight, sends later requests to the address a redirect led to, bypasses the
+  browser's HTTP cache, retries network errors and 5xx twice, and names the
+  file on a `416` (the hosted file is shorter than listed) or a host that
+  ignores `Range`.
+- Prepare a folder from a recording (the raw folder is only read):
+
+  ```sh
+  node apps/cala/scripts/example-manifest.mjs <raw-folder> <out-folder> --fps 20 --device-type Miniscope_V4_BNO --name UCLA_V4_CA1_example
+  ```
+
+  `--files N` takes the first N numbered AVIs (all by default); `--fps` and
+  `--device-type` write the `metaData.json`. Upload the printed AVIs and `<out-folder>`'s files into
+  one directory of the host.
+
+- Try it locally: serve the raw folder and the prepared files together
+  (later folders shadow earlier ones; each needs the same subfolder name as the
+  URL path), then start the dev server pointed at it:
+
+  ```sh
+  node apps/cala/scripts/range-server.mjs <dir-with-raw-as-v4> <dir-with-out-as-v4> --port 8791
+  VITE_CALA_EXAMPLE_URL=http://127.0.0.1:8791/v4/ npm run dev cala
+  ```
+
+- Traffic: a 600 × 600 8-bit recording is about 7 MB per second of recording
+  at real time; Discover at Max and the look-back re-reads fetch more. A full
+  run of the 20-minute V4 recording (24 files, 8.0 GB) reads at least 8 GB; the
+  first 6 files (5 minutes, 2.2 GB) about a quarter of that.
+- The e2e test `e2e/cala-example.spec.ts` serves synthetic AVIs with
+  `range-server.mjs` and runs the example through Discover.
 
 ## Sensor flat field (on by default)
 
@@ -502,26 +564,41 @@ marks the factors unusable and both stages re-read the file. A Joint run
 with `?factors=file` runs as with `?compress`. `?factors=file` on a live
 stream means `?factors`.
 
-### History review (`?review`)
+### History review (Advanced: **History review**, off by default)
 
-With `?review` (`review=N`: every N windows, default 8), the run looks
-through its compressed history for cells the slow loop missed
+With **History review** on (`factors.history_review`, under Advanced ›
+Factors), the run looks every 8 compressed windows, and once more before the
+Final settle, through the last 10 minutes of its compressed history
+(`REVIEW_HISTORY_S`) for cells the slow loop missed
 (`crates/cala/src/compress/review.rs`; not the History tab, which plots a
 run's metrics). It reviews whatever the run compresses: the offset-grid
 factors of a stream or a recording by default (each tile's spatial factors
 weighted by its blending weights), plain tiles with `?factors=0&compress`.
 It is off on a page without the compress worker (`?factors=0` alone).
+`?review` turns it on for every run of the page (`review=N`: every N
+windows) and `?review=0` off, whatever the setting (measurements). It is off
+by default because on sims its candidates are real cells but the final
+library does not change beyond run-to-run noise
+(`tools/cala-eval/results/2026-12-01-history-review-quality.md`). With
+`?review` one core is left for it: below 10 cores Discover has one visit
+worker fewer (8 cores: 2 instead of 3, never fewer than
+`MIN_VISIT_WORKERS`); the setting leaves the counts alone (they are fixed
+when the page loads).
 
-- `src/lib/compress-runner.ts`: after compressing a window (on the CPU or the
-  GPU), sends its factor file to the review worker and, every N windows, the
-  newest library with the request to review. Windows compressed after
-  Discover's last frame are not sent.
-- `src/workers/review-worker.ts` + `src/lib/review-runner.ts`: keep the factors
-  of every window in memory (`HistoryReview`) and scan them a few grid rows at
-  a time. One review at a time: one that comes due meanwhile is skipped. A
-  review takes seconds to minutes, which is why it has a worker to itself;
-  one core is left free for it when the visit workers are counted (there is
-  always at least one visit worker: `MIN_VISIT_WORKERS`).
+- `src/lib/compress-runner.ts`: every N compressed windows (on the CPU or the
+  GPU) asks for a review of the factor files covering the last 10 minutes
+  (`recentWindows`, `src/lib/review-history.ts`), with the newest library,
+  over a port to the main thread. None after Discover's last frame (the final
+  review takes over).
+- `src/lib/review-pool.ts`: runs a review in 8 bands of grid rows over band
+  workers (`src/workers/review-band-worker.ts`, `src/lib/review-band.ts`), at
+  most `reviewWorkers` at a time while Discover runs (logical cores − 8, 1
+  to 4). Each band reads the files from the run folder in OPFS and keeps only
+  its rows of every tile, blending weights applied (`HistoryReview.setBand`);
+  band 0's worker picks the candidates from every band's statistics
+  (`finishBands`). Nothing is kept between reviews, so a run of any length
+  (days, weeks) costs the same memory. One review at a time: one that comes
+  due meanwhile is skipped.
 - `src/lib/review-store.ts`: passes the candidates to the slow worker
   (`SlowClient.addReviewed`) and counts the cells added; the Compute tab's
   History review row (`reviewRow` in `src/lib/compute-summary.ts`) shows how often,
@@ -530,7 +607,26 @@ It is off on a page without the compress worker (`?factors=0` alone).
 - `src/lib/slow-runner.ts`: adds the candidates (`SlowLoop.addReviewed`, on
   probation like any add) once no tile visit is out.
 
-Beyond 3 GB of factors the review worker drops its oldest windows.
+A review keeps only what it reads of each window (the factors, not the
+per-pixel means, discarded variances and valid shares).
+
+**The final review.** The periodic reviews run every few windows, so the
+last minutes of a run would never be reviewed. When Discover has read its
+last frame and the slow loop waits for the factors, the main thread runs one
+more review over the last 10 minutes (`src/lib/final-review.ts`), and only then
+answers the slow loop, so the Final settle refines what it found too:
+
+- A periodic review still running stops (`PeriodicReview.stop`), and the
+  final review runs on the same band pool with `finalBands` workers at a
+  time (logical cores minus 2, 1 to 4): the same candidates as one whole
+  review.
+- The candidates go to the slow loop; if a visit is out, the slow loop holds
+  the factors' answer until they are added (`SlowRunner.factorsHeld`).
+- The final review's work is bounded (the last 10 min, in 8 bands), so the
+  settle waits as long as it makes progress. One that finishes no band within
+  60 s (`FINAL_REVIEW_STALL_MS`), or fails, is dropped with a run warning, and
+  the settle starts without it. Runs without a factor wait
+  (`?factors=0&compress`) have no final review.
 
 A window waits on disk (432 MB at 600 x 600) until it is compressed, so a
 replay faster than the compressor (about 8 ms per frame) queues windows there.

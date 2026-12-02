@@ -53,6 +53,12 @@ export interface CompressInit {
    * the GPU's factors are from the CPU's (`CompressStatus.check`; `?debug&gpucheck=N`).
    */
   gpuCheck?: number;
+  /**
+   * With `gpu`: Discover's waits for the GPU never give the factors up (`GPU_WAIT_SHARE_MAX` does
+   * not apply). Set for a streamed recording, whose re-read for the Final settle and Extract is a
+   * download.
+   */
+  gpuKeepOnWait?: boolean;
 }
 
 /**
@@ -245,13 +251,15 @@ export type CompressToMain =
 /** Main thread -> compress worker. */
 export type MainToCompress =
   /**
-   * The port to the fast worker and, with the history review on, the port to
-   * the review worker and the closed windows between two reviews.
+   * The port to the fast worker and, on a page that can review its history,
+   * the port to the main thread's review pool, the compressed windows between
+   * two reviews and `force` (`?review`: true, `?review=0`: false; absent: each
+   * run's `factors.history_review` decides).
    */
   | {
       type: 'connect';
       port: MessagePort;
-      review?: { port: MessagePort; every: number };
+      review?: { port: MessagePort; every: number; force?: boolean };
       /** One port per compress helper (`compress-helper-worker.ts`). */
       helpers?: MessagePort[];
     }

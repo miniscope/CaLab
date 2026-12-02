@@ -22,6 +22,11 @@ export interface FactorRunPlan {
   factorFile: boolean;
   /** A factor file run compressed on the GPU (the default, `?factors=gpu`; absent: on the CPU, `?factors=file`). */
   gpu?: boolean;
+  /**
+   * With `gpu`: the factors are kept however long Discover waits for the GPU (a streamed
+   * recording, whose re-read is a download; `CompressInit.gpuKeepOnWait`).
+   */
+  gpuKeepOnWait?: boolean;
 }
 
 export function factorRunPlan(o: {
@@ -38,6 +43,8 @@ export function factorRunPlan(o: {
   compress: boolean;
   discover: boolean;
   joint?: boolean;
+  /** The recording is read from a web host (`UrlFile`s), not from local files. */
+  streamed?: boolean;
 }): FactorRunPlan {
   const none = { factorSettle: false, factorFile: false };
   if ((o.factors || o.factorsDefault) && o.live && o.discover)
@@ -48,6 +55,7 @@ export function factorRunPlan(o: {
       factorSettle: false,
       factorFile: true,
       ...(o.factorsGpu ? { gpu: true } : {}),
+      ...(o.factorsGpu && o.streamed ? { gpuKeepOnWait: true } : {}),
     };
   if (o.factors || o.compress) return { compress: 'plain', ...none };
   return { compress: null, ...none };
@@ -82,15 +90,21 @@ export interface PageFactors {
   compressAsked: boolean;
   /** The page needs the compress worker (every page but `?factors=0` without `?compress`). */
   compressWorker: boolean;
-  /** The history review runs (`?review` on a page that compresses: every page but `?factors=0` without `?compress`). */
+  /**
+   * `?review` (not `=0`) on a page that compresses (every page but `?factors=0` without
+   * `?compress`): every run reviews its history, whatever its `factors.history_review`.
+   */
   review: boolean;
+  /** `?review=0` on a page that compresses: no run reviews its history. */
+  reviewOff: boolean;
 }
 
 /**
  * Read the page's switches once. A stream is a factor run and a recording a GPU
- * factor run unless `?factors=0`. `?review` adds the history review to
- * whatever the run compresses (offset grids on the factor routes, plain tiles
- * with `?factors=0&compress`).
+ * factor run unless `?factors=0`. The history review (a run's
+ * `factors.history_review`, off by default) reads whatever the run compresses
+ * (offset grids on the factor routes, plain tiles with `?factors=0&compress`);
+ * `?review` turns it on for every run of the page, `?review=0` off.
  */
 export function factorsFromPage(p: URLSearchParams): PageFactors {
   const off = p.get('factors') === '0';
@@ -105,7 +119,8 @@ export function factorsFromPage(p: URLSearchParams): PageFactors {
     factorsDefault,
     compressAsked,
     compressWorker,
-    review: compressWorker && p.has('review'),
+    review: compressWorker && p.has('review') && p.get('review') !== '0',
+    reviewOff: compressWorker && p.get('review') === '0',
   };
 }
 

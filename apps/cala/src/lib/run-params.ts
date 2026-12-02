@@ -249,7 +249,8 @@ export interface EngineView {
     on_factors_window_sweeps: number;
   };
   qc: { enabled: boolean; min_snr: number; pair_r: number; motion_r2_flag: number };
-  factors: { window_frames: number };
+  /** `history_review`: the history review runs (`factors.history_review`). */
+  factors: { window_frames: number; history_review: boolean };
 }
 
 /** A run's resolved params: `ResolvedParams.toJson`'s text and what it holds. */

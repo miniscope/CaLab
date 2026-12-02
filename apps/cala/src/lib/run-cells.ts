@@ -164,5 +164,6 @@ export function compressFeedOptions(
     ...(cells.compressFrameExtract ? { frameExtract: true } : {}),
     ...(cells.compressGpu ? { gpu: true } : {}),
     ...(cells.compressGpuCheck ? { gpuCheck: cells.compressGpuCheck } : {}),
+    ...(cells.compressGpuKeepOnWait ? { gpuKeepOnWait: true } : {}),
   };
 }

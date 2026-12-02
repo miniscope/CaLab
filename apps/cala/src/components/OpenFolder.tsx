@@ -27,6 +27,7 @@ import type { ReadDirLike } from '@calab/project';
 import type { RecentProject } from '../lib/recent-projects.ts';
 import { ensurePermission } from '../lib/fs-handles.ts';
 import { errMsg } from '../lib/errors.ts';
+import { loadExample } from '../lib/example-recording.ts';
 
 /** The files of one top-level subfolder, re-rooted so that subfolder is the picked folder. */
 export function subfolderEntries(entries: FolderEntry[], root: string, sub: string): FolderEntry[] {
@@ -53,6 +54,8 @@ interface OpenFolderProps {
   /** Recent projects (Chrome, Edge), most recent first. */
   recent?: RecentProject[];
   onForget?: (r: RecentProject) => void;
+  /** Base URL of the hosted example recording (`lib/example-recording.ts`); absent hides its entry. */
+  exampleUrl?: string | null;
 }
 
 /**
@@ -235,6 +238,22 @@ export function OpenFolder(props: OpenFolderProps): JSX.Element {
     });
   }
 
+  const [exampleLoading, setExampleLoading] = createSignal(false);
+
+  /** Open the hosted example recording as if its folder had been picked (no folder handle). */
+  async function openExample(base: string) {
+    setPickError(null);
+    setExampleLoading(true);
+    try {
+      const { entries } = await loadExample(base);
+      await submitProject(entries);
+    } catch (err) {
+      setPickError(errMsg(err));
+    } finally {
+      setExampleLoading(false);
+    }
+  }
+
   // Chrome and Edge: the read-only directory picker ("view files"). Elsewhere
   // the hidden webkitdirectory input, whose prompt says "upload".
   const openFolder = () => {
@@ -409,6 +428,25 @@ export function OpenFolder(props: OpenFolderProps): JSX.Element {
           Choose individual files
         </button>
       </p>
+      <Show when={props.exampleUrl}>
+        {(base) => (
+          <p class="file-info" data-testid="example-entry">
+            <button
+              type="button"
+              class="btn-secondary btn-small"
+              data-testid="example-open"
+              disabled={exampleLoading() || props.loading}
+              onClick={() => void openExample(base())}
+            >
+              Open the example recording
+            </button>{' '}
+            <span class="cala-muted">
+              No data at hand? A real Miniscope V4 recording of mouse CA1 (CC0), streamed from the
+              web while it runs: slower than local files, depending on your connection.
+            </span>
+          </p>
+        )}
+      </Show>
       <p class="file-info" data-testid="local-note">
         Files are read locally and never leave your computer.
       </p>
