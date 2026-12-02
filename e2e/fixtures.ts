@@ -224,14 +224,15 @@ export const test = base.extend<{ health: PageHealth }>({
 });
 
 /**
- * Skips the test where OPFS sync access handles, and so cala's factor files, do not work in the
- * browser's test context: WebKit outside a persistent context (Linux, see
- * PERSISTENT_CONTEXT_BROWSERS). Call it first in a test that needs factor files.
+ * Skips the test where OPFS does not work in the browser's test context: WebKit outside a
+ * persistent context (Linux, see PERSISTENT_CONTEXT_BROWSERS), where `createSyncAccessHandle`
+ * and even `navigator.storage.getDirectory()` fail ("unknown transient reason"). cala keeps its
+ * factor files, run copies and scratch files there. Call it first in a test that needs OPFS.
  */
-export function skipWithoutFactorFiles(browserName: string): void {
+export function skipWithoutOpfs(browserName: string): void {
   test.skip(
     browserName === 'webkit' && !PERSISTENT_CONTEXT_BROWSERS.has(browserName),
-    'WebKit outside a persistent context: OPFS sync access handles fail, so no factor files',
+    'WebKit outside a persistent context: OPFS fails',
   );
 }
 

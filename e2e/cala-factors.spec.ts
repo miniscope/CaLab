@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { test, expect, skipWithoutFactorFiles } from './fixtures.ts';
+import { test, expect, skipWithoutOpfs } from './fixtures.ts';
 import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
 import { exportNpz, hasEntry, metaText, startRun } from './cala-helpers.ts';
 
@@ -48,7 +48,7 @@ test('Cala: with ?factors=file a recording settles and extracts on its factors',
   page,
   browserName,
 }) => {
-  skipWithoutFactorFiles(browserName);
+  skipWithoutOpfs(browserName);
   test.setTimeout(300_000);
   await openAndExtract(page, '?factors=file&debug');
   await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors');
@@ -81,7 +81,7 @@ test('Cala: the settle on the factors goes window by window by default', async (
   page,
   browserName,
 }) => {
-  skipWithoutFactorFiles(browserName);
+  skipWithoutOpfs(browserName);
   test.setTimeout(300_000);
   await page.addInitScript(() => {
     delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
@@ -150,7 +150,7 @@ test('Cala: a params file with the frame settle engine settles frame by frame on
   page,
   browserName,
 }) => {
-  skipWithoutFactorFiles(browserName);
+  skipWithoutOpfs(browserName);
   test.setTimeout(300_000);
   // `settle.on_factors.engine` is an internal param: a config file sets it.
   const config = join(mkdtempSync(join(tmpdir(), 'cala-factors-frame-e2e-')), 'frame.json');
@@ -195,7 +195,7 @@ test('Cala: a ?factors=file recording compressed and extracted by a pool of thre
   page,
   browserName,
 }) => {
-  skipWithoutFactorFiles(browserName);
+  skipWithoutOpfs(browserName);
   test.setTimeout(300_000);
   await openAndExtract(page, '?factors=file&debug&cpool=3,3,3');
   await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors');
@@ -210,7 +210,9 @@ test('Cala: a ?factors=file recording compressed and extracted by a pool of thre
 
 test('Cala: a recording without a switch is a GPU factor run; without WebGPU it reads the file and says why', async ({
   page,
+  browserName,
 }) => {
+  skipWithoutOpfs(browserName);
   test.setTimeout(300_000);
   // No switch: the GPU route (what ?factors=gpu asks for). Headless Chromium and Firefox have no
   // WebGPU adapter: the compressor cannot start, so the settle and Extract read the file.

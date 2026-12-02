@@ -2,7 +2,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Download, Page } from '@playwright/test';
-import { test, expect } from './fixtures.ts';
+import { test, expect, skipWithoutOpfs } from './fixtures.ts';
 import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
 import { metaText } from './cala-helpers.ts';
 
@@ -562,7 +562,9 @@ test("Cala: project defaults and a session's own value reach the run file; its e
 
 test('Cala: without the File System Access API a reload keeps the plan, and a run cut short leaves its run file', async ({
   page,
+  browserName,
 }) => {
+  skipWithoutOpfs(browserName);
   test.setTimeout(300_000);
   const base = mkdtempSync(join(tmpdir(), 'cala-reload-e2e-'));
   const animal = join(base, 'mouse1');
