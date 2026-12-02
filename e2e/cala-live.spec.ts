@@ -46,7 +46,11 @@ async function startSim(folder: string, extra: string[] = []): Promise<void> {
 
 test('Cala: a live source streams through the pipeline to the end, as a one-session project', async ({
   page,
+  browserName,
 }) => {
+  // Without OPFS (WebKit on Linux) the run's export is skipped: a live stream re-reads its past
+  // frames only through OPFS.
+  skipWithoutOpfs(browserName);
   const folder = mkdtempSync(join(tmpdir(), 'cala-live-e2e-'));
   // 450 frames: past the two 200-frame warm-ups, so frames are processed live. One real cell
   // (`cellMovie`'s at (12, 12)): the run's export needs a cell, and a plain noise movie gave one
