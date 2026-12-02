@@ -10,16 +10,17 @@ Calcium imaging analysis tools
 
 ## What is CaLab?
 
-CaLab is a suite of tools for calcium imaging deconvolution — recovering neural spiking activity from fluorescence traces. The tools run entirely in the browser (no installation, no server-side processing) and are backed by a fast FISTA solver written in Rust.
+CaLab is a suite of tools for calcium imaging analysis — finding cells in raw 1-photon video, recovering neural spiking activity from fluorescence traces, and relating that activity to behaviour. The tools run entirely in the browser (no installation, no server-side processing) and are backed by a fast FISTA solver written in Rust.
 
 Your trace data never leaves the browser. The apps collect anonymous usage analytics through Supabase (country/region, screen size, browser family, referrer domain, app version, and high-level event names). Sharing parameters with the community is a separate, explicit opt-in that requires email sign-in.
 
-CaLab provides two deconvolution approaches:
+For deconvolution, CaLab provides two approaches:
 
 - **[CaTune](https://calab.miniscope.org/CaTune/)** — interactive parameter tuning. You choose the deconvolution parameters (rise time, decay time, sparsity) while watching the solver update in real time, then export them for batch processing.
 - **[CaDecon](https://calab.miniscope.org/CaDecon/)** — automated deconvolution. Estimates the calcium kernel and deconvolution parameters directly from your data using the InDeCa algorithm — no manual tuning needed.
 
 - **[Cala](https://calab.miniscope.org/Cala/)** (beta) — streaming cell finding. Reads a raw 1-photon Miniscope AVI folder in place and finds somatic footprints and extracts traces frame by frame, with quality-control indicators. See the **[user guide](apps/cala/USER_GUIDE.md)**.
+- **[CaBaNA](https://calab.miniscope.org/CaBaNA/)** (beta) — behavioural and neural analysis. Opens an animal project made by Cala and CaDecon, imports the behaviour, and finds place cells, behaviour-state selectivity (auROC) and peri-event responses (PETH), each tested against time shifts of the cell's own activity. **Try example data** runs it on a simulated animal. See its **[README](apps/cabana/README.md)**.
 
 A companion **[Python package](https://calab.readthedocs.io)** (`calab`) provides the same solver as a native Python extension, plus utilities for loading data from CaImAn and Minian, synthetic trace simulation, and batch processing from scripts.
 
@@ -42,7 +43,10 @@ An optional **community sharing** feature (powered by Supabase) lets users share
 
 CaDecon also opens an animal project that cala made: **Open animal folder** (the folder holding
 `calab-project/`) lists the sessions and streams with cala's current result for each, and
-**Load traces** loads a stream's traces with their cala cell ids and frame rate. After a run,
+**Load traces** loads a stream's traces with their cala cell ids and frame rate (by default only
+the cells that pass cala's QC; untick **Load only the cells that pass cala's QC** for all). Where
+the browser may write the folder, the run file is written when the run starts and updated when it
+ends; a run left running by a closed page reads as interrupted. After a run,
 **Save to project** writes `calab-project/runs/<run id>/calab-run.json` and
 `<stream>/cadecon-activity.npz` (per-cell event counts, `cell_ids`, `alpha`, `baseline`, `pve`,
 `frame_times_s`; read it with `np.load`) and updates the index. Where the browser cannot write
@@ -91,7 +95,8 @@ The `calab` Python package runs the same Rust FISTA solver (compiled to a native
 - **CaDecon workflow** — `decon()` for automated deconvolution, with headless mode for scripting/CI
 - **Data loaders** — load traces from CaImAn (HDF5) and Minian (Zarr) pipelines
 - **Simulation** — generate synthetic traces with ground truth for benchmarking
-- **CLI** — `calab tune`, `calab cadecon`, `calab deconvolve`, `calab convert`, `calab info`
+- **CaLab projects and CaBaNA** — `calab.project` and `calab.io` read the projects, Cala exports, CaDecon activity and `calab-behavior` artifacts the apps write; `calab.behavior` writes behaviour; `calab.cabana` runs CaBaNA's analyses headless through the same Rust core as the browser
+- **CLI** — `calab tune`, `calab cadecon`, `calab deconvolve`, `calab convert`, `calab info`, `calab cabana place`
 
 ```bash
 pip install calab                # core package
@@ -108,6 +113,7 @@ pip install calab[headless]      # + headless browser for CaDecon
 ├── apps/
 │   ├── catune/                  # SolidJS SPA — interactive parameter tuning
 │   ├── cadecon/                 # SolidJS SPA — automated deconvolution
+│   ├── cala/                    # SolidJS SPA — streaming cell finding (WASM + WebGPU)
 │   ├── cabana/                  # SolidJS SPA — behavioral & neural analysis
 │   ├── admin/                   # SolidJS SPA — usage analytics and moderation (unlisted)
 │   └── _template/               # Scaffold for a new app (docs/NEW_APP.md)
@@ -116,13 +122,18 @@ pip install calab[headless]      # + headless browser for CaDecon
 │   ├── compute/                 # @calab/compute — worker pool, warm-start cache
 │   ├── compute-gpu/             # @calab/compute-gpu — WebGPU batched FISTA solver (dev-only)
 │   ├── io/                      # @calab/io — file parsers, validation, export
+│   ├── project/                 # @calab/project — the CaLab project files shared by every app
 │   ├── community/               # @calab/community — Supabase DAL, submission logic
 │   ├── community-ui/            # @calab/community-ui — community sharing widgets
 │   ├── tutorials/               # @calab/tutorials — tutorial types, progress persistence
 │   ├── ui/                      # @calab/ui — shared layout components
 │   └── vite-config/             # @calab/vite-config — shared Vite/Vitest config
 ├── crates/
-│   └── solver/                  # Rust FISTA solver crate (WASM + PyO3)
+│   ├── solver/                  # Rust FISTA solver crate (WASM + PyO3)
+│   ├── cala/                    # Rust cala engine (WASM)
+│   ├── cabana/                  # Rust CaBaNA analysis core (WASM + PyO3)
+│   ├── numerics/                # Shared Rust linear algebra, RNG and quantiles
+│   └── pyext/                   # The one Python extension wheel (solver + CaBaNA)
 ├── python/                      # Python companion package
 ├── docs/                        # Documentation
 ├── e2e/                         # Playwright smoke tests for the built site

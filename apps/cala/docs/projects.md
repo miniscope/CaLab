@@ -397,10 +397,8 @@ folder's handle, or among the files of a folder picked through a file input).
   - Stages: `meta_json.stages`. Flat field: `flat_field_gain` (format 5).
   - Recording: the export's own facts (length, rate, cells, app version,
     format).
-- **Older exports open.** Each part a file lacks says "not in this export":
-  formats 1 to 4 have no FOV images or flat-field map (the cells are drawn on
-  a black field), formats 1 and 2 (before #370) no stage list, and the app
-  wrote no History into exports before format 5.
+- **Only format 10 opens.** An export of format 9 or older is refused with
+  the reason (`openCalaExport`): run that session again.
 
 ## Run plans
 

@@ -24,7 +24,7 @@ pip install calab[headless]
 playwright install chromium
 ```
 
-Requires **Python 3.10+**. Pre-built wheels include the compiled Rust solver for Linux, macOS, and Windows -- no Rust toolchain needed.
+Requires **Python 3.11+**. Pre-built wheels include the compiled Rust solver and the CaBaNA core for Linux, macOS, and Windows -- no Rust toolchain needed.
 
 ## CaBaNA and CaLab projects
 
@@ -73,7 +73,7 @@ r.response, r.response_p_adj, r.curve, r.latency_s, (r.n_outside, r.n_edge, r.n_
 | Spatial information | 0.058         | 0.059          | 0.048–0.054    |                 |
 | Map stability       | 0.046         | 0.054          | 0.052          |                 |
 
-The default place call needs both tests, each corrected across cells, and stays far below α. With 30 s states the 20-minute auROC rate is 0.057–0.060. In short sessions the observed alignment also lands beyond every shift more often than the p-value's floor implies. In 5-minute sessions where every cell is untuned, Benjamini-Hochberg made at least one auROC discovery in 19 % of calcium sessions (1 % on events). Treat auROC discoveries in short calcium sessions where all cells may be untuned as unreliable. The PETH test uses the same shift plan and the same exclusion of near shifts, so treat its corrected discoveries in short sessions the same way (its own calibration, without a BH rate by session length: `tools/cabana-eval/results/2026-12-01-peth.md`); the app warns below `inference.short_session_s` (600 s) in both tabs. Sources: `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md` and `2026-12-01-calibrated-p.md`.
+The default place call needs both tests, each corrected across cells, and stays far below α. With 30 s states the 20-minute auROC rate is 0.057–0.060. In short sessions the observed alignment also lands beyond every shift more often than the p-value's floor implies. In 5-minute sessions where every cell is untuned, Benjamini-Hochberg made at least one auROC discovery in 19 % of calcium sessions (1 % on events). Treat auROC discoveries in short calcium sessions where all cells may be untuned as unreliable. The PETH test uses the same shift plan and the same exclusion of near shifts, so treat its corrected discoveries in short sessions the same way (its own calibration, without a BH rate by session length: `tools/cabana-eval/results/2026-12-01-peth.md`); the app warns below `inference.short_session_s` (600 s) on both analysis cards. Sources: `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md` and `2026-12-01-calibrated-p.md`.
 
 ## CaTune: Interactive Parameter Tuning
 
@@ -222,6 +222,9 @@ calab convert caiman_results.hdf5 --format caiman -o my_recording
 
 # Show file info
 calab info my_traces.npy
+
+# CaBaNA place cells of one session of a CaLab project, written as a run of the project
+calab cabana place data/mouse-1 session-1 --params params.json
 
 # Print version
 calab --version

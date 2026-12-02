@@ -125,8 +125,8 @@ that fire more in the center and 4 untuned cells. Each example plants one proble
 
 | Example                    | Planted                                            | Where CaBaNA shows it                                     |
 | -------------------------- | -------------------------------------------------- | --------------------------------------------------------- |
-| Tuned open field (default) | a few lost frames, a 4 s dropout, five jumps       | every analysis finds its cells; Position QC               |
-| Poor tracking              | a 70 s dropout, lost frames every 4.5 s, ten jumps | Position QC flags lost samples, gaps and jumps            |
+| Tuned open field (default) | a few lost frames, a 4 s dropout, five jumps       | every analysis finds its cells; Position checks           |
+| Poor tracking              | a 70 s dropout, lost frames every 4.5 s, ten jumps | Position checks flag lost samples, gaps and jumps         |
 | Camera clock drift         | camera clock 0.35 s ahead and 0.04 % slow          | `preprocess.clock` in the project's settings maps it back |
 | Tone after the session     | a tone marker 15 s past the end                    | the PETH events table drops it as outside the recording   |
 | No position                | states and events only                             | Place cells says the behaviour has no position            |

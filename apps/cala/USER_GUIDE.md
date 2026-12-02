@@ -343,8 +343,13 @@ grouped:
   the V3 preset 2.5 µm, an estimate from its optics. With no preset it is the V4's 2.4 µm through
   your optics. A value you set overrides the preset; the run record states the σ used and whether
   it came from the preset, an override or the V4's value scaled), motion correction (largest shift, in µm at
-  the sample: 24 µm, 15 px on a V4; the template time constant), preprocessing, the cell finder's thresholds and memory, the look-back
-  horizon and the QC pass rule. Each field's **?** explains it and gives its range; a value
+  the sample: 24 µm, 15 px on a V4; the template time constant; **Chance-peak probability**,
+  default 1e-6: a frame whose correlation peak noise alone could often reach keeps the previous
+  frame's shift and is counted as **held**), preprocessing, the cell finder's thresholds and memory, the look-back
+  horizon, the QC pass rule and **History review** (off by default: every 8 factor windows,
+  and once more before the Final settle, the run looks back over the last 10 minutes of its
+  compressed recording for cells Discover missed, which join on probation; it costs about
+  0.4 GB and a short wait before the Final settle, and needs factors). Each field's **?** explains it and gives its range; a value
   outside the range is refused with a message under the field.
 - **Start from footprints of a past run** (in the **Stages** card): pick a result of the project or an export file,
   which cells (**All**, **Pass QC** or **Listed ids**) and what the run does with them:
@@ -748,9 +753,8 @@ The project's table:
   clicked cell's footprint and trace, the History plots and event log, the stages that
   ran and the flat field, in the same tabs (the first, **Result**, says what was
   saved; the strip shows the traces being read). It is read-only: to Discover or Extract again, start a new run
-  from the table. **Back to setup** returns to the table. Results saved by older
-  versions open too; what they lack (the images, the History) says "not in this
-  export".
+  from the table. **Back to setup** returns to the table. Exports written before
+  format 10 (v2.24.0 and older) are refused with the reason: run those sessions again.
 - **Where results go.** Each run gets its own folder below `calab-project/runs/`, with
   each session's export at the session's path (a single recording's at the run folder's
   root):
@@ -943,7 +947,7 @@ published versions are permanent.
   covered by this guide. A stream keeps its factors in the browser's storage, about
   55 MB per 1,000 frames at 600 x 600 (about 2 GB for 30 minutes at 20 fps), with no
   check of free space; if a write fails, the stream ends with Discover's cells and
-  traces, without the Final settle and Extract. Its export (format version 9)
+  traces, without the Final settle and Extract. Its export (format version 10)
   holds the live traces as `traces_live` beside Extract's `traces`.
 - **Everything stays in the tab.** Closing the page discards a run that was not
   exported.
