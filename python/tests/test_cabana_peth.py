@@ -30,6 +30,11 @@ def same_bits(got, want: list[str]) -> bool:
     return True
 
 
+def first_period_times(ev: dict) -> np.ndarray:
+    """``first_s + i * period_s`` for ``i`` in ``0..n_events`` (periodic cases)."""
+    return ev["first_s"] + np.arange(ev["n_events"]) * ev["period_s"]
+
+
 def events_of(c: dict, sim) -> tuple[np.ndarray, int]:
     """The case's event times, derived as ``tests/common/peth.rs`` derives them."""
     ev = c["events"]
@@ -41,6 +46,8 @@ def events_of(c: dict, sim) -> tuple[np.ndarray, int]:
         starts = sim.events_s
         stops = starts + np.where(np.arange(starts.size) % 2 == 0, ev["long_s"], ev["short_s"])
         return cabana.epoch_events(starts, stops, edge, min_epoch)
+    if ev["kind"] == "periodic":
+        return first_period_times(ev), 0
     on = np.zeros(sim.neural_t.size, dtype=np.uint8)
     for a, n in c["out"]["label_runs"]:
         on[a : a + n] = 1
@@ -73,8 +80,14 @@ def test_peth_bit_identical_to_native_rust(c):
         sim.activity.reshape(sim.n_cells, -1), sim.neural_t, times, c["params"], c["analysis"]
     )
     assert str(r.plan_hash) == out["plan_hash"]
-    assert (r.n_outside, r.n_edge, r.n_overlap) == (out["n_outside"], out["n_edge"], out["n_overlap"])
+    assert (r.n_outside, r.n_edge, r.n_overlap) == (
+        out["n_outside"],
+        out["n_edge"],
+        out["n_overlap"],
+    )
     assert r.enough_events == out["enough_events"]
+    assert same_bits([r.period_s], out["period_s"])
+    assert same_bits([r.baseline_gap_s], out["baseline_gap_s"])
     assert r.event_frames.tolist() == out["event_frames"]
     assert r.responsive.tolist() == out["responsive"]
     assert r.latency_sign.tolist() == out["latency_sign"]

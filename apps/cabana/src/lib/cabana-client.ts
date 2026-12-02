@@ -3,11 +3,15 @@
  * per page, started on first use.
  */
 import type { PlaceResults } from './place-results.ts';
+import type { AurocResults } from './auroc-results.ts';
+import type { PethResults } from './peth-results.ts';
 import type {
   CabanaMessage,
   CabanaReply,
   CabanaReplies,
+  AurocRequest,
   CabanaRequest,
+  PethRequest,
   PlaceProgress,
   PlaceRequest,
   PositionQcResult,
@@ -35,6 +39,10 @@ export interface CabanaClient {
    * Rejects when the client is disposed (the way a run is cancelled: the worker stops at once).
    */
   place(q: PlaceRequest, onProgress?: (p: PlaceProgress) => void): Promise<PlaceResults>;
+  /** The auROC analysis of one session; progress and cancel as for {@link CabanaClient.place}. */
+  auroc(q: AurocRequest, onProgress?: (p: PlaceProgress) => void): Promise<AurocResults>;
+  /** The PETH analysis of one event set; progress and cancel as for {@link CabanaClient.place}. */
+  peth(q: PethRequest, onProgress?: (p: PlaceProgress) => void): Promise<PethResults>;
   version(): Promise<string>;
   dispose(): void;
 }
@@ -83,6 +91,8 @@ export function createCabanaClient(
     toNeural: (cameraT, params) =>
       call({ type: 'toNeural', cameraT, params: JSON.stringify(params) }),
     place: (q, onProgress) => call({ type: 'place', ...q }, onProgress),
+    auroc: (q, onProgress) => call({ type: 'auroc', ...q }, onProgress),
+    peth: (q, onProgress) => call({ type: 'peth', ...q }, onProgress),
     version: () => call({ type: 'version' }),
     dispose() {
       worker.terminate();

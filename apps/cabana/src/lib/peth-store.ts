@@ -1,0 +1,253 @@
+/**
+ * The PETH workspace's state: the event source the user chose, what a run needs from the open
+ * session, the run in the worker (progress, cancel), its results and record, and runs read back
+ * from the project. Nothing here computes a statistic: the analysis is `crates/cabana`, called
+ * through the worker.
+ */
+import { createMemo, createSignal } from 'solid-js';
+import { errMsg } from '@calab/core';
+import { cabanaClient } from './cabana-client.ts';
+import { CABANA_PETH } from './cabana-app.ts';
+import { createRunSlot, type RunInputs, type RunViewBase } from './run-slot.ts';
+import { params } from './settings-store.ts';
+import { load, prepared, session } from './project-store.ts';
+import { activitySourceOf, inputLinks, sessionSeconds } from './run-file.ts';
+import {
+  epochSets,
+  eventsInput,
+  labelColumns,
+  markerSets,
+  type EventSource,
+  type EventSpec,
+  type SourceSet,
+} from './behavior-sources.ts';
+import { readPethNpz, type PethRecordFields, type PethResults } from './peth-results.ts';
+import { baselineGapWarning, pethWarnings, shortSessionWarning } from './run-warnings.ts';
+
+/** The record of a PETH run. */
+export interface PethRecord extends PethRecordFields {
+  analysis: 'peth';
+  seed: number;
+  activity_source: string;
+  cells: number;
+  frames: number;
+  events: EventSpec;
+  /** Events kept after the drops. */
+  n_events: number;
+  responsive_cells: number;
+  warnings: string[];
+}
+
+/** One finished (or read back) PETH run of the selected session. */
+export interface PethRunView extends RunViewBase<PethResults, PethRecord> {
+  inputs: RunInputs;
+}
+
+const slot = createRunSlot<PethRunView>(CABANA_PETH);
+export const pethState = slot.state;
+export const pethRun = slot.run;
+export const { selectedCell: pethCell, setSelectedCell: setPethCell } = slot;
+export const cancelPethRun = slot.cancel;
+export const clearPethRun = slot.clear;
+export const markPethSaved = slot.markSaved;
+export const pethSavedRuns = slot.saved;
+
+/** The event sources and how the UI names them. */
+export const EVENT_SOURCES: { value: EventSource; label: string }[] = [
+  { value: 'markers', label: 'Markers' },
+  { value: 'epoch_onsets', label: 'Epoch onsets' },
+  { value: 'epoch_offsets', label: 'Epoch offsets' },
+  { value: 'label_onsets', label: 'Label onsets' },
+  { value: 'label_offsets', label: 'Label offsets' },
+];
+
+const [source, setSource] = createSignal<EventSource>('markers');
+const [setId, setSetId] = createSignal<string | null>(null);
+const [value, setValue] = createSignal<string | null>(null);
+export { source as eventSource };
+
+/** The sets the chosen source offers. */
+export const eventSets = createMemo<SourceSet[]>(() => {
+  const p = prepared();
+  if (!p) return [];
+  const s = source();
+  return s === 'markers' ? markerSets(p) : s.startsWith('epoch') ? epochSets(p) : labelColumns(p);
+});
+
+/** The chosen set: the user's pick, else the first one offered. */
+export const eventSet = createMemo<SourceSet | null>(
+  () => eventSets().find((s) => s.id === setId()) ?? eventSets()[0] ?? null,
+);
+
+/** The chosen value: a label of the set, or null for all (labels need one). */
+export const eventValue = createMemo<string | null>(() => {
+  const set = eventSet();
+  const v = value();
+  if (set && v !== null && set.values.some((x) => x.value === v)) return v;
+  return source().startsWith('label') ? (set?.values[0]?.value ?? null) : null;
+});
+
+/** Choose the source of events. */
+export function chooseEventSource(s: EventSource): void {
+  setSource(s);
+  setSetId(null);
+  setValue(null);
+}
+
+/** Choose the set of events. */
+export function chooseEventSet(id: string): void {
+  setSetId(id);
+  setValue(null);
+}
+
+/** Choose the label or value (null: all). */
+export function chooseEventValue(v: string | null): void {
+  setValue(v);
+}
+
+/** The events the next run uses. */
+export const eventSpec = createMemo<EventSpec | null>(() => {
+  const set = eventSet();
+  return set ? { source: source(), set: set.id, value: eventValue() } : null;
+});
+
+/** The session's length, s. */
+export const durationS = createMemo(() => {
+  const l = load();
+  return l.state === 'ready' && l.activity ? sessionSeconds(l.activity.frames, l.activity.fs) : 0;
+});
+
+/** Why a run cannot start now, or null when it can. */
+export const pethBlock = createMemo<string | null>(() => {
+  if (slot.state().state === 'running') return 'A run is going.';
+  const l = load();
+  if (l.state !== 'ready') return 'The session is still being read.';
+  if (!l.activity) return l.activityError ?? 'The session has no neural activity.';
+  if (!l.behavior) return l.behaviorError ?? 'The session has no behaviour: import it first.';
+  if (!prepared()) return 'The behaviour is being prepared on the neural frames.';
+  if (!eventSpec()) return 'The behaviour has no set of this kind to take events from.';
+  if (eventValue() === null && source().startsWith('label')) return 'Choose a label value.';
+  return null;
+});
+
+/** Warnings that apply to the settings and session now, before any run. */
+export const pethLiveWarnings = createMemo<string[]>(() => {
+  const out: string[] = [];
+  const pe = params().peth;
+  const gap = pe.response_start_s - pe.baseline_end_s;
+  if (gap > 0) out.push(baselineGapWarning(gap));
+  const l = load();
+  const limit = params().inference.short_session_s;
+  if (l.state === 'ready' && l.activity && durationS() < limit)
+    out.push(shortSessionWarning(durationS(), limit));
+  return out;
+});
+
+/** Run the PETH analysis of the selected session and event set with the params in force. */
+export async function startPethRun(): Promise<void> {
+  if (pethBlock() !== null) return;
+  const l = load();
+  const p = prepared();
+  const s = session();
+  const spec = eventSpec();
+  if (l.state !== 'ready' || !l.activity || !p || !s || !spec) return;
+  const a = l.activity;
+  const prm = params();
+  const started = new Date().toISOString();
+  slot.setSelectedCell(null);
+  try {
+    const events = eventsInput(spec, p);
+    slot.setState({ state: 'running', done: 0, total: prm.null.n_shuffles });
+    const results = await cabanaClient().peth(
+      {
+        activity: Float64Array.from(a.values),
+        nCells: a.cellIds.length,
+        neuralT: a.frameTimes.slice(),
+        events,
+        params: JSON.stringify(prm),
+      },
+      (pr) => slot.setState({ state: 'running', done: pr.done, total: pr.total }),
+    );
+    const inputs: RunInputs = {
+      session: s.session,
+      stream: s.stream,
+      activitySource: activitySourceOf(a.kind),
+      cells: a.cellIds.length,
+      frames: a.frames,
+      fsHz: a.fs,
+      links: inputLinks(s),
+    };
+    slot.setRun({
+      results,
+      cellIds: a.cellIds,
+      record: {
+        analysis: 'peth',
+        seed: prm.null.seed,
+        rng_version: results.rngVersion,
+        core_version: results.coreVersion,
+        analysis_id: results.analysis,
+        plan_hash: results.planHash,
+        n_shuffles: prm.null.n_shuffles,
+        fs_hz: results.fsHz,
+        min_shift_frames: results.minShiftFrames,
+        activity_source: inputs.activitySource,
+        cells: inputs.cells,
+        frames: inputs.frames,
+        events: spec,
+        n_events_given: results.nEventsGiven,
+        n_outside: results.nOutside,
+        n_edge: results.nEdge,
+        n_overlap: results.nOverlap,
+        n_short: results.nShort,
+        n_events: results.eventFrames.length,
+        enough_events: results.enoughEvents,
+        period_s: Number.isFinite(results.periodS) ? results.periodS : null,
+        baseline_gap_s: results.baselineGapS,
+        responsive_cells: results.responsive.reduce((n, v) => n + v, 0),
+        warnings: pethWarnings(results, durationS(), prm.inference.short_session_s),
+      },
+      params: prm as unknown as Record<string, unknown>,
+      inputs,
+      started,
+      savedAs: null,
+      session: s.session,
+    });
+    slot.setState({ state: 'idle' });
+  } catch (e) {
+    if (slot.state().state !== 'cancelled') slot.setState({ state: 'failed', error: errMsg(e) });
+  }
+}
+
+/** Read a written PETH run back from the project. */
+export async function openSavedPethRun(runId: string): Promise<void> {
+  const s = session();
+  if (!s) return;
+  try {
+    const read = await slot.readSaved(runId);
+    if (!read) return;
+    const record = read.run.record as unknown as PethRecord;
+    const { results, cellIds } = readPethNpz(read.results, record);
+    slot.setRun({
+      results,
+      cellIds,
+      record,
+      params: read.run.config.resolved,
+      inputs: {
+        session: s.session,
+        stream: s.stream,
+        activitySource: record.activity_source,
+        cells: record.cells,
+        frames: record.frames,
+        fsHz: record.fs_hz,
+        links: read.run.links,
+      },
+      started: read.run.run.created,
+      savedAs: runId,
+      session: s.session,
+    });
+    slot.setSelectedCell(null);
+    slot.setState({ state: 'idle' });
+  } catch (e) {
+    slot.setState({ state: 'failed', error: errMsg(e) });
+  }
+}

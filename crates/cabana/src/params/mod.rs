@@ -131,6 +131,16 @@ pub struct Inference {
         extend("x-unit" = "none", "x-level" = "main")
     )]
     pub correction: Correction,
+    /// The auROC and PETH workspaces warn when the session is shorter than
+    /// this: Benjamini-Hochberg discoveries are unreliable in short sessions
+    /// where every cell may be untuned. A display setting: no statistic reads
+    /// it. See `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md`.
+    #[schemars(
+        title = "Short-session warning below",
+        range(min = 0.0),
+        extend("x-unit" = "s", "x-level" = "advanced")
+    )]
+    pub short_session_s: f64,
 }
 
 impl Default for Inference {
@@ -138,7 +148,18 @@ impl Default for Inference {
         Self {
             alpha: 0.05,
             correction: Correction::BenjaminiHochberg,
+            short_session_s: 600.0,
         }
+    }
+}
+
+impl Inference {
+    /// Checks the values a schema range cannot express.
+    pub fn check(&self) -> Result<(), String> {
+        if !(self.short_session_s.is_finite() && self.short_session_s >= 0.0) {
+            return Err("inference.short_session_s: must be a number of at least 0".into());
+        }
+        Ok(())
     }
 }
 

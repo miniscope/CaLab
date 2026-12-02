@@ -9,6 +9,8 @@ import { BehaviorImportView } from './BehaviorImportView.tsx';
 import { notifyIfWaiting } from '../lib/tutorial-actions.ts';
 import { ACTION_OPEN_PLACE_TAB } from '../tutorials/place-cells.ts';
 import { PlaceView } from './PlaceView.tsx';
+import { AurocView } from './AurocView.tsx';
+import { PethView } from './PethView.tsx';
 import { SettingsView } from './SettingsView.tsx';
 
 const TABS = [
@@ -17,12 +19,14 @@ const TABS = [
   { id: 'arena', label: 'Arena', testid: 'tab-arena' },
   { id: 'behavior', label: 'Behaviour', testid: 'tab-behavior' },
   { id: 'place', label: 'Place cells', testid: 'tab-place' },
+  { id: 'auroc', label: 'auROC', testid: 'tab-auroc' },
+  { id: 'peth', label: 'PETH', testid: 'tab-peth' },
   { id: 'settings', label: 'Settings', testid: 'tab-settings' },
 ] as const;
 
 type TabId = (typeof TABS)[number]['id'];
 
-/** One session: its timeline, position checks, arena, behaviour import and the settings. */
+/** One session: its timeline, position checks, arena, behaviour import, the analyses and the settings. */
 export const SessionView: Component = () => {
   const [tab, setTab] = createSignal<TabId>('timeline');
   const flagged = () => {
@@ -77,6 +81,12 @@ export const SessionView: Component = () => {
           </Match>
           <Match when={tab() === 'place'}>
             <PlaceView />
+          </Match>
+          <Match when={tab() === 'auroc'}>
+            <AurocView />
+          </Match>
+          <Match when={tab() === 'peth'}>
+            <PethView />
           </Match>
           <Match when={tab() === 'settings'}>
             <SettingsView />

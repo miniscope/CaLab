@@ -301,3 +301,111 @@
   text-align: left;
   padding: 2px var(--space-3) 2px 0;
 }
+
+.run-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-2) 0;
+}
+
+.auroc-states,
+.peth-events,
+.auroc-states__pairs,
+.peth-overview__controls,
+.auroc-inspector__cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin-bottom: var(--space-2);
+}
+
+.auroc-states__values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.auroc-states__count {
+  color: var(--text-secondary);
+}
+
+.auroc-overview__table,
+.auroc-overview__table th,
+.auroc-overview__table td {
+  border-collapse: collapse;
+  text-align: left;
+  padding: 2px 8px;
+}
+
+.auroc-overview__table tr.is-selected {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.auroc-overview__hist,
+.auroc-inspector__split,
+.peth-inspector__curve {
+  max-width: 480px;
+  width: 100%;
+  height: auto;
+  align-self: flex-start;
+}
+
+.auroc-overview__hist .axis-label,
+.auroc-inspector__split .axis-label,
+.peth-inspector__curve .axis-label {
+  font-size: 10px;
+  fill: var(--text-secondary);
+}
+
+.peth-heatmap {
+  position: relative;
+  max-width: 640px;
+}
+
+.peth-heatmap canvas {
+  display: block;
+  border: 1px solid var(--border);
+}
+
+.peth-heatmap__zero {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1px dashed var(--text-primary, currentColor);
+  pointer-events: none;
+}
+
+.peth-inspector figure {
+  max-width: 640px;
+  margin: var(--space-2) 0;
+}
+
+.peth-inspector canvas {
+  display: block;
+  border: 1px solid var(--border);
+  width: 100%;
+}
+
+.auroc-legend__swatch {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin: 0 0.25em 0 0.5em;
+  vertical-align: baseline;
+}
+
+.peth-heatmap__axis {
+  display: flex;
+  justify-content: space-between;
+  max-width: 640px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-small, 0.85em);
+}
+
+.auroc-overview .place-overview__tiles,
+.peth-overview .place-overview__tiles {
+  margin: var(--space-2) 0;
+}

@@ -1,13 +1,15 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures.ts';
 import {
+  FPS,
   FRAMES,
   PLANTED,
   SESSION_B,
   exampleAnimalFiles,
+  type ExampleOptions,
 } from '../apps/cabana/src/lib/__tests__/example-project.ts';
 import { writeNpy } from '../packages/io/src/npy-writer.ts';
 import { zipFiles } from '../packages/io/src/zip.ts';
@@ -17,9 +19,10 @@ async function openExample(
   page: Page,
   root: string,
   extra: Map<string, Uint8Array> = new Map(),
+  options: ExampleOptions = {},
 ): Promise<void> {
   const animal = join(root, 'mouse1');
-  for (const [path, bytes] of [...(await exampleAnimalFiles()), ...extra]) {
+  for (const [path, bytes] of [...(await exampleAnimalFiles(options)), ...extra]) {
     mkdirSync(dirname(join(animal, path)), { recursive: true });
     writeFileSync(join(animal, path), bytes);
   }
@@ -232,7 +235,7 @@ test('CaBaNA: the example session runs the place-cell analysis, shows and export
 
     // A folder picked through a file input is read-only: saving the run downloads a zip.
     const zip = page.waitForEvent('download');
-    await page.getByTestId('save-run').click();
+    await page.getByTestId('place-save-run').click();
     expect((await zip).suggestedFilename()).toMatch(/\.zip$/);
   });
 });
@@ -259,5 +262,162 @@ test('CaBaNA: the tutorial advances with the user through session, tab and run',
     await expect(page.locator('.driver-popover-title')).toHaveText('The population', {
       timeout: 120_000,
     });
+  });
+});
+
+/** The runs the Python parity fixture holds (place, auROC and PETH of session A), as extra project files. */
+function savedRunFiles(): Map<string, Uint8Array> {
+  const base = join(import.meta.dirname, '../python/tests/fixtures/ts/cabana-app');
+  const out = new Map<string, Uint8Array>();
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else if (full.includes('_cabana/') || full.includes('_cabana\\'))
+        out.set(full.slice(base.length + 1), readFileSync(full));
+    }
+  };
+  walk(join(base, 'calab-project/runs'));
+  return out;
+}
+
+test('CaBaNA: Cancel stops a running place-cell analysis at once', async ({ page }) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('tab-place').click();
+    const shuffles = page.locator('[data-pointer="/null/n_shuffles"] input');
+    await shuffles.fill('2000000');
+    await shuffles.blur();
+    await page.getByTestId('place-run-start').click();
+    await expect(page.getByTestId('place-progress')).toBeVisible();
+    await page.getByTestId('place-run-cancel').click();
+    await expect(page.getByText('The run was cancelled.')).toBeVisible();
+    await expect(page.getByTestId('place-progress')).toHaveCount(0);
+    await expect(page.getByTestId('place-results')).toHaveCount(0);
+    // The page is usable again: a fresh run starts.
+    await expect(page.getByTestId('place-run-start')).toBeEnabled();
+  });
+});
+
+test('CaBaNA: saved runs of the project reopen with their record and results', async ({ page }) => {
+  await withRoot(async (root) => {
+    await openExample(page, root, savedRunFiles());
+    await openSession(page, 0);
+    // Place cells.
+    await page.getByTestId('tab-place').click();
+    await page.getByTestId('place-open-saved-run').first().click();
+    await expect(page.getByTestId('place-results')).toBeVisible();
+    await expect(page.getByTestId('place-details')).toContainText('2026-12-03_12-00-00_cabana');
+    await expect(page.getByTestId('place-scatter').locator('circle')).toHaveCount(24);
+    // auROC.
+    await page.getByTestId('tab-auroc').click();
+    await page.getByTestId('auroc-open-saved-run').first().click();
+    await expect(page.getByTestId('auroc-results')).toBeVisible();
+    await expect(page.getByTestId('auroc-comparison')).toHaveCount(2);
+    await expect(page.getByTestId('auroc-details')).toContainText('2026-12-03_12-10-00_cabana');
+    // PETH.
+    await page.getByTestId('tab-peth').click();
+    await page.getByTestId('peth-open-saved-run').first().click();
+    await expect(page.getByTestId('peth-results')).toBeVisible();
+    await expect(page.getByTestId('peth-details')).toContainText('2026-12-03_12-20-00_cabana');
+  });
+});
+
+test('CaBaNA: the auROC workspace runs on the example states, warns and exports', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('tab-auroc').click();
+    // The example session is two minutes: the short-session warning is visible before any run.
+    await expect(page.getByTestId('auroc-live-warnings')).toContainText('shorter than 600 s');
+    await expect(page.getByTestId('auroc-state')).toHaveCount(2);
+    await page.getByTestId('auroc-run-start').click();
+    await expect(page.getByTestId('auroc-results')).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByTestId('auroc-comparison')).toHaveCount(2);
+    await expect(page.getByTestId('auroc-histogram')).toBeVisible();
+    await page.getByTestId('auroc-cell').first().click();
+    await expect(page.getByTestId('auroc-cell-table')).toContainText('p corrected');
+    await expect(page.getByTestId('auroc-split')).toBeVisible();
+    await expect(page.getByTestId('auroc-details')).toContainText('Null plan hash');
+    await expect(page.getByTestId('auroc-warnings')).toContainText('shorter than 600 s');
+    const csv = page.waitForEvent('download');
+    await page.getByTestId('auroc-export-csv').click();
+    expect((await csv).suggestedFilename()).toMatch(/-auroc-cells\.csv$/);
+    if (process.env.CABANA_SHOTS)
+      await page
+        .getByTestId('auroc-view')
+        .screenshot({ path: join(process.env.CABANA_SHOTS, 'auroc-workspace.png') });
+  });
+});
+
+test('CaBaNA: the PETH workspace runs on epoch onsets and shows curves, counts and warnings', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('tab-peth').click();
+    await expect(page.getByTestId('peth-live-warnings')).toContainText('shorter than 600 s');
+    await page.getByRole('radio', { name: 'Epoch onsets' }).click();
+    await page.getByTestId('peth-value').selectOption('center');
+    await page.getByTestId('peth-run-start').click();
+    await expect(page.getByTestId('peth-results')).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByTestId('peth-event-counts')).toContainText('Events analysed');
+    await expect(page.getByTestId('peth-heatmap')).toBeVisible();
+    await page
+      .getByTestId('peth-heatmap')
+      .locator('canvas')
+      .click({ position: { x: 30, y: 4 } });
+    await expect(page.getByTestId('peth-curve')).toBeVisible();
+    await expect(page.getByTestId('peth-null-band')).toHaveCount(1);
+    await expect(page.getByTestId('peth-trials')).toBeVisible();
+    await expect(page.getByTestId('peth-details')).toContainText('Dropped: outside, edge, overlap');
+    await expect(page.getByTestId('peth-warnings')).toContainText('shorter than 600 s');
+    if (process.env.CABANA_SHOTS)
+      await page
+        .getByTestId('peth-view')
+        .screenshot({ path: join(process.env.CABANA_SHOTS, 'peth-workspace.png') });
+  });
+});
+
+test('CaBaNA: a 15-minute example finds the planted tone, zone and place cells without a short-session warning', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root, new Map(), { frames: 15 * 60 * FPS, rich: true });
+    await openSession(page, 0);
+    // PETH on the tones: the planted responders (6 excited, 2 suppressed) are called.
+    await page.getByTestId('tab-peth').click();
+    await expect(page.getByTestId('peth-live-warnings')).toHaveCount(0);
+    await page.getByTestId('peth-run-start').click();
+    await expect(page.getByTestId('peth-results')).toBeVisible({ timeout: 120_000 });
+    const responsive = await page
+      .getByTestId('peth-event-counts')
+      .getByText(/^\d+ of 24$/)
+      .innerText();
+    expect(Number(responsive.split(' ')[0])).toBeGreaterThanOrEqual(5);
+    // auROC on the zones: the planted center cells are selective.
+    await page.getByTestId('tab-auroc').click();
+    await expect(page.getByTestId('auroc-live-warnings')).toHaveCount(0);
+    await page.getByTestId('auroc-run-start').click();
+    await expect(page.getByTestId('auroc-results')).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByTestId('auroc-comparisons')).toContainText('center vs rest');
+    if (process.env.CABANA_SHOTS) {
+      await page.getByTestId('auroc-cell').first().click();
+      await page
+        .getByTestId('auroc-view')
+        .screenshot({ path: join(process.env.CABANA_SHOTS, 'auroc-workspace-15min.png') });
+      await page.getByTestId('tab-peth').click();
+      await page
+        .getByTestId('peth-heatmap')
+        .locator('canvas')
+        .click({ position: { x: 30, y: 4 } });
+      await page
+        .getByTestId('peth-view')
+        .screenshot({ path: join(process.env.CABANA_SHOTS, 'peth-workspace-15min.png') });
+    }
   });
 });

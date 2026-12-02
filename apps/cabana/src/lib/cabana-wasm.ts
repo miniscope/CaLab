@@ -5,6 +5,14 @@
  * `initCabanaWasm()` is lazy and idempotent.
  */
 import init, {
+  aurocAnalysisId,
+  aurocCells,
+  peth,
+  pethAnalysisId,
+  pethEpochEvents,
+  pethLabelEvents,
+  statesFromBouts,
+  statesFromLabels,
   cameraToNeural,
   cabanaVersion,
   placeAnalysisId,
@@ -18,6 +26,14 @@ import init, {
 } from '../../../../crates/cabana/pkg/calab_cabana.js';
 
 export {
+  aurocAnalysisId,
+  aurocCells,
+  peth,
+  pethAnalysisId,
+  pethEpochEvents,
+  pethLabelEvents,
+  statesFromBouts,
+  statesFromLabels,
   cameraToNeural,
   cabanaVersion,
   placeAnalysisId,

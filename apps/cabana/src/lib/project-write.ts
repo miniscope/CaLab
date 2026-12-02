@@ -25,7 +25,7 @@ import {
   type ImportTarget,
   type ImportWritten,
 } from './behavior-import.ts';
-import type { BehaviorImport, RunFile } from '@calab/project';
+import type { BehaviorImport, RunFile, RunLink } from '@calab/project';
 import {
   INDEX_FILE,
   PROJECT_FILE,
@@ -37,8 +37,19 @@ import {
   withRun,
 } from '@calab/project';
 import { opened, updateOpened } from './project-store.ts';
-import { CABANA_RESULTS_FILE } from './cabana-app.ts';
-import { placeArtifactPath, placeRunFile } from './place-run.ts';
+import {
+  CABANA_AUROC,
+  CABANA_AUROC_FILE,
+  CABANA_PETH,
+  CABANA_PETH_FILE,
+  CABANA_RESULTS,
+  CABANA_RESULTS_FILE,
+} from './cabana-app.ts';
+import { aurocNpz } from './auroc-results.ts';
+import { pethNpz } from './peth-results.ts';
+import type { AurocRunView } from './auroc-store.ts';
+import type { PethRunView } from './peth-store.ts';
+import { cabanaRunFile, sessionArtifactPath } from './run-file.ts';
 import { resultsNpz } from './place-results.ts';
 import type { PlaceRunView } from './place-store.ts';
 import { layersSettings } from './settings-store.ts';
@@ -120,13 +131,25 @@ export async function saveProjectDefaults(): Promise<boolean> {
   return true;
 }
 
+/** What a run view holds that writing it needs. */
+interface WritableRun {
+  session: string;
+  params: Record<string, unknown>;
+  started: string;
+  record: { core_version: string };
+}
+
 /**
- * Write a place run as a new `cabana` run: `cabana-results.npz` below the session's folder, the run
- * file, and the index with the run. Into the project folder when it is writable, else one zip with
- * the same tree. Returns the run file and whether it went into the folder.
+ * Write an analysis run as a new `cabana` run: the results file `artifact` (bytes `npz`) below the
+ * session's folder, the run file, and the index with the run. Into the project folder when it is
+ * writable, else one zip with the same tree. Returns the run file and whether it went into the
+ * folder.
  */
-export async function savePlaceRun(
-  view: PlaceRunView,
+export async function saveCabanaRun(
+  view: WritableRun,
+  links: RunLink[],
+  artifact: { kind: string; file: string },
+  npz: Uint8Array,
 ): Promise<{ run: RunFile; inFolder: boolean }> {
   const p = opened();
   if (!p) throw new Error('No project is open.');
@@ -138,13 +161,14 @@ export async function savePlaceRun(
   const target = dir
     ? await projectRunSink(dir, wanted, p.folder.rootName)
     : projectZipSink(wanted, (name, blob) => downloadBlob(name, blob));
-  const idSpace =
-    view.inputs.links.find((l) => l.role === 'traces' || l.role === 'activity')?.id_space ?? null;
-  const run = placeRunFile(
+  const idSpace = links.find((l) => l.role === 'traces' || l.role === 'activity')?.id_space ?? null;
+  const path = sessionArtifactPath(view.session, artifact.file);
+  const run = cabanaRunFile(
     target.id,
     {
       project: fresh.project.project.id,
-      inputs: view.inputs,
+      session: view.session,
+      links,
       resolved: view.params,
       requested: view.params,
       sources: {},
@@ -153,11 +177,12 @@ export async function savePlaceRun(
       idSpace,
       started: view.started,
       appVersion: import.meta.env.VITE_APP_VERSION || 'dev',
+      artifact: artifact.kind,
+      path,
     },
     now,
   );
-  const npz = resultsNpz(view.results, view.cellIds);
-  await target.sink.writeFile(placeArtifactPath(view.session), async (sink) => {
+  await target.sink.writeFile(path, async (sink) => {
     await sink.write(npz);
   });
   await target.sink.writeText(RUN_FILE, fileText('run', run));
@@ -170,5 +195,32 @@ export async function savePlaceRun(
   if (dir) updateOpened({ ...fresh, index });
   return { run, inFolder: !!dir };
 }
+
+/** Write a place run (see {@link saveCabanaRun}). */
+export const savePlaceRun = (view: PlaceRunView) =>
+  saveCabanaRun(
+    view,
+    view.inputs.links,
+    { kind: CABANA_RESULTS, file: CABANA_RESULTS_FILE },
+    resultsNpz(view.results, view.cellIds),
+  );
+
+/** Write an auROC run (see {@link saveCabanaRun}). */
+export const saveAurocRun = (view: AurocRunView) =>
+  saveCabanaRun(
+    view,
+    view.inputs.links,
+    { kind: CABANA_AUROC, file: CABANA_AUROC_FILE },
+    aurocNpz(view.results, view.cellIds),
+  );
+
+/** Write a PETH run (see {@link saveCabanaRun}). */
+export const savePethRun = (view: PethRunView) =>
+  saveCabanaRun(
+    view,
+    view.inputs.links,
+    { kind: CABANA_PETH, file: CABANA_PETH_FILE },
+    pethNpz(view.results, view.cellIds),
+  );
 
 export { CABANA_SPEC, CABANA_RESULTS_FILE };

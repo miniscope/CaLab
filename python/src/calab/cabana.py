@@ -193,6 +193,13 @@ class PethResult:
     event_frames: NDArray[np.uint32]
     #: False when fewer than ``peth.min_events`` events were kept (every value is then NaN).
     enough_events: bool
+    #: The period (s) of the analysed events when they are strictly periodic (at least 3 kept
+    #: events whose intervals differ by at most one frame), else NaN: shifts near multiples of the
+    #: period realign events with responses, so the corrected call loses power.
+    period_s: float
+    #: Seconds between the baseline window's end and the response window's start when the
+    #: baseline ends first, else 0: a slow drift can look like a response across the gap.
+    baseline_gap_s: float
     min_shift_frames: int
     n_shuffles: int
     plan_hash: int
@@ -288,6 +295,8 @@ def peth(
         n_overlap=r.n_overlap,
         event_frames=r.event_frames,
         enough_events=bool(r.enough_events),
+        period_s=float(r.period_s),
+        baseline_gap_s=float(r.baseline_gap_s),
         min_shift_frames=r.min_shift_frames,
         n_shuffles=r.n_shuffles,
         plan_hash=r.plan_hash,
@@ -410,7 +419,9 @@ def load_session(
         raise LookupError(f"stream {stream!r} has no cala export: run cala on it first")
     links["traces"] = cala_res
     cala = load_cala_export(cala_res.path)
-    dec_res = None if activity == "cala" else proj.current_result("cadecon", target, "cadecon-activity")
+    dec_res = (
+        None if activity == "cala" else proj.current_result("cadecon", target, "cadecon-activity")
+    )
     if activity == "cadecon" and dec_res is None:
         raise LookupError(f"stream {stream!r} has no CaDecon result")
     cadecon = None
@@ -511,6 +522,16 @@ def clock_params(params: dict[str, Any], behavior: Behavior, clock: str) -> dict
     return route
 
 
+def _preprocess_position(session: SessionData, full: dict[str, Any]) -> Preprocessed:
+    """The session's position on its neural frames, with the clock map of :func:`clock_params`.
+    ``full`` is the resolved parameters. Raises ``ValueError`` without a position."""
+    pos = session.behavior.position
+    if pos is None:
+        raise ValueError(f"session {session.session!r}: the behaviour artifact has no position")
+    pre_params = {**full["preprocess"], "clock": clock_params(full, session.behavior, pos.clock)}
+    return preprocess_behavior(session.frame_times_s, pos.t_s, pos.x, pos.y, pos.units, pre_params)
+
+
 def analyze_session(
     session: SessionData,
     params: dict[str, Any] | None = None,
@@ -522,11 +543,7 @@ def analyze_session(
     The position's clock maps to the neural clock by :func:`clock_params`.
     """
     full = resolve_params(params)
-    pos = session.behavior.position
-    if pos is None:
-        raise ValueError(f"session {session.session!r}: the behaviour artifact has no position")
-    pre_params = {**full["preprocess"], "clock": clock_params(full, session.behavior, pos.clock)}
-    pre = preprocess_behavior(session.frame_times_s, pos.t_s, pos.x, pos.y, pos.units, pre_params)
+    pre = _preprocess_position(session, full)
     result = place_cells(
         session.activity, session.fs_hz, pre.x_cm, pre.y_cm, pre.moving, pre.arena, full, analysis
     )
@@ -652,3 +669,269 @@ def write_results(project: Project, run: PlaceRun) -> Path:
     write_run_file(folder / "calab-run.json", doc)
     run.folder = folder
     return folder
+
+
+def _label_text(v: Any) -> str | None:
+    """A label value as the app reads it as text (``String(v)``): a whole number has no
+    decimal point, null stays ``None``."""
+    if v is None:
+        return None
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v)
+
+
+def _to_neural(session: SessionData, full: dict[str, Any], times: Any, clock: str) -> F64:
+    """Times on clock ``clock`` of the session's behaviour on the neural clock: unchanged on the
+    neural clock, else through :func:`clock_params` (``clockFor`` of the app)."""
+    t = _f64(times)
+    b = session.behavior
+    if b.is_neural_clock(clock) or t.size == 0:
+        return t
+    return camera_to_neural(t, {"preprocess": {"clock": clock_params(full, b, clock)}})
+
+
+def _find_set(sets: list[dict[str, Any]], name: str, what: str) -> dict[str, Any]:
+    found = next((x for x in sets if x["name"] == name), None)
+    if found is None:
+        raise ValueError(f'The behaviour has no {what} "{name}".')
+    return found
+
+
+def _label_rows(
+    session: SessionData, full: dict[str, Any], column: str
+) -> tuple[F64, list[str | None]]:
+    """The rows of a per-frame label column that have a time: their neural-clock times and values
+    as text (``None`` = unlabelled). A row's time is the time of its camera frame, from the
+    artifact's camera frame times, else from the position's frame numbers; rows whose frame has no
+    time are left out."""
+    b = session.behavior
+    labels = b.frame_labels
+    if labels is None:
+        raise ValueError("The behaviour has no per-frame labels.")
+    col = next((c for c in labels["columns"] if c["name"] == column), None)
+    if col is None:
+        raise ValueError(f'The behaviour has no label column "{column}".')
+    if b.camera_frames is not None and b.camera_t_s is not None:
+        frames, t, clock = b.camera_frames, b.camera_t_s, b.doc["camera"]["clock"]
+    elif b.position is not None and b.position.frames is not None:
+        frames, t, clock = b.position.frames, b.position.t_s, b.position.clock
+    else:
+        raise ValueError("The per-frame labels cannot be placed in time: no camera frame times.")
+    at = {int(f): float(x) for f, x in zip(frames, t, strict=True)}
+    camera_t = np.array([at.get(int(f), np.nan) for f in labels["frames"]], dtype=np.float64)
+    keep = np.isfinite(camera_t)
+    times = _to_neural(session, full, camera_t[keep], clock)
+    values = [_label_text(v) for v, k in zip(col["values"], keep, strict=True) if k]
+    return times, values
+
+
+def _duration_s(session: SessionData) -> float:
+    t = session.frame_times_s
+    return float(t[-1] - t[0])
+
+
+def _short_session_warning(session: SessionData, full: dict[str, Any]) -> list[str]:
+    dur, limit = _duration_s(session), float(full["inference"]["short_session_s"])
+    if dur >= limit:
+        return []
+    return [
+        f"The session is {dur:.0f} s, shorter than {limit:.0f} s: Benjamini-Hochberg discoveries "
+        "are unreliable in short sessions where every cell may be untuned "
+        "(see tools/cabana-eval/results/2026-12-01-shift-null-bursts.md)."
+    ]
+
+
+def _json_float(x: float | None) -> float | None:
+    return None if x is None or not np.isfinite(x) else float(x)
+
+
+@dataclass
+class AurocSessionRun:
+    """One auROC run of a session: the resolved parameters, the results and the run record."""
+
+    session: SessionData
+    #: The full parameters the run used (defaults filled in).
+    params: dict[str, Any]
+    auroc: AurocResult
+    #: What the run record keeps: seed, ids, hashes, per-comparison counts, the states, warnings.
+    record: dict[str, Any]
+
+
+def analyze_auroc_session(
+    session: SessionData,
+    params: dict[str, Any] | None,
+    states: dict[str, Any],
+    *,
+    analysis: int = AUROC_ANALYSIS_ID,
+) -> AurocSessionRun:
+    """Run the auROC analysis of ``session`` for the states ``states`` names, as the app does.
+
+    ``states`` is the spec the app records (``record["states"]``): ``{"source": "epochs",
+    "set": <epoch set>, "values": [<bout label>, ...]}`` or ``{"source": "labels", "column":
+    <label column>, "values": [<value as text>, ...]}``. State ``i`` is named ``values[i]``: the
+    bouts of the set with that label, or the frames whose label column has that value as text
+    (null is unlabelled). Times go to the neural clock by :func:`clock_params`. The speed of the
+    speed bands and of the confound is the preprocessed position's (absent without a position).
+    """
+    full = resolve_params(params)
+    names = [str(v) for v in states["values"]]
+    if len(names) < 2:
+        raise ValueError("Choose at least two states.")
+    ft = session.frame_times_s
+    if states["source"] == "epochs":
+        es = _find_set(session.behavior.epochs, states["set"], "epoch set")
+        t0 = _to_neural(session, full, [x["start_s"] for x in es["bouts"]], es["clock"])
+        t1 = _to_neural(session, full, [x["stop_s"] for x in es["bouts"]], es["clock"])
+        bouts = [
+            (names.index(x["label"]), float(a), float(z))
+            for x, a, z in zip(es["bouts"], t0, t1, strict=True)
+            if x["label"] in names
+        ]
+        st = states_from_bouts(ft, names, bouts, False, full)
+    elif states["source"] == "labels":
+        sample_t, text = _label_rows(session, full, states["column"])
+        idx = [-1 if v is None or v not in names else names.index(v) for v in text]
+        st = states_from_labels(ft, names, sample_t, np.array(idx, dtype=np.int32), False, full)
+    else:
+        raise ValueError(f'Unknown states source "{states["source"]}".')
+    speed = None
+    try:
+        speed = _preprocess_position(session, full).speed_cm_s
+    except ValueError:
+        # No speed (no position, or one the settings cannot preprocess): the speed bands cannot
+        # run and no confound is reported.
+        if full["auroc"]["speed_strata"]:
+            raise
+    res = auroc(session.activity, session.fs_hz, st, speed, full, analysis)
+    warnings = []
+    for c in res.comparisons:
+        if c.speed_confound_warn:
+            ks = c.speed_ks if c.speed_ks is not None else float("nan")
+            warnings.append(
+                f"{c.name}: the two groups' speeds differ (KS distance {ks:.2f}); a cell that "
+                "follows speed can look selective. Compare within speed bands."
+            )
+    warnings += _short_session_warning(session, full)
+    act = session.activity
+    record = {
+        "analysis": "auroc",
+        "seed": full["null"]["seed"],
+        "rng_version": _cabana.rng_version(),
+        "core_version": _cabana.cabana_version(),
+        "analysis_id": analysis,
+        "plan_hash": str(res.comparisons[0].plan_hash) if res.comparisons else "0",
+        "comparisons": [
+            {
+                "name": c.name,
+                "plan_hash": str(c.plan_hash),
+                "n_pos": c.n_pos,
+                "n_neg": c.n_neg,
+                "defined": c.defined,
+                "speed_ks": _json_float(c.speed_ks),
+                "speed_confound_warn": c.speed_confound_warn,
+            }
+            for c in res.comparisons
+        ],
+        "n_shuffles": full["null"]["n_shuffles"],
+        "activity_source": session.activity_source,
+        "cells": int(act.shape[0]),
+        "frames": int(act.shape[1]),
+        "states": states,
+        "warnings": warnings,
+    }
+    return AurocSessionRun(session, full, res, record)
+
+
+@dataclass
+class PethSessionRun:
+    """One PETH run of a session: the resolved parameters, the results and the run record."""
+
+    session: SessionData
+    #: The full parameters the run used (defaults filled in).
+    params: dict[str, Any]
+    peth: PethResult
+    #: What the run record keeps: seed, ids, hashes, counts, the events, warnings.
+    record: dict[str, Any]
+
+
+def _event_times(session: SessionData, full: dict[str, Any], events: dict[str, Any]) -> F64:
+    """The event times (neural clock, s) of the spec ``events`` (see :func:`analyze_peth_session`)."""
+    source, name, value = events["source"], events["set"], events.get("value")
+    b = session.behavior
+    if source == "markers":
+        ms = _find_set(b.markers, name, "marker set")
+        ev = [e for e in ms["events"] if value is None or e["label"] == value]
+        return _to_neural(session, full, [e["time_s"] for e in ev], ms["clock"])
+    min_epoch = float(full["peth"]["min_epoch_s"])
+    edge = "offset" if source.endswith("offsets") else "onset"
+    if source in ("epoch_onsets", "epoch_offsets"):
+        es = _find_set(b.epochs, name, "epoch set")
+        bouts = [x for x in es["bouts"] if value is None or x["label"] == value]
+        starts = _to_neural(session, full, [x["start_s"] for x in bouts], es["clock"])
+        stops = _to_neural(session, full, [x["stop_s"] for x in bouts], es["clock"])
+        return epoch_events(starts, stops, edge, min_epoch)[0]
+    if source in ("label_onsets", "label_offsets"):
+        if value is None:
+            raise ValueError("Choose the label value whose runs give the events.")
+        sample_t, text = _label_rows(session, full, name)
+        idx = [-1 if v is None else (0 if v == value else 1) for v in text]
+        st = states_from_labels(
+            session.frame_times_s,
+            [value, "other"],
+            sample_t,
+            np.array(idx, dtype=np.int32),
+            False,
+            full,
+        )
+        return label_events(st.member[0], session.frame_times_s, edge, min_epoch)[0]
+    raise ValueError(f'Unknown event source "{source}".')
+
+
+def analyze_peth_session(
+    session: SessionData,
+    params: dict[str, Any] | None,
+    events: dict[str, Any],
+    *,
+    analysis: int = PETH_ANALYSIS_ID,
+) -> PethSessionRun:
+    """Run the PETH analysis of ``session`` for the event set ``events`` names, as the app does.
+
+    ``events`` is the spec the app records (``record["events"]``): ``{"source": "markers" |
+    "epoch_onsets" | "epoch_offsets" | "label_onsets" | "label_offsets", "set": <marker set, epoch
+    set or label column>, "value": <marker label, bout label or label value as text; ``None`` =
+    all (a label source needs one)>}``. Times go to the neural clock by :func:`clock_params`;
+    epoch events drop epochs shorter than ``peth.min_epoch_s``; label events are the run edges
+    of the frames whose label is ``value`` (held for at most ``auroc.label_max_gap_s``).
+    """
+    full = resolve_params(params)
+    times = _event_times(session, full, events)
+    res = peth(session.activity, session.frame_times_s, times, full, analysis)
+    warnings = _short_session_warning(session, full)
+    if np.isfinite(res.period_s):
+        warnings.append(
+            f"The events are strictly periodic (every {res.period_s:.2f} s): shifts near "
+            "multiples of the period realign events with responses, so the corrected call "
+            "loses power."
+        )
+    if res.baseline_gap_s > 0:
+        warnings.append(
+            f"The baseline window ends {res.baseline_gap_s:.1f} s before the response window "
+            "starts: a slow drift can then look like a response."
+        )
+    act = session.activity
+    record = {
+        "analysis": "peth",
+        "seed": full["null"]["seed"],
+        "rng_version": _cabana.rng_version(),
+        "core_version": _cabana.cabana_version(),
+        "analysis_id": analysis,
+        "plan_hash": str(res.plan_hash),
+        "n_shuffles": full["null"]["n_shuffles"],
+        "activity_source": session.activity_source,
+        "cells": int(act.shape[0]),
+        "frames": int(act.shape[1]),
+        "events": events,
+        "warnings": warnings,
+    }
+    return PethSessionRun(session, full, res, record)

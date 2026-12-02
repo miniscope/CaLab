@@ -5,13 +5,12 @@
 
 use wasm_bindgen::prelude::*;
 
-use crate::js_util::js_err;
+use crate::js_util::{js_err, progress_hook};
 use crate::kernels::grid::Arena;
 use crate::nullplan::{circular_shift_plan, plan_hash, CircularSpec};
 use crate::params::CabanaParams;
 use crate::place::{analyze, PlaceInput, PlaceResult, PLACE_ANALYSIS_ID};
 use crate::rng::{stream, StreamKind, RNG_VERSION};
-use crate::shuffle::{Control, Progress};
 use crate::simulate::{simulate, ActivityKind, CellGroup, Regime, SimSession, SimSpec};
 use crate::stats::{p_value, NullCounts, Tail};
 
@@ -355,19 +354,7 @@ pub fn place_cells(
             y_max_cm,
         },
     };
-    let mut on_batch = |p: Progress| {
-        let Some(cb) = &on_progress else {
-            return Control::Continue;
-        };
-        let keep_going = cb
-            .call2(&JsValue::NULL, &p.done.into(), &p.total.into())
-            .map_or(true, |v| v.as_bool() != Some(false));
-        if keep_going {
-            Control::Continue
-        } else {
-            Control::Cancel
-        }
-    };
+    let mut on_batch = progress_hook(on_progress);
     analyze(&input, &params, analysis, &mut on_batch)
         .map(PlaceCells)
         .map_err(|e| js_err(f, e))

@@ -63,7 +63,7 @@ r = cabana.peth(activity, neural_t, events, {"peth": {"direction": "excited"}})
 r.response, r.response_p_adj, r.curve, r.latency_s, (r.n_outside, r.n_edge, r.n_overlap)
 ```
 
-`cabana.label_events` gives the onsets or offsets of a per-neural-frame label. The test, the bands and the latency are defined in `crates/cabana/src/peth.rs`; `calab.cabana.PETH_ANALYSIS_ID` keys the PETH null plan, and results are bit-identical to the browser's.
+`cabana.label_events` gives the onsets or offsets of a per-neural-frame label. The test, the bands and the latency are defined in `crates/cabana/src/peth.rs`; `calab.cabana.PETH_ANALYSIS_ID` keys the PETH null plan, and results are bit-identical to the browser's. `r.period_s` (the period of strictly periodic events, else `NaN`) and `r.baseline_gap_s` (seconds between the baseline and the response windows) carry the two warnings the app shows. A run the app recorded re-runs headless with `cabana.analyze_auroc_session(session, params, record["states"])` and `cabana.analyze_peth_session(session, params, record["events"])`: they read the same behaviour sources (epoch sets, label columns, marker sets) from the session's artifact and give the results, the resolved parameters and the run record.
 
 **How far to trust the p-values of short sessions.** Place cells and the auROC test each cell against circular shifts at least `null.min_shift_s` (20 s) away from the observed alignment. Leaving out those near shifts makes the raw p-value run somewhat low in short sessions. Measured on simulated untuned cells, at α = 0.05 and 1000 shuffles (Markov-burst firing, 10 s behaviour states for the auROC):
 
@@ -73,7 +73,7 @@ r.response, r.response_p_adj, r.curve, r.latency_s, (r.n_outside, r.n_edge, r.n_
 | Spatial information | 0.058         | 0.059          | 0.048–0.054    |                 |
 | Map stability       | 0.046         | 0.054          | 0.052          |                 |
 
-The default place call needs both tests, each corrected across cells, and stays far below α. With 30 s states the 20-minute auROC rate is 0.057–0.060. In short sessions the observed alignment also lands beyond every shift more often than the p-value's floor implies. In 5-minute sessions where every cell is untuned, Benjamini-Hochberg made at least one auROC discovery in 19 % of calcium sessions (1 % on events). Treat auROC discoveries in short calcium sessions where all cells may be untuned as unreliable. Sources: `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md` and `2026-12-01-calibrated-p.md`.
+The default place call needs both tests, each corrected across cells, and stays far below α. With 30 s states the 20-minute auROC rate is 0.057–0.060. In short sessions the observed alignment also lands beyond every shift more often than the p-value's floor implies. In 5-minute sessions where every cell is untuned, Benjamini-Hochberg made at least one auROC discovery in 19 % of calcium sessions (1 % on events). Treat auROC discoveries in short calcium sessions where all cells may be untuned as unreliable. The PETH test uses the same shift plan and the same exclusion of near shifts, so treat its corrected discoveries in short sessions the same way (its own calibration, without a BH rate by session length: `tools/cabana-eval/results/2026-12-01-peth.md`); the app warns below `inference.short_session_s` (600 s) in both tabs. Sources: `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md` and `2026-12-01-calibrated-p.md`.
 
 ## CaTune: Interactive Parameter Tuning
 

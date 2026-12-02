@@ -21,7 +21,7 @@ WASM for `apps/cabana`. Repo-wide rules (comment policy, PRs) are in `/CLAUDE.md
 | `rebin`           | time bins: summed activity, mean covariate, states per bin (mixed bins left out or by majority, kept in place)                                  |
 | `confound`        | the KS distance between a comparison's two groups' speeds (the speed confound)                                                                  |
 | `auroc`           | the auROC analysis (`analyze`, `AurocStatistic`, speed bands, `AUROC_ANALYSIS_ID`); exact `2U` counts in `kernels::rank`                        |
-| `peth`            | the PETH analysis (`analyze`, `PethStatistic`, event alignment and selection, `PETH_ANALYSIS_ID`)                                               |
+| `peth`            | the PETH analysis (`analyze`, `PethStatistic`, event alignment and selection, the `period_s` and `baseline_gap_s` warnings, `PETH_ANALYSIS_ID`) |
 | `simulate`        | planted-tuning simulator (trajectory, place cells, Markov-burst or Poisson firing, rate drift, speed modulation)                                |
 | `sim_states`      | planted-state simulator (bouts, state-dependent speed; state, speed or untuned cells)                                                           |
 | `simulate_events` | planted event-response simulator (random or periodic events, excited and inhibited cells, coupled drift)                                        |
@@ -38,6 +38,7 @@ Bindings: `js.rs` and `js_preprocess.rs` (WASM, `jsbindings`, default) and `py_a
 `cargo run --example auroc_fixture`), and the PETH: `tests/fixtures/peth.json`, `tests/peth_parity.rs`,
 `tests/wasm-peth-parity.mjs` and `python/tests/test_cabana_peth.py`, rewritten by `cargo run --example peth_fixture`.
 The auROC bindings are `js_auroc.rs` and `py_auroc.rs`; the PETH bindings are `js_peth.rs` and `py_peth.rs`.
+The WASM `placeCells`, `aurocCells` and `peth` take an optional last `onProgress(done, total)` (see `js_util::progress_hook`); it never changes a result, and the app cancels by terminating its worker.
 
 ## Features and CI
 

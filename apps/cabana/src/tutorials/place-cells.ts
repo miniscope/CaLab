@@ -86,5 +86,19 @@ export const placeCellsTutorial: Tutorial = {
         'Download the cells as CSV, the place fields, or the results file. Save run into the project writes it as a run of the animal folder, where Python and later analyses find it.',
       side: 'bottom',
     },
+    {
+      element: '[data-testid="tab-auroc"]',
+      title: 'Beyond place cells: auROC',
+      description:
+        'The auROC tab asks, for each cell, how well its activity separates one behaviour state from the rest (or from another state): choose the states from an epoch set or a label column, run, and read the cells called higher or lower in a state. When the states differ in speed the tab warns and offers the same comparison within speed bands. Sessions shorter than ten minutes carry a warning: corrected calls are unreliable there.',
+      side: 'bottom',
+    },
+    {
+      element: '[data-testid="tab-peth"]',
+      title: 'Beyond place cells: PETH',
+      description:
+        'The PETH tab aligns every cell to events (markers, epoch or label onsets and offsets) and tests each cell’s response against shifted copies of its own activity. It shows the sorted population, each cell’s curve with the null band and the simultaneous threshold, its latency and the events dropped; strictly periodic events and a baseline set apart from the response are flagged.',
+      side: 'bottom',
+    },
   ],
 };

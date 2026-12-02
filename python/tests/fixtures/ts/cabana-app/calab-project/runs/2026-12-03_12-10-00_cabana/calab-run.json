@@ -1,0 +1,286 @@
+{
+  "format": "calab-run",
+  "version": 2,
+  "run": {
+    "id": "2026-12-03_12-10-00_cabana",
+    "app": "cabana",
+    "app_version": "test",
+    "engine_version": "0.1.0",
+    "git_commit": null,
+    "project": "p-7f3a9c21",
+    "plan": null,
+    "status": "finished",
+    "stopped": null,
+    "created": "2026-12-03T12:00:00.000Z",
+    "updated": "2026-12-03T12:10:01.000Z"
+  },
+  "inputs": [],
+  "links": [
+    {
+      "role": "activity",
+      "run": "2026-12-01_12-00-00_cadecon",
+      "stream": "2026_12_01/10_00_00/My_V4_Miniscope",
+      "artifact": "cadecon-activity"
+    },
+    {
+      "role": "traces",
+      "run": "2026-12-01_11-00-00_cala",
+      "stream": "2026_12_01/10_00_00/My_V4_Miniscope"
+    },
+    {
+      "role": "behavior",
+      "run": "2026-12-01_12-30-00_behavior",
+      "stream": null,
+      "artifact": "calab-behavior",
+      "sessions": [
+        "2026_12_01/10_00_00"
+      ]
+    }
+  ],
+  "config": {
+    "schema": "cabana-params",
+    "params_version": 1,
+    "requested": {
+      "null": {
+        "seed": 0,
+        "n_shuffles": 199,
+        "min_shift_s": 10
+      },
+      "inference": {
+        "alpha": 0.05,
+        "correction": "benjamini_hochberg",
+        "short_session_s": 600
+      },
+      "preprocess": {
+        "clock": {
+          "offset_s": 0,
+          "scale": 1
+        },
+        "tracking": {
+          "max_gap_s": 0.5,
+          "smoothing": "median",
+          "smoothing_window_s": 0.25
+        },
+        "arena": {
+          "cm_per_px": 0.1,
+          "origin_x_px": 40,
+          "origin_y_px": 440,
+          "flip_y": true,
+          "rotation_deg": 0,
+          "offset_x_cm": 0,
+          "offset_y_cm": 0,
+          "width_cm": 40,
+          "height_cm": 40
+        },
+        "speed": {
+          "window_s": 0.25,
+          "min_cm_s": 2,
+          "max_cm_s": null
+        },
+        "grid": {
+          "bin_cm": 3
+        }
+      },
+      "qc": {
+        "max_lost_fraction": 0.05,
+        "max_speed_cm_s": 100,
+        "jump_speed_cm_s": 300,
+        "dropped_frame_factor": 1.5,
+        "event_merge_s": 0.5
+      },
+      "place": {
+        "min_occupancy_s": 0.2,
+        "smooth_sigma_cm": 3,
+        "stability_split": "interleaved",
+        "stability_block_s": 10,
+        "rule": "information_and_stability",
+        "field_threshold": 0.5,
+        "min_field_area_cm2": 12.5
+      },
+      "auroc": {
+        "each_vs_rest": true,
+        "pairs": [],
+        "overlap": "allow",
+        "min_group_s": 1,
+        "tail": "two_sided",
+        "speed_strata": false,
+        "speed_stratum_cm_s": 2,
+        "speed_confound_ks": 0.1,
+        "time_bin_s": 0,
+        "mixed_bins": "drop_mixed",
+        "label_max_gap_s": 0.5
+      },
+      "peth": {
+        "pre_s": 5,
+        "post_s": 5,
+        "baseline_start_s": -2,
+        "baseline_end_s": 0,
+        "response_start_s": 0,
+        "response_end_s": 2,
+        "bin_s": 0.1,
+        "direction": "two",
+        "min_events": 5,
+        "overlap": "drop",
+        "latency_hold_s": 0.2,
+        "min_epoch_s": 0
+      }
+    },
+    "sources": {},
+    "ignored": [],
+    "resolved": {
+      "null": {
+        "seed": 0,
+        "n_shuffles": 199,
+        "min_shift_s": 10
+      },
+      "inference": {
+        "alpha": 0.05,
+        "correction": "benjamini_hochberg",
+        "short_session_s": 600
+      },
+      "preprocess": {
+        "clock": {
+          "offset_s": 0,
+          "scale": 1
+        },
+        "tracking": {
+          "max_gap_s": 0.5,
+          "smoothing": "median",
+          "smoothing_window_s": 0.25
+        },
+        "arena": {
+          "cm_per_px": 0.1,
+          "origin_x_px": 40,
+          "origin_y_px": 440,
+          "flip_y": true,
+          "rotation_deg": 0,
+          "offset_x_cm": 0,
+          "offset_y_cm": 0,
+          "width_cm": 40,
+          "height_cm": 40
+        },
+        "speed": {
+          "window_s": 0.25,
+          "min_cm_s": 2,
+          "max_cm_s": null
+        },
+        "grid": {
+          "bin_cm": 3
+        }
+      },
+      "qc": {
+        "max_lost_fraction": 0.05,
+        "max_speed_cm_s": 100,
+        "jump_speed_cm_s": 300,
+        "dropped_frame_factor": 1.5,
+        "event_merge_s": 0.5
+      },
+      "place": {
+        "min_occupancy_s": 0.2,
+        "smooth_sigma_cm": 3,
+        "stability_split": "interleaved",
+        "stability_block_s": 10,
+        "rule": "information_and_stability",
+        "field_threshold": 0.5,
+        "min_field_area_cm2": 12.5
+      },
+      "auroc": {
+        "each_vs_rest": true,
+        "pairs": [],
+        "overlap": "allow",
+        "min_group_s": 1,
+        "tail": "two_sided",
+        "speed_strata": false,
+        "speed_stratum_cm_s": 2,
+        "speed_confound_ks": 0.1,
+        "time_bin_s": 0,
+        "mixed_bins": "drop_mixed",
+        "label_max_gap_s": 0.5
+      },
+      "peth": {
+        "pre_s": 5,
+        "post_s": 5,
+        "baseline_start_s": -2,
+        "baseline_end_s": 0,
+        "response_start_s": 0,
+        "response_end_s": 2,
+        "bin_s": 0.1,
+        "direction": "two",
+        "min_events": 5,
+        "overlap": "drop",
+        "latency_hold_s": 0.2,
+        "min_epoch_s": 0
+      }
+    },
+    "fingerprint": null
+  },
+  "derived": {},
+  "frame": null,
+  "stages": [],
+  "results": [
+    {
+      "scope": "session",
+      "stream": null,
+      "sessions": [
+        "2026_12_01/10_00_00"
+      ],
+      "status": "written",
+      "artifact": "cabana-auroc",
+      "path": "2026_12_01__10_00_00/cabana-auroc.npz",
+      "id_space": null,
+      "created": "2026-12-03T12:10:01.000Z"
+    }
+  ],
+  "record": {
+    "analysis": "auroc",
+    "seed": 0,
+    "rng_version": 1,
+    "core_version": "0.1.0",
+    "analysis_id": 2,
+    "plan_hash": "4712366383085527079",
+    "n_shuffles": 199,
+    "min_shift_samples": 300,
+    "frames_per_bin": 1,
+    "n_samples": 3600,
+    "n_mixed_dropped": 0,
+    "activity_source": "cadecon",
+    "cells": 24,
+    "frames": 3600,
+    "states": {
+      "source": "epochs",
+      "set": "zone_annotations",
+      "values": [
+        "center",
+        "periphery"
+      ]
+    },
+    "comparisons": [
+      {
+        "name": "center vs rest",
+        "plan_hash": "4712366383085527079",
+        "n_pos": 1085,
+        "n_neg": 2515,
+        "n_pairs": 2728775,
+        "defined": true,
+        "n_shuffles": 199,
+        "speed_ks": 0.07130830409765009,
+        "speed_confound_warn": false
+      },
+      {
+        "name": "periphery vs rest",
+        "plan_hash": "4712366383085527079",
+        "n_pos": 2421,
+        "n_neg": 1179,
+        "n_pairs": 2854359,
+        "defined": true,
+        "n_shuffles": 199,
+        "speed_ks": 0.04808543357539513,
+        "speed_confound_warn": false
+      }
+    ],
+    "selective_cells": 0,
+    "warnings": [
+      "The session is 120 s, shorter than 600 s: Benjamini-Hochberg discoveries are unreliable in short sessions where every cell may be untuned (see tools/cabana-eval/results/2026-12-01-shift-null-bursts.md)."
+    ]
+  }
+}

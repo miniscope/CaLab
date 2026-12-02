@@ -358,6 +358,95 @@ fn label_and_epoch_events() {
 }
 
 #[test]
+fn an_exactly_periodic_train_gives_its_period() {
+    let n = 6000;
+    let t = times(n, 10.0);
+    let events: Vec<f64> = (1..15).map(|k| 40.0 * f64::from(k)).collect();
+    let r = go(&vec![1.0; n], 1, &t, &events, &params());
+    assert!(r.enough_events);
+    assert!((r.period_s - 40.0).abs() < 1e-9, "{}", r.period_s);
+    // Intervals of 74 and 75 frames: the events sit on whole frames.
+    let events: Vec<f64> = (1..60).map(|k| f64::from(k) * 7.45).collect();
+    let mut short = params();
+    short.peth.pre_s = 3.0;
+    short.peth.post_s = 3.0;
+    short.peth.baseline_start_s = -1.5;
+    short.peth.response_end_s = 1.5;
+    let r = go(&vec![1.0; n], 1, &t, &events, &short);
+    assert!((r.period_s - 7.45).abs() < 0.02, "{}", r.period_s);
+}
+
+#[test]
+fn a_jittered_or_short_train_has_no_period() {
+    let n = 6000;
+    let t = times(n, 10.0);
+    let mut events: Vec<f64> = (1..15).map(|k| 40.0 * f64::from(k)).collect();
+    events[5] += 0.2;
+    let r = go(&vec![1.0; n], 1, &t, &events, &params());
+    assert!(r.enough_events && r.period_s.is_nan());
+    assert!(period_s(&[100, 500], 10.0).is_nan());
+    assert!(period_s(&[], 10.0).is_nan());
+    assert_eq!(period_s(&[100, 500, 900], 10.0), 40.0);
+    assert_eq!(period_s(&[100, 500, 901], 10.0), 40.05);
+    assert!(period_s(&[100, 500, 902], 10.0).is_nan());
+    // Too few kept events to analyse: undefined.
+    let r = go(&vec![1.0; n], 1, &t, &[100.0, 200.0, 300.0], &params());
+    assert!(!r.enough_events && r.period_s.is_nan());
+}
+
+#[test]
+fn the_baseline_gap_is_the_time_between_the_windows() {
+    let mut p = Peth::default();
+    assert_eq!(p.baseline_gap_s(), 0.0);
+    p.baseline_start_s = -4.0;
+    p.baseline_end_s = -1.0;
+    assert_eq!(p.baseline_gap_s(), 1.0);
+    p.baseline_end_s = 1.0;
+    p.response_start_s = 0.0;
+    assert_eq!(p.baseline_gap_s(), 0.0);
+    let n = 3000;
+    let t = times(n, 10.0);
+    let mut cp = params();
+    cp.peth.baseline_start_s = -3.0;
+    cp.peth.baseline_end_s = -1.0;
+    let events: Vec<f64> = (1..10).map(|k| 30.0 * f64::from(k)).collect();
+    let r = go(&vec![1.0; n], 1, &t, &events, &cp);
+    assert!((r.baseline_gap_s - 1.0).abs() < 1e-12);
+    assert_eq!(
+        go(&vec![1.0; n], 1, &t, &events, &params()).baseline_gap_s,
+        0.0
+    );
+}
+
+#[test]
+fn a_progress_hook_does_not_change_the_result() {
+    let sim = simulate_events(&EventSimSpec {
+        duration_s: 300.0,
+        ..EventSimSpec::default()
+    });
+    let input = PethInput {
+        activity: &sim.activity,
+        n_cells: sim.n_cells,
+        neural_t: &sim.neural_t,
+        events_s: &sim.events_s,
+    };
+    let quiet = analyze(&input, &params(), PETH_ANALYSIS_ID, &mut |_| {
+        Control::Continue
+    })
+    .unwrap();
+    let mut last = (0, 0);
+    let watched = analyze(&input, &params(), PETH_ANALYSIS_ID, &mut |p| {
+        last = (p.done, p.total);
+        Control::Continue
+    })
+    .unwrap();
+    // Debug text compares NaN with NaN, which `==` does not.
+    assert_eq!(format!("{quiet:?}"), format!("{watched:?}"));
+    assert_eq!(last.0, last.1);
+    assert_eq!(u64::from(last.1), sim.n_cells as u64 * 199);
+}
+
+#[test]
 fn cancellation_stops_the_run() {
     let sim = simulate_events(&EventSimSpec {
         duration_s: 300.0,

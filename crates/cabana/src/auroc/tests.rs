@@ -292,6 +292,33 @@ fn speed_bands() {
 }
 
 #[test]
+fn a_progress_hook_does_not_change_the_result() {
+    let s = sim(6, vec![group(4, 1.0, 2.0)], vec![3.0, 6.0, 5.0], 300.0);
+    let comps = [Comparison::VsRest(0), Comparison::VsRest(1)];
+    let p = params(49);
+    let quiet = go(&s, &comps, &p);
+    let nm = names(s.states.n_states);
+    let input = AurocInput {
+        activity: &s.activity,
+        n_cells: s.n_cells,
+        fs_hz: s.fs_hz,
+        states: &s.states,
+        state_names: &nm,
+        speed: Some(&s.speed_cm_s),
+    };
+    let mut last = (0, 0);
+    let watched = analyze(&input, &comps, &p, AUROC_ANALYSIS_ID, &mut |pr| {
+        last = (pr.done, pr.total);
+        Control::Continue
+    })
+    .unwrap();
+    // Debug text compares NaN with NaN, which `==` does not.
+    assert_eq!(format!("{quiet:?}"), format!("{watched:?}"));
+    assert_eq!(last.0, last.1);
+    assert_eq!(last.1, 49);
+}
+
+#[test]
 fn comparisons_share_one_plan() {
     let s = sim(6, vec![group(4, 1.0, 2.0)], vec![3.0, 6.0, 5.0], 300.0);
     let plain = go(

@@ -1,0 +1,194 @@
+/**
+ * The auROC results as the app holds and writes them: the worker's reply (`AurocResults`), the
+ * `cabana-auroc.npz` of a session (one row per comparison in every per-cell array) and the per-cell
+ * CSV. Nothing here computes a statistic: every value comes from `crates/cabana`.
+ */
+import { parseNpz } from '@calab/io';
+import { arraysNpz, csvNum, type NpzArray } from './npz-write.ts';
+
+/** One comparison's results, per cell in the row order of the activity. */
+export interface AurocComparisonResult {
+  /** `"<state> vs rest"` or `"<a> vs <b>"`. */
+  name: string;
+  nPos: number;
+  nNeg: number;
+  nPairs: number;
+  /** False when a group is too short: every value is `NaN`. */
+  defined: boolean;
+  nShuffles: number;
+  /** Hash of the comparison's null plan, as a decimal string. */
+  planHash: string;
+  /** KS distance between the two groups' speeds, null when no speed was given. */
+  speedKs: number | null;
+  speedConfoundWarn: boolean;
+  auroc: Float64Array;
+  p: Float64Array;
+  pAdj: Float64Array;
+  /** 1 higher in the state, -1 lower, 0 neither. */
+  selective: Int8Array;
+}
+
+/** What `crates/cabana` `auroc::analyze` returns for a session. */
+export interface AurocResults {
+  analysis: number;
+  coreVersion: string;
+  rngVersion: number;
+  /** Frames per sample: 1, or the frames of a time bin. */
+  framesPerBin: number;
+  nSamples: number;
+  /** Scored bins left out because a state held in only part of them. */
+  nMixedDropped: number;
+  /** Smallest shift of the null plans, in samples. */
+  minShiftSamples: number;
+  comparisons: AurocComparisonResult[];
+  /** State names, in state order. */
+  stateNames: string[];
+  /** Neural frames. */
+  nFrames: number;
+  /** `member[s * nFrames + t]` is 1 when state `s` holds at frame `t`. */
+  member: Uint8Array;
+  /** 1 where the frame is scored. */
+  scored: Uint8Array;
+}
+
+/** Cells in `r`. */
+export const aurocCellCount = (r: AurocResults): number => r.comparisons[0]?.auroc.length ?? 0;
+
+/** The per-comparison facts a run record keeps (everything but the per-cell arrays). */
+export interface AurocComparisonRecord {
+  name: string;
+  plan_hash: string;
+  n_pos: number;
+  n_neg: number;
+  n_pairs: number;
+  defined: boolean;
+  n_shuffles: number;
+  speed_ks: number | null;
+  speed_confound_warn: boolean;
+}
+
+/** What a written run's record gives back to its results (see {@link readAurocNpz}). */
+export interface AurocRecordFields {
+  analysis_id: number;
+  core_version: string;
+  rng_version: number;
+  frames_per_bin: number;
+  n_samples: number;
+  n_mixed_dropped: number;
+  min_shift_samples: number;
+  comparisons: AurocComparisonRecord[];
+  states: { values: string[] };
+}
+
+/** The record entries of `r`'s comparisons. */
+export function comparisonRecords(r: AurocResults): AurocComparisonRecord[] {
+  return r.comparisons.map((c) => ({
+    name: c.name,
+    plan_hash: c.planHash,
+    n_pos: c.nPos,
+    n_neg: c.nNeg,
+    n_pairs: c.nPairs,
+    defined: c.defined,
+    n_shuffles: c.nShuffles,
+    speed_ks: c.speedKs,
+    speed_confound_warn: c.speedConfoundWarn,
+  }));
+}
+
+/** The arrays of `cabana-auroc.npz`: comparison-major (`comparisons x cells`) per-cell arrays. */
+export function aurocArrays(r: AurocResults, cellIds: Uint32Array): Record<string, NpzArray> {
+  const nc = r.comparisons.length;
+  const n = aurocCellCount(r);
+  const stack = <T extends Float64Array | Int8Array>(pick: (c: AurocComparisonResult) => T) => {
+    const out = new Float64Array(nc * n);
+    r.comparisons.forEach((c, j) => out.set(pick(c), j * n));
+    return out;
+  };
+  const sel = new Int32Array(nc * n);
+  r.comparisons.forEach((c, j) => sel.set(c.selective, j * n));
+  return {
+    cell_ids: { data: cellIds, shape: [n] },
+    auroc: { data: stack((c) => c.auroc), shape: [nc, n] },
+    p: { data: stack((c) => c.p), shape: [nc, n] },
+    p_adj: { data: stack((c) => c.pAdj), shape: [nc, n] },
+    selective: { data: sel, shape: [nc, n] },
+    state_member: {
+      data: r.member,
+      shape: [r.stateNames.length, r.nFrames],
+    },
+    scored: { data: r.scored, shape: [r.nFrames] },
+    speed_ks: {
+      data: Float64Array.from(r.comparisons.map((c) => c.speedKs ?? Number.NaN)),
+      shape: [nc],
+    },
+  };
+}
+
+/** `cabana-auroc.npz` of one session. */
+export const aurocNpz = (r: AurocResults, cellIds: Uint32Array): Uint8Array =>
+  arraysNpz(aurocArrays(r, cellIds));
+
+/** One row per cell and comparison: id, comparison, auROC, p-values and the call. */
+export function aurocCsv(r: AurocResults, cellIds: Uint32Array): string {
+  const lines = ['cell_id,comparison,auroc,p,p_adj,selective'];
+  for (const c of r.comparisons)
+    for (let i = 0; i < c.auroc.length; i++)
+      lines.push(
+        [
+          cellIds[i],
+          JSON.stringify(c.name),
+          csvNum(c.auroc[i]),
+          csvNum(c.p[i]),
+          csvNum(c.pAdj[i]),
+          c.selective[i],
+        ].join(','),
+      );
+  return lines.join('\n') + '\n';
+}
+
+/** The results of a written run: its `cabana-auroc.npz` and the record of its run file. */
+export function readAurocNpz(
+  buffer: ArrayBuffer,
+  record: AurocRecordFields,
+): { results: AurocResults; cellIds: Uint32Array } {
+  const npz = parseNpz(buffer);
+  const get = (name: string) => {
+    const a = npz.arrays[name];
+    if (!a) throw new Error(`The results file has no "${name}" array.`);
+    return a.data as ArrayLike<number>;
+  };
+  const cellIds = Uint32Array.from(get('cell_ids'));
+  const n = cellIds.length;
+  const [auroc, p, pAdj, selective] = ['auroc', 'p', 'p_adj', 'selective'].map(get);
+  return {
+    cellIds,
+    results: {
+      analysis: record.analysis_id,
+      coreVersion: record.core_version,
+      rngVersion: record.rng_version,
+      framesPerBin: record.frames_per_bin,
+      nSamples: record.n_samples,
+      nMixedDropped: record.n_mixed_dropped,
+      minShiftSamples: record.min_shift_samples,
+      stateNames: record.states.values,
+      nFrames: Array.from(get('scored')).length,
+      member: Uint8Array.from(get('state_member')),
+      scored: Uint8Array.from(get('scored')),
+      comparisons: record.comparisons.map((c, j) => ({
+        name: c.name,
+        nPos: c.n_pos,
+        nNeg: c.n_neg,
+        nPairs: c.n_pairs,
+        defined: c.defined,
+        nShuffles: c.n_shuffles,
+        planHash: c.plan_hash,
+        speedKs: c.speed_ks,
+        speedConfoundWarn: c.speed_confound_warn,
+        auroc: Float64Array.from(Array.from(auroc).slice(j * n, (j + 1) * n)),
+        p: Float64Array.from(Array.from(p).slice(j * n, (j + 1) * n)),
+        pAdj: Float64Array.from(Array.from(pAdj).slice(j * n, (j + 1) * n)),
+        selective: Int8Array.from(Array.from(selective).slice(j * n, (j + 1) * n)),
+      })),
+    },
+  };
+}

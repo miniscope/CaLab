@@ -123,24 +123,40 @@ function timestampsCsv(frames: number[], offsetMs: number): string {
 }
 
 /** Activity of place-like cells: counts per frame and a calcium trace per cell, cell after cell. */
-function neural(seed: number, x: number[], y: number[]) {
+function neural(
+  seed: number,
+  x: number[],
+  y: number[],
+  nFrames: number = FRAMES,
+  tones: readonly number[] | null = null,
+) {
   const r = rng(seed);
   const n = CELL_IDS.length;
-  const activity = new Float32Array(n * FRAMES);
-  const traces = new Float32Array(n * FRAMES);
+  const activity = new Float32Array(n * nFrames);
+  const traces = new Float32Array(n * nFrames);
+  // With tones: cells 8-13 respond for 2 s after a tone, 14-15 are suppressed by it, and 16-19
+  // fire more in the center zone, so the PETH and auROC workspaces have something to find.
+  const toneAt = (f: number): boolean =>
+    tones !== null && tones.some((t) => f / FPS >= t && f / FPS < t + 2);
   const decay = Math.exp(-1 / (FPS * 0.5));
   for (let c = 0; c < n; c++) {
     const place = c < 8;
     const cx = 6 + r() * 28;
     const cy = 6 + r() * 28;
     let a = 0;
-    for (let f = 0; f < FRAMES; f++) {
+    for (let f = 0; f < nFrames; f++) {
       const d2 = (x[f] - cx) ** 2 + (y[f] - cy) ** 2;
-      const rate = place ? 0.1 + 15 * Math.exp(-d2 / (2 * 5 * 5)) : 0.3;
+      let rate = place ? 0.1 + 15 * Math.exp(-d2 / (2 * 5 * 5)) : 0.3;
+      if (tones !== null) {
+        const center = Math.abs(x[f] - 20) < 10 && Math.abs(y[f] - 20) < 10;
+        if (c >= 8 && c < 14) rate = toneAt(f) ? 4 : 0.3;
+        else if (c >= 14 && c < 16) rate = toneAt(f) ? 0.1 : 2;
+        else if (c >= 16 && c < 20) rate = center ? 2.5 : 0.4;
+      }
       const spike = r() < rate / FPS ? 1 : 0;
-      activity[c * FRAMES + f] = spike;
+      activity[c * nFrames + f] = spike;
       a = a * decay + spike;
-      traces[c * FRAMES + f] = a + (r() - 0.5) * 0.06;
+      traces[c * nFrames + f] = a + (r() - 0.5) * 0.06;
     }
   }
   return { activity, traces };
@@ -215,8 +231,14 @@ interface SessionCsv {
   tones: string;
 }
 
-function sessionCsv(seed: number, planted: boolean, units: 'px' | 'cm'): SessionCsv {
-  const { x, y } = walk(seed, FRAMES);
+function sessionCsv(
+  seed: number,
+  planted: boolean,
+  units: 'px' | 'cm',
+  nFrames: number = FRAMES,
+  toneTimes: readonly number[] | null = null,
+): SessionCsv {
+  const { x, y } = walk(seed, nFrames);
   const lost = new Set<number>();
   const skipped = new Set<number>();
   if (planted) {
@@ -230,7 +252,7 @@ function sessionCsv(seed: number, planted: boolean, units: 'px' | 'cm'): Session
         y[k] = far;
       }
   }
-  const frames = Array.from({ length: FRAMES }, (_, i) => i).filter((f) => !skipped.has(f));
+  const frames = Array.from({ length: nFrames }, (_, i) => i).filter((f) => !skipped.has(f));
   const px = (v: number, flip: boolean) =>
     units === 'px'
       ? flip
@@ -251,36 +273,38 @@ function sessionCsv(seed: number, planted: boolean, units: 'px' | 'cm'): Session
   // Zones: the inner 20 x 20 cm is the center, scored in 10 s stretches by where the animal was.
   const rows: string[] = ['label,start_s,stop_s'];
   let i = 0;
-  while (i < FRAMES) {
+  while (i < nFrames) {
     const inside = (k: number) => Math.abs(x[k] - 20) < 10 && Math.abs(y[k] - 20) < 10;
     let j = i;
-    while (j < FRAMES && inside(j) === inside(i)) j++;
+    while (j < nFrames && inside(j) === inside(i)) j++;
     if (j - i >= FPS)
       rows.push(
         `${inside(i) ? 'center' : 'periphery'},${(i / FPS).toFixed(3)},${(j / FPS).toFixed(3)}`,
       );
     i = j;
   }
-  const tones = 'label,time_s\ntone,20\ntone,60\ntone,100\n';
+  const tones = toneTimes
+    ? 'label,time_s\n' + toneTimes.map((t) => `tone,${t.toFixed(3)}`).join('\n') + '\n'
+    : 'label,time_s\ntone,20\ntone,60\ntone,100\n';
   return { timestamps, position, zones: rows.join('\n') + '\n', tones };
 }
 
 const enc = (s: string) => new TextEncoder().encode(s);
 
 /** The neural frame times of a session, seconds, as the DAQ's time stamps give them. */
-function neuralTimes(): Float64Array {
-  return Float64Array.from({ length: FRAMES }, (_, f) => stampMs(f, -23) / 1000);
+function neuralTimes(nFrames: number = FRAMES): Float64Array {
+  return Float64Array.from({ length: nFrames }, (_, f) => stampMs(f, -23) / 1000);
 }
 
 /** The project file: two sessions, the project's CaBaNA defaults for session A's camera. */
-export function exampleProject(): ProjectFile {
+export function exampleProject(nFrames: number = FRAMES): ProjectFile {
   const p = emptyProject('mouse1', new Date('2026-12-01T09:00:00.000Z'), 'p-7f3a9c21');
   const session = (id: string, start: string, label: string) => ({
     id,
     start,
     label,
     streams: [
-      { id: MINISCOPE, role: 'miniscope' as const, frames: FRAMES, previous_ids: [] },
+      { id: MINISCOPE, role: 'miniscope' as const, frames: nFrames, previous_ids: [] },
       { id: BEHAV_CAM, role: 'behavior-camera' as const, frames: null, previous_ids: [] },
     ],
     files: [],
@@ -367,13 +391,37 @@ function pngGrey(w: number, h: number, scanlines: Uint8Array): Uint8Array {
   return out;
 }
 
+/** What the example animal is made of. */
+export interface ExampleOptions {
+  /** Neural and camera frames per session (default {@link FRAMES}). */
+  frames?: number;
+  /**
+   * Tones at jittered intervals (15 to 25 s) that some cells respond to, and cells that follow the
+   * center zone: a session long enough for place cells, auROC states and PETH events to show
+   * results.
+   */
+  rich?: boolean;
+}
+
+/** Tone times, s: intervals of 15 to 25 s from a fixed generator, ending 10 s before the end. */
+export function toneSchedule(durationS: number): number[] {
+  const r = rng(77);
+  const out: number[] = [];
+  for (let t = 15 + r() * 10; t < durationS - 10; t += 15 + r() * 10) out.push(t);
+  return out;
+}
+
 /** The files of the example animal folder, by path below it. */
-export async function exampleAnimalFiles(): Promise<Map<string, Uint8Array<ArrayBuffer>>> {
+export async function exampleAnimalFiles(
+  options: ExampleOptions = {},
+): Promise<Map<string, Uint8Array<ArrayBuffer>>> {
+  const nFrames = options.frames ?? FRAMES;
+  const tones = options.rich ? toneSchedule(nFrames / FPS) : null;
   const files = new Map<string, Uint8Array<ArrayBuffer>>();
   const put = (path: string, bytes: Uint8Array) => files.set(path, new Uint8Array(bytes));
-  const times = neuralTimes();
-  const a = sessionCsv(11, true, 'px');
-  const b = sessionCsv(12, false, 'cm');
+  const times = neuralTimes(nFrames);
+  const a = sessionCsv(11, true, 'px', nFrames, tones);
+  const b = sessionCsv(12, false, 'cm', nFrames, tones);
   const csv = (session: string, name: string, text: string) => put(`${session}/${name}`, enc(text));
   csv(SESSION_A, 'behavior_timestamps.csv', a.timestamps);
   csv(SESSION_A, 'position.csv', a.position);
@@ -385,11 +433,11 @@ export async function exampleAnimalFiles(): Promise<Map<string, Uint8Array<Array
 
   // Neural data follows each session's own walk (the activity is tuned to where the animal was).
   const writeCala = async (session: string, ref: string, run: RunFile, seed: number) => {
-    const w = walk(seed, FRAMES);
-    const { activity, traces } = neural(seed + 100, w.x, w.y);
+    const w = walk(seed, nFrames);
+    const { activity, traces } = neural(seed + 100, w.x, w.y, nFrames, tones);
     const bytes = await buildCalaExport({
       ids: CELL_IDS,
-      frames: FRAMES,
+      frames: nFrames,
       fps: FPS,
       traces,
       signed: traces.map((v) => v - 0.02),
@@ -440,7 +488,7 @@ export async function exampleAnimalFiles(): Promise<Map<string, Uint8Array<Array
   const n = CELL_IDS.length;
   await writeCadeconActivity(sink, {
     activity,
-    frames: FRAMES,
+    frames: nFrames,
     cellIds: Uint32Array.from(CELL_IDS),
     alpha: new Float32Array(n).fill(1),
     baseline: new Float32Array(n),
@@ -466,7 +514,7 @@ export async function exampleAnimalFiles(): Promise<Map<string, Uint8Array<Array
   );
 
   // Session A's behaviour, imported from its files by the same importer the app uses.
-  let project = exampleProject();
+  let project = exampleProject(nFrames);
   const inputs = await Promise.all(
     [
       ['behavior_timestamps.csv', a.timestamps],

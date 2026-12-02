@@ -48,7 +48,8 @@
       },
       "inference": {
         "alpha": 0.05,
-        "correction": "benjamini_hochberg"
+        "correction": "benjamini_hochberg",
+        "short_session_s": 600
       },
       "preprocess": {
         "clock": {
@@ -134,7 +135,8 @@
       },
       "inference": {
         "alpha": 0.05,
-        "correction": "benjamini_hochberg"
+        "correction": "benjamini_hochberg",
+        "short_session_s": 600
       },
       "preprocess": {
         "clock": {

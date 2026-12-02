@@ -52,6 +52,26 @@
 //! the first bin at or after the event beyond `q`, staying beyond it with the
 //! same sign for at least `latency_hold_s` (whole bins, at least one).
 //!
+//! **How far to trust the p-values of short sessions.** The circular-shift
+//! test leaves out shifts within `null.min_shift_s` of the observed
+//! alignment, which makes the raw p-value run low in short sessions; the
+//! mechanism is in `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md`
+//! and the p-value that corrects for it, measured and not adopted, in
+//! `2026-12-01-calibrated-p.md`. The PETH evaluation
+//! (`2026-12-01-peth.md`, section 4) measured the raw response test on
+//! unresponsive cells at 5, 10 and 20 minutes and found its false-positive
+//! rate at or below α in each; it did not measure the corrected call on
+//! sessions whose cells are all untuned. Benjamini-Hochberg discoveries in
+//! such short sessions are unreliable, calcium more than events (the
+//! shift note, measured for the auROC), so the workspace warns below
+//! `inference.short_session_s`.
+//!
+//! **Strictly periodic events and a gapped baseline.** [`PethResult`] carries
+//! two warnings the workspace shows: `period_s` (events on an exact grid
+//! put the shifts near multiples of the period on the response, and the
+//! corrected call loses power) and `baseline_gap_s` (a baseline apart from
+//! the response sees a fast drift as a response).
+//!
 //! The Wilcoxon signed-rank test of the per-event differences is not part of
 //! the analysis: it assumes differences symmetric about zero, which calcium
 //! transients (fast rise, slow decay) and baseline and response windows of
@@ -401,6 +421,31 @@ pub fn select_events(
     }
 }
 
+/// The fewest events whose spacing [`period_s`] calls periodic.
+pub const PERIODIC_MIN_EVENTS: usize = 3;
+
+/// The period (s) of ascending event `frames` at `fs` Hz when they are
+/// strictly periodic, else `NaN`: at least [`PERIODIC_MIN_EVENTS`] events
+/// and consecutive intervals whose maximum and minimum differ by at most one
+/// frame. The period is the mean interval over `fs`. Uses field operations
+/// only, so it is the same on every target.
+pub fn period_s(frames: &[u32], fs: f64) -> f64 {
+    if frames.len() < PERIODIC_MIN_EVENTS {
+        return f64::NAN;
+    }
+    let (mut lo, mut hi) = (u32::MAX, 0u32);
+    for w in frames.windows(2) {
+        let d = w[1] - w[0];
+        lo = lo.min(d);
+        hi = hi.max(d);
+    }
+    if hi - lo > 1 {
+        return f64::NAN;
+    }
+    let span = f64::from(frames[frames.len() - 1] - frames[0]);
+    span / (frames.len() - 1) as f64 / fs
+}
+
 /// The PETH statistics of a set of cells around fixed events, ready to
 /// evaluate under any shift: the response ([`STAT_RESPONSE`]), its
 /// studentised form ([`STAT_STUDENT`]), and per curve bin the mean over events
@@ -662,6 +707,23 @@ pub struct PethResult {
     pub n_overlap: u32,
     /// Frames of the events analysed, ascending.
     pub event_frames: Vec<u32>,
+    /// The period of the analysed events, s, when they are strictly
+    /// periodic: at least [`PERIODIC_MIN_EVENTS`] kept events whose
+    /// consecutive intervals differ by at most one frame (events sit on
+    /// frames, so an exact TTL train differs by at most the rounding); the
+    /// period is the mean interval divided by the frame rate. `NaN`
+    /// otherwise, and when too few events were kept to analyse. A shift near
+    /// a multiple of the period realigns events with responses, so the
+    /// shift null of an exactly periodic train loses power: the workspace
+    /// warns, the analysis runs. See
+    /// `tools/cabana-eval/results/2026-12-01-peth.md`.
+    pub period_s: f64,
+    /// Seconds between the end of the baseline window and the start of the
+    /// response window when the baseline ends first; 0 when the windows are
+    /// adjacent or overlap ([`Peth::baseline_gap_s`]). A baseline separated
+    /// from the response by a gap is above `α` under fast drift. See
+    /// `tools/cabana-eval/results/2026-12-01-peth.md`.
+    pub baseline_gap_s: f64,
     /// Whether at least `min_events` events were kept. Without them every
     /// per-cell value is `NaN` and no plan is run.
     pub enough_events: bool,
@@ -866,6 +928,7 @@ pub fn analyze(
     }
     let fs = frame_rate_hz(input.neural_t).map_err(|e| PethError::Input(e.to_string()))?;
     let geom = Geometry::new(p, fs)?;
+    params.inference.check().map_err(PethError::Params)?;
     let alpha = params.inference.alpha;
     if !(alpha > 0.0 && alpha < 1.0) {
         return Err(PethError::Params(
@@ -898,6 +961,12 @@ pub fn analyze(
         n_edge: sel.n_edge,
         n_overlap: sel.n_overlap,
         event_frames: sel.frames.clone(),
+        period_s: if enough {
+            period_s(&sel.frames, fs)
+        } else {
+            f64::NAN
+        },
+        baseline_gap_s: p.baseline_gap_s(),
         enough_events: enough,
         min_shift_frames,
         n_shuffles: params.null.n_shuffles,

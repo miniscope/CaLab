@@ -108,6 +108,28 @@ for (const c of fixture.cases) {
       JSON.stringify(c.params),
       c.analysis,
     );
+    assert.equal(c.analysis, cabana.aurocAnalysisId());
+    // A progress callback is called and changes no number.
+    const seen = [];
+    const watched = cabana.aurocCells(
+      sim.activity,
+      sim.nCells,
+      sim.fsHz,
+      states,
+      c.state_names,
+      sim.speedCmS,
+      JSON.stringify(c.params),
+      c.analysis,
+      (done, total) => {
+        seen.push([done, total]);
+      },
+    );
+    assert.ok(seen.length > 0);
+    assert.deepEqual(seen[seen.length - 1][0], seen[seen.length - 1][1]);
+    out.comparisons.forEach((want, j) =>
+      assertBits(watched.p(j), want.p, `${want.name} p watched`),
+    );
+    watched.free();
     assert.equal(r.framesPerBin, out.frames_per_bin);
     assert.equal(r.nSamples, out.n_samples);
     assert.equal(r.nMixedDropped, out.n_mixed_dropped);
