@@ -17,6 +17,11 @@
       "Results window with figures, tables and CSV / SVG / PNG export; runs match the calab Python package"
     ],
     "status": "beta",
+    "pipeline": {
+      "input": "Activity and behaviour",
+      "output": "place cells, state-selective cells (auROC) and event responses (PETH)",
+      "step": 3
+    },
     "screenshot": "screenshot.png",
     "hidden": false
   },
