@@ -104,6 +104,26 @@ describe('factorsFromPage: the stream default and its switches', () => {
     expect(plan('', true)).toEqual(settle);
     expect(plan('', false)).toEqual(gpu);
   });
+  it('a streamed recording on the GPU route keeps its factors on a slow GPU', () => {
+    const streamed = (q: string) => {
+      const p = page(q);
+      return factorRunPlan({
+        live: false,
+        factors: p.factors,
+        factorsFile: p.factorsFile,
+        factorsGpu: p.factorsGpu,
+        factorsDefault: p.factorsDefault,
+        compress: p.compressAsked,
+        discover: true,
+        streamed: true,
+      });
+    };
+    expect(streamed('')).toEqual({ ...gpu, gpuKeepOnWait: true });
+    expect(streamed('factors=gpu')).toEqual({ ...gpu, gpuKeepOnWait: true });
+    // The CPU route has no GPU wait; a local recording keeps the wait rule.
+    expect(streamed('factors=file')).toEqual(cpuFile);
+    expect(plan('', false)).toEqual(gpu);
+  });
   it('a Joint run of several sessions without a switch has no factor route', () => {
     expect(plan('', false, true)).toEqual(none);
     expect(plan('factors=gpu', false, true)).toEqual(plain);

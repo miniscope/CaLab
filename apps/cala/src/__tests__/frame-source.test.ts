@@ -557,8 +557,9 @@ describe('read-ahead and throttled open', () => {
     });
     expect(src.frameCount).toBe(2 * n);
     expect(peak).toBeLessThanOrEqual(OPEN_CONCURRENCY);
-    expect(progress).toHaveLength(n);
-    expect(progress[n - 1]).toBe(n);
+    expect(progress).toHaveLength(n + 1);
+    expect(progress[0]).toBe(0);
+    expect(progress[n]).toBe(n);
   });
 
   it('reads the next batch ahead when reading sequentially, and returns the same pixels', async () => {

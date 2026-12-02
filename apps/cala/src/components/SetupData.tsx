@@ -7,15 +7,17 @@
  * rates vary between microscope setups), marked while a recording without a rate leaves it empty.
  */
 import { createEffect, createMemo, For, Show, type JSX } from 'solid-js';
-import { FactTile, ProvenanceBadge, SegmentedBar, StatusNote } from '@calab/ui';
+import { FactTile, ProgressBar, ProvenanceBadge, SegmentedBar, StatusNote } from '@calab/ui';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
 import { frameTimesFallbackText, frameTimesFallbacks } from '../lib/frame-times-fallback.ts';
 import type { PlannedSession } from '../lib/multi-run.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
+import type { ProbeProgress } from '../workers/frame-types.ts';
 import { assumedScopeLabel } from '../lib/param-layers.ts';
 import { assumedPreset } from '../params/presets.ts';
 import { assumedShort, scaleBar } from '../lib/scale-bar.ts';
 import { FPS_OVERRIDE_POINTER, fmtClock } from '../lib/setup-view.ts';
+import { createDownloadProgress, DownloadStatus } from './DownloadStatus.tsx';
 import { NeuronSketch } from './NeuronSketch.tsx';
 import { FpsOverrideField } from './RunSettings.tsx';
 
@@ -26,6 +28,8 @@ export interface SetupDataProps {
   loading: boolean;
   /** The project is a live stream. */
   live: boolean;
+  /** How far reading the sessions has got (null: not reading, or no file opened yet). */
+  progress?: ProbeProgress | null;
   pipeline: PipelineStore;
   /** A field starts or stops holding text that is not a valid value (`ParamForm.onInvalid`). */
   onInvalid?: (pointer: string, message: string | null) => void;
@@ -106,6 +110,8 @@ export function SetupData(props: SetupDataProps): JSX.Element {
     ),
   );
 
+  const download = createDownloadProgress(() => props.loading && !props.live);
+
   let canvas: HTMLCanvasElement | undefined;
   createEffect(() => {
     const t = first()?.thumb;
@@ -150,6 +156,25 @@ export function SetupData(props: SetupDataProps): JSX.Element {
                     ? 'Reading the first frame…'
                     : 'No preview of this recording.'}
               </span>
+              <Show when={props.loading && props.progress}>
+                {(p) => (
+                  <ProgressBar
+                    class="cala-setup__open-progress"
+                    testid="open-progress"
+                    fraction={p().total > 0 ? p().opened / p().total : 0}
+                    showPct={false}
+                    label={
+                      <>
+                        {p().sessions > 1 ? `Session ${p().session + 1} of ${p().sessions}: ` : ''}
+                        {p().opened} of {p().total} video files opened
+                      </>
+                    }
+                  />
+                )}
+              </Show>
+              <Show when={props.loading && !props.live}>
+                <DownloadStatus progress={download} />
+              </Show>
             </div>
           }
         >

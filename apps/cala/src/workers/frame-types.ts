@@ -51,6 +51,8 @@ export interface CellsSettings extends Omit<RunCells, 'sessionStarts'> {
   compressGpu?: boolean;
   /** With `compressGpu`: windows the CPU compresses too, to check the GPU's factors (`?debug&gpucheck=N`). */
   compressGpuCheck?: number;
+  /** With `compressGpu`: keep the factors however long Discover waits for the GPU (`CompressInit.gpuKeepOnWait`). */
+  compressGpuKeepOnWait?: boolean;
   /** Return a residual preview with each batch (the residual view is shown). */
   residual?: boolean;
   /** Return the signed (unclipped) traces with each batch (Extract; `CellsBatch.signed`). */
@@ -67,6 +69,14 @@ export interface CellsSettings extends Omit<RunCells, 'sessionStarts'> {
  * setup page; or the error opening it.
  */
 export type SessionProbeResult = { info: FrameSourceInfo; thumb?: ProbeThumb } | { error: string };
+
+/** How far a probe has got: video files opened of the session being opened (0-based). */
+export interface ProbeProgress {
+  session: number;
+  sessions: number;
+  opened: number;
+  total: number;
+}
 
 /**
  * Main thread -> pipeline workers. `id` pairs a request with its response. The frame worker takes
@@ -147,6 +157,8 @@ export type FrameResponse =
   | { type: 'opened'; id: number; info: FrameSourceInfo }
   /** One entry per probed session: its info, or why it could not be opened. Thumbnails are transferred. */
   | { type: 'probed'; id: number; results: SessionProbeResult[] }
+  /** Sent while a `probe` opens files, at most every `PROBE_PROGRESS_MS`, and once per finished session. */
+  | ({ type: 'probe-progress'; id: number } & ProbeProgress)
   | {
       type: 'frames';
       id: number;

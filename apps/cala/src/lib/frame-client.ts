@@ -17,6 +17,7 @@ import type {
   FrameRequest,
   FrameRequestBody,
   FrameResponse,
+  ProbeProgress,
   SessionProbeResult,
 } from '../workers/frame-types.ts';
 
@@ -77,7 +78,10 @@ export interface FrameClient extends PipelineClient {
   /** Open sessions as one recording, in order (a Joint run). */
   openSessions?(sessions: SessionInput[]): Promise<FrameSourceInfo>;
   /** Each session's info (or error) for the project's table; nothing stays open. */
-  probe?(sessions: SessionInput[]): Promise<SessionProbeResult[]>;
+  probe?(
+    sessions: SessionInput[],
+    onProgress?: (p: ProbeProgress) => void,
+  ): Promise<SessionProbeResult[]>;
   /** Connect to a live source at a WebSocket URL (the worker owns the socket). */
   openLive?(url: string): Promise<FrameSourceInfo>;
   readFrame(index: number): Promise<FramePixels>;
@@ -151,6 +155,8 @@ export function createFrameClient(
   /** The worker that owns the slow-worker port and the discovery switch. */
   const traceTarget = stageWorkers[1];
   const pending = new Map<number, Pending>();
+  /** Progress callbacks of outstanding requests, by id (removed when the request settles). */
+  const progressListeners = new Map<number, (p: ProbeProgress) => void>();
   let nextId = 1;
   let terminalError: Error | null = null;
   /** The running pipeline compresses on the GPU (`cells.compressGpu`): its Discover may wait for the GPU. */
@@ -175,6 +181,11 @@ export function createFrameClient(
   const onmessage = (e: MessageEvent<FrameResponse>) => {
     if (e.data.type === 'pace-stats') {
       for (const l of paceListeners) l(e.data.stats);
+      return;
+    }
+    if (e.data.type === 'probe-progress') {
+      const { id, type: _type, ...p } = e.data;
+      progressListeners.get(id)?.(p);
       return;
     }
     if (e.data.type === 'repeatable-lost') {
@@ -228,10 +239,12 @@ export function createFrameClient(
     req: FrameRequestBody,
     transfer: Transferable[] = [],
     target: WorkerLike = worker,
+    onProgress?: (p: ProbeProgress) => void,
   ): Promise<FrameResponse> {
     if (terminalError) return Promise.reject(terminalError);
     const id = nextId++;
-    return new Promise((resolve, reject) => {
+    if (onProgress) progressListeners.set(id, onProgress);
+    const settled = new Promise<FrameResponse>((resolve, reject) => {
       pending.set(id, { resolve, reject });
       try {
         target.postMessage({ ...req, id } as FrameRequest, transfer);
@@ -242,6 +255,8 @@ export function createFrameClient(
         reject(err);
       }
     });
+    if (!onProgress) return settled;
+    return settled.finally(() => progressListeners.delete(id));
   }
 
   return {
@@ -274,8 +289,9 @@ export function createFrameClient(
       releaseGpuWait();
       return expectType(await call({ type: 'open-sessions', sessions }), 'opened').info;
     },
-    async probe(sessions) {
-      return expectType(await call({ type: 'probe', sessions }), 'probed').results;
+    async probe(sessions, onProgress) {
+      const res = await call({ type: 'probe', sessions }, [], worker, onProgress);
+      return expectType(res, 'probed').results;
     },
     async openLive(url) {
       releaseGpuWait();

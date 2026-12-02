@@ -21,7 +21,9 @@ npm run test:e2e:ui      # Playwright UI mode, for writing/debugging specs
 blanked, even if your `.env` sets them. CI and forks build with no Supabase
 config, so that is the mode under test. `e2e/serve.mjs` serves `dist/` with
 Pages-like behaviour (directory index, `/dir` to `/dir/` redirect, 404s,
-`application/wasm`). Set `E2E_PORT` to use a different port.
+`application/wasm`). Set `E2E_PORT` to use a different port. The build also
+points cala's example recording at `http://127.0.0.1:4179/example/`, where
+`cala-example.spec.ts` starts `apps/cala/scripts/range-server.mjs`.
 
 After a failure, `npx playwright show-report` opens the HTML report. In CI a
 failed run uploads `playwright-report/` and `test-results/` (traces from the

@@ -49,6 +49,23 @@ describe('frame client failure handling', () => {
   });
 });
 
+describe('probe progress', () => {
+  it("passes a probe's progress to its caller until the probe settles", async () => {
+    const { worker, client } = setup();
+    const seen: number[] = [];
+    const probe = client.probe!([], (p) => seen.push(p.opened));
+    const id = vi.mocked(worker.postMessage).mock.calls.at(-1)![0].id as number;
+    const send = (data: unknown) => worker.onmessage!.call({} as Worker, { data } as MessageEvent);
+    send({ type: 'probe-progress', id, session: 0, sessions: 1, opened: 0, total: 2 });
+    send({ type: 'probe-progress', id, session: 0, sessions: 1, opened: 2, total: 2 });
+    send({ type: 'probed', id, results: [] });
+    await expect(probe).resolves.toEqual([]);
+    send({ type: 'probe-progress', id, session: 0, sessions: 1, opened: 1, total: 2 });
+    expect(seen).toEqual([0, 2]);
+    client.dispose();
+  });
+});
+
 describe('a GPU factor run waiting for the GPU compressor', () => {
   function pipelined() {
     const trace = inertWorker();

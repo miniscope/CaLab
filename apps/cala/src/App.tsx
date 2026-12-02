@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js';
 import { clearResultExported, leaveWarning, resultExported } from './lib/export-state.ts';
 import { createEffect, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js';
-import { Badge, CompactHeader, DashboardShell, MeterRow } from '@calab/ui';
+import { Badge, CompactHeader, DashboardShell, HelpTip, MeterRow } from '@calab/ui';
 import { ThemeMenu } from './components/ThemeMenu.tsx';
 import { soul } from './lib/soul.ts';
 import { focusPageTitle } from './lib/focus.ts';
@@ -66,6 +66,9 @@ import { detailTabs, SideColumn } from './components/SideTabs.tsx';
 import { createQcTableState } from './components/QcTable.tsx';
 import { createSideTab, showPickedCell } from './lib/side-tab.ts';
 import { OpenFolder } from './components/OpenFolder.tsx';
+import { configuredExampleUrl } from './lib/example-recording.ts';
+import { UrlFile } from './lib/url-file.ts';
+import { formatMB, startTrafficMeter } from './lib/range-traffic.ts';
 import { RunPanel } from './components/RunPanel.tsx';
 import { Compute } from './components/Compute.tsx';
 import { SettingsTab } from './components/SettingsTab.tsx';
@@ -365,6 +368,8 @@ const App: Component = () => {
       prepare: (request) => prepareSeed(request, openSeedSource),
       send: (session, wire) => slow.seed(session, wire),
     },
+    // Read at each run's start (`streamed` is set as a recording opens).
+    () => streamed(),
   );
   // The compress and review workers' busy time joins the work readings (the worker squares).
   if (compress) {
@@ -903,6 +908,28 @@ const App: Component = () => {
   if (donation) initDonationAuth();
   /** The open recording's files, for a donation (null: live, or nothing open). */
   const [donationSource, setDonationSource] = createSignal<DonationSource | null>(null);
+  /** True while the open recording is read from a web host (`UrlFile`s), not local files. */
+  const [streamed, setStreamed] = createSignal(false);
+  const isStreamed = (entries: readonly { file: unknown }[]) =>
+    entries.some((e) => e.file instanceof UrlFile);
+  /** Download rate of a streamed recording, MB/s (1e6 bytes); null when not measured. */
+  const [netMBps, setNetMBps] = createSignal<number | null>(null);
+  createEffect(() => {
+    if (!streamed()) {
+      setNetMBps(null);
+      return;
+    }
+    const meter = startTrafficMeter();
+    // Twice a second: live figures update at most at 2 Hz.
+    const timer = setInterval(() => {
+      const r = meter.bytesPerSecond();
+      setNetMBps(r === null ? null : r / 1e6);
+    }, 500);
+    onCleanup(() => {
+      clearInterval(timer);
+      meter.stop();
+    });
+  });
 
   /** The session whose recording is open on its own (null: none, a Joint run's, or a stream). */
   let openCandidate: SessionCandidate | null = null;
@@ -932,6 +959,7 @@ const App: Component = () => {
       });
     }
     setDonationSource(info ? { entries: candidate.entries } : null);
+    setStreamed(info !== null && isStreamed(candidate.entries));
   }
 
   // ---- Runs of plan steps (docs/stages.md, "Sessions") ----
@@ -1109,6 +1137,7 @@ const App: Component = () => {
         `${sessions[0].candidate.name} + ${n - 1} more (${n} sessions)`,
       );
       setDonationSource(store.info() ? { sessions: inputs } : null);
+      setStreamed(store.info() !== null && sessions.some((s) => isStreamed(s.candidate.entries)));
       openedOrThrow();
       void pipeline.start();
     },
@@ -1198,8 +1227,10 @@ const App: Component = () => {
   const loadRecent = () => void recentStore.list().then(setRecent);
   loadRecent();
   const project = createProjectStore({
-    probe: (s) =>
-      client.probe ? client.probe(s) : Promise.reject(new Error('Sessions cannot be read here.')),
+    probe: (s, onProgress) =>
+      client.probe
+        ? client.probe(s, onProgress)
+        : Promise.reject(new Error('Sessions cannot be read here.')),
     multiRun,
     recent: recentStore,
     drafts: createIdbDraftStore(),
@@ -1462,6 +1493,7 @@ const App: Component = () => {
     pipeline.stop();
     openCandidate = null;
     setDonationSource(null);
+    setStreamed(false);
     await store.openLive(url);
     if (store.info()) void pipeline.start();
   }
@@ -1717,8 +1749,8 @@ const App: Component = () => {
               visible={tab.active() === 'run'}
             />
             <SessionRunStatus />
-            {/* Donate data: a recording opened from files, with a community backend. */}
-            <Show when={donation && !lp.info.live}>
+            {/* Donate data: a recording opened from local files (not a stream or the hosted example), with a community backend. */}
+            <Show when={donation && !lp.info.live && !streamed()}>
               <DonatePanel
                 donation={donation!}
                 info={lp.info}
@@ -1929,6 +1961,7 @@ const App: Component = () => {
               <>
                 <OpenFolder
                   onProject={(o) => void openProject(o)}
+                  exampleUrl={configuredExampleUrl()}
                   onAnimals={(handles) =>
                     void (async () => {
                       for (const h of handles)
@@ -2007,6 +2040,34 @@ const App: Component = () => {
                 }
                 actions={
                   <>
+                    <Show when={streamed()}>
+                      <span class="cala-streamed" data-testid="streamed-note">
+                        Streamed from the web &middot;{' '}
+                        <span class="cala-streamed__rate" data-testid="streamed-rate">
+                          <Show when={netMBps()} fallback={<span class="cala-muted">–</span>}>
+                            {(v) => <>{formatMB(v())} MB/s</>}
+                          </Show>
+                        </span>
+                        <HelpTip
+                          label="About streaming"
+                          testid="streamed-help"
+                          popClass="cala-streamed__help"
+                        >
+                          <p>
+                            This recording is downloaded from a server while it runs, so it runs
+                            slower than files on your computer. How much slower depends on your
+                            connection and where you are.
+                          </p>
+                          <p>
+                            The rate is the download speed over the last 3 s. One frame is{' '}
+                            {((info().width * info().height) / 1e6).toFixed(2)} MB, so each MB/s
+                            feeds about {Math.round(1e6 / (info().width * info().height))} frames
+                            per second; Final settle and Extract read the recording again unless the
+                            run kept its factors.
+                          </p>
+                        </HelpTip>
+                      </span>
+                    </Show>
                     <Show when={project.opened()}>
                       <button
                         class="btn-secondary btn-small"

@@ -154,6 +154,8 @@ export function createPipelineStore(
   workersReady?: () => Promise<void>,
   /** Seeded and Apply runs: reads the seed's source and sends it to the slow worker. */
   seeds?: SeedProvider,
+  /** The open recording is read from a web host (`UrlFile`s): its GPU run keeps its factors on a slow GPU. */
+  streamed: () => boolean = () => false,
 ) {
   const [status, setStatus] = createSignal<PipelineStatus>('idle');
   const [plan, setPlan] = createSignal<PipelinePlan | null>(null);
@@ -716,6 +718,7 @@ export function createPipelineStore(
         compress: compressAsked() && compress !== undefined,
         discover: discover(),
         joint: jointOf(),
+        streamed: streamed(),
       });
       setFactorRun(runPlan.factorSettle);
       setFactorFileRun(runPlan.factorFile);
@@ -828,6 +831,7 @@ export function createPipelineStore(
                 ...(frameExtract ? { compressFrameExtract: true } : {}),
                 ...(runPlan.gpu ? { compressGpu: true } : {}),
                 ...(runPlan.gpu && gpuCheck > 0 ? { compressGpuCheck: gpuCheck } : {}),
+                ...(runPlan.gpuKeepOnWait ? { compressGpuKeepOnWait: true } : {}),
               }
             : {}),
         },
