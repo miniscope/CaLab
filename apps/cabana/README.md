@@ -17,12 +17,31 @@ used as is, one with the artifact's sync to it takes that sync, and any other ma
 `preprocess.clock`; a sync and a non-identity `preprocess.clock` together are refused
 (`src/lib/prepare-behavior.ts`).
 
-A session opens in eight tabs (`src/components`): Timeline (fixed value ranges, changed only by the
-explicit Fit; the speed lane starts at ten times the moving threshold), Position QC, Arena (scale, origin and outline over an image or a decodable video
-frame), Behaviour (import from CSV or NumPy arrays; `src/lib/behavior-import.ts`,
-`src/lib/numpy-import.ts`; the units and clock are asked every time) Place cells, auROC and PETH (below) and Settings (the schema's
-`preprocess` and `qc` blocks; config file download and load; **Save as project defaults** only
-with a writable folder). **Place cells** (`PlaceView.tsx`, `src/lib/place-*.ts`): settings from the schema, a run in the worker
+The app follows a guided flow (`src/components/Shell.tsx`): Getting started (open an animal
+folder), then a sidebar with **Project** (the session table; **Open** selects the session the steps
+act on) and four steps for that session, each with a status line (`src/lib/readiness.ts`):
+
+1. **Data setup** (`DataSetup.tsx`): the resolved inputs on a Neural data and a Behaviour data
+   card, Experiment details (with the **Experimental setup** pop-up: the schema's session, tracking
+   and coordinates, and spatial settings, plus the project's subject, read only), and reuse of
+   settings from a config file. **+ Import** on the Behaviour card opens the behaviour import (CSV or
+   NumPy arrays; `src/lib/behavior-import.ts`, `src/lib/numpy-import.ts`; the units and clock are
+   asked every time).
+2. **Data visualization** (`DataViz.tsx`): footprints (cala's, one fixed intensity range for all
+   cells, ringed with cala's QC label, read only), the arena path (the editor for scale, origin and
+   outline opens from it), and the timeline (fixed value ranges, changed only by the explicit Fit)
+   on one shared window, cursor and set of picked cells (`src/lib/viz-window.ts`). Pills on the
+   title open the position checks (amber or green), **Position preprocessing** (purple: gap filling,
+   smoothing and speed as a draft with a live preview, applied by **Apply**) and behaviour timing.
+   **Changes** lists every setting a config file or the page sets over the project's, with
+   **Revert**, and opens **All preprocessing** (every `preprocess` and `qc` setting in one form).
+   Review marks (`src/lib/review-marks.ts`) stay in this browser, per project and session.
+3. **Analysis**: Place cells, auROC and PETH (below), one page each.
+4. **Results**: the session's saved runs per analysis.
+
+Settings are project-wide: **Manage project › Project settings and config files** has every
+block, config file download and load, and **Save as project defaults** only with a writable folder.
+**Place cells** (`PlaceView.tsx`, `src/lib/place-*.ts`): settings from the schema, a run in the worker
 (`cabana-worker.ts`: progress between batches of shuffles; Cancel stops the worker and a new one starts),
 and the results as overview, rate-map gallery, cell inspector and run details. A run is written as a
 `cabana` run: `cabana-results.npz` (the keys `calab.cabana` writes, plus the rate maps) and a run file

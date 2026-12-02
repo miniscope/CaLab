@@ -16,7 +16,7 @@ import {
 import { folderWritable, saveProjectDefaults } from '../lib/project-write.ts';
 import { opened } from '../lib/project-store.ts';
 
-/** Blocks of the Settings tab: what the data views read. */
+/** Blocks the default settings scope shows: what the data views read. */
 const DATA_BLOCKS = ['preprocess', 'qc'] as const;
 /** Blocks of the place-cell run builder, and the one setting of `preprocess` its maps depend on. */
 export const PLACE_BLOCKS = ['null', 'inference', 'place'] as const;

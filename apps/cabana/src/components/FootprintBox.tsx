@@ -149,12 +149,14 @@ export const FootprintBox: Component = () => {
         }
       >
         <Show
-          when={map()}
+          when={map() && map()!.values.length > 0}
           fallback={
-            <p class="cabana-hint">
-              {session()?.footprints.result
-                ? 'Reading the footprints...'
-                : 'The session has no cala footprints.'}
+            <p class="cabana-hint" data-testid="footprint-empty">
+              {map()
+                ? 'The cala result holds no footprint pixels.'
+                : session()?.footprints.result
+                  ? 'Reading the footprints...'
+                  : 'The session has no cala footprints.'}
             </p>
           }
         >
