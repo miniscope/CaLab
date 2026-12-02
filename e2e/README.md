@@ -50,16 +50,17 @@ The fixture fails the test on:
   Everything else is blocked, which also proves the apps make no Supabase
   calls when it is not configured.
 
-In WebKit each test runs in a persistent browser context. Playwright's
-default context there is ephemeral, like a private window, and in it OPFS
-`createSyncAccessHandle` fails ("unknown transient reason"), so cala's
+In WebKit on macOS each test runs in a persistent browser context.
+Playwright's default context there is ephemeral, like a private window, and in
+it OPFS `createSyncAccessHandle` fails ("unknown transient reason"), so cala's
 compressor would give up its factor files. Playwright's WebKit keeps a
 persistent context's website data (OPFS, IndexedDB, localStorage) in one store
-shared by all profiles (on macOS `~/Library/WebKit/org.webkit.Playwright/`), so
-a temporary profile alone does not isolate tests. `e2e/serve.mjs` therefore
+shared by all profiles (`~/Library/WebKit/org.webkit.Playwright/`), so a
+temporary profile alone does not isolate tests. `e2e/serve.mjs` therefore
 serves the site on several ports (`ORIGINS` in `e2e/site.ts`), each WebKit
 worker uses an origin of its own, and the fixture clears that origin's storage
-before each test.
+before each test. On Linux (CI), Playwright's WebKit aborts when a persistent
+context opens a page, so it runs in the default context there.
 
 A test that makes something fail on purpose adds the browser's own log line
 for it to `health.expected` (see the unreachable live source in

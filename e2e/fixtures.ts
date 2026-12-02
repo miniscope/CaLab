@@ -15,9 +15,9 @@
  * test body, so the report shows every problem at once, with the step that
  * triggered it in the trace.
  *
- * In WebKit the `context` fixture is a persistent context on a temporary
- * profile, on an origin of the worker's own, cleared before the test (see
- * PERSISTENT_CONTEXT_BROWSERS).
+ * In WebKit on macOS the `context` fixture is a persistent context on a
+ * temporary profile, on an origin of the worker's own, cleared before the
+ * test (see PERSISTENT_CONTEXT_BROWSERS).
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -117,15 +117,17 @@ async function guardPage(page: Page, health: PageHealth, baseURL: string): Promi
 }
 
 /**
- * Browsers whose tests run in a persistent context. Playwright's default context in WebKit is
- * ephemeral, like a private window, and there OPFS `createSyncAccessHandle` fails ("unknown
- * transient reason"): cala's compressor then gives up its factor files. Playwright's WebKit keeps
- * a persistent context's website data (OPFS, IndexedDB, localStorage) in one store shared by every
- * profile, not in the profile folder, so each worker gets an origin of its own (`baseURL` below)
- * and the context clears that origin's storage before the test: each test starts as clean as in
- * a fresh context, and tests running at the same time cannot see each other's files.
+ * Browsers whose tests run in a persistent context, on this platform. Playwright's default
+ * context in WebKit on macOS is ephemeral, like a private window, and there OPFS
+ * `createSyncAccessHandle` fails ("unknown transient reason"): cala's compressor then gives up its
+ * factor files. Playwright's WebKit on macOS keeps a persistent context's website data (OPFS,
+ * IndexedDB, localStorage) in one store shared by every profile, not in the profile folder, so
+ * each worker gets an origin of its own (`baseURL` below) and the context clears that origin's
+ * storage before the test: each test starts as clean as in a fresh context, and tests running at
+ * the same time cannot see each other's files. On Linux, Playwright's WebKit aborts when a
+ * persistent context opens a page, so it keeps the default context there.
  */
-const PERSISTENT_CONTEXT_BROWSERS = new Set(['webkit']);
+const PERSISTENT_CONTEXT_BROWSERS = new Set(process.platform === 'darwin' ? ['webkit'] : []);
 
 /** Removes everything the page's origin keeps: OPFS, IndexedDB, localStorage, Cache Storage. */
 async function clearOriginStorage(): Promise<void> {
