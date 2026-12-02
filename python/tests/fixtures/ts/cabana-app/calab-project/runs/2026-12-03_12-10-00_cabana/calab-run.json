@@ -44,7 +44,8 @@
       "null": {
         "seed": 0,
         "n_shuffles": 199,
-        "min_shift_s": 10
+        "min_shift_s": 10,
+        "quick_look_shuffles": 50
       },
       "inference": {
         "alpha": 0.05,
@@ -131,7 +132,8 @@
       "null": {
         "seed": 0,
         "n_shuffles": 199,
-        "min_shift_s": 10
+        "min_shift_s": 10,
+        "quick_look_shuffles": 50
       },
       "inference": {
         "alpha": 0.05,

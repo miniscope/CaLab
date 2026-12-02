@@ -10,7 +10,13 @@ export {
   getThemeColors,
   themeRedrawPlugin,
 } from './theme-colors.ts';
-export { VIRIDIS_LUT, viridisRGB, viridisCss } from './colormap.ts';
+export {
+  ORANGE_PURPLE_LUT,
+  VIRIDIS_LUT,
+  orangePurpleRGB,
+  viridisRGB,
+  viridisCss,
+} from './colormap.ts';
 export { niceTicks } from './chart-math.ts';
 export {
   chartAxis,
@@ -62,3 +68,4 @@ export type { AxisLabel, AxisLabelCandidate, AxisLabelOptions } from './axis-lab
 export type { HistoryPlotProps, HistoryEvent } from './HistoryPlot.tsx';
 export { WholeRunStrip } from './WholeRunStrip.tsx';
 export type { WholeRunStripProps } from './WholeRunStrip.tsx';
+export { canvasPng, svgMarkup, svgPng, svgSize } from './figure-export.ts';

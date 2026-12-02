@@ -35,6 +35,11 @@ export interface ReadinessFacts {
   /** The analyses whose inputs the session has, of the `analysisTotal` the app offers. */
   analysesReady: number;
   analysisTotal: number;
+  /**
+   * The analyses with a latest run (shown or saved) and how many of those need a rerun; absent:
+   * the session's saved runs and their input state decide.
+   */
+  latest?: { runs: number; needRerun: number };
 }
 
 /** Position checks that flagged a problem. */
@@ -72,8 +77,13 @@ export function stepStatus(f: ReadinessFacts): Record<Step, string> {
     viz:
       `${f.reviewed} of ${f.reviewTotal} reviewed` + (flagged > 0 ? ` · ${flagged} flagged` : ''),
     analysis: `${f.analysesReady} of ${f.analysisTotal} ready`,
-    results:
-      runs === 0
+    results: f.latest
+      ? f.latest.runs === 0
+        ? 'No results yet'
+        : f.latest.needRerun > 0
+          ? `${f.latest.needRerun} of ${f.latest.runs} need a rerun`
+          : 'Results available'
+      : runs === 0
         ? 'No results yet'
         : s.cabana.state === 'stale'
           ? 'Results need a rerun'

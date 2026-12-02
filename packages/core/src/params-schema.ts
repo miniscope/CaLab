@@ -33,6 +33,7 @@ export interface ParamSchemaNode {
   'x-widget'?: string;
   'x-derived'?: string;
   'x-refined-by'?: string;
+  'x-changes-test'?: boolean;
   /** The value used when the field is `null` and its `x-derived` rule cannot apply. */
   'x-fallback'?: number;
   'x-enum-labels'?: string[];
@@ -86,6 +87,8 @@ export interface ParamField {
   derived?: string;
   /** `x-refined-by: data`: the value is a starting value the run may refine. */
   refinedByData: boolean;
+  /** `x-changes-test: true`: the value changes what a statistical test computes, not only its precision or how results are shown. */
+  changesTest?: true;
 }
 
 /** One problem with a layer's value. */
@@ -210,6 +213,7 @@ export function schemaFields(schema: ParamSchema): ParamField[] {
         ...(raw['x-widget'] ? { widget: raw['x-widget'] } : {}),
         ...(raw['x-derived'] ? { derived: raw['x-derived'] } : {}),
         refinedByData: raw['x-refined-by'] === 'data',
+        ...(raw['x-changes-test'] === true ? { changesTest: true as const } : {}),
       });
     }
   };

@@ -5,6 +5,7 @@ import type { Tutorial } from '@calab/tutorials';
 export const ACTION_OPEN_SESSION = 'open-session';
 export const ACTION_OPEN_PLACE_TAB = 'open-place-tab';
 export const ACTION_RUN_FINISHED = 'place-run-finished';
+export const ACTION_OPEN_PLACE_RESULTS = 'open-place-results';
 
 export const placeCellsTutorial: Tutorial = {
   id: 'place-cells',
@@ -38,25 +39,34 @@ export const placeCellsTutorial: Tutorial = {
     },
     {
       element: '[data-testid="step-analysis"]',
-      title: 'Place cells',
-      description: 'Step 3, Analysis, holds the analyses; Place cells is the first. Open it.',
+      title: 'The analyses',
+      description:
+        'Step 3, Analysis, has one card per analysis: the inputs it reads, whether it can run, and its last run. Open it.',
       side: 'bottom',
       waitForAction: ACTION_OPEN_PLACE_TAB,
     },
     {
-      element: '[data-testid="settings-view"]',
-      title: 'The settings',
+      element: '[data-testid="configure-open-place"]',
+      title: 'Configure',
       description:
-        'Shuffles set the smallest p-value (1 / (shuffles + 1)). The default rule needs significant information and significant stability, each corrected across cells. Under Advanced: the smallest shift (seconds), the occupancy a bin needs and how the two stability halves are cut. Every value shows where it comes from and can be reset.',
+        'Configure opens the settings of Place cells, one section per block, with units and ranges. Shuffles set the smallest p-value (1 / (shuffles + 1)); the default rule needs significant information and significant stability, each corrected across cells. Settings marked "changes the test" change what the test computes. Edits apply on Save and are project-wide. Quick look runs with a few shuffles to check the inputs; it is never saved.',
       side: 'bottom',
     },
     {
       element: '[data-testid="place-run-start"]',
       title: 'Run',
       description:
-        'The analysis runs in a worker with progress and a Cancel button. Click Run and wait for the results.',
-      side: 'right',
+        'The analysis runs in a worker with progress and a Cancel button. Click Run and wait for it to finish.',
+      side: 'left',
       waitForAction: ACTION_RUN_FINISHED,
+    },
+    {
+      element: '[data-testid="open-results-place"]',
+      title: 'View results',
+      description:
+        'The card now shows the run, its type and whether it matches the settings in force. Open results shows the results page with every panel; View results ▾ also opens the Results window, a summary of one run (headline, figure, tables, statistics). Click Open results.',
+      side: 'top',
+      waitForAction: ACTION_OPEN_PLACE_RESULTS,
     },
     {
       element: '[data-testid="place-overview"]',
@@ -69,7 +79,7 @@ export const placeCellsTutorial: Tutorial = {
       element: '[data-testid="place-gallery"]',
       title: 'Rate maps',
       description:
-        'Each map is the cell’s activity per second in each bin. The colour scale is stated above the maps: each map to its own peak, or one fixed range for all.',
+        'Each map is the cell’s activity per second in each bin, all on one fixed colour range stated above the maps, so a colour means the same rate on every map. Each map’s own peak is printed under it.',
       side: 'top',
     },
     {
@@ -83,21 +93,14 @@ export const placeCellsTutorial: Tutorial = {
       element: '[data-testid="place-export"]',
       title: 'Export',
       description:
-        'Download the cells as CSV, the place fields, or the results file. Save run into the project writes it as a run of the animal folder, where Python and later analyses find it.',
+        'Download the cells as CSV, the place fields, or the results file. Save run into the project writes it as a run of the animal folder, where Python and later analyses find it. Step 4, Results, then lists it as Current, or as Needs rerun once a setting it read changes.',
       side: 'bottom',
     },
     {
-      element: '[data-testid="tab-auroc"]',
-      title: 'Beyond place cells: auROC',
+      element: '[data-testid="back-to-analyses"]',
+      title: 'Beyond place cells',
       description:
-        'The auROC tab asks, for each cell, how well its activity separates one behaviour state from the rest (or from another state): choose the states from an epoch set or a label column, run, and read the cells called higher or lower in a state. When the states differ in speed the tab warns and offers the same comparison within speed bands. Sessions shorter than ten minutes carry a warning: corrected calls are unreliable there.',
-      side: 'bottom',
-    },
-    {
-      element: '[data-testid="tab-peth"]',
-      title: 'Beyond place cells: PETH',
-      description:
-        'The PETH tab aligns every cell to events (markers, epoch or label onsets and offsets) and tests each cell’s response against shifted copies of its own activity. It shows the sorted population, each cell’s curve with the null band and the simultaneous threshold, its latency and the events dropped; strictly periodic events and a baseline set apart from the response are flagged.',
+        '← Analysis goes back to the cards. auROC asks how well each cell’s activity separates one behaviour state from the rest or from another state; PETH aligns every cell to events and tests its response against shifted copies of its own activity. Each has its own Configure (states or events first), Quick look and Run; "Run selected" runs the ticked cards one after another.',
       side: 'bottom',
     },
   ],

@@ -1,28 +1,22 @@
 import type { Component } from 'solid-js';
-import { For, Show, createEffect, createSignal, on } from 'solid-js';
+import { For, Show, createSignal } from 'solid-js';
 import { downloadBlob, downloadText } from '@calab/io';
 import { Badge, MetricTile } from '@calab/ui';
 import { OKABE_ITO } from '@calab/ui/palette';
 import { aurocCsv, aurocNpz, type AurocResults } from '../lib/auroc-results.ts';
 import {
   addPair,
-  aurocBlock,
   aurocCell,
-  aurocLiveWarnings,
   aurocRun,
   aurocSavedRuns,
-  aurocState,
-  cancelAurocRun,
   chooseStateSource,
   chosenValues,
-  clearAurocRun,
   markAurocSaved,
   openSavedAurocRun,
   pairs,
   removePair,
   runWithSpeedBands,
   setAurocCell,
-  startAurocRun,
   stateOption,
   stateOptions,
   toggleStateValue,
@@ -35,21 +29,25 @@ import {
   summarizeComparison,
 } from '../lib/auroc-view-model.ts';
 import type { StatesSpec } from '../lib/behavior-sources.ts';
-import { load, selected } from '../lib/project-store.ts';
-import { params } from '../lib/settings-store.ts';
+import { load } from '../lib/project-store.ts';
 import { saveAurocRun } from '../lib/project-write.ts';
-import { AUROC_BLOCKS, SettingsView } from './SettingsView.tsx';
-import { ExportBar, RunDetails, RunPanel, SavedRuns, WarningList } from './RunWorkspace.tsx';
+import {
+  ExportBar,
+  NoRunShown,
+  QuickLookNote,
+  RunDetails,
+  SavedRuns,
+  WarningList,
+} from './RunWorkspace.tsx';
 
 const HIGHER_FILL = OKABE_ITO.blue;
 const LOWER_FILL = OKABE_ITO.vermillion;
-const SCOPE = { blocks: AUROC_BLOCKS, title: 'auROC settings' } as const;
 const fmtP = (p: number): string =>
   Number.isFinite(p) ? (p < 0.001 ? '< 0.001' : p.toFixed(3)) : 'not tested';
 const fmt = (v: number, d = 3): string => (Number.isFinite(v) ? v.toFixed(d) : 'n/a');
 
 /** Choose the states (an epoch set's labels or a label column's values) and the pairs to compare. */
-const StatesChooser: Component = () => {
+export const StatesChooser: Component = () => {
   const [a, setA] = createSignal('');
   const [b, setB] = createSignal('');
   const values = () => chosenValues();
@@ -139,7 +137,7 @@ const H = 150;
 const BINS = 20;
 
 /** Counts per comparison and the auROC distribution of the selected one. */
-const AurocOverview: Component<{ run: AurocRunView }> = (props) => {
+export const AurocOverview: Component<{ run: AurocRunView }> = (props) => {
   const [which, setWhich] = createSignal(0);
   const r = () => props.run.results;
   const cmp = () => r().comparisons[Math.min(which(), r().comparisons.length - 1)];
@@ -424,7 +422,7 @@ const statesText = (s: StatesSpec): string =>
   `${s.source === 'epochs' ? `epoch set ${s.set}` : `label column ${s.column}`}: ${s.values.join(', ')}`;
 
 /** Record rows, with the smallest shift in seconds. */
-const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
+export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
   const rec = () => props.run.record;
   const prm = () =>
     props.run.params as {
@@ -457,13 +455,14 @@ const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
   return <RunDetails testid="auroc" rows={rows()} warnings={rec().warnings} />;
 };
 
-const AurocExport: Component<{ run: AurocRunView }> = (props) => {
+export const AurocExport: Component<{ run: AurocRunView }> = (props) => {
   const name = () => `${props.run.session.replace(/[^\w.-]+/g, '_')}-auroc`;
   const r = (): AurocResults => props.run.results;
   return (
     <ExportBar
       testid="auroc"
       savedAs={props.run.savedAs}
+      quickLook={props.run.quickLook}
       save={() => saveAurocRun(props.run)}
       onSaved={markAurocSaved}
     >
@@ -492,44 +491,27 @@ const AurocExport: Component<{ run: AurocRunView }> = (props) => {
   );
 };
 
-/** The auROC workspace of the selected session: states, settings, run, and the results. */
-export const AurocView: Component = () => {
-  createEffect(on(selected, () => clearAurocRun(), { defer: true }));
-  return (
-    <div class="place-view" data-testid="auroc-view">
-      <StatesChooser />
-      <SettingsView scope={SCOPE} />
-      <WarningList testid="auroc-live-warnings" items={aurocLiveWarnings()} />
-      <RunPanel
-        testid="auroc"
-        label="Run auROC analysis"
-        state={aurocState()}
-        block={aurocBlock()}
-        onStart={() => void startAurocRun()}
-        onCancel={cancelAurocRun}
-        progressLabel={(d, t) => `Shuffle ${d} of ${t}`}
-      />
-      <SavedRuns
-        testid="auroc"
-        runs={aurocSavedRuns()}
-        onOpen={(id) => void openSavedAurocRun(id)}
-      />
-      <Show when={aurocRun()}>
-        {(run) => (
-          <div class="place-results" data-testid="auroc-results">
-            <AurocExport run={run()} />
-            <h3>Population</h3>
-            <AurocOverview run={run()} />
-            <h3>Cell</h3>
-            <AurocInspector run={run()} />
-            <h3>Run details</h3>
-            <AurocDetails run={run()} />
-          </div>
-        )}
-      </Show>
-      <Show when={params().auroc.each_vs_rest === false && pairs().length === 0}>
-        <p>No comparison is asked for: turn on "Each state vs the rest" or add a pair.</p>
-      </Show>
-    </div>
-  );
-};
+/**
+ * The auROC results page of the selected session: the shown run's export and save bar, the
+ * population, one cell and the run details, and the session's saved runs. Its states and settings
+ * are in the Configure pop-up and its run button on the card.
+ */
+export const AurocView: Component = () => (
+  <div class="place-view" data-testid="auroc-view">
+    <SavedRuns testid="auroc" runs={aurocSavedRuns()} onOpen={(id) => void openSavedAurocRun(id)} />
+    <Show when={aurocRun()} fallback={<NoRunShown />}>
+      {(run) => (
+        <div class="place-results" data-testid="auroc-results">
+          <QuickLookNote run={run()} />
+          <AurocExport run={run()} />
+          <h3>Population</h3>
+          <AurocOverview run={run()} />
+          <h3>Cell</h3>
+          <AurocInspector run={run()} />
+          <h3>Run details</h3>
+          <AurocDetails run={run()} />
+        </div>
+      )}
+    </Show>
+  </div>
+);

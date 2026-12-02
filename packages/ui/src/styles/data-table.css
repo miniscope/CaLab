@@ -1,0 +1,80 @@
+/* DataTable: a results table (`DataTable.tsx`). Import explicitly: not part of base.css. */
+
+.data-table {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.data-table__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.data-table__filter {
+  flex: 0 1 220px;
+  min-width: 120px;
+}
+
+.data-table__count {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  margin-right: auto;
+}
+
+.data-table__scroll {
+  overflow: auto;
+  max-height: 420px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.data-table table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.85rem;
+}
+
+.data-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  padding: 0;
+}
+
+.data-table__sort {
+  all: unset;
+  cursor: pointer;
+  display: block;
+  padding: 6px 8px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.data-table__sort:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.data-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.data-table__num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table__pages {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 0.85rem;
+}

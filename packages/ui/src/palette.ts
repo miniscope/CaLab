@@ -18,3 +18,6 @@ export const OKABE_ITO = {
   vermillion: '#d55e00',
   reddishPurple: '#cc79a7',
 } as const;
+
+/** The orange / purple diverging map (dependency-free), re-exported for stores and view models. */
+export { ORANGE_PURPLE_LUT, orangePurpleRGB } from './chart/colormap.ts';

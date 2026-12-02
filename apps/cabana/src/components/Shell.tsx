@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js';
-import { Match, Show, Switch, createMemo, createSignal } from 'solid-js';
+import { Match, Show, Switch, createEffect, createMemo, createSignal, on } from 'solid-js';
 import { ActionBar, CompactHeader, Dialog, Menu, StepNav, type StepNavItem } from '@calab/ui';
 import { isTutorialActive, startTutorial } from '@calab/tutorials';
 import { trackEvent } from '@calab/community';
@@ -14,13 +14,19 @@ import {
   sessions,
   sessionActivity,
 } from '../lib/project-store.ts';
-import { goTo, step } from '../lib/nav-store.ts';
+import {
+  closeResultsWindow,
+  goTo,
+  resultsWindow,
+  showAnalysisCards,
+  step,
+} from '../lib/nav-store.ts';
 import { STEP_LABEL, nextStep, stepStatus, type Step } from '../lib/readiness.ts';
 import { REVIEW_BOXES, reviewed } from '../lib/review-marks.ts';
 import { folderWritable } from '../lib/project-write.ts';
-import { runBlock } from '../lib/place-store.ts';
-import { aurocBlock } from '../lib/auroc-store.ts';
-import { pethBlock } from '../lib/peth-store.ts';
+import { clearPlaceRun, runBlock } from '../lib/place-store.ts';
+import { aurocBlock, clearAurocRun } from '../lib/auroc-store.ts';
+import { clearPethRun, pethBlock } from '../lib/peth-store.ts';
 import { Welcome } from './Welcome.tsx';
 import { ProjectPage } from './ProjectPage.tsx';
 import { DataSetup } from './DataSetup.tsx';
@@ -28,14 +34,16 @@ import { DataViz } from './DataViz.tsx';
 import { AnalysisPage } from './AnalysisPage.tsx';
 import { ResultsPage } from './ResultsPage.tsx';
 import { SettingsView } from './SettingsView.tsx';
+import { ResultsWindow } from './ResultsWindow.tsx';
+import { latestRuns } from '../lib/run-index.ts';
 
 /** What the hint at the left of the bottom bar says on each step. */
 const HINT: Record<Step, string> = {
   project: 'Open a session to work on it. The four steps act on the open session.',
   setup: 'Check that every input of the session is found.',
   viz: 'Move the mouse over a plot to read the time, position and behaviour at that moment.',
-  analysis: 'Choose an analysis, set it up and run it.',
-  results: 'Saved runs of this session.',
+  analysis: 'Configure each analysis, check it with a Quick look, then run it.',
+  results: 'The latest run of each analysis, and whether it still matches the settings.',
 };
 
 /** `1,234` for counts in the header. */
@@ -101,6 +109,20 @@ const Facts: Component = () => {
  */
 export const Shell: Component = () => {
   const [settingsOpen, setSettingsOpen] = createSignal(false);
+  // A run belongs to its session: switching sessions drops the shown runs and their pages.
+  createEffect(
+    on(
+      selected,
+      () => {
+        clearPlaceRun();
+        clearAurocRun();
+        clearPethRun();
+        showAnalysisCards();
+        closeResultsWindow();
+      },
+      { defer: true },
+    ),
+  );
   const analyses = () => [runBlock(), aurocBlock(), pethBlock()];
   const status = createMemo(() => {
     const p = opened();
@@ -112,6 +134,13 @@ export const Shell: Component = () => {
       reviewTotal: REVIEW_BOXES.length,
       analysesReady: analyses().filter((b) => b === null).length,
       analysisTotal: analyses().length,
+      latest: (() => {
+        const l = Object.values(latestRuns()).filter((x) => x !== null);
+        return {
+          runs: l.length,
+          needRerun: l.filter((x) => x.status.kind === 'needs-rerun').length,
+        };
+      })(),
     });
   });
   const items = (): StepNavItem[] => {
@@ -198,7 +227,10 @@ export const Shell: Component = () => {
               label="Steps"
               items={items()}
               active={step()}
-              onSelect={(id) => goTo(id as Step)}
+              onSelect={(id) => {
+                if (id === 'analysis') showAnalysisCards();
+                goTo(id as Step);
+              }}
             />
           </aside>
           <div class="cabana-shell__page">
@@ -241,6 +273,9 @@ export const Shell: Component = () => {
             />
           </div>
         </div>
+        <Show when={resultsWindow()} keyed>
+          {(id) => <ResultsWindow id={id} />}
+        </Show>
         <Show when={settingsOpen()}>
           <Dialog
             title="Project settings"

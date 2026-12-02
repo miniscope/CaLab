@@ -98,9 +98,18 @@ pub struct Null {
     #[schemars(
         title = "Smallest shift",
         range(min = 0.0),
-        extend("x-unit" = "s", "x-level" = "advanced")
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub min_shift_s: f64,
+    /// Shuffles of a quick look: a run the app shows but never saves, to
+    /// check the inputs and settings before the full run. Its p-values are
+    /// coarser than a full run's (the smallest is `1 / (shuffles + 1)`).
+    #[schemars(
+        title = "Quick look shuffles",
+        range(min = 19, max = 1000000),
+        extend("x-unit" = "count", "x-level" = "advanced")
+    )]
+    pub quick_look_shuffles: u32,
 }
 
 impl Default for Null {
@@ -109,6 +118,7 @@ impl Default for Null {
             seed: 0,
             n_shuffles: 1000,
             min_shift_s: 20.0,
+            quick_look_shuffles: 50,
         }
     }
 }
@@ -128,7 +138,7 @@ pub struct Inference {
     /// before a cell is classified.
     #[schemars(
         title = "Correction across cells",
-        extend("x-unit" = "none", "x-level" = "main")
+        extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
     )]
     pub correction: Correction,
     /// The auROC and PETH workspaces warn when the session is shorter than
@@ -189,7 +199,7 @@ pub struct Place {
     #[schemars(
         title = "Minimum occupancy per bin",
         range(min = 0.0),
-        extend("x-unit" = "s", "x-level" = "advanced")
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub min_occupancy_s: f64,
     /// Standard deviation of the Gaussian that smooths every rate map, in
@@ -197,14 +207,14 @@ pub struct Place {
     #[schemars(
         title = "Smoothing width",
         range(min = 0.0),
-        extend("x-unit" = "cm", "x-level" = "main")
+        extend("x-unit" = "cm", "x-level" = "main", "x-changes-test" = true)
     )]
     pub smooth_sigma_cm: f64,
     /// How the session is cut into the two halves whose maps the stability
     /// test correlates.
     #[schemars(
         title = "Stability split",
-        extend("x-unit" = "none", "x-level" = "advanced")
+        extend("x-unit" = "none", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub stability_split: StabilitySplit,
     /// Length of each block of the interleaved split: consecutive blocks
@@ -212,13 +222,13 @@ pub struct Place {
     #[schemars(
         title = "Stability block length",
         range(min = 0.0),
-        extend("x-unit" = "s", "x-level" = "advanced")
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub stability_block_s: f64,
     /// Which tests a place cell must pass.
     #[schemars(
         title = "Place-cell rule",
-        extend("x-unit" = "none", "x-level" = "main")
+        extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
     )]
     pub rule: PlaceRule,
     /// A place field is a connected set of bins at or above this fraction of

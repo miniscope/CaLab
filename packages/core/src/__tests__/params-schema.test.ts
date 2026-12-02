@@ -109,6 +109,19 @@ describe('schemaFields', () => {
     ]);
     expect(f[4].choices?.map((c) => c.label)).toEqual(['Off', 'Half', 'Two']);
     expect(f[5]).toMatchObject({ kind: 'other', nullable: true, widget: 'crop-rect' });
+    expect(f.some((x) => 'changesTest' in x)).toBe(false);
+  });
+
+  it('carries the "changes the test" flag only where the schema sets it', () => {
+    const s = {
+      properties: {
+        a: { type: 'number', default: 1, 'x-changes-test': true },
+        b: { type: 'number', default: 2 },
+      },
+    } as unknown as ParamSchema;
+    const [a, b] = schemaFields(s);
+    expect(a.changesTest).toBe(true);
+    expect(b.changesTest).toBeUndefined();
   });
 });
 

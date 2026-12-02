@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js';
 import { Show } from 'solid-js';
-import { getAt, schemaFields } from '@calab/core';
-import { ParamForm, SettingsSection } from '@calab/ui';
+import { getAt, schemaFields, type ParamField } from '@calab/core';
+import { ParamForm, SettingsSection, type ParamFieldExtras } from '@calab/ui';
 import { CABANA_PARAMS_SCHEMA } from '../params/schema.ts';
 import { params, resetParam, setParam, sourceAt } from '../lib/settings-store.ts';
 
@@ -34,6 +34,8 @@ export const SettingsFields: Component<{
   source?: (pointer: string) => string;
   onChange?: (pointer: string, value: unknown) => void;
   onReset?: (pointer: string) => void;
+  /** What the app adds to a field (a "changes the test" mark). */
+  extras?: (field: ParamField) => ParamFieldExtras | undefined;
   testid: string;
 }> = (p) => {
   const common = {
@@ -45,6 +47,7 @@ export const SettingsFields: Component<{
     include: (f: { pointer: string; kind: string }) =>
       under(f.pointer, p.prefixes) && f.kind !== 'other',
     groupTitles: GROUP_TITLES,
+    extras: (f: ParamField) => p.extras?.(f),
   };
   const has = (level: string) =>
     FIELDS.some((f) => f.level === level && under(f.pointer, p.prefixes));

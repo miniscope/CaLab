@@ -137,12 +137,13 @@ interface WritableRun {
   params: Record<string, unknown>;
   started: string;
   record: { core_version: string };
+  quickLook?: boolean;
 }
 
 /**
  * Write an analysis run as a new `cabana` run: the results file `artifact` (bytes `npz`) below the
  * session's folder, the run file, and the index with the run. Into the project folder when it is
- * writable, else one zip with the same tree. Returns the run file and whether it went into the
+ * writable, else one zip with the same tree. A quick look is refused. Returns the run file and whether it went into the
  * folder.
  */
 export async function saveCabanaRun(
@@ -151,6 +152,7 @@ export async function saveCabanaRun(
   artifact: { kind: string; file: string },
   npz: Uint8Array,
 ): Promise<{ run: RunFile; inFolder: boolean }> {
+  if (view.quickLook) throw new Error('A quick look is never saved: run the full analysis.');
   const p = opened();
   if (!p) throw new Error('No project is open.');
   const dir = p.folder.handle ? await writableProjectDir(p.folder.handle) : null;

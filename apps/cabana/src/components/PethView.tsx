@@ -1,29 +1,23 @@
 import type { Component } from 'solid-js';
-import { For, Show, createEffect, createMemo, createSignal, on } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { downloadBlob, downloadText } from '@calab/io';
 import { Badge, MetricTile, SegmentedControl } from '@calab/ui';
 import { curveOf, pethCsv, pethCurvesCsv, pethNpz, type PethResults } from '../lib/peth-results.ts';
 import {
   EVENT_SOURCES,
-  cancelPethRun,
   chooseEventSet,
   chooseEventSource,
   chooseEventValue,
-  clearPethRun,
   eventSet,
   eventSets,
   eventSource,
   eventValue,
   markPethSaved,
   openSavedPethRun,
-  pethBlock,
   pethCell,
-  pethLiveWarnings,
   pethRun,
   pethSavedRuns,
-  pethState,
   setPethCell,
-  startPethRun,
   type PethRunView,
 } from '../lib/peth-store.ts';
 import {
@@ -34,18 +28,16 @@ import {
   pethCellOrder,
   type PethSort,
 } from '../lib/peth-view-model.ts';
-import { load, selected } from '../lib/project-store.ts';
+import { load } from '../lib/project-store.ts';
 import { savePethRun } from '../lib/project-write.ts';
-import { PETH_BLOCKS, SettingsView } from './SettingsView.tsx';
-import { ExportBar, RunDetails, RunPanel, SavedRuns, WarningList } from './RunWorkspace.tsx';
+import { ExportBar, NoRunShown, QuickLookNote, RunDetails, SavedRuns } from './RunWorkspace.tsx';
 
-const SCOPE = { blocks: PETH_BLOCKS, title: 'Peri-event settings' } as const;
 const fmtP = (p: number): string =>
   Number.isFinite(p) ? (p < 0.001 ? '< 0.001' : p.toFixed(3)) : 'not tested';
 const fmt = (v: number, d = 3): string => (Number.isFinite(v) ? v.toFixed(d) : 'n/a');
 
 /** Choose where the events come from: the kind, the set and the label. */
-const EventChooser: Component = () => (
+export const EventChooser: Component = () => (
   <div class="peth-events" data-testid="peth-events">
     <SegmentedControl
       aria-label="Event source"
@@ -100,7 +92,7 @@ const EventChooser: Component = () => (
 const HEAT_ROW = 10;
 
 /** Event counts and the response heatmap of every cell, sorted. */
-const PethOverview: Component<{ run: PethRunView }> = (props) => {
+export const PethOverview: Component<{ run: PethRunView }> = (props) => {
   const r = () => props.run.results;
   const [sort, setSort] = createSignal<PethSort>('response');
   const [limit, setLimit] = createSignal<number | null>(null);
@@ -209,8 +201,8 @@ const PethOverview: Component<{ run: PethRunView }> = (props) => {
               : 'cell id'}
           ; columns are bins from {r().binTimesS[0].toFixed(1)} s to{' '}
           {(r().binTimesS[r().nBins - 1] + (r().binTimesS[1] - r().binTimesS[0])).toFixed(1)} s
-          around the event (the event is the line); red above and blue below baseline, range fixed
-          at ±{lim().toPrecision(3)}. Click a row to inspect that cell.
+          around the event (the event is the line); orange above and purple below baseline, range
+          fixed at ±{lim().toPrecision(3)}. Click a row to inspect that cell.
         </p>
       </Show>
     </div>
@@ -231,6 +223,14 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
     if (cell === null || l.state !== 'ready' || !l.activity) return null;
     return l.activity.values.subarray(cell * l.activity.frames, (cell + 1) * l.activity.frames);
   };
+  /** The top of the trial raster's one colour range: the session's highest finite activity over every cell. */
+  const sessionTop = createMemo(() => {
+    const l = load();
+    if (l.state !== 'ready' || !l.activity) return 1;
+    let m = 0;
+    for (const v of l.activity.values) if (Number.isFinite(v) && v > m) m = v;
+    return m > 0 ? m : 1;
+  });
   const binS = () => (r().nBins > 1 ? r().binTimesS[1] - r().binTimesS[0] : 1);
   const binFrames = () => Math.max(1, Math.round(binS() * r().fsHz));
   const x0 = () => r().binTimesS[0];
@@ -283,7 +283,7 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
     canvas.height = e;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const top = Math.max(1e-9, ...Array.from(t).filter(Number.isFinite));
+    const top = sessionTop();
     const img = new ImageData(r().nBins, e);
     t.forEach((v, i) => {
       const k = Number.isFinite(v) ? Math.round((Math.max(0, v) / top) * 255) : 128;
@@ -449,7 +449,8 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
             />
             <figcaption>
               One row per analysed event (in time order), the cell's raw activity per bin from 0 to
-              its own maximum; red cells lie outside the recording.
+              the session's highest activity over all cells ({sessionTop().toPrecision(3)}), the
+              same range for every cell; red cells lie outside the recording.
             </figcaption>
           </figure>
         </Show>
@@ -458,7 +459,7 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
   );
 };
 
-const PethDetails: Component<{ run: PethRunView }> = (props) => {
+export const PethDetails: Component<{ run: PethRunView }> = (props) => {
   const rec = () => props.run.record;
   const prm = () =>
     props.run.params as {
@@ -505,13 +506,14 @@ const PethDetails: Component<{ run: PethRunView }> = (props) => {
   return <RunDetails testid="peth" rows={rows()} warnings={rec().warnings} />;
 };
 
-const PethExport: Component<{ run: PethRunView }> = (props) => {
+export const PethExport: Component<{ run: PethRunView }> = (props) => {
   const name = () => `${props.run.session.replace(/[^\w.-]+/g, '_')}-peth`;
   const r = (): PethResults => props.run.results;
   return (
     <ExportBar
       testid="peth"
       savedAs={props.run.savedAs}
+      quickLook={props.run.quickLook}
       save={() => savePethRun(props.run)}
       onSaved={markPethSaved}
     >
@@ -548,36 +550,27 @@ const PethExport: Component<{ run: PethRunView }> = (props) => {
   );
 };
 
-/** The PETH workspace of the selected session: events, settings, run, and the results. */
-export const PethView: Component = () => {
-  createEffect(on(selected, () => clearPethRun(), { defer: true }));
-  return (
-    <div class="place-view" data-testid="peth-view">
-      <EventChooser />
-      <SettingsView scope={SCOPE} />
-      <WarningList testid="peth-live-warnings" items={pethLiveWarnings()} />
-      <RunPanel
-        testid="peth"
-        label="Run PETH analysis"
-        state={pethState()}
-        block={pethBlock()}
-        onStart={() => void startPethRun()}
-        onCancel={cancelPethRun}
-      />
-      <SavedRuns testid="peth" runs={pethSavedRuns()} onOpen={(id) => void openSavedPethRun(id)} />
-      <Show when={pethRun()}>
-        {(run) => (
-          <div class="place-results" data-testid="peth-results">
-            <PethExport run={run()} />
-            <h3>Population</h3>
-            <PethOverview run={run()} />
-            <h3>Cell</h3>
-            <PethInspector run={run()} />
-            <h3>Run details</h3>
-            <PethDetails run={run()} />
-          </div>
-        )}
-      </Show>
-    </div>
-  );
-};
+/**
+ * The PETH results page of the selected session: the shown run's export and save bar, the
+ * population, one cell and the run details, and the session's saved runs. Its events and settings
+ * are in the Configure pop-up and its run button on the card.
+ */
+export const PethView: Component = () => (
+  <div class="place-view" data-testid="peth-view">
+    <SavedRuns testid="peth" runs={pethSavedRuns()} onOpen={(id) => void openSavedPethRun(id)} />
+    <Show when={pethRun()} fallback={<NoRunShown />}>
+      {(run) => (
+        <div class="place-results" data-testid="peth-results">
+          <QuickLookNote run={run()} />
+          <PethExport run={run()} />
+          <h3>Population</h3>
+          <PethOverview run={run()} />
+          <h3>Cell</h3>
+          <PethInspector run={run()} />
+          <h3>Run details</h3>
+          <PethDetails run={run()} />
+        </div>
+      )}
+    </Show>
+  </div>
+);

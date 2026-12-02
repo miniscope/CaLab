@@ -8,7 +8,13 @@ import { createMemo, createSignal } from 'solid-js';
 import { errMsg } from '@calab/core';
 import { cabanaClient } from './cabana-client.ts';
 import { CABANA_PETH } from './cabana-app.ts';
-import { createRunSlot, type RunInputs, type RunViewBase } from './run-slot.ts';
+import {
+  createRunSlot,
+  runParams,
+  type RunOptions,
+  type RunInputs,
+  type RunViewBase,
+} from './run-slot.ts';
 import { params } from './settings-store.ts';
 import { load, prepared, session } from './project-store.ts';
 import { activitySourceOf, inputLinks, sessionSeconds } from './run-file.ts';
@@ -51,6 +57,8 @@ export const cancelPethRun = slot.cancel;
 export const clearPethRun = slot.clear;
 export const markPethSaved = slot.markSaved;
 export const pethSavedRuns = slot.saved;
+/** Read a written run's run file (record and params) without its results. */
+export const readPethRunInfo = slot.readRunInfo;
 
 /** The event sources and how the UI names them. */
 export const EVENT_SOURCES: { value: EventSource; label: string }[] = [
@@ -86,6 +94,16 @@ export const eventValue = createMemo<string | null>(() => {
   if (set && v !== null && set.values.some((x) => x.value === v)) return v;
   return source().startsWith('label') ? (set?.values[0]?.value ?? null) : null;
 });
+
+/** The event choice as it is now, to put back with {@link restoreEventChoice}. */
+export const snapshotEventChoice = () => ({ source: source(), set: setId(), value: value() });
+
+/** Put back an event choice taken by {@link snapshotEventChoice}. */
+export function restoreEventChoice(s: ReturnType<typeof snapshotEventChoice>): void {
+  setSource(s.source);
+  setSetId(s.set);
+  setValue(s.value);
+}
 
 /** Choose the source of events. */
 export function chooseEventSource(s: EventSource): void {
@@ -144,7 +162,7 @@ export const pethLiveWarnings = createMemo<string[]>(() => {
 });
 
 /** Run the PETH analysis of the selected session and event set with the params in force. */
-export async function startPethRun(): Promise<void> {
+export async function startPethRun(opts: RunOptions = {}): Promise<void> {
   if (pethBlock() !== null) return;
   const l = load();
   const p = prepared();
@@ -152,7 +170,7 @@ export async function startPethRun(): Promise<void> {
   const spec = eventSpec();
   if (l.state !== 'ready' || !l.activity || !p || !s || !spec) return;
   const a = l.activity;
-  const prm = params();
+  const prm = runParams(params(), opts);
   const started = new Date().toISOString();
   slot.setSelectedCell(null);
   try {
@@ -211,6 +229,7 @@ export async function startPethRun(): Promise<void> {
       started,
       savedAs: null,
       session: s.session,
+      quickLook: opts.quickLook === true,
     });
     slot.setState({ state: 'idle' });
   } catch (e) {

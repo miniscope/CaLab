@@ -93,3 +93,5 @@ export type { MenuItem, MenuProps } from './Menu.tsx';
 export { StepNav } from './StepNav.tsx';
 export type { StepNavItem, StepNavProps } from './StepNav.tsx';
 export type { FactTileProps } from './FactTile.tsx';
+export { DataTable, filterRows, sortRows } from './DataTable.tsx';
+export type { DataColumn, DataTableProps } from './DataTable.tsx';

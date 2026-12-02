@@ -68,6 +68,12 @@ describe('step status lines', () => {
     expect(stepStatus(facts({ session: withRuns })).results).toBe('Results available');
     const stale = { ...withRuns, cabana: { ...withRuns.cabana, state: 'stale' as const } };
     expect(stepStatus(facts({ session: stale })).results).toBe('Results need a rerun');
+    // The latest run of each analysis (shown or saved) decides once the app passes it.
+    const latest = (runs: number, needRerun: number) =>
+      stepStatus(facts({ session: b, latest: { runs, needRerun } })).results;
+    expect(latest(0, 0)).toBe('No results yet');
+    expect(latest(2, 0)).toBe('Results available');
+    expect(latest(3, 1)).toBe('1 of 3 need a rerun');
     expect(setupStatus({ ...b, behavior: { ...b.behavior, status: 'missing' } })).toBe(
       'Behaviour missing',
     );
