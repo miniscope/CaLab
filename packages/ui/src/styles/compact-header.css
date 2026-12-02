@@ -11,6 +11,21 @@
   min-height: 48px;
 }
 
+.compact-header__brand-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+.compact-header__brand-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .compact-header__brand {
   display: flex;
   flex-direction: column;

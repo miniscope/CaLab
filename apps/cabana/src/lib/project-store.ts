@@ -14,6 +14,7 @@ import {
   type ReadDirLike,
 } from '@calab/project';
 import { notifyIfWaiting } from './tutorial-actions.ts';
+import { goTo } from './nav-store.ts';
 import { ACTION_OPEN_SESSION } from '../tutorials/place-cells.ts';
 import { cabanaClient } from './cabana-client.ts';
 import { params, useProjectDefaults } from './settings-store.ts';
@@ -66,6 +67,12 @@ const [prepared, setPrepared] = createSignal<PreparedBehavior | null>(null);
 const [preparing, setPreparing] = createSignal(false);
 export { load, prepared, preparing };
 
+/** The selected session's activity once read, else null. */
+export const sessionActivity = createMemo<SessionActivity | null>(() => {
+  const l = load();
+  return l.state === 'ready' ? l.activity : null;
+});
+
 type PickerWindow = { showDirectoryPicker?: (o: { mode: 'read' }) => Promise<ReadDirLike> };
 
 /** Whether this browser opens folders through the File System Access API. */
@@ -81,6 +88,7 @@ async function openFolder(folder: ProjectFolder): Promise<void> {
     batch(() => {
       setOpened(p);
       setSelected(null);
+      goTo('project');
       setStreamChoice(new Map());
       setLoose(new Map());
       setUnsaved(new Map());
@@ -154,9 +162,12 @@ export function keepImported(sessionId: string, behavior: Behavior): void {
   setUnsaved((m) => new Map(m).set(sessionId, behavior));
 }
 
-/** Select a session (null: back to the table). */
+/** Select a session and show its Data setup (null: back to the Project page). */
 export function selectSession(id: string | null): void {
+  const first = selected() === null;
   setSelected(id);
+  if (id === null) goTo('project');
+  else if (first) goTo('setup');
   if (id !== null) notifyIfWaiting(ACTION_OPEN_SESSION);
 }
 

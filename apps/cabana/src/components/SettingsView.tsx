@@ -15,8 +15,9 @@ import {
 } from '../lib/settings-store.ts';
 import { folderWritable, saveProjectDefaults } from '../lib/project-write.ts';
 import { opened } from '../lib/project-store.ts';
+import { GROUP_TITLES } from './SettingsFields.tsx';
 
-/** Blocks of the Settings tab: what the data views read. */
+/** Blocks the default settings scope shows: what the data views read. */
 const DATA_BLOCKS = ['preprocess', 'qc'] as const;
 /** Blocks of the place-cell run builder, and the one setting of `preprocess` its maps depend on. */
 export const PLACE_BLOCKS = ['null', 'inference', 'place'] as const;
@@ -57,15 +58,7 @@ export const SettingsView: Component<{ scope?: SettingsScope }> = (props) => {
     onChange: setParam,
     onReset: resetParam,
     include: (f: { pointer: string; kind: string }) => inScope(f.pointer) && f.kind !== 'other',
-    groupTitles: {
-      preprocess: 'Behaviour on the neural frames',
-      qc: 'Position checks',
-      null: 'Shuffles',
-      inference: 'Inference',
-      place: 'Place cells',
-      auroc: 'auROC',
-      peth: 'Peri-event responses',
-    },
+    groupTitles: GROUP_TITLES,
   };
   const download = () => {
     downloadText('cabana-config.json', currentConfigText());

@@ -30,6 +30,50 @@ import type {
 } from '../../../../../packages/project/src/generated/files';
 import { behaviorRunFile } from '../behavior-run.ts';
 
+/**
+ * Round footprints on a 64 x 64 field (a 6 x 4 grid with jitter, Gaussian weights of 2.5 px s.d.
+ * cut at 3 s.d.), and cala QC labels with one cell in six failing: for the rich example only.
+ */
+function blobFootprints(seed: number): {
+  fov: [number, number];
+  centroidsYx: Float32Array;
+  footprints: { starts: Uint32Array; pixels: Uint32Array; values: Float32Array };
+  qcPass: number[];
+} {
+  const size = 64;
+  const n = CELL_IDS.length;
+  let r = seed * 7919 + 1;
+  const rand = () => (r = (r * 48271) % 2147483647) / 2147483647;
+  const centroidsYx = new Float32Array(2 * n);
+  const starts = [0];
+  const pixels: number[] = [];
+  const values: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const cy = 8 + Math.floor(i / 6) * 15 + rand() * 4;
+    const cx = 6 + (i % 6) * 10 + rand() * 3;
+    centroidsYx[2 * i] = cy;
+    centroidsYx[2 * i + 1] = cx;
+    for (let y = Math.floor(cy - 7); y <= Math.ceil(cy + 7); y++)
+      for (let x = Math.floor(cx - 7); x <= Math.ceil(cx + 7); x++) {
+        const d2 = (y - cy) ** 2 + (x - cx) ** 2;
+        if (y < 0 || x < 0 || y >= size || x >= size || d2 > 7.5 ** 2) continue;
+        pixels.push(y * size + x);
+        values.push((0.5 + 0.5 * rand()) * Math.exp(-d2 / (2 * 2.5 ** 2)));
+      }
+    starts.push(pixels.length);
+  }
+  return {
+    fov: [size, size],
+    centroidsYx,
+    footprints: {
+      starts: Uint32Array.from(starts),
+      pixels: Uint32Array.from(pixels),
+      values: Float32Array.from(values),
+    },
+    qcPass: Array.from({ length: n }, (_, i) => (i % 6 === 5 ? 0 : 1)),
+  };
+}
+
 /** Session A (cala, CaDecon, imported behaviour). */
 export const SESSION_A = '2026_12_01/10_00_00';
 /** Session B (cala only, behaviour files not imported). */
@@ -436,6 +480,7 @@ export async function exampleAnimalFiles(
     const w = walk(seed, nFrames);
     const { activity, traces } = neural(seed + 100, w.x, w.y, nFrames, tones);
     const bytes = await buildCalaExport({
+      ...(options.rich ? blobFootprints(seed) : {}),
       ids: CELL_IDS,
       frames: nFrames,
       fps: FPS,

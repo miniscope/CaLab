@@ -59,3 +59,44 @@ export function scaleFromPoints(a: Point, b: Point, distanceCm: number): number 
   if (!(px > 0) || !(distanceCm > 0) || !Number.isFinite(distanceCm)) return null;
   return distanceCm / px;
 }
+
+/**
+ * The box to draw a path in, cm: the finite positions' extent, grown to hold the arena
+ * `[0, widthCm] x [0, heightCm]` when its size is set. Never empty (at least 1 cm wide and high).
+ */
+export function pathBounds(
+  xCm: ArrayLike<number>,
+  yCm: ArrayLike<number>,
+  widthCm: number | null,
+  heightCm: number | null,
+): { x0: number; x1: number; y0: number; y1: number } {
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let y0 = Infinity;
+  let y1 = -Infinity;
+  for (let i = 0; i < xCm.length; i++) {
+    const x = xCm[i];
+    const y = yCm[i];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    y0 = Math.min(y0, y);
+    y1 = Math.max(y1, y);
+  }
+  if (widthCm && heightCm) {
+    x0 = Math.min(x0, 0);
+    y0 = Math.min(y0, 0);
+    x1 = Math.max(x1, widthCm);
+    y1 = Math.max(y1, heightCm);
+  }
+  if (!Number.isFinite(x0)) return { x0: 0, x1: 1, y0: 0, y1: 1 };
+  return { x0, x1: Math.max(x1, x0 + 1), y0, y1: Math.max(y1, y0 + 1) };
+}
+
+/** Share of the positioned frames that are inside the arena (`tracked`), in [0, 1]; null with none. */
+export function insideFraction(tracked: ArrayLike<number>, nPositioned: number): number | null {
+  if (nPositioned <= 0) return null;
+  let n = 0;
+  for (let i = 0; i < tracked.length; i++) if (tracked[i]) n++;
+  return n / nPositioned;
+}

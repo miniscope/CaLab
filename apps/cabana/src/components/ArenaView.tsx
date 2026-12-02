@@ -329,7 +329,7 @@ export const ArenaView: Component = () => {
             />
             <p class="arena__legend">
               Outline in yellow, origin in red, tracked path in blue. Edits here change the settings
-              (Settings tab): save them there.
+              of the whole project (Manage project › Project settings saves them).
             </p>
           </>
         )}
