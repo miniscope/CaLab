@@ -4,6 +4,7 @@ import { MetricTile } from '@calab/ui';
 import type { PlaceRunView } from '../lib/place-store.ts';
 import { scatterPoints, summarize } from '../lib/place-view-model.ts';
 import { setSelectedCell } from '../lib/place-store.ts';
+import { HowToRead } from './HowToRead.tsx';
 
 const W = 360;
 const H = 240;
@@ -77,10 +78,10 @@ export const PlaceOverview: Component<{ run: PlaceRunView }> = (props) => {
           )}
         </For>
       </svg>
-      <p class="place-overview__legend">
+      <HowToRead>
         Large dots are place cells; click a dot to inspect that cell. Axes are fixed from 0 (the
         information axis ends at the next round number above the highest cell).
-      </p>
+      </HowToRead>
     </div>
   );
 };

@@ -1,6 +1,6 @@
 import type { Component, JSX } from 'solid-js';
 import { For, Match, Show, Switch, createSignal } from 'solid-js';
-import { Dialog, FactTile, Menu, StatusNote, TabStrip } from '@calab/ui';
+import { DataTable, Dialog, FactTile, Menu, StatusNote, TabStrip } from '@calab/ui';
 import { errMsg, getAt } from '@calab/core';
 import { ANALYSES, statusOf, type AnalysisId, type ShownRun } from '../lib/analyses.ts';
 import { headline, runTypeText } from '../lib/headline.ts';
@@ -20,6 +20,8 @@ import { PlaceExport } from './PlaceView.tsx';
 import { AurocDetails, AurocExport, AurocOverview } from './AurocView.tsx';
 import { PethDetails, PethExport, PethOverview } from './PethView.tsx';
 import { FigureFrame } from './FigureFrame.tsx';
+import { aurocCellList, pethCellList, placeCellList, type CellList } from '../lib/cell-list.ts';
+import { AurocMatrix, PethLatency, PlaceMapGrid } from './ResultFigures.tsx';
 import { TablesView, type ResultTable } from './TablesView.tsx';
 import { QuickLookNote } from './RunWorkspace.tsx';
 import { runTime } from './AnalysisCard.tsx';
@@ -33,11 +35,25 @@ const VIEWS = [
 type View = (typeof VIEWS)[number]['id'];
 
 /** The parts of the window that differ by analysis, for its shown run. */
+interface Figure {
+  id: string;
+  /** The name in the Plot list and the figure's title. */
+  title: string;
+  /** CSS selector of the exported element inside the body (absent: its first SVG or canvas). */
+  select?: string;
+  /** The CSV of the values the figure draws (absent: no CSV button). */
+  csv?: () => string;
+  body: () => JSX.Element;
+}
+
 interface Parts {
-  figure: { title: string; select: string; csv: () => string; body: () => JSX.Element };
+  /** The run's figures, the main one first. */
+  figures: Figure[];
   tables: () => ResultTable[];
   details: () => JSX.Element;
   exports: () => JSX.Element;
+  /** The Summary's cell list. */
+  cells: () => CellList;
   /** The counts of the Summary: found, not found. */
   counts: () => [string, number][];
 }
@@ -49,18 +65,27 @@ function partsOf(id: AnalysisId): Parts | null {
     const r = placeRun();
     if (!r) return null;
     return {
-      figure: {
-        title: 'Spatial information against map stability',
-        select: '[data-testid="place-scatter"]',
-        csv: () => resultsCsv(r.results, r.cellIds),
-        body: () => <PlaceOverview run={r} />,
-      },
+      figures: [
+        {
+          id: 'scatter',
+          title: 'Spatial information against map stability',
+          select: '[data-testid="place-scatter"]',
+          csv: () => resultsCsv(r.results, r.cellIds),
+          body: () => <PlaceOverview run={r} />,
+        },
+        {
+          id: 'maps',
+          title: 'Rate maps of the place cells',
+          body: () => <PlaceMapGrid run={r} />,
+        },
+      ],
       tables: () => [
         { name: `${base(r.session, 'place')}-cells.csv`, csv: resultsCsv(r.results, r.cellIds) },
         { name: `${base(r.session, 'place')}-fields.csv`, csv: fieldsCsv(r.results, r.cellIds) },
       ],
       details: () => <PlaceDetails run={r} />,
       exports: () => <PlaceExport run={r} />,
+      cells: () => placeCellList(r.results, r.cellIds),
       counts: () => [
         ['Place cells', r.record.place_cells],
         ['Not place cells', r.record.cells - r.record.place_cells],
@@ -71,17 +96,27 @@ function partsOf(id: AnalysisId): Parts | null {
     const r = aurocRun();
     if (!r) return null;
     return {
-      figure: {
-        title: 'auROC of every cell, by comparison',
-        select: '[data-testid="auroc-histogram"]',
-        csv: () => aurocCsv(r.results, r.cellIds),
-        body: () => <AurocOverview run={r} />,
-      },
+      figures: [
+        {
+          id: 'histogram',
+          title: 'auROC of every cell, by comparison',
+          select: '[data-testid="auroc-histogram"]',
+          csv: () => aurocCsv(r.results, r.cellIds),
+          body: () => <AurocOverview run={r} />,
+        },
+        {
+          id: 'matrix',
+          title: 'auROC of every cell in every comparison',
+          csv: () => aurocCsv(r.results, r.cellIds),
+          body: () => <AurocMatrix run={r} />,
+        },
+      ],
       tables: () => [
         { name: `${base(r.session, 'auroc')}-cells.csv`, csv: aurocCsv(r.results, r.cellIds) },
       ],
       details: () => <AurocDetails run={r} />,
       exports: () => <AurocExport run={r} />,
+      cells: () => aurocCellList(r.results, r.cellIds),
       counts: () => [
         ['Selective', r.record.selective_cells],
         ['Not selective', r.record.cells - r.record.selective_cells],
@@ -91,18 +126,28 @@ function partsOf(id: AnalysisId): Parts | null {
   const r = pethRun();
   if (!r) return null;
   return {
-    figure: {
-      title: 'Response of every cell around the event',
-      select: '.peth-heatmap canvas',
-      csv: () => pethCurvesCsv(r.results, r.cellIds),
-      body: () => <PethOverview run={r} />,
-    },
+    figures: [
+      {
+        id: 'heatmap',
+        title: 'Response of every cell around the event',
+        select: '.peth-heatmap canvas',
+        csv: () => pethCurvesCsv(r.results, r.cellIds),
+        body: () => <PethOverview run={r} />,
+      },
+      {
+        id: 'latency',
+        title: 'Responsive cells and their latency',
+        csv: () => pethCsv(r.results, r.cellIds),
+        body: () => <PethLatency run={r} />,
+      },
+    ],
     tables: () => [
       { name: `${base(r.session, 'peth')}-cells.csv`, csv: pethCsv(r.results, r.cellIds) },
       { name: `${base(r.session, 'peth')}-curves.csv`, csv: pethCurvesCsv(r.results, r.cellIds) },
     ],
     details: () => <PethDetails run={r} />,
     exports: () => <PethExport run={r} />,
+    cells: () => pethCellList(r.results, r.cellIds),
     counts: () => [
       ['Responsive', r.record.responsive_cells],
       ['Not responsive', r.record.cells - r.record.responsive_cells],
@@ -146,6 +191,14 @@ const Summary: Component<{ id: AnalysisId; run: ShownRun; parts: Parts }> = (p) 
       <div class="rw-counts">
         <For each={p.parts.counts()}>{([k, v]) => <FactTile label={k} value={String(v)} />}</For>
       </div>
+      <h3>Cells</h3>
+      <DataTable
+        columns={p.parts.cells().columns}
+        rows={p.parts.cells().rows}
+        pageSize={10}
+        label="Cells of the run"
+        testid="rw-cell-list"
+      />
       <h3>Run information</h3>
       <table class="rw-info" data-testid="rw-info">
         <tbody>
@@ -174,6 +227,11 @@ export const ResultsWindow: Component<{ id: AnalysisId }> = (p) => {
   // eslint-disable-next-line solid/reactivity
   const def = ANALYSES[p.id];
   const [view, setView] = createSignal<View>('overview');
+  const [plot, setPlot] = createSignal(0);
+  const figure = () => {
+    const f = parts()?.figures ?? [];
+    return f[Math.min(plot(), f.length - 1)];
+  };
   const [note, setNote] = createSignal<{ tone: 'ok' | 'critical'; text: string } | null>(null);
   const run = () => def.run();
   const parts = () => (run() ? partsOf(p.id) : null);
@@ -300,18 +358,34 @@ export const ResultsWindow: Component<{ id: AnalysisId }> = (p) => {
               {parts()!.exports()}
             </Match>
             <Match when={view() === 'viz'}>
-              <FigureFrame
-                title={`${parts()!.figure.title}${run()!.quickLook ? ' (quick look, not a result)' : ''}`}
-                name={base(
-                  run()!.session,
-                  `${p.id}-figure${run()!.quickLook ? '-quick-look' : ''}`,
+              <label class="rw-plot">
+                Plot{' '}
+                <select
+                  data-testid="rw-plot-type"
+                  value={plot()}
+                  onChange={(e) => setPlot(Number(e.currentTarget.value))}
+                >
+                  <For each={parts()!.figures}>
+                    {(f, i) => <option value={i()}>{f.title}</option>}
+                  </For>
+                </select>
+              </label>
+              <Show when={figure()} keyed>
+                {(f) => (
+                  <FigureFrame
+                    title={`${f.title}${run()!.quickLook ? ' (quick look, not a result)' : ''}`}
+                    name={base(
+                      run()!.session,
+                      `${p.id}-${f.id}${run()!.quickLook ? '-quick-look' : ''}`,
+                    )}
+                    select={f.select}
+                    csv={f.csv}
+                    testid="rw-figure"
+                  >
+                    {f.body}
+                  </FigureFrame>
                 )}
-                select={parts()!.figure.select}
-                csv={parts()!.figure.csv}
-                testid="rw-figure"
-              >
-                {parts()!.figure.body}
-              </FigureFrame>
+              </Show>
             </Match>
             <Match when={view() === 'tables'}>
               <TablesView tables={parts()!.tables()} notes={tableNotes(p.id, run()!)} />

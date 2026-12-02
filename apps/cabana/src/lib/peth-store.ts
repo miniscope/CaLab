@@ -28,6 +28,8 @@ import {
   type SourceSet,
 } from './behavior-sources.ts';
 import { readPethNpz, type PethRecordFields, type PethResults } from './peth-results.ts';
+import type { PethEventCount } from '../workers/cabana-types.ts';
+import type { CabanaParams } from '../params/cabana-params.d.ts';
 import { baselineGapWarning, pethWarnings, shortSessionWarning } from './run-warnings.ts';
 
 /** The record of a PETH run. */
@@ -269,4 +271,56 @@ export async function openSavedPethRun(runId: string): Promise<void> {
   } catch (e) {
     slot.setState({ state: 'failed', error: errMsg(e) });
   }
+}
+
+/** One row of the events table: a value of the chosen set (null: all of its events). */
+export interface EventRow {
+  value: string | null;
+  spec: EventSpec;
+}
+
+/** The rows of the events table: each value of the chosen set, then "all" where it is allowed. */
+export const eventRows = createMemo<EventRow[]>(() => {
+  const set = eventSet();
+  if (!set) return [];
+  const src = source();
+  const rows: EventRow[] = set.values.map((v) => ({
+    value: v.value,
+    spec: { source: src, set: set.id, value: v.value },
+  }));
+  if (!src.startsWith('label'))
+    rows.push({ value: null, spec: { source: src, set: set.id, value: null } });
+  return rows;
+});
+
+/** The bouts of the chosen epoch set on the neural clock, s (empty for markers and labels). */
+export const eventBouts = createMemo<{ label: string; start_s: number; stop_s: number }[]>(() => {
+  const p = prepared();
+  const set = eventSet();
+  if (!p || !set || !source().startsWith('epoch')) return [];
+  return p.epochs.find((e) => e.name === set.id)?.bouts ?? [];
+});
+
+/** The neural frame times of the open session, s, or null while it is not read. */
+export const sessionFrameTimes = createMemo<Float64Array | null>(() => {
+  const l = load();
+  return l.state === 'ready' && l.activity ? l.activity.frameTimes : null;
+});
+
+/**
+ * What a run would keep of each row's events with `prm` in force, counted by the engine before
+ * any run (same order as `rows`). Rejects when the session is not ready or the worker is stopped.
+ */
+export async function countEvents(
+  rows: readonly EventRow[],
+  prm: CabanaParams,
+): Promise<PethEventCount[]> {
+  const p = prepared();
+  const t = sessionFrameTimes();
+  if (!p || !t) throw new Error('The session is still being read.');
+  return cabanaClient().pethEvents({
+    neuralT: t.slice(),
+    events: rows.map((r) => eventsInput(r.spec, p)),
+    params: JSON.stringify(prm),
+  });
 }

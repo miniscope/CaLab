@@ -39,6 +39,7 @@ import {
   SavedRuns,
   WarningList,
 } from './RunWorkspace.tsx';
+import { HowToRead } from './HowToRead.tsx';
 
 const HIGHER_FILL = OKABE_ITO.blue;
 const LOWER_FILL = OKABE_ITO.vermillion;
@@ -267,12 +268,12 @@ export const AurocOverview: Component<{ run: AurocRunView }> = (props) => {
           auROC, 0 to 1 (0.5 = chance); count per bin up to {top()}
         </text>
       </svg>
-      <p class="place-overview__legend">
+      <HowToRead>
         {cmp().name}: bars are cells; cells called higher
         <span class="auroc-legend__swatch" style={{ background: HIGHER_FILL }} /> or lower
         <span class="auroc-legend__swatch" style={{ background: LOWER_FILL }} /> in the first group
         at the corrected significance level, the rest grey.
-      </p>
+      </HowToRead>
     </div>
   );
 };

@@ -31,6 +31,7 @@ import {
 import { load } from '../lib/project-store.ts';
 import { savePethRun } from '../lib/project-write.ts';
 import { ExportBar, NoRunShown, QuickLookNote, RunDetails, SavedRuns } from './RunWorkspace.tsx';
+import { HowToRead } from './HowToRead.tsx';
 
 const fmtP = (p: number): string =>
   Number.isFinite(p) ? (p < 0.001 ? '< 0.001' : p.toFixed(3)) : 'not tested';
@@ -192,7 +193,7 @@ export const PethOverview: Component<{ run: PethRunView }> = (props) => {
             {(r().binTimesS[r().nBins - 1] + (r().binTimesS[1] - r().binTimesS[0])).toFixed(1)} s
           </span>
         </div>
-        <p class="place-overview__legend">
+        <HowToRead>
           One row per cell, sorted by{' '}
           {sort() === 'response'
             ? 'tested response, strongest excitation first'
@@ -203,7 +204,7 @@ export const PethOverview: Component<{ run: PethRunView }> = (props) => {
           {(r().binTimesS[r().nBins - 1] + (r().binTimesS[1] - r().binTimesS[0])).toFixed(1)} s
           around the event (the event is the line); orange above and purple below baseline, range
           fixed at ±{lim().toPrecision(3)}. Click a row to inspect that cell.
-        </p>
+        </HowToRead>
       </Show>
     </div>
   );

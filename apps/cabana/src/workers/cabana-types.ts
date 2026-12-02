@@ -137,6 +137,29 @@ export interface PethRequest {
   params: string;
 }
 
+/** What a PETH event plan takes: the session's frame times and one or more event choices. */
+export interface PethEventsRequest {
+  neuralT: Float64Array;
+  /** One entry per event choice to count, each as a run with that choice would take it. */
+  events: EventsInput[];
+  params: string;
+}
+
+/** The events a PETH run would analyse, before the run (`crates/cabana` `plan_events`). */
+export interface PethEventCount {
+  /** Event times found (epochs and label runs: after the shortest-epoch rule), s. */
+  given: number;
+  /** Epochs or label runs shorter than `peth.min_epoch_s`: no event. */
+  short: number;
+  outside: number;
+  edge: number;
+  overlap: number;
+  /** Frames of the events inside the recording, and of those kept, ascending. */
+  aligned: Uint32Array;
+  kept: Uint32Array;
+  enoughEvents: boolean;
+}
+
 /** The calls the worker answers. `params` is a (partial) params object as JSON text. */
 export type CabanaRequest =
   | { type: 'preprocess'; neuralT: Float64Array; series: PositionSeries; params: string }
@@ -145,6 +168,7 @@ export type CabanaRequest =
   | ({ type: 'place' } & PlaceRequest)
   | ({ type: 'auroc' } & AurocRequest)
   | ({ type: 'peth' } & PethRequest)
+  | ({ type: 'pethEvents' } & PethEventsRequest)
   | { type: 'version' };
 
 /** A request with its correlation id. */
@@ -158,6 +182,7 @@ export interface CabanaReplies {
   place: PlaceResults;
   auroc: AurocResults;
   peth: PethResults;
+  pethEvents: PethEventCount[];
   version: string;
 }
 
