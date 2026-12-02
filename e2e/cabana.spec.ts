@@ -4,7 +4,6 @@ import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures.ts';
 import {
-  FPS,
   FRAMES,
   PLANTED,
   SESSION_B,
@@ -566,7 +565,9 @@ test('CaBaNA: an example from the menu runs an analysis in memory and saves a co
     await page.getByTestId('example-save-copy').click();
     const zip = await download;
     expect(zip.suggestedFilename()).toBe('example-tracking.zip');
-    const archive = await ZipArchive.open(bytesSource(readFileSync((await zip.path())!)));
+    const archive = await ZipArchive.open(
+      bytesSource(new Uint8Array(readFileSync((await zip.path())!))),
+    );
     const names = archive.entries.map((e) => e.name);
     expect(
       names.some((n) =>
