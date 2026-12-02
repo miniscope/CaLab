@@ -422,6 +422,32 @@
   background: var(--status-critical-tint);
 }
 
+/* Badge options: a clickable pill (`onClick`), the mono face, the prep tone. */
+button.badge {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+button.badge:hover {
+  filter: brightness(0.96);
+}
+
+button.badge:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.badge--mono {
+  font-family: var(--font-mono);
+}
+
+.badge--prep {
+  color: var(--review-prep);
+  background: var(--review-prep-tint);
+  --badge-hue: var(--review-prep);
+}
+
 .badge__dot {
   width: 6px;
   height: 6px;

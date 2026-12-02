@@ -11,13 +11,22 @@ import {
   defaultValueRange,
   fitRange,
   framesIn,
-  placeWindow,
   unit,
   type TimeWindow,
   type ValueRange,
   defaultSpeedMax,
 } from '../lib/timeline-model.ts';
 import { Note } from './Note.tsx';
+import {
+  hover,
+  lenS,
+  picked,
+  sessionWindow,
+  setHover,
+  setLenS,
+  setStart,
+  toggleCell,
+} from '../lib/viz-window.ts';
 
 const GUTTER = 120;
 const PAD_R = 8;
@@ -31,7 +40,6 @@ const SERIES = [
   OKABE_ITO.orange,
   OKABE_ITO.skyBlue,
 ];
-const MAX_SELECTED = SERIES.length;
 
 /** Ticks at a round step: about `n` of them in `[a, b]`. */
 function ticks(a: number, b: number, n: number): number[] {
@@ -76,13 +84,7 @@ export const Timeline: Component = () => {
     const a = activity();
     return a ? { lo: a.frameTimes[0], hi: a.frameTimes[a.frames - 1] } : { lo: 0, hi: 1 };
   });
-  const [lenS, setLenS] = createSignal<number | 'all'>(60);
-  const [start, setStart] = createSignal(0);
-  const win = createMemo<TimeWindow>(() => {
-    const s = span();
-    const len = lenS() === 'all' ? s.hi - s.lo : (lenS() as number);
-    return placeWindow(len, start() || s.lo, s.lo, s.hi);
-  });
+  const win = createMemo<TimeWindow>(() => sessionWindow(span().lo, span().hi));
   const [fitted, setFitted] = createSignal<{ hm: ValueRange; speed: ValueRange } | null>(null);
   const loadHm = createMemo<ValueRange | null>(() => {
     const a = activity();
@@ -91,16 +93,7 @@ export const Timeline: Component = () => {
   const hm = (): ValueRange => fitted()?.hm ?? loadHm() ?? { lo: 0, hi: 1 };
   const loadSpeed = (): ValueRange => ({ lo: 0, hi: defaultSpeedMax(params()) });
   const speed = (): ValueRange => fitted()?.speed ?? loadSpeed();
-  const [picked, setPicked] = createSignal<number[]>([0, 1, 2]);
-  const [hover, setHover] = createSignal<number | null>(null);
-
-  createEffect(
-    on(activity, () => {
-      setFitted(null);
-      setStart(0);
-      setPicked([0, 1, 2]);
-    }),
-  );
+  createEffect(on(activity, () => setFitted(null)));
 
   const fit = () => {
     const a = activity();
@@ -427,13 +420,7 @@ export const Timeline: Component = () => {
       a.cellIds.length - 1,
       Math.floor(((y - L.heat[0]) / (L.heat[1] - L.heat[0])) * a.cellIds.length),
     );
-    setPicked((p) =>
-      p.includes(row)
-        ? p.filter((x) => x !== row)
-        : p.length < MAX_SELECTED
-          ? [...p, row]
-          : [...p.slice(1), row],
-    );
+    toggleCell(row);
   };
 
   const readout = createMemo(() => {

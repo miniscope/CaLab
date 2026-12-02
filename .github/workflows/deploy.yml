@@ -266,11 +266,18 @@ jobs:
         run: deno test --no-check --allow-env --allow-net --lock=deno.lock index.test.ts
 
   # Browser smoke tests (e2e/): build the combined Pages site and load every
-  # app in headless Chromium — WASM init, worker boot, demo data, first
-  # render — failing on any console error. The unit tests mock all of that.
+  # app in headless Chromium, Firefox and WebKit — WASM init, worker boot,
+  # demo data, first render — failing on any console error. The unit tests
+  # mock all of that. One job per browser, so the three run side by side and
+  # one browser's failure does not hide the others'.
   e2e:
+    name: e2e (${{ matrix.browser }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     steps:
       - uses: actions/checkout@v7
 
@@ -309,29 +316,29 @@ jobs:
         run: npm run build:e2e
 
       # Browser binaries are cached by Playwright version; the OS packages
-      # Chromium needs are installed every run (`--with-deps`), cache or not.
+      # the browser needs are installed every run (`--with-deps`), cache or not.
       - name: Cache Playwright browsers
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+          key: ${{ runner.os }}-playwright-${{ matrix.browser }}-${{ hashFiles('package-lock.json') }}
           restore-keys: |
-            ${{ runner.os }}-playwright-
+            ${{ runner.os }}-playwright-${{ matrix.browser }}-
 
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install ${{ matrix.browser }}
+        run: npx playwright install --with-deps ${{ matrix.browser }}
 
       - name: Type check (e2e)
         run: npm run typecheck:e2e
 
       - name: Smoke tests
-        run: npm run test:e2e
+        run: npm run test:e2e -- --project=${{ matrix.browser }}
 
       - name: Upload Playwright report and traces
         if: ${{ failure() }}
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.browser }}
           path: |
             playwright-report/
             test-results/

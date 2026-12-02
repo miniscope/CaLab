@@ -1,4 +1,5 @@
 import { Show, type JSX } from 'solid-js';
+import { Dynamic } from 'solid-js/web';
 import { Icon, type IconName } from './Icon.tsx';
 import { isStatusTone, STATUS_ICON, type Tone } from './tones.ts';
 
@@ -12,6 +13,10 @@ export interface BadgeProps {
   title?: string;
   class?: string;
   testid?: string;
+  /** Makes the badge a button (a status pill that opens what it counts). */
+  onClick?: () => void;
+  /** Set the label in the mono face (file names, shapes, counts). */
+  mono?: boolean;
 }
 
 /**
@@ -27,8 +32,11 @@ export function Badge(p: BadgeProps): JSX.Element {
   };
   const dot = () => !icon() && tone() !== 'neutral';
   return (
-    <span
-      class={`badge badge--${tone()}${p.class ? ' ' + p.class : ''}`}
+    <Dynamic
+      component={p.onClick ? 'button' : 'span'}
+      type={p.onClick ? 'button' : undefined}
+      onClick={p.onClick ? () => p.onClick?.() : undefined}
+      class={`badge badge--${tone()}${p.mono ? ' badge--mono' : ''}${p.class ? ' ' + p.class : ''}`}
       title={p.title}
       data-testid={p.testid}
     >
@@ -37,6 +45,6 @@ export function Badge(p: BadgeProps): JSX.Element {
         <span class="badge__dot" aria-hidden="true" />
       </Show>
       <span class="badge__label">{p.children}</span>
-    </span>
+    </Dynamic>
   );
 }

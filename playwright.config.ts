@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { PORT, SERVED_PORTS } from './e2e/site.ts';
 
 /**
  * Browser smoke tests for the combined static site (see e2e/README.md).
@@ -8,7 +9,6 @@ import { defineConfig, devices } from '@playwright/test';
  * and e2e/serve.mjs serves dist/ so the site lives at /CaLab/ as it does on
  * Pages. `npm run test:e2e` does not rebuild; run build:e2e first.
  */
-const PORT = Number(process.env.E2E_PORT ?? 4173);
 const isCI = Boolean(process.env.CI);
 
 export default defineConfig({
@@ -28,9 +28,15 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${PORT}/CaLab/`,
     trace: 'on-first-retry',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  // One project per engine, so a break that only one browser shows fails the run. WebKit runs
+  // each test in a persistent context on an origin of its worker's own (see e2e/fixtures.ts).
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
+    { name: 'webkit', use: { ...devices['Desktop Safari'] } },
+  ],
   webServer: {
-    command: `node e2e/serve.mjs ${PORT}`,
+    command: `node e2e/serve.mjs ${SERVED_PORTS.join(' ')}`,
     url: `http://127.0.0.1:${PORT}/CaLab/`,
     reuseExistingServer: !isCI,
     timeout: 10_000,

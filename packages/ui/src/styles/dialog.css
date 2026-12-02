@@ -1,0 +1,176 @@
+/* Dialog (modal window) and Menu (Actions ▾). Import explicitly: not part of base.css. */
+
+.dialog-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, 100%);
+  max-height: calc(100vh - 2 * var(--space-4));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+}
+
+.dialog--wide {
+  width: min(1200px, 100%);
+}
+
+.dialog__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--inset);
+}
+
+.dialog--qc .dialog__head {
+  background: var(--status-warning-tint);
+}
+
+.dialog--prep .dialog__head {
+  background: var(--review-prep-tint);
+}
+
+.dialog__title {
+  margin: 0;
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-semibold);
+}
+
+.dialog__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.dialog__actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.dialog__note {
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--ink-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.dialog__main {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.dialog__nav {
+  flex: 0 0 220px;
+  padding: var(--space-2);
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  background: var(--inset);
+}
+
+.dialog__body {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-3);
+  overflow-y: auto;
+}
+
+.dialog__aside {
+  flex: 0 0 340px;
+  padding: var(--space-3);
+  border-left: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.dialog__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 760px) {
+  .dialog__main {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .dialog__nav,
+  .dialog__aside {
+    flex: none;
+    border: 0;
+  }
+}
+
+/* Menu */
+.menu {
+  position: relative;
+  display: inline-block;
+}
+
+.menu__list {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  padding: var(--space-1) 0;
+  background: var(--surface);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+
+.menu--end .menu__list {
+  left: auto;
+  right: 0;
+}
+
+.menu__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  background: none;
+  color: var(--ink-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu__item:hover,
+.menu__item:focus-visible {
+  background: var(--accent-muted);
+  outline: none;
+}
+
+.menu__item[aria-disabled='true'] {
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+.menu__reason {
+  font-size: var(--font-size-xs);
+}

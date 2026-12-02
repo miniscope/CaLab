@@ -30,16 +30,16 @@ export const placeCellsTutorial: Tutorial = {
       waitForAction: ACTION_OPEN_SESSION,
     },
     {
-      element: '[data-testid="tab-qc"]',
+      element: '[data-testid="step-viz"]',
       title: 'Check the position first',
       description:
-        'Position QC counts lost samples, gaps, jumps and dropped camera frames. A tracker that loses the animal or jumps makes maps that are not the animal’s.',
+        'Data visualization shows the session’s neural activity, arena and behaviour on one time window. The amber pill on its title opens the position checks: lost samples, gaps, jumps and dropped camera frames. A tracker that loses the animal or jumps makes maps that are not the animal’s.',
       side: 'bottom',
     },
     {
-      element: '[data-testid="tab-place"]',
+      element: '[data-testid="step-analysis"]',
       title: 'Place cells',
-      description: 'The workspace of the analysis. Open it.',
+      description: 'Step 3, Analysis, holds the analyses; Place cells is the first. Open it.',
       side: 'bottom',
       waitForAction: ACTION_OPEN_PLACE_TAB,
     },

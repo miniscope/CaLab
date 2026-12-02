@@ -8,9 +8,10 @@ export type StageHue = 'discover' | 'settle' | 'extract';
 
 /**
  * Colour role of a mark: `neutral` (grey), `accent` (the app's selection colour, for the
- * selected or focused thing only), a stage hue, or a status tone.
+ * selected or focused thing only), `prep` (a value changed by preprocessing settings), a stage
+ * hue, or a status tone.
  */
-export type Tone = 'neutral' | 'accent' | StageHue | StatusTone;
+export type Tone = 'neutral' | 'accent' | 'prep' | StageHue | StatusTone;
 
 /** The icon every status tone carries next to its label. */
 export const STATUS_ICON: Record<StatusTone, IconName> = {
@@ -31,6 +32,8 @@ export function toneColor(t: Tone): string {
       return 'var(--mark-neutral)';
     case 'accent':
       return 'var(--accent)';
+    case 'prep':
+      return 'var(--review-prep)';
     case 'discover':
     case 'settle':
     case 'extract':
@@ -47,6 +50,8 @@ export function toneTint(t: Tone): string {
       return 'var(--inset)';
     case 'accent':
       return 'var(--accent-muted)';
+    case 'prep':
+      return 'var(--review-prep-tint)';
     case 'discover':
     case 'settle':
     case 'extract':

@@ -1,17 +1,22 @@
 import { onCleanup, onMount, type JSX } from 'solid-js';
+import { isTopModal, popModal, pushModal } from './modal-stack.ts';
 
-interface Props {
+export interface DrawerProps {
   title: string;
   onClose: () => void;
   children: JSX.Element;
 }
 
-/** Right-hand detail drawer: Escape closes, focus moves in and returns on close. */
-export function Drawer(props: Props): JSX.Element {
+/**
+ * Right-hand detail drawer: Escape (when it is the newest modal window) and the scrim close it;
+ * focus moves to its Close button and returns to the opener on close. Styles: `styles/drawer.css`.
+ */
+export function Drawer(props: DrawerProps): JSX.Element {
   let closeBtn!: HTMLButtonElement;
   const opener = document.activeElement as HTMLElement | null;
+  const token = pushModal();
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') props.onClose();
+    if (e.key === 'Escape' && isTopModal(token)) props.onClose();
   };
   onMount(() => {
     closeBtn.focus();
@@ -19,6 +24,7 @@ export function Drawer(props: Props): JSX.Element {
   });
   onCleanup(() => {
     document.removeEventListener('keydown', onKey);
+    popModal(token);
     opener?.focus?.();
   });
   return (

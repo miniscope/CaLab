@@ -1,0 +1,69 @@
+/* StepNav: the left-hand step list of a guided flow. Import explicitly: not part of base.css. */
+
+.step-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-2);
+}
+
+.step-nav__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--ink-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.step-nav__item:hover:not(:disabled) {
+  background: var(--accent-muted);
+}
+
+.step-nav__item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.step-nav__item:disabled {
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+.step-nav__item--active,
+.step-nav__item--active:hover:not(:disabled) {
+  background: var(--accent-warm);
+  color: var(--ink-on-fill);
+}
+
+.step-nav__item--heading {
+  margin-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+}
+
+.step-nav__label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--font-size-md, 1rem);
+  font-weight: var(--font-weight-semibold);
+}
+
+.step-nav__num {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  opacity: 0.7;
+}
+
+.step-nav__status {
+  font-size: var(--font-size-xs);
+  opacity: 0.8;
+}

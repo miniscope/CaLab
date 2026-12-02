@@ -1,7 +1,8 @@
 # Browser smoke tests
 
-One Playwright spec per web app, run in headless Chromium against the
-production build of the combined GitHub Pages site. They catch what the unit
+One Playwright spec per web app, run in headless Chromium, Firefox and WebKit
+(Playwright projects `chromium`, `firefox`, `webkit`) against the production
+build of the combined GitHub Pages site. They catch what the unit
 tests cannot, because those mock the solver and worker pool: WASM init, worker
 boot, demo-data load, and first render.
 
@@ -9,8 +10,9 @@ boot, demo-data load, and first render.
 
 ```sh
 npm run build:e2e        # build every app + landing page into dist/CaLab/
-npx playwright install chromium   # once per Playwright version
-npm run test:e2e         # headless; starts e2e/serve.mjs on :4173
+npx playwright install chromium firefox webkit   # once per Playwright version
+npm run test:e2e         # all three browsers; starts e2e/serve.mjs on :4173
+npm run test:e2e -- --project=webkit   # one browser
 npm run test:e2e:ui      # Playwright UI mode, for writing/debugging specs
 ```
 
@@ -21,13 +23,18 @@ npm run test:e2e:ui      # Playwright UI mode, for writing/debugging specs
 blanked, even if your `.env` sets them. CI and forks build with no Supabase
 config, so that is the mode under test. `e2e/serve.mjs` serves `dist/` with
 Pages-like behaviour (directory index, `/dir` to `/dir/` redirect, 404s,
-`application/wasm`). Set `E2E_PORT` to use a different port. The build also
-points cala's example recording at `http://127.0.0.1:4179/example/`, where
-`cala-example.spec.ts` starts `apps/cala/scripts/range-server.mjs`.
+`application/wasm`), on port 4173 and on one port per WebKit worker from 4273
+(see below). Set `E2E_PORT` to move both. The build also points cala's example
+recording at `http://127.0.0.1:4179/example/`, where `cala-example.spec.ts`
+starts `apps/cala/scripts/range-server.mjs`.
+
+CI runs one e2e job per browser (`e2e (chromium)`, `e2e (firefox)`,
+`e2e (webkit)`), each on Linux. WebKit there is Playwright's WebKit build, not
+Safari, but it shares Safari's engine, so it catches most Safari-only breaks.
 
 After a failure, `npx playwright show-report` opens the HTML report. In CI a
 failed run uploads `playwright-report/` and `test-results/` (traces from the
-retry) as the `playwright-report` artifact. Open a trace with
+retry) as the `playwright-report-<browser>` artifact. Open a trace with
 `npx playwright show-trace <trace.zip>`.
 
 ## What every test gets
@@ -42,6 +49,25 @@ The fixture fails the test on:
 - any request to another host. Google Fonts is stubbed with an empty response.
   Everything else is blocked, which also proves the apps make no Supabase
   calls when it is not configured.
+
+In WebKit on macOS each test runs in a persistent browser context.
+Playwright's default context there is ephemeral, like a private window, and in
+it OPFS `createSyncAccessHandle` fails ("unknown transient reason"), so cala's
+compressor would give up its factor files. Playwright's WebKit keeps a
+persistent context's website data (OPFS, IndexedDB, localStorage) in one store
+shared by all profiles (`~/Library/WebKit/org.webkit.Playwright/`), so a
+temporary profile alone does not isolate tests. `e2e/serve.mjs` therefore
+serves the site on several ports (`ORIGINS` in `e2e/site.ts`), each WebKit
+worker uses an origin of its own, and the fixture clears that origin's storage
+before each test. On Linux (CI), Playwright's WebKit aborts when a persistent
+context opens a page, so it runs in the default context there.
+
+A test that makes something fail on purpose adds the browser's own log line
+for it to `health.expected` (see the unreachable live source in
+`cala-live.spec.ts`: Firefox and WebKit log a refused WebSocket as a console
+error). WebKit also reports a file read cut short by a reload or `page.goto`
+as an error of the page; `UNLOAD_ABORT_MESSAGES` in `fixtures.ts` ignores those
+messages only in the two seconds after a navigation starts.
 
 `CONSOLE_ERROR_ALLOW_LIST` in `fixtures.ts` is for benign, unavoidable errors.
 It is empty. Give any entry you add a comment saying where the error comes from

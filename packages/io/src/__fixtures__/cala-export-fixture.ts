@@ -28,6 +28,10 @@ export interface CalaExportFixture {
   frameTimes?: Float64Array;
   /** Footprint centres, `(row, column)` per cell, px (default: the middle of the 8 x 8 field). */
   centroidsYx?: Float32Array;
+  /** Field of view `(height, width)`, px (default 8 x 8). */
+  fov?: [number, number];
+  /** Footprints, CSR over `row * width + column` (default: none). */
+  footprints?: { starts: Uint32Array; pixels: Uint32Array; values: Float32Array };
 }
 
 /** Cell-major traces of `cells` x `frames`: cell `c` at frame `f` is `c + f / 1000`. */
@@ -73,15 +77,20 @@ export async function buildCalaExport(fx: CalaExportFixture): Promise<Uint8Array
   const add = (name: string, bytes: Uint8Array) => zip.addFile(`${name}.npy`, bytes);
   await add('meta_json', npy(metaBytes, [metaBytes.length]));
   await add('cell_ids', npy(Uint32Array.from(fx.ids), [n]));
-  await add('fov_shape', npy(Int32Array.of(8, 8), [2]));
+  await add('fov_shape', npy(Int32Array.from(fx.fov ?? [8, 8]), [2]));
   await add('sampling_rate_hz', npy(Float32Array.of(fx.fps), [1]));
   await add('frame_times_s', npy(times, [t]));
   await add('um_per_pixel', npy(Float32Array.of(2.5), [1]));
   await add('centroids_yx', npy(fx.centroidsYx ?? new Float32Array(2 * n).fill(4), [n, 2]));
   await add('radii_px', npy(new Float32Array(n).fill(2), [n]));
-  await add('footprint_starts', npy(new Uint32Array(n + 1), [n + 1]));
-  await add('footprint_pixels', npy(new Uint32Array(0), [0]));
-  await add('footprint_values', npy(new Float32Array(0), [0]));
+  const fp = fx.footprints ?? {
+    starts: new Uint32Array(n + 1),
+    pixels: new Uint32Array(0),
+    values: new Float32Array(0),
+  };
+  await add('footprint_starts', npy(fp.starts, [n + 1]));
+  await add('footprint_pixels', npy(fp.pixels, [fp.pixels.length]));
+  await add('footprint_values', npy(fp.values, [fp.values.length]));
   await add('first_seen_frame', npy(new Int32Array(n), [n]));
   await add('qc_peak_snr', npy(new Float32Array(n).fill(10), [n]));
   await add('qc_pass', npy(fx.qcPass ? Int8Array.from(fx.qcPass) : new Int8Array(n).fill(1), [n]));

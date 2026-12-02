@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures.ts';
+import { test, expect, skipWithoutOpfs } from './fixtures.ts';
 import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
 import { exportNpz, hasEntry, metaText, startRun } from './cala-helpers.ts';
 
@@ -10,29 +10,34 @@ import { exportNpz, hasEntry, metaText, startRun } from './cala-helpers.ts';
 // settle reads the factors whatever the machine's speed (slice 3 plan, decision 2).
 const FRAMES = 590;
 
+// A recording that reads the file: long enough that Discover finds its cells before the last
+// frame. At Max speed a browser without WebGPU (Firefox) can read FRAMES before the slow loop
+// has found any cell.
+const FILE_FRAMES = 1500;
+
 // In order, in one worker: with three of these runs at once, the run without factors
 // (the fastest, nothing compressed) found no cells on a busy 10-core Mac.
 test.describe.configure({ mode: 'default' });
 
-function writeMovie(): string {
+function writeMovie(frames = FRAMES): string {
   const folder = join(mkdtempSync(join(tmpdir(), 'cala-factors-e2e-')), 'My_V4_Miniscope');
   mkdirSync(folder);
-  const movie = cellMovie(96, 96, FRAMES);
+  const movie = cellMovie(96, 96, frames);
   writeFileSync(
     join(folder, '0.avi'),
-    buildAvi({ width: 96, height: 96, frames: FRAMES, payload: (f) => movie.payload(f) }),
+    buildAvi({ width: 96, height: 96, frames, payload: (f) => movie.payload(f) }),
   );
-  writeFileSync(join(folder, 'metaData.json'), `{"frameRate":"20FPS","framesPerFile":${FRAMES}}`);
+  writeFileSync(join(folder, 'metaData.json'), `{"frameRate":"20FPS","framesPerFile":${frames}}`);
   return folder;
 }
 
-async function openAndExtract(page: Page, query: string): Promise<void> {
+async function openAndExtract(page: Page, query: string, frames = FRAMES): Promise<void> {
   // The export then downloads instead of asking for a place.
   await page.addInitScript(() => {
     delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
   });
   await page.goto(`Cala/${query}`);
-  await page.getByTestId('folder-input').setInputFiles(writeMovie());
+  await page.getByTestId('folder-input').setInputFiles(writeMovie(frames));
   await startRun(page);
   await expect(page.getByTestId('pass2-status')).toContainText('Extract done', {
     timeout: 180_000,
@@ -41,7 +46,9 @@ async function openAndExtract(page: Page, query: string): Promise<void> {
 
 test('Cala: with ?factors=file a recording settles and extracts on its factors', async ({
   page,
+  browserName,
 }) => {
+  skipWithoutOpfs(browserName);
   test.setTimeout(300_000);
   await openAndExtract(page, '?factors=file&debug');
   await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors');
@@ -70,7 +77,11 @@ test('Cala: with ?factors=file a recording settles and extracts on its factors',
   expect(meta).toContain('Extract read the factors');
 });
 
-test('Cala: the settle on the factors goes window by window by default', async ({ page }) => {
+test('Cala: the settle on the factors goes window by window by default', async ({
+  page,
+  browserName,
+}) => {
+  skipWithoutOpfs(browserName);
   test.setTimeout(300_000);
   await page.addInitScript(() => {
     delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
@@ -137,7 +148,9 @@ test('Cala: the settle on the factors goes window by window by default', async (
 
 test('Cala: a params file with the frame settle engine settles frame by frame on the factors', async ({
   page,
+  browserName,
 }) => {
+  skipWithoutOpfs(browserName);
   test.setTimeout(300_000);
   // `settle.on_factors.engine` is an internal param: a config file sets it.
   const config = join(mkdtempSync(join(tmpdir(), 'cala-factors-frame-e2e-')), 'frame.json');
@@ -180,7 +193,9 @@ test('Cala: with ?factors=0 a recording has no factors', async ({ page }) => {
 
 test('Cala: a ?factors=file recording compressed and extracted by a pool of three settles and extracts on its factors', async ({
   page,
+  browserName,
 }) => {
+  skipWithoutOpfs(browserName);
   test.setTimeout(300_000);
   await openAndExtract(page, '?factors=file&debug&cpool=3,3,3');
   await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors');
@@ -195,12 +210,14 @@ test('Cala: a ?factors=file recording compressed and extracted by a pool of thre
 
 test('Cala: a recording without a switch is a GPU factor run; without WebGPU it reads the file and says why', async ({
   page,
+  browserName,
 }) => {
+  skipWithoutOpfs(browserName);
   test.setTimeout(300_000);
-  // No switch: the GPU route (what ?factors=gpu asks for). CI's headless Chromium has no WebGPU
-  // (no `navigator.gpu`, or no adapter): the compressor cannot start, so the settle and Extract
-  // read the file. With a GPU the run may take either way.
-  await openAndExtract(page, '?debug');
+  // No switch: the GPU route (what ?factors=gpu asks for). Headless Chromium and Firefox have no
+  // WebGPU adapter: the compressor cannot start, so the settle and Extract read the file.
+  // Playwright's WebKit can have one; with a GPU the run may take either way.
+  await openAndExtract(page, '?debug', FILE_FRAMES);
   const webgpu = await page.evaluate(async () => {
     const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
     return gpu !== undefined && (await gpu.requestAdapter()) !== null;
