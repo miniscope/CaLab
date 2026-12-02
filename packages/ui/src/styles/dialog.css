@@ -94,7 +94,7 @@
 }
 
 .dialog__aside {
-  flex: 0 0 300px;
+  flex: 0 0 340px;
   padding: var(--space-3);
   border-left: 1px solid var(--line);
   overflow-y: auto;

@@ -3,7 +3,7 @@ import { For, Match, Show, Switch, createSignal } from 'solid-js';
 import { Dialog, FactTile, formatParam } from '@calab/ui';
 import { getAt, schemaFields } from '@calab/core';
 import { CABANA_PARAMS_SCHEMA } from '../params/schema.ts';
-import { opened } from '../lib/project-store.ts';
+import { load, opened, prepared } from '../lib/project-store.ts';
 import { params } from '../lib/settings-store.ts';
 import { SettingsFields, under } from './SettingsFields.tsx';
 import { ArenaView } from './ArenaView.tsx';
@@ -55,6 +55,19 @@ export const ExperimentSetup: Component<{ onClose: () => void }> = (p) => {
   const [section, setSection] = createSignal<SectionId>('session');
   const [arena, setArena] = createSignal(false);
   const subject = () => opened()?.project.project;
+  const activity = () => {
+    const l = load();
+    return l.state === 'ready' ? l.activity : null;
+  };
+  const rate = () => (activity() ? `${activity()!.fs.toFixed(2)} Hz` : null);
+  const camera = () => {
+    const r = prepared()?.qc?.report;
+    return r ? `${r.fps_hz.toFixed(2)} Hz` : null;
+  };
+  const length = () => {
+    const a = activity();
+    return a ? `${((a.frameTimes[a.frames - 1] - a.frameTimes[0]) / 60).toFixed(1)} min` : null;
+  };
   const current = () => SETUP_SECTIONS.find((s) => s.id === section())!;
   return (
     <Dialog
@@ -98,6 +111,13 @@ export const ExperimentSetup: Component<{ onClose: () => void }> = (p) => {
           </div>
         </Match>
         <Match when={true}>
+          <Show when={section() === 'session'}>
+            <div class="cabana-facts-grid cabana-setup__facts">
+              <FactTile label="Miniscope" value={rate()} note="from the frame times" />
+              <FactTile label="Camera" value={camera()} note="from the position time stamps" />
+              <FactTile label="Length" value={length()} />
+            </div>
+          </Show>
           <SettingsFields prefixes={current().prefixes} testid={`setup-fields-${section()}`} />
           <Show when={section() !== 'session'}>
             <button

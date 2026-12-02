@@ -1,10 +1,5 @@
 /* App-specific styles and design token overrides */
 
-.cabana-main {
-  padding: var(--space-4);
-  max-width: 1200px;
-  margin: 0 auto;
-}
 .link-button {
   background: none;
   border: 0;
@@ -13,19 +8,6 @@
   cursor: pointer;
   text-decoration: underline;
   font: inherit;
-}
-.session-view__head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-.session-view__head h2 {
-  margin: 0;
-  font-size: var(--font-size-title);
-}
-.session-view__body {
-  margin-top: var(--space-3);
 }
 
 /* Timeline */
@@ -605,8 +587,11 @@
 /* Data setup */
 .cabana-setup__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
   gap: var(--space-3);
+}
+.cabana-setup__facts {
+  margin-bottom: var(--space-3);
 }
 .cabana-inputs {
   list-style: none;
@@ -620,6 +605,7 @@
   gap: var(--space-2);
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--line);
+  font-size: var(--font-size-sm);
 }
 .cabana-input:last-child {
   border-bottom: 0;
@@ -729,7 +715,9 @@
 .cabana-footprints {
   width: 100%;
   height: auto;
-  image-rendering: pixelated;
+  max-width: 320px;
+  display: block;
+  margin: 0 auto;
   cursor: crosshair;
   background: #000;
 }

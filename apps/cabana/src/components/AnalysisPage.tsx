@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js';
-import { Match, Switch, createSignal } from 'solid-js';
+import { Match, Switch, createSignal, onMount } from 'solid-js';
 import { TabStrip } from '@calab/ui';
 import { notifyIfWaiting } from '../lib/tutorial-actions.ts';
 import { ACTION_OPEN_PLACE_TAB } from '../tutorials/place-cells.ts';
@@ -24,27 +24,32 @@ export function openAnalysis(id: TabId): void {
 }
 
 /** The Analysis step: one page per analysis (setup, run, results), chosen by tab. */
-export const AnalysisPage: Component = () => (
-  <div class="cabana-analysis" data-testid="analysis-page">
-    <h2 class="cabana-page__title">Analysis</h2>
-    <TabStrip
-      tabs={TABS.map((t) => ({ ...t }))}
-      active={tab()}
-      onSelect={(id) => openAnalysis(id as TabId)}
-      aria-label="Analyses"
-    />
-    <div class="cabana-analysis__body">
-      <Switch>
-        <Match when={tab() === 'place'}>
-          <PlaceView />
-        </Match>
-        <Match when={tab() === 'auroc'}>
-          <AurocView />
-        </Match>
-        <Match when={tab() === 'peth'}>
-          <PethView />
-        </Match>
-      </Switch>
+export const AnalysisPage: Component = () => {
+  onMount(() => {
+    if (tab() === 'place') notifyIfWaiting(ACTION_OPEN_PLACE_TAB);
+  });
+  return (
+    <div class="cabana-analysis" data-testid="analysis-page">
+      <h2 class="cabana-page__title">Analysis</h2>
+      <TabStrip
+        tabs={TABS.map((t) => ({ ...t }))}
+        active={tab()}
+        onSelect={(id) => openAnalysis(id as TabId)}
+        aria-label="Analyses"
+      />
+      <div class="cabana-analysis__body">
+        <Switch>
+          <Match when={tab() === 'place'}>
+            <PlaceView />
+          </Match>
+          <Match when={tab() === 'auroc'}>
+            <AurocView />
+          </Match>
+          <Match when={tab() === 'peth'}>
+            <PethView />
+          </Match>
+        </Switch>
+      </div>
     </div>
-  </div>
-);
+  );
+};

@@ -45,6 +45,24 @@ const withRoot = async (fn: (root: string) => Promise<void>) => {
 
 const openSession = (page: Page, row: number) => page.getByTestId('open-session').nth(row).click();
 
+/** Step 3 (Analysis), then one analysis's tab. */
+async function openTab(page: Page, id: 'place' | 'auroc' | 'peth'): Promise<void> {
+  await page.getByTestId('step-analysis').click();
+  await page.getByTestId(`tab-${id}`).click();
+}
+
+/** Step 2 (Data visualization), then the position checks from their pill. */
+async function openPositionQc(page: Page): Promise<void> {
+  await page.getByTestId('step-viz').click();
+  await page.getByTestId('pill-qc-position').click();
+}
+
+/** The project's settings, from Manage project. */
+async function openProjectSettings(page: Page): Promise<void> {
+  await page.getByTestId('manage-project').click();
+  await page.getByTestId('manage-settings').click();
+}
+
 test('CaBaNA: the example project opens and its inputs resolve', async ({ page }) => {
   await withRoot(async (root) => {
     await openExample(page, root);
@@ -63,7 +81,7 @@ test('CaBaNA: the position checks flag the planted problems with the expected co
   await withRoot(async (root) => {
     await openExample(page, root);
     await openSession(page, 0);
-    await page.getByTestId('tab-qc').click();
+    await openPositionQc(page);
     const lost = PLANTED.scattered.length + (PLANTED.dropout[1] - PLANTED.dropout[0] + 1);
     const value = (id: string) => page.getByTestId(`qc-${id}`);
     await expect(value('lost')).toHaveAttribute('data-value', String(lost));
@@ -87,6 +105,7 @@ test('CaBaNA: the timeline holds its ranges until the user fits them', async ({ 
   await withRoot(async (root) => {
     await openExample(page, root);
     await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
     const range = page.getByTestId('timeline-range');
     await expect(page.getByTestId('timeline-canvas')).toBeVisible();
     await expect(range).toContainText('set at load');
@@ -105,7 +124,7 @@ test('CaBaNA: a behaviour import asks the units and clock, then writes a zip fro
   await withRoot(async (root) => {
     await openExample(page, root);
     await openSession(page, 1);
-    await page.getByTestId('tab-behavior').click();
+    await page.getByTestId('behavior-import-open').click();
     const run = page.getByTestId('import-run');
     await expect(page.getByTestId('import-files')).toContainText('position.csv');
     await expect(run).toBeDisabled();
@@ -120,7 +139,8 @@ test('CaBaNA: a behaviour import asks the units and clock, then writes a zip fro
     await page.getByTestId('import-save').click();
     expect((await download).suggestedFilename()).toMatch(/behavior.*\.zip$/);
     // The import is used in the page at once: the position checks read it.
-    await page.getByTestId('tab-qc').click();
+    await page.getByTestId('import-dialog-close').click();
+    await openPositionQc(page);
     await expect(page.getByTestId('qc-lost')).toHaveAttribute('data-value', '0');
   });
 });
@@ -141,7 +161,7 @@ test('CaBaNA: NumPy arrays map to roles and import with their shapes validated',
     // A session folder with only the npz (session B's CSV files stay out of the way).
     await openExample(page, root, new Map([[`${SESSION_B}/behav.npz`, npz]]));
     await openSession(page, 1);
-    await page.getByTestId('tab-behavior').click();
+    await page.getByTestId('behavior-import-open').click();
     await page.getByTestId('import-mode').getByText('NumPy arrays').click();
     await expect(page.getByTestId('numpy-array')).toHaveCount(3);
     await expect(page.getByTestId('numpy-arrays')).toContainText('300');
@@ -166,6 +186,7 @@ test('CaBaNA: NumPy arrays map to roles and import with their shapes validated',
 test('CaBaNA: settings download as a config file and load back', async ({ page }) => {
   await withRoot(async (root) => {
     await openExample(page, root);
+    await openProjectSettings(page);
     const field = page.locator('[data-pointer="/preprocess/tracking/smoothing_window_s"] input');
     await field.fill('0.4');
     await field.blur();
@@ -180,6 +201,7 @@ test('CaBaNA: settings download as a config file and load back', async ({ page }
     await page.reload();
     await page.getByTestId('project-folder-input').setInputFiles(join(root, 'mouse1'));
     await expect(page.getByTestId('project-name')).toHaveText('mouse1');
+    await openProjectSettings(page);
     await page.getByTestId('config-load').setInputFiles(file);
     await expect(
       page.locator('[data-pointer="/preprocess/tracking/smoothing_window_s"]'),
@@ -196,7 +218,7 @@ test('CaBaNA: the example session runs the place-cell analysis, shows and export
   await withRoot(async (root) => {
     await openExample(page, root);
     await openSession(page, 0);
-    await page.getByTestId('tab-place').click();
+    await openTab(page, 'place');
     await expect(page.getByTestId('place-run-start')).toBeEnabled();
     await page.getByTestId('place-run-start').click();
     await expect(page.getByTestId('place-results')).toBeVisible({ timeout: 120_000 });
@@ -254,7 +276,7 @@ test('CaBaNA: the tutorial advances with the user through session, tab and run',
     await expect(page.locator('.driver-popover-title')).toHaveText('Check the position first');
     await next.click();
     await expect(page.locator('.driver-popover-title')).toHaveText('Place cells');
-    await page.getByTestId('tab-place').click();
+    await page.getByTestId('step-analysis').click();
     await expect(page.locator('.driver-popover-title')).toHaveText('The settings');
     await next.click();
     await expect(page.locator('.driver-popover-title')).toHaveText('Run');
@@ -285,7 +307,7 @@ test('CaBaNA: Cancel stops a running place-cell analysis at once', async ({ page
   await withRoot(async (root) => {
     await openExample(page, root);
     await openSession(page, 0);
-    await page.getByTestId('tab-place').click();
+    await openTab(page, 'place');
     const shuffles = page.locator('[data-pointer="/null/n_shuffles"] input');
     await shuffles.fill('2000000');
     await shuffles.blur();
@@ -305,19 +327,19 @@ test('CaBaNA: saved runs of the project reopen with their record and results', a
     await openExample(page, root, savedRunFiles());
     await openSession(page, 0);
     // Place cells.
-    await page.getByTestId('tab-place').click();
+    await openTab(page, 'place');
     await page.getByTestId('place-open-saved-run').first().click();
     await expect(page.getByTestId('place-results')).toBeVisible();
     await expect(page.getByTestId('place-details')).toContainText('2026-12-03_12-00-00_cabana');
     await expect(page.getByTestId('place-scatter').locator('circle')).toHaveCount(24);
     // auROC.
-    await page.getByTestId('tab-auroc').click();
+    await openTab(page, 'auroc');
     await page.getByTestId('auroc-open-saved-run').first().click();
     await expect(page.getByTestId('auroc-results')).toBeVisible();
     await expect(page.getByTestId('auroc-comparison')).toHaveCount(2);
     await expect(page.getByTestId('auroc-details')).toContainText('2026-12-03_12-10-00_cabana');
     // PETH.
-    await page.getByTestId('tab-peth').click();
+    await openTab(page, 'peth');
     await page.getByTestId('peth-open-saved-run').first().click();
     await expect(page.getByTestId('peth-results')).toBeVisible();
     await expect(page.getByTestId('peth-details')).toContainText('2026-12-03_12-20-00_cabana');
@@ -330,7 +352,7 @@ test('CaBaNA: the auROC workspace runs on the example states, warns and exports'
   await withRoot(async (root) => {
     await openExample(page, root);
     await openSession(page, 0);
-    await page.getByTestId('tab-auroc').click();
+    await openTab(page, 'auroc');
     // The example session is two minutes: the short-session warning is visible before any run.
     await expect(page.getByTestId('auroc-live-warnings')).toContainText('shorter than 600 s');
     await expect(page.getByTestId('auroc-state')).toHaveCount(2);
@@ -359,7 +381,7 @@ test('CaBaNA: the PETH workspace runs on epoch onsets and shows curves, counts a
   await withRoot(async (root) => {
     await openExample(page, root);
     await openSession(page, 0);
-    await page.getByTestId('tab-peth').click();
+    await openTab(page, 'peth');
     await expect(page.getByTestId('peth-live-warnings')).toContainText('shorter than 600 s');
     await page.getByRole('radio', { name: 'Epoch onsets' }).click();
     await page.getByTestId('peth-value').selectOption('center');
@@ -390,7 +412,7 @@ test('CaBaNA: a 15-minute example finds the planted tone, zone and place cells w
     await openExample(page, root, new Map(), { frames: 15 * 60 * FPS, rich: true });
     await openSession(page, 0);
     // PETH on the tones: the planted responders (6 excited, 2 suppressed) are called.
-    await page.getByTestId('tab-peth').click();
+    await openTab(page, 'peth');
     await expect(page.getByTestId('peth-live-warnings')).toHaveCount(0);
     await page.getByTestId('peth-run-start').click();
     await expect(page.getByTestId('peth-results')).toBeVisible({ timeout: 120_000 });
@@ -400,7 +422,7 @@ test('CaBaNA: a 15-minute example finds the planted tone, zone and place cells w
       .innerText();
     expect(Number(responsive.split(' ')[0])).toBeGreaterThanOrEqual(5);
     // auROC on the zones: the planted center cells are selective.
-    await page.getByTestId('tab-auroc').click();
+    await openTab(page, 'auroc');
     await expect(page.getByTestId('auroc-live-warnings')).toHaveCount(0);
     await page.getByTestId('auroc-run-start').click();
     await expect(page.getByTestId('auroc-results')).toBeVisible({ timeout: 120_000 });
@@ -410,7 +432,7 @@ test('CaBaNA: a 15-minute example finds the planted tone, zone and place cells w
       await page
         .getByTestId('auroc-view')
         .screenshot({ path: join(process.env.CABANA_SHOTS, 'auroc-workspace-15min.png') });
-      await page.getByTestId('tab-peth').click();
+      await openTab(page, 'peth');
       await page
         .getByTestId('peth-heatmap')
         .locator('canvas')
@@ -419,5 +441,91 @@ test('CaBaNA: a 15-minute example finds the planted tone, zone and place cells w
         .getByTestId('peth-view')
         .screenshot({ path: join(process.env.CABANA_SHOTS, 'peth-workspace-15min.png') });
     }
+  });
+});
+
+test('CaBaNA: the steps are closed without a session and show the example session’s status', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    for (const id of ['setup', 'viz', 'analysis', 'results'])
+      await expect(page.getByTestId(`step-${id}`)).toBeDisabled();
+    await expect(page.getByTestId('step-setup')).toContainText('Open a session first');
+    await openSession(page, 0);
+    await expect(page.getByTestId('data-setup')).toBeVisible();
+    await expect(page.getByTestId('step-setup')).toContainText('Complete');
+    await expect(page.getByTestId('step-viz')).toContainText('0 of 4 reviewed · 3 flagged');
+    await expect(page.getByTestId('step-analysis')).toContainText('3 of 3 ready');
+    await expect(page.getByTestId('step-results')).toContainText('No results yet');
+    await page.getByTestId('session-next').click();
+    await expect(page.getByTestId('step-setup')).toContainText('Behaviour missing');
+  });
+});
+
+test('CaBaNA: Next walks the four steps', async ({ page }) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    const next = page.getByTestId('next-step');
+    await expect(next).toHaveText('Next: Data visualization');
+    await next.click();
+    await expect(page.getByTestId('data-viz')).toBeVisible();
+    await next.click();
+    await expect(page.getByTestId('analysis-page')).toBeVisible();
+    await next.click();
+    await expect(page.getByTestId('results-page')).toBeVisible();
+    await expect(next).toHaveCount(0);
+  });
+});
+
+test('CaBaNA: a flagged pill opens the position checks and closing keeps the window', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
+    await page.getByTestId('timeline-start').fill('30');
+    const start = await page.getByTestId('timeline-start').inputValue();
+    const pill = page.getByTestId('pill-qc-position');
+    await expect(pill).toContainText('3 flagged');
+    await pill.click();
+    await expect(page.getByTestId('qc-position')).toBeVisible();
+    await expect(page.getByTestId('qc-gaps')).toHaveAttribute('data-status', 'flagged');
+    await page.getByTestId('qc-position-reviewed').click();
+    await expect(page.getByTestId('qc-position')).toHaveCount(0);
+    await expect(page.getByTestId('timeline-start')).toHaveValue(start);
+    await expect(page.getByTestId('step-viz')).toContainText('1 of 4 reviewed');
+  });
+});
+
+test('CaBaNA: a preprocessing draft changes nothing until Apply, then shows in Changes', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
+    await expect(page.getByTestId('changes-open')).toHaveText('Changes · 0');
+    await page.getByTestId('pill-prep-position').click();
+    const win = '[data-pointer="/preprocess/tracking/smoothing_window_s"]';
+    const field = page.getByTestId('prep-position').locator(`${win} input`);
+    await field.fill('1');
+    await field.blur();
+    await expect(page.getByTestId('prep-draft-count')).toContainText('1 changed');
+    await expect(page.getByTestId('changes-open')).toHaveText('Changes · 0');
+    await page.getByTestId('prep-discard').click();
+    await expect(page.getByTestId('changes-open')).toHaveText('Changes · 0');
+    await page.getByTestId('pill-prep-position').click();
+    await field.fill('1');
+    await field.blur();
+    await page.getByTestId('prep-apply').click();
+    await expect(page.getByTestId('changes-open')).toHaveText('Changes · 1');
+    await expect(page.getByTestId('pill-prep-position')).toContainText('1 changed');
+    await page.getByTestId('changes-open').click();
+    await expect(page.getByTestId('change-item')).toContainText('0.25 s → 1 s');
+    await page.getByTestId('change-revert').click();
+    await expect(page.getByTestId('changes-empty')).toBeVisible();
   });
 });

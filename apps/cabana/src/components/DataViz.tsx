@@ -85,7 +85,7 @@ export const DataViz: Component = () => {
           testid="neural-box"
           help="Heat map: every cell on one fixed range. Traces: the picked cells (click the heat map or a footprint). Below: position, speed, behavioural states and events on the same time axis."
           pills={
-            <Show when={prepared()?.pre}>
+            <Show when={prepared()?.series}>
               <Badge
                 tone={flagged() > 0 ? 'warning' : 'ok'}
                 onClick={() => setPopup('qc')}

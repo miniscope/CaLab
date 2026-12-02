@@ -89,13 +89,18 @@ export const PositionPrepPopup: Component<{ onClose: () => void }> = (p) => {
     const t0 = a.frameTimes[i0];
     const t1 = a.frameTimes[Math.max(i0, i1 - 1)];
     const lanes = [
-      { key: 'xCm' as const, y0: 8, y1: H / 2 - 12, label: 'x, cm' },
-      { key: 'speedCmS' as const, y0: H / 2 + 8, y1: H - 16, label: 'speed, cm/s' },
+      { key: 'xCm' as const, y0: 18, y1: H / 2 - 8, label: 'x, cm' },
+      { key: 'speedCmS' as const, y0: H / 2 + 14, y1: H - 18, label: 'speed, cm/s' },
     ];
     const grey = resolveCssColor(canvas, 'var(--mark-neutral)');
     const purple = resolveCssColor(canvas, 'var(--review-prep)');
     const ink = resolveCssColor(canvas, 'var(--ink-3)');
     ctx.font = '11px system-ui, sans-serif';
+    // Frames with no tracked position in the settings in force, shaded across both lanes.
+    ctx.fillStyle = resolveCssColor(canvas, 'var(--chart-dim)');
+    const fx = (i: number) => ((a.frameTimes[i] - t0) / Math.max(1e-9, t1 - t0)) * (cw - 8) + 4;
+    for (let i = i0; i < i1; i++)
+      if (!now.tracked[i]) ctx.fillRect(fx(i), 0, Math.max(1, fx(i + 1) - fx(i)), H - 14);
     for (const lane of lanes) {
       const series = [now[lane.key], preview()?.[lane.key]].filter(Boolean) as Float64Array[];
       let lo = Infinity;
@@ -113,7 +118,7 @@ export const PositionPrepPopup: Component<{ onClose: () => void }> = (p) => {
       const x = (i: number) => ((a.frameTimes[i] - t0) / Math.max(1e-9, t1 - t0)) * (cw - 8) + 4;
       const y = (v: number) => lane.y1 - ((v - lo) / (hi - lo)) * (lane.y1 - lane.y0);
       ctx.fillStyle = ink;
-      ctx.fillText(lane.label, 6, lane.y0 + 10);
+      ctx.fillText(lane.label, 6, lane.y0 - 5);
       series.forEach((s, k) => {
         ctx.strokeStyle = k === 0 ? grey : purple;
         ctx.lineWidth = k === 0 ? 2 : 1.5;
@@ -134,7 +139,13 @@ export const PositionPrepPopup: Component<{ onClose: () => void }> = (p) => {
     ctx.fillStyle = ink;
     ctx.fillText(`${(t0 - a.frameTimes[0]).toFixed(1)} s`, 4, H - 2);
   };
-  createEffect(draw);
+  const [size, setSize] = createSignal(0);
+  const ro = new ResizeObserver(() => setSize(canvas?.clientWidth ?? 0));
+  onCleanup(() => ro.disconnect());
+  createEffect(() => {
+    size();
+    draw();
+  });
 
   const apply = () => {
     setParams(Object.fromEntries(draft()));
@@ -195,11 +206,14 @@ export const PositionPrepPopup: Component<{ onClose: () => void }> = (p) => {
       >
         <p class="cabana-legend-line">
           <span class="cabana-swatch cabana-swatch--grey" /> settings in force{' '}
-          <span class="cabana-swatch cabana-swatch--prep" /> after these settings · the {PREVIEW_S}{' '}
-          s with the most untracked frames
+          <span class="cabana-swatch cabana-swatch--prep" /> after these settings · shaded: no
+          tracked position · the {PREVIEW_S} s with the most untracked frames
         </p>
         <canvas
-          ref={canvas}
+          ref={(el) => {
+            canvas = el;
+            ro.observe(el);
+          }}
           class="cabana-prep-canvas"
           style={{ height: `${H}px` }}
           data-testid="prep-preview"

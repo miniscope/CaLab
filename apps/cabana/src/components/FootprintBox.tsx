@@ -45,46 +45,63 @@ export const FootprintBox: Component = () => {
     return Array.from(a.cellIds, (id) => byId.get(id) ?? -1);
   });
 
+  /** Display size of the map, px: the box's width, the image's aspect. */
+  const SIZE = 320;
   const draw = () => {
     theme();
     const m = map();
     if (!canvas || !m) return;
-    canvas.width = m.width;
-    canvas.height = m.height;
+    const dpr = window.devicePixelRatio || 1;
+    const k = SIZE / Math.max(m.width, m.height);
+    const cw = Math.round(m.width * k);
+    const ch = Math.round(m.height * k);
+    canvas.width = cw * dpr;
+    canvas.height = ch * dpr;
+    canvas.style.aspectRatio = `${m.width} / ${m.height}`;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const img = ctx.createImageData(m.width, m.height);
+    const src = document.createElement('canvas');
+    src.width = m.width;
+    src.height = m.height;
+    const sctx = src.getContext('2d');
+    if (!sctx) return;
+    const img = sctx.createImageData(m.width, m.height);
     const sum = new Float32Array(m.width * m.height);
     for (let i = 0; i < m.ids.length; i++)
-      for (let k = m.starts[i]; k < m.starts[i + 1]; k++) sum[m.pixels[k]] += m.values[k];
+      for (let q = m.starts[i]; q < m.starts[i + 1]; q++) sum[m.pixels[q]] += m.values[q];
     const top = m.maxWeight > 0 ? m.maxWeight : 1;
     for (let q = 0; q < sum.length; q++) {
-      const v = Math.min(1, sum[q] / top);
-      const g = Math.round(255 * v);
+      const g = Math.round(255 * Math.min(1, sum[q] / top));
       img.data[4 * q] = g;
       img.data[4 * q + 1] = g;
       img.data[4 * q + 2] = g;
       img.data[4 * q + 3] = 255;
     }
-    ctx.putImageData(img, 0, 0);
-    const r = Math.max(2, m.width / 80);
+    sctx.putImageData(img, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(src, 0, 0, cw, ch);
+    // Centres are pixel indices: the pixel's middle is at index + 0.5.
+    const at = (c: { x: number; y: number }) => ({ x: (c.x + 0.5) * k, y: (c.y + 0.5) * k });
     const colors = Object.fromEntries(
-      Object.entries(QC_COLOR).map(([k, t]) => [k, resolveCssColor(canvas, `var(${t})`)]),
+      Object.entries(QC_COLOR).map(([key, t]) => [key, resolveCssColor(canvas, `var(${t})`)]),
     );
-    ctx.lineWidth = Math.max(1, m.width / 300);
+    ctx.lineWidth = 1.5;
     m.centres.forEach((c, i) => {
+      const p = at(c);
       ctx.strokeStyle = colors[m.qc[i]];
       ctx.beginPath();
-      ctx.arc(c.x, c.y, r, 0, 2 * Math.PI);
+      ctx.arc(p.x, p.y, 5, 0, 2 * Math.PI);
       ctx.stroke();
     });
     ctx.strokeStyle = resolveCssColor(canvas, 'var(--accent)');
-    ctx.lineWidth = Math.max(2, m.width / 150);
+    ctx.lineWidth = 2.5;
     for (const row of picked()) {
       const i = rowToCell()[row];
       if (i === undefined || i < 0) continue;
+      const p = at(m.centres[i]);
       ctx.beginPath();
-      ctx.arc(m.centres[i].x, m.centres[i].y, r * 1.8, 0, 2 * Math.PI);
+      ctx.arc(p.x, p.y, 9, 0, 2 * Math.PI);
       ctx.stroke();
     }
   };

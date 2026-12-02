@@ -1,5 +1,6 @@
 import type { Component } from 'solid-js';
-import { getAt } from '@calab/core';
+import { Show } from 'solid-js';
+import { getAt, schemaFields } from '@calab/core';
 import { ParamForm, SettingsSection } from '@calab/ui';
 import { CABANA_PARAMS_SCHEMA } from '../params/schema.ts';
 import { params, resetParam, setParam, sourceAt } from '../lib/settings-store.ts';
@@ -15,6 +16,8 @@ export const GROUP_TITLES: Record<string, string> = {
   peth: 'Peri-event responses',
 };
 
+const FIELDS = schemaFields(CABANA_PARAMS_SCHEMA).filter((f) => f.kind !== 'other');
+
 /** True when `pointer` is one of `prefixes` or below one. */
 export const under = (pointer: string, prefixes: readonly string[]): boolean =>
   prefixes.some((p) => pointer === p || pointer.startsWith(`${p}/`));
@@ -22,7 +25,8 @@ export const under = (pointer: string, prefixes: readonly string[]): boolean =>
 /**
  * The schema's fields below `prefixes` (JSON pointers), main level first, then Advanced. Values,
  * sources and edits come from the settings store unless the caller passes its own (a draft that
- * is applied later). Units and ranges come from the schema.
+ * is applied later). Units and ranges come from the schema. Advanced opens by itself when the
+ * scope has no main-level field.
  */
 export const SettingsFields: Component<{
   prefixes: readonly string[];
@@ -42,12 +46,18 @@ export const SettingsFields: Component<{
       under(f.pointer, p.prefixes) && f.kind !== 'other',
     groupTitles: GROUP_TITLES,
   };
+  const has = (level: string) =>
+    FIELDS.some((f) => f.level === level && under(f.pointer, p.prefixes));
   return (
     <div class="cabana-fields" data-testid={p.testid}>
-      <ParamForm {...common} level="main" testid={`${p.testid}-main`} />
-      <SettingsSection title="Advanced" collapsible wide>
-        <ParamForm {...common} level="advanced" testid={`${p.testid}-advanced`} />
-      </SettingsSection>
+      <Show when={has('main')}>
+        <ParamForm {...common} level="main" testid={`${p.testid}-main`} />
+      </Show>
+      <Show when={has('advanced')}>
+        <SettingsSection title="Advanced" collapsible open={!has('main')} wide>
+          <ParamForm {...common} level="advanced" testid={`${p.testid}-advanced`} />
+        </SettingsSection>
+      </Show>
     </div>
   );
 };
