@@ -174,3 +174,10 @@
 .menu__reason {
   font-size: var(--font-size-xs);
 }
+
+.menu__description {
+  max-width: 360px;
+  color: var(--ink-2);
+  font-size: var(--font-size-xs);
+  white-space: normal;
+}

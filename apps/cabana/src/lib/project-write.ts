@@ -7,10 +7,15 @@
  * Without a writable folder (a folder picked through a file input, or a browser without the File
  * System Access API) an import is delivered as one zip to unpack into the animal folder, and the
  * project's defaults are not written: settings then save only as a downloaded config file.
+ *
+ * A built-in example's folder is in memory and writable: everything above writes there, and
+ * {@link saveExampleCopy} copies the whole folder to disk.
  */
-import { downloadBlob } from '@calab/io';
+import { downloadBlob, zipFiles } from '@calab/io';
 import {
+  MemoryDir,
   PROJECT_DIR,
+  sinkInDirectory,
   openProject,
   writeProject,
   type OpenedProject,
@@ -36,7 +41,13 @@ import {
   runIdFor,
   withRun,
 } from '@calab/project';
-import { opened, updateOpened } from './project-store.ts';
+import {
+  adoptSavedCopy,
+  opened,
+  pickDirectory,
+  supportsFolderHandle,
+  updateOpened,
+} from './project-store.ts';
 import {
   CABANA_AUROC,
   CABANA_AUROC_FILE,
@@ -226,3 +237,45 @@ export const savePethRun = (view: PethRunView) =>
   );
 
 export { CABANA_SPEC, CABANA_RESULTS_FILE };
+
+/** Where {@link saveExampleCopy} put the copy. */
+export interface ExampleCopy {
+  /** The folder's name (a suffix is added when the picked folder already holds one so named). */
+  name: string;
+  /** True: written into a picked folder, which the page now uses; false: downloaded as a zip. */
+  inFolder: boolean;
+}
+
+/**
+ * Save a copy of the open example (its generated files and every run and setting written since)
+ * as a new animal folder: inside a folder the user picks, which the page then reads and writes, or,
+ * without the File System Access API, as a zip to unpack. Null when the picker was cancelled. Call
+ * it inside a click.
+ */
+export async function saveExampleCopy(): Promise<ExampleCopy | null> {
+  const p = opened();
+  if (!(p?.folder.handle instanceof MemoryDir)) throw new Error('No example project is open.');
+  const files = p.folder.handle.allFiles();
+  const base = p.folder.rootName;
+  if (!supportsFolderHandle()) {
+    const zip = Object.fromEntries([...files].map(([path, b]) => [`${base}/${path}`, b]));
+    downloadBlob(`${base}.zip`, new Blob([zipFiles(zip)], { type: 'application/zip' }));
+    return { name: base, inFolder: false };
+  }
+  const parent = (await pickDirectory('readwrite')) as (ReadDirLike & WritableDirLike) | null;
+  if (!parent) return null;
+  const taken = new Set<string>();
+  for await (const k of parent.keys()) taken.add(k);
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base}_${n}`;
+  const dir = (await parent.getDirectoryHandle(name, {
+    create: true,
+  })) as unknown as ReadDirLike & WritableDirLike;
+  const sink = sinkInDirectory(dir, name);
+  for (const [path, bytes] of files)
+    await sink.writeFile(path, async (s) => {
+      await s.write(bytes);
+    });
+  adoptSavedCopy({ rootName: name, handle: dir, entries: [] });
+  return { name, inFolder: true };
+}

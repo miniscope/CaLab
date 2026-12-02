@@ -6,17 +6,24 @@ import { goTo } from '../lib/nav-store.ts';
 import { defaultsNote } from '../lib/settings-store.ts';
 import type { InputStatus } from '../lib/resolve-inputs.ts';
 import { Box } from './Box.tsx';
+import { ExampleMenu } from './ExampleMenu.tsx';
+import { ExampleNote } from './ExampleNote.tsx';
 
 const tone = (s: InputStatus | 'importable'): StatusTone =>
   s === 'ok' ? 'ok' : s === 'missing' || s === 'blocked' ? 'critical' : 'warning';
 
 /**
  * The Project page: one row per session of the animal folder, with the state of each resolved
- * input and of the session's CaBaNA runs. "Open" selects the session the four steps act on.
+ * input and of the session's CaBaNA runs. "Open" selects the session the four steps act on. An
+ * open example says that it is not saved and offers to save a copy.
  */
 export const ProjectPage: Component = () => (
   <div class="cabana-project" data-testid="project-page">
-    <h2 class="cabana-page__title">Project</h2>
+    <div class="cabana-project__head">
+      <h2 class="cabana-page__title">Project</h2>
+      <ExampleMenu alignEnd />
+    </div>
+    <ExampleNote />
     <Show when={defaultsNote()}>{(m) => <StatusNote tone="warning">{m()}</StatusNote>}</Show>
     <Box
       title={opened()?.folder.rootName ?? ''}

@@ -27,7 +27,7 @@ import {
   exampleProject,
   SESSION_A,
   SESSION_B,
-} from './example-project.ts';
+} from '../examples/example-project.ts';
 import { sha256Hex, ZipArchive } from '@calab/io';
 
 const NOW = new Date('2026-12-03T10:00:00.000Z');

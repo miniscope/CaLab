@@ -1,6 +1,6 @@
 /** The example animal as an opened folder (a file-input pick), for tests that read it. */
 import { openProject, type OpenedProject, type ProjectFolder } from '@calab/project';
-import { exampleAnimalFiles } from './example-project.ts';
+import { exampleAnimalFiles } from '../examples/example-project.ts';
 
 /** The example animal's files as the entries of a picked folder named `mouse1`. */
 export async function exampleFolder(): Promise<ProjectFolder> {

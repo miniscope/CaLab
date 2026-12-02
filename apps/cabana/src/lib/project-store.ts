@@ -1,11 +1,16 @@
 /**
  * The open animal project, the session on screen and what was read for it: the resolved inputs of
  * every session, the session's activity and behaviour, and the behaviour prepared on its neural
- * frames. Nothing here writes to the project (`behavior-import.ts` does).
+ * frames. Nothing here writes to the project (`behavior-import.ts` and `project-write.ts` do).
+ *
+ * A project is opened from a folder handle, from the files of a file-input pick (read-only), or as
+ * a built-in example generated into a folder in memory: writes then go to memory and are lost with
+ * the page unless the copy is saved (`project-write.saveExampleCopy`).
  */
 import { batch, createEffect, createMemo, createRoot, createSignal, on } from 'solid-js';
 import { errMsg } from '@calab/core';
 import {
+  MemoryDir,
   openProject,
   type Behavior,
   type OpenedProject,
@@ -21,6 +26,8 @@ import { params, useProjectDefaults } from './settings-store.ts';
 import { resolveSessions, type LooseActivity, type ResolvedSession } from './resolve-inputs.ts';
 import { describeLoose, readActivity, readBehavior, type SessionActivity } from './session-data.ts';
 import { prepareBehavior, type PreparedBehavior } from './prepare-behavior.ts';
+import { exampleScenario, type ExampleId, type ExampleScenario } from './examples/scenarios.ts';
+import { generateExample } from './examples/generate.ts';
 
 const [opened, setOpened] = createSignal<OpenedProject | null>(null);
 const [openError, setOpenError] = createSignal<string | null>(null);
@@ -32,8 +39,10 @@ const [loose, setLoose] = createSignal<
 >(new Map());
 /** Behaviour imported in this page and not yet saved into the project (session id → artifact). */
 const [unsaved, setUnsaved] = createSignal<ReadonlyMap<string, Behavior>>(new Map());
+/** The built-in example that is open (its folder is in memory), or null for a real folder. */
+const [example, setExample] = createSignal<ExampleScenario | null>(null);
 
-export { opened, openError, busy, selected, unsaved };
+export { opened, openError, busy, selected, unsaved, example };
 
 /** The resolved inputs of every session of the open project. */
 export const sessions = createMemo<ResolvedSession[]>(() => {
@@ -73,20 +82,38 @@ export const sessionActivity = createMemo<SessionActivity | null>(() => {
   return l.state === 'ready' ? l.activity : null;
 });
 
-type PickerWindow = { showDirectoryPicker?: (o: { mode: 'read' }) => Promise<ReadDirLike> };
+type PickerWindow = {
+  showDirectoryPicker?: (o: { mode: 'read' | 'readwrite' }) => Promise<ReadDirLike>;
+};
 
 /** Whether this browser opens folders through the File System Access API. */
 export function supportsFolderHandle(): boolean {
   return typeof (window as PickerWindow).showDirectoryPicker === 'function';
 }
 
-async function openFolder(folder: ProjectFolder): Promise<void> {
+/** Ask for a folder through the directory picker; null when cancelled or unsupported. */
+export async function pickDirectory(mode: 'read' | 'readwrite'): Promise<ReadDirLike | null> {
+  const show = (window as PickerWindow).showDirectoryPicker;
+  if (!show) return null;
+  try {
+    return await show.call(window, { mode });
+  } catch (e) {
+    if ((e as { name?: string }).name === 'AbortError') return null;
+    throw e;
+  }
+}
+
+async function openFolder(
+  folder: ProjectFolder,
+  scenario: ExampleScenario | null = null,
+): Promise<void> {
   setOpenError(null);
   setBusy('Reading the project...');
   try {
     const p = await openProject(folder, new Date());
     batch(() => {
       setOpened(p);
+      setExample(scenario);
       setSelected(null);
       goTo('project');
       setStreamChoice(new Map());
@@ -96,6 +123,7 @@ async function openFolder(folder: ProjectFolder): Promise<void> {
     });
   } catch (e) {
     setOpened(null);
+    setExample(null);
     setOpenError(errMsg(e));
   } finally {
     setBusy(null);
@@ -104,17 +132,46 @@ async function openFolder(folder: ProjectFolder): Promise<void> {
 
 /** Open an animal folder through the directory picker. Resolves when cancelled. */
 export async function pickProjectFolder(): Promise<void> {
-  const show = (window as PickerWindow).showDirectoryPicker;
-  if (!show) return;
-  let handle: ReadDirLike;
+  let handle: ReadDirLike | null;
   try {
-    handle = await show.call(window, { mode: 'read' });
+    handle = await pickDirectory('read');
   } catch (e) {
-    if ((e as { name?: string }).name === 'AbortError') return;
     setOpenError(`Could not open the folder: ${errMsg(e)}`);
     return;
   }
-  await openFolder({ rootName: handle.name, handle, entries: [] });
+  if (handle) await openFolder({ rootName: handle.name, handle, entries: [] });
+}
+
+/** Generate the built-in example `id` and open it from a folder in memory. */
+export async function openExample(id: ExampleId): Promise<void> {
+  const s = exampleScenario(id);
+  setOpenError(null);
+  setBusy(`Generating the example "${s.title}"...`);
+  let files: Map<string, Uint8Array<ArrayBuffer>>;
+  try {
+    files = await generateExample(s.options);
+  } catch (e) {
+    setBusy(null);
+    setOpenError(`Could not generate the example: ${errMsg(e)}`);
+    return;
+  }
+  await openFolder(
+    { rootName: s.folder, handle: MemoryDir.fromFiles(s.folder, files), entries: [] },
+    s,
+  );
+}
+
+/**
+ * The open example now lives in the folder `folder` (a copy of it was saved there): read and write
+ * it there from now on. The project's contents are the same, so nothing is re-read.
+ */
+export function adoptSavedCopy(folder: ProjectFolder): void {
+  const p = opened();
+  if (!p) return;
+  batch(() => {
+    setOpened({ ...p, folder });
+    setExample(null);
+  });
 }
 
 /** Open an animal folder from the files of a `webkitdirectory` input (read-only). */
@@ -131,6 +188,7 @@ export async function openProjectFiles(files: readonly File[]): Promise<void> {
 export function closeProject(): void {
   batch(() => {
     setOpened(null);
+    setExample(null);
     setSelected(null);
     setOpenError(null);
     useProjectDefaults(null);

@@ -13,7 +13,7 @@ import {
   REF_A,
   SESSION_A,
   SESSION_B,
-} from './example-project.ts';
+} from '../examples/example-project.ts';
 
 /** The example's run files with the folder each is in, below the project folder. */
 async function runFilesOf(): Promise<{ run: RunFile; folder: string }[]> {

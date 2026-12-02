@@ -21,7 +21,7 @@ import { pethNpz } from '../peth-results.ts';
 import { eventsInput, statesInput } from '../behavior-sources.ts';
 import { aurocWarnings, pethWarnings } from '../run-warnings.ts';
 import { resolveSessions } from '../resolve-inputs.ts';
-import { exampleAnimalFiles, SESSION_A } from './example-project.ts';
+import { exampleAnimalFiles, SESSION_A } from '../examples/example-project.ts';
 import { exampleOpened } from './example-folder.ts';
 import { preparedSession, run, sessionInputs } from './place-session.ts';
 

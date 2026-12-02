@@ -16,7 +16,7 @@ import { clearReviewed, markReviewed, reviewKey, reviewed } from '../review-mark
 import { schemaDefaults } from '../../params/schema.ts';
 import type { PositionQcReport } from '../../workers/cabana-types.ts';
 import { exampleOpened } from './example-folder.ts';
-import { SESSION_A, SESSION_B } from './example-project.ts';
+import { SESSION_A, SESSION_B } from '../examples/example-project.ts';
 
 const facts = (over: Partial<ReadinessFacts>): ReadinessFacts => ({
   session: null,

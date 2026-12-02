@@ -9,6 +9,7 @@ import { ProgressBar, StatusNote, showToast } from '@calab/ui';
 import type { RunFile } from '@calab/project';
 import { errMsg } from '@calab/core';
 import type { RunState } from '../lib/run-slot.ts';
+import { example } from '../lib/project-store.ts';
 
 /** Run button, progress with Cancel while running, why a run cannot start, and how the last one ended. */
 export const RunPanel: Component<{
@@ -96,9 +97,11 @@ export const ExportBar: Component<{
       props.onSaved(run.run.id);
       setError(null);
       showToast(
-        inFolder
-          ? `Saved as run ${run.run.id} in the project.`
-          : `Run ${run.run.id} downloaded as a zip: unpack it into the animal folder.`,
+        !inFolder
+          ? `Run ${run.run.id} downloaded as a zip: unpack it into the animal folder.`
+          : example()
+            ? `Kept as run ${run.run.id} in the example, in memory: save a copy to keep it.`
+            : `Saved as run ${run.run.id} in the project.`,
       );
     } catch (e) {
       setError(errMsg(e));

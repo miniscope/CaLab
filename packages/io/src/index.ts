@@ -46,6 +46,7 @@ export {
   openCalaExport,
   qcPassRows,
 } from './cala-export.ts';
+export { buildCalaExport, type CalaExportContents } from './cala-export-build.ts';
 export type {
   CalaExport,
   CalaTraceKind,

@@ -10,7 +10,7 @@ import {
   SESSION_B,
   exampleAnimalFiles,
   type ExampleOptions,
-} from '../apps/cabana/src/lib/__tests__/example-project.ts';
+} from '../apps/cabana/src/lib/examples/example-project.ts';
 import { writeNpy } from '../packages/io/src/npy-writer.ts';
 import { zipFiles } from '../packages/io/src/zip.ts';
 

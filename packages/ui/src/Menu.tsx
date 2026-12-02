@@ -6,6 +6,8 @@ export interface MenuItem {
   onSelect: () => void;
   /** Why the entry cannot be chosen now; the entry is shown greyed with this as its hint. */
   disabled?: string | null;
+  /** A line under the label saying what the entry does. */
+  description?: string;
   testid?: string;
 }
 
@@ -91,6 +93,9 @@ export function Menu(p: MenuProps): JSX.Element {
                 }}
               >
                 <span>{item.label}</span>
+                <Show when={item.description}>
+                  <span class="menu__description">{item.description}</span>
+                </Show>
                 <Show when={item.disabled}>
                   <span class="menu__reason">{item.disabled}</span>
                 </Show>

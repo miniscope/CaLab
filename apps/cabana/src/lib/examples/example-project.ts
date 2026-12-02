@@ -1,16 +1,20 @@
 /**
- * A two-session open-field animal project as files below the animal folder, for CaBaNA's tests and
- * the e2e (which loads this in Node). Everything is simulated from a fixed seed.
+ * A two-session open-field animal project as files below the animal folder: the app's built-in
+ * examples (`scenarios.ts`), CaBaNA's tests, the e2e and `scripts/example-project.ts`. Everything
+ * is simulated from a fixed seed, so the same options give the same bytes.
  *
  * - Session A has a cala result, CaDecon activity made from it and an imported behaviour
- *   artifact. Its tracking has planted problems (`PLANTED`).
+ *   artifact. Its tracking has planted problems (`PLANTED` by default, see `ExampleOptions`).
  * - Session B has a cala result only and behaviour files in its folder that are not imported yet.
  *
  * Positions are 40 x 40 cm; session A's are in camera pixels (10 px per cm, a 40 px margin, image
  * rows downward), which the project's defaults turn into cm (`defaults.cabana`).
+ *
+ * Node loads this file (the script and the e2e), so it imports package modules by path rather than
+ * through the barrels, whose JSON-schema imports Node's loader refuses.
  */
 import { zlibSync } from './png-deflate.ts';
-import { buildCalaExport } from '../../../../../packages/io/src/__fixtures__/cala-export-fixture.ts';
+import { buildCalaExport } from '../../../../../packages/io/src/cala-export-build.ts';
 import { writeCadeconActivity } from '../../../../../packages/io/src/cadecon-activity.ts';
 import { memorySink } from '../../../../../packages/io/src/memory-sink.ts';
 import { sha256Hex } from '../../../../../packages/io/src/behavior/hash.ts';
@@ -98,20 +102,53 @@ export const MARGIN_PX = 40;
 /** The arena's side, cm. */
 export const ARENA_CM = 40;
 
-/**
- * What is planted in session A's tracking (camera frame numbers), and what the position checks
- * must find in it with the project's defaults.
- */
-export const PLANTED = {
+/** Problems planted in a session's tracking, as camera frame numbers. */
+export interface TrackingFaults {
   /** Single lost frames, inside stretches that preprocessing bridges. */
-  scattered: [150, 400, 640, 900, 1210, 1900, 2400, 3000],
-  /** One run of lost frames that stays missing: `[first, last]`, 4 s. */
-  dropout: [1500, 1619] as [number, number],
+  scattered: readonly number[];
+  /** One run of lost frames that stays missing: `[first, last]`. */
+  dropout: readonly [number, number];
   /** Frames where the tracker jumps to a corner for two frames and back. */
+  jumps: readonly number[];
+  /** Camera frames that were never written: one long interval, `[first, last]`. */
+  droppedFrames: readonly [number, number];
+}
+
+/**
+ * What is planted in session A's tracking by default, and what the position checks must find in
+ * it with the project's defaults. All of it lies in the first 2 min.
+ */
+export const PLANTED: TrackingFaults = {
+  scattered: [150, 400, 640, 900, 1210, 1900, 2400, 3000],
+  /** 4 s. */
+  dropout: [1500, 1619],
   jumps: [300, 800, 1100, 2000, 2800],
-  /** Camera frames that were never written: one long interval. */
-  droppedFrames: [2200, 2205] as [number, number],
+  droppedFrames: [2200, 2205],
 };
+
+/**
+ * Tracking that loses the animal often, for a session of at least 10 min: 120 single lost frames
+ * (one every 4.5 s), a 70 s dropout from 200 s, ten jumps and 0.5 s of frames never written.
+ */
+export const HEAVY_TRACKING: TrackingFaults = {
+  scattered: Array.from({ length: 120 }, (_, i) => 61 + 137 * i).filter(
+    (f) => f < 5900 || f > 8300,
+  ),
+  dropout: [6000, 8099],
+  jumps: [900, 2500, 4100, 5200, 9000, 10600, 12100, 13700, 15300, 16900],
+  droppedFrames: [11000, 11014],
+};
+
+/**
+ * A camera clock that is not the neural clock: camera time = neural time / `scale` + `offset_s`,
+ * so neural time = `scale` × (camera time − `offset_s`) as `preprocess.clock` reads it.
+ */
+export interface CameraClock {
+  /** Camera time at neural time zero, s. */
+  offset_s: number;
+  /** Neural seconds per camera second (ratio). */
+  scale: number;
+}
 
 function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -275,9 +312,19 @@ interface SessionCsv {
   tones: string;
 }
 
+/** What is planted in a session's behaviour files. */
+interface SessionPlan {
+  /** Tracking faults, or null for clean tracking. */
+  faults: TrackingFaults | null;
+  /** The camera's clock (null: the neural clock's DAQ stamps both). */
+  clock: CameraClock | null;
+  /** Tone markers added to the tone file only (no cell responds to them), s on the neural clock. */
+  extraTones: readonly number[];
+}
+
 function sessionCsv(
   seed: number,
-  planted: boolean,
+  plan: SessionPlan,
   units: 'px' | 'cm',
   nFrames: number = FRAMES,
   toneTimes: readonly number[] | null = null,
@@ -285,11 +332,12 @@ function sessionCsv(
   const { x, y } = walk(seed, nFrames);
   const lost = new Set<number>();
   const skipped = new Set<number>();
-  if (planted) {
-    for (const f of PLANTED.scattered) lost.add(f);
-    for (let f = PLANTED.dropout[0]; f <= PLANTED.dropout[1]; f++) lost.add(f);
-    for (let f = PLANTED.droppedFrames[0]; f <= PLANTED.droppedFrames[1]; f++) skipped.add(f);
-    for (const j of PLANTED.jumps)
+  const faults = plan.faults;
+  if (faults) {
+    for (const f of faults.scattered) lost.add(f);
+    for (let f = faults.dropout[0]; f <= faults.dropout[1]; f++) lost.add(f);
+    for (let f = faults.droppedFrames[0]; f <= faults.droppedFrames[1]; f++) skipped.add(f);
+    for (const j of faults.jumps.filter((j) => j + 2 < nFrames))
       for (const k of [j + 1, j + 2]) {
         const far = x[k] + y[k] < ARENA_CM ? ARENA_CM - 4 : 4;
         x[k] = far;
@@ -313,7 +361,16 @@ function sessionCsv(
       .join('\n') +
     '\n';
   const offset = -17;
-  const timestamps = timestampsCsv(frames, offset);
+  const clock = plan.clock;
+  // Times on the camera's clock of a neural-clock time, s.
+  const cam = (t: number) => (clock ? t / clock.scale + clock.offset_s : t);
+  const timestamps = clock
+    ? 'Frame Number,Time Stamp (ms),Buffer Index\n' +
+      frames
+        .map((f) => `${f},${Math.round(1000 * cam((f * 1000) / FPS / 1000 + offset / 1000))},0`)
+        .join('\n') +
+      '\n'
+    : timestampsCsv(frames, offset);
   // Zones: the inner 20 x 20 cm is the center, scored in 10 s stretches by where the animal was.
   const rows: string[] = ['label,start_s,stop_s'];
   let i = 0;
@@ -323,13 +380,15 @@ function sessionCsv(
     while (j < nFrames && inside(j) === inside(i)) j++;
     if (j - i >= FPS)
       rows.push(
-        `${inside(i) ? 'center' : 'periphery'},${(i / FPS).toFixed(3)},${(j / FPS).toFixed(3)}`,
+        `${inside(i) ? 'center' : 'periphery'},${cam(i / FPS).toFixed(3)},${cam(j / FPS).toFixed(3)}`,
       );
     i = j;
   }
-  const tones = toneTimes
-    ? 'label,time_s\n' + toneTimes.map((t) => `tone,${t.toFixed(3)}`).join('\n') + '\n'
-    : 'label,time_s\ntone,20\ntone,60\ntone,100\n';
+  const allTones = [...(toneTimes ?? [20, 60, 100]), ...plan.extraTones];
+  const tones =
+    toneTimes || plan.extraTones.length > 0 || clock
+      ? 'label,time_s\n' + allTones.map((t) => `tone,${cam(t).toFixed(3)}`).join('\n') + '\n'
+      : 'label,time_s\ntone,20\ntone,60\ntone,100\n';
   return { timestamps, position, zones: rows.join('\n') + '\n', tones };
 }
 
@@ -340,8 +399,14 @@ function neuralTimes(nFrames: number = FRAMES): Float64Array {
   return Float64Array.from({ length: nFrames }, (_, f) => stampMs(f, -23) / 1000);
 }
 
-/** The project file: two sessions, the project's CaBaNA defaults for session A's camera. */
-export function exampleProject(nFrames: number = FRAMES): ProjectFile {
+/**
+ * The project file: two sessions, the project's CaBaNA defaults for session A's camera (its arena
+ * scale and, given `clock`, its clock as `preprocess.clock`).
+ */
+export function exampleProject(
+  nFrames: number = FRAMES,
+  clock: CameraClock | null = null,
+): ProjectFile {
   const p = emptyProject('mouse1', new Date('2026-12-01T09:00:00.000Z'), 'p-7f3a9c21');
   const session = (id: string, start: string, label: string) => ({
     id,
@@ -374,6 +439,7 @@ export function exampleProject(nFrames: number = FRAMES): ProjectFile {
               width_cm: ARENA_CM,
               height_cm: ARENA_CM,
             },
+            ...(clock ? { clock: { offset_s: clock.offset_s, scale: clock.scale } } : {}),
           },
         },
       },
@@ -445,6 +511,17 @@ export interface ExampleOptions {
    * results.
    */
   rich?: boolean;
+  /** Session A's tracking faults (default {@link PLANTED}; null: clean tracking). */
+  tracking?: TrackingFaults | null;
+  /**
+   * Session A's behaviour camera on its own clock (default: the neural clock's DAQ stamps it). The
+   * project's CaBaNA defaults then hold the clock as `preprocess.clock`, as a lab would enter it.
+   */
+  cameraClock?: CameraClock | null;
+  /** Tone markers added to session A's tone file, s on the neural clock (e.g. past its end). */
+  extraTones?: readonly number[];
+  /** Whether session A's import has a position (default true): false leaves states and events. */
+  position?: boolean;
 }
 
 /** Tone times, s: intervals of 15 to 25 s from a fixed generator, ending 10 s before the end. */
@@ -464,11 +541,23 @@ export async function exampleAnimalFiles(
   const files = new Map<string, Uint8Array<ArrayBuffer>>();
   const put = (path: string, bytes: Uint8Array) => files.set(path, new Uint8Array(bytes));
   const times = neuralTimes(nFrames);
-  const a = sessionCsv(11, true, 'px', nFrames, tones);
-  const b = sessionCsv(12, false, 'cm', nFrames, tones);
+  const withPosition = options.position ?? true;
+  const clock = options.cameraClock ?? null;
+  const a = sessionCsv(
+    11,
+    {
+      faults: options.tracking === undefined ? PLANTED : options.tracking,
+      clock,
+      extraTones: options.extraTones ?? [],
+    },
+    'px',
+    nFrames,
+    tones,
+  );
+  const b = sessionCsv(12, { faults: null, clock: null, extraTones: [] }, 'cm', nFrames, tones);
   const csv = (session: string, name: string, text: string) => put(`${session}/${name}`, enc(text));
   csv(SESSION_A, 'behavior_timestamps.csv', a.timestamps);
-  csv(SESSION_A, 'position.csv', a.position);
+  if (withPosition) csv(SESSION_A, 'position.csv', a.position);
   csv(SESSION_A, 'zone_annotations.csv', a.zones);
   csv(SESSION_A, 'tones.csv', a.tones);
   csv(SESSION_B, 'behavior_timestamps.csv', b.timestamps);
@@ -559,11 +648,11 @@ export async function exampleAnimalFiles(
   );
 
   // Session A's behaviour, imported from its files by the same importer the app uses.
-  let project = exampleProject(nFrames);
+  let project = exampleProject(nFrames, clock);
   const inputs = await Promise.all(
     [
       ['behavior_timestamps.csv', a.timestamps],
-      ['position.csv', a.position],
+      ...(withPosition ? [['position.csv', a.position]] : []),
       ['zone_annotations.csv', a.zones],
       ['tones.csv', a.tones],
     ].map(async ([name, text]) => ({
@@ -602,10 +691,14 @@ export async function exampleAnimalFiles(
   const arrays: [string, Float64Array | Int32Array][] = [
     ['camera.frames', Int32Array.from(camera.frames)],
     ['camera.t_s', Float64Array.from(camera.t_s)],
-    ['position.frames', Int32Array.from(table.frames as number[])],
-    ['position.t_s', Float64Array.from(table.frames as number[], (f) => at.get(f) as number)],
-    ['position.x_px', Float64Array.from(table.x, nan)],
-    ['position.y_px', Float64Array.from(table.y, nan)],
+    ...(withPosition
+      ? ([
+          ['position.frames', Int32Array.from(table.frames as number[])],
+          ['position.t_s', Float64Array.from(table.frames as number[], (f) => at.get(f) as number)],
+          ['position.x_px', Float64Array.from(table.x, nan)],
+          ['position.y_px', Float64Array.from(table.y, nan)],
+        ] as [string, Float64Array | Int32Array][])
+      : []),
   ];
   const npz = new Uint8Array(
     zipFiles(
@@ -640,19 +733,21 @@ export async function exampleAnimalFiles(
       t_s: 'camera.t_s',
       provenance: provenance('miniscope-timestamps'),
     },
-    position: {
-      individual: 0,
-      point: 'centroid',
-      clock: 'camera',
-      frames: 'position.frames',
-      t_s: 'position.t_s',
-      x_px: 'position.x_px',
-      y_px: 'position.y_px',
-      x_cm: null,
-      y_cm: null,
-      confidence: null,
-      provenance: provenance('position-csv'),
-    },
+    position: withPosition
+      ? {
+          individual: 0,
+          point: 'centroid',
+          clock: 'camera',
+          frames: 'position.frames',
+          t_s: 'position.t_s',
+          x_px: 'position.x_px',
+          y_px: 'position.y_px',
+          x_cm: null,
+          y_cm: null,
+          confidence: null,
+          provenance: provenance('position-csv'),
+        }
+      : null,
     pose: null,
     head_orientation: null,
     arena: null,
@@ -697,7 +792,11 @@ export async function exampleAnimalFiles(
     {
       project: project.project.id,
       doc: imported.doc,
-      choices: { position_units: 'px', event_clock: 'camera', camera_timestamps: null },
+      choices: {
+        position_units: withPosition ? 'px' : null,
+        event_clock: 'camera',
+        camera_timestamps: null,
+      },
       warnings: imported.warnings,
       started: '2026-12-01T12:30:00.000Z',
       appVersion: 'example',

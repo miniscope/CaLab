@@ -8,7 +8,7 @@ import { resolveSessions } from '../resolve-inputs.ts';
 import { readActivity, readBehavior } from '../session-data.ts';
 import { behaviorParams, positionSeries } from '../prepare-behavior.ts';
 import { exampleOpened } from './example-folder.ts';
-import { SESSION_A } from './example-project.ts';
+import { SESSION_A } from '../examples/example-project.ts';
 import type { CabanaParams } from '../../params/cabana-params.d.ts';
 import type { PlaceResults } from '../place-results.ts';
 
