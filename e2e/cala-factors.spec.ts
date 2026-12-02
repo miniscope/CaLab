@@ -2,13 +2,18 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures.ts';
+import { test, expect, skipWithoutFactorFiles } from './fixtures.ts';
 import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
-import { CELL_MOVIE_FRAMES, exportNpz, hasEntry, metaText, startRun } from './cala-helpers.ts';
+import { exportNpz, hasEntry, metaText, startRun } from './cala-helpers.ts';
 
 // Shorter than one compress window (600 frames): its only window is the last one, so the
 // settle reads the factors whatever the machine's speed (slice 3 plan, decision 2).
 const FRAMES = 590;
+
+// A recording that reads the file: long enough that Discover finds its cells before the last
+// frame. At Max speed a browser without WebGPU (Firefox) can read FRAMES before the slow loop
+// has found any cell.
+const FILE_FRAMES = 1500;
 
 // In order, in one worker: with three of these runs at once, the run without factors
 // (the fastest, nothing compressed) found no cells on a busy 10-core Mac.
@@ -41,7 +46,9 @@ async function openAndExtract(page: Page, query: string, frames = FRAMES): Promi
 
 test('Cala: with ?factors=file a recording settles and extracts on its factors', async ({
   page,
+  browserName,
 }) => {
+  skipWithoutFactorFiles(browserName);
   test.setTimeout(300_000);
   await openAndExtract(page, '?factors=file&debug');
   await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors');
@@ -70,7 +77,11 @@ test('Cala: with ?factors=file a recording settles and extracts on its factors',
   expect(meta).toContain('Extract read the factors');
 });
 
-test('Cala: the settle on the factors goes window by window by default', async ({ page }) => {
+test('Cala: the settle on the factors goes window by window by default', async ({
+  page,
+  browserName,
+}) => {
+  skipWithoutFactorFiles(browserName);
   test.setTimeout(300_000);
   await page.addInitScript(() => {
     delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
@@ -137,7 +148,9 @@ test('Cala: the settle on the factors goes window by window by default', async (
 
 test('Cala: a params file with the frame settle engine settles frame by frame on the factors', async ({
   page,
+  browserName,
 }) => {
+  skipWithoutFactorFiles(browserName);
   test.setTimeout(300_000);
   // `settle.on_factors.engine` is an internal param: a config file sets it.
   const config = join(mkdtempSync(join(tmpdir(), 'cala-factors-frame-e2e-')), 'frame.json');
@@ -180,7 +193,9 @@ test('Cala: with ?factors=0 a recording has no factors', async ({ page }) => {
 
 test('Cala: a ?factors=file recording compressed and extracted by a pool of three settles and extracts on its factors', async ({
   page,
+  browserName,
 }) => {
+  skipWithoutFactorFiles(browserName);
   test.setTimeout(300_000);
   await openAndExtract(page, '?factors=file&debug&cpool=3,3,3');
   await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors');
@@ -200,7 +215,7 @@ test('Cala: a recording without a switch is a GPU factor run; without WebGPU it 
   // No switch: the GPU route (what ?factors=gpu asks for). Headless Chromium and Firefox have no
   // WebGPU adapter: the compressor cannot start, so the settle and Extract read the file.
   // Playwright's WebKit can have one; with a GPU the run may take either way.
-  await openAndExtract(page, '?debug', CELL_MOVIE_FRAMES);
+  await openAndExtract(page, '?debug', FILE_FRAMES);
   const webgpu = await page.evaluate(async () => {
     const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
     return gpu !== undefined && (await gpu.requestAdapter()) !== null;

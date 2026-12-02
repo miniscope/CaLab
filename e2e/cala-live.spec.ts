@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test, expect } from './fixtures.ts';
+import { test, expect, skipWithoutFactorFiles } from './fixtures.ts';
 import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
 import { exportNpz, hasEntry, metaText } from './cala-helpers.ts';
 
@@ -152,7 +152,9 @@ test('Cala: an unreachable live source reports an error', async ({ page, health 
 
 test('Cala: a live stream settles and extracts on its factors after it ends, by default', async ({
   page,
+  browserName,
 }) => {
+  skipWithoutFactorFiles(browserName);
   test.setTimeout(300_000);
   const folder = mkdtempSync(join(tmpdir(), 'cala-live-factors-e2e-'));
   // 1,850 frames: three whole windows of 600 and a last one of 50.

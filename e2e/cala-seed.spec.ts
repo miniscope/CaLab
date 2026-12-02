@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import type { Download, Page } from '@playwright/test';
 import { test, expect } from './fixtures.ts';
 import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
-import { CELL_MOVIE_FRAMES, metaText } from './cala-helpers.ts';
+import { metaText } from './cala-helpers.ts';
 
 /**
  * Seeding and Apply (`apps/cala/docs/stages.md`, "Seeded runs and Apply"), without the File
@@ -18,7 +18,7 @@ import { CELL_MOVIE_FRAMES, metaText } from './cala-helpers.ts';
  * ~/Projects/cala-data/runs/seeding/ when that folder exists (evidence only).
  */
 
-const FRAMES = CELL_MOVIE_FRAMES;
+const FRAMES = 590;
 const EVIDENCE = join(homedir(), 'Projects/cala-data/runs/seeding');
 
 /** The entries of a zip whose entries are stored (`ZipStreamWriter`, method 0). */

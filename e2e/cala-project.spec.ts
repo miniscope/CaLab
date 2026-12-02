@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import type { Download, Page } from '@playwright/test';
 import { test, expect } from './fixtures.ts';
 import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
-import { CELL_MOVIE_FRAMES, metaText } from './cala-helpers.ts';
+import { metaText } from './cala-helpers.ts';
 
 /**
  * Every folder opens as a project (`apps/cala/docs/projects.md`). A single recording is a project
@@ -26,7 +26,8 @@ const EVIDENCE = process.env.CALA_E2E_EVIDENCE
   ? join(homedir(), 'Projects/cala-data/runs/params-audit')
   : null;
 
-const FRAMES = CELL_MOVIE_FRAMES;
+// As long as the config spec's run, so Discover finds the cells and Extract follows.
+const FRAMES = 590;
 const DAYS = ['2026_11_10', '2026_11_11', '2026_11_12'];
 const STREAMS = DAYS.map((d) => `${d}/09_00_00/My_V4_Miniscope`);
 

@@ -3,9 +3,10 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect } from './fixtures.ts';
 import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
-import { CELL_MOVIE_FRAMES, exportNpz, metaText, startRun } from './cala-helpers.ts';
+import { exportNpz, metaText, startRun } from './cala-helpers.ts';
 
-const FRAMES = CELL_MOVIE_FRAMES;
+// As long as the factors spec's runs, so Discover finds the cells and Extract follows.
+const FRAMES = 590;
 
 function writeMovie(dir: string): string {
   const folder = join(dir, 'My_V4_Miniscope');
