@@ -76,12 +76,12 @@ See the **[Python documentation](https://calab.readthedocs.io)** for the full AP
 
 ## Apps
 
-| App                                             | Description                                                                        | Status      |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------- | ----------- |
-| [CaTune](https://calab.miniscope.org/CaTune/)   | Interactive deconvolution parameter tuning                                         | Stable      |
-| [CaDecon](https://calab.miniscope.org/CaDecon/) | Automated deconvolution with kernel estimation                                     | Stable      |
-| [Cala](https://calab.miniscope.org/Cala/)       | Streaming cell finding from raw Miniscope video ([guide](apps/cala/USER_GUIDE.md)) | Beta        |
-| [CaBaNA](apps/cabana/)                          | Behavioral and neural analysis                                                     | Coming soon |
+| App                                             | Description                                                                        | Status |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------- | ------ |
+| [CaTune](https://calab.miniscope.org/CaTune/)   | Interactive deconvolution parameter tuning                                         | Stable |
+| [CaDecon](https://calab.miniscope.org/CaDecon/) | Automated deconvolution with kernel estimation                                     | Stable |
+| [Cala](https://calab.miniscope.org/Cala/)       | Streaming cell finding from raw Miniscope video ([guide](apps/cala/USER_GUIDE.md)) | Beta   |
+| [CaBaNA](https://calab.miniscope.org/CaBaNA/)   | Place cells, auROC and PETH from calcium activity and behaviour                    | Beta   |
 
 ## Python Package
 

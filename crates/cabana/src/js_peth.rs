@@ -8,7 +8,8 @@ use wasm_bindgen::prelude::*;
 use crate::js_util::{js_err, progress_hook};
 use crate::params::CabanaParams;
 use crate::peth::{
-    analyze, epoch_events, label_events, Edge, PethInput, PethResult, PETH_ANALYSIS_ID,
+    analyze, epoch_events, label_events, plan_events, Edge, EventPlan, PethInput, PethResult,
+    PETH_ANALYSIS_ID,
 };
 use crate::simulate::{ActivityKind, Regime};
 use crate::simulate_events::{
@@ -81,6 +82,59 @@ pub fn peth_label_events(
     let (times, n_short) =
         label_events(on, neural_t, edge_of(f, edge)?, min_epoch_s).map_err(|e| js_err(f, e))?;
     Ok(EventTimes { times, n_short })
+}
+
+/// The events a PETH run would analyse ([`crate::peth::plan_events`]).
+#[wasm_bindgen]
+pub struct PethEventPlan(EventPlan);
+
+#[wasm_bindgen]
+impl PethEventPlan {
+    /// Frames of the events inside the recording, ascending.
+    #[wasm_bindgen(getter)]
+    pub fn aligned(&self) -> Vec<u32> {
+        self.0.aligned.clone()
+    }
+    /// Frames of the events kept, ascending.
+    #[wasm_bindgen(getter)]
+    pub fn kept(&self) -> Vec<u32> {
+        self.0.kept.clone()
+    }
+    /// Dropped: outside the recording.
+    #[wasm_bindgen(getter, js_name = nOutside)]
+    pub fn n_outside(&self) -> u32 {
+        self.0.n_outside
+    }
+    /// Dropped: the window does not fit inside the session.
+    #[wasm_bindgen(getter, js_name = nEdge)]
+    pub fn n_edge(&self) -> u32 {
+        self.0.n_edge
+    }
+    /// Dropped: the window overlaps the last kept one.
+    #[wasm_bindgen(getter, js_name = nOverlap)]
+    pub fn n_overlap(&self) -> u32 {
+        self.0.n_overlap
+    }
+    /// Enough events kept to test.
+    #[wasm_bindgen(getter, js_name = enoughEvents)]
+    pub fn enough_events(&self) -> bool {
+        self.0.enough_events
+    }
+}
+
+/// The events of `eventsS` (s, neural clock) a PETH run on frames `neuralT`
+/// with `paramsJson` (a partial `CabanaParams`) would keep.
+#[wasm_bindgen(js_name = pethEventPlan)]
+pub fn peth_event_plan(
+    events_s: &[f64],
+    neural_t: &[f64],
+    params_json: &str,
+) -> Result<PethEventPlan, JsError> {
+    let f = "pethEventPlan";
+    let params: CabanaParams = serde_json::from_str(params_json).map_err(|e| js_err(f, e))?;
+    plan_events(events_s, neural_t, &params.peth)
+        .map(PethEventPlan)
+        .map_err(|e| js_err(f, e))
 }
 
 /// A simulated session with events ([`crate::simulate_events`]).

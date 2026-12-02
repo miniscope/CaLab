@@ -177,6 +177,27 @@ fn planted_excited_and_inhibited_cells_are_found_with_their_latency() {
 }
 
 #[test]
+fn the_event_plan_keeps_the_events_the_analysis_keeps() {
+    let n = 3000;
+    let t = times(n, 10.0);
+    // Outside, past the start edge, overlapping, kept, past the end edge.
+    let events = [-5.0, 2.0, 50.0, 52.0, 120.0, 180.0, 298.0, 400.0];
+    for overlap in [Overlap::Drop, Overlap::Keep] {
+        let mut p = params();
+        p.peth.overlap = overlap;
+        let r = go(&vec![1.0; n], 1, &t, &events, &p);
+        let plan = plan_events(&events, &t, &p.peth).unwrap();
+        assert_eq!(plan.kept, r.event_frames);
+        assert_eq!(
+            (plan.n_outside, plan.n_edge, plan.n_overlap),
+            (r.n_outside, r.n_edge, r.n_overlap)
+        );
+        assert_eq!(plan.enough_events, r.enough_events);
+        assert_eq!(plan.aligned, vec![20, 500, 520, 1200, 1800, 2980]);
+    }
+}
+
+#[test]
 fn a_cell_does_not_depend_on_the_other_cells() {
     let sim = simulate_events(&EventSimSpec {
         seed: 5,

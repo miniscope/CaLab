@@ -72,7 +72,7 @@ export const placeCellsTutorial: Tutorial = {
       element: '[data-testid="place-overview"]',
       title: 'The population',
       description:
-        'Counts of place cells and each cell’s information against its stability. Large dots are place cells; click a dot to open that cell.',
+        'Counts of place cells and each cell’s information against its stability. Large dots are place cells; click a dot to open that cell. “How to read this plot” under a figure explains it.',
       side: 'top',
     },
     {
@@ -100,7 +100,7 @@ export const placeCellsTutorial: Tutorial = {
       element: '[data-testid="back-to-analyses"]',
       title: 'Beyond place cells',
       description:
-        '← Analysis goes back to the cards. auROC asks how well each cell’s activity separates one behaviour state from the rest or from another state; PETH aligns every cell to events and tests its response against shifted copies of its own activity. Each has its own Configure (states or events first), Quick look and Run; "Run selected" runs the ticked cards one after another.',
+        '← Analysis goes back to the cards. auROC asks how well each cell’s activity separates one behaviour state from the rest or from another state; PETH aligns every cell to events and tests its response against shifted copies of its own activity. Each has its own Configure (states or events first; PETH counts the events each label gives before you run), Quick look and Run; "Run selected" runs the ticked cards one after another. View results › Results window shows one run with a Plot list of its figures and a sortable cell list.',
       side: 'bottom',
     },
   ],

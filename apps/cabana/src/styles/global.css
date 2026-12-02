@@ -1112,3 +1112,115 @@
   height: auto;
   max-height: 75vh;
 }
+
+/* How to read this plot: a closed explanation under a figure. */
+.how-to-read {
+  flex-basis: 100%;
+  margin-top: var(--space-xs);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+.how-to-read summary {
+  cursor: pointer;
+  color: var(--accent);
+  width: fit-content;
+}
+.how-to-read__body {
+  margin-top: var(--space-xs);
+  max-width: 70ch;
+}
+
+/* PETH Configure: the events of each label, their summary and timeline. */
+.peth-events-plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  margin-top: var(--space-md);
+}
+.peth-events-table tbody tr {
+  cursor: pointer;
+}
+.peth-events-table tr.is-selected {
+  background: var(--accent-muted);
+}
+.peth-events-table__wait {
+  color: var(--text-tertiary);
+}
+.peth-event-summary {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-sm) var(--space-md);
+  font-size: var(--font-size-sm);
+}
+.peth-event-summary p,
+.peth-event-summary ul {
+  margin: 0;
+}
+.peth-events-timeline {
+  margin: 0;
+}
+.peth-events-timeline figcaption {
+  font-weight: var(--font-weight-semibold);
+  font-size: var(--font-size-sm);
+}
+.peth-events-timeline svg {
+  width: 100%;
+  height: auto;
+}
+.peth-events-timeline .axis-label,
+.results-figure .axis-label {
+  font-size: 10px;
+  fill: var(--text-secondary);
+}
+.peth-events-timeline g:not(.is-selected) circle,
+.peth-events-timeline g:not(.is-selected) rect {
+  opacity: 0.55;
+}
+
+/* Results window: the Plot list and the figures beside each analysis's main one. */
+.rw-plot {
+  display: inline-flex;
+  gap: var(--space-xs);
+  align-items: center;
+  margin-bottom: var(--space-sm);
+  font-size: var(--font-size-sm);
+}
+.results-figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.results-figure__image {
+  max-width: 100%;
+  width: 480px;
+  height: auto;
+  align-self: flex-start;
+}
+.results-figure__svg {
+  max-width: 480px;
+  width: 100%;
+  height: auto;
+}
+.results-figure__scale {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+.results-figure__columns {
+  display: flex;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+.results-figure__columns span {
+  flex: 1 1 0;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.peth-events-table {
+  font-size: var(--font-size-sm);
+}
+.rw-summary .data-table {
+  font-size: var(--font-size-xs);
+}

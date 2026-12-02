@@ -433,6 +433,17 @@ test('CaBaNA: the PETH workspace runs on epoch onsets and shows curves, counts a
     await page.getByTestId('configure-open-peth').click();
     await page.getByRole('radio', { name: 'Epoch onsets' }).click();
     await page.getByTestId('peth-value').selectOption('center');
+    // The events table counts each label as a run would take it; a row click chooses it.
+    const rows = page.getByTestId('peth-events-row');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.filter({ hasText: 'center' })).toHaveClass(/is-selected/);
+    await expect(rows.filter({ hasText: 'center' })).toContainText(/Ready|Too few/);
+    await expect(page.getByTestId('peth-event-summary')).toContainText('analysed');
+    await expect(page.getByTestId('peth-events-timeline').locator('circle').first()).toBeVisible();
+    await rows.filter({ hasText: 'periphery' }).click();
+    await expect(page.getByTestId('peth-value')).toHaveValue('periphery');
+    await rows.filter({ hasText: 'center' }).click();
+    await expect(page.getByTestId('peth-value')).toHaveValue('center');
     await page.getByTestId('configure-save').click();
     await runFromCard(page, 'peth');
     await openResultsPage(page, 'peth');
@@ -717,6 +728,29 @@ test('CaBaNA: a saved run opens in the Results window, whose views switch and ex
     await expect(page.getByTestId('rw-figure-expanded')).toBeVisible();
     await page.getByTestId('rw-figure-expanded-close').click();
     await expect(win).toBeVisible();
+    // A second figure from the Plot list, with its own export and How to read note.
+    await expect(page.getByTestId('rw-plot-type').locator('option')).toHaveCount(2);
+    await page.getByTestId('rw-plot-type').selectOption({ label: 'Rate maps of the place cells' });
+    await expect(page.getByTestId('place-map-grid')).toBeVisible();
+    await expect(page.getByTestId('rw-figure-csv')).toHaveCount(0);
+    const grid = page.waitForEvent('download');
+    await page.getByTestId('rw-figure-png').click();
+    expect((await grid).suggestedFilename()).toMatch(/-place-maps\.png$/);
+    const how = page.getByTestId('rw-figure').getByTestId('how-to-read');
+    await how.locator('summary').click();
+    await expect(how).toContainText('shares one colour range');
+    // The Summary's cell list sorts by a column.
+    const cells = page.getByTestId('rw-cell-list');
+    await expect(page.getByTestId('rw-cell-list-count')).toHaveText('24 rows');
+    await cells.locator('thead button', { hasText: 'Information (bits)' }).click();
+    await cells.locator('thead button', { hasText: 'Information (bits)' }).click();
+    const first = Number(
+      await cells.locator('tbody tr').first().locator('td').nth(2).textContent(),
+    );
+    const second = Number(
+      await cells.locator('tbody tr').nth(1).locator('td').nth(2).textContent(),
+    );
+    expect(first).toBeGreaterThanOrEqual(second);
     // Tables: two files; the filter narrows the rows; the download leads with its notes.
     await page.getByTestId('rw-tab-tables').click();
     await expect(page.getByTestId('rw-table-file')).toHaveCount(2);
@@ -744,7 +778,52 @@ test('CaBaNA: a saved run opens in the Results window, whose views switch and ex
     await page.getByTestId('results-open-peth').click();
     await page.getByTestId('results-window-peth').click();
     await expect(page.getByTestId('rw-info')).toContainText('2026-12-03_12-20-00_cabana');
+    // Its second figure: the responsive cells and their latency, exported with the cells' CSV.
+    await page.getByTestId('rw-tab-viz').click();
+    await page
+      .getByTestId('rw-plot-type')
+      .selectOption({ label: 'Responsive cells and their latency' });
+    await expect(page.getByTestId('peth-latency')).toContainText('not responsive, of 24 cells');
+    const lat = page.waitForEvent('download');
+    await page.getByTestId('rw-figure-csv').click();
+    expect((await lat).suggestedFilename()).toMatch(/-peth-latency\.csv$/);
+    await expect(page.getByTestId('rw-cell-list')).toContainText('responsive');
+    // The auROC run's second figure: every cell in every comparison.
+    await page.getByTestId('results-window-close').click();
+    await page.getByTestId('results-open-auroc').click();
+    await page.getByTestId('results-window-auroc').click();
+    await page.getByTestId('rw-tab-viz').click();
+    await page
+      .getByTestId('rw-plot-type')
+      .selectOption({ label: 'auROC of every cell in every comparison' });
+    await expect(page.getByTestId('auroc-matrix').locator('canvas')).toBeVisible();
+    await expect(page.getByTestId('rw-cell-list-count')).toHaveText('24 rows');
     if (process.env.CABANA_SHOTS)
       await win.screenshot({ path: join(process.env.CABANA_SHOTS, 'results-window.png') });
+  });
+});
+
+test('CaBaNA: PETH Configure says when the engine refuses the drafted windows', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await openCards(page);
+    await page.getByTestId('configure-open-peth').click();
+    const dialog = page.getByTestId('configure-peth');
+    await page.getByTestId('configure-section-events').click();
+    await expect(page.getByTestId('peth-events-row').first()).toContainText(/Ready|Too few/);
+    // A curve window of 1 s before the event leaves the baseline window outside it.
+    await page.getByTestId('configure-section-peth').click();
+    const row = dialog.locator('[data-pointer="/peth/pre_s"]');
+    await row.locator('input').fill('1');
+    await row.locator('input').blur();
+    await page.getByTestId('configure-section-events').click();
+    await expect(page.getByTestId('peth-events-plan')).toContainText('Events not counted');
+    await expect(page.getByTestId('peth-events-timeline')).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await page.getByTestId('configure-discard').click();
+    await expect(dialog).toHaveCount(0);
   });
 });
