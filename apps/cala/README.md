@@ -369,10 +369,10 @@ the first frame on, and the trace viewer shows the back-filled traces.
 
 The files are factor format v2 (`CALAFAC2`: the tiling in the header, and per
 pixel the variance the rank cut discarded and the share of valid frames; v1
-files still read). A non-finite pixel is a missing sample. The app cuts plain
-tiles (the history review reads plain tiles only); the crate can also cut the
-frame on two grids offset by half a tile and blend them (`compress/blend.rs`),
-which removes the jump at tile lines. The randomized SVD runs two power
+files still read). A non-finite pixel is a missing sample. `?compress` with
+`?factors=0` cuts plain tiles; the factor runs cut the frame on two grids
+offset by half a tile and blend them (`compress/blend.rs`), which removes the
+jump at tile lines. The randomized SVD runs two power
 iterations.
 
 - `src/lib/compress-feed.ts`: in the fast worker, cuts the stream into windows,
@@ -464,13 +464,13 @@ stream ends at Discover's library.
 
 The switches on a stream: `?factors=0` runs it on Discover only, as before
 (with `?compress`: plain tiles and the back-fill). `?compress` alone is a
-factor run. `?compress&review` turns the default off and keeps the review
-(it reads plain tiles only); an explicit `?factors` with `?review` drops the
-review with a console warning. The compress worker exists on every page
-but `?factors=0`. A recording compresses on the GPU by default (`?factors=gpu`;
-see `src/lib/factor-run.ts`): its Final settle and Extract read those factors
-when they are complete, and `?factors=0` makes them re-read the file.
-`?factors` alone on a recording runs as with `?compress`.
+factor run. `?review` adds the history review to whatever the run compresses
+(offset grids on the factor routes, plain tiles with `?factors=0&compress`).
+The compress worker exists on every page but `?factors=0`. A recording
+compresses on the GPU by default (`?factors=gpu`; see `src/lib/factor-run.ts`):
+its Final settle and Extract read those factors when they are complete, and
+`?factors=0` makes them re-read the file. `?factors` alone on a recording runs
+as with `?compress`.
 
 ### A recording's settle and Extract on factors compressed on the CPU (`?factors=file`)
 
@@ -502,16 +502,20 @@ marks the factors unusable and both stages re-read the file. A Joint run
 with `?factors=file` runs as with `?compress`. `?factors=file` on a live
 stream means `?factors`.
 
-### History review (`?compress&review`)
+### History review (`?review`)
 
-With `&review` as well (`review=N`: every N windows, default 8), the run looks
+With `?review` (`review=N`: every N windows, default 8), the run looks
 through its compressed history for cells the slow loop missed
 (`crates/cala/src/compress/review.rs`; not the History tab, which plots a
-run's metrics). It needs `?compress` and is off without it.
+run's metrics). It reviews whatever the run compresses: the offset-grid
+factors of a stream or a recording by default (each tile's spatial factors
+weighted by its blending weights), plain tiles with `?factors=0&compress`.
+It is off on a page without the compress worker (`?factors=0` alone).
 
-- `src/lib/compress-runner.ts`: after compressing a window, sends its factor
-  file to the review worker and, every N windows, the newest library with the
-  request to review.
+- `src/lib/compress-runner.ts`: after compressing a window (on the CPU or the
+  GPU), sends its factor file to the review worker and, every N windows, the
+  newest library with the request to review. Windows compressed after
+  Discover's last frame are not sent.
 - `src/workers/review-worker.ts` + `src/lib/review-runner.ts`: keep the factors
   of every window in memory (`HistoryReview`) and scan them a few grid rows at
   a time. One review at a time: one that comes due meanwhile is skipped. A

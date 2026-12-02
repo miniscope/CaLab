@@ -1003,9 +1003,9 @@ export class CompressRunner {
     await this.feedReview(job.index, epoch);
   }
 
-  /** The review worker's port, if there is one and the run's tiles are plain (the review reads no others). */
+  /** The review worker's port, if there is one and a run is set up. */
   private reviewOf(init: CompressInit | null): CompressRunnerDeps['review'] {
-    return init?.tiling === 'plain' ? this.deps.review : undefined;
+    return init ? this.deps.review : undefined;
   }
 
   /**
@@ -1194,6 +1194,8 @@ export class CompressRunner {
       const w = this.gpending[0];
       const ok = await this.compressGpu(g, w, epoch);
       if (!ok || epoch !== this.epoch) return;
+      await this.feedReview(w.index, epoch);
+      if (epoch !== this.epoch) return;
       const share = this.waitShare();
       if (share !== null) {
         // Not awaited: the give-up waits for this loop to end.

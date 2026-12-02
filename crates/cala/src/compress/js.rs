@@ -766,15 +766,18 @@ impl Default for JsSettleCrop {
     }
 }
 
-/// The history review reads side-by-side tiles only; a blended tiling is refused.
-fn ensure_plain(w: &WindowFactors) -> Result<(), String> {
-    if w.tiling == Tiling::Plain {
-        Ok(())
-    } else {
-        Err(format!(
-            "the review reads plain tiles, this window is {}",
-            w.tiling.name()
-        ))
+/// A session's windows share one tiling (the review weighs blended tiles by
+/// their tiling's layout); a window on another tiling or tile size is refused.
+fn ensure_same_tiling(held: Option<&WindowFactors>, w: &WindowFactors) -> Result<(), String> {
+    match held {
+        Some(h) if h.tiling != w.tiling || h.tile != w.tile => Err(format!(
+            "the history is on {} tiles of {} px, this window on {} tiles of {} px",
+            h.tiling.name(),
+            h.tile,
+            w.tiling.name(),
+            w.tile
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -837,7 +840,7 @@ impl JsHistoryReview {
         if w.dims != self.dims {
             return Err(js_err("addWindow", "window of another frame size"));
         }
-        ensure_plain(&w).map_err(|e| js_err("addWindow", e))?;
+        ensure_same_tiling(self.windows.first(), &w).map_err(|e| js_err("addWindow", e))?;
         self.windows.push(w);
         Ok(self.windows.len() as u32)
     }
@@ -988,10 +991,14 @@ mod tests {
     }
 
     #[test]
-    fn the_review_takes_plain_windows_only() {
-        assert!(ensure_plain(&window(Tiling::Plain)).is_ok());
-        let err = ensure_plain(&window(Tiling::Offset)).unwrap_err();
-        assert!(err.contains("offset"), "{err}");
-        assert!(ensure_plain(&window(Tiling::Overlap(2))).is_err());
+    fn the_review_takes_one_tiling_per_session() {
+        let (plain, offset) = (window(Tiling::Plain), window(Tiling::Offset));
+        for w in [&plain, &offset, &window(Tiling::Overlap(2))] {
+            assert!(ensure_same_tiling(None, w).is_ok());
+            assert!(ensure_same_tiling(Some(w), w).is_ok());
+        }
+        let err = ensure_same_tiling(Some(&plain), &offset).unwrap_err();
+        assert!(err.contains("plain") && err.contains("offset"), "{err}");
+        assert!(ensure_same_tiling(Some(&offset), &plain).is_err());
     }
 }
