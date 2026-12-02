@@ -129,13 +129,13 @@ export const PethEvents: Component<{ params: () => CabanaParams }> = (p) => {
 const EventSummary: Component<{ name: string; c: PethEventCount; prm: CabanaParams }> = (p) => {
   const reasons = () =>
     [
-      [p.c.short, `too short (under ${p.prm.peth.min_epoch_s} s): no event`],
-      [p.c.outside, 'outside the recording'],
+      [p.c.short, `Too short to give an event (under ${p.prm.peth.min_epoch_s} s)`],
+      [p.c.outside, 'Outside the recording'],
       [
         p.c.edge,
-        `window (${p.prm.peth.pre_s} s before, ${p.prm.peth.post_s} s after) runs past the recording's edge`,
+        `Window (${p.prm.peth.pre_s} s before, ${p.prm.peth.post_s} s after) runs past the recording's edge`,
       ],
-      [p.c.overlap, 'window overlaps the previous analysed event'],
+      [p.c.overlap, 'Window overlaps the previous analysed event'],
     ].filter(([n]) => (n as number) > 0) as [number, string][];
   return (
     <div class="peth-event-summary" data-testid="peth-event-summary">
@@ -148,7 +148,7 @@ const EventSummary: Component<{ name: string; c: PethEventCount; prm: CabanaPara
           <For each={reasons()}>
             {([n, why]) => (
               <li>
-                {n} {why}
+                {why}: {n}
               </li>
             )}
           </For>
@@ -214,7 +214,7 @@ const EventTimeline: Component<{
                       width={Math.max(1, x(b.stop_s) - x(b.start_s))}
                       y={y() - 4}
                       height={8}
-                      fill="var(--accent-muted)"
+                      fill="color-mix(in srgb, var(--accent) 22%, transparent)"
                     />
                   )}
                 </For>

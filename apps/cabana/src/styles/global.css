@@ -1218,3 +1218,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.peth-events-table {
+  font-size: var(--font-size-sm);
+}
+.rw-summary .data-table {
+  font-size: var(--font-size-xs);
+}

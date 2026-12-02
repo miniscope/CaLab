@@ -42,7 +42,8 @@ file.
 │   │                              # cadecon-pool, bridge-effects, project-*
 │   │                              # (animal project read and write); workers/
 │   │                              # has cadecon-worker.ts + cadecon-types.ts
-│   ├── cabana/                    # CaBaNA: coming-soon placeholder (no solver)
+│   ├── cabana/                    # CaBaNA: place cells, auROC and PETH (beta); the
+│   │                              # analyses are crates/cabana, through a worker
 │   ├── cala/                      # Cala: streaming raw 1-photon video to footprints and
 │   │                              # traces (WASM + WebGPU); own CLAUDE.md and docs/
 │   ├── admin/                     # Admin: community submissions + analytics (hidden app)
@@ -159,7 +160,7 @@ graph TD
 | `apps/catune`         | community, community-ui, compute, compute-gpu, core, io, tutorials, ui | `uplot`, `@dschz/solid-uplot`, `valibot`   |
 | `apps/cadecon`        | community, community-ui, compute, core, io, project, tutorials, ui     | `uplot`, `@dschz/solid-uplot`              |
 | `apps/cala`           | community, community-ui, compute, io, tutorials, ui                    | `uplot`, `@dschz/solid-uplot`              |
-| `apps/cabana`         | community, community-ui, compute, core, io, tutorials, ui              | none                                       |
+| `apps/cabana`         | community, community-ui, compute, core, io, project, tutorials, ui     | none                                       |
 | `apps/admin`          | community, community-ui, io, ui                                        | none                                       |
 | `apps/_template`      | community, community-ui, compute, core, io, tutorials, ui              | none                                       |
 
@@ -454,7 +455,7 @@ components import from it.
 workers), page error, same-origin 4xx/5xx, or request to another host. Per spec:
 `catune.spec.ts` loads demo data and waits for every visible card to show a solved
 `SNR x.x` label; `cadecon.spec.ts` generates data, runs to "Complete" and checks
-the raster canvas is painted; `cabana.spec.ts` checks the coming-soon page renders; `admin.spec.ts` checks the auth guard blocks the
+the raster canvas is painted; `cabana.spec.ts` opens a generated animal project and runs the three analyses, their Configure and Results windows; `admin.spec.ts` checks the auth guard blocks the
 dashboard without Supabase; `landing.spec.ts` checks one card per non-hidden app
 and that `apps.json` matches the cards. See [e2e/README.md](../e2e/README.md).
 
