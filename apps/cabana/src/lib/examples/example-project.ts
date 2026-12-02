@@ -9,29 +9,22 @@
  *
  * Positions are 40 x 40 cm; session A's are in camera pixels (10 px per cm, a 40 px margin, image
  * rows downward), which the project's defaults turn into cm (`defaults.cabana`).
- *
- * Node loads this file (the script and the e2e), so it imports package modules by path rather than
- * through the barrels, whose JSON-schema imports Node's loader refuses.
  */
 import { zlibSync } from './png-deflate.ts';
-import { buildCalaExport } from '../../../../../packages/io/src/cala-export-build.ts';
-import { writeCadeconActivity } from '../../../../../packages/io/src/cadecon-activity.ts';
-import { memorySink } from '../../../../../packages/io/src/memory-sink.ts';
-import { sha256Hex } from '../../../../../packages/io/src/behavior/hash.ts';
-import { writeNpy } from '../../../../../packages/io/src/npy-writer.ts';
-import { zipFiles } from '../../../../../packages/io/src/zip.ts';
-import { parseMiniscopeTimestamps } from '../../../../../packages/io/src/behavior/timestamps.ts';
 import {
+  buildCalaExport,
+  memorySink,
   parseEpochsCsv,
   parseMarkersCsv,
+  parseMiniscopeTimestamps,
   parsePositionCsv,
-} from '../../../../../packages/io/src/behavior/tables.ts';
-import { emptyProject } from '../../../../../packages/project/src/model.ts';
-import type {
-  BehaviorFile,
-  ProjectFile,
-  RunFile,
-} from '../../../../../packages/project/src/generated/files';
+  sha256Hex,
+  writeCadeconActivity,
+  writeNpy,
+  zipFiles,
+} from '@calab/io';
+import { emptyProject } from '@calab/project';
+import type { BehaviorFile, ProjectFile, RunFile } from '@calab/project';
 import { behaviorRunFile } from '../behavior-run.ts';
 
 /**

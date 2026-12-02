@@ -9,6 +9,7 @@ import {
   emptyIndex,
   type ProjectFile,
 } from '@calab/project';
+// MemDir is a test fixture of @calab/project, not part of its public exports.
 import { MemDir } from '../../../../../packages/project/src/__tests__/mem-dir.ts';
 import {
   findCandidates,

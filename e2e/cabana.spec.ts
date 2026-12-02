@@ -1,19 +1,25 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures.ts';
-import {
-  FRAMES,
-  PLANTED,
-  SESSION_B,
-  exampleAnimalFiles,
-  type ExampleOptions,
-} from '../apps/cabana/src/lib/examples/example-project.ts';
+import { runnerImport } from 'vite';
+import type { ExampleOptions } from '../apps/cabana/src/lib/examples/example-project.ts';
 import { writeNpy } from '../packages/io/src/npy-writer.ts';
 import { zipFiles } from '../packages/io/src/zip.ts';
 import { ZipArchive } from '../packages/io/src/zip-reader.ts';
 import { bytesSource } from '../packages/io/src/__fixtures__/cala-export-fixture.ts';
+
+// Vite's module runner resolves the @calab/* packages the example generator imports; Playwright's
+// loader cannot load their JSON-schema imports.
+const { module: example } = await runnerImport<
+  typeof import('../apps/cabana/src/lib/examples/example-project.ts')
+>(fileURLToPath(new URL('../apps/cabana/src/lib/examples/example-project.ts', import.meta.url)), {
+  configFile: false,
+  logLevel: 'error',
+});
+const { FRAMES, PLANTED, SESSION_B, exampleAnimalFiles } = example;
 
 /** Write the example animal folder (plus `extra` files below it) and open it in CaBaNA. */
 async function openExample(
