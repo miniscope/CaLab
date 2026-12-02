@@ -2,6 +2,7 @@ import type { Component } from 'solid-js';
 import { For, Show } from 'solid-js';
 import { Badge, StatusNote, type StatusTone } from '@calab/ui';
 import { opened, selectSession, selected, sessions } from '../lib/project-store.ts';
+import { goTo } from '../lib/nav-store.ts';
 import { defaultsNote } from '../lib/settings-store.ts';
 import type { InputStatus } from '../lib/resolve-inputs.ts';
 import { Box } from './Box.tsx';
@@ -61,7 +62,10 @@ export const ProjectPage: Component = () => (
                     type="button"
                     class="btn-secondary btn-small"
                     data-testid="open-session"
-                    onClick={() => selectSession(s.session)}
+                    onClick={() => {
+                      selectSession(s.session);
+                      goTo('setup');
+                    }}
                   >
                     Open
                   </button>

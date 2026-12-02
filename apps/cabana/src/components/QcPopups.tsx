@@ -1,7 +1,7 @@
 import type { Component, JSX } from 'solid-js';
-import { Show, createSignal } from 'solid-js';
+import { createSignal } from 'solid-js';
 import { Badge, Dialog, FactTile, Menu } from '@calab/ui';
-import { load, opened, prepared, session } from '../lib/project-store.ts';
+import { opened, prepared, session, sessionActivity } from '../lib/project-store.ts';
 import { params } from '../lib/settings-store.ts';
 import { flaggedChecks } from '../lib/readiness.ts';
 import { markReviewed, type ReviewBox } from '../lib/review-marks.ts';
@@ -47,11 +47,7 @@ const QcFrame: Component<{
           ]}
         />
       }
-      aside={
-        <Show when={limits()}>
-          <SettingsFields prefixes={['/qc']} testid="qc-limits" />
-        </Show>
-      }
+      aside={limits() ? <SettingsFields prefixes={['/qc']} testid="qc-limits" /> : undefined}
       footer={
         <button
           type="button"
@@ -97,10 +93,7 @@ export const PositionQcPopup: Component<{ onClose: () => void }> = (p) => {
  * what the import found. Read only; the clock settings are edited in Experimental setup.
  */
 export const BehaviorTimingPopup: Component<{ onClose: () => void }> = (p) => {
-  const a = () => {
-    const l = load();
-    return l.state === 'ready' ? l.activity : null;
-  };
+  const a = sessionActivity;
   const clock = () => prepared()?.positionClock;
   const report = () => prepared()?.qc?.report ?? null;
   const c = () => params().preprocess.clock;

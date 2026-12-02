@@ -1,13 +1,14 @@
 import type { Component } from 'solid-js';
 import { Show, createEffect, createSignal } from 'solid-js';
 import { Badge, Dialog, StatusNote, createThemeVersion, resolveCssColor } from '@calab/ui';
-import { load, prepared } from '../lib/project-store.ts';
+import { prepared, sessionActivity } from '../lib/project-store.ts';
 import { params } from '../lib/settings-store.ts';
 import { framesIn } from '../lib/timeline-model.ts';
 import { hover, lenS, start } from '../lib/viz-window.ts';
 import { insideFraction, pathBounds } from '../lib/arena-geometry.ts';
 import { ArenaView } from './ArenaView.tsx';
 import { Box } from './Box.tsx';
+import { ReviewButton } from './ReviewButton.tsx';
 
 const H = 260;
 
@@ -19,10 +20,7 @@ export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> =
   let canvas!: HTMLCanvasElement;
   const theme = createThemeVersion();
   const [editing, setEditing] = createSignal(false);
-  const activity = () => {
-    const l = load();
-    return l.state === 'ready' ? l.activity : null;
-  };
+  const activity = sessionActivity;
   const arena = () => params().preprocess.arena;
 
   const draw = () => {
@@ -113,14 +111,17 @@ export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> =
           </Show>
         }
         actions={
-          <button
-            type="button"
-            class="btn-secondary btn-small"
-            data-testid="arena-edit"
-            onClick={() => setEditing(true)}
-          >
-            Edit arena
-          </button>
+          <>
+            <ReviewButton box="arena" />
+            <button
+              type="button"
+              class="btn-secondary btn-small"
+              data-testid="arena-edit"
+              onClick={() => setEditing(true)}
+            >
+              Edit arena
+            </button>
+          </>
         }
       >
         <Show

@@ -3,9 +3,10 @@ import { Show, createEffect, createMemo, createSignal, on, onCleanup } from 'sol
 import { errMsg, getAt } from '@calab/core';
 import { Badge, Dialog, StatusNote, createThemeVersion, resolveCssColor } from '@calab/ui';
 import { cabanaClient } from '../lib/cabana-client.ts';
-import { load, opened, prepared, session } from '../lib/project-store.ts';
+import { load, opened, prepared, session, sessionActivity } from '../lib/project-store.ts';
 import { params, setParams, sourceAt } from '../lib/settings-store.ts';
 import { prepareBehavior } from '../lib/prepare-behavior.ts';
+import { schemaDefaults } from '../params/schema.ts';
 import { worstWindow, withDraft } from '../lib/prep-preview.ts';
 import { markReviewed } from '../lib/review-marks.ts';
 import type { PreprocessedArrays } from '../workers/cabana-types.ts';
@@ -31,10 +32,7 @@ export const PositionPrepPopup: Component<{ onClose: () => void }> = (p) => {
   let canvas!: HTMLCanvasElement;
 
   const value = (ptr: string) => (draft().has(ptr) ? draft().get(ptr) : getAt(params(), ptr));
-  const activity = () => {
-    const l = load();
-    return l.state === 'ready' ? l.activity : null;
-  };
+  const activity = sessionActivity;
   const behavior = () => {
     const l = load();
     return l.state === 'ready' ? l.behavior : null;
@@ -174,13 +172,7 @@ export const PositionPrepPopup: Component<{ onClose: () => void }> = (p) => {
           value={value}
           source={(ptr) => (draft().has(ptr) ? 'ui' : sourceAt(ptr))}
           onChange={(ptr, v) => setDraft((d) => new Map(d).set(ptr, v))}
-          onReset={(ptr) =>
-            setDraft((d) => {
-              const n = new Map(d);
-              n.delete(ptr);
-              return n;
-            })
-          }
+          onReset={(ptr) => setDraft((d) => new Map(d).set(ptr, getAt(schemaDefaults(), ptr)))}
           testid="prep-fields"
         />
       }

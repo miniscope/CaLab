@@ -67,6 +67,12 @@ const [prepared, setPrepared] = createSignal<PreparedBehavior | null>(null);
 const [preparing, setPreparing] = createSignal(false);
 export { load, prepared, preparing };
 
+/** The selected session's activity once read, else null. */
+export const sessionActivity = createMemo<SessionActivity | null>(() => {
+  const l = load();
+  return l.state === 'ready' ? l.activity : null;
+});
+
 type PickerWindow = { showDirectoryPicker?: (o: { mode: 'read' }) => Promise<ReadDirLike> };
 
 /** Whether this browser opens folders through the File System Access API. */

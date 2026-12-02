@@ -1,11 +1,12 @@
 import type { Component } from 'solid-js';
 import { Show, createEffect, createSignal, on } from 'solid-js';
 import { Badge } from '@calab/ui';
-import { load, prepared } from '../lib/project-store.ts';
+import { prepared, sessionActivity } from '../lib/project-store.ts';
 import { changes } from '../lib/settings-store.ts';
 import { flaggedChecks } from '../lib/readiness.ts';
 import { focusCell, picked, resetWindow, sessionWindow } from '../lib/viz-window.ts';
 import { Box } from './Box.tsx';
+import { ReviewButton } from './ReviewButton.tsx';
 import { Timeline } from './Timeline.tsx';
 import { FootprintBox } from './FootprintBox.tsx';
 import { ArenaBox } from './ArenaBox.tsx';
@@ -22,10 +23,7 @@ type Popup = 'qc' | 'prep' | 'timing' | 'changes' | null;
  */
 export const DataViz: Component = () => {
   const [popup, setPopup] = createSignal<Popup>(null);
-  const activity = () => {
-    const l = load();
-    return l.state === 'ready' ? l.activity : null;
-  };
+  const activity = sessionActivity;
   createEffect(on(activity, resetWindow));
   const nCells = () => activity()?.cellIds.length ?? 0;
   const cell = () => picked()[0] ?? 0;
@@ -83,6 +81,7 @@ export const DataViz: Component = () => {
           title="Neural data and behaviour"
           class="cabana-viz__main"
           testid="neural-box"
+          actions={<ReviewButton box="neural" />}
           help="Heat map: every cell on one fixed range. Traces: the picked cells (click the heat map or a footprint). Below: position, speed, behavioural states and events on the same time axis."
           pills={
             <Show when={prepared()?.series}>

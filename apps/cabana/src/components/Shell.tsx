@@ -6,13 +6,13 @@ import { trackEvent } from '@calab/community';
 import { placeCellsTutorial } from '../tutorials/place-cells.ts';
 import {
   closeProject,
-  load,
   opened,
   prepared,
   selectSession,
   selected,
   session,
   sessions,
+  sessionActivity,
 } from '../lib/project-store.ts';
 import { goTo, step } from '../lib/nav-store.ts';
 import { STEP_LABEL, nextStep, stepStatus, type Step } from '../lib/readiness.ts';
@@ -43,10 +43,7 @@ const count = (n: number) => n.toLocaleString('en-US');
 
 /** The header's facts line: project · session · cells · frames · fps · length. */
 const Facts: Component = () => {
-  const activity = () => {
-    const l = load();
-    return l.state === 'ready' ? l.activity : null;
-  };
+  const activity = sessionActivity;
   const index = () => sessions().findIndex((s) => s.session === selected());
   const go = (d: number) => {
     const s = sessions()[index() + d];

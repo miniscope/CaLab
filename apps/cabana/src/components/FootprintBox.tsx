@@ -3,10 +3,11 @@ import { Show, createEffect, createMemo, createResource } from 'solid-js';
 import { openCalaExport } from '@calab/io';
 import { projectFile } from '@calab/project';
 import { Badge, StatusNote, createThemeVersion, resolveCssColor } from '@calab/ui';
-import { load, opened, session } from '../lib/project-store.ts';
+import { opened, session, sessionActivity } from '../lib/project-store.ts';
 import { focusCell, picked } from '../lib/viz-window.ts';
 import { footprintMap, nearestCell, qcCounts, type FootprintMap } from '../lib/footprint-map.ts';
 import { Box } from './Box.tsx';
+import { ReviewButton } from './ReviewButton.tsx';
 
 /** The QC labels' colour tokens: cala's own verdicts, shown as read. */
 const QC_COLOR = {
@@ -32,10 +33,7 @@ export const FootprintBox: Component = () => {
     async (k): Promise<FootprintMap> =>
       footprintMap(await openCalaExport(await projectFile(k.folder, k.path), k.stream)),
   );
-  const activity = () => {
-    const l = load();
-    return l.state === 'ready' ? l.activity : null;
-  };
+  const activity = sessionActivity;
   /** Footprint index of each activity row (by cell id); -1 when cala has no footprint for it. */
   const rowToCell = createMemo(() => {
     const m = map();
@@ -124,6 +122,7 @@ export const FootprintBox: Component = () => {
       title="Footprints"
       help="cala's footprints, summed on one image with one fixed range for all cells (black: 0, white: the largest weight of the export). Rings: cala's QC label of each cell (green pass, amber fail, grey not measured); the picked cells are ringed in blue."
       testid="footprint-box"
+      actions={<ReviewButton box="footprints" />}
       pills={
         <Show when={counts()}>
           {(c) => (

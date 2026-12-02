@@ -3,7 +3,7 @@ import { For, Match, Show, Switch, createSignal } from 'solid-js';
 import { Dialog, FactTile, formatParam } from '@calab/ui';
 import { getAt, schemaFields } from '@calab/core';
 import { CABANA_PARAMS_SCHEMA } from '../params/schema.ts';
-import { load, opened, prepared } from '../lib/project-store.ts';
+import { opened, prepared, sessionActivity } from '../lib/project-store.ts';
 import { params } from '../lib/settings-store.ts';
 import { SettingsFields, under } from './SettingsFields.tsx';
 import { ArenaView } from './ArenaView.tsx';
@@ -55,10 +55,7 @@ export const ExperimentSetup: Component<{ onClose: () => void }> = (p) => {
   const [section, setSection] = createSignal<SectionId>('session');
   const [arena, setArena] = createSignal(false);
   const subject = () => opened()?.project.project;
-  const activity = () => {
-    const l = load();
-    return l.state === 'ready' ? l.activity : null;
-  };
+  const activity = sessionActivity;
   const rate = () => (activity() ? `${activity()!.fs.toFixed(2)} Hz` : null);
   const camera = () => {
     const r = prepared()?.qc?.report;

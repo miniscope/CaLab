@@ -1,7 +1,7 @@
 import type { Component, JSX } from 'solid-js';
 import { Show, createSignal } from 'solid-js';
 import { Badge, Dialog, FactTile, StatusNote } from '@calab/ui';
-import { load, prepared, session } from '../lib/project-store.ts';
+import { load, prepared, session, sessionActivity } from '../lib/project-store.ts';
 import { loadConfigText, loadedConfigName, params } from '../lib/settings-store.ts';
 import type { InputStatus } from '../lib/resolve-inputs.ts';
 import { Box } from './Box.tsx';
@@ -46,10 +46,7 @@ const count = (n: number) => n.toLocaleString('en-US');
 export const DataSetup: Component = () => {
   const [popup, setPopup] = createSignal<'import' | 'setup' | 'timing' | null>(null);
   const [note, setNote] = createSignal<{ tone: 'ok' | 'critical'; text: string } | null>(null);
-  const a = () => {
-    const l = load();
-    return l.state === 'ready' ? l.activity : null;
-  };
+  const a = sessionActivity;
   const loadError = (): string | null => {
     const l = load();
     return l.state === 'ready' ? (l.activityError ?? l.behaviorError) : null;

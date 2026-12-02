@@ -476,6 +476,14 @@ test('CaBaNA: Next walks the four steps', async ({ page }) => {
     await next.click();
     await expect(page.getByTestId('results-page')).toBeVisible();
     await expect(next).toHaveCount(0);
+    // Open on the Project page always starts the session at Data setup.
+    await page.getByTestId('step-project').click();
+    await openSession(page, 1);
+    await expect(page.getByTestId('data-setup')).toBeVisible();
+    await page.getByTestId('step-viz').click();
+    await page.getByTestId('review-footprints').click();
+    await page.getByTestId('review-arena').click();
+    await expect(page.getByTestId('step-viz')).toContainText('2 of 4 reviewed');
   });
 });
 
