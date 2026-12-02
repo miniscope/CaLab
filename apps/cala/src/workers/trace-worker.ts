@@ -9,6 +9,8 @@
  * pooled buffer, so the stages before this one wait too. See
  * `lib/pipeline-stages.ts`.
  */
+// First: relayed stage links (`?relay`) must reach their ports before `onmessage` sees anything.
+import '../lib/relay-port.ts';
 import { initCalaWasm } from '../lib/cala-wasm.ts';
 import { errMsg } from '../lib/errors.ts';
 import { CompressFeed } from '../lib/compress-feed.ts';

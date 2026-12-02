@@ -6,6 +6,8 @@
  * request, sent down to the motion worker over the `link` port; the trace
  * worker answers the request.
  */
+// First: relayed stage links (`?relay`) must reach their ports before `onmessage` sees anything.
+import '../lib/relay-port.ts';
 import { errMsg } from '../lib/errors.ts';
 import { initCalaWasm } from '../lib/cala-wasm.ts';
 import { FLAT_FIELD_MAX_QUEUE } from '../lib/flat-field.ts';

@@ -51,6 +51,7 @@ import {
   type PipelineStep,
 } from './pipeline-plan.ts';
 import { GpuMotion } from './gpu-motion.ts';
+import { MotionTrial, type MotionChoice } from './motion-choice.ts';
 import {
   downsampleFrame,
   downsampleFrames,
@@ -739,18 +740,39 @@ export class MotionStage {
   /** Session re-registration (Joint runs with boundaries and the session fix on). */
   private aligner: SessionAligner | null = null;
   private fovMask: Uint8Array | null = null;
+  private readonly gpuMotion: boolean;
+  /** Choosing: the shared choice, and this run's trial while it lasts. */
+  private readonly choice: MotionChoice | null;
+  private trial: MotionTrial | null = null;
+  /** The CPU timed faster than the GPU (this run's trial or an earlier one). */
+  private cpuFaster = false;
 
   /**
    * `acquireOut` hands out a buffer of `batchSize * width * height` floats (waits while C holds them all).
-   * `gpuMotion`: use WebGPU for the prefilter and warp when available (falls back to WASM).
+   * `gpuMotion`: use WebGPU for the prefilter and warp when available (falls back to WASM). A
+   * `MotionChoice`: WebGPU unless the CPU timed faster (`motion-choice.ts`); a Discover run with no
+   * choice yet for this frame size times both and records it there.
    */
   constructor(
     private readonly setup: StageSetup,
     private readonly acquireOut: () => Promise<Float32Array>,
-    private readonly gpuMotion = false,
+    gpuMotion: boolean | MotionChoice = false,
   ) {
     this.px = setup.width * setup.height;
     this.factor = previewFactor(setup.width, setup.height, setup.plan.previewMaxSide);
+    if (typeof gpuMotion === 'boolean') {
+      this.gpuMotion = gpuMotion;
+      this.choice = null;
+      return;
+    }
+    this.choice = gpuMotion;
+    if (gpuMotion.px !== this.px) {
+      gpuMotion.decided = null;
+      gpuMotion.px = this.px;
+    }
+    this.cpuFaster = gpuMotion.decided === 'cpu';
+    this.gpuMotion = !this.cpuFaster;
+    if (gpuMotion.decided === null && !setup.replay) this.trial = new MotionTrial(gpuMotion.trial);
   }
 
   /** True when the process steps run on the GPU (after the first one has started). */
@@ -761,6 +783,7 @@ export class MotionStage {
   /** Where the process steps run (meaningful once the first one has started). */
   get motionBackend(): MotionBackend {
     if (this.gpuReady) return 'webgpu';
+    if (this.cpuFaster) return 'wasm-faster';
     if (!this.gpuMotion) return 'wasm-off';
     return this.gpuFailed ? 'wasm-failed' : 'wasm-unavailable';
   }
@@ -805,11 +828,55 @@ export class MotionStage {
         this.gpuFail(err);
       }
     }
+    // The trial's CPU batches still read `webgpu`: the run is on the GPU until the choice.
+    const turn = this.gpu && this.gpuReady ? this.trialTurn() : null;
     job.motionBackend = this.motionBackend;
     this.sessionWarp(job, front);
     if (this.setup.replay) return this.replayShifts(job, motion, front);
-    if (this.gpu && this.gpuReady) return this.processGpu(job, motion, front);
+    if (turn?.on === 'cpu') {
+      const done = await this.processCpu(job, motion, front);
+      this.trial?.record('cpu', done.busyMs[1] / s.count);
+      return { finish: Promise.resolve(done) };
+    }
+    if (this.gpu && this.gpuReady) {
+      const staged = await this.processGpu(job, motion, front);
+      if (!turn?.timed) return staged;
+      const trial = this.trial;
+      return {
+        finish: staged.finish.then((done) => {
+          if (done.motionBackend === 'webgpu') trial?.record('gpu', done.busyMs[1] / s.count);
+          return done;
+        }),
+      };
+    }
     return { finish: Promise.resolve(await this.processCpu(job, motion, front)) };
+  }
+
+  /**
+   * Choosing on the GPU: where this batch runs in the trial (null: no trial,
+   * the GPU). After the last trial batch, the choice is made and recorded:
+   * the CPU leaves the GPU for good.
+   */
+  private trialTurn(): { on: 'gpu' | 'cpu'; timed: boolean } | null {
+    const trial = this.trial;
+    if (!trial) return null;
+    const turn = trial.next();
+    if (turn) return turn;
+    this.trial = null;
+    const pick = trial.pick();
+    if (this.choice) this.choice.decided = pick;
+    if (pick === 'cpu') {
+      this.cpuFaster = true;
+      this.gpu?.destroy();
+      this.gpu = null;
+      this.gpuReady = false;
+    }
+    console.info(
+      `Motion correction: ${pick === 'cpu' ? 'the CPU' : 'WebGPU'} (ms a frame, GPU ${trial.gpuMs
+        .map((v) => v.toFixed(1))
+        .join(' ')}; CPU ${trial.cpuMs.map((v) => v.toFixed(1)).join(' ')}).`,
+    );
+    return null;
   }
 
   /**

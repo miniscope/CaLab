@@ -146,8 +146,9 @@ const App: Component = () => {
   const flags = parsePageFlags(window.location.search);
   // The workers (and the files they hold) live as long as the app.
   const client = createFrameClient(undefined, {
-    // `?gpu=0`: WASM motion correction (to compare with WebGPU).
+    // Motion on the GPU or CPU, and frame links through the page: cala's choice unless `?gpu=` / `?relay=`.
     gpu: flags.gpu,
+    relay: flags.relay,
   });
   const store = createViewerStore(client);
   // The run's history over stream time: fed by the cell and pipeline stores, read by the History views.

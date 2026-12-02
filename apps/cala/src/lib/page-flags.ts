@@ -32,8 +32,16 @@ export interface PageBgSettle {
 export interface PageFlags {
   /** `?debug`. */
   debug: boolean;
-  /** Not `?gpu=0` (WASM motion correction, to compare with WebGPU). */
-  gpu: boolean;
+  /**
+   * Motion correction: `?gpu=0` the CPU (WASM), `?gpu=1` WebGPU when available, absent `auto`
+   * (WebGPU; in Firefox unless the CPU times faster: `lib/motion-choice.ts`).
+   */
+  gpu: boolean | 'auto';
+  /**
+   * Worker-to-worker frame links through the page (`lib/relay-port.ts`): `?relay` on, `?relay=0`
+   * off, absent `auto` (on where a `MessageChannel` copies buffers: `channelsCopy`).
+   */
+  relay: boolean | 'auto';
   /** `?visits=N`: that many visit workers (null: absent or empty; NaN for a non-number, as given). */
   visits: number | null;
   /** The factor, compress and review switches (`factorsFromPage`). */
@@ -87,6 +95,12 @@ export interface PageFlags {
   expanded: boolean;
 }
 
+/** A switch cala sets itself unless the page does: `=0` off, present (any other value) on, absent `auto`. */
+function switchFlag(p: URLSearchParams, name: string): boolean | 'auto' {
+  if (!p.has(name)) return 'auto';
+  return p.get(name) !== '0';
+}
+
 /** Read the page's flags (`location.search`). */
 export function parsePageFlags(search: string | URLSearchParams): PageFlags {
   const p = typeof search === 'string' ? new URLSearchParams(search) : search;
@@ -96,7 +110,8 @@ export function parsePageFlags(search: string | URLSearchParams): PageFlags {
   const y = cs !== null && cs !== '0' ? BG_SETTLE_YIELD.exec(cs) : null;
   return {
     debug,
-    gpu: p.get('gpu') !== '0',
+    gpu: switchFlag(p, 'gpu'),
+    relay: switchFlag(p, 'relay'),
     visits: visits !== null && visits !== '' ? Number(visits) : null,
     factors: factorsFromPage(p),
     review: p.get('review'),
@@ -180,7 +195,7 @@ const DEFAULT_FACTORS = JSON.stringify(factorsFromPage(new URLSearchParams()));
 
 /**
  * Whether a flag changes the run, from `parsePageFlags` (the app's own reading): a debug-only flag
- * needs `?debug`, the off switches (`gpu`, `flatfield`, `lookback`) only at `0`, `visitrate` only
+ * needs `?debug`, `gpu` when given, the off switches (`flatfield`, `lookback`) only at `0`, `visitrate` only
  * as `off` or `auto`, `review` needs a compress worker (every page but `factors=0` without `compress`). Background
  * settle (`csettle`, `csrate`) needs look-back.
  */
@@ -221,7 +236,7 @@ function inEffect(name: string, p: URLSearchParams): boolean {
     case 'smooth':
       return f.smoothOff;
     case 'gpu':
-      return !f.gpu;
+      return f.gpu !== 'auto';
     case 'flatfield':
       return f.flatFieldOff;
     case 'noqc':

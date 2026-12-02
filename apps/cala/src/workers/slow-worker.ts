@@ -6,6 +6,8 @@
  * With visit workers (one port each), tile visits run there (see
  * `SlowRunner`). Cells a history review found arrive from the main thread.
  */
+// First: relayed links (`?relay`) must reach their ports before `onmessage` sees anything.
+import '../lib/relay-port.ts';
 import { initCalaWasm, SeedSource, SlowLoop } from '../lib/cala-wasm.ts';
 import { buildSlowLoop, SlowRunner, type SlowLoopLike } from '../lib/slow-runner.ts';
 import type { LookbackToSlow } from './lookback-types.ts';

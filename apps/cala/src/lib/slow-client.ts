@@ -9,6 +9,7 @@
  * and wires them anew. The look-back workers' ports go with the slow worker,
  * so their client is released with it (`LookbackFeed.release`).
  */
+import { realPorts } from './relay-port.ts';
 import type { FrameClient } from './frame-client.ts';
 import type { FactorSource } from '../workers/lookback-types.ts';
 import type {
@@ -117,7 +118,7 @@ export function clampVisitWorkers(n: number, min = 0): number {
 
 /** Create the slow-worker client. */
 export function createSlowClient(
-  frames: Pick<FrameClient, 'connectSlow'>,
+  frames: Pick<FrameClient, 'connectSlow' | 'relayChannel'>,
   onMessage: (msg: SlowToMain) => void,
   makeWorker: () => SlowWorkerLike = () =>
     new Worker(new URL('../workers/slow-worker.ts', import.meta.url), { type: 'module' }),
@@ -129,7 +130,7 @@ export function createSlowClient(
   let live: {
     worker: SlowWorkerLike;
     helpers: SlowWorkerLike[];
-    channel: MessageChannel;
+    channel: { port1: MessagePort; port2: MessagePort };
     connected: Promise<void>;
   } | null = null;
   /** The last pacer target and settle cap sent: a slow worker started later gets them first. */
@@ -138,7 +139,9 @@ export function createSlowClient(
 
   function start(): NonNullable<typeof live> {
     const worker = makeWorker();
-    const channel = new MessageChannel();
+    // `?relay`: the trace -> slow link goes through the page (Firefox copies buffers on a MessageChannel).
+    const relayed = frames.relayChannel?.(worker as unknown as Worker) ?? null;
+    const channel = relayed ? { port1: relayed.trace, port2: relayed.other } : new MessageChannel();
     worker.onmessage = (e: MessageEvent<SlowToMain>) => {
       // Measurement only: the determinism log stays on the page for the driver.
       if (e.data.type === 'detlog') keepDetlog(e.data);
@@ -170,7 +173,7 @@ export function createSlowClient(
       ...(debugTiming ? { debugTiming } : {}),
       ...(detlog ? { detlog } : {}),
     };
-    worker.postMessage(connect, [channel.port2, ...ports]);
+    worker.postMessage(connect, [...realPorts([channel.port2]), ...ports]);
     if (pace) worker.postMessage(pace);
     if (cap) worker.postMessage(cap);
     const connected = (frames.connectSlow?.(channel.port1) ?? Promise.resolve()).catch(
@@ -187,7 +190,7 @@ export function createSlowClient(
     if (!live) return;
     live.worker.terminate();
     for (const v of live.helpers) v.terminate();
-    live.channel.port1.close();
+    live.channel.port1.close?.();
     live = null;
   }
   /** The running slow worker, started if `release` ended it. */

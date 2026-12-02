@@ -112,10 +112,11 @@ export interface BatchPreviews {
 
 /**
  * Where motion correction runs: `webgpu`, or WASM because it was turned off
- * (`?gpu=0`), WebGPU is unavailable (no adapter, or settings it cannot run),
+ * (`?gpu=0`) or timed slower than the CPU (`motion-choice.ts`), WebGPU is unavailable (no adapter, or settings it cannot run),
  * or the GPU failed mid-run.
  */
-export type MotionBackend = 'webgpu' | 'wasm-off' | 'wasm-unavailable' | 'wasm-failed';
+export type MotionBackend =
+  'webgpu' | 'wasm-off' | 'wasm-faster' | 'wasm-unavailable' | 'wasm-failed';
 
 /** What one pipeline step yields: setup progress, a processed batch, or the end of the run. */
 export type PipelineStepResult =

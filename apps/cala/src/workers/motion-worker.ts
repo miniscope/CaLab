@@ -5,8 +5,11 @@
  * upstream as soon as the batch is registered; the output buffer comes back
  * from the trace worker. See `lib/pipeline-stages.ts`.
  */
+// First: relayed stage links (`?relay`) must reach their ports before `onmessage` sees anything.
+import '../lib/relay-port.ts';
 import { initCalaWasm } from '../lib/cala-wasm.ts';
 import { jobTransferables, MotionStage } from '../lib/pipeline-stages.ts';
+import type { MotionChoice } from '../lib/motion-choice.ts';
 import { StagePool } from '../lib/stage-pool.ts';
 import type { FrameResponse } from './frame-types.ts';
 import type { StageFree, StageLink, StageMsg, StageShifts } from './stage-types.ts';
@@ -25,7 +28,9 @@ let down: MessagePort | null = null;
 let stage: MotionStage | null = null;
 let pool: StagePool | null = null;
 let epoch = 0;
-let useGpu = true;
+let useGpu: boolean | 'auto' = true;
+// `auto`: the GPU/CPU choice, kept across this worker's runs (`motion-choice.ts`).
+const choice: MotionChoice = { decided: null, px: 0 };
 // Discover only: stage A needs the shifts for the flat-field estimator (Extract replays them).
 let sendShifts = false;
 // Finished jobs leave in arrival order; the GPU warp readback of one overlaps the next job's estimate.
@@ -51,7 +56,7 @@ async function handle(msg: StageMsg): Promise<void> {
         msg.setup.plan.batchSize * msg.setup.width * msg.setup.height,
       );
       pool = p;
-      stage = new MotionStage(msg.setup, () => p.acquire(), useGpu);
+      stage = new MotionStage(msg.setup, () => p.acquire(), useGpu === 'auto' ? choice : useGpu);
       sendShifts = !msg.setup.replay;
       down?.postMessage(msg);
       break;
@@ -115,7 +120,7 @@ workerScope.onmessage = (e) => {
   up?.close();
   down?.close();
   up = e.data.up;
-  useGpu = e.data.gpu !== false;
+  useGpu = e.data.gpu ?? true;
   down = e.data.down ?? null;
   up.onmessage = (ev: MessageEvent<StageMsg>) => {
     const msg = ev.data;

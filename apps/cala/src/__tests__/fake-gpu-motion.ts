@@ -17,6 +17,8 @@ export interface FakeFaults {
   mapError?: (buffer: FakeBuffer, n: number) => Error | null;
   /** After `lose`, `mapAsync` resolves (with whatever the buffer holds) instead of rejecting. */
   lostMapsResolve?: boolean;
+  /** Every `mapAsync` takes this long (a slow readback). */
+  mapDelayMs?: number;
 }
 
 /** The fake device's controls, after `installFakeGpu`. */
@@ -70,6 +72,8 @@ export function installFakeGpu(faults: FakeFaults = {}): FakeGpu {
       },
       async mapAsync() {
         maps++;
+        const delay = ctl.faults.mapDelayMs;
+        if (delay) await new Promise((r) => setTimeout(r, delay));
         if (lostReason !== null && !ctl.faults.lostMapsResolve)
           throw new Error(`mapAsync: ${lostReason}`);
         if (b.destroyed) throw new Error('mapAsync: the buffer was destroyed');
