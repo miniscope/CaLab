@@ -182,7 +182,7 @@ function runSettings(id: AnalysisId, run: ShownRun): Record<string, unknown> {
   return out;
 }
 
-/** The right-hand column: the headline, the counts and the run's facts. */
+/** The right-hand column: the headline, the counts, the sortable cell list and the run's facts. */
 const Summary: Component<{ id: AnalysisId; run: ShownRun; parts: Parts }> = (p) => {
   const rows = (): [string, string][] => [
     ['Run type', runTypeText(p.run.record.n_shuffles, p.run.quickLook === true)],
@@ -228,8 +228,9 @@ const Summary: Component<{ id: AnalysisId; run: ShownRun; parts: Parts }> = (p) 
 /**
  * The Results window of one analysis: a run picker (the shown run and the session's saved runs),
  * the run's type and status, four views (Overview: headline, export and save; Visualizations:
- * the population figure with Expand and SVG / PNG / CSV; Tables; Statistics: the run record),
- * the Summary column, and Actions (apply the run's settings, open the analysis's results page).
+ * a Plot list of the analysis's figures, each with Expand and SVG / PNG / CSV; Tables;
+ * Statistics: the run record), the Summary column, and Actions (apply the run's settings after a
+ * confirmation, open the analysis's results page). Success is a toast; errors stay inline.
  */
 export const ResultsWindow: Component<{ id: AnalysisId }> = (p) => {
   // The analysis is fixed for the component's life: its parent mounts one per id (keyed).

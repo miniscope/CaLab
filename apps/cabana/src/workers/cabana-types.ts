@@ -147,7 +147,7 @@ export interface PethEventsRequest {
 
 /** The events a PETH run would analyse, before the run (`crates/cabana` `plan_events`). */
 export interface PethEventCount {
-  /** Event times found (epochs and label runs: after the shortest-epoch rule), s. */
+  /** Events found (epochs and label runs: those long enough to give one). */
   given: number;
   /** Epochs or label runs shorter than `peth.min_epoch_s`: no event. */
   short: number;

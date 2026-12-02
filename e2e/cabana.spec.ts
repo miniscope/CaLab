@@ -778,7 +778,52 @@ test('CaBaNA: a saved run opens in the Results window, whose views switch and ex
     await page.getByTestId('results-open-peth').click();
     await page.getByTestId('results-window-peth').click();
     await expect(page.getByTestId('rw-info')).toContainText('2026-12-03_12-20-00_cabana');
+    // Its second figure: the responsive cells and their latency, exported with the cells' CSV.
+    await page.getByTestId('rw-tab-viz').click();
+    await page
+      .getByTestId('rw-plot-type')
+      .selectOption({ label: 'Responsive cells and their latency' });
+    await expect(page.getByTestId('peth-latency')).toContainText('not responsive, of 24 cells');
+    const lat = page.waitForEvent('download');
+    await page.getByTestId('rw-figure-csv').click();
+    expect((await lat).suggestedFilename()).toMatch(/-peth-latency\.csv$/);
+    await expect(page.getByTestId('rw-cell-list')).toContainText('responsive');
+    // The auROC run's second figure: every cell in every comparison.
+    await page.getByTestId('results-window-close').click();
+    await page.getByTestId('results-open-auroc').click();
+    await page.getByTestId('results-window-auroc').click();
+    await page.getByTestId('rw-tab-viz').click();
+    await page
+      .getByTestId('rw-plot-type')
+      .selectOption({ label: 'auROC of every cell in every comparison' });
+    await expect(page.getByTestId('auroc-matrix').locator('canvas')).toBeVisible();
+    await expect(page.getByTestId('rw-cell-list-count')).toHaveText('24 rows');
     if (process.env.CABANA_SHOTS)
       await win.screenshot({ path: join(process.env.CABANA_SHOTS, 'results-window.png') });
+  });
+});
+
+test('CaBaNA: PETH Configure says when the engine refuses the drafted windows', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await openCards(page);
+    await page.getByTestId('configure-open-peth').click();
+    const dialog = page.getByTestId('configure-peth');
+    await page.getByTestId('configure-section-events').click();
+    await expect(page.getByTestId('peth-events-row').first()).toContainText(/Ready|Too few/);
+    // A curve window of 1 s before the event leaves the baseline window outside it.
+    await page.getByTestId('configure-section-peth').click();
+    const row = dialog.locator('[data-pointer="/peth/pre_s"]');
+    await row.locator('input').fill('1');
+    await row.locator('input').blur();
+    await page.getByTestId('configure-section-events').click();
+    await expect(page.getByTestId('peth-events-plan')).toContainText('Events not counted');
+    await expect(page.getByTestId('peth-events-timeline')).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await page.getByTestId('configure-discard').click();
+    await expect(dialog).toHaveCount(0);
   });
 });

@@ -38,8 +38,9 @@ export const PethEvents: Component<{ params: () => CabanaParams }> = (p) => {
     ({ rows, prm }) => countEvents(rows, prm),
   );
   const chosen = () => eventRows().findIndex((r) => r.value === eventValue());
-  const countOf = (i: number): PethEventCount | undefined =>
-    counts.error ? undefined : counts.latest?.[i];
+  /** The counts, or undefined while counting or after a refusal (reading a failed resource throws). */
+  const ok = (): PethEventCount[] | undefined => (counts.error ? undefined : counts.latest);
+  const countOf = (i: number): PethEventCount | undefined => ok()?.[i];
   return (
     <div class="peth-events-plan" data-testid="peth-events-plan">
       <Show when={counts.error}>
@@ -118,8 +119,8 @@ export const PethEvents: Component<{ params: () => CabanaParams }> = (p) => {
       <Show when={chosen() >= 0 && countOf(chosen())}>
         {(c) => <EventSummary name={rowName(eventRows()[chosen()])} c={c()} prm={p.params()} />}
       </Show>
-      <Show when={counts.latest && !counts.error && sessionFrameTimes()}>
-        <EventTimeline counts={counts.latest!} t={sessionFrameTimes()!} chosen={chosen()} />
+      <Show when={ok() && sessionFrameTimes()}>
+        <EventTimeline counts={ok() ?? []} t={sessionFrameTimes()!} chosen={chosen()} />
       </Show>
     </div>
   );
