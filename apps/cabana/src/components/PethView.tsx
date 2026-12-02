@@ -97,7 +97,7 @@ const EventChooser: Component = () => (
   </div>
 );
 
-const HEAT_ROW = 6;
+const HEAT_ROW = 10;
 
 /** Event counts and the response heatmap of every cell, sorted. */
 const PethOverview: Component<{ run: PethRunView }> = (props) => {
@@ -160,7 +160,7 @@ const PethOverview: Component<{ run: PethRunView }> = (props) => {
             ]}
           />
           <label>
-            Colour range: -{' '}
+            Colour range ±{' '}
             <input
               type="number"
               min="0"
@@ -172,7 +172,7 @@ const PethOverview: Component<{ run: PethRunView }> = (props) => {
                 if (v > 0) setLimit(v);
               }}
             />{' '}
-            to + this (activity units, fixed)
+            (activity units, fixed)
           </label>
         </div>
         <div class="peth-heatmap" data-testid="peth-heatmap">
@@ -192,6 +192,13 @@ const PethOverview: Component<{ run: PethRunView }> = (props) => {
             }}
           />
           <div class="peth-heatmap__zero" style={{ left: `${zeroX()}%` }} title="event" />
+        </div>
+        <div class="peth-heatmap__axis">
+          <span>{r().binTimesS[0].toFixed(1)} s</span>
+          <span>event</span>
+          <span>
+            {(r().binTimesS[r().nBins - 1] + (r().binTimesS[1] - r().binTimesS[0])).toFixed(1)} s
+          </span>
         </div>
         <p class="place-overview__legend">
           One row per cell, sorted by{' '}
@@ -364,6 +371,13 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
                   latency {latency().toFixed(2)} s
                 </text>
               </Show>
+              <For each={[x0(), 0, x1()]}>
+                {(t) => (
+                  <text x={sx(t)} y={H - PAD + 12} text-anchor="middle" class="axis-label">
+                    {t.toFixed(1)}
+                  </text>
+                )}
+              </For>
               <text x={W / 2} y={H - 8} text-anchor="middle" class="axis-label">
                 time from the event, s ({x0().toFixed(1)} to {x1().toFixed(1)})
               </text>

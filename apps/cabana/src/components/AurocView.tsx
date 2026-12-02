@@ -2,6 +2,7 @@ import type { Component } from 'solid-js';
 import { For, Show, createEffect, createSignal, on } from 'solid-js';
 import { downloadBlob, downloadText } from '@calab/io';
 import { Badge, MetricTile } from '@calab/ui';
+import { OKABE_ITO } from '@calab/ui/palette';
 import { aurocCsv, aurocNpz, type AurocResults } from '../lib/auroc-results.ts';
 import {
   addPair,
@@ -40,6 +41,8 @@ import { saveAurocRun } from '../lib/project-write.ts';
 import { AUROC_BLOCKS, SettingsView } from './SettingsView.tsx';
 import { ExportBar, RunDetails, RunPanel, SavedRuns, WarningList } from './RunWorkspace.tsx';
 
+const HIGHER_FILL = OKABE_ITO.blue;
+const LOWER_FILL = OKABE_ITO.vermillion;
 const SCOPE = { blocks: AUROC_BLOCKS, title: 'auROC settings' } as const;
 const fmtP = (p: number): string =>
   Number.isFinite(p) ? (p < 0.001 ? '< 0.001' : p.toFixed(3)) : 'not tested';
@@ -131,8 +134,8 @@ const StatesChooser: Component = () => {
   );
 };
 
-const W = 300;
-const H = 110;
+const W = 480;
+const H = 150;
 const BINS = 20;
 
 /** Counts per comparison and the auROC distribution of the selected one. */
@@ -256,8 +259,8 @@ const AurocOverview: Component<{ run: AurocRunView }> = (props) => {
             return (
               <>
                 {seg(h.neither, 0, 'var(--text-secondary)')}
-                {seg(h.lower, h.neither, 'var(--info, #4a7)')}
-                {seg(h.higher, h.neither + h.lower, 'var(--accent)')}
+                {seg(h.lower, h.neither, LOWER_FILL)}
+                {seg(h.higher, h.neither + h.lower, HIGHER_FILL)}
               </>
             );
           }}
@@ -267,8 +270,10 @@ const AurocOverview: Component<{ run: AurocRunView }> = (props) => {
         </text>
       </svg>
       <p class="place-overview__legend">
-        {cmp().name}: bars are cells; colour marks cells higher (accent) or lower (green) in the
-        first group at the corrected significance level.
+        {cmp().name}: bars are cells; cells called higher
+        <span class="auroc-legend__swatch" style={{ background: HIGHER_FILL }} /> or lower
+        <span class="auroc-legend__swatch" style={{ background: LOWER_FILL }} /> in the first group
+        at the corrected significance level, the rest grey.
       </p>
     </div>
   );
@@ -294,9 +299,9 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
     Math.max(
       1e-9,
       ...split()
-        .map((s) => s.q75)
+        .flatMap((s) => [s.mean, s.q75])
         .filter(Number.isFinite),
-    );
+    ) * 1.4;
   return (
     <div class="auroc-inspector" data-testid="auroc-inspector">
       <label>
@@ -330,7 +335,7 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
             viewBox={`0 0 ${W} ${20 + split().length * 26}`}
             class="auroc-inspector__split"
             role="img"
-            aria-label="Activity by state: median and quartiles"
+            aria-label="Activity by state: mean, median and quartiles"
             data-testid="auroc-split"
           >
             <For each={split()}>
@@ -341,29 +346,34 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
                     <text x={86} y={12} text-anchor="end" class="axis-label">
                       {s.name} ({s.n})
                     </text>
-                    <Show when={Number.isFinite(s.median)}>
+                    <Show when={Number.isFinite(s.mean)}>
                       <rect
-                        x={x(s.q25)}
-                        y={3}
-                        width={Math.max(1, x(s.q75) - x(s.q25))}
-                        height={14}
-                        fill="var(--accent)"
-                        fill-opacity="0.35"
+                        x={90}
+                        y={4}
+                        width={Math.max(1, x(s.mean) - 90)}
+                        height={12}
+                        fill={HIGHER_FILL}
+                        fill-opacity="0.6"
+                      />
+                      <line
+                        x1={x(s.q25)}
+                        x2={x(s.q75)}
+                        y1={10}
+                        y2={10}
+                        stroke="var(--text-primary, currentColor)"
+                        stroke-width="1.5"
                       />
                       <line
                         x1={x(s.median)}
                         x2={x(s.median)}
-                        y1={1}
-                        y2={19}
-                        stroke="var(--accent)"
+                        y1={5}
+                        y2={15}
+                        stroke="var(--text-primary, currentColor)"
                         stroke-width="2"
                       />
-                      <circle
-                        cx={x(Math.min(s.mean, hi()))}
-                        cy={10}
-                        r={3}
-                        fill="var(--text-primary, currentColor)"
-                      />
+                      <text x={x(Math.max(s.mean, s.q75)) + 4} y={14} class="axis-label">
+                        mean {s.mean.toPrecision(2)}
+                      </text>
                     </Show>
                   </g>
                 );
@@ -371,9 +381,9 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
             </For>
           </svg>
           <p class="place-overview__legend">
-            Per state: box is the quartiles, bar the median, dot the mean of the cell's activity
-            over the state's scored frames; every state shares one axis from 0 to{' '}
-            {hi().toPrecision(3)}.
+            Per state, over its scored frames: the bar is the mean activity, the line the quartiles
+            with a tick at the median (spike activity is mostly 0, so the median and quartiles can
+            sit at 0). Every state shares one axis from 0 to {hi().toPrecision(3)}.
           </p>
         </Show>
         <table class="place-inspector__table" data-testid="auroc-cell-table">

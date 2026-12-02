@@ -25,7 +25,7 @@ export const RunPanel: Component<{
       data-testid={`${props.testid}-run-start`}
       disabled={props.block !== null}
       title={props.block ?? undefined}
-      onClick={props.onStart}
+      onClick={() => props.onStart()}
     >
       {props.label}
     </button>

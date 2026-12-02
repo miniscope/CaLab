@@ -32,6 +32,9 @@ const PLACE_RUN = '2026-12-03_12-00-00_cabana';
 const AUROC_RUN = '2026-12-03_12-10-00_cabana';
 const PETH_RUN = '2026-12-03_12-20-00_cabana';
 
+/** A record as is (a generic keeps the excess-property check off). */
+const rec = <T extends { core_version: string }>(r: T): T => r;
+
 type Inputs = Awaited<ReturnType<typeof sessionInputs>>;
 
 /** The parts of a run file the analysis reads: the record and the params of the blocks it uses. */
@@ -136,7 +139,7 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
       ...base,
       artifact: CABANA_AUROC,
       path: sessionArtifactPath(SESSION_A, CABANA_AUROC_FILE),
-      record: {
+      record: rec({
         analysis: 'auroc',
         seed: i.params.null.seed,
         rng_version: auroc.rngVersion,
@@ -155,7 +158,7 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
         comparisons: comparisonRecords(auroc),
         selective_cells: 0,
         warnings: aurocWarnings(auroc, durationS, i.params.inference.short_session_s),
-      },
+      }),
     },
     new Date('2026-12-03T12:10:01.000Z'),
   );
@@ -184,7 +187,7 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
       requested: pethParams as unknown as Record<string, unknown>,
       artifact: CABANA_PETH,
       path: sessionArtifactPath(SESSION_A, CABANA_PETH_FILE),
-      record: {
+      record: rec({
         analysis: 'peth',
         seed: i.params.null.seed,
         rng_version: peth.rngVersion,
@@ -209,7 +212,7 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
         baseline_gap_s: peth.baselineGapS,
         responsive_cells: peth.responsive.reduce((n, v) => n + v, 0),
         warnings: pethWarnings(peth, durationS, i.params.inference.short_session_s),
-      },
+      }),
     },
     new Date('2026-12-03T12:20:01.000Z'),
   );
