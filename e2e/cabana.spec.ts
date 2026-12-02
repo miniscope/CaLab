@@ -13,6 +13,8 @@ import {
 } from '../apps/cabana/src/lib/examples/example-project.ts';
 import { writeNpy } from '../packages/io/src/npy-writer.ts';
 import { zipFiles } from '../packages/io/src/zip.ts';
+import { ZipArchive } from '../packages/io/src/zip-reader.ts';
+import { bytesSource } from '../packages/io/src/__fixtures__/cala-export-fixture.ts';
 
 /** Write the example animal folder (plus `extra` files below it) and open it in CaBaNA. */
 async function openExample(
@@ -32,6 +34,22 @@ async function openExample(
   await page.goto('CaBaNA/');
   await page.getByTestId('project-folder-input').setInputFiles(animal);
   await expect(page.getByTestId('project-name')).toHaveText('mouse1');
+}
+
+/**
+ * Open a built-in example from "Try example data" on Getting started. Without `keepPicker` the
+ * browser has no folder picker (as Firefox and Safari), so saving a copy downloads a zip.
+ */
+async function openBuiltIn(page: Page, id: string, keepPicker = false): Promise<void> {
+  if (!keepPicker)
+    await page.addInitScript(() => {
+      delete (window as { showDirectoryPicker?: unknown }).showDirectoryPicker;
+    });
+  await page.goto('CaBaNA/');
+  await page.getByTestId('example-menu').click();
+  await page.getByTestId(`example-${id}`).click();
+  await expect(page.getByTestId('project-name')).toHaveText(`example-${id}`, { timeout: 30_000 });
+  await expect(page.getByTestId('saved-state')).toHaveText('Example project, not saved');
 }
 
 const withRoot = async (fn: (root: string) => Promise<void>) => {
@@ -304,8 +322,8 @@ test('CaBaNA: the example session runs the place-cell analysis, shows and export
 test('CaBaNA: the tutorial advances with the user through session, card, run and results', async ({
   page,
 }) => {
-  await withRoot(async (root) => {
-    await openExample(page, root);
+  {
+    await openBuiltIn(page, 'tuned');
     await page.getByTestId('tutorial-start').click();
     const next = page.locator('.driver-popover-next-btn');
     await expect(page.locator('.driver-popover-title')).toHaveText('Place cells in an open field');
@@ -325,7 +343,7 @@ test('CaBaNA: the tutorial advances with the user through session, card, run and
     });
     await page.getByTestId('open-results-place').click();
     await expect(page.locator('.driver-popover-title')).toHaveText('The population');
-  });
+  }
 });
 
 /** The runs the Python parity fixture holds (place, auROC and PETH of session A), as extra project files. */
@@ -466,11 +484,11 @@ test('CaBaNA: the PETH workspace runs on epoch onsets and shows curves, counts a
   });
 });
 
-test('CaBaNA: a 15-minute example finds the planted tone, zone and place cells without a short-session warning', async ({
+test('CaBaNA: the built-in tuned example finds the planted tone, zone and place cells without a short-session warning', async ({
   page,
 }) => {
-  await withRoot(async (root) => {
-    await openExample(page, root, new Map(), { frames: 15 * 60 * FPS, rich: true });
+  {
+    await openBuiltIn(page, 'tuned');
     await openSession(page, 0);
     // PETH on the tones: the planted responders (6 excited, 2 suppressed) are called.
     await openCards(page);
@@ -500,9 +518,63 @@ test('CaBaNA: a 15-minute example finds the planted tone, zone and place cells w
         .click({ position: { x: 30, y: 4 } });
       await page
         .getByTestId('peth-view')
-        .screenshot({ path: join(process.env.CABANA_SHOTS, 'peth-workspace-15min.png') });
+        .screenshot({ path: join(process.env.CABANA_SHOTS, 'peth-workspace-10min.png') });
     }
-  });
+  }
+});
+
+test('CaBaNA: an example from the menu runs an analysis in memory and saves a copy', async ({
+  page,
+  browserName,
+}) => {
+  // Chromium: the folder picker returns the origin-private folder, as a picked folder would be.
+  const picker = browserName === 'chromium';
+  if (picker)
+    await page.addInitScript(() => {
+      (window as unknown as { showDirectoryPicker: () => Promise<unknown> }).showDirectoryPicker =
+        () => navigator.storage.getDirectory();
+    });
+  await openBuiltIn(page, 'tracking', picker);
+  await expect(page.getByTestId('example-note')).toContainText('Example project, not saved');
+  await openSession(page, 0);
+  // The planted tracking problems are flagged on Data visualization.
+  await expect(page.getByTestId('step-viz')).toContainText('flagged');
+  await runFromCard(page, 'place');
+  await openResultsPage(page, 'place');
+  await page.getByTestId('place-save-run').click();
+  await expect(page.getByText(/Kept as run .*_cabana in the example, in memory/)).toBeVisible();
+
+  await page.getByTestId('step-project').click();
+  if (picker) {
+    await page.getByTestId('example-save-copy').click();
+    await expect(page.getByTestId('saved-state')).toHaveText('Settings save in the project');
+    await expect(page.getByTestId('example-note')).toHaveCount(0);
+    const runs = await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const animal = await root.getDirectoryHandle('example-tracking');
+      const project = await animal.getDirectoryHandle('calab-project');
+      const runs = await project.getDirectoryHandle('runs');
+      const out: string[] = [];
+      for await (const k of (runs as unknown as { keys(): AsyncIterable<string> }).keys())
+        out.push(k);
+      return out.sort();
+    });
+    expect(runs.some((r) => r.endsWith('_cabana'))).toBe(true);
+    expect(runs).toContain('2026-12-01_12-30-00_behavior');
+  } else {
+    const download = page.waitForEvent('download');
+    await page.getByTestId('example-save-copy').click();
+    const zip = await download;
+    expect(zip.suggestedFilename()).toBe('example-tracking.zip');
+    const archive = await ZipArchive.open(bytesSource(readFileSync((await zip.path())!)));
+    const names = archive.entries.map((e) => e.name);
+    expect(
+      names.some((n) =>
+        /^example-tracking\/calab-project\/runs\/.*_cabana\/calab-run\.json$/.test(n),
+      ),
+    ).toBe(true);
+    expect(names).toContain('example-tracking/calab-project/calab-project.json');
+  }
 });
 
 test('CaBaNA: the steps are closed without a session and show the example session’s status', async ({

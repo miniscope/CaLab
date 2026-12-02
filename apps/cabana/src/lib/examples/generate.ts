@@ -15,5 +15,6 @@ export function generateExample(
       else reject(new Error(e.data.error));
     };
     worker.onerror = (e) => reject(new Error(e.message || 'The example could not be generated.'));
+    worker.postMessage(options);
   }).finally(() => worker.terminate());
 }
