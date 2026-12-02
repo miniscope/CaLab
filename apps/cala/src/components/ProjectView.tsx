@@ -218,6 +218,7 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
           .rows()
           .map((r) => r.planned)}
         loading={p().loading()}
+        progress={p().probeProgress()}
         live={live()}
         pipeline={props.pipeline}
         onInvalid={onInvalid}

@@ -1770,3 +1770,13 @@
   margin: 0;
   font-size: var(--font-size-sm);
 }
+
+.cala-download-status {
+  max-width: 36ch;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.cala-setup__open-progress {
+  width: min(100%, 36ch);
+}

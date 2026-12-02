@@ -63,7 +63,8 @@ A **Miniscope recording folder**: a numbered series of `.avi` files, plus the si
   It streams about 7 MB per second of recording, more at Max speed, so use a fast
   connection. It runs slower than files on your computer, by how much depends on your
   connection and where you are; the run screen's header says **Streamed from the web** with the download speed of
-  the last 3 s.
+  the last 3 s. While it opens, the preview shows how much has downloaded; the first open
+  after nobody has used it for a while can take 10–20 s while the host fetches the files.
 - The start page also has an optional live-source field (a WebSocket address, see the
   README). Leave it empty to work from files.
 

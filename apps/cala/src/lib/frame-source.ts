@@ -420,6 +420,7 @@ async function openRecording(
   // Header reads are throttled: a multi-day recording has thousands of files, and
   // each is a few small reads that a network drive answers slowly.
   let opening = 0;
+  onProgress?.(0, group.avis.length);
   const all = await mapLimit(group.avis, OPEN_CONCURRENCY, async ({ file }) => {
     const header = await openAvi(file);
     onProgress?.(++opening, group.avis.length);
@@ -573,7 +574,10 @@ export class FrameSource {
     this.info = info;
   }
 
-  /** Open a Miniscope folder given as the flat list of its files (see `entriesFromFiles`). */
+  /**
+   * Open a Miniscope folder given as the flat list of its files (see `entriesFromFiles`).
+   * `onProgress` hears (0, videos) before the first video is opened, then once per opened video.
+   */
   static async open(
     entries: FolderEntry[],
     options: { onProgress?: (opened: number, total: number) => void } = {},
@@ -607,7 +611,9 @@ export class FrameSource {
     let done = 0;
     try {
       for (const session of sessions) {
-        const r = await openRecording(session.entries, () => options.onProgress?.(++done, total));
+        const r = await openRecording(session.entries, (n) => {
+          if (n > 0) options.onProgress?.(++done, total);
+        });
         opened.push({ session, r });
       }
     } catch (err) {

@@ -70,6 +70,14 @@ export interface CellsSettings extends Omit<RunCells, 'sessionStarts'> {
  */
 export type SessionProbeResult = { info: FrameSourceInfo; thumb?: ProbeThumb } | { error: string };
 
+/** How far a probe has got: video files opened of the session being opened (0-based). */
+export interface ProbeProgress {
+  session: number;
+  sessions: number;
+  opened: number;
+  total: number;
+}
+
 /**
  * Main thread -> pipeline workers. `id` pairs a request with its response. The frame worker takes
  * all but `connect-slow`, `connect-compress`, `release-compress`, `set-discovery` and
@@ -149,6 +157,8 @@ export type FrameResponse =
   | { type: 'opened'; id: number; info: FrameSourceInfo }
   /** One entry per probed session: its info, or why it could not be opened. Thumbnails are transferred. */
   | { type: 'probed'; id: number; results: SessionProbeResult[] }
+  /** Sent while a `probe` opens files, at most every `PROBE_PROGRESS_MS`, and once per finished session. */
+  | ({ type: 'probe-progress'; id: number } & ProbeProgress)
   | {
       type: 'frames';
       id: number;

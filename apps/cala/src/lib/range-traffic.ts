@@ -54,6 +54,8 @@ export function noteRangeBytes(bytes: number): void {
 export interface TrafficMeter {
   /** Bytes per second received over the last `TRAFFIC_WINDOW_MS`; null in the first `TRAFFIC_POST_MS`. */
   bytesPerSecond(): number | null;
+  /** Bytes received since the meter started. */
+  bytesReceived(): number;
   stop(): void;
 }
 
@@ -70,10 +72,13 @@ export function startTrafficMeter(options: TrafficMeterOptions = {}): TrafficMet
   const ch = options.channel !== undefined ? options.channel : openChannel();
   const startedAt = now();
   const samples: { at: number; bytes: number }[] = [];
+  let total = 0;
   if (ch) {
     ch.onmessage = (e: MessageEvent) => {
       const bytes = (e.data as { bytes?: unknown } | null)?.bytes;
-      if (typeof bytes === 'number' && bytes > 0) samples.push({ at: now(), bytes });
+      if (typeof bytes !== 'number' || !(bytes > 0)) return;
+      samples.push({ at: now(), bytes });
+      total += bytes;
     };
   }
   return {
@@ -86,10 +91,17 @@ export function startTrafficMeter(options: TrafficMeterOptions = {}): TrafficMet
       for (const s of samples) sum += s.bytes;
       return sum / (span / 1000);
     },
+    bytesReceived: () => total,
     stop() {
       if (!ch) return;
       ch.onmessage = null;
       ch.close();
     },
   };
+}
+
+/** Megabytes (1e6 bytes) for display: two decimals below 1, one below 10, whole above. */
+export function formatMB(mb: number): string {
+  if (mb < 1) return mb.toFixed(2);
+  return mb < 10 ? mb.toFixed(1) : Math.round(mb).toString();
 }

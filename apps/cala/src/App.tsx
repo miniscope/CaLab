@@ -68,7 +68,7 @@ import { createSideTab, showPickedCell } from './lib/side-tab.ts';
 import { OpenFolder } from './components/OpenFolder.tsx';
 import { configuredExampleUrl } from './lib/example-recording.ts';
 import { UrlFile } from './lib/url-file.ts';
-import { startTrafficMeter } from './lib/range-traffic.ts';
+import { formatMB, startTrafficMeter } from './lib/range-traffic.ts';
 import { RunPanel } from './components/RunPanel.tsx';
 import { Compute } from './components/Compute.tsx';
 import { SettingsTab } from './components/SettingsTab.tsx';
@@ -930,7 +930,6 @@ const App: Component = () => {
       meter.stop();
     });
   });
-  const formatMBps = (v: number) => (v < 10 ? v.toFixed(1) : Math.round(v).toString());
 
   /** The session whose recording is open on its own (null: none, a Joint run's, or a stream). */
   let openCandidate: SessionCandidate | null = null;
@@ -1228,8 +1227,10 @@ const App: Component = () => {
   const loadRecent = () => void recentStore.list().then(setRecent);
   loadRecent();
   const project = createProjectStore({
-    probe: (s) =>
-      client.probe ? client.probe(s) : Promise.reject(new Error('Sessions cannot be read here.')),
+    probe: (s, onProgress) =>
+      client.probe
+        ? client.probe(s, onProgress)
+        : Promise.reject(new Error('Sessions cannot be read here.')),
     multiRun,
     recent: recentStore,
     drafts: createIdbDraftStore(),
@@ -2044,7 +2045,7 @@ const App: Component = () => {
                         Streamed from the web &middot;{' '}
                         <span class="cala-streamed__rate" data-testid="streamed-rate">
                           <Show when={netMBps()} fallback={<span class="cala-muted">–</span>}>
-                            {(v) => <>{formatMBps(v())} MB/s</>}
+                            {(v) => <>{formatMB(v())} MB/s</>}
                           </Show>
                         </span>
                         <HelpTip

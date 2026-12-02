@@ -18,7 +18,12 @@ import type { FrameReader } from '../lib/pipeline-types.ts';
 import { FrontStage, jobTransferables } from '../lib/pipeline-stages.ts';
 import { FramePreviewSetting } from '../lib/frame-preview-setting.ts';
 import { StagePool } from '../lib/stage-pool.ts';
-import type { FrameRequest, FrameResponse, SessionProbeResult } from './frame-types.ts';
+import type {
+  FrameRequest,
+  FrameResponse,
+  ProbeProgress,
+  SessionProbeResult,
+} from './frame-types.ts';
 import type { FlatFieldDown, FlatFieldUp } from './flat-field-types.ts';
 import type { StageFree, StageMsg, StageShifts } from './stage-types.ts';
 
@@ -92,6 +97,9 @@ const workerScope = globalThis as unknown as {
   postMessage(msg: unknown, transfer?: Transferable[]): void;
   onmessage: ((e: MessageEvent<FrameRequest>) => void) | null;
 };
+
+/** A probe reports its progress at most this often, ms (the setup page shows it at 2 Hz). */
+const PROBE_PROGRESS_MS = 500;
 
 function post(msg: FrameResponse, transfer: Transferable[] = []): void {
   workerScope.postMessage(msg, transfer);
@@ -167,9 +175,20 @@ async function handle(req: FrameRequest): Promise<void> {
         await initCalaWasm();
         const results: SessionProbeResult[] = [];
         const transfer: Transferable[] = [];
-        for (const s of req.sessions) {
+        let lastProgress = -Infinity;
+        const progress = (p: ProbeProgress, always: boolean) => {
+          const now = performance.now();
+          if (!always && now - lastProgress < PROBE_PROGRESS_MS) return;
+          lastProgress = now;
+          post({ type: 'probe-progress', id: req.id, ...p });
+        };
+        for (const [session, s] of req.sessions.entries()) {
+          const sessions = req.sessions.length;
           try {
-            const probed = await FrameSource.open(s.entries);
+            const probed = await FrameSource.open(s.entries, {
+              onProgress: (opened, total) =>
+                progress({ session, sessions, opened, total }, opened === total),
+            });
             try {
               const thumb = await firstFrameThumb(probed);
               results.push(thumb ? { info: probed.info, thumb } : { info: probed.info });

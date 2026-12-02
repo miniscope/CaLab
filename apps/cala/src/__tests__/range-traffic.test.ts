@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  formatMB,
   noteRangeBytes,
   startTrafficMeter,
   TRAFFIC_POST_MS,
@@ -46,6 +47,19 @@ describe('startTrafficMeter', () => {
     expect(meter.bytesPerSecond()).toBe((1_000_000 + 3_000_000) / (TRAFFIC_WINDOW_MS / 1000));
   });
 
+  it('counts every byte received since it started', () => {
+    let t = 0;
+    const { ch, post } = fakeChannel();
+    const meter = startTrafficMeter({ channel: ch, now: () => t });
+    expect(meter.bytesReceived()).toBe(0);
+    post(1_000);
+    t = 2 * TRAFFIC_WINDOW_MS;
+    post(500);
+    post('x');
+    // The total keeps bytes that have left the rate's window.
+    expect(meter.bytesReceived()).toBe(1_500);
+  });
+
   it('ignores posts that are not byte counts and closes on stop', () => {
     let t = 0;
     const { ch, post } = fakeChannel();
@@ -80,5 +94,13 @@ describe('noteRangeBytes', () => {
     vi.useRealTimers();
     expect(await received).toBe(350);
     meter.stop();
+  });
+});
+
+describe('formatMB', () => {
+  it('keeps two decimals below 1 MB, one below 10 MB, none above', () => {
+    expect(formatMB(0.0234)).toBe('0.02');
+    expect(formatMB(3.456)).toBe('3.5');
+    expect(formatMB(42.6)).toBe('43');
   });
 });
