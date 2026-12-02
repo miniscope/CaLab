@@ -34,7 +34,7 @@ import {
 } from './lib/compress-store.ts';
 import { createFactorExtract } from './lib/factor-extract.ts';
 import { FACTOR_STALL_TEXT, FactorSettle, FileSettleChoice } from './lib/factor-settle.ts';
-import { STOPPED_TEXT } from './lib/compress-runner.ts';
+import { factorName, STOPPED_TEXT } from './lib/compress-runner.ts';
 import { parsePageFlags } from './lib/page-flags.ts';
 import { createPass2Store, replayBlocked } from './lib/pass2-store.ts';
 import {
@@ -45,8 +45,17 @@ import {
   type StageName,
   type StageRun,
 } from './lib/run-stages.ts';
-import { createReviewClient } from './lib/review-client.ts';
-import { createReviewStore, reviewEvery } from './lib/review-store.ts';
+import { createPeriodicReview, reviewWorkers } from './lib/review-pool.ts';
+import type { CompressToReview } from './workers/review-types.ts';
+import { createReviewStore, REVIEW_EVERY_WINDOWS, reviewEvery } from './lib/review-store.ts';
+import { createFinalReview, finalBands } from './lib/final-review.ts';
+import {
+  candidateCentres,
+  historyFrames,
+  recentWindows,
+  reviewOn,
+  type CandidateCentre,
+} from './lib/review-history.ts';
 import { createIndexedDbFlatFieldCache } from './lib/flat-field-cache.ts';
 import { createSlowClient, PARALLEL_FORWARD_BUFFERS } from './lib/slow-client.ts';
 import { threadBudget } from './lib/thread-budget.ts';
@@ -152,7 +161,12 @@ const App: Component = () => {
   // On a recording `?factors` runs as with `?compress`, and `?factors=file` compresses on
   // the CPU.
   const pageFactors = flags.factors;
-  const reviewWindows = pageFactors.review ? reviewEvery(flags.review) : null;
+  // The history review: each run's `factors.history_review` (Advanced, off by default) decides;
+  // `?review` turns it on for every run and `?review=N` reviews every N windows, `?review=0` off.
+  const reviewForce = pageFactors.review ? true : pageFactors.reviewOff ? false : undefined;
+  const reviewWindows = reviewEvery(flags.review) ?? REVIEW_EVERY_WINDOWS;
+  const runReviews = (params: string | undefined): boolean =>
+    reviewForce ?? (params !== undefined && reviewOn(params));
   // The visit workers, the settle pool and the compress pool from one core count
   // (`lib/thread-budget.ts`). The settle pool: S more look-back workers that take only the
   // settle's chunks (worker 0 keeps need-driven look-back and the Final settle), started when a
@@ -162,7 +176,9 @@ const App: Component = () => {
   const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined;
   const threads = threadBudget(cores, {
     visits: flags.visits,
-    review: reviewWindows !== null,
+    // A core is left for the review only when the URL turns it on for every run: the counts are
+    // fixed when the page loads, before any run's settings are known.
+    review: reviewForce === true,
     lbpool: flags.lbpool,
     cpool: flags.cpool,
   });
@@ -176,15 +192,42 @@ const App: Component = () => {
   // `?compress`: also compress the preprocessed frames into low-rank factors, window by
   // window, in a worker of its own (windows and factors are files in OPFS).
   const compress = pageFactors.compressWorker ? createCompressStore(cells) : undefined;
-  // The review worker gets the factors from the compress worker; the cells it
-  // finds go to the slow loop, which takes them on probation.
-  const review =
-    reviewWindows === null
-      ? undefined
-      : createReviewStore(reviewWindows, (session, candidates) =>
-          slow.addReviewed(session, candidates),
-        );
-  const reviewClient = review ? createReviewClient((msg) => review.onMessage(msg)) : undefined;
+  // The compress worker asks for a review every few windows; the main thread runs it over band
+  // workers (`review-pool.ts`), and the cells it finds go to the slow loop, on probation.
+  // `?debug`: every candidate passed to the slow loop, with the review it came from (`__cala.reviewed`).
+  const reviewedLog: ({ source: 'periodic' | 'final' } & CandidateCentre)[] | null = flags.debug
+    ? []
+    : null;
+  const applyReviewed =
+    (source: 'periodic' | 'final') =>
+    (session: number, candidates: Float32Array): void => {
+      reviewedLog?.push(...candidateCentres(candidates).map((c) => ({ source, ...c })));
+      slow.addReviewed(session, candidates);
+    };
+  const review = pageFactors.compressWorker
+    ? createReviewStore(reviewWindows, applyReviewed('periodic'))
+    : undefined;
+  const bandWorker = () =>
+    new Worker(new URL('./workers/review-band-worker.ts', import.meta.url), { type: 'module' });
+  const periodic = review
+    ? createPeriodicReview({
+        makeWorker: bandWorker,
+        concurrency: reviewWorkers(cores),
+        toMain: (msg) => review.onMessage(msg),
+      })
+    : undefined;
+  const reviewChannel = periodic ? new MessageChannel() : undefined;
+  if (reviewChannel && periodic) {
+    reviewChannel.port2.onmessage = (e: MessageEvent<CompressToReview>) => periodic.handle(e.data);
+  }
+  // At Discover's end, one more review over the last minutes, in bands over several workers,
+  // before the Final settle starts (`final-review.ts`).
+  const finalReview = review
+    ? createFinalReview({
+        makeWorker: bandWorker,
+        apply: applyReviewed('final'),
+      })
+    : undefined;
   const lbPool = threads.settlePool;
   const cpool = threads.compressPool;
   const compressHelpers = helpersFor(cpool);
@@ -193,7 +236,13 @@ const App: Component = () => {
         client,
         (msg) => compress.onMessage(msg),
         undefined,
-        review && reviewClient ? { port: reviewClient.port, every: review.every } : undefined,
+        review && reviewChannel
+          ? {
+              port: reviewChannel.port1,
+              every: review.every,
+              ...(reviewForce !== undefined ? { force: reviewForce } : {}),
+            }
+          : undefined,
         compressHelpers > 0 ? { count: compressHelpers } : undefined,
       )
     : undefined;
@@ -301,6 +350,7 @@ const App: Component = () => {
           reset(session) {
             compress.reset(session);
             review.reset(session);
+            finalReview?.reset();
           },
         }
       : compress,
@@ -660,6 +710,20 @@ const App: Component = () => {
       compressClient?.backfill(cells.session(), slow?.version ?? 0);
     }
   });
+  // The final history review's outcome: a failure or a skip is a run warning.
+  if (finalReview) {
+    createEffect(() => {
+      const r = finalReview.result();
+      if (!r) return;
+      if (r.error)
+        runHistory.log({ frame: pipeline.processed(), kind: 'warning', detail: r.error });
+      else
+        console.info(
+          `cala final history review: ${r.candidates} candidates from ${r.windows} windows ` +
+            `in ${r.seconds.toFixed(1)} s over ${r.bands} workers`,
+        );
+    });
+  }
   // A factor run: when the slow loop waits for the factors, begin the settle on them or end
   // the wait; a watchdog gives up on a compressor that stopped while the settle or Extract waits.
   if (compress) {
@@ -687,12 +751,33 @@ const App: Component = () => {
           runHistory.log({ frame: frames, kind: 'warning', detail: FACTOR_STALL_TEXT });
         }
       } else watchdog.reset();
-      const state = compress.factors(ended, frames);
       const i = store.info();
+      // The final history review first: the settle waits for its cells (or its time limit).
+      const reviewing =
+        finalReview?.gate(session, waiting, st?.final === true, () => {
+          const info = compress.factorInfo();
+          const params = pipeline.runParams()?.json;
+          if (!info || !i || !params || info.windows.length === 0 || !runReviews(params))
+            return null;
+          // A periodic review still running stops: the final review covers the same history.
+          periodic?.stop(session);
+          return {
+            session,
+            folder: info.folder,
+            names: recentWindows(info.windows, historyFrames(params)).map(factorName),
+            width: i.width,
+            height: i.height,
+            params,
+            library: cells.libraryBytes() ?? null,
+            bands: finalBands(cores),
+          };
+        }) ?? false;
+      const settleWaiting = waiting && !reviewing;
+      const state = compress.factors(ended, frames);
       const a = factorSettle.act({
         session,
         factorRun: pipeline.factorRun(),
-        waiting,
+        waiting: settleWaiting,
         final: st?.final === true,
         state,
         reason: factorsBlocked(state, compress.status(), compress.error()),
@@ -710,7 +795,7 @@ const App: Component = () => {
       const f = fileChoice.act({
         session,
         factorFile: pipeline.factorFileRun(),
-        waiting,
+        waiting: settleWaiting,
         state: fileState,
         reason: fileFactorsBlocked(fileState, compress.status(), compress.error(), frames),
         info: compress.factorInfo(),
@@ -764,6 +849,9 @@ const App: Component = () => {
       historyUi,
       compress,
       review,
+      /** The final history review (null: the review is off): its state and outcome. */
+      finalReview: finalReview ?? null,
+      reviewed: reviewedLog,
       /** Look-back counters of the current run (null: off), and the setting. */
       lookback: () => cells.status()?.lookback ?? null,
       lookbackOn: () => pipeline.lookbackRun(),
@@ -1673,7 +1761,7 @@ const App: Component = () => {
             fps={runFps() ?? 0}
             cores={cores}
             compress={pipeline.compressRun() ? compress : undefined}
-            review={review}
+            review={review && runReviews(pipeline.runParams()?.json) ? review : undefined}
           />
         ),
         settings: () => (

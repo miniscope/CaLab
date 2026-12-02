@@ -411,7 +411,7 @@ describe('every field the setup page renders reaches the run', () => {
         sheetShows(f, true) &&
         !SET_AT_START[f.pointer],
     );
-    expect(fields).toHaveLength(37);
+    expect(fields).toHaveLength(38);
     expect(fields.some((f) => f.pointer === '/stages/extract')).toBe(true);
     const sized = (ptr: string) =>
       ptr === '/scales/cell_body_diameter_um' || ptr === '/scales/footprint_spread';

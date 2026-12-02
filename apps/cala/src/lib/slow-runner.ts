@@ -1177,7 +1177,9 @@ export class SlowRunner {
         if (!this.busy.some((b) => b)) this.finish();
       } else {
         this.addReviewed();
-        this.dispatch();
+        const held = this.factorsHeld;
+        if (held && this.reviewed.length === 0) this.factors(held);
+        else this.dispatch();
       }
     } catch (err) {
       this.fail(err);
@@ -1995,6 +1997,7 @@ export class SlowRunner {
     if (this.factorWait) {
       const view = this.waitView();
       this.factorWait = null;
+      this.factorsHeld = null;
       this.askTimer?.();
       this.askTimer = null;
       this.settleStatus = { ...view, waiting: false, stopped: true, done: true };
@@ -2045,9 +2048,19 @@ export class SlowRunner {
     if (!this.busy.some((b) => b)) this.finish();
   }
 
+  /** The factors' answer, held until the final review's cells are added (`factors`). */
+  private factorsHeld: SlowFactors | null = null;
+
   /** The main thread on the stream's factors: settle on them, or end with Discover's library. */
   factors(msg: SlowFactors): void {
     if (msg.session !== this.session || !this.factorWait || !this.loop) return;
+    // The final history review's cells come first: they wait for the visits out, and so does the settle.
+    this.addReviewed();
+    if (this.reviewed.length > 0) {
+      this.factorsHeld = msg;
+      return;
+    }
+    this.factorsHeld = null;
     const wait = this.factorWait;
     this.factorWait = null;
     // `?debug`: Discover's end to the factors' answer (the compressor's last windows), ms.
@@ -2369,6 +2382,7 @@ export class SlowRunner {
     this.lbOn = false;
     this.factorOn = false;
     this.factorWait = null;
+    this.factorsHeld = null;
     this.factorLive = false;
     this.factorSource = null;
     this.factorWindows = null;
