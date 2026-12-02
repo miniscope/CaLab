@@ -9,6 +9,7 @@ import {
   peth,
   pethAnalysisId,
   pethEpochEvents,
+  pethEventPlan,
   pethLabelEvents,
   statesFromBouts,
   statesFromLabels,
@@ -26,6 +27,8 @@ import type { AurocComparisonResult, AurocResults } from './auroc-results.ts';
 import type { PethResults } from './peth-results.ts';
 import type {
   AurocRequest,
+  PethEventCount,
+  PethEventsRequest,
   PethRequest,
   CabanaMessage,
   CabanaReplies,
@@ -191,23 +194,7 @@ export function runAuroc(q: AurocRequest, onProgress?: (p: PlaceProgress) => voi
 
 /** The PETH analysis of one event set (`peth`); the events come from times, epochs or a label's runs. */
 export function runPeth(q: PethRequest, onProgress?: (p: PlaceProgress) => void): PethResults {
-  const params = JSON.parse(q.params) as { peth: { min_epoch_s: number } };
-  const e = q.events;
-  let times: Float64Array;
-  let nShort = 0;
-  if (e.kind === 'times') times = e.times;
-  else {
-    const found =
-      e.kind === 'epochs'
-        ? pethEpochEvents(e.starts, e.stops, e.edge, params.peth.min_epoch_s)
-        : labelEvents(q.neuralT, e, q.params);
-    try {
-      times = Float64Array.from(found.times);
-      nShort = found.nShort;
-    } finally {
-      found.free();
-    }
-  }
+  const { times, nShort } = eventTimes(q.events, q.neuralT, q.params);
   const r = peth(
     q.activity,
     q.nCells,
@@ -259,6 +246,50 @@ export function runPeth(q: PethRequest, onProgress?: (p: PlaceProgress) => void)
   }
 }
 
+/**
+ * Event times (s, neural clock) of one event choice, and the epochs or label runs too short to
+ * give one: what {@link runPeth} passes to the analysis.
+ */
+function eventTimes(
+  e: PethRequest['events'],
+  neuralT: Float64Array,
+  paramsJson: string,
+): { times: Float64Array; nShort: number } {
+  if (e.kind === 'times') return { times: e.times, nShort: 0 };
+  const minEpochS = (JSON.parse(paramsJson) as { peth: { min_epoch_s: number } }).peth.min_epoch_s;
+  const found =
+    e.kind === 'epochs'
+      ? pethEpochEvents(e.starts, e.stops, e.edge, minEpochS)
+      : labelEvents(neuralT, e, paramsJson);
+  try {
+    return { times: Float64Array.from(found.times), nShort: found.nShort };
+  } finally {
+    found.free();
+  }
+}
+
+/** The events a PETH run would keep for each event choice of `q` (`pethEventPlan`). */
+export function runPethEvents(q: PethEventsRequest): PethEventCount[] {
+  return q.events.map((e) => {
+    const { times, nShort } = eventTimes(e, q.neuralT, q.params);
+    const plan = pethEventPlan(times, q.neuralT, q.params);
+    try {
+      return {
+        given: times.length,
+        short: nShort,
+        outside: plan.nOutside,
+        edge: plan.nEdge,
+        overlap: plan.nOverlap,
+        aligned: Uint32Array.from(plan.aligned),
+        kept: Uint32Array.from(plan.kept),
+        enoughEvents: plan.enoughEvents,
+      };
+    } finally {
+      plan.free();
+    }
+  });
+}
+
 /** The shuffles of a run: `null.n_shuffles` of the params. */
 function pethShuffles(params: string): number {
   return (JSON.parse(params) as { null: { n_shuffles: number } }).null.n_shuffles;
@@ -301,6 +332,8 @@ export function handle(
       return runAuroc(m, onProgress);
     case 'peth':
       return runPeth(m, onProgress);
+    case 'pethEvents':
+      return runPethEvents(m);
     case 'version':
       return cabanaVersion();
   }

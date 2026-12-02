@@ -9,6 +9,7 @@ import '@calab/ui/styles/dialog.css';
 import '@calab/ui/styles/drawer.css';
 import '@calab/ui/styles/step-nav.css';
 import '@calab/ui/styles/data-table.css';
+import '@calab/ui/styles/toast.css';
 import './styles/global.css';
 
 // Per-app localStorage key for tutorial progress. Bump the suffix when a

@@ -11,6 +11,8 @@ import type {
   CabanaReplies,
   AurocRequest,
   CabanaRequest,
+  PethEventCount,
+  PethEventsRequest,
   PethRequest,
   PlaceProgress,
   PlaceRequest,
@@ -43,6 +45,8 @@ export interface CabanaClient {
   auroc(q: AurocRequest, onProgress?: (p: PlaceProgress) => void): Promise<AurocResults>;
   /** The PETH analysis of one event set; progress and cancel as for {@link CabanaClient.place}. */
   peth(q: PethRequest, onProgress?: (p: PlaceProgress) => void): Promise<PethResults>;
+  /** The events a PETH run would keep, per event choice of `q` (no statistic). */
+  pethEvents(q: PethEventsRequest): Promise<PethEventCount[]>;
   version(): Promise<string>;
   dispose(): void;
 }
@@ -93,6 +97,7 @@ export function createCabanaClient(
     place: (q, onProgress) => call({ type: 'place', ...q }, onProgress),
     auroc: (q, onProgress) => call({ type: 'auroc', ...q }, onProgress),
     peth: (q, onProgress) => call({ type: 'peth', ...q }, onProgress),
+    pethEvents: (q) => call({ type: 'pethEvents', ...q }),
     version: () => call({ type: 'version' }),
     dispose() {
       worker.terminate();

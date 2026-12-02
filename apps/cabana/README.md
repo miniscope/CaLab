@@ -7,8 +7,8 @@ CaSA (social behavior). The Python project lives at
 
 ## Status
 
-In progress (the port of CaBaNA, `coming-soon` on the landing page). Today: open an animal folder
-made by cala; the session table resolves each session's inputs (`src/lib/resolve-inputs.ts`:
+Beta (listed on the landing page, `calab.status` in `package.json`): the port of the Python
+CaBaNA project, with place cells, auROC and PETH. Open an animal folder made by cala; the session table resolves each session's inputs (`src/lib/resolve-inputs.ts`:
 CaDecon activity, else cala traces, else an attached file; footprints from the cala run the activity
 was made from; the `calab-behavior` artifact), marks stale and blocked ones, and prepares behaviour
 on the neural clock in a worker (`src/lib/cabana-client.ts`, `src/workers/cabana-worker.ts`; the
@@ -44,7 +44,10 @@ act on) and four steps for that session, each with a status line (`src/lib/readi
    units and ranges, and a **changes the test** mark on the settings whose schema entry carries
    `x-changes-test` (they change what the test computes, not only its precision). Edits are a
    draft until **Save**; Discard, Close and Escape change nothing, including the choice of states
-   or events. **Quick look** runs with `null.quick_look_shuffles` (50) shuffles: the run is shown,
+   or events. PETH's Events section has a table of every label of the chosen set (events, analysed,
+   dropped, too short, Ready or Too few) counted by the engine with the window settings in the
+   pop-up, saved or not (`pethEventPlan` in `crates/cabana`, through the worker), a summary of the
+   chosen label's drops by reason, and a session timeline of the events. **Quick look** runs with `null.quick_look_shuffles` (50) shuffles: the run is shown,
    labelled on every view, and never saved. **Run** runs it with progress and Cancel; **Run
    selected** runs the ticked cards one after another in card order (they share one worker), and
    its Cancel stops the running one and the rest (`src/lib/batch-run.ts`). **View results** opens
@@ -59,13 +62,19 @@ act on) and four steps for that session, each with a status line (`src/lib/readi
    run's `config.resolved`, settings the run predates are not compared; the record's states or
    events; an input replaced since, by `staleLinks`). A quick look is never Current. The
    **Results window** (`ResultsWindow.tsx`) shows one run, picked from the shown run and the
-   saved ones: Overview (headline, warnings, exports and save), Visualizations (the population
-   figure with **Expand** and **SVG / PNG / CSV**; SVG with computed styles inlined, PNG at 2× for
+   saved ones: Overview (headline, warnings, exports and save), Visualizations (a **Plot** list of
+   the analysis's figures: place cells, information against stability and the rate maps of the
+   place cells; auROC, the distribution and the auROC of every cell in every comparison; PETH,
+   the response heat map and the responsive cells with their latency (`ResultFigures.tsx`); each
+   with **Expand**, **SVG / PNG / CSV** and a closed **How to read this plot** note; SVG with computed styles inlined, PNG at 2× for
    vector figures and the canvas's pixels for canvas ones, `@calab/ui/chart` `figure-export.ts`),
    Tables (`TablesView.tsx`: the run's CSV tables with filter, sort, paging, Copy and Download,
    led by `#` notes of what the values depend on; `DataTable` in `@calab/ui`, `toCsv` in
-   `@calab/io`), Statistics (the run record), a Summary column, and **Actions › Apply settings to
-   new run** (sets the settings the run read, except preprocessing, for the next run).
+   `@calab/io`), Statistics (the run record), a Summary column (headline, counts, a sortable and filterable cell
+   list, `src/lib/cell-list.ts`, and the run information), and **Actions › Apply settings to new
+   run** (after a confirmation, sets the settings the run read, except preprocessing, for the next
+   run). Success is reported in a toast (saving a run, applying settings); errors stay inline.
+   Runs cannot be deleted from the app: the project's run sink only writes.
 
 Settings are project-wide: **Manage project › Project settings and config files** has every
 block, config file download and load, and **Save as project defaults** only with a writable folder.
@@ -119,9 +128,6 @@ npm run example-project -w apps/cabana -- <outdir> [minutes]
 It writes `<outdir>/mouse1` (two sessions, default 15 minutes at 30 fps, about 17 MB): cala exports, CaDecon activity and an
 imported behaviour with a position, center and periphery epochs and jittered tones. Session A has 8 place cells, 6 cells excited
 and 2 suppressed by the tones, 4 cells that fire more in the center, and 4 untuned cells, so place cells, auROC and PETH all show results.
-
-See [PLAN.md](./PLAN.md) for the proposed port. Nothing there is decided beyond
-the placeholder.
 
 ```sh
 npm run dev cabana

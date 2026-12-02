@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js';
 import { For, Match, Show, Switch, createMemo, createSignal, onCleanup } from 'solid-js';
-import { getAt, schemaFields } from '@calab/core';
+import { getAt, schemaFields, setAt } from '@calab/core';
 import { Dialog, StatusNote, formatParam } from '@calab/ui';
 import { CABANA_PARAMS_SCHEMA, schemaDefaults } from '../params/schema.ts';
 import {
@@ -17,6 +17,8 @@ import { sessionActivity } from '../lib/project-store.ts';
 import { SettingsFields, under } from './SettingsFields.tsx';
 import { StatesChooser } from './AurocView.tsx';
 import { EventChooser } from './PethView.tsx';
+import { PethEvents } from './PethEvents.tsx';
+import type { CabanaParams } from '../params/cabana-params.d.ts';
 
 const FIELDS = schemaFields(CABANA_PARAMS_SCHEMA).filter((f) => f.kind !== 'other');
 
@@ -58,6 +60,12 @@ export const ConfigureDialog: Component<{ id: AnalysisId; onClose: () => void }>
 
   const value = (ptr: string) => (draft().has(ptr) ? draft().get(ptr) : getAt(params(), ptr));
   const put = (ptr: string, v: unknown) => setDraft((d) => new Map(d).set(ptr, v));
+  /** The params in force with the draft over them: what a run would read after Save. */
+  const drafted = createMemo(() => {
+    let out = params() as unknown as Record<string, unknown>;
+    for (const [ptr, v] of draft()) out = setAt(out, ptr, v);
+    return out as unknown as CabanaParams;
+  });
   const reset = (ptr: string) => put(ptr, getAt(schemaDefaults(), ptr));
   const edited = createMemo(() =>
     [...draft()].filter(([ptr, v]) => JSON.stringify(v) !== JSON.stringify(getAt(params(), ptr))),
@@ -187,6 +195,7 @@ export const ConfigureDialog: Component<{ id: AnalysisId; onClose: () => void }>
           </Match>
           <Match when={current().id === 'events'}>
             <EventChooser />
+            <PethEvents params={drafted} />
           </Match>
         </Switch>
         <Show when={def.liveWarnings().length > 0}>

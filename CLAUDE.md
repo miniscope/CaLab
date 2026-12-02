@@ -14,7 +14,7 @@ in those folders). Human docs: `README.md`, `docs/ARCHITECTURE.md`, `docs/CONTRI
 | `apps/catune`       | CaTune: interactive deconvolution parameter tuning (SolidJS)                                                         |
 | `apps/cadecon`      | CaDecon: automated InDeCa deconvolution                                                                              |
 | `apps/cala`         | cala: streaming raw 1-photon video to footprints and traces, in the browser (WASM + WebGPU)                          |
-| `apps/cabana`       | CaBaNA: behavioural and neural analysis (placeholder)                                                                |
+| `apps/cabana`       | CaBaNA: place cells, auROC and PETH from calcium activity and behaviour (beta)                                       |
 | `apps/admin`        | Admin: community submissions and analytics                                                                           |
 | `apps/_template`    | Scaffold for `npm run new-app` (see `docs/NEW_APP.md`)                                                               |
 | `packages/*`        | Shared TS (`@calab/core`, `compute`, `io`, `project`, `ui`, `community`, `community-ui`, `tutorials`, `vite-config`) |

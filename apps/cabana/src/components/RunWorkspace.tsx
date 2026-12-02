@@ -5,8 +5,9 @@
  */
 import type { Component, JSX } from 'solid-js';
 import { For, Show, createSignal } from 'solid-js';
-import { ProgressBar, StatusNote } from '@calab/ui';
+import { ProgressBar, StatusNote, showToast } from '@calab/ui';
 import type { RunFile } from '@calab/project';
+import { errMsg } from '@calab/core';
 import type { RunState } from '../lib/run-slot.ts';
 
 /** Run button, progress with Cancel while running, why a run cannot start, and how the last one ended. */
@@ -78,7 +79,7 @@ export const WarningList: Component<{ items: readonly string[]; testid: string }
   </Show>
 );
 
-/** Export buttons (children) and the save-into-the-project button with its outcome note. */
+/** Export buttons (children) and the save-into-the-project button; success is a toast, a failure an inline note. */
 export const ExportBar: Component<{
   testid: string;
   savedAs: string | null;
@@ -88,19 +89,19 @@ export const ExportBar: Component<{
   onSaved: (runId: string) => void;
   children: JSX.Element;
 }> = (props) => {
-  const [note, setNote] = createSignal<{ tone: 'ok' | 'critical'; text: string } | null>(null);
+  const [error, setError] = createSignal<string | null>(null);
   const save = async () => {
     try {
       const { run, inFolder } = await props.save();
       props.onSaved(run.run.id);
-      setNote({
-        tone: 'ok',
-        text: inFolder
+      setError(null);
+      showToast(
+        inFolder
           ? `Saved as run ${run.run.id} in the project.`
           : `Run ${run.run.id} downloaded as a zip: unpack it into the animal folder.`,
-      });
+      );
     } catch (e) {
-      setNote({ tone: 'critical', text: e instanceof Error ? e.message : String(e) });
+      setError(errMsg(e));
     }
   };
   return (
@@ -116,7 +117,7 @@ export const ExportBar: Component<{
       >
         Save run into the project
       </button>
-      <Show when={note()}>{(n) => <StatusNote tone={n().tone}>{n().text}</StatusNote>}</Show>
+      <Show when={error()}>{(m) => <StatusNote tone="critical">{m()}</StatusNote>}</Show>
     </div>
   );
 };

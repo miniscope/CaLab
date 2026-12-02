@@ -149,6 +149,27 @@ describe('PETH results', () => {
     expect(c.kept).toBe(peth.eventFrames.length);
   });
 
+  it('counts before the run the events the run keeps', async () => {
+    const { i, prepared, peth } = await runs();
+    const spec = { source: 'epoch_onsets' as const, set: 'zone_annotations', value: 'center' };
+    const [plan] = handle({
+      type: 'pethEvents',
+      id: 3,
+      neuralT: i.activity.frameTimes.slice(),
+      events: [eventsInput(spec, prepared)],
+      params: JSON.stringify({ ...i.params, peth: { ...i.params.peth, pre_s: 3, post_s: 3 } }),
+    });
+    expect(Array.from(plan.kept)).toEqual(Array.from(peth.eventFrames));
+    expect([plan.given, plan.short, plan.outside, plan.edge, plan.overlap]).toEqual([
+      peth.nEventsGiven,
+      peth.nShort,
+      peth.nOutside,
+      peth.nEdge,
+      peth.nOverlap,
+    ]);
+    expect(plan.enoughEvents).toBe(peth.enoughEvents);
+  });
+
   it('orders cells with untested ones last and builds one trial row per event', async () => {
     const { i, peth } = await runs();
     const order = pethCellOrder(peth, 'response');

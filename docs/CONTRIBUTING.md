@@ -31,7 +31,7 @@ CaLab is an npm workspaces monorepo:
 | Workspace             | Path                     | Description                                                                    |
 | --------------------- | ------------------------ | ------------------------------------------------------------------------------ |
 | `catune`              | `apps/catune/`           | SolidJS app — deconvolution parameter tuning                                   |
-| `cabana`              | `apps/cabana/`           | SolidJS app — behavioral and neural analysis (placeholder)                     |
+| `cabana`              | `apps/cabana/`           | SolidJS app — place cells, auROC and PETH from activity and behaviour (beta)   |
 | `cadecon`             | `apps/cadecon/`          | SolidJS app — automated InDeCa deconvolution                                   |
 | `admin`               | `apps/admin/`            | SolidJS app — community-submission admin                                       |
 | `@calab/core`         | `packages/core/`         | Shared types, pure math, WASM adapter                                          |
