@@ -8,7 +8,13 @@ import { createMemo, createSignal } from 'solid-js';
 import { errMsg } from '@calab/core';
 import { cabanaClient } from './cabana-client.ts';
 import { CABANA_AUROC } from './cabana-app.ts';
-import { createRunSlot, type RunInputs, type RunViewBase } from './run-slot.ts';
+import {
+  createRunSlot,
+  runParams,
+  type RunOptions,
+  type RunInputs,
+  type RunViewBase,
+} from './run-slot.ts';
 import { params, setParam } from './settings-store.ts';
 import { load, prepared, session } from './project-store.ts';
 import { activitySourceOf, inputLinks, sessionSeconds } from './run-file.ts';
@@ -58,6 +64,8 @@ export const cancelAurocRun = slot.cancel;
 export const clearAurocRun = slot.clear;
 export const markAurocSaved = slot.markSaved;
 export const aurocSavedRuns = slot.saved;
+/** Read a written run's run file (record and params) without its results. */
+export const readAurocRunInfo = slot.readRunInfo;
 
 /** A source of states the session offers: an epoch set or a label column. */
 export interface StateOption {
@@ -92,6 +100,15 @@ export const chosenValues = createMemo<string[]>(() => {
   const mine = picked().get(o.key);
   return mine ? all.filter((v) => mine.includes(v)) : all;
 });
+
+/** The state choice as it is now, to put back with {@link restoreStateChoice}. */
+export const snapshotStateChoice = () => ({ key: sourceKey(), picked: picked() });
+
+/** Put back a state choice taken by {@link snapshotStateChoice}. */
+export function restoreStateChoice(s: ReturnType<typeof snapshotStateChoice>): void {
+  setSourceKey(s.key);
+  setPicked(s.picked);
+}
 
 /** Choose the source of states. */
 export function chooseStateSource(key: string): void {
@@ -171,7 +188,7 @@ export const aurocLiveWarnings = createMemo<string[]>(() => {
 });
 
 /** Run the auROC analysis of the selected session with the params in force. */
-export async function startAurocRun(): Promise<void> {
+export async function startAurocRun(opts: RunOptions = {}): Promise<void> {
   if (aurocBlock() !== null) return;
   const l = load();
   const p = prepared();
@@ -179,7 +196,7 @@ export async function startAurocRun(): Promise<void> {
   const spec = statesSpec();
   if (l.state !== 'ready' || !l.activity || !p || !s || !spec) return;
   const a = l.activity;
-  const prm = params();
+  const prm = runParams(params(), opts);
   const started = new Date().toISOString();
   slot.setSelectedCell(null);
   try {
@@ -238,6 +255,7 @@ export async function startAurocRun(): Promise<void> {
       started,
       savedAs: null,
       session: s.session,
+      quickLook: opts.quickLook === true,
     });
     slot.setState({ state: 'idle' });
   } catch (e) {

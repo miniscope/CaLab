@@ -3,6 +3,7 @@
  * heatmap, its colour range, and the raw activity of each event around a cell. Display only: no
  * statistic is computed here.
  */
+import { orangePurpleRGB } from '@calab/ui/palette';
 import { curveOf, pethCellCount, type PethResults } from './peth-results.ts';
 
 /** How the heatmap orders its cells. */
@@ -28,12 +29,10 @@ export function curveLimit(r: PethResults): number {
   return m > 0 ? m : 1;
 }
 
-/** Blue (negative) to white to red (positive) over `[-lim, lim]`; grey for a non-finite value. */
+/** Purple (below baseline) to near-white to orange (above) over `[-lim, lim]`; grey for a non-finite value. */
 export function divergingRgb(v: number, lim: number): [number, number, number] {
   if (!Number.isFinite(v)) return [128, 128, 128];
-  const t = Math.min(1, Math.max(-1, v / lim));
-  const k = Math.round(255 * (1 - Math.abs(t)));
-  return t >= 0 ? [255, k, k] : [k, k, 255];
+  return orangePurpleRGB(v / lim);
 }
 
 /** RGBA pixels of the heatmap: one row per cell of `order`, one column per bin. */

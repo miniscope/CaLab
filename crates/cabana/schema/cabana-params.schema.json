@@ -8,7 +8,8 @@
       "default": {
         "seed": 0,
         "n_shuffles": 1000,
-        "min_shift_s": 20.0
+        "min_shift_s": 20.0,
+        "quick_look_shuffles": 50
       }
     },
     "inference": {
@@ -157,6 +158,18 @@
           "minimum": 0.0,
           "default": 20.0,
           "x-unit": "s",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "quick_look_shuffles": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 19,
+          "title": "Quick look shuffles",
+          "description": "Shuffles of a quick look: a run the app shows but never saves, to check the inputs and settings before the full run. Its p-values are coarser than a full run's (the smallest is `1 / (shuffles + 1)`).",
+          "maximum": 1000000,
+          "default": 50,
+          "x-unit": "count",
           "x-level": "advanced"
         }
       },
@@ -182,7 +195,8 @@
           "description": "The correction across cells applied to each statistic's p-values before a cell is classified.",
           "default": "benjamini_hochberg",
           "x-unit": "none",
-          "x-level": "main"
+          "x-level": "main",
+          "x-changes-test": true
         },
         "short_session_s": {
           "type": "number",
@@ -501,7 +515,8 @@
           "minimum": 0.001,
           "default": 3.0,
           "x-unit": "cm",
-          "x-level": "main"
+          "x-level": "main",
+          "x-changes-test": true
         }
       },
       "description": "The grid of position bins."
@@ -574,7 +589,8 @@
           "minimum": 0.0,
           "default": 0.2,
           "x-unit": "s",
-          "x-level": "advanced"
+          "x-level": "advanced",
+          "x-changes-test": true
         },
         "smooth_sigma_cm": {
           "type": "number",
@@ -584,7 +600,8 @@
           "minimum": 0.0,
           "default": 3.0,
           "x-unit": "cm",
-          "x-level": "main"
+          "x-level": "main",
+          "x-changes-test": true
         },
         "stability_split": {
           "$ref": "#/$defs/StabilitySplit",
@@ -592,7 +609,8 @@
           "description": "How the session is cut into the two halves whose maps the stability test correlates.",
           "default": "interleaved",
           "x-unit": "none",
-          "x-level": "advanced"
+          "x-level": "advanced",
+          "x-changes-test": true
         },
         "stability_block_s": {
           "type": "number",
@@ -602,7 +620,8 @@
           "minimum": 0.0,
           "default": 30.0,
           "x-unit": "s",
-          "x-level": "advanced"
+          "x-level": "advanced",
+          "x-changes-test": true
         },
         "rule": {
           "$ref": "#/$defs/PlaceRule",
@@ -610,7 +629,8 @@
           "description": "Which tests a place cell must pass.",
           "default": "information_and_stability",
           "x-unit": "none",
-          "x-level": "main"
+          "x-level": "main",
+          "x-changes-test": true
         },
         "field_threshold": {
           "type": "number",
@@ -679,7 +699,8 @@
           "description": "Compare every state with the rest of the scored time.",
           "default": true,
           "x-unit": "none",
-          "x-level": "main"
+          "x-level": "main",
+          "x-changes-test": true
         },
         "pairs": {
           "type": "array",
@@ -695,7 +716,8 @@
           "description": "Pairs of states compared with each other, by name: the first state's time against the second's, so higher activity in the first gives an auROC above 0.5.",
           "default": [],
           "x-unit": "none",
-          "x-level": "main"
+          "x-level": "main",
+          "x-changes-test": true
         },
         "overlap": {
           "$ref": "#/$defs/OverlapPolicy",
@@ -703,7 +725,8 @@
           "description": "What happens to time in more than one state.",
           "default": "allow",
           "x-unit": "none",
-          "x-level": "advanced"
+          "x-level": "advanced",
+          "x-changes-test": true
         },
         "min_group_s": {
           "type": "number",
@@ -713,7 +736,8 @@
           "minimum": 0.0,
           "default": 1.0,
           "x-unit": "s",
-          "x-level": "advanced"
+          "x-level": "advanced",
+          "x-changes-test": true
         },
         "tail": {
           "$ref": "#/$defs/AurocTail",
@@ -721,7 +745,8 @@
           "description": "Which departures from chance count.",
           "default": "two_sided",
           "x-unit": "none",
-          "x-level": "main"
+          "x-level": "main",
+          "x-changes-test": true
         },
         "speed_strata": {
           "type": "boolean",
@@ -729,7 +754,8 @@
           "description": "Speed-stratified auROC, the control for a speed confound: only samples in the same speed band are compared, so a cell that follows speed does not look state-selective because the states differ in speed. It compares fewer pairs and so costs power. Calcium traces lag speed: to be calibrated under a confound they also need a time bin of 2 to 4 s (longer for a stronger confound). Off, every pair is compared.",
           "default": false,
           "x-unit": "none",
-          "x-level": "main"
+          "x-level": "main",
+          "x-changes-test": true
         },
         "speed_stratum_cm_s": {
           "type": "number",
@@ -739,7 +765,8 @@
           "minimum": 0.0,
           "default": 2.0,
           "x-unit": "cm/s",
-          "x-level": "advanced"
+          "x-level": "advanced",
+          "x-changes-test": true
         },
         "speed_confound_ks": {
           "type": "number",
@@ -760,7 +787,8 @@
           "minimum": 0.0,
           "default": 0.0,
           "x-unit": "s",
-          "x-level": "advanced"
+          "x-level": "advanced",
+          "x-changes-test": true
         },
         "mixed_bins": {
           "$ref": "#/$defs/MixedBinsPolicy",
@@ -768,7 +796,8 @@
           "description": "What a time bin partly in a state becomes.",
           "default": "drop_mixed",
           "x-unit": "none",
-          "x-level": "advanced"
+          "x-level": "advanced",
+          "x-changes-test": true
         },
         "label_max_gap_s": {
           "type": "number",
@@ -778,7 +807,8 @@
           "minimum": 0.0,
           "default": 0.5,
           "x-unit": "s",
-          "x-level": "advanced"
+          "x-level": "advanced",
+          "x-changes-test": true
         }
       },
       "description": "The auROC analysis: how well each cell's activity separates a behaviour state from the rest, or from another state."
@@ -876,7 +906,8 @@
           "description": "Start of the baseline window, relative to the event. Each event's response is measured against its own baseline, so slow changes of the activity cancel.",
           "default": -2.0,
           "x-unit": "s",
-          "x-level": "main"
+          "x-level": "main",
+          "x-changes-test": true
         },
         "baseline_end_s": {
           "type": "number",
@@ -885,7 +916,8 @@
           "description": "End of the baseline window (excluded), relative to the event.",
           "default": 0.0,
           "x-unit": "s",
-          "x-level": "main"
+          "x-level": "main",
+          "x-changes-test": true
         },
         "response_start_s": {
           "type": "number",
@@ -894,7 +926,8 @@
           "description": "Start of the response window, relative to the event.",
           "default": 0.0,
           "x-unit": "s",
-          "x-level": "main"
+          "x-level": "main",
+          "x-changes-test": true
         },
         "response_end_s": {
           "type": "number",
@@ -903,7 +936,8 @@
           "description": "End of the response window (excluded), relative to the event.",
           "default": 2.0,
           "x-unit": "s",
-          "x-level": "main"
+          "x-level": "main",
+          "x-changes-test": true
         },
         "bin_s": {
           "type": "number",
@@ -921,7 +955,8 @@
           "description": "Which responses the test looks for.",
           "default": "two",
           "x-unit": "none",
-          "x-level": "main"
+          "x-level": "main",
+          "x-changes-test": true
         },
         "min_events": {
           "type": "integer",
@@ -940,7 +975,8 @@
           "description": "What happens to an event whose window overlaps the window of the event before it.",
           "default": "drop",
           "x-unit": "none",
-          "x-level": "advanced"
+          "x-level": "advanced",
+          "x-changes-test": true
         },
         "latency_hold_s": {
           "type": "number",
@@ -960,7 +996,8 @@
           "minimum": 0.0,
           "default": 0.0,
           "x-unit": "s",
-          "x-level": "advanced"
+          "x-level": "advanced",
+          "x-changes-test": true
         }
       },
       "description": "The peri-event time histogram (PETH) analysis: each cell's mean activity around events, and a test of its response."

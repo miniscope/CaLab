@@ -9,7 +9,13 @@ import { notifyIfWaiting } from './tutorial-actions.ts';
 import { ACTION_RUN_FINISHED } from '../tutorials/place-cells.ts';
 import { cabanaClient } from './cabana-client.ts';
 import { CABANA_RESULTS } from './cabana-app.ts';
-import { createRunSlot, type RunState, type RunViewBase } from './run-slot.ts';
+import {
+  createRunSlot,
+  runParams,
+  type RunOptions,
+  type RunState,
+  type RunViewBase,
+} from './run-slot.ts';
 import { params } from './settings-store.ts';
 import { load, prepared, session } from './project-store.ts';
 import { readResultsNpz, type PlaceRecordFields, type PlaceResults } from './place-results.ts';
@@ -44,14 +50,14 @@ export const runBlock = createMemo<string | null>(() => {
 });
 
 /** Run the place-cell analysis of the selected session with the params in force. */
-export async function startPlaceRun(): Promise<void> {
+export async function startPlaceRun(opts: RunOptions = {}): Promise<void> {
   if (runBlock() !== null) return;
   const l = load();
   const pre = prepared()?.pre;
   const s = session();
   if (l.state !== 'ready' || !l.activity || !pre || !s) return;
   const a = l.activity;
-  const prm = params();
+  const prm = runParams(params(), opts);
   const started = new Date().toISOString();
   setSelectedCell(null);
   setPlaceState({ state: 'running', done: 0, total: prm.null.n_shuffles });
@@ -94,6 +100,7 @@ export async function startPlaceRun(): Promise<void> {
       started,
       savedAs: null,
       session: s.session,
+      quickLook: opts.quickLook === true,
     });
     setPlaceState({ state: 'idle' });
     notifyIfWaiting(ACTION_RUN_FINISHED);
@@ -130,6 +137,8 @@ export const clearPlaceRun = slot.clear;
 export const markSaved = slot.markSaved;
 /** The session's written place runs, newest first. */
 export const savedRuns = slot.saved;
+/** Read a written run's run file (record and params) without its results. */
+export const readPlaceRunInfo = slot.readRunInfo;
 
 /** Read a written run back from the project: its run file's record and its results file. */
 export async function openSavedRun(runId: string): Promise<void> {

@@ -1,6 +1,7 @@
 /**
- * The parts every analysis workspace shares: the run button with progress and Cancel, the export
- * and save bar, the list of saved runs, the run-details table and the warning list.
+ * The parts every analysis shares: the run button with progress and Cancel (on the card), the
+ * export and save bar, the list of saved runs, the run-details table, the warning list and the
+ * quick-look label.
  */
 import type { Component, JSX } from 'solid-js';
 import { For, Show, createSignal } from 'solid-js';
@@ -81,6 +82,8 @@ export const WarningList: Component<{ items: readonly string[]; testid: string }
 export const ExportBar: Component<{
   testid: string;
   savedAs: string | null;
+  /** A quick look: never saved, so the save button is off and says why. */
+  quickLook?: boolean;
   save: () => Promise<{ run: RunFile; inFolder: boolean }>;
   onSaved: (runId: string) => void;
   children: JSX.Element;
@@ -107,7 +110,8 @@ export const ExportBar: Component<{
         type="button"
         class="btn-secondary"
         data-testid={`${props.testid}-save-run`}
-        disabled={props.savedAs !== null}
+        disabled={props.savedAs !== null || props.quickLook === true}
+        title={props.quickLook ? 'A quick look is never saved: run the full analysis.' : undefined}
         onClick={() => void save()}
       >
         Save run into the project
@@ -116,6 +120,28 @@ export const ExportBar: Component<{
     </div>
   );
 };
+
+/** What an analysis results page shows before any run is shown. */
+export const NoRunShown: Component = () => (
+  <p class="cabana-empty" data-testid="no-run-shown">
+    No run is shown. Run the analysis from its card on the Analysis page, or open a saved run.
+  </p>
+);
+
+/** The label every quick look carries: its p-values are coarse and it is never saved. */
+export const QuickLookNote: Component<{
+  run: { quickLook?: boolean; params: Record<string, unknown> };
+}> = (props) => (
+  <Show when={props.run.quickLook}>
+    <StatusNote tone="warning">
+      <span data-testid="quick-look-label">
+        Quick look ({(props.run.params.null as { n_shuffles: number }).n_shuffles} shuffles): a
+        check of the inputs and settings, not a result. It is never saved; run the full analysis for
+        results.
+      </span>
+    </StatusNote>
+  </Show>
+);
 
 /** The runs the project holds for the session; a click reads one back. */
 export const SavedRuns: Component<{

@@ -17,7 +17,7 @@ pub struct Auroc {
     /// Compare every state with the rest of the scored time.
     #[schemars(
         title = "Each state vs the rest",
-        extend("x-unit" = "none", "x-level" = "main")
+        extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
     )]
     pub each_vs_rest: bool,
     /// Pairs of states compared with each other, by name: the first state's
@@ -25,13 +25,13 @@ pub struct Auroc {
     /// auROC above 0.5.
     #[schemars(
         title = "State pairs",
-        extend("x-unit" = "none", "x-level" = "main")
+        extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
     )]
     pub pairs: Vec<[String; 2]>,
     /// What happens to time in more than one state.
     #[schemars(
         title = "Overlapping states",
-        extend("x-unit" = "none", "x-level" = "advanced")
+        extend("x-unit" = "none", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub overlap: OverlapPolicy,
     /// A comparison is made only when each of its two groups holds at least
@@ -39,13 +39,13 @@ pub struct Auroc {
     #[schemars(
         title = "Minimum time per group",
         range(min = 0.0),
-        extend("x-unit" = "s", "x-level" = "advanced")
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub min_group_s: f64,
     /// Which departures from chance count.
     #[schemars(
         title = "Direction tested",
-        extend("x-unit" = "none", "x-level" = "main")
+        extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
     )]
     pub tail: AurocTail,
     /// Speed-stratified auROC, the control for a speed confound: only
@@ -57,7 +57,7 @@ pub struct Auroc {
     /// compared.
     #[schemars(
         title = "Speed-stratified auROC",
-        extend("x-unit" = "none", "x-level" = "main")
+        extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
     )]
     pub speed_strata: bool,
     /// Width of the speed bands of the speed-stratified auROC. Narrower bands
@@ -65,7 +65,7 @@ pub struct Auroc {
     #[schemars(
         title = "Speed band width",
         range(min = 0.0),
-        extend("x-unit" = "cm/s", "x-level" = "advanced")
+        extend("x-unit" = "cm/s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub speed_stratum_cm_s: f64,
     /// A comparison is flagged as speed-confounded when the
@@ -83,13 +83,13 @@ pub struct Auroc {
     #[schemars(
         title = "Time bin",
         range(min = 0.0),
-        extend("x-unit" = "s", "x-level" = "advanced")
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub time_bin_s: f64,
     /// What a time bin partly in a state becomes.
     #[schemars(
         title = "Bins partly in a state",
-        extend("x-unit" = "none", "x-level" = "advanced")
+        extend("x-unit" = "none", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub mixed_bins: MixedBinsPolicy,
     /// A per-frame behaviour label holds until the next one, but at most
@@ -97,7 +97,7 @@ pub struct Auroc {
     #[schemars(
         title = "Longest label gap",
         range(min = 0.0),
-        extend("x-unit" = "s", "x-level" = "advanced")
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub label_max_gap_s: f64,
 }

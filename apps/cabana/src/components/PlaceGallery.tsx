@@ -6,6 +6,7 @@ import { selectedCell, setSelectedCell, type PlaceRunView } from '../lib/place-s
 import {
   cellOrder,
   colorRange,
+  peakRate,
   populationPeak,
   type ColorScale,
   type SortKey,
@@ -19,16 +20,23 @@ const SORTS: { value: SortKey; label: string }[] = [
   { value: 'cell', label: 'Cell id' },
 ];
 
+/** The top of the rate maps' colour range the user typed, or null for the population's peak. */
+const [fixedMax, setFixedMax] = createSignal<number | null>(null);
+
+/**
+ * The top of the one colour range every rate map of run results `r` is drawn with (gallery and
+ * inspector), activity per second: the user's value, else the highest peak among the place cells.
+ * Maps are never scaled to their own peak, so a colour means the same rate on every map.
+ */
+export const rateMapTop = (r: PlaceRunView['results']): number => fixedMax() ?? populationPeak(r);
+
 /** The rate map of every cell, sorted and filtered; click a map to inspect its cell. */
 export const PlaceGallery: Component<{ run: PlaceRunView }> = (props) => {
   const [sort, setSort] = createSignal<SortKey>('information');
   const [placeOnly, setPlaceOnly] = createSignal(true);
-  const [mode, setMode] = createSignal<'own' | 'fixed'>('own');
-  const [fixedMax, setFixedMax] = createSignal<number | null>(null);
   const r = () => props.run.results;
-  const fixed = () => fixedMax() ?? populationPeak(r());
-  const scale = (): ColorScale =>
-    mode() === 'own' ? { mode: 'own' } : { mode: 'fixed', max: fixed() };
+  const fixed = () => rateMapTop(r());
+  const scale = (): ColorScale => ({ mode: 'fixed', max: fixed() });
   const order = createMemo(() => cellOrder(r(), sort(), placeOnly()));
   return (
     <div class="place-gallery" data-testid="place-gallery">
@@ -49,38 +57,24 @@ export const PlaceGallery: Component<{ run: PlaceRunView }> = (props) => {
           />{' '}
           Place cells only
         </label>
-        <SegmentedControl
-          aria-label="Colour scale"
-          size="sm"
-          value={mode()}
-          onChange={setMode}
-          options={[
-            { value: 'own', label: 'Each map to its own peak' },
-            { value: 'fixed', label: 'One fixed range' },
-          ]}
-        />
-        <Show when={mode() === 'fixed'}>
-          <label>
-            0 to{' '}
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={fixed()}
-              onChange={(e) => {
-                const v = Number(e.currentTarget.value);
-                if (v > 0) setFixedMax(v);
-              }}
-              data-testid="gallery-fixed-max"
-            />{' '}
-            activity per second
-          </label>
-        </Show>
+        <label>
+          0 to{' '}
+          <input
+            type="number"
+            min="0"
+            step="any"
+            value={fixed()}
+            onChange={(e) => {
+              const v = Number(e.currentTarget.value);
+              if (v > 0) setFixedMax(v);
+            }}
+            data-testid="gallery-fixed-max"
+          />{' '}
+          activity per second
+        </label>
       </div>
       <p class="place-gallery__note" data-testid="gallery-scale-note">
-        {mode() === 'own'
-          ? 'Every map is scaled from 0 to its own peak rate (printed under it): colours compare shapes, not rates.'
-          : `Every map uses the same range, 0 to ${fixed().toPrecision(3)} activity per second (initially the highest peak among the place cells).`}
+        {`Every map uses the same range, 0 to ${fixed().toPrecision(3)} activity per second (initially the highest peak among the place cells); a map above it saturates. Each map's own peak is printed under it.`}
       </p>
       <Show when={order().length > 0} fallback={<p>No cell to show.</p>}>
         <div class="place-gallery__grid">
@@ -105,7 +99,7 @@ export const PlaceGallery: Component<{ run: PlaceRunView }> = (props) => {
                   />
                   <figcaption>
                     #{props.run.cellIds[c]}
-                    <span>{mode() === 'own' ? ` peak ${hi().toPrecision(2)}` : ''}</span>
+                    <span> peak {peakRate(map()).toPrecision(2)}</span>
                   </figcaption>
                 </figure>
               );

@@ -32,20 +32,20 @@ pub struct Peth {
     /// activity cancel.
     #[schemars(
         title = "Baseline start",
-        extend("x-unit" = "s", "x-level" = "main")
+        extend("x-unit" = "s", "x-level" = "main", "x-changes-test" = true)
     )]
     pub baseline_start_s: f64,
     /// End of the baseline window (excluded), relative to the event.
-    #[schemars(title = "Baseline end", extend("x-unit" = "s", "x-level" = "main"))]
+    #[schemars(title = "Baseline end", extend("x-unit" = "s", "x-level" = "main", "x-changes-test" = true))]
     pub baseline_end_s: f64,
     /// Start of the response window, relative to the event.
     #[schemars(
         title = "Response start",
-        extend("x-unit" = "s", "x-level" = "main")
+        extend("x-unit" = "s", "x-level" = "main", "x-changes-test" = true)
     )]
     pub response_start_s: f64,
     /// End of the response window (excluded), relative to the event.
-    #[schemars(title = "Response end", extend("x-unit" = "s", "x-level" = "main"))]
+    #[schemars(title = "Response end", extend("x-unit" = "s", "x-level" = "main", "x-changes-test" = true))]
     pub response_end_s: f64,
     /// Width of a curve bin. It sets the resolution of the curve, its null
     /// band and the latency; the response test does not depend on it.
@@ -58,7 +58,7 @@ pub struct Peth {
     /// Which responses the test looks for.
     #[schemars(
         title = "Response direction",
-        extend("x-unit" = "none", "x-level" = "main")
+        extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
     )]
     pub direction: Direction,
     /// Fewer events than this leave every result of the event set undefined.
@@ -72,7 +72,7 @@ pub struct Peth {
     /// before it.
     #[schemars(
         title = "Overlapping windows",
-        extend("x-unit" = "none", "x-level" = "advanced")
+        extend("x-unit" = "none", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub overlap: Overlap,
     /// The curve must stay outside the simultaneous null band this long for a
@@ -88,7 +88,7 @@ pub struct Peth {
     #[schemars(
         title = "Shortest epoch",
         range(min = 0.0),
-        extend("x-unit" = "s", "x-level" = "advanced")
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub min_epoch_s: f64,
 }

@@ -243,7 +243,7 @@ pub struct Grid {
     #[schemars(
         title = "Bin size",
         range(min = 0.001),
-        extend("x-unit" = "cm", "x-level" = "main")
+        extend("x-unit" = "cm", "x-level" = "main", "x-changes-test" = true)
     )]
     pub bin_cm: f64,
 }

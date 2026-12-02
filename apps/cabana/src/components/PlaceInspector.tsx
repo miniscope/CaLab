@@ -3,8 +3,9 @@ import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { fieldsOf, mapOf } from '../lib/place-results.ts';
 import { load, prepared } from '../lib/project-store.ts';
 import { selectedCell, type PlaceRunView } from '../lib/place-store.ts';
-import { activeFrames, peakRate } from '../lib/place-view-model.ts';
+import { activeFrames } from '../lib/place-view-model.ts';
 import { RateMap } from './RateMap.tsx';
+import { rateMapTop } from './PlaceGallery.tsx';
 
 const SIZE = 320;
 
@@ -22,8 +23,7 @@ export const PlaceInspector: Component<{ run: PlaceRunView }> = (props) => {
   const b = createMemo(() => (c() === null ? null : mapOf(r(), r().rateMapsB, c() as number)));
   // The three maps share one range so the halves compare with each other and with the whole.
   const hi = createMemo(() => {
-    const m = [full(), a(), b()].map((x) => (x ? peakRate(x) : 0));
-    const top = Math.max(...m);
+    const top = rateMapTop(props.run.results);
     return top > 0 ? top : 1;
   });
   let path: HTMLCanvasElement | undefined;

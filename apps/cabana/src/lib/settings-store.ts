@@ -89,3 +89,11 @@ export const loadedConfigName = (): string | null => layers().file?.name ?? null
 export function layersSettings(): Record<string, unknown> {
   return setSettings(layers()).params;
 }
+
+/** The layers as they are now, to put back with {@link restoreSettings}. */
+export const snapshotSettings = (): Layers => layers();
+
+/** Put back layers taken by {@link snapshotSettings} (a pop-up closed without saving). */
+export function restoreSettings(l: Layers): void {
+  setLayers(l);
+}

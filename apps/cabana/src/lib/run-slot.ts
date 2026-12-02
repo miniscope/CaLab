@@ -16,6 +16,7 @@ import {
 import { resetCabanaClient } from './cabana-client.ts';
 import { CABANA_APP } from './app-ids.ts';
 import { opened, session } from './project-store.ts';
+import type { CabanaParams } from '../params/cabana-params.d.ts';
 
 /** What every run's view holds, whatever the analysis. */
 export interface RunViewBase<R, Rec> {
@@ -31,6 +32,19 @@ export interface RunViewBase<R, Rec> {
   savedAs: string | null;
   /** The session the run belongs to. */
   session: string;
+  /** A quick look: run with `null.quick_look_shuffles`, shown but never saved. */
+  quickLook?: boolean;
+}
+
+/** How a run is started. */
+export interface RunOptions {
+  /** Run with `null.quick_look_shuffles` shuffles; the run is shown but cannot be saved. */
+  quickLook?: boolean;
+}
+
+/** The params a run uses: those in force, with the quick-look shuffle count when asked. */
+export function runParams(p: CabanaParams, o: RunOptions = {}): CabanaParams {
+  return o.quickLook ? { ...p, null: { ...p.null, n_shuffles: p.null.quick_look_shuffles } } : p;
 }
 
 /** What a run read, as its record keeps it (the same for every analysis). */
@@ -71,6 +85,19 @@ export interface RunSlot<V extends { savedAs: string | null }> {
   saved: () => { run: string; path: string }[];
   /** Read a written run back: its run file and its results file's bytes. */
   readSaved(runId: string): Promise<{ run: RunFile; results: ArrayBuffer } | null>;
+  /** Read a written run's run file only (its record and params), without its results. */
+  readRunInfo(runId: string): Promise<RunFile>;
+}
+
+/** Read the run file of written run `runId` of the open project. */
+async function readRunInfo(runId: string): Promise<RunFile> {
+  const p = opened();
+  if (!p) throw new Error('No project is open.');
+  const read = readRunFile(
+    await (await projectFile(p.folder, `${runFolder(runId)}/${RUN_FILE}`)).text(),
+  );
+  if (!read.ok) throw new Error(`${runId}: ${read.error}`);
+  return read.value;
 }
 
 /** A slot whose saved runs are the `artifact` results of the selected session. */
@@ -117,14 +144,11 @@ export function createRunSlot<V extends { savedAs: string | null }>(artifact: st
       const p = opened();
       const res = saved().find((r) => r.run === runId);
       if (!p || !res) return null;
-      const read = readRunFile(
-        await (await projectFile(p.folder, `${runFolder(runId)}/${RUN_FILE}`)).text(),
-      );
-      if (!read.ok) throw new Error(`${runId}: ${read.error}`);
       return {
-        run: read.value,
+        run: await readRunInfo(runId),
         results: await (await projectFile(p.folder, res.path)).arrayBuffer(),
       };
     },
+    readRunInfo,
   };
 }

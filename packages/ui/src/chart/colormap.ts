@@ -50,3 +50,26 @@ export function viridisCss(t: number): string {
   const [r, g, b] = viridisRGB(t);
   return `rgb(${r}, ${g}, ${b})`;
 }
+
+// Orange / purple diverging stops (ColorBrewer PuOr, reversed): purple below, near-white at 0,
+// orange above. Colour-blind safe, and neither end reads as "good" or "bad".
+const ORANGE_PURPLE_STOPS = [
+  [94, 60, 153],
+  [178, 171, 210],
+  [247, 247, 247],
+  [253, 184, 99],
+  [230, 97, 1],
+] as const;
+
+/** 256-entry orange / purple diverging RGB lookup table (length 256*3). */
+export const ORANGE_PURPLE_LUT = buildLUT(ORANGE_PURPLE_STOPS);
+
+/**
+ * Map a signed value in [-1, 1] to the orange / purple diverging map (clamped): -1 purple, 0
+ * near-white, +1 orange.
+ */
+export function orangePurpleRGB(t: number): [number, number, number] {
+  const u = (Math.max(-1, Math.min(1, t)) + 1) / 2;
+  const i = Math.round(u * 255);
+  return [ORANGE_PURPLE_LUT[i * 3], ORANGE_PURPLE_LUT[i * 3 + 1], ORANGE_PURPLE_LUT[i * 3 + 2]];
+}

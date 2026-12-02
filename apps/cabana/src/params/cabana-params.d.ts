@@ -56,6 +56,11 @@ export interface Null {
    * Unit: s.
    */
   min_shift_s: number;
+  /**
+   * Shuffles of a quick look: a run the app shows but never saves, to check the inputs and settings before the full run. Its p-values are coarser than a full run's (the smallest is `1 / (shuffles + 1)`).
+   * Unit: count.
+   */
+  quick_look_shuffles: number;
 }
 
 /**

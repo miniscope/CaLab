@@ -36,12 +36,40 @@ act on) and four steps for that session, each with a status line (`src/lib/readi
    **Changes** lists every setting a config file or the page sets over the project's, with
    **Revert**, and opens **All preprocessing** (every `preprocess` and `qc` setting in one form).
    Review marks (`src/lib/review-marks.ts`) stay in this browser, per project and session.
-3. **Analysis**: Place cells, auROC and PETH (below), one page each.
-4. **Results**: the session's saved runs per analysis.
+3. **Analysis** (`AnalysisPage.tsx`, `AnalysisCard.tsx`, `src/lib/analyses.ts`): one card per
+   analysis (Place cells, auROC, PETH) with what it finds, the inputs it reads (found or missing),
+   whether it can run and why not, and its last run with that run's type and status. **Configure**
+   opens the analysis's settings (`ConfigureDialog.tsx`): a section list (the states or events
+   first, then the schema blocks) with a summary of each section's main values, the fields with
+   units and ranges, and a **changes the test** mark on the settings whose schema entry carries
+   `x-changes-test` (they change what the test computes, not only its precision). Edits are a
+   draft until **Save**; Discard, Close and Escape change nothing, including the choice of states
+   or events. **Quick look** runs with `null.quick_look_shuffles` (50) shuffles: the run is shown,
+   labelled on every view, and never saved. **Run** runs it with progress and Cancel; **Run
+   selected** runs the ticked cards one after another in card order (they share one worker), and
+   its Cancel stops the running one and the rest (`src/lib/batch-run.ts`). **View results** opens
+   the Results window or the analysis's results page (**← Analysis** goes back): the panels below,
+   without the settings and run button.
+4. **Results** (`ResultsPage.tsx`): the latest run of each analysis (shown or saved), its type
+   (`Full analysis · 1,000 shuffles` or `Quick look · 50 shuffles`), its status, its one-sentence
+   headline (`src/lib/headline.ts`, from the record alone) and the count of saved runs, with
+   counters over the session's saved runs. **Current** means a new run would use the same
+   settings, states or events and inputs; **Needs rerun** names what changed
+   (`src/lib/run-status.ts`: the settings below the analysis's `deps` pointers, compared with the
+   run's `config.resolved`, settings the run predates are not compared; the record's states or
+   events; an input replaced since, by `staleLinks`). A quick look is never Current. The
+   **Results window** (`ResultsWindow.tsx`) shows one run, picked from the shown run and the
+   saved ones: Overview (headline, warnings, exports and save), Visualizations (the population
+   figure with **Expand** and **SVG / PNG / CSV**; SVG with computed styles inlined, PNG at 2× for
+   vector figures and the canvas's pixels for canvas ones, `@calab/ui/chart` `figure-export.ts`),
+   Tables (`TablesView.tsx`: the run's CSV tables with filter, sort, paging, Copy and Download,
+   led by `#` notes of what the values depend on; `DataTable` in `@calab/ui`, `toCsv` in
+   `@calab/io`), Statistics (the run record), a Summary column, and **Actions › Apply settings to
+   new run** (sets the settings the run read, except preprocessing, for the next run).
 
 Settings are project-wide: **Manage project › Project settings and config files** has every
 block, config file download and load, and **Save as project defaults** only with a writable folder.
-**Place cells** (`PlaceView.tsx`, `src/lib/place-*.ts`): settings from the schema, a run in the worker
+**Place cells** (`PlaceView.tsx`, `src/lib/place-*.ts`): settings from the schema (in Configure), a run in the worker
 (`cabana-worker.ts`: progress between batches of shuffles; Cancel stops the worker and a new one starts),
 and the results as overview, rate-map gallery, cell inspector and run details. A run is written as a
 `cabana` run: `cabana-results.npz` (the keys `calab.cabana` writes, plus the rate maps) and a run file
@@ -49,7 +77,7 @@ whose `record` holds the seed, the shuffles, the null-plan hash, the analysis id
 samples read as 0. The analysis id is `PLACE_ANALYSIS_ID` in `crates/cabana`; a run re-run with
 `calab.cabana` gives identical p-values and calls (`python/tests/test_cabana_app_run.py`, with the fixture
 `python/tests/fixtures/ts/cabana-app` written by `src/lib/__tests__/app-run-fixture.test.ts`, rewritten with
-`WRITE_APP_RUN_FIXTURE=1`; the test compares a run file by its record and the parameters the analysis reads, so an unrelated setting does not break it). Map colours are a fixed range or each map's own peak, never chosen silently.
+`WRITE_APP_RUN_FIXTURE=1`; the test compares a run file by its record and the parameters the analysis reads, so an unrelated setting does not break it). Every rate map (gallery and inspector) is drawn on one fixed colour range, the highest peak among the place cells unless you type another (`rateMapTop`); each map's own peak is printed under it. Maps are never scaled to their own peak.
 The tutorial **Open field to place cells** is `src/tutorials/place-cells.ts`.
 
 **auROC** (`AurocView.tsx`, `src/lib/auroc-*.ts`): choose the states (the labels of an epoch set or the values of a label column;
@@ -65,7 +93,7 @@ has the seed, the plan hashes, the states and the warnings; `calab.cabana.analyz
 **PETH** (`PethView.tsx`, `src/lib/peth-*.ts`): choose where the events come from (marker set, epoch onsets or offsets, label onsets or
 offsets; times reach the neural clock through the artifact's clocks, `clockFor`), set the windows and run. Results: the events given,
 analysed and dropped (outside the recording, window past an edge, overlapping), a heatmap of every cell's baseline-subtracted response
-sorted by response (a fixed, stated colour range), and per cell the curve with its standard error, the pointwise null band, the
+sorted by response (a fixed, stated colour range, orange above and purple below baseline), and per cell the curve with its standard error, the pointwise null band, the
 simultaneous threshold, the latency and one row of raw activity per event. Warnings: strictly periodic events (the period is reported;
 shifts near its multiples realign events and responses), a baseline window set apart from the response window, and short sessions as for
 the auROC. The run is `cabana-peth.npz` plus a run file; `calab.cabana.analyze_peth_session` re-runs it with identical p-values.
@@ -74,12 +102,12 @@ How far to trust the p-values of short sessions is in `crates/cabana/src/peth.rs
 **How far to trust the p-values of short sessions.** The auROC and PETH tests rank each cell against circular shifts of its own activity
 that are at least `null.min_shift_s` (20 s) away from the observed alignment. Leaving the near shifts out makes the raw p-value run low in
 short sessions, and in short sessions where every cell may be untuned the BH call can find cells that are not there; calcium traces are
-worse than spike events. The auROC and PETH tabs therefore warn for a session shorter than `inference.short_session_s` (600 s, a setting).
+worse than spike events. The auROC and PETH cards therefore warn for a session shorter than `inference.short_session_s` (600 s, a setting).
 Measured false-positive rates by session length and activity: `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md` and
 `2026-12-01-calibrated-p.md`; the PETH test's own calibration: `tools/cabana-eval/results/2026-12-01-peth.md`. Strictly periodic events
 lose the corrected call in Markov-burst data (shifts near multiples of the period realign events with responses): add jitter to the events
 or take more of them. The place-cell rule "Information only" is not calibrated for cells whose rate follows rest or speed
-(`2026-12-01-place-cells.md`), and the Place cells tab says so.
+(`2026-12-01-place-cells.md`), and the Place cells card says so.
 
 The example animal is generated by `src/lib/__tests__/example-project.ts`. To open it in the app
 (**Open animal folder**), write it as a real folder:
