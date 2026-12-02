@@ -120,9 +120,16 @@ test('Cala: a live run can be stopped, and reconnects on restart', async ({ page
   await expect(page.getByTestId('pipeline-readout')).toContainText('frame 4', { timeout: 30_000 });
 });
 
-test('Cala: an unreachable live source reports an error', async ({ page }) => {
+test('Cala: an unreachable live source reports an error', async ({ page, health }) => {
+  const url = `ws://127.0.0.1:${PORT + 50}`;
+  // Firefox and WebKit log the refused connection themselves, as a console error.
+  const escaped = `${url}/`.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  health.expected.push(
+    new RegExp(`can.t establish a connection to the server at ${escaped}`),
+    new RegExp(`WebSocket connection to '${escaped}' failed`),
+  );
   await page.goto('Cala/');
-  await page.getByTestId('live-url').fill(`ws://127.0.0.1:${PORT + 50}`);
+  await page.getByTestId('live-url').fill(url);
   await page.getByTestId('live-connect').click();
   // Connecting opens the stream's setup page (its settings, then Run); Run tries the source.
   await expect(page.getByTestId('setup-settings')).toBeVisible();
