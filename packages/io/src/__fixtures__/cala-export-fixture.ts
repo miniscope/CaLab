@@ -4,10 +4,7 @@
  * modules directly, not the barrel).
  */
 import type { ZipSource } from '../zip-reader.ts';
-export {
-  buildCalaExport,
-  type CalaExportContents as CalaExportFixture,
-} from '../cala-export-build.ts';
+export { buildCalaExport } from '../cala-export-build.ts';
 
 /** Cell-major traces of `cells` x `frames`: cell `c` at frame `f` is `c + f / 1000`. */
 export function rampTraces(cells: number, frames: number): Float32Array {

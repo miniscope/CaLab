@@ -133,9 +133,10 @@ that fire more in the center and 4 untuned cells. Each example plants one proble
 
 An example is opened from a folder in memory: runs, imports and settings save there and are lost with the page.
 **Save a copy to a folder** writes the example with everything saved since as a new animal folder (inside a folder you pick, which
-the page then uses; a zip download where the browser has no folder picker). Two of Samara's simulated scenarios are not built in,
-because no CaBaNA check names their problem yet: social epochs that overlap or run past the end, and frame labels that contradict
-each other. Her clean three-chamber and fear-conditioning (no position) sessions are close to the tuned and no-position examples.
+the page then uses; a zip download where the browser has no folder picker). Two of the original CaBaNA GUI's simulated scenarios are not built in, because no check in
+CaBaNA shows their problem yet: social epochs that overlap (nothing checks that epochs marked exclusive do not overlap) and frame
+labels that contradict each other (nothing compares a binary label column with a categorical one). Its clean three-chamber and
+fear-conditioning (no position) sessions are close to the tuned and no-position examples.
 
 All of them come from one generator, `src/lib/examples/example-project.ts` (options in `src/lib/examples/scenarios.ts`). To write
 the tuned animal as a real folder at another length:

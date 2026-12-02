@@ -321,28 +321,26 @@ test('CaBaNA: the example session runs the place-cell analysis, shows and export
 test('CaBaNA: the tutorial advances with the user through session, card, run and results', async ({
   page,
 }) => {
-  {
-    await openBuiltIn(page, 'tuned');
-    await page.getByTestId('tutorial-start').click();
-    const next = page.locator('.driver-popover-next-btn');
-    await expect(page.locator('.driver-popover-title')).toHaveText('Place cells in an open field');
-    await next.click();
-    await expect(page.locator('.driver-popover-title')).toHaveText('The sessions');
-    await openSession(page, 0);
-    await expect(page.locator('.driver-popover-title')).toHaveText('Check the position first');
-    await next.click();
-    await expect(page.locator('.driver-popover-title')).toHaveText('The analyses');
-    await page.getByTestId('step-analysis').click();
-    await expect(page.locator('.driver-popover-title')).toHaveText('Configure');
-    await next.click();
-    await expect(page.locator('.driver-popover-title')).toHaveText('Run');
-    await page.getByTestId('place-run-start').click();
-    await expect(page.locator('.driver-popover-title')).toHaveText('View results', {
-      timeout: 120_000,
-    });
-    await page.getByTestId('open-results-place').click();
-    await expect(page.locator('.driver-popover-title')).toHaveText('The population');
-  }
+  await openBuiltIn(page, 'tuned');
+  await page.getByTestId('tutorial-start').click();
+  const next = page.locator('.driver-popover-next-btn');
+  await expect(page.locator('.driver-popover-title')).toHaveText('Place cells in an open field');
+  await next.click();
+  await expect(page.locator('.driver-popover-title')).toHaveText('The sessions');
+  await openSession(page, 0);
+  await expect(page.locator('.driver-popover-title')).toHaveText('Check the position first');
+  await next.click();
+  await expect(page.locator('.driver-popover-title')).toHaveText('The analyses');
+  await page.getByTestId('step-analysis').click();
+  await expect(page.locator('.driver-popover-title')).toHaveText('Configure');
+  await next.click();
+  await expect(page.locator('.driver-popover-title')).toHaveText('Run');
+  await page.getByTestId('place-run-start').click();
+  await expect(page.locator('.driver-popover-title')).toHaveText('View results', {
+    timeout: 120_000,
+  });
+  await page.getByTestId('open-results-place').click();
+  await expect(page.locator('.driver-popover-title')).toHaveText('The population');
 });
 
 /** The runs the Python parity fixture holds (place, auROC and PETH of session A), as extra project files. */
@@ -486,41 +484,60 @@ test('CaBaNA: the PETH workspace runs on epoch onsets and shows curves, counts a
 test('CaBaNA: the built-in tuned example finds the planted tone, zone and place cells without a short-session warning', async ({
   page,
 }) => {
-  {
-    await openBuiltIn(page, 'tuned');
-    await openSession(page, 0);
-    // PETH on the tones: the planted responders (6 excited, 2 suppressed) are called.
-    await openCards(page);
-    await expect(page.getByTestId('peth-live-warnings')).toHaveCount(0);
-    await runFromCard(page, 'peth');
+  await openBuiltIn(page, 'tuned');
+  await openSession(page, 0);
+  // PETH on the tones: the planted responders (6 excited, 2 suppressed) are called.
+  await openCards(page);
+  await expect(page.getByTestId('peth-live-warnings')).toHaveCount(0);
+  await runFromCard(page, 'peth');
+  await openResultsPage(page, 'peth');
+  const responsive = await page
+    .getByTestId('peth-event-counts')
+    .getByText(/^\d+ of 24$/)
+    .innerText();
+  expect(Number(responsive.split(' ')[0])).toBeGreaterThanOrEqual(5);
+  // auROC on the zones: the planted center cells are selective.
+  await openCards(page);
+  await expect(page.getByTestId('auroc-live-warnings')).toHaveCount(0);
+  await runFromCard(page, 'auroc');
+  await openResultsPage(page, 'auroc');
+  await expect(page.getByTestId('auroc-comparisons')).toContainText('center vs rest');
+  if (process.env.CABANA_SHOTS) {
+    await page.getByTestId('auroc-cell').first().click();
+    await page
+      .getByTestId('auroc-view')
+      .screenshot({ path: join(process.env.CABANA_SHOTS, 'auroc-workspace-10min.png') });
     await openResultsPage(page, 'peth');
-    const responsive = await page
-      .getByTestId('peth-event-counts')
-      .getByText(/^\d+ of 24$/)
-      .innerText();
-    expect(Number(responsive.split(' ')[0])).toBeGreaterThanOrEqual(5);
-    // auROC on the zones: the planted center cells are selective.
-    await openCards(page);
-    await expect(page.getByTestId('auroc-live-warnings')).toHaveCount(0);
-    await runFromCard(page, 'auroc');
-    await openResultsPage(page, 'auroc');
-    await expect(page.getByTestId('auroc-comparisons')).toContainText('center vs rest');
-    if (process.env.CABANA_SHOTS) {
-      await page.getByTestId('auroc-cell').first().click();
-      await page
-        .getByTestId('auroc-view')
-        .screenshot({ path: join(process.env.CABANA_SHOTS, 'auroc-workspace-15min.png') });
-      await openResultsPage(page, 'peth');
-      await page
-        .getByTestId('peth-heatmap')
-        .locator('canvas')
-        .click({ position: { x: 30, y: 4 } });
-      await page
-        .getByTestId('peth-view')
-        .screenshot({ path: join(process.env.CABANA_SHOTS, 'peth-workspace-10min.png') });
-    }
+    await page
+      .getByTestId('peth-heatmap')
+      .locator('canvas')
+      .click({ position: { x: 30, y: 4 } });
+    await page
+      .getByTestId('peth-view')
+      .screenshot({ path: join(process.env.CABANA_SHOTS, 'peth-workspace-10min.png') });
   }
 });
+
+for (const id of ['tuned', 'tracking', 'drift', 'late-marker', 'no-position'])
+  test(`CaBaNA: the built-in example "${id}" opens and its steps show without errors`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await openBuiltIn(page, id);
+    await openSession(page, 0);
+    await expect(page.getByTestId('step-setup')).toContainText('Complete');
+    await page.getByTestId('step-viz').click();
+    await expect(page.getByTestId('step-viz')).toContainText('reviewed');
+    await openCards(page);
+    if (id === 'no-position')
+      await expect(page.getByTestId('analysis-page')).toContainText(
+        'The behaviour has no position.',
+      );
+    else await expect(page.getByTestId('place-run-start')).toBeEnabled();
+    await expect(page.getByTestId('peth-run-start')).toBeEnabled();
+    expect(errors).toEqual([]);
+  });
 
 test('CaBaNA: an example from the menu runs an analysis in memory and saves a copy', async ({
   page,

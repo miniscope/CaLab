@@ -163,7 +163,8 @@ export async function openExample(id: ExampleId): Promise<void> {
 
 /**
  * The open example now lives in the folder `folder` (a copy of it was saved there): read and write
- * it there from now on. The project's contents are the same, so nothing is re-read.
+ * it there from now on. Its contents are the copy's, so the project and the session on screen stay
+ * as they are (the session's inputs are read again, from the folder).
  */
 export function adoptSavedCopy(folder: ProjectFolder): void {
   const p = opened();

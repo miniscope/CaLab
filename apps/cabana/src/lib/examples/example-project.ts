@@ -127,8 +127,9 @@ export const PLANTED: TrackingFaults = {
 };
 
 /**
- * Tracking that loses the animal often, for a session of at least 10 min: 120 single lost frames
- * (one every 4.5 s), a 70 s dropout from 200 s, ten jumps and 0.5 s of frames never written.
+ * Tracking that loses the animal often, for a session of at least 10 min: 102 single lost frames
+ * (one every 4.6 s outside the dropout), a 70 s dropout from 200 s, ten jumps and 0.5 s of frames
+ * never written.
  */
 export const HEAVY_TRACKING: TrackingFaults = {
   scattered: Array.from({ length: 120 }, (_, i) => 61 + 137 * i).filter(
