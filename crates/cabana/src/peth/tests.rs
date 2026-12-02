@@ -525,7 +525,9 @@ proptest! {
             response_start_s: 0.0, response_end_s: 1.0, bin_s: 0.1, ..Peth::default() };
         let g = Geometry::new(&p, 10.0).unwrap();
         let events = select_events(&[30, 80, 150], n, &g, Overlap::Drop).frames;
-        // Small integers: every sum is exact, so the offset cancels exactly.
+        // Small integers: every sum is exact; only the divisions into means
+        // round, so the values agree to rounding, and a studentised value
+        // whose spread is rounding alone is the same 0 or ±f64::MAX for both.
         let x: Vec<f64> = raw.iter().map(|&v| f64::from(v)).collect();
         let y: Vec<f64> = raw.iter().map(|&v| f64::from(v + offset)).collect();
         let a = PethStatistic::new(&x, 1, events.clone(), g).unwrap();
@@ -536,7 +538,7 @@ proptest! {
         a.eval(0, 0, &mut sa, &mut oa);
         b.eval(0, 0, &mut sb, &mut ob);
         for (u, v) in oa.iter().zip(&ob) {
-            prop_assert!((u - v).abs() < 1e-9);
+            prop_assert!((u - v).abs() <= 1e-9 * u.abs().max(v.abs()).max(1.0), "{} vs {}", u, v);
         }
     }
 

@@ -101,7 +101,8 @@ pub const PETH_ANALYSIS_ID: u32 = 3;
 pub const STAT_RESPONSE: usize = 0;
 /// Index of the studentised response: the mean of the per-event differences
 /// over their standard error (`sd / √n_events`); 0 when every difference is
-/// 0, and `±f64::MAX` when they are equal and not 0.
+/// 0, and `±f64::MAX` when they are equal and not 0, both up to the rounding
+/// of the window means (see `studentised`).
 pub const STAT_STUDENT: usize = 1;
 /// Index of curve bin 0: bin `b` is statistic `STAT_CURVE + b`, and its
 /// studentised value (the bin's mean over its standard error across events)
@@ -574,11 +575,22 @@ impl<'a> PethStatistic<'a> {
     }
 }
 
-/// `mean / (sd / √n)` of `d` (sample standard deviation); 0 when every value
-/// is 0 and `±f64::MAX` when they are all equal and not 0, so the value is
-/// finite and still ranks beyond every spread-out null value. `NaN` for fewer
-/// than two values.
-fn studentised(d: &[f64], mean: f64) -> f64 {
+/// A bound on the rounding error of a difference of two window means, for a
+/// window of `len` frames whose values are at most `scale` in magnitude:
+/// each left-to-right sum of at most `len` values errs by at most
+/// `len · ε · scale` after its division, and the bound doubles that for the
+/// two means.
+fn rounding_bound(len: usize, scale: f64) -> f64 {
+    2.0 * len as f64 * f64::EPSILON * scale
+}
+
+/// `mean / (sd / √n)` of `d` (sample standard deviation). A spread `sd` at
+/// or below `tol` (the rounding of the values of `d`) counts as no spread:
+/// the value is then 0 when `|mean| ≤ tol` and `±f64::MAX` otherwise, so it
+/// is finite, still ranks beyond every spread-out null value, and does not
+/// depend on how the rounding of equal values fell (an offset added to the
+/// activity changes no value). `NaN` for fewer than two values.
+fn studentised(d: &[f64], mean: f64, tol: f64) -> f64 {
     let n = d.len();
     if n < 2 {
         return f64::NAN;
@@ -587,10 +599,10 @@ fn studentised(d: &[f64], mean: f64) -> f64 {
     for &x in d {
         ss += (x - mean) * (x - mean);
     }
-    let se = (ss / (n - 1) as f64).sqrt() / (n as f64).sqrt();
-    if se > 0.0 {
-        mean / se
-    } else if mean == 0.0 {
+    let sd = (ss / (n - 1) as f64).sqrt();
+    if sd > tol {
+        mean / (sd / (n as f64).sqrt())
+    } else if mean.abs() <= tol {
         0.0
     } else {
         f64::MAX.copysign(mean)
@@ -635,8 +647,10 @@ impl ShiftStatistic for PethStatistic<'_> {
         let nb = self.geom.n_bins();
         let bf = self.geom.bin_frames as usize;
         let (a, z) = self.geom.curve_span();
+        let mut scale = 0.0f64;
         for (i, &e) in self.events.iter().enumerate() {
             self.gather(cell, e, shift, &mut s.window);
+            scale = s.window.iter().fold(scale, |m, v| m.max(v.abs()));
             let (base, resp) = self.window_means(&s.window);
             s.diffs[i] = resp - base;
             let row = &mut s.bins[i * nb..(i + 1) * nb];
@@ -645,16 +659,17 @@ impl ShiftStatistic for PethStatistic<'_> {
             }
         }
         let n_ev = self.events.len() as f64;
+        let tol = rounding_bound(self.geom.len(), scale);
         let mean = sum(&s.diffs) / n_ev;
         out[STAT_RESPONSE] = mean;
-        out[STAT_STUDENT] = studentised(&s.diffs, mean);
+        out[STAT_STUDENT] = studentised(&s.diffs, mean, tol);
         for b in 0..nb {
             for (i, v) in s.column.iter_mut().enumerate() {
                 *v = s.bins[i * nb + b];
             }
             let m = sum(&s.column) / n_ev;
             out[STAT_CURVE + b] = m;
-            out[STAT_CURVE + nb + b] = studentised(&s.column, m);
+            out[STAT_CURVE + nb + b] = studentised(&s.column, m, tol);
         }
     }
 }
