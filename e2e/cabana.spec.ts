@@ -744,8 +744,12 @@ test('CaBaNA: a saved run opens in the Results window, whose views switch and ex
     await expect(page.getByTestId('rw-cell-list-count')).toHaveText('24 rows');
     await cells.locator('thead button', { hasText: 'Information (bits)' }).click();
     await cells.locator('thead button', { hasText: 'Information (bits)' }).click();
-    const first = Number(await cells.locator('tbody tr').first().locator('td').nth(2).textContent());
-    const second = Number(await cells.locator('tbody tr').nth(1).locator('td').nth(2).textContent());
+    const first = Number(
+      await cells.locator('tbody tr').first().locator('td').nth(2).textContent(),
+    );
+    const second = Number(
+      await cells.locator('tbody tr').nth(1).locator('td').nth(2).textContent(),
+    );
     expect(first).toBeGreaterThanOrEqual(second);
     // Tables: two files; the filter narrows the rows; the download leads with its notes.
     await page.getByTestId('rw-tab-tables').click();

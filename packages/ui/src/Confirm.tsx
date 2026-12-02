@@ -1,4 +1,4 @@
-import { Show, createSignal, onCleanup, type JSX } from 'solid-js';
+import { Show, createSignal, onCleanup, untrack, type JSX } from 'solid-js';
 import { Dialog } from './Dialog.tsx';
 
 /** What a confirmation asks. */
@@ -26,14 +26,12 @@ let hosted = 0;
  * and at once when no host is mounted.
  */
 export function confirmAction(req: ConfirmRequest): Promise<boolean> {
-  return new Promise((resolve) => {
-    if (!hosted) {
-      resolve(false);
-      return;
-    }
-    pending()?.resolve(false);
-    setPending({ ...req, resolve });
-  });
+  if (!hosted) return Promise.resolve(false);
+  untrack(pending)?.resolve(false);
+  let resolve!: (ok: boolean) => void;
+  const answer = new Promise<boolean>((r) => (resolve = r));
+  setPending({ ...req, resolve });
+  return answer;
 }
 
 /** Where confirmations open: a modal `Dialog` on top of any other. Mount one per page. */
