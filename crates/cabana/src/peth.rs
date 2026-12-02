@@ -421,6 +421,42 @@ pub fn select_events(
     }
 }
 
+/// The events a run of [`analyze`] would analyse, before any statistic.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventPlan {
+    /// Frames of the events inside the recording, ascending.
+    pub aligned: Vec<u32>,
+    /// Frames of the events kept after the edge and overlap rules, ascending.
+    pub kept: Vec<u32>,
+    /// Dropped: outside the recording ([`AlignedEvents::n_outside`]).
+    pub n_outside: u32,
+    /// Dropped: the window does not fit inside the session ([`Selection::n_edge`]).
+    pub n_edge: u32,
+    /// Dropped: the window overlaps the last kept one ([`Selection::n_overlap`]).
+    pub n_overlap: u32,
+    /// Enough events kept to test: `peth.min_events`, and at least two.
+    pub enough_events: bool,
+}
+
+/// The events [`analyze`] keeps of `events_s` (s, neural clock) on frames
+/// `neural_t` with the `peth` settings `p`: [`align_events`], then
+/// [`select_events`], the steps and order of the analysis.
+pub fn plan_events(events_s: &[f64], neural_t: &[f64], p: &Peth) -> Result<EventPlan, PethError> {
+    let fs = frame_rate_hz(neural_t).map_err(|e| PethError::Input(e.to_string()))?;
+    let geom = Geometry::new(p, fs)?;
+    let aligned = align_events(events_s, neural_t)?;
+    let sel = select_events(&aligned.frames, neural_t.len(), &geom, p.overlap);
+    let n = sel.frames.len();
+    Ok(EventPlan {
+        enough_events: n >= p.min_events as usize && n >= 2,
+        aligned: aligned.frames,
+        kept: sel.frames,
+        n_outside: aligned.n_outside,
+        n_edge: sel.n_edge,
+        n_overlap: sel.n_overlap,
+    })
+}
+
 /// The fewest events whose spacing [`period_s`] calls periodic.
 pub const PERIODIC_MIN_EVENTS: usize = 3;
 
