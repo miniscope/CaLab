@@ -8,6 +8,7 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 ### Changed
 
 - Cala: **faster runs in Firefox.** Firefox copies every buffer sent on a `MessageChannel` between two workers, so cala now sends its frames between workers through the page there, and times WebGPU against the CPU for motion correction at the start of Discover and keeps the faster (the run record's `runtime.motion_choice` says which and why; repeatable runs stay on WebGPU). On a 20-minute recording a whole run took 8:52 instead of about 9:30. Chrome and Safari are unchanged. `?relay=0` and `?gpu=1` turn either off. Results note: `tools/cala-eval/results/2026-12-02-firefox-stage-messages.md`. (#719)
+- calab.miniscope.org and dev.calab.miniscope.org: app URLs are case-insensitive (`/cabana/` redirects to `/CaBaNA/`, also for versioned URLs).
 
 ## [py/v0.7.0] - 2026-12-02
 
