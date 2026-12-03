@@ -101,12 +101,41 @@ the visible cell, so it should read somewhat larger than a half-max diameter.
   - All sets were rerun with these changes. The estimates moved by at most 0.2 px. grin30's
     rendered reference went from 8.8 to 9.4 because its fitting window grew from 12 to 20 px.
 
+## Large cells: the M0 arms (review on #721)
+
+The S2.4 M0 D0 probe read 0.21–0.59× on these arms (`2026-11-12-scales-m0.md`, section 2). Same
+arms and seeds as M0 (`arms.py`, `gen_sims.py`): 600 px, 480 s, 20 fps, oracle footprints. The fps
+is read from the recording. The reference is the oracle's half-max diameter over detectable units.
+
+| arm                        | seeds | smallest mode | q75       | median    | truth detectable | truth in-focus | smallest mode / truth | q75 / truth |
+| -------------------------- | ----- | ------------- | --------- | --------- | ---------------- | -------------- | --------------------- | ----------- |
+| size16_static, s5–s9       | 300   | 15.9–16.1     | 16.5–16.7 | 15.9–16.2 | 15.8–15.9        | 15.9           | 1.00–1.01             | 1.04–1.05   |
+| size16_motion, s5–s9       | 300   | 15.8–16.0     | 16.4–16.6 | 15.8–16.0 | 15.8–15.9        | 15.8–15.9      | 1.00                  | 1.04–1.05   |
+| v2 static (14.4 px), s5–s9 | 297–9 | 14.5–14.7     | 16.5–17.2 | 14.8–15.1 | 14.5–14.8        | 12.9–13.0      | 0.98–1.00             | 1.12–1.17   |
+| v2 motion (14.4 px), s5–s9 | —     | 14.5–14.8     | —         | —         | 14.4–14.7        | 12.9–13.0      | ≥ 0.98                | —           |
+
+- **All 20 sims pass the 1/1.4 (0.71) bar; the lowest ratio is 0.98.** v2 motion is the minisim
+  run above, made before q75 was reported.
+- **q75 errs large** on every arm (1.04–1.17×), the cheap direction. It was not yet computed on
+  the 14 MiniMe sims or SUNS (SSD not mounted); those decide whether q75 overshoots small cells.
+- Outputs: `~/Projects/cala-data/runs/cell-size-m0/<arm>_s<seed>/`. Sims:
+  `~/Projects/cala-data/sims-m0/` (minisim 729438a).
+
+Changed for the review: measured numbers moved out of the docstrings into this note, `--fps` reads
+the recording (`metaData.json` `frameRate`, else the AVI header), the half-max diameter comes from
+`fp_scales.half_max_diameter`, and q75 is reported in the text and JSON (`q75_px`).
+
 Open:
 
+- **CaMKII reads 0.68–0.76× of its masks**, the one large-cell real set, and the costly direction.
+  Recheck it with q75 and the z ≥ 6 value when the SSD is back.
+- **q75 on small cells:** rerun the 14 MiniMe sims and SUNS to see whether it stays within 1.4×.
+- **What it feeds:** cala's size is set physically now, and on real V3 the published size partly
+  follows the starting value (`2026-11-28-cell-size-v3.md`). Matching the rendered footprint isn't
+  the target yet; the check against the diameter cala works best at (#477) decides it.
 - Short or low-SNR clips (SUNS CaMKII, bma22, wl24): too few seeds at z ≥ 10. Use a cut that
   adapts to clip length, or the z ≥ 6 value (now reported beside the estimate).
 - Real wireless: decide what size cala should run at (try 4.4 vs 7 px, held-out residual).
-- Check against the diameter cala works best at, not only the rendered footprint size (#477).
 - In the app: show the estimate as a ring on the Cn image, let the user click cells to refine it,
   and write `scales.cell_diameter_px`.
 

@@ -22,9 +22,9 @@ neighbours. Steps:
    covariance map (the component holding the seed), the same statistic as `fp_scales.py` and
    `gt_scales.py` use for footprints, so it compares directly to cala's `cell_diameter_px`.
    The estimate is the smallest prominent mode of the seeds' diameters (`smallest_mode`):
-   out-of-focus cells and correlated neighbours only make seeds larger. Variants (events-only
-   reference, 2D Gaussian fit, pooled map, radial-profile fit) are reported beside it; on 14 sims
-   none beat it (`results/2026-12-02-cell-size-estimate.md`).
+   out-of-focus cells and correlated neighbours only make seeds larger. The upper quartile of
+   the seeds and variants (events-only reference, 2D Gaussian fit, pooled map, radial-profile
+   fit) are reported beside it. Measurements: `results/2026-12-02-cell-size-estimate.md`.
 6. A seedless variant: the movie's mean spatial autocovariance (Wiener-Khinchin), whose Gaussian
    width is sqrt(2) x the footprint's when one cell dominates.
 
@@ -40,11 +40,15 @@ import json
 import math
 import re
 import struct
+import sys
 from pathlib import Path
 
 import cv2
 import numpy as np
 from scipy import ndimage, optimize, sparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fp_scales import half_max_diameter
 
 FWHM_PER_SIGMA = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
@@ -62,6 +66,27 @@ def avi_files(path: Path) -> list[Path]:
         return int(m.group(1)) if m else 0
 
     return sorted(path.glob("*.avi"), key=key)
+
+
+def recording_fps(path: Path) -> float | None:
+    """Frame rate of a recording: Miniscope `metaData.json` `frameRate` (a number or "30FPS"),
+    else the first .avi's header; None when neither gives one."""
+    meta = (path if path.is_dir() else path.parent) / "metaData.json"
+    if meta.is_file():
+        try:
+            m = re.search(
+                r"[\d.]+", str(json.loads(meta.read_text()).get("frameRate", ""))
+            )
+            if m and float(m.group()) > 0:
+                return float(m.group())
+        except (json.JSONDecodeError, AttributeError):
+            pass
+    files = avi_files(path)
+    if files:
+        fps = cv2.VideoCapture(str(files[0])).get(cv2.CAP_PROP_FPS)
+        if fps and fps > 0:
+            return float(fps)
+    return None
 
 
 def read_frames(path: Path, start: int, count: int) -> np.ndarray:
@@ -116,8 +141,8 @@ def register_rigid(movie: np.ndarray) -> np.ndarray:
     """Rigid registration to the median frame (phase correlation of high-passed frames); in place.
 
     Shifts are rounded to whole pixels: a sub-pixel warp interpolates, which correlates the noise
-    of neighbouring pixels and fakes a short-range peak in the covariance (on a noisy 200 px sim
-    it halved the estimate). Border pixels wrap; seeds stay `radius` px from the border.
+    of neighbouring pixels and fakes a short-range peak in the covariance. Border pixels wrap,
+    so `main` keeps seeds out of a band as wide as the largest shift.
     """
     tmpl = highpass_image(np.median(movie[:: max(1, len(movie) // 200)], axis=0))
     win = cv2.createHanningWindow(tmpl.shape[::-1], cv2.CV_32F)
@@ -213,7 +238,7 @@ def pick_seeds(score: np.ndarray, n: int, margin: int, min_dist: int = 3) -> np.
 
 def patch(a: np.ndarray, y: int, x: int, r: int) -> np.ndarray:
     """The (2r+1)^2 window of `a` (2D, or 3D with time first) around (y, x), NaN outside the frame,
-    so seeds near the border keep a map (small fields: 80 px SUNS parts lost most seeds)."""
+    so seeds near the border keep a map (small fields would otherwise lose most seeds)."""
     h, w = a.shape[-2:]
     out = np.full((*a.shape[:-2], 2 * r + 1, 2 * r + 1), np.nan, np.float32)
     y0, y1, x0, x1 = max(0, y - r), min(h, y + r + 1), max(0, x - r), min(w, x + r + 1)
@@ -360,11 +385,14 @@ def half_max_diameter_map(m: np.ndarray) -> float:
     pk = np.nanmax(m[c - 1 : c + 2, c - 1 : c + 2])
     if not pk > 0:
         return math.nan
-    lab, _ = ndimage.label(np.nan_to_num(m, nan=-np.inf) >= 0.5 * pk)
+    m = np.nan_to_num(m, nan=-np.inf)
+    lab, _ = ndimage.label(m >= 0.5 * pk)
     centre_lab = lab[c - 1 : c + 2, c - 1 : c + 2].max()
     if centre_lab == 0:
         return math.nan
-    return 2 * math.sqrt((lab == centre_lab).sum() / math.pi)
+    # the centre's component only, so a neighbour above half the peak does not count
+    # clipped at the centre's peak, so half of `pk` stays the threshold
+    return half_max_diameter(np.where(lab == centre_lab, np.minimum(m, pk), 0.0))
 
 
 def gauss_offset(d: np.ndarray, a: float, s: float, b: float) -> np.ndarray:
@@ -437,7 +465,7 @@ def component_diameter(img: np.ndarray) -> float:
     if pk <= 0:
         return math.nan
     lab, _ = ndimage.label(img >= 0.5 * pk)
-    return 2 * math.sqrt((lab == lab.flat[np.argmax(img)]).sum() / math.pi)
+    return half_max_diameter(np.where(lab == lab.flat[np.argmax(img)], img, 0.0))
 
 
 def rendered_footprints(
@@ -504,8 +532,7 @@ def minisim_in_focus(oracle: Path) -> np.ndarray | None:
 
 
 def patch_diameter(v: np.ndarray) -> float:
-    pk = v.max()
-    return 2 * math.sqrt((v >= 0.5 * pk).sum() / math.pi) if pk > 0 else math.nan
+    return half_max_diameter(v)
 
 
 def footprint_diameters(
@@ -515,9 +542,8 @@ def footprint_diameters(
     out = []
     for i in range(a.shape[0]):
         row = a[i].toarray().ravel() if sparse.issparse(a) else np.asarray(a[i]).ravel()
-        pk = row.max()
-        if pk > 0:
-            out.append(2 * math.sqrt((row >= 0.5 * pk).sum() / math.pi))
+        if row.max() > 0:
+            out.append(half_max_diameter(row))
     return np.asarray(out)
 
 
@@ -525,8 +551,7 @@ def footprint_diameters(
 
 
 def mode_of(v: np.ndarray, bw: float = 0.08) -> float:
-    """Peak of a Gaussian KDE of log(d): the in-focus cells' size, robust to the second, larger
-    mode that out-of-focus cells and glow give (on the GRIN sim: 10 px cells, 22 px out of focus)."""
+    """Peak of a Gaussian KDE of log(d) (the highest mode)."""
     lv = np.log(v[np.isfinite(v) & (v > 0)])
     if len(lv) == 0:
         return math.nan
@@ -541,9 +566,8 @@ def smallest_mode(
     """The smallest prominent mode of a KDE of log(d) (density >= `min_frac` x the highest).
 
     In-focus cells are the smallest coherent units in the field; out-of-focus cells, glow and
-    correlated neighbours only make seeds larger. On sims where out-of-focus cells outnumber
-    in-focus ones, seed sizes split into two groups (3-4 px and 8-10 px for 3 px cells) and the
-    median lands between them.
+    correlated neighbours only make seeds larger. Where out-of-focus cells outnumber in-focus
+    ones, seed sizes split into two groups and the median lands between them.
     """
     lv = np.log(v[np.isfinite(v) & (v > floor)])
     if len(lv) == 0:
@@ -671,7 +695,11 @@ def main(argv: list[str] | None = None) -> None:
     )
     ap.add_argument("recording", type=Path)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--fps", type=float, default=20.0)
+    ap.add_argument(
+        "--fps",
+        type=float,
+        help="default: the recording's (metaData.json, else .avi header)",
+    )
     ap.add_argument("--start", type=float, default=60.0, help="s")
     ap.add_argument("--seconds", type=float, default=300.0)
     ap.add_argument("--bin", type=int, default=4, help="frames averaged")
@@ -701,6 +729,9 @@ def main(argv: list[str] | None = None) -> None:
     a = ap.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
 
+    a.fps = a.fps or recording_fps(a.recording)
+    if not a.fps:
+        raise SystemExit(f"{a.recording}: no frame rate found; pass --fps")
     raw = read_frames(a.recording, int(a.start * a.fps), int(a.seconds * a.fps))
     dropped = fill_dropped(raw)
     if a.oracle_shifts:
@@ -722,7 +753,7 @@ def main(argv: list[str] | None = None) -> None:
     cn = local_corr_image(x)
     score = cn * pnr_image(x)
     # registration wraps rows and columns around the frame (np.roll): a band as wide as the
-    # largest shift flickers together and seeds there are artefacts (SUNS: a row of edge seeds)
+    # largest shift flickers together and seeds there are artefacts
     band = 3 + math.ceil(np.abs(shifts).max())
     seeds = pick_seeds(score, a.seeds, margin=band)
     cov, cor = seed_maps(x, seeds, a.radius)
@@ -758,6 +789,7 @@ def main(argv: list[str] | None = None) -> None:
     _, s_ac, _ = fit_profile(ac_prof)
     d_acf = FWHM_PER_SIGMA * s_ac / math.sqrt(2)
     estimate = d_small
+    d_q75 = float(np.nanpercentile(d_seed, 75))
 
     refs: dict[str, np.ndarray] = {}
     if a.truth:
@@ -811,6 +843,7 @@ def main(argv: list[str] | None = None) -> None:
         "",
         "half-max diameter, px: median [IQR] n",
         f"  ESTIMATE  smallest mode of seeds   {d_small:5.1f}   (z >= 6: {d_z6:4.1f}, n={int((z >= 6).sum())})",
+        f"            upper quartile of seeds  {d_q75:5.1f}",
         f"            all seeds                {quart(d_seed)}  mode {mode_of(d_seed):4.1f}",
         (
             f"            smallest mode, variants  events: {smallest_mode(d_event):4.1f}"
@@ -840,6 +873,8 @@ def main(argv: list[str] | None = None) -> None:
                 "gauss_px": float(np.nanmedian(d_gauss)),
                 "event_px": float(np.nanmedian(d_event)),
                 "small_mode_px": d_small,
+                "q75_px": d_q75,
+                "fps": a.fps,
                 "z6_px": d_z6,
                 "n_seeds": int(keep.sum()),
                 "small_mode_event_px": smallest_mode(d_event),
