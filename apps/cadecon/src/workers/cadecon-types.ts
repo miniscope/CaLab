@@ -135,6 +135,8 @@ export type CaDeconWorkerInbound =
       warmKernel?: Float32Array;
       /** Previous biexp result for warm-starting the fit. */
       warmBiexp?: WarmBiexp;
+      /** tau_decay the trace jobs used; > 0 fits the kernel only on each trace's valid window (frames the counted events fully explain). */
+      validTauD?: number;
     }
   | {
       type: 'seed-trace-job';

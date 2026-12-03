@@ -151,7 +151,29 @@ pub fn estimate_free_kernel(
     // (see `build_gram` for its cost); every FISTA iteration is then O(k^2),
     // independent of the data size.
     let (gram, rhs) = build_gram(spike_trains, &y_adj, trace_lengths, kernel_length);
-    let lipschitz = gram_lipschitz(&gram, kernel_length);
+    solve_gram(
+        &gram,
+        &rhs,
+        kernel_length,
+        max_iters,
+        tol,
+        warm_start,
+        smooth_lambda,
+    )
+}
+
+/// FISTA on the normal equations G h = b (gradient G h - b), shared by
+/// `estimate_free_kernel` and `estimate_free_kernel_valid`.
+fn solve_gram(
+    gram: &[f64],
+    rhs: &[f64],
+    kernel_length: usize,
+    max_iters: u32,
+    tol: f64,
+    warm_start: Option<&[f32]>,
+    smooth_lambda: f64,
+) -> Vec<f32> {
+    let lipschitz = gram_lipschitz(gram, kernel_length);
     fista_kernel(
         kernel_length,
         max_iters,
@@ -169,6 +191,98 @@ pub fn estimate_free_kernel(
                 *g = acc - rhs[i];
             }
         },
+    )
+}
+
+/// Valid-window kernel fit: `estimate_free_kernel` fitted only on the frames
+/// the counted events fully explain.
+///
+/// The trace jobs count events only on [pad, n - pad) of each trace (see
+/// `prepare`), with pad = boundary_padding(tau_d, fs).min(n / 4). Rows
+/// [0, pad + k) still carry calcium from uncounted events (up to one kernel
+/// length k after the zone ends) and rows [n - pad, n) have none of their
+/// events counted, so the fit would absorb that calcium into the kernel; the
+/// shorter the trace, the larger that share. Those rows' terms (S_t S_t^T and
+/// y_t S_t) are subtracted from the Gram matrix and right-hand side.
+///
+/// `tau_d` is the decay time constant the trace jobs used, `fs` the frame rate.
+/// `tau_d` <= 0 (or NaN) gives `estimate_free_kernel` unchanged.
+#[allow(clippy::too_many_arguments)]
+pub fn estimate_free_kernel_valid(
+    traces: &[f32],
+    spike_trains: &[f32],
+    alphas: &[f64],
+    baselines: &[f64],
+    trace_lengths: &[usize],
+    kernel_length: usize,
+    max_iters: u32,
+    tol: f64,
+    warm_start: Option<&[f32]>,
+    smooth_lambda: f64,
+    tau_d: f64,
+    fs: f64,
+) -> Vec<f32> {
+    let n_traces = trace_lengths.len();
+    let total_len: usize = trace_lengths.iter().sum();
+    if tau_d.is_nan()
+        || tau_d <= 0.0
+        || alphas.len() != n_traces
+        || baselines.len() != n_traces
+        || traces.len() != total_len
+        || spike_trains.len() != total_len
+        || kernel_length == 0
+        || total_len == 0
+    {
+        return estimate_free_kernel(
+            traces,
+            spike_trains,
+            alphas,
+            baselines,
+            trace_lengths,
+            kernel_length,
+            max_iters,
+            tol,
+            warm_start,
+            smooth_lambda,
+        );
+    }
+    let y_adj = adjust_targets(traces, alphas, baselines, trace_lengths);
+    let (mut gram, mut rhs) = build_gram(spike_trains, &y_adj, trace_lengths, kernel_length);
+    let k = kernel_length;
+    let mut offset = 0;
+    let mut nz: Vec<(usize, f64)> = Vec::with_capacity(k);
+    for &n in trace_lengths {
+        let s = &spike_trains[offset..offset + n];
+        let yt = &y_adj[offset..offset + n];
+        offset += n;
+        let pad = crate::threshold::boundary_padding(tau_d, fs).min(n / 4);
+        let lead = (pad + k).min(n);
+        let tail_start = n.saturating_sub(pad).max(lead);
+        for t in (0..lead).chain(tail_start..n) {
+            nz.clear();
+            for j in 0..k.min(t + 1) {
+                let v = s[t - j] as f64;
+                if v != 0.0 {
+                    nz.push((j, v));
+                }
+            }
+            let yv = yt[t] as f64;
+            for &(a, va) in &nz {
+                rhs[a] -= va * yv;
+                for &(b, vb) in &nz {
+                    gram[a * k + b] -= va * vb;
+                }
+            }
+        }
+    }
+    solve_gram(
+        &gram,
+        &rhs,
+        kernel_length,
+        max_iters,
+        tol,
+        warm_start,
+        smooth_lambda,
     )
 }
 
@@ -1093,5 +1207,49 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod valid_window_tests {
+    use super::*;
+
+    /// Noiseless y = s * h with junk written into exactly the rows outside the
+    /// valid window: the valid-window fit recovers h, the plain fit does not.
+    #[test]
+    fn valid_window_fit_ignores_edge_rows() {
+        let (fs, tau_d, k, n) = (10.0, 0.5, 12usize, 400usize);
+        let pad = crate::threshold::boundary_padding(tau_d, fs).min(n / 4);
+        let h: Vec<f32> = (0..k)
+            .map(|j| (-(j as f32) / 4.0).exp() - (-(j as f32) / 0.8).exp())
+            .collect();
+        let mut s = vec![0.0f32; n];
+        for t in (pad..n - pad).step_by(17) {
+            s[t] = 1.0 + (t % 3) as f32;
+        }
+        let mut y = vec![0.0f32; n];
+        for t in 0..n {
+            for j in 0..k.min(t + 1) {
+                y[t] += s[t - j] * h[j];
+            }
+        }
+        for v in y.iter_mut().take(pad + k) {
+            *v += 5.0;
+        }
+        for v in y.iter_mut().skip(n - pad) {
+            *v += 5.0;
+        }
+        let (a, b, l) = ([1.0f64], [0.0f64], [n]);
+        let hv =
+            estimate_free_kernel_valid(&y, &s, &a, &b, &l, k, 20000, 1e-12, None, 0.0, tau_d, fs);
+        let hp = estimate_free_kernel(&y, &s, &a, &b, &l, k, 20000, 1e-12, None, 0.0);
+        let err = |x: &[f32]| {
+            x.iter()
+                .zip(&h)
+                .map(|(p, q)| (p - q).abs())
+                .fold(0.0f32, f32::max)
+        };
+        assert!(err(&hv) < 0.01, "valid-window error {}", err(&hv));
+        assert!(err(&hp) > 10.0 * err(&hv), "plain error {}", err(&hp));
     }
 }

@@ -16,6 +16,7 @@ import {
   indeca_solve_trace_unit,
   blind_units,
   indeca_estimate_kernel,
+  indeca_estimate_kernel_valid,
   indeca_fit_biexponential,
   seed_trace,
   overview_cell,
@@ -142,18 +143,35 @@ function handleKernelJob(req: Extract<CaDeconWorkerInbound, { type: 'kernel-job'
     cancelled = false;
 
     // Step 1: Free-form kernel estimation
-    const hFree = indeca_estimate_kernel(
-      req.tracesFlat,
-      req.spikesFlat,
-      req.traceLengths,
-      req.alphas,
-      req.baselines,
-      req.kernelLength,
-      req.maxIters,
-      req.tol,
-      req.warmKernel ?? EMPTY_F32,
-      req.smoothLambda,
-    );
+    const validTauD = req.validTauD ?? 0;
+    const hFree =
+      validTauD > 0
+        ? indeca_estimate_kernel_valid(
+            req.tracesFlat,
+            req.spikesFlat,
+            req.traceLengths,
+            req.alphas,
+            req.baselines,
+            req.kernelLength,
+            req.maxIters,
+            req.tol,
+            req.warmKernel ?? EMPTY_F32,
+            req.smoothLambda,
+            validTauD,
+            req.fs,
+          )
+        : indeca_estimate_kernel(
+            req.tracesFlat,
+            req.spikesFlat,
+            req.traceLengths,
+            req.alphas,
+            req.baselines,
+            req.kernelLength,
+            req.maxIters,
+            req.tol,
+            req.warmKernel ?? EMPTY_F32,
+            req.smoothLambda,
+          );
 
     if (cancelled) {
       post({ type: 'cancelled', jobId: req.jobId });

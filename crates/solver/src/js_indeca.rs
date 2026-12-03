@@ -188,6 +188,62 @@ pub fn indeca_estimate_kernel(
     ))
 }
 
+/// `indeca_estimate_kernel` with the valid-window kernel fit
+/// (`kernel_est::estimate_free_kernel_valid`): rows outside each trace's
+/// counting window are left out of the fit. `tau_d` is the decay time constant
+/// the trace jobs used, `fs` the frame rate; `tau_d` <= 0 gives
+/// `indeca_estimate_kernel`. Throws on the same inputs.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen]
+pub fn indeca_estimate_kernel_valid(
+    traces_flat: &[f32],
+    spikes_flat: &[f32],
+    trace_lengths: &[u32],
+    alphas: &[f64],
+    baselines: &[f64],
+    kernel_length: usize,
+    max_iters: u32,
+    tol: f64,
+    warm_kernel: &[f32],
+    smooth_lambda: f64,
+    tau_d: f64,
+    fs: f64,
+) -> Result<Vec<f32>, JsError> {
+    const F: &str = "indeca_estimate_kernel_valid";
+    let lengths: Vec<usize> = trace_lengths.iter().map(|&v| v as usize).collect();
+    let warm = if warm_kernel.is_empty() {
+        None
+    } else {
+        Some(warm_kernel)
+    };
+    validate::validate_kernel_estimate_inputs(
+        traces_flat,
+        spikes_flat,
+        &lengths,
+        alphas,
+        baselines,
+        kernel_length,
+        tol,
+        warm,
+        smooth_lambda,
+    )
+    .map_err(|e| js_err(F, e))?;
+    Ok(kernel_est::estimate_free_kernel_valid(
+        traces_flat,
+        spikes_flat,
+        alphas,
+        baselines,
+        &lengths,
+        kernel_length,
+        max_iters,
+        tol,
+        warm,
+        smooth_lambda,
+        tau_d,
+        fs,
+    ))
+}
+
 /// Fit a bi-exponential model to a free-form kernel.
 ///
 /// Warm-start: pass `use_warm=true` and the previous result's fields to add
