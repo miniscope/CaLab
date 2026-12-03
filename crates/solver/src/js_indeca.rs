@@ -53,8 +53,9 @@ pub(crate) fn to_js<T: serde::Serialize>(func: &str, value: &T) -> Result<JsValu
 /// { s_counts, filtered_trace, alpha, baseline, threshold, pve, iterations,
 ///   converged, loop_converged, noise_var_processed, chain_noise_gain,
 ///   cap_limited, no_size_fit, peak_outlier_ratio,
-///   dropped_spikes, rectified_input }
-/// where `iterations` is the iteration count of the relaxed solve (tens of
+///   dropped_spikes, rectified_input, s_fit }
+/// where `s_fit` is null here (it is set only by [`indeca_solve_trace_unit`]),
+/// and `iterations` is the iteration count of the relaxed solve (tens of
 /// Newton steps of the exact interior-point solve at any frame rate and
 /// indicator speed; FISTA iterations only when the problem has a penalty or
 /// no noise model, or if the interior point had to hand over to FISTA) and
@@ -187,6 +188,62 @@ pub fn indeca_estimate_kernel(
     ))
 }
 
+/// `indeca_estimate_kernel` with the valid-window kernel fit
+/// (`kernel_est::estimate_free_kernel_valid`): rows outside each trace's
+/// counting window are left out of the fit. `tau_d` is the decay time constant
+/// the trace jobs used, `fs` the frame rate; `tau_d` <= 0 gives
+/// `indeca_estimate_kernel`. Throws on the same inputs.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen]
+pub fn indeca_estimate_kernel_valid(
+    traces_flat: &[f32],
+    spikes_flat: &[f32],
+    trace_lengths: &[u32],
+    alphas: &[f64],
+    baselines: &[f64],
+    kernel_length: usize,
+    max_iters: u32,
+    tol: f64,
+    warm_kernel: &[f32],
+    smooth_lambda: f64,
+    tau_d: f64,
+    fs: f64,
+) -> Result<Vec<f32>, JsError> {
+    const F: &str = "indeca_estimate_kernel_valid";
+    let lengths: Vec<usize> = trace_lengths.iter().map(|&v| v as usize).collect();
+    let warm = if warm_kernel.is_empty() {
+        None
+    } else {
+        Some(warm_kernel)
+    };
+    validate::validate_kernel_estimate_inputs(
+        traces_flat,
+        spikes_flat,
+        &lengths,
+        alphas,
+        baselines,
+        kernel_length,
+        tol,
+        warm,
+        smooth_lambda,
+    )
+    .map_err(|e| js_err(F, e))?;
+    Ok(kernel_est::estimate_free_kernel_valid(
+        traces_flat,
+        spikes_flat,
+        alphas,
+        baselines,
+        &lengths,
+        kernel_length,
+        max_iters,
+        tol,
+        warm,
+        smooth_lambda,
+        tau_d,
+        fs,
+    ))
+}
+
 /// Fit a bi-exponential model to a free-form kernel.
 ///
 /// Warm-start: pass `use_warm=true` and the previous result's fields to add
@@ -254,7 +311,11 @@ pub fn seed_trace(trace: &[f32], fs: f64) -> Result<JsValue, JsError> {
 /// `occ` = `[shared, rho]` (the recording's shared combination index and the
 /// cell's count-law parameter from [`blind_units`]) turns on the noise / event
 /// classing of the relaxed runs and the burst-count rule; empty = counts
-/// `round(mass / unit)`. Same result object as [`indeca_solve_trace`].
+/// `round(mass / unit)`. Same result object as [`indeca_solve_trace`], plus
+/// `s_fit`: the continuous fit before counting, the relaxed frame masses over
+/// the counting unit (`max(x, 0) / a`, continuous counts per frame, same
+/// length as `s_counts`; all zeros when the unit in solve units is not
+/// positive). Counts, alpha and baseline are unchanged by it.
 #[wasm_bindgen]
 pub fn indeca_solve_trace_unit(
     trace: &[f32],

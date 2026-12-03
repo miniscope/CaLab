@@ -61,6 +61,7 @@ interface KernelJobFields {
   biexpSkip: number;
   warmKernel?: Float32Array;
   warmBiexp?: WarmBiexp;
+  validTauD?: number;
   onComplete(result: KernelResult): void;
 }
 
@@ -216,6 +217,7 @@ const caDeconRouter: MessageRouter<CaDeconPoolJob, CaDeconWorkerOutbound> = {
           biexpSkip: job.biexpSkip,
           warmKernel: warmCopy,
           warmBiexp: job.warmBiexp,
+          validTauD: job.validTauD,
         },
         transfers,
       ];

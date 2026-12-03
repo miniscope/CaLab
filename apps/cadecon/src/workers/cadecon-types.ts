@@ -3,6 +3,10 @@
 /** Results from InDeCa trace inference (mirrors Rust InDecaResult). */
 export interface TraceResult {
   sCounts: Float32Array;
+  /** Continuous fit before counting (Rust `s_fit`): relaxed frame mass over the
+   *  counting unit, continuous counts per frame, same length as sCounts. Only
+   *  from the given-unit (final-pass) solve; output only, never feeds counts. */
+  activityFit?: Float32Array;
   filteredTrace?: Float32Array;
   alpha: number;
   baseline: number;
@@ -131,6 +135,8 @@ export type CaDeconWorkerInbound =
       warmKernel?: Float32Array;
       /** Previous biexp result for warm-starting the fit. */
       warmBiexp?: WarmBiexp;
+      /** tau_decay the trace jobs used; > 0 fits the kernel only on each trace's valid window (frames the counted events fully explain). */
+      validTauD?: number;
     }
   | {
       type: 'seed-trace-job';

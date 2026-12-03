@@ -50,9 +50,10 @@ def test_cadecon_result_is_namedtuple() -> None:
         fs=30.0,
         metadata={},
     )
-    activity, alphas, baselines, pves, ks, kf, fs, meta = result
+    activity, alphas, baselines, pves, ks, kf, fs, meta, activity_fit = result
     assert fs == 30.0
     assert len(alphas) == 1
+    assert activity_fit is None
 
 
 def test_build_biexp_waveform_shape() -> None:

@@ -16,6 +16,7 @@ import {
   indeca_solve_trace_unit,
   blind_units,
   indeca_estimate_kernel,
+  indeca_estimate_kernel_valid,
   indeca_fit_biexponential,
   seed_trace,
   overview_cell,
@@ -90,6 +91,7 @@ function handleTraceJob(req: Extract<CaDeconWorkerInbound, { type: 'trace-job' }
       peak_outlier_ratio?: number;
       dropped_spikes?: number;
       rectified_input?: boolean;
+      s_fit?: number[] | null;
     };
 
     if (cancelled) {
@@ -101,8 +103,10 @@ function handleTraceJob(req: Extract<CaDeconWorkerInbound, { type: 'trace-job' }
     const filteredTrace = jsResult.filtered_trace
       ? new Float32Array(jsResult.filtered_trace)
       : undefined;
+    const activityFit = jsResult.s_fit ? new Float32Array(jsResult.s_fit) : undefined;
     const transfers: ArrayBuffer[] = [sCounts.buffer];
     if (filteredTrace) transfers.push(filteredTrace.buffer);
+    if (activityFit) transfers.push(activityFit.buffer);
 
     post(
       {
@@ -110,6 +114,7 @@ function handleTraceJob(req: Extract<CaDeconWorkerInbound, { type: 'trace-job' }
         jobId: req.jobId,
         result: {
           sCounts,
+          activityFit,
           filteredTrace,
           alpha: jsResult.alpha,
           baseline: jsResult.baseline,
@@ -138,18 +143,35 @@ function handleKernelJob(req: Extract<CaDeconWorkerInbound, { type: 'kernel-job'
     cancelled = false;
 
     // Step 1: Free-form kernel estimation
-    const hFree = indeca_estimate_kernel(
-      req.tracesFlat,
-      req.spikesFlat,
-      req.traceLengths,
-      req.alphas,
-      req.baselines,
-      req.kernelLength,
-      req.maxIters,
-      req.tol,
-      req.warmKernel ?? EMPTY_F32,
-      req.smoothLambda,
-    );
+    const validTauD = req.validTauD ?? 0;
+    const hFree =
+      validTauD > 0
+        ? indeca_estimate_kernel_valid(
+            req.tracesFlat,
+            req.spikesFlat,
+            req.traceLengths,
+            req.alphas,
+            req.baselines,
+            req.kernelLength,
+            req.maxIters,
+            req.tol,
+            req.warmKernel ?? EMPTY_F32,
+            req.smoothLambda,
+            validTauD,
+            req.fs,
+          )
+        : indeca_estimate_kernel(
+            req.tracesFlat,
+            req.spikesFlat,
+            req.traceLengths,
+            req.alphas,
+            req.baselines,
+            req.kernelLength,
+            req.maxIters,
+            req.tol,
+            req.warmKernel ?? EMPTY_F32,
+            req.smoothLambda,
+          );
 
     if (cancelled) {
       post({ type: 'cancelled', jobId: req.jobId });

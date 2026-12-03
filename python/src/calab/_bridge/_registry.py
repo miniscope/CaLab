@@ -164,7 +164,7 @@ APPS: dict[str, AppSpec] = {
             path_segment="CaDecon",
             # apps/cadecon/src/lib/export-utils.ts `buildCaDeconResultsPayload`
             result_schema=ResultSchema(name="cadecon-results", version=2),
-            arrays=("activity",),
+            arrays=("activity", "activity_fit"),
             legacy_result_paths=("/api/v1/results",),
             postprocess=_postprocess_cadecon,
         ),

@@ -448,6 +448,7 @@ pub(crate) fn event_mass_at(
     cap: usize,
     a: f64,
     occupancy: Option<(f64, f64, f64, f64, f64)>,
+    rescue: Option<(&[f32], f64, f64, f64)>,
 ) -> EventMassResult {
     let n = scorer.target().len();
     let cap = cap.max(1);
@@ -472,9 +473,15 @@ pub(crate) fn event_mass_at(
         };
     }
     let frame_max = x[lo..hi].iter().fold(0.0_f64, |m, &v| m.max(v as f64));
-    let per_event = unit_counts(&events, a, occupancy);
+    let mut per_event = unit_counts(&events, a, occupancy);
+    let mut placed = place_all(&events, x, &per_event, cap, &mut s);
+    // Put back dropped runs that stand out from the cell's own noise (rescue.rs); kept counts are unchanged.
+    if let (Some((y, tr, td, fs)), Some(_)) = (rescue, occupancy) {
+        per_event = crate::rescue::rescue_dropped(&events, x, y, a, &per_event, &s, tr, td, fs);
+        s.iter_mut().for_each(|v| *v = 0.0);
+        placed = place_all(&events, x, &per_event, cap, &mut s);
+    }
     let requested: usize = per_event.iter().sum();
-    let placed = place_all(&events, x, &per_event, cap, &mut s);
     let (error, alpha, baseline) = scorer.score(&s, banded, pad, f64::INFINITY, &mut conv);
     let pve = interior_pve(scorer.target(), &conv, alpha, baseline, pad);
     let diag = EventMassDiag {

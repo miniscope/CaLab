@@ -470,6 +470,7 @@ async function dispatchKernelJobs(
   kernelLength: number,
   prevKernels?: Float32Array[],
   prevBiexpResults?: WarmBiexp[],
+  validTauD = 0,
 ): Promise<{ results: KernelJobResult[]; outcome: PhaseOutcome }> {
   const kernelResults: KernelJobResult[] = [];
 
@@ -542,6 +543,7 @@ async function dispatchKernelJobs(
       biexpSkip: BIEXP_FIT_SKIP,
       warmKernel,
       warmBiexp,
+      validTauD,
       onComplete(result: KernelResult) {
         kernelResults.push({ ...result, subsetIdx: si });
         settle();
@@ -976,6 +978,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
       kernelLength,
       prevKernels,
       prevBiexpResults,
+      tauD,
     );
     assertCurrent(runId);
     checkPhase('kernel estimation', kernelJobs.outcome);
@@ -1205,6 +1208,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
               cellIndex: c,
               subsetIdx: -1,
               sCounts: result.sCounts,
+              activityFit: result.activityFit,
               filteredTrace: result.filteredTrace,
               alpha: result.alpha,
               baseline: result.baseline,

@@ -10,6 +10,7 @@ export {
   indeca_solve_trace_unit,
   blind_units,
   indeca_estimate_kernel,
+  indeca_estimate_kernel_valid,
   indeca_fit_biexponential,
   seed_trace,
   overview_cell,

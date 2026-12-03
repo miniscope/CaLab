@@ -3,6 +3,7 @@
  */
 
 import { cellResultLookup, convergenceHistory, convergedAtIteration } from './iteration-store.ts';
+import type { TraceResultEntry } from './iteration-store.ts';
 import { samplingRate, numTimepoints, nonFiniteCounts } from './data-store.ts';
 import { cellsWithNonFinite, NON_FINITE_SKIP_REASON } from '@calab/io';
 
@@ -27,6 +28,27 @@ export function buildCaDeconActivityMatrix(): {
   data: Float32Array;
   shape: [number, number];
 } {
+  return buildMatrix((entry) => entry.sCounts);
+}
+
+/**
+ * The continuous fit before counting (`activity_fit`), same layout as
+ * {@link buildCaDeconActivityMatrix}: per cell the final pass's relaxed frame
+ * mass over the cell's counting unit (continuous counts per frame). A solved
+ * cell without a fit (no final pass, or no positive unit) has a zero row;
+ * skipped cells are NaN as in the counts.
+ */
+export function buildCaDeconActivityFitMatrix(): {
+  data: Float32Array;
+  shape: [number, number];
+} {
+  return buildMatrix((entry) => entry.activityFit ?? new Float32Array(0));
+}
+
+function buildMatrix(pick: (entry: TraceResultEntry) => Float32Array): {
+  data: Float32Array;
+  shape: [number, number];
+} {
   const lookup = cellResultLookup();
   const nTime = numTimepoints() ?? 0;
 
@@ -41,8 +63,9 @@ export function buildCaDeconActivityMatrix(): {
       data.fill(NaN, offset, offset + nTime);
       continue;
     }
-    const len = Math.min(entry.sCounts.length, nTime);
-    data.set(entry.sCounts.subarray(0, len), offset);
+    const values = pick(entry);
+    const len = Math.min(values.length, nTime);
+    data.set(values.subarray(0, len), offset);
   }
 
   return { data, shape: [sortedCells.length, nTime] };

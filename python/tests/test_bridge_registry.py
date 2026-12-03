@@ -207,7 +207,10 @@ def test_status_advertises_routes_and_versions(cadecon_server: BridgeServer) -> 
     assert data["solver_version"] == calab._solver.__version__
     assert data["results"] == {
         "path": "/api/v1/results/cadecon",
-        "arrays": {"activity": "/api/v1/results/cadecon/activity"},
+        "arrays": {
+            "activity": "/api/v1/results/cadecon/activity",
+            "activity_fit": "/api/v1/results/cadecon/activity_fit",
+        },
         "schema": "cadecon-results",
         "schema_version": 2,
     }
