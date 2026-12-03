@@ -1205,6 +1205,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
               cellIndex: c,
               subsetIdx: -1,
               sCounts: result.sCounts,
+              activityFit: result.activityFit,
               filteredTrace: result.filteredTrace,
               alpha: result.alpha,
               baseline: result.baseline,

@@ -363,6 +363,15 @@ pub struct InDecaResult {
     /// `C`). Not a supported input: the preprocessing is unchanged and the
     /// result is unreliable. A warning for apps and callers only.
     pub rectified_input: bool,
+    /// The continuous fit before counting: per frame, the relaxed solution's
+    /// mass over the counting unit, `max(x[t], 0) / a` with `x` the relaxed
+    /// frame masses (units of `alpha_est` per spike) and `a` the unit passed to
+    /// the counting step (`u * unit_gain / alpha_est`). Continuous counts per
+    /// frame, same length as `s_counts`; all zeros when `a` is not finite and
+    /// positive. `Some` only on the given-unit path (`SolveConfig::unit`, the
+    /// final pass); `None` on the rate-cap path. Never feeds counts, kernel
+    /// or alpha.
+    pub s_fit: Option<Vec<f32>>,
 }
 
 /// Return the interior slice of `s` excluding `pad` samples from each end.
@@ -938,6 +947,17 @@ pub(crate) fn solve_trace_cfg(
         }
     };
 
+    // Continuous fit before counting: the relaxed masses over the counting
+    // unit, read from the untouched `x` (output only).
+    let s_fit = cfg.unit.map(|u| {
+        let a = u * unit_gain / alpha_est;
+        if a.is_finite() && a > 0.0 {
+            x.iter().map(|&v| (v.max(0.0) as f64 / a) as f32).collect()
+        } else {
+            vec![0.0_f32; x.len()]
+        }
+    });
+
     let stats = SolveStats {
         alpha_est,
         alpha_sat: alpha_est * u_peak * cap,
@@ -1005,6 +1025,7 @@ pub(crate) fn solve_trace_cfg(
             peak_outlier_ratio: em.diag.peak_outlier_ratio,
             dropped_spikes: em.diag.dropped_spikes,
             rectified_input,
+            s_fit,
         },
         stats,
     )

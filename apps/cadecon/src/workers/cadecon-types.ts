@@ -3,6 +3,10 @@
 /** Results from InDeCa trace inference (mirrors Rust InDecaResult). */
 export interface TraceResult {
   sCounts: Float32Array;
+  /** Continuous fit before counting (Rust `s_fit`): relaxed frame mass over the
+   *  counting unit, continuous counts per frame, same length as sCounts. Only
+   *  from the given-unit (final-pass) solve; output only, never feeds counts. */
+  activityFit?: Float32Array;
   filteredTrace?: Float32Array;
   alpha: number;
   baseline: number;

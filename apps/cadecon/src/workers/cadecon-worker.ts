@@ -90,6 +90,7 @@ function handleTraceJob(req: Extract<CaDeconWorkerInbound, { type: 'trace-job' }
       peak_outlier_ratio?: number;
       dropped_spikes?: number;
       rectified_input?: boolean;
+      s_fit?: number[] | null;
     };
 
     if (cancelled) {
@@ -101,8 +102,10 @@ function handleTraceJob(req: Extract<CaDeconWorkerInbound, { type: 'trace-job' }
     const filteredTrace = jsResult.filtered_trace
       ? new Float32Array(jsResult.filtered_trace)
       : undefined;
+    const activityFit = jsResult.s_fit ? new Float32Array(jsResult.s_fit) : undefined;
     const transfers: ArrayBuffer[] = [sCounts.buffer];
     if (filteredTrace) transfers.push(filteredTrace.buffer);
+    if (activityFit) transfers.push(activityFit.buffer);
 
     post(
       {
@@ -110,6 +113,7 @@ function handleTraceJob(req: Extract<CaDeconWorkerInbound, { type: 'trace-job' }
         jobId: req.jobId,
         result: {
           sCounts,
+          activityFit,
           filteredTrace,
           alpha: jsResult.alpha,
           baseline: jsResult.baseline,

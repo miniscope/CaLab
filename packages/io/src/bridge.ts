@@ -179,15 +179,18 @@ export function stopBridgeHeartbeat(): void {
 
 /**
  * POST an activity matrix as .npy binary to the bridge server (sent before
- * the JSON results by apps that return one, e.g. CaDecon).
+ * the JSON results by apps that return one, e.g. CaDecon). `route` is the
+ * path under `/api/v1/results/` (default the legacy `activity`; other arrays
+ * use `<app slug>/<array name>`, e.g. `cadecon/activity_fit`).
  */
 export async function postActivityToBridge(
   bridgeUrl: string,
   activity: Float32Array,
   shape: [number, number],
+  route = 'activity',
 ): Promise<void> {
   const npyBuffer = writeNpy(activity, shape);
-  const resp = await bridgeFetch(`${bridgeUrl}/api/v1/results/activity`, {
+  const resp = await bridgeFetch(`${bridgeUrl}/api/v1/results/${route}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
     body: npyBuffer,

@@ -6,6 +6,7 @@
  *
  *   <source>_cadecon_results.zip
  *     activity.npy|.mat   the activity matrix (format rule below)
+ *     activity_fit.npy|.mat  the continuous fit before counting (same layout)
  *     results.json     buildCaDeconResultsPayload() + self-documenting descriptions
  *
  * .mat imports get activity.mat; everything else (.npy/.npz imports, plus demo-
@@ -15,7 +16,11 @@
  */
 
 import { writeNpy, writeMat, zipFiles } from '@calab/io';
-import { buildCaDeconActivityMatrix, buildCaDeconResultsPayload } from './export-utils.ts';
+import {
+  buildCaDeconActivityMatrix,
+  buildCaDeconActivityFitMatrix,
+  buildCaDeconResultsPayload,
+} from './export-utils.ts';
 import { rawFile } from './data-store.ts';
 
 type ArrayFormat = 'npy' | 'mat';
@@ -31,6 +36,11 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
     'Stored in the sibling activity.<ext> file. Rows are ordered by ascending cell index and ' +
     'their orientation matches the imported traces; row i corresponds to alphas[i]/baselines[i]/pves[i]. ' +
     'Rows of cells skipped for NaN/Inf samples are all NaN (see skipped_reason).',
+  activity_fit:
+    'Continuous fit before counting, shape [n_cells, n_timepoints], float32, in the sibling ' +
+    'activity_fit.<ext> file, same row order as activity: per frame the relaxed solution of the final pass ' +
+    'over the counting unit of the cell (continuous counts per frame). Zero rows for solved ' +
+    'cells without a fit, NaN rows for skipped cells. activity (the counts) is the default output.',
   fs: 'Sampling rate of the traces, in Hz.',
   alphas:
     'Per-cell amplitude scale relating deconvolved event counts to fluorescence units (length n_cells).',
@@ -89,10 +99,11 @@ function serializeActivity(
   format: ArrayFormat,
   data: Float32Array,
   shape: [number, number],
+  name = 'activity',
 ): ArrayBuffer {
   switch (format) {
     case 'mat':
-      return writeMat('activity', data, shape);
+      return writeMat(name, data, shape);
     case 'npy':
     default:
       return writeNpy(data, shape);
@@ -128,11 +139,14 @@ export function downloadResults(): void {
   }
 
   const activityBuffer = serializeActivity(format, data, shape);
+  const fit = buildCaDeconActivityFitMatrix();
+  const fitBuffer = serializeActivity(format, fit.data, fit.shape, 'activity_fit');
   const results = { ...buildCaDeconResultsPayload(), field_descriptions: FIELD_DESCRIPTIONS };
   const resultsJson = new TextEncoder().encode(JSON.stringify(results, null, 2));
 
   const zip = zipFiles({
     [`activity.${format}`]: new Uint8Array(activityBuffer),
+    [`activity_fit.${format}`]: new Uint8Array(fitBuffer),
     'results.json': resultsJson,
   });
 

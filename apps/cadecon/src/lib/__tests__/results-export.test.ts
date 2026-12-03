@@ -172,7 +172,7 @@ describe('downloadResults', () => {
       const { filename, bytes } = download();
 
       expect(filename).toBe('traces_cadecon_results.zip');
-      expect(Object.keys(unzipSync(bytes)).sort()).toEqual(['activity.npy', 'results.json']);
+      expect(Object.keys(unzipSync(bytes)).sort()).toEqual(['activity.npy', 'activity_fit.npy', 'results.json']);
     });
 
     it('writes the activity matrix as [n_cells, n_timepoints] in C order', () => {
@@ -234,7 +234,7 @@ describe('downloadResults', () => {
       const entries = unzipSync(bytes);
 
       expect(filename).toBe('session_cadecon_results.zip');
-      expect(Object.keys(entries).sort()).toEqual(['activity.mat', 'results.json']);
+      expect(Object.keys(entries).sort()).toEqual(['activity.mat', 'activity_fit.mat', 'results.json']);
 
       const parsed = parseMat(new Uint8Array(entries['activity.mat']).buffer as ArrayBuffer);
       const activity = processNpyResult(parsed.arrays['activity']);
@@ -351,7 +351,7 @@ describe('downloadResults', () => {
  * description behind). The key set is state-independent, so an empty store is
  * enough to enumerate it.
  */
-const SIBLING_FILE_KEYS = ['activity']; // documents activity.<ext>, not a results.json key
+const SIBLING_FILE_KEYS = ['activity', 'activity_fit']; // document activity*.<ext>, not results.json keys
 
 describe('FIELD_DESCRIPTIONS', () => {
   describe('happy path', () => {
