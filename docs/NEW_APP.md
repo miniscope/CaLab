@@ -120,3 +120,7 @@ Every tool discovers apps from `apps/*/package.json`: lint, typecheck
 (`scripts/build-apps.mjs`), the landing page and `apps.json`
 (`scripts/combine-dist.mjs`), the e2e landing spec and the Python bridge's app URLs
 (read from `apps.json`). CI runs the scaffolder end to end on every PR.
+
+One server step is not automatic: after the first release (or dev deploy) that ships the app,
+run `scripts/hosting/setup-case-redirects.sh` on the server so its URL also answers in other
+casings (`/myapp/` → `/MyApp/`). See "Releases and hosting" in `CONTRIBUTING.md`.

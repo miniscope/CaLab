@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Changed
+
+- calab.miniscope.org and dev.calab.miniscope.org: app URLs are case-insensitive (`/cabana/` redirects to `/CaBaNA/`, also for versioned URLs).
+
 ## [py/v0.7.0] - 2026-12-02
 
 Python package `calab` `py/v0.7.0`, released with `v2.25.0`: it reads and writes what the v2.25.0 apps do. The changes are listed under 2.25.0 (For developers and evaluation, the Python line).
