@@ -24,6 +24,10 @@ grep -q '^calab\.miniscope\.org {' "$caddyfile" || { echo "No calab.miniscope.or
 apps="$(for d in "$releases"/latest/*/ "$releases"/dev/*/; do [ -d "$d" ] && basename "$d"; done | sort -u)"
 [ -n "$apps" ] || { echo "No app folders in $releases/latest or $releases/dev." >&2; exit 1; }
 
+while IFS= read -r app; do
+  [[ "$app" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "Unexpected folder name: $app" >&2; exit 1; }
+done <<< "$apps"
+
 snippet="$(mktemp)"
 trap 'rm -f "$snippet" "$snippet.new"' EXIT
 {
@@ -31,12 +35,13 @@ trap 'rm -f "$snippet" "$snippet.new"' EXIT
   echo '# The app folders are mixed case (CaTune). Any other casing of the app segment,'
   echo '# or an upper-case V in /<App>/V<version>/, redirects to the canonical URL.'
   echo '(calab_paths) {'
-  echo '	@calabUpperV path_regexp calabv ^/([^/]+)/V([0-9][^/]*)(.*)$'
+  # Only known app names: the target must start with /<App>/, never with a
+  # segment a browser could read as another host (/\\host).
+  echo "	@calabUpperV path_regexp calabv ^/((?i:$(paste -sd'|' - <<< "$apps")))/V([0-9][^/]*)(.*)\$"
   echo '	redir @calabUpperV /{re.calabv.1}/v{re.calabv.2}{re.calabv.3}{?query} 308'
   echo '	map {path} {calab_canon} {'
   echo '		default {path}'
   while IFS= read -r app; do
-    [[ "$app" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "Unexpected folder name: $app" >&2; exit 1; }
     printf '\t\t~^/(?i:%s)(/.*)?$ /%s${1}\n' "$app" "$app"
   done <<< "$apps"
   echo '	}'
