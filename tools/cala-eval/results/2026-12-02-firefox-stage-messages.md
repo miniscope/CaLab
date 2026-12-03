@@ -86,7 +86,10 @@ same, where it decides something.
   WebGPU, times 6 batches there (after 4 untimed) and 6 on the CPU, and keeps the CPU only when its
   median is under 90 % of the GPU's. The motion worker keeps the choice for later runs of the same
   frame size (Extract replays on the chosen backend). `?gpu=1` keeps the GPU, `?gpu=0` the CPU. A run
-  that chose the CPU records `motion_backend: wasm-faster`.
+  that chose the CPU records `motion_backend: wasm-faster`, and `runtime.motion_choice` says what
+  decided (URL, browser, repeatable run or trial, with the trial's medians). Repeatable runs never
+  time: WebGPU and CPU motion differ by float round-off (`gpu-motion.ts`), so the backend must not
+  depend on machine load there.
 
 ## Caveats
 

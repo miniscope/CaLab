@@ -1030,6 +1030,7 @@ const App: Component = () => {
       paceFps: pipeline.paceFps,
       smoothPlayback: pipeline.smoothPlayback,
       motionBackend: pipeline.motionBackend,
+      motionChoice: () => client.motionChoice?.() ?? null,
       flatField: () => {
         const f = pipeline.flatField();
         return { reused: f.reused, keySource: f.key?.source ?? null };

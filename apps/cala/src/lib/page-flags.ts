@@ -174,6 +174,7 @@ export const KNOWN_FLAGS = [
   'repeatable',
   'smooth',
   'gpu',
+  'relay',
   'flatfield',
   'noqc',
   'visits',
@@ -237,6 +238,8 @@ function inEffect(name: string, p: URLSearchParams): boolean {
       return f.smoothOff;
     case 'gpu':
       return f.gpu !== 'auto';
+    case 'relay':
+      return f.relay !== 'auto';
     case 'flatfield':
       return f.flatFieldOff;
     case 'noqc':

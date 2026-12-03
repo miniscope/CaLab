@@ -30,7 +30,19 @@ let pool: StagePool | null = null;
 let epoch = 0;
 let useGpu: boolean | 'auto' = true;
 // `auto`: the GPU/CPU choice, kept across this worker's runs (`motion-choice.ts`).
-const choice: MotionChoice = { decided: null, px: 0 };
+const choice: MotionChoice = {
+  decided: null,
+  px: 0,
+  // The page records the decision in the run record (`runtime.motion_choice`).
+  onDecide: (c) =>
+    workerScope.postMessage({
+      type: 'motion-choice',
+      id: -1,
+      pick: c.decided ?? 'gpu',
+      gpuMs: c.gpuMs ?? Number.NaN,
+      cpuMs: c.cpuMs ?? Number.NaN,
+    }),
+};
 // Discover only: stage A needs the shifts for the flat-field estimator (Extract replays them).
 let sendShifts = false;
 // Finished jobs leave in arrival order; the GPU warp readback of one overlaps the next job's estimate.

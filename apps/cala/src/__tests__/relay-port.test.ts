@@ -1,7 +1,8 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   channelsCopy,
+  closePort,
   installInWorker,
   realPorts,
   RelayPort,
@@ -109,6 +110,30 @@ describe('relay ports', () => {
     expect(a.own.at(-1)).toEqual({ type: 'start' });
   });
 
+  it("release drops a terminated worker's links both ways", () => {
+    const a = fakeWorker();
+    const b = fakeWorker();
+    installInWorker(a.scope);
+    installInWorker(b.scope);
+    const router = new RelayRouter();
+    const ch = router.channel(a.target, b.target);
+    a.listen();
+    b.listen();
+    a.target.postMessage({ type: 'link', port: ch.port1 });
+    b.target.postMessage({ type: 'link', port: ch.port2 });
+    const portA = (a.own[0] as { port: RelayPort }).port;
+    const portB = (b.own[0] as { port: RelayPort }).port;
+    const atA: unknown[] = [];
+    const atB: unknown[] = [];
+    portA.onmessage = (e) => atA.push(e.data);
+    portB.onmessage = (e) => atB.push(e.data);
+    router.release(b.target);
+    portA.postMessage({ type: 'job' });
+    portB.postMessage({ type: 'free' });
+    expect(atB).toEqual([]);
+    expect(atA).toEqual([]);
+  });
+
   it('a closed port receives nothing more', () => {
     const { portA, portB } = linked();
     const atB: unknown[] = [];
@@ -145,6 +170,14 @@ describe('relay helpers', () => {
     const list = transferablesIn({ job: { a, again: a, list: [b, port1] }, n: 3 });
     expect(list).toEqual([a.buffer, b, port1]);
     port1.close();
+  });
+
+  it('closePort closes a MessagePort and leaves a relay end alone', () => {
+    const { port1 } = new MessageChannel();
+    const close = vi.spyOn(port1, 'close');
+    closePort(port1);
+    expect(close).toHaveBeenCalledOnce();
+    expect(() => closePort({ __relayPort: 1 })).not.toThrow();
   });
 
   it('realPorts keeps MessagePorts and drops relay ends', () => {

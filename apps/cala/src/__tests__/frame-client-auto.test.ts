@@ -27,7 +27,7 @@ function motionLink(
 ) {
   vi.stubGlobal('navigator', { userAgent });
   const motion = worker();
-  createFrameClient(() => worker() as unknown as WorkerLike, {
+  const client = createFrameClient(() => worker() as unknown as WorkerLike, {
     ...options,
     makeMotionWorker: () => motion as unknown as WorkerLike,
     makeTraceWorker: () => worker() as unknown as WorkerLike,
@@ -38,7 +38,7 @@ function motionLink(
     unknown[],
   ];
   expect(msg.type).toBe('stage-link');
-  return { gpu: msg.gpu, relayed: !(msg.up instanceof MessagePort), transfer };
+  return { gpu: msg.gpu, relayed: !(msg.up instanceof MessagePort), transfer, client, motion };
 }
 
 describe('frame client: automatic relay and motion backend', () => {
@@ -64,6 +64,27 @@ describe('frame client: automatic relay and motion backend', () => {
     expect(motionLink(CHROME, { gpu: false, relay: true })).toMatchObject({
       gpu: false,
       relayed: true,
+    });
+  });
+
+  it("motionChoice says what decided, and a trial's outcome once the motion worker reports it", () => {
+    expect(motionLink(CHROME, { gpu: 'auto' }).client.motionChoice!()).toEqual({
+      by: 'browser',
+      pick: null,
+      gpuMs: null,
+      cpuMs: null,
+    });
+    expect(motionLink(FIREFOX, { gpu: false }).client.motionChoice!().by).toBe('url');
+    const ff = motionLink(FIREFOX, { gpu: 'auto' });
+    expect(ff.client.motionChoice!().by).toBe('timed');
+    (ff.motion.onmessage as unknown as (e: MessageEvent) => void)({
+      data: { type: 'motion-choice', id: -1, pick: 'cpu', gpuMs: 12.8, cpuMs: 10.3 },
+    } as MessageEvent);
+    expect(ff.client.motionChoice!()).toEqual({
+      by: 'timed',
+      pick: 'cpu',
+      gpuMs: 12.8,
+      cpuMs: 10.3,
     });
   });
 });

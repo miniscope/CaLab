@@ -1,9 +1,8 @@
 /**
  * Worker-to-worker links relayed through the page, for browsers where a
- * `MessageChannel` between workers copies transferred buffers (Firefox: about
- * 0.8 ms per MB, so a 600 x 600 batch of 8 frames costs ~9 ms per hop, while a
- * worker's own `postMessage` to the page hands buffers over for ~0.02 ms;
- * results/2026-12-02-firefox-stage-messages.md).
+ * `MessageChannel` between workers copies transferred buffers (Firefox), while
+ * a worker's own `postMessage` to the page hands them over as in every browser.
+ * Measurements: tools/cala-eval/results/2026-12-02-firefox-stage-messages.md.
  *
  * The page makes a relay channel instead of a `MessageChannel`
  * (`RelayRouter.channel`) and posts its two ends to the workers like ports. In
@@ -28,6 +27,20 @@ export interface RelayEnd {
   __relayPort: number;
 }
 
+/** The page's end of a worker link: a `MessagePort`, or a relay end (`RelayRouter.channel`). */
+export type PortLike = MessagePort | RelayEnd;
+
+/**
+ * A link end as a request's port field. The wire types say `MessagePort` because that is what
+ * the worker's handler gets: a relay end becomes a `RelayPort` before it runs (`installInWorker`).
+ */
+export const wirePort = (p: PortLike): MessagePort => p as MessagePort;
+
+/** Close a link end the page holds (a relay end has nothing to close). */
+export function closePort(p: PortLike): void {
+  if (!isRelayEnd(p)) p.close?.();
+}
+
 /** A relayed message on the wire: `__relay` names the end it is for (or comes from). */
 interface RelayWire {
   __relay: number;
@@ -36,7 +49,7 @@ interface RelayWire {
 
 const isRelayWire = (d: unknown): d is RelayWire =>
   typeof d === 'object' && d !== null && typeof (d as RelayWire).__relay === 'number';
-const isRelayEnd = (d: unknown): d is RelayEnd =>
+export const isRelayEnd = (d: unknown): d is RelayEnd =>
   typeof d === 'object' && d !== null && typeof (d as RelayEnd).__relayPort === 'number';
 
 /** Every buffer and port in `data` (a message's transfer list on the page's forwarding hop). */
@@ -94,6 +107,18 @@ export class RelayRouter {
     });
   }
 
+  /**
+   * Stop forwarding every link of `w` (a worker being terminated), both ways: messages sent to
+   * it would be lost, and the routes would pile up with each restart.
+   */
+  release(w: RelayTarget): void {
+    for (const [end, r] of [...this.route]) {
+      if (r.to !== w) continue;
+      this.route.delete(end);
+      this.route.delete(r.end);
+    }
+  }
+
   /** A relayed link between workers `a` and `b`: `port1` belongs in `a`, `port2` in `b`. */
   channel(a: RelayTarget, b: RelayTarget): { port1: RelayEnd; port2: RelayEnd } {
     this.attach(a);
@@ -130,7 +155,9 @@ const workerEnds = new Map<number, RelayPort>();
 /**
  * In a worker: deliver relayed messages to their `RelayPort`, and turn relay
  * ends inside other messages into `RelayPort`s before the worker's handler
- * sees them. Runs on import; the worker module imports this before it sets `onmessage`.
+ * sees them. Only top-level fields of a message are looked at: a relay end
+ * nested deeper (or in an array) would reach the handler as a plain object.
+ * Runs on import; the worker module imports this before it sets `onmessage`.
  */
 export function installInWorker(
   scope = globalThis as unknown as {

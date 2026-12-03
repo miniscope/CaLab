@@ -51,7 +51,7 @@ import {
   type PipelineStep,
 } from './pipeline-plan.ts';
 import { GpuMotion } from './gpu-motion.ts';
-import { MotionTrial, type MotionChoice } from './motion-choice.ts';
+import { median, MotionTrial, type MotionChoice } from './motion-choice.ts';
 import {
   downsampleFrame,
   downsampleFrames,
@@ -217,6 +217,11 @@ export interface StageSetup {
   replay?: boolean;
   /** First frames of sessions 1.. of a multi-session recording (absent or empty for one). */
   boundaries?: number[];
+  /**
+   * A repeatable run (`RunCells.repeatable`): motion correction never times WebGPU against the
+   * CPU (`motion-choice.ts`), since the two differ by float round-off.
+   */
+  repeatable?: boolean;
 }
 
 /** Stage A: read, calibrate, and run the preprocessing front half. */
@@ -751,7 +756,8 @@ export class MotionStage {
    * `acquireOut` hands out a buffer of `batchSize * width * height` floats (waits while C holds them all).
    * `gpuMotion`: use WebGPU for the prefilter and warp when available (falls back to WASM). A
    * `MotionChoice`: WebGPU unless the CPU timed faster (`motion-choice.ts`); a Discover run with no
-   * choice yet for this frame size times both and records it there.
+   * choice yet for this frame size times both and records it there. A repeatable run ignores the
+   * choice and runs on WebGPU.
    */
   constructor(
     private readonly setup: StageSetup,
@@ -760,8 +766,8 @@ export class MotionStage {
   ) {
     this.px = setup.width * setup.height;
     this.factor = previewFactor(setup.width, setup.height, setup.plan.previewMaxSide);
-    if (typeof gpuMotion === 'boolean') {
-      this.gpuMotion = gpuMotion;
+    if (typeof gpuMotion === 'boolean' || setup.repeatable) {
+      this.gpuMotion = gpuMotion !== false;
       this.choice = null;
       return;
     }
@@ -864,7 +870,12 @@ export class MotionStage {
     if (turn) return turn;
     this.trial = null;
     const pick = trial.pick();
-    if (this.choice) this.choice.decided = pick;
+    if (this.choice) {
+      this.choice.decided = pick;
+      this.choice.gpuMs = median(trial.gpuMs);
+      this.choice.cpuMs = median(trial.cpuMs);
+      this.choice.onDecide?.(this.choice);
+    }
     if (pick === 'cpu') {
       this.cpuFaster = true;
       this.gpu?.destroy();

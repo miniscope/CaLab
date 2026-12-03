@@ -9,7 +9,7 @@
  * and wires them anew. The look-back workers' ports go with the slow worker,
  * so their client is released with it (`LookbackFeed.release`).
  */
-import { realPorts } from './relay-port.ts';
+import { closePort, type PortLike, realPorts, wirePort } from './relay-port.ts';
 import type { FrameClient } from './frame-client.ts';
 import type { FactorSource } from '../workers/lookback-types.ts';
 import type {
@@ -118,7 +118,7 @@ export function clampVisitWorkers(n: number, min = 0): number {
 
 /** Create the slow-worker client. */
 export function createSlowClient(
-  frames: Pick<FrameClient, 'connectSlow' | 'relayChannel'>,
+  frames: Pick<FrameClient, 'connectSlow' | 'relayChannel' | 'relayRelease'>,
   onMessage: (msg: SlowToMain) => void,
   makeWorker: () => SlowWorkerLike = () =>
     new Worker(new URL('../workers/slow-worker.ts', import.meta.url), { type: 'module' }),
@@ -130,7 +130,7 @@ export function createSlowClient(
   let live: {
     worker: SlowWorkerLike;
     helpers: SlowWorkerLike[];
-    channel: { port1: MessagePort; port2: MessagePort };
+    channel: { port1: PortLike; port2: PortLike };
     connected: Promise<void>;
   } | null = null;
   /** The last pacer target and settle cap sent: a slow worker started later gets them first. */
@@ -139,7 +139,7 @@ export function createSlowClient(
 
   function start(): NonNullable<typeof live> {
     const worker = makeWorker();
-    // `?relay`: the trace -> slow link goes through the page (Firefox copies buffers on a MessageChannel).
+    // With the relay on (Firefox), the trace -> slow link goes through the page.
     const relayed = frames.relayChannel?.(worker as unknown as Worker) ?? null;
     const channel = relayed ? { port1: relayed.trace, port2: relayed.other } : new MessageChannel();
     worker.onmessage = (e: MessageEvent<SlowToMain>) => {
@@ -168,7 +168,7 @@ export function createSlowClient(
     const detlog = flags?.detlog === true;
     const connect: SlowConnect = {
       type: 'connect',
-      port: channel.port2,
+      port: wirePort(channel.port2),
       visits: ports,
       ...(debugTiming ? { debugTiming } : {}),
       ...(detlog ? { detlog } : {}),
@@ -189,8 +189,9 @@ export function createSlowClient(
   function release(): void {
     if (!live) return;
     live.worker.terminate();
+    frames.relayRelease?.(live.worker as unknown as Worker);
     for (const v of live.helpers) v.terminate();
-    live.channel.port1.close?.();
+    closePort(live.channel.port1);
     live = null;
   }
   /** The running slow worker, started if `release` ended it. */

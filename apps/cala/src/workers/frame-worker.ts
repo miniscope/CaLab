@@ -271,7 +271,7 @@ async function handle(req: FrameRequest): Promise<void> {
           type: 'start',
           epoch,
           id: req.id,
-          setup: stage.setup,
+          setup: req.cells?.repeatable ? { ...stage.setup, repeatable: true } : stage.setup,
           fast: stage.fastSetup,
           cells: req.cells,
         } satisfies StageMsg);

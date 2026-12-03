@@ -1,12 +1,12 @@
 /**
  * Where motion correction runs when cala may choose (no `?gpu=` in the URL;
  * Firefox only, `frame-client.ts`). WebGPU is not always the faster one: in
- * Firefox its readbacks make the GPU path slower than the CPU's (12.8 against
- * 10.3 ms a frame on an M1 Max), while in Chrome the GPU is twice as fast (4.8
- * against 9.2 ms). So a Discover run starts on the GPU, times a few batches
- * there and a few on the CPU, and keeps the faster for the rest of the run and
- * for later runs of frames the same size
- * (results/2026-12-02-firefox-stage-messages.md).
+ * Firefox its readbacks can make the GPU path slower than the CPU's. So a
+ * Discover run starts on the GPU, times a few batches there and a few on the
+ * CPU, and keeps the faster for the rest of the run and for later runs of
+ * frames the same size. Repeatable runs skip the trial (`StageSetup.repeatable`):
+ * the two backends differ by float round-off. Measurements:
+ * tools/cala-eval/results/2026-12-02-firefox-stage-messages.md.
  */
 
 /** The motion worker's choice, shared by its successive stages. */
@@ -14,8 +14,13 @@ export interface MotionChoice {
   /** Decided for frames of `px` pixels (null: not yet). */
   decided: 'gpu' | 'cpu' | null;
   px: number;
+  /** The trial's medians, ms a frame (set with `decided` by a trial). */
+  gpuMs?: number;
+  cpuMs?: number;
   /** Batches of the trial (tests shorten it). */
   trial?: TrialPlan;
+  /** Called once a trial has decided (the motion worker tells the page). */
+  onDecide?: (choice: MotionChoice) => void;
 }
 
 /** A trial: `skip` GPU batches untimed (shaders, warm caches), then `batches` timed on each side. */
@@ -29,7 +34,9 @@ export const MOTION_TRIAL: TrialPlan = { skip: 4, batches: 6 };
 /** The CPU only when clearly faster: the GPU path keeps the motion worker's thread freer. */
 export const CPU_MARGIN = 0.9;
 
-const median = (a: readonly number[]): number => {
+/** The middle value (NaN for none). */
+export const median = (a: readonly number[]): number => {
+  if (a.length === 0) return Number.NaN;
   const s = [...a].sort((x, y) => x - y);
   const m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;

@@ -65,12 +65,17 @@ async function runMotion(
   gpu: boolean | MotionChoice,
   replay?: ReplayInput,
   onBatch?: (n: number) => void,
+  repeatable = false,
 ) {
   const len = OPTIONS.batchSize * W * H;
   const frontPool = new StagePool(3, len);
   const outPool = new StagePool(3, len);
   const a = new FrontStage(makeMovie(), OPTIONS, () => frontPool.acquire(), replay);
-  const b = new MotionStage(a.setup, () => outPool.acquire(), gpu);
+  const b = new MotionStage(
+    repeatable ? { ...a.setup, repeatable: true } : a.setup,
+    () => outPool.acquire(),
+    gpu,
+  );
   const batches: Done[] = [];
   try {
     for (;;) {
@@ -221,10 +226,18 @@ describe('GPU motion failover', () => {
 
   it('auto: a GPU slower than the CPU is timed, left, and the choice kept for the next run', async () => {
     installFakeGpu({ mapDelayMs: 25 });
-    const choice: MotionChoice = { decided: null, px: 0, trial: TRIAL };
+    const decided: MotionChoice[] = [];
+    const choice: MotionChoice = {
+      decided: null,
+      px: 0,
+      trial: TRIAL,
+      onDecide: (c) => decided.push({ ...c }),
+    };
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const first = await runMotion(choice);
     expect(choice).toMatchObject({ decided: 'cpu', px: W * H });
+    expect(decided).toHaveLength(1);
+    expect(decided[0].gpuMs).toBeGreaterThan(decided[0].cpuMs!);
     // One untimed and two timed GPU batches, two timed CPU batches (still `webgpu`), then the CPU.
     const backends = first.map((b) => b.backend);
     expect(backends.slice(0, 5)).toEqual(Array(5).fill('webgpu'));
@@ -258,5 +271,16 @@ describe('GPU motion failover', () => {
     const gpu = await runMotion(choice, replayOf(cpu));
     expect(gpu.every((b) => b.backend === 'webgpu')).toBe(true);
     expect(choice.decided).toBeNull();
+  });
+
+  it('auto: a repeatable run neither times nor follows an earlier CPU choice', async () => {
+    installFakeGpu({ mapDelayMs: 25 });
+    const choice: MotionChoice = { decided: 'cpu', px: W * H, trial: TRIAL };
+    const gpu = await runMotion(choice, undefined, undefined, true);
+    expect(gpu.every((b) => b.backend === 'webgpu')).toBe(true);
+    const fresh: MotionChoice = { decided: null, px: 0, trial: TRIAL };
+    const again = await runMotion(fresh, undefined, undefined, true);
+    expect(again.every((b) => b.backend === 'webgpu')).toBe(true);
+    expect(fresh.decided).toBeNull();
   });
 });
