@@ -172,7 +172,11 @@ describe('downloadResults', () => {
       const { filename, bytes } = download();
 
       expect(filename).toBe('traces_cadecon_results.zip');
-      expect(Object.keys(unzipSync(bytes)).sort()).toEqual(['activity.npy', 'activity_fit.npy', 'results.json']);
+      expect(Object.keys(unzipSync(bytes)).sort()).toEqual([
+        'activity.npy',
+        'activity_fit.npy',
+        'results.json',
+      ]);
     });
 
     it('writes the activity matrix as [n_cells, n_timepoints] in C order', () => {
@@ -234,7 +238,11 @@ describe('downloadResults', () => {
       const entries = unzipSync(bytes);
 
       expect(filename).toBe('session_cadecon_results.zip');
-      expect(Object.keys(entries).sort()).toEqual(['activity.mat', 'activity_fit.mat', 'results.json']);
+      expect(Object.keys(entries).sort()).toEqual([
+        'activity.mat',
+        'activity_fit.mat',
+        'results.json',
+      ]);
 
       const parsed = parseMat(new Uint8Array(entries['activity.mat']).buffer as ArrayBuffer);
       const activity = processNpyResult(parsed.arrays['activity']);
