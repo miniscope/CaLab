@@ -7,7 +7,7 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Added
 
-- CaDecon (web app and Python bridge): the continuous fit the final pass counts is exported alongside the counts as `activity_fit` (per frame, the relaxed solution over the cell's counting unit; bridge array `cadecon/activity_fit`, ZIP `activity_fit.npy` / `.mat`, `CaDeconResult.activity_fit`). Counts, kernel and alpha are unchanged.
+- CaDecon (web app and Python bridge): the continuous fit the final pass counts is exported alongside the counts as `activity_fit` (per frame, the relaxed solution over the cell's counting unit; bridge array `cadecon/activity_fit`, ZIP `activity_fit.npy` / `.mat`, `CaDeconResult.activity_fit`). Counts, kernel and alpha are unchanged. `CaDeconResult` now has 9 fields (`activity_fit` last): code that unpacks it as a tuple into 8 names must add one; access by name is unaffected.
 
 - Admin: a read-only **Schema status** panel on the Overview tab reporting which database migrations are applied (production migrations are applied by hand, and 008 and 015 were once skipped unnoticed). It uses the new optional `supabase/migrations/019_schema_fingerprint.sql` (`schema_fingerprint()`, admin-only, read-only, booleans only); **the project owner must apply 019 by hand** to enable it, and until then the panel shows "unknown" without affecting the dashboard. `supabase/README.md` lists the expected fingerprint per migration.
 
