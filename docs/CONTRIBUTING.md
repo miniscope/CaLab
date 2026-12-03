@@ -161,6 +161,12 @@ URL layout on calab.miniscope.org (Caddy, static files from `/srv/calab/releases
 | `/<App>/` (e.g. `/CaTune/`)               | `latest/<App>/`, the newest release         |
 | `/<App>/v<version>/` (`/CaTune/v2.23.1/`) | `v<version>/<App>/`, that release, for good |
 
+The app segment is case-insensitive on both sites: `/cabana/` or `/CABANA/v2.25.0/` (and an
+upper-case `V`) answer with a 308 redirect to the canonical `/CaBaNA/...` URL. The rules live in
+the server's Caddyfile; `scripts/hosting/setup-case-redirects.sh` (run as root on the server)
+generates them from the app folders in `latest/` and `dev/`, so run it again after a release
+adds an app. GitHub Pages stays case-sensitive.
+
 `deploy-vps` rsyncs the site to `v<version>/` first and then to `latest/` (all files but
 the HTML, then the HTML, so a new `index.html` never points at missing assets). Nothing is
 ever deleted: the deploy key is restricted on the server to write-only, no-delete rsync
