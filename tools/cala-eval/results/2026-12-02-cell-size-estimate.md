@@ -16,24 +16,24 @@ blur, with overlapping cells separated.
 
 All rows come from the final code (border-aware seeds, wrap band excluded).
 
-| recording | estimate (px) | rendered / reference (px) | ratio |
-| --- | --- | --- | --- |
-| synth_v4_grin30 (600 px) | 10.9 | rendered 9.4 (truth A 9.4) | 1.15 |
-| synth_v4_chal_wl200 (200 px, noisy) | 4.3 | rendered 4.2 | 1.01 |
-| cellsize_grid, 6 sims, σ 1.3 / 1.9 / 3.0 × noise 1.5 / 6.7 | 3.4–8.2 | rendered 3.0–6.8 | 0.86–1.21 |
-| cellsize_grid_dense, same 6, many out-of-focus cells | 3.6–6.8 | rendered 3.0–6.8 | 0.85–1.38 |
-| real v4_dataverse_20min | 10.0 | Minian 9.0, CaImAn 9.0, cala 8.7 | 1.11–1.15 |
-| real wl24_20251201 (wireless) | 7.1 (12 seeds) | Minian 4.4 (authors' parameters, not truth) | 1.6 |
+| recording                                                  | estimate (px)  | rendered / reference (px)                   | ratio     |
+| ---------------------------------------------------------- | -------------- | ------------------------------------------- | --------- |
+| synth_v4_grin30 (600 px)                                   | 10.9           | rendered 9.4 (truth A 9.4)                  | 1.15      |
+| synth_v4_chal_wl200 (200 px, noisy)                        | 4.3            | rendered 4.2                                | 1.01      |
+| cellsize_grid, 6 sims, σ 1.3 / 1.9 / 3.0 × noise 1.5 / 6.7 | 3.4–8.2        | rendered 3.0–6.8                            | 0.86–1.21 |
+| cellsize_grid_dense, same 6, many out-of-focus cells       | 3.6–6.8        | rendered 3.0–6.8                            | 0.85–1.38 |
+| real v4_dataverse_20min                                    | 10.0           | Minian 9.0, CaImAn 9.0, cala 8.7            | 1.11–1.15 |
+| real wl24_20251201 (wireless)                              | 7.1 (12 seeds) | Minian 4.4 (authors' parameters, not truth) | 1.6       |
 
 Over the 14 sims, ratio to rendered:
 
-| statistic | median | range | within ±20 % |
-| --- | --- | --- | --- |
-| **smallest mode (estimate)** | 1.14 | 0.85–1.38 | 10/14 |
-| median of seeds (first version) | 1.17 | 1.04–2.67 | 8/14 |
-| smallest mode, 2D Gaussian fit (free centre) | 1.12 | 0.72–1.77 | 10/14 |
-| smallest mode, events-only reference | 1.11 | 0.82–1.83 | 11/14 |
-| pooled map | 1.14 | 1.05–2.56 | 9/14 |
+| statistic                                    | median | range     | within ±20 % |
+| -------------------------------------------- | ------ | --------- | ------------ |
+| **smallest mode (estimate)**                 | 1.14   | 0.85–1.38 | 10/14        |
+| median of seeds (first version)              | 1.17   | 1.04–2.67 | 8/14         |
+| smallest mode, 2D Gaussian fit (free centre) | 1.12   | 0.72–1.77 | 10/14        |
+| smallest mode, events-only reference         | 1.11   | 0.82–1.83 | 11/14        |
+| pooled map                                   | 1.14   | 1.05–2.56 | 9/14         |
 
 The events-only variant has one more sim within ±20 %, but its worst case is 1.83×. The estimate
 keeps the tightest range.
@@ -63,9 +63,9 @@ Everything above is MiniMe sims. These two sets come from outside MiniMe.
 **minisim `motion_s5`–`s9`** (a different simulator, 600 px, oracle footprints, 170 of about 720 units
 in focus):
 
-| | estimate | truth in-focus | truth all detectable |
-| --- | --- | --- | --- |
-| s5–s9 | 14.5–14.8 | 12.9–13.0 | 14.4–14.7 |
+|       | estimate  | truth in-focus | truth all detectable |
+| ----- | --------- | -------------- | -------------------- |
+| s5–s9 | 14.5–14.8 | 12.9–13.0      | 14.4–14.7            |
 
 - Per cell it is right. Seeds on in-focus cells read 13.5–13.6 px against their truth of 13.0–13.1
   (+4 %). Seeds on out-of-focus cells read 15.5–15.7 against 14.8–15.1 (+4 %).
@@ -80,12 +80,12 @@ in focus):
 masks). The reference is the mask's equivalent diameter `2 sqrt(area / pi)`. A drawn outline encloses
 the visible cell, so it should read somewhat larger than a half-max diameter.
 
-| recording | parts | seeds | estimate | mask d | estimate / mask |
-| --- | --- | --- | --- | --- | --- |
-| PFC4_15Hz (80 px, 10 min) | 4/4 | 3–16 | 8.6–12.1 | 10.8–12.4 | 0.78–0.98 |
-| blood_vessel_10Hz (120 px, 10 min) | 4/4 | 25–31 | 7.2–8.4 | 8.4–9.0 | 0.86–0.95 |
-| CaMKII_TMT_5fps (240×192, 5 min at 5 fps) | 3/4 | 2–6 | 17.8–21.8 | 26.2–28.8 | 0.68–0.76 |
-| bma22_epm (88 px) | 2/4 | 1–5 | 2.5, 10.8 | 13.2–14.2 | unusable |
+| recording                                 | parts | seeds | estimate  | mask d    | estimate / mask |
+| ----------------------------------------- | ----- | ----- | --------- | --------- | --------------- |
+| PFC4_15Hz (80 px, 10 min)                 | 4/4   | 3–16  | 8.6–12.1  | 10.8–12.4 | 0.78–0.98       |
+| blood_vessel_10Hz (120 px, 10 min)        | 4/4   | 25–31 | 7.2–8.4   | 8.4–9.0   | 0.86–0.95       |
+| CaMKII_TMT_5fps (240×192, 5 min at 5 fps) | 3/4   | 2–6   | 17.8–21.8 | 26.2–28.8 | 0.68–0.76       |
+| bma22_epm (88 px)                         | 2/4   | 1–5   | 2.5, 10.8 | 13.2–14.2 | unusable        |
 
 - **PFC4 and blood_vessel:** the estimate sits at 0.86–0.98 of the mask size in 7 of 8 parts, as
   expected for half-max against a drawn outline. Seed rings fall on the labelled cells.
@@ -102,6 +102,7 @@ the visible cell, so it should read somewhat larger than a half-max diameter.
     rendered reference went from 8.8 to 9.4 because its fitting window grew from 12 to 20 px.
 
 Open:
+
 - Short or low-SNR clips (SUNS CaMKII, bma22, wl24): too few seeds at z ≥ 10. Use a cut that
   adapts to clip length, or the z ≥ 6 value (now reported beside the estimate).
 - Real wireless: decide what size cala should run at (try 4.4 vs 7 px, held-out residual).
