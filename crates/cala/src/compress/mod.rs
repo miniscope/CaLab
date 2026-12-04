@@ -28,6 +28,7 @@
 //! the eigenvectors of `B Bᵀ`) and the autocorrelations run in float64.
 
 pub mod blend;
+pub mod cuts;
 pub mod gpu;
 pub mod moments;
 pub mod project;
@@ -38,6 +39,7 @@ mod js;
 
 use blend::{BlendLayout, Tiling};
 use calab_numerics::linalg::{qr_q, sym_eig};
+pub use cuts::{window_cuts, WindowCutError};
 
 use crate::preprocess::Dims;
 
