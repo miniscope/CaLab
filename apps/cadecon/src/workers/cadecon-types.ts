@@ -33,6 +33,31 @@ export interface TraceResult {
   rectifiedInput?: boolean;
 }
 
+/** One cell solved over several segments (recording sessions) with one spike
+ *  size shared by all of them (mirrors Rust SegmentsResult). */
+export interface SegmentsResult {
+  /** Per segment, in input order: its result, with the shared spike size in
+   *  place of its own pick (`alpha` and `baseline` fitted on the segment;
+   *  `capLimited` and `noSizeFit` are the cell's). `null` for a segment
+   *  holding a non-finite sample: not solved, no part in the spike size. */
+  segments: (TraceResult | null)[];
+  /** Per segment, the working scale its relaxed problem was solved at (the
+   *  peak-to-trough of its working trace, trace units); `null` when skipped. */
+  prescales: (number | null)[];
+  /** The shared spike size in trace units (the fluorescence of one spike at
+   *  gain 1); 0 when no segment has an event. */
+  spikeSize: number;
+  /** Index of the segment holding the busiest frame, which sets the floor of
+   *  the size search; `null` when no segment has an event. */
+  sizeSegment: number | null;
+  /** The size ended at the floor: the cap set it. */
+  capLimited: boolean;
+  /** No size passed the one-standard-error test on the summed error. */
+  noSizeFit: boolean;
+  /** The size the busiest segment alone would get, trace units (a readout). */
+  spikeSizeBusiestAlone: number;
+}
+
 /** Results from peak-seeded spike detection on a single trace. */
 export interface SeedTraceResult {
   sCounts: Float32Array;
@@ -105,6 +130,29 @@ export type CaDeconWorkerInbound =
       warmBiexp?: WarmBiexp;
     }
   | {
+      /** One cell over several segments with one spike size
+       *  (`indeca_solve_trace_segments`). */
+      type: 'segments-job';
+      jobId: number;
+      /** The segments one after another. */
+      trace: Float32Array;
+      /** Frames per segment; sums to `trace.length`. */
+      lengths: Uint32Array;
+      /** Frame rate per segment (Hz); all must give the same per-frame cap. */
+      fs: Float64Array;
+      /** Gain per segment: one spike's fluorescence there is gain times the
+       *  shared size. 1 for every segment unless a gain is measured. */
+      gains: Float64Array;
+      tauRise: number;
+      tauDecay: number;
+      maxFiringRate: number;
+      maxIters: number;
+      tol: number;
+      hpEnabled: boolean;
+      lpEnabled: boolean;
+      lambda: number;
+    }
+  | {
       type: 'seed-trace-job';
       jobId: number;
       trace: Float32Array;
@@ -129,6 +177,7 @@ export type CaDeconWorkerInbound =
 export type CaDeconWorkerOutbound =
   | { type: 'ready' }
   | { type: 'trace-complete'; jobId: number; result: TraceResult }
+  | { type: 'segments-complete'; jobId: number; result: SegmentsResult }
   | { type: 'kernel-complete'; jobId: number; result: KernelResult }
   | { type: 'seed-trace-complete'; jobId: number; result: SeedTraceResult }
   | { type: 'overview-complete'; jobId: number; cells: import('@calab/core').CellOverview[] }

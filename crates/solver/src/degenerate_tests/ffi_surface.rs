@@ -19,6 +19,7 @@
 //! | export (JS / Python)                                         | validation                     | core                                   |
 //! |--------------------------------------------------------------|--------------------------------|----------------------------------------|
 //! | `indeca_solve_trace` / `py_indeca_solve_trace`               | finite trace+warm, indeca params | `indeca::solve_trace_opts`           |
+//! | `indeca_solve_trace_segments` / —                            | `validate_segments`            | `indeca::solve_trace_segments`         |
 //! | `indeca_estimate_kernel` / `py_indeca_estimate_kernel`       | `validate_kernel_estimate_inputs` | `kernel_est::estimate_free_kernel`  |
 //! | `indeca_fit_biexponential` / `py_indeca_fit_biexponential`   | `biexp_fit_inputs`             | `biexp_fit::fit_biexponential`         |
 //! | `seed_trace` / `py_seed_trace`                               | finite trace, `validate_fs`    | `peak_seed::seed_trace`                |
@@ -162,6 +163,65 @@ fn indeca_solve_trace_core_handles_every_accepted_degenerate_trace() {
                     ("pve", r.pve),
                 ] {
                     assert!(v.is_finite(), "{ctx}: {name} = {v}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn indeca_solve_trace_segments_core_handles_every_accepted_degenerate_trace() {
+    // Every non-empty degenerate trace as a segment, alone and beside a
+    // spiky segment, with and without a non-finite segment.
+    let mut spiky = vec![0.1_f32; 300];
+    for (s, v) in spiky[150..].iter_mut().zip(build_kernel(TAU_R, TAU_D, FS)) {
+        *s += v;
+    }
+    for (label, seg) in degenerate_traces()
+        .into_iter()
+        .filter(|(_, t)| !t.is_empty())
+    {
+        for parts in [
+            vec![seg.clone()],
+            vec![seg.clone(), spiky.clone()],
+            vec![spiky.clone(), seg.clone(), vec![f32::NAN; 40]],
+        ] {
+            let lengths: Vec<usize> = parts.iter().map(|p| p.len()).collect();
+            let trace: Vec<f32> = parts.concat();
+            let fs = vec![FS; parts.len()];
+            let gains = vec![1.0; parts.len()];
+            let ctx = format!("{label} lengths={lengths:?}");
+            validate::validate_segments(
+                trace.len(),
+                &lengths,
+                &fs,
+                &gains,
+                TAU_R,
+                TAU_D,
+                300.0,
+                0.0,
+                1e-4,
+            )
+            .unwrap();
+            let r = indeca::solve_trace_segments(
+                &trace, &lengths, &fs, &gains, TAU_R, TAU_D, 300.0, 50, 1e-4, true, true, 0.0,
+            );
+            assert_eq!(r.segments.len(), parts.len(), "{ctx}");
+            assert!(r.spike_size.is_finite() && r.spike_size >= 0.0, "{ctx}");
+            for (k, s) in r.segments.iter().enumerate() {
+                let Some(s) = s else {
+                    assert!(parts[k].iter().any(|v| !v.is_finite()), "{ctx}");
+                    continue;
+                };
+                assert_eq!(s.s_counts.len(), lengths[k], "{ctx}");
+                assert!(finite32(&s.s_counts), "{ctx}");
+                for (name, v) in [
+                    ("alpha", s.alpha),
+                    ("baseline", s.baseline),
+                    ("threshold", s.threshold),
+                    ("pve", s.pve),
+                ] {
+                    assert!(v.is_finite(), "{ctx}: segment {k} {name} = {v}");
                 }
             }
         }
