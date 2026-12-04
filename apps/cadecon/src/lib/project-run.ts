@@ -147,7 +147,7 @@ export function activityRows(
  * alphas over the sessions it was solved in: a readout of how the apparent scale of one spike
  * moves between sessions (1: no change). null for a session with no such cell.
  */
-export function alphaRatioMedians(rows: readonly ActivityRows[]): (number | null)[] {
+export function alphaRatioMedians(rows: readonly Pick<ActivityRows, 'alpha'>[]): (number | null)[] {
   const cells = rows[0]?.alpha.length ?? 0;
   const ratios: number[][] = rows.map(() => []);
   for (let c = 0; c < cells; c++) {

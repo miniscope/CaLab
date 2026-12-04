@@ -59,7 +59,11 @@ interface CheckSnapshot {
   }[];
 }
 
-function robustSpread(v: readonly number[]): number | null {
+/**
+ * 1.4826 x the median absolute deviation of `v`: a robust standard deviation. null with fewer
+ * than 2 values.
+ */
+export function robustSpread(v: readonly number[]): number | null {
   if (v.length < 2) return null;
   const m = median([...v]);
   return MAD_TO_SD * median(v.map((x) => Math.abs(x - m)));
@@ -70,6 +74,40 @@ function zOf(mine: readonly number[], others: readonly number[]): number | null 
   if (mine.length === 0 || spread === null || !(spread > 0)) return null;
   const se = MEDIAN_SE_FACTOR * spread * Math.sqrt(1 / mine.length + 1 / others.length);
   return (median([...mine]) - median([...others])) / se;
+}
+
+/** One subset's kernel over the check window: the medians of its trustworthy fits (seconds). */
+export interface SubsetKernelMedian {
+  subsetIdx: number;
+  session: number;
+  tau_rise: number;
+  tau_decay: number;
+}
+
+/**
+ * Per subset with a trustworthy fit in the last `window` iterations of `history` that hold subset
+ * fits, the median of those fits; the session comes from the subset's rectangle in `rects`.
+ */
+export function subsetKernelMedians(
+  history: readonly CheckSnapshot[],
+  rects: readonly { session: number }[],
+  window: number,
+): SubsetKernelMedian[] {
+  const fitted = history.filter((h) => h.subsets.length > 0).slice(-Math.max(1, window));
+  const rise = new Map<number, number[]>();
+  const decay = new Map<number, number[]>();
+  for (const h of fitted)
+    for (const f of h.subsets) {
+      if (!f.trustworthy || !rects[f.subsetIdx]) continue;
+      rise.set(f.subsetIdx, [...(rise.get(f.subsetIdx) ?? []), f.tauRise]);
+      decay.set(f.subsetIdx, [...(decay.get(f.subsetIdx) ?? []), f.tauDecay]);
+    }
+  return [...decay.keys()].map((i) => ({
+    subsetIdx: i,
+    session: rects[i].session,
+    tau_rise: median(rise.get(i)!),
+    tau_decay: median(decay.get(i)!),
+  }));
 }
 
 /**
@@ -83,19 +121,10 @@ export function sessionKernelCheck(
   nSessions: number,
   window: number,
 ): SessionKernelCheck {
-  const fitted = history.filter((h) => h.subsets.length > 0).slice(-Math.max(1, window));
-  const rise = new Map<number, number[]>();
-  const decay = new Map<number, number[]>();
-  for (const h of fitted)
-    for (const f of h.subsets) {
-      if (!f.trustworthy || !rects[f.subsetIdx]) continue;
-      rise.set(f.subsetIdx, [...(rise.get(f.subsetIdx) ?? []), f.tauRise]);
-      decay.set(f.subsetIdx, [...(decay.get(f.subsetIdx) ?? []), f.tauDecay]);
-    }
-  const perSubset = [...decay.keys()].map((i) => ({
-    session: rects[i].session,
-    rise: median(rise.get(i)!),
-    decay: median(decay.get(i)!),
+  const perSubset = subsetKernelMedians(history, rects, window).map((p) => ({
+    session: p.session,
+    rise: p.tau_rise,
+    decay: p.tau_decay,
   }));
   const sessions = Array.from({ length: nSessions }, (_, s): SessionKernelReading => {
     const mine = perSubset.filter((p) => p.session === s);

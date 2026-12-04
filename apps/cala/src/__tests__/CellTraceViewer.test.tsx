@@ -13,6 +13,7 @@ const chart = vi.hoisted(() => ({
 }));
 vi.mock('@calab/ui/chart', () => ({
   OKABE_ITO: { vermillion: '#f00', blue: '#00f' },
+  sessionBoundaryPlugin: () => ({ hooks: {} }),
   TraceOverview: (p: NonNullable<typeof chart.overview>) => {
     chart.overview = p;
     return <div />;

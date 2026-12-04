@@ -51,6 +51,7 @@ import {
   perTraceResults,
   convergenceHistory,
   setSessionCheck,
+  setCheckedSubsets,
   type SessionFit,
   type TraceResultEntry,
 } from './iteration-store.ts';
@@ -79,7 +80,7 @@ import {
 } from './data-store.ts';
 import { subsetRectangles, type SubsetRectangle } from './subset-store.ts';
 import { feedsKernel, isNonFinitePair, runSessions, type SessionSpan } from './session-store.ts';
-import { sessionKernelCheck } from './session-check.ts';
+import { sessionKernelCheck, subsetKernelMedians } from './session-check.ts';
 import { spikesPerFrameCap } from './max-firing-rate.ts';
 import { dataIndex } from '@calab/io';
 import { median } from './math-utils.ts';
@@ -1158,6 +1159,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
   // The per-session kernel check reads the fits the loop already made (display and record
   // only; it changes no result).
   setSessionCheck(sessionKernelCheck(convergenceHistory(), rects, sessions.length, selWindow));
+  setCheckedSubsets(subsetKernelMedians(convergenceHistory(), rects, selWindow));
 
   // Finalization: every cell over every session with the final kernel, one job per cell, so
   // each cell gets one spike size over all its sessions (with one session: the trace solve).

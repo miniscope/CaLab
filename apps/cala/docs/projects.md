@@ -277,6 +277,23 @@ search kept) and `spike_size_busiest_alone` (the size the cell's busiest
 session would give alone), for comparison. A single stream loads and runs as
 before.
 
+On screen, a load of several sessions adds a strip of session blocks (as wide
+as their frames, in one colour per session) above the raster, lines at the
+session boundaries in the raster and both trace views, and darkens each
+(cell, session) tile that fails QC; the raster keeps one colour range over
+the whole matrix. A **Sessions** tab beside Kernel shows one row per session:
+its activity (events per cell per minute, log axis 1 to 1000), its own tau
+decay (the median of its subsets, with their spread) against the pooled
+kernel and the spread of all subsets on an axis fixed at 0.5× to 1.5× the
+pooled value, the check's z (⚑ and a hollow dot for a flagged session), its
+median alpha ratio on a fixed ×0.5 to ×2 axis, and its QC-pass count; below,
+tau decay by session start, on the true start times when the project knows
+them. The Kernel Shape panel draws the subsets faint in their session's colour,
+one median free kernel per session, and the run's kernel bold. The Trace
+Inspector shows the cell's spike size, the session that set it, and its alpha
+by session on the ×0.5 to ×2 axis. These views read results the run already
+made; they change nothing that is saved. A single stream has no Sessions tab.
+
 | Key       | What                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `run`     | `id` (`<local time>_cala`, its folder name), `app`, `app_version`, `engine_version`, `git_commit`, `project`, `plan` (`{id, step, kind}`), `status`, `stopped`, `created`, `updated`                                                                                                                                                                                                                                          |

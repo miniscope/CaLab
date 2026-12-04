@@ -69,3 +69,10 @@ export type { HistoryPlotProps, HistoryEvent } from './HistoryPlot.tsx';
 export { WholeRunStrip } from './WholeRunStrip.tsx';
 export type { WholeRunStripProps } from './WholeRunStrip.tsx';
 export { canvasPng, svgMarkup, svgPng, svgSize } from './figure-export.ts';
+export {
+  SESSION_BOUNDARY_COLOR,
+  drawSessionBoundary,
+  sessionBoundaryColor,
+  sessionBoundaryPlugin,
+} from './session-boundary.ts';
+export type { SessionBoundaryMark, SessionBoundaryTone } from './session-boundary.ts';

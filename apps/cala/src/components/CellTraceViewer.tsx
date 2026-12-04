@@ -1,6 +1,6 @@
 import { plotHeight } from '../lib/plot-size.tsx';
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from 'solid-js';
-import { OKABE_ITO, TraceOverview, ZoomWindow } from '@calab/ui/chart';
+import { OKABE_ITO, TraceOverview, ZoomWindow, sessionBoundaryPlugin } from '@calab/ui/chart';
 import type { BoundarySeverity } from '../lib/boundary-flags.ts';
 import { downsampleMinMax } from '@calab/compute';
 import type uPlot from 'uplot';
@@ -38,55 +38,6 @@ function markerPlugin(time: () => number | null): uPlot.Plugin {
         ctx.moveTo(x, u.bbox.top);
         ctx.lineTo(x, u.bbox.top + u.bbox.height);
         ctx.stroke();
-        ctx.restore();
-      },
-    },
-  };
-}
-
-/** A session boundary on the trace (seconds) and its health flag's severity (`boundary-flags.ts`). */
-export interface BoundaryMark {
-  t: number;
-  severity?: BoundarySeverity;
-}
-
-/** Colour of a boundary line: mid grey (light and dark theme), or the flag's warning/failed colour. */
-function boundaryColour(s: BoundarySeverity | undefined): string {
-  if (s === 'failed') return OKABE_ITO.vermillion;
-  if (s === 'warning') return OKABE_ITO.orange;
-  return '#8a8a8a';
-}
-
-/**
- * Thin solid lines at the session boundaries of a multi-session run; a
- * boundary flagged warning or failed is drawn thicker in its colour with a
- * "!" at the top.
- */
-function boundaryPlugin(marks: () => readonly BoundaryMark[]): uPlot.Plugin {
-  return {
-    hooks: {
-      draw: (u) => {
-        const ms = marks();
-        if (ms.length === 0) return;
-        const ctx = u.ctx;
-        ctx.save();
-        for (const m of ms) {
-          const x = u.valToPos(m.t, 'x', true);
-          if (x < u.bbox.left || x > u.bbox.left + u.bbox.width) continue;
-          const flagged = m.severity === 'warning' || m.severity === 'failed';
-          ctx.strokeStyle = boundaryColour(m.severity);
-          ctx.lineWidth = (flagged ? 2 : 1) * devicePixelRatio;
-          ctx.beginPath();
-          ctx.moveTo(x, u.bbox.top);
-          ctx.lineTo(x, u.bbox.top + u.bbox.height);
-          ctx.stroke();
-          if (flagged) {
-            ctx.fillStyle = boundaryColour(m.severity);
-            ctx.font = `bold ${11 * devicePixelRatio}px sans-serif`;
-            ctx.textBaseline = 'top';
-            ctx.fillText('!', x + 3 * devicePixelRatio, u.bbox.top + 2 * devicePixelRatio);
-          }
-        }
         ctx.restore();
       },
     },
@@ -190,10 +141,10 @@ export function CellTraceViewer(props: {
   const plugins = [
     beforeFoundPlugin(() => drawnFoundTime),
     markerPlugin(markerTime),
-    boundaryPlugin(() =>
+    sessionBoundaryPlugin(() =>
       (props.boundaries ?? []).map((f) => ({
         t: f / fs(),
-        severity: props.boundaryFlags?.find((b) => b.frame === f)?.severity,
+        tone: props.boundaryFlags?.find((b) => b.frame === f)?.severity,
       })),
     ),
   ];
