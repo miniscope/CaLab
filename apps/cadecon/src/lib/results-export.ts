@@ -76,6 +76,7 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
     'Free-form (nonparametric) calcium kernel re-estimated from the current spike solution ' +
     'each iteration; the parametric bi-exponential (tau_*, beta) is fit to this shape.',
   num_iterations: 'Total CaDecon iterations run.',
+  num_subsets: 'Subset rectangles per iteration the run used (the kernel depends on it).',
   converged: 'Whether the run met the convergence criterion.',
   converged_at_iteration:
     'Iteration index at which convergence was reached, or null if the iteration cap was hit.',
