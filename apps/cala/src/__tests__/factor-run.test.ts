@@ -147,15 +147,16 @@ describe('factorsFromPage: the stream default and its switches', () => {
     expect(streamed('factors=file')).toEqual(cpuFile);
     expect(plan('', false)).toEqual(gpu);
   });
-  it('a Joint run takes the factor route only when the page asks for it', () => {
-    // No switch: the file route (the page's default compresses nothing for it).
-    expect(plan('', false, JOINT)).toEqual(none);
-    expect(plan('compress', false, JOINT)).toEqual(plain);
-    expect(plan('factors', false, JOINT)).toEqual(plain);
-    expect(plan('factors=0', false, JOINT)).toEqual(none);
-    // Explicit: the same routes as a single recording's.
+  it('a Joint run takes the route a recording takes: the GPU route by default', () => {
+    expect(plan('', false, JOINT)).toEqual(gpu);
+    expect(plan('', false, JOINT)).toEqual(plan('', false));
     expect(plan('factors=gpu', false, JOINT)).toEqual(gpu);
     expect(plan('factors=file', false, JOINT)).toEqual(cpuFile);
+    // Replay: `?factors=0`, with or without `?compress`; a bare `?factors` is a compress run.
+    expect(plan('factors=0', false, JOINT)).toEqual(none);
+    expect(plan('factors=0&compress', false, JOINT)).toEqual(plain);
+    expect(plan('compress', false, JOINT)).toEqual(gpu);
+    expect(plan('factors', false, JOINT)).toEqual(plain);
   });
   it('a Joint run whose windows cannot be cut reads the files from its start, with the reason', () => {
     // A session of one frame (the second), and a last session of one frame.
@@ -163,6 +164,7 @@ describe('factorsFromPage: the stream default and its switches', () => {
       { sessionStarts: [590, 591], frameCount: 1180 },
       { sessionStarts: [590], frameCount: 591 },
     ]) {
+      expect(plan('', false, joint)).toEqual(fileFromStart(FACTOR_CUTS_FILE));
       expect(plan('factors=gpu', false, joint)).toEqual(fileFromStart(FACTOR_CUTS_FILE));
       expect(plan('factors=file', false, joint)).toEqual({
         compress: null,
@@ -170,10 +172,11 @@ describe('factorsFromPage: the stream default and its switches', () => {
         factorFile: true,
         fileReason: FACTOR_CUTS_FILE,
       });
-      // Without the switch there is nothing to refuse.
-      expect(plan('', false, joint)).toEqual(none);
+      // `?factors=0` asks for the files: nothing to refuse.
+      expect(plan('factors=0', false, joint)).toEqual(none);
     }
     // Sessions of 2 frames can be cut.
+    expect(plan('', false, { sessionStarts: [2, 4], frameCount: 6 })).toEqual(gpu);
     expect(plan('factors=file', false, { sessionStarts: [2, 4], frameCount: 6 })).toEqual(cpuFile);
   });
   it('?factors=0 turns factors off for streams and recordings (no compress worker)', () => {

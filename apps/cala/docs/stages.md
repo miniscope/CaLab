@@ -210,10 +210,9 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   fit, the run compresses nothing and its Final settle and Extract read the
   file from the start; their stage records (`settle_source_reason`,
   `source_reason`) say why. A browser that does not say runs the factor route.
-- **A Joint run on factors (opt-in).** Without a switch a Joint run of several
-  sessions reads the files for its Final settle and Extract. With
-  `?factors=gpu` or `?factors=file` it takes the factor route as a recording
-  does: Discover compresses every session, each window ends at a session start
+- **A Joint run on factors.** A Joint run of several sessions takes the factor
+  route as a recording does (the GPU route by default, `?factors=file` the CPU
+  one; `?factors=0` reads the files for its Final settle and Extract): Discover compresses every session, each window ends at a session start
   (`windowCuts`), and the settle and Extract read the factors. The route is
   taken or given up for the whole run, never per session: a run whose sessions
   cannot be cut into windows (a session of one frame) reads the files from its
