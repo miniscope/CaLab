@@ -136,7 +136,11 @@ const App: Component = () => {
     <Show
       when={importStep() === 'ready'}
       fallback={
-        <ImportOverlay hasFile={!!rawFile()} onReset={changeData} onLoadDemo={loadDemoData} />
+        <ImportOverlay
+          hasFile={!!rawFile() || !!parsedData()}
+          onReset={changeData}
+          onLoadDemo={loadDemoData}
+        />
       }
     >
       <>

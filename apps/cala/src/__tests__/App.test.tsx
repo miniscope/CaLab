@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, onTestFinished, vi } from 'vitest';
 import { render } from 'solid-js/web';
+import { leaveMessage } from '@calab/ui';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
 import type { FrameClient } from '../lib/frame-client.ts';
 import type { PipelineStepResult } from '../lib/pipeline-types.ts';
@@ -225,6 +226,8 @@ describe('App', () => {
   it('opens on the folder picker with a directory input', () => {
     const root = mount();
     expect(root.querySelector('.app-header__title')?.textContent).toBe('Cala');
+    // Nothing loaded, nothing running: leaving asks nothing.
+    expect(leaveMessage()).toBeNull();
     expect(root.querySelector('.drop-zone')).not.toBeNull();
     const folder = root.querySelector('[data-testid="folder-input"]')!;
     expect(folder.hasAttribute('webkitdirectory')).toBe(true);
@@ -399,6 +402,8 @@ describe('App', () => {
     await vi.waitFor(() =>
       expect(root.querySelector('[data-testid="setup-settings"]')).not.toBeNull(),
     );
+    // The setup page has nothing at stake: Back to CaLab and closing the tab ask nothing.
+    expect(leaveMessage()).toBeNull();
     expect(root.querySelector<HTMLInputElement>('[data-testid="cell-diameter-px"]')!.value).toBe(
       '12',
     );
@@ -560,6 +565,8 @@ describe('App', () => {
     leave(root);
     expect(window.confirm).toHaveBeenCalledWith('A run is in progress. Leave and lose it?');
     expect(root.querySelector('.drop-zone')).not.toBeNull();
+    // Off the run page nothing is at stake any more.
+    expect(leaveMessage()).toBeNull();
   });
 
   it('stays on the run page when leaving a running run is not confirmed', async () => {

@@ -30,16 +30,21 @@ const guards = new Set<LeaveGuard>();
 /** Set once the user confirmed leaving the page, so the tab's own prompt does not ask again. */
 let leaving = false;
 
-/** The question to ask before leaving, or null when leaving loses nothing. */
-export function leaveMessage(): string | null {
-  for (const g of guards) if (g.busy?.()) return g.busyMessage ?? BUSY_MESSAGE;
-  for (const g of guards) if (g.unsaved?.()) return g.unsavedMessage ?? UNSAVED_MESSAGE;
+/**
+ * The question to ask before leaving, or null when leaving loses nothing. `only` limits the
+ * check to one guard, for a step that keeps some of the state (e.g. back to a project page that
+ * keeps imported files but drops the shown runs); without it every registered guard counts.
+ */
+export function leaveMessage(only?: LeaveGuard): string | null {
+  const list = only ? [only] : [...guards];
+  for (const g of list) if (g.busy?.()) return g.busyMessage ?? BUSY_MESSAGE;
+  for (const g of list) if (g.unsaved?.()) return g.unsavedMessage ?? UNSAVED_MESSAGE;
   return null;
 }
 
-/** True when the current screen may be left: nothing is at stake, or the user said yes. */
-export function confirmLeave(): boolean {
-  const message = leaveMessage();
+/** True when the screen may be left: nothing is at stake (see `leaveMessage`), or the user said yes. */
+export function confirmLeave(only?: LeaveGuard): boolean {
+  const message = leaveMessage(only);
   return message === null || window.confirm(message);
 }
 

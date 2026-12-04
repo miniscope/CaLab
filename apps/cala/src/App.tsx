@@ -1296,16 +1296,19 @@ const App: Component = () => {
 
   /**
    * Work that leaving the run page stops: Discover (incl. a paused one and its Final settle),
-   * Extract, or a plan step between sessions.
+   * Extract, or a plan step. Both checks hold only while the run page is open (`store.info()`):
+   * leaving it closes the recording, so the setup page never asks.
    */
   const runBusy = (): boolean => {
+    if (!store.info()) return false;
     const st = pipeline.status();
     if (st === 'starting' || st === 'running' || st === 'paused') return true;
     if (st === 'done' && store.info() && cells.status()?.final === false) return true;
     return pass2.status() === 'running' || project.planState().kind === 'running';
   };
-  /** The run's result exists but was neither exported nor written into the project. */
+  /** The run page's result exists but was neither exported nor written into the project. */
   const resultUnsaved = (): boolean =>
+    store.info() !== null &&
     leaveWarning({
       extractDone: pass2.status() === 'done',
       exported: resultExported(),

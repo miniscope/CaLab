@@ -94,7 +94,7 @@ const App: Component = () => {
     });
   }
 
-  const hasFile = () => !!rawFile();
+  const hasFile = () => !!rawFile() || !!parsedData();
 
   // Sidebar state — owned by the app, passed to DashboardShell & CaTuneHeader.
   const sidebar = createDashboardSidebar('dataset');
