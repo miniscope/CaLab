@@ -2,6 +2,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { TraceLibraryBuilder } from '../lib/cala-wasm.ts';
 import { FastLoop } from '../lib/fast-loop.ts';
+import { FovProjector, type FovProjections } from '../lib/fov-projection.ts';
 import type { FrameReader, PipelineStepResult } from '../lib/pipeline-types.ts';
 import {
   BackStage,
@@ -79,6 +80,14 @@ async function run(
     signed?: boolean;
     fused?: boolean;
     qc?: boolean;
+    /** No fast loop: Stage C runs the back half alone. */
+    noFast?: boolean;
+    /**
+     * `stage` goes to Stage C as its projector; `reference` is fed each batch the plain way
+     * (`addRegistered` before Stage C, `addOutput` after), from copies of the frames. `got`:
+     * `stage`'s images, taken before Stage C frees it.
+     */
+    images?: { stage: FovProjector; reference: FovProjector; got?: FovProjections };
   },
   onBatch?: (b: Batch) => void,
 ): Promise<Batch[]> {
@@ -101,7 +110,8 @@ async function run(
     null,
     options.fused === false ? { ...traceBackend, backAndTrace: undefined } : traceBackend,
   );
-  const c = new BackStage(a.setup, fast);
+  if (options.noFast) fast.dispose();
+  const c = new BackStage(a.setup, options.noFast ? null : fast, options.images?.stage ?? null);
   const batches: Batch[] = [];
   let n = 0;
   for (;;) {
@@ -116,7 +126,14 @@ async function run(
         version: options.swap.version,
         bytes: options.swap.bytes,
       });
+    const process = options.images && done.step.phase === 'process';
+    const registered = process ? done.corrected!.slice(0, done.step.count * W * H) : null;
     const r = c.handle(done);
+    if (process) {
+      const { start, count } = done.step;
+      options.images!.reference.addRegistered(registered!, start, count);
+      options.images!.reference.addOutput(done.corrected!.slice(0, count * W * H), start, count);
+    }
     if (done.corrected) outPool.release(done.corrected);
     if (r.kind === 'batch') {
       n++;
@@ -124,6 +141,7 @@ async function run(
       onBatch?.(r);
     }
   }
+  if (options.images) options.images.got = options.images.stage.result();
   a.dispose();
   b.dispose();
   c.dispose();
@@ -167,6 +185,64 @@ describe('pass 2', () => {
         expect(qa).toEqual(qb);
       }
     }
+  });
+
+  it.each([
+    ['fused', { qc: false }],
+    ['fused with QC', { qc: true }],
+    ['separate calls', { fused: false }],
+    ['no fast loop', { noFast: true }],
+  ] as const)(
+    'Stage C folds the FOV images bit for bit as the plain projector does (%s)',
+    async (_, how) => {
+      const bits = (a: Float32Array) => Array.from(new Uint32Array(a.buffer.slice(0)));
+      const plain = await run({ library: libA.bytes, signed: true, ...how });
+      const images: Parameters<typeof run>[0]['images'] = {
+        stage: new FovProjector(W, H),
+        reference: new FovProjector(W, H),
+      };
+      const folded = await run({ library: libA.bytes, signed: true, ...how, images });
+      const got = images!.got!;
+      const want = images!.reference.result();
+      images!.reference.free();
+      expect(got.spans.map((s) => [s.start, s.frames])).toEqual([[0, FRAMES]]);
+      expect(want.spans.map((s) => [s.start, s.frames])).toEqual([[0, FRAMES]]);
+      expect(bits(got.spans[0].mean)).toEqual(bits(want.spans[0].mean));
+      expect(bits(got.spans[0].max)).toEqual(bits(want.spans[0].max));
+      // Not a trivial comparison: the images hold data, and the max is not the mean.
+      expect(got.spans[0].mean.some((v) => Number.isFinite(v) && v !== 0)).toBe(true);
+      expect(bits(got.spans[0].max)).not.toEqual(bits(got.spans[0].mean));
+      // Folding the images changes nothing else.
+      expect(folded.length).toBe(plain.length);
+      for (let i = 0; i < folded.length; i++) {
+        expect(folded[i].previews).toEqual(plain[i].previews);
+        expect(folded[i].cells?.traces).toEqual(plain[i].cells?.traces);
+        expect(folded[i].cells?.signed).toEqual(plain[i].cells?.signed);
+      }
+    },
+  );
+
+  it('folds the FOV images exactly once when the first library arrives mid-run', async () => {
+    const bits = (a: Float32Array) => Array.from(new Uint32Array(a.buffer.slice(0)));
+    const empty = makeLibrary([]);
+    const images: Parameters<typeof run>[0]['images'] = {
+      stage: new FovProjector(W, H),
+      reference: new FovProjector(W, H),
+    };
+    const batches = await run({
+      library: empty.bytes,
+      swap: { at: 2, bytes: libA.bytes, version: empty.version + 1 },
+      images,
+    });
+    // Separate calls before the library, the fused call after it.
+    expect(batches[1].cells!.ids.length).toBe(0);
+    expect(batches[2].cells!.ids.length).toBe(3);
+    const got = images!.got!.spans;
+    const want = images!.reference.result().spans;
+    images!.reference.free();
+    expect(got[0].frames).toBe(FRAMES);
+    expect(bits(got[0].mean)).toEqual(bits(want[0].mean));
+    expect(bits(got[0].max)).toEqual(bits(want[0].max));
   });
 
   it('reproduces pass 1 bit for bit with the same library', async () => {

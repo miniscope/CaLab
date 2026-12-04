@@ -2,8 +2,11 @@
  * The fast worker's side of the compression: cuts the stream of preprocessed
  * frames into windows (a recording's by `windowCuts`: every session start is a
  * window start and no window holds one frame; a stream's every `window` frames
- * from its first) and transfers a copy of each batch to the compress worker. The copy is all the fast loop pays; quantizing is the compress
- * worker's work. Pure apart from the injected port, so the window bookkeeping
+ * from its first) and transfers a copy of each batch to the compress worker.
+ * The copy is all the fast loop pays; quantizing is the compress worker's work.
+ * The copies are written into buffers the compress worker hands back once it
+ * has read them (`free`), so a run allocates a few of them, not one per chunk.
+ * Pure apart from the injected port, so the window bookkeeping
  * is unit-tested without workers.
  *
  * A GPU run (`gpu`) waits for room: the compress worker says how many frames
@@ -63,6 +66,12 @@ export interface CompressFeedOptions {
   /** With `gpu`: a wait for room gives up after this long without progress, ms (default `GPU_STALL_S`). */
   stallMs?: number;
 }
+
+/**
+ * Returned chunk buffers the feed keeps for later chunks. More come back only
+ * after the compress worker fell behind; those are dropped.
+ */
+const SPARE_BUFFERS = 4;
 
 /** Discover stops waiting for a GPU compressor that made no progress for this long, s. */
 export const GPU_STALL_S = 30;
@@ -150,6 +159,9 @@ export class CompressFeed implements CompressFeedLike {
   /** The GPU route ended: no more waits. */
   private gpuOff = false;
   private wait: RoomWait | null = null;
+  /** Returned chunk buffers, and the size a new one gets (the largest batch so far), bytes. */
+  private readonly spare: ArrayBuffer[] = [];
+  private chunkBytes = 0;
 
   constructor(
     options: CompressFeedOptions,
@@ -213,12 +225,14 @@ export class CompressFeed implements CompressFeedLike {
     // A gap in the stream ends the window: its frames must be consecutive.
     if (this.next >= 0 && start !== this.next) this.close(false);
     if (this.first < 0) this.first = start;
+    this.chunkBytes = Math.max(this.chunkBytes, count * this.px * Float32Array.BYTES_PER_ELEMENT);
     let done = 0;
     while (done < count) {
       const frame = start + done;
       const end = this.cuts ? cutEnd(this.cuts, frame) : null;
       const n = Math.min(count - done, end !== null ? end - frame : window - this.filled);
-      const data = batch.slice(done * this.px, (done + n) * this.px);
+      const data = this.chunkBuffer(n * this.px);
+      data.set(batch.subarray(done * this.px, (done + n) * this.px));
       this.filled += n;
       const last = end !== null ? frame + n === end : this.filled >= window;
       this.port.postMessage(
@@ -240,6 +254,14 @@ export class CompressFeed implements CompressFeedLike {
       done += n;
     }
     this.next = start + count;
+  }
+
+  /** `values` floats in a returned buffer if one is large enough, else in a new one. */
+  private chunkBuffer(values: number): Float32Array {
+    const bytes = values * Float32Array.BYTES_PER_ELEMENT;
+    let buf = this.spare.pop();
+    while (buf && buf.byteLength < bytes) buf = this.spare.pop();
+    return new Float32Array(buf ?? new ArrayBuffer(Math.max(bytes, this.chunkBytes)), 0, values);
   }
 
   library(version: number, bytes: Uint8Array): void {
@@ -275,7 +297,12 @@ export class CompressFeed implements CompressFeedLike {
   }
 
   answer(msg: CompressToFast): void {
-    if (msg.type !== 'room' || msg.session !== this.o.session || this.disposed) return;
+    if (msg.session !== this.o.session || this.disposed) return;
+    if (msg.type === 'free') {
+      if (!this.ended && this.spare.length < SPARE_BUFFERS)
+        this.spare.push(msg.data.buffer as ArrayBuffer);
+      return;
+    }
     if (msg.ring <= 0) {
       this.gpuOff = true;
       this.ring = 0;
@@ -338,6 +365,7 @@ export class CompressFeed implements CompressFeedLike {
   end(): void {
     if (this.disposed || !this.initSent || this.ended) return;
     this.ended = true;
+    this.spare.length = 0;
     this.close(true);
   }
 
@@ -350,6 +378,7 @@ export class CompressFeed implements CompressFeedLike {
   reset(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.spare.length = 0;
     if (this.initSent && !this.ended) {
       this.port.postMessage({ type: 'reset', session: this.o.session });
     }

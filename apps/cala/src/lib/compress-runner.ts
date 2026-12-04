@@ -475,44 +475,11 @@ export class CompressRunner {
       }
       this.maybeBackfill();
     } else if (msg.type === 'chunk') {
-      if (this.gaveUp) return;
-      if (this.init.gpu) {
-        this.firstChunkAt ??= this.now();
-        if (this.gpu) await this.gpuChunk(msg, this.gpu);
-        return;
+      try {
+        await this.chunk(msg, this.init);
+      } finally {
+        this.giveBack(msg);
       }
-      this.askEstimate();
-      this.open ??= {
-        index: msg.window,
-        start: msg.start,
-        frames: 0,
-        chunks: [],
-        quantMs: 0,
-        file: await this.deps.store.open(windowName(msg.window)),
-        bytes: 0,
-      };
-      const w = this.open;
-      const { width, height, tile, tiling, quant } = this.init;
-      const values = msg.count * this.layoutPx;
-      if (this.scratch.length < values) this.scratch = new Int16Array(values);
-      const data = this.scratch.subarray(0, values);
-      const t0 = this.now();
-      this.deps.quantize(msg.data, msg.count, width, height, tile, tiling, quant, data);
-      const quantMs = this.now() - t0;
-      w.quantMs += quantMs;
-      this.ownMs += quantMs;
-      this.postBusy();
-      w.file.write(data, w.bytes);
-      w.bytes += data.byteLength;
-      w.frames += msg.count;
-      w.chunks.push(msg.count);
-      const backlog = this.backlog();
-      this.backlogPeak = Math.max(this.backlogPeak, backlog);
-      if (backlog > this.cap) {
-        await this.giveUp();
-        return;
-      }
-      if (msg.last) this.closeOpen();
     } else {
       if (this.gaveUp) return;
       if (this.init.gpu) {
@@ -1101,6 +1068,59 @@ export class CompressRunner {
     this.gaborted = new Promise<null>((resolve) => (this.gabort = () => resolve(null)));
     void g.lost.then((why) => this.gpuFail(GPU_TEXT.lost(why), epoch));
     this.postRoom();
+  }
+
+  /** Quantize a chunk into the open window (the GPU's ring on a GPU run). */
+  private async chunk(
+    msg: Extract<FastToCompress, { type: 'chunk' }>,
+    init: CompressInit,
+  ): Promise<void> {
+    if (this.gaveUp) return;
+    if (init.gpu) {
+      this.firstChunkAt ??= this.now();
+      if (this.gpu) await this.gpuChunk(msg, this.gpu);
+      return;
+    }
+    this.askEstimate();
+    this.open ??= {
+      index: msg.window,
+      start: msg.start,
+      frames: 0,
+      chunks: [],
+      quantMs: 0,
+      file: await this.deps.store.open(windowName(msg.window)),
+      bytes: 0,
+    };
+    const w = this.open;
+    const { width, height, tile, tiling, quant } = init;
+    const values = msg.count * this.layoutPx;
+    if (this.scratch.length < values) this.scratch = new Int16Array(values);
+    const data = this.scratch.subarray(0, values);
+    const t0 = this.now();
+    this.deps.quantize(msg.data, msg.count, width, height, tile, tiling, quant, data);
+    const quantMs = this.now() - t0;
+    w.quantMs += quantMs;
+    this.ownMs += quantMs;
+    this.postBusy();
+    w.file.write(data, w.bytes);
+    w.bytes += data.byteLength;
+    w.frames += msg.count;
+    w.chunks.push(msg.count);
+    const backlog = this.backlog();
+    this.backlogPeak = Math.max(this.backlogPeak, backlog);
+    if (backlog > this.cap) {
+      await this.giveUp();
+      return;
+    }
+    if (msg.last) this.closeOpen();
+  }
+
+  /** Hand a chunk's buffer back to the feed; its frames are read (or dropped) by now. */
+  private giveBack(msg: Extract<FastToCompress, { type: 'chunk' }>): void {
+    const data = msg.data;
+    this.deps.toFast?.postMessage({ type: 'free', session: msg.session, data }, [
+      data.buffer as ArrayBuffer,
+    ]);
   }
 
   /** Tell the feed how far it may send: the ring's size and the oldest frame the GPU still needs. */

@@ -103,9 +103,10 @@ function collectingFeed(window: number, extra: Partial<CompressFeedOptions> = {}
   return { feed, sent };
 }
 
-function runner(store = memoryStore()) {
+function runner(store = memoryStore(), toFast?: CompressRunnerDeps['toFast']) {
   const toMain: CompressToMain[] = [];
   const r = new CompressRunner({
+    ...(toFast ? { toFast } : {}),
     store,
     quantize: quantizeTiles,
     layout: tileLayout,
@@ -264,6 +265,74 @@ describe('CompressFeed', () => {
     expect(sent.map((m) => m.type)).toEqual(['init', 'chunk', 'reset']);
   });
 
+  it('writes later chunks into the buffers the compress worker hands back', () => {
+    const sent: FastToCompress[] = [];
+    let freed: ArrayBuffer | null = null;
+    const reused: boolean[] = [];
+    /** What each chunk held when sent (the chunks given back are detached here). */
+    const copies: Float32Array[] = [];
+    const feed = new CompressFeed(
+      {
+        width: W,
+        height: H,
+        session: 7,
+        params: DEFAULT_PARAMS,
+        tile: TILE,
+        window: 5,
+        quant: QUANT,
+      },
+      {
+        // A real transfer: the feed's side of a sent buffer is detached.
+        postMessage: (m, t) => {
+          if (m.type === 'chunk') {
+            reused.push(freed !== null && m.data.buffer === freed);
+            copies.push(m.data.slice());
+          }
+          sent.push(structuredClone(m, { transfer: t ?? [] }));
+        },
+      },
+    );
+    const giveBack = (m: FastToCompress) => {
+      if (m.type !== 'chunk') return;
+      const back = structuredClone(
+        { type: 'free' as const, session: 7, data: m.data },
+        { transfer: [m.data.buffer as ArrayBuffer] },
+      );
+      freed = back.data.buffer as ArrayBuffer;
+      feed.answer(back);
+    };
+    const batches = [batch(0, 3), batch(3, 4), batch(7, 3)];
+    feed.push(batches[0], 0, 3);
+    giveBack(sent[sent.length - 1]);
+    feed.push(batches[1], 3, 4); // 2 complete window 0, 2 open window 1
+    sent.slice(-2).forEach(giveBack);
+    feed.push(batches[2], 7, 3);
+    // A buffer of another session is not kept.
+    feed.answer({ type: 'free', session: 6, data: new Float32Array(10 * PX) });
+    feed.end();
+    const chunks = sent.filter((m) => m.type === 'chunk');
+    expect(chunks.map((c) => [c.start, c.count])).toEqual([
+      [0, 3],
+      [3, 2],
+      [5, 2],
+      [7, 3],
+    ]);
+    expect(reused).toEqual([false, true, false, true]);
+    // The frames, exactly; the batches stay with the pipeline.
+    const stream = new Float32Array(10 * PX);
+    batches.forEach((b, i) => stream.set(b, [0, 3, 7][i] * PX));
+    chunks.forEach((c, i) => {
+      expect(copies[i].length).toBe(c.count * PX);
+      expect(new Uint32Array(copies[i].buffer)).toEqual(
+        new Uint32Array(stream.slice(c.start * PX, (c.start + c.count) * PX).buffer),
+      );
+    });
+    // Given back: detached on this side; the last chunk was not.
+    expect(chunks[0].data.length).toBe(0);
+    expect(chunks[3].data.length).toBe(3 * PX);
+    for (const b of batches) expect(b.byteLength).toBe(b.length * 4);
+  });
+
   it('keeps the windows when the fast loop is dropped after the end', () => {
     // Pass 2 replaces the fast loop in the trace worker once the recording
     // has ended; the compressed windows are the record of the run.
@@ -346,6 +415,54 @@ describe('CompressRunner', () => {
       // (lag-1 autocorrelation above 4 / sqrt(frames)) is stricter on few frames.
       if (frames[k] === 50) expect(worst, `window ${k}`).toBeLessThan(0.1);
     }
+  });
+
+  it('writes the same factor files when chunk buffers come back and carry later chunks', async () => {
+    const pushAll = (feed: CompressFeed, after: () => Promise<void>) =>
+      (async () => {
+        for (let s = 0; s < 120; s += 7) {
+          feed.push(batch(s, Math.min(7, 120 - s)), s, Math.min(7, 120 - s));
+          await after();
+        }
+        feed.end();
+        await after();
+      })();
+    // Every chunk in a buffer of its own, of exactly its frames.
+    const plain = collectingFeed(50);
+    const a = runner();
+    await pushAll(plain.feed, async () => {
+      for (const m of plain.sent.splice(0))
+        await a.r.handle(m.type === 'chunk' ? { ...m, data: m.data.slice() } : m);
+    });
+    await a.r.idle();
+    // Chunks through real transfers both ways, in returned buffers after the first ones.
+    const queue: FastToCompress[] = [];
+    let freed = 0;
+    const feed = new CompressFeed(
+      {
+        width: W,
+        height: H,
+        session: 7,
+        params: DEFAULT_PARAMS,
+        tile: TILE,
+        window: 50,
+        quant: QUANT,
+      },
+      { postMessage: (m, t) => queue.push(structuredClone(m, { transfer: t ?? [] })) },
+    );
+    const b = runner(memoryStore(), {
+      postMessage: (m, t) => {
+        if (m.type === 'free') freed++;
+        feed.answer(structuredClone(m, { transfer: t ?? [] }));
+      },
+    });
+    await pushAll(feed, async () => {
+      for (const m of queue.splice(0)) await b.r.handle(m);
+    });
+    await b.r.idle();
+    expect(freed).toBe(20);
+    expect([...b.store.files.keys()].sort()).toEqual([0, 1, 2].map(factorName));
+    for (const [name, bytes] of a.store.files) expect(b.store.files.get(name)).toEqual(bytes);
   });
 
   /** A feed with its own options whose messages are collected. */
@@ -1724,7 +1841,7 @@ describe('a recording compressed on the GPU', () => {
         undefined,
         {
           postMessage: (m) => {
-            toFeed.push(m);
+            if (m.type === 'room') toFeed.push(m);
             setTimeout(() => feed?.answer(m), 0);
           },
         },
@@ -2150,7 +2267,9 @@ describe('a recording compressed on the GPU', () => {
 
     it('the runner tells the feed after every batch of tiles of a window', async () => {
       const toFeed: CompressToFast[] = [];
-      const { r, fakes } = gpuRunner(undefined, { postMessage: (m) => toFeed.push(m) });
+      const { r, fakes } = gpuRunner(undefined, {
+        postMessage: (m) => m.type === 'room' && toFeed.push(m),
+      });
       for (const m of gpuFeed(60, 7, false)) await r.handle(m);
       expect(fakes[0].pending).toHaveLength(1);
       const n = toFeed.length;
@@ -2170,7 +2289,7 @@ describe('a recording compressed on the GPU', () => {
     it("the runner gives the factors up on a stalled wait and keeps the wait's seconds", async () => {
       const toFeed: CompressToFast[] = [];
       const { r, store, toMain, fakes } = gpuRunner(undefined, {
-        postMessage: (m) => toFeed.push(m),
+        postMessage: (m) => m.type === 'room' && toFeed.push(m),
       });
       for (const m of gpuFeed(60, 7, false)) await r.handle(m);
       expect(fakes[0].pending).toHaveLength(1);
@@ -2199,7 +2318,7 @@ describe('a recording compressed on the GPU', () => {
       }
       feed.end();
       expect(sent.some((m) => m.type === 'waited')).toBe(false);
-      // A CPU run's runner tells the feed nothing and reports no waits.
+      // A CPU run's runner tells the feed nothing but the returned buffers, and reports no waits.
       const toFeed: CompressToFast[] = [];
       const cpu = runner();
       const r = new CompressRunner({
@@ -2214,7 +2333,7 @@ describe('a recording compressed on the GPU', () => {
       });
       for (const m of sent) await r.handle(m);
       await r.idle();
-      expect(toFeed).toEqual([]);
+      expect(toFeed.filter((m) => m.type !== 'free')).toEqual([]);
       for (const m of sent) await cpu.r.handle(m);
       await cpu.r.idle();
       const last = cpu.toMain.flatMap((m) => (m.type === 'status' ? [m.status] : [])).at(-1)!;

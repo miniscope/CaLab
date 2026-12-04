@@ -117,4 +117,29 @@ describe('FovProjector', () => {
       expect(bitsEqual(s.max, want.spans[i].max)).toBe(true);
     });
   });
+
+  it("hands out each session's accumulator for a batch inside it, none across a boundary", () => {
+    const [w, h] = [13, 11];
+    const boundaries = [16];
+    const batches = batchesOf(w, h, [8, 8, 8, 8], 7);
+    const p = new FovProjector(w, h, boundaries);
+    for (const b of batches) {
+      const images = p.imagesFor(b.start, b.count)!;
+      images.addMean(b.registered, b.count);
+      images.addMax(b.output, b.count);
+    }
+    expect(p.imagesFor(12, 8)).toBeNull();
+    expect(p.imagesFor(16, 1)).toBe(p.imagesFor(24, 8));
+    const got = p.result();
+    p.free();
+    const want = reference(w, h, boundaries, batches);
+    expect(got.spans.map((s) => [s.start, s.frames])).toEqual([
+      [0, 16],
+      [16, 16],
+    ]);
+    got.spans.forEach((s, i) => {
+      expect(bitsEqual(s.mean, want.spans[i].mean)).toBe(true);
+      expect(bitsEqual(s.max, want.spans[i].max)).toBe(true);
+    });
+  });
 });

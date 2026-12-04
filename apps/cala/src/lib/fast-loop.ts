@@ -86,7 +86,11 @@ export interface TraceBackend {
   newQc?(setup: QcSetup): QcMonitorLike;
   /** `QcMonitor.cellFields()` / `globalFields()`, comma-separated. */
   qcFields?(): { cell: string; global: string };
-  /** Back-process and solve using one full-batch copy into WASM. */
+  /**
+   * Back-process and solve using one full-batch copy into WASM, folding the
+   * batch into `fov` (if any) from that copy: the mean from the frames as
+   * passed in, the max from the frames after the back half.
+   */
   backAndTrace?(
     pre: RegisteredPreprocessor,
     engine: TraceEngineLike,
@@ -96,7 +100,17 @@ export interface TraceBackend {
     dy: Float32Array,
     dx: Float32Array,
     refreshQcNoise: boolean,
+    fov: FovImagesLike | null,
   ): Float32Array;
+}
+
+/**
+ * The FOV images one batch goes into (`FovAccumulator`): `count` whole frames,
+ * registered before the back half into the mean, after it into the max.
+ */
+export interface FovImagesLike {
+  addMean(frames: Float32Array, count: number): void;
+  addMax(frames: Float32Array, count: number): void;
 }
 
 /** What the fast loop reads from the preprocessor when the slow loop starts. */
@@ -351,6 +365,8 @@ export class FastLoop {
   /**
    * Solve `count` frames (`frames` holds at least `count * width * height`
    * values) that start at stream frame `start`, then forward them.
+   * `fov`: the FOV images these frames go into, folded exactly once around
+   * the back half (needs `shifts` and `registered`).
    */
   process(
     frames: Float32Array,
@@ -359,7 +375,12 @@ export class FastLoop {
     calibration: CalibrationSource,
     shifts?: { dy: Float32Array; dx: Float32Array },
     registered?: RegisteredPreprocessor,
+    fov: FovImagesLike | null = null,
   ): CellsBatch {
+    if (fov && !(registered && shifts))
+      throw new Error(
+        'FOV images are folded around the back half: pass the shifts and preprocessor.',
+      );
     const t0 = now();
     this.takeStamped(start);
     this.applyPendingLibrary();
@@ -375,8 +396,11 @@ export class FastLoop {
       this.backend.backAndTrace
     );
     if (this.o.seedMoving && !this.seedSent && registered) this.addSeedFrames(batch, count);
-    if (registered && shifts && !fused)
+    if (registered && shifts && !fused) {
+      fov?.addMean(batch, count);
       registered.backFramesRegistered(batch, count, shifts.dy, shifts.dx);
+      fov?.addMax(batch, count);
+    }
     let traces: Float32Array = new Float32Array(0);
     let background: Float32Array | undefined;
     let signed: Float32Array | undefined;
@@ -394,6 +418,7 @@ export class FastLoop {
             shifts!.dy,
             shifts!.dx,
             this.qcRefreshDeferred,
+            fov,
           )
         : qc
           ? shifts && qc.processFramesShifted
