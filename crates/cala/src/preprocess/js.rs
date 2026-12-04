@@ -21,6 +21,7 @@ use crate::trace::js::JsTraceEngine;
 
 use super::flatfield::{FlatFieldSeed, FlatFieldUpdate, OnlineFlatField, RefineOutcome};
 use super::flicker::FlickerRecord;
+use super::projection::FovAccumulator;
 use super::warmup::WarmupAccumulator;
 use super::{Calibration, Dims, PreprocessConfig, PreprocessState, Preprocessor, RawPixel};
 
@@ -213,6 +214,57 @@ impl JsPreprocessor {
         }
         Ok(rec)
     }
+
+    /// The batch of `backFramesRegistered`, with `fov` (if any, and of more
+    /// than 0 pixels) folded around the back half.
+    fn back_registered(
+        &mut self,
+        frames: &mut [f32],
+        count: u32,
+        dy: &[f32],
+        dx: &[f32],
+        fov: Option<&mut FovAccumulator>,
+    ) -> Result<Vec<f64>, JsError> {
+        const FUNC: &str = "backFramesRegistered";
+        let n = self.inner.dims().pixels();
+        let count = check_batch(FUNC, frames.len(), count, n)?;
+        if dy.len() < count || dx.len() < count {
+            return Err(JsError::new(&format!(
+                "{FUNC}: {count} frames but {} / {} shifts",
+                dy.len(),
+                dx.len()
+            )));
+        }
+        let mut rec = Vec::with_capacity(count * HALF_RECORD_STRIDE);
+        let mut back = |frames: &mut [f32]| -> Result<(), JsError> {
+            for (i, f) in frames.chunks_exact_mut(n).enumerate() {
+                let r = self
+                    .inner
+                    .back_rigid(f, (dy[i], dx[i]))
+                    .map_err(|e| js_err(FUNC, e))?;
+                rec.extend_from_slice(&[
+                    r.frame_index as f64,
+                    f64::from(r.floor_mean),
+                    f64::from(r.floor_lowered_fraction),
+                    f64::from(u8::from(r.snapshot)),
+                ]);
+            }
+            Ok(())
+        };
+        match fov {
+            Some(acc) if acc.pixels() > 0 => {
+                if acc.pixels() != n {
+                    return Err(JsError::new(&format!(
+                        "{FUNC}: FOV images of {} pixels for frames of {n}",
+                        acc.pixels()
+                    )));
+                }
+                acc.fold_around(frames, back)?;
+            }
+            _ => back(frames)?,
+        }
+        Ok(rec)
+    }
 }
 
 #[wasm_bindgen(js_class = Preprocessor)]
@@ -330,34 +382,18 @@ impl JsPreprocessor {
         dy: &[f32],
         dx: &[f32],
     ) -> Result<Vec<f64>, JsError> {
-        let n = self.inner.dims().pixels();
-        let count = check_batch("backFramesRegistered", frames.len(), count, n)?;
-        if dy.len() < count || dx.len() < count {
-            return Err(JsError::new(&format!(
-                "backFramesRegistered: {count} frames but {} / {} shifts",
-                dy.len(),
-                dx.len()
-            )));
-        }
-        let mut rec = Vec::with_capacity(count * HALF_RECORD_STRIDE);
-        for (i, f) in frames.chunks_exact_mut(n).take(count).enumerate() {
-            let r = self
-                .inner
-                .back_rigid(f, (dy[i], dx[i]))
-                .map_err(|e| js_err("backFramesRegistered", e))?;
-            rec.extend_from_slice(&[
-                r.frame_index as f64,
-                f64::from(r.floor_mean),
-                f64::from(r.floor_lowered_fraction),
-                f64::from(u8::from(r.snapshot)),
-            ]);
-        }
-        Ok(rec)
+        self.back_registered(frames, count, dy, dx, None)
     }
 
     /// Back-process and solve one registered batch while its pixels are in
     /// WASM memory. `frames` is copied back to JS once, after both operations;
     /// the separate calls copy the whole batch into WASM twice.
+    ///
+    /// `fov`: the FOV images of the session these frames belong to, folded
+    /// from the frames in WASM memory (`FovAccumulator::fold_around`): the
+    /// mean from the frames as passed in, the max from the frames after the
+    /// back half (the solve leaves them as they are). An accumulator of 0
+    /// pixels takes nothing.
     #[wasm_bindgen(js_name = backTraceFramesRegistered)]
     pub fn back_trace_frames_registered(
         &mut self,
@@ -366,16 +402,18 @@ impl JsPreprocessor {
         count: u32,
         dy: &[f32],
         dx: &[f32],
+        fov: &mut JsFovAccumulator,
     ) -> Result<Vec<f32>, JsError> {
-        self.back_frames_registered(frames, count, dy, dx)?;
+        self.back_registered(frames, count, dy, dx, Some(&mut fov.inner))?;
         engine.process_frames(frames, count)
     }
 
     /// As `backTraceFramesRegistered`, with online QC. A newly made or
     /// periodically refreshed monitor receives the post-back noise map,
-    /// matching the separate back and solve calls.
+    /// matching the separate back and solve calls. `fov` as in
+    /// `backTraceFramesRegistered`.
     #[wasm_bindgen(js_name = backTraceQcFramesRegistered)]
-    #[allow(clippy::too_many_arguments)] // Flat batch ABI: objects, pixels, shifts, refresh policy.
+    #[allow(clippy::too_many_arguments)] // Flat batch ABI: objects, pixels, shifts, refresh policy, images.
     pub fn back_trace_qc_frames_registered(
         &mut self,
         engine: &mut JsTraceEngine,
@@ -385,8 +423,9 @@ impl JsPreprocessor {
         dy: &[f32],
         dx: &[f32],
         refresh_qc_noise: bool,
+        fov: &mut JsFovAccumulator,
     ) -> Result<Vec<f32>, JsError> {
-        self.back_frames_registered(frames, count, dy, dx)?;
+        self.back_registered(frames, count, dy, dx, Some(&mut fov.inner))?;
         if refresh_qc_noise {
             qc.set_noise(&self.inner.noise().sigma())?;
         }
@@ -743,17 +782,18 @@ impl JsFlatFieldEstimator {
 /// the export's FOV images, fed batch by batch from the trace stage.
 #[wasm_bindgen(js_name = FovAccumulator)]
 pub struct JsFovAccumulator {
-    inner: super::projection::FovAccumulator,
+    inner: FovAccumulator,
 }
 
 #[wasm_bindgen(js_class = FovAccumulator)]
 impl JsFovAccumulator {
-    /// An empty accumulator for frames of `pixels` values.
+    /// An empty accumulator for frames of `pixels` values (0: one that takes
+    /// nothing, for a `backTrace*FramesRegistered` call without images).
     #[wasm_bindgen(constructor)]
     pub fn new(pixels: u32) -> JsFovAccumulator {
         init_panic_hook();
         JsFovAccumulator {
-            inner: super::projection::FovAccumulator::new(pixels as usize),
+            inner: FovAccumulator::new(pixels as usize),
         }
     }
 

@@ -131,22 +131,23 @@ export type FastToCompress =
    */
   | { type: 'waiting'; session: number };
 
-/**
- * Compress worker -> fast worker, on the same port (a GPU run only): the GPU
- * compressor's ring holds `ring` frames (`window` of them per window) and the
- * oldest frame it still needs is `keepFrom`, so the feed may send frames up to
- * `keepFrom + ring` (exclusive). Sent when the GPU opens, whenever `keepFrom`
- * moves (a window compressed) and after every batch of tiles (the GPU is at
- * work: a waiting feed's stall clock restarts). `ring` 0: the GPU route ended
- * (gave up, reset, or the recording's windows are done); the feed never waits again.
- */
-export interface CompressToFast {
-  type: 'room';
-  session: number;
-  ring: number;
-  window: number;
-  keepFrom: number;
-}
+/** Compress worker -> fast worker, on the same port. */
+export type CompressToFast =
+  /**
+   * A GPU run: the GPU compressor's ring holds `ring` frames (`window` of them
+   * per window) and the oldest frame it still needs is `keepFrom`, so the feed
+   * may send frames up to `keepFrom + ring` (exclusive). Sent when the GPU
+   * opens, whenever `keepFrom` moves (a window compressed) and after every
+   * batch of tiles (the GPU is at work: a waiting feed's stall clock restarts).
+   * `ring` 0: the GPU route ended (gave up, reset, or the recording's windows
+   * are done); the feed never waits again.
+   */
+  | { type: 'room'; session: number; ring: number; window: number; keepFrom: number }
+  /**
+   * A chunk's buffer (its `data`), back to the feed once the compress worker
+   * has read it, to carry a later chunk. Transferred.
+   */
+  | { type: 'free'; session: number; data: Float32Array };
 
 /** A compressed window: its factor file `f<index>.bin` holds stream frames `start..start + frames`. */
 export interface CompressedWindow {
