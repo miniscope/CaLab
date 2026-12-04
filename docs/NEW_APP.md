@@ -41,7 +41,10 @@ A minimal app that already runs, tests, lints, type-checks and builds:
   `AuthCallback`), the shared import flow (`ImportOverlay` from
   `@calab/ui/import` on the `createImportStore()` in `src/lib/data-store.ts`),
   and a `DashboardShell` once data is loaded, with a `FeedbackMenu` and the
-  sign-in menu in the header.
+  sign-in menu in the header. Both headers show `CaLab <version>` under the
+  app's name (`import.meta.env.VITE_APP_VERSION`, `dev` when unset) and start
+  with the CaLab home link (`CalabHomeLink`, built into `CompactHeader` and the
+  import flow's `AppHeaderBrand`); keep both in any header you add.
 - `src/components/TraceView.tsx`: a placeholder result view (a cell picker and
   a `TraceOverview` chart). Replace it with your analysis.
 - `src/__tests__/App.test.tsx`: renders the app, checks the import overlay,

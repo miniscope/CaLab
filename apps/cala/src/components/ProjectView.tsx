@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show, type JSX } from 'solid-js';
+import { AppHeaderBrand } from '@calab/ui';
 import { ThemeMenu } from './ThemeMenu.tsx';
 import type { ProjectStore } from '../lib/project-store.ts';
 import {
@@ -206,7 +207,10 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
   return (
     <div class="import-container cala-open cala-project" data-testid="project-view">
       <div class="app-header cala-app-header">
-        <h1 class="app-header__title">Cala</h1>
+        <AppHeaderBrand
+          title="Cala"
+          version={`CaLab ${import.meta.env.VITE_APP_VERSION || 'dev'}`}
+        />
         <ThemeMenu />
         <p class="app-header__subtitle">
           Project <strong data-testid="project-name">{p().opened()?.rootName}</strong>

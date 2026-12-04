@@ -20,6 +20,8 @@ apps/catune, apps/cabana
 | `DashboardPanel`   | `DashboardPanel.tsx`   | Variant-based panel wrapper with `data-panel-id` for layout targeting |
 | `VizLayout`        | `VizLayout.tsx`        | Scroll/dashboard mode switcher for visualization content              |
 | `CompactHeader`    | `CompactHeader.tsx`    | Shared header component with app title, version, and action buttons   |
+| `AppHeaderBrand`   | `AppHeaderBrand.tsx`   | Start-screen title block (`.app-header`): home link, title, version   |
+| `CalabHomeLink`    | `CalabHomeLink.tsx`    | Link to the CaLab landing page (`calabHomeUrl`), in every app header  |
 | `CardGrid`         | `CardGrid.tsx`         | Responsive grid for multi-cell trace cards                            |
 | `TutorialPanel`    | `TutorialPanel.tsx`    | Tutorial selection and progress panel                                 |
 | `TutorialLauncher` | `TutorialLauncher.tsx` | Tutorial launch button component                                      |

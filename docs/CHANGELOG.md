@@ -7,6 +7,7 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Added
 
+- All apps: a house icon before the app's name in every header goes to the CaLab landing page (the one beside the app on calab.miniscope.org, its dev site and GitHub Pages; calab.miniscope.org when the app runs on its own, as under `npm run dev`). Cala's start and project pages, CaBaNA and Admin show the CaLab version under the app's name, as CaTune and CaDecon do.
 - Cala: a Joint run of several sessions settles and extracts on the factors Discover wrote, as single recordings do (the GPU route by default; `?factors=file` is the CPU route and `?factors=0` re-reads the files). On a real 4-session recording the whole run took 318 s instead of 597 s, with the same footprints, recall and false cells; the factor files take about 3 GB of browser storage there. The run falls back to the files as a whole, never per session (no storage, no WebGPU, a session of one frame), and each session's export says why. Results note: `tools/cala-eval/results/2026-12-04-joint-factors-verdict.md`.
 - Cala: a recording's factor run first checks that its factors fit in the browser's storage; if not, its Final settle and Extract read the file from the start and the export says why.
 - Cala: exports written by a project run carry the same notes on what the Final settle and Extract read as the Export menu's.

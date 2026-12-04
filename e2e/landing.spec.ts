@@ -95,6 +95,11 @@ for (const app of released) {
     await expect(page).toHaveTitle(new RegExp(app.displayName));
     // The app's bundle loaded and mounted something into #root.
     await expect(page.locator('#root > *').first()).toBeVisible();
+
+    // The header's CaLab home link leads back to the landing page.
+    await page.getByRole('link', { name: 'CaLab home' }).click();
+    await expect(page).toHaveURL(/\/CaLab\/$/);
+    await expect(page.getByRole('heading', { level: 1, name: /^CaLab/ })).toBeVisible();
   });
 }
 

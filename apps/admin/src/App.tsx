@@ -56,6 +56,7 @@ const App: Component = () => {
         header={
           <CompactHeader
             title="CaLab Admin"
+            version={`CaLab ${import.meta.env.VITE_APP_VERSION || 'dev'}`}
             actions={
               <button class="btn-secondary" onClick={cycleTheme} title="Theme: auto, light, dark">
                 Theme: {theme()}

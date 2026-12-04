@@ -183,6 +183,7 @@ export const Shell: Component = () => {
     <div class="cabana-app">
       <CompactHeader
         title="CaBaNA"
+        version={`CaLab ${import.meta.env.VITE_APP_VERSION || 'dev'}`}
         onBrandClick={opened() ? home : undefined}
         info={
           <Show when={opened()}>

@@ -1,8 +1,11 @@
 import type { JSX } from 'solid-js';
 import { Show } from 'solid-js';
+import { CalabHomeLink } from './CalabHomeLink.tsx';
 
+/** Props of {@link CompactHeader}. */
 export interface CompactHeaderProps {
   title: string;
+  /** Shown under the title, as `CaLab <version>` (`import.meta.env.VITE_APP_VERSION || 'dev'`). */
   version?: string;
   info?: JSX.Element;
   actions?: JSX.Element;
@@ -11,9 +14,14 @@ export interface CompactHeaderProps {
   onBrandClick?: () => void;
 }
 
+/**
+ * An app's thin title bar: a link to the CaLab landing page, the title with the version under it,
+ * then the app's facts and actions.
+ */
 export function CompactHeader(props: CompactHeaderProps): JSX.Element {
   return (
     <header class="compact-header" data-tutorial={props['data-tutorial']}>
+      <CalabHomeLink />
       <div class="compact-header__brand">
         <Show
           when={props.onBrandClick}

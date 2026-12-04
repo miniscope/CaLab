@@ -10,6 +10,13 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
+/* AppHeaderBrand: the CaLab home link beside the title and version. */
+.app-header__brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
 .app-header__title {
   font-size: 1.75rem;
   color: var(--text-primary);
