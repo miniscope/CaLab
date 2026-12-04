@@ -27,8 +27,16 @@ export interface CompressInit {
   params: string;
   /** Tile edge, px. */
   tile: number;
-  /** Frames per window. */
+  /** Frames per window (the most; windows end early at the cuts of `windowCuts`). */
   window: number;
+  /**
+   * A recording's frame count (absent: a stream whose end is not known). With it, windows are
+   * cut by `windowCuts` (`lib/window-cuts.ts`): every session start is a window start and no
+   * window holds one frame.
+   */
+  frameCount?: number;
+  /** With `frameCount`: the first stream frame of sessions 1.. (a plan's `boundaries`; absent: one session). */
+  sessionStarts?: number[];
   /** Quantized values are `round(value * quant)`. */
   quant: number;
   /** How the frame is cut into tiles. */
@@ -43,8 +51,9 @@ export interface CompressInit {
   frameExtract?: boolean;
   /**
    * Compress on the GPU (a recording's default): windows of the GPU
-   * compressor's length, cut from the stream frame indices (the chunks'
-   * `window` and `last` are ignored).
+   * compressor's length, cut from the stream frame indices by `windowCuts`
+   * with that length when `frameCount` is given (the chunks' `window` and
+   * `last` are ignored).
    */
   gpu?: boolean;
   /**

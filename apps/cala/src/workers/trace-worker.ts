@@ -65,7 +65,7 @@ async function handle(msg: StageMsg): Promise<void> {
         traceBackend,
         cells?.compress && compressPort
           ? new CompressFeed(
-              compressFeedOptions(cells, msg.fast),
+              compressFeedOptions(cells, msg.fast, msg.setup.plan),
               compressPort as { postMessage(m: FastToCompress, t?: Transferable[]): void },
             )
           : null,
