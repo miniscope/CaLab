@@ -15,6 +15,8 @@ import {
   selectedSubsetIdx,
   setSelectedSubsetIdx,
 } from '../../lib/subset-store.ts';
+import { loadedSessions } from '../../lib/session-store.ts';
+import { SESSION_BOUNDARY_COLOR } from '../../lib/chart/session-boundary-plugin.ts';
 import { VIRIDIS_LUT, niceTicks, AXIS_TEXT, viridisCss, getThemeColors } from '@calab/ui/chart';
 import { overview } from '../../lib/overview-store.ts';
 import {
@@ -261,6 +263,7 @@ export function RasterOverview(): JSX.Element {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     drawAxes(ctx, N, T);
+    drawSessionBoundaries(ctx, T);
     drawAnnotations(ctx, N);
     if (!isSorted()) drawSubsets(ctx, N, T);
   };
@@ -403,6 +406,24 @@ export function RasterOverview(): JSX.Element {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('Cell', 0, 0);
+    ctx.restore();
+  };
+
+  /** A dashed line at each session start after the first (a run over several sessions). */
+  const drawSessionBoundaries = (ctx: CanvasRenderingContext2D, T: number) => {
+    const spans = loadedSessions();
+    if (!spans || spans.length < 2) return;
+    ctx.save();
+    ctx.strokeStyle = SESSION_BOUNDARY_COLOR;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 3]);
+    for (const s of spans.slice(1)) {
+      const x = plotX + (s.start / T) * plotW;
+      ctx.beginPath();
+      ctx.moveTo(x, plotY);
+      ctx.lineTo(x, plotY + plotH);
+      ctx.stroke();
+    }
     ctx.restore();
   };
 

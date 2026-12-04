@@ -1,5 +1,6 @@
 import { createSignal, createMemo } from 'solid-js';
 import { rectifiedCellIndices } from './rectified-input.ts';
+import type { SessionKernelCheck } from './session-check.ts';
 
 // --- Types ---
 
@@ -13,6 +14,8 @@ export type RunPhase = 'idle' | 'inference' | 'kernel-update' | 'merge' | 'final
 export interface SubsetKernelSnapshot {
   /** Index of the subset rectangle this kernel came from. */
   subsetIdx: number;
+  /** The fit resolved a transient (neither Degenerate nor Empty): it votes on the kernel. */
+  trustworthy: boolean;
   tauRise: number;
   tauDecay: number;
   beta: number;
@@ -70,6 +73,15 @@ export interface KernelSnapshot {
   subsets: SubsetKernelSnapshot[];
 }
 
+/** A cell's own fit in one session of its final solve (`alpha` in trace units per event). */
+export interface SessionFit {
+  alpha: number;
+  baseline: number;
+  threshold: number;
+  pve: number;
+  pveCeiling: number | null;
+}
+
 export interface TraceResultEntry {
   cellIndex: number;
   subsetIdx: number; // -1 during finalization (no subset)
@@ -93,6 +105,14 @@ export interface TraceResultEntry {
   droppedSpikes?: number;
   /** Input trace looks rectified at zero (unsupported input; warning only). */
   rectifiedInput?: boolean;
+  /** Final pass only: per session, the cell's own fit there, or null where it was not solved. */
+  sessions?: (SessionFit | null)[];
+  /** Final pass only: the cell's one spike size over its sessions, trace units (0: no event). */
+  spikeSize?: number;
+  /** Final pass only: the size the busiest session alone would pick, trace units (a readout). */
+  spikeSizeBusiestAlone?: number;
+  /** Final pass only: the session holding the cell's busiest frame (it sets the size floor). */
+  sizeSession?: number | null;
 }
 
 function cellSubsetKey(cellIndex: number, subsetIdx: number): string {
@@ -103,12 +123,20 @@ function cellSubsetKey(cellIndex: number, subsetIdx: number): string {
 
 export interface IterationHistoryEntry {
   iteration: number;
+  /** The per-subset results of the iteration (subset windows; no full-length rows). */
   results: Record<string, TraceResultEntry>;
   tauRise: number;
   tauDecay: number;
+  /** Bytes of the arrays this entry was first to hold. */
+  bytes: number;
 }
 
 const MAX_HISTORY_ITERATIONS = 50;
+/**
+ * The history keeps its newest iterations within about this many bytes of result arrays (and at
+ * least the newest one), so a run over several long sessions keeps flat memory.
+ */
+export const HISTORY_BYTE_BUDGET = 256 * 1024 * 1024;
 
 // --- Signals ---
 
@@ -127,6 +155,8 @@ const [convergedAtIteration, setConvergedAtIteration] = createSignal<number | nu
 const [runError, setRunError] = createSignal<string | null>(null);
 /** Solver jobs that failed in the current run (below the abort threshold the run continues without them). */
 const [failedJobs, setFailedJobs] = createSignal(0);
+/** The run's per-session kernel check, set when its loop ends; null before. */
+const [sessionCheck, setSessionCheck] = createSignal<SessionKernelCheck | null>(null);
 /**
  * Max firing rate (spikes/s) the displayed run was solved with, snapshotted when
  * the run starts. Null before any run. The Trace Inspector reads this so its
@@ -185,17 +215,65 @@ function resetIterationState(): void {
   setRunError(null);
   setFailedJobs(0);
   setRunMaxFiringRate(null);
+  setSessionCheck(null);
 }
 
-/** Snapshot current perTraceResults into the iteration history.
- *  Safe as a shallow copy: TraceResultEntry objects are replaced wholesale (never mutated),
- *  so historical snapshots remain stable. Consumers are read-only. */
+/**
+ * Snapshot the per-subset entries of perTraceResults into the iteration history (the stitched
+ * full-length rows are left out; `stitchCellResult` rebuilds one on demand). Safe as a shallow
+ * copy: entries are replaced wholesale, never mutated. The oldest iterations are dropped beyond
+ * `MAX_HISTORY_ITERATIONS` or `HISTORY_BYTE_BUDGET`.
+ */
 function snapshotIteration(iteration: number, tauRise: number, tauDecay: number): void {
-  const results = perTraceResults();
+  const all = perTraceResults();
   setIterationHistory((prev) => {
-    const next = [...prev, { iteration, results: { ...results }, tauRise, tauDecay }];
-    return next.slice(-MAX_HISTORY_ITERATIONS);
+    const last = prev.length > 0 ? prev[prev.length - 1].results : {};
+    const results: Record<string, TraceResultEntry> = {};
+    let bytes = 0;
+    for (const [key, e] of Object.entries(all)) {
+      if (e.subsetIdx === -1) continue;
+      results[key] = e;
+      const before = last[key];
+      if (before?.sCounts !== e.sCounts) bytes += e.sCounts.byteLength;
+      if (e.filteredTrace && before?.filteredTrace !== e.filteredTrace)
+        bytes += e.filteredTrace.byteLength;
+    }
+    const next = [...prev, { iteration, results, tauRise, tauDecay, bytes }].slice(
+      -MAX_HISTORY_ITERATIONS,
+    );
+    let total = next.reduce((a, h) => a + h.bytes, 0);
+    while (next.length > 1 && total > HISTORY_BYTE_BUDGET) total -= next.shift()!.bytes;
+    return next;
   });
+}
+
+/**
+ * Cell `cell`'s result over all `frames` stitched from its per-subset entries in `results`,
+ * as the run loop stitches the live row: windows written in subset order (a later subset wins
+ * where two overlap), zeros elsewhere, scalars from the last subset. null when the cell has no
+ * subset entry.
+ */
+export function stitchCellResult(
+  results: Record<string, TraceResultEntry>,
+  cell: number,
+  windows: readonly { tStart: number }[],
+  frames: number,
+): TraceResultEntry | null {
+  const mine = Object.values(results)
+    .filter((e) => e.cellIndex === cell && e.subsetIdx >= 0 && windows[e.subsetIdx])
+    .sort((a, b) => a.subsetIdx - b.subsetIdx);
+  if (mine.length === 0) return null;
+  const sCounts = new Float32Array(frames);
+  const hasFiltered = mine.some((e) => e.filteredTrace);
+  const filteredTrace = hasFiltered ? new Float32Array(frames) : undefined;
+  for (const e of mine) {
+    const t0 = windows[e.subsetIdx].tStart;
+    sCounts.set(e.sCounts.subarray(0, Math.max(0, frames - t0)), t0);
+    if (filteredTrace && e.filteredTrace)
+      filteredTrace.set(e.filteredTrace.subarray(0, Math.max(0, frames - t0)), t0);
+  }
+  const lastEntry = mine[mine.length - 1];
+  return { ...lastEntry, subsetIdx: -1, sCounts, filteredTrace };
 }
 
 function addConvergenceSnapshot(snapshot: KernelSnapshot): void {
@@ -267,6 +345,8 @@ export {
   setRunError,
   failedJobs,
   setFailedJobs,
+  sessionCheck,
+  setSessionCheck,
   runMaxFiringRate,
   setRunMaxFiringRate,
   alphaValues,
@@ -281,5 +361,6 @@ export {
   updateTraceResult,
   bulkUpdateTraceResults,
   snapshotIteration,
+  perTraceResults,
   cellSubsetKey,
 };

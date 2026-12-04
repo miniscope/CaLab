@@ -17,7 +17,7 @@ vi.mock('../cadecon-pool.ts', () => {
 });
 
 import type { CaDeconPoolJob } from '../cadecon-pool.ts';
-import type { KernelResult } from '../../workers/cadecon-types.ts';
+import type { KernelResult, SegmentsResult, TraceResult } from '../../workers/cadecon-types.ts';
 import {
   pauseRun,
   resumeRun,
@@ -26,7 +26,10 @@ import {
   startRun,
   subsetCellJobs,
   finalizationCells,
+  finalEntry,
+  capMismatch,
 } from '../iteration-manager.ts';
+import type { SessionSpan } from '../session-store.ts';
 import {
   runState,
   setRunState,
@@ -132,8 +135,43 @@ function createFakePool(): FakePool {
   return pool;
 }
 
+/** The fake pool's trace result: one spike mid-trace, alpha 1. */
+function fakeTrace(trace: Float32Array): TraceResult {
+  const n = trace.length;
+  const sCounts = new Float32Array(n);
+  sCounts[Math.floor(n / 2)] = 1;
+  return {
+    sCounts,
+    filteredTrace: new Float32Array(trace),
+    alpha: 1,
+    baseline: 0,
+    threshold: 0.1,
+    pve: 0.9,
+    iterations: 10,
+    converged: true,
+  };
+}
+
 function completeJob(job: DispatchedJob): void {
-  if (job.kind === 'trace') {
+  if (job.kind === 'segments') {
+    // Like the Rust solver: a segment with a non-finite sample is skipped (null).
+    let at = 0;
+    const segments = Array.from(job.lengths, (len) => {
+      const seg = job.trace.subarray(at, at + len);
+      at += len;
+      return seg.every((v) => Number.isFinite(v)) ? fakeTrace(new Float32Array(seg)) : null;
+    });
+    const result: SegmentsResult = {
+      segments,
+      prescales: segments.map((x) => (x ? 1 : null)),
+      spikeSize: 1,
+      sizeSegment: segments.findIndex((x) => x !== null),
+      capLimited: false,
+      noSizeFit: false,
+      spikeSizeBusiestAlone: 1,
+    };
+    job.onComplete(result);
+  } else if (job.kind === 'trace') {
     const n = job.trace.length;
     // Emit a plausible but simple result: small sparse spike, alpha=1
     const sCounts = new Float32Array(n);
@@ -309,6 +347,7 @@ describe('iteration-manager: startRun dispatch sequence', () => {
     expect(kinds).toContain('seed-trace');
     expect(kinds).toContain('kernel');
     expect(kinds).toContain('trace');
+    expect(kinds).toContain('segments');
     // Convergence history records iteration 0 + at least one iteration
     expect(convergenceHistory().length).toBeGreaterThanOrEqual(2);
 
@@ -642,22 +681,97 @@ describe('iteration-manager: startRun is failure-safe', () => {
 // ── Cells with non-finite samples are skipped, not failed ──────────────────
 
 describe('iteration-manager: cells with NaN/Inf samples', () => {
-  const rect = { tStart: 0, tEnd: 10, cellStart: 0, cellEnd: 4, idx: 0 };
+  const rect = { tStart: 0, tEnd: 10, cellStart: 0, cellEnd: 4, idx: 0, session: 0 };
+  const span = (o: Partial<SessionSpan> = {}): SessionSpan => ({
+    ref: '',
+    start: 0,
+    frames: 10,
+    fs: 30,
+    kernelRows: null,
+    nonFinite: null,
+    ...o,
+  });
 
   it('subsetCellJobs drops the rows of skipped cells from a rectangle', () => {
-    const counts = new Uint32Array([0, 5, 0, 1]);
-    const jobs = subsetCellJobs([rect, { ...rect, cellStart: 2, cellEnd: 4, idx: 1 }], counts);
+    const one = [span({ nonFinite: new Uint32Array([0, 5, 0, 1]) })];
+    const jobs = subsetCellJobs([rect, { ...rect, cellStart: 2, cellEnd: 4, idx: 1 }], one);
     expect(jobs.map((j) => [j.cell, j.subsetIdx])).toEqual([
       [0, 0],
       [2, 0],
       [2, 1],
     ]);
-    expect(subsetCellJobs([rect], null).map((j) => j.cell)).toEqual([0, 1, 2, 3]);
+    expect(subsetCellJobs([rect], [span()]).map((j) => j.cell)).toEqual([0, 1, 2, 3]);
   });
 
-  it('finalizationCells keeps every cell without non-finite samples', () => {
-    expect(finalizationCells(4, new Uint32Array([1, 0, 0, 2]))).toEqual([1, 2]);
-    expect(finalizationCells(3, null)).toEqual([0, 1, 2]);
+  it("subsetCellJobs keeps only the pairs that pass QC and are finite in the subset's session", () => {
+    const two = [
+      span({ kernelRows: Uint8Array.of(1, 0, 1, 1) }),
+      span({ start: 10, nonFinite: Uint32Array.of(0, 0, 3, 0) }),
+    ];
+    const rects = [rect, { ...rect, tStart: 10, tEnd: 20, idx: 1, session: 1 }];
+    expect(subsetCellJobs(rects, two).map((j) => [j.cell, j.subsetIdx])).toEqual([
+      [0, 0],
+      [2, 0],
+      [3, 0],
+      [0, 1],
+      [1, 1],
+      [3, 1],
+    ]);
+  });
+
+  it('finalizationCells keeps every cell finite in at least one session', () => {
+    expect(finalizationCells(4, [span({ nonFinite: new Uint32Array([1, 0, 0, 2]) })])).toEqual([
+      1, 2,
+    ]);
+    expect(finalizationCells(3, [span()])).toEqual([0, 1, 2]);
+    const two = [
+      span({ nonFinite: Uint32Array.of(1, 1, 0) }),
+      span({ start: 10, nonFinite: Uint32Array.of(1, 0, 0) }),
+    ];
+    expect(finalizationCells(3, two)).toEqual([1, 2]);
+  });
+
+  it('capMismatch refuses sessions whose per-frame caps differ', () => {
+    expect(capMismatch([span({ fs: 30 })], 300)).toBeNull();
+    expect(capMismatch([span({ fs: 30 }), span({ fs: 30.2 })], 300)).toBeNull();
+    expect(capMismatch([span({ fs: 30 }), span({ fs: 20 })], 300)).toMatch(/\(10, 15\)/);
+  });
+
+  it('finalEntry passes one session through and stitches several, with each fit kept', () => {
+    const seg = (n: number, alpha: number): TraceResult => ({
+      ...fakeTrace(new Float32Array(n).fill(alpha)),
+      alpha,
+    });
+    const base = {
+      prescales: [],
+      spikeSize: 2,
+      capLimited: true,
+      noSizeFit: false,
+      spikeSizeBusiestAlone: 2.5,
+    };
+    const single = seg(6, 3);
+    const one = finalEntry(4, { ...base, segments: [single], sizeSegment: 0 }, [
+      span({ frames: 6 }),
+    ]);
+    expect(one.sCounts).toBe(single.sCounts);
+    expect(one.filteredTrace).toBe(single.filteredTrace);
+    expect([one.alpha, one.spikeSize, one.sizeSession]).toEqual([3, 2, 0]);
+
+    const spans = [
+      span({ frames: 4 }),
+      span({ start: 4, frames: 6 }),
+      span({ start: 10, frames: 2 }),
+    ];
+    const two = finalEntry(
+      1,
+      { ...base, segments: [seg(4, 1), null, seg(2, 5)], sizeSegment: 2 },
+      spans,
+    );
+    expect(two.sCounts.length).toBe(12);
+    expect(Array.from(two.sCounts)).toEqual([0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    expect(two.sessions!.map((f) => f?.alpha ?? null)).toEqual([1, null, 5]);
+    expect(two.alpha).toBe(5);
+    expect(two.spikeSizeBusiestAlone).toBe(2.5);
   });
 
   describe('a full run', () => {

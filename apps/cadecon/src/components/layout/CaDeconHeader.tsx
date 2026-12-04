@@ -13,12 +13,21 @@ import { TutorialLauncher } from './TutorialLauncher.tsx';
 import { formatDuration } from '@calab/core';
 import { opened, projectSource } from '../../lib/project-store.ts';
 import type { CellSelection } from '../../lib/project-source.ts';
+import type { ProjectSource } from '../../lib/project-run.ts';
 
 export interface CaDeconHeaderProps {
   sidebarOpen?: boolean;
   onToggleSidebar?: () => void;
   tutorialOpen?: boolean;
   onTutorialToggle?: () => void;
+}
+
+/** What a project load holds, in words: its stream, or "N sessions together (first to last)". */
+function sourceLabel(s: ProjectSource): string {
+  if (s.sessions.length === 1) return s.sessions[0].ref;
+  const first = s.sessions[0].ref;
+  const last = s.sessions[s.sessions.length - 1].ref;
+  return `${s.sessions.length} sessions together (${first} to ${last})`;
 }
 
 /** The cells a project load took, in words: "QC-passing cells (2 of 4)", "all 4 cells". */
@@ -52,7 +61,7 @@ export function CaDeconHeader(props: CaDeconHeaderProps): JSX.Element {
                     data-testid="project-source"
                     title={`cala run ${src().source.calaRun}, ${src().source.array}; cell ids from ${src().source.idSpace}`}
                   >
-                    {opened()?.project.project.name} &middot; {src().source.ref}
+                    {opened()?.project.project.name} &middot; {sourceLabel(src().source)}
                   </span>
                   <span class="compact-header__sep">&middot;</span>
                   <span
@@ -77,7 +86,7 @@ export function CaDeconHeader(props: CaDeconHeaderProps): JSX.Element {
             </Show>
             <Show when={samplingRate()}>
               <span class="compact-header__sep">&middot;</span>
-              <span>{samplingRate()} Hz</span>
+              <span>{Number(samplingRate()!.toFixed(2))} Hz</span>
             </Show>
             <Show when={durationDisplay()}>
               <span class="compact-header__sep">&middot;</span>

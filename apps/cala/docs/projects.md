@@ -250,6 +250,33 @@ memory only. A CaDecon run loads only the cells that pass cala's QC by default
 panel's toggle loads all cells. The choice is the run file's
 `record.cells` (`pass_qc_only`, `qc_judged`, `in_export`, `loaded`).
 
+The streams of one cala Joint run (results of one run that share one id space)
+show as one card with a tick box per session; **Load N sessions together**
+loads the ticked sessions as one CaDecon run. The loaded cells are those that
+pass QC in any ticked session (all cells with the QC toggle off); a cell's
+sessions where it fails QC stay out of the kernel fit and are still solved,
+and only a session where its trace is not finite is skipped. Time is the
+sessions one after another. The load is refused when the
+sessions' cell id lists differ, when their frame rates differ by more than 1 %
+or give a different maximum spikes per frame, or when the traces would take
+more than 1 GiB. Subsets never cross a session: each session gets
+`round(K × its length / mean length)` of them (at least 3), all of one size.
+One kernel is fitted from all sessions; each cell gets one spike size,
+searched over all its sessions together, and a per-session baseline and
+alpha. Save writes one `cadecon-activity.npz` per stream under the one run
+folder, each with the stream's own frame rate and frame times, and the run
+file has one result per stream. Its `record.mode` is `joint`;
+`record.sessions` lists each session's `stream`, `start`, `start_frame`,
+`frames`, `fs`, cells, skipped cells, subsets, the session's kernel read from
+its own subsets beside the others' (`kernel_check`, with `z_tau_decay` and
+`flagged` beyond 3 standard errors) and the median alpha ratio;
+`record.kernel_spread` gives the subsets' kernel spread and
+`record.subset_size` the subset size. The activity file adds `spike_size`
+(one per cell); its metadata adds `size_session` (the session whose size the
+search kept) and `spike_size_busiest_alone` (the size the cell's busiest
+session would give alone), for comparison. A single stream loads and runs as
+before.
+
 | Key       | What                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `run`     | `id` (`<local time>_cala`, its folder name), `app`, `app_version`, `engine_version`, `git_commit`, `project`, `plan` (`{id, step, kind}`), `status`, `stopped`, `created`, `updated`                                                                                                                                                                                                                                          |

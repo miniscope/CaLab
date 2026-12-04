@@ -1,10 +1,11 @@
 /**
- * CaDecon's open animal project: the folder, its streams, the stream whose cala traces are loaded,
- * and saving a finished run into the project (`project-run.ts`).
+ * CaDecon's open animal project: the folder, its streams, the stream (or the sessions of a cala
+ * Joint run) whose cala traces are loaded, and saving a finished run into the project
+ * (`project-run.ts`).
  *
- * The loaded stream is tied to the trace matrix it put into the import store: once other data is
- * loaded (a file, a demo, Change Data), `projectSource()` is null and a save is refused, so a
- * result is never written under another stream's cell ids.
+ * The load is tied to the trace matrix it put into the import store: once other data is loaded
+ * (a file, a demo, Change Data), `projectSource()` is null and a save is refused, so a result is
+ * never written under another stream's cell ids.
  */
 import { createMemo, createSignal, untrack } from 'solid-js';
 import type { NpyResult } from '@calab/core';
@@ -16,7 +17,7 @@ import {
   type ReadDirLike,
   type WritableDirLike,
 } from '@calab/project';
-import { importStore, nonFiniteCounts, samplingRate } from './data-store.ts';
+import { importStore, samplingRate } from './data-store.ts';
 import {
   cellResultLookup,
   convergenceHistory,
@@ -24,8 +25,11 @@ import {
   convergedAtIteration,
   runError,
   runState,
+  sessionCheck,
   type TraceResultEntry,
 } from './iteration-store.ts';
+import { maxFiringRate } from './algorithm-store.ts';
+import { nonFiniteBySession, runSessions, setSessionTable } from './session-store.ts';
 import {
   currentParams,
   paramSources,
@@ -34,12 +38,16 @@ import {
   type RunEnd,
 } from './cadecon-app.ts';
 import {
+  jointGroups,
   openProject,
+  readJointTraces,
   readStreamTraces,
+  sessionStart,
   streamRows,
+  streamSource,
   type OpenedProject,
   type ProjectFolder,
-  type StreamTraces,
+  type ProjectTraces,
 } from './project-source.ts';
 import {
   RESET_REASON,
@@ -47,16 +55,18 @@ import {
   activityRows,
   openProjectRun,
   recordProjectRun,
+  type ActivityRows,
   type KernelSummary,
   type OpenedProjectRun,
   type ProjectRunInput,
   type ProjectRunTarget,
+  type ProjectSource,
 } from './project-run.ts';
 import { downloadBlob } from './results-export.ts';
 
-/** A stream's cala traces as loaded into the import store. */
+/** A project load (one stream, or the sessions of a cala Joint run) in the import store. */
 export interface LoadedStream {
-  source: Omit<StreamTraces, 'traces'>;
+  source: ProjectSource;
   /** The matrix put into the import store (identity marks it as still loaded). */
   data: NpyResult;
 }
@@ -79,6 +89,12 @@ const rows = createMemo(() => {
   return p ? streamRows(p) : [];
 });
 
+/** The open project's cala Joint runs (sessions that can be loaded together). */
+const joints = createMemo(() => {
+  const p = opened();
+  return p ? jointGroups(p) : [];
+});
+
 /** The project stream whose traces the import store holds; null for any other data. */
 const projectSource = createMemo<LoadedStream | null>(() => {
   const l = loaded();
@@ -98,6 +114,7 @@ export {
   openError,
   busy,
   rows,
+  joints,
   projectSource,
   lastSave,
   passQcOnly,
@@ -159,27 +176,65 @@ export function closeProject(): void {
 }
 
 /**
- * Load stream `ref`'s cala traces into the import store, with the export's frame rate. A rate
- * the export does not know (0) is left unset, so the import asks for it.
+ * Put project traces into the import store with their session table. One stream keeps the
+ * export's frame rate (a rate the export does not know, 0, is left unset, so the import asks for
+ * it); several sessions take their frame-weighted mean rate.
  */
+function putTraces({ traces, ...source }: ProjectTraces): void {
+  const shape = [source.ids.length, source.frames];
+  const data: NpyResult = { data: traces, shape, dtype: '<f4', fortranOrder: false };
+  const fps =
+    source.sessions.reduce((a, x) => a + x.fps * x.frames, 0) / Math.max(1, source.frames);
+  importStore.resetImport();
+  importStore.setDataSource('file');
+  importStore.setParsedData(data);
+  importStore.setDimensionsConfirmed(true);
+  importStore.setSwapped(false);
+  importStore.setSamplingRate(fps > 0 ? fps : null);
+  importStore.setValidationResult(validateTraceData(traces, shape));
+  let start = 0;
+  const spans = source.sessions.map((x) => {
+    const span = { ref: x.ref, start, frames: x.frames, fs: x.fps, kernelRows: x.qcPass };
+    start += x.frames;
+    return span;
+  });
+  const nonFinite =
+    spans.length > 1 ? nonFiniteBySession(traces, source.ids.length, source.frames, spans) : [null];
+  setSessionTable(
+    data,
+    spans.map((x, k) => ({ ...x, nonFinite: nonFinite[k] })),
+  );
+  setLoaded({ source, data });
+  setLastSave(null);
+}
+
+/** Load stream `ref`'s cala traces into the import store. */
 export async function loadStream(ref: string): Promise<void> {
   const p = opened();
   if (!p) return;
   setOpenError(null);
   setBusy(`Reading the cala traces of ${ref}...`);
   try {
-    const { traces, ...source } = await readStreamTraces(p, ref, passQcOnly());
-    const shape = [source.ids.length, source.frames];
-    const data: NpyResult = { data: traces, shape, dtype: '<f4', fortranOrder: false };
-    importStore.resetImport();
-    importStore.setDataSource('file');
-    importStore.setParsedData(data);
-    importStore.setDimensionsConfirmed(true);
-    importStore.setSwapped(false);
-    importStore.setSamplingRate(source.fps > 0 ? source.fps : null);
-    importStore.setValidationResult(validateTraceData(traces, shape));
-    setLoaded({ source, data });
-    setLastSave(null);
+    putTraces(streamSource(await readStreamTraces(p, ref, passQcOnly()), sessionStart(p, ref)));
+  } catch (e) {
+    setOpenError(errMsg(e));
+  } finally {
+    setBusy(null);
+  }
+}
+
+/**
+ * Load several sessions of one cala Joint run together (`refs` in recording order): the union of
+ * their QC-passing cells by all their frames, one run over every session. Refused with the reason
+ * in `openError` as `readJointTraces` says.
+ */
+export async function loadJoint(refs: readonly string[]): Promise<void> {
+  const p = opened();
+  if (!p) return;
+  setOpenError(null);
+  setBusy(`Reading the cala traces of ${refs.length} sessions...`);
+  try {
+    putTraces(await readJointTraces(p, refs, passQcOnly(), maxFiringRate()));
   } catch (e) {
     setOpenError(errMsg(e));
   } finally {
@@ -207,6 +262,24 @@ const finalCells = createMemo(() => {
   for (const [c, r] of cellResultLookup()) if (r.subsetIdx === -1) out.set(c, r);
   return out;
 });
+
+/** Where the run's frame rate came from: the exports, or the user when the export did not know it. */
+function fsSource(src: LoadedStream): 'export' | 'user' {
+  return src.source.sessions.every((x) => x.fps > 0) ? 'export' : 'user';
+}
+
+/** Each session's artifact rows of the run on screen, in session order. */
+function sessionRows(src: LoadedStream): ActivityRows[] {
+  const spans = runSessions();
+  const total = src.source.frames;
+  return src.source.sessions.map((x, k) =>
+    activityRows(src.source.ids.length, x.frames, finalCells(), spans[k]?.nonFinite ?? null, {
+      index: k,
+      start: spans[k]?.start ?? 0,
+      total,
+    }),
+  );
+}
 
 /** Why the run on screen cannot be saved into the project, or null when it can. */
 export function saveBlocker(): string | null {
@@ -249,11 +322,13 @@ function runInput(
     source: src.source,
     rows: null,
     fs,
-    fsSource: src.source.fps > 0 ? 'export' : 'user',
+    fsSource: fsSource(src),
     params,
-    sources: paramSources(params),
+    sources: paramSources(params, src.source.mode === 'joint'),
     kernel: null,
     convergence: null,
+    check: null,
+    subsets: snap.subsets,
     started: snap.started,
     status: 'running',
     stopped: null,
@@ -288,7 +363,7 @@ function enqueue(job: () => Promise<void>): Promise<void> {
 /** Update the run file of `a` with `patch` (its status, end and kernel), index included. */
 async function updateActive(
   a: ActiveRun,
-  patch: Partial<Pick<ProjectRunInput, 'status' | 'stopped' | 'kernel' | 'convergence'>>,
+  patch: Partial<Pick<ProjectRunInput, 'status' | 'stopped' | 'kernel' | 'convergence' | 'check'>>,
 ): Promise<void> {
   const p = opened();
   const src = projectSource();
@@ -319,6 +394,7 @@ function endRun(a: ActiveRun, how: RunEnd): Promise<void> {
         converged: convergedAt !== null,
         converged_at_iteration: convergedAt,
       },
+      check: sessionCheck(),
     });
   }
   return updateActive(a, {
@@ -410,22 +486,19 @@ export async function saveToProject(): Promise<void> {
         project: p.project,
         index: p.index,
         source: src.source,
-        rows: activityRows(
-          src.source.ids.length,
-          src.source.frames,
-          finalCells(),
-          nonFiniteCounts(),
-        ),
+        rows: sessionRows(src),
         fs,
-        fsSource: src.source.fps > 0 ? 'export' : 'user',
+        fsSource: fsSource(src),
         params,
-        sources: paramSources(params),
+        sources: paramSources(params, src.source.mode === 'joint'),
         kernel: kernelSummary(),
         convergence: {
           num_iterations: history.length,
           converged: convergedAt !== null,
           converged_at_iteration: convergedAt,
         },
+        check: sessionCheck(),
+        subsets: snap?.subsets ?? null,
         started: snap?.started ?? started.toISOString(),
         status: stoppedByUser ? 'stopped' : 'finished',
         stopped: stoppedByUser ? STOPPED_BY_USER : null,
