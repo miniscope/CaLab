@@ -792,6 +792,100 @@
   font-size: 0.9rem;
 }
 
+/* ---- Factors inspector (ResultView, "Show factors") ---- */
+
+.cala-factors {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+  overflow: auto;
+  height: 100%;
+}
+
+.cala-factors__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  font-size: 0.9rem;
+}
+
+.cala-factors__image {
+  position: relative;
+  width: 100%;
+  flex: none;
+}
+
+.cala-factors__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.cala-factors__overlay {
+  cursor: crosshair;
+}
+
+.cala-factors__empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: var(--space-4);
+}
+
+.cala-factors__legend {
+  margin: 0;
+}
+
+.cala-factors__time {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.cala-factors__time input[type='range'] {
+  flex: 1;
+}
+
+.cala-factors__timeline {
+  width: 100%;
+  height: 28px;
+  cursor: pointer;
+}
+
+.cala-factors__tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.cala-factors__tile > canvas {
+  width: 280px;
+  max-width: 100%;
+}
+
+.cala-factors__comps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.cala-factors__comp {
+  width: 64px;
+  height: 64px;
+  image-rendering: pixelated;
+}
+
+.cala-result__advanced summary {
+  cursor: pointer;
+}
+
 /* ---- Session lists (ProjectView) ---- */
 .cala-sessions__card {
   max-width: 46rem;

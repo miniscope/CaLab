@@ -758,6 +758,16 @@ The project's table:
   saved; the strip shows the traces being read). It is read-only: to Discover or Extract again, start a new run
   from the table. **Back to setup** returns to the table. Exports written before
   format 10 (v2.24.0 and older) are refused with the reason: run those sessions again.
+- **Show factors** (Result tab, **Advanced**): for the curious and for debugging the
+  factor route. The field of view shows the run's factors instead of the cells: **Raw**
+  (the compress input, kept for one frame in 300), **Rebuilt** (the frame rebuilt from
+  the factors), **Difference** ((raw − rebuilt) / σ with Discover's noise map, fixed
+  ±3σ) and **Leftover** (where the rank cut dropped signal rather than noise, per window
+  or, after **Scan**, over the session). The two offset 64 px tile grids can be drawn and
+  shaded by rank or explained variance; a clicked tile shows its spectrum with the rank
+  cut and its components. A timeline under the frame slider shows the windows and the
+  kept frames. The factors live in the browser only until the next run starts, in the
+  page that ran them: for any other result the toggle is off and says why.
 - **Where results go.** Each run gets its own folder below `calab-project/runs/`, with
   each session's export at the session's path (a single recording's at the run folder's
   root):

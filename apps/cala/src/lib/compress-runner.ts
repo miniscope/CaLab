@@ -62,7 +62,9 @@
  *
  * Window file `w<index>.i16`: the chunks as they arrived, each in tile order.
  * Factor file `f<index>.bin`: the header of `factorHeader` (`CALAFAC2`, with the
- * tiling), then per tile u32 byte length and `TileFactors.toBytes()`.
+ * tiling), then per tile u32 byte length and `TileFactors.toBytes()`. For the factors inspector
+ * the run folder also holds input samples `s<k>.f32` (one incoming frame in `SAMPLE_EVERY`) and
+ * each session's newest noise map `n<s>.f32` (`factor-inspect.ts`); nothing in the run reads them.
  */
 import type {
   CompressedWindow,
@@ -93,6 +95,7 @@ import type { BusySnapshot } from './side-busy.ts';
 import { historyFrames, recentWindows, reviewOn } from './review-history.ts';
 import { errMsg } from './errors.ts';
 import { cutEnd, windowCuts, type WindowCut } from './window-cuts.ts';
+import { noiseName, sampleFramesIn, sampleIndex, sampleName, sessionOf } from './factor-inspect.ts';
 
 /** `quantizeTiles` of the WASM module: `count` frames into `out`, in tile order. */
 export type QuantizeTiles = (
@@ -469,6 +472,12 @@ export class CompressRunner {
       this.waits++;
       if (msg.stalled) await this.gpuFail(GPU_TEXT.stalled);
       this.post();
+    } else if (msg.type === 'noise') {
+      if (!this.gaveUp)
+        await this.keepFile(
+          noiseName(sessionOf(msg.start, this.init.sessionStarts ?? [])),
+          msg.data,
+        );
     } else if (msg.type === 'library') {
       if (msg.version >= (this.library?.version ?? 0)) {
         this.library = { version: msg.version, bytes: msg.bytes };
@@ -1071,11 +1080,44 @@ export class CompressRunner {
   }
 
   /** Quantize a chunk into the open window (the GPU's ring on a GPU run). */
+  /**
+   * The chunk's kept input samples (`factor-inspect.ts`: one frame in `SAMPLE_EVERY`), each as a
+   * file of its own beside the factors, for the factors inspector.
+   */
+  private async keepSamples(
+    msg: Extract<FastToCompress, { type: 'chunk' }>,
+    init: CompressInit,
+  ): Promise<void> {
+    const px = init.width * init.height;
+    for (const f of sampleFramesIn(msg.start, msg.start + msg.count)) {
+      const i = f - msg.start;
+      await this.keepFile(sampleName(sampleIndex(f)!), msg.data.subarray(i * px, (i + 1) * px));
+    }
+  }
+
+  /**
+   * `data` as the whole file `name` of the run folder, closed at once so another context can read
+   * it (`factorFiles`). A failed write is dropped: these files serve the factors inspector only,
+   * which says when one is missing, and never the run.
+   */
+  private async keepFile(name: string, data: Float32Array): Promise<void> {
+    let file: StoreFile | null = null;
+    try {
+      file = await this.deps.store.open(name);
+      file.write(data, 0);
+    } catch {
+      // The inspector reports the file as missing.
+    } finally {
+      file?.close();
+    }
+  }
+
   private async chunk(
     msg: Extract<FastToCompress, { type: 'chunk' }>,
     init: CompressInit,
   ): Promise<void> {
     if (this.gaveUp) return;
+    await this.keepSamples(msg, init);
     if (init.gpu) {
       this.firstChunkAt ??= this.now();
       if (this.gpu) await this.gpuChunk(msg, this.gpu);

@@ -133,7 +133,11 @@ import { plannedSeedLink, prepareSeed, seedLink, type SeedRequest } from './lib/
 import type { SeedPickerSource } from './components/SeedPicker.tsx';
 import { CALA_APP, CALA_EXPORT_FILE } from './lib/cala-app.ts';
 import { isRefusal, readConfigFile } from './lib/config-file.ts';
-import { ResultView, type ResultOrigin } from './components/ResultView.tsx';
+import { ResultView, type ResultFactors, type ResultOrigin } from './components/ResultView.tsx';
+import { factorsUnavailable } from './lib/factor-inspect.ts';
+import { FactorSource } from './lib/factor-source.ts';
+import { factorFiles } from './lib/window-store.ts';
+import { FactorWindow, initCalaWasm } from './lib/cala-wasm.ts';
 import { DonatePanel, MyDonationsEntry } from './components/DonatePanel.tsx';
 import { BrowseDonationsEntry } from './components/BrowseDonations.tsx';
 import { createDonationStore } from './lib/donation-store.ts';
@@ -1235,6 +1239,42 @@ const App: Component = () => {
     fpsOverride: () => pipeline.runParams()?.params.time.fps_override ?? null,
     version,
   });
+  // The run whose factors the compress worker holds (until the next run's start), for the
+  // factors inspector of a saved result: noted at each compress status.
+  let heldFactors: { run: string; streams: string[] } | null = null;
+  if (compress)
+    createEffect(() => {
+      const s = compress.status();
+      untrack(() => {
+        const plan = multiRun.plan();
+        const id = multiRun.runFile()?.run.id;
+        if (!s || !plan || !id) {
+          if (!s) heldFactors = null;
+          return;
+        }
+        const streams =
+          plan.kind === 'joint'
+            ? plan.sessions.map((x) => x.stream)
+            : [plan.sessions[multiRun.current()]?.stream ?? ''];
+        heldFactors = { run: id, streams };
+      });
+    });
+  /** The factors of `r`'s run when this page still holds them, else why not. */
+  async function resultFactors(r: ProjectResult): Promise<ResultFactors> {
+    const info = compress?.factorInfo() ?? null;
+    const why =
+      factorsUnavailable({
+        compressing: !!compress,
+        held: heldFactors,
+        result: { run: r.run, session: r.session },
+        windows: info?.windows.length ?? 0,
+      }) ?? (compress?.status()?.final ? null : 'The factors are still being written.');
+    if (why || !info) return { unavailable: why ?? 'This run kept no factors.' };
+    await initCalaWasm();
+    return {
+      source: new FactorSource(info, factorFiles(info.folder), (b) => FactorWindow.fromBytes(b)),
+    };
+  }
   // Anonymous usage analytics (docs/analytics.md): aggregate events only.
   setupAnalyticsEffects({
     stageRuns: () => stageLog.runs(),
@@ -1270,6 +1310,8 @@ const App: Component = () => {
     origin: ResultOrigin;
     /** The export file, to load its settings back for another run. */
     file: File;
+    /** Its run's factors, for "Show factors". */
+    factors: ResultFactors;
   } | null>(null);
   const [viewState, setViewState] = createSignal<{ busy: boolean; error: string | null }>({
     busy: false,
@@ -1280,9 +1322,11 @@ const App: Component = () => {
     try {
       const file = await project.resultFile(r);
       const result = await openResult(file, r.session);
+      const factors = await resultFactors(r);
       setViewing({
         result,
         file,
+        factors,
         origin: {
           session: r.session,
           run: r.run,
@@ -1932,7 +1976,12 @@ const App: Component = () => {
   if (liveParam) void openLive(liveParam, true);
 
   /** A saved result in the viewer (read-only), with Back to project. */
-  const resultScreen = (v: { result: LoadedResult; origin: ResultOrigin; file: File }) => (
+  const resultScreen = (v: {
+    result: LoadedResult;
+    origin: ResultOrigin;
+    file: File;
+    factors: ResultFactors;
+  }) => (
     <DashboardShell
       header={
         <CompactHeader
@@ -1990,7 +2039,7 @@ const App: Component = () => {
           </div>
         )}
       </Show>
-      <ResultView result={v.result} origin={v.origin} />
+      <ResultView result={v.result} origin={v.origin} factors={v.factors} />
     </DashboardShell>
   );
 

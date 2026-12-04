@@ -27,6 +27,36 @@ import { BoundaryBadge } from './BoundaryBadge.tsx';
 import { SidePanel } from './SidePanel.tsx';
 import { errMsg } from '../lib/errors.ts';
 import { scaleOfCellDiameter, type BarScale } from '../lib/scale-bar.ts';
+import { buildGeometry } from '../lib/cell-overlay.ts';
+import { sessionOfResult } from '../lib/factor-inspect.ts';
+import type { FactorSource } from '../lib/factor-source.ts';
+import { FactorsInspector } from './FactorsInspector.tsx';
+
+/**
+ * The factors of the run a result came from, for "Show factors": a source to read them, or why
+ * there are none to read (`factorsUnavailable`).
+ */
+export type ResultFactors = { source: FactorSource } | { unavailable: string };
+
+/**
+ * What read the factors, from the stage records (for the inspector's caption): the Final settle
+ * and Extract, with how many windows Extract solved from the factors directly (projection, no
+ * frame rebuilt) and how many on rebuilt frames.
+ */
+export function rebuiltNote(stages: readonly StageRun[]): string {
+  const d = [...stages].reverse().find((r) => r.stage === 'discover');
+  const e = [...stages].reverse().find((r) => r.stage === 'extract');
+  const settle =
+    d?.settleSource === 'factors'
+      ? 'The Final settle read the factors'
+      : 'The Final settle read the file';
+  if (e?.source !== 'factors') return `${settle}; Extract replayed the file.`;
+  const x = e.extractor;
+  const how = x
+    ? `${x.projected} window${x.projected === 1 ? '' : 's'} by projection (no frame rebuilt), ${x.rebuilt} on rebuilt frames`
+    : 'on frames rebuilt from every window';
+  return `${settle}; Extract solved ${how}.`;
+}
 
 /** Where the result came from (the project index), for the readout. */
 export interface ResultOrigin {
@@ -227,7 +257,12 @@ function ResultFacts(props: { result: LoadedResult; origin: ResultOrigin }): JSX
   );
 }
 
-export function ResultView(props: { result: LoadedResult; origin: ResultOrigin }): JSX.Element {
+export function ResultView(props: {
+  result: LoadedResult;
+  origin: ResultOrigin;
+  /** The run's factors, for "Show factors" (absent: the page has none to offer). */
+  factors?: ResultFactors;
+}): JSX.Element {
   // One result per mount: App remounts the view for another one.
   /* eslint-disable solid/reactivity */
   const result = props.result;
@@ -304,6 +339,24 @@ export function ResultView(props: { result: LoadedResult; origin: ResultOrigin }
       onsets={false}
     />
   );
+  const [showFactors, setShowFactors] = createSignal(false);
+  /* eslint-disable solid/reactivity */
+  const factors = props.factors;
+  /* eslint-enable solid/reactivity */
+  const factorSource = factors && 'source' in factors ? factors.source : null;
+  onCleanup(() => factorSource?.dispose());
+  const inspector = () =>
+    factorSource ? (
+      <FactorsInspector
+        source={factorSource}
+        width={result.width}
+        height={result.height}
+        session={sessionOfResult(result.meta, result.frames)}
+        range={result.images.find((im) => im.key === 'fov_max')?.range ?? null}
+        geometry={result.ids.length > 0 ? buildGeometry(result.library) : null}
+        rebuiltNote={rebuiltNote(result.stages)}
+      />
+    ) : null;
   const missing = () => [...result.missing].map((p) => PART_LABEL[p]);
   const loading = () => loaded() < result.frames && !loadError();
 
@@ -406,6 +459,28 @@ export function ResultView(props: { result: LoadedResult; origin: ResultOrigin }
           {NOT_IN_EXPORT}: {missing().join('; ')}.
         </p>
       </Show>
+      <Show when={factors}>
+        {(f) => (
+          <details class="cala-result__advanced" data-testid="result-advanced">
+            <summary class="panel-label">Advanced</summary>
+            <label class="cala-flat__toggle">
+              <input
+                type="checkbox"
+                checked={showFactors()}
+                disabled={'unavailable' in f()}
+                onChange={(e) => setShowFactors(e.currentTarget.checked)}
+                data-testid="factors-toggle"
+              />
+              Show factors
+            </label>
+            <p class="cala-muted" data-testid="factors-note">
+              {'unavailable' in f()
+                ? (f() as { unavailable: string }).unavailable
+                : "The field of view shows the factors instead: frames rebuilt from them, their difference from the kept input frames, the tile grids and each tile's components."}
+            </p>
+          </details>
+        )}
+      </Show>
     </SidePanel>
   );
   const tabs = [
@@ -472,8 +547,15 @@ export function ResultView(props: { result: LoadedResult; origin: ResultOrigin }
       data-testid="result-view"
     >
       <div class="cala-main__fov">
-        <Show when={expanded()} fallback={fov()}>
-          <HistoryExpanded ui={ui} />
+        <Show
+          when={showFactors() && factorSource}
+          fallback={
+            <Show when={expanded()} fallback={fov()}>
+              <HistoryExpanded ui={ui} />
+            </Show>
+          }
+        >
+          {inspector()}
         </Show>
       </div>
       <div class="cala-main__rail">{strip}</div>
