@@ -20,6 +20,7 @@ import { importStore, nonFiniteCounts, samplingRate } from './data-store.ts';
 import {
   cellResultLookup,
   convergenceHistory,
+  runKernel,
   convergedAtIteration,
   runError,
   runState,
@@ -186,18 +187,17 @@ export async function loadStream(ref: string): Promise<void> {
   }
 }
 
-/** The kernel of the last iteration (null fields: no fit was made). */
+/** The run's kernel as the final pass solved with it (null fields: no fit was made). */
 function kernelSummary(): KernelSummary {
-  const h = convergenceHistory();
-  const k = h.length > 0 ? h[h.length - 1] : null;
+  const k = runKernel();
   return {
-    tau_rise: k?.tauRise ?? null,
-    tau_decay: k?.tauDecay ?? null,
-    beta: k?.beta ?? null,
-    tau_rise_fast: k?.tauRiseFast ?? null,
-    tau_decay_fast: k?.tauDecayFast ?? null,
-    beta_fast: k?.betaFast ?? null,
-    residual: k ? k.residual : null,
+    tau_rise: k.tauRise,
+    tau_decay: k.tauDecay,
+    beta: k.beta,
+    tau_rise_fast: k.tauRiseFast,
+    tau_decay_fast: k.tauDecayFast,
+    beta_fast: k.betaFast,
+    residual: k.residual,
   };
 }
 

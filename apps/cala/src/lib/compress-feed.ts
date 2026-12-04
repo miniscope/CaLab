@@ -1,7 +1,8 @@
 /**
  * The fast worker's side of the compression: cuts the stream of preprocessed
- * frames into windows and transfers a copy of each batch to the compress
- * worker. The copy is all the fast loop pays; quantizing is the compress
+ * frames into windows (a recording's by `windowCuts`: every session start is a
+ * window start and no window holds one frame; a stream's every `window` frames
+ * from its first) and transfers a copy of each batch to the compress worker. The copy is all the fast loop pays; quantizing is the compress
  * worker's work. Pure apart from the injected port, so the window bookkeeping
  * is unit-tested without workers.
  *
@@ -25,6 +26,7 @@ import type {
 } from '../workers/compress-types.ts';
 import type { PortLike } from '../workers/slow-types.ts';
 import type { PoolWidth } from './compress-pool.ts';
+import { cutEnd, windowCuts, type WindowCut } from './window-cuts.ts';
 
 export interface CompressFeedOptions {
   width: number;
@@ -38,6 +40,10 @@ export interface CompressFeedOptions {
   source?: CompressSource;
   /** Frames per window (the run's `factors.window_frames`). */
   window: number;
+  /** A recording's frame count (absent or not finite: a stream; `CompressInit.frameCount`). */
+  frameCount?: number;
+  /** With `frameCount`: the first stream frame of sessions 1.. (the plan's `boundaries`). */
+  sessionStarts?: readonly number[];
   /** The run's resolved params (`run-params.ts`), for the compress worker's trace solver. */
   params: string;
   /** Quantized values are `round(value * quant)`: 1/64 grey level, ±512 grey levels. */
@@ -103,7 +109,15 @@ export class CompressFeed implements CompressFeedLike {
   private readonly o: Required<
     Omit<
       CompressFeedOptions,
-      'pool' | 'backlogCap' | 'frameExtract' | 'gpu' | 'gpuCheck' | 'gpuKeepOnWait' | 'stallMs'
+      | 'pool'
+      | 'backlogCap'
+      | 'frameExtract'
+      | 'gpu'
+      | 'gpuCheck'
+      | 'gpuKeepOnWait'
+      | 'stallMs'
+      | 'frameCount'
+      | 'sessionStarts'
     >
   > & {
     pool?: PoolWidth;
@@ -115,6 +129,10 @@ export class CompressFeed implements CompressFeedLike {
     stallMs?: number;
   };
   private readonly px: number;
+  /** A recording's windows (null: a stream, or a recording `windowCuts` cannot cut). */
+  private readonly cuts: WindowCut[] | null;
+  /** What the compress worker hears of the recording (`CompressInit.frameCount`, `sessionStarts`). */
+  private readonly recording: { frameCount: number; sessionStarts: number[] } | null;
   private initSent = false;
   /** Frames in the open window, its index, and the stream frame expected next. */
   private filled = 0;
@@ -143,6 +161,11 @@ export class CompressFeed implements CompressFeedLike {
       throw new RangeError('CompressFeed needs window >= 2, tile >= 2, quant > 0.');
     }
     this.px = options.width * options.height;
+    const frameCount = options.frameCount;
+    const finite = frameCount !== undefined && Number.isFinite(frameCount);
+    const sessionStarts = [...(options.sessionStarts ?? [])];
+    this.recording = finite ? { frameCount, sessionStarts } : null;
+    this.cuts = finite ? windowCuts(sessionStarts, frameCount, this.o.window) : null;
   }
 
   /** `count` frames that start at stream frame `start`. */
@@ -183,6 +206,7 @@ export class CompressFeed implements CompressFeedLike {
         ...(gpu ? { gpu } : {}),
         ...(gpu && gpuCheck ? { gpuCheck } : {}),
         ...(gpu && gpuKeepOnWait ? { gpuKeepOnWait } : {}),
+        ...(this.recording ?? {}),
       });
       this.initSent = true;
     }
@@ -191,16 +215,18 @@ export class CompressFeed implements CompressFeedLike {
     if (this.first < 0) this.first = start;
     let done = 0;
     while (done < count) {
-      const n = Math.min(count - done, window - this.filled);
+      const frame = start + done;
+      const end = this.cuts ? cutEnd(this.cuts, frame) : null;
+      const n = Math.min(count - done, end !== null ? end - frame : window - this.filled);
       const data = batch.slice(done * this.px, (done + n) * this.px);
       this.filled += n;
-      const last = this.filled >= window;
+      const last = end !== null ? frame + n === end : this.filled >= window;
       this.port.postMessage(
         {
           type: 'chunk',
           session,
           window: this.windowIndex,
-          start: start + done,
+          start: frame,
           count: n,
           last,
           data,

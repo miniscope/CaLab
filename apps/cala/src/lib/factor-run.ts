@@ -64,6 +64,10 @@ export function factorRunPlan(o: {
 export const FACTORS_FILE_JOINT =
   'cala: ?factors=file does not apply to a Joint run of several sessions; it runs as ?compress (plain tiles).';
 
+/**
+ * Why a recording's factors miss its last frame: the frames Discover read end one frame into a
+ * window (Discover finished early, or a last session of one frame; `windowCuts`).
+ */
 export const FACTOR_TAIL_FILE =
   'The last frame is not in the factors (a window of one frame cannot be compressed).';
 

@@ -5,9 +5,14 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Fixed
+
+- CaDecon: the run record (`calab-run.json`), the activity export metadata and `results.json` now report the kernel the final pass solved with (the median shape of the last iterates). `tau_rise` and `tau_decay` used to be those of the last iteration, which differ slightly; files saved before this fix hold the last iteration's values.
+
 ### Changed
 
 - calab.miniscope.org and dev.calab.miniscope.org: app URLs are case-insensitive (`/cabana/` redirects to `/CaBaNA/`, also for versioned URLs).
+- Cala: a recording whose frame count is one more than a multiple of the factor window (600 frames) keeps its Final settle and Extract on the factors. Its last two windows are 599 and 2 frames; before, its last frame was left out of the factors and both stages re-read the file.
 
 ## [py/v0.7.0] - 2026-12-02
 

@@ -8,11 +8,15 @@ import {
 import type { FactorWindowLike } from '../lib/factor-frames.ts';
 
 const PX = 3;
+/** Three windows of 10 frames from frame 0. */
+const EVEN = [0, 1, 2].map((i) => ({ start: 10 * i, frames: 10 }));
+
 /**
- * Window files whose byte 0 is the window index; window i holds frames 10*i.. (10 frames).
+ * Window files whose byte 0 is the window index; window i holds `layout[i]` (default: frames
+ * 10*i.., 10 frames each), and a rebuilt frame's pixels are its stream frame.
  * `leftOut`: the pixels the crop leaves out (`SettleCrop`; 0: none).
  */
-function setup(leftOut = 0) {
+function setup(leftOut = 0, layout = EVEN) {
   const reads: string[] = [];
   const files = {
     read: vi.fn(async (name: string) => {
@@ -20,15 +24,16 @@ function setup(leftOut = 0) {
       return Uint8Array.of(Number(name.slice(1, -4)));
     }),
   };
-  const windows = [0, 1, 2].map((i) => ({ index: i, start: 10 * i, frames: 10 }));
+  const windows = layout.map((w, i) => ({ index: i, ...w }));
   const freed: number[] = [];
   const open = (bytes: Uint8Array): FactorWindowLike => {
     const i = bytes[0];
+    const { start, frames } = layout[i];
     return {
-      start: 10 * i,
-      frames: 10,
+      start,
+      frames,
       reconstruct(t0, n, out) {
-        for (let k = 0; k < n; k++) for (let p = 0; p < PX; p++) out[k * PX + p] = 10 * i + t0 + k;
+        for (let k = 0; k < n; k++) for (let p = 0; p < PX; p++) out[k * PX + p] = start + t0 + k;
       },
       neverValid: () => Uint8Array.of(0, 0, 1),
       free: () => void freed.push(i),
@@ -53,9 +58,9 @@ function setup(leftOut = 0) {
     return {
       ids: () => Uint32Array.of(7),
       get start() {
-        return 10 * win;
+        return layout[win].start;
       },
-      open: (bytes) => ((win = bytes[0]), 10),
+      open: (bytes) => ((win = bytes[0]), layout[win].frames),
       neverValidUnder: () => win === 2 && !me.cropped,
       crop: (keep) => void (me.cropped = keep.length === PX),
       coldStart: () => {},
@@ -139,6 +144,22 @@ describe('FactorReader', () => {
       },
     );
     await expect(bad.serve([F(0)], new Float32Array(PX))).rejects.toThrow('f0.bin');
+  });
+  it('ragged windows (a session start, a 2-frame window): each frame from the window that holds it', async () => {
+    const t = setup(0, [
+      { start: 0, frames: 9 },
+      { start: 9, frames: 2 },
+      { start: 11, frames: 10 },
+    ]);
+    t.r.setLibrary(1, Uint8Array.of(1));
+    const out = new Float32Array(4 * PX);
+    const s = await t.r.serve([F(8), F(9), F(10), F(11)], out);
+    expect([...out]).toEqual([8, 8, NaN, 9, 9, NaN, 10, 10, NaN, 11, 11, NaN]);
+    expect([...s.traces]).toEqual([1008, 1009, 1010, 1011]);
+    expect(t.reads).toEqual(['f0.bin', 'f1.bin', 'f2.bin']);
+    const w = await t.r.serveWindow({ index: 1, start: 9, frames: 2 }, L(1));
+    expect([w.start, w.count]).toEqual([9, 2]);
+    expect([...w.traces]).toEqual([100, 101]); // projection, from the window's first frame
   });
   it('after dispose a serve fails with "look-back stopped"', async () => {
     const t = setup();
