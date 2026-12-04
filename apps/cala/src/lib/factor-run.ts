@@ -5,9 +5,9 @@
  * complete (the GPU route, what `?factors=gpu` asks for). Both are the default;
  * `?factors=0` turns them off. `?factors=file` selects the recording's
  * factor run on the CPU, and `?factors` on a recording is a `?compress` run.
- * A Joint run of several sessions takes the factor route only with an explicit
- * `?factors=file` or `?factors=gpu`, and as a whole: every session's settle
- * and Extract read the factors, or every session's reads the files.
+ * A Joint run of several sessions takes the same route a recording does (the GPU by
+ * default) and takes it as a whole: every session's settle and Extract read the
+ * factors, or every session's reads the files (`?factors=0` asks for the files).
  */
 import type { CompressTiling } from '../workers/compress-types.ts';
 import type { StageRun } from './run-stages.ts';
@@ -50,15 +50,15 @@ export const FACTOR_CUTS_FILE =
   'A session of one frame cannot be cut into factor windows, so this Joint run reads the files.';
 
 /**
- * Which route a run takes. A Joint run takes the factor route only when the page asks for it
- * (`?factors=file` or `?factors=gpu`); without a switch it reads the files. It refuses the route
- * at its start (`fileReason`) when its windows cannot be cut at every session start.
+ * Which route a run takes. A Joint run takes the route a recording takes: the GPU factor route
+ * without a switch, the CPU one with `?factors=file`, the files with `?factors=0`. It refuses the
+ * route at its start (`fileReason`) when its windows cannot be cut at every session start.
  */
 export function factorRunPlan(o: {
   live: boolean;
   /** `?factors` (or `?factors=file`) on the page. */
   factors: boolean;
-  /** A recording's factor run (`?factors=file`, `?factors=gpu` or no switch). */
+  /** A recording's or Joint run's factor run (`?factors=file`, `?factors=gpu` or no switch). */
   factorsFile?: boolean;
   /** A factor file run compresses on the GPU (`?factors=gpu` or no switch). */
   factorsGpu?: boolean;
@@ -78,9 +78,10 @@ export function factorRunPlan(o: {
   const none = { factorSettle: false, factorFile: false };
   if ((o.factors || o.factorsDefault) && o.live && o.discover)
     return { compress: FACTOR_TILING, factorSettle: true, factorFile: false };
-  // A Joint run's route: only an explicit `?factors=file` or `?factors=gpu` (`factors` is the
-  // page's switch, `factorsFile` true without one too).
-  const jointRoute = o.joint !== undefined && o.factors && o.factorsFile;
+  // A Joint run's route is a recording's factor file route: `?factors=file`, `?factors=gpu` or
+  // no switch (`factorsFile` is false with `?factors=0` and a bare `?factors`).
+  const jointRoute =
+    o.joint !== undefined && o.factorsFile === true && (o.factors || o.factorsDefault === true);
   if (
     jointRoute &&
     o.discover &&
