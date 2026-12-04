@@ -3,7 +3,10 @@ import { readRunFile } from '@calab/project';
 import { MemDir } from '../../../../../packages/project/src/__tests__/mem-dir.ts';
 import { importStore } from '../data-store.ts';
 import {
+  addConvergenceSnapshot,
   bulkUpdateTraceResults,
+  setCurrentTauDecay,
+  setCurrentTauRise,
   resetIterationState,
   setRunError,
   setRunState,
@@ -111,6 +114,43 @@ afterEach(() => {
 });
 
 describe('a CaDecon run on project data', () => {
+  it('records the kernel the final pass solved with, not the last iterate', async () => {
+    const root = await animal();
+    const id = await startRun(root, new Date('2026-12-03T12:00:00.000Z'));
+    addConvergenceSnapshot({
+      iteration: 1,
+      tauRise: 0.0343,
+      tauDecay: 0.5778,
+      beta: 1,
+      residual: 0.01,
+      tauRiseFast: 0,
+      tauDecayFast: 0,
+      betaFast: 0,
+      fs: 30,
+      tPeak: null,
+      fwhm: null,
+      kernelRmse: null,
+      riseUnresolved: false,
+      kernelFitR2: null,
+      medianPve: null,
+      traceStability: null,
+      degenerateSubsets: 0,
+      totalSubsetFits: 0,
+      subsets: [],
+    });
+    setCurrentTauRise(0.036);
+    setCurrentTauDecay(0.562);
+    solveAll();
+    setRunState('complete');
+    notifyRunEnded('complete');
+    await vi.waitFor(() => {
+      const r = runFile(root, id);
+      expect(r.ok && r.value.run.status).toBe('finished');
+    });
+    const r = runFile(root, id);
+    expect(r.ok && r.value.record.kernel).toMatchObject({ tau_rise: 0.036, tau_decay: 0.562 });
+  });
+
   it('writes its run file as running when it starts, and completes the same folder at Save', async () => {
     const root = await animal({ qcPass: [1, 0, 1, 1] });
     const id = await startRun(root, new Date('2026-11-30T12:00:00.000Z'));
