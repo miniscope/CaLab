@@ -1,6 +1,7 @@
 // CaDecon pool worker: WASM-backed InDeCa solver.
-// Handles trace-job (spike inference), kernel-job (kernel estimation + biexp fit)
-// and seed-trace-job (peak detection).
+// Handles trace-job (spike inference), segments-job (spike inference for one
+// cell over several segments with one spike size), kernel-job (kernel
+// estimation + biexp fit), seed-trace-job (peak detection) and overview-job.
 //
 // Cancellation is NOT cooperative mid-job: each handler makes synchronous WASM
 // calls, so a `cancel` message is not processed until the current job returns.
@@ -13,13 +14,19 @@
 import {
   initWasm,
   indeca_solve_trace,
+  indeca_solve_trace_segments,
   indeca_estimate_kernel,
   indeca_fit_biexponential,
   seed_trace,
   overview_cell,
 } from '@calab/core/wasm';
 import { cellOverviewFromJson, type CellOverviewJson } from '@calab/core';
-import type { CaDeconWorkerInbound, CaDeconWorkerOutbound, FitMode } from './cadecon-types.ts';
+import type {
+  CaDeconWorkerInbound,
+  CaDeconWorkerOutbound,
+  FitMode,
+  TraceResult,
+} from './cadecon-types.ts';
 
 let cancelled = false;
 const EMPTY_F32 = new Float32Array(0);
@@ -30,6 +37,51 @@ const workerScope = globalThis as unknown as {
 
 function post(msg: CaDeconWorkerOutbound, transfer: Transferable[] = []): void {
   workerScope.postMessage(msg, transfer);
+}
+
+/** The serialized Rust InDecaResult. */
+interface JsTraceResult {
+  s_counts: number[];
+  filtered_trace: number[] | null;
+  alpha: number;
+  baseline: number;
+  threshold: number;
+  pve: number;
+  iterations: number;
+  converged: boolean;
+  noise_var_processed: number;
+  chain_noise_gain: number;
+  cap_limited?: boolean;
+  no_size_fit?: boolean;
+  peak_outlier_ratio?: number;
+  dropped_spikes?: number;
+  rectified_input?: boolean;
+}
+
+/** Convert a serialized InDecaResult; pushes its typed arrays' buffers onto
+ *  `transfers`. */
+function toTraceResult(js: JsTraceResult, transfers: ArrayBuffer[]): TraceResult {
+  const sCounts = new Float32Array(js.s_counts);
+  const filteredTrace = js.filtered_trace ? new Float32Array(js.filtered_trace) : undefined;
+  transfers.push(sCounts.buffer);
+  if (filteredTrace) transfers.push(filteredTrace.buffer);
+  return {
+    sCounts,
+    filteredTrace,
+    alpha: js.alpha,
+    baseline: js.baseline,
+    threshold: js.threshold,
+    pve: js.pve,
+    iterations: js.iterations,
+    converged: js.converged,
+    noiseVarProcessed: js.noise_var_processed,
+    chainNoiseGain: js.chain_noise_gain,
+    capLimited: js.cap_limited,
+    noSizeFit: js.no_size_fit,
+    peakOutlierRatio: js.peak_outlier_ratio,
+    droppedSpikes: js.dropped_spikes,
+    rectifiedInput: js.rectified_input,
+  };
 }
 
 function handleTraceJob(req: Extract<CaDeconWorkerInbound, { type: 'trace-job' }>): void {
@@ -48,22 +100,46 @@ function handleTraceJob(req: Extract<CaDeconWorkerInbound, { type: 'trace-job' }
       req.lpEnabled,
       req.warmCounts ?? EMPTY_F32,
       req.lambda,
+    ) as JsTraceResult;
+
+    if (cancelled) {
+      post({ type: 'cancelled', jobId: req.jobId });
+      return;
+    }
+
+    const transfers: ArrayBuffer[] = [];
+    const result = toTraceResult(jsResult, transfers);
+    post({ type: 'trace-complete', jobId: req.jobId, result }, transfers);
+  } catch (err) {
+    post({ type: 'error', jobId: req.jobId, message: String(err) });
+  }
+}
+
+function handleSegmentsJob(req: Extract<CaDeconWorkerInbound, { type: 'segments-job' }>): void {
+  try {
+    cancelled = false;
+
+    const js = indeca_solve_trace_segments(
+      req.trace,
+      req.lengths,
+      req.fs,
+      req.gains,
+      req.tauRise,
+      req.tauDecay,
+      req.maxFiringRate,
+      req.maxIters,
+      req.tol,
+      req.hpEnabled,
+      req.lpEnabled,
+      req.lambda,
     ) as {
-      s_counts: number[];
-      filtered_trace: number[] | null;
-      alpha: number;
-      baseline: number;
-      threshold: number;
-      pve: number;
-      iterations: number;
-      converged: boolean;
-      noise_var_processed: number;
-      chain_noise_gain: number;
-      cap_limited?: boolean;
-      no_size_fit?: boolean;
-      peak_outlier_ratio?: number;
-      dropped_spikes?: number;
-      rectified_input?: boolean;
+      segments: (JsTraceResult | null)[];
+      prescales: (number | null)[];
+      spike_size: number;
+      size_segment: number | null;
+      cap_limited: boolean;
+      no_size_fit: boolean;
+      spike_size_busiest_alone: number;
     };
 
     if (cancelled) {
@@ -71,33 +147,19 @@ function handleTraceJob(req: Extract<CaDeconWorkerInbound, { type: 'trace-job' }
       return;
     }
 
-    const sCounts = new Float32Array(jsResult.s_counts);
-    const filteredTrace = jsResult.filtered_trace
-      ? new Float32Array(jsResult.filtered_trace)
-      : undefined;
-    const transfers: ArrayBuffer[] = [sCounts.buffer];
-    if (filteredTrace) transfers.push(filteredTrace.buffer);
-
+    const transfers: ArrayBuffer[] = [];
     post(
       {
-        type: 'trace-complete',
+        type: 'segments-complete',
         jobId: req.jobId,
         result: {
-          sCounts,
-          filteredTrace,
-          alpha: jsResult.alpha,
-          baseline: jsResult.baseline,
-          threshold: jsResult.threshold,
-          pve: jsResult.pve,
-          iterations: jsResult.iterations,
-          converged: jsResult.converged,
-          noiseVarProcessed: jsResult.noise_var_processed,
-          chainNoiseGain: jsResult.chain_noise_gain,
-          capLimited: jsResult.cap_limited,
-          noSizeFit: jsResult.no_size_fit,
-          peakOutlierRatio: jsResult.peak_outlier_ratio,
-          droppedSpikes: jsResult.dropped_spikes,
-          rectifiedInput: jsResult.rectified_input,
+          segments: js.segments.map((r) => (r ? toTraceResult(r, transfers) : null)),
+          prescales: js.prescales,
+          spikeSize: js.spike_size,
+          sizeSegment: js.size_segment,
+          capLimited: js.cap_limited,
+          noSizeFit: js.no_size_fit,
+          spikeSizeBusiestAlone: js.spike_size_busiest_alone,
         },
       },
       transfers,
@@ -242,6 +304,9 @@ onmessage = (e: MessageEvent<CaDeconWorkerInbound>) => {
         break;
       case 'trace-job':
         handleTraceJob(msg);
+        break;
+      case 'segments-job':
+        handleSegmentsJob(msg);
         break;
       case 'kernel-job':
         handleKernelJob(msg);

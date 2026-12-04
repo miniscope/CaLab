@@ -264,6 +264,29 @@
   box-sizing: border-box;
 }
 
+.range-bar__band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--track);
+}
+
+.range-bar__dot {
+  position: absolute;
+  top: 1px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  background: var(--dot-color);
+  border: 2px solid var(--dot-color);
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.range-bar__dot--hollow {
+  background: var(--surface);
+}
+
 .range-bar__ref {
   position: absolute;
   top: 0;

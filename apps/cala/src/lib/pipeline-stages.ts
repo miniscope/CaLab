@@ -1191,7 +1191,7 @@ export class BackStage {
 
   /**
    * `fast`: the trace solver and slow-loop feed (none: no traces). It is owned (disposed) here.
-   * `projector`: mean and max projections of every frame (Extract; see `fov-projection.ts`).
+   * `projector`: mean and max projections of every frame (see `fov-projection.ts`).
    * `snapshotEvery`: a look-back run (Discover with look-back): every this many
    * frames (and after the first batch, and after the first and last batch of
    * every session of a Joint run) the batch result carries the back half's
@@ -1231,7 +1231,12 @@ export class BackStage {
     const n = s.count * this.px;
     const corrected = job.corrected!.subarray(0, n);
     const session = job.session ? this.beginSession(pre, job, corrected) : undefined;
-    this.projector?.addRegistered(corrected, s.start, s.count);
+    // The FOV images of the batch's session are folded around the back half, inside the fast
+    // loop's WASM call when it makes one. A batch across a session boundary (the plan never
+    // cuts one) is split by the projector itself.
+    const fov = this.projector?.imagesFor(s.start, s.count) ?? null;
+    const split = fov ? null : this.projector;
+    split?.addRegistered(corrected, s.start, s.count);
     // With a library, the fast loop can back-process and solve in one WASM
     // call. Without one, it still runs the back half exactly once.
     // Decided before the solve, so the batch sent to the slow worker names the snapshot taken
@@ -1256,9 +1261,14 @@ export class BackStage {
         pre,
         { dy: job.dy!, dx: job.dx! },
         pre,
+        fov,
       );
-    else pre.backFramesRegistered(corrected, s.count, job.dy!, job.dx!);
-    this.projector?.addOutput(corrected, s.start, s.count);
+    else {
+      fov?.addMean(corrected, s.count);
+      pre.backFramesRegistered(corrected, s.count, job.dy!, job.dx!);
+      fov?.addMax(corrected, s.count);
+    }
+    split?.addOutput(corrected, s.start, s.count);
     const t1 = now();
     const imaging = this.imaging.sample(pre, s.start, s.count);
     const output = downsampleFrame(

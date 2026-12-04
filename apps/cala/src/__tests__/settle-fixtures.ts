@@ -54,6 +54,9 @@ function fakeLoop(due: number, log: string[]) {
     windows: [] as { index: number; version: number; frames: number; published: number }[],
   };
   const loop = stubSlowLoop({
+    setNoise: () => {
+      log.push('noise');
+    },
     observe: (_f, _v, traces) => {
       const f = observed++;
       log.push(`o${f}:${traces?.[0] ?? ''}`);
@@ -220,6 +223,10 @@ export interface Schedule {
   repeatable?: boolean;
   /** The window engine on factor windows of this many frames (needs `pool`, the factors). */
   window?: number;
+  /** Discover's live batch carries a noise map (`FastToSlow.noise`), as the trace worker sends one. */
+  liveNoise?: boolean;
+  /** With `window`: these windows instead of `factorWindows(FRAMES, window)` (e.g. cut at session starts). */
+  windows?: { index: number; start: number; frames: number }[];
   /**
    * The window engine's budget: `settle.on_factors.window_refines` and the sweeps per window the
    * engine resolves it to (absent: the defaults).
@@ -280,6 +287,7 @@ export async function settleRun(sch: Schedule) {
     sch.visitInstant ? (m: T) => queueMicrotask(() => deliver(m)) : port(deliver, rand, maxMs);
   const toVisit = Array.from({ length: sch.visitWorkers }, (_, i) =>
     visitPort<OwnerToVisit>((m) => {
+      if (m.type === 'noise') log.push(`noise@visit${i}`);
       if (m.type !== 'job') return;
       back[i]({ type: 'result', session: m.session, bytes: m.bytes, ms: 1 });
     }, 0),
@@ -352,7 +360,11 @@ export async function settleRun(sch: Schedule) {
     await runner.handleAsync({ type: 'end', session: 1 }, pause);
   } else {
     runner.handle(init);
-    runner.handle(frames(0, FRAMES));
+    runner.handle({
+      ...frames(0, FRAMES),
+      ...(sch.liveNoise ? { noise: Float32Array.of(1, 1) } : {}),
+    });
+    log.push('end');
     runner.handle({ type: 'end', session: 1 });
   }
   if (sch.pool) {
@@ -364,7 +376,7 @@ export async function settleRun(sch: Schedule) {
       frames: FRAMES,
       source: {
         folder: 'f',
-        windows: sch.window ? factorWindows(FRAMES, sch.window) : [],
+        windows: sch.window ? (sch.windows ?? factorWindows(FRAMES, sch.window)) : [],
         width: 2,
         height: 1,
       },

@@ -154,8 +154,8 @@ workerScope.onmessage = (e) => {
     },
     factors: (bytes) => FactorWindow.fromBytes(bytes),
     toMain: { postMessage: (m, t) => workerScope.postMessage(m, t) },
-    // The port is two-way: room in the GPU's ring goes back to the feed.
-    toFast: { postMessage: (m) => fastPort.postMessage(m) },
+    // The port is two-way: room in the GPU's ring and the chunks' buffers go back to the feed.
+    toFast: { postMessage: (m, t) => fastPort.postMessage(m, t ?? []) },
     pool: tilePool,
     windows,
     extractor: (bytes, signed, params) => {

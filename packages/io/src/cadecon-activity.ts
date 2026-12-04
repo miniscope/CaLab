@@ -8,13 +8,18 @@
  *   alpha             float32 [N]     amplitude per event, fluorescence units (NaN: skipped)
  *   baseline          float32 [N]     baseline, fluorescence units (NaN: skipped)
  *   pve               float32 [N]     proportion of variance explained, in [0, 1] (NaN: skipped)
+ *   spike_size        float32 [N]     the cell's one spike size over every session of its run,
+ *                                     trace units, the same in each session's file (NaN: never
+ *                                     solved); optional: files without it still open
  *   sampling_rate_hz  float32 [1]     frames per second, Hz
  *   frame_times_s     float64 [T]     per-frame times, seconds, copied from the cala export
  *   meta_json         uint8   [bytes] UTF-8 JSON: `format`, `format_version`, `app_version`,
  *                                     `created`, `source` (`run`, `stream`, `id_space`,
  *                                     `artifact`, `array`), `skipped_reason` (per cell, null or
  *                                     the reason), `kernel` (seconds), `fs`, `convergence`, `run`
- *                                     (the run file)
+ *                                     (the run file); CaDecon adds `mode`, `session` (this
+ *                                     stream's entry of the run's `record.sessions`),
+ *                                     `size_session` and `spike_size_busiest_alone` (per cell)
  *
  * Only format version 1 opens: a file of another version is refused with the reason.
  */
@@ -38,6 +43,8 @@ export interface CadeconActivityInput {
   alpha: Float32Array;
   baseline: Float32Array;
   pve: Float32Array;
+  /** Per cell, its spike size in trace units; omitted: no `spike_size` array is written. */
+  spikeSize?: Float32Array;
   /** Frames per second, Hz (> 0). */
   samplingRateHz: number;
   /** Per-frame times, seconds, length T. */
@@ -64,6 +71,8 @@ export interface CadeconActivity {
   alpha: Float32Array;
   baseline: Float32Array;
   pve: Float32Array;
+  /** Per cell, its spike size in trace units; null when the file has no `spike_size`. */
+  spikeSize: Float32Array | null;
   /** Frames per second, Hz. */
   samplingRateHz: number;
   /** Per-frame times, seconds. */
@@ -96,6 +105,7 @@ export async function writeCadeconActivity(
     ['alpha', input.alpha],
     ['baseline', input.baseline],
     ['pve', input.pve],
+    ['spike_size', input.spikeSize ?? new Float32Array(n)],
   ] as const)
     if (a.length !== n) throw new Error(`${name} has ${a.length} values for ${n} cells.`);
   if (input.frameTimes.length !== t)
@@ -112,6 +122,7 @@ export async function writeCadeconActivity(
   await zip.addFile('alpha.npy', npyBytes(input.alpha, [n]));
   await zip.addFile('baseline.npy', npyBytes(input.baseline, [n]));
   await zip.addFile('pve.npy', npyBytes(input.pve, [n]));
+  if (input.spikeSize) await zip.addFile('spike_size.npy', npyBytes(input.spikeSize, [n]));
   await zip.addFile('sampling_rate_hz.npy', npyBytes(Float32Array.of(input.samplingRateHz), [1]));
   await zip.addFile('frame_times_s.npy', npyBytes(input.frameTimes, [t]));
   await zip.addFile('meta_json.npy', npyBytes(metaBytes, [metaBytes.length]));
@@ -171,6 +182,7 @@ export async function openCadeconActivity(src: ZipSource): Promise<CadeconActivi
     alpha: await f32('alpha', cells),
     baseline: await f32('baseline', cells),
     pve: await f32('pve', cells),
+    spikeSize: zip.has('spike_size.npy') ? await f32('spike_size', cells) : null,
     samplingRateHz: Number((await readNpy(zip, 'sampling_rate_hz')).data[0]),
     frameTimes,
     skippedReason: Array.from({ length: cells }, (_, i) =>

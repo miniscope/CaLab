@@ -40,6 +40,8 @@ import {
   bulkUpdateTraceResults,
   resetIterationState,
   cellSubsetKey,
+  stitchCellResult,
+  HISTORY_BYTE_BUDGET,
 } from '../iteration-store.ts';
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -215,17 +217,68 @@ describe('iteration-store: history actions', () => {
 
   it('snapshotIteration captures current perTraceResults as a shallow copy', () => {
     withRoot(() => {
-      const e1 = makeTraceEntry(0, -1, 1, 0.5);
-      updateTraceResult(cellSubsetKey(0, -1), e1);
+      const e1 = makeTraceEntry(0, 0, 1, 0.5);
+      updateTraceResult(cellSubsetKey(0, 0), e1);
       snapshotIteration(1, 0.05, 0.4);
 
       // Mutate the source: should NOT leak into the snapshot
-      const e2 = makeTraceEntry(0, -1, 99, 0.99);
-      updateTraceResult(cellSubsetKey(0, -1), e2);
+      const e2 = makeTraceEntry(0, 0, 99, 0.99);
+      updateTraceResult(cellSubsetKey(0, 0), e2);
 
       const snap = iterationHistory()[0].results;
-      expect(snap[cellSubsetKey(0, -1)].alpha).toBe(1);
+      expect(snap[cellSubsetKey(0, 0)].alpha).toBe(1);
     });
+  });
+
+  it('snapshotIteration leaves out the stitched full-length rows', () => {
+    withRoot(() => {
+      updateTraceResult(cellSubsetKey(0, 0), makeTraceEntry(0, 0, 1, 0.5));
+      updateTraceResult(cellSubsetKey(0, -1), makeTraceEntry(0, -1, 1, 0.5));
+      snapshotIteration(1, 0.05, 0.4);
+      expect(Object.keys(iterationHistory()[0].results)).toEqual([cellSubsetKey(0, 0)]);
+    });
+  });
+
+  it('snapshotIteration keeps the newest iterations within the byte budget', () => {
+    withRoot(() => {
+      // Each iteration holds new arrays of a third of the budget: three fit, a fourth does not.
+      const third = Math.floor(HISTORY_BYTE_BUDGET / 3 / 4);
+      for (let i = 1; i <= 5; i++) {
+        updateTraceResult(cellSubsetKey(0, 0), {
+          ...makeTraceEntry(0, 0, i, 0.5),
+          sCounts: new Float32Array(third),
+        });
+        snapshotIteration(i, 0.05, 0.4);
+      }
+      expect(iterationHistory().map((h) => h.iteration)).toEqual([3, 4, 5]);
+      // An array kept from the last iteration counts once.
+      const kept = iterationHistory().at(-1)!.results[cellSubsetKey(0, 0)];
+      updateTraceResult(cellSubsetKey(0, 0), { ...kept, alpha: 9 });
+      snapshotIteration(6, 0.05, 0.4);
+      expect(iterationHistory().at(-1)!.bytes).toBe(0);
+      expect(iterationHistory().map((h) => h.iteration)).toEqual([3, 4, 5, 6]);
+    });
+  });
+});
+
+describe('stitchCellResult', () => {
+  it('rebuilds a full-length row from subset windows as the run loop does', () => {
+    const entry = (subsetIdx: number, counts: number[], alpha: number, cell = 2) => ({
+      ...makeTraceEntry(cell, subsetIdx, alpha, 0.5),
+      sCounts: Float32Array.from(counts),
+      filteredTrace: Float32Array.from(counts, (v) => v + 10),
+    });
+    const results = {
+      [cellSubsetKey(2, 1)]: entry(1, [3, 3], 7),
+      [cellSubsetKey(2, 0)]: entry(0, [1, 1, 1], 5),
+      [cellSubsetKey(4, 0)]: entry(0, [9, 9, 9], 1, 4),
+    };
+    const r = stitchCellResult(results, 2, [{ tStart: 0 }, { tStart: 2 }], 6)!;
+    // Subset 1 is written after subset 0 and wins at frame 2.
+    expect(Array.from(r.sCounts)).toEqual([1, 1, 3, 3, 0, 0]);
+    expect(Array.from(r.filteredTrace!)).toEqual([11, 11, 13, 13, 0, 0]);
+    expect([r.alpha, r.subsetIdx]).toEqual([7, -1]);
+    expect(stitchCellResult(results, 3, [{ tStart: 0 }], 6)).toBeNull();
   });
 });
 

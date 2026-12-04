@@ -1,7 +1,10 @@
 /** The real WASM trace solver and QC monitor, as the fast loop builds them. */
-import { Preprocessor, QcMonitor, TraceEngine, TraceLibrary } from './cala-wasm.ts';
+import { FovAccumulator, Preprocessor, QcMonitor, TraceEngine, TraceLibrary } from './cala-wasm.ts';
 import type { TraceBackend } from './fast-loop.ts';
 import { paramsHandle } from './params-handle.ts';
+
+/** The accumulator of 0 pixels the fused calls take for a batch without FOV images (one per worker). */
+let noImages: FovAccumulator | null = null;
 
 /** The fast loop's trace backend, built on the WASM solver and QC monitor. */
 export const traceBackend: TraceBackend = {
@@ -24,9 +27,10 @@ export const traceBackend: TraceBackend = {
       free: () => qc.free(),
     };
   },
-  backAndTrace: (pre, engine, qc, frames, count, dy, dx, refreshQcNoise) => {
+  backAndTrace: (pre, engine, qc, frames, count, dy, dx, refreshQcNoise, fov) => {
     const p = pre as Preprocessor;
     const e = engine as TraceEngine;
+    const images = (fov as FovAccumulator | null) ?? (noImages ??= new FovAccumulator(0));
     return qc
       ? p.backTraceQcFramesRegistered(
           e,
@@ -36,8 +40,9 @@ export const traceBackend: TraceBackend = {
           dy,
           dx,
           refreshQcNoise,
+          images,
         )
-      : p.backTraceFramesRegistered(e, frames, count, dy, dx);
+      : p.backTraceFramesRegistered(e, frames, count, dy, dx, images);
   },
   qcFields: () => ({ cell: QcMonitor.cellFields(), global: QcMonitor.globalFields() }),
 };

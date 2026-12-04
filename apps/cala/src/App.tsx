@@ -26,13 +26,13 @@ import { effectiveFps, type RunParams } from './lib/run-params.ts';
 import type { QcSnapshot } from './lib/qc.ts';
 import { createCompressClient } from './lib/compress-client.ts';
 import { helpersFor } from './lib/compress-pool.ts';
-import {
-  createCompressStore,
-  fileFactorsBlocked,
-  FactorWatchdog,
-  factorsBlocked,
-} from './lib/compress-store.ts';
+import { createCompressStore, FactorWatchdog, factorsBlocked } from './lib/compress-store.ts';
 import { createFactorExtract } from './lib/factor-extract.ts';
+import {
+  FACTOR_BYTES_PER_PIXEL_FRAME,
+  FACTOR_QUOTA_SHARE,
+  fileFactorNotes,
+} from './lib/factor-run.ts';
 import { FACTOR_STALL_TEXT, FactorSettle, FileSettleChoice } from './lib/factor-settle.ts';
 import { factorName, STOPPED_TEXT } from './lib/compress-runner.ts';
 import { parsePageFlags } from './lib/page-flags.ts';
@@ -195,7 +195,9 @@ const App: Component = () => {
   // `?noqc`: run without online quality control (to measure its cost).
   // `?compress`: also compress the preprocessed frames into low-rank factors, window by
   // window, in a worker of its own (windows and factors are files in OPFS).
-  const compress = pageFactors.compressWorker ? createCompressStore(cells) : undefined;
+  const compress = pageFactors.compressWorker
+    ? createCompressStore(cells, () => pipeline.plan()?.boundaries ?? [])
+    : undefined;
   // The compress worker asks for a review every few windows; the main thread runs it over band
   // workers (`review-pool.ts`), and the cells it finds go to the slow loop, on probation.
   // `?debug`: every candidate passed to the slow loop, with the review it came from (`__cala.reviewed`).
@@ -351,6 +353,8 @@ const App: Component = () => {
     runHistory,
     compress && review
       ? {
+          skip: (reason: string) => compress.skip(reason),
+          heldBytes: () => compress.heldBytes(),
           reset(session) {
             compress.reset(session);
             review.reset(session);
@@ -412,7 +416,10 @@ const App: Component = () => {
   if (pageFactors.factorsFile)
     pipeline.setFactorsFile(true, () => {
       const s = store.source();
-      return s !== null && 'sessions' in s;
+      const i = store.info();
+      return s !== null && 'sessions' in s && i
+        ? { sessionStarts: sessionBoundaries(i), frameCount: i.frameCount }
+        : null;
     });
   pipeline.setFactorsGpu(pageFactors.factorsGpu);
   // `?debug&gpucheck=N`: the GPU's factors of the first N windows against the CPU's (measurement).
@@ -803,7 +810,7 @@ const App: Component = () => {
         factorFile: pipeline.factorFileRun(),
         waiting: settleWaiting,
         state: fileState,
-        reason: fileFactorsBlocked(fileState, compress.status(), compress.error(), frames),
+        reason: compress.fileBlocked(ended, frames),
         info: compress.factorInfo(),
         behind: compress.behind(frames),
         window: pipeline.runParams()?.engine.factors.window_frames ?? 0,
@@ -1070,6 +1077,7 @@ const App: Component = () => {
         },
         pacer: { PACE_BATCH, PACE_SLACK },
         floor: { FLOOR, TRACKER },
+        factorStorage: { FACTOR_BYTES_PER_PIXEL_FRAME, FACTOR_QUOTA_SHARE },
       };
     },
     params: () => pipeline.runParams(),
@@ -1204,7 +1212,12 @@ const App: Component = () => {
           eventsJson: runHistory.events().toJSON(),
         },
         version,
-        ...(only ? { notes: [DISCOVER_ONLY_EXPORT_NOTE] } : {}),
+        // A recording's factor run: what its settle and Extract read (as the Export menu's).
+        ...(only
+          ? { notes: [DISCOVER_ONLY_EXPORT_NOTE] }
+          : !i.live && fileFactorNotes(stageLog.runs()).length
+            ? { notes: fileFactorNotes(stageLog.runs()) }
+            : {}),
       };
     },
     info: () => store.info(),

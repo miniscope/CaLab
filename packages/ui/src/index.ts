@@ -65,7 +65,7 @@ export type { SparklineProps } from './Sparkline.tsx';
 export { SegmentedBar } from './SegmentedBar.tsx';
 export type { SegmentPart, SegmentedBarProps } from './SegmentedBar.tsx';
 export { RangeBar } from './RangeBar.tsx';
-export type { RangeBarProps } from './RangeBar.tsx';
+export type { RangeBarProps, RangeDot } from './RangeBar.tsx';
 export { Legend } from './Legend.tsx';
 export type { LegendItem, LegendProps } from './Legend.tsx';
 export { StageTrack, stageFill, stageMeasured } from './StageTrack.tsx';

@@ -27,8 +27,16 @@ export interface CompressInit {
   params: string;
   /** Tile edge, px. */
   tile: number;
-  /** Frames per window. */
+  /** Frames per window (the most; windows end early at the cuts of `windowCuts`). */
   window: number;
+  /**
+   * A recording's frame count (absent: a stream whose end is not known). With it, windows are
+   * cut by `windowCuts` (`lib/window-cuts.ts`): every session start is a window start and no
+   * window holds one frame.
+   */
+  frameCount?: number;
+  /** With `frameCount`: the first stream frame of sessions 1.. (a plan's `boundaries`; absent: one session). */
+  sessionStarts?: number[];
   /** Quantized values are `round(value * quant)`. */
   quant: number;
   /** How the frame is cut into tiles. */
@@ -43,8 +51,9 @@ export interface CompressInit {
   frameExtract?: boolean;
   /**
    * Compress on the GPU (a recording's default): windows of the GPU
-   * compressor's length, cut from the stream frame indices (the chunks'
-   * `window` and `last` are ignored).
+   * compressor's length, cut from the stream frame indices by `windowCuts`
+   * with that length when `frameCount` is given (the chunks' `window` and
+   * `last` are ignored).
    */
   gpu?: boolean;
   /**
@@ -122,22 +131,23 @@ export type FastToCompress =
    */
   | { type: 'waiting'; session: number };
 
-/**
- * Compress worker -> fast worker, on the same port (a GPU run only): the GPU
- * compressor's ring holds `ring` frames (`window` of them per window) and the
- * oldest frame it still needs is `keepFrom`, so the feed may send frames up to
- * `keepFrom + ring` (exclusive). Sent when the GPU opens, whenever `keepFrom`
- * moves (a window compressed) and after every batch of tiles (the GPU is at
- * work: a waiting feed's stall clock restarts). `ring` 0: the GPU route ended
- * (gave up, reset, or the recording's windows are done); the feed never waits again.
- */
-export interface CompressToFast {
-  type: 'room';
-  session: number;
-  ring: number;
-  window: number;
-  keepFrom: number;
-}
+/** Compress worker -> fast worker, on the same port. */
+export type CompressToFast =
+  /**
+   * A GPU run: the GPU compressor's ring holds `ring` frames (`window` of them
+   * per window) and the oldest frame it still needs is `keepFrom`, so the feed
+   * may send frames up to `keepFrom + ring` (exclusive). Sent when the GPU
+   * opens, whenever `keepFrom` moves (a window compressed) and after every
+   * batch of tiles (the GPU is at work: a waiting feed's stall clock restarts).
+   * `ring` 0: the GPU route ended (gave up, reset, or the recording's windows
+   * are done); the feed never waits again.
+   */
+  | { type: 'room'; session: number; ring: number; window: number; keepFrom: number }
+  /**
+   * A chunk's buffer (its `data`), back to the feed once the compress worker
+   * has read it, to carry a later chunk. Transferred.
+   */
+  | { type: 'free'; session: number; data: Float32Array };
 
 /** A compressed window: its factor file `f<index>.bin` holds stream frames `start..start + frames`. */
 export interface CompressedWindow {

@@ -7,6 +7,7 @@ export {
   initWasm,
   Solver,
   indeca_solve_trace,
+  indeca_solve_trace_segments,
   indeca_estimate_kernel,
   indeca_fit_biexponential,
   seed_trace,

@@ -98,6 +98,39 @@
   font-weight: var(--font-weight-medium);
 }
 
+.project-joint {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  padding: var(--space-sm);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  font-size: 0.8125rem;
+}
+
+.project-joint__head {
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.project-joint__sessions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.project-joint__session {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-family: var(--font-mono);
+}
+
 .submit-panel__saved {
   font-size: 0.75rem;
   color: var(--text-secondary);

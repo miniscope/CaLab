@@ -16,10 +16,23 @@ export const CALA_RUN = '2026-11-28_10-00-00_cala';
 export const CELL_IDS = [3, 17, 42, 58];
 /** Frames of its export. */
 export const FRAMES = 600;
+/** The second session of a two-session fixture (`AnimalOptions.joint`), 20 minutes later. */
+export const SESSION_B = '2026_11_10/09_20_00';
+/** Its Miniscope stream. */
+export const REF_B = `${SESSION_B}/My_V4_Miniscope`;
+/** Frames of its export. */
+export const FRAMES_B = 500;
 
-/** A one-session project with a Miniscope and a behaviour camera. */
-export function fixtureProject(): ProjectFile {
+/** A project with a Miniscope and a behaviour camera; with `joint`, a second Miniscope session. */
+export function fixtureProject(joint = false): ProjectFile {
   const p = emptyProject('mouse1', new Date('2026-11-28T09:00:00.000Z'), 'p-7f3a9c21');
+  const second: ProjectFile['sessions'][number] = {
+    id: SESSION_B,
+    start: '2026-11-10T09:20:00.000Z',
+    label: null,
+    streams: [{ id: 'My_V4_Miniscope', role: 'miniscope', frames: FRAMES_B, previous_ids: [] }],
+    files: [],
+  };
   return {
     ...p,
     sessions: [
@@ -33,12 +46,21 @@ export function fixtureProject(): ProjectFile {
         ],
         files: [],
       },
+      ...(joint ? [second] : []),
     ],
   };
 }
 
-/** A finished cala run file with one stream result of `cells` cells, made at `created`. */
-export function calaRunFile(id: string, ref: string, created: string, cells: number): RunFile {
+/**
+ * A finished cala run file with one stream result of `cells` cells per stream of `ref` (several:
+ * a Joint run, one id space), made at `created`.
+ */
+export function calaRunFile(
+  id: string,
+  ref: string | string[],
+  created: string,
+  cells: number,
+): RunFile {
   return {
     format: 'calab-run',
     version: 2,
@@ -69,19 +91,17 @@ export function calaRunFile(id: string, ref: string, created: string, cells: num
     derived: {},
     frame: null,
     stages: [],
-    results: [
-      {
-        scope: 'stream',
-        stream: ref,
-        sessions: [],
-        status: 'written',
-        artifact: 'cala-export',
-        path: `${ref}/cala-export.npz`,
-        id_space: `cala:${id}`,
-        cells,
-        created,
-      },
-    ],
+    results: (Array.isArray(ref) ? ref : [ref]).map((r) => ({
+      scope: 'stream' as const,
+      stream: r,
+      sessions: [],
+      status: 'written' as const,
+      artifact: 'cala-export',
+      path: `${r}/cala-export.npz`,
+      id_space: `cala:${id}`,
+      cells,
+      created,
+    })),
     record: {},
   };
 }
@@ -89,10 +109,12 @@ export function calaRunFile(id: string, ref: string, created: string, cells: num
 /**
  * Cell-major traces of the fixture export at 20 Hz: per cell, calcium transients (rise 0.05 s,
  * decay 0.5 s, peak 1) at a cell-specific spacing, plus deterministic noise of SD about 0.03.
+ * `frames` and `phase` (shifts the transients) make the second session's.
  */
-export function fixtureTraces(): Float32Array {
+export function fixtureTraces(frames = FRAMES, phase = 0): Float32Array {
+  const FRAMES_ = frames;
   const n = CELL_IDS.length;
-  const out = new Float32Array(n * FRAMES);
+  const out = new Float32Array(n * FRAMES_);
   const dt = 1 / 20;
   const rise = Math.exp(-dt / 0.05);
   const decay = Math.exp(-dt / 0.5);
@@ -104,14 +126,14 @@ export function fixtureTraces(): Float32Array {
   for (let c = 0; c < n; c++) {
     let a = 0;
     let b = 0;
-    for (let f = 0; f < FRAMES; f++) {
-      if (f % (37 + 11 * c) === 5) {
+    for (let f = 0; f < FRAMES_; f++) {
+      if ((f + phase) % (37 + 11 * c) === 5) {
         a += 1;
         b += 1;
       }
       a *= decay;
       b *= rise;
-      out[c * FRAMES + f] = (a - b) * 1.6 + noise();
+      out[c * FRAMES_ + f] = (a - b) * 1.6 + noise();
     }
   }
   return out;
@@ -125,6 +147,11 @@ export interface AnimalOptions {
   signed?: boolean;
   /** `qc_pass` per cell of `CELL_IDS` (default: all pass). */
   qcPass?: number[];
+  /**
+   * A second Miniscope session (`REF_B`, `FRAMES_B` frames) in the same cala run, a Joint run
+   * of one id space: its `qc_pass`, frame rate (default `fps`) and cell ids (default `CELL_IDS`).
+   */
+  joint?: { qcPass?: number[]; fps?: number; ids?: number[] };
 }
 
 /**
@@ -135,7 +162,8 @@ export async function animalFiles(
   o: AnimalOptions = {},
 ): Promise<Map<string, Uint8Array<ArrayBuffer>>> {
   const enc = (s: string) => new TextEncoder().encode(s);
-  const run = calaRunFile(CALA_RUN, REF, '2026-11-28T10:00:00.000Z', CELL_IDS.length);
+  const refs = o.joint ? [REF, REF_B] : REF;
+  const run = calaRunFile(CALA_RUN, refs, '2026-11-28T10:00:00.000Z', CELL_IDS.length);
   const traces = fixtureTraces();
   const exportBytes = await buildCalaExport({
     ids: CELL_IDS,
@@ -147,9 +175,25 @@ export async function animalFiles(
     qcPass: o.qcPass,
   });
   const dir = `calab-project/runs/${CALA_RUN}`;
-  return new Map([
-    ['calab-project/calab-project.json', enc(JSON.stringify(fixtureProject(), null, 2))],
+  const files = new Map([
+    ['calab-project/calab-project.json', enc(JSON.stringify(fixtureProject(!!o.joint), null, 2))],
     [`${dir}/calab-run.json`, enc(JSON.stringify(run, null, 2))],
     [`${dir}/${REF}/cala-export.npz`, exportBytes],
   ]);
+  if (o.joint) {
+    const tracesB = fixtureTraces(FRAMES_B, 13);
+    files.set(
+      `${dir}/${REF_B}/cala-export.npz`,
+      await buildCalaExport({
+        ids: o.joint.ids ?? CELL_IDS,
+        frames: FRAMES_B,
+        fps: o.joint.fps ?? o.fps ?? 20,
+        traces: tracesB,
+        signed: o.signed === false ? undefined : tracesB.map((v) => v - 0.5),
+        run: run as unknown as Record<string, unknown>,
+        qcPass: o.joint.qcPass,
+      }),
+    );
+  }
+  return files;
 }

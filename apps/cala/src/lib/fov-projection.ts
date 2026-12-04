@@ -18,6 +18,10 @@
  * Pixels without data in a frame (moved in from outside the FOV mask by the
  * shift; non-finite) are skipped; a pixel with no data in any frame is NaN.
  *
+ * The trace stage folds each batch into its session's accumulator inside the
+ * fast loop's WASM call (`imagesFor`), from the copy of the frames that call
+ * makes anyway; `addRegistered` / `addOutput` copy the frames in themselves.
+ *
  * A multi-session (Joint) run keeps one pair per session, split at the
  * session boundaries, so each session's export gets its own images. Memory:
  * per session a float64 sum, a uint32 count and a float32 max per pixel
@@ -86,6 +90,17 @@ export class FovProjector {
       this.accs.push(a);
     }
     return a;
+  }
+
+  /**
+   * The accumulator frames `[start, start + count)` all go into (they feed
+   * its mean before the back half and its max after it, as `addRegistered`
+   * and `addOutput` do), or null when they span a session boundary.
+   */
+  imagesFor(start: number, count: number): FovAccumulator | null {
+    const s = this.sessionStart(start);
+    if (count > 1 && this.sessionStart(start + count - 1) !== s) return null;
+    return this.accAt(s).images;
   }
 
   /** Hands `fold` each run of frames `[k0, k1)` of the batch that lies in one session. */

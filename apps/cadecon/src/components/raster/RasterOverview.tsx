@@ -15,7 +15,17 @@ import {
   selectedSubsetIdx,
   setSelectedSubsetIdx,
 } from '../../lib/subset-store.ts';
-import { VIRIDIS_LUT, niceTicks, AXIS_TEXT, viridisCss, getThemeColors } from '@calab/ui/chart';
+import { loadedSessions } from '../../lib/session-store.ts';
+import { SessionStrip } from '../sessions/SessionStrip.tsx';
+import { sessionsSummary } from '../../lib/session-display.ts';
+import {
+  VIRIDIS_LUT,
+  niceTicks,
+  AXIS_TEXT,
+  viridisCss,
+  getThemeColors,
+  drawSessionBoundary,
+} from '@calab/ui/chart';
 import { overview } from '../../lib/overview-store.ts';
 import {
   highlightedCells,
@@ -73,6 +83,10 @@ const SUBSET_FILL = [
   'rgba(255, 85, 204, 0.12)',
   'rgba(204, 204, 204, 0.12)',
 ];
+
+// A (cell, session) tile that fails cala's QC in that session is darkened by a black overlay of
+// this opacity, never through the colour range, which stays one for the whole matrix.
+const QC_FAIL_SHADE_ALPHA = 0.55;
 
 /** Format an axis value: integers plain, otherwise one decimal. */
 function formatTick(v: number): string {
@@ -260,7 +274,9 @@ export function RasterOverview(): JSX.Element {
     // All subsequent vector drawing is in CSS px.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+    drawQcShade(ctx, N, T);
     drawAxes(ctx, N, T);
+    drawSessionBoundaries(ctx, T);
     drawAnnotations(ctx, N);
     if (!isSorted()) drawSubsets(ctx, N, T);
   };
@@ -406,6 +422,43 @@ export function RasterOverview(): JSX.Element {
     ctx.restore();
   };
 
+  /** A line at each session start after the first (a run over several sessions). */
+  const drawSessionBoundaries = (ctx: CanvasRenderingContext2D, T: number) => {
+    const spans = loadedSessions();
+    if (!spans || spans.length < 2) return;
+    for (const s of spans.slice(1))
+      drawSessionBoundary(ctx, plotX + (s.start / T) * plotW, plotY, plotH, {}, 1);
+  };
+
+  /**
+   * Darkens each session's rows that fail cala's QC there. A pixel row holding several cells is
+   * darkened in proportion to the share of them that fail.
+   */
+  const drawQcShade = (ctx: CanvasRenderingContext2D, N: number, T: number) => {
+    const spans = loadedSessions();
+    if (!spans || spans.length < 2) return;
+    const rowsPx = Math.max(1, Math.round(plotH));
+    const rowH = plotH / rowsPx;
+    ctx.save();
+    for (const span of spans) {
+      const qc = span.kernelRows;
+      if (!qc) continue;
+      const x0 = plotX + (span.start / T) * plotW;
+      const w = (span.frames / T) * plotW;
+      for (let py = 0; py < rowsPx; py++) {
+        const r0 = Math.floor((py / rowsPx) * N);
+        const r1 = Math.max(r0 + 1, Math.floor(((py + 1) / rowsPx) * N));
+        let fail = 0;
+        let rows = 0;
+        for (let r = r0; r < r1 && r < N; r++, rows++) if (qc[cellAtRow(r)] !== 1) fail++;
+        if (fail === 0) continue;
+        ctx.fillStyle = `rgba(0, 0, 0, ${(QC_FAIL_SHADE_ALPHA * fail) / rows})`;
+        ctx.fillRect(x0, plotY + py * rowH, w, Math.ceil(rowH));
+      }
+    }
+    ctx.restore();
+  };
+
   /** Clickable subset overlay boxes (K1..Kn), positioned within the plot rect. */
   const drawSubsets = (ctx: CanvasRenderingContext2D, N: number, T: number) => {
     const rects = subsetRectangles();
@@ -508,6 +561,7 @@ export function RasterOverview(): JSX.Element {
         order,
         highlightedCells,
         inspectedCellIndex,
+        loadedSessions,
       ],
       drawRaster,
     ),
@@ -531,6 +585,7 @@ export function RasterOverview(): JSX.Element {
           </select>
         </label>
       </div>
+      <SessionStrip summary={sessionsSummary()} insetLeft={MARGIN_LEFT} insetRight={MARGIN_RIGHT} />
       <div class="raster-container" ref={containerRef}>
         <canvas
           ref={canvasRef}

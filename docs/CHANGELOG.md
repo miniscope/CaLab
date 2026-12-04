@@ -5,10 +5,24 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Added
+
+- Cala: a Joint run of several sessions can settle and extract on the factors Discover wrote, as single recordings do, when the page asks with `?factors=gpu` or `?factors=file` (opt-in; without a switch a Joint run still re-reads the files). The run falls back to the files as a whole, never per session, and each session's export says why.
+- Cala: a recording's factor run first checks that its factors fit in the browser's storage; if not, its Final settle and Extract read the file from the start and the export says why.
+- Cala: exports written by a project run carry the same notes on what the Final settle and Extract read as the Export menu's.
+- CaDecon: **loads the sessions of a Cala Joint run together.** The project panel shows one card per Joint run with a tick box per session; **Load N sessions together** runs them as one CaDecon run with one kernel, one spike size per cell over all its sessions, and subsets that never cross a session (a per-session count, scaled by session length, at least 3). The cells are those that pass Cala's QC in any of the sessions; a cell's sessions where it fails QC stay out of the kernel fit but are still solved. The load is refused when the sessions' cell ids, maximum spikes per frame or frame rates (beyond 1 %) differ, or the traces exceed 1 GiB. **Save to project** writes one activity file per stream under one run; the run file records each session's span, subsets and a per-session kernel check that flags a session beyond 3 standard errors. The raster and trace views mark session boundaries. Loading one stream works as before, with identical results. Subset Configuration gains a **Seed** field (the subset placement seed, 42 by default), and the header shows the frame rate to two decimals.
+- CaDecon: **a Sessions tab and session views for sessions loaded together.** The Sessions tab shows, per session, its activity, its own tau decay against the pooled kernel with the per-session check (⚑ beyond 3 standard errors), its alpha ratio and its QC count, all on fixed axes, and tau decay by session start time. A strip of session blocks sits above the raster, QC-failing (cell, session) tiles are darkened, the Kernel Shape panel shows one median kernel per session, and the Trace Inspector shows the cell's spike size, the session that set it and its alpha by session. Loading one stream looks as before. Cala and CaDecon draw session boundaries the same way.
+
+### Fixed
+
+- CaDecon: the run record (`calab-run.json`), the activity export metadata and `results.json` now report the kernel the final pass solved with (the median shape of the last iterates). `tau_rise` and `tau_decay` used to be those of the last iteration, which differ slightly; files saved before this fix hold the last iteration's values.
+
 ### Changed
 
 - Cala: **faster runs in Firefox.** Firefox copies every buffer sent on a `MessageChannel` between two workers, so cala now sends its frames between workers through the page there, and times WebGPU against the CPU for motion correction at the start of Discover and keeps the faster (the run record's `runtime.motion_choice` says which and why; repeatable runs stay on WebGPU). On a 20-minute recording a whole run took 8:52 instead of about 9:30. Chrome and Safari are unchanged. `?relay=0` and `?gpu=1` turn either off. Results note: `tools/cala-eval/results/2026-12-02-firefox-stage-messages.md`. (#719)
 - calab.miniscope.org and dev.calab.miniscope.org: app URLs are case-insensitive (`/cabana/` redirects to `/CaBaNA/`, also for versioned URLs).
+- Cala: a recording whose frame count is one more than a multiple of the factor window (600 frames) keeps its Final settle and Extract on the factors. Its last two windows are 599 and 2 frames; before, its last frame was left out of the factors and both stages re-read the file.
+- Cala: Discover with factors on (a recording's default) spends about 0.12–0.15 ms less per 600 x 600 frame on its slowest stage: the field-of-view images are taken from the frames the back half already holds, and the frames for the compressor are written into reused buffers. Results are unchanged.
 
 ## [py/v0.7.0] - 2026-12-02
 

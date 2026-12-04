@@ -26,6 +26,7 @@ import {
 import { TraceLegend, type LegendItemConfig } from '@calab/ui';
 import {
   transientZonePlugin,
+  sessionBoundaryPlugin,
   solverInputLabel,
   createGroundTruthCalciumSeries,
   createGroundTruthSpikesSeries,
@@ -37,6 +38,7 @@ import {
   currentTauDecay,
   iterationHistory,
   runMaxFiringRate,
+  stitchCellResult,
   type TraceResultEntry,
 } from '../../lib/iteration-store.ts';
 import {
@@ -79,6 +81,10 @@ import { hpFilterEnabled, lpFilterEnabled } from '../../lib/algorithm-store.ts';
 import { subsetRectangles, selectedSubsetIdx } from '../../lib/subset-store.ts';
 import { dataIndex, nonFiniteSkipMessage } from '@calab/io';
 import { reconvolveAR2 } from '../../lib/reconvolve.ts';
+import { loadedSessions } from '../../lib/session-store.ts';
+import { sessionLabel } from '../../lib/session-view.ts';
+import { TraceSessionStrip } from './TraceSessionStrip.tsx';
+import { sessionsSummary } from '../../lib/session-display.ts';
 import { CellSelector } from './CellSelector.tsx';
 import { projectSource } from '../../lib/project-store.ts';
 import '../../styles/trace-inspector.css';
@@ -152,17 +158,8 @@ export function TraceInspector(): JSX.Element {
     if (cellIdx == null) return null;
 
     const histEntry = viewedHistoryEntry();
-    if (histEntry) {
-      // Prefer the stitched full-length result (subsetIdx=-1); fall back to first match
-      let fallback: TraceResultEntry | null = null;
-      for (const entry of Object.values(histEntry.results)) {
-        if (entry.cellIndex === cellIdx) {
-          if (entry.subsetIdx === -1) return entry;
-          if (!fallback) fallback = entry;
-        }
-      }
-      return fallback;
-    }
+    if (histEntry)
+      return stitchCellResult(histEntry.results, cellIdx, subsetRectangles(), numTimepoints());
 
     return cellResultLookup().get(cellIdx) ?? null;
   });
@@ -191,7 +188,9 @@ export function TraceInspector(): JSX.Element {
   });
 
   // Reconvolved trace — the solver always operates on the baseline-subtracted
-  // working trace, so result.baseline is ~0. Use it directly.
+  // working trace, so result.baseline is ~0. Use it directly. A final result over several
+  // sessions is reconvolved session by session with that session's own fit and rate (NaN where
+  // the cell was not solved).
   const reconvolvedTrace = createMemo((): Float32Array | null => {
     const result = effectiveResult();
     if (!result) return null;
@@ -199,7 +198,17 @@ export function TraceInspector(): JSX.Element {
     const tauD = effectiveTauDecay();
     const fs = samplingRate();
     if (tauR == null || tauD == null || !fs) return null;
-    return reconvolveAR2(result.sCounts, tauR, tauD, fs, result.alpha, result.baseline);
+    const spans = loadedSessions();
+    if (!spans || spans.length < 2 || !result.sessions || result.sessions.length !== spans.length)
+      return reconvolveAR2(result.sCounts, tauR, tauD, fs, result.alpha, result.baseline);
+    const out = new Float32Array(result.sCounts.length).fill(NaN);
+    spans.forEach((span, k) => {
+      const fit = result.sessions![k];
+      if (!fit) return;
+      const counts = result.sCounts.subarray(span.start, span.start + span.frames);
+      out.set(reconvolveAR2(counts, tauR, tauD, span.fs, fit.alpha, fit.baseline), span.start);
+    });
+    return out;
   });
 
   // The solver's working trace: baseline-subtracted always, HP/LP-filtered when
@@ -541,6 +550,14 @@ export function TraceInspector(): JSX.Element {
     return zones;
   });
 
+  // Session starts after the first, in seconds of the concatenated recording.
+  const boundaries = createMemo(() => {
+    const spans = loadedSessions();
+    const fs = samplingRate();
+    if (!spans || spans.length < 2 || !fs) return [];
+    return spans.slice(1).map((s) => ({ t: s.start / fs, label: sessionLabel(s.ref) }));
+  });
+
   const transientEndS = createMemo(() => {
     const tauD = effectiveTauDecay();
     const fs = samplingRate();
@@ -595,6 +612,7 @@ export function TraceInspector(): JSX.Element {
             <span>spikes: {spikeCount()}</span>
           </Show>
         </div>
+        <TraceSessionStrip result={effectiveResult()} summary={sessionsSummary()} />
         <Show when={effectiveResult()}>
           <div class="trace-inspector__diagnostics" data-testid="solve-diagnostics">
             <For each={solveDiagnosticNotes(effectiveResult() ?? undefined)}>
@@ -616,6 +634,7 @@ export function TraceInspector(): JSX.Element {
             zoomEnd={zoomEnd()}
             onZoomChange={handleZoomChange}
             highlightZones={subsetZones()}
+            boundaries={boundaries()}
           />
         </div>
 
@@ -630,7 +649,7 @@ export function TraceInspector(): JSX.Element {
             syncKey="cadecon-trace"
             onZoomChange={handleZoomChange}
             yRange={globalYRange()}
-            plugins={[transientZonePlugin(transientEndS)]}
+            plugins={[transientZonePlugin(transientEndS), sessionBoundaryPlugin(boundaries)]}
           />
         </div>
       </Show>

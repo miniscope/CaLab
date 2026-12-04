@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { nextTabForRunState } from '../analysis-tab.ts';
+import { analysisTabs, nextTabForRunState, shownTab } from '../analysis-tab.ts';
 
 describe('nextTabForRunState', () => {
   it('a fresh start shows Asymptote', () => {
@@ -20,5 +20,23 @@ describe('nextTabForRunState', () => {
   it('never moves a user off the Kernel tab', () => {
     expect(nextTabForRunState('running', 'idle', 'kernel')).toBe('kernel');
     expect(nextTabForRunState('complete', 'running', 'kernel')).toBe('kernel');
+  });
+});
+
+describe('the Sessions tab', () => {
+  it('is listed only for a load of several sessions', () => {
+    expect(analysisTabs(false)).toEqual(['asymptote', 'kernel', 'results']);
+    expect(analysisTabs(true)).toEqual(['asymptote', 'kernel', 'sessions', 'results']);
+  });
+
+  it('falls back to Asymptote once the load is one session', () => {
+    expect(shownTab('sessions', false)).toBe('asymptote');
+    expect(shownTab('sessions', true)).toBe('sessions');
+    expect(shownTab('kernel', false)).toBe('kernel');
+  });
+
+  it('is never left by a run-state move', () => {
+    expect(nextTabForRunState('running', 'idle', 'sessions')).toBe('sessions');
+    expect(nextTabForRunState('complete', 'running', 'sessions')).toBe('sessions');
   });
 });

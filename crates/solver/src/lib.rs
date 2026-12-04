@@ -97,6 +97,8 @@ mod version_tests {
 
 #[cfg(test)]
 mod degenerate_tests;
+#[cfg(test)]
+mod segments_tests;
 
 #[cfg(feature = "pybindings")]
 pub mod py_api;

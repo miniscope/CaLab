@@ -250,6 +250,50 @@ memory only. A CaDecon run loads only the cells that pass cala's QC by default
 panel's toggle loads all cells. The choice is the run file's
 `record.cells` (`pass_qc_only`, `qc_judged`, `in_export`, `loaded`).
 
+The streams of one cala Joint run (results of one run that share one id space)
+show as one card with a tick box per session; **Load N sessions together**
+loads the ticked sessions as one CaDecon run. The loaded cells are those that
+pass QC in any ticked session (all cells with the QC toggle off); a cell's
+sessions where it fails QC stay out of the kernel fit and are still solved,
+and only a session where its trace is not finite is skipped. Time is the
+sessions one after another. The load is refused when the
+sessions' cell id lists differ, when their frame rates differ by more than 1 %
+or give a different maximum spikes per frame, or when the traces would take
+more than 1 GiB. Subsets never cross a session: each session gets
+`round(K × its length / mean length)` of them (at least 3), all of one size.
+One kernel is fitted from all sessions; each cell gets one spike size,
+searched over all its sessions together, and a per-session baseline and
+alpha. Save writes one `cadecon-activity.npz` per stream under the one run
+folder, each with the stream's own frame rate and frame times, and the run
+file has one result per stream. Its `record.mode` is `joint`;
+`record.sessions` lists each session's `stream`, `start`, `start_frame`,
+`frames`, `fs`, cells, skipped cells, subsets, the session's kernel read from
+its own subsets beside the others' (`kernel_check`, with `z_tau_decay` and
+`flagged` beyond 3 standard errors) and the median alpha ratio;
+`record.kernel_spread` gives the subsets' kernel spread and
+`record.subset_size` the subset size. The activity file adds `spike_size`
+(one per cell); its metadata adds `size_session` (the session whose size the
+search kept) and `spike_size_busiest_alone` (the size the cell's busiest
+session would give alone), for comparison. A single stream loads and runs as
+before.
+
+On screen, a load of several sessions adds a strip of session blocks (as wide
+as their frames, in one colour per session) above the raster, lines at the
+session boundaries in the raster and both trace views, and darkens each
+(cell, session) tile that fails QC; the raster keeps one colour range over
+the whole matrix. A **Sessions** tab beside Kernel shows one row per session:
+its activity (events per cell per minute, log axis 1 to 1000), its own tau
+decay (the median of its subsets, with their spread) against the pooled
+kernel and the spread of all subsets on an axis fixed at 0.5× to 1.5× the
+pooled value, the check's z (⚑ and a hollow dot for a flagged session), its
+median alpha ratio on a fixed ×0.5 to ×2 axis, and its QC-pass count; below,
+tau decay by session start, on the true start times when the project knows
+them. The Kernel Shape panel draws the subsets faint in their session's colour,
+one median free kernel per session, and the run's kernel bold. The Trace
+Inspector shows the cell's spike size, the session that set it, and its alpha
+by session on the ×0.5 to ×2 axis. These views read results the run already
+made; they change nothing that is saved. A single stream has no Sessions tab.
+
 | Key       | What                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `run`     | `id` (`<local time>_cala`, its folder name), `app`, `app_version`, `engine_version`, `git_commit`, `project`, `plan` (`{id, step, kind}`), `status`, `stopped`, `created`, `updated`                                                                                                                                                                                                                                          |
@@ -472,6 +516,12 @@ starts at that boundary, with the reason as its tooltip. A failed boundary's
 badge offers **Re-plan as Separate**: the chain's sessions go into the run plan
 as Separate runs (only the plan changes; nothing starts). View results shows
 the flag of the result's session.
+
+A Joint run's Final settle and Extract re-read the files by default. With
+`?factors=gpu` or `?factors=file` on the page they read the factors Discover
+wrote instead, whose windows end at every session start; the run falls back to
+the files as a whole, never one session at a time (`docs/stages.md`, "A Joint
+run on factors").
 
 ## Not yet (later PRs)
 

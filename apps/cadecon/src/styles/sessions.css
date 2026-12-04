@@ -1,0 +1,219 @@
+/* Session views: the Sessions tab, the session strip and the trace inspector's session strip. */
+
+.sessions {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-1);
+  overflow-x: hidden;
+  overflow-y: auto;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.sessions__empty {
+  margin: var(--space-3) var(--space-2);
+  color: var(--text-tertiary);
+  font-size: var(--font-size-xs);
+}
+
+.sessions__table {
+  display: flex;
+  flex-direction: column;
+}
+
+.sessions__row {
+  display: grid;
+  grid-template-columns:
+    minmax(6.5em, 1fr) minmax(0, 1.2fr) minmax(0, 2.4fr) minmax(0, 1.4fr)
+    minmax(7.5em, 0.9fr);
+  align-items: center;
+  column-gap: var(--space-3);
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sessions__row--head {
+  padding-top: 0;
+  color: var(--text-tertiary);
+  font-weight: var(--font-weight-medium);
+  border-bottom-color: var(--border-default);
+}
+
+.sessions__unit {
+  font-weight: var(--font-weight-normal);
+  opacity: 0.85;
+}
+
+.sessions__name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sessions__swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.sessions__flag {
+  color: var(--status-warning);
+  cursor: help;
+}
+
+.sessions__cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sessions__cell > .meter,
+.sessions__cell > .range-bar {
+  flex: 1;
+  min-width: 40px;
+}
+
+.sessions__figure {
+  flex: none;
+  min-width: 3.4em;
+  text-align: right;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sessions__z {
+  flex: none;
+  min-width: 3.6em;
+  text-align: right;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sessions__z--flagged {
+  color: var(--status-warning);
+  font-weight: var(--font-weight-semibold);
+}
+
+.sessions__drift-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.sessions__drift-title {
+  color: var(--text-tertiary);
+  font-weight: var(--font-weight-medium);
+}
+
+.sessions__stats {
+  display: flex;
+  gap: var(--space-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.sessions__stats strong {
+  color: var(--text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+.sessions__drift-plot {
+  display: block;
+  width: 100%;
+  max-height: 170px;
+}
+
+.sessions__drift-band {
+  fill: var(--track);
+}
+
+.sessions__drift-grid {
+  stroke: var(--border-subtle);
+  stroke-width: 1;
+}
+
+.sessions__drift-pooled {
+  stroke: var(--ink-2);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.sessions__drift-whisker {
+  stroke: var(--ink-2);
+  stroke-width: 1.5;
+}
+
+.sessions__drift-tick {
+  fill: var(--text-tertiary);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Session strip: one block per session, as wide as its frames. */
+.session-strip {
+  display: flex;
+  height: 16px;
+  gap: 1px;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.session-strip__block {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  background: var(--bg-inset);
+  border-top: 3px solid var(--block-color);
+  box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-strip__flag {
+  color: var(--status-warning);
+}
+
+/* Trace inspector: the cell's spike size and its alpha by session. */
+.trace-sessions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-sessions strong {
+  color: var(--text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+.trace-sessions__set {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.trace-sessions__alpha {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.trace-sessions__alpha > .range-bar {
+  width: 140px;
+}

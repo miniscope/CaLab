@@ -77,6 +77,22 @@ impl FovAccumulator {
         }
     }
 
+    /// Runs `back` on whole frames in place with the images folded around it,
+    /// as the trace stage feeds them: the mean from `frames` as they come in,
+    /// the max from what `back` leaves in them. Bit-identical to `add_mean`,
+    /// `back`, `add_max` called one after the other. When `back` fails, the
+    /// mean holds the batch and the max does not.
+    pub fn fold_around<E>(
+        &mut self,
+        frames: &mut [f32],
+        back: impl FnOnce(&mut [f32]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.add_mean(frames);
+        back(frames)?;
+        self.add_max(frames);
+        Ok(())
+    }
+
     /// The mean image: `sum / count` rounded to f32, NaN where `count` is 0.
     pub fn mean(&self) -> Vec<f32> {
         self.sum
@@ -183,6 +199,53 @@ mod tests {
         assert_eq!(acc.frames(), 23);
         assert_eq!(bits(&acc.mean()), bits(&mean));
         assert_eq!(bits(&acc.max()), bits(&max));
+    }
+
+    #[test]
+    fn fold_around_matches_the_separate_calls_bit_for_bit() {
+        let px = 48;
+        let mut rng = crate::test_rng::Lcg(11);
+        let input: Vec<f32> = (0..5 * px)
+            .map(|i| {
+                if i % 7 == 0 {
+                    f32::NAN
+                } else {
+                    (rng.next() - 0.5) * 300.0
+                }
+            })
+            .collect();
+        // A stand-in for the back half: changes every value, some to NaN.
+        let back = |f: &mut [f32]| -> Result<(), ()> {
+            for (i, v) in f.iter_mut().enumerate() {
+                *v = if i % 11 == 0 {
+                    f32::NAN
+                } else {
+                    *v * 0.5 - 3.0
+                };
+            }
+            Ok(())
+        };
+        let mut separate = FovAccumulator::new(px);
+        let mut a = input.clone();
+        separate.add_mean(&a);
+        back(&mut a).unwrap();
+        separate.add_max(&a);
+        let mut fused = FovAccumulator::new(px);
+        let mut b = input.clone();
+        fused.fold_around(&mut b, back).unwrap();
+        assert_eq!(bits(&a), bits(&b));
+        assert_eq!(fused.frames(), separate.frames());
+        assert_eq!(bits(&fused.mean()), bits(&separate.mean()));
+        assert_eq!(bits(&fused.max()), bits(&separate.max()));
+    }
+
+    #[test]
+    fn fold_around_keeps_the_mean_when_back_fails() {
+        let mut acc = FovAccumulator::new(2);
+        let mut frames = [1.0, 2.0];
+        assert!(acc.fold_around(&mut frames, |_| Err(())).is_err());
+        assert_eq!(acc.frames(), 1);
+        assert!(acc.max().iter().all(|m| m.is_nan()));
     }
 
     #[test]

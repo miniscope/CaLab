@@ -13,6 +13,7 @@ import {
   CADECON_PARAMS_SCHEMA,
   CADECON_PARAMS_SCHEMA_DOC,
   CADECON_PARAMS_VERSION,
+  JOINT_SUBSET_DEFAULTS,
   type CadeconParams,
 } from './cadecon-params.ts';
 import {
@@ -30,7 +31,14 @@ import {
   kernelFistaTol,
   kernelSmoothLambda,
 } from './algorithm-store.ts';
-import { numSubsets, targetCoverage, aspectRatio, seed } from './subset-store.ts';
+import {
+  numSubsets,
+  subsetsPerSession,
+  targetCoverage,
+  aspectRatio,
+  seed,
+  subsetPlan,
+} from './subset-store.ts';
 
 /** CaDecon's registration with the project layer. */
 export const CADECON_SPEC = registerApp({
@@ -49,6 +57,7 @@ export function currentParams(): CadeconParams {
   return {
     subsets: {
       num_subsets: numSubsets(),
+      subsets_per_session: subsetsPerSession(),
       target_coverage: targetCoverage(),
       aspect_ratio: aspectRatio(),
       seed: seed(),
@@ -77,15 +86,24 @@ export function currentParams(): CadeconParams {
 
 /**
  * A run file's `config.sources` for `params`: each setting's pointer, `default` when it equals the
- * schema's default (for the number of subsets, the default rule: one per solver worker), else
- * `ui` (CaDecon reads no project or file layers).
+ * default (for the number of subsets, the default rule: one per solver worker; for coverage and
+ * aspect of a run over several sessions, `joint` true, the Joint defaults), else `ui` (CaDecon
+ * reads no project or file layers).
  */
-export function paramSources(params: CadeconParams): Record<string, string> {
+export function paramSources(params: CadeconParams, joint = false): Record<string, string> {
   const out: Record<string, string> = {};
+  const jointDefault: Record<string, number> = {
+    '/subsets/target_coverage': JOINT_SUBSET_DEFAULTS.target_coverage,
+    '/subsets/aspect_ratio': JOINT_SUBSET_DEFAULTS.aspect_ratio,
+  };
   for (const f of schemaFields(CADECON_PARAMS_SCHEMA_DOC)) {
     const v = getAt(params, f.pointer);
     const byDefault =
-      f.pointer === '/subsets/num_subsets' ? v === resolveWorkerCount() : v === f.default;
+      f.pointer === '/subsets/num_subsets'
+        ? v === resolveWorkerCount()
+        : joint && f.pointer in jointDefault
+          ? v === jointDefault[f.pointer]
+          : v === f.default;
     out[f.pointer] = byDefault ? 'default' : 'ui';
   }
   return out;
@@ -94,6 +112,8 @@ export function paramSources(params: CadeconParams): Record<string, string> {
 /** What the run on screen was started with; null before any run. */
 export interface RunSnapshot {
   params: CadeconParams;
+  /** Where the run's subsets went: per session, and their size in frames and rows. */
+  subsets: { perSession: number[]; frames: number; cells: number };
   /** The trace matrix the run was started on (identity: results belong to this data only). */
   data: unknown;
   /** When it started, ISO time. */
@@ -109,8 +129,10 @@ export { runSnapshot };
 
 /** Record the settings a run starts with (called by `startRun`). */
 export function snapshotRunStart(data: unknown, now: Date = new Date()): void {
+  const plan = subsetPlan();
   setRunSnapshot({
     params: currentParams(),
+    subsets: { perSession: plan.perSession, frames: plan.tSub, cells: plan.nSub },
     data,
     started: now.toISOString(),
     stoppedByUser: false,

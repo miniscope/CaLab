@@ -53,6 +53,7 @@
 /* Inline legend below chart */
 .kernel-display__legend {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-sm, 8px);
   font-size: 0.7rem;
   font-family: var(--font-mono);
