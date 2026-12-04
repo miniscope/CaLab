@@ -19,6 +19,8 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Changed
 
+- CaDecon (web app): the kernel is fit only on each subset's valid window, the frames the counted events fully explain (`kernel_est::estimate_free_kernel_valid`, WASM `indeca_estimate_kernel_valid`). Since #269 the trace jobs leave the first and last 2 tau_d of each subset uncounted, and the kernel fit absorbed that calcium, so the kernel lengthened on shorter subsets (half recordings, more subsets): up to 1.8x on real 1p data. Split-half kernels on the MiniXL recordings are now as stable as the September build on 6 of 7, and K = 8 vs K = 2 agree to 0.88-1.15. A subset whose windows leave fewer valid frames than kernel lags falls back to the plain fit and is counted in the iteration snapshot (`validWindowFallbacks`). The edge padding is one helper (`threshold::edge_pad`) shared by the trace jobs and the kernel fit. Counts and the final pass are unchanged; the Python bindings keep the plain fit.
+
 - calab.miniscope.org and dev.calab.miniscope.org: app URLs are case-insensitive (`/cabana/` redirects to `/CaBaNA/`, also for versioned URLs).
 - Cala: a recording whose frame count is one more than a multiple of the factor window (600 frames) keeps its Final settle and Extract on the factors. Its last two windows are 599 and 2 frames; before, its last frame was left out of the factors and both stages re-read the file.
 - Cala: Discover with factors on (a recording's default) spends about 0.12–0.15 ms less per 600 x 600 frame on its slowest stage: the field-of-view images are taken from the frames the back half already holds, and the frames for the compressor are written into reused buffers. Results are unchanged.
