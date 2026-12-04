@@ -6,8 +6,8 @@ import { test, expect, skipWithoutOpfs } from './fixtures.ts';
 import { extract, metaText, noFileSystemAccess, unzip, writeAnimal } from './cala-helpers.ts';
 
 /**
- * A Joint run of two sessions on the factor route, on the CPU (`?factors=file`, which runs
- * headless): its windows are cut at the session start (two sessions of 590 frames, shorter than
+ * A Joint run of two sessions on the factor route (the default, on the GPU; `?factors=file` is
+ * the CPU route, which runs headless; `?factors=0` re-reads the files): its windows are cut at the session start (two sessions of 590 frames, shorter than
  * one 600-frame window, so a window without the cut would hold frames of both), and every
  * session's export says the Final settle and Extract read the factors. With the factors given up
  * mid-run (`?debug&cbacklog`, a backlog cap no window fits), every session's export says both read
@@ -106,6 +106,51 @@ test('Cala: a Joint run with ?factors=file settles and extracts every session on
     expect(text).not.toContain('"source":"file"');
     expect(text).toContain('Extract read the factors');
     // Each session's export holds its own frames.
+    expect(meta.frames).toBe(FRAMES);
+  }
+});
+
+test('Cala: a Joint run without a switch is a GPU factor run; without WebGPU it reads the files and says why', async ({
+  page,
+  browserName,
+}) => {
+  skipWithoutOpfs(browserName);
+  test.setTimeout(600_000);
+  const { metas, discover, extract: ext } = await jointRun(page, '?debug');
+  const webgpu = await page.evaluate(async () => {
+    const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
+    return gpu !== undefined && (await gpu.requestAdapter()) !== null;
+  });
+  test.info().annotations.push({ type: 'webgpu', description: String(webgpu) });
+  // The run took the factor plan: Extract's stage record names its source (Discover's settle
+  // source can be missing on a run this short, which ends before the settle reports its source).
+  expect(ext.source).toMatch(/^(factors|file)$/);
+  if (webgpu) return;
+  // Headless Chromium and Firefox have no WebGPU adapter: the compressor cannot start.
+  expect(ext.source).toBe('file');
+  expect(ext.source_reason).toContain('GPU compressor could not start');
+  expect(discover.settle_source ?? 'file').toBe('file');
+  for (const meta of metas) {
+    const text = JSON.stringify(meta);
+    expect(text).toContain('"source":"file"');
+    expect(text).toContain('GPU compressor could not start');
+    expect(meta.frames).toBe(FRAMES);
+  }
+});
+
+test('Cala: a Joint run with ?factors=0 re-reads the files and records no factor route', async ({
+  page,
+  browserName,
+}) => {
+  skipWithoutOpfs(browserName);
+  test.setTimeout(600_000);
+  const { metas, discover, extract: ext } = await jointRun(page, '?factors=0&debug');
+  expect(discover.settle_source).toBeUndefined();
+  expect(ext.source).toBeUndefined();
+  for (const meta of metas) {
+    const text = JSON.stringify(meta);
+    expect(text).not.toContain('settle_source');
+    expect(text).not.toContain('"source":"factors"');
     expect(meta.frames).toBe(FRAMES);
   }
 });

@@ -563,7 +563,7 @@ reads a file, so the settle and often Extract re-read the file there; see
 waiting windows sit in OPFS as raw int16 frames (432 MB per window at
 600 px), so a long backlog needs several GB of free disk; a write that fails
 marks the factors unusable and both stages re-read the file. A Joint run
-with `?factors=file` runs as with `?compress`. `?factors=file` on a live
+takes the same route as a recording. `?factors=file` on a live
 stream means `?factors`.
 
 ### History review (Advanced: **History review**, off by default)

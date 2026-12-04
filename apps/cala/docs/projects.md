@@ -517,10 +517,10 @@ badge offers **Re-plan as Separate**: the chain's sessions go into the run plan
 as Separate runs (only the plan changes; nothing starts). View results shows
 the flag of the result's session.
 
-A Joint run's Final settle and Extract re-read the files by default. With
-`?factors=gpu` or `?factors=file` on the page they read the factors Discover
-wrote instead, whose windows end at every session start; the run falls back to
-the files as a whole, never one session at a time (`docs/stages.md`, "A Joint
+A Joint run's Final settle and Extract read the factors Discover wrote, as a
+recording's do (the GPU route by default, `?factors=file` the CPU one), whose
+windows end at every session start. `?factors=0` makes them re-read the files.
+The run falls back to the files as a whole, never one session at a time (`docs/stages.md`, "A Joint
 run on factors").
 
 ## Not yet (later PRs)
