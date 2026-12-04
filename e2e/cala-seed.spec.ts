@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Download, Page } from '@playwright/test';
 import { test, expect } from './fixtures.ts';
 import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
-import { extract, metaText, noFileSystemAccess, unzip } from './cala-helpers.ts';
+import { metaText } from './cala-helpers.ts';
 
 /**
  * Seeding and Apply (`apps/cala/docs/stages.md`, "Seeded runs and Apply"), without the File
@@ -21,7 +21,44 @@ import { extract, metaText, noFileSystemAccess, unzip } from './cala-helpers.ts'
 const FRAMES = 590;
 const EVIDENCE = join(homedir(), 'Projects/cala-data/runs/seeding');
 
+/** The entries of a zip whose entries are stored (`ZipStreamWriter`, method 0). */
+function unzip(buf: Buffer): Map<string, Buffer> {
+  let eocd = buf.length - 22;
+  while (buf.readUInt32LE(eocd) !== 0x06054b50) eocd--;
+  const count = buf.readUInt16LE(eocd + 10);
+  let p = buf.readUInt32LE(eocd + 16);
+  const out = new Map<string, Buffer>();
+  for (let i = 0; i < count; i++) {
+    const size = buf.readUInt32LE(p + 24);
+    const nameLen = buf.readUInt16LE(p + 28);
+    const extraLen = buf.readUInt16LE(p + 30);
+    const commentLen = buf.readUInt16LE(p + 32);
+    const local = buf.readUInt32LE(p + 42);
+    const name = buf.toString('utf8', p + 46, p + 46 + nameLen);
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    out.set(name, buf.subarray(start, start + size));
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return out;
+}
+
+function extract(entries: Map<string, Buffer>, into: string): void {
+  for (const [name, bytes] of entries) {
+    const path = join(into, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, bytes);
+  }
+}
+
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
+
+async function noFileSystemAccess(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const w = window as { showDirectoryPicker?: unknown; showSaveFilePicker?: unknown };
+    delete w.showDirectoryPicker;
+    delete w.showSaveFilePicker;
+  });
+}
 
 async function shot(page: Page, name: string): Promise<void> {
   if (existsSync(EVIDENCE)) await page.screenshot({ path: join(EVIDENCE, name), fullPage: true });

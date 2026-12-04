@@ -5,7 +5,11 @@
 //   2. Per-subset kernel estimation (parallel kernel-jobs)
 //   3. Merge: median tauRise/tauDecay across subsets
 //   4. Convergence check
-//   5. On convergence/max iters: finalization pass on ALL cells
+//   5. On convergence/max iters: finalization pass on ALL cells, one segments-job per cell over
+//      every session (one spike size per cell)
+//
+// Subsets lie inside one session and solve at that session's frame rate; a (cell, session) pair
+// enters them only when it feeds the kernel fit (`feedsKernel`).
 
 import { batch } from 'solid-js';
 import {
@@ -21,6 +25,7 @@ import type {
   TraceResult,
   KernelResult,
   SeedTraceResult,
+  SegmentsResult,
   WarmBiexp,
   FitMode,
 } from '../workers/cadecon-types.ts';
@@ -43,6 +48,11 @@ import {
   setRunMaxFiringRate,
   snapshotIteration,
   cellSubsetKey,
+  perTraceResults,
+  convergenceHistory,
+  setSessionCheck,
+  type SessionFit,
+  type TraceResultEntry,
 } from './iteration-store.ts';
 import {
   maxFiringRate,
@@ -66,10 +76,12 @@ import {
   numTimepoints,
   swapped,
   effectiveShape,
-  nonFiniteCounts,
 } from './data-store.ts';
 import { subsetRectangles, type SubsetRectangle } from './subset-store.ts';
-import { dataIndex, isNonFiniteCell } from '@calab/io';
+import { feedsKernel, isNonFinitePair, runSessions, type SessionSpan } from './session-store.ts';
+import { sessionKernelCheck } from './session-check.ts';
+import { spikesPerFrameCap } from './max-firing-rate.ts';
+import { dataIndex } from '@calab/io';
 import { median } from './math-utils.ts';
 import {
   markRunStopped,
@@ -138,6 +150,16 @@ const RISE_FLOOR_MARGIN = 1.05;
 const STABILITY_EPS = 1e-9;
 /** Minimum activity norm for a cell to enter the trace-stability median (excludes silent cells). */
 const STABILITY_MIN_ACTIVITY = 1e-6;
+
+/** `prev` when it holds exactly the values of `next` (so one array is kept), else `next`. */
+function sameOrNew(
+  prev: Float32Array | undefined,
+  next: Float32Array | undefined,
+): Float32Array | undefined {
+  if (!prev || !next || prev.length !== next.length) return next;
+  for (let i = 0; i < next.length; i++) if (!Object.is(prev[i], next[i])) return next;
+  return prev;
+}
 
 /** Sum of squares of an array. */
 function sumSq(a: ArrayLike<number>): number {
@@ -314,42 +336,49 @@ function extractCellTrace(
 
 type TraceInput = { data: ArrayLike<number>; shape: number[] };
 
-/** Per-cell non-finite sample counts; a cell with any is skipped by every solve. */
-type SkipCounts = ArrayLike<number> | null | undefined;
-
 /**
- * Flatten subset rectangles into one (cell, rect, subsetIdx) entry per
- * cell×subset, dropping cells with non-finite samples (the solver rejects
- * them, so a rectangle covering one simply loses that row).
+ * Flatten subset rectangles into one (cell, rect, subsetIdx) entry per cell×subset, keeping the
+ * (cell, session) pairs that feed the kernel fit: a rectangle loses the rows that fail QC in its
+ * session or hold non-finite samples there (the solver rejects them).
  */
 export function subsetCellJobs(
   rects: SubsetRectangle[],
-  skip?: SkipCounts,
+  sessions: readonly SessionSpan[],
 ): { cell: number; rect: SubsetRectangle; subsetIdx: number }[] {
   const jobs: { cell: number; rect: SubsetRectangle; subsetIdx: number }[] = [];
   for (let si = 0; si < rects.length; si++) {
     const rect = rects[si];
+    const span = sessions[rect.session];
     for (let c = rect.cellStart; c < rect.cellEnd; c++) {
-      if (isNonFiniteCell(skip, c)) continue;
+      if (!feedsKernel(span, c)) continue;
       jobs.push({ cell: c, rect, subsetIdx: si });
     }
   }
   return jobs;
 }
 
-/** Wrap a per-cell job builder so cells with non-finite samples dispatch no job. */
-function unlessSkipped<T>(
-  skip: SkipCounts,
-  makeJob: (cell: number, settle: () => void) => T,
-): (cell: number, settle: () => void) => T | null {
-  return (cell, settle) => (isNonFiniteCell(skip, cell) ? null : makeJob(cell, settle));
+/** Cells the finalization pass solves: every cell finite in at least one session. */
+export function finalizationCells(nCells: number, sessions: readonly SessionSpan[]): number[] {
+  const cells: number[] = [];
+  for (let c = 0; c < nCells; c++) if (sessions.some((s) => !isNonFinitePair(s, c))) cells.push(c);
+  return cells;
 }
 
-/** Cells the finalization pass solves: every cell without non-finite samples. */
-export function finalizationCells(nCells: number, skip?: SkipCounts): number[] {
-  const cells: number[] = [];
-  for (let c = 0; c < nCells; c++) if (!isNonFiniteCell(skip, c)) cells.push(c);
-  return cells;
+/**
+ * Refuse a run whose sessions would get different per-frame caps at `maxFiringRate`: one spike
+ * size per cell across sessions assumes one frame duration. Returns the reason, or null.
+ */
+export function capMismatch(
+  sessions: readonly SessionSpan[],
+  maxFiringRate: number,
+): string | null {
+  if (sessions.length < 2) return null;
+  const caps = sessions.map((s) => spikesPerFrameCap(maxFiringRate, s.fs));
+  if (caps.every((c) => c === caps[0])) return null;
+  return (
+    `The sessions get different spikes-per-frame caps at ${maxFiringRate} spikes/s ` +
+    `(${caps.join(', ')}); load sessions with matching frame rates together.`
+  );
 }
 
 /**
@@ -359,12 +388,11 @@ export function finalizationCells(nCells: number, skip?: SkipCounts): number[] {
 async function dispatchTraceJobs(
   runPool: Pool,
   rects: SubsetRectangle[],
-  skip: SkipCounts,
+  sessions: readonly SessionSpan[],
   data: TraceInput,
   isSwapped: boolean,
   tauR: number,
   tauD: number,
-  fs: number,
   maxFiringRate: number,
   maxIters: number,
   tol: number,
@@ -373,7 +401,7 @@ async function dispatchTraceJobs(
   lambda: number,
   prevResults?: Map<number, Float32Array>,
 ): Promise<{ results: Array<Map<number, TraceResult>>; outcome: PhaseOutcome }> {
-  const jobs = subsetCellJobs(rects, skip);
+  const jobs = subsetCellJobs(rects, sessions);
   setTotalSubsetTraceJobs(jobs.length);
   setCompletedSubsetTraceJobs(0);
 
@@ -384,6 +412,7 @@ async function dispatchTraceJobs(
     (i, settle) => {
       const { cell, rect, subsetIdx } = jobs[i];
       const trace = extractCellTrace(cell, rect.tStart, rect.tEnd, data, isSwapped);
+      const fs = sessions[rect.session].fs;
 
       // Warm-start: extract the relevant segment of previous s_counts for this subset window.
       // Previous s_counts cover the full trace; we need just [tStart, tEnd).
@@ -423,9 +452,9 @@ async function dispatchKernelJobs(
   solver: SolverSettings,
   rects: SubsetRectangle[],
   perSubsetResults: Array<Map<number, TraceResult>>,
+  sessions: readonly SessionSpan[],
   data: TraceInput,
   isSwapped: boolean,
-  fs: number,
   kernelLength: number,
   prevKernels?: Float32Array[],
   prevBiexpResults?: WarmBiexp[],
@@ -493,7 +522,7 @@ async function dispatchKernelJobs(
       alphas,
       baselines,
       kernelLength,
-      fs,
+      fs: sessions[rect.session].fs,
       maxIters: solver.kernelMaxIters,
       tol: solver.kernelTol,
       refine: true,
@@ -520,12 +549,11 @@ async function dispatchKernelJobs(
 async function dispatchSeedTraceJobs(
   runPool: Pool,
   rects: SubsetRectangle[],
-  skip: SkipCounts,
+  sessions: readonly SessionSpan[],
   data: TraceInput,
   isSwapped: boolean,
-  fs: number,
 ): Promise<{ results: Array<Map<number, TraceResult>>; outcome: PhaseOutcome }> {
-  const jobs = subsetCellJobs(rects, skip);
+  const jobs = subsetCellJobs(rects, sessions);
   setTotalSubsetTraceJobs(jobs.length);
   setCompletedSubsetTraceJobs(0);
 
@@ -538,7 +566,7 @@ async function dispatchSeedTraceJobs(
       return {
         kind: 'seed-trace',
         trace: extractCellTrace(cell, rect.tStart, rect.tEnd, data, isSwapped),
-        fs,
+        fs: sessions[rect.session].fs,
         onComplete(result: SeedTraceResult) {
           // Wrap SeedTraceResult into a TraceResult so it feeds into dispatchKernelJobs
           results[subsetIdx].set(cell, {
@@ -640,8 +668,11 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
   const tauRiseFloor = Math.max(1 / fs, RISE_CLAMP_FLOOR_S);
   const rects = subsetRectangles();
   const isSwap = swapped();
-  // Cells with NaN/Inf samples are skipped by every solve (scanned once at load).
-  const skip = nonFiniteCounts();
+  // Per session: its frames, rate, QC mask and non-finite counts (scanned once at load). A
+  // (cell, session) pair with non-finite samples is skipped by every solve.
+  const sessions = runSessions();
+  const capError = capMismatch(sessions, maxFiringRateHz);
+  if (capError) throw new Error(capError);
   const nCells = numCells();
   const nTp = numTimepoints();
   const hpOn = hpFilterEnabled();
@@ -661,7 +692,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
   // Uses the same subset rectangles and dispatchKernelJobs as the iterative loop,
   // but replaces FISTA trace inference with Rust peak detection (no kernel needed).
   setRunPhase('inference');
-  const seedTraces = await dispatchSeedTraceJobs(runPool, rects, skip, data, isSwap, fs);
+  const seedTraces = await dispatchSeedTraceJobs(runPool, rects, sessions, data, isSwap);
   assertCurrent(runId);
   checkPhase('seed-trace', seedTraces.outcome);
   const seedTraceResults = seedTraces.results;
@@ -677,9 +708,9 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
     solver,
     rects,
     seedTraceResults,
+    sessions,
     data,
     isSwap,
-    fs,
     seedKernelLength,
   );
   assertCurrent(runId);
@@ -769,11 +800,11 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
       totalSubsetFits: 0,
       subsets: [],
     });
-    const initEntries: Record<string, import('./iteration-store.ts').TraceResultEntry> = {};
+    const initEntries: Record<string, TraceResultEntry> = {};
     for (let si = 0; si < rects.length; si++) {
       const rect = rects[si];
       for (let c = rect.cellStart; c < rect.cellEnd; c++) {
-        if (isNonFiniteCell(skip, c)) continue;
+        if (!feedsKernel(sessions[rect.session], c)) continue;
         initEntries[cellSubsetKey(c, si)] = {
           cellIndex: c,
           subsetIdx: si,
@@ -807,12 +838,11 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
     const traceJobs = await dispatchTraceJobs(
       runPool,
       rects,
-      skip,
+      sessions,
       data,
       isSwap,
       tauR,
       tauD,
-      fs,
       maxFiringRateHz,
       solver.traceMaxIters,
       solver.traceTol,
@@ -847,7 +877,8 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
     >();
     // Map cell → full-length filtered trace (stitched from subset windows)
     const cellFiltered = new Map<number, Float32Array>();
-    const batchEntries: Record<string, import('./iteration-store.ts').TraceResultEntry> = {};
+    const batchEntries: Record<string, TraceResultEntry> = {};
+    const lastEntries = perTraceResults();
     for (let si = 0; si < rects.length; si++) {
       const rect = rects[si];
       for (const [cell, result] of traceResults[si]) {
@@ -877,12 +908,15 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
           diagnostics: solveDiagnostics(result),
         });
 
-        // Accumulate per cell×subset result for alpha/threshold trends tracking
-        batchEntries[cellSubsetKey(cell, si)] = {
+        // Accumulate per cell×subset result for alpha/threshold trends tracking. The working
+        // trace does not depend on the kernel, so an iteration's copy usually equals the last
+        // one: keep the last array then, so the iteration history holds one copy.
+        const key = cellSubsetKey(cell, si);
+        batchEntries[key] = {
           cellIndex: cell,
           subsetIdx: si,
           sCounts: result.sCounts,
-          filteredTrace: result.filteredTrace,
+          filteredTrace: sameOrNew(lastEntries[key]?.filteredTrace, result.filteredTrace),
           alpha: result.alpha,
           baseline: result.baseline,
           threshold: result.threshold,
@@ -933,9 +967,9 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
       solver,
       rects,
       traceResults,
+      sessions,
       data,
       isSwap,
-      fs,
       kernelLength,
       prevKernels,
       prevBiexpResults,
@@ -1062,6 +1096,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
         totalSubsetFits: kernelResults.length,
         subsets: kernelResults.map((r) => ({
           subsetIdx: r.subsetIdx,
+          trustworthy: isTrustworthyFit(r),
           tauRise: r.tauRise,
           tauDecay: r.tauDecay,
           beta: r.beta,
@@ -1120,53 +1155,126 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
     setCurrentTauDecay(tauD);
   }
 
-  // Finalization: re-run trace inference on ALL cells with converged kernel
+  // The per-session kernel check reads the fits the loop already made (display and record
+  // only; it changes no result).
+  setSessionCheck(sessionKernelCheck(convergenceHistory(), rects, sessions.length, selWindow));
+
+  // Finalization: every cell over every session with the final kernel, one job per cell, so
+  // each cell gets one spike size over all its sessions (with one session: the trace solve).
   if (runState() !== 'stopping') {
     setRunPhase('finalization');
-    setTotalSubsetTraceJobs(finalizationCells(nCells, skip).length);
+    const cells = finalizationCells(nCells, sessions);
+    setTotalSubsetTraceJobs(cells.length);
     setCompletedSubsetTraceJobs(0);
+    const lengths = Uint32Array.from(sessions, (s) => s.frames);
+    const rates = Float64Array.from(sessions, (s) => s.fs);
+    const gains = new Float64Array(sessions.length).fill(1);
 
     const finOutcome = await runJobs(
       runPool,
-      nCells,
-      unlessSkipped(skip, (c, settle) => ({
-        kind: 'trace',
-        trace: extractCellTrace(c, 0, nTp, data, isSwap),
-        tauRise: tauR,
-        tauDecay: tauD,
-        fs,
-        maxFiringRate: maxFiringRateHz,
-        maxIters: solver.traceMaxIters,
-        tol: solver.traceTol,
-        hpEnabled: hpOn,
-        lpEnabled: lpOn,
-        lambda: sparsityLambda,
-        // Warm-start finalization from subset iteration results where available.
-        // prevTraceCounts has full-length s_counts for cells that appeared in subsets.
-        warmCounts: prevTraceCounts?.get(c),
-        onComplete(result: TraceResult) {
-          batch(() => {
-            updateTraceResult(cellSubsetKey(c, -1), {
-              cellIndex: c,
-              subsetIdx: -1,
-              sCounts: result.sCounts,
-              filteredTrace: result.filteredTrace,
-              alpha: result.alpha,
-              baseline: result.baseline,
-              threshold: result.threshold,
-              pve: result.pve,
-              pveCeiling: processedCeiling(result.filteredTrace, result.noiseVarProcessed),
-              ...solveDiagnostics(result),
+      cells.length,
+      (i, settle) => {
+        const c = cells[i];
+        return {
+          kind: 'segments',
+          trace: extractCellTrace(c, 0, nTp, data, isSwap),
+          lengths,
+          fs: rates,
+          gains,
+          tauRise: tauR,
+          tauDecay: tauD,
+          maxFiringRate: maxFiringRateHz,
+          maxIters: solver.traceMaxIters,
+          tol: solver.traceTol,
+          hpEnabled: hpOn,
+          lpEnabled: lpOn,
+          lambda: sparsityLambda,
+          onComplete(result: SegmentsResult) {
+            batch(() => {
+              updateTraceResult(cellSubsetKey(c, -1), finalEntry(c, result, sessions));
+              settle();
             });
-            settle();
-          });
-        },
-      })),
+          },
+        };
+      },
       setCompletedSubsetTraceJobs,
     );
     assertCurrent(runId);
     checkPhase('finalization', finOutcome);
   }
+}
+
+/**
+ * Cell `cell`'s final result from its segments solve: counts and working trace over every
+ * frame (zeros in a session it was not solved in), each session's own fit in `sessions`, and
+ * the cell's shared spike size. The cell's scalars are those of the session that set the size
+ * (else its first solved one): with one session, exactly the trace solve's.
+ */
+export function finalEntry(
+  cell: number,
+  r: SegmentsResult,
+  sessions: readonly SessionSpan[],
+): TraceResultEntry {
+  const total = sessions.reduce((a, s) => a + s.frames, 0);
+  const solved = r.segments.flatMap((seg, k) => (seg ? [k] : []));
+  const lead = r.sizeSegment !== null && r.segments[r.sizeSegment] ? r.sizeSegment : solved[0];
+  const head = r.segments[lead]!;
+  if (sessions.length === 1)
+    return {
+      cellIndex: cell,
+      subsetIdx: -1,
+      sCounts: head.sCounts,
+      filteredTrace: head.filteredTrace,
+      alpha: head.alpha,
+      baseline: head.baseline,
+      threshold: head.threshold,
+      pve: head.pve,
+      pveCeiling: processedCeiling(head.filteredTrace, head.noiseVarProcessed),
+      ...solveDiagnostics(head),
+      sessions: [sessionFit(head)],
+      spikeSize: r.spikeSize,
+      spikeSizeBusiestAlone: r.spikeSizeBusiestAlone,
+      sizeSession: r.sizeSegment,
+    };
+  const sCounts = new Float32Array(total);
+  const hasFiltered = solved.every((k) => r.segments[k]!.filteredTrace);
+  const filteredTrace = hasFiltered ? new Float32Array(total) : undefined;
+  let dropped = 0;
+  r.segments.forEach((seg, k) => {
+    if (!seg) return;
+    sCounts.set(seg.sCounts, sessions[k].start);
+    if (filteredTrace && seg.filteredTrace) filteredTrace.set(seg.filteredTrace, sessions[k].start);
+    dropped += seg.droppedSpikes ?? 0;
+  });
+  return {
+    cellIndex: cell,
+    subsetIdx: -1,
+    sCounts,
+    filteredTrace,
+    alpha: head.alpha,
+    baseline: head.baseline,
+    threshold: head.threshold,
+    pve: head.pve,
+    pveCeiling: processedCeiling(head.filteredTrace, head.noiseVarProcessed),
+    ...solveDiagnostics(head),
+    droppedSpikes: dropped,
+    rectifiedInput: solved.some((k) => r.segments[k]!.rectifiedInput),
+    sessions: r.segments.map((seg) => (seg ? sessionFit(seg) : null)),
+    spikeSize: r.spikeSize,
+    spikeSizeBusiestAlone: r.spikeSizeBusiestAlone,
+    sizeSession: r.sizeSegment,
+  };
+}
+
+/** One session's own fit within a cell's segments solve. */
+function sessionFit(seg: TraceResult): SessionFit {
+  return {
+    alpha: seg.alpha,
+    baseline: seg.baseline,
+    threshold: seg.threshold,
+    pve: seg.pve,
+    pveCeiling: processedCeiling(seg.filteredTrace, seg.noiseVarProcessed),
+  };
 }
 
 export function pauseRun(): void {

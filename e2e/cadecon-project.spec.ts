@@ -7,7 +7,9 @@ import {
   CALA_RUN,
   CELL_IDS,
   FRAMES,
+  FRAMES_B,
   REF,
+  REF_B,
 } from '../apps/cadecon/src/lib/__tests__/project-fixture.ts';
 import { ZipArchive } from '../packages/io/src/zip-reader.ts';
 import { openCadeconActivity } from '../packages/io/src/cadecon-activity.ts';
@@ -148,6 +150,78 @@ test('CaDecon: a project loads only the QC-passing cells unless all are asked fo
     await scope.getByTestId('stream-load').click();
     await expect(page.getByTestId('project-loaded')).toContainText('all 4 cells (QC ignored)');
     await expect(page.locator('.cell-selector__select option')).toHaveCount(CELL_IDS.length);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A cala Joint run (two sessions sharing one id space) loads as one card: both sessions run
+ * together, and the saved zip holds one activity file per stream under one run, with the
+ * per-session record.
+ */
+test('CaDecon: a cala Joint run loads its sessions together and saves one file per stream', async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  const root = mkdtempSync(join(tmpdir(), 'cadecon-project-'));
+  try {
+    const animal = await writeAnimal(root, { joint: {} });
+    await page.addInitScript(() => {
+      delete (window as { showDirectoryPicker?: unknown }).showDirectoryPicker;
+    });
+    await page.goto('CaDecon/');
+    await page.getByTestId('project-folder-input').setInputFiles(animal);
+    const card = page.getByTestId('project-joint');
+    await expect(card).toHaveCount(1);
+    await expect(card.getByTestId('joint-session')).toHaveCount(2);
+    await expect(card.getByTestId('joint-load')).toHaveText('Load 2 sessions together');
+    await card.getByTestId('joint-load').click();
+
+    const header = page.getByRole('banner');
+    await expect(header.getByTestId('project-source')).toContainText('2 sessions together');
+    await expect(page.locator('.cell-selector__select option')).toHaveCount(CELL_IDS.length);
+
+    await page.getByRole('button', { name: 'Start', exact: true }).click();
+    await expect(page.getByText('Complete', { exact: true })).toBeVisible({ timeout: 240_000 });
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('save-to-project').click(),
+    ]);
+    const zip = await ZipArchive.open(
+      bytesSource(new Uint8Array(readFileSync(await download.path()))),
+    );
+    const runFile = zip.entries
+      .map((e) => e.name)
+      .find((n) => /^calab-project\/runs\/[^/]+_cadecon\/calab-run\.json$/.test(n))!;
+    const runDir = runFile.replace(/\/calab-run\.json$/, '');
+    const frames: Record<string, number> = { [REF]: FRAMES, [REF_B]: FRAMES_B };
+    for (const ref of [REF, REF_B]) {
+      const a = await openCadeconActivity(
+        bytesSource(await zip.read(`${runDir}/${ref}/cadecon-activity.npz`)),
+      );
+      expect(Array.from(a.cellIds)).toEqual(CELL_IDS);
+      expect(a.frames).toBe(frames[ref]);
+      expect(a.spikeSize?.length).toBe(CELL_IDS.length);
+    }
+    const run = JSON.parse(new TextDecoder().decode(await zip.read(runFile))) as {
+      results: { stream: string; path: string }[];
+      record: {
+        mode: string;
+        sessions: { stream: string; start_frame: number; frames: number; subsets: number }[];
+        spike_size: { scope: string };
+        kernel_spread: unknown;
+      };
+    };
+    expect(run.results.map((r) => r.stream)).toEqual([REF, REF_B]);
+    expect(run.record.mode).toBe('joint');
+    expect(run.record.sessions.map((s) => [s.stream, s.start_frame, s.frames])).toEqual([
+      [REF, 0, FRAMES],
+      [REF_B, FRAMES, FRAMES_B],
+    ]);
+    for (const s of run.record.sessions) expect(s.subsets).toBeGreaterThanOrEqual(3);
+    expect(run.record.spike_size.scope).toBe('cell');
+    expect(run.record.kernel_spread).toBeTruthy();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

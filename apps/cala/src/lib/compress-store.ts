@@ -184,22 +184,14 @@ export function createCompressStore(
   const [status, setStatus] = createSignal<CompressStatus | null>(null);
   const [backfill, setBackfill] = createSignal<BackfillInfo | null>(null);
   const [error, setError] = createSignal<string | null>(null);
-  // Why the current run compresses nothing and reads the file (`skip`; null: it may compress).
-  const [skipped, setSkipped] = createSignal<string | null>(null);
   let session = -1;
   let requested = -1;
-  // Bytes of factor files the last run that compressed left on disk (kept across resets: the
-  // compress worker removes them at the next run's `init`, after the storage check).
-  let held = 0;
   let onExtract: ((msg: ExtractMessage) => void) | undefined;
   // Everything that waits for the next status, error or reset (`changed`).
   const waiters: (() => void)[] = [];
   const wake = (): void => {
     for (const w of waiters.splice(0)) w();
   };
-  /** The state of a recording's factors (every frame covered; `frames`: what Discover read). */
-  const fileFactors = (ended: boolean, frames: number): FactorState =>
-    factorState(status(), skipped() ?? error(), ended, frames, false, sessionStarts());
   return {
     status,
     backfill,
@@ -211,42 +203,23 @@ export function createCompressStore(
       setStatus(null);
       setBackfill(null);
       setError(null);
-      setSkipped(null);
       wake();
       onExtract?.({ type: 'reset' });
     },
-    /**
-     * The current run is a factor run refused at its start (`FactorRunPlan.fileReason`): its
-     * factors are `unusable` and `fileBlocked` says `reason` as it is, until the next reset.
-     */
-    skip(reason: string): void {
-      setSkipped(reason);
-      wake();
-    },
-    /**
-     * Bytes of the factor files the last run that compressed left on disk (0: none known). The
-     * next compressing run's start removes them, so a storage check may count them as free.
-     */
-    heldBytes: (): number => held,
     /** Resolves at the next status, error or reset. */
     changed: (): Promise<void> => new Promise<void>((r) => waiters.push(r)),
-    /**
-     * Mark the factors unusable (the compressor stalled, or the settle re-read the file), with
-     * the reason. Factors already unusable keep their first reason, so the settle and Extract
-     * name the same cause.
-     */
+    /** Mark the factors unusable (the compressor stalled), with the reason. */
     fail(message: string): void {
-      if (error() === null) setError(message);
+      setError(message);
       wake();
     },
     /** The state of a live run's factors (`ended`: the stream is over; `frames`: what Discover read). */
     factors(ended: boolean, frames: number): FactorState {
       return factorState(status(), error(), ended, frames, true, sessionStarts());
     },
-    fileFactors,
-    /** Why a recording's settle or Extract reads the file (null: the factors can be read). */
-    fileBlocked(ended: boolean, frames: number): string | null {
-      return skipped() ?? fileFactorsBlocked(fileFactors(ended, frames), status(), error(), frames);
+    /** The state of a recording's factors (every frame covered; `frames`: what Discover read). */
+    fileFactors(ended: boolean, frames: number): FactorState {
+      return factorState(status(), error(), ended, frames, false, sessionStarts());
     },
     /** Frames Discover read that are not compressed yet. */
     behind(frames: number): number {
@@ -295,7 +268,6 @@ export function createCompressStore(
       } else if (msg.session !== session) return;
       else if (msg.type === 'extracted' || msg.type === 'extract-done') onExtract?.(msg);
       else if (msg.type === 'status') {
-        held = msg.status.factorBytes;
         setStatus(msg.status);
         wake();
       } else if (msg.type === 'traces') {

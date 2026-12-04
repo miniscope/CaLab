@@ -13,13 +13,27 @@ import {
   type PickedFile,
 } from '@calab/project';
 import { CADECON_DEFAULTS } from '../cadecon-params.ts';
-import { openProject, readStreamTraces, streamRows, isStale } from '../project-source.ts';
+import {
+  openProject,
+  readStreamTraces,
+  readJointTraces,
+  jointGroups,
+  jointRefusal,
+  jointRows,
+  streamRows,
+  streamSource,
+  isStale,
+  type JointHeader,
+  type ProjectTraces,
+} from '../project-source.ts';
 import {
   activityRows,
+  alphaRatioMedians,
   cadeconRunFile,
   writeProjectRun,
   NOT_SOLVED_REASON,
   type ProjectRunInput,
+  type SolvedCell,
 } from '../project-run.ts';
 import {
   animalFiles,
@@ -29,7 +43,9 @@ import {
   CALA_RUN,
   CELL_IDS,
   FRAMES,
+  FRAMES_B,
   REF,
+  REF_B,
 } from './project-fixture.ts';
 import { MemDir } from '../../../../../packages/project/src/__tests__/mem-dir.ts';
 import { bytesSource } from '../../../../../packages/io/src/__fixtures__/cala-export-fixture.ts';
@@ -59,12 +75,14 @@ function runInput(
     [2, { sCounts: new Float32Array(FRAMES), alpha: 3, baseline: 0.1, pve: 0.7 }],
   ]);
   const skip = Uint32Array.of(0, 5, 0, 0);
-  const { traces: _t, ...rest } = source;
+  const { traces: _t, ...rest } = streamSource(source, '2026-11-10T09:00:00.000Z');
   return {
     project: p.project,
     index: p.index,
     source: rest,
-    rows: activityRows(CELL_IDS.length, FRAMES, solved, skip),
+    rows: [activityRows(CELL_IDS.length, FRAMES, solved, skip)],
+    check: null,
+    subsets: { perSession: [4], frames: 150, cells: 2 },
     fs: 20,
     fsSource: 'export',
     params: CADECON_DEFAULTS,
@@ -302,5 +320,187 @@ describe('activityRows', () => {
     expect(r.skippedReason).toEqual([null, NOT_SOLVED_REASON]);
     expect(Array.from(r.activity.subarray(0, 4))).toEqual([2, 2, 2, 2]);
     expect(r.activity.subarray(4).every(Number.isNaN)).toBe(true);
+  });
+});
+
+describe('a Joint load: the sessions of one cala Joint run together', () => {
+  const joint = { qcPass: [1, 0, 1, 0], joint: { qcPass: [0, 0, 1, 1] } };
+
+  it('is offered as one group of the run, in recording order', async () => {
+    const p = await openProject(await folder({ joint: {} }), NOW);
+    const groups = jointGroups(p);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].calaRun).toBe(CALA_RUN);
+    expect(groups[0].rows.map((r) => r.ref)).toEqual([REF, REF_B]);
+    // A one-session project has no Joint group.
+    expect(jointGroups(await openProject(await folder(), NOW))).toEqual([]);
+  });
+
+  it('loads the union of the QC-passing cells by both sessions, with a QC mask per session', async () => {
+    const p = await openProject(await folder(joint), NOW);
+    const t = await readJointTraces(p, [REF, REF_B], true, 300);
+    // Cells 0 and 2 pass in session A, 2 and 3 in B: the union is 0, 2, 3.
+    expect(Array.from(t.ids)).toEqual([CELL_IDS[0], CELL_IDS[2], CELL_IDS[3]]);
+    expect(t.mode).toBe('joint');
+    expect(t.frames).toBe(FRAMES + FRAMES_B);
+    expect(t.sessions.map((x) => x.ref)).toEqual([REF, REF_B]);
+    expect(Array.from(t.sessions[0].qcPass!)).toEqual([1, 1, 0]);
+    expect(Array.from(t.sessions[1].qcPass!)).toEqual([0, 1, 1]);
+    expect(t.sessions.map((x) => x.selection.loaded)).toEqual([2, 2]);
+    expect(t.sessions[1].startTime).toBe('2026-11-10T09:20:00.000Z');
+    // Row 1 is cell 2: session A's signed trace, then session B's.
+    const a = fixtureTraces();
+    const b = fixtureTraces(FRAMES_B, 13);
+    const row = t.traces.subarray(t.frames, 2 * t.frames);
+    expect(row[0]).toBeCloseTo(a[2 * FRAMES] - 0.5, 6);
+    expect(row[FRAMES]).toBeCloseTo(b[2 * FRAMES_B] - 0.5, 6);
+    // Every cell, and no mask, when QC is ignored.
+    const all = await readJointTraces(p, [REF, REF_B], false, 300);
+    expect(all.ids.length).toBe(CELL_IDS.length);
+    expect(all.sessions.every((x) => x.qcPass === null)).toBe(true);
+  });
+
+  it('is refused when the exports hold other cells or frame rates too far apart', async () => {
+    const other = await openProject(await folder({ joint: { ids: [3, 17, 42, 59] } }), NOW);
+    await expect(readJointTraces(other, [REF, REF_B], true, 300)).rejects.toThrow(/other cell ids/);
+    const fast = await openProject(await folder({ fps: 20, joint: { fps: 20.5 } }), NOW);
+    await expect(readJointTraces(fast, [REF, REF_B], true, 300)).rejects.toThrow(
+      /differ by more than 1 %/,
+    );
+  });
+
+  it('jointRefusal checks ids, the trace array, rates, caps and the size limit', () => {
+    const h = (o: Partial<JointHeader> = {}): JointHeader => ({
+      ref: 'a',
+      fps: 30,
+      frames: 1000,
+      ids: Uint32Array.of(1, 2),
+      array: 'traces_signed',
+      ...o,
+    });
+    expect(jointRefusal([h(), h({ ref: 'b', fps: 30.2 })], 2, 300)).toBeNull();
+    expect(jointRefusal([h(), h({ ref: 'b', ids: Uint32Array.of(2, 1) })], 2, 300)).toMatch(
+      /other cell ids/,
+    );
+    expect(jointRefusal([h(), h({ ref: 'b', array: 'traces' })], 2, 300)).toMatch(/has traces/);
+    expect(jointRefusal([h(), h({ ref: 'b', fps: 0 })], 2, 300)).toMatch(/does not know/);
+    expect(jointRefusal([h(), h({ ref: 'b', fps: 31 })], 2, 300)).toMatch(/more than 1 %/);
+    // 15 and 15.1 Hz agree within 1 % but give caps 20 and 19 at 293 spikes/s.
+    expect(jointRefusal([h({ fps: 15 }), h({ ref: 'b', fps: 15.1 })], 2, 293)).toMatch(/caps/);
+    expect(jointRefusal([h({ fps: 15 }), h({ ref: 'b', fps: 15.1 })], 2, 10)).toBeNull();
+    expect(jointRefusal([h(), h({ ref: 'b' })], 2, 300, 2 * 2000 * 4 - 1)).toMatch(/GiB/);
+  });
+
+  it('jointRows takes cells passing in any session; a session whose QC judged none counts all', () => {
+    const r = jointRows([Int8Array.of(1, 0, 0), Int8Array.of(-1, -1, -1)], true);
+    expect(r.rows).toEqual([0, 1, 2]);
+    expect(Array.from(r.perSession[0]!)).toEqual([1, 0, 0]);
+    expect(r.perSession[1]).toBeNull();
+    expect(r.judged).toEqual([true, false]);
+  });
+
+  it('writes one activity file per session under one run, with per-session fits and one spike size', async () => {
+    const p = await openProject(await folder(joint), NOW);
+    const { traces: _t, ...source }: ProjectTraces = await readJointTraces(
+      p,
+      [REF, REF_B],
+      true,
+      300,
+    );
+    const total = FRAMES + FRAMES_B;
+    const counts = new Float32Array(total);
+    counts[3] = 1;
+    counts[FRAMES + 4] = 2;
+    const solved = new Map<number, SolvedCell>([
+      [
+        0,
+        {
+          sCounts: counts,
+          alpha: 2,
+          baseline: 0,
+          pve: 0.5,
+          sessions: [
+            { alpha: 2, baseline: 0.1, pve: 0.5 },
+            { alpha: 4, baseline: 0.2, pve: 0.6 },
+          ],
+          spikeSize: 1.5,
+          spikeSizeBusiestAlone: 1.75,
+          sizeSession: 1,
+        },
+      ],
+      [
+        1,
+        {
+          sCounts: new Float32Array(total),
+          alpha: 3,
+          baseline: 0,
+          pve: 0.4,
+          sessions: [null, { alpha: 3, baseline: 0, pve: 0.4 }],
+          spikeSize: 2,
+          spikeSizeBusiestAlone: 2,
+          sizeSession: 1,
+        },
+      ],
+    ]);
+    const rows = [
+      activityRows(3, FRAMES, solved, Uint32Array.of(0, 2, 0), { index: 0, start: 0, total }),
+      activityRows(3, FRAMES_B, solved, null, { index: 1, start: FRAMES, total }),
+    ];
+    const input: ProjectRunInput = {
+      ...runInput(p, await readStreamTraces(p, REF)),
+      source,
+      rows,
+      fs: 20,
+      subsets: { perSession: [8, 7], frames: 120, cells: 1 },
+    };
+    const zips: { name: string; blob: Blob }[] = [];
+    const out = await writeProjectRun(
+      { kind: 'zip', deliver: (name, blob) => zips.push({ name, blob }) },
+      input,
+      NOW,
+    );
+    expect(checkFile('run', out.run)).toEqual([]);
+    expect(out.run.links.map((l) => l.stream)).toEqual([REF, REF_B]);
+    expect(out.run.results.map((r) => r.path)).toEqual([
+      `${REF}/cadecon-activity.npz`,
+      `${REF_B}/cadecon-activity.npz`,
+    ]);
+    const rec = out.run.record as Record<string, unknown>;
+    expect(rec.mode).toBe('joint');
+    const sessions = rec.sessions as Record<string, unknown>[];
+    expect(sessions.map((x) => [x.stream, x.start_frame, x.frames, x.subsets])).toEqual([
+      [REF, 0, FRAMES, 8],
+      [REF_B, FRAMES, FRAMES_B, 7],
+    ]);
+    const resolved = out.run.config.resolved as { subsets: { num_subsets: number } };
+    expect(resolved.subsets.num_subsets).toBe(15);
+    expect(rec.skipped_cells).toBe(3);
+    const zip = await ZipArchive.open(zips[0].blob);
+    const runDir = `calab-project/runs/${out.run.run.id}`;
+    const open = async (ref: string) =>
+      openCadeconActivity(bytesSource(await zip.read(`${runDir}/${ref}/cadecon-activity.npz`)));
+    const a = await open(REF);
+    const b = await open(REF_B);
+    expect([a.frames, b.frames]).toEqual([FRAMES, FRAMES_B]);
+    expect(Array.from(a.cellIds)).toEqual([CELL_IDS[0], CELL_IDS[2], CELL_IDS[3]]);
+    expect([a.activity[3], b.activity[4]]).toEqual([1, 2]);
+    expect([a.alpha[0], b.alpha[0]]).toEqual([2, 4]);
+    expect(Array.from(a.spikeSize!.subarray(0, 2))).toEqual([1.5, 2]);
+    expect(Array.from(b.spikeSize!.subarray(0, 2))).toEqual([1.5, 2]);
+    expect(a.skippedReason).toEqual([null, 'non_finite_samples', NOT_SOLVED_REASON]);
+    expect(b.skippedReason).toEqual([null, null, NOT_SOLVED_REASON]);
+    expect(a.meta.size_session).toEqual([REF_B, REF_B, null]);
+    expect(a.meta.spike_size_busiest_alone).toEqual([1.75, 2, null]);
+    expect((a.meta.session as Record<string, unknown>).stream).toBe(REF);
+  });
+
+  it("alphaRatioMedians reads each session against each cell's own median alpha", () => {
+    const rows = [activityRows(2, 1, new Map(), null), activityRows(2, 1, new Map(), null)];
+    rows[0].alpha.set([1, 2]);
+    rows[1].alpha.set([2, NaN]);
+    // Cell 0: median 1.5, ratios 2/3 and 4/3; cell 1: only session 0, ratio 1.
+    const r = alphaRatioMedians(rows);
+    expect(r[0]).toBeCloseTo((2 / 3 + 1) / 2, 9);
+    expect(r[1]).toBeCloseTo(4 / 3, 9);
   });
 });

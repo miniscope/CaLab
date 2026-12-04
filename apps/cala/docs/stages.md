@@ -203,29 +203,6 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   the file as without the switch. Extract reads the factors if they cover every frame
   when it starts, else it replays the file. It never waits. The Run tab and
   the export say which source each stage read and why.
-- **The storage check.** A recording's factor run (either route) first
-  compares the factors' expected size (frames × pixels ×
-  `FACTOR_BYTES_PER_PIXEL_FRAME`) with half of what the browser says the
-  origin may still store (`navigator.storage.estimate()`). If they would not
-  fit, the run compresses nothing and its Final settle and Extract read the
-  file from the start; their stage records (`settle_source_reason`,
-  `source_reason`) say why. A browser that does not say runs the factor route.
-- **A Joint run on factors (opt-in).** Without a switch a Joint run of several
-  sessions reads the files for its Final settle and Extract. With
-  `?factors=gpu` or `?factors=file` it takes the factor route as a recording
-  does: Discover compresses every session, each window ends at a session start
-  (`windowCuts`), and the settle and Extract read the factors. The route is
-  taken or given up for the whole run, never per session: a run whose sessions
-  cannot be cut into windows (a session of one frame) reads the files from its
-  start, and factors that become unusable at any point (the storage check, a
-  GPU give-up, a failed write, a window across a session start) send every
-  session's settle and Extract to the files, with the reason in each session's
-  export. The settle on factors uses the slow loop's one noise map for the
-  frames of every session, as the settle on the files does. Its crop
-  (`SettleCrop`) leaves out every pixel without data in some window of the
-  run, so a rim strip that only a later session's re-registration brings into
-  view is left out of the settle's solve (not of the footprints) for the whole
-  run.
 - **The window settle engine (the default; internal param).** A Final
   settle on factors (a live stream's, or a recording's with `?factors=file`)
   steps one factor window at a time (`settle.on_factors.engine` `window`);

@@ -13,7 +13,6 @@
 import { describe, expect, it } from 'vitest';
 import { windowPlan } from '../lib/settle.ts';
 import { LOOKBACK, lookbackTimeoutMs } from '../lib/slow-runner.ts';
-import { windowCuts } from '../lib/window-cuts.ts';
 import { FRAMES, factorWindows, settleRun, type Schedule } from './settle-fixtures.ts';
 
 const WINDOW = 64;
@@ -208,54 +207,6 @@ describe('window engine Final settle', () => {
     expect(st.fed % WINDOW).toBe(0);
     expect(count.releases).toBe(count.answers);
   }, 20_000);
-});
-
-describe('window engine Final settle on a Joint run', () => {
-  it('feeds windows of unequal length cut at a session start, each once and whole, in order', async () => {
-    // A session starts 3 frames past a window end: a 3-frame window ends the first session.
-    const start = WINDOW * 4 + 3;
-    const cuts = windowCuts([start], FRAMES, WINDOW)!;
-    expect(new Set(cuts.map((c) => c.frames)).size).toBeGreaterThan(2);
-    expect(cuts.some((c) => c.start === start)).toBe(true);
-    const windows = cuts.map((c, index) => ({ index, ...c }));
-    for (const sch of timings({ pool: true, visitWorkers: 2, window: WINDOW, windows })) {
-      const { st, pass, count } = await settleRun(sch);
-      expect(count.windows).toBe(windows.length);
-      expect(pass.windows.map((w) => [w.index, w.frames])).toEqual(
-        windows.map((w) => [w.index, w.frames]),
-      );
-      expect(st.fed).toBe(FRAMES);
-      expect(st.done).toBe(true);
-    }
-  }, 40_000);
-
-  it('the settle changes no noise map, on the factors as on the file: every session is solved and visited with the map Discover ended with', async () => {
-    const base = { visitWorkers: 2, visitMs: 1, answerMs: 1, liveNoise: true };
-    for (const sch of [
-      { ...base, seed: 61, pool: false },
-      { ...base, seed: 62, pool: true, window: WINDOW },
-    ] as Schedule[]) {
-      const { log } = await settleRun(sch);
-      const end = log.indexOf('end');
-      expect(end).toBeGreaterThan(-1);
-      // Discover's map reached the loop and both visit workers (posted, delivered later)...
-      expect(log.slice(0, end)).toContain('noise');
-      expect(log.filter((e) => e === 'noise')).toHaveLength(1);
-      expect(log.filter((e) => e.startsWith('noise@visit')).sort()).toEqual([
-        'noise@visit0',
-        'noise@visit1',
-      ]);
-      // ...and the settle sent no other.
-      expect(log.slice(end).filter((e) => e === 'noise')).toEqual([]);
-    }
-  }, 40_000);
-
-  it('windowPlan under a cap takes whole windows of either session', () => {
-    const windows = windowCuts([650], 1251, 600)!.map((c, index) => ({ index, ...c }));
-    expect(windowPlan(windows, 5000)).toEqual(windows);
-    // The cap counts in the largest window: two of the four, spread over the run.
-    expect(windowPlan(windows, 1200).map((w) => w.start)).toEqual([0, 650]);
-  });
 });
 
 describe('windowPlan', () => {

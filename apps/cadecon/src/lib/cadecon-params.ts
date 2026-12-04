@@ -35,10 +35,19 @@ export const CADECON_PARAMS_SCHEMA_DOC: ParamSchema = {
       properties: {
         num_subsets: {
           title: 'Subsets',
-          description: 'Subset rectangles per iteration; null: one per solver worker.',
+          description:
+            'Subset rectangles per iteration of a one-session run; null: one per solver worker. A run over several sessions records the total it placed.',
           type: ['integer', 'null'],
           minimum: 1,
           default: null,
+        },
+        subsets_per_session: {
+          title: 'Subsets per session',
+          description:
+            'Subsets per session of mean length in a run over several sessions (a Joint load); each session gets this many in proportion to its length, at least 3. Unused by a one-session run.',
+          type: 'integer',
+          minimum: 1,
+          default: 8,
         },
         target_coverage: {
           title: 'Coverage',
@@ -164,6 +173,7 @@ export const CADECON_PARAMS_SCHEMA_DOC: ParamSchema = {
 export interface CadeconParams {
   subsets: {
     num_subsets: number | null;
+    subsets_per_session: number;
     target_coverage: number;
     aspect_ratio: number;
     seed: number;
@@ -202,3 +212,11 @@ function defaultsOf(schema: ParamSchema): CadeconParams {
 
 /** Every setting's default. */
 export const CADECON_DEFAULTS: CadeconParams = defaultsOf(CADECON_PARAMS_SCHEMA_DOC);
+
+/**
+ * The subset geometry a run over several sessions starts from, in place of the schema's
+ * defaults: wide windows (about 7 minutes of a 10-minute session at 8 subsets per session), so
+ * each subset holds enough events of its few cells for its kernel fit. The stores switch to these when a Joint load replaces one-session data,
+ * and back when one-session data replaces a Joint load.
+ */
+export const JOINT_SUBSET_DEFAULTS = { target_coverage: 0.5, aspect_ratio: 7.5 } as const;

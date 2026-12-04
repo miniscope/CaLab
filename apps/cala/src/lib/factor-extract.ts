@@ -1,5 +1,6 @@
 import type { CompressClient } from './compress-client.ts';
 import {
+  fileFactorsBlocked,
   factorsBlocked,
   type CompressStore,
   type FactorInfo,
@@ -104,7 +105,7 @@ export function createFactorExtract(
     state: () => (fileRun() && !active() ? fileState() : store.factors(ended(), frames())),
     blocked: () =>
       fileRun() && !active()
-        ? store.fileBlocked(ended(), frames())
+        ? fileFactorsBlocked(fileState(), store.status(), store.error(), frames())
         : factorsBlocked(store.factors(ended(), frames()), store.status(), store.error()),
     changed: () => store.changed(),
     info: () => store.factorInfo(),
