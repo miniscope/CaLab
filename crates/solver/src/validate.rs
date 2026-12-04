@@ -150,6 +150,81 @@ pub fn validate_indeca_params(
     Ok(())
 }
 
+/// Validate the inputs of `indeca::solve_trace_segments`: at least one
+/// segment, every length at least 1 and the lengths summing to `trace_len`;
+/// one frame rate and one gain per segment; each segment's parameters as
+/// [`validate_indeca_params`] checks them; gains finite and > 0; and the same
+/// per-frame cap `max(1, round(max_firing_rate / fs))` in every segment (one
+/// spike size across segments assumes one most-spikes-per-frame). Trace
+/// samples are not checked: a segment with a non-finite sample is skipped by
+/// the solve.
+#[allow(clippy::too_many_arguments)]
+pub fn validate_segments(
+    trace_len: usize,
+    lengths: &[usize],
+    fs: &[f64],
+    gains: &[f64],
+    tau_rise: f64,
+    tau_decay: f64,
+    max_firing_rate: f64,
+    lambda: f64,
+    tol: f64,
+) -> Result<(), SolverError> {
+    if lengths.is_empty() {
+        return Err(input_err("at least one segment is required".into()));
+    }
+    if fs.len() != lengths.len() || gains.len() != lengths.len() {
+        return Err(input_err(format!(
+            "{} segment lengths need as many frame rates and gains, got {} and {}",
+            lengths.len(),
+            fs.len(),
+            gains.len()
+        )));
+    }
+    let mut sum = 0usize;
+    for (k, &len) in lengths.iter().enumerate() {
+        if len == 0 {
+            return Err(input_err(format!("segment {k} has length 0")));
+        }
+        sum = sum.saturating_add(len);
+    }
+    if sum != trace_len {
+        return Err(input_err(format!(
+            "segment lengths sum to {sum}, but the trace has {trace_len} samples"
+        )));
+    }
+    for (k, &f) in fs.iter().enumerate() {
+        if !(f.is_finite() && f > 0.0) {
+            return Err(param_err(format!(
+                "fs of segment {k} must be a finite sampling rate > 0 Hz, got {f}"
+            )));
+        }
+    }
+    for (&len, &f) in lengths.iter().zip(fs) {
+        validate_indeca_params(len, tau_rise, tau_decay, f, max_firing_rate, lambda, tol)?;
+    }
+    if let Some(k) = gains.iter().position(|&g| !(g.is_finite() && g > 0.0)) {
+        return Err(param_err(format!(
+            "gain of segment {k} must be finite and > 0, got {}",
+            gains[k]
+        )));
+    }
+    let cap0 = crate::indeca::spike_cap(max_firing_rate, fs[0]);
+    if let Some(k) = fs
+        .iter()
+        .position(|&f| crate::indeca::spike_cap(max_firing_rate, f) != cap0)
+    {
+        return Err(param_err(format!(
+            "segment {k} at {} Hz holds {} spikes per frame at max_firing_rate {max_firing_rate}, \
+             segment 0 at {} Hz holds {cap0}; all segments must hold the same",
+            fs[k],
+            crate::indeca::spike_cap(max_firing_rate, fs[k]),
+            fs[0]
+        )));
+    }
+    Ok(())
+}
+
 /// Reject non-finite values in an f32 array; `name` labels the error.
 pub fn validate_finite_f32(name: &str, data: &[f32]) -> Result<(), SolverError> {
     match crate::first_nonfinite(data) {
@@ -666,5 +741,25 @@ mod tests {
             );
         }
         assert!(biexp_fit_inputs(&h, 30.0, true, 0.02, 0.4, 0.005, 0.05, 1.0, 0.5, inf).is_ok());
+    }
+
+    #[test]
+    fn segments_need_consistent_lengths_gains_and_caps() {
+        let ok = |len, l: &[usize], fs: &[f64], g: &[f64]| {
+            validate_segments(len, l, fs, g, 0.1, 0.6, 300.0, 0.0, 1e-4).is_ok()
+        };
+        assert!(ok(300, &[100, 200], &[30.0, 30.0], &[1.0, 1.0]));
+        // Rates that round to the same cap (10 spikes per frame).
+        assert!(ok(300, &[100, 200], &[29.786, 29.79], &[1.0, 2.5]));
+        assert!(!ok(0, &[], &[], &[]));
+        assert!(!ok(300, &[100, 100], &[30.0, 30.0], &[1.0, 1.0]));
+        assert!(!ok(300, &[300, 0], &[30.0, 30.0], &[1.0, 1.0]));
+        assert!(!ok(300, &[100, 200], &[30.0], &[1.0, 1.0]));
+        assert!(!ok(300, &[100, 200], &[30.0, 30.0], &[1.0]));
+        assert!(!ok(300, &[100, 200], &[30.0, -1.0], &[1.0, 1.0]));
+        assert!(!ok(300, &[100, 200], &[30.0, 30.0], &[1.0, 0.0]));
+        assert!(!ok(300, &[100, 200], &[30.0, 30.0], &[1.0, f64::NAN]));
+        // 300 / 30 = 10 spikes per frame against 300 / 20 = 15.
+        assert!(!ok(300, &[100, 200], &[30.0, 20.0], &[1.0, 1.0]));
     }
 }

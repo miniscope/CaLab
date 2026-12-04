@@ -7,6 +7,7 @@ import {
 import type {
   CaDeconWorkerOutbound,
   TraceResult,
+  SegmentsResult,
   KernelResult,
   SeedTraceResult,
   WarmBiexp,
@@ -29,6 +30,25 @@ interface TraceJobFields {
   lambda: number;
   warmCounts?: Float32Array;
   onComplete(result: TraceResult): void;
+}
+
+/** One cell over several segments with one spike size; the fields are
+ *  those of the `segments-job` message. */
+interface SegmentsJobFields {
+  kind: 'segments';
+  trace: Float32Array;
+  lengths: Uint32Array;
+  fs: Float64Array;
+  gains: Float64Array;
+  tauRise: number;
+  tauDecay: number;
+  maxFiringRate: number;
+  maxIters: number;
+  tol: number;
+  hpEnabled: boolean;
+  lpEnabled: boolean;
+  lambda: number;
+  onComplete(result: SegmentsResult): void;
 }
 
 interface KernelJobFields {
@@ -60,7 +80,7 @@ interface SeedTraceJobFields {
 type OverviewJobFields = Omit<OverviewJob, keyof BaseJob> & { kind: 'overview' };
 
 export type CaDeconPoolJob = BaseJob &
-  (TraceJobFields | KernelJobFields | SeedTraceJobFields | OverviewJobFields);
+  (TraceJobFields | SegmentsJobFields | KernelJobFields | SeedTraceJobFields | OverviewJobFields);
 
 // --- Message Router ---
 
@@ -79,6 +99,10 @@ const caDeconRouter: MessageRouter<CaDeconPoolJob, CaDeconWorkerOutbound> = {
       case 'trace-complete':
         finish();
         if (job.kind === 'trace') job.onComplete(msg.result);
+        break;
+      case 'segments-complete':
+        finish();
+        if (job.kind === 'segments') job.onComplete(msg.result);
         break;
       case 'kernel-complete':
         finish();
@@ -118,6 +142,32 @@ const caDeconRouter: MessageRouter<CaDeconPoolJob, CaDeconWorkerOutbound> = {
           baselineBins: job.baselineBins,
         },
         [job.tracesFlat.buffer],
+      ];
+    }
+    if (job.kind === 'segments') {
+      // The arrays may be views of shared buffers: copy to detach.
+      const trace = new Float32Array(job.trace);
+      const lengths = new Uint32Array(job.lengths);
+      const fs = new Float64Array(job.fs);
+      const gains = new Float64Array(job.gains);
+      return [
+        {
+          type: 'segments-job',
+          jobId: job.jobId,
+          trace,
+          lengths,
+          fs,
+          gains,
+          tauRise: job.tauRise,
+          tauDecay: job.tauDecay,
+          maxFiringRate: job.maxFiringRate,
+          maxIters: job.maxIters,
+          tol: job.tol,
+          hpEnabled: job.hpEnabled,
+          lpEnabled: job.lpEnabled,
+          lambda: job.lambda,
+        },
+        [trace.buffer, lengths.buffer, fs.buffer, gains.buffer],
       ];
     }
     if (job.kind === 'seed-trace') {

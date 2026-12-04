@@ -58,7 +58,9 @@
 //! a peak of 1.0 regardless of sampling rate, making alpha rate-independent.
 use crate::banded::BandedAR2;
 use crate::chain::{Chain, Scorer};
-use crate::event_mass::{event_mass_search, EventMassDiag};
+use crate::event_mass::{
+    event_mass_search, event_mass_search_joint, EventMassDiag, EventMassResult, SegmentSearch,
+};
 use crate::filter::BandpassFilter;
 use crate::native_solve::{self, Stop};
 use crate::threshold::NoiseModel;
@@ -347,7 +349,8 @@ pub struct InDecaResult {
     /// Always true for a trace with no measurable noise floor.
     pub cap_limited: bool,
     /// A noise floor was measurable and no spike size passed the one-standard-
-    /// error test against the relaxed solution, so the floor was taken.
+    /// error test against the relaxed solution, so the best-fitting size was
+    /// taken.
     pub no_size_fit: bool,
     /// Largest event-peak frame mass over the second largest (each event's
     /// peak being its largest single-frame mass): how much one event
@@ -771,6 +774,93 @@ pub(crate) fn solve_trace_cfg(
     lambda: f64,
     cfg: SolveConfig,
 ) -> (InDecaResult, SolveStats) {
+    let mut rt = relax(
+        trace,
+        tau_r,
+        tau_d,
+        fs,
+        max_firing_rate,
+        max_iters,
+        tol,
+        hp_enabled,
+        lp_enabled,
+        lambda,
+        cfg,
+    );
+    // ── Binarization: event masses to integer counts per frame ──
+    let em = {
+        let chain = rt.chain.take();
+        let mut scorer = make_scorer(&rt.prep.working, chain);
+        event_mass_search(
+            &rt.x,
+            &mut scorer,
+            &rt.prep.banded,
+            rt.prep.pad,
+            rt.cap as usize,
+            rt.noise_model,
+        )
+    };
+    finish(rt, em)
+}
+
+/// A trace preprocessed and solved relaxed: everything the binarization and
+/// the result need. Built by [`relax`], consumed by [`finish`].
+pub(crate) struct RelaxedTrace {
+    prep: Prepared,
+    /// The scoring chain (`None` under plain scoring, or once taken by the
+    /// scorer).
+    chain: Option<Box<Chain>>,
+    /// Frame masses of the relaxed solve, in units of `alpha_est` per spike.
+    x: Vec<f32>,
+    /// The prescale the relaxed problem was solved at (trace units per unit
+    /// of `x`).
+    alpha_est: f64,
+    /// Most spikes one frame holds.
+    cap: u32,
+    /// The selection's noise model (`None` without a measurable noise floor).
+    noise_model: Option<NoiseModel>,
+    budget: f64,
+    iterations: u32,
+    converged: bool,
+    ipm_fallback: bool,
+    objective: f64,
+    /// Interior peak of the relaxed solution in box units, `[0, 1]`.
+    u_peak: f64,
+    rectified_input: bool,
+    #[cfg(test)]
+    relaxed_x: Vec<f64>,
+    #[cfg(test)]
+    relaxed_y: Vec<f64>,
+}
+
+/// The scorer the binarization uses on `working`: through `chain` when
+/// given, the bare reconstruction otherwise.
+fn make_scorer(working: &[f32], chain: Option<Box<Chain>>) -> Scorer<'_> {
+    match chain {
+        Some(c) => Scorer::Chain {
+            y: working,
+            chain: c,
+        },
+        None => Scorer::Plain { y: working },
+    }
+}
+
+/// Preprocess `trace` and solve the relaxed problem (steps 1-3 of
+/// [`solve_trace_opts`]).
+#[allow(clippy::too_many_arguments)]
+fn relax(
+    trace: &[f32],
+    tau_r: f64,
+    tau_d: f64,
+    fs: f64,
+    max_firing_rate: f64,
+    max_iters: u32,
+    tol: f64,
+    hp_enabled: bool,
+    lp_enabled: bool,
+    lambda: f64,
+    cfg: SolveConfig,
+) -> RelaxedTrace {
     let mut prep = prepare(trace, tau_r, tau_d, fs, hp_enabled, lp_enabled);
     let rectified_input = is_rectified(trace);
     let n = prep.working.len();
@@ -876,42 +966,48 @@ pub(crate) fn solve_trace_cfg(
     prep.banded.convolve_forward(&x, &mut conv);
     let objective = interior_energy(&prep.working, &conv, alpha_est, lo);
     let u_peak = interior_peak(&u, lo) as f64;
-
-    // ── Binarization: event masses to integer counts per frame ──
-    let em = {
-        let mut scorer = match chain {
-            Some(c) => Scorer::Chain {
-                y: &prep.working,
-                chain: c,
-            },
-            None => Scorer::Plain { y: &prep.working },
-        };
-        event_mass_search(
-            &x,
-            &mut scorer,
-            &prep.banded,
-            pad,
-            cap_spikes as usize,
-            noise_model,
-        )
-    };
-
-    let stats = SolveStats {
+    RelaxedTrace {
+        prep,
+        chain,
+        x,
         alpha_est,
-        alpha_sat: alpha_est * u_peak * cap,
+        cap: cap_spikes,
+        noise_model,
+        budget,
         iterations,
         converged,
-        upper_bound_active: u_peak >= 1.0,
-        objective,
-        binary_error: em.error,
-        budget,
-        chain_gain: prep.noise.chain_gain,
-        diag: em.diag,
         ipm_fallback: nr.ipm_fallback,
+        objective,
+        u_peak,
+        rectified_input,
         #[cfg(test)]
-        relaxed_x: nr.x.clone(),
+        relaxed_x: nr.x,
         #[cfg(test)]
-        relaxed_y: scaled64.clone(),
+        relaxed_y: scaled64,
+    }
+}
+
+/// The result and diagnostics of a relaxed trace binarized as `em`.
+fn finish(rt: RelaxedTrace, em: EventMassResult) -> (InDecaResult, SolveStats) {
+    let cap = rt.cap as f64;
+    let n = rt.prep.working.len();
+    let pad = rt.prep.pad;
+    let stats = SolveStats {
+        alpha_est: rt.alpha_est,
+        alpha_sat: rt.alpha_est * rt.u_peak * cap,
+        iterations: rt.iterations,
+        converged: rt.converged,
+        upper_bound_active: rt.u_peak >= 1.0,
+        objective: rt.objective,
+        binary_error: em.error,
+        budget: rt.budget,
+        chain_gain: rt.prep.noise.chain_gain,
+        diag: em.diag,
+        ipm_fallback: rt.ipm_fallback,
+        #[cfg(test)]
+        relaxed_x: rt.relaxed_x,
+        #[cfg(test)]
+        relaxed_y: rt.relaxed_y,
     };
 
     // The amplitude and offset handed downstream. The kernel estimator models
@@ -923,8 +1019,8 @@ pub(crate) fn solve_trace_cfg(
     // the pair on the bare reconvolution; scoring keeps its own.
     let (alpha_out, baseline_out) = {
         let mut cv = vec![0.0_f32; n];
-        prep.banded.convolve_forward(&em.counts, &mut cv);
-        crate::threshold::lstsq_alpha_baseline(&cv, &prep.working, pad, f64::INFINITY)
+        rt.prep.banded.convolve_forward(&em.counts, &mut cv);
+        crate::threshold::lstsq_alpha_baseline(&cv, &rt.prep.working, pad, f64::INFINITY)
     };
     let threshold = if em.diag.a_max > 0.0 {
         em.diag.a_pick / em.diag.a_max
@@ -934,26 +1030,184 @@ pub(crate) fn solve_trace_cfg(
     (
         InDecaResult {
             s_counts: em.counts,
-            filtered_trace: Some(prep.working),
+            filtered_trace: Some(rt.prep.working),
             alpha: alpha_out,
             baseline: baseline_out,
             threshold,
             pve: em.pve,
-            iterations,
-            converged,
+            iterations: rt.iterations,
+            converged: rt.converged,
             // One round: there is no outer loop cap to hit; the inner
             // solve's stop is reported by `converged`.
             loop_converged: true,
-            noise_var_processed: prep.noise.processed_var(),
-            chain_noise_gain: prep.noise.chain_gain,
+            noise_var_processed: rt.prep.noise.processed_var(),
+            chain_noise_gain: rt.prep.noise.chain_gain,
             cap_limited: em.diag.cap_limited,
             no_size_fit: em.diag.no_size_fit,
             peak_outlier_ratio: em.diag.peak_outlier_ratio,
             dropped_spikes: em.diag.dropped_spikes,
-            rectified_input,
+            rectified_input: rt.rectified_input,
         },
         stats,
     )
+}
+
+/// The result of [`solve_trace_segments`]: one cell solved over several
+/// segments (recording sessions) with one spike size.
+#[cfg_attr(feature = "jsbindings", derive(serde::Serialize))]
+pub struct SegmentsResult {
+    /// One entry per segment, in input order. `None` for a segment holding a
+    /// non-finite sample: it is not solved and takes no part in the spike
+    /// size. Otherwise the segment's result as [`solve_trace_opts`] reports
+    /// it, with the shared spike size in place of the segment's own pick:
+    /// `alpha` and `baseline` are fitted on the segment, `threshold` is the
+    /// shared size over the segment's largest event mass (above 1 when the
+    /// shared size exceeds every event of the segment, which then has no
+    /// spikes), and `cap_limited` and `no_size_fit` are the cell's.
+    pub segments: Vec<Option<InDecaResult>>,
+    /// Per segment, the prescale its relaxed problem was solved at: the
+    /// peak-to-trough of its working trace (trace units per unit of relaxed
+    /// mass). `None` for a skipped segment.
+    pub prescales: Vec<Option<f64>>,
+    /// The shared spike size in trace units: the fluorescence of one spike
+    /// in a segment of gain 1 (gain times this in the others). 0 when no
+    /// solved segment has an event.
+    pub spike_size: f64,
+    /// Index of the segment holding the busiest frame, which sets the floor
+    /// of the size search. `None` when no solved segment has an event.
+    pub size_segment: Option<u32>,
+    /// The size ended at the floor: the busiest frame over all segments holds
+    /// `cap` spikes, so the cap set the size.
+    pub cap_limited: bool,
+    /// No size passed the one-standard-error test on the summed error, so the
+    /// best-fitting size was taken.
+    pub no_size_fit: bool,
+    /// The size [`solve_trace_opts`] would pick on the busiest segment alone,
+    /// in trace units (equal to `spike_size` when one segment has events).
+    /// A readout; it changes no result.
+    pub spike_size_busiest_alone: f64,
+}
+
+/// Solve one cell over several segments of its trace with one spike size
+/// shared by all of them.
+///
+/// `trace` is the segments one after another; `lengths[k]` is segment `k`'s
+/// length in frames, `fs[k]` its frame rate (Hz) and `gains[k]` its gain: the
+/// fluorescence of one spike in segment `k` is `gains[k]` times the shared
+/// size. Callers that have no measured gain pass 1 for every segment.
+///
+/// Each segment is preprocessed and solved relaxed on its own, exactly as
+/// [`solve_trace_opts`] does for one trace: its own filter, rolling
+/// baseline, prescale, noise model and edge zones at both of its ends. The
+/// spike size is then chosen once for the cell
+/// ([`crate::event_mass::event_mass_search_joint`]): the floor is the busiest
+/// interior frame over all segments, in trace units, over the cap; the pick
+/// is the largest size whose error summed over the segments is within one
+/// standard error of the summed relaxed fit, else the best-fitting size. The
+/// counts of every segment are placed at that size.
+///
+/// A segment holding a non-finite sample is skipped (reported as `None`);
+/// the others are solved without it. With one finite segment the result is
+/// bit-identical to [`solve_trace_opts`] on that segment.
+///
+/// Preconditions (checked by `validate::validate_segments` in the bindings):
+/// `lengths` sum to `trace.len()` and are each at least 1; `fs` and `gains`
+/// have one finite positive entry per segment; every segment gets the same
+/// cap `max(1, round(max_firing_rate / fs[k]))`.
+#[allow(clippy::too_many_arguments)]
+pub fn solve_trace_segments(
+    trace: &[f32],
+    lengths: &[usize],
+    fs: &[f64],
+    gains: &[f64],
+    tau_r: f64,
+    tau_d: f64,
+    max_firing_rate: f64,
+    max_iters: u32,
+    tol: f64,
+    hp_enabled: bool,
+    lp_enabled: bool,
+    lambda: f64,
+) -> SegmentsResult {
+    let n_seg = lengths.len();
+    let mut relaxed: Vec<Option<RelaxedTrace>> = Vec::with_capacity(n_seg);
+    let mut start = 0usize;
+    for (k, &len) in lengths.iter().enumerate() {
+        let seg = &trace[start..start + len];
+        start += len;
+        relaxed.push(crate::first_nonfinite(seg).is_none().then(|| {
+            relax(
+                seg,
+                tau_r,
+                tau_d,
+                fs[k],
+                max_firing_rate,
+                max_iters,
+                tol,
+                hp_enabled,
+                lp_enabled,
+                lambda,
+                SolveConfig::default(),
+            )
+        }));
+    }
+    let solved: Vec<usize> = (0..n_seg).filter(|&k| relaxed[k].is_some()).collect();
+    let prescales: Vec<Option<f64>> = relaxed
+        .iter()
+        .map(|r| r.as_ref().map(|r| r.alpha_est))
+        .collect();
+    let Some(&first) = solved.first() else {
+        return SegmentsResult {
+            segments: (0..n_seg).map(|_| None).collect(),
+            prescales,
+            spike_size: 0.0,
+            size_segment: None,
+            cap_limited: false,
+            no_size_fit: false,
+            spike_size_busiest_alone: 0.0,
+        };
+    };
+    let cap = relaxed[first].as_ref().map_or(1, |r| r.cap) as usize;
+    let chains: Vec<Option<Box<Chain>>> = relaxed
+        .iter_mut()
+        .flatten()
+        .map(|r| r.chain.take())
+        .collect();
+    let (ems, joint) = {
+        let rts: Vec<&RelaxedTrace> = relaxed.iter().flatten().collect();
+        let mut scorers: Vec<Scorer> = rts
+            .iter()
+            .zip(chains)
+            .map(|(r, c)| make_scorer(&r.prep.working, c))
+            .collect();
+        let mut searches: Vec<SegmentSearch> = rts
+            .iter()
+            .zip(&solved)
+            .zip(scorers.iter_mut())
+            .map(|((r, &k), scorer)| SegmentSearch {
+                x: &r.x,
+                scorer,
+                banded: &r.prep.banded,
+                pad: r.prep.pad,
+                noise: r.noise_model,
+                unit: r.alpha_est / gains[k],
+            })
+            .collect();
+        event_mass_search_joint(&mut searches, cap)
+    };
+    let mut segments: Vec<Option<InDecaResult>> = (0..n_seg).map(|_| None).collect();
+    for ((k, rt), em) in solved.iter().zip(relaxed.into_iter().flatten()).zip(ems) {
+        segments[*k] = Some(finish(rt, em).0);
+    }
+    SegmentsResult {
+        segments,
+        prescales,
+        spike_size: joint.size,
+        size_segment: joint.busiest.map(|b| solved[b] as u32),
+        cap_limited: joint.cap_limited,
+        no_size_fit: joint.no_size_fit,
+        spike_size_busiest_alone: joint.size_busiest_alone,
+    }
 }
 
 #[cfg(test)]

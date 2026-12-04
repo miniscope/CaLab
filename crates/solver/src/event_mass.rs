@@ -299,11 +299,13 @@ fn relaxed_profile(x: &[f32], lo: usize, hi: usize, out: &mut [f32]) {
     }
 }
 
-/// Run the event-mass search. `x` are the frame masses of the relaxed
-/// native-rate solve; candidates are scored through `scorer` with `banded`
-/// over the interior `[pad, n - pad)`. `cap` is the most spikes one frame
-/// holds. `noise` (the interior's noise model) enables the one-SE pick;
-/// without it the pick is the floor.
+/// Run the event-mass search on one trace. `x` are the frame masses of the
+/// relaxed native-rate solve; candidates are scored through `scorer` with
+/// `banded` over the interior `[pad, n - pad)`. `cap` is the most spikes one
+/// frame holds. `noise` (the interior's noise model) enables the one-SE
+/// pick; without it the pick is the floor.
+///
+/// The one-segment case of [`event_mass_search_joint`].
 pub(crate) fn event_mass_search(
     x: &[f32],
     scorer: &mut Scorer,
@@ -312,42 +314,126 @@ pub(crate) fn event_mass_search(
     cap: usize,
     noise: Option<NoiseModel>,
 ) -> EventMassResult {
-    let n = scorer.target().len();
-    let cap = cap.max(1);
-    let (lo, hi) = (pad.min(n), n.saturating_sub(pad));
-    let events = if lo < hi { segment(x, lo, hi) } else { vec![] };
-    let a_max = events.iter().map(|e| e.mass).fold(0.0_f64, f64::max);
+    let mut segs = [SegmentSearch {
+        x,
+        scorer,
+        banded,
+        pad,
+        noise,
+        unit: 1.0,
+    }];
+    let (mut out, _) = event_mass_search_joint(&mut segs, cap);
+    out.remove(0)
+}
+
+/// One segment of a joint search ([`event_mass_search_joint`]): the inputs
+/// [`event_mass_search`] takes for one trace, plus the segment's unit.
+pub(crate) struct SegmentSearch<'s, 'y> {
+    /// Frame masses of the segment's relaxed solve (units of its prescale).
+    pub x: &'s [f32],
+    pub scorer: &'s mut Scorer<'y>,
+    pub banded: &'s BandedAR2,
+    /// Edge zone at each end of the segment, in frames.
+    pub pad: usize,
+    pub noise: Option<NoiseModel>,
+    /// Shared size units per unit of this segment's mass (the segment's
+    /// prescale over its gain). Only ratios between segments matter; must be
+    /// finite and positive.
+    pub unit: f64,
+}
+
+/// The shared spike size of a joint search and how it was set.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct JointPick {
+    /// The shared spike size, in shared units (a segment's mass times its
+    /// `unit`). 0 when no segment has an event.
+    pub size: f64,
+    /// Index of the segment holding the busiest frame (the one that sets the
+    /// floor). `None` when no segment has an event.
+    pub busiest: Option<usize>,
+    /// The pick ended at the floor: the busiest frame over all segments holds
+    /// exactly `cap` spikes' worth of mass at the shared size.
+    pub cap_limited: bool,
+    /// Some segment had a noise model and no size passed the one-SE test on
+    /// the summed error, so the best-fitting size was taken.
+    pub no_size_fit: bool,
+    /// The size [`event_mass_search`] picks for the busiest segment alone, in
+    /// shared units (equal to `size` when only one segment has events; 0
+    /// when none has). A readout: it changes no result.
+    pub size_busiest_alone: f64,
+}
+
+/// What a segment's masses give before any size is chosen.
+struct Scan {
+    events: Vec<Event>,
+    /// Largest event mass (segment units); 0 when the segment has no event.
+    a_max: f64,
+    /// The segment's own floor under the active rule (segment units).
+    a_floor: f64,
+    /// Interior frames `[lo, hi)`.
+    lo: usize,
+    hi: usize,
+}
+
+impl Scan {
+    fn new(x: &[f32], n: usize, pad: usize, cap: usize) -> Self {
+        let (lo, hi) = (pad.min(n), n.saturating_sub(pad));
+        let events = if lo < hi { segment(x, lo, hi) } else { vec![] };
+        let a_max = events.iter().map(|e| e.mass).fold(0.0_f64, f64::max);
+        let a_floor = if a_max <= 0.0 || n == 0 {
+            0.0
+        } else if matches!(mode(), 1 | 2 | 5) {
+            // Every event fits its own span at `cap` spikes per frame.
+            events
+                .iter()
+                .map(|e| e.mass / (cap as f64 * (e.end - e.start) as f64))
+                .fold(0.0_f64, f64::max)
+        } else {
+            let frame_max = x[lo..hi].iter().fold(0.0_f64, |m, &v| m.max(v as f64));
+            frame_max / cap as f64
+        };
+        Self {
+            events,
+            a_max,
+            a_floor,
+            lo,
+            hi,
+        }
+    }
+
+    /// The segment has an event (and so takes part in the size choice).
+    fn active(&self) -> bool {
+        self.a_max > 0.0 && self.hi > self.lo
+    }
+}
+
+/// The result for a segment with no event: no spikes, the trace mean as
+/// the baseline.
+fn empty_result(target: &[f32]) -> EventMassResult {
+    let n = target.len();
+    let baseline = if n == 0 {
+        0.0
+    } else {
+        target.iter().map(|&v| v as f64).sum::<f64>() / n as f64
+    };
+    EventMassResult {
+        counts: vec![0.0_f32; n],
+        alpha: 0.0,
+        baseline,
+        pve: 0.0,
+        error: f64::INFINITY,
+        diag: EventMassDiag::default(),
+    }
+}
+
+/// Chain-scored error of the train at each size `sizes[i]` (segment units,
+/// ascending).
+fn grid_errors(seg: &mut SegmentSearch, scan: &Scan, sizes: &[f64], cap: usize) -> Vec<f64> {
+    let n = seg.scorer.target().len();
+    let events = &scan.events;
     let mut s = vec![0.0_f32; n];
     let mut conv = vec![0.0_f32; n];
-    if a_max <= 0.0 || n == 0 {
-        let baseline = if n == 0 {
-            0.0
-        } else {
-            scorer.target().iter().map(|&v| v as f64).sum::<f64>() / n as f64
-        };
-        return EventMassResult {
-            counts: s,
-            alpha: 0.0,
-            baseline,
-            pve: 0.0,
-            error: f64::INFINITY,
-            diag: EventMassDiag::default(),
-        };
-    }
-    let frame_max = x[lo..hi].iter().fold(0.0_f64, |m, &v| m.max(v as f64));
-    let a_floor = if matches!(mode(), 1 | 2 | 5) {
-        // Every event fits its own span at `cap` spikes per frame.
-        events
-            .iter()
-            .map(|e| e.mass / (cap as f64 * (e.end - e.start) as f64))
-            .fold(0.0_f64, f64::max)
-    } else {
-        frame_max / cap as f64
-    };
-    let floor_rel = (a_floor / a_max).clamp(1e-6, 1.0);
-    // Levels ascending in `a` (relative to a_max): the last is the sparsest.
-    let levels = threshold_grid(floor_rel);
-    let mut errors = vec![f64::INFINITY; levels.len()];
+    let mut errors = vec![f64::INFINITY; sizes.len()];
     let mut per_event = vec![0usize; events.len()];
     let mut last_requested = usize::MAX;
     let mut last_error = f64::INFINITY;
@@ -355,85 +441,241 @@ pub(crate) fn event_mass_search(
     // where the chain allows it each candidate is scored from the previous
     // one by superposition, adding the spikes it gains and removing the ones
     // it loses (`Scorer::score_changed`).
-    let nested = scorer.begin_nested(banded, n);
+    let nested = seg.scorer.begin_nested(seg.banded, n);
     let mut prev = vec![0.0_f32; n];
     let (mut added, mut removed) = (Vec::new(), Vec::new());
-    for (i, &rel) in levels.iter().enumerate().rev() {
-        counts_at(&events, rel * a_max, &mut per_event);
+    for (i, &a) in sizes.iter().enumerate().rev() {
+        counts_at(events, a, &mut per_event);
         let requested: usize = per_event.iter().sum();
         // Counts only grow as `a` falls, so an unchanged total is an
         // unchanged train: reuse its error instead of rescoring.
         if requested != last_requested {
-            place_all(&events, x, &per_event, cap, &mut s);
+            place_all(events, seg.x, &per_event, cap, &mut s);
             last_error = if nested {
                 diff(&prev, &s, &mut added, &mut removed);
                 prev.copy_from_slice(&s);
-                scorer
-                    .score_changed(&added, &removed, pad, f64::INFINITY, &mut conv)
+                seg.scorer
+                    .score_changed(&added, &removed, seg.pad, f64::INFINITY, &mut conv)
                     .0
             } else {
-                scorer.score(&s, banded, pad, f64::INFINITY, &mut conv).0
+                seg.scorer
+                    .score(&s, seg.banded, seg.pad, f64::INFINITY, &mut conv)
+                    .0
             };
             last_requested = requested;
         }
         errors[i] = last_error;
     }
-    let n_grid = hi - lo;
-    let mut diag = EventMassDiag {
-        a_floor,
-        a_max,
-        peak_outlier_ratio: peak_outlier_ratio(&events),
-        ..Default::default()
+    errors
+}
+
+/// Chain-scored error of the continuous relaxed solution and one standard
+/// error of the noise energy over the segment's interior.
+fn relaxed_error(seg: &mut SegmentSearch, scan: &Scan, nm: NoiseModel) -> (f64, f64) {
+    let n = seg.scorer.target().len();
+    let mut prof = vec![0.0_f32; n];
+    let mut conv = vec![0.0_f32; n];
+    relaxed_profile(seg.x, scan.lo, scan.hi, &mut prof);
+    let (e_rel, _, _) = seg
+        .scorer
+        .score(&prof, seg.banded, seg.pad, f64::INFINITY, &mut conv);
+    (e_rel, nm.std_error(scan.hi - scan.lo))
+}
+
+/// The pick on a grid of summed errors `total` (ascending sizes), given the
+/// summed relaxed error and the standard error: the largest size whose cost
+/// is within one SE; with none, the best-fitting size (modes 0 and 1: the
+/// floor). Returns `(level, no_size_fit)`.
+fn pick_level(total: &[f64], e_rel: f64, se: f64) -> (usize, bool) {
+    // Largest size whose quantization cost is within one SE of the relaxed
+    // fit (of the best-fitting size in modes 4 and 5).
+    let reference = if matches!(mode(), 4 | 5) {
+        total.iter().cloned().fold(f64::INFINITY, f64::min)
+    } else {
+        e_rel
     };
-    let pick = match noise {
-        Some(nm) => {
-            let mut prof = vec![0.0_f32; n];
-            relaxed_profile(x, lo, hi, &mut prof);
-            let (e_rel, _, _) = scorer.score(&prof, banded, pad, f64::INFINITY, &mut conv);
-            let se = nm.std_error(n_grid);
-            diag.e_relaxed = e_rel;
-            diag.std_error = se;
-            // Largest size whose quantization cost is within one SE of the
-            // relaxed fit (of the best-fitting size in modes 4 and 5).
-            let reference = if matches!(mode(), 4 | 5) {
-                errors.iter().cloned().fold(f64::INFINITY, f64::min)
-            } else {
-                e_rel
-            };
-            let fit = (0..levels.len())
-                .rev()
-                .find(|&i| errors[i] - reference <= se);
-            diag.no_size_fit = fit.is_none();
-            // With none, the size that fits the data best (modes 0 and 1: the floor).
-            let fallback = if matches!(mode(), 2 | 3) {
-                (0..levels.len())
-                    .min_by(|&p, &q| errors[p].total_cmp(&errors[q]))
-                    .unwrap_or(0)
-            } else {
-                0
-            };
-            fit.unwrap_or(fallback)
+    let fit = (0..total.len()).rev().find(|&i| total[i] - reference <= se);
+    let fallback = if matches!(mode(), 2 | 3) {
+        (0..total.len())
+            .min_by(|&p, &q| total[p].total_cmp(&total[q]))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    (fit.unwrap_or(fallback), fit.is_none())
+}
+
+/// The index of the first largest `key` over `idx`.
+fn argmax(idx: &[usize], key: impl Fn(usize) -> f64) -> usize {
+    let mut best = idx[0];
+    for &k in &idx[1..] {
+        if key(k) > key(best) {
+            best = k;
         }
-        None => 0,
-    };
-    diag.cap_limited = pick == 0;
-    diag.a_pick = levels[pick] * a_max;
-    diag.e_pick = errors[pick];
-    counts_at(&events, diag.a_pick, &mut per_event);
-    let requested: usize = per_event.iter().sum();
-    let placed = place_all(&events, x, &per_event, cap, &mut s);
-    diag.dropped_spikes = (requested - placed) as u32;
-    diag.count_pick = placed as f64;
-    let (_, alpha, baseline) = scorer.score(&s, banded, pad, f64::INFINITY, &mut conv);
-    let pve = interior_pve(scorer.target(), &conv, alpha, baseline, pad);
-    EventMassResult {
-        counts: s,
-        alpha,
-        baseline,
-        pve,
-        error: errors[pick],
-        diag,
     }
+    best
+}
+
+/// Event-mass search over several segments of one cell with one spike size
+/// shared by all of them.
+///
+/// Each segment keeps its own events, edge zones, scorer and noise model.
+/// Sizes are compared across segments in shared units (`unit` times a
+/// segment's mass). Segments with no event take no part in the size choice
+/// and return the empty result.
+///
+/// - **Floor**: the largest of the segments' floors in shared units, so the
+///   busiest frame over all segments holds `cap` spikes and no frame in any
+///   segment is asked for more.
+/// - **Grid**: [`THRESHOLD_GRID_LEVELS`] sizes from the floor up to the
+///   largest event mass over all segments.
+/// - **Pick**: the largest size whose error summed over the segments with a
+///   noise model is within one standard error of their summed relaxed
+///   error; the standard error is that of the summed noise energy,
+///   `sqrt(sum se_k^2)` (independent segments). With none, the size with the
+///   smallest summed error. When no segment has a noise model, the floor.
+/// - **Counts and placement**: per segment at the shared size, as in
+///   [`event_mass_search`]; each segment's amplitude and offset are fit on
+///   its own.
+///
+/// Sizes are carried in the units of the segment with the largest event mass
+/// and converted once per segment, so with one segment every operation is
+/// the one [`event_mass_search`] performs on that trace.
+///
+/// Each result's `diag` holds the segment's own floor, largest event mass,
+/// relaxed error and standard error; `a_pick` is the shared size in the
+/// segment's units, and `cap_limited` and `no_size_fit` are the joint ones.
+pub(crate) fn event_mass_search_joint(
+    segs: &mut [SegmentSearch],
+    cap: usize,
+) -> (Vec<EventMassResult>, JointPick) {
+    let cap = cap.max(1);
+    let scans: Vec<Scan> = segs
+        .iter()
+        .map(|s| Scan::new(s.x, s.scorer.target().len(), s.pad, cap))
+        .collect();
+    let active: Vec<usize> = (0..segs.len()).filter(|&k| scans[k].active()).collect();
+    if active.is_empty() {
+        let out = segs
+            .iter()
+            .map(|s| empty_result(s.scorer.target()))
+            .collect();
+        return (out, JointPick::default());
+    }
+    // The reference segment (largest event mass) and the busiest one.
+    let r = argmax(&active, |k| segs[k].unit * scans[k].a_max);
+    let b = argmax(&active, |k| segs[k].unit * scans[k].a_floor);
+    let a_max = scans[r].a_max;
+    let floor_ref = scans[b].a_floor * (segs[b].unit / segs[r].unit);
+    let floor_rel = (floor_ref / a_max).clamp(1e-6, 1.0);
+    // Levels ascending in `a` (relative to a_max): the last is the sparsest.
+    let levels = threshold_grid(floor_rel);
+    // Each segment's sizes in its own units.
+    let sizes_of = |k: usize| -> Vec<f64> {
+        let ratio = segs[r].unit / segs[k].unit;
+        levels.iter().map(|&rel| rel * a_max * ratio).collect()
+    };
+    let sizes: Vec<Vec<f64>> = (0..segs.len()).map(sizes_of).collect();
+    let mut errors: Vec<Vec<f64>> = vec![Vec::new(); segs.len()];
+    for &k in &active {
+        errors[k] = grid_errors(&mut segs[k], &scans[k], &sizes[k], cap);
+    }
+    // Relaxed error and standard error of each active segment with a noise
+    // model.
+    let mut rel: Vec<Option<(f64, f64)>> = vec![None; segs.len()];
+    for &k in &active {
+        if let Some(nm) = segs[k].noise {
+            rel[k] = Some(relaxed_error(&mut segs[k], &scans[k], nm));
+        }
+    }
+    let scored: Vec<usize> = active
+        .iter()
+        .copied()
+        .filter(|&k| rel[k].is_some())
+        .collect();
+    let (pick, no_size_fit) = if scored.is_empty() {
+        (0, false)
+    } else {
+        let mut total = vec![0.0_f64; levels.len()];
+        let (mut e_rel, mut var_se) = (0.0_f64, 0.0_f64);
+        for &k in &scored {
+            for (t, &e) in total.iter_mut().zip(&errors[k]) {
+                *t += e;
+            }
+            let (e, se) = rel[k].unwrap_or_default();
+            e_rel += e;
+            var_se += se * se;
+        }
+        pick_level(&total, e_rel, var_se.sqrt())
+    };
+
+    let mut out = Vec::with_capacity(segs.len());
+    for (k, seg) in segs.iter_mut().enumerate() {
+        let scan = &scans[k];
+        if !scan.active() {
+            out.push(empty_result(seg.scorer.target()));
+            continue;
+        }
+        let n = seg.scorer.target().len();
+        let (e_relaxed, std_error) = rel[k].unwrap_or_default();
+        let mut diag = EventMassDiag {
+            e_relaxed,
+            std_error,
+            a_floor: scan.a_floor,
+            a_max: scan.a_max,
+            peak_outlier_ratio: peak_outlier_ratio(&scan.events),
+            cap_limited: pick == 0,
+            no_size_fit,
+            a_pick: sizes[k][pick],
+            e_pick: errors[k][pick],
+            ..Default::default()
+        };
+        let mut s = vec![0.0_f32; n];
+        let mut conv = vec![0.0_f32; n];
+        let mut per_event = vec![0usize; scan.events.len()];
+        counts_at(&scan.events, diag.a_pick, &mut per_event);
+        let requested: usize = per_event.iter().sum();
+        let placed = place_all(&scan.events, seg.x, &per_event, cap, &mut s);
+        diag.dropped_spikes = (requested - placed) as u32;
+        diag.count_pick = placed as f64;
+        let (_, alpha, baseline) =
+            seg.scorer
+                .score(&s, seg.banded, seg.pad, f64::INFINITY, &mut conv);
+        let pve = interior_pve(seg.scorer.target(), &conv, alpha, baseline, seg.pad);
+        out.push(EventMassResult {
+            counts: s,
+            alpha,
+            baseline,
+            pve,
+            error: errors[k][pick],
+            diag,
+        });
+    }
+
+    let size = levels[pick] * a_max * segs[r].unit;
+    let size_busiest_alone = if active.len() == 1 {
+        size
+    } else {
+        // The busiest segment searched on its own grid, as
+        // `event_mass_search` would.
+        let scan = &scans[b];
+        let own_levels = threshold_grid((scan.a_floor / scan.a_max).clamp(1e-6, 1.0));
+        let own_sizes: Vec<f64> = own_levels.iter().map(|&l| l * scan.a_max).collect();
+        let errs = grid_errors(&mut segs[b], scan, &own_sizes, cap);
+        let p = match rel[b] {
+            Some((e, se)) => pick_level(&errs, e, se).0,
+            None => 0,
+        };
+        own_sizes[p] * segs[b].unit
+    };
+    let joint = JointPick {
+        size,
+        busiest: Some(b),
+        cap_limited: pick == 0,
+        no_size_fit,
+        size_busiest_alone,
+    };
+    (out, joint)
 }
 
 /// Largest event peak over the second largest (see

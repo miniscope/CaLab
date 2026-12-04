@@ -129,6 +129,88 @@ pub fn indeca_solve_trace(
     to_js(F, &result)
 }
 
+/// Solve one cell over several segments (recording sessions) of its trace
+/// with one spike size shared by all of them (`indeca::solve_trace_segments`).
+///
+/// `trace` is the segments one after another; `lengths[k]` is segment `k`'s
+/// length in frames, `fs[k]` its frame rate (Hz) and `gains[k]` its gain (the
+/// fluorescence of one spike in segment `k` is `gains[k]` times the shared
+/// size; pass 1 for every segment when no gain is measured). The other
+/// arguments are those of [`indeca_solve_trace`]. Each segment is filtered,
+/// baseline-subtracted, prescaled and solved relaxed on its own, with edge
+/// zones at both of its ends; the spike size is chosen once for the cell
+/// (floor: the busiest frame over all segments over the cap; pick: the
+/// largest size whose summed error is within one standard error of the
+/// summed relaxed fit, else the best-fitting size).
+///
+/// Returns a JsValue containing the serialized SegmentsResult:
+/// { segments, prescales, spike_size, size_segment, cap_limited,
+///   no_size_fit, spike_size_busiest_alone }
+/// where `segments[k]` is an InDecaResult object as [`indeca_solve_trace`]
+/// returns it (null for a segment holding a non-finite sample, which is not
+/// solved and takes no part in the size), `prescales[k]` the segment's
+/// working scale (peak-to-trough of its working trace; null when skipped),
+/// `spike_size` the shared size in trace units (0 when no segment has an
+/// event), `size_segment` the index of the segment holding the busiest frame
+/// (null when none has an event) and `spike_size_busiest_alone` the size the
+/// busiest segment alone would get (a readout). With one finite segment the
+/// segment's result equals `indeca_solve_trace` on it.
+///
+/// Throws a JS error if the lengths do not sum to the trace length, a length
+/// is 0, `fs` or `gains` do not have one entry per segment, a gain is not
+/// finite and positive, the segments' per-frame caps
+/// `max(1, round(max_firing_rate / fs[k]))` differ, or a parameter is invalid
+/// as for [`indeca_solve_trace`].
+#[wasm_bindgen]
+pub fn indeca_solve_trace_segments(
+    trace: &[f32],
+    lengths: &[u32],
+    fs: &[f64],
+    gains: &[f64],
+    tau_r: f64,
+    tau_d: f64,
+    max_firing_rate: f64,
+    max_iters: u32,
+    tol: f64,
+    hp_enabled: bool,
+    lp_enabled: bool,
+    lambda: f64,
+) -> Result<JsValue, JsError> {
+    const F: &str = "indeca_solve_trace_segments";
+    let lengths: Vec<usize> = lengths.iter().map(|&v| v as usize).collect();
+    validate::validate_segments(
+        trace.len(),
+        &lengths,
+        fs,
+        gains,
+        tau_r,
+        tau_d,
+        max_firing_rate,
+        lambda,
+        tol,
+    )
+    .map_err(|e| js_err(F, e))?;
+    let result = indeca::solve_trace_segments(
+        trace,
+        &lengths,
+        fs,
+        gains,
+        tau_r,
+        tau_d,
+        max_firing_rate,
+        max_iters,
+        tol,
+        hp_enabled,
+        lp_enabled,
+        lambda,
+    );
+    // `None` (a skipped segment, no busiest segment) becomes `null`, not
+    // `undefined`.
+    let ser = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+    serde::Serialize::serialize(&result, &ser)
+        .map_err(|e| JsError::new(&format!("{F}: failed to serialize result: {e}")))
+}
+
 /// Estimate a free-form kernel from multiple traces and their spike trains.
 ///
 /// `warm_kernel`: optional kernel from a previous iteration. Pass an empty slice

@@ -21,6 +21,7 @@ import {
   indeca_estimate_kernel,
   indeca_fit_biexponential,
   indeca_solve_trace,
+  indeca_solve_trace_segments,
   initWasm,
   seed_trace,
   simulate_traces,
@@ -270,6 +271,85 @@ describe.skipIf(!pkgPresent)('WASM exports reject degenerate input without trapp
       };
       expect(r.s_counts.length).toBe(n);
       expect(finite(r.s_counts) && Number.isFinite(r.alpha) && Number.isFinite(r.pve)).toBe(true);
+    });
+  });
+
+  describe('indeca_solve_trace_segments', () => {
+    type Out = {
+      segments: ({ s_counts: number[]; alpha: number } | null)[];
+      prescales: (number | null)[];
+      spike_size: number;
+      size_segment: number | null;
+    };
+    const call = (
+      trace: Float32Array,
+      lengths: number[],
+      { fs = lengths.map(() => FS), gains = lengths.map(() => 1), mfr = 300 } = {},
+    ) =>
+      indeca_solve_trace_segments(
+        trace,
+        Uint32Array.from(lengths),
+        Float64Array.from(fs),
+        Float64Array.from(gains),
+        TAU_R,
+        TAU_D,
+        mfr,
+        50,
+        1e-4,
+        true,
+        true,
+        0,
+      ) as Out;
+    const two = () => {
+      const t = new Float32Array(400);
+      t.set(spiky(200), 0);
+      t.set(spiky(200), 200);
+      return t;
+    };
+
+    it.each([
+      ['lengths not summing to the trace', [200, 100], {}, 'sum'],
+      ['a zero length', [400, 0], {}, 'length 0'],
+      ['missing frame rates', [200, 200], { fs: [FS] }, 'frame rates'],
+      ['a zero gain', [200, 200], { gains: [1, 0] }, 'gain'],
+      ['caps that differ', [200, 200], { fs: [30, 20] }, 'spikes per frame'],
+      ['no segment', [], { fs: [], gains: [] }, 'segment'],
+    ])('rejects %s', (_l, lengths, opts, text) => {
+      expectRejected(() => call(two(), lengths, opts), text);
+    });
+
+    it('one segment matches indeca_solve_trace', () => {
+      const t = spiky(200);
+      const seg = call(t, [200]).segments[0]!;
+      const one = indeca_solve_trace(
+        t,
+        TAU_R,
+        TAU_D,
+        FS,
+        300,
+        50,
+        1e-4,
+        true,
+        true,
+        new Float32Array(0),
+        0,
+      ) as {
+        s_counts: number[];
+        alpha: number;
+      };
+      expect(seg.s_counts).toEqual(one.s_counts);
+      expect(seg.alpha).toBe(one.alpha);
+    });
+
+    it('skips a segment with a non-finite sample and returns nulls for it', () => {
+      const t = two();
+      t[250] = NaN;
+      const r = call(t, [200, 200]);
+      expect(r.segments[1]).toBeNull();
+      expect(r.prescales[1]).toBeNull();
+      expect(r.segments[0]!.s_counts.length).toBe(200);
+      expect(r.size_segment).toBe(0);
+      expect(Number.isFinite(r.spike_size)).toBe(true);
     });
   });
 
