@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { UNBOUNDED } from '../lib/pipeline-plan.ts';
 import { compressFeedOptions, fastLoopOptions, normalizeRunCells } from '../lib/run-cells.ts';
 import { DEFAULT_PARAMS, DEFAULT_RUN } from './params-fixtures.ts';
 
@@ -115,7 +116,10 @@ describe('fastLoopOptions', () => {
 
 describe('compressFeedOptions', () => {
   it('maps the compress settings, leaving defaults absent', () => {
-    expect(compressFeedOptions({ session: 1, discover: true, compress: true }, SETUP)).toEqual({
+    const STREAM = { frameCount: UNBOUNDED, boundaries: [] };
+    expect(
+      compressFeedOptions({ session: 1, discover: true, compress: true }, SETUP, STREAM),
+    ).toEqual({
       width: 4,
       height: 3,
       session: 1,
@@ -136,6 +140,7 @@ describe('compressFeedOptions', () => {
           compressGpuCheck: 2,
         },
         SETUP,
+        STREAM,
       ),
     ).toEqual({
       width: 4,
@@ -150,5 +155,12 @@ describe('compressFeedOptions', () => {
       gpu: true,
       gpuCheck: 2,
     });
+  });
+
+  it("gives a recording's frame count and session starts, so its windows are cut at them", () => {
+    const cells = { session: 1, discover: true, compress: true };
+    expect(
+      compressFeedOptions(cells, SETUP, { frameCount: 1801, boundaries: [900] }),
+    ).toMatchObject({ frameCount: 1801, sessionStarts: [900] });
   });
 });

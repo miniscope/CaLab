@@ -194,7 +194,9 @@ const App: Component = () => {
   // `?noqc`: run without online quality control (to measure its cost).
   // `?compress`: also compress the preprocessed frames into low-rank factors, window by
   // window, in a worker of its own (windows and factors are files in OPFS).
-  const compress = pageFactors.compressWorker ? createCompressStore(cells) : undefined;
+  const compress = pageFactors.compressWorker
+    ? createCompressStore(cells, () => pipeline.plan()?.boundaries ?? [])
+    : undefined;
   // The compress worker asks for a review every few windows; the main thread runs it over band
   // workers (`review-pool.ts`), and the cells it finds go to the slow loop, on probation.
   // `?debug`: every candidate passed to the slow loop, with the review it came from (`__cala.reviewed`).

@@ -57,11 +57,27 @@ export function factorCoverage(windows: readonly CompressedWindow[]): {
 }
 
 /**
- * The factors of a live run with `?factors`, whose `frames` frames Discover
- * read: `ready` once the stream ended, no window waits, they are on the
- * offset grids and cover frames 0.. without a gap, all but at most the last
- * (a window of one frame cannot be compressed); `unusable` after a
- * compression error or when they do not; `compressing` before.
+ * True when every session start below the frames the windows cover is the start of a window: no
+ * window holds frames of two sessions. Windows may have any lengths.
+ */
+export function windowsStartSessions(
+  windows: readonly CompressedWindow[],
+  sessionStarts: readonly number[],
+): boolean {
+  const covered = factorCoverage(windows).frames;
+  const starts = new Set(windows.map((w) => w.start));
+  return sessionStarts.every((b) => b <= 0 || b >= covered || starts.has(b));
+}
+
+/**
+ * The factors of a run whose `frames` frames Discover read: `ready` once the
+ * stream ended, no window waits, they are on the offset grids, cover frames
+ * 0.. without a gap (with `tail`, a live stream's rule: all but at most the
+ * last frame, since a window of one frame cannot be compressed; without it, a
+ * recording's: every frame) and every session start (`sessionStarts`, the
+ * first frames of sessions 1..) is a window start; `unusable` after a
+ * compression error or when they do not; `compressing` before. Windows of
+ * unequal lengths are `ready`.
  */
 export function factorState(
   s: CompressStatus | null,
@@ -69,13 +85,15 @@ export function factorState(
   ended: boolean,
   frames: number,
   tail = true,
+  sessionStarts: readonly number[] = [],
 ): FactorState {
   if (error) return 'unusable';
   if (!ended || !s || !s.final || s.pending > 0) return 'compressing';
   if (s.tiling !== FACTOR_TILING) return 'unusable';
   const c = factorCoverage(s.compressed);
   const covers = tail ? c.frames <= frames && c.frames >= frames - 1 : c.frames === frames;
-  return c.gap === null && c.frames >= 2 && covers ? 'ready' : 'unusable';
+  const sessions = windowsStartSessions(s.compressed, sessionStarts);
+  return c.gap === null && c.frames >= 2 && covers && sessions ? 'ready' : 'unusable';
 }
 
 export function factorsBlocked(
@@ -111,15 +129,22 @@ export function fileFactorsBlocked(
       const left = Math.max(0, frames - (s?.frames ?? 0));
       return `${left.toLocaleString('en-US')} frames are still being compressed.`;
     }
-    case 'unusable':
+    case 'unusable': {
       if (error) return `The factors cannot be read: ${error}`;
-      return s && factorCoverage(s.compressed).frames === frames - 1
+      const c = s ? factorCoverage(s.compressed) : null;
+      if (c?.gap === null && c.frames === frames && s?.tiling === FACTOR_TILING)
+        return FACTOR_SESSION_SPAN;
+      return c?.frames === frames - 1
         ? FACTOR_TAIL_FILE
         : 'The factors do not cover the recording.';
+    }
     default:
       return 'This run has no factors.';
   }
 }
+
+/** Why a recording's factors that cover every frame are unusable: a window holds frames of two sessions. */
+export const FACTOR_SESSION_SPAN = 'A window of the factors holds frames of two sessions.';
 
 /** The factors' wait gives up after this long without a change in the compressor. */
 export const FACTOR_STALL_MS = 120_000;
@@ -148,7 +173,14 @@ export class FactorWatchdog {
 /** What Extract's port hears: the compress worker's Extract and error messages, and a reset (a new run). */
 export type ExtractMessage = CompressToMain | { type: 'reset' };
 
-export function createCompressStore(sink?: BackfillSink) {
+/**
+ * `sessionStarts`: the current run's first frames of sessions 1.. (its plan's `boundaries`); a
+ * recording's factors are `ready` only when each is a window start.
+ */
+export function createCompressStore(
+  sink?: BackfillSink,
+  sessionStarts: () => readonly number[] = () => [],
+) {
   const [status, setStatus] = createSignal<CompressStatus | null>(null);
   const [backfill, setBackfill] = createSignal<BackfillInfo | null>(null);
   const [error, setError] = createSignal<string | null>(null);
@@ -183,11 +215,11 @@ export function createCompressStore(sink?: BackfillSink) {
     },
     /** The state of a live run's factors (`ended`: the stream is over; `frames`: what Discover read). */
     factors(ended: boolean, frames: number): FactorState {
-      return factorState(status(), error(), ended, frames);
+      return factorState(status(), error(), ended, frames, true, sessionStarts());
     },
     /** The state of a recording's factors (every frame covered; `frames`: what Discover read). */
     fileFactors(ended: boolean, frames: number): FactorState {
-      return factorState(status(), error(), ended, frames, false);
+      return factorState(status(), error(), ended, frames, false, sessionStarts());
     },
     /** Frames Discover read that are not compressed yet. */
     behind(frames: number): number {
