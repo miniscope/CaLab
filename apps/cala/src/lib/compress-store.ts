@@ -188,6 +188,9 @@ export function createCompressStore(
   const [skipped, setSkipped] = createSignal<string | null>(null);
   let session = -1;
   let requested = -1;
+  // Bytes of factor files the last run that compressed left on disk (kept across resets: the
+  // compress worker removes them at the next run's `init`, after the storage check).
+  let held = 0;
   let onExtract: ((msg: ExtractMessage) => void) | undefined;
   // Everything that waits for the next status, error or reset (`changed`).
   const waiters: (() => void)[] = [];
@@ -220,11 +223,20 @@ export function createCompressStore(
       setSkipped(reason);
       wake();
     },
+    /**
+     * Bytes of the factor files the last run that compressed left on disk (0: none known). The
+     * next compressing run's start removes them, so a storage check may count them as free.
+     */
+    heldBytes: (): number => held,
     /** Resolves at the next status, error or reset. */
     changed: (): Promise<void> => new Promise<void>((r) => waiters.push(r)),
-    /** Mark the factors unusable (the compressor stalled), with the reason. */
+    /**
+     * Mark the factors unusable (the compressor stalled, or the settle re-read the file), with
+     * the reason. Factors already unusable keep their first reason, so the settle and Extract
+     * name the same cause.
+     */
     fail(message: string): void {
-      setError(message);
+      if (error() === null) setError(message);
       wake();
     },
     /** The state of a live run's factors (`ended`: the stream is over; `frames`: what Discover read). */
@@ -283,6 +295,7 @@ export function createCompressStore(
       } else if (msg.session !== session) return;
       else if (msg.type === 'extracted' || msg.type === 'extract-done') onExtract?.(msg);
       else if (msg.type === 'status') {
+        held = msg.status.factorBytes;
         setStatus(msg.status);
         wake();
       } else if (msg.type === 'traces') {

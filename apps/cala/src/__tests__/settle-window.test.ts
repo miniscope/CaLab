@@ -229,6 +229,27 @@ describe('window engine Final settle on a Joint run', () => {
     }
   }, 40_000);
 
+  it('the settle changes no noise map, on the factors as on the file: every session is solved and visited with the map Discover ended with', async () => {
+    const base = { visitWorkers: 2, visitMs: 1, answerMs: 1, liveNoise: true };
+    for (const sch of [
+      { ...base, seed: 61, pool: false },
+      { ...base, seed: 62, pool: true, window: WINDOW },
+    ] as Schedule[]) {
+      const { log } = await settleRun(sch);
+      const end = log.indexOf('end');
+      expect(end).toBeGreaterThan(-1);
+      // Discover's map reached the loop and both visit workers (posted, delivered later)...
+      expect(log.slice(0, end)).toContain('noise');
+      expect(log.filter((e) => e === 'noise')).toHaveLength(1);
+      expect(log.filter((e) => e.startsWith('noise@visit')).sort()).toEqual([
+        'noise@visit0',
+        'noise@visit1',
+      ]);
+      // ...and the settle sent no other.
+      expect(log.slice(end).filter((e) => e === 'noise')).toEqual([]);
+    }
+  }, 40_000);
+
   it('windowPlan under a cap takes whole windows of either session', () => {
     const windows = windowCuts([650], 1251, 600)!.map((c, index) => ({ index, ...c }));
     expect(windowPlan(windows, 5000)).toEqual(windows);

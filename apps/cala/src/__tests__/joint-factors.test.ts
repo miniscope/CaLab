@@ -122,6 +122,9 @@ describe("a Joint run's factor route, as a whole", () => {
     });
     expect(extract.state()).toBe('unusable');
     expect(extract.blocked()).toBe('The factors cannot be read: the GPU was lost');
+    // The settle's file answer stops the compressor: Extract keeps the first cause.
+    store.fail(STOPPED_TEXT);
+    expect(extract.blocked()).toBe('The factors cannot be read: the GPU was lost');
   });
 
   it('a window across the session start (fixed windows) sends both stages to the file', () => {

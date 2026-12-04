@@ -144,7 +144,7 @@ export function createPipelineStore(
   /** The run's history over stream time (the History view, the export). */
   runHistory?: RunHistory,
   /** Feed the compress worker; its store is reset with each run. */
-  compress?: Pick<CompressStore, 'reset' | 'skip'>,
+  compress?: Pick<CompressStore, 'reset' | 'skip' | 'heldBytes'>,
   /** Look-back: the look-back worker's feed (absent: look-back is not offered). */
   lookbackFeed?: LookbackFeed,
   /**
@@ -729,8 +729,10 @@ export function createPipelineStore(
         const frames = joint?.frameCount ?? shape.frames;
         const reason =
           frames !== undefined && typeof navigator !== 'undefined' && navigator.storage?.estimate
-            ? await factorStorageReason({ frames, width: shape.width, height: shape.height }, () =>
-                navigator.storage.estimate(),
+            ? await factorStorageReason(
+                { frames, width: shape.width, height: shape.height },
+                () => navigator.storage.estimate(),
+                compress?.heldBytes() ?? 0,
               )
             : null;
         if (gen !== generation) return;

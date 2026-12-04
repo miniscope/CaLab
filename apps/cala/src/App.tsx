@@ -28,7 +28,11 @@ import { createCompressClient } from './lib/compress-client.ts';
 import { helpersFor } from './lib/compress-pool.ts';
 import { createCompressStore, FactorWatchdog, factorsBlocked } from './lib/compress-store.ts';
 import { createFactorExtract } from './lib/factor-extract.ts';
-import { fileFactorNotes } from './lib/factor-run.ts';
+import {
+  FACTOR_BYTES_PER_PIXEL_FRAME,
+  FACTOR_QUOTA_SHARE,
+  fileFactorNotes,
+} from './lib/factor-run.ts';
 import { FACTOR_STALL_TEXT, FactorSettle, FileSettleChoice } from './lib/factor-settle.ts';
 import { factorName, STOPPED_TEXT } from './lib/compress-runner.ts';
 import { parsePageFlags } from './lib/page-flags.ts';
@@ -349,6 +353,7 @@ const App: Component = () => {
     compress && review
       ? {
           skip: (reason: string) => compress.skip(reason),
+          heldBytes: () => compress.heldBytes(),
           reset(session) {
             compress.reset(session);
             review.reset(session);
@@ -1070,6 +1075,7 @@ const App: Component = () => {
         },
         pacer: { PACE_BATCH, PACE_SLACK },
         floor: { FLOOR, TRACKER },
+        factorStorage: { FACTOR_BYTES_PER_PIXEL_FRAME, FACTOR_QUOTA_SHARE },
       };
     },
     params: () => pipeline.runParams(),

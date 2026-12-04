@@ -106,12 +106,16 @@ export function fileFromStart(reason: string): FactorRunPlan {
 
 /**
  * Bytes of factors per pixel and frame a run is assumed to need on disk (the offset grids):
- * the measured size with headroom for data of higher rank. See
+ * the measured size on a real recording, rounded up for data of higher rank. See
  * tools/cala-eval/results/2026-11-29-factors-default.md (Memory).
  */
-export const FACTOR_BYTES_PER_PIXEL_FRAME = 0.25;
+export const FACTOR_BYTES_PER_PIXEL_FRAME = 0.2;
 
-/** The share of the origin's free storage the factors of one run may claim (as a trace file's `QUOTA_SHARE`). */
+/**
+ * The share of the origin's free storage the factors of one run may claim: the rest is left to
+ * the window files waiting for compression (`backlogCap`, half of the free storage) and
+ * Extract's trace files.
+ */
 export const FACTOR_QUOTA_SHARE = 0.5;
 
 /** The factors' expected size on disk for `frames` frames of `width` x `height` px, bytes. */
@@ -128,11 +132,13 @@ export function factorStorageText(need: number, free: number): string {
 /**
  * The storage check at a factor run's start: null when the run's factors fit in
  * `FACTOR_QUOTA_SHARE` of what the origin may still store (or the browser does not tell),
- * else why the whole run reads the file.
+ * else why the whole run reads the file. `reclaim`: bytes counted in the usage that the run's
+ * start removes (the previous run's factors, `CompressStore.heldBytes`).
  */
 export async function factorStorageReason(
   run: { frames: number; width: number; height: number },
   estimate: () => Promise<{ quota?: number; usage?: number }>,
+  reclaim = 0,
 ): Promise<string | null> {
   let e: { quota?: number; usage?: number };
   try {
@@ -142,7 +148,8 @@ export async function factorStorageReason(
   }
   if (e.quota === undefined || !Number.isFinite(e.quota)) return null;
   const need = factorBytes(run.frames, run.width, run.height);
-  const free = Math.max(0, e.quota - (e.usage ?? 0));
+  const usage = Math.max(0, (e.usage ?? 0) - Math.max(0, reclaim));
+  const free = Math.max(0, e.quota - usage);
   return need > free * FACTOR_QUOTA_SHARE ? factorStorageText(need, free) : null;
 }
 

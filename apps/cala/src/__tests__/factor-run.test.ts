@@ -276,6 +276,15 @@ describe('factorStorageReason: the storage check at a factor run start', () => {
       await factorStorageReason(run, async () => ({ quota: need * 10, usage: need * 9.9 })),
     ).not.toBe(null);
   });
+  it("counts the previous run's factors, which the run's start removes, as free", async () => {
+    const estimate = async () => ({ quota: need * 3, usage: need * 2 });
+    expect(await factorStorageReason(run, estimate)).not.toBe(null);
+    expect(await factorStorageReason(run, estimate, need * 2)).toBe(null);
+    // Never more than the usage.
+    expect(
+      await factorStorageReason(run, async () => ({ quota: need, usage: 0 }), need * 9),
+    ).not.toBe(null);
+  });
   it('passes when the browser does not tell (no quota, or the estimate fails)', async () => {
     expect(await factorStorageReason(run, async () => ({}))).toBe(null);
     expect(await factorStorageReason(run, async () => ({ usage: 1 }))).toBe(null);

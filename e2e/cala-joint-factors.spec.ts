@@ -22,8 +22,22 @@ const DAYS = ['2026_11_10', '2026_11_11'];
 // In order, in one worker: two Joint runs at once leave Discover too little CPU to find cells.
 test.describe.configure({ mode: 'default' });
 
-/** Run the two sessions as one Joint step on `query`; the metas of each session's export. */
-async function jointRun(page: Page, query: string): Promise<Record<string, unknown>[]> {
+type Stage = {
+  stage: string;
+  settle_source?: string;
+  settle_source_reason?: string;
+  source?: string;
+  source_reason?: string;
+};
+
+/**
+ * Run the two sessions as one Joint step on `query`: the metas of each session's export, and the
+ * run file's Discover and Extract stage records.
+ */
+async function jointRun(
+  page: Page,
+  query: string,
+): Promise<{ metas: Record<string, unknown>[]; discover: Stage; extract: Stage }> {
   const base = mkdtempSync(join(tmpdir(), 'cala-joint-factors-e2e-'));
   const animal = join(base, 'mouse1');
   writeAnimal(animal, DAYS, FRAMES);
@@ -48,14 +62,30 @@ async function jointRun(page: Page, query: string): Promise<Record<string, unkno
   expect(run.run.plan.kind).toBe('joint');
   const metas = (run.results as { path: string; status: string }[]).map((r) => {
     expect(r.status).toBe('written');
-    return JSON.parse(metaText(readFileSync(join(tree, folder, r.path)))) as Record<
-      string,
-      unknown
-    >;
+    const npz = readFileSync(join(tree, folder, r.path));
+    // Each session's export holds the same entries on either route: traces, Extract's QC and
+    // the FOV images (on the factor route, Discover's).
+    const names = [...unzip(npz).keys()];
+    for (const n of [
+      'traces.npy',
+      'traces_signed.npy',
+      'qc_pass.npy',
+      'qc_peak_snr.npy',
+      'fov_mean.npy',
+      'fov_max.npy',
+    ])
+      expect(names).toContain(n);
+    expect(JSON.parse(metaText(npz)).qc_basis).toBe('extract');
+    return JSON.parse(metaText(npz)) as Record<string, unknown>;
   });
   rmSync(base, { recursive: true, force: true });
   expect(metas).toHaveLength(2);
-  return metas;
+  const stages = run.stages as Stage[];
+  return {
+    metas,
+    discover: stages.find((s) => s.stage === 'discover')!,
+    extract: stages.find((s) => s.stage === 'extract')!,
+  };
 }
 
 test('Cala: a Joint run with ?factors=file settles and extracts every session on its factors', async ({
@@ -64,7 +94,11 @@ test('Cala: a Joint run with ?factors=file settles and extracts every session on
 }) => {
   skipWithoutOpfs(browserName);
   test.setTimeout(600_000);
-  for (const meta of await jointRun(page, '?factors=file&debug')) {
+  const { metas, discover, extract: ext } = await jointRun(page, '?factors=file&debug');
+  // The run file: what the measurement counts (both stages on the factors).
+  expect(discover.settle_source).toBe('factors');
+  expect(ext.source).toBe('factors');
+  for (const meta of metas) {
     const text = JSON.stringify(meta);
     expect(meta.format_version).toBe(10);
     expect(text).toContain('"settle_source":"factors"');
@@ -82,7 +116,16 @@ test('Cala: a Joint run whose factors are given up mid-run settles and extracts 
 }) => {
   skipWithoutOpfs(browserName);
   test.setTimeout(600_000);
-  for (const meta of await jointRun(page, '?factors=file&debug&cbacklog=0.000001')) {
+  const {
+    metas,
+    discover,
+    extract: ext,
+  } = await jointRun(page, '?factors=file&debug&cbacklog=0.000001');
+  expect(discover).toMatchObject({ settle_source: 'file' });
+  expect(discover.settle_source_reason).toContain('The windows waiting for compression');
+  expect(ext).toMatchObject({ source: 'file' });
+  expect(ext.source_reason).toContain('The windows waiting for compression');
+  for (const meta of metas) {
     const text = JSON.stringify(meta);
     expect(text).toContain('"settle_source":"file"');
     expect(text).toContain('"source":"file"');
@@ -104,7 +147,12 @@ test('Cala: a Joint run whose factors would not fit in the browser storage reads
     const storage = navigator.storage as StorageManager & { estimate: () => Promise<unknown> };
     storage.estimate = async () => ({ quota: 2_000_000, usage: 1_000_000 });
   });
-  for (const meta of await jointRun(page, '?factors=file&debug')) {
+  const { metas, discover, extract: ext } = await jointRun(page, '?factors=file&debug');
+  expect(discover).toMatchObject({ settle_source: 'file' });
+  expect(discover.settle_source_reason).toContain('The factors of this run would need about');
+  expect(ext).toMatchObject({ source: 'file' });
+  expect(ext.source_reason).toContain('The factors of this run would need about');
+  for (const meta of metas) {
     const text = JSON.stringify(meta);
     expect(text).toContain('"settle_source":"file"');
     expect(text).toContain('"source":"file"');
