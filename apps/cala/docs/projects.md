@@ -500,6 +500,12 @@ badge offers **Re-plan as Separate**: the chain's sessions go into the run plan
 as Separate runs (only the plan changes; nothing starts). View results shows
 the flag of the result's session.
 
+A Joint run's Final settle and Extract re-read the files by default. With
+`?factors=gpu` or `?factors=file` on the page they read the factors Discover
+wrote instead, whose windows end at every session start; the run falls back to
+the files as a whole, never one session at a time (`docs/stages.md`, "A Joint
+run on factors").
+
 ## Not yet (later PRs)
 
 - A Joint run takes no stream `overrides`.

@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { FACTOR_TILING, factorRunPlan, factorsFromPage } from '../lib/factor-run.ts';
+import {
+  FACTOR_CUTS_FILE,
+  FACTOR_QUOTA_SHARE,
+  FACTOR_TILING,
+  factorBytes,
+  factorRunPlan,
+  factorStorageReason,
+  factorsFromPage,
+  fileFromStart,
+} from '../lib/factor-run.ts';
+
+/** A Joint run of two sessions of 590 frames. */
+const JOINT = { sessionStarts: [590], frameCount: 1180 };
 
 describe('factorRunPlan', () => {
   const base = { live: false, factors: false, compress: false, discover: true };
@@ -60,20 +72,31 @@ describe('factorRunPlan with ?factors=file', () => {
       factorFile: false,
     });
   });
-  it('a Joint run or a run without Discover is a plain ?compress run', () => {
+  it('a Joint run with an explicit ?factors=file is a factor file run', () => {
+    expect(factorRunPlan({ ...base, factors: true, factorsFile: true, joint: JOINT })).toEqual({
+      compress: FACTOR_TILING,
+      factorSettle: false,
+      factorFile: true,
+    });
+  });
+  it('a run without Discover is a plain ?compress run, Joint or not', () => {
     const plain = { compress: 'plain', factorSettle: false, factorFile: false };
-    expect(factorRunPlan({ ...base, factors: true, factorsFile: true, joint: true })).toEqual(
-      plain,
-    );
     expect(factorRunPlan({ ...base, factors: true, factorsFile: true, discover: false })).toEqual(
       plain,
     );
+    expect(
+      factorRunPlan({ ...base, factors: true, factorsFile: true, discover: false, joint: JOINT }),
+    ).toEqual(plain);
   });
 });
 
 describe('factorsFromPage: the stream default and its switches', () => {
   const page = (q: string) => factorsFromPage(new URLSearchParams(q));
-  const plan = (q: string, live: boolean, joint = false) => {
+  const plan = (
+    q: string,
+    live: boolean,
+    joint?: { sessionStarts: readonly number[]; frameCount: number },
+  ) => {
     const p = page(q);
     return factorRunPlan({
       live,
@@ -83,7 +106,7 @@ describe('factorsFromPage: the stream default and its switches', () => {
       factorsDefault: p.factorsDefault,
       compress: p.compressAsked,
       discover: true,
-      joint,
+      ...(joint ? { joint } : {}),
     });
   };
   const settle = { compress: FACTOR_TILING, factorSettle: true, factorFile: false };
@@ -124,9 +147,34 @@ describe('factorsFromPage: the stream default and its switches', () => {
     expect(streamed('factors=file')).toEqual(cpuFile);
     expect(plan('', false)).toEqual(gpu);
   });
-  it('a Joint run of several sessions without a switch has no factor route', () => {
-    expect(plan('', false, true)).toEqual(none);
-    expect(plan('factors=gpu', false, true)).toEqual(plain);
+  it('a Joint run takes the factor route only when the page asks for it', () => {
+    // No switch: the file route (the page's default compresses nothing for it).
+    expect(plan('', false, JOINT)).toEqual(none);
+    expect(plan('compress', false, JOINT)).toEqual(plain);
+    expect(plan('factors', false, JOINT)).toEqual(plain);
+    expect(plan('factors=0', false, JOINT)).toEqual(none);
+    // Explicit: the same routes as a single recording's.
+    expect(plan('factors=gpu', false, JOINT)).toEqual(gpu);
+    expect(plan('factors=file', false, JOINT)).toEqual(cpuFile);
+  });
+  it('a Joint run whose windows cannot be cut reads the files from its start, with the reason', () => {
+    // A session of one frame (the second), and a last session of one frame.
+    for (const joint of [
+      { sessionStarts: [590, 591], frameCount: 1180 },
+      { sessionStarts: [590], frameCount: 591 },
+    ]) {
+      expect(plan('factors=gpu', false, joint)).toEqual(fileFromStart(FACTOR_CUTS_FILE));
+      expect(plan('factors=file', false, joint)).toEqual({
+        compress: null,
+        factorSettle: false,
+        factorFile: true,
+        fileReason: FACTOR_CUTS_FILE,
+      });
+      // Without the switch there is nothing to refuse.
+      expect(plan('', false, joint)).toEqual(none);
+    }
+    // Sessions of 2 frames can be cut.
+    expect(plan('factors=file', false, { sessionStarts: [2, 4], frameCount: 6 })).toEqual(cpuFile);
   });
   it('?factors=0 turns factors off for streams and recordings (no compress worker)', () => {
     expect(page('factors=0')).toMatchObject({
@@ -204,5 +252,48 @@ describe('factorsFromPage: the stream default and its switches', () => {
       factorSettle: false,
       factorFile: true,
     });
+  });
+});
+
+describe('factorStorageReason: the storage check at a factor run start', () => {
+  const run = { frames: 10_000, width: 600, height: 600 };
+  const need = factorBytes(run.frames, run.width, run.height);
+  it('passes when the factors fit in their share of the free storage', async () => {
+    const free = need / FACTOR_QUOTA_SHARE + 1;
+    expect(await factorStorageReason(run, async () => ({ quota: free + 5e9, usage: 5e9 }))).toBe(
+      null,
+    );
+  });
+  it('refuses with the sizes when they do not', async () => {
+    const free = need / FACTOR_QUOTA_SHARE - 1;
+    const reason = await factorStorageReason(run, async () => ({ quota: free + 5e9, usage: 5e9 }));
+    expect(reason).toMatch(
+      /^The factors of this run would need about \d+\.\d GB of browser storage/,
+    );
+    expect(reason).toContain('so the settle and Extract read the file');
+    // Usage counts against the quota.
+    expect(
+      await factorStorageReason(run, async () => ({ quota: need * 10, usage: need * 9.9 })),
+    ).not.toBe(null);
+  });
+  it("counts the previous run's factors, which the run's start removes, as free", async () => {
+    const estimate = async () => ({ quota: need * 3, usage: need * 2 });
+    expect(await factorStorageReason(run, estimate)).not.toBe(null);
+    expect(await factorStorageReason(run, estimate, need * 2)).toBe(null);
+    // Never more than the usage.
+    expect(
+      await factorStorageReason(run, async () => ({ quota: need, usage: 0 }), need * 9),
+    ).not.toBe(null);
+  });
+  it('passes when the browser does not tell (no quota, or the estimate fails)', async () => {
+    expect(await factorStorageReason(run, async () => ({}))).toBe(null);
+    expect(await factorStorageReason(run, async () => ({ usage: 1 }))).toBe(null);
+    expect(
+      await factorStorageReason(run, () => Promise.reject(new Error('no storage manager'))),
+    ).toBe(null);
+  });
+  it('sizes the factors by frames and pixels', () => {
+    expect(factorBytes(2000, 600, 600)).toBe(2 * factorBytes(1000, 600, 600));
+    expect(factorBytes(1000, 300, 600)).toBe(factorBytes(1000, 600, 600) / 2);
   });
 });
