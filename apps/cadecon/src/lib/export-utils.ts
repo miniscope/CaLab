@@ -2,7 +2,12 @@
  * Collects CaDecon iteration results for export to the Python bridge.
  */
 
-import { cellResultLookup, convergenceHistory, convergedAtIteration } from './iteration-store.ts';
+import {
+  cellResultLookup,
+  convergenceHistory,
+  convergedAtIteration,
+  runKernel,
+} from './iteration-store.ts';
 import { samplingRate, numTimepoints, nonFiniteCounts } from './data-store.ts';
 import { cellsWithNonFinite, NON_FINITE_SKIP_REASON } from '@calab/io';
 
@@ -70,7 +75,8 @@ export function buildCaDeconResultsPayload(solverVersion?: string): Record<strin
     skippedReason.push(entry ? null : NON_FINITE_SKIP_REASON);
   }
 
-  // Kernel params from the last convergence snapshot.
+  // Kernel params: tau from the kernel the final pass solved with, the rest
+  // from the last iteration (see `runKernel`).
   //
   // `null` when there is nothing to report, never a stand-in number. A run
   // stopped before its first iteration completed has no fit: either no
@@ -82,13 +88,7 @@ export function buildCaDeconResultsPayload(solverVersion?: string): Record<strin
   // residual in particular reads as a perfect fit, since `field_descriptions`
   // in this export says lower residual is better.
   const latest = history.length > 0 ? history[history.length - 1] : null;
-  const tauRise = latest?.tauRise ?? null;
-  const tauDecay = latest?.tauDecay ?? null;
-  const beta = latest?.beta ?? null;
-  const tauRiseFast = latest?.tauRiseFast ?? null;
-  const tauDecayFast = latest?.tauDecayFast ?? null;
-  const betaFast = latest?.betaFast ?? null;
-  const residual = latest ? latest.residual : null;
+  const { tauRise, tauDecay, beta, tauRiseFast, tauDecayFast, betaFast, residual } = runKernel();
 
   // h_free from first subset (data-driven kernel shape)
   const hFree = latest && latest.subsets.length > 0 ? Array.from(latest.subsets[0].hFree) : [];
