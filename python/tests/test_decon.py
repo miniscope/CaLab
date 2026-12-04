@@ -50,7 +50,8 @@ def test_cadecon_result_is_namedtuple() -> None:
         fs=30.0,
         metadata={},
     )
-    activity, alphas, baselines, pves, ks, kf, fs, meta = result
+    activity, alphas, baselines, pves, ks, kf, fs, meta, activity_fit = result
+    assert activity_fit is None
     assert fs == 30.0
     assert len(alphas) == 1
 
@@ -128,6 +129,18 @@ def test_build_cadecon_result_normal_payload() -> None:
     assert result.kernel_slow.size > 0
     assert result.metadata["tau_decay"] == 0.4
     assert result.metadata["residual"] == 0.02
+    assert result.activity_fit is None
+
+
+def test_build_cadecon_result_carries_activity_fit() -> None:
+    from calab._bridge._apps import _build_cadecon_result
+
+    fit = np.array([[0.0, 0.5, 1.25, 0.0]])
+    result = _build_cadecon_result(_results(), np.zeros((1, 4), dtype=np.float32), 30.0, fit)
+
+    assert result.activity_fit is not None
+    assert result.activity_fit.dtype == np.float32
+    np.testing.assert_array_equal(result.activity_fit, fit.astype(np.float32))
 
 
 def test_build_cadecon_result_passes_a_missing_fit_through_as_none() -> None:

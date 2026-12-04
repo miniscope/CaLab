@@ -1207,8 +1207,8 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
 }
 
 /**
- * Cell `cell`'s final result from its segments solve: counts and working trace over every
- * frame (zeros in a session it was not solved in), each session's own fit in `sessions`, and
+ * Cell `cell`'s final result from its segments solve: counts, continuous fit and working trace
+ * over every frame (zeros in a session it was not solved in), each session's own fit in `sessions`, and
  * the cell's shared spike size. The cell's scalars are those of the session that set the size
  * (else its first solved one): with one session, exactly the trace solve's.
  */
@@ -1226,6 +1226,7 @@ export function finalEntry(
       cellIndex: cell,
       subsetIdx: -1,
       sCounts: head.sCounts,
+      activityFit: head.activityFit,
       filteredTrace: head.filteredTrace,
       alpha: head.alpha,
       baseline: head.baseline,
@@ -1241,17 +1242,21 @@ export function finalEntry(
   const sCounts = new Float32Array(total);
   const hasFiltered = solved.every((k) => r.segments[k]!.filteredTrace);
   const filteredTrace = hasFiltered ? new Float32Array(total) : undefined;
+  const hasFit = solved.every((k) => r.segments[k]!.activityFit);
+  const activityFit = hasFit ? new Float32Array(total) : undefined;
   let dropped = 0;
   r.segments.forEach((seg, k) => {
     if (!seg) return;
     sCounts.set(seg.sCounts, sessions[k].start);
     if (filteredTrace && seg.filteredTrace) filteredTrace.set(seg.filteredTrace, sessions[k].start);
+    if (activityFit && seg.activityFit) activityFit.set(seg.activityFit, sessions[k].start);
     dropped += seg.droppedSpikes ?? 0;
   });
   return {
     cellIndex: cell,
     subsetIdx: -1,
     sCounts,
+    activityFit,
     filteredTrace,
     alpha: head.alpha,
     baseline: head.baseline,

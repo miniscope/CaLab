@@ -774,6 +774,35 @@ describe('iteration-manager: cells with NaN/Inf samples', () => {
     expect(two.spikeSizeBusiestAlone).toBe(2.5);
   });
 
+  it('finalEntry joins the activity fit of each session, zeros where a session was not solved', () => {
+    const seg = (fit: number[] | undefined): TraceResult => ({
+      ...fakeTrace(new Float32Array(fit?.length ?? 2)),
+      activityFit: fit ? Float32Array.from(fit) : undefined,
+    });
+    const base = {
+      prescales: [],
+      spikeSize: 2,
+      capLimited: false,
+      noSizeFit: false,
+      spikeSizeBusiestAlone: 2,
+      sizeSegment: 0,
+    };
+    const spans = [
+      span({ frames: 2 }),
+      span({ start: 2, frames: 3 }),
+      span({ start: 5, frames: 2 }),
+    ];
+    const two = finalEntry(0, { ...base, segments: [seg([0.5, 1]), null, seg([0, 2])] }, spans);
+    expect(Array.from(two.activityFit!)).toEqual([0.5, 1, 0, 0, 0, 0, 2]);
+    const one = seg([1, 0]);
+    expect(finalEntry(0, { ...base, segments: [one] }, [span({ frames: 2 })]).activityFit).toBe(
+      one.activityFit,
+    );
+    // A session without a fit leaves the cell without one, never a part-filled fit.
+    const part = finalEntry(0, { ...base, segments: [seg([1, 1]), null, seg(undefined)] }, spans);
+    expect(part.activityFit).toBeUndefined();
+  });
+
   describe('a full run', () => {
     beforeEach(() => {
       resetIterationState();

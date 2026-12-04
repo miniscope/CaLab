@@ -40,7 +40,11 @@ import {
 } from './data-store.ts';
 import { startRun } from './iteration-manager.ts';
 import { getSolverVersion } from '@calab/core/wasm';
-import { buildCaDeconActivityMatrix, buildCaDeconResultsPayload } from './export-utils.ts';
+import {
+  buildCaDeconActivityMatrix,
+  buildCaDeconActivityFitMatrix,
+  buildCaDeconResultsPayload,
+} from './export-utils.ts';
 
 const [bridgeAutorun, setBridgeAutorun] = createSignal(false);
 
@@ -89,6 +93,11 @@ export async function runBridgeExport(url: string): Promise<void> {
   const { data, shape } = buildCaDeconActivityMatrix();
   const results = buildCaDeconResultsPayload(await getSolverVersion());
   await postActivityToBridge(url, data, shape);
+  // The continuous fit, when the run has one. A bridge that predates the
+  // array answers 404 and the export goes on without it; any other failure
+  // fails the export like the counts would.
+  const fit = buildCaDeconActivityFitMatrix();
+  if (fit) await postActivityToBridge(url, fit.data, fit.shape, 'cadecon/activity_fit', true);
   await postResultsToBridge(url, results);
   stopBridgeHeartbeat();
   setBridgeExportDone(true);

@@ -56,6 +56,7 @@ interface JsTraceResult {
   peak_outlier_ratio?: number;
   dropped_spikes?: number;
   rectified_input?: boolean;
+  s_fit?: number[];
 }
 
 /** Convert a serialized InDecaResult; pushes its typed arrays' buffers onto
@@ -65,8 +66,11 @@ function toTraceResult(js: JsTraceResult, transfers: ArrayBuffer[]): TraceResult
   const filteredTrace = js.filtered_trace ? new Float32Array(js.filtered_trace) : undefined;
   transfers.push(sCounts.buffer);
   if (filteredTrace) transfers.push(filteredTrace.buffer);
+  const activityFit = js.s_fit ? new Float32Array(js.s_fit) : undefined;
+  if (activityFit) transfers.push(activityFit.buffer);
   return {
     sCounts,
+    activityFit,
     filteredTrace,
     alpha: js.alpha,
     baseline: js.baseline,
