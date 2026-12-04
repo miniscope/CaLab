@@ -240,4 +240,4 @@ option.
 
 ## 8. Results
 
-Not run yet.
+In `2026-12-04-joint-factors-verdict.md`.
