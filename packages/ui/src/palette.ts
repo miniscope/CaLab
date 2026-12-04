@@ -21,3 +21,6 @@ export const OKABE_ITO = {
 
 /** The orange / purple diverging map (dependency-free), re-exported for stores and view models. */
 export { ORANGE_PURPLE_LUT, orangePurpleRGB } from './chart/colormap.ts';
+
+/** The viridis map as a CSS colour (dependency-free), for view models that colour by order. */
+export { viridisCss } from './chart/colormap.ts';

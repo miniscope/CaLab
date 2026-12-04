@@ -9,6 +9,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, onMount } from '
 import { downsampleMinMax, makeTimeAxis } from '@calab/compute';
 import { createThemeVersion } from '../theme.ts';
 import { cssToken } from './theme-colors.ts';
+import { drawSessionBoundary, type SessionBoundaryMark } from './session-boundary.ts';
 
 /** A highlighted time region drawn as a background band on the minimap. */
 export interface HighlightZone {
@@ -35,6 +36,8 @@ export interface TraceOverviewProps {
   onZoomChange: (startTime: number, endTime: number) => void;
   /** Optional background highlight zones (e.g. subset regions) */
   highlightZones?: HighlightZone[];
+  /** Session boundaries (time in seconds), drawn across the row that holds each. */
+  boundaries?: readonly SessionBoundaryMark[];
 }
 
 export const ROW_HEIGHT = 24;
@@ -80,10 +83,7 @@ export function TraceOverview(props: TraceOverviewProps) {
     return result;
   });
 
-  // TODO: Optimize by caching trace lines to an offscreen canvas and only
-  // redrawing the zoom highlight rectangle on zoomStart/zoomEnd changes.
-  // This would avoid re-stroking all trace paths on every zoom pan. Requires
-  // a dual-canvas or OffscreenCanvas approach — skipped for now.
+  // Every draw re-strokes all rows (trace, zones, zoom window, boundaries).
   function draw() {
     const canvas = canvasRef;
     if (!canvas) return;
@@ -218,6 +218,12 @@ export function TraceOverview(props: TraceOverviewProps) {
         penDown = true;
       }
       ctx.stroke();
+
+      for (const b of props.boundaries ?? []) {
+        if (b.t < rowStartTime || b.t >= rowEndTime) continue;
+        const x = ((b.t - rowStartTime) / rowDuration) * width;
+        drawSessionBoundary(ctx, x, rowY, ROW_HEIGHT, b, 1);
+      }
     }
   }
 
@@ -230,6 +236,7 @@ export function TraceOverview(props: TraceOverviewProps) {
         props.zoomStart,
         props.zoomEnd,
         props.highlightZones,
+        props.boundaries,
         themeVersion(),
       ],
       () => draw(),

@@ -1,6 +1,6 @@
 import { createSignal, createMemo } from 'solid-js';
 import { rectifiedCellIndices } from './rectified-input.ts';
-import type { SessionKernelCheck } from './session-check.ts';
+import type { SessionKernelCheck, SubsetKernelMedian } from './session-check.ts';
 
 // --- Types ---
 
@@ -157,6 +157,8 @@ const [runError, setRunError] = createSignal<string | null>(null);
 const [failedJobs, setFailedJobs] = createSignal(0);
 /** The run's per-session kernel check, set when its loop ends; null before. */
 const [sessionCheck, setSessionCheck] = createSignal<SessionKernelCheck | null>(null);
+/** The per-subset medians the per-session check read, for the session views; null before it. */
+const [checkedSubsets, setCheckedSubsets] = createSignal<SubsetKernelMedian[] | null>(null);
 /**
  * Max firing rate (spikes/s) the displayed run was solved with, snapshotted when
  * the run starts. Null before any run. The Trace Inspector reads this so its
@@ -216,6 +218,7 @@ function resetIterationState(): void {
   setFailedJobs(0);
   setRunMaxFiringRate(null);
   setSessionCheck(null);
+  setCheckedSubsets(null);
 }
 
 /**
@@ -347,6 +350,8 @@ export {
   setFailedJobs,
   sessionCheck,
   setSessionCheck,
+  checkedSubsets,
+  setCheckedSubsets,
   runMaxFiringRate,
   setRunMaxFiringRate,
   alphaValues,

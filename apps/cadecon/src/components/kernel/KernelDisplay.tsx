@@ -7,9 +7,12 @@
  * - Fit curves (slow, fast, full): all normalized by a single factor — the peak of the
  *   full model — so their relative amplitudes are preserved and they add up visually.
  * - Ground truth: peak-normalized independently (reference shape)
+ *
+ * Over several sessions the subset curves take their session's colour, faint, with one median
+ * free kernel per session over them and the run's kernel drawn bold.
  */
 
-import { createMemo, Show, type JSX } from 'solid-js';
+import { createMemo, For, Show, type JSX } from 'solid-js';
 import { SolidUplot } from '@dschz/solid-uplot';
 import type uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
@@ -23,7 +26,9 @@ import {
   groundTruthTauRise,
   groundTruthTauDecay,
 } from '../../lib/data-store.ts';
-import { selectedSubsetIdx } from '../../lib/subset-store.ts';
+import { selectedSubsetIdx, subsetRectangles } from '../../lib/subset-store.ts';
+import { sessionMeta } from '../../lib/session-display.ts';
+import { medianKernel } from '../../lib/session-view.ts';
 import {
   createKernelFitSlowSeries,
   createKernelFitFastSeries,
@@ -69,6 +74,29 @@ export function KernelDisplay(): JSX.Element {
       return history.find((s) => s.iteration === viewIter) ?? history[history.length - 1];
     }
     return history[history.length - 1];
+  });
+
+  /** Over several sessions: per session, its colour, label and the subsets of the snapshot it holds. */
+  const sessionGroups = createMemo(() => {
+    const meta = sessionMeta();
+    const snap = snapshot();
+    if (!meta || !snap) return null;
+    const rects = subsetRectangles();
+    return meta.map((row) => ({
+      color: row.color,
+      label: row.label,
+      members: snap.subsets.flatMap((sub, i) =>
+        rects[sub.subsetIdx]?.session === row.index ? [i] : [],
+      ),
+    }));
+  });
+  /** The session of each subset curve of the snapshot (by array position), or null. */
+  const sessionOfCurve = createMemo(() => {
+    const groups = sessionGroups();
+    if (!groups) return null;
+    const out = new Map<number, number>();
+    groups.forEach((g, k) => g.members.forEach((i) => out.set(i, k)));
+    return out;
   });
 
   const hasFastComponent = createMemo(() => {
@@ -163,6 +191,15 @@ export function KernelDisplay(): JSX.Element {
       return arr;
     });
 
+    // Over several sessions: one median free kernel per session.
+    const sessionArrays: (number | null)[][] = (sessionGroups() ?? []).map((g) => {
+      const med = medianKernel(g.members.map((i) => snap.subsets[i].hFree));
+      const arr: (number | null)[] = new Array(maxLen).fill(null);
+      for (let i = 0; i < med.length && i < maxLen; i++)
+        arr[i] = Number.isFinite(med[i]) ? med[i] : null;
+      return arr;
+    });
+
     // Build raw (un-normalized) fit curves.
     // Slow = calcium kernel. Fast = compressed biexponential that absorbs the
     // noise artifact produced by the spike↔kernel feedback loop (same shape as
@@ -194,7 +231,7 @@ export function KernelDisplay(): JSX.Element {
     }
 
     // Columns: [subsets..., slow, fast, full] — fast+full only when present
-    const columns: (number | null)[][] = [...subsetArrays, rawSlow];
+    const columns: (number | null)[][] = [...subsetArrays, ...sessionArrays, rawSlow];
     if (hasFast) {
       columns.push(rawFast, rawFull);
     }
@@ -220,20 +257,30 @@ export function KernelDisplay(): JSX.Element {
     if (!snap) return [{}];
     const selected = selectedSubsetIdx();
     const s: uPlot.Series[] = [{}];
+    const bySession = sessionOfCurve();
+    const groups = sessionGroups();
     for (let i = 0; i < snap.subsets.length; i++) {
-      const color = subsetColor(i);
+      const k = bySession?.get(i);
+      const color = groups && k !== undefined ? groups[k].color : subsetColor(i);
       const isSelected = selected === i;
       const hasSelection = selected != null;
+      const rest = groups ? 0.15 : 0.4;
       s.push({
         label: `Subset ${i}`,
-        stroke: withOpacity(color, hasSelection ? (isSelected ? 1.0 : 0.15) : 0.4),
+        stroke: withOpacity(color, hasSelection ? (isSelected ? 1.0 : 0.15) : rest),
         width: isSelected ? 2.5 : 1,
       });
     }
-    s.push(createKernelFitSlowSeries());
+    for (const g of groups ?? [])
+      s.push({ label: `Session ${g.label}`, stroke: g.color, width: 1.5 });
+    // Over several sessions the run's kernel (the full model, or the slow one alone) is bold.
+    const bold = (x: uPlot.Series): uPlot.Series => (groups ? { ...x, width: 3 } : x);
     if (hasFastComponent()) {
+      s.push(createKernelFitSlowSeries());
       s.push(createKernelFitFastSeries());
-      s.push(createKernelFitFullSeries());
+      s.push(bold(createKernelFitFullSeries()));
+    } else {
+      s.push(bold(createKernelFitSlowSeries()));
     }
     if (showGroundTruth()) {
       s.push(createGroundTruthKernelSeries());
@@ -372,6 +419,14 @@ export function KernelDisplay(): JSX.Element {
               Full
             </span>
           </Show>
+          <For each={sessionGroups() ?? []}>
+            {(g) => (
+              <span class="kernel-display__legend-item" data-testid="kernel-session-legend">
+                <span class="kernel-display__legend-swatch" style={{ background: g.color }} />
+                {g.label}
+              </span>
+            )}
+          </For>
           <Show when={showGroundTruth()}>
             <span class="kernel-display__legend-item">
               <span

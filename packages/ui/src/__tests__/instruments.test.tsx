@@ -294,6 +294,36 @@ describe('RangeBar', () => {
     expect(host.querySelector('.range-bar__span')).toBeNull();
     expect(q(host, '.range-bar').getAttribute('aria-label')).toBe('x: 1 to not measured');
   });
+
+  it('draws a band and coloured dots on the declared domain, hollow when asked', () => {
+    const host = mount(() => (
+      <RangeBar
+        lo={undefined}
+        hi={undefined}
+        band={[40, 60]}
+        dots={[
+          { value: 50, color: 'red' },
+          { value: 200, color: 'blue', hollow: true },
+          { value: null, color: 'green' },
+        ]}
+        min={0}
+        max={100}
+        label="Sessions"
+      />
+    ));
+    const band = q(host, '.range-bar__band');
+    expect(band.style.left).toBe('40%');
+    expect(band.style.width).toBe('20%');
+    const dots = host.querySelectorAll<HTMLElement>('.range-bar__dot');
+    expect(dots).toHaveLength(2);
+    expect(dots[0].style.left).toBe('50%');
+    expect(dots[1].style.left).toBe('100%');
+    expect(dots[1].classList.contains('range-bar__dot--hollow')).toBe(true);
+    expect(host.querySelector('.range-bar__span')).toBeNull();
+    expect(q(host, '.range-bar').getAttribute('aria-label')).toBe(
+      'Sessions: values 50, 200, not measured',
+    );
+  });
 });
 
 describe('StageTrack', () => {

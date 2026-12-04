@@ -26,6 +26,7 @@ import {
 import { TraceLegend, type LegendItemConfig } from '@calab/ui';
 import {
   transientZonePlugin,
+  sessionBoundaryPlugin,
   solverInputLabel,
   createGroundTruthCalciumSeries,
   createGroundTruthSpikesSeries,
@@ -81,7 +82,9 @@ import { subsetRectangles, selectedSubsetIdx } from '../../lib/subset-store.ts';
 import { dataIndex, nonFiniteSkipMessage } from '@calab/io';
 import { reconvolveAR2 } from '../../lib/reconvolve.ts';
 import { loadedSessions } from '../../lib/session-store.ts';
-import { sessionBoundaryPlugin, sessionLabel } from '../../lib/chart/session-boundary-plugin.ts';
+import { sessionLabel } from '../../lib/session-view.ts';
+import { TraceSessionStrip } from './TraceSessionStrip.tsx';
+import { sessionsSummary } from '../../lib/session-display.ts';
 import { CellSelector } from './CellSelector.tsx';
 import { projectSource } from '../../lib/project-store.ts';
 import '../../styles/trace-inspector.css';
@@ -552,7 +555,7 @@ export function TraceInspector(): JSX.Element {
     const spans = loadedSessions();
     const fs = samplingRate();
     if (!spans || spans.length < 2 || !fs) return [];
-    return spans.slice(1).map((s) => ({ time: s.start / fs, label: sessionLabel(s.ref) }));
+    return spans.slice(1).map((s) => ({ t: s.start / fs, label: sessionLabel(s.ref) }));
   });
 
   const transientEndS = createMemo(() => {
@@ -609,6 +612,7 @@ export function TraceInspector(): JSX.Element {
             <span>spikes: {spikeCount()}</span>
           </Show>
         </div>
+        <TraceSessionStrip result={effectiveResult()} summary={sessionsSummary()} />
         <Show when={effectiveResult()}>
           <div class="trace-inspector__diagnostics" data-testid="solve-diagnostics">
             <For each={solveDiagnosticNotes(effectiveResult() ?? undefined)}>
@@ -630,6 +634,7 @@ export function TraceInspector(): JSX.Element {
             zoomEnd={zoomEnd()}
             onZoomChange={handleZoomChange}
             highlightZones={subsetZones()}
+            boundaries={boundaries()}
           />
         </div>
 

@@ -64,6 +64,9 @@ test('CaDecon: an animal project opens, a stream loads with its cala ids, a run 
 
     await page.getByRole('button', { name: 'Start', exact: true }).click();
     await expect(page.getByText('Complete', { exact: true })).toBeVisible({ timeout: 150_000 });
+    // One session: no Sessions tab, no session strip.
+    await expect(page.getByRole('tab', { name: 'Sessions' })).toHaveCount(0);
+    await expect(page.getByTestId('session-strip')).toHaveCount(0);
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       page.getByTestId('save-to-project').click(),
@@ -184,6 +187,15 @@ test('CaDecon: a cala Joint run loads its sessions together and saves one file p
 
     await page.getByRole('button', { name: 'Start', exact: true }).click();
     await expect(page.getByText('Complete', { exact: true })).toBeVisible({ timeout: 240_000 });
+    // The session views: the strip over the raster, the Sessions tab with one row per session,
+    // and the inspected cell's spike size and alpha by session.
+    await expect(page.getByTestId('session-strip').locator('.session-strip__block')).toHaveCount(2);
+    await page.getByRole('tab', { name: 'Sessions' }).click();
+    const panel = page.getByTestId('sessions-panel');
+    await expect(panel.getByTestId('session-row')).toHaveCount(2);
+    await expect(panel.getByTestId('session-tau')).toHaveCount(2);
+    await expect(panel.getByTestId('sessions-stats')).toContainText('pooled');
+    await expect(page.getByTestId('trace-sessions')).toContainText('spike size');
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       page.getByTestId('save-to-project').click(),
