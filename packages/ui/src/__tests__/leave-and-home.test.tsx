@@ -3,13 +3,7 @@ import { createRoot, createSignal, type JSX } from 'solid-js';
 import { render } from 'solid-js/web';
 import { BackToCalab, CALAB_PUBLIC_URL, calabHomeUrl } from '../BackToCalab.tsx';
 import { CompactHeader } from '../CompactHeader.tsx';
-import {
-  BUSY_MESSAGE,
-  UNSAVED_MESSAGE,
-  confirmLeave,
-  leaveMessage,
-  useLeaveGuard,
-} from '../leave-guard.ts';
+import { LEAVE_MESSAGE, atRisk, confirmLeave, useLeaveGuard } from '../leave-guard.ts';
 
 describe('calabHomeUrl', () => {
   it('finds the landing page above the app on calab.miniscope.org and its dev site (base ./)', () => {
@@ -36,15 +30,14 @@ describe('calabHomeUrl', () => {
   });
 });
 
-/** Register a guard in its own root; returns its signals and the dispose. */
-function guard(opts: { busyMessage?: string; unsavedMessage?: string } = {}) {
-  const [busy, setBusy] = createSignal(false);
-  const [unsaved, setUnsaved] = createSignal(false);
+/** Register a guard in its own root; returns its signal and the dispose. */
+function guard() {
+  const [risk, setRisk] = createSignal(false);
   const dispose = createRoot((d) => {
-    useLeaveGuard({ busy, unsaved, ...opts });
+    useLeaveGuard(risk);
     return d;
   });
-  return { setBusy, setUnsaved, dispose };
+  return { setRisk, dispose };
 }
 
 const fireBeforeUnload = (): Event => {
@@ -56,37 +49,30 @@ const fireBeforeUnload = (): Event => {
 describe('leave guards', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('asks nothing while idle, then names running work before unsaved results', () => {
-    const g = guard();
+  it('asks nothing while nothing is at risk, then one question for anything at risk', () => {
+    const a = guard();
+    const b = guard();
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-    expect(leaveMessage()).toBeNull();
+    expect(atRisk()).toBe(false);
     expect(confirmLeave()).toBe(true);
     expect(fireBeforeUnload().defaultPrevented).toBe(false);
     expect(confirm).not.toHaveBeenCalled();
 
-    g.setUnsaved(true);
-    expect(leaveMessage()).toBe(UNSAVED_MESSAGE);
-    g.setBusy(true);
-    expect(leaveMessage()).toBe(BUSY_MESSAGE);
+    b.setRisk(true);
+    expect(atRisk()).toBe(true);
     expect(confirmLeave()).toBe(false);
-    expect(confirm).toHaveBeenCalledWith(BUSY_MESSAGE);
+    expect(confirm).toHaveBeenCalledWith(LEAVE_MESSAGE);
     expect(fireBeforeUnload().defaultPrevented).toBe(true);
-
     confirm.mockReturnValue(true);
     expect(confirmLeave()).toBe(true);
 
-    g.dispose();
-    expect(leaveMessage()).toBeNull();
-    expect(fireBeforeUnload().defaultPrevented).toBe(false);
-  });
+    // `only` asks about one check alone.
+    expect(atRisk(() => false)).toBe(false);
 
-  it("uses a guard's own messages", () => {
-    const g = guard({ busyMessage: 'Upload going.', unsavedMessage: 'Params not exported.' });
-    g.setUnsaved(true);
-    expect(leaveMessage()).toBe('Params not exported.');
-    g.setBusy(true);
-    expect(leaveMessage()).toBe('Upload going.');
-    g.dispose();
+    b.dispose();
+    expect(atRisk()).toBe(false);
+    a.dispose();
+    expect(fireBeforeUnload().defaultPrevented).toBe(false);
   });
 });
 
@@ -117,14 +103,14 @@ describe('headers', () => {
     a.dispatchEvent(idle);
     expect(idle.defaultPrevented).toBe(false);
 
-    // Busy and the user says no: the page stays.
+    // Something at risk and the user says no: the page stays.
     const g = guard();
-    g.setBusy(true);
+    g.setRisk(true);
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const busy = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
     a.dispatchEvent(busy);
     expect(busy.defaultPrevented).toBe(true);
-    expect(confirm).toHaveBeenCalledWith(BUSY_MESSAGE);
+    expect(confirm).toHaveBeenCalledWith(LEAVE_MESSAGE);
 
     // A new-tab click leaves nothing behind, so it never asks.
     confirm.mockClear();

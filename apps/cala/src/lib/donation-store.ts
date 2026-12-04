@@ -96,7 +96,7 @@ export function createDonationStore() {
   const active = () => ACTIVE.has(phase().kind);
 
   // Leaving the page drops the donation: ask first while one is running.
-  useLeaveGuard({ busy: active, busyMessage: 'A data donation is uploading. Leave and stop it?' });
+  useLeaveGuard(active);
 
   async function refresh(): Promise<void> {
     setListState({ loading: true, error: null });

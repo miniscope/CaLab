@@ -132,14 +132,16 @@ test('CaDecon: leaving a running run asks first; the title goes back to the star
   await expect(page.getByRole('banner').getByText(/10 cells/)).toBeVisible();
   await page.getByRole('button', { name: 'Start', exact: true }).click();
 
-  // Back to CaLab while the run goes: the question names the run, and No stays on the page.
+  // Back to CaLab while the run goes: it asks, and No stays on the page.
   const asked: string[] = [];
   page.once('dialog', (d) => {
     asked.push(d.message());
     void d.dismiss();
   });
   await page.getByRole('link', { name: 'Back to CaLab' }).click();
-  await expect.poll(() => asked).toEqual(['A run is in progress. Leave and lose it?']);
+  await expect
+    .poll(() => asked)
+    .toEqual(['Leave this page? Unsaved results and any work in progress will be lost.']);
   await expect(page).toHaveURL(/\/CaDecon\/$/);
   await expect(page.getByRole('banner').getByText(/10 cells/)).toBeVisible();
 

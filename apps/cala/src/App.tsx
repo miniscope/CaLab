@@ -1,5 +1,10 @@
 import type { Component } from 'solid-js';
-import { clearResultExported, leaveWarning, resultExported } from './lib/export-state.ts';
+import {
+  clearResultExported,
+  exportInProgress,
+  resultAtRisk,
+  resultExported,
+} from './lib/export-state.ts';
 import { createEffect, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js';
 import {
   Badge,
@@ -1295,26 +1300,24 @@ const App: Component = () => {
   }
 
   /**
-   * Work that leaving the run page stops: Discover (incl. a paused one and its Final settle),
-   * Extract, or a plan step. Both checks hold only while the run page is open (`store.info()`):
-   * leaving it closes the recording, so the setup page never asks.
+   * What leaving the run page could lose: Discover (incl. a paused one and its Final settle),
+   * Extract or a plan step in progress; a run's result, from its start, until it is exported or
+   * written into the project; an export being written. Holds only while the run page is open
+   * (`store.info()`): leaving it closes the recording, so the setup page never asks.
    */
-  const runBusy = (): boolean => {
+  const runAtRisk = (): boolean => {
     if (!store.info()) return false;
     const st = pipeline.status();
     if (st === 'starting' || st === 'running' || st === 'paused') return true;
-    if (st === 'done' && store.info() && cells.status()?.final === false) return true;
-    return pass2.status() === 'running' || project.planState().kind === 'running';
-  };
-  /** The run page's result exists but was neither exported nor written into the project. */
-  const resultUnsaved = (): boolean =>
-    store.info() !== null &&
-    leaveWarning({
-      extractDone: pass2.status() === 'done',
+    if (pass2.status() === 'running' || project.planState().kind === 'running') return true;
+    if (exportInProgress()) return true;
+    return resultAtRisk({
+      started: st !== 'idle',
       exported: resultExported(),
       written: multiRun.records().some((r) => r.status === 'written'),
-    }) !== null;
-  useLeaveGuard({ busy: runBusy, unsaved: resultUnsaved });
+    });
+  };
+  useLeaveGuard(runAtRisk);
 
   /**
    * From the run page back to the setup page (a running plan stops), after asking while the run

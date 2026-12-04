@@ -1,51 +1,40 @@
 /**
- * Leave guards: one place that knows whether leaving the current screen or the page loses work.
+ * Leave guards: one place that knows whether leaving the current screen or the page could lose
+ * something.
  *
- * An app registers what it has to lose with {@link useLeaveGuard}: work that is running (`busy`)
- * and results nobody has saved or exported yet (`unsaved`). While either holds, closing or
- * reloading the tab asks first (`beforeunload`), and the in-app controls that leave the screen
- * (Back to CaLab, the app name) ask with {@link confirmLeave}. Running work outranks unsaved
- * results, so the message names the bigger loss. Nothing asks while nothing is at stake.
+ * An app registers a check with {@link useLeaveGuard} that is true while anything could be lost:
+ * work in progress, finished results not saved or exported, an export being written. While any
+ * registered check holds, closing or reloading the tab asks first (`beforeunload`), and the
+ * in-app controls that leave a screen (Back to CaLab, the app name) ask with {@link confirmLeave},
+ * always with {@link LEAVE_MESSAGE}. Nothing asks while nothing is at risk.
  */
 import { onCleanup } from 'solid-js';
 
-/** The question while work is running. */
-export const BUSY_MESSAGE = 'A run is in progress. Leave and lose it?';
-/** The question while finished results are not saved or exported. */
-export const UNSAVED_MESSAGE = "You have results that haven't been saved. Leave and lose them?";
+/** The one question every leave asks. */
+export const LEAVE_MESSAGE =
+  'Leave this page? Unsaved results and any work in progress will be lost.';
 
-/** What an app would lose by leaving; both checks are read when someone tries to leave. */
-export interface LeaveGuard {
-  /** True while work is running that leaving stops. */
-  busy?: () => boolean;
-  /** True while finished results exist that are not saved or exported. */
-  unsaved?: () => boolean;
-  /** Replaces {@link BUSY_MESSAGE}, to name the work (e.g. an upload). */
-  busyMessage?: string;
-  /** Replaces {@link UNSAVED_MESSAGE}, to name the results. */
-  unsavedMessage?: string;
-}
+/** A check that is true while leaving could lose something. */
+export type AtRisk = () => boolean;
 
-const guards = new Set<LeaveGuard>();
+const guards = new Set<AtRisk>();
 /** Set once the user confirmed leaving the page, so the tab's own prompt does not ask again. */
 let leaving = false;
 
 /**
- * The question to ask before leaving, or null when leaving loses nothing. `only` limits the
- * check to one guard, for a step that keeps some of the state (e.g. back to a project page that
- * keeps imported files but drops the shown runs); without it every registered guard counts.
+ * True while leaving could lose something. `only` limits the check to one guard, for a step that
+ * keeps part of the state (e.g. back to a project page that keeps imported files but drops the
+ * shown runs); without it every registered guard counts.
  */
-export function leaveMessage(only?: LeaveGuard): string | null {
-  const list = only ? [only] : [...guards];
-  for (const g of list) if (g.busy?.()) return g.busyMessage ?? BUSY_MESSAGE;
-  for (const g of list) if (g.unsaved?.()) return g.unsavedMessage ?? UNSAVED_MESSAGE;
-  return null;
+export function atRisk(only?: AtRisk): boolean {
+  if (only) return only();
+  for (const g of guards) if (g()) return true;
+  return false;
 }
 
-/** True when the screen may be left: nothing is at stake (see `leaveMessage`), or the user said yes. */
-export function confirmLeave(only?: LeaveGuard): boolean {
-  const message = leaveMessage(only);
-  return message === null || window.confirm(message);
+/** True when the screen may be left: nothing is at risk (see {@link atRisk}), or the user said yes. */
+export function confirmLeave(only?: AtRisk): boolean {
+  return !atRisk(only) || window.confirm(LEAVE_MESSAGE);
 }
 
 /** Leave the page for `href` once {@link confirmLeave} agrees; the tab's prompt is not shown too. */
@@ -56,7 +45,7 @@ export function leaveTo(href: string): void {
 }
 
 function onBeforeUnload(e: BeforeUnloadEvent): void {
-  if (leaving || leaveMessage() === null) return;
+  if (leaving || !atRisk()) return;
   e.preventDefault();
   // Older browsers prompt only when returnValue is set; the text itself is never shown.
   e.returnValue = '';
@@ -66,15 +55,15 @@ function onBeforeUnload(e: BeforeUnloadEvent): void {
 if (typeof window !== 'undefined') window.addEventListener('pageshow', () => (leaving = false));
 
 /**
- * Register `guard` for the life of the calling owner (a component or root): while it reports
- * running work or unsaved results, leaving the page or screen asks first.
+ * Register `check` for the life of the calling owner (a component or root): while it is true,
+ * leaving the page or screen asks first.
  */
-export function useLeaveGuard(guard: LeaveGuard): void {
+export function useLeaveGuard(check: AtRisk): void {
   if (typeof window === 'undefined') return;
   if (guards.size === 0) window.addEventListener('beforeunload', onBeforeUnload);
-  guards.add(guard);
+  guards.add(check);
   onCleanup(() => {
-    guards.delete(guard);
+    guards.delete(check);
     if (guards.size === 0) window.removeEventListener('beforeunload', onBeforeUnload);
   });
 }

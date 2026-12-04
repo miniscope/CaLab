@@ -8,15 +8,8 @@ export { CompactHeader } from './CompactHeader.tsx';
 export type { CompactHeaderProps } from './CompactHeader.tsx';
 export { BackToCalab, calabHomeUrl, CALAB_PUBLIC_URL } from './BackToCalab.tsx';
 export type { BackToCalabProps } from './BackToCalab.tsx';
-export {
-  BUSY_MESSAGE,
-  UNSAVED_MESSAGE,
-  confirmLeave,
-  leaveMessage,
-  leaveTo,
-  useLeaveGuard,
-} from './leave-guard.ts';
-export type { LeaveGuard } from './leave-guard.ts';
+export { LEAVE_MESSAGE, atRisk, confirmLeave, leaveTo, useLeaveGuard } from './leave-guard.ts';
+export type { AtRisk } from './leave-guard.ts';
 export { CardGrid } from './CardGrid.tsx';
 export type { CardGridProps } from './CardGrid.tsx';
 export { TutorialPanel } from './TutorialPanel.tsx';

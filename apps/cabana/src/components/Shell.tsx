@@ -10,7 +10,7 @@ import {
   useLeaveGuard,
   type StepNavItem,
 } from '@calab/ui';
-import { APP_GUARD, SESSION_GUARD } from '../lib/leave.ts';
+import { appAtRisk, sessionAtRisk } from '../lib/leave.ts';
 import { isTutorialActive, startTutorial } from '@calab/tutorials';
 import { trackEvent } from '@calab/community';
 import { placeCellsTutorial } from '../tutorials/place-cells.ts';
@@ -180,9 +180,9 @@ export const Shell: Component = () => {
     return n && (n === 'project' || selected() !== null) ? n : null;
   };
   // Leaving the session (back to the project page, Close project) or the app drops its shown runs.
-  useLeaveGuard(APP_GUARD);
+  useLeaveGuard(appAtRisk);
   const home = () => {
-    if (selected() !== null && !confirmLeave(SESSION_GUARD)) return;
+    if (selected() !== null && !confirmLeave(sessionAtRisk)) return;
     selectSession(null);
     goTo('project');
   };

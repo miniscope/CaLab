@@ -22,19 +22,8 @@ export function resultsUnsaved(): boolean {
   return unsaved().size > 0 || runsUnsaved();
 }
 
-/** The question while an analysis runs. */
-export const ANALYSIS_BUSY_MESSAGE = 'An analysis is running. Leave and lose it?';
+/** What going back to the project page could lose: a running analysis or unsaved shown runs. */
+export const sessionAtRisk = (): boolean => analysisRunning() || runsUnsaved();
 
-/** What going back to the project page loses: a running analysis and the shown runs. */
-export const SESSION_GUARD = {
-  busy: analysisRunning,
-  unsaved: runsUnsaved,
-  busyMessage: ANALYSIS_BUSY_MESSAGE,
-};
-
-/** What leaving the project or the app loses: also behaviour imported but not saved. */
-export const APP_GUARD = {
-  busy: analysisRunning,
-  unsaved: resultsUnsaved,
-  busyMessage: ANALYSIS_BUSY_MESSAGE,
-};
+/** What leaving the project or the app could lose: also behaviour imported but not saved. */
+export const appAtRisk = (): boolean => analysisRunning() || resultsUnsaved();

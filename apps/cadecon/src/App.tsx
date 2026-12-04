@@ -96,7 +96,7 @@ const App: Component = () => {
   setupBridgeEffects();
   setupOverviewEffects();
   // A run going (or paused), or a finished run not saved, downloaded or sent: leaving asks first.
-  useLeaveGuard({ busy: isRunLocked, unsaved: resultsUnsaved });
+  useLeaveGuard(() => isRunLocked() || resultsUnsaved());
 
   // Right sidebar: Dataset overview (always) + Community (when configured).
   const sidebar = createDashboardSidebar('dataset');

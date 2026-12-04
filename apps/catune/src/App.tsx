@@ -112,10 +112,7 @@ const App: Component = () => {
   });
 
   // Tuned parameters not yet exported, sent to the bridge or submitted: leaving asks first.
-  useLeaveGuard({
-    unsaved: paramsUnsaved,
-    unsavedMessage: "Your tuned parameters haven't been exported. Leave and lose them?",
-  });
+  useLeaveGuard(paramsUnsaved);
 
   // Tutorial panel state
   const [tutorialOpen, setTutorialOpen] = createSignal(false);
