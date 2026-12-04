@@ -9,6 +9,7 @@ import { runParams } from './run-params.ts';
 import type { CellsSettings } from '../workers/frame-types.ts';
 import type { CompressFeedOptions } from './compress-feed.ts';
 import type { FastLoopOptions } from './fast-loop.ts';
+import type { PipelinePlan } from './pipeline-plan.ts';
 import type { FastLoopSetup } from './pipeline-types.ts';
 
 /** The slow loop's run options (`CellsSettings`, `FastLoopOptions` and `SlowInit` share them). */
@@ -147,10 +148,15 @@ export function fastLoopOptions(
   };
 }
 
-/** The `CompressFeed` options of a run that feeds the compress worker (`cells.compress`). */
+/**
+ * The `CompressFeed` options of a run that feeds the compress worker (`cells.compress`). `plan`:
+ * the run's frame count (a recording's windows are cut at its session starts; a stream's
+ * `UNBOUNDED` count cuts every window from its first frame) and session starts.
+ */
 export function compressFeedOptions(
   cells: CellsSettings,
   setup: FastLoopSetup,
+  plan: Pick<PipelinePlan, 'frameCount' | 'boundaries'>,
 ): CompressFeedOptions {
   return {
     width: setup.width,
@@ -158,6 +164,9 @@ export function compressFeedOptions(
     session: cells.session,
     window: runParams(setup.params).engine.factors.window_frames,
     params: setup.params,
+    ...(Number.isFinite(plan.frameCount)
+      ? { frameCount: plan.frameCount, sessionStarts: plan.boundaries }
+      : {}),
     ...(cells.compressTiling ? { tiling: cells.compressTiling } : {}),
     ...(cells.compressPool ? { pool: cells.compressPool } : {}),
     ...(cells.compressBacklogCap !== undefined ? { backlogCap: cells.compressBacklogCap } : {}),

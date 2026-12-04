@@ -92,6 +92,7 @@ import type { StoreFile, WindowStore } from './window-store.ts';
 import type { BusySnapshot } from './side-busy.ts';
 import { historyFrames, recentWindows, reviewOn } from './review-history.ts';
 import { errMsg } from './errors.ts';
+import { cutEnd, windowCuts, type WindowCut } from './window-cuts.ts';
 
 /** `quantizeTiles` of the WASM module: `count` frames into `out`, in tile order. */
 export type QuantizeTiles = (
@@ -373,6 +374,11 @@ export class CompressRunner {
   private gwindow = 0;
   /** Frames the GPU's ring holds (window + slack); kept once the GPU is released. */
   private gring = 0;
+  /**
+   * A recording's windows of the GPU's length (`windowCuts`; null: a stream, or a recording it
+   * cannot cut, whose windows are the GPU's length from the first frame).
+   */
+  private gcuts: WindowCut[] | null = null;
   /** The window being filled. */
   private gwin: GpuWindow = noGpuWindow();
   /** Closed windows, in stream order; the first is the one being compressed. */
@@ -1087,6 +1093,10 @@ export class CompressRunner {
     this.gwindow = g.window;
     this.gring = g.window + g.slack;
     this.ring = new RingClock(g.window, g.slack);
+    this.gcuts =
+      init.frameCount !== undefined
+        ? windowCuts(init.sessionStarts ?? [], init.frameCount, g.window)
+        : null;
     this.gwin = noGpuWindow();
     this.gaborted = new Promise<null>((resolve) => (this.gabort = () => resolve(null)));
     void g.lost.then((why) => this.gpuFail(GPU_TEXT.lost(why), epoch));
@@ -1118,7 +1128,7 @@ export class CompressRunner {
 
   /**
    * Quantize a chunk and upload it to the ring, window by window of the GPU's
-   * length. A frame that would overwrite one of a window not compressed yet
+   * length (a recording's: by its cuts, `gcuts`). A frame that would overwrite one of a window not compressed yet
    * gives the factors up: the chunk never waits for the GPU.
    */
   private async gpuChunk(
@@ -1143,8 +1153,12 @@ export class CompressRunner {
     const q = quantize(msg.data.subarray(0, msg.count * hw), init.quant);
     this.ownMs += this.now() - c0;
     for (let done = 0; done < msg.count;) {
-      const n = Math.min(msg.count - done, g.window - this.gwin.frames);
       const start = msg.start + done;
+      const end = this.gcuts ? cutEnd(this.gcuts, start) : null;
+      const n = Math.min(
+        msg.count - done,
+        end !== null ? end - start : g.window - this.gwin.frames,
+      );
       // The oldest frame still needed: the first of the window on the GPU, or of the one filling.
       const keepFrom = this.gpending[0]?.start ?? this.gwin.start;
       if (!ring.fits(start, n, keepFrom)) {
@@ -1160,7 +1174,7 @@ export class CompressRunner {
       this.postBusy();
       this.gwin.frames += n;
       done += n;
-      if (this.gwin.frames === g.window) this.closeGpuWindow();
+      if (end !== null ? start + n === end : this.gwin.frames === g.window) this.closeGpuWindow();
     }
   }
 
@@ -1562,6 +1576,7 @@ export class CompressRunner {
     this.behindAtEnd = null;
     this.gwindow = 0;
     this.gring = 0;
+    this.gcuts = null;
     this.gkeep.clear();
     this.gchecks = [];
     this.gcheck = null;

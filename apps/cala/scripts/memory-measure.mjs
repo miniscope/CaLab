@@ -4,7 +4,8 @@
  * served build of the app and a recording on disk).
  *
  *   node apps/cala/scripts/memory-measure.mjs --url http://localhost:5195/ --data <folder>
- *        --out <dir> [--keep name1,name2] [--tag x] [--mode joint|separate]
+ *        --out <dir> [--project] [--keep name1,name2] [--tag x] [--mode joint|separate]
+ *        [--tap] [--profile-extract A:L]
  *        [--every 10] [--max-min 90] [--cdp 9335] [--headed] [--single]
  *        [--lookback [--toggle] [--csettle-yield N] [--csrate R] [--csettle-off]
  *        [--pacefps F] [--pace-after S:N] [--lbpool S] [--needfirst]] [--extract]
@@ -56,10 +57,22 @@
  *   frame (the Final settle), written as `<tag>-slow-<spec>.cpuprofile` (sampling every
  *   `--profile-us` µs, default 500). Run it apart from timed runs: profiling costs time.
  *   `--profile-lookback`: the look-back workers too, in the same windows (`<tag>-lb<k>-<spec>`).
+ *   `--tap` (measurement): records every `pipeline-step` batch answer the page gets (Discover and
+ *   Extract: arrival time, stage timings, busy ms, solve ms) and writes them as `<tag>-tap.json`
+ *   when Extract is done (`tools/cala-eval/extract_profile_tap.py` reads them).
+ *   `--profile-extract A:L` (measurement): CPU profiles of the main thread and the frame, motion,
+ *   trace and OPFS-writer workers, A s after Extract starts, for L s
+ *   (`<tag>-x-<thread>.cpuprofile`; `tools/cala-eval/extract_profile_cpu.py`). Rust function
+ *   names need a WASM build that keeps its name section: add `-g` to the `wasm-opt` list in
+ *   `crates/cala/Cargo.toml` locally and rebuild; release builds strip it.
+ *   At Extract's end every run logs `EXTRACT_INFO` (seconds, cells, route) and writes the final
+ *   library (`<tag>-library.bin`) and the motion and flicker record (`<tag>-record.json`).
  *
- * Opens `<folder>` (a session folder or a parent of several) through the
- * folder input with `?debug`, keeps the sessions whose names contain one of
- * `--keep`, starts the run (Discover, Extract, export) and samples
+ * Opens `<folder>` through the folder input with `?debug`. With `--single` it is one recording
+ * folder. Otherwise (`--project`, the default) it is a parent of several session folders: the
+ * project page lists them, the sessions whose names contain one of `--keep` (all without it) go
+ * into one plan step, Joint (`--mode joint`, the default) or Separate (`--mode separate`), and
+ * Run plan starts it (Discover, Extract and the export of every run). It samples
  * every `--every` seconds: the renderer's RSS and macOS physical footprint
  * (`footprint`), the GPU process, and per thread (main and every worker,
  * attached over raw CDP) the JS heap, the ArrayBuffer backing stores and the
@@ -87,6 +100,7 @@ const keep = (opt('--keep', '') || '').split(',').filter(Boolean);
 const out = opt('--out');
 const tag = opt('--tag', 'run');
 const mode = opt('--mode', 'joint');
+if (!['joint', 'separate'].includes(mode)) throw new Error(`--mode ${mode}: joint or separate`);
 const every = Number(opt('--every', '10')) * 1000;
 const maxMin = Number(opt('--max-min', '90'));
 const cdpPort = Number(opt('--cdp', '9335'));
@@ -224,6 +238,44 @@ await page.addInitScript(() => {
   delete window.showDirectoryPicker;
   delete window.showSaveFilePicker;
 });
+
+// `--tap` (measurement): every `pipeline-step` batch answer the page receives (Discover and
+// Extract), with its arrival time, stage timings and busy ms, kept in `window.__calaTap`.
+const tap = args.includes('--tap');
+if (tap)
+  await page.addInitScript(() => {
+    const W = window.Worker;
+    const rows = (window.__calaTap = []);
+    window.Worker = class extends W {
+      constructor(u, o) {
+        super(u, o);
+        const name = String(u).split('/').pop().split('?')[0];
+        this.addEventListener('message', (e) => {
+          const d = e.data;
+          if (!d || d.type !== 'pipeline-step' || !d.step || d.step.kind !== 'batch') return;
+          const s = d.step;
+          const c = window.__cala;
+          rows.push({
+            t: performance.now(),
+            w: name,
+            start: s.start,
+            count: s.count,
+            tm: s.timings,
+            busy: s.stageBusyMs,
+            solve: s.cells?.solveMs,
+            swap: s.cells?.swapMs,
+            fwd: s.cells?.forwardMs,
+            cells: s.cells?.ids?.length ?? 0,
+            ext: c?.pass2?.status?.() ?? null,
+            pst: c?.pipeline?.status?.() ?? null,
+          });
+        });
+      }
+    };
+  });
+// `--profile-extract A:L` (measurement): CPU profiles of the page and the frame, motion and trace
+// workers, A s after Extract starts, for L s (`<tag>-x-<name>.cpuprofile`).
+const profileExtract = (opt('--profile-extract', '') || '').split(':').filter(Boolean).map(Number);
 
 // ---- raw CDP: per-target heap usage and wasm heap ----
 const ver = await (await fetch(`http://127.0.0.1:${cdpPort}/json/version`)).json();
@@ -664,6 +716,8 @@ await page.evaluate((withRelease) => {
   }, 100);
 }, Boolean(paceFps));
 const single = args.includes('--single');
+/** Runs the plan writes (one results zip each): 1 for a Joint step, one per session for Separate. */
+let planRuns = 1;
 await page.setInputFiles('[data-testid=folder-input]', data);
 if (single && (settleEngine || paramsOpt)) {
   // Settings the URL has no flag for (`settle.on_factors.engine`, `factors.history_review`, ...):
@@ -693,36 +747,27 @@ if (single) {
     timeout: 120000,
   });
 } else {
-  await page.waitForSelector('[data-testid=session-item]', { timeout: 120000 });
-  await page.waitForTimeout(3000);
+  // The project page (a parent of several session folders): the sessions whose names contain one
+  // of `--keep` (all when not given) go into one Joint step (`--mode joint`) or one Separate step
+  // (`--mode separate`), then Run plan. `--project` names this flow; it is also the default.
+  await page.waitForSelector('[data-testid=project-row]', { timeout: 120000 });
+  await page.waitForTimeout(2000);
+  const rows = await page.$$eval('[data-testid=project-row]', (e) => e.map((x) => x.textContent));
   if (keep.length) {
-    for (;;) {
-      const names = await page.$$eval('[data-testid=session-item]', (e) =>
-        e.map((x) => x.textContent),
-      );
-      const drop = names.findIndex((n) => !keep.some((k) => n.includes(k)));
-      if (drop < 0) break;
-      await page.locator('[data-testid=session-remove]').nth(drop).click();
-      await page.waitForTimeout(300);
-    }
+    const picked = rows.map((n) => keep.some((k) => n.includes(k)));
+    if (!picked.some(Boolean)) throw new Error(`--keep ${keep.join(',')}: no session matches`);
+    for (let i = 0; i < rows.length; i++)
+      if (picked[i]) await page.getByTestId('project-row').nth(i).getByTestId('row-select').check();
+    planRuns = mode === 'joint' ? 1 : picked.filter(Boolean).length;
+  } else {
+    await page.getByTestId('select-all').check();
+    planRuns = mode === 'joint' ? 1 : rows.length;
   }
-  L(
-    'sessions: ' +
-      JSON.stringify(
-        await page.$$eval('[data-testid=session-item]', (e) =>
-          e.map((x) => x.textContent.slice(0, 80)),
-        ),
-      ),
-  );
-  if (await page.locator(`[data-testid=mode-${mode}]`).count())
-    await page.check(`[data-testid=mode-${mode}]`);
-  await page.waitForFunction(
-    () => !document.querySelector('[data-testid=sessions-start]').disabled,
-    null,
-    { timeout: 120000 },
-  );
+  L('sessions: ' + JSON.stringify(rows.map((x) => x.slice(0, 60))));
+  await page.getByTestId(mode === 'joint' ? 'plan-chain' : 'plan-separate').click();
+  await page.waitForTimeout(500);
   L('pre-start ' + fmt(await sample(true)));
-  await page.click('[data-testid=sessions-start]');
+  await page.getByTestId('plan-start').click();
   t0 = Date.now();
 }
 /** The in-page probe's times, the end settle's change and the two libraries (look-back runs). */
@@ -927,6 +972,79 @@ async function saveDetlog() {
 }
 
 let flagsChecked = false;
+let extractSeenAt = null;
+let extractSaved = false;
+let extractProfiled = false;
+/** `--profile-extract`: profile the page and the stage workers for `len` ms. */
+async function profileExtractOnce(len) {
+  const targets = [{ sid: pageSession, name: 'main' }];
+  for (const [sid, u] of workers)
+    for (const w of ['frame-worker', 'motion-worker', 'trace-worker', 'opfs-writer-worker'])
+      if (u.startsWith(w)) targets.push({ sid, name: w.replace('-worker', '') });
+  for (const t of targets) {
+    await send('Profiler.enable', {}, t.sid);
+    await send('Profiler.setSamplingInterval', { interval: profileUs }, t.sid);
+  }
+  await Promise.all(targets.map((t) => send('Profiler.start', {}, t.sid)));
+  L(`PROFILE_EXTRACT start (${targets.map((t) => t.name).join(', ')})`);
+  await new Promise((r) => setTimeout(r, len));
+  for (const t of targets) {
+    const { profile } = await send('Profiler.stop', {}, t.sid);
+    writeFileSync(join(out, `${tag}-x-${t.name}.cpuprofile`), JSON.stringify(profile));
+    L(`PROFILE_EXTRACT ${t.name}: ${profile.samples?.length ?? 0} samples`);
+  }
+}
+/** At Extract's end: the tap rows, the result's time and route, the library bytes and the record. */
+async function saveExtractArtifacts() {
+  const info = await page.evaluate(() => {
+    const c = window.__cala;
+    const r = c.pass2.result();
+    return {
+      seconds: r?.seconds ?? null,
+      frames: r?.frames ?? null,
+      cells: r?.cells ?? null,
+      source: r?.source ?? 'replay',
+      extractor: r?.extractor ?? null,
+      stageBusy: c.pass2.stageBusy(),
+      motionBackend: c.pass2.motionBackend(),
+      tapRows: window.__calaTap?.length ?? 0,
+    };
+  });
+  L(`EXTRACT_INFO ${JSON.stringify(info)}`);
+  if (tap) {
+    const rows = await page.evaluate(() => JSON.stringify(window.__calaTap));
+    writeFileSync(join(out, `${tag}-tap.json`), rows);
+  }
+  const blobs = await page.evaluate(() => {
+    const b64 = (u8) => {
+      let s = '';
+      for (let i = 0; i < u8.length; i += 0x8000)
+        s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+      return btoa(s);
+    };
+    const c = window.__cala;
+    const lib = c.cells.libraryBytes();
+    const rec = c.pipeline.record?.()?.snapshot?.();
+    const u8 = (a) => (a ? b64(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)) : null);
+    return {
+      library: lib ? b64(lib) : null,
+      record: rec
+        ? {
+            dy: u8(rec.dy),
+            dx: u8(rec.dx),
+            flags: u8(rec.flags),
+            flickerOffset: u8(rec.flickerOffset),
+            flickerGain: u8(rec.flickerGain),
+            sessionTransforms: rec.sessionTransforms ?? null,
+          }
+        : null,
+    };
+  });
+  if (blobs.library)
+    writeFileSync(join(out, `${tag}-library.bin`), Buffer.from(blobs.library, 'base64'));
+  if (blobs.record) writeFileSync(join(out, `${tag}-record.json`), JSON.stringify(blobs.record));
+  L(`EXTRACT_SAVED library ${blobs.library ? 'yes' : 'no'} record ${blobs.record ? 'yes' : 'no'}`);
+}
 let finishedEarly = false;
 let pacedLater = false;
 let poolJoinLogged = false;
@@ -981,6 +1099,23 @@ while (!stop) {
     await page.click('[data-testid=strip-settle-stop]');
   }
   if (r.rendererFoot > 6000 || r.rendererRss > 6000) stop = 'cap';
+  if (r.st?.extract === 'running' && extractSeenAt === null) {
+    extractSeenAt = r.t;
+    L(`EXTRACT_RUNNING ${r.t.toFixed(1)}s`);
+    if (profileExtract.length === 2 && !extractProfiled) {
+      extractProfiled = true;
+      const [a, len] = profileExtract;
+      setTimeout(
+        () => void profileExtractOnce(len * 1000).catch((e) => L(`PROFILE_EXTRACT ${e.message}`)),
+        a * 1000,
+      );
+    }
+  }
+  if (r.st?.extract === 'done' && !extractSaved) {
+    extractSaved = true;
+    L(`EXTRACT_DONE_SEEN ${r.t.toFixed(1)}s`);
+    await saveExtractArtifacts().catch((e) => L(`EXTRACT_SAVE failed: ${e.message}`));
+  }
   const key = `${r.st?.pst}|${r.st?.extract}`;
   if (key !== lastKey) lastKey = key;
   const run = r.st?.run ?? '';
@@ -1075,8 +1210,10 @@ while (!stop) {
     }
     if (r.st?.pst === 'error') stop = 'error';
   }
-  if (!single && downloads > 0 && /done|finished|complete|saved/i.test(run)) stop = 'done';
-  if (!single && /error|failed/i.test(run)) stop = 'error: ' + run;
+  // A plan ends when its status says every session is done and each run's results zip arrived.
+  if (!single && downloads >= planRuns && /done/i.test(run)) stop = 'done';
+  if (!single && /^Stopped|error|failed/i.test(run)) stop = 'error: ' + run;
+  if (!single && (r.st?.pst === 'error' || r.st?.extract === 'error')) stop = 'error';
   if (r.t > maxMin * 60) stop = 'time';
 }
 L('STOP ' + stop);

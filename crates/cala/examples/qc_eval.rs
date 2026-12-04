@@ -191,7 +191,11 @@
 //!   --factors-out DIR  compress pass 1's preprocessed frames in 600-frame
 //!                      windows ([`calab_cala::compress`]) and write every
 //!                      window's factors to `DIR/w<start>.fac` (`CALAFAC2`), the
-//!                      input of tools/cala-diagnostics/history_wholetest.py
+//!                      input of tools/cala-diagnostics/history_wholetest.py.
+//!                      With --sessions a window also ends at every session
+//!                      start, and a session whose last window would be one
+//!                      frame ends 599 + 2 ([`calab_cala::compress::window_cuts`]);
+//!                      the settle and Extract on factors read those windows
 //!   --settle-source S  raw (default) | factors: where the --settle-frames
 //!                      settle gets its frames: re-read and preprocessed, or
 //!                      rebuilt from the --factors-out windows (no raw read),
@@ -366,7 +370,10 @@
 //!                      replacing the preprocessor's background floor with a
 //!                      fresh one before frame F (session-boundary study)
 //!   --sessions F1,..   first frames of sessions 2.. (a Joint run's session
-//!                      boundaries); nothing changes unless --session-fix
+//!                      boundaries); they cut the --factors-out windows, and
+//!                      the preprocessing changes only with --session-fix.
+//!                      Several session folders become one input with
+//!                      tools/cala-eval/join_sessions.py, which prints this list
 //!   --session-fix L    boundary fixes (`crates/cala/src/{motion,preprocess}/session.rs`),
 //!                      comma list of reg (session re-registration:
 //!                      similarity transform to the mean of the previous
@@ -1935,7 +1942,7 @@ impl LookBack {
         live: &TraceEngine,
         sl: &mut SlowLoop,
     ) -> Option<bool> {
-        if !f.is_multiple_of(FACTOR_WINDOW) {
+        if !self.settle_src.as_ref().unwrap().is_start(f) {
             return None;
         }
         let lib = live.library().clone();
@@ -4812,6 +4819,20 @@ fn write_library(
 /// Frames per factor window (`--factors-out`; the app's compressor uses the same).
 const FACTOR_WINDOW: usize = 600;
 
+/// The first frame of every factor window of a run of `frames` frames with
+/// session starts `sessions` (`--sessions`; starts at or past `frames` are
+/// dropped). With no session the plain grid of [`FACTOR_WINDOW`] frames;
+/// with sessions, [`calab_cala::compress::window_cuts`]: every session start
+/// is a window start and no window is one frame long.
+fn factor_window_starts(sessions: &[usize], frames: usize) -> Result<Vec<usize>, String> {
+    if sessions.is_empty() {
+        return Ok((0..frames.max(1)).step_by(FACTOR_WINDOW).collect());
+    }
+    let inside: Vec<usize> = sessions.iter().copied().filter(|&b| b < frames).collect();
+    calab_cala::compress::window_cuts(&inside, frames, FACTOR_WINDOW)
+        .map_err(|e| format!("factor windows for --sessions: {e}"))
+}
+
 /// Whether the run keeps a `LookBack`: look-back or catch-up, or an
 /// end-of-Discover settle (`--settle-frames N`), which needs one even with
 /// `--lookback 0` (rate 0: it never asks for a frame during Discover).
@@ -4849,6 +4870,11 @@ fn settle_source(args: &[String]) -> Result<SettleSource, String> {
 struct FactorDump {
     dir: PathBuf,
     wc: calab_cala::compress::WindowCompressor,
+    /// The first stream frame of every window ([`factor_window_starts`]):
+    /// a window also ends early at the next start (a session boundary).
+    starts: Vec<usize>,
+    /// Index in `starts` of the next start not yet reached.
+    next_start: usize,
     /// `--frames-out`: the pushed frames, quantized as the compressor buffers them.
     frames_out: Option<std::io::BufWriter<std::fs::File>>,
     /// Frames pushed, and the seconds spent in the compressor (speed report).
@@ -4869,6 +4895,8 @@ impl FactorDump {
         FactorDump {
             dir: dir.to_path_buf(),
             wc: calab_cala::compress::WindowCompressor::new(dims, cfg),
+            starts: Vec::new(),
+            next_start: 0,
             frames_out: None,
             frames: 0,
             secs: 0.0,
@@ -4879,6 +4907,14 @@ impl FactorDump {
     fn write(&self, wf: calab_cala::compress::WindowFactors) {
         let name = format!("w{:07}.fac", wf.start);
         std::fs::write(self.dir.join(name), wf.to_bytes()).unwrap();
+    }
+
+    /// End a window at each of `starts` (ascending window starts, as
+    /// [`factor_window_starts`] gives them) as well as every
+    /// [`FACTOR_WINDOW`] frames.
+    fn with_starts(mut self, starts: Vec<usize>) -> FactorDump {
+        self.starts = starts;
+        self
     }
 
     /// Also write every pushed frame to `path` (`--frames-out`).
@@ -4907,6 +4943,13 @@ impl FactorDump {
             f.write_all(&b).unwrap();
         }
         let t0 = Instant::now();
+        let f = self.frames as usize;
+        while self.starts.get(self.next_start).is_some_and(|&s| s <= f) {
+            self.next_start += 1;
+            if let Some(wf) = self.wc.flush() {
+                self.write(wf);
+            }
+        }
         let done = self.wc.push(frame);
         self.secs += t0.elapsed().as_secs_f64();
         self.frames += 1;
@@ -4959,16 +5002,19 @@ type FactorWindow = (WindowFactors, Option<BlendLayout>, Vec<bool>);
 /// point (a small difference from the live frame).
 struct FactorFrames {
     dir: PathBuf,
-    window: usize,
+    /// The first stream frame of every window, ascending from 0
+    /// ([`factor_window_starts`]).
+    starts: Vec<usize>,
     cache: std::collections::VecDeque<FactorWindow>,
     reads: u64,
 }
 
 impl FactorFrames {
-    fn new(dir: &Path, window: usize) -> FactorFrames {
+    fn new(dir: &Path, starts: Vec<usize>) -> FactorFrames {
+        assert_eq!(starts.first(), Some(&0), "factor windows start at frame 0");
         FactorFrames {
             dir: dir.to_path_buf(),
-            window,
+            starts,
             cache: Default::default(),
             reads: 0,
         }
@@ -4979,10 +5025,20 @@ impl FactorFrames {
         self.reads
     }
 
+    /// The first frame of the window holding stream frame `f`.
+    fn window_start(&self, f: usize) -> usize {
+        self.starts[self.starts.partition_point(|&s| s <= f) - 1]
+    }
+
+    /// Whether a window starts at stream frame `f`.
+    fn is_start(&self, f: usize) -> bool {
+        self.starts.binary_search(&f).is_ok()
+    }
+
     /// The cache index of the window holding stream frame `f`, read on a
     /// miss.
     fn load(&mut self, f: usize) -> Result<usize, String> {
-        let start = (f / self.window) * self.window;
+        let start = self.window_start(f);
         Ok(
             match self
                 .cache
@@ -5014,7 +5070,7 @@ impl FactorFrames {
     /// `0..frames`; reads every window file once, without caching it.
     fn crop(&self, frames: usize) -> Result<SettleCrop, String> {
         let mut crop = SettleCrop::new();
-        for start in (0..frames).step_by(self.window) {
+        for &start in self.starts.iter().take_while(|&&s| s < frames) {
             let path = self.dir.join(format!("w{start:07}.fac"));
             let bytes = std::fs::read(&path)
                 .map_err(|e| format!("{} cannot be read ({e})", path.display()))?;
@@ -5027,7 +5083,7 @@ impl FactorFrames {
 
     /// Write stream frame `f`, rebuilt from its window, to `y`.
     fn frame(&mut self, f: usize, y: &mut [f32]) -> Result<(), String> {
-        let start = (f / self.window) * self.window;
+        let start = self.window_start(f);
         let at = self.load(f)?;
         let (wf, layout, never) = &self.cache[at];
         if f - start >= wf.frames {
@@ -5815,6 +5871,13 @@ fn main() {
         frames = frames.min(o.n_frames as u32);
     }
     let t_len = frames as usize;
+    // `--factors-out` and the readers of its windows: where each window starts
+    // (empty without the dump, so `--sessions` alone never fails here).
+    let factor_starts = if arg_value(&args, "--factors-out").is_some() {
+        factor_window_starts(&sessions, t_len).unwrap_or_else(|m| panic!("{m}"))
+    } else {
+        Vec::new()
+    };
     // The recording's frame rate: `--fps R`, else the app's rule on its
     // timestamps and metadata.
     let fps: f32 = match arg_value(&args, "--fps") {
@@ -6191,7 +6254,7 @@ fn main() {
         l.settle_all = tail.settle_all;
         l.settle = tail.settle.clone();
         if let SettleSource::Factors(d) = &settle_src {
-            l.settle_src = Some(FactorFrames::new(d, FACTOR_WINDOW));
+            l.settle_src = Some(FactorFrames::new(d, factor_starts.clone()));
         }
         l.settle_never_out = arg_value(&args, "--settle-never-out").map(PathBuf::from);
     }
@@ -6296,7 +6359,7 @@ fn main() {
         "--frames-out needs --factors-out DIR"
     );
     let mut factors = factors_out.as_deref().map(|d| {
-        let fd = FactorDump::new(d, dims, factors_tiling);
+        let fd = FactorDump::new(d, dims, factors_tiling).with_starts(factor_starts.clone());
         match frames_out.as_deref() {
             Some(f) => fd.with_frames_out(f, dims),
             None => fd,
@@ -8363,7 +8426,8 @@ mod tests {
             WindowFactors::from_bytes(&std::fs::read(dir.join("w0000600.fac")).unwrap()).unwrap();
         let mut want = vec![0.0f32; dims.pixels()];
         wf.layout().reconstruct(&wf, 10, &mut want);
-        let mut ff = FactorFrames::new(&dir, FACTOR_WINDOW);
+        // As if the run were 1,250 frames long: its third window is not on disk.
+        let mut ff = FactorFrames::new(&dir, vec![0, 600, 1200]);
         let mut got = vec![0.0f32; dims.pixels()];
         ff.frame(610, &mut got).unwrap();
         assert!(got[5].is_nan());
@@ -8413,7 +8477,7 @@ mod tests {
         assert_eq!(fx.clipped.len(), 650 * 2);
         assert_eq!(fx.signed.len(), 650 * 2);
 
-        let mut ff = FactorFrames::new(&dir, FACTOR_WINDOW);
+        let mut ff = FactorFrames::new(&dir, factor_window_starts(&[], 650).unwrap());
         let mut eng = TraceEngine::new(lib.clone(), solver).unwrap();
         let mut y = vec![0.0f32; dims.pixels()];
         let mut tr = FrameTraces::default();
@@ -8489,6 +8553,81 @@ mod tests {
             assert_eq!(wf.frames, frames, "{name}");
             assert_eq!(wf.tiling, Tiling::Offset, "{name}");
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn factor_window_starts_are_the_grid_without_sessions_and_cut_at_each_session() {
+        assert_eq!(factor_window_starts(&[], 1250).unwrap(), [0, 600, 1200]);
+        // Without --sessions a one-frame tail stays as it is (the grid).
+        assert_eq!(factor_window_starts(&[], 1201).unwrap(), [0, 600, 1200]);
+        assert_eq!(factor_window_starts(&[500], 1250).unwrap(), [0, 500, 1100]);
+        // A start past `--frames` is dropped.
+        assert_eq!(
+            factor_window_starts(&[500, 4000], 1250).unwrap(),
+            [0, 500, 1100]
+        );
+        assert_eq!(
+            factor_window_starts(&[601], 1250).unwrap(),
+            [0, 599, 601, 1201]
+        );
+        assert!(factor_window_starts(&[1249], 1250)
+            .unwrap_err()
+            .contains("one frame"));
+    }
+
+    /// With a session boundary off the grid, the dump ends a window there,
+    /// the frame reader finds every frame in its window, and Extract on
+    /// factors walks the ragged windows.
+    #[test]
+    fn factor_dump_ends_a_window_at_a_session_start() {
+        let dims = Dims::new(96, 80).unwrap();
+        let dir = scratch_dir("sessions");
+        let starts = factor_window_starts(&[500], 1250).unwrap();
+        let mut fd = FactorDump::new(&dir, dims, Tiling::Offset).with_starts(starts.clone());
+        let frames = pattern_frames(dims, 1250);
+        for fr in &frames {
+            fd.push(fr);
+        }
+        fd.finish();
+        for (name, start, n) in [
+            ("w0000000.fac", 0, 500),
+            ("w0000500.fac", 500, 600),
+            ("w0001100.fac", 1100, 150),
+        ] {
+            let wf = WindowFactors::from_bytes(&std::fs::read(dir.join(name)).unwrap()).unwrap();
+            assert_eq!((wf.start as usize, wf.frames), (start, n), "{name}");
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        let mut ff = FactorFrames::new(&dir, starts);
+        assert!(ff.is_start(500) && !ff.is_start(600));
+        let mut y = vec![0.0f32; dims.pixels()];
+        for f in [0, 499, 500, 1099, 1100, 1249] {
+            ff.frame(f, &mut y).unwrap();
+            let err = y
+                .iter()
+                .zip(&frames[f])
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(err < 0.5, "frame {f}: largest error {err}");
+        }
+        assert_eq!(
+            ff.crop(1250)
+                .unwrap()
+                .left_out()
+                .iter()
+                .filter(|&&u| u)
+                .count(),
+            0
+        );
+        let mut b = LibraryBuilder::new(dims);
+        b.push(blob(1, 30.0, 30.0, 2.0, dims));
+        let lib = Arc::new(
+            b.build(&mut calab_cala::trace::IdentityFilter(dims))
+                .unwrap(),
+        );
+        let fx = extract_on_factors(&dir, &lib, SolverConfig::default(), false).unwrap();
+        assert_eq!((fx.frames, fx.projected), (1250, 3));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
