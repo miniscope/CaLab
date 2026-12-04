@@ -33,6 +33,9 @@ import {
   updateTraceResult,
   cellSubsetKey,
   addConvergenceSnapshot,
+  setCurrentTauRise,
+  setCurrentTauDecay,
+  type KernelSnapshot,
 } from '../iteration-store.ts';
 
 // Hoisted above the imports by vitest, so the mocked data-store is what
@@ -440,5 +443,52 @@ describe('buildCaDeconResultsPayload: nothing fitted', () => {
     // the kernel the run started from, and that is not a fabrication.
     expect(payload.tau_decay).toBe(1.0);
     expect(payload.num_iterations).toBe(1);
+  });
+});
+
+// ── Finalized kernel ───────────────────────────────────────────────────────
+
+/** A kernel snapshot with a fitted residual and the given slow taus (s). */
+function snapshot(iteration: number, tauRise: number, tauDecay: number): KernelSnapshot {
+  return {
+    iteration,
+    tauRise,
+    tauDecay,
+    beta: 1.5,
+    residual: 0.02,
+    tauRiseFast: 0,
+    tauDecayFast: 0,
+    betaFast: 0,
+    fs: 30,
+    tPeak: null,
+    fwhm: null,
+    kernelRmse: null,
+    riseUnresolved: false,
+    kernelFitR2: null,
+    medianPve: null,
+    traceStability: null,
+    degenerateSubsets: 0,
+    totalSubsetFits: 0,
+    subsets: [],
+  };
+}
+
+describe('buildCaDeconResultsPayload: finalized kernel', () => {
+  /**
+   * Finalization solves every cell with the median shape of the last iterates,
+   * which is not the last iterate. The export must name the kernel it used.
+   */
+  it('reports the finalized kernel when the last iterate differs from it', () => {
+    addConvergenceSnapshot(snapshot(1, 0.0343, 0.5778));
+    setCurrentTauRise(0.036);
+    setCurrentTauDecay(0.562);
+
+    const payload = buildCaDeconResultsPayload();
+
+    expect(payload.tau_rise).toBe(0.036);
+    expect(payload.tau_decay).toBe(0.562);
+    // Fit terms the final pass does not use stay the last iteration's.
+    expect(payload.beta).toBe(1.5);
+    expect(payload.residual).toBe(0.02);
   });
 });

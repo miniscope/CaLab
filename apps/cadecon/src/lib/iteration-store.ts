@@ -202,6 +202,40 @@ function addConvergenceSnapshot(snapshot: KernelSnapshot): void {
   setConvergenceHistory((prev) => [...prev, snapshot]);
 }
 
+/** Kernel a run reports: the one its final pass solved with, plus the last iteration's bi-exponential fit terms. */
+export interface RunKernel {
+  /** Slow rise time constant (s) of the kernel the final pass solved with; null before any fit. */
+  tauRise: number | null;
+  /** Slow decay time constant (s) of the kernel the final pass solved with; null before any fit. */
+  tauDecay: number | null;
+  /** Fit terms of the last iteration; the final pass does not use them. */
+  beta: number | null;
+  tauRiseFast: number | null;
+  tauDecayFast: number | null;
+  betaFast: number | null;
+  residual: number | null;
+}
+
+/**
+ * The run's kernel for records and exports. `tauRise`/`tauDecay` are
+ * `currentTauRise`/`currentTauDecay`, which finalization sets to the median
+ * shape of the last iterates and then solves every cell with; they can differ
+ * from the last iteration's tau. Null fields mean no fit was made.
+ */
+export function runKernel(): RunKernel {
+  const h = convergenceHistory();
+  const last = h.length > 0 ? h[h.length - 1] : null;
+  return {
+    tauRise: currentTauRise() ?? last?.tauRise ?? null,
+    tauDecay: currentTauDecay() ?? last?.tauDecay ?? null,
+    beta: last?.beta ?? null,
+    tauRiseFast: last?.tauRiseFast ?? null,
+    tauDecayFast: last?.tauDecayFast ?? null,
+    betaFast: last?.betaFast ?? null,
+    residual: last ? last.residual : null,
+  };
+}
+
 function updateTraceResult(key: string, result: TraceResultEntry): void {
   setPerTraceResults((prev) => ({ ...prev, [key]: result }));
 }
