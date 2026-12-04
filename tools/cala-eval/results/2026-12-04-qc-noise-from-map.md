@@ -11,10 +11,12 @@ frame-to-frame noise is mostly gone and today's σ (MAD of the trace's differenc
   (IQR) is 0.23–0.50 today. With the map σ it is 0.02–0.05 on the sims and 0.15–0.21 on Samara's sessions 1–3.
   With the noise-standardised numerator below it is 0.01–0.03 and 0.05–0.06. Samara's dim session 4 stays at 0.24.
 - **It ranks cells against truth worse than today's replay QC on every sim arm.** AUC (matched vs unmatched),
-  paired over 5 seeds: ctl −0.20 ± 0.03, gt110 motion −0.09 ± 0.05, gt110 static −0.04 ± 0.02. The best
-  candidate that also carries a ratio measured on Discover's traces loses −0.05 / −0.04 / −0.01.
-- **On real data with a reference it is a tie.** Workshop CA1 against Minian: AUC 0.81 against 0.80, and 0.70–0.75
-  against 0.69–0.74 per 2.5-min span.
+  paired over 5 seeds, for `map`: ctl −0.23 ± 0.04, gt110 motion −0.10 ± 0.05, gt110 static −0.04 ± 0.03. For
+  `std_map`: −0.20 / −0.09 / −0.04. The best candidate, `std_disc`, also carries a ratio measured on Discover's
+  traces; it loses −0.05 / −0.04 / −0.01.
+- **On real data with a reference the AUC ties and the correlation drops a little.** Workshop CA1 against Minian:
+  AUC 0.81 against 0.80, and 0.70–0.75 against 0.69–0.74 per 2.5-min span. ρ with the Minian trace r is 0.69
+  against 0.72.
 - **Thresholds: unchanged** (`min_snr` 5). Factor-route QC still passes nearly every cell; the choice below is the
   PI's.
 
@@ -127,10 +129,12 @@ Paired difference from `today` replay, mean ± 95 % CI over 5 seeds:
 
 - Every map-based candidate ranks the matched cells of the sims below today's replay QC. The losses are
   largest with motion and on `ctl`, and smallest on static.
-- Map-based candidates correlate _better_ with the true unit's SNR among matched cells (ρ +0.02 to +0.05). They
-  correlate worse with the trace's r against truth.
-- Excluding the cells the duplicate flag already fails changes nothing (on `ctl` the flag catches almost none of
-  the unmatched cells).
+- **Correlations.** `map` and `std_map` correlate _better_ with the true unit's SNR among matched cells (ρ +0.02
+  to +0.05); `disc` and `std_disc` correlate +0.005 to −0.027. Every candidate correlates worse with the trace's r
+  against truth.
+- **Cells the duplicate flag already fails.** Excluding them changes nothing on `ctl`, where the flag catches almost
+  none of the unmatched cells. On gt110 motion every candidate rises by .04–.06 (today .870 → .909, `std_disc`
+  .827 → .888); the order is unchanged.
 - **Where the lost ranking sits.** In today's σ itself. On `ctl` replay, σ_MAD / σ_map is 1.01–1.05 for matched
   cells and 1.62–1.79 for unmatched ones (mostly extra cells on a neuron already found), and that ratio alone
   ranks them with AUC .89–.94. `vif` explains part of it (unmatched vif median about 2). The map cannot see noise
@@ -149,16 +153,19 @@ The sims have no cells near 5. Cells failing (replay / factors) and cells whose 
 | Samara s1, session 3        |                 13 / 2 |            11 |                    11 / 16 |              13 |                     10 / 17 |               13 |                    10 / 52 |              42 |
 | Samara s1, session 4        |                 78 / 4 |            74 |                   67 / 112 |              65 |                    75 / 129 |               80 |                   62 / 213 |             151 |
 | Samara s2, sessions 1–4     | 16/1, 11/2, 12/2, 78/4 | 15, 9, 12, 76 | 12/14, 7/13, 10/16, 66/117 |    6, 8, 12, 67 | 15/17, 11/14, 11/16, 73/136 |     8, 9, 13, 73 | 11/39, 8/35, 12/53, 64/225 | 28, 27, 41, 161 |
-| workshop, six 2.5-min spans |                 45 / 4 |            43 |                    42 / 55 |              35 |                           – |                – |                   44 / 226 |             182 |
+| workshop, six 2.5-min spans |                 45 / 4 |            43 |                    42 / 55 |              35 |                     52 / 59 |               37 |                   44 / 226 |             182 |
 
 - **`map` alone reverses the gap and widens it.** The factor route then fails 3–5× more cells than replay, because
   the replay numerator keeps its noise bias.
 - **`std_map` balances the failing counts** in Samara sessions 1–3 and in the workshop spans, and flips fewer cells
   than today in most spans.
-- **Samara session 4 stays route-dependent under every candidate** (67 against 112 under `std_map`). It is the dim
-  session (median replay SNR 7); there the factor numerator stays below replay even on a 1-s running mean, so more
-  than noise bias is involved. The signed-σ bias term (`std_map_signed`) brings its flips to 54 but raises the
-  replay failures of the bright sessions.
+- **Samara session 4 keeps the most flips under every candidate.** It is the dim session, with a median replay SNR
+  of 7, close to the threshold.
+  - `std_map` fails 67 cells on replay against 112 on factors.
+  - The gap of the factor numerator below replay is what noise bias alone predicts on a running mean: 0.58 measured
+    against about 0.6 on 1 s, and 1.46 against 1.3 on 0.25 s.
+  - The signed-σ bias term (`std_map_signed`) balances the session's failures (103 / 111), but 54 cells still flip.
+    It tips the bright sessions the other way (23 / 16, 17 / 11, 22 / 16).
 - The workshop per-span Minian AUC is equal or higher under `std_map` than today in every span (+.011 to +.018).
 - Figure: `plots/route_pairs_samara.png`.
 
@@ -190,6 +197,7 @@ The sims have no cells near 5. Cells failing (replay / factors) and cells whose 
 
 Code: `tools/cala-eval/qc_noise_map.sh` (runs), `qc_noise_map.py` (per-cell statistics, both routes),
 `qc_noise_candidates.py` (candidates against the references), `qc_noise_agg.py` (seed means and paired CIs),
-`qc_noise_plots.py` (figures). Minian agreement: `qc_snr_minian.py` (unchanged). Raw outputs and the figures
+`qc_noise_plots.py` (figures), `qc_noise_diag.py` (the σ / truth table, the event counts, σ_MAD / σ_map by match
+and its AUC, and the numerator gap on running means). Minian agreement: `qc_snr_minian.py` (unchanged). Raw outputs and the figures
 (`plots/sigma_vs_truth.png`, `plots/route_pairs_samara.png`, `plots/auc_candidates.png`) are in
 `~/Projects/cala-data/runs/qc-noise-from-map/` (not in the repo).
