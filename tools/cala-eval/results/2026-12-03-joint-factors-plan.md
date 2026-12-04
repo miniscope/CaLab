@@ -4,8 +4,7 @@ Question: should a cala Joint run (several sessions, one run, one library) take 
 recordings take (Discover compresses its preprocessed frames into factors; the Final settle and Extract read frames
 rebuilt from them), by default?
 
-Design and decision on the lab wiki: "Log/2026-12-03 Claude cala Joint runs on factors design" and "Decision/2026-12-03
-cala Joint runs move to factors with whole-run fallback". Daniel's answers there bind this plan: the fallback is whole
+Daniel's answers to the design's open questions (3 Dec 2026) bind this plan: the fallback is whole
 run only (every session on factors or every session on the file); default-on needs the whole run at least 25 % shorter
 **and** Discover at most 15 % longer **and** the footprint and trace gates passing; rim cells of a re-registered
 session are a caveat, not a gate; the gates decide the settle-engine question (the frame engine on the file against
@@ -23,7 +22,7 @@ be marked **(post hoc)** in the results section, which is added below this plan 
   and its crop, as shipped.
 - `2026-11-13-session-boundary.md`, `2026-11-13-session-boundary-fix.md`: the stitched two-session sims and the
   boundary fixes (`--session-fix`).
-- The Extract profile (wiki "Log/2026-12-03 Claude cala Extract profile"): replay Joint run of 4 Samara sessions,
+- The Extract profile (`extract_profile_*` scripts in this folder): replay Joint run of 4 Samara sessions,
   626 s end to end, Extract on about two cores.
 
 ## 2. Harness (PR 0 of the design; no product change)

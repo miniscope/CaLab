@@ -1,5 +1,4 @@
-"""Figures and the speed-up projection of the cala Extract profile (its notebook entry on the lab
-wiki holds the results).
+"""Figures and the speed-up projection of the cala Extract profile.
 
     python extract_profile_plots.py <run dir>
 
