@@ -5,6 +5,12 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Added
+
+- Cala: a Joint run of several sessions can settle and extract on the factors Discover wrote, as single recordings do, when the page asks with `?factors=gpu` or `?factors=file` (opt-in; without a switch a Joint run still re-reads the files). The run falls back to the files as a whole, never per session, and each session's export says why.
+- Cala: a recording's factor run first checks that its factors fit in the browser's storage; if not, its Final settle and Extract read the file from the start and the export says why.
+- Cala: exports written by a project run carry the same notes on what the Final settle and Extract read as the Export menu's.
+
 ### Fixed
 
 - CaDecon: the run record (`calab-run.json`), the activity export metadata and `results.json` now report the kernel the final pass solved with (the median shape of the last iterates). `tau_rise` and `tau_decay` used to be those of the last iteration, which differ slightly; files saved before this fix hold the last iteration's values.

@@ -146,6 +146,19 @@ describe('factorState for a recording (no tail)', () => {
     expect(factorState(st(), null, true, 1200, false, [1500])).toBe('ready');
   });
 
+  it("keeps the last compressing run's factor bytes across resets (they stay on disk until the next run's start)", () => {
+    const s = createCompressStore();
+    s.reset(3);
+    expect(s.heldBytes()).toBe(0);
+    s.onMessage({ type: 'status', session: 3, status: st({ factorBytes: 5000 }) });
+    s.reset(4);
+    s.skip('no room');
+    s.reset(5);
+    expect(s.heldBytes()).toBe(5000);
+    s.onMessage({ type: 'status', session: 5, status: st({ factorBytes: 70 }) });
+    expect(s.heldBytes()).toBe(70);
+  });
+
   it("the store checks the run's session starts", () => {
     let starts: number[] = [900];
     const s = createCompressStore(undefined, () => starts);

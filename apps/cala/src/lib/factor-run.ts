@@ -5,9 +5,13 @@
  * complete (the GPU route, what `?factors=gpu` asks for). Both are the default;
  * `?factors=0` turns them off. `?factors=file` selects the recording's
  * factor run on the CPU, and `?factors` on a recording is a `?compress` run.
+ * A Joint run of several sessions takes the factor route only with an explicit
+ * `?factors=file` or `?factors=gpu`, and as a whole: every session's settle
+ * and Extract read the factors, or every session's reads the files.
  */
 import type { CompressTiling } from '../workers/compress-types.ts';
 import type { StageRun } from './run-stages.ts';
+import { windowCuts } from './window-cuts.ts';
 
 /** The tiling a factor run compresses on (two offset grids: no tile-line jump). */
 export const FACTOR_TILING: CompressTiling = 'offset';
@@ -27,8 +31,29 @@ export interface FactorRunPlan {
    * recording, whose re-read is a download; `CompressInit.gpuKeepOnWait`).
    */
   gpuKeepOnWait?: boolean;
+  /**
+   * With `factorFile` and `compress` null: a factor run refused at its start. Nothing is
+   * compressed, and the settle and Extract read the file, for this reason (their stage records'
+   * `settle_source_reason` and `source_reason`).
+   */
+  fileReason?: string;
 }
 
+/**
+ * The smallest factor window the params allow (`factors.window_frames`). `windowCuts` gives the
+ * same null for every window of at least 3 frames: only a session of one frame cannot be cut.
+ */
+const MIN_FACTOR_WINDOW = 20;
+
+/** Why a Joint run refuses the factor route at its start: its windows cannot be cut. */
+export const FACTOR_CUTS_FILE =
+  'A session of one frame cannot be cut into factor windows, so this Joint run reads the files.';
+
+/**
+ * Which route a run takes. A Joint run takes the factor route only when the page asks for it
+ * (`?factors=file` or `?factors=gpu`); without a switch it reads the files. It refuses the route
+ * at its start (`fileReason`) when its windows cannot be cut at every session start.
+ */
 export function factorRunPlan(o: {
   live: boolean;
   /** `?factors` (or `?factors=file`) on the page. */
@@ -42,14 +67,27 @@ export function factorRunPlan(o: {
   /** `?compress` on the page. */
   compress: boolean;
   discover: boolean;
-  joint?: boolean;
+  /**
+   * A Joint run of several sessions: the first stream frame of sessions 1.. (the plan's
+   * boundaries) and the run's frame count. Absent: a single recording or a stream.
+   */
+  joint?: { sessionStarts: readonly number[]; frameCount: number };
   /** The recording is read from a web host (`UrlFile`s), not from local files. */
   streamed?: boolean;
 }): FactorRunPlan {
   const none = { factorSettle: false, factorFile: false };
   if ((o.factors || o.factorsDefault) && o.live && o.discover)
     return { compress: FACTOR_TILING, factorSettle: true, factorFile: false };
-  if (o.factorsFile && !o.live && o.discover && !o.joint)
+  // A Joint run's route: only an explicit `?factors=file` or `?factors=gpu` (`factors` is the
+  // page's switch, `factorsFile` true without one too).
+  const jointRoute = o.joint !== undefined && o.factors && o.factorsFile;
+  if (
+    jointRoute &&
+    o.discover &&
+    windowCuts(o.joint!.sessionStarts, o.joint!.frameCount, MIN_FACTOR_WINDOW) === null
+  )
+    return fileFromStart(FACTOR_CUTS_FILE);
+  if (o.factorsFile && !o.live && o.discover && (o.joint === undefined || jointRoute))
     return {
       compress: FACTOR_TILING,
       factorSettle: false,
@@ -61,8 +99,59 @@ export function factorRunPlan(o: {
   return { compress: null, ...none };
 }
 
-export const FACTORS_FILE_JOINT =
-  'cala: ?factors=file does not apply to a Joint run of several sessions; it runs as ?compress (plain tiles).';
+/** A factor file run that reads the file from its start, for `reason` (`FactorRunPlan.fileReason`). */
+export function fileFromStart(reason: string): FactorRunPlan {
+  return { compress: null, factorSettle: false, factorFile: true, fileReason: reason };
+}
+
+/**
+ * Bytes of factors per pixel and frame a run is assumed to need on disk (the offset grids):
+ * the measured size on a real recording, rounded up for data of higher rank. See
+ * tools/cala-eval/results/2026-11-29-factors-default.md (Memory).
+ */
+export const FACTOR_BYTES_PER_PIXEL_FRAME = 0.2;
+
+/**
+ * The share of the origin's free storage the factors of one run may claim: the rest is left to
+ * the window files waiting for compression (`backlogCap`, half of the free storage) and
+ * Extract's trace files.
+ */
+export const FACTOR_QUOTA_SHARE = 0.5;
+
+/** The factors' expected size on disk for `frames` frames of `width` x `height` px, bytes. */
+export function factorBytes(frames: number, width: number, height: number): number {
+  return frames * width * height * FACTOR_BYTES_PER_PIXEL_FRAME;
+}
+
+/** Why a factor run reads the file from its start: its factors would not fit in the browser's storage. */
+export function factorStorageText(need: number, free: number): string {
+  const gb = (b: number) => (b / 2 ** 30).toFixed(1);
+  return `The factors of this run would need about ${gb(need)} GB of browser storage and ${gb(free)} GB is free, so the settle and Extract read the file.`;
+}
+
+/**
+ * The storage check at a factor run's start: null when the run's factors fit in
+ * `FACTOR_QUOTA_SHARE` of what the origin may still store (or the browser does not tell),
+ * else why the whole run reads the file. `reclaim`: bytes counted in the usage that the run's
+ * start removes (the previous run's factors, `CompressStore.heldBytes`).
+ */
+export async function factorStorageReason(
+  run: { frames: number; width: number; height: number },
+  estimate: () => Promise<{ quota?: number; usage?: number }>,
+  reclaim = 0,
+): Promise<string | null> {
+  let e: { quota?: number; usage?: number };
+  try {
+    e = await estimate();
+  } catch {
+    return null;
+  }
+  if (e.quota === undefined || !Number.isFinite(e.quota)) return null;
+  const need = factorBytes(run.frames, run.width, run.height);
+  const usage = Math.max(0, (e.usage ?? 0) - Math.max(0, reclaim));
+  const free = Math.max(0, e.quota - usage);
+  return need > free * FACTOR_QUOTA_SHARE ? factorStorageText(need, free) : null;
+}
 
 /**
  * Why a recording's factors miss its last frame: the frames Discover read end one frame into a
