@@ -54,6 +54,14 @@ pub fn boundary_padding(tau_decay: f64, fs: f64) -> usize {
     (2.0 * tau_decay * fs).ceil() as usize
 }
 
+/// Frames at each end of an `n`-frame trace window that the trace jobs leave
+/// uncounted: [`boundary_padding`] capped at a quarter of the window. Shared
+/// by `indeca::prepare` and the valid-window kernel fit so the two cannot
+/// drift apart.
+pub fn edge_pad(tau_decay: f64, fs: f64, n: usize) -> usize {
+    boundary_padding(tau_decay, fs).min(n / 4)
+}
+
 /// The candidate spike sizes relative to the largest event mass:
 /// [`THRESHOLD_GRID_LEVELS`] evenly spaced levels over `[min_level, 1]`,
 /// ascending.
