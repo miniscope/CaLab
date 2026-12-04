@@ -1084,6 +1084,10 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
           'had too few valid frames and used the plain fit',
       );
     }
+    const shifts = kernelResults
+      .map((r) => r.countShiftFrames)
+      .filter((d): d is number => d !== undefined && Number.isFinite(d));
+    const countShiftFrames = shifts.length > 0 ? median(shifts) : null;
 
     batch(() => {
       setCurrentTauRise(tauR);
@@ -1108,6 +1112,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
         degenerateSubsets,
         totalSubsetFits: kernelResults.length,
         validWindowFallbacks,
+        countShiftFrames,
         subsets: kernelResults.map((r) => ({
           subsetIdx: r.subsetIdx,
           trustworthy: isTrustworthyFit(r),

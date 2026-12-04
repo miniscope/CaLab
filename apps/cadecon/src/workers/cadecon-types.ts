@@ -85,10 +85,14 @@ export interface KernelResult {
   fitMode: FitMode;
   /** The valid-window kernel fit had fewer valid rows than kernel lags and used the plain fit. */
   validWindowFallback?: boolean;
+  /** Frames the bi-exponential fit moved the counts before fitting the shape
+   *  (`fit_biexponential_realigned`; positive = later, i.e. they were placed early).
+   *  Diagnostic only, never part of the kernel. */
+  countShiftFrames?: number;
 }
 
 /** Previous biexponential result for warm-starting the next fit (fit_mode not needed). */
-export type WarmBiexp = Omit<KernelResult, 'hFree' | 'fitMode' | 'validWindowFallback'>;
+export type WarmBiexp = Omit<KernelResult, 'hFree' | 'fitMode' | 'validWindowFallback' | 'countShiftFrames'>;
 
 /** Model-free per-cell overview metrics (display only; never fed to the solver). */
 export type { CellOverview } from '@calab/core';
