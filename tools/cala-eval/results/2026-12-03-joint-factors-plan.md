@@ -212,9 +212,11 @@ three" as on 29 Nov).
 - **Default on**: every quality gate passes (S1–S7, D1, D2, B1 on all three sim arms, whole run and session B; R1–R3;
   Q1) **and** both time gates pass (T1, T2). PR 3 makes the factor route the default for Joint runs and deletes the
   Joint special case.
-- **Option**: T1 passes but a quality gate or T2 fails. Joint runs stay on the file by default; the factor route
-  becomes a visible setting (not a URL flag), and the user guide names the failed gate (for T2: Discover, and so a
-  live view of the run, is slower on factors although the run ends sooner).
+- **Fix and re-measure**: T1 and every quality gate pass but T2 fails. Discover's cost of factors is a known
+  per-frame cost on the trace stage (`2026-11-30-compress-discover-cost.md`), so the verdict waits: that cost is cut
+  and T2 is measured again on the same arms. The verdict is then decided by this rule.
+- **Option**: T1 passes but a quality gate fails. Joint runs stay on the file by default; the factor route
+  becomes a visible setting (not a URL flag), and the user guide names the failed gate.
 - **Drop**: T1 fails. Without the whole-run gain there is no reason for a second path; PR 3 removes the Joint branch
   of PR 2 and this note says why.
 
@@ -225,8 +227,9 @@ tap cannot time it); T2 is Discover's first to last batch in the `--tap` rows.
 This is stricter than the design's draft rule, on purpose: the design had a "default on with a caveat" tier for D1,
 D2 and `rot1`. Daniel's answer ("quality of footprints/traces being good still") makes the quality gates part of
 "default on"; so D1 and D2 are gates here (a failure means "option"), and `rot1` needs no exception because Δ is paired.
-B2 is the one caveat, as decided. T2 failing alone (T1 passing) gives "option", not "drop": Daniel's default-on bar
-names both time conditions, and the design dropped only on the whole-run time.
+B2 is the one caveat, as decided. T2 failing alone (T1 and quality passing) is neither "option" nor "drop": Daniel
+chose to keep the Discover bar strict and to remove Discover's known cost of factors first rather than settle for an
+option.
 
 ## 7. Order and budget
 
