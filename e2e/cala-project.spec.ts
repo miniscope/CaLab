@@ -1,10 +1,10 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import type { Download, Page } from '@playwright/test';
 import { test, expect, skipWithoutOpfs } from './fixtures.ts';
 import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
-import { metaText } from './cala-helpers.ts';
+import { extract, metaText, noFileSystemAccess, unzip, writeAnimal } from './cala-helpers.ts';
 
 /**
  * Every folder opens as a project (`apps/cala/docs/projects.md`). A single recording is a project
@@ -31,69 +31,7 @@ const FRAMES = 590;
 const DAYS = ['2026_11_10', '2026_11_11', '2026_11_12'];
 const STREAMS = DAYS.map((d) => `${d}/09_00_00/My_V4_Miniscope`);
 
-function writeAnimal(root: string): void {
-  const movie = cellMovie(96, 96, FRAMES);
-  const avi = buildAvi({ width: 96, height: 96, frames: FRAMES, payload: (f) => movie.payload(f) });
-  DAYS.forEach((d, i) => {
-    const time = join(root, d, '09_00_00');
-    const scope = join(time, 'My_V4_Miniscope');
-    mkdirSync(scope, { recursive: true });
-    writeFileSync(join(scope, '0.avi'), avi);
-    writeFileSync(join(scope, 'metaData.json'), `{"frameRate":"20FPS","framesPerFile":${FRAMES}}`);
-    // Each frame's time as the DAQ writes it (50 ms apart, 3 ms late from frame 100 on).
-    const rows = Array.from({ length: FRAMES }, (_, f) => `${f},${f * 50 + (f >= 100 ? 3 : 0)},0`);
-    writeFileSync(
-      join(scope, 'timeStamps.csv'),
-      `Frame Number,Time Stamp (ms),Buffer Index\n${rows.join('\n')}\n`,
-    );
-    writeFileSync(
-      join(time, 'metaData.json'),
-      JSON.stringify({ recordingStartTime: { msecSinceEpoch: Date.UTC(2026, 10, 10 + i, 9) } }),
-    );
-  });
-}
-
-/** The entries of a zip whose entries are stored (`ZipStreamWriter`, method 0). */
-function unzip(buf: Buffer): Map<string, Buffer> {
-  let eocd = buf.length - 22;
-  while (buf.readUInt32LE(eocd) !== 0x06054b50) eocd--;
-  const count = buf.readUInt16LE(eocd + 10);
-  let p = buf.readUInt32LE(eocd + 16);
-  const out = new Map<string, Buffer>();
-  for (let i = 0; i < count; i++) {
-    expect(buf.readUInt32LE(p)).toBe(0x02014b50);
-    expect(buf.readUInt16LE(p + 10)).toBe(0);
-    const size = buf.readUInt32LE(p + 24);
-    const nameLen = buf.readUInt16LE(p + 28);
-    const extraLen = buf.readUInt16LE(p + 30);
-    const commentLen = buf.readUInt16LE(p + 32);
-    const local = buf.readUInt32LE(p + 42);
-    const name = buf.toString('utf8', p + 46, p + 46 + nameLen);
-    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
-    out.set(name, buf.subarray(start, start + size));
-    p += 46 + nameLen + extraLen + commentLen;
-  }
-  return out;
-}
-
-function extract(entries: Map<string, Buffer>, into: string): void {
-  for (const [name, bytes] of entries) {
-    const path = join(into, name);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, bytes);
-  }
-}
-
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
-
-/** Without the File System Access API: each run is a zip download. */
-async function noFileSystemAccess(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const w = window as { showDirectoryPicker?: unknown; showSaveFilePicker?: unknown };
-    delete w.showDirectoryPicker;
-    delete w.showSaveFilePicker;
-  });
-}
 
 /**
  * Screenshots of the setup page (one session, three sessions), light and dark, loaded at 1440
@@ -108,7 +46,7 @@ test('Cala: the setup page, as screenshots', async ({ page }) => {
   writeFileSync(join(single, '0.avi'), buildAvi({ width: 96, height: 96, frames: 3 }));
   writeFileSync(join(single, 'metaData.json'), '{"frameRate":"20FPS"}');
   const animal = join(base, 'mouse1');
-  writeAnimal(animal);
+  writeAnimal(animal, DAYS, FRAMES);
   await noFileSystemAccess(page);
   const dir = join(homedir(), 'Projects/cala-data/runs/cleanup-2026-11-27/prerun-move');
   mkdirSync(dir, { recursive: true });
@@ -301,7 +239,7 @@ test('Cala: a 3-session project runs a Joint step and a Separate step into calab
   test.setTimeout(900_000);
   const base = mkdtempSync(join(tmpdir(), 'cala-project-e2e-'));
   const animal = join(base, 'mouse1');
-  writeAnimal(animal);
+  writeAnimal(animal, DAYS, FRAMES);
   // Without the File System Access API each run is a zip download.
   await noFileSystemAccess(page);
   const downloads: Download[] = [];
@@ -568,7 +506,7 @@ test('Cala: without the File System Access API a reload keeps the plan, and a ru
   test.setTimeout(300_000);
   const base = mkdtempSync(join(tmpdir(), 'cala-reload-e2e-'));
   const animal = join(base, 'mouse1');
-  writeAnimal(animal);
+  writeAnimal(animal, DAYS, FRAMES);
   await noFileSystemAccess(page);
   await page.goto('Cala/');
   await page.getByTestId('folder-input').setInputFiles(animal);

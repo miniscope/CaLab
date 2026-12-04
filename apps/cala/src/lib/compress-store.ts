@@ -184,6 +184,8 @@ export function createCompressStore(
   const [status, setStatus] = createSignal<CompressStatus | null>(null);
   const [backfill, setBackfill] = createSignal<BackfillInfo | null>(null);
   const [error, setError] = createSignal<string | null>(null);
+  // Why the current run compresses nothing and reads the file (`skip`; null: it may compress).
+  const [skipped, setSkipped] = createSignal<string | null>(null);
   let session = -1;
   let requested = -1;
   let onExtract: ((msg: ExtractMessage) => void) | undefined;
@@ -192,6 +194,9 @@ export function createCompressStore(
   const wake = (): void => {
     for (const w of waiters.splice(0)) w();
   };
+  /** The state of a recording's factors (every frame covered; `frames`: what Discover read). */
+  const fileFactors = (ended: boolean, frames: number): FactorState =>
+    factorState(status(), skipped() ?? error(), ended, frames, false, sessionStarts());
   return {
     status,
     backfill,
@@ -203,8 +208,17 @@ export function createCompressStore(
       setStatus(null);
       setBackfill(null);
       setError(null);
+      setSkipped(null);
       wake();
       onExtract?.({ type: 'reset' });
+    },
+    /**
+     * The current run is a factor run refused at its start (`FactorRunPlan.fileReason`): its
+     * factors are `unusable` and `fileBlocked` says `reason` as it is, until the next reset.
+     */
+    skip(reason: string): void {
+      setSkipped(reason);
+      wake();
     },
     /** Resolves at the next status, error or reset. */
     changed: (): Promise<void> => new Promise<void>((r) => waiters.push(r)),
@@ -217,9 +231,10 @@ export function createCompressStore(
     factors(ended: boolean, frames: number): FactorState {
       return factorState(status(), error(), ended, frames, true, sessionStarts());
     },
-    /** The state of a recording's factors (every frame covered; `frames`: what Discover read). */
-    fileFactors(ended: boolean, frames: number): FactorState {
-      return factorState(status(), error(), ended, frames, false, sessionStarts());
+    fileFactors,
+    /** Why a recording's settle or Extract reads the file (null: the factors can be read). */
+    fileBlocked(ended: boolean, frames: number): string | null {
+      return skipped() ?? fileFactorsBlocked(fileFactors(ended, frames), status(), error(), frames);
     },
     /** Frames Discover read that are not compressed yet. */
     behind(frames: number): number {

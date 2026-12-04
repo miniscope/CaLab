@@ -26,13 +26,9 @@ import { effectiveFps, type RunParams } from './lib/run-params.ts';
 import type { QcSnapshot } from './lib/qc.ts';
 import { createCompressClient } from './lib/compress-client.ts';
 import { helpersFor } from './lib/compress-pool.ts';
-import {
-  createCompressStore,
-  fileFactorsBlocked,
-  FactorWatchdog,
-  factorsBlocked,
-} from './lib/compress-store.ts';
+import { createCompressStore, FactorWatchdog, factorsBlocked } from './lib/compress-store.ts';
 import { createFactorExtract } from './lib/factor-extract.ts';
+import { fileFactorNotes } from './lib/factor-run.ts';
 import { FACTOR_STALL_TEXT, FactorSettle, FileSettleChoice } from './lib/factor-settle.ts';
 import { factorName, STOPPED_TEXT } from './lib/compress-runner.ts';
 import { parsePageFlags } from './lib/page-flags.ts';
@@ -352,6 +348,7 @@ const App: Component = () => {
     runHistory,
     compress && review
       ? {
+          skip: (reason: string) => compress.skip(reason),
           reset(session) {
             compress.reset(session);
             review.reset(session);
@@ -413,7 +410,10 @@ const App: Component = () => {
   if (pageFactors.factorsFile)
     pipeline.setFactorsFile(true, () => {
       const s = store.source();
-      return s !== null && 'sessions' in s;
+      const i = store.info();
+      return s !== null && 'sessions' in s && i
+        ? { sessionStarts: sessionBoundaries(i), frameCount: i.frameCount }
+        : null;
     });
   pipeline.setFactorsGpu(pageFactors.factorsGpu);
   // `?debug&gpucheck=N`: the GPU's factors of the first N windows against the CPU's (measurement).
@@ -804,7 +804,7 @@ const App: Component = () => {
         factorFile: pipeline.factorFileRun(),
         waiting: settleWaiting,
         state: fileState,
-        reason: fileFactorsBlocked(fileState, compress.status(), compress.error(), frames),
+        reason: compress.fileBlocked(ended, frames),
         info: compress.factorInfo(),
         behind: compress.behind(frames),
         window: pipeline.runParams()?.engine.factors.window_frames ?? 0,
@@ -1204,7 +1204,12 @@ const App: Component = () => {
           eventsJson: runHistory.events().toJSON(),
         },
         version,
-        ...(only ? { notes: [DISCOVER_ONLY_EXPORT_NOTE] } : {}),
+        // A recording's factor run: what its settle and Extract read (as the Export menu's).
+        ...(only
+          ? { notes: [DISCOVER_ONLY_EXPORT_NOTE] }
+          : !i.live && fileFactorNotes(stageLog.runs()).length
+            ? { notes: fileFactorNotes(stageLog.runs()) }
+            : {}),
       };
     },
     info: () => store.info(),

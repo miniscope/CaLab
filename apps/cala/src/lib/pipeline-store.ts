@@ -23,7 +23,7 @@ import {
 import { createMemo, createSignal, untrack } from 'solid-js';
 import type { CellStore } from './cell-store.ts';
 import type { CompressStore } from './compress-store.ts';
-import { FACTORS_FILE_JOINT, factorRunPlan } from './factor-run.ts';
+import { factorRunPlan, factorStorageReason, fileFromStart } from './factor-run.ts';
 import { poolForRun, type PoolWidth } from './compress-pool.ts';
 import type { FlatFieldMap } from './flat-field.ts';
 import { createFlatFieldStore, type FlatFieldStoreOptions } from './flat-field-store.ts';
@@ -144,7 +144,7 @@ export function createPipelineStore(
   /** The run's history over stream time (the History view, the export). */
   runHistory?: RunHistory,
   /** Feed the compress worker; its store is reset with each run. */
-  compress?: Pick<CompressStore, 'reset'>,
+  compress?: Pick<CompressStore, 'reset' | 'skip'>,
   /** Look-back: the look-back worker's feed (absent: look-back is not offered). */
   lookbackFeed?: LookbackFeed,
   /**
@@ -242,7 +242,8 @@ export function createPipelineStore(
   let frameExtract = false;
   // `?debug&gpucheck=N`: a GPU run's first N windows are compressed on the CPU too (measurement).
   let gpuCheck = 0;
-  let jointOf: () => boolean = () => false;
+  /** The open source's sessions when it is a Joint run of several (null: one recording or a stream). */
+  let jointOf: () => { sessionStarts: readonly number[]; frameCount: number } | null = () => null;
   /** Final settle level (under look-back; the setting for the next Discover start). */
   const [finalSettleLevelSig, setFinalSettleLevelSig] = createSignal(FINAL_SETTLE_LEVEL_DEFAULT);
   /**
@@ -709,7 +710,8 @@ export function createPipelineStore(
       const lb = lookback() && discover() && !applyRun && lookbackFeed?.begin(session) === true;
       const rep = repeatableAsked(baseLayer, repeatableDebug) && !live;
       setRepeatableRun(rep);
-      const runPlan = factorRunPlan({
+      const joint = jointOf();
+      let runPlan = factorRunPlan({
         live,
         factors: factors(),
         factorsFile: factorsFile(),
@@ -717,9 +719,24 @@ export function createPipelineStore(
         factorsDefault: factorsDefault() && compress !== undefined,
         compress: compressAsked() && compress !== undefined,
         discover: discover(),
-        joint: jointOf(),
+        ...(joint ? { joint } : {}),
         streamed: streamed(),
       });
+      // The storage check: a factor file run whose factors would not fit reads the file from
+      // its start, every session of it.
+      const shape = flat.identity?.();
+      if (runPlan.compress !== null && runPlan.factorFile && shape) {
+        const frames = joint?.frameCount ?? shape.frames;
+        const reason =
+          frames !== undefined && typeof navigator !== 'undefined' && navigator.storage?.estimate
+            ? await factorStorageReason({ frames, width: shape.width, height: shape.height }, () =>
+                navigator.storage.estimate(),
+              )
+            : null;
+        if (gen !== generation) return;
+        if (reason) runPlan = fileFromStart(reason);
+      }
+      if (runPlan.fileReason) compress?.skip(runPlan.fileReason);
       setFactorRun(runPlan.factorSettle);
       setFactorFileRun(runPlan.factorFile);
       setGpuFactorRun(runPlan.gpu === true);
@@ -728,8 +745,6 @@ export function createPipelineStore(
         ? poolForRun(flat.identity?.()?.live === true, compressPool())
         : null;
       setRunPool(pool);
-      // Only an explicit `?factors=file`/`gpu`: the default has no factor route on a Joint run.
-      if (factors() && factorsFile() && jointOf()) console.warn(FACTORS_FILE_JOINT);
       runLevel = lb || runPlan.factorSettle ? finalSettleLevelSig() : FINAL_SETTLE_LEVEL_DEFAULT;
       // The run's params: the settings of this start over the caller's layer. The frame worker
       // resolves them against the recording; every worker is built from the result.
@@ -977,7 +992,14 @@ export function createPipelineStore(
     lookback,
     setLookback,
     setFactors,
-    setFactorsFile(on: boolean, joint: () => boolean): void {
+    /**
+     * A recording may be a factor file run (`factorsFromPage`); `joint`: the open source's
+     * sessions when it is a Joint run of several (null otherwise).
+     */
+    setFactorsFile(
+      on: boolean,
+      joint: () => { sessionStarts: readonly number[]; frameCount: number } | null,
+    ): void {
       setFactorsFile(on);
       jointOf = joint;
     },

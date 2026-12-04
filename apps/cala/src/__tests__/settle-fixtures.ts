@@ -220,6 +220,8 @@ export interface Schedule {
   repeatable?: boolean;
   /** The window engine on factor windows of this many frames (needs `pool`, the factors). */
   window?: number;
+  /** With `window`: these windows instead of `factorWindows(FRAMES, window)` (e.g. cut at session starts). */
+  windows?: { index: number; start: number; frames: number }[];
   /**
    * The window engine's budget: `settle.on_factors.window_refines` and the sweeps per window the
    * engine resolves it to (absent: the defaults).
@@ -364,7 +366,7 @@ export async function settleRun(sch: Schedule) {
       frames: FRAMES,
       source: {
         folder: 'f',
-        windows: sch.window ? factorWindows(FRAMES, sch.window) : [],
+        windows: sch.window ? (sch.windows ?? factorWindows(FRAMES, sch.window)) : [],
         width: 2,
         height: 1,
       },
