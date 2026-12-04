@@ -21,14 +21,13 @@ frame-to-frame noise is mostly gone and today's σ (MAD of the trace's differenc
 ## 1. What ran
 
 - **Code.** `qc_eval` from main `ecfc1166` (no change under `crates/cala` or `crates/numerics` between it and
-  the branch base `fe282235`). It ran the shipped app arm of `factors_default.sh` with the Final settle on the
+  main `ad4b8a7a`). It ran the shipped app arm of `factors_default.sh` with the Final settle on the
   file, `--dump` (Extract on the file, "replay") and `--factors-out` + `--extract-factors` (Extract on factors
   of the _same_ final library). Slow seed 1. Runner: `qc_noise_map.sh` (new).
 - **Arms.**
   - gt110 `motion_s5`–`s9` (`--motion`) and `static_s5`–`s9`: the 13 Nov calibration sims, 9,600 frames.
   - The workshop CA1 recording: first 18,000 frames, 20 fps, `--motion`, Minian reference.
-  - Reused, not rerun: the `R-s1` runs of `2026-12-04-joint-factors-verdict.md` (branch
-    `results/cala-joint-factors-verdict`). These are `ctl` stitched sims, seeds 5–9 (one library, both
+  - Reused, not rerun: the `R-s1` runs of `2026-12-04-joint-factors-verdict.md`. These are `ctl` stitched sims, seeds 5–9 (one library, both
     Extract routes), and Samara's Joint of 4 (65,632 frames, 4 sessions, slow seeds 1 and 2).
   - Only `ctl` is used of the stitched sims: `qc_eval`'s Extract on the file skips the session fixes, so the
     replay traces of `rot1` and `shift15gain1.25` are not valid (that note, section 3.4).
