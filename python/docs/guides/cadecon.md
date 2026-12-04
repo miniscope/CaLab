@@ -77,7 +77,7 @@ CaDecon expects raw or signed traces. Traces that are non-negative with many exa
 | `lp_filter_enabled` | Enable low-pass filter before deconvolution.                                                                                                       |
 | `max_iterations`    | Maximum solver iterations (1--200).                                                                                                                |
 | `convergence_tol`   | Convergence tolerance (0--1, exclusive).                                                                                                           |
-| `num_subsets`       | Number of random subsets for optimization. Must be > 0.                                                                                            |
+| `num_subsets`       | Number of random subsets for optimization. Must be > 0. Default 8.                                                                                 |
 | `target_coverage`   | Fraction of data covered by subsets (0--1].                                                                                                        |
 | `aspect_ratio`      | Subset aspect ratio (> 0). Greater than 1 = wider, less than 1 = taller.                                                                           |
 | `seed`              | Random seed for reproducible subset placement.                                                                                                     |

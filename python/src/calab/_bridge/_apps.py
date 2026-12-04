@@ -342,7 +342,7 @@ def decon(
     convergence_tol : float, optional
         Convergence tolerance (0–1 exclusive).
     num_subsets : int, optional
-        Number of random subsets. Must be > 0.
+        Number of random subsets. Must be > 0. Default 8 (the app's default).
     target_coverage : float, optional
         Target coverage fraction (0–1].
     aspect_ratio : float, optional

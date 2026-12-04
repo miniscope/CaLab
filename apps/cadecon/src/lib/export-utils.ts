@@ -9,6 +9,8 @@ import {
   runKernel,
 } from './iteration-store.ts';
 import { samplingRate, numTimepoints, nonFiniteCounts } from './data-store.ts';
+import { numSubsets } from './subset-store.ts';
+import { runSnapshot, type RunSnapshot } from './cadecon-app.ts';
 import { cellsWithNonFinite, NON_FINITE_SKIP_REASON } from '@calab/io';
 
 /**
@@ -51,6 +53,13 @@ export function buildCaDeconActivityMatrix(): {
   }
 
   return { data, shape: [sortedCells.length, nTime] };
+}
+
+/** Subsets a run used: its setting, or over several sessions the total it placed. */
+export function subsetsUsed(run: RunSnapshot | null, fallback: number): number {
+  if (!run) return fallback;
+  const per = run.subsets.perSession;
+  return per.length > 1 ? per.reduce((a, b) => a + b, 0) : run.params.subsets.num_subsets;
 }
 
 /**
@@ -110,6 +119,9 @@ export function buildCaDeconResultsPayload(solverVersion?: string): Record<strin
     residual,
     h_free: hFree,
     num_iterations: history.length,
+    // The run's own setting (the slider may have moved since); over several sessions, the
+    // total placed, as the project run file records it.
+    num_subsets: subsetsUsed(runSnapshot(), numSubsets()),
     converged: convergedAt !== null,
     converged_at_iteration: convergedAt,
     schema_version: 2,

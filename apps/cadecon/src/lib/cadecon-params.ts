@@ -36,10 +36,12 @@ export const CADECON_PARAMS_SCHEMA_DOC: ParamSchema = {
         num_subsets: {
           title: 'Subsets',
           description:
-            'Subset rectangles per iteration of a one-session run; null: one per solver worker. A run over several sessions records the total it placed.',
-          type: ['integer', 'null'],
+            'Subset rectangles per iteration of a one-session run. Fixed, not tied to the number of ' +
+            'solver workers, so the same data and settings give the same kernel on any machine. ' +
+            'A run over several sessions records the total it placed.',
+          type: 'integer',
           minimum: 1,
-          default: null,
+          default: 8,
         },
         subsets_per_session: {
           title: 'Subsets per session',
@@ -172,7 +174,7 @@ export const CADECON_PARAMS_SCHEMA_DOC: ParamSchema = {
 /** The settings of one run, in the schema's layout. */
 export interface CadeconParams {
   subsets: {
-    num_subsets: number | null;
+    num_subsets: number;
     subsets_per_session: number;
     target_coverage: number;
     aspect_ratio: number;
