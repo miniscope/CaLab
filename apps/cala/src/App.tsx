@@ -1,7 +1,15 @@
 import type { Component } from 'solid-js';
 import { clearResultExported, leaveWarning, resultExported } from './lib/export-state.ts';
 import { createEffect, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js';
-import { Badge, CompactHeader, DashboardShell, HelpTip, MeterRow } from '@calab/ui';
+import {
+  Badge,
+  CompactHeader,
+  DashboardShell,
+  HelpTip,
+  MeterRow,
+  confirmLeave,
+  useLeaveGuard,
+} from '@calab/ui';
 import { ThemeMenu } from './components/ThemeMenu.tsx';
 import { soul } from './lib/soul.ts';
 import { focusPageTitle } from './lib/focus.ts';
@@ -1287,10 +1295,31 @@ const App: Component = () => {
   }
 
   /**
-   * From the run page back to the setup page (a running plan stops). The settings stay as they
-   * were, so a changed run starts from them.
+   * Work that leaving the run page stops: Discover (incl. a paused one and its Final settle),
+   * Extract, or a plan step between sessions.
+   */
+  const runBusy = (): boolean => {
+    const st = pipeline.status();
+    if (st === 'starting' || st === 'running' || st === 'paused') return true;
+    if (st === 'done' && store.info() && cells.status()?.final === false) return true;
+    return pass2.status() === 'running' || project.planState().kind === 'running';
+  };
+  /** The run's result exists but was neither exported nor written into the project. */
+  const resultUnsaved = (): boolean =>
+    leaveWarning({
+      extractDone: pass2.status() === 'done',
+      exported: resultExported(),
+      written: multiRun.records().some((r) => r.status === 'written'),
+    }) !== null;
+  useLeaveGuard({ busy: runBusy, unsaved: resultUnsaved });
+
+  /**
+   * From the run page back to the setup page (a running plan stops), after asking while the run
+   * is going or its result is unsaved. The settings stay as they were, so a changed run starts
+   * from them.
    */
   function backToProject(): void {
+    if (!confirmLeave()) return;
     pipeline.stop();
     multiRun.stop();
     store.close();
@@ -1903,6 +1932,8 @@ const App: Component = () => {
         <CompactHeader
           title="Cala"
           version={`CaLab ${import.meta.env.VITE_APP_VERSION || 'dev'}`}
+          onBrandClick={() => setViewing(null)}
+          brandTitle="Back to the project's setup page (the project stays open)"
           info={
             <>
               <span class="compact-header__file">{v.result.label}</span>
@@ -2038,6 +2069,8 @@ const App: Component = () => {
               <CompactHeader
                 title="Cala"
                 version={`CaLab ${import.meta.env.VITE_APP_VERSION || 'dev'}`}
+                onBrandClick={backToProject}
+                brandTitle="Back to the project's setup page (the project and its settings stay; a running run stops)"
                 info={
                   <>
                     <span class="compact-header__file">{store.label()}</span>
@@ -2094,12 +2127,7 @@ const App: Component = () => {
                     <button
                       class="btn-secondary btn-small"
                       onClick={() => {
-                        const warn = leaveWarning({
-                          extractDone: pass2.status() === 'done',
-                          exported: resultExported(),
-                          written: multiRun.records().some((r) => r.status === 'written'),
-                        });
-                        if (warn && !window.confirm(warn)) return;
+                        if (!confirmLeave()) return;
                         pipeline.stop();
                         multiRun.stop();
                         project.close();

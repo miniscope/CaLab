@@ -43,6 +43,7 @@ const App: Component = () => {
             numTimepoints={store.numTimepoints()}
             samplingRate={store.samplingRate() ?? 0}
             onChangeData={store.resetImport}
+            onBackToStart={store.backToStart}
           />
         }
       >

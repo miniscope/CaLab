@@ -1,5 +1,5 @@
 import { createSignal, For, Show, type JSX } from 'solid-js';
-import { AppHeaderBrand } from '@calab/ui';
+import { BackToCalab } from '@calab/ui';
 import { ThemeMenu } from './ThemeMenu.tsx';
 import { NeuronSketch } from './NeuronSketch.tsx';
 import { ImportFeedbackLinks } from '@calab/community-ui';
@@ -273,11 +273,10 @@ export function OpenFolder(props: OpenFolderProps): JSX.Element {
   return (
     <div class="import-container cala-open">
       <div class="app-header cala-app-header">
-        <AppHeaderBrand
-          title="Cala"
-          version={`CaLab ${import.meta.env.VITE_APP_VERSION || 'dev'}`}
-        />
+        <h1 class="app-header__title">Cala</h1>
+        <span class="app-header__version">CaLab {import.meta.env.VITE_APP_VERSION || 'dev'}</span>
         <ThemeMenu />
+        <BackToCalab />
         <p class="app-header__subtitle">
           Streaming calcium imaging from raw 1-photon Miniscope video
         </p>

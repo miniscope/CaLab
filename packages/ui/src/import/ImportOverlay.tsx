@@ -19,7 +19,7 @@ import type { QualitativeSimConfig } from '@calab/compute';
 import type { ImportStore } from '@calab/io';
 import { isTutorialActive } from '@calab/tutorials';
 import { SimulationConfigurator } from '../SimulationConfigurator.tsx';
-import { AppHeaderBrand } from '../AppHeaderBrand.tsx';
+import { BackToCalab } from '../BackToCalab.tsx';
 import { FileDropZone } from './FileDropZone.tsx';
 import { NpzArraySelector } from './NpzArraySelector.tsx';
 import { DimensionConfirmation } from './DimensionConfirmation.tsx';
@@ -191,8 +191,10 @@ export function ImportOverlay(props: ImportOverlayProps): JSX.Element {
   return (
     <main class="import-container">
       <header class="app-header" data-tutorial={props.headerTutorialAnchor}>
-        <AppHeaderBrand title={props.title} version={props.version} />
+        <h1 class="app-header__title">{props.title}</h1>
+        <span class="app-header__version">{props.version}</span>
         <p class="app-header__subtitle">{props.subtitle}</p>
+        <BackToCalab />
       </header>
 
       <div class="step-indicator">

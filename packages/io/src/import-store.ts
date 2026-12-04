@@ -75,6 +75,8 @@ export function createImportStore(options: ImportStoreOptions) {
   const [dimensionsConfirmed, setDimensionsConfirmed] = createSignal<boolean>(false);
   const [swapped, setSwapped] = createSignal<boolean>(false);
   const [samplingRate, setSamplingRate] = createSignal<number | null>(null);
+  /** The rate in force before `backToStart`, offered again by the sampling-rate step (Hz). */
+  const [lastSamplingRate, setLastSamplingRate] = createSignal<number | null>(null);
   const [validationResult, setValidationResult] = createSignal<ValidationResult | null>(null);
   const [npzArrays, setNpzArrays] = createSignal<NpzResult | null>(null);
   const [selectedNpzArray, setSelectedNpzArray] = createSignal<string | null>(null);
@@ -316,6 +318,20 @@ export function createImportStore(options: ImportStoreOptions) {
     }
   }
 
+  /**
+   * Back to the start of the import flow with the loaded data kept: the file (or demo or bridge
+   * data), its array and its orientation stay, so the flow opens at the dimension step; the
+   * sampling rate is asked again with the previous rate filled in, and validation runs again.
+   * Does nothing while no data is loaded.
+   */
+  function backToStart(): void {
+    if (!parsedData()) return;
+    setLastSamplingRate(samplingRate());
+    setSamplingRate(null);
+    setDimensionsConfirmed(false);
+    setValidationResult(null);
+  }
+
   // --- Reset ---
   function resetImport(): void {
     setRawFile(null);
@@ -324,6 +340,7 @@ export function createImportStore(options: ImportStoreOptions) {
     setDimensionsConfirmed(false);
     setSwapped(false);
     setSamplingRate(null);
+    setLastSamplingRate(null);
     setValidationResult(null);
     setNpzArrays(null);
     setSelectedNpzArray(null);
@@ -345,6 +362,7 @@ export function createImportStore(options: ImportStoreOptions) {
     dimensionsConfirmed,
     swapped,
     samplingRate,
+    lastSamplingRate,
     validationResult,
     npzArrays,
     selectedNpzArray,
@@ -374,6 +392,7 @@ export function createImportStore(options: ImportStoreOptions) {
     importFile,
     selectNpzArray,
     resetImport,
+    backToStart,
     loadDemoData,
     loadFromBridge,
     // Bridge

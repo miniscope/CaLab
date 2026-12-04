@@ -96,8 +96,8 @@ for (const app of released) {
     // The app's bundle loaded and mounted something into #root.
     await expect(page.locator('#root > *').first()).toBeVisible();
 
-    // The header's CaLab home link leads back to the landing page.
-    await page.getByRole('link', { name: 'CaLab home' }).click();
+    // The header's Back to CaLab link leads back to the landing page.
+    await page.getByRole('link', { name: 'Back to CaLab' }).click();
     await expect(page).toHaveURL(/\/CaLab\/$/);
     await expect(page.getByRole('heading', { level: 1, name: /^CaLab/ })).toBeVisible();
   });

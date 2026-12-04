@@ -8,6 +8,8 @@ interface HeaderProps {
   numTimepoints: number;
   samplingRate: number;
   onChangeData: () => void;
+  /** The app name's action: back to the import start with the loaded data kept. */
+  onBackToStart: () => void;
 }
 
 export function Header(props: HeaderProps): JSX.Element {
@@ -15,6 +17,7 @@ export function Header(props: HeaderProps): JSX.Element {
     <CompactHeader
       title="__APP_DISPLAY_NAME__"
       version={`CaLab ${import.meta.env.VITE_APP_VERSION || 'dev'}`}
+      onBrandClick={() => props.onBackToStart()}
       info={
         <>
           <span class="compact-header__file">{props.dataLabel}</span>

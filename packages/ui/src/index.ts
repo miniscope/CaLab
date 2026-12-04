@@ -6,10 +6,17 @@ export { DashboardPanel } from './DashboardPanel.tsx';
 export { VizLayout } from './VizLayout.tsx';
 export { CompactHeader } from './CompactHeader.tsx';
 export type { CompactHeaderProps } from './CompactHeader.tsx';
-export { AppHeaderBrand } from './AppHeaderBrand.tsx';
-export type { AppHeaderBrandProps } from './AppHeaderBrand.tsx';
-export { CalabHomeLink, calabHomeUrl, CALAB_PUBLIC_URL } from './CalabHomeLink.tsx';
-export type { CalabHomeLinkProps } from './CalabHomeLink.tsx';
+export { BackToCalab, calabHomeUrl, CALAB_PUBLIC_URL } from './BackToCalab.tsx';
+export type { BackToCalabProps } from './BackToCalab.tsx';
+export {
+  BUSY_MESSAGE,
+  UNSAVED_MESSAGE,
+  confirmLeave,
+  leaveMessage,
+  leaveTo,
+  useLeaveGuard,
+} from './leave-guard.ts';
+export type { LeaveGuard } from './leave-guard.ts';
 export { CardGrid } from './CardGrid.tsx';
 export type { CardGridProps } from './CardGrid.tsx';
 export { TutorialPanel } from './TutorialPanel.tsx';

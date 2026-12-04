@@ -1,6 +1,16 @@
 import type { Component } from 'solid-js';
 import { Match, Show, Switch, createEffect, createMemo, createSignal, on } from 'solid-js';
-import { ActionBar, CompactHeader, Dialog, Menu, StepNav, type StepNavItem } from '@calab/ui';
+import {
+  ActionBar,
+  CompactHeader,
+  Dialog,
+  Menu,
+  StepNav,
+  confirmLeave,
+  useLeaveGuard,
+  type StepNavItem,
+} from '@calab/ui';
+import { analysisRunning, resultsUnsaved } from '../lib/leave.ts';
 import { isTutorialActive, startTutorial } from '@calab/tutorials';
 import { trackEvent } from '@calab/community';
 import { placeCellsTutorial } from '../tutorials/place-cells.ts';
@@ -169,7 +179,14 @@ export const Shell: Component = () => {
     const n = nextStep(step());
     return n && (n === 'project' || selected() !== null) ? n : null;
   };
+  // Leaving the session (back to the project page, Close project) or the app drops its shown runs.
+  useLeaveGuard({
+    busy: analysisRunning,
+    unsaved: resultsUnsaved,
+    busyMessage: 'An analysis is running. Leave and lose it?',
+  });
   const home = () => {
+    if (selected() !== null && !confirmLeave()) return;
     selectSession(null);
     goTo('project');
   };
@@ -185,6 +202,7 @@ export const Shell: Component = () => {
         title="CaBaNA"
         version={`CaLab ${import.meta.env.VITE_APP_VERSION || 'dev'}`}
         onBrandClick={opened() ? home : undefined}
+        brandTitle="Back to the project page (the project stays open)"
         info={
           <Show when={opened()}>
             <Facts />
@@ -206,7 +224,11 @@ export const Shell: Component = () => {
                     onSelect: () => setSettingsOpen(true),
                     testid: 'manage-settings',
                   },
-                  { label: 'Close project', onSelect: closeProject, testid: 'manage-close' },
+                  {
+                    label: 'Close project',
+                    onSelect: () => confirmLeave() && closeProject(),
+                    testid: 'manage-close',
+                  },
                 ]}
               />
             </Show>

@@ -1,5 +1,5 @@
 import type { JSX } from 'solid-js';
-import { Icon } from './Icon.tsx';
+import { leaveMessage, leaveTo } from './leave-guard.ts';
 
 /** The public CaLab site: the landing page when an app is not served from a CaLab site tree. */
 export const CALAB_PUBLIC_URL = 'https://calab.miniscope.org/';
@@ -25,21 +25,33 @@ export function calabHomeUrl(href: string, baseUrl: string | undefined): string 
   return segments.length === 0 ? '/' : `/${segments.join('/')}/`;
 }
 
-/** Props of {@link CalabHomeLink}. */
-export interface CalabHomeLinkProps {
+/** Props of {@link BackToCalab}. */
+export interface BackToCalabProps {
   /** Landing page URL; defaults to {@link calabHomeUrl} of the current page and Vite base. */
   href?: string;
 }
 
 /**
- * A small icon link to the CaLab landing page, for an app's header. A plain same-tab link, so an
- * app's `beforeunload` warning still guards unsaved work.
+ * The "Back to CaLab" link of every app header, to the CaLab landing page. While a leave guard
+ * reports running work or unsaved results (`leave-guard.ts`) it asks first; a click that opens a
+ * new tab or window leaves nothing, so it never asks.
  */
-export function CalabHomeLink(props: CalabHomeLinkProps): JSX.Element {
+export function BackToCalab(props: BackToCalabProps): JSX.Element {
   const href = () => props.href ?? calabHomeUrl(window.location.href, import.meta.env.BASE_URL);
+  const onClick = (e: MouseEvent) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (leaveMessage() === null) return;
+    e.preventDefault();
+    leaveTo(href());
+  };
   return (
-    <a class="calab-home-link" href={href()} aria-label="CaLab home" title="CaLab home">
-      <Icon name="home" size={16} />
+    <a
+      class="btn-secondary btn-small back-to-calab"
+      href={href()}
+      title="The CaLab landing page, with all the apps"
+      onClick={onClick}
+    >
+      Back to CaLab
     </a>
   );
 }

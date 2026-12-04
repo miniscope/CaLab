@@ -41,8 +41,6 @@ const PATHS = {
     'M6 12.5V3l7-1.5v9',
     'M13 10.5a1.75 1.75 0 1 1-3.5 0a1.75 1.75 0 1 1 3.5 0z',
   ],
-  /** A house: the CaLab landing page. */
-  home: ['M2 7.5L8 2.5l6 5', 'M3.75 6.25v7.25h8.5V6.25', 'M6.75 13.5V10h2.5v3.5'],
   gpu: [
     'M3.5 3.5h9v9h-9z',
     'M6 6h4v4H6z',

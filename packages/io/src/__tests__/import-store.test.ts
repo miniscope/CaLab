@@ -76,6 +76,31 @@ describe('createImportStore', () => {
       expect(s.importStep()).toBe('validation');
     });
 
+    it('goes back to the start with the data kept and the rate offered again', async () => {
+      const s = makeStore();
+      s.backToStart();
+      expect(s.importStep()).toBe('drop');
+
+      const file = npyFile('traces.npy', 3, 50);
+      await s.importFile(file);
+      s.setSwapped(true);
+      s.setDimensionsConfirmed(true);
+      s.setSamplingRate(25);
+      s.setValidationResult({ isValid: true, errors: [], warnings: [], stats: null } as never);
+      expect(s.importStep()).toBe('ready');
+
+      s.backToStart();
+      expect(s.importStep()).toBe('confirm-dims');
+      expect(s.rawFile()).toBe(file);
+      expect(s.swapped()).toBe(true);
+      expect(s.samplingRate()).toBeNull();
+      expect(s.lastSamplingRate()).toBe(25);
+      expect(s.validationResult()).toBeNull();
+
+      s.resetImport();
+      expect(s.lastSamplingRate()).toBeNull();
+    });
+
     it('rejects an unsupported extension without touching the source', async () => {
       const s = makeStore();
       await s.importFile(new File(['x'], 'traces.csv'));

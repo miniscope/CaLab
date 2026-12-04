@@ -11,35 +11,16 @@
   min-height: 48px;
 }
 
-/* Link to the CaLab landing page (CalabHomeLink), before the title in every app header. */
-.calab-home-link {
+/* Back to CaLab (BackToCalab): a link drawn as a small secondary button, last in every header. */
+.back-to-calab {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
-  color: var(--text-tertiary);
-  transition:
-    color var(--transition-fast),
-    background-color var(--transition-fast);
+  white-space: nowrap;
 }
 
-/* The glyph, not its hover box, lines up with the bar's padding and sits close to the title. */
-.compact-header > .calab-home-link {
-  margin-left: calc(-1 * var(--space-sm));
-  margin-right: calc(-1 * var(--space-xs));
-}
-
-.calab-home-link:hover {
-  color: var(--text-primary);
-  background: var(--bg-inset);
-}
-
-.calab-home-link:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+.back-to-calab:hover {
+  text-decoration: none;
 }
 
 .compact-header__brand-button {
