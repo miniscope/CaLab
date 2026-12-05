@@ -8,9 +8,12 @@ the frame engine over the file).
 ## Answer
 
 Yes. On both datasets the planned route (Discover and the Final settle on factors, Extract on the file; PR #746)
-is clearly shorter than the all-file route: measured on #746 itself, **18 % shorter on Samara's Joint of 4** and
-**24 % shorter on the workshop recording**. Of what factors save today, the Final settle's part is 97 s (Samara)
-and 91 s (workshop); Extract's part, which the planned route gives up, is 208 s and 101 s.
+is clearly shorter than the all-file route: **12–18 % shorter on Samara's Joint of 4** and **21–24.5 % shorter on
+the workshop recording**. The lower end is what factors themselves buy: the Final settle's saving minus Discover's
+cost. The upper end is measured on #746 itself and also includes an Extract on the file that ran faster there than
+under `?factors=0` (section 3; not explained here), which a route without factors might not keep. Of what factors
+save today, the Final settle's part is 97 s (Samara) and 92 s (workshop); Extract's part, which the planned route
+gives up, is 208 s and 101 s.
 
 | dataset                                      | all-file run, s |   settle saving | Extract saving (given up) |  Discover cost | planned, from arms 1 + 2 | planned, measured (arm 3) |
 | -------------------------------------------- | --------------: | --------------: | ------------------------: | -------------: | -----------------------: | ------------------------: |
@@ -18,21 +21,22 @@ and 91 s (workshop); Extract's part, which the planned route gives up, is 208 s 
 | workshop CA1 (23,711 frames, 19.8 fps)       |           402.1 | 91.6 s (22.8 %) |          100.6 s (25.0 %) |  8.9 s (2.2 %) |         −82.8 s (20.6 %) |      **−98.4 s (24.5 %)** |
 
 Percentages are of the all-file whole run (Discover start to Extract end). Discover is 9.9 % (Samara) and 7.9 %
-(workshop) longer on factors. "From arms 1 + 2" adds arm 2's Discover and settle to arm 1's Extract; arm 3 beats
-that estimate because its Extract on the file is 15–33 s faster than arm 1's (section 3; not explained here). The
+(workshop) longer on factors. "From arms 1 + 2" adds arm 2's Discover and settle to arm 1's Extract (settle saving minus Discover cost); arm 3
+beats that estimate because its Extract on the file is 15–33 s faster than arm 1's (section 3). The
 spread between runs of one arm (max − min of the whole run) is under 2 % of the all-file run on Samara and up to
 8 % (31 s, the file arm) on the workshop recording, below the saving on both.
 
-Costs besides time: 3.1–3.2 GiB of browser storage per Samara run and 1.7 GiB per workshop run (0.2–0.3 GiB on the
-file); the Discover cost above; and a second Final settle engine (the window engine, its crop and its fallbacks)
+Costs besides time: about 2.8 GiB of factor files per Samara run and 1.5 GiB per workshop run (browser profile
+3.1–3.2 and 1.7 GiB against 0.2–0.3 GiB on the file); about 0.3–0.7 GB more peak renderer memory (4.0–4.4 GB
+against 3.6–3.8 GB, under the 6 GB budget); the Discover cost above; and a second Final settle engine (the window engine, its crop and its fallbacks)
 to keep. Footprints from the settle on factors match the file's in count and in the Minian units they find, but
 are slightly less repeatable (section 4).
 
-**Recommendation: keep factors for recordings, for the Final settle.** They save 1.6–1.8 min per run (18–24 %)
-on both datasets for under 10 % on Discover, and the route stays a simple either/or: factors (default; settle on
+**Recommendation: keep factors for recordings, for the Final settle.** They save 1.2–1.8 min per run (12–24.5 % of
+the run) on both datasets for under 10 % on Discover, and the route stays a simple either/or: factors (default; settle on
 factors, Extract on the file) or file (`?factors=0`; everything on the file), and Extract always reads the file.
 Dropping factors for recordings would remove the window engine from the recording path and the storage, but
-lengthen every recording's run by about a fifth. It would become the better choice if the frame engine's Final
+lengthen every recording's run by 12–25 %. It would become the better choice if the frame engine's Final
 settle on the file got much faster (it is a quarter of the all-file run here), or if the settle-on-factors
 repeatability gap of section 4 grew.
 
@@ -128,9 +132,12 @@ record says `settle_source: factors`, `final_settle.engine: window` and Extract 
 Discover and the settle equal arm 2's (Samara 265.4 and 50.7 s against 265.4 and 53.2; workshop 120.7 and 68.3
 against 121.7 and 67.4). Extract on the file is faster than arm 1's Extract on the file: 183.3 s against 216.7 s
 on Samara, 114.7 s against 130.1 s on the workshop recording. Both replay the file on the same engine with the same
-motion backend, the cell counts are alike, and the code differs only in where Extract reads. The difference is
-outside the spread of either arm and was not explained here; a likely place to look is what else the page runs
-during Extract with `?factors=0` (no compress worker) against the factor route. Whole run: Samara 499.4 s
+motion backend, and the code differs only in where Extract reads. On Samara the gap is clear: `S-file4`, run
+between the two arm-3 runs, took 218.9 s at 408 cells against 184.0 and 182.6 s at 411 and 400. On the workshop
+recording it is weaker: arm 3 ran last with no file run between, and the file arm's Extract follows its cell count
+(806, 782, 756 cells: 136.5, 131.9, 122.0 s) while arm 3 had 784 and 765. It was not explained here. The records
+differ in the slow-loop pool (`record.work.pool` 1 on `?factors=0`, 2 on the factor routes), and the page under
+`?factors=0` runs no compress worker; either is a place to look. Whole run: Samara 499.4 s
 (18.0 % shorter than all file), workshop 303.7 s (24.5 % shorter).
 
 ## 4. Quality: settle on factors against settle on the file
@@ -170,16 +177,19 @@ cells, not ground truth, so agreement and not recall):
 | factors |          777 |      563 (556–569) |      513 (506–522) |      0.931–0.939 |
 
 Reading: the settle on factors finds as many cells, and as many Minian units at r ≥ 0.5, as the settle on the file.
-Its footprints agree slightly less: within-arm repeatability is 0.008 (Samara) to 0.015 (workshop) lower in
-median r, and the median r of the matches with Minian 0.01 lower, the same direction and size as the verdict's
-R3 on stored runs. Small against the 0.02 margins the earlier gates used, but consistent across both datasets.
+Its footprints agree slightly less: within-arm repeatability is 0.008 (Samara) and 0.015 (workshop) lower in
+median r, the median r of the matches with Minian 0.01 lower, and 2 % fewer Minian units match at r ≥ 0.7 (513
+against 524). The direction matches the verdict's R3 on stored same-Discover runs (−0.012, cosine), and it holds on
+both datasets.
 
 ## 5. Storage and the History review
 
-- Factor storage per run (peak size of the browser profile, which holds the OPFS factor files): Samara 3.13–3.17 GiB,
-  workshop 1.73 GiB; the file arm 0.23–0.32 GiB. The app's estimate (`FACTOR_BYTES_PER_PIXEL_FRAME` 0.2 B) gives 4.8
-  GiB for Samara and 1.6 GiB for the workshop recording: close for the workshop, about 50 % high
-  for Samara.
+- Factor storage per run: peak size of the browser profile (which holds the OPFS factor files) Samara 3.13–3.17 GiB,
+  workshop 1.73 GiB, against 0.23–0.32 GiB on the file arm, so about 2.8 GiB and 1.5 GiB of factors. The app's
+  estimate (`FACTOR_BYTES_PER_PIXEL_FRAME` 0.2 B) gives 4.8 GiB for Samara and 1.6 GiB for the workshop recording:
+  close for the workshop, about 70 % high for Samara.
+- Peak renderer memory footprint: file arm 3.6–3.7 GB (Samara) and 3.6–3.8 GB (workshop); factor arms 4.0–4.1 GB
+  and 4.3–4.4 GB (arm 3 alike). All under the 6 GB budget.
 - The storage check passed in every factor run (no `settle_source_reason`, no fallback to the file).
 - The History review was off in every run and nothing here uses it.
 

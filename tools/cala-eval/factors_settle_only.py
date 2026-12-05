@@ -14,6 +14,7 @@ Per run, from the export zip's `calab-run.json` (`<tag>-*.zip`, written by `memo
 - T1: Run click to the first sample with Extract done (`EXTRACT_DONE_SEEN` in `<tag>.log`);
 - routes: settle source and engine, Extract source, their `*_reason` fields (a factor run whose storage check
   failed or whose compressor fell behind reads the file and says why);
+- peak renderer memory footprint, MB (`rendererFoot` in the `<tag>.json` samples);
 - factor storage: the peak size of the browser profile (`<tag>-udd-kb.txt`, 5 s samples), which holds the OPFS
   factor files; the history review switch from `config.resolved.factors` and the URL flags.
 
@@ -65,6 +66,8 @@ def one(out: Path, tag: str) -> dict:
     udd = out / f"{tag}-udd-kb.txt"
     kb = [int(x) for x in udd.read_text().split()] if udd.exists() else []
     disturb = out / f"{tag}-disturb.txt"
+    samples = out / f"{tag}.json"
+    foot = max((x.get("rendererFoot", 0) for x in json.loads(samples.read_text())), default=0) if samples.exists() else 0
     resolved = rec.get("config", {}).get("resolved", {})
     return {
         "tag": tag,
@@ -86,6 +89,7 @@ def one(out: Path, tag: str) -> dict:
         "history_review": (resolved.get("factors") or {}).get("history_review"),
         "url_flags": rec["record"].get("url_flags"),
         "peak_profile_gb": max(kb) / 2**20 if kb else float("nan"),
+        "peak_renderer_mb": foot,
         "disturbed": disturb.exists() and disturb.read_text().strip() != "",
         "commit": rec["run"].get("git_commit", "")[:8],
     }
@@ -93,14 +97,14 @@ def one(out: Path, tag: str) -> dict:
 
 def cmd_times(a) -> int:
     rows = [one(Path(a.out), t) for t in a.tags]
-    print("| run | Discover s | settle s | Extract s | whole s | gap s | T1 s | cells | settle (engine) | Extract | reasons | history review | profile GB | disturbed |")  # fmt: skip
-    print("| --- |" + " ---: |" * 7 + " --- | --- | --- | --- | ---: | --- |")
+    print("| run | Discover s | settle s | Extract s | whole s | gap s | T1 s | cells | settle (engine) | Extract | reasons | history review | profile GiB | renderer MB | disturbed |")  # fmt: skip
+    print("| --- |" + " ---: |" * 7 + " --- | --- | --- | --- | ---: | ---: | --- |")
     for r in rows:
         reasons = "; ".join(x for x in (r["settle_source_reason"], r["extract_source_reason"]) if x) or "none"
         print(
             f"| {r['tag']} | {r['discover_s']:.1f} | {r['settle_s']:.1f} | {r['extract_s']:.1f} | {r['whole_s']:.1f} "
             f"| {r['gap_settle_extract_s']:.1f} | {r['T1_s']:.1f} | {r['cells']} | {r['settle_source']} ({r['settle_engine']}) "
-            f"| {r['extract_source']} | {reasons} | {r['history_review']} | {r['peak_profile_gb']:.2f} | {r['disturbed']} |"
+            f"| {r['extract_source']} | {reasons} | {r['history_review']} | {r['peak_profile_gb']:.2f} | {r['peak_renderer_mb']:.0f} | {r['disturbed']} |"
         )
     if a.json:
         Path(a.json).write_text(json.dumps(rows, indent=1))
