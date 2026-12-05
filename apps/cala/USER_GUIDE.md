@@ -766,8 +766,17 @@ The project's table:
   or, after **Scan**, over the session). The two offset 64 px tile grids can be drawn and
   shaded by rank or explained variance; a clicked tile shows its spectrum with the rank
   cut and its components. A timeline under the frame slider shows the windows and the
-  kept frames. The factors live in the browser only until the next run starts, in the
-  page that ran them: for any other result the toggle is off and says why.
+  kept frames. **Play** plays the session at **Speed** (frames shown per second; the
+  recording's rate by default, with its multiple of real time beside it), from the end
+  back to the start when **Loop the session** is on. Rebuilt plays every frame; Raw and
+  Difference play the kept frames only; Leftover is one image per window and does not
+  play. The figures beside the colour bar are the black and white levels of Raw and
+  Rebuilt (the export's fixed range to start with) and the range of Difference (±3σ):
+  type a value to change one, and the button beside them puts the fixed range back. They
+  never adjust by themselves. The inspector keeps one height in the field of view; a
+  clicked tile's details fill the strip at its foot. The factors live in the browser
+  only until the next run starts, in the page that ran them: for any other result the
+  toggle is off and says why.
 - **Where results go.** Each run gets its own folder below `calab-project/runs/`, with
   each session's export at the session's path (a single recording's at the run folder's
   root):

@@ -1,9 +1,10 @@
 import { Show, type JSX } from 'solid-js';
-import { DashboardPanel, Icon } from '@calab/ui';
+import { DashboardPanel } from '@calab/ui';
 import type { ViewerStore } from '../lib/viewer-store.ts';
 import { FALLBACK_PLAYBACK_FPS } from '../lib/viewer-store.ts';
 import { createHeldRange, RangeControl } from './RangeControl.tsx';
 import { FrameCanvas } from './FrameCanvas.tsx';
+import { Transport } from './Transport.tsx';
 
 /**
  * The Raw file tab: the recording's frames as stored, with play/pause, a frame scrubber and
@@ -28,36 +29,25 @@ export function FrameViewer(props: { store: ViewerStore }): JSX.Element {
           held={held}
         />
       </div>
-      <div class="cala-viewer__transport">
-        <button
-          type="button"
-          class="btn-secondary btn-small cala-viewer__play"
-          aria-label={store().playing() ? 'Pause' : 'Play'}
-          title={store().playing() ? 'Pause' : 'Play'}
-          onClick={() => store().togglePlay()}
-        >
-          <Icon name={store().playing() ? 'pause' : 'play'} size={14} />
-        </button>
-        <input
-          type="range"
-          class="cala-slider"
-          aria-label="Frame"
-          min="0"
-          max={info().frameCount - 1}
-          step="1"
-          value={store().frameIndex()}
-          onInput={(e) => {
-            store().pause();
-            store().showFrame(Number(e.currentTarget.value));
-          }}
-        />
+      <Transport
+        class="cala-viewer__transport"
+        playing={store().playing()}
+        onToggle={() => store().togglePlay()}
+        min={0}
+        max={info().frameCount - 1}
+        value={store().frameIndex()}
+        onScrub={(v) => {
+          store().pause();
+          store().showFrame(v);
+        }}
+      >
         <span class="cala-viewer__readout num" data-testid="frame-readout">
           {(store().frameIndex() + 1).toLocaleString()} / {info().frameCount.toLocaleString()}
           <Show when={info().fps !== null}>
             <span class="unit"> · {seconds().toFixed(2)} s</span>
           </Show>
         </span>
-      </div>
+      </Transport>
       <div class="cala-viewer__display">
         <label class="cala-contrast">
           <input

@@ -51,6 +51,33 @@ async function plantRecording(page: Page): Promise<void> {
   );
 }
 
+/** The inspector's page parts that scroll (scroll height past client height), by class. */
+async function scrolling(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [
+      document.scrollingElement,
+      ...document.querySelectorAll('.cala-main, .cala-main__fov, .cala-factors'),
+    ]
+      .filter((e): e is Element => !!e && e.scrollHeight > e.clientHeight + 1)
+      .map((e) => (e === document.scrollingElement ? 'document' : e.className)),
+  );
+}
+
+/** Records whether the image's placeholder ever appears from now on (`placeholderSeen`). */
+async function watchPlaceholder(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __placeholder: boolean };
+    w.__placeholder = false;
+    const image = document.querySelector('[data-testid="factors-image"]')!;
+    new MutationObserver(() => {
+      if (image.querySelector('[data-testid="factors-empty"]')) w.__placeholder = true;
+    }).observe(image, { childList: true, subtree: true, characterData: true });
+  });
+}
+
+const placeholderSeen = (page: Page): Promise<boolean> =>
+  page.evaluate(() => (window as unknown as { __placeholder: boolean }).__placeholder);
+
 test('Cala: a saved result shows its run factors, and says why not after a reload', async ({
   page,
   browserName,
@@ -77,6 +104,7 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await page.getByTestId('result-advanced').locator('summary').click();
   const toggle = page.getByTestId('factors-toggle');
   await expect(toggle).toBeEnabled();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await toggle.check();
   const inspector = page.getByTestId('factors-inspector');
   await expect(inspector).toBeVisible();
@@ -86,20 +114,41 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await expect(page.getByTestId('factors-empty')).toHaveCount(0);
   await expect(inspector).toContainText('The Final settle read the factors; Extract solved');
   await expect(inspector).toContainText('3 windows of up to 600 frames');
+  const box = async () => page.getByTestId('factors-image').boundingBox();
+  const startBox = await box();
   for (const mode of ['Raw', 'Rebuilt', 'Leftover']) {
     await page.getByTestId('factors-mode').getByRole('radio', { name: mode }).click();
     await expect(page.getByTestId('factors-empty')).toHaveCount(0);
+    expect(await box()).toEqual(startBox);
   }
-  // A tile: its spectrum and components.
+  // A tile: its spectrum and components, in the fixed tile section (the image keeps its size).
   await page.getByTestId('factors-overlay').click({ position: { x: 10, y: 10 } });
   await expect(page.getByTestId('factors-tile')).toContainText('Tile A at (0, 0) px');
   await expect(page.getByTestId('factors-spectrum')).toBeVisible();
-  // Across window boundaries, both ways, in a view without kept-frame snapping.
+  expect(await box()).toEqual(startBox);
+  expect(await scrolling(page)).toEqual([]);
+
+  // Across window boundaries, both ways, in a view without kept-frame snapping: the image never
+  // shows a placeholder while the next window is read (the last frame stays up).
   await page.getByTestId('factors-mode').getByRole('radio', { name: 'Rebuilt' }).click();
+  await watchPlaceholder(page);
   const slider = page.getByTestId('factors-frame');
+  // Out to a window not yet read and straight back: the late read of window 2 is dropped.
+  await slider.evaluate((el: HTMLInputElement) => {
+    for (const v of ['1249', '10']) {
+      el.value = v;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 10 · window 0');
+  await expect(page.getByTestId('factors-readout')).toContainText('mean rank');
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 10 · window 0');
+  await expect(page.getByTestId('factors-readout')).toContainText('mean rank');
   for (const [f, w] of [
     [600, 1],
     [599, 0],
+    [600, 1],
     [1200, 2],
     [1199, 1],
     [1249, 2],
@@ -109,14 +158,62 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
     await expect(page.getByTestId('factors-readout')).toContainText('mean rank');
   }
   await expect(page.getByTestId('factors-tile')).toContainText('Tile A at (0, 0) px');
-  // The difference view snaps to the nearest kept frame.
+
+  // Play from just before a window boundary, across it, then pause.
+  await slider.fill('580');
+  await expect(page.getByTestId('factors-readout')).toContainText('mean rank');
+  await page.getByTestId('factors-speed').fill('60');
+  await page.getByTestId('factors-speed').press('Enter');
+  await expect(page.getByTestId('factors-speed-multiple')).toContainText('3× real time (20 Hz)');
+  await page.getByTestId('factors-play').click();
+  await expect(page.getByTestId('factors-play')).toHaveAttribute('aria-label', 'Pause');
+  await expect(page.getByTestId('factors-readout')).toContainText('window 1', { timeout: 10_000 });
+  await expect(page.getByTestId('factors-play-rate')).toContainText('frames/s');
+  await page.getByTestId('factors-play').click();
+  await expect(page.getByTestId('factors-play')).toHaveAttribute('aria-label', 'Play');
+  const paused = await page.getByTestId('factors-readout').textContent();
+  await page.waitForTimeout(300);
+  await expect(page.getByTestId('factors-readout')).toHaveText(paused!);
+  expect(await placeholderSeen(page)).toBe(false);
+
+  // Black and white levels: set by hand, shown in the legend, and back to the export's range.
+  const legend = page.getByTestId('factors-legend');
+  const declared = await legend.textContent();
+  expect(declared).toContain("the export's fixed max-image range");
+  await page.getByTestId('factors-levels-hi').fill('50');
+  await page.getByTestId('factors-levels-hi').press('Enter');
+  await expect(legend).toContainText('(black) to 50 (white), set by hand');
+  await page.getByTestId('factors-levels-reset').click();
+  await expect(legend).toHaveText(declared!);
+  await expect(page.getByTestId('factors-levels-refit')).toHaveCount(0);
+
+  // The difference view snaps to the nearest kept frame; its ±σ range is adjustable.
+  await slider.fill('1249');
   await page.getByTestId('factors-mode').getByRole('radio', { name: 'Difference' }).click();
   await expect(page.getByTestId('factors-readout')).toContainText('frame 1050 · window 1');
+  await page.getByTestId('factors-diff-levels-hi').fill('5');
+  await page.getByTestId('factors-diff-levels-hi').press('Enter');
+  await expect(legend).toContainText('purple −3 to orange +5, set by hand');
+  // Play steps through the kept frames only, looping in the session.
+  await expect(page.getByTestId('factors-speed-multiple')).toContainText(
+    'frames with a raw view only (one in 300)',
+  );
+  await page.getByTestId('factors-play').click();
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 150 ·', {
+    timeout: 10_000,
+  });
+  await page.getByTestId('factors-play').click();
+  expect(await scrolling(page)).toEqual([]);
   await page.getByTestId('factors-scan').click();
   await expect(page.getByTestId('factors-scan')).toHaveText('Scan again');
   await page.getByTestId('factors-mode').getByRole('radio', { name: 'Leftover' }).click();
+  await expect(page.getByTestId('factors-play')).toBeDisabled();
   await page.getByRole('radio', { name: 'Session' }).click();
   await expect(page.getByTestId('factors-empty')).toHaveCount(0);
+  expect(await box()).toEqual(startBox);
+  // A larger window: still no scrolling.
+  await page.setViewportSize({ width: 1920, height: 1200 });
+  await expect.poll(() => scrolling(page)).toEqual([]);
   await toggle.uncheck();
   await expect(inspector).toHaveCount(0);
 
