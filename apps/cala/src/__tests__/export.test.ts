@@ -17,7 +17,7 @@ import {
 } from '../lib/export.ts';
 import type { Pass2Result } from '../lib/pass2-store.ts';
 import { memoryTraceFile } from '../lib/trace-file.ts';
-import { fileFactorNotes } from '../lib/factor-run.ts';
+import { EXTRACT_FILE_REASON, fileFactorNotes } from '../lib/factor-run.ts';
 import { RunRecord } from '../lib/run-record.ts';
 import type { LibraryView } from '../workers/slow-types.ts';
 
@@ -538,6 +538,24 @@ describe('export of a ?factors=file recording', () => {
         settleSource: 'file',
         settleSourceReason: 'the compressor was 4,210 frames behind when Discover ended',
       },
+      { ...stage('extract'), source: 'file', sourceReason: EXTRACT_FILE_REASON },
+    ];
+    const meta = await metaOf({ ...(await input()), stages, notes: fileFactorNotes(stages) });
+    expect(meta.format_version).toBe(10);
+    expect(meta.stages[0]).toMatchObject({
+      settle_source: 'file',
+      settle_source_reason: expect.stringContaining('4,210'),
+    });
+    expect(meta.stages[1]).toMatchObject({ source: 'file', source_reason: EXTRACT_FILE_REASON });
+    expect(meta.stages[1]).not.toHaveProperty('factor_tiling');
+    expect(meta.notes[0]).toContain('the Final settle re-read the file');
+    expect(meta.notes[0]).toContain('Extract replayed the file');
+    expect(meta.notes).toHaveLength(1);
+  });
+
+  it("writes a live stream's Extract on the factors with their tiling", async () => {
+    const stages: StageRun[] = [
+      { ...stage('discover'), settleSource: 'factors' },
       {
         ...stage('extract'),
         source: 'factors',
@@ -550,16 +568,8 @@ describe('export of a ?factors=file recording', () => {
         },
       },
     ];
-    const meta = await metaOf({ ...(await input()), stages, notes: fileFactorNotes(stages) });
-    expect(meta.format_version).toBe(10);
-    expect(meta.stages[0]).toMatchObject({
-      settle_source: 'file',
-      settle_source_reason: expect.stringContaining('4,210'),
-    });
+    const meta = await metaOf({ ...(await input()), stages });
     expect(meta.stages[1]).toMatchObject({ source: 'factors', factor_tiling: 'offset' });
-    expect(meta.notes[0]).toContain('the Final settle re-read the file');
-    expect(meta.notes[0]).toContain('Extract read the factors');
-    expect(meta.notes[1]).toContain('less per-frame noise');
   });
 
   it("writes a factor run's compress pool on Discover's record", async () => {

@@ -6,6 +6,7 @@ import type { PipelineStepResult } from '../lib/pipeline-types.ts';
 import type { PipelinePlan } from '../lib/pipeline-plan.ts';
 import type { FactorInfo, FactorState } from '../lib/compress-store.ts';
 import type { FactorExtractPort, FactorJob } from '../lib/factor-extract.ts';
+import { EXTRACT_FILE_REASON } from '../lib/factor-run.ts';
 import { createPass2Store } from '../lib/pass2-store.ts';
 import type { FovProjections } from '../lib/fov-projection.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
@@ -60,6 +61,8 @@ function setup(
     flatMap?: FlatFieldMap | null;
     noSigned?: boolean;
     discoverProjection?: FovProjections | null;
+    /** A recording or Joint run on the factor route (`pipeline.factorFileRun()`). */
+    factorFileRun?: boolean;
   } = {},
 ) {
   const rec = new RunRecord();
@@ -89,6 +92,7 @@ function setup(
     plan: () => PLAN,
     flatFieldMap: () => opts.flatMap ?? null,
     discoverProjection: () => opts.discoverProjection ?? null,
+    factorFileRun: () => opts.factorFileRun ?? false,
   } as unknown as PipelineStore;
   const cells = {
     library: () => view,
@@ -200,10 +204,13 @@ describe('Extract (pass 2) store', () => {
   });
 });
 
-/** A port to a stream's factors: the test moves `state` and feeds the job's windows. */
+/**
+ * A port to a run's factors: the test moves `state` and feeds the job's windows. `run`
+ * 'stream' is a live stream's; 'file' a recording's factor route (the port is not active).
+ */
 function factorSetup(
   initial: FactorState = 'ready',
-  mode: 'stream' | 'file' = 'stream',
+  run: 'stream' | 'file' = 'stream',
   discoverProjection: FovProjections | null = null,
 ) {
   let state = initial;
@@ -219,15 +226,9 @@ function factorSetup(
   let onWindow: Parameters<FactorExtractPort['run']>[2] = () => {};
   let finish: (frames?: number) => void = () => {};
   const port: FactorExtractPort = {
-    active: () => mode === 'stream',
-    mode: () => mode,
+    active: () => run === 'stream',
     state: () => state,
-    blocked: () =>
-      state === 'ready'
-        ? null
-        : mode === 'file'
-          ? '8 frames are still being compressed.'
-          : 'Waiting for the last windows to be compressed.',
+    blocked: () => (state === 'ready' ? null : 'Waiting for the last windows to be compressed.'),
     changed: () => {
       calls.changed++;
       return new Promise<void>((r) => (wake = r));
@@ -244,7 +245,7 @@ function factorSetup(
       };
     },
   };
-  const s = setup({ discoverProjection });
+  const s = setup({ discoverProjection, factorFileRun: run === 'file' });
   // `setup` builds a port-less store: rebuild with the port over the same fakes.
   const store = createPass2Store(s.client, s.pipeline, s.cells, undefined, port);
   return {
@@ -360,28 +361,27 @@ describe("Extract on a stream's factors", () => {
   });
 });
 
-describe("Extract on a recording's factors (?factors=file)", () => {
-  it('ready: solves on the factors', async () => {
-    const t = factorSetup('ready', 'file');
-    const done = t.store.run();
-    await settle();
-    expect(t.calls.runs).toBe(1);
-    t.window(0, 4);
-    t.window(4, 4);
-    t.finish();
-    await done;
-    await settle();
-    expect(t.store.result()!.source).toBe('factors');
-  });
+describe('Extract of a recording on the factor route (GPU or ?factors=file)', () => {
+  for (const state of ['ready', 'compressing', 'unusable'] as const)
+    it(`factors ${state}: replays the file at once with the reason, and never solves on the factors`, async () => {
+      const t = factorSetup(state, 'file');
+      expect(t.store.blockedReason()).toBeNull();
+      await t.store.run();
+      await settle();
+      expect(t.calls.runs).toBe(0);
+      expect(t.calls.changed).toBe(0);
+      expect(t.started).toHaveLength(1); // the replay pipeline
+      expect(t.store.waiting()).toBeNull();
+      expect(t.store.fileReason()).toBe(EXTRACT_FILE_REASON);
+      expect(t.store.status()).toBe('done');
+      expect(t.store.result()).toMatchObject({ source: 'file', sourceReason: EXTRACT_FILE_REASON });
+    });
 
-  it('still compressing: replays the file at once with the reason, and never waits', async () => {
-    const t = factorSetup('compressing', 'file');
-    void t.store.run();
+  it('a run without factors (?factors=0) replays the file and names no source', async () => {
+    const { store } = setup();
+    await store.run();
     await settle();
-    expect(t.calls.runs).toBe(0);
-    expect(t.calls.changed).toBe(0);
-    expect(t.started).toHaveLength(1); // the replay pipeline
-    expect(t.store.waiting()).toBeNull();
-    expect(t.store.fileReason()).toMatch(/still being compressed/);
+    expect(store.fileReason()).toBeNull();
+    expect(store.result()?.source).toBeUndefined();
   });
 });

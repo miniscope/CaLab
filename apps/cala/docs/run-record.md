@@ -99,9 +99,9 @@ The one list of the app's URL flags (the code reads them in `src/lib/page-flags.
 | `lbpool`       | The settle pool's size.                                                                                                                                                                          | yes            |
 | `lbpoolmax`    | The settle pool starts at Max too.                                                                                                                                                               | yes            |
 | `settlevisits` | The frame engine's Final settle visit rate, visits per settle frame (`off`: no rate); the window engine has none.                                                                                | yes            |
-| `cpool`        | The compress pool's widths, `D,E[,X]`.                                                                                                                                                           | yes            |
+| `cpool`        | The compress pool's widths, `D,E[,X]` (`X`: a live stream's Extract).                                                                                                                            | yes            |
 | `cbacklog`     | The compress backlog cap, GB.                                                                                                                                                                    | yes            |
-| `fextract`     | `=0`: Extract on factors on rebuilt frames.                                                                                                                                                      | yes            |
+| `fextract`     | `=0`: a live stream's Extract on rebuilt frames.                                                                                                                                                 | yes            |
 | `fwait`        | A factor run waits for its last window.                                                                                                                                                          | yes            |
 | `detlog`       | The slow worker keeps the determinism log (`lib/detlog.ts`).                                                                                                                                     | yes            |
 | `gpucheck`     | Check the GPU factors of the first N windows against the CPU's.                                                                                                                                  | yes            |
@@ -118,6 +118,15 @@ The one list of the app's URL flags (the code reads them in `src/lib/page-flags.
 | `review`       | The history review of the run's factors (needs the compress worker: off with `factors=0` without `compress`).                                                                                    | no             |
 | `pass2`        | `=memory`: the pass-2 matrices stay in memory instead of OPFS.                                                                                                                                   | no             |
 | `live`         | Connect to a live stream at this URL; recorded as `(redacted)`.                                                                                                                                  | no             |
+
+On a recording or Joint run, `?factors` decides what the Final settle reads, never what
+Extract reads: Extract replays the file on every factor route. Its stage record (and the export's
+`meta_json.stages`) says `source: "file"` with `source_reason` (`EXTRACT_FILE_REASON` in
+`src/lib/factor-run.ts`), and a `?factors=0` run records no `source`. Only a live stream's
+Extract reads factors (`source: "factors"`, with `extract_engine`, `factor_windows_projected`,
+`factor_windows_rebuilt` and `extract_workers`). See
+`tools/cala-eval/results/2026-12-04-factor-trace-error.md` and
+`tools/cala-eval/results/2026-12-05-factor-footprint-retention.md`.
 
 `?debug&pacefps=N` also sets the target speed, so the run's `params` hold it as `compute.speed` (`mode: fixed`, `fps: N`) with source `ui`: the params say what ran and the fingerprint covers it. The flag itself is in `url_flags`, and `target_speed.changes` gives the source `url`.
 

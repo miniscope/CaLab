@@ -123,7 +123,7 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await expect(page.getByTestId('session-run-status')).toContainText('results written', {
     timeout: 360_000,
   });
-  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors', {
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (from the file)', {
     timeout: 120_000,
   });
   await page.getByTestId('back-to-project').click();
@@ -142,7 +142,9 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await expect(page.getByTestId('factors-readout')).toContainText('frame 0 ·');
   await expect(page.getByTestId('factors-legend')).toContainText('purple −3 to orange +3');
   await expect(page.getByTestId('factors-empty')).toHaveCount(0);
-  await expect(inspector).toContainText('The Final settle read the factors; Extract solved');
+  await expect(inspector).toContainText(
+    'The Final settle read the factors; Extract replayed the file.',
+  );
   await expect(inspector).toContainText('3 windows of up to 600 frames');
   // The replay frames against the compressor's input at the four kept frames.
   await expect(page.getByTestId('factors-raw-source')).toContainText(
@@ -476,7 +478,7 @@ test("Cala: a Joint run's second session replays its own frames in the inspector
   await page.getByTestId('plan-chain').click();
   await expect(page.getByTestId('plan-group').nth(0)).toContainText('Joint: 2 sessions');
   await page.getByTestId('plan-start').click();
-  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors', {
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (from the file)', {
     timeout: 500_000,
   });
   // Extract's line can say done before the run's results are written; leaving earlier asks

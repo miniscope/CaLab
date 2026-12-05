@@ -179,7 +179,8 @@ const App: Component = () => {
   // `?review`: the history review of whatever the run compresses, every 8 compressed
   // windows (`?review=N`: every N), in a worker of its own. One core is left for it.
   // A live stream settles and extracts on the factors Discover writes, and a recording
-  // on the factors the GPU compresses while Discover runs, by default (`?factors=0`: off).
+  // settles on the factors the GPU compresses while Discover runs, by default (`?factors=0`:
+  // off); a recording's Extract replays the file (`EXTRACT_FILE_REASON`).
   // On a recording `?factors` runs as with `?compress`, and `?factors=file` compresses on
   // the CPU.
   const pageFactors = flags.factors;
@@ -487,7 +488,7 @@ const App: Component = () => {
     liveFactors: pipeline.factorRun(),
   });
   const availability = () => stageAvailability(stageInput());
-  // `?factors`: Extract on a stream solves in the compress worker, on the factors.
+  // A live stream's Extract solves in the compress worker, on the factors.
   const factorExtract =
     compress && compressClient
       ? createFactorExtract(
@@ -497,7 +498,6 @@ const App: Component = () => {
           () => pipeline.factorRun(),
           () => pipeline.status() === 'done',
           () => pipeline.processed(),
-          () => pipeline.factorFileRun(),
         )
       : undefined;
   const pass2 = createPass2Store(client, pipeline, cells, undefined, factorExtract);
@@ -520,13 +520,13 @@ const App: Component = () => {
     lookbackClient.release?.();
     slow.release();
   });
-  // A finished Extract on factors leaves the compress helpers nothing to do until the next run,
-  // back-fill or Extract (`helpersReady`).
+  // A finished Extract leaves the compress helpers nothing to do until the next run, back-fill
+  // or Extract on factors (`helpersReady`); the factor files stay for the factors inspector.
   createEffect(
     on(
       () => pass2.status(),
       (st) => {
-        if (st === 'done' && untrack(pass2.result)?.source === 'factors')
+        if (st === 'done' && untrack(pass2.result)?.source !== undefined)
           compressClient?.releaseHelpers();
       },
     ),
@@ -2173,8 +2173,8 @@ const App: Component = () => {
                             The rate is the download speed over the last 3 s. One frame is{' '}
                             {((info().width * info().height) / 1e6).toFixed(2)} MB, so each MB/s
                             feeds about {Math.round(1e6 / (info().width * info().height))} frames
-                            per second; Final settle and Extract read the recording again unless the
-                            run kept its factors.
+                            per second; Extract reads the recording again, and so does the Final
+                            settle unless the run kept its factors.
                           </p>
                         </HelpTip>
                       </span>
