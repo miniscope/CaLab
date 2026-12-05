@@ -616,11 +616,12 @@ badge offers **Re-plan as Separate**: the chain's sessions go into the run plan
 as Separate runs (only the plan changes; nothing starts). View results shows
 the flag of the result's session.
 
-A Joint run's Final settle and Extract read the factors Discover wrote, as a
-recording's do (the GPU route by default, `?factors=file` the CPU one), whose
-windows end at every session start. `?factors=0` makes them re-read the files.
-The run falls back to the files as a whole, never one session at a time (`docs/stages.md`, "A Joint
-run on factors").
+A Joint run's Final settle reads the factors Discover wrote, as a
+recording's does (the GPU route by default, `?factors=file` the CPU one), whose
+windows end at every session start. `?factors=0` makes it re-read the files.
+The settle falls back to the files as a whole, never one session at a time (`docs/stages.md`, "A Joint
+run on factors"). Every session's Extract replays its file, as a recording's does, so the
+traces written to each run folder are solved on the recorded frames.
 
 ## Not yet (later PRs)
 

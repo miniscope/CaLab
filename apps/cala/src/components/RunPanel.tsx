@@ -126,7 +126,7 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
         return (
           p().waiting() ??
           (p().fileReason()
-            ? `Extract: re-reading the file (${p().fileReason()})`
+            ? 'Extract: solving the traces of every frame from the file with the final footprints'
             : 'Extract: solving the traces of every frame with the final footprints')
         );
       case 'done': {
@@ -141,7 +141,7 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
               ? ` (on the stream's factors${windows})`
               : ` (on the factors${windows})`
             : res?.source === 'file'
-              ? ` (re-read the file: ${res.sourceReason})`
+              ? ' (from the file)'
               : '';
         return res
           ? `Extract done${from}: ${res.cells} cells x ${res.frames.toLocaleString()} frames in ${res.seconds.toFixed(1)} s (${(res.frames / res.seconds).toFixed(0)} frames/s)`

@@ -179,7 +179,8 @@ const App: Component = () => {
   // `?review`: the history review of whatever the run compresses, every 8 compressed
   // windows (`?review=N`: every N), in a worker of its own. One core is left for it.
   // A live stream settles and extracts on the factors Discover writes, and a recording
-  // on the factors the GPU compresses while Discover runs, by default (`?factors=0`: off).
+  // settles on the factors the GPU compresses while Discover runs, by default (`?factors=0`:
+  // off); a recording's Extract replays the file (`EXTRACT_FILE_REASON`).
   // On a recording `?factors` runs as with `?compress`, and `?factors=file` compresses on
   // the CPU.
   const pageFactors = flags.factors;
@@ -487,7 +488,7 @@ const App: Component = () => {
     liveFactors: pipeline.factorRun(),
   });
   const availability = () => stageAvailability(stageInput());
-  // `?factors`: Extract on a stream solves in the compress worker, on the factors.
+  // A live stream's Extract solves in the compress worker, on the factors.
   const factorExtract =
     compress && compressClient
       ? createFactorExtract(
@@ -497,7 +498,6 @@ const App: Component = () => {
           () => pipeline.factorRun(),
           () => pipeline.status() === 'done',
           () => pipeline.processed(),
-          () => pipeline.factorFileRun(),
         )
       : undefined;
   const pass2 = createPass2Store(client, pipeline, cells, undefined, factorExtract);
@@ -520,13 +520,18 @@ const App: Component = () => {
     lookbackClient.release?.();
     slow.release();
   });
-  // A finished Extract on factors leaves the compress helpers nothing to do until the next run,
-  // back-fill or Extract (`helpersReady`).
+  // A finished Extract on factors, or a finished Extract after the compressor wrote its last
+  // window, leaves the compress helpers nothing to do until the next run, back-fill or Extract on
+  // factors (`helpersReady`). A recording's Extract on the file can end while the helpers still
+  // compress (no Final settle waited for them): they are kept then. The factor files stay for
+  // the factors inspector.
   createEffect(
     on(
       () => pass2.status(),
       (st) => {
-        if (st === 'done' && untrack(pass2.result)?.source === 'factors')
+        if (st !== 'done') return;
+        const source = untrack(pass2.result)?.source;
+        if (source === 'factors' || (source === 'file' && untrack(() => compress?.status()?.final)))
           compressClient?.releaseHelpers();
       },
     ),
@@ -1264,6 +1269,8 @@ const App: Component = () => {
         heldFactors = { run: id, streams, source: same ? heldFactors!.source : store.source() };
       });
     });
+  /** Why `r`'s factors are not shown yet: the compressor is still writing them (`FACTORS_WRITING`). */
+  const FACTORS_WRITING = 'The factors are still being written.';
   /** The factors of `r`'s run when this page still holds them, else why not. */
   async function resultFactors(r: ProjectResult): Promise<ResultFactors> {
     const info = compress?.factorInfo() ?? null;
@@ -1273,7 +1280,7 @@ const App: Component = () => {
         held: heldFactors,
         result: { run: r.run, session: r.session },
         windows: info?.windows.length ?? 0,
-      }) ?? (compress?.status()?.final ? null : 'The factors are still being written.');
+      }) ?? (compress?.status()?.final ? null : FACTORS_WRITING);
     if (why || !info) return { unavailable: why ?? 'This run kept no factors.' };
     await initCalaWasm();
     const run = pipeline.replayInputs();
@@ -1320,9 +1327,9 @@ const App: Component = () => {
     origin: ResultOrigin;
     /** The export file, to load its settings back for another run. */
     file: File;
-    /** Its run's factors, for "Show factors". */
-    factors: ResultFactors;
   } | null>(null);
+  /** The viewed result's run factors, for "Show factors": they may arrive after it opens (`viewResult`). */
+  const [viewFactors, setViewFactors] = createSignal<ResultFactors | undefined>(undefined);
   const [viewState, setViewState] = createSignal<{ busy: boolean; error: string | null }>({
     busy: false,
     error: null,
@@ -1333,18 +1340,31 @@ const App: Component = () => {
       const file = await project.resultFile(r);
       const result = await openResult(file, r.session);
       const factors = await resultFactors(r);
-      setViewing({
+      const shown = {
         result,
         file,
-        factors,
         origin: {
           session: r.session,
           run: r.run,
           path: `${project.location().label}/${r.export_path}`,
           created: r.created,
         },
-      });
+      };
+      // An open view gives its factors up before the next one mounts (each view disposes its own).
+      setViewFactors(undefined);
+      setViewing(shown);
+      setViewFactors(factors);
       setViewState({ busy: false, error: null });
+      // Extract does not wait for the compressor (it reads the file), so a result can open before
+      // its run's last window is written: the inspector turns on once the compressor is final.
+      if ('unavailable' in factors && factors.unavailable === FACTORS_WRITING && compress) {
+        while (viewing() === shown && !compress.status()?.final && compress.error() === null)
+          await compress.changed();
+        if (viewing() === shown) {
+          const later = await resultFactors(r);
+          if (viewing() === shown) setViewFactors(later);
+        }
+      }
     } catch (err) {
       setViewState({
         busy: false,
@@ -1986,12 +2006,7 @@ const App: Component = () => {
   if (liveParam) void openLive(liveParam, true);
 
   /** A saved result in the viewer (read-only), with Back to project. */
-  const resultScreen = (v: {
-    result: LoadedResult;
-    origin: ResultOrigin;
-    file: File;
-    factors: ResultFactors;
-  }) => (
+  const resultScreen = (v: { result: LoadedResult; origin: ResultOrigin; file: File }) => (
     <DashboardShell
       header={
         <CompactHeader
@@ -2049,7 +2064,7 @@ const App: Component = () => {
           </div>
         )}
       </Show>
-      <ResultView result={v.result} origin={v.origin} factors={v.factors} />
+      <ResultView result={v.result} origin={v.origin} factors={viewFactors()} />
     </DashboardShell>
   );
 
@@ -2173,8 +2188,8 @@ const App: Component = () => {
                             The rate is the download speed over the last 3 s. One frame is{' '}
                             {((info().width * info().height) / 1e6).toFixed(2)} MB, so each MB/s
                             feeds about {Math.round(1e6 / (info().width * info().height))} frames
-                            per second; Final settle and Extract read the recording again unless the
-                            run kept its factors.
+                            per second; Extract reads the recording again, and so does the Final
+                            settle unless the run kept its factors.
                           </p>
                         </HelpTip>
                       </span>

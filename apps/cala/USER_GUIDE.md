@@ -197,15 +197,18 @@ Discover 26 s left · whole run about 2 min`; a live stream has no "/"). Times l
 
 The figures update at most twice a second; a grey dash means not measured. A live stream gets the Final settle and Extract after it
 ends, on the factors it wrote. A recording's frames are compressed on the GPU while Discover runs (the GPU
-route, by default; `?factors=gpu` asks for the same), and its Final settle and Extract read those factors
-when they are complete; when not they say "re-reads the file" with the reason. Without WebGPU or with too
+route, by default; `?factors=gpu` asks for the same), and its Final settle reads those factors
+when they are complete; when not it says "re-reads the file" with the reason. A recording's Extract
+always reads the file (its line says "from the file"): traces solved on the factors shrink a cell's
+weak events, so Extract never uses them on a recording or a Joint run. The factors stay for
+**Show factors** until the next run that compresses. Without WebGPU or with too
 little GPU memory the run reads the file and says why. When the GPU falls behind, Discover waits for it (at
 most 30 s without progress, then the run reads the file). A GPU that makes Discover wait more than 10 % of its
 time (judged after each window, from the third on, while the recording runs) gives its factors up, and the Run
 panel and the export say "the GPU compressor made Discover wait N % of its time; the file is read instead". A
-streamed recording (the example) keeps its factors however long Discover waits: reading it again would download
-it again. The export's `compress_wait_s` says how long Discover waited. `?factors=0` turns factors off for streams and
-recordings: Discover only for a stream, and a recording's settle and Extract read the file, as before.
+streamed recording (the example) keeps its factors however long Discover waits, so its settle does not download
+it again (its Extract does). The export's `compress_wait_s` says how long Discover waited. `?factors=0` turns factors off for streams and
+recordings: Discover only for a stream, and a recording's settle reads the file too.
 `?factors=file` (experimental) compresses a recording's factors on the CPU instead. Look-back and Background settle run
 inside Discover.
 

@@ -92,7 +92,7 @@ export function factorsUnavailable(o: {
   const h = o.held;
   if (!h || o.result.run !== h.run || !h.streams.includes(o.result.session ?? ''))
     return 'The factors are kept only for the newest run, in the page that ran it, until the next run starts; this result is from another run or an earlier page.';
-  if (o.windows === 0) return 'This run kept no factors: its settle and Extract read the file.';
+  if (o.windows === 0) return 'This run kept no factors: its Final settle read the file.';
   return null;
 }
 
