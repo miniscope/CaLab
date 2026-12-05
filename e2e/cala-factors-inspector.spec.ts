@@ -416,10 +416,15 @@ test('Cala: without look-back the inspector falls back to the kept input frames 
   await plantRecording(page, '?factors=file&debug&fwait&lookback=0');
   await page.getByRole('button', { name: 'Open a Miniscope folder' }).click();
   await page.getByTestId('run-start').click();
-  // Without look-back there is no Final settle to wait for the compressor: Extract may re-read
-  // the file, and the factors are held once the compressor finishes.
+  // Without look-back there is no Final settle to wait for the compressor: Extract reads the
+  // file, and the factors are held once the compressor finishes.
   await expect(page.getByTestId('pass2-status')).toContainText('Extract done', {
     timeout: 360_000,
+  });
+  // Extract's line can say done before the run's results are written; leaving earlier asks
+  // first (the leave guard), and the dismissed dialog keeps the page.
+  await expect(page.getByTestId('session-run-status')).toContainText('results written', {
+    timeout: 120_000,
   });
   await page.getByTestId('back-to-project').click();
   await page.getByTestId('view-current').click();
