@@ -12,7 +12,7 @@ Design: sections 3.2 to 3.5 of the cala overhaul plan (not in the repo).
 - `gt_scales.py`: half-max diameter and edge sigma (gradient and ring statistics) of the ground-truth
   footprints in `oracle.bin`. `arms.py` `GT_SCALES` holds the per-arm values and `SCALE_ARMS` the S2.4
   M0 one-at-a-time scale flags (`qc_eval --cell-diameter`, `--psf-sigma`, `--flatten-sigma`,
-  `--tile-px`, `--margin-px`; `--bin K` bins a real recording).
+  `--tile-px`, `--margin-px`; `--bin K` bins a recording, and a sim's ground truth must be binned with it).
 - `fp_scales.py`: the S2.4 estimators D1 (median half-max diameter, order-statistic CI) and P1
   (radial-profile edge sigma per cell, population bound) on a run's `footprints.bin`; with
   `--final` and `--gt`, per matched cell against its ground-truth unit. Needs numpy.
@@ -85,6 +85,11 @@ Design: sections 3.2 to 3.5 of the cala overhaul plan (not in the repo).
   on factors from one Discover per recording and seed (`--branch-after drain` children), scored against `b16-full`
   by the gates of `results/2026-11-30-settle-step.md`. Needs numpy and scipy. Arm `window` (`--settle-engine window`) and
   `ARMS` in the environment: `results/2026-11-30-settle-window.md`.
+- `bin_sim.py SIM OUT K`, `spatial_binning.sh prep|run`, `binning_score.py score|report`: spatial binning before
+  cala. `bin_sim.py` writes a sim directory whose `oracle.bin` is binned K × K (the video is binned by `qc_eval --bin K`
+  while reading); the runner runs the 1×1, 2×2 and 3×3 arms one at a time and the scorer gives recall, false cells,
+  trace r, neighbour crosstalk and per-event amplitude against the 1×1 run, with each run's cost
+  (`results/2026-12-05-spatial-binning-explore.md`). Needs numpy, scipy, pandas and zarr.
 - `test_summarize.py`: `python -m unittest discover tools/cala-eval`.
 
 ## Run
