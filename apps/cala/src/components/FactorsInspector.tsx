@@ -1,7 +1,9 @@
 /**
  * The factors inspector of a saved result ("Show factors" in the Result tab's Advanced section;
- * docs/projects.md, "View results"): the session's frames as the compress input kept beside the
- * factors (raw), rebuilt from the factors, and their difference in units of Discover's noise;
+ * docs/projects.md, "View results"): the session's frames as re-read from the recording by the
+ * replay path (raw; `replay-frames.ts`, or the compress input samples kept beside the factors when
+ * the recording cannot be replayed), rebuilt from the factors, and their difference in units of
+ * Discover's noise;
  * the leftover-structure map; the two offset tile grids with each tile's rank or explained
  * variance; a window timeline; and, for a clicked tile, its spectrum and components. Every image
  * and chart is on a declared range: fixed, or for Raw, Rebuilt and Difference levels the user
@@ -22,7 +24,7 @@ import {
   untrack,
   type JSX,
 } from 'solid-js';
-import { createThemeVersion, resolveCssColor, SegmentedControl } from '@calab/ui';
+import { createThemeVersion, HelpTip, resolveCssColor, SegmentedControl } from '@calab/ui';
 import { ORANGE_PURPLE_LUT, VIRIDIS_LUT } from '@calab/ui/chart';
 import {
   droppedNorm,
@@ -34,6 +36,7 @@ import {
   lutToRgba,
   meanRank,
   SAMPLE_EVERY,
+  sampleFramesIn,
   sigmaDiff,
   singularValues,
   tileAt,
@@ -48,6 +51,13 @@ import {
   type InspectedWindow,
   type RawFrames,
 } from '../lib/factor-source.ts';
+import {
+  chooseRawFrames,
+  measureReplayGap,
+  type RawChoice,
+  type ReplayGap,
+  type ReplayInputs,
+} from '../lib/replay-frames.ts';
 import { FALLBACK_PLAYBACK_FPS, startPlayback } from '../lib/viewer-store.ts';
 import { createHeldRange, RangeControl } from './RangeControl.tsx';
 import { Transport } from './Transport.tsx';
@@ -113,7 +123,8 @@ const fmtSigned = (v: number): string => (v < 0 ? `−${fmtLevel(-v)}` : `+${fmt
 /** Updates of the played rate readout, ms apart (live figures update at most at 2 Hz). */
 const RATE_READOUT_MS = 500;
 
-export function FactorsInspector(props: {
+/** What the inspector is drawn from (see `FactorsInspector`). */
+export interface FactorsInspectorProps {
   source: FactorSource;
   width: number;
   height: number;
@@ -126,9 +137,50 @@ export function FactorsInspector(props: {
   rebuiltNote: string;
   /** The recording's frame rate, Hz (NaN: unknown): play's default speed and its real-time multiple. */
   fps: number;
-}): JSX.Element {
+}
+
+/**
+ * The inspector, once its Raw source is chosen (`chooseRawFrames`): the replay frames of the
+ * session when the run left what they need (`replay`) and the recording opens, else the kept
+ * input samples. The replay worker ends with the inspector.
+ */
+export function FactorsInspector(
+  props: FactorsInspectorProps & { replay: ReplayInputs | null },
+): JSX.Element {
+  /* eslint-disable solid/reactivity */
+  const span = { start: props.session.start, frames: props.session.frames };
+  const samples = keptInputFrames(props.source, props.width * props.height);
+  /* eslint-enable solid/reactivity */
+  let disposed = false;
+  let opened: RawChoice | null = null;
+  const [choice] = createResource(async () => {
+    const c = await chooseRawFrames({ inputs: props.replay, span, samples });
+    if (c.kind === 'replay' && disposed) c.frames.dispose();
+    else opened = c;
+    return c;
+  });
+  onCleanup(() => {
+    disposed = true;
+    if (opened?.kind === 'replay') opened.frames.dispose();
+  });
+  return (
+    <Show
+      when={choice()}
+      fallback={
+        <p class="cala-muted" data-testid="factors-opening">
+          Opening the recording for the Raw view…
+        </p>
+      }
+    >
+      {(c) => <InspectorBody {...props} raw={c()} />}
+    </Show>
+  );
+}
+
+function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.Element {
   /* eslint-disable solid/reactivity */
   const src = props.source;
+  const raw = props.raw;
   const { width, height } = props;
   const px = width * height;
   const sess = props.session;
@@ -137,7 +189,7 @@ export function FactorsInspector(props: {
   /* eslint-enable solid/reactivity */
   const end = sess.start + sess.frames;
   const windows = windowsIn(src.info.windows, sess.start, sess.frames);
-  const rawFrames: RawFrames = keptInputFrames(src, px);
+  const rawFrames: RawFrames = raw.frames;
   const marks = rawFrames.marks(sess.start, end);
   const hasRaw = rawFrames.everyFrame || marks.length > 0;
   const theme = createThemeVersion();
@@ -236,6 +288,31 @@ export function FactorsInspector(props: {
 
   const [sigma] = createResource(() => src.noiseMap(sess.index, px));
 
+  /**
+   * Replay frames: how far they are from the compressor's input at the kept samples of the
+   * session, measured one frame at a time behind the frames on screen (null: not measured yet).
+   */
+  const [gap, setGap] = createSignal<ReplayGap | null>(null);
+  const [gapDone, setGapDone] = createSignal(false);
+  let gapStopped = false;
+  onCleanup(() => (gapStopped = true));
+  createEffect(
+    on(sigma, (s) => {
+      if (raw.kind !== 'replay' || !s) return;
+      const replay = raw.frames;
+      void measureReplayGap({
+        frames: sampleFramesIn(sess.start, end),
+        replay: (f) => replay.readOnce(f),
+        sample: (f) => src.sample(f, px),
+        sigma: s,
+        width,
+        height,
+        onFrame: setGap,
+        stopped: () => gapStopped,
+      }).then(() => setGapDone(true));
+    }),
+  );
+
   /** The raw view of the newest frame asked for (`values` null: its file is missing). */
   const [rawShown, setRawShown] = createSignal<{
     frame: number;
@@ -306,7 +383,10 @@ export function FactorsInspector(props: {
       return 'This frame has no raw view: the run keeps one input frame in 300.';
     const r = rawShown();
     if (!r || r.frame !== f) return 'wait';
-    if (!r.values) return 'The kept input frame could not be read.';
+    if (!r.values)
+      return raw.kind === 'replay'
+        ? 'This frame could not be re-read from the recording.'
+        : 'The kept input frame could not be read.';
     if (m === 'raw') {
       if (!g) return 'This export holds no display range for frames.';
       return { values: r.values, lo: g.lo, hi: g.hi, lut: GREY_LUT };
@@ -563,6 +643,23 @@ export function FactorsInspector(props: {
     }
   };
 
+  const kept = sampleFramesIn(sess.start, end).length;
+  /** The Raw source line: where Raw comes from and, for replay frames, the measured gap. */
+  const rawSource = (): string => {
+    if (raw.kind === 'samples') return `Raw: the kept compress input, one frame in ${SAMPLE_EVERY}`;
+    const g = gap();
+    if (kept === 0) return 'Raw: replay frames · no kept input frame to compare';
+    if (!g || g.frames.length === 0)
+      return gapDone()
+        ? 'Raw: replay frames · vs the compress input: not measured'
+        : 'Raw: replay frames · vs the compress input: —';
+    return `Raw: replay frames · vs the compress input ${fmtLevel(g.median)} σ median (${g.frames.length}/${kept} kept frames)`;
+  };
+  const misaligned = () =>
+    (gap()?.frames ?? [])
+      .filter((f) => f.shift[0] !== 0 || f.shift[1] !== 0)
+      .map((f) => `${f.frame - sess.start} (${f.shift[0]}, ${f.shift[1]})`);
+
   const playTitle = () =>
     mode() === 'leftover'
       ? 'The leftover map is one image per window: nothing to play.'
@@ -579,7 +676,9 @@ export function FactorsInspector(props: {
               value: 'raw',
               label: 'Raw',
               title:
-                'The compress input as kept beside the factors: the frame Discover solved (registered, flat field, background floor removed). One frame in 300 is kept.',
+                raw.kind === 'replay'
+                  ? 'The frame re-read from the recording and preprocessed by the replay path, as the Final settle reads the file: registered, flat field and background floor applied as they stand at the end of the run.'
+                  : 'The compress input as kept beside the factors: the frame Discover solved (registered, flat field, background floor removed). One frame in 300 is kept.',
             },
             { value: 'rebuilt', label: 'Rebuilt', title: 'The frame rebuilt from the factors.' },
             {
@@ -620,6 +719,46 @@ export function FactorsInspector(props: {
             size="sm"
           />
         </span>
+      </div>
+      <div class="cala-factors__bar cala-factors__source">
+        <span class="cala-muted cala-factors__source-text" data-testid="factors-raw-source">
+          {rawSource()}
+        </span>
+        <HelpTip label="About the Raw view" testid="factors-raw-help" popClass="cala-factors__help">
+          <Show
+            when={raw.kind === 'replay'}
+            fallback={
+              <p>
+                Raw is the compressor&apos;s input kept beside the factors, one frame in{' '}
+                {SAMPLE_EVERY}, so Raw and Difference exist on those frames only. The recording is
+                not re-read: {raw.kind === 'samples' ? raw.why : ''} Folder access cannot fix this
+                here: the factors live only in the page that ran the run, which keeps the files it
+                read.
+              </p>
+            }
+          >
+            <p>
+              Raw is the frame re-read from the recording and preprocessed by the replay path (the
+              Final settle&apos;s reading of the file), with the corrections as they stand at the
+              end of the run: the newest flat field, the recorded motion and each session&apos;s
+              final background floor. The compressor read each frame with the corrections of its
+              time.
+            </p>
+            <p data-testid="factors-raw-gap">
+              {(() => {
+                const g = gap();
+                if (kept === 0) return 'The session has no kept input frame to compare with.';
+                if (!g || g.frames.length === 0) return 'Comparing with the kept input frames…';
+                return `At ${g.frames.length} of the ${kept} kept input frames the replay frame differs from the compressor's input by ${fmtLevel(g.median)} σ (median over pixels), ${fmtLevel(g.p99)} σ at the 99th percentile (medians over the frames).`;
+              })()}{' '}
+              <Show when={gap()}>
+                {misaligned().length === 0
+                  ? 'Each lines up best with its input unshifted (of shifts up to 1 px).'
+                  : `Closer with a 1-px shift (frame (dy, dx)): ${misaligned().join(', ')}.`}
+              </Show>
+            </p>
+          </Show>
+        </HelpTip>
       </div>
       <div class="cala-factors__bar">
         <label>
@@ -842,8 +981,8 @@ export function FactorsInspector(props: {
       </div>
       <p class="cala-muted cala-factors__caption">
         {windows.length} window{windows.length === 1 ? '' : 's'} of up to{' '}
-        {Math.max(0, ...windows.map((w) => w.frames))} frames, cut at the session start; ticks are
-        the frames with a raw view. {props.rebuiltNote}
+        {Math.max(0, ...windows.map((w) => w.frames))} frames, cut at the session start
+        {rawFrames.everyFrame ? '' : '; ticks are the frames with a raw view'}. {props.rebuiltNote}
       </p>
       <div class="cala-factors__tile">
         <Show

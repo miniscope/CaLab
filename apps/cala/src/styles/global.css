@@ -1628,3 +1628,21 @@
 html {
   scrollbar-gutter: stable;
 }
+
+.cala-factors__source {
+  position: relative;
+  flex-wrap: nowrap;
+}
+
+.cala-factors__source-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+}
+
+.cala-factors__help {
+  top: 100%;
+  left: 0;
+}

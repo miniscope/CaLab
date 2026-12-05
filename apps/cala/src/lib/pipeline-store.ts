@@ -26,12 +26,14 @@ import type { CompressStore } from './compress-store.ts';
 import { factorRunPlan, factorStorageReason, fileFromStart } from './factor-run.ts';
 import { poolForRun, type PoolWidth } from './compress-pool.ts';
 import type { FlatFieldMap } from './flat-field.ts';
+import type { RunReplayInputs } from './replay-frames.ts';
 import { createFlatFieldStore, type FlatFieldStoreOptions } from './flat-field-store.ts';
 import type { PipelineClient, RepeatableLost } from './frame-client.ts';
 import { errMsg } from './errors.ts';
 import { normalizeRunCells } from './run-cells.ts';
 import type {
   LiveBatchInfo,
+  BackStateSnapshot,
   MotionBackend,
   PipelineStepResult,
   StageTimings,
@@ -324,6 +326,30 @@ export function createPipelineStore(
   let framesDone = 0;
   /** Discover's per-frame motion and flicker, kept in full for Extract and the export. */
   let record = new RunRecord();
+  /**
+   * A look-back run: the newest back-half state of each session (copies of what look-back is
+   * sent), so the factors inspector can replay frames after look-back is released.
+   */
+  let backStates = new Map<number, BackStateSnapshot>();
+  /** The session index (`SessionStart.index`; 0: the first) of the batches arriving now. */
+  let batchSession = 0;
+  function keepBackState(snap: BackStateSnapshot): void {
+    backStates.set(batchSession, { frame: snap.frame, state: snap.state.slice() });
+  }
+  /** What the current run leaves for replaying its frames (null: no run started yet). */
+  function currentReplay(): RunReplayInputs | null {
+    const p = plan();
+    if (!p) return null;
+    return {
+      params: p.params,
+      record: record.snapshot(),
+      complete: record.complete,
+      flat: flatStore.flatFieldMap(),
+      states: [...backStates].sort(([a], [b]) => a - b).map(([, v]) => v),
+    };
+  }
+  /** The stopped run's `currentReplay`, kept by `stop` until the next start. */
+  let stoppedReplay: RunReplayInputs | null = null;
   let meter = new ThroughputMeter();
   let totals: StageTimings = { ...ZERO_TIMINGS };
   let busyTotals: number[] = [];
@@ -422,7 +448,10 @@ export function createPipelineStore(
         return;
       case 'batch': {
         if (step.flatField) flatStore.noteApplied(step.flatField);
-        if (step.session) noteSessionStart(step.session);
+        if (step.session) {
+          batchSession = step.session.index;
+          noteSessionStart(step.session);
+        }
         if (boundaryMonitor) {
           const m = boundaryMonitor;
           if (step.session) m.onSessionStart(step.session);
@@ -444,7 +473,10 @@ export function createPipelineStore(
             step.flickerOffset,
             step.flickerGain,
           );
-          if (step.backState) lookbackFeed?.backState(lookbackSession, step.backState);
+          if (step.backState) {
+            keepBackState(step.backState);
+            lookbackFeed?.backState(lookbackSession, step.backState);
+          }
         }
         if (wasComplete && !record.complete)
           runHistory?.log({
@@ -511,8 +543,10 @@ export function createPipelineStore(
       case 'done':
         showMax();
         if (step.projection) setDiscoverProjection({ ...step.projection, pass: 'discover' });
-        if (lookbackSession && step.backState)
+        if (lookbackSession && step.backState) {
+          keepBackState(step.backState);
           lookbackFeed?.backState(lookbackSession, step.backState);
+        }
         noteFinalInputs({ back: true });
         speed.endCurve();
         if (!exhausted) {
@@ -608,6 +642,8 @@ export function createPipelineStore(
   }
 
   function reset(): void {
+    // Before the flat field and the record go.
+    stoppedReplay = currentReplay() ?? stoppedReplay;
     flatStore.reset();
     generation++;
     inFlight = 0;
@@ -623,6 +659,8 @@ export function createPipelineStore(
     setFactorFileRun(false);
     setGpuFactorRun(false);
     record = new RunRecord();
+    backStates = new Map();
+    batchSession = 0;
     meter = new ThroughputMeter();
     totals = { ...ZERO_TIMINGS };
     workReadout.reset();
@@ -650,6 +688,7 @@ export function createPipelineStore(
   /** Start (or restart) the pipeline from frame 0. */
   async function start(): Promise<void> {
     reset();
+    stoppedReplay = null;
     const gen = generation;
     setStatus('starting');
     setDiscoverProjection(null);
@@ -1234,6 +1273,11 @@ export function createPipelineStore(
     flushFlatField,
     /** What Discover recorded per frame (motion shifts and flicker) so far. */
     record: () => record,
+    /**
+     * What the newest run leaves for replaying its frames (the factors inspector's Raw view): the
+     * current run's, or after `stop` the stopped run's until the next start (null: none).
+     */
+    replayInputs: (): RunReplayInputs | null => currentReplay() ?? stoppedReplay,
     /** Joint: Discover's session-boundary health flags, one per boundary reached (`boundary-flags.ts`). */
     boundaryFlags,
     finishEarly,

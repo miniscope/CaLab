@@ -9,8 +9,9 @@ import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
  * opens it in the same page, whose compress worker still holds the run's factors (`?factors=file`,
  * the CPU route, which runs headless). `fwait` makes the Final settle wait for the compressor's last
  * window: without it a slow machine whose compressor is more than a window behind at Discover's
- * end re-reads the file, and the run keeps no factors. After a reload the page holds no factors: the toggle is
- * disabled with the reason.
+ * end re-reads the file, and the run keeps no factors. Raw is the replay frame: every frame of the
+ * recording re-read and preprocessed by the replay path, compared with the compressor's kept input
+ * frames. After a reload the page holds no factors: the toggle is disabled with the reason.
  */
 
 // Two 600-frame windows and a short last one (600, 600, 50), with kept input frames at 150, 450,
@@ -108,13 +109,28 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await toggle.check();
   const inspector = page.getByTestId('factors-inspector');
   await expect(inspector).toBeVisible();
-  // The first kept frame, its difference from the rebuild on the fixed ±3σ scale.
-  await expect(page.getByTestId('factors-readout')).toContainText('frame 150');
+  // The session's first frame, its difference from the rebuild on the fixed ±3σ scale: Raw is
+  // the replay frame, on every frame.
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 0 ·');
   await expect(page.getByTestId('factors-legend')).toContainText('purple −3 to orange +3');
   await expect(page.getByTestId('factors-empty')).toHaveCount(0);
   await expect(inspector).toContainText('The Final settle read the factors; Extract solved');
   await expect(inspector).toContainText('3 windows of up to 600 frames');
-  const box = async () => page.getByTestId('factors-image').boundingBox();
+  // The replay frames against the compressor's input at the four kept frames.
+  await expect(page.getByTestId('factors-raw-source')).toContainText(
+    'Raw: replay frames · vs the compress input',
+  );
+  await expect(page.getByTestId('factors-raw-source')).toContainText('σ median (4/4 kept frames)', {
+    timeout: 30_000,
+  });
+  // The image's box within the inspector (the app shell may scroll a pixel sideways under it).
+  const box = async () => {
+    const [b, i] = await Promise.all([
+      page.getByTestId('factors-image').boundingBox(),
+      inspector.boundingBox(),
+    ]);
+    return b && i ? { ...b, x: b.x - i.x, y: b.y - i.y } : null;
+  };
   const startBox = await box();
   for (const mode of ['Raw', 'Rebuilt', 'Leftover']) {
     await page.getByTestId('factors-mode').getByRole('radio', { name: mode }).click();
@@ -187,22 +203,45 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await expect(legend).toHaveText(declared!);
   await expect(page.getByTestId('factors-levels-refit')).toHaveCount(0);
 
-  // The difference view snaps to the nearest kept frame; its ±σ range is adjustable.
+  // Raw and Difference on a frame that is not a kept one: no snapping, a picture.
   await slider.fill('1249');
   await page.getByTestId('factors-mode').getByRole('radio', { name: 'Difference' }).click();
-  await expect(page.getByTestId('factors-readout')).toContainText('frame 1050 · window 1');
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 1249 · window 2');
+  await expect(page.getByTestId('factors-empty')).toHaveCount(0);
+  await page.getByTestId('factors-mode').getByRole('radio', { name: 'Raw' }).click();
+  await slider.fill('601');
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 601 · window 1');
+  await expect(page.getByTestId('factors-empty')).toHaveCount(0);
+  await page.getByTestId('factors-mode').getByRole('radio', { name: 'Difference' }).click();
+  await expect(page.getByTestId('factors-empty')).toHaveCount(0);
+  // Its ±σ range is adjustable.
   await page.getByTestId('factors-diff-levels-hi').fill('5');
   await page.getByTestId('factors-diff-levels-hi').press('Enter');
   await expect(legend).toContainText('purple −3 to orange +5, set by hand');
-  // Play steps through the kept frames only, looping in the session.
-  await expect(page.getByTestId('factors-speed-multiple')).toContainText(
-    'frames with a raw view only (one in 300)',
-  );
+  // Play in Difference steps every frame.
+  await expect(page.getByTestId('factors-speed-multiple')).toContainText('real time');
+  await page.getByTestId('factors-speed').fill('10');
+  await page.getByTestId('factors-speed').press('Enter');
+  await slider.fill('290');
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 290 ·');
+  await expect(page.getByTestId('factors-empty')).toHaveCount(0);
+  await page.evaluate(() => {
+    const w = window as unknown as { __frames: number[] };
+    w.__frames = [];
+    const readout = document.querySelector('[data-testid="factors-readout"]')!;
+    new MutationObserver(() => {
+      const m = /frame (\d+)/.exec(readout.textContent ?? '');
+      const f = m ? Number(m[1]) : NaN;
+      if (w.__frames.at(-1) !== f) w.__frames.push(f);
+    }).observe(readout, { childList: true, subtree: true, characterData: true });
+  });
   await page.getByTestId('factors-play').click();
-  await expect(page.getByTestId('factors-readout')).toContainText('frame 150 ·', {
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 302 ·', {
     timeout: 10_000,
   });
   await page.getByTestId('factors-play').click();
+  const played = await page.evaluate(() => (window as unknown as { __frames: number[] }).__frames);
+  expect(played.slice(0, 12)).toEqual(Array.from({ length: 12 }, (_, k) => 291 + k));
   expect(await scrolling(page)).toEqual([]);
   await page.getByTestId('factors-scan').click();
   await expect(page.getByTestId('factors-scan')).toHaveText('Scan again');
@@ -211,6 +250,12 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await page.getByRole('radio', { name: 'Session' }).click();
   await expect(page.getByTestId('factors-empty')).toHaveCount(0);
   expect(await box()).toEqual(startBox);
+  // The Raw view's "?": the gap in σ and the alignment check (clicking it may scroll the page).
+  await page.getByTestId('factors-raw-help').click();
+  await expect(page.getByTestId('factors-raw-gap')).toContainText(
+    'Each lines up best with its input unshifted',
+  );
+  await page.getByTestId('factors-raw-help').click();
   // A larger window: still no scrolling.
   await page.setViewportSize({ width: 1920, height: 1200 });
   await expect.poll(() => scrolling(page)).toEqual([]);

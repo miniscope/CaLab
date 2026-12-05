@@ -31,12 +31,19 @@ import { buildGeometry } from '../lib/cell-overlay.ts';
 import { sessionOfResult } from '../lib/factor-inspect.ts';
 import type { FactorSource } from '../lib/factor-source.ts';
 import { FactorsInspector } from './FactorsInspector.tsx';
+import type { ReplayInputs } from '../lib/replay-frames.ts';
 
 /**
  * The factors of the run a result came from, for "Show factors": a source to read them, or why
  * there are none to read (`factorsUnavailable`).
  */
-export type ResultFactors = { source: FactorSource } | { unavailable: string };
+export type ResultFactors =
+  | {
+      source: FactorSource;
+      /** What the run left for re-reading its frames (the inspector's Raw view). */
+      replay: ReplayInputs | null;
+    }
+  | { unavailable: string };
 
 /**
  * What read the factors, from the stage records (for the inspector's caption): the Final settle
@@ -344,11 +351,13 @@ export function ResultView(props: {
   const factors = props.factors;
   /* eslint-enable solid/reactivity */
   const factorSource = factors && 'source' in factors ? factors.source : null;
+  const replay = factors && 'source' in factors ? factors.replay : null;
   onCleanup(() => factorSource?.dispose());
   const inspector = () =>
     factorSource ? (
       <FactorsInspector
         source={factorSource}
+        replay={replay}
         width={result.width}
         height={result.height}
         session={sessionOfResult(result.meta, result.frames)}
