@@ -7,7 +7,16 @@
  * there are no Discover or Extract controls; a new run starts from the
  * project. Parts an older export lacks say "not in this export".
  */
-import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  on,
+  onCleanup,
+  Show,
+  type JSX,
+} from 'solid-js';
 import { ProgressBar, SegmentedControl } from '@calab/ui';
 import { createCellStore } from '../lib/cell-store.ts';
 import { createFovLayout } from '../lib/fov-layout.ts';
@@ -351,17 +360,28 @@ export function ResultView(props: {
   const [panelHost, setPanelHost] = createSignal<HTMLElement>();
   /** A tile's component panel is open: the right column shows it instead of the tabs. */
   const [tileOpen, setTileOpen] = createSignal(false);
-  /* eslint-disable solid/reactivity */
-  const factors = props.factors;
-  /* eslint-enable solid/reactivity */
-  const factorSource = factors && 'source' in factors ? factors.source : null;
-  const replay = factors && 'source' in factors ? factors.replay : null;
-  onCleanup(() => factorSource?.dispose());
+  // The factors can arrive after the result opens (the compressor finishes its last window);
+  // a source that is replaced or left behind is disposed.
+  const factors = () => props.factors;
+  const factorSource = createMemo(() => {
+    const f = factors();
+    return f && 'source' in f ? f.source : null;
+  });
+  const replay = () => {
+    const f = factors();
+    return f && 'source' in f ? f.replay : null;
+  };
+  createEffect(
+    on(factorSource, (now, before) => {
+      if (before && before !== now) before.dispose();
+    }),
+  );
+  onCleanup(() => factorSource()?.dispose());
   const inspector = () =>
-    factorSource ? (
+    factorSource() ? (
       <FactorsInspector
-        source={factorSource}
-        replay={replay}
+        source={factorSource()!}
+        replay={replay()}
         width={result.width}
         height={result.height}
         session={sessionOfResult(result.meta, result.frames)}
@@ -475,7 +495,7 @@ export function ResultView(props: {
           {NOT_IN_EXPORT}: {missing().join('; ')}.
         </p>
       </Show>
-      <Show when={factors}>
+      <Show when={factors()}>
         {(f) => (
           <details class="cala-result__advanced" data-testid="result-advanced">
             <summary class="panel-label">Advanced</summary>
@@ -564,7 +584,7 @@ export function ResultView(props: {
     >
       <div class="cala-main__fov">
         <Show
-          when={showFactors() && factorSource}
+          when={showFactors() && factorSource()}
           fallback={
             <Show when={expanded()} fallback={fov()}>
               <HistoryExpanded ui={ui} />

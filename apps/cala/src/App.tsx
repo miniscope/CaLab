@@ -1264,6 +1264,8 @@ const App: Component = () => {
         heldFactors = { run: id, streams, source: same ? heldFactors!.source : store.source() };
       });
     });
+  /** Why `r`'s factors are not shown yet: the compressor is still writing them (`FACTORS_WRITING`). */
+  const FACTORS_WRITING = 'The factors are still being written.';
   /** The factors of `r`'s run when this page still holds them, else why not. */
   async function resultFactors(r: ProjectResult): Promise<ResultFactors> {
     const info = compress?.factorInfo() ?? null;
@@ -1273,7 +1275,7 @@ const App: Component = () => {
         held: heldFactors,
         result: { run: r.run, session: r.session },
         windows: info?.windows.length ?? 0,
-      }) ?? (compress?.status()?.final ? null : 'The factors are still being written.');
+      }) ?? (compress?.status()?.final ? null : FACTORS_WRITING);
     if (why || !info) return { unavailable: why ?? 'This run kept no factors.' };
     await initCalaWasm();
     const run = pipeline.replayInputs();
@@ -1320,9 +1322,9 @@ const App: Component = () => {
     origin: ResultOrigin;
     /** The export file, to load its settings back for another run. */
     file: File;
-    /** Its run's factors, for "Show factors". */
-    factors: ResultFactors;
   } | null>(null);
+  /** The viewed result's run factors, for "Show factors": they may arrive after it opens (`viewResult`). */
+  const [viewFactors, setViewFactors] = createSignal<ResultFactors | undefined>(undefined);
   const [viewState, setViewState] = createSignal<{ busy: boolean; error: string | null }>({
     busy: false,
     error: null,
@@ -1333,18 +1335,29 @@ const App: Component = () => {
       const file = await project.resultFile(r);
       const result = await openResult(file, r.session);
       const factors = await resultFactors(r);
-      setViewing({
+      const shown = {
         result,
         file,
-        factors,
         origin: {
           session: r.session,
           run: r.run,
           path: `${project.location().label}/${r.export_path}`,
           created: r.created,
         },
-      });
+      };
+      setViewFactors(factors);
+      setViewing(shown);
       setViewState({ busy: false, error: null });
+      // Extract does not wait for the compressor (it reads the file), so a result can open before
+      // its run's last window is written: the inspector turns on once the compressor is final.
+      if ('unavailable' in factors && factors.unavailable === FACTORS_WRITING && compress) {
+        while (viewing() === shown && !compress.status()?.final && compress.error() === null)
+          await compress.changed();
+        if (viewing() === shown) {
+          const later = await resultFactors(r);
+          if (viewing() === shown) setViewFactors(later);
+        }
+      }
     } catch (err) {
       setViewState({
         busy: false,
@@ -1986,12 +1999,7 @@ const App: Component = () => {
   if (liveParam) void openLive(liveParam, true);
 
   /** A saved result in the viewer (read-only), with Back to project. */
-  const resultScreen = (v: {
-    result: LoadedResult;
-    origin: ResultOrigin;
-    file: File;
-    factors: ResultFactors;
-  }) => (
+  const resultScreen = (v: { result: LoadedResult; origin: ResultOrigin; file: File }) => (
     <DashboardShell
       header={
         <CompactHeader
@@ -2049,7 +2057,7 @@ const App: Component = () => {
           </div>
         )}
       </Show>
-      <ResultView result={v.result} origin={v.origin} factors={v.factors} />
+      <ResultView result={v.result} origin={v.origin} factors={viewFactors()} />
     </DashboardShell>
   );
 

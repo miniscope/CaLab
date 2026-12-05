@@ -107,8 +107,11 @@ test('Cala: a Joint run with ?factors=file settles every session on its factors 
     const text = JSON.stringify(meta);
     expect(meta.format_version).toBe(10);
     expect(text).toContain('"settle_source":"factors"');
-    expect(text).toContain('"source":"file"');
-    expect(text).not.toContain('"source":"factors"');
+    // Extract's stage record (the run record's `final_settle.source` is the settle's, the factors).
+    expect((meta.stages as Stage[]).find((s) => s.stage === 'extract')).toMatchObject({
+      source: 'file',
+    });
+    expect(text).toContain(EXTRACT_FILE);
     expect(text).toContain('the Final settle read the factors; Extract replayed the file');
     // Each session's export holds its own frames.
     expect(meta.frames).toBe(FRAMES);

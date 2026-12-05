@@ -73,8 +73,12 @@ test('Cala: with ?factors=file a recording settles on its factors and extracts f
   const meta = metaText(npz);
   expect(meta).toContain('"format_version":10');
   expect(meta).toContain('"settle_source":"factors"');
-  expect(meta).toContain('"source":"file"');
-  expect(meta).not.toContain('"source":"factors"');
+  // Extract's stage record: the file, and why (the run record's `final_settle.source` is the
+  // settle's, the factors).
+  const extract = (JSON.parse(meta).stages as { stage: string; source?: string }[]).find(
+    (s) => s.stage === 'extract',
+  );
+  expect(extract).toMatchObject({ source: 'file' });
   expect(meta).toContain('"source_reason":"Extract reads the file of a recording');
   expect(meta).toContain('Extract replayed the file');
 });
