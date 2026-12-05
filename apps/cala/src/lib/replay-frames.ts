@@ -107,6 +107,15 @@ export class ReplayFrames implements RawFrames {
     readonly span: ReplaySpan,
   ) {
     worker.onmessage = (e) => this.onMessage(e.data);
+    // A crashed worker answers nothing more: every read waiting on it fails.
+    worker.onerror = (e) => this.failAll(e.message || 'The replay-frame worker stopped.');
+  }
+
+  private failAll(message: string): void {
+    for (const p of this.pending.values())
+      p.reject(new Error(`Frame ${p.frame} could not be re-read: ${message}`));
+    this.pending.clear();
+    this.entries.clear();
   }
 
   private get end(): number {
@@ -243,7 +252,8 @@ export function replayOpenOf(inputs: ReplayInputs): ReplayOpen {
 
 /**
  * Open a replay-frame worker on `inputs` for the frames of `span`: resolves once the recording is
- * open and holds the span (rejects with why not; the worker is ended then).
+ * open, holds the span and the span's first frame was read (rejects with why not; the worker is
+ * ended then).
  */
 export function openReplayFrames(
   inputs: ReplayInputs,
@@ -268,12 +278,20 @@ export function openReplayFrames(
       if (msg.epoch !== epoch) return;
       if (msg.type === 'failed' && msg.id === undefined) fail(msg.message);
       else if (msg.type === 'opened') {
-        worker.onerror = null;
         if (msg.frameCount < span.start + span.frames)
           fail(
             `The recording holds ${msg.frameCount} frames; the session ends at ${span.start + span.frames}.`,
           );
-        else resolve(new ReplayFrames(worker, epoch, span));
+        else {
+          const frames = new ReplayFrames(worker, epoch, span);
+          frames.readOnce(span.start).then(
+            () => resolve(frames),
+            (err: unknown) => {
+              frames.dispose();
+              reject(err instanceof Error ? err : new Error(String(err)));
+            },
+          );
+        }
       }
     };
     worker.postMessage({ type: 'open', epoch, ...replayOpenOf(inputs) });

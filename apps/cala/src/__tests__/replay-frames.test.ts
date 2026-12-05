@@ -178,8 +178,22 @@ describe('openReplayFrames and chooseRawFrames', () => {
     expect(msg.params).toBe(DEFAULT_PARAMS);
     expect(msg.rows.dy.length).toBe(600);
     f.reply({ type: 'opened', epoch: msg.epoch, frameCount: 600 });
+    // It reads the session's first frame before it counts as open.
+    const probe = f.reads()[0];
+    expect(probe.frame).toBe(0);
+    f.reply({
+      type: 'frame',
+      epoch: msg.epoch,
+      id: probe.id,
+      frame: 0,
+      pixels: new Float32Array(4),
+    });
     const r = await open;
     expect(r.span).toEqual(span);
+    // A crashed worker fails the reads waiting on it.
+    const waiting = r.read(10);
+    f.w.onerror?.({ message: 'boom' } as ErrorEvent);
+    await expect(waiting).rejects.toThrow(/boom/);
 
     const g = fakeWorker();
     const short = openReplayFrames(input, span, () => g.w);
@@ -187,6 +201,21 @@ describe('openReplayFrames and chooseRawFrames', () => {
     g.reply({ type: 'opened', epoch: m2.epoch, frameCount: 500 });
     await expect(short).rejects.toThrow(/holds 500 frames/);
     expect(g.w.terminated).toBe(true);
+
+    // Headers open but frames do not read: not open, the worker ends, the samples are chosen.
+    const h = fakeWorker();
+    const choice = chooseRawFrames({
+      inputs: input,
+      span,
+      samples,
+      open: (i, sp) => openReplayFrames(i, sp, () => h.w),
+    });
+    const m3 = h.sent[0] as Extract<MainToReplay, { type: 'open' }>;
+    h.reply({ type: 'opened', epoch: m3.epoch, frameCount: 600 });
+    h.reply({ type: 'failed', epoch: m3.epoch, id: h.reads()[0].id, message: 'NotReadableError' });
+    const c = await choice;
+    expect(c.kind === 'samples' && c.why).toMatch(/could not be opened: .*NotReadableError/);
+    expect(h.w.terminated).toBe(true);
   });
 
   it('chooses the replay frames when it can, else the kept samples with the reason', async () => {

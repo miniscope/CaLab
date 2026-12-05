@@ -19,36 +19,54 @@ import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
 const FRAMES = 1250;
 const SIDE = 100;
 
-/** Write the recording into the origin-private folder `rec` and have the picker return it. */
-async function plantRecording(page: Page): Promise<void> {
+/**
+ * Write `files` (paths relative to the folder, `/`-separated; bytes as base64 or text) into the
+ * origin-private folder `rec`, have the picker return it, and open cala at `query`.
+ */
+async function plantFolder(
+  page: Page,
+  files: { path: string; base64?: string; text?: string }[],
+  query: string,
+): Promise<void> {
   await page.addInitScript(() => {
     (window as unknown as { showDirectoryPicker: () => Promise<unknown> }).showDirectoryPicker =
       async () => (await navigator.storage.getDirectory()).getDirectoryHandle('rec');
   });
-  const movie = cellMovie(SIDE, SIDE, FRAMES);
-  const avi = Buffer.from(
-    buildAvi({ width: SIDE, height: SIDE, frames: FRAMES, payload: (f) => movie.payload(f) }),
+  await page.goto(`Cala/${query}`);
+  await page.evaluate(async (files) => {
+    const root = await navigator.storage.getDirectory();
+    await root.removeEntry('rec', { recursive: true }).catch(() => {});
+    const rec = await root.getDirectoryHandle('rec', { create: true });
+    for (const f of files) {
+      const parts = f.path.split('/');
+      let dir = rec;
+      for (const d of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(d, { create: true });
+      const w = await (await dir.getFileHandle(parts.at(-1)!, { create: true })).createWritable();
+      const data =
+        f.base64 !== undefined ? Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0)) : f.text!;
+      await w.write(data as FileSystemWriteChunkType);
+      await w.close();
+    }
+  }, files);
+}
+
+/** A cell movie of `frames` frames, `side` px a side, as an AVI in base64. */
+function aviBase64(side: number, frames: number): string {
+  const movie = cellMovie(side, side, frames);
+  return Buffer.from(
+    buildAvi({ width: side, height: side, frames, payload: (f) => movie.payload(f) }),
   ).toString('base64');
-  const meta = `{"frameRate":"20FPS","framesPerFile":${FRAMES}}`;
-  await page.goto('Cala/?factors=file&debug&fwait');
-  await page.evaluate(
-    async ({ avi, meta }) => {
-      const root = await navigator.storage.getDirectory();
-      await root.removeEntry('rec', { recursive: true }).catch(() => {});
-      const dir = await root.getDirectoryHandle('rec', { create: true });
-      const put = async (name: string, data: Uint8Array | string) => {
-        const f = await dir.getFileHandle(name, { create: true });
-        const w = await f.createWritable();
-        await w.write(data as FileSystemWriteChunkType);
-        await w.close();
-      };
-      await put(
-        '0.avi',
-        Uint8Array.from(atob(avi), (c) => c.charCodeAt(0)),
-      );
-      await put('metaData.json', meta);
-    },
-    { avi, meta },
+}
+
+/** The recording (one folder) in the origin-private folder `rec`, cala opened at `query`. */
+async function plantRecording(page: Page, query = '?factors=file&debug&fwait'): Promise<void> {
+  await plantFolder(
+    page,
+    [
+      { path: '0.avi', base64: aviBase64(SIDE, FRAMES) },
+      { path: 'metaData.json', text: `{"frameRate":"20FPS","framesPerFile":${FRAMES}}` },
+    ],
+    query,
   );
 }
 
@@ -270,4 +288,101 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await expect(page.getByTestId('factors-toggle')).toBeDisabled();
   await expect(page.getByTestId('factors-note')).toContainText('newest run');
   expect(errors).toEqual([]);
+});
+
+test('Cala: without look-back the inspector falls back to the kept input frames and says why', async ({
+  page,
+  browserName,
+}) => {
+  skipWithoutOpfs(browserName);
+  test.skip(browserName !== 'chromium', 'the origin-private folder stands in for a picked folder');
+  test.setTimeout(400_000);
+  await plantRecording(page, '?factors=file&debug&fwait&lookback=0');
+  await page.getByRole('button', { name: 'Open a Miniscope folder' }).click();
+  await page.getByTestId('run-start').click();
+  // Without look-back there is no Final settle to wait for the compressor: Extract may re-read
+  // the file, and the factors are held once the compressor finishes.
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done', {
+    timeout: 360_000,
+  });
+  await page.getByTestId('back-to-project').click();
+  await page.getByTestId('view-current').click();
+  await page.getByTestId('result-advanced').locator('summary').click();
+  await expect(page.getByTestId('factors-toggle')).toBeEnabled({ timeout: 60_000 });
+  await page.getByTestId('factors-toggle').check();
+  await expect(page.getByTestId('factors-raw-source')).toHaveText(
+    'Raw: the kept compress input, one frame in 300',
+  );
+  await page.getByTestId('factors-raw-help').click();
+  await expect(page.locator('.cala-factors__help')).toContainText('ran without look-back');
+  await page.getByTestId('factors-raw-help').click();
+  // The first kept frame; Difference snaps to the nearest kept one and plays those only.
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 150 ·');
+  await page.getByTestId('factors-frame').fill('1249');
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 1050 ·');
+  await expect(page.getByTestId('factors-speed-multiple')).toContainText(
+    'frames with a raw view only (one in 300)',
+  );
+});
+
+test("Cala: a Joint run's second session replays its own frames in the inspector", async ({
+  page,
+  browserName,
+}) => {
+  skipWithoutOpfs(browserName);
+  test.skip(browserName !== 'chromium', 'the origin-private folder stands in for a picked folder');
+  test.setTimeout(600_000);
+  // Two sessions of 590 frames: the second starts at stream frame 590, its kept frames are 750
+  // and 1050 (session frames 160 and 460).
+  const frames = 590;
+  const avi = aviBase64(96, frames);
+  const rows = Array.from({ length: frames }, (_, f) => `${f},${f * 50},0`).join('\n');
+  const files = ['2026_11_10', '2026_11_11'].flatMap((day, i) => {
+    const scope = `${day}/09_00_00/My_V4_Miniscope`;
+    return [
+      { path: `${scope}/0.avi`, base64: avi },
+      { path: `${scope}/metaData.json`, text: `{"frameRate":"20FPS","framesPerFile":${frames}}` },
+      {
+        path: `${scope}/timeStamps.csv`,
+        text: `Frame Number,Time Stamp (ms),Buffer Index\n${rows}\n`,
+      },
+      {
+        path: `${day}/09_00_00/metaData.json`,
+        text: JSON.stringify({
+          recordingStartTime: { msecSinceEpoch: Date.UTC(2026, 10, 10 + i, 9) },
+        }),
+      },
+    ];
+  });
+  await plantFolder(page, files, '?factors=file&debug&fwait');
+  await page.getByRole('button', { name: 'Open a Miniscope folder' }).click();
+  await expect(page.getByTestId('project-row')).toHaveCount(2);
+  for (const i of [0, 1])
+    await page.getByTestId('project-row').nth(i).getByTestId('row-select').check();
+  await page.getByTestId('plan-chain').click();
+  await expect(page.getByTestId('plan-group').nth(0)).toContainText('Joint: 2 sessions');
+  await page.getByTestId('plan-start').click();
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors', {
+    timeout: 500_000,
+  });
+  await page.getByTestId('back-to-project').click();
+  await expect(page.getByTestId('view-current')).toHaveCount(2, { timeout: 60_000 });
+  await page.getByTestId('view-current').nth(1).click();
+  await page.getByTestId('result-advanced').locator('summary').click();
+  await page.getByTestId('factors-toggle').check();
+  const source = page.getByTestId('factors-raw-source');
+  await expect(source).toContainText('σ median (2/2 kept frames)', { timeout: 60_000 });
+  await page.getByTestId('factors-raw-help').click();
+  await expect(page.getByTestId('factors-raw-gap')).toContainText(
+    'Each lines up best with its input unshifted',
+  );
+  const gap = Number(
+    /by ([\d.]+) σ/.exec((await page.getByTestId('factors-raw-gap').textContent())!)![1],
+  );
+  expect(gap).toBeLessThan(1);
+  await page.getByTestId('factors-raw-help').click();
+  // A frame of the session that is not a kept one: Raw and Difference draw.
+  await page.getByTestId('factors-frame').fill(String(590 + 300));
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 300 ·');
+  await expect(page.getByTestId('factors-empty')).toHaveCount(0);
 });
