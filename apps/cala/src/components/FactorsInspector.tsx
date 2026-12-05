@@ -4,7 +4,8 @@
  * factors (raw), rebuilt from the factors, and their difference in units of Discover's noise;
  * the leftover-structure map; the two offset tile grids with each tile's rank or explained
  * variance; a window timeline; and, for a clicked tile, its spectrum and components. Every image
- * and chart is on a fixed, declared range.
+ * and chart is on a declared range: fixed, or for Raw, Rebuilt and Difference levels the user
+ * types (starting at the declared ones); nothing is fitted from the data.
  */
 import {
   batch,
@@ -21,7 +22,7 @@ import {
   untrack,
   type JSX,
 } from 'solid-js';
-import { createThemeVersion, Icon, resolveCssColor, SegmentedControl } from '@calab/ui';
+import { createThemeVersion, resolveCssColor, SegmentedControl } from '@calab/ui';
 import { ORANGE_PURPLE_LUT, VIRIDIS_LUT } from '@calab/ui/chart';
 import {
   droppedNorm,
@@ -49,11 +50,12 @@ import {
 } from '../lib/factor-source.ts';
 import { FALLBACK_PLAYBACK_FPS, startPlayback } from '../lib/viewer-store.ts';
 import { createHeldRange, RangeControl } from './RangeControl.tsx';
+import { Transport } from './Transport.tsx';
 import type { CellGeometry } from '../lib/cell-overlay.ts';
 import type { DisplayRange } from '../lib/frame-display.ts';
 import { errMsg } from '../lib/errors.ts';
 
-/** The difference view's fixed range: ± this many σ of Discover's noise map. */
+/** The difference view's declared range, where its levels start: ± this many σ of Discover's noise map. */
 export const DIFF_LIMIT = 3;
 /** The leftover map's fixed range: ± this much excess of `(difference / σ)²` over noise. */
 export const LEFTOVER_LIMIT = 3;
@@ -153,15 +155,20 @@ export function FactorsInspector(props: {
   const [scanning, setScanning] = createSignal<number | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [playing, setPlaying] = createSignal(false);
-  /** Playback speed, frames shown per second. */
+  /**
+   * Playback speed, frames per second: frames of the recording in Rebuilt, frames with a raw view
+   * in Raw and Difference. Above the display's refresh rate frames are skipped, not slowed.
+   */
   const [speed, setSpeed] = createSignal(
     Number.isFinite(recordingFps) && recordingFps > 0 ? recordingFps : FALLBACK_PLAYBACK_FPS,
   );
   const [loop, setLoop] = createSignal(true);
-  /** Frames drawn in the last second of play (null: not playing). */
-  const [rate, setRate] = createSignal<number | null>(null);
+  /** Frames advanced and drawn in the last second of play (null: not playing). */
+  const [rate, setRate] = createSignal<{ advanced: number; drawn: number } | null>(null);
+  /** When each step of play was taken and how many frames it advanced, ms (the last second's). */
+  const steps: { t: number; n: number }[] = [];
   /** When each frame of play was drawn, ms (the last second's). */
-  const stepTimes: number[] = [];
+  const draws: number[] = [];
 
   const needsRaw = (m: Mode = mode()) => m === 'raw' || m === 'diff';
   /** In raw and difference views the frame snaps to the nearest frame with a raw view. */
@@ -191,7 +198,8 @@ export function FactorsInspector(props: {
   let windowToken = 0;
   createEffect(
     on(current, (w) => {
-      if (!w || shown()?.window.index === w.index) return;
+      if (!w) return;
+      // The token moves first: a read still pending for another window is dropped when it lands.
       const token = ++windowToken;
       const now = src.windowNow(w);
       if (now) {
@@ -240,8 +248,8 @@ export function FactorsInspector(props: {
     on(
       () => (needsRaw() && rawFrames.has(frame()) ? frame() : null),
       (f) => {
-        if (f === null || rawShown()?.frame === f) return;
         const token = ++rawToken;
+        if (f === null || rawShown()?.frame === f) return;
         readRaw(f).then(
           (values) => {
             if (token !== rawToken) return;
@@ -335,6 +343,8 @@ export function FactorsInspector(props: {
       return;
     }
     if (typeof v === 'string') {
+      // A message is no frame to play on: play stops rather than wait for a frame that never comes.
+      if (untrack(playing)) pause();
       setEmpty(v);
       setDrawn(null);
       ctx.clearRect(0, 0, width, height);
@@ -344,7 +354,7 @@ export function FactorsInspector(props: {
     lutToRgba(v.values, v.lo, v.hi, v.lut, MISSING_RGBA, rgba);
     ctx.putImageData(imageData, 0, 0);
     setDrawn(`${untrack(mode)}:${untrack(frame)}`);
-    if (untrack(playing)) stepTimes.push(performance.now());
+    if (untrack(playing)) draws.push(performance.now());
   });
 
   createEffect(() => {
@@ -433,22 +443,34 @@ export function FactorsInspector(props: {
       if (first !== null) setFrame(first);
     }
     setPlaying(true);
-    stepTimes.length = 0;
+    steps.length = 0;
+    draws.length = 0;
     rateTimer = setInterval(() => {
-      const now = performance.now();
-      while (stepTimes.length && stepTimes[0] < now - 1000) stepTimes.shift();
-      setRate(stepTimes.length);
+      const since = performance.now() - 1000;
+      while (steps.length && steps[0].t < since) steps.shift();
+      while (draws.length && draws[0] < since) draws.shift();
+      setRate({ advanced: steps.reduce((a, x) => a + x.n, 0), drawn: draws.length });
     }, RATE_READOUT_MS);
     stopPlayback = startPlayback({
       fps: () => speed(),
       busy: () => drawn() !== `${mode()}:${frame()}`,
-      step: () => {
-        const n = playNext(frame(), sess.start, end, needsRaw() ? rawFrames : null, loop());
-        if (n === null) return false;
-        setFrame(n);
+      step: (n) => {
+        const raw = needsRaw() ? rawFrames : null;
+        let f = frame();
+        for (let i = 0; i < n; i++) {
+          const next = playNext(f, sess.start, end, raw, loop());
+          if (next === null) {
+            if (i === 0) return false;
+            break;
+          }
+          f = next;
+        }
+        steps.push({ t: performance.now(), n });
+        setFrame(f);
         return true;
       },
       onEnd: pause,
+      keepRate: true,
     });
   }
   onCleanup(pause);
@@ -563,7 +585,7 @@ export function FactorsInspector(props: {
             {
               value: 'diff',
               label: 'Difference',
-              title: "(raw − rebuilt) / σ with Discover's noise map, on a fixed ±3σ scale.",
+              title: "(raw − rebuilt) / σ with Discover's noise map, on ±3σ unless set by hand.",
             },
             {
               value: 'leftover',
@@ -701,28 +723,19 @@ export function FactorsInspector(props: {
           {legend()}
         </p>
       </div>
-      <div class="cala-factors__time">
-        <button
-          type="button"
-          class="btn-secondary btn-small cala-viewer__play"
-          aria-label={playing() ? 'Pause' : 'Play'}
-          title={playing() ? 'Pause' : playTitle()}
-          disabled={!canPlay()}
-          onClick={() => (playing() ? pause() : play())}
-          data-testid="factors-play"
-        >
-          <Icon name={playing() ? 'pause' : 'play'} size={14} />
-        </button>
-        <input
-          type="range"
-          class="cala-slider"
-          min={sess.start}
-          max={end - 1}
-          value={frame()}
-          onInput={(e) => scrubTo(Number(e.currentTarget.value))}
-          aria-label="Frame"
-          data-testid="factors-frame"
-        />
+      <Transport
+        class="cala-factors__time"
+        playing={playing()}
+        onToggle={() => (playing() ? pause() : play())}
+        playDisabled={!canPlay()}
+        playTitle={playTitle()}
+        min={sess.start}
+        max={end - 1}
+        value={frame()}
+        onScrub={scrubTo}
+        playTestid="factors-play"
+        sliderTestid="factors-frame"
+      >
         <span class="cala-readout cala-factors__readout" data-testid="factors-readout">
           frame {frame() - sess.start}
           <Show when={current()}>
@@ -738,9 +751,12 @@ export function FactorsInspector(props: {
             )}
           </Show>
         </span>
-      </div>
+      </Transport>
       <div class="cala-factors__bar">
-        <label class="cala-factors__speed" title="Playback speed: frames shown per second">
+        <label
+          class="cala-factors__speed"
+          title="Playback speed, frames per second: of the recording in Rebuilt, of the frames with a raw view in Raw and Difference. Above the display's refresh rate frames are skipped."
+        >
           Speed{' '}
           <input
             type="number"
@@ -760,9 +776,11 @@ export function FactorsInspector(props: {
           <span class="unit">frames/s</span>
         </label>
         <span class="cala-muted num" data-testid="factors-speed-multiple">
-          {Number.isFinite(recordingFps) && recordingFps > 0
-            ? `${fmtLevel(Number((speed() / recordingFps).toFixed(2)))}× real time (${fmtLevel(recordingFps)} Hz)`
-            : 'recording rate unknown'}
+          {needsRaw() && !rawFrames.everyFrame
+            ? `frames with a raw view only (one in ${SAMPLE_EVERY})`
+            : Number.isFinite(recordingFps) && recordingFps > 0
+              ? `${String(Number((speed() / recordingFps).toFixed(2)))}× real time (${fmtLevel(recordingFps)} Hz)`
+              : 'recording rate unknown'}
         </span>
         <label>
           <input
@@ -774,7 +792,13 @@ export function FactorsInspector(props: {
           Loop the session
         </label>
         <span class="cala-muted num" data-testid="factors-play-rate">
-          {rate() !== null ? `playing ${rate()} frames/s` : ''}
+          {(() => {
+            const r = rate();
+            if (!r) return '';
+            return r.drawn < r.advanced
+              ? `playing ${r.advanced} frames/s, ${r.drawn} drawn`
+              : `playing ${r.advanced} frames/s`;
+          })()}
         </span>
       </div>
       <canvas

@@ -133,6 +133,18 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await page.getByTestId('factors-mode').getByRole('radio', { name: 'Rebuilt' }).click();
   await watchPlaceholder(page);
   const slider = page.getByTestId('factors-frame');
+  // Out to a window not yet read and straight back: the late read of window 2 is dropped.
+  await slider.evaluate((el: HTMLInputElement) => {
+    for (const v of ['1249', '10']) {
+      el.value = v;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 10 · window 0');
+  await expect(page.getByTestId('factors-readout')).toContainText('mean rank');
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 10 · window 0');
+  await expect(page.getByTestId('factors-readout')).toContainText('mean rank');
   for (const [f, w] of [
     [600, 1],
     [599, 0],
@@ -183,6 +195,9 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await page.getByTestId('factors-diff-levels-hi').press('Enter');
   await expect(legend).toContainText('purple −3 to orange +5, set by hand');
   // Play steps through the kept frames only, looping in the session.
+  await expect(page.getByTestId('factors-speed-multiple')).toContainText(
+    'frames with a raw view only (one in 300)',
+  );
   await page.getByTestId('factors-play').click();
   await expect(page.getByTestId('factors-readout')).toContainText('frame 150 ·', {
     timeout: 10_000,

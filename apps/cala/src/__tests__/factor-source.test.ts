@@ -155,46 +155,77 @@ describe('raw frames and play order', () => {
 
 describe('startPlayback', () => {
   let frames: ((t: number) => void)[] = [];
+  let clock = 0;
   afterEach(() => {
     vi.unstubAllGlobals();
     frames = [];
+    clock = 0;
   });
-  const run = (until: number, dt: number) => {
-    for (let t = dt; t <= until; t += dt) {
+  /** Animation frames every `dt` ms for `span` ms more. */
+  const run = (span: number, dt: number) => {
+    const stop = clock + span;
+    while (clock + dt <= stop + 1e-6) {
+      clock += dt;
       const f = frames;
       frames = [];
-      for (const cb of f) cb(t);
+      for (const cb of f) cb(clock);
     }
   };
-
-  it('steps at the set rate below the refresh rate, waits while busy, and stops at the end', () => {
+  const stub = () => {
     vi.stubGlobal('performance', { now: () => 0 });
     vi.stubGlobal('requestAnimationFrame', (cb: (t: number) => void) => frames.push(cb));
     vi.stubGlobal('cancelAnimationFrame', () => {});
+  };
+
+  it('one frame per interval, at most one per animation frame (the Raw file tab)', () => {
+    stub();
     let steps = 0;
+    startPlayback({
+      fps: () => 40,
+      busy: () => false,
+      step: (n) => !!(steps += n),
+      onEnd: () => {},
+    });
+    // 40 fps on 60 Hz: a step on every other animation frame.
+    run(1000, 1000 / 60);
+    expect(steps).toBe(30);
+  });
+
+  it('keepRate holds the rate above the refresh rate, waits while busy, and stops at the end', () => {
+    stub();
+    let advanced = 0;
+    let calls = 0;
     let busy = false;
     let ended = false;
     startPlayback({
-      fps: () => 40,
+      fps: () => 240,
       busy: () => busy,
-      step: () => ++steps < 1000,
+      step: (n) => {
+        calls++;
+        advanced += n;
+        return advanced < 400;
+      },
       onEnd: () => (ended = true),
+      keepRate: true,
     });
-    // 1 s of 60 Hz animation frames: 40 steps, not the 30 a step on every other frame gives.
     run(1000, 1000 / 60);
-    expect(steps).toBeGreaterThanOrEqual(39);
-    expect(steps).toBeLessThanOrEqual(41);
+    expect(advanced).toBeGreaterThanOrEqual(238);
+    expect(advanced).toBeLessThanOrEqual(240);
+    expect(calls).toBeLessThanOrEqual(60);
+    // Time spent busy is not made up afterwards.
     busy = true;
-    const held = steps;
+    const held = advanced;
     run(500, 1000 / 60);
-    expect(steps).toBe(held);
-    expect(ended).toBe(false);
+    expect(advanced).toBe(held);
+    busy = false;
+    run(1000 / 60, 1000 / 60);
+    expect(advanced - held).toBeLessThanOrEqual(5);
+    run(1000, 1000 / 60);
+    expect(ended).toBe(true);
   });
 
   it('the returned function stops it', () => {
-    vi.stubGlobal('performance', { now: () => 0 });
-    vi.stubGlobal('requestAnimationFrame', (cb: (t: number) => void) => frames.push(cb));
-    vi.stubGlobal('cancelAnimationFrame', () => {});
+    stub();
     let steps = 0;
     const stop = startPlayback({
       fps: () => 10,

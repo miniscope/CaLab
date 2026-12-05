@@ -18,31 +18,50 @@ export interface PlaybackDrive {
   fps: () => number;
   /** The previous step is not on screen yet: the next one waits, so a slow source slows playback. */
   busy: () => boolean;
-  /** Show the next frame; false at the end (playback stops and `onEnd` runs). */
-  step: () => boolean;
+  /** Advance `n` frames (n >= 1) and show the frame reached; false at the end (playback stops and `onEnd` runs). */
+  step: (n: number) => boolean;
   onEnd: () => void;
+  /**
+   * Hold the rate: steps advance as many frames as fell due since the last one, so a rate above
+   * the display's refresh rate skips frames instead of slowing. Off: one frame per step, at most
+   * one step per animation frame and interval.
+   */
+  keepRate?: boolean;
 }
 
 /**
- * Steps `drive` once per `1000 / fps()` ms on animation frames, at most one step per animation
- * frame, never while `busy()`. Lateness up to one interval carries over to the next step, so the
- * rate holds below the display's refresh rate. Returns the function that stops it.
+ * Steps `drive` on animation frames, never while `busy()`: one frame per `1000 / fps()` ms, or
+ * with `keepRate` every frame that fell due (time spent busy does not count). Returns the
+ * function that stops it.
  */
 export function startPlayback(drive: PlaybackDrive): () => void {
   let raf = 0;
   let stopped = false;
   let last = performance.now();
+  let credit = 0;
+  const advance = (n: number): boolean => {
+    if (drive.step(n)) return true;
+    stopped = true;
+    drive.onEnd();
+    return false;
+  };
   const tick = (now: number) => {
     if (stopped) return;
-    const interval = 1000 / drive.fps();
-    const late = now - last - interval;
-    if (!drive.busy() && late >= 0) {
-      last = now - Math.min(late, interval);
-      if (!drive.step()) {
-        stopped = true;
-        drive.onEnd();
-        return;
+    if (drive.keepRate) {
+      if (drive.busy()) {
+        last = now;
+      } else {
+        credit += ((now - last) * drive.fps()) / 1000;
+        last = now;
+        const n = Math.floor(credit);
+        if (n >= 1) {
+          credit -= n;
+          if (!advance(n)) return;
+        }
       }
+    } else if (!drive.busy() && now - last >= 1000 / drive.fps()) {
+      last = now;
+      if (!advance(1)) return;
     }
     raf = requestAnimationFrame(tick);
   };

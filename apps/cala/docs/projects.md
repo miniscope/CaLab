@@ -477,12 +477,15 @@ folder's handle, or among the files of a folder picked through a file input).
   - Raw views come through `RawFrames` (`factor-source.ts`: which frames have one, and
     each one's frame); `keptInputFrames` serves the kept samples. Raw and Difference
     exist only on those frames.
-  - Play (`startPlayback` in `src/lib/viewer-store.ts`, shared with the Raw file tab):
-    one step per `1000 / speed` ms, never before the previous frame is drawn, so a slow
-    read slows play instead of skipping. Rebuilt steps every frame, Raw and Difference
-    the frames with a raw view (`playNext`), Leftover does not play; **Loop the
-    session** wraps to its first frame. Speed is in frames shown per second (1 to 240,
-    the recording's rate by default); play never starts by itself.
+  - Play (`startPlayback` in `src/lib/viewer-store.ts`, shared with the Raw file tab, and
+    the shared `Transport` controls): never steps before the previous frame is drawn,
+    and with `keepRate` advances every frame that fell due, so a speed above the
+    display's refresh rate skips frames and time spent reading does not count (a slow
+    read slows play). Rebuilt steps through every frame, Raw and Difference through the
+    frames with a raw view (`playNext`); Leftover does not play; **Loop the session**
+    wraps to its first frame. Speed is in frames per second (1 to 240, the recording's
+    rate by default); the readout shows the frames advanced and drawn in the last
+    second. Play never starts by itself.
   - Reads: `FactorSource` keeps up to three decoded windows (`KEPT_WINDOWS`: the one on
     screen, the one asked for, one read ahead) and reads the window after the shown
     one ahead. Window reads may overlap and resolve in any order: the inspector takes a
