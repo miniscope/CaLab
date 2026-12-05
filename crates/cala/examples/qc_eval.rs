@@ -258,8 +258,10 @@
 //!   --psf-sigma S      the slow loop's PSF smoothing σ, px (default 1.5)
 //!   --flatten-sigma S  the glow flattener's σ, px (default 2 × the diameter)
 //!   --tile-px T / --margin-px M  slow-loop tile side and margin (64 / 24)
-//!   --bin K            `real` only: mean of each K × K pixel block, rounded
-//!                      to u8 (a recording at 1/K the resolution)
+//!   --bin K            mean of each K × K pixel block, rounded to u8 (a
+//!                      recording at 1/K the resolution). A sim also needs
+//!                      its ground truth binned (`tools/cala-eval/bin_sim.py`
+//!                      writes a sim directory with a binned `oracle.bin`).
 //!   --stats-half-life F  half-life (frames) of the footprint statistics
 //!                      (default 6000).
 //!   --drop-step        keep stepping the slow loop on dropped batches (only
@@ -5810,7 +5812,6 @@ fn main() {
         input.clone()
     };
     let bin: usize = arg_value(&args, "--bin").map_or(1, |s| s.parse().unwrap());
-    assert!(bin == 1 || mode == "real", "--bin is for `real` only");
     let mut rec = Recording::open(&avi_dir, bin);
     if bin > 1 {
         println!(
@@ -5821,6 +5822,17 @@ fn main() {
     let dims = rec.dims;
     let n_px = dims.pixels();
     let mut oracle = has_gt.then(|| read_oracle(&input.join("oracle.bin")));
+    if let Some(o) = &oracle {
+        assert!(
+            o.dims.width == dims.width && o.dims.height == dims.height,
+            "oracle.bin is {}x{} px, the (binned) recording {}x{}: with --bin K a sim needs \
+             its ground truth binned K x K too (tools/cala-eval/bin_sim.py)",
+            o.dims.width,
+            o.dims.height,
+            dims.width,
+            dims.height
+        );
+    }
     // GT frame alignment (motion runs): cala registers to its warm-up
     // template, not to the sim's tissue frame; see [`FrameOffset`].
     let gt_offset = arg_value(&args, "--gt-offset").unwrap_or_else(|| "auto".into());
