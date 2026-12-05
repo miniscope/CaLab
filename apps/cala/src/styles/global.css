@@ -795,7 +795,7 @@
 /* ---- Factors inspector (ResultView, "Show factors") ---- */
 
 /* The factors inspector fills the FOV column at a fixed height: only the image takes the
-   leftover space, and every other row keeps its size whatever the mode, panel or picked tile. */
+   leftover space, and every other row keeps its size whatever the mode or picked tile. */
 .cala-factors {
   display: flex;
   flex-direction: column;
@@ -835,6 +835,18 @@
 .cala-factors__image {
   position: relative;
   width: min(100cqw, calc(100cqh * var(--fi-aspect, 1)));
+  /* clip, not hidden: a hidden box can still be scrolled (focus, scroll into view), which would
+     shift the zoomed layer away from the view the zoom state describes. */
+  overflow: clip;
+  touch-action: none;
+}
+
+.cala-factors__image--zoomed .cala-factors__overlay {
+  cursor: grab;
+}
+
+.cala-factors__image--zoomed:active .cala-factors__overlay {
+  cursor: grabbing;
 }
 
 .cala-factors__canvas {
@@ -930,71 +942,185 @@
 
 .cala-factors__tile {
   flex: none;
-  height: 11.5rem;
-  overflow: hidden;
-  border-top: 1px solid var(--border-subtle);
-  padding-top: var(--space-xs);
-}
-
-.cala-factors__tile-empty {
   margin: 0;
+  padding-top: var(--space-xs);
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.85rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-.cala-factors__detail {
+/* ---- Factors component panel (the right column while a tile is picked) ---- */
+
+.cala-main__hidden {
+  display: none !important;
+}
+
+.cala-main__tabs {
+  display: contents;
+}
+
+.cala-main__panel,
+.cala-main__panel > div {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.cala-main--narrow .cala-main__panel {
+  flex: none;
+  height: calc(100vh - 140px);
+}
+
+.cala-main .cala-fcomp {
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
-  height: 100%;
+  overflow: hidden;
 }
 
-.cala-factors__detail-head {
+.cala-fcomp__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.cala-fcomp__title {
   margin: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.cala-factors__detail-row {
-  display: flex;
-  gap: var(--space-md);
-  min-height: 0;
-  flex: 1;
+.cala-fcomp__summary {
+  margin: 0;
+  font-size: 0.85rem;
+  white-space: normal;
 }
 
-.cala-factors__fig {
+.cala-fcomp--reading {
+  opacity: 0.6;
+}
+
+.cala-fcomp__fig {
   display: flex;
   flex-direction: column;
   gap: 2px;
   margin: 0;
+}
+
+.cala-fcomp__fig figcaption,
+.cala-fcomp__note {
+  margin: 0;
+  font-size: 0.75rem;
+}
+
+.cala-fcomp__spectrum {
+  width: 100%;
+  height: 4.5rem;
+}
+
+/* Columns shared by the header and every row. */
+.cala-fcomp__cols,
+.cala-fcomp__row {
+  display: grid;
+  grid-template-columns: 1.75rem 3.25rem minmax(0, 1fr) 6.5rem;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.cala-fcomp__cols {
+  padding: 0 var(--space-xs);
+  font-size: 0.75rem;
+}
+
+.cala-fcomp__axis {
+  display: flex;
+  justify-content: space-between;
+}
+
+.cala-fcomp__list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.cala-fcomp__none {
+  margin: var(--space-sm) 0;
+}
+
+.cala-fcomp__row {
+  padding: 3px var(--space-xs);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.cala-fcomp__row:hover {
+  background: var(--bg-secondary);
+}
+
+.cala-fcomp__row--chosen {
+  border-color: var(--accent);
+}
+
+.cala-fcomp__num {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: right;
+  cursor: pointer;
+}
+
+.cala-fcomp__spatial {
+  width: 3.25rem;
+  height: 3.25rem;
+  image-rendering: pixelated;
+  object-fit: contain;
+}
+
+.cala-fcomp__trace {
+  position: relative;
+  display: block;
   min-width: 0;
 }
 
-.cala-factors__fig figcaption {
-  font-size: 0.75rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.cala-factors__plot {
-  height: 7.5rem;
-  width: auto;
-  max-width: 100%;
-}
-
-.cala-factors__comps {
-  display: grid;
-  grid-template-columns: repeat(3, 3.6rem);
-  grid-auto-rows: 3.6rem;
-  gap: var(--space-xs);
-  height: 7.5rem;
-  overflow: hidden;
-}
-
-.cala-factors__comp {
+.cala-fcomp__trace canvas {
+  display: block;
   width: 100%;
-  height: 100%;
-  image-rendering: pixelated;
+  height: 30px;
+}
+
+/* The frame on screen: one variable on the list moves every row's marker. */
+.cala-fcomp__marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--fc-frame, 0) * 100%);
+  width: 2px;
+  margin-left: -1px;
+  background: var(--accent);
+}
+
+.cala-fcomp__list--off .cala-fcomp__marker {
+  display: none;
+}
+
+.cala-fcomp__stats {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.75rem;
 }
 
 .cala-result__advanced summary {

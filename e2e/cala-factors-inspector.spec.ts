@@ -94,6 +94,16 @@ async function watchPlaceholder(page: Page): Promise<void> {
   });
 }
 
+/** Pixels of the overlay with any opacity inside tile A (0, 0), its border lines left out. */
+async function tileInk(page: Page): Promise<number> {
+  return page.getByTestId('factors-overlay').evaluate((c: HTMLCanvasElement) => {
+    const d = c.getContext('2d')!.getImageData(3, 3, 58, 58).data;
+    let n = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++;
+    return n;
+  });
+}
+
 const placeholderSeen = (page: Page): Promise<boolean> =>
   page.evaluate(() => (window as unknown as { __placeholder: boolean }).__placeholder);
 
@@ -155,12 +165,49 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
     await expect(page.getByTestId('factors-empty')).toHaveCount(0);
     expect(await box()).toEqual(startBox);
   }
-  // A tile: its spectrum and components, in the fixed tile section (the image keeps its size).
+  // A tile: its components open in the right column in place of the tabs (the image keeps its
+  // size), one row per kept component with its spatial image and its time course.
+  const plot = page.locator('.cala-run__timeline');
+  const plotBox = await plot.boundingBox();
+  expect(plotBox?.height).toBeGreaterThan(50);
   await page.getByTestId('factors-overlay').click({ position: { x: 10, y: 10 } });
   await expect(page.getByTestId('factors-tile')).toContainText('Tile A at (0, 0) px');
   await expect(page.getByTestId('factors-spectrum')).toBeVisible();
+  await expect(page.getByTestId('factors-tile-hint')).toContainText('components are on the right');
+  await expect(page.getByTestId('tab-result')).toBeHidden();
+  const rank = Number(await page.getByTestId('factors-panel-rank').textContent());
+  expect(rank).toBeGreaterThan(0);
+  const rows = page.getByTestId('factors-component-row');
+  await expect(rows).toHaveCount(rank);
+  await expect(page.getByTestId('factors-component-spatial')).toHaveCount(rank);
+  await expect(page.getByTestId('factors-component-trace')).toHaveCount(rank);
+  await expect(rows.first().getByTestId('factors-component-rho')).toContainText('/ 0.20');
+  // A row click tints its component over the tile on the image; a second click clears it.
+  const inkBefore = await tileInk(page);
+  await rows.first().click();
+  await expect(rows.first().getByTestId('factors-component-pick')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect.poll(() => tileInk(page)).toBeGreaterThan(inkBefore + 100);
+  await rows.first().click();
+  await expect(rows.first().getByTestId('factors-component-pick')).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  await expect.poll(() => tileInk(page)).toBe(inkBefore);
+  await rows.first().click();
   expect(await box()).toEqual(startBox);
   expect(await scrolling(page)).toEqual([]);
+  // Close brings the tabs back as they were (the Result tab's plot at its size), and a click on
+  // the tile opens the panel again.
+  await page.getByTestId('factors-panel-close').click();
+  await expect(page.getByTestId('tab-result')).toBeVisible();
+  const plotAfter = await plot.boundingBox();
+  expect([plotAfter?.width, plotAfter?.height]).toEqual([plotBox?.width, plotBox?.height]);
+  await page.getByTestId('factors-overlay').click({ position: { x: 10, y: 10 } });
+  await expect(page.getByTestId('factors-tile')).toContainText('Tile A at (0, 0) px');
+  await rows.first().click();
 
   // Across window boundaries, both ways, in a view without kept-frame snapping: the image never
   // shows a placeholder while the next window is read (the last frame stays up).
@@ -191,7 +238,13 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
     await expect(page.getByTestId('factors-readout')).toContainText(`frame ${f} · window ${w}`);
     await expect(page.getByTestId('factors-readout')).toContainText('mean rank');
   }
+  // The panel followed the window: window 2's 50 frames, the marker at the frame on screen.
   await expect(page.getByTestId('factors-tile')).toContainText('Tile A at (0, 0) px');
+  await expect(page.getByTestId('factors-panel-summary')).toContainText('window 2 (60.0 s to');
+  await expect(page.getByTestId('factors-component-rho').first()).toContainText(
+    `/ ${(4 / Math.sqrt(50)).toFixed(2)}`,
+  );
+  await expect(page.getByTestId('factors-components')).toHaveAttribute('style', /--fc-frame: 1/);
 
   // Play from just before a window boundary, across it, then pause.
   await slider.fill('580');
@@ -265,8 +318,17 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await expect(page.getByTestId('factors-scan')).toHaveText('Scan again');
   await page.getByTestId('factors-mode').getByRole('radio', { name: 'Leftover' }).click();
   await expect(page.getByTestId('factors-play')).toBeDisabled();
+  await expect(page.getByTestId('factors-speed-multiple')).toHaveText(
+    'Leftover is one image per window: no play',
+  );
+  await expect(legend).toContainText('Purple −0.500 to orange +0.500, fixed');
+  await expect(legend).toContainText('This window: min');
+  await page.getByTestId('factors-leftover-levels-hi').fill('1');
+  await page.getByTestId('factors-leftover-levels-hi').press('Enter');
+  await expect(legend).toContainText('to orange +1, set by hand');
   await page.getByRole('radio', { name: 'Session' }).click();
   await expect(page.getByTestId('factors-empty')).toHaveCount(0);
+  await expect(legend).toContainText('This session: min');
   expect(await box()).toEqual(startBox);
   // The Raw view's "?": the gap in σ and the alignment check (clicking it may scroll the page).
   await page.getByTestId('factors-raw-help').click();
@@ -274,9 +336,52 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
     'Each lines up best with its input unshifted',
   );
   await page.getByTestId('factors-raw-help').click();
-  // A larger window: still no scrolling.
+  // A larger window: still no scrolling, with the component panel open.
   await page.setViewportSize({ width: 1920, height: 1200 });
+  await expect(page.getByTestId('factors-component-row').first()).toBeVisible();
   await expect.poll(() => scrolling(page)).toEqual([]);
+  // Close: the tabs come back.
+  await page.getByTestId('factors-panel-close').click();
+  await expect(page.getByTestId('factors-tile')).toHaveCount(0);
+  await expect(page.getByTestId('tab-result')).toBeVisible();
+
+  // Zoom inside the image's fixed box, in every view; a click still picks the tile under it. At
+  // 225 % about the centre, stage point 0.75 is image pixel 61 (tile A at 0, 0; 75 at fit) and
+  // stage point 0.88 is image pixel 66 (tile A at 64, 64).
+  const image = page.getByTestId('factors-image');
+  const zoomBox = await box();
+  await image.getByRole('button', { name: 'Zoom in' }).click();
+  await image.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(page.getByTestId('factors-zoom')).toHaveText('225%');
+  const at = async (f: number) => {
+    const b = (await image.boundingBox())!;
+    await image.click({ position: { x: f * b.width, y: f * b.height } });
+  };
+  await at(0.75);
+  await expect(page.getByTestId('factors-tile')).toContainText('Tile A at (0, 0) px');
+  await at(0.88);
+  await expect(page.getByTestId('factors-tile')).toContainText('Tile A at (64, 64) px');
+  for (const mode of ['Raw', 'Rebuilt', 'Difference', 'Leftover']) {
+    await page.getByTestId('factors-mode').getByRole('radio', { name: mode }).click();
+    await expect(page.getByTestId('factors-zoom')).toHaveText('225%');
+    expect(await box()).toEqual(zoomBox);
+  }
+  // Play while zoomed: the view stays where it is.
+  await page.getByTestId('factors-mode').getByRole('radio', { name: 'Rebuilt' }).click();
+  const before = await page.getByTestId('factors-readout').textContent();
+  await page.getByTestId('factors-play').click();
+  await expect(page.getByTestId('factors-readout')).not.toHaveText(before!);
+  await page.getByTestId('factors-play').click();
+  await expect(page.getByTestId('factors-zoom')).toHaveText('225%');
+  await expect(page.getByTestId('factors-tile')).toContainText('Tile A at (64, 64) px');
+  await image.getByRole('button', { name: 'Fit' }).click();
+  await expect(page.getByTestId('factors-zoom')).toHaveText('100%');
+  await at(0.75);
+  await expect(page.getByTestId('factors-tile')).toContainText('Tile A at (64, 64) px');
+  await at(0.25);
+  await expect(page.getByTestId('factors-tile')).toContainText('Tile A at (0, 0) px');
+  expect(await scrolling(page)).toEqual([]);
+  await page.getByTestId('factors-panel-close').click();
   await toggle.uncheck();
   await expect(inspector).toHaveCount(0);
 
@@ -364,6 +469,11 @@ test("Cala: a Joint run's second session replays its own frames in the inspector
   await page.getByTestId('plan-start').click();
   await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors', {
     timeout: 500_000,
+  });
+  // Extract's line can say done before the run's results are written; leaving earlier asks
+  // first (the leave guard), and the dismissed dialog keeps the page.
+  await expect(page.getByTestId('session-run-status')).toContainText('results written', {
+    timeout: 120_000,
   });
   await page.getByTestId('back-to-project').click();
   await expect(page.getByTestId('view-current')).toHaveCount(2, { timeout: 60_000 });
