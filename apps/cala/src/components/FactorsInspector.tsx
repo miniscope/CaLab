@@ -5,9 +5,10 @@
  * the recording cannot be replayed), rebuilt from the factors, and their difference in units of
  * Discover's noise;
  * the leftover-structure map; the two offset tile grids with each tile's rank or explained
- * variance; a window timeline; and, for a clicked tile, its spectrum and components. Every image
- * and chart is on a declared range: fixed, or for Raw, Rebuilt and Difference levels the user
- * types (starting at the declared ones); nothing is fitted from the data.
+ * variance; and a window timeline. A clicked tile opens its component panel (`FactorComponents.tsx`)
+ * in the result view's right column, and a clicked component is tinted over the tile on the image.
+ * Every image and chart is on a declared range: fixed, or for Raw, Rebuilt and Difference levels
+ * the user types (starting at the declared ones); nothing is fitted from the data.
  */
 import {
   batch,
@@ -15,7 +16,6 @@ import {
   createMemo,
   createResource,
   createSignal,
-  For,
   Match,
   on,
   onCleanup,
@@ -24,21 +24,22 @@ import {
   untrack,
   type JSX,
 } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import { createThemeVersion, HelpTip, resolveCssColor, SegmentedControl } from '@calab/ui';
 import { ORANGE_PURPLE_LUT, VIRIDIS_LUT } from '@calab/ui/chart';
 import {
-  droppedNorm,
+  componentRows,
   explainedOf,
   finiteMean,
   GREY_LUT,
   LeftoverMean,
   leftoverOf,
+  mapSpread,
   lutToRgba,
   meanRank,
   SAMPLE_EVERY,
   sampleFramesIn,
   sigmaDiff,
-  singularValues,
   tileAt,
   windowAt,
   windowsIn,
@@ -64,19 +65,24 @@ import { Transport } from './Transport.tsx';
 import type { CellGeometry } from '../lib/cell-overlay.ts';
 import type { DisplayRange } from '../lib/frame-display.ts';
 import { errMsg } from '../lib/errors.ts';
+import { ComponentPanel, unitLimit, type TileComponents } from './FactorComponents.tsx';
+import { createZoomPan, ZoomControls } from './ZoomPan.tsx';
+import { viewTransform } from '../lib/fov-view.ts';
 
 /** The difference view's declared range, where its levels start: ± this many σ of Discover's noise map. */
 export const DIFF_LIMIT = 3;
-/** The leftover map's fixed range: ± this much excess of `(difference / σ)²` over noise. */
-export const LEFTOVER_LIMIT = 3;
+/**
+ * The leftover map's declared range, where its levels start: ± this much excess of
+ * `(difference / σ)²` over noise; also the timeline's fixed range for a window's mean leftover.
+ * Real data sits near 0 (p99 about 0.2): see tools/cala-eval/results/2026-12-04-factors-leftover-range.md.
+ */
+export const LEFTOVER_LIMIT = 0.5;
 /** Rank shading's fixed range, components (a tile with more is drawn as this). */
 export const RANK_SCALE_MAX = 64;
-/** The spectrum's floor: a log axis from this share of the tile's energy up to 1. */
-export const SPECTRUM_FLOOR = 1e-4;
 /** The highest playback speed the speed field takes, frames per second. */
 export const MAX_PLAY_FPS = 240;
-/** Components drawn per clicked tile. */
-const SHOW_COMPONENTS = 6;
+/** The tint of a clicked component over the image: its opacity at the display range's ends. */
+const TINT_ALPHA = 0.85;
 
 /** The FOV overlay's colours: fixed, like the cell overlay's (they do not follow the theme). */
 const GRID_COLOR = ['rgba(255,255,255,0.75)', 'rgba(255,255,255,0.45)'] as const;
@@ -137,6 +143,10 @@ export interface FactorsInspectorProps {
   rebuiltNote: string;
   /** The recording's frame rate, Hz (NaN: unknown): play's default speed and its real-time multiple. */
   fps: number;
+  /** Where a clicked tile's component panel mounts (undefined: not yet in the page). */
+  panelHost: HTMLElement | undefined;
+  /** Called with true while a tile's component panel is open, false when it closes or the inspector ends. */
+  onTileOpen: (open: boolean) => void;
 }
 
 /**
@@ -202,7 +212,12 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
   const [shade, setShade] = createSignal<Shade>('none');
   const [shadeGrid, setShadeGrid] = createSignal<0 | 1>(0);
   const [scope, setScope] = createSignal<Scope>('window');
-  const [picked, setPicked] = createSignal<TileStat | null>(null);
+  /** The clicked tile, by place: the same grid and corner in every window (null: none). */
+  const [pickedAt, setPickedAt] = createSignal<{ grid: 0 | 1; x0: number; y0: number } | null>(
+    null,
+  );
+  /** The highlighted component of the clicked tile, by column (null: none). */
+  const [chosen, setChosen] = createSignal<number | null>(null);
   const [scan, setScan] = createSignal<Scan | null>(null);
   const [scanning, setScanning] = createSignal<number | null>(null);
   const [error, setError] = createSignal<string | null>(null);
@@ -240,6 +255,9 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
   const DIFF_DECLARED = { lo: -DIFF_LIMIT, hi: DIFF_LIMIT };
   const diff = createHeldRange();
   diff.setManual({ ...DIFF_DECLARED });
+  const LEFT_DECLARED = { lo: -LEFTOVER_LIMIT, hi: LEFTOVER_LIMIT };
+  const left = createHeldRange();
+  left.setManual({ ...LEFT_DECLARED });
 
   const current = () => windowAt(windows, frame());
   /**
@@ -285,6 +303,28 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
       if (next && next.index !== w.window.index) src.prefetch(next);
     }),
   );
+
+  /** The clicked tile in the shown window: its stats and components come from that one window. */
+  const picked = createMemo((): TileStat | null => {
+    const at = pickedAt();
+    const w = shown();
+    if (!at || !w) return null;
+    return w.tiles.find((t) => t.grid === at.grid && t.x0 === at.x0 && t.y0 === at.y0) ?? null;
+  });
+  /** The clicked tile's components, read once per window and tile (the panel and the tint). */
+  const detail = createMemo((): TileComponents | null => {
+    const t = picked();
+    const w = untrack(shown);
+    if (!t || !w) return null;
+    return { tile: t, window: w.window, ...componentRows(t, w.components(t.index)) };
+  });
+  const closeTile = () =>
+    batch(() => {
+      setPickedAt(null);
+      setChosen(null);
+    });
+  createEffect(() => props.onTileOpen(picked() !== null));
+  onCleanup(() => props.onTileOpen(false));
 
   const [sigma] = createResource(() => src.noiseMap(sess.index, px));
 
@@ -347,6 +387,14 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
     const s = sigma();
     return w && s && mode() === 'leftover' ? leftoverOf(w.discarded(), s) : null;
   });
+  /** The leftover map on screen: the window's, or after a scan the session's (null: none yet). */
+  const shownLeftover = (): Float32Array | null =>
+    scope() === 'run' ? (scan()?.leftover ?? null) : leftoverMap();
+  /** The spread of the leftover map on screen, for its legend. */
+  const leftoverSpread = createMemo(() => {
+    const l = mode() === 'leftover' ? shownLeftover() : null;
+    return l ? mapSpread(l) : null;
+  });
 
   const rebuildBuf = new Float32Array(px);
   const diffBuf = new Float32Array(px);
@@ -362,15 +410,11 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
     if (m === 'leftover') {
       if (sigma.loading) return 'wait';
       if (!s) return "Discover's noise map was not kept for this session.";
-      if (scope() === 'run') {
-        const l = scan()?.leftover;
-        return l
-          ? { values: l, lo: -LEFTOVER_LIMIT, hi: LEFTOVER_LIMIT, lut: ORANGE_PURPLE_LUT }
-          : 'Scan the windows for the leftover map of the whole session.';
-      }
-      const l = leftoverMap();
-      return l
-        ? { values: l, lo: -LEFTOVER_LIMIT, hi: LEFTOVER_LIMIT, lut: ORANGE_PURPLE_LUT }
+      const r = left.range() ?? LEFT_DECLARED;
+      const l = shownLeftover();
+      if (l) return { values: l, lo: r.lo, hi: r.hi, lut: ORANGE_PURPLE_LUT };
+      return scope() === 'run'
+        ? 'Scan the windows for the leftover map of the whole session.'
         : 'wait';
     }
     const g = grey.range();
@@ -406,6 +450,13 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
 
   let image!: HTMLCanvasElement;
   let overlay!: HTMLCanvasElement;
+  let stage!: HTMLDivElement;
+  // Zoom and pan inside the image's fixed box, as the field of view does; a click picks a tile.
+  const zoom = createZoomPan({
+    stage: () => stage,
+    imageWidth: () => width,
+    onClick: (e) => pick(e),
+  });
   const [empty, setEmpty] = createSignal<string | null>(null);
   /** The mode and frame the image shows (null: none yet, or a message). */
   const [drawn, setDrawn] = createSignal<string | null>(null);
@@ -414,6 +465,7 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
   createEffect(() => {
     grey.revision();
     diff.revision();
+    left.revision();
     const v = picture();
     const ctx = image?.getContext('2d');
     if (!ctx) return;
@@ -436,6 +488,19 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
     setDrawn(`${untrack(mode)}:${untrack(frame)}`);
     if (untrack(playing)) draws.push(performance.now());
   });
+
+  // The tint of the highlighted component: drawn on a tile-sized canvas, then over the overlay.
+  const tint = document.createElement('canvas');
+  function drawTint(ctx: CanvasRenderingContext2D, t: TileStat, unit: Float32Array): void {
+    const lim = unitLimit(t.w * t.h);
+    const rgba = lutToRgba(unit, -lim, lim, ORANGE_PURPLE_LUT);
+    for (let q = 0; q < unit.length; q++)
+      rgba[4 * q + 3] = Math.round(255 * TINT_ALPHA * Math.min(1, Math.abs(unit[q]) / lim));
+    tint.width = t.w;
+    tint.height = t.h;
+    tint.getContext('2d')?.putImageData(new ImageData(rgba, t.w, t.h), 0, 0);
+    ctx.drawImage(tint, t.x0, t.y0);
+  }
 
   createEffect(() => {
     theme();
@@ -471,6 +536,9 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
     }
     ctx.setLineDash([]);
     const p = picked();
+    const d = detail();
+    const row = d?.rows.find((r) => r.j === chosen());
+    if (p && row) drawTint(ctx, p, row.spatial);
     if (p) {
       const geo = props.geometry;
       if (geo) {
@@ -486,22 +554,19 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
     }
   });
 
-  // A picked tile follows the window: the same place on the same grid.
-  createEffect(
-    on(shown, (w) => {
-      const p = untrack(picked);
-      if (!w || !p) return;
-      setPicked(w.tiles.find((t) => t.grid === p.grid && t.x0 === p.x0 && t.y0 === p.y0) ?? null);
-    }),
-  );
-
-  const pick = (e: MouseEvent) => {
+  const pick = (e: PointerEvent) => {
     const w = shown();
     if (!w) return;
     const r = overlay.getBoundingClientRect();
     const x = Math.floor(((e.clientX - r.left) / r.width) * width);
     const y = Math.floor(((e.clientY - r.top) / r.height) * height);
-    setPicked(tileAt(w.tiles, shadeGrid(), x, y));
+    const t = tileAt(w.tiles, shadeGrid(), x, y);
+    const at = pickedAt();
+    if (t && at && t.grid === at.grid && t.x0 === at.x0 && t.y0 === at.y0) return;
+    batch(() => {
+      setPickedAt(t ? { grid: t.grid, x0: t.x0, y0: t.y0 } : null);
+      setChosen(null);
+    });
   };
 
   // Play: steps the frame at `speed` frames per second, each step only once the last is drawn.
@@ -638,8 +703,16 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
         const d = diff.range() ?? DIFF_DECLARED;
         return `(raw − rebuilt) / σ, purple ${fmtSigned(d.lo)} to orange ${fmtSigned(d.hi)}${d.lo === -DIFF_LIMIT && d.hi === DIFF_LIMIT ? ', fixed' : ', set by hand'}. σ: Discover's per-pixel noise map, the newest of this session.`;
       }
-      default:
-        return `mean of (difference / σ)² − 1 over the ${scope() === 'run' ? 'session' : 'window'}: 0 is noise only, orange is signal the rank cut dropped (fixed ±${LEFTOVER_LIMIT}).`;
+      default: {
+        const r = left.range() ?? LEFT_DECLARED;
+        const fixed = r.lo === LEFT_DECLARED.lo && r.hi === LEFT_DECLARED.hi;
+        const sp = leftoverSpread();
+        const over = scope() === 'run' ? 'session' : 'window';
+        const spread = sp
+          ? `This ${over}: min ${fmtSigned(sp.min)}, median ${fmtSigned(sp.p50)}, p99 ${fmtSigned(sp.p99)}. `
+          : '';
+        return `${spread}Purple ${fmtSigned(r.lo)} to orange ${fmtSigned(r.hi)}${fixed ? ', fixed' : ', set by hand'}: mean (difference / σ)² − 1 over the ${over}, 0 is noise only, orange is structure the rank cut dropped; dark grey: no data (missing in some frame, or constant).`;
+      }
     }
   };
 
@@ -801,7 +874,7 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
           value={String(shadeGrid())}
           onChange={(v) => {
             setShadeGrid(v === '1' ? 1 : 0);
-            setPicked(null);
+            closeTile();
           }}
           aria-label="Tile grid"
           size="sm"
@@ -809,20 +882,28 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
       </div>
       <div class="cala-factors__stage">
         <div
+          ref={stage}
           class="cala-factors__image"
+          classList={{ 'cala-factors__image--zoomed': zoom.zoomed() }}
           style={{ '--fi-aspect': `${width / height}`, 'aspect-ratio': `${width} / ${height}` }}
           data-testid="factors-image"
+          onPointerDown={zoom.handlers.onPointerDown}
+          onPointerMove={zoom.handlers.onPointerMove}
+          onPointerUp={zoom.handlers.onPointerUp}
+          onPointerCancel={zoom.handlers.onPointerCancel}
         >
-          <canvas ref={image} width={width} height={height} class="cala-factors__canvas" />
-          <canvas
-            ref={overlay}
-            width={width}
-            height={height}
-            class="cala-factors__canvas cala-factors__overlay"
-            onClick={pick}
-            aria-label="Factor tiles: click one for its spectrum and components"
-            data-testid="factors-overlay"
-          />
+          <div class="cala-fov__world" style={{ transform: viewTransform(zoom.view()) }}>
+            <canvas ref={image} width={width} height={height} class="cala-factors__canvas" />
+            <canvas
+              ref={overlay}
+              width={width}
+              height={height}
+              class="cala-factors__canvas cala-factors__overlay"
+              aria-label="Factor tiles: click one for its components"
+              data-testid="factors-overlay"
+            />
+          </div>
+          <ZoomControls zoom={zoom} levelTestid="factors-zoom" />
           <Show when={empty()}>
             {(t) => (
               <p class="cala-factors__empty cala-muted" data-testid="factors-empty">
@@ -855,6 +936,15 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
               declared={DIFF_DECLARED}
               ramp={lutGradient(ORANGE_PURPLE_LUT)}
               testid="factors-diff-levels"
+            />
+          </Match>
+          <Match when={mode() === 'leftover'}>
+            <RangeControl
+              held={left}
+              label="Leftover"
+              declared={LEFT_DECLARED}
+              ramp={lutGradient(ORANGE_PURPLE_LUT)}
+              testid="factors-leftover-levels"
             />
           </Match>
         </Switch>
@@ -915,11 +1005,13 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
           <span class="unit">frames/s</span>
         </label>
         <span class="cala-muted num" data-testid="factors-speed-multiple">
-          {needsRaw() && !rawFrames.everyFrame
-            ? `frames with a raw view only (one in ${SAMPLE_EVERY})`
-            : Number.isFinite(recordingFps) && recordingFps > 0
-              ? `${String(Number((speed() / recordingFps).toFixed(2)))}× real time (${fmtLevel(recordingFps)} Hz)`
-              : 'recording rate unknown'}
+          {mode() === 'leftover'
+            ? 'Leftover is one image per window: no play'
+            : needsRaw() && !rawFrames.everyFrame
+              ? `frames with a raw view only (one in ${SAMPLE_EVERY})`
+              : Number.isFinite(recordingFps) && recordingFps > 0
+                ? `${String(Number((speed() / recordingFps).toFixed(2)))}× real time (${fmtLevel(recordingFps)} Hz)`
+                : 'recording rate unknown'}
         </span>
         <label>
           <input
@@ -984,172 +1076,31 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
         {Math.max(0, ...windows.map((w) => w.frames))} frames, cut at the session start
         {rawFrames.everyFrame ? '' : '; ticks are the frames with a raw view'}. {props.rebuiltNote}
       </p>
-      <div class="cala-factors__tile">
-        <Show
-          when={picked() && shown() ? { t: picked()!, w: shown()! } : null}
-          fallback={
-            <p class="cala-muted cala-factors__tile-empty">
-              Click a tile for its spectrum and components.
-            </p>
-          }
-        >
-          {(p) => <TileDetail tile={p().t} window={p().w} frame={frame()} />}
-        </Show>
-      </div>
+      <p class="cala-muted cala-factors__tile" data-testid="factors-tile-hint">
+        {picked()
+          ? `Tile ${picked()!.grid === 0 ? 'A' : 'B'} at (${picked()!.x0}, ${picked()!.y0}) px: its components are on the right.`
+          : 'Click a tile for its spectrum and components, on the right.'}
+      </p>
+      <Show when={props.panelHost}>
+        {(host) => (
+          <Show when={detail()}>
+            {(d) => (
+              <Portal mount={host()}>
+                <ComponentPanel
+                  data={d()}
+                  frame={frame()}
+                  reading={ready() === null}
+                  sessionStart={sess.start}
+                  fps={recordingFps}
+                  chosen={chosen()}
+                  onChoose={setChosen}
+                  onClose={closeTile}
+                />
+              </Portal>
+            )}
+          </Show>
+        )}
+      </Show>
     </div>
-  );
-}
-
-/** A clicked tile: its spectrum with the rank cut, and its spatial and temporal components. */
-function TileDetail(props: {
-  tile: TileStat;
-  window: Awaited<ReturnType<FactorSource['window']>>;
-  frame: number;
-}): JSX.Element {
-  const theme = createThemeVersion();
-  const comps = createMemo(() => props.window.components(props.tile.index));
-  let spectrum!: HTMLCanvasElement;
-  let temporal!: HTMLCanvasElement;
-  const SP_W = 280;
-  const SP_H = 120;
-  createEffect(() => {
-    theme();
-    const ctx = spectrum?.getContext('2d');
-    if (!ctx) return;
-    const t = props.tile;
-    const c = comps();
-    const s = singularValues(c.spatial, t.w * t.h, c.rank);
-    const e = t.energy > 0 ? t.energy : 1;
-    const bars = [...s].map((v) => (v * v) / e);
-    const dropped = droppedNorm(t) ** 2 / e;
-    const n = bars.length + 1;
-    const bw = SP_W / Math.max(1, n);
-    const yOf = (share: number) => {
-      const l = Math.log10(Math.max(SPECTRUM_FLOOR, Math.min(1, share)));
-      return SP_H - ((l - Math.log10(SPECTRUM_FLOOR)) / -Math.log10(SPECTRUM_FLOOR)) * SP_H;
-    };
-    ctx.clearRect(0, 0, SP_W, SP_H);
-    ctx.fillStyle = resolveCssColor(spectrum, 'var(--stage-discover)');
-    bars.forEach((v, i) => ctx.fillRect(i * bw, yOf(v), Math.max(1, bw - 1), SP_H - yOf(v)));
-    ctx.fillStyle = resolveCssColor(spectrum, 'var(--text-tertiary)');
-    ctx.fillRect(bars.length * bw, yOf(dropped), Math.max(1, bw - 1), SP_H - yOf(dropped));
-    ctx.fillStyle = resolveCssColor(spectrum, 'var(--accent)');
-    ctx.fillRect(Math.round(bars.length * bw) - 1, 0, 2, SP_H);
-  });
-  const shown = () => Math.min(SHOW_COMPONENTS, comps().rank);
-  const TP_W = 280;
-  const TP_ROW = 22;
-  createEffect(() => {
-    theme();
-    const ctx = temporal?.getContext('2d');
-    if (!ctx) return;
-    const c = comps();
-    const k = shown();
-    const T = props.window.window.frames;
-    const lim = 4 / Math.sqrt(Math.max(1, T));
-    ctx.clearRect(0, 0, TP_W, temporal.height);
-    ctx.strokeStyle = resolveCssColor(temporal, 'var(--stage-discover)');
-    ctx.lineWidth = 1;
-    for (let j = 0; j < k; j++) {
-      const mid = j * TP_ROW + TP_ROW / 2;
-      ctx.beginPath();
-      for (let t = 0; t < T; t++) {
-        const v = Math.max(-lim, Math.min(lim, c.temporal[t * c.rank + j]));
-        const x = (t / Math.max(1, T - 1)) * TP_W;
-        const y = mid - (v / lim) * (TP_ROW / 2 - 1);
-        if (t === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-    }
-    const t = props.frame - props.window.window.start;
-    if (t < 0 || t >= T) return;
-    ctx.fillStyle = resolveCssColor(temporal, 'var(--accent)');
-    const x = (t / Math.max(1, T - 1)) * TP_W;
-    ctx.fillRect(Math.round(x) - 1, 0, 2, temporal.height);
-  });
-  return (
-    <div class="cala-factors__detail" data-testid="factors-tile">
-      <h4 class="panel-label cala-factors__detail-head">
-        Tile {props.tile.grid === 0 ? 'A' : 'B'} at ({props.tile.x0}, {props.tile.y0}) px,{' '}
-        {props.tile.w} x {props.tile.h}: rank {props.tile.rank} of {props.tile.svdRank} computed,{' '}
-        {Math.round(100 * explainedOf(props.tile))}% of the energy kept
-      </h4>
-      <div class="cala-factors__detail-row">
-        <figure
-          class="cala-factors__fig"
-          title={`Each kept component's share of the tile's mean-removed energy (s² / energy), log axis from ${SPECTRUM_FLOOR} to 1; the grey bar right of the cut (accent line) is everything the rank cut dropped, together.`}
-        >
-          <canvas
-            ref={spectrum}
-            width={SP_W}
-            height={SP_H}
-            class="cala-factors__plot"
-            aria-label="Singular-value spectrum"
-            data-testid="factors-spectrum"
-          />
-          <figcaption class="cala-muted">
-            Spectrum: s² / energy, log {SPECTRUM_FLOOR} to 1; grey: dropped
-          </figcaption>
-        </figure>
-        <figure
-          class="cala-factors__fig"
-          title="Spatial components as unit vectors, purple −4 to orange +4 times 1/√pixels (fixed), largest first."
-        >
-          <div class="cala-factors__comps" data-testid="factors-spatial">
-            <For each={Array.from({ length: shown() }, (_, j) => j)}>
-              {(j) => <SpatialComponent tile={props.tile} comps={comps()} j={j} />}
-            </For>
-          </div>
-          <figcaption class="cala-muted">Spatial: ±4/√pixels, fixed</figcaption>
-        </figure>
-        <figure
-          class="cala-factors__fig"
-          title="Temporal components of the window as unit vectors, ±4/√frames (fixed); the accent line is the current frame."
-        >
-          <canvas
-            ref={temporal}
-            width={TP_W}
-            height={SHOW_COMPONENTS * TP_ROW}
-            class="cala-factors__plot"
-            aria-label="Temporal components"
-            data-testid="factors-temporal"
-          />
-          <figcaption class="cala-muted">Temporal: ±4/√frames, fixed; accent: frame</figcaption>
-        </figure>
-      </div>
-    </div>
-  );
-}
-
-function SpatialComponent(props: {
-  tile: TileStat;
-  comps: { rank: number; spatial: Float32Array };
-  j: number;
-}): JSX.Element {
-  let canvas!: HTMLCanvasElement;
-  createEffect(() => {
-    const ctx = canvas?.getContext('2d');
-    if (!ctx) return;
-    const { w, h } = props.tile;
-    const { rank, spatial } = props.comps;
-    const j = props.j;
-    const P = w * h;
-    let norm = 0;
-    for (let p = 0; p < P; p++) norm += spatial[p * rank + j] ** 2;
-    norm = Math.sqrt(norm) || 1;
-    const unit = new Float32Array(P);
-    for (let p = 0; p < P; p++) unit[p] = spatial[p * rank + j] / norm;
-    const lim = 4 / Math.sqrt(P);
-    ctx.putImageData(new ImageData(lutToRgba(unit, -lim, lim, ORANGE_PURPLE_LUT), w, h), 0, 0);
-  });
-  return (
-    <canvas
-      ref={canvas}
-      width={props.tile.w}
-      height={props.tile.h}
-      class="cala-factors__comp"
-      aria-label={`Spatial component ${props.j + 1}`}
-    />
   );
 }

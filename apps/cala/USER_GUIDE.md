@@ -764,13 +764,25 @@ The project's table:
   the file, on every frame), **Rebuilt** (the frame rebuilt from
   the factors), **Difference** ((raw − rebuilt) / σ with Discover's noise map, fixed
   ±3σ) and **Leftover** (where the rank cut dropped signal rather than noise, per window
-  or, after **Scan**, over the session). The two offset 64 px tile grids can be drawn and
-  shaded by rank or explained variance; a clicked tile shows its spectrum with the rank
-  cut and its components. A timeline under the frame slider shows the windows. **Play**
+  or, after **Scan**, over the session: 0 is noise only, orange is structure the cut
+  dropped, on ±0.5 to start with; the legend gives the window's minimum, median and 99th
+  percentile, and dark grey is no data: a pixel missing in some frame of the window, as at
+  the motion edge, or constant over it, as outside the lens). Zoom and pan as in the
+  field of view: scroll or **-**, **+**, **Fit**, **1:1**, and drag; a click still picks
+  the tile under the pointer. The two offset 64 px tile grids can be drawn and
+  shaded by rank or explained variance. A clicked tile opens its components in the
+  right column, in place of the tabs (**Close** brings them back): the window, the kept
+  rank and the share of the tile's energy they explain, the spectrum with the rank cut,
+  and one row per kept component, largest first, with its share of the energy, its
+  spatial component, its time course over the window (the times on the axis, a line at
+  the frame on screen) and how strongly it carries over from one frame to the next
+  (lag-1 autocorrelation) against the cut it had to pass to be kept. Images and time
+  courses are unit vectors on fixed ranges. Click a row to tint that component over the
+  tile on the image. A timeline under the frame slider shows the windows. **Play**
   plays every frame of the session at **Speed** (frames shown per second; the
   recording's rate by default, with its multiple of real time beside it), from the end
   back to the start when **Loop the session** is on; Leftover is one image per window
-  and does not play. Raw applies the corrections as they stand at the end of the run
+  and does not play (the line beside **Speed** says so). Raw applies the corrections as they stand at the end of the run
   (the newest flat field, the recorded motion, the final background floor), while the
   compressor read each frame with those of its time: the line above the grid
   checkboxes gives how far apart the two are, in σ, at the frames where the run kept
@@ -778,10 +790,10 @@ The project's table:
   the frames line up. When the recording cannot be read again (a run without
   look-back, a live stream, a file that changed), Raw and Difference fall back to those
   kept frames only, and the line says why. The figures beside the colour bar are the black and white levels of Raw and
-  Rebuilt (the export's fixed range to start with) and the range of Difference (±3σ):
+  Rebuilt (the export's fixed range to start with) and the ranges of Difference (±3σ) and
+  Leftover (±0.5):
   type a value to change one, and the button beside them puts the fixed range back. They
-  never adjust by themselves. The inspector keeps one height in the field of view; a
-  clicked tile's details fill the strip at its foot. The factors live in the browser
+  never adjust by themselves. The inspector keeps one height in the field of view. The factors live in the browser
   only until the next run starts, in the page that ran them: for any other result the
   toggle is off and says why.
 - **Where results go.** Each run gets its own folder below `calab-project/runs/`, with

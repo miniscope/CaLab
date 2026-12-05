@@ -514,6 +514,17 @@ impl JsFactorWindow {
         self.inner.never_valid().into_iter().map(u8::from).collect()
     }
 
+    /// Per pixel, 1 where the pixel has a valid sample in every frame of the
+    /// window (`WindowFactors::always_valid`), for the factors inspector.
+    #[wasm_bindgen(js_name = alwaysValid)]
+    pub fn always_valid(&self) -> Vec<u8> {
+        self.inner
+            .always_valid()
+            .into_iter()
+            .map(u8::from)
+            .collect()
+    }
+
     /// Per tile, in file order, 8 numbers: `x0, y0, w, h, rank, svdRank,
     /// energy, keptEnergy` (see `TileFactors`), for the factors inspector.
     #[wasm_bindgen(js_name = tileStats)]

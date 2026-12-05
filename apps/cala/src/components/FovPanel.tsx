@@ -23,18 +23,8 @@ import {
 } from '../lib/cell-overlay.ts';
 import { NEW_CELL_FRAMES, type CellStore } from '../lib/cell-store.ts';
 import { BG_REMOVED_HEADROOM, grayToImageData, toGray8 } from '../lib/frame-display.ts';
-import {
-  FIT_VIEW,
-  legendStartsOpen,
-  MAX_ZOOM,
-  oneToOneZoom,
-  panBy,
-  centreOn,
-  viewTransform,
-  visibleRect,
-  zoomAt,
-  type FovView,
-} from '../lib/fov-view.ts';
+import { legendStartsOpen, centreOn, viewTransform, visibleRect } from '../lib/fov-view.ts';
+import { createZoomPan, ZoomControls } from './ZoomPan.tsx';
 import { scaleBar, scaleOfCellDiameter, type BarScale } from '../lib/scale-bar.ts';
 import type { BatchPreviews } from '../lib/pipeline-types.ts';
 import type { FrameView } from '../lib/preview.ts';
@@ -237,9 +227,6 @@ const OVERLAYS: { value: OverlayMode; label: string; title: string }[] = [
 const NEW_COLOR: Rgb = [0xf0, 0xe4, 0x42]; // Okabe-Ito yellow
 /** Dotted outline of a cell that just left the library (deleted or merged). */
 const DEPARTED_COLOR: Rgb = [0xd5, 0x5e, 0x00]; // Okabe-Ito vermillion
-const WHEEL_ZOOM = 0.0015;
-/** A press that moves less than this (px) is a click, not a drag. */
-const CLICK_SLOP = 4;
 
 /** Outline colour by when the cell was found: early blue to late green (viridis .2-.7). */
 function foundColor(firstSeen: number | undefined, frame: number): Rgb {
@@ -499,7 +486,6 @@ export function FovPanel(props: {
   /** The overlay legend card is open (else its one-line chip); first set from the image's width. */
   const [card, setCard] = createSignal(true);
   const legendBodyId = createUniqueId();
-  const [fov, setFov] = createSignal<FovView>(FIT_VIEW);
   // One fixed display range per view: switching views never re-fits. A source
   // with a fixed range per view (a saved result) is drawn with it, never fitted.
   const held = Object.fromEntries(
@@ -531,8 +517,24 @@ export function FovPanel(props: {
   let heat!: HTMLCanvasElement;
   let minimap!: HTMLCanvasElement;
 
+  const zoom = createZoomPan({
+    stage: () => stage,
+    imageWidth: () => props.width,
+    onMove: (e) => onHover(e),
+    onClick: (e) => {
+      // Pick the cell under the click (the overlay's rect already includes the zoom).
+      const g = props.cells.geometry();
+      if (!g) return;
+      const rect = overlayCanvas.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * g.width;
+      const y = ((e.clientY - rect.top) / rect.height) * g.height;
+      props.cells.select(pickCell(g, x, y));
+    },
+  });
+  const fov = zoom.view;
+  const setFov = zoom.setView;
   const image = () => src.image(view());
-  const zoomed = () => fov().zoom > 1.0001;
+  const zoomed = zoom.zoomed;
   /** The scale bar for the part of the recording in view. */
   const bar = createMemo(() => scaleBar(props.width / fov().zoom, src.pixelScale?.() ?? null));
 
@@ -843,7 +845,7 @@ export function FovPanel(props: {
   const hoverCell = () => {
     hoverRaf = 0;
     const g = props.cells.geometry();
-    if (!hoverAt || !g || !fun.on() || press) return setHalo(null);
+    if (!hoverAt || !g || !fun.on() || zoom.pressing()) return setHalo(null);
     const rect = overlayCanvas.getBoundingClientRect();
     const x = ((hoverAt.clientX - rect.left) / rect.width) * g.width;
     const y = ((hoverAt.clientY - rect.top) / rect.height) * g.height;
@@ -928,66 +930,11 @@ export function FovPanel(props: {
     });
   });
 
-  // ---- zoom and pan ----
-  const stagePoint = (e: { clientX: number; clientY: number }): [number, number] => {
-    const r = stage.getBoundingClientRect();
-    return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
-  };
-  const zoomBy = (factor: number, px = 0.5, py = 0.5) => setFov((v) => zoomAt(v, factor, px, py));
   onMount(() => setCard(legendStartsOpen(stage.getBoundingClientRect().width)));
-  onMount(() => {
-    // Not passive: the wheel zooms the image instead of scrolling the page.
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const [px, py] = stagePoint(e);
-      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-      zoomBy(Math.exp(-dy * WHEEL_ZOOM), px, py);
-    };
-    stage.addEventListener('wheel', onWheel, { passive: false });
-    onCleanup(() => stage.removeEventListener('wheel', onWheel));
-  });
 
-  let press: { x: number; y: number; id: number; moved: boolean } | null = null;
-  const onPointerDown = (e: PointerEvent) => {
-    if (e.button !== 0) return;
-    press = { x: e.clientX, y: e.clientY, id: e.pointerId, moved: false };
-  };
-  const onPointerMove = (e: PointerEvent) => {
-    onHover(e);
-    if (!press || press.id !== e.pointerId) return;
-    const dx = e.clientX - press.x;
-    const dy = e.clientY - press.y;
-    if (!press.moved && Math.hypot(dx, dy) < CLICK_SLOP) return;
-    if (!press.moved) {
-      press.moved = true;
-      stage.setPointerCapture?.(e.pointerId);
-    }
-    const r = stage.getBoundingClientRect();
-    setFov((v) => panBy(v, dx / r.width, dy / r.height));
-    press.x = e.clientX;
-    press.y = e.clientY;
-  };
-  const onPointerUp = (e: PointerEvent) => {
-    const p = press;
-    press = null;
-    if (!p || p.id !== e.pointerId) return;
-    stage.releasePointerCapture?.(e.pointerId);
-    if (p.moved) return;
-    // A click: pick the cell under it (the overlay's rect already includes the zoom).
-    const g = props.cells.geometry();
-    if (!g) return;
-    const rect = overlayCanvas.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * g.width;
-    const y = ((e.clientY - rect.top) / rect.height) * g.height;
-    props.cells.select(pickCell(g, x, y));
-  };
   const onMinimap = (e: MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     setFov((v) => centreOn(v, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height));
-  };
-  const oneToOne = () => {
-    const z = oneToOneZoom(props.width, stage.getBoundingClientRect().width);
-    setFov((v) => zoomAt({ ...v, zoom: 1 }, z, 0.5, 0.5));
   };
 
   const minutes = () => {
@@ -1019,10 +966,10 @@ export function FovPanel(props: {
             '--cala-aspect': String(props.width / Math.max(1, props.height)),
           }}
           data-testid="cells-view"
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={() => (press = null)}
+          onPointerDown={zoom.handlers.onPointerDown}
+          onPointerMove={zoom.handlers.onPointerMove}
+          onPointerUp={zoom.handlers.onPointerUp}
+          onPointerCancel={zoom.handlers.onPointerCancel}
           onPointerLeave={() => {
             hoverAt = null;
             setHalo(null);
@@ -1228,41 +1175,7 @@ export function FovPanel(props: {
               </div>
             )}
           </Show>
-          <div
-            class="cala-fov__zoom"
-            onPointerDown={(e) => e.stopPropagation()}
-            onPointerUp={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              aria-label="Zoom out"
-              disabled={!zoomed()}
-              onClick={() => zoomBy(1 / 1.5)}
-            >
-              &minus;
-            </button>
-            <span class="cala-fov__zoom-level" data-testid="fov-zoom">
-              {Math.round(fov().zoom * 100)}%
-            </span>
-            <button
-              type="button"
-              aria-label="Zoom in"
-              disabled={fov().zoom >= MAX_ZOOM}
-              onClick={() => zoomBy(1.5)}
-            >
-              +
-            </button>
-            <button
-              type="button"
-              title="Fit the whole field of view"
-              onClick={() => setFov(FIT_VIEW)}
-            >
-              Fit
-            </button>
-            <button type="button" title="One recording pixel per screen pixel" onClick={oneToOne}>
-              1:1
-            </button>
-          </div>
+          <ZoomControls zoom={zoom} levelTestid="fov-zoom" />
         </div>
       </div>
       <Show when={props.onsets !== false}>

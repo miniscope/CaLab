@@ -3,14 +3,19 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { FactorWindow, tileLayout } from '../lib/cala-wasm.ts';
 import { CompressFeed, type CompressFeedOptions } from '../lib/compress-feed.ts';
 import {
+  componentRows,
   explainedOf,
   factorsUnavailable,
   finiteMean,
   firstGridTiles,
   GREY_LUT,
+  KEEP_RHO_MIN,
+  keepThreshold,
+  lag1Autocorr,
   LeftoverMean,
   leftoverOf,
   lutToRgba,
+  mapSpread,
   meanRank,
   noiseName,
   sampleFrame,
@@ -24,6 +29,7 @@ import {
   singularValues,
   tileAt,
   tileStatsOf,
+  unitColumn,
   windowAt,
   windowsIn,
 } from '../lib/factor-inspect.ts';
@@ -172,6 +178,45 @@ describe('tiles', () => {
     const spatial = new Float32Array([3, 0, 4, 0, 0, 2]);
     expect([...singularValues(spatial, 3, 2)]).toEqual([5, 2]);
   });
+
+  it("cuts at the compressor's lag-1 threshold: 4/√frames, never below 0.2", () => {
+    expect(keepThreshold(600)).toBe(KEEP_RHO_MIN);
+    expect(keepThreshold(400)).toBe(KEEP_RHO_MIN);
+    expect(keepThreshold(50)).toBeCloseTo(4 / Math.sqrt(50));
+  });
+
+  it('gives the lag-1 autocorrelation of a column, mean removed', () => {
+    // 4 frames x rank 2: column 0 alternates (−1 at lag 1 up to the end effect), column 1 is a ramp.
+    const temporal = [1, 0, -1, 1, 1, 2, -1, 3];
+    expect(lag1Autocorr(temporal, 4, 2, 0)).toBeCloseTo(-0.75);
+    // Ramp 0..3, mean 1.5: (−1.5·−0.5 + −0.5·0.5 + 0.5·1.5) / 5 = 0.25.
+    expect(lag1Autocorr(temporal, 4, 2, 1)).toBeCloseTo(0.25);
+    expect(lag1Autocorr([2, 2, 2], 3, 1, 0)).toBe(0);
+  });
+
+  it('scales a column to unit length and lists components with their share and autocorrelation', () => {
+    expect([...unitColumn([3, 0, 4, 1], 2, 2, 0)]).toEqual([0.6, 0.8].map(Math.fround));
+    expect([...unitColumn([0, 0], 2, 1, 0)]).toEqual([0, 0]);
+    // 2 x 2 tile (4 pixels), rank 2 over 3 frames; energy 50.
+    const spatial = new Float32Array([3, 0, 4, 0, 0, 1, 0, 0]);
+    const temporal = new Float32Array([1, 0, 0, 1, -1, 0]);
+    const { rows, frames } = componentRows(
+      { w: 2, h: 2, energy: 50 },
+      {
+        rank: 2,
+        spatial,
+        temporal,
+      },
+    );
+    expect(frames).toBe(3);
+    expect(rows.map((r) => r.j)).toEqual([0, 1]);
+    expect(rows.map((r) => r.share)).toEqual([0.5, 0.02]);
+    expect([...rows[0].spatial]).toEqual([0.6, 0.8, 0, 0].map(Math.fround));
+    expect(rows[1].rho).toBeCloseTo(lag1Autocorr(temporal, 3, 2, 1));
+    expect(componentRows({ w: 2, h: 2, energy: 0 }, { rank: 0, spatial, temporal }).rows).toEqual(
+      [],
+    );
+  });
 });
 
 describe('difference and leftover', () => {
@@ -201,6 +246,19 @@ describe('difference and leftover', () => {
   it('maps values through a lookup table on a fixed range', () => {
     const rgba = lutToRgba([0, 255, 1000, NaN], 0, 255, GREY_LUT, [1, 2, 3, 4]);
     expect([...rgba]).toEqual([0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1, 2, 3, 4]);
+  });
+});
+
+describe('map spread', () => {
+  it('gives min, median, 99th percentile and max of the finite values', () => {
+    const map = Float32Array.from({ length: 101 }, (_, i) => i - 50);
+    map[3] = NaN;
+    const sp = mapSpread(map)!;
+    expect(sp.n).toBe(100);
+    expect([sp.min, sp.max]).toEqual([-50, 50]);
+    expect(sp.p50).toBeCloseTo(0.5);
+    expect(sp.p99).toBeCloseTo(49.01);
+    expect(mapSpread([NaN])).toBeNull();
   });
 });
 
@@ -268,6 +326,13 @@ describe('the files beside the factors', () => {
     const s = singularValues(c.spatial, t0.w * t0.h, c.rank);
     expect([...s].reduce((a, v) => a + v * v, 0) / t0.kept).toBeCloseTo(1, 2);
     expect(c.temporal).toHaveLength(100 * c.rank);
+    // Every kept component of every tile passes the keep rule as the panel recomputes it.
+    for (const t of win.tiles) {
+      const { rows, frames } = componentRows(t, win.components(t.index));
+      expect(frames).toBe(100);
+      expect(rows).toHaveLength(t.rank);
+      for (const r of rows) expect(r.rho).toBeGreaterThan(keepThreshold(frames));
+    }
     expect(await src.noiseMap(0, PX)).toEqual(new Float32Array(PX).fill(0.5));
     expect(await src.noiseMap(1, PX)).toBeNull();
     expect(await src.sample(151, PX)).toBeNull();

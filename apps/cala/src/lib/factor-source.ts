@@ -44,6 +44,8 @@ export interface FactorWindowInspectLike extends FactorWindowLike {
   tileStats(): Float64Array;
   tileFactors(i: number): TileFactorsInspectLike;
   discardedMean(): Float32Array;
+  /** Per pixel, 1 where it has a valid sample in every frame of the window (absent: every pixel). */
+  alwaysValid?(): Uint8Array;
 }
 
 /** The factors of the run a result came from, as the main thread knows them (`FactorInfo`). */
@@ -65,10 +67,24 @@ export interface InspectedWindow {
    * absent), NaN where the window had no data.
    */
   rebuild(frame: number, out?: Float32Array): Float32Array;
-  /** Per pixel, the variance the rank cut removed (`FactorWindow.discardedMean`). */
+  /** Per pixel, the variance the rank cut removed (`discardedOf`). */
   discarded(): Float32Array;
   /** Tile `index`'s components: `spatial` (`w*h x rank`) and `temporal` (`frames x rank`). */
   components(index: number): { rank: number; spatial: Float32Array; temporal: Float32Array };
+}
+
+/**
+ * Per pixel, the variance the rank cut removed (`FactorWindow.discardedMean`), NaN where it says
+ * nothing about the rank cut: where the pixel misses a sample in some frame of the window (the
+ * compressor counts missing frames as zero residual, so the value reads low: the motion edge)
+ * and where it is exactly 0 (a pixel constant over the window, e.g. clipped black outside the
+ * lens: no noise to compare with Discover's noise map).
+ */
+export function discardedOf(win: FactorWindowInspectLike): Float32Array {
+  const d = win.discardedMean();
+  const always = win.alwaysValid?.();
+  for (let p = 0; p < d.length; p++) if (d[p] === 0 || (always && !always[p])) d[p] = NaN;
+  return d;
 }
 
 /** Decoded windows kept at once: the one on screen, the one asked for next, and one read ahead. */
@@ -105,10 +121,10 @@ export class FactorSource {
    */
   async summary(w: CompressedWindow): Promise<{ tiles: TileStat[]; discarded: Float32Array }> {
     const held = this.cache.get(w.index)?.done;
-    if (held) return { tiles: held.view.tiles, discarded: held.win.discardedMean() };
+    if (held) return { tiles: held.view.tiles, discarded: discardedOf(held.win) };
     const win = await this.decode(w);
     try {
-      return { tiles: this.tilesOf(win), discarded: win.discardedMean() };
+      return { tiles: this.tilesOf(win), discarded: discardedOf(win) };
     } finally {
       win.free();
     }
@@ -216,7 +232,7 @@ export class FactorSource {
         rebuildFrames(live(), never, frame - w.start, 1, out);
         return out;
       },
-      discarded: () => live().discardedMean(),
+      discarded: () => discardedOf(live()),
       components: (index) => {
         const t = live().tileFactors(index);
         try {
