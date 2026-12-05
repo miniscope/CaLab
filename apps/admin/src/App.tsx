@@ -23,6 +23,7 @@ import { TooltipLayer } from './components/charts/tooltip.tsx';
 import { DataGate } from './components/DataGate.tsx';
 import {
   activeView,
+  setActiveView,
   authLoading,
   cur,
   dataset,
@@ -56,6 +57,9 @@ const App: Component = () => {
         header={
           <CompactHeader
             title="CaLab Admin"
+            version={`CaLab ${import.meta.env.VITE_APP_VERSION || 'dev'}`}
+            onBrandClick={() => setActiveView('overview')}
+            brandTitle="Back to the Admin overview (the filters stay)"
             actions={
               <button class="btn-secondary" onClick={cycleTheme} title="Theme: auto, light, dark">
                 Theme: {theme()}

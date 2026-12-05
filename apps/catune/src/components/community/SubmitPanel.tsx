@@ -28,6 +28,7 @@ import {
 import { postParamsToBridge } from '@calab/io';
 import { getSolverVersion } from '@calab/core/wasm';
 import { buildExportData, downloadExport } from '../../lib/export.ts';
+import { markParamsKept } from '../../lib/save-state.ts';
 import type { CaTuneExport } from '../../lib/export.ts';
 import {
   validateSubmission,
@@ -82,6 +83,7 @@ export function SubmitPanel() {
 
   function handleExport(): void {
     downloadExport(buildCurrentExport());
+    markParamsKept();
   }
 
   function handleBridgeExport(): void {
@@ -90,7 +92,10 @@ export function SubmitPanel() {
     setBridgeExportError(null);
     getSolverVersion()
       .then((solverVersion) => postParamsToBridge(url, buildCurrentExport(solverVersion)))
-      .then(() => setBridgeExportDone(true))
+      .then(() => {
+        setBridgeExportDone(true);
+        markParamsKept();
+      })
       .catch((err: unknown) => {
         setBridgeExportError(err instanceof Error ? err.message : 'Bridge export failed');
       });
@@ -138,6 +143,7 @@ export function SubmitPanel() {
       );
 
       setLastSubmission(result);
+      markParamsKept();
       fields.clear();
       setFormOpen(false);
     } catch (err) {

@@ -50,6 +50,7 @@ import type {
   FastToCompress,
 } from '../workers/compress-types.ts';
 import { initTestWasm } from './wasm-test.ts';
+import { runner } from './compress-fixtures.ts';
 import { paramsHandle } from '../lib/params-handle.ts';
 import { DEFAULT_PARAMS } from './params-fixtures.ts';
 
@@ -103,32 +104,9 @@ function collectingFeed(window: number, extra: Partial<CompressFeedOptions> = {}
   return { feed, sent };
 }
 
-function runner(store = memoryStore(), toFast?: CompressRunnerDeps['toFast']) {
-  const toMain: CompressToMain[] = [];
-  const r = new CompressRunner({
-    ...(toFast ? { toFast } : {}),
-    store,
-    quantize: quantizeTiles,
-    layout: tileLayout,
-    header: factorHeader,
-    create: (quant) => new TileCompressor(quant),
-    engine: (bytes) => {
-      const lib = TraceLibrary.fromBytes(bytes);
-      const engine = new TraceEngine(lib, paramsHandle(DEFAULT_PARAMS));
-      const ids = lib.ids();
-      lib.free();
-      return {
-        ids: () => ids,
-        processFrames: (frames, count) => engine.processFrames(frames, count),
-        free: () => engine.free(),
-      };
-    },
-    factors: (bytes) => FactorWindow.fromBytes(bytes),
-    toMain: { postMessage: (m) => toMain.push(m) },
-    yieldNow: () => Promise.resolve(),
-  });
-  return { r, store, toMain };
-}
+/** Factor files (`f<index>.bin`) in a store, leaving out the inspector's samples and noise maps. */
+const factorFileCount = (store: { files: Map<string, Uint8Array> }): number =>
+  [...store.files.keys()].filter((n) => /^f\d+\.bin$/.test(n)).length;
 
 /** The tiles of a v2 factor file: position, rank and the five float arrays. */
 function readFactors(bytes: Uint8Array) {
@@ -2034,7 +2012,7 @@ describe('a recording compressed on the GPU', () => {
         windows: 4,
         frames: 200,
       });
-      expect(c.store.files.size).toBe(4);
+      expect(factorFileCount(c.store)).toBe(4);
     });
 
     it('a GPU that keeps Discover waiting less than 10 % of its time keeps its factors', async () => {
@@ -2057,7 +2035,7 @@ describe('a recording compressed on the GPU', () => {
       expect(errors(c.toMain)).toEqual([]);
       expect(c.stage.waits).toBe(5);
       expect(statuses(c.toMain).at(-1)!.status).toMatchObject({ final: true, windows: 6 });
-      expect(c.store.files.size).toBe(6);
+      expect(factorFileCount(c.store)).toBe(6);
     });
 
     it('after the recording ended no wait share gives the factors up (Discover waits no more)', async () => {

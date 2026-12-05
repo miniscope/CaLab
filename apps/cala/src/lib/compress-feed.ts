@@ -89,6 +89,11 @@ export interface CompressFeedLike {
   push(batch: Float32Array, start: number, count: number): void;
   /** A library the slow loop published (the bytes are copied). */
   library(version: number, bytes: Uint8Array): void;
+  /**
+   * Discover's noise map as of the batch at stream frame `start` (`noise` is transferred: pass
+   * a copy), kept beside the factors for the factors inspector. Ignored before the first batch.
+   */
+  noise?(start: number, noise: Float32Array): void;
   end(): void;
   reset(): void;
   /**
@@ -143,6 +148,8 @@ export class CompressFeed implements CompressFeedLike {
   /** What the compress worker hears of the recording (`CompressInit.frameCount`, `sessionStarts`). */
   private readonly recording: { frameCount: number; sessionStarts: number[] } | null;
   private initSent = false;
+  /** A noise map that came before the run's `init` (`noise`). */
+  private pendingNoise: { start: number; noise: Float32Array } | null = null;
   /** Frames in the open window, its index, and the stream frame expected next. */
   private filled = 0;
   private windowIndex = 0;
@@ -221,6 +228,9 @@ export class CompressFeed implements CompressFeedLike {
         ...(this.recording ?? {}),
       });
       this.initSent = true;
+      const n = this.pendingNoise;
+      this.pendingNoise = null;
+      if (n) this.noise(n.start, n.noise);
     }
     // A gap in the stream ends the window: its frames must be consecutive.
     if (this.next >= 0 && start !== this.next) this.close(false);
@@ -269,6 +279,19 @@ export class CompressFeed implements CompressFeedLike {
     const copy = bytes.slice();
     this.port.postMessage({ type: 'library', session: this.o.session, version, bytes: copy }, [
       copy.buffer as ArrayBuffer,
+    ]);
+  }
+
+  noise(start: number, noise: Float32Array): void {
+    if (this.disposed || noise.length !== this.px) return;
+    // Before the run's `init` the newest map waits for it (the fast loop forwards a batch to the
+    // slow loop before it pushes it here).
+    if (!this.initSent) {
+      this.pendingNoise = { start, noise };
+      return;
+    }
+    this.port.postMessage({ type: 'noise', session: this.o.session, start, data: noise }, [
+      noise.buffer as ArrayBuffer,
     ]);
   }
 

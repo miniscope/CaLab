@@ -99,6 +99,13 @@ test('CaDecon: an animal project opens, a stream loads with its cala ids, a run 
       array: 'traces_signed',
       cells: CELL_IDS.length,
     });
+
+    // Saved, so the title asks nothing: back at the first step the project is still open with
+    // its stream offered again.
+    await page.getByRole('button', { name: 'CaDecon', exact: true }).click();
+    await expect(page.getByText('Step 1 of 4: Load Data')).toBeVisible();
+    await expect(page.getByTestId('project-name')).toHaveText('mouse1');
+    await expect(page.getByTestId('project-stream').first()).toBeVisible();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -792,6 +792,215 @@
   font-size: 0.9rem;
 }
 
+/* ---- Factors inspector (ResultView, "Show factors") ---- */
+
+/* The factors inspector fills the FOV column at a fixed height: only the image takes the
+   leftover space, and every other row keeps its size whatever the mode, panel or picked tile. */
+.cala-factors {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-sm);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.cala-main--narrow .cala-factors {
+  height: calc(100vh - 140px);
+}
+
+.cala-factors__bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  font-size: 0.9rem;
+}
+
+.cala-factors__hidden {
+  visibility: hidden;
+}
+
+.cala-factors__stage {
+  flex: 1 1 0;
+  min-height: 120px;
+  container-type: size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cala-factors__image {
+  position: relative;
+  width: min(100cqw, calc(100cqh * var(--fi-aspect, 1)));
+}
+
+.cala-factors__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.cala-factors__overlay {
+  cursor: crosshair;
+}
+
+.cala-factors__empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  margin: 0;
+}
+
+.cala-factors__error {
+  position: absolute;
+  left: var(--space-xs);
+  right: var(--space-xs);
+  bottom: var(--space-xs);
+  margin: 0;
+}
+
+.cala-factors__levels {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 2.6em;
+}
+
+.cala-factors__levels .cala-range {
+  flex: none;
+  margin-left: 0;
+}
+
+.cala-factors__legend {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cala-factors__time {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.cala-factors__readout {
+  flex: 0 1 56ch;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cala-factors__speed input {
+  width: 4.5em;
+}
+
+.cala-factors__timeline {
+  flex: none;
+  width: 100%;
+  height: 28px;
+  cursor: pointer;
+}
+
+.cala-factors__caption {
+  flex: none;
+  margin: 0;
+  font-size: 0.8rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cala-factors__tile {
+  flex: none;
+  height: 11.5rem;
+  overflow: hidden;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--space-xs);
+}
+
+.cala-factors__tile-empty {
+  margin: 0;
+}
+
+.cala-factors__detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  height: 100%;
+}
+
+.cala-factors__detail-head {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cala-factors__detail-row {
+  display: flex;
+  gap: var(--space-md);
+  min-height: 0;
+  flex: 1;
+}
+
+.cala-factors__fig {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  min-width: 0;
+}
+
+.cala-factors__fig figcaption {
+  font-size: 0.75rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cala-factors__plot {
+  height: 7.5rem;
+  width: auto;
+  max-width: 100%;
+}
+
+.cala-factors__comps {
+  display: grid;
+  grid-template-columns: repeat(3, 3.6rem);
+  grid-auto-rows: 3.6rem;
+  gap: var(--space-xs);
+  height: 7.5rem;
+  overflow: hidden;
+}
+
+.cala-factors__comp {
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.cala-result__advanced summary {
+  cursor: pointer;
+}
+
 /* ---- Session lists (ProjectView) ---- */
 .cala-sessions__card {
   max-width: 46rem;
@@ -1418,4 +1627,22 @@
 /* The page scrollbar never shifts the setup layout when the page grows past the viewport. */
 html {
   scrollbar-gutter: stable;
+}
+
+.cala-factors__source {
+  position: relative;
+  flex-wrap: nowrap;
+}
+
+.cala-factors__source-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+}
+
+.cala-factors__help {
+  top: 100%;
+  left: 0;
 }

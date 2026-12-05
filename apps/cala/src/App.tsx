@@ -1,7 +1,20 @@
 import type { Component } from 'solid-js';
-import { clearResultExported, leaveWarning, resultExported } from './lib/export-state.ts';
+import {
+  clearResultExported,
+  exportInProgress,
+  resultAtRisk,
+  resultExported,
+} from './lib/export-state.ts';
 import { createEffect, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js';
-import { Badge, CompactHeader, DashboardShell, HelpTip, MeterRow } from '@calab/ui';
+import {
+  Badge,
+  CompactHeader,
+  DashboardShell,
+  HelpTip,
+  MeterRow,
+  confirmLeave,
+  useLeaveGuard,
+} from '@calab/ui';
 import { ThemeMenu } from './components/ThemeMenu.tsx';
 import { soul } from './lib/soul.ts';
 import { focusPageTitle } from './lib/focus.ts';
@@ -97,6 +110,8 @@ import {
 } from './lib/recent-projects.ts';
 import { LIBRARY_MODE_LABEL } from './lib/session-run.ts';
 import { createLookbackClient } from './lib/lookback-client.ts';
+import type { ReplayInputs } from './lib/replay-frames.ts';
+import type { LookbackSource } from './workers/lookback-types.ts';
 import { loadSpeedSettings } from './lib/speed-track.ts';
 import { PACE_SLACK } from './lib/frame-pacer.ts';
 import { PACE_BATCH } from './lib/pipeline-plan.ts';
@@ -120,7 +135,11 @@ import { plannedSeedLink, prepareSeed, seedLink, type SeedRequest } from './lib/
 import type { SeedPickerSource } from './components/SeedPicker.tsx';
 import { CALA_APP, CALA_EXPORT_FILE } from './lib/cala-app.ts';
 import { isRefusal, readConfigFile } from './lib/config-file.ts';
-import { ResultView, type ResultOrigin } from './components/ResultView.tsx';
+import { ResultView, type ResultFactors, type ResultOrigin } from './components/ResultView.tsx';
+import { factorsUnavailable } from './lib/factor-inspect.ts';
+import { FactorSource } from './lib/factor-source.ts';
+import { factorFiles } from './lib/window-store.ts';
+import { FactorWindow, initCalaWasm } from './lib/cala-wasm.ts';
 import { DonatePanel, MyDonationsEntry } from './components/DonatePanel.tsx';
 import { BrowseDonationsEntry } from './components/BrowseDonations.tsx';
 import { createDonationStore } from './lib/donation-store.ts';
@@ -1222,6 +1241,50 @@ const App: Component = () => {
     fpsOverride: () => pipeline.runParams()?.params.time.fps_override ?? null,
     version,
   });
+  // The run whose factors the compress worker holds (until the next run's start), for the
+  // factors inspector of a saved result: noted at each compress status.
+  let heldFactors: { run: string; streams: string[]; source: LookbackSource | null } | null = null;
+  if (compress)
+    createEffect(() => {
+      const s = compress.status();
+      untrack(() => {
+        const plan = multiRun.plan();
+        const id = multiRun.runFile()?.run.id;
+        if (!s || !plan || !id) {
+          if (!s) heldFactors = null;
+          return;
+        }
+        const streams =
+          plan.kind === 'joint'
+            ? plan.sessions.map((x) => x.stream)
+            : [plan.sessions[multiRun.current()]?.stream ?? ''];
+        // The run's files, as they were open during it (the replay frames re-read them).
+        const same =
+          heldFactors?.run === id && heldFactors.streams.join('\n') === streams.join('\n');
+        heldFactors = { run: id, streams, source: same ? heldFactors!.source : store.source() };
+      });
+    });
+  /** The factors of `r`'s run when this page still holds them, else why not. */
+  async function resultFactors(r: ProjectResult): Promise<ResultFactors> {
+    const info = compress?.factorInfo() ?? null;
+    const why =
+      factorsUnavailable({
+        compressing: !!compress,
+        held: heldFactors,
+        result: { run: r.run, session: r.session },
+        windows: info?.windows.length ?? 0,
+      }) ?? (compress?.status()?.final ? null : 'The factors are still being written.');
+    if (why || !info) return { unavailable: why ?? 'This run kept no factors.' };
+    await initCalaWasm();
+    const run = pipeline.replayInputs();
+    const replay: ReplayInputs | null = run
+      ? { ...run, source: heldFactors?.source ?? null }
+      : null;
+    return {
+      source: new FactorSource(info, factorFiles(info.folder), (b) => FactorWindow.fromBytes(b)),
+      replay,
+    };
+  }
   // Anonymous usage analytics (docs/analytics.md): aggregate events only.
   setupAnalyticsEffects({
     stageRuns: () => stageLog.runs(),
@@ -1257,6 +1320,8 @@ const App: Component = () => {
     origin: ResultOrigin;
     /** The export file, to load its settings back for another run. */
     file: File;
+    /** Its run's factors, for "Show factors". */
+    factors: ResultFactors;
   } | null>(null);
   const [viewState, setViewState] = createSignal<{ busy: boolean; error: string | null }>({
     busy: false,
@@ -1267,9 +1332,11 @@ const App: Component = () => {
     try {
       const file = await project.resultFile(r);
       const result = await openResult(file, r.session);
+      const factors = await resultFactors(r);
       setViewing({
         result,
         file,
+        factors,
         origin: {
           session: r.session,
           run: r.run,
@@ -1287,10 +1354,32 @@ const App: Component = () => {
   }
 
   /**
-   * From the run page back to the setup page (a running plan stops). The settings stay as they
-   * were, so a changed run starts from them.
+   * What leaving the run page could lose: Discover (incl. a paused one and its Final settle),
+   * Extract or a plan step in progress; a run's result, from its start, until it is exported or
+   * written into the project; an export being written. Holds only while the run page is open
+   * (`store.info()`): leaving it closes the recording, so the setup page never asks.
+   */
+  const runAtRisk = (): boolean => {
+    if (!store.info()) return false;
+    const st = pipeline.status();
+    if (st === 'starting' || st === 'running' || st === 'paused') return true;
+    if (pass2.status() === 'running' || project.planState().kind === 'running') return true;
+    if (exportInProgress()) return true;
+    return resultAtRisk({
+      started: st !== 'idle',
+      exported: resultExported(),
+      written: multiRun.records().some((r) => r.status === 'written'),
+    });
+  };
+  useLeaveGuard(runAtRisk);
+
+  /**
+   * From the run page back to the setup page (a running plan stops), after asking while the run
+   * is going or its result is unsaved. The settings stay as they were, so a changed run starts
+   * from them.
    */
   function backToProject(): void {
+    if (!confirmLeave()) return;
     pipeline.stop();
     multiRun.stop();
     store.close();
@@ -1897,12 +1986,19 @@ const App: Component = () => {
   if (liveParam) void openLive(liveParam, true);
 
   /** A saved result in the viewer (read-only), with Back to project. */
-  const resultScreen = (v: { result: LoadedResult; origin: ResultOrigin; file: File }) => (
+  const resultScreen = (v: {
+    result: LoadedResult;
+    origin: ResultOrigin;
+    file: File;
+    factors: ResultFactors;
+  }) => (
     <DashboardShell
       header={
         <CompactHeader
           title="Cala"
           version={`CaLab ${import.meta.env.VITE_APP_VERSION || 'dev'}`}
+          onBrandClick={() => setViewing(null)}
+          brandTitle="Back to the project's setup page (the project stays open)"
           info={
             <>
               <span class="compact-header__file">{v.result.label}</span>
@@ -1953,7 +2049,7 @@ const App: Component = () => {
           </div>
         )}
       </Show>
-      <ResultView result={v.result} origin={v.origin} />
+      <ResultView result={v.result} origin={v.origin} factors={v.factors} />
     </DashboardShell>
   );
 
@@ -2038,6 +2134,8 @@ const App: Component = () => {
               <CompactHeader
                 title="Cala"
                 version={`CaLab ${import.meta.env.VITE_APP_VERSION || 'dev'}`}
+                onBrandClick={backToProject}
+                brandTitle="Back to the project's setup page (the project and its settings stay; a running run stops)"
                 info={
                   <>
                     <span class="compact-header__file">{store.label()}</span>
@@ -2094,12 +2192,7 @@ const App: Component = () => {
                     <button
                       class="btn-secondary btn-small"
                       onClick={() => {
-                        const warn = leaveWarning({
-                          extractDone: pass2.status() === 'done',
-                          exported: resultExported(),
-                          written: multiRun.records().some((r) => r.status === 'written'),
-                        });
-                        if (warn && !window.confirm(warn)) return;
+                        if (!confirmLeave()) return;
                         pipeline.stop();
                         multiRun.stop();
                         project.close();

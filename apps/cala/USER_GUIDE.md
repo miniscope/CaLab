@@ -380,8 +380,11 @@ cap, the flat field, the QC pass/fail export filter) are not repeated on the set
 lists each value the run asked for and where it came from (set on the setup page, a file,
 the project, the step or the session). Only **Find new cells** can change there, as it
 applies at once. **Restart** (↻ on the rail) runs again with the same settings; **Change
-settings and run again** (in the Settings tab) and **Back to setup** in the header go back
-to the setup page with the settings as they were (a running run stops). A
+settings and run again** (in the Settings tab), **Back to setup** and the **Cala** title in the
+header go back to the setup page with the settings as they were (a running run stops). From the
+start of a run until its result is exported or written into the project, and while an export is
+being written, these, **Open another folder**, **Back to CaLab** (the CaLab landing page, at the
+right of every header) and closing or reloading the tab ask first. A
 saved result opened with **View results** has **Run again with these settings**: the setup
 page with that run's settings loaded, as **Load config…** would.
 
@@ -755,6 +758,32 @@ The project's table:
   saved; the strip shows the traces being read). It is read-only: to Discover or Extract again, start a new run
   from the table. **Back to setup** returns to the table. Exports written before
   format 10 (v2.24.0 and older) are refused with the reason: run those sessions again.
+- **Show factors** (Result tab, **Advanced**): for the curious and for debugging the
+  factor route. The field of view shows the run's factors instead of the cells: **Raw**
+  (the frame read again from the recording and preprocessed as the Final settle reads
+  the file, on every frame), **Rebuilt** (the frame rebuilt from
+  the factors), **Difference** ((raw − rebuilt) / σ with Discover's noise map, fixed
+  ±3σ) and **Leftover** (where the rank cut dropped signal rather than noise, per window
+  or, after **Scan**, over the session). The two offset 64 px tile grids can be drawn and
+  shaded by rank or explained variance; a clicked tile shows its spectrum with the rank
+  cut and its components. A timeline under the frame slider shows the windows. **Play**
+  plays every frame of the session at **Speed** (frames shown per second; the
+  recording's rate by default, with its multiple of real time beside it), from the end
+  back to the start when **Loop the session** is on; Leftover is one image per window
+  and does not play. Raw applies the corrections as they stand at the end of the run
+  (the newest flat field, the recorded motion, the final background floor), while the
+  compressor read each frame with those of its time: the line above the grid
+  checkboxes gives how far apart the two are, in σ, at the frames where the run kept
+  the compressor's input (one in 300), and its **?** the 99th percentile and whether
+  the frames line up. When the recording cannot be read again (a run without
+  look-back, a live stream, a file that changed), Raw and Difference fall back to those
+  kept frames only, and the line says why. The figures beside the colour bar are the black and white levels of Raw and
+  Rebuilt (the export's fixed range to start with) and the range of Difference (±3σ):
+  type a value to change one, and the button beside them puts the fixed range back. They
+  never adjust by themselves. The inspector keeps one height in the field of view; a
+  clicked tile's details fill the strip at its foot. The factors live in the browser
+  only until the next run starts, in the page that ran them: for any other result the
+  toggle is off and says why.
 - **Where results go.** Each run gets its own folder below `calab-project/runs/`, with
   each session's export at the session's path (a single recording's at the run folder's
   root):

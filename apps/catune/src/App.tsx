@@ -4,7 +4,15 @@
 import type { Component } from 'solid-js';
 import { Show, createEffect, createSignal, on } from 'solid-js';
 
-import { DashboardPanel, VizLayout, DashboardShell, createDashboardSidebar } from '@calab/ui';
+import {
+  DashboardPanel,
+  VizLayout,
+  DashboardShell,
+  createDashboardSidebar,
+  useLeaveGuard,
+  confirmLeave,
+} from '@calab/ui';
+import { paramsUnsaved } from './lib/save-state.ts';
 import { isAuthCallback, TrackedTutorialPanel } from '@calab/community-ui';
 import { AuthCallback } from './components/auth/AuthCallback.tsx';
 import { ParameterPanel } from './components/controls/ParameterPanel.tsx';
@@ -86,7 +94,7 @@ const App: Component = () => {
     });
   }
 
-  const hasFile = () => !!rawFile();
+  const hasFile = () => !!rawFile() || !!parsedData();
 
   // Sidebar state — owned by the app, passed to DashboardShell & CaTuneHeader.
   const sidebar = createDashboardSidebar('dataset');
@@ -102,6 +110,9 @@ const App: Component = () => {
     revealedFor = data;
     sidebar.reveal('dataset');
   });
+
+  // Tuned parameters not yet exported, sent to the bridge or submitted: leaving asks first.
+  useLeaveGuard(paramsUnsaved);
 
   // Tutorial panel state
   const [tutorialOpen, setTutorialOpen] = createSignal(false);
@@ -234,7 +245,7 @@ const App: Component = () => {
         fallback={
           <ImportOverlay
             hasFile={hasFile()}
-            onReset={resetImport}
+            onReset={() => confirmLeave() && resetImport()}
             onLoadDemo={(opts) => loadDemoData(opts)}
           />
         }

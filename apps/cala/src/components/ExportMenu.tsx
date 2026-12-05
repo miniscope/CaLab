@@ -13,7 +13,7 @@ import type { PipelineStore } from '../lib/pipeline-store.ts';
 import type { Pass2Result, Pass2Store } from '../lib/pass2-store.ts';
 import type { RunFile } from '@calab/project';
 import type { StageLog } from '../lib/run-stages.ts';
-import { markResultExported } from '../lib/export-state.ts';
+import { markResultExported, setExportInProgress } from '../lib/export-state.ts';
 import { reportResultsExported } from '../lib/analytics-integration.ts';
 import { fileFactorNotes } from '../lib/factor-run.ts';
 import { errMsg } from '../lib/errors.ts';
@@ -92,6 +92,7 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
   ): Promise<void> {
     setExportError(null);
     setExporting(`Exporting ${name}`);
+    setExportInProgress(true);
     try {
       const saved = await saveExport(name, sizeHint, (sink) =>
         write(sink, (done, all) =>
@@ -106,6 +107,7 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
       setExportError(errMsg(err));
     } finally {
       setExporting(null);
+      setExportInProgress(false);
     }
   }
 

@@ -11,6 +11,18 @@
   min-height: 48px;
 }
 
+/* Back to CaLab (BackToCalab): a link drawn as a small secondary button, last in every header. */
+.back-to-calab {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.back-to-calab:hover {
+  text-decoration: none;
+}
+
 .compact-header__brand-button {
   padding: 0;
   border: 0;

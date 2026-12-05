@@ -41,6 +41,7 @@ export const {
   getGroundTruthForCell,
   // Actions
   resetImport,
+  backToStart,
   loadDemoData,
   loadFromBridge,
   // Bridge

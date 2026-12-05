@@ -4,10 +4,18 @@
    App Header
    ======================== */
 .app-header {
+  position: relative;
   text-align: left;
   margin-bottom: var(--space-xl);
   padding-bottom: var(--space-md);
   border-bottom: 1px solid var(--border-subtle);
+}
+
+/* Back to CaLab sits at the header's top right. */
+.app-header > .back-to-calab {
+  position: absolute;
+  top: 0;
+  right: 0;
 }
 
 .app-header__title {
