@@ -459,6 +459,7 @@ async function dispatchKernelJobs(
   kernelLength: number,
   prevKernels?: Float32Array[],
   prevBiexpResults?: WarmBiexp[],
+  validTauD = 0,
 ): Promise<{ results: KernelJobResult[]; outcome: PhaseOutcome }> {
   const kernelResults: KernelJobResult[] = [];
 
@@ -531,6 +532,7 @@ async function dispatchKernelJobs(
       biexpSkip: BIEXP_FIT_SKIP,
       warmKernel,
       warmBiexp,
+      validTauD,
       onComplete(result: KernelResult) {
         kernelResults.push({ ...result, subsetIdx: si });
         settle();
@@ -974,6 +976,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
       kernelLength,
       prevKernels,
       prevBiexpResults,
+      tauD,
     );
     assertCurrent(runId);
     checkPhase('kernel estimation', kernelJobs.outcome);
@@ -1072,6 +1075,15 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
     const degenerateSubsets = kernelResults.filter(
       (r) => r.fitMode === 'Degenerate' || r.fitMode === 'Empty',
     ).length;
+    // Subsets whose windows left too few frames for the valid-window kernel fit
+    // (shorter than about 2 * pad + kernel length) and fell back to the plain fit.
+    const validWindowFallbacks = kernelResults.filter((r) => r.validWindowFallback).length;
+    if (validWindowFallbacks > 0) {
+      console.warn(
+        `[CaDecon] iteration ${iter + 1}: ${validWindowFallbacks}/${kernelResults.length} subset kernel fits ` +
+          'had too few valid frames and used the plain fit',
+      );
+    }
 
     batch(() => {
       setCurrentTauRise(tauR);
@@ -1095,6 +1107,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
         traceStability,
         degenerateSubsets,
         totalSubsetFits: kernelResults.length,
+        validWindowFallbacks,
         subsets: kernelResults.map((r) => ({
           subsetIdx: r.subsetIdx,
           trustworthy: isTrustworthyFit(r),

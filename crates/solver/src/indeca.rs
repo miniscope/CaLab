@@ -698,7 +698,7 @@ pub(crate) fn prepare(
     );
     // Boundary padding: edge effects from AR2 convolution make the first and
     // last `pad` samples unreliable (subsets may start mid-transient).
-    let pad = crate::threshold::boundary_padding(tau_d, fs).min(working.len() / 4);
+    let pad = crate::threshold::edge_pad(tau_d, fs, working.len());
     // Noise of the preprocessed trace, from the raw trace's high band pushed
     // through the same filter. Fully data-derived — no knob. It sets the
     // size pick's standard error and the relaxed solve's convergence

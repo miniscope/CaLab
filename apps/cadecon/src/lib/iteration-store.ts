@@ -70,6 +70,8 @@ export interface KernelSnapshot {
   degenerateSubsets: number;
   /** Total subset fits this iteration (denominator for degenerateSubsets). */
   totalSubsetFits: number;
+  /** Subsets whose valid-window kernel fit had fewer valid rows than kernel lags and used the plain fit (absent before the valid-window fit). */
+  validWindowFallbacks?: number;
   subsets: SubsetKernelSnapshot[];
 }
 
