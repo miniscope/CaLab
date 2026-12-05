@@ -760,17 +760,24 @@ The project's table:
   format 10 (v2.24.0 and older) are refused with the reason: run those sessions again.
 - **Show factors** (Result tab, **Advanced**): for the curious and for debugging the
   factor route. The field of view shows the run's factors instead of the cells: **Raw**
-  (the compress input, kept for one frame in 300), **Rebuilt** (the frame rebuilt from
+  (the frame read again from the recording and preprocessed as the Final settle reads
+  the file, on every frame), **Rebuilt** (the frame rebuilt from
   the factors), **Difference** ((raw − rebuilt) / σ with Discover's noise map, fixed
   ±3σ) and **Leftover** (where the rank cut dropped signal rather than noise, per window
   or, after **Scan**, over the session). The two offset 64 px tile grids can be drawn and
   shaded by rank or explained variance; a clicked tile shows its spectrum with the rank
-  cut and its components. A timeline under the frame slider shows the windows and the
-  kept frames. **Play** plays the session at **Speed** (frames shown per second; the
+  cut and its components. A timeline under the frame slider shows the windows. **Play**
+  plays every frame of the session at **Speed** (frames shown per second; the
   recording's rate by default, with its multiple of real time beside it), from the end
-  back to the start when **Loop the session** is on. Rebuilt plays every frame; Raw and
-  Difference play the kept frames only; Leftover is one image per window and does not
-  play. The figures beside the colour bar are the black and white levels of Raw and
+  back to the start when **Loop the session** is on; Leftover is one image per window
+  and does not play. Raw applies the corrections as they stand at the end of the run
+  (the newest flat field, the recorded motion, the final background floor), while the
+  compressor read each frame with those of its time: the line above the grid
+  checkboxes gives how far apart the two are, in σ, at the frames where the run kept
+  the compressor's input (one in 300), and its **?** the 99th percentile and whether
+  the frames line up. When the recording cannot be read again (a run without
+  look-back, a live stream, a file that changed), Raw and Difference fall back to those
+  kept frames only, and the line says why. The figures beside the colour bar are the black and white levels of Raw and
   Rebuilt (the export's fixed range to start with) and the range of Difference (±3σ):
   type a value to change one, and the button beside them puts the fixed range back. They
   never adjust by themselves. The inspector keeps one height in the field of view; a

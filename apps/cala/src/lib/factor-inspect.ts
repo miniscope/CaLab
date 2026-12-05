@@ -13,6 +13,7 @@
  *   had in session `s` (0-based, the run's session order), float32 `width * height`.
  */
 import type { CompressedWindow } from '../workers/compress-types.ts';
+import { quantile } from './corr-distance.ts';
 
 /** Stream frames between two kept input samples (two per 600-frame window). */
 export const SAMPLE_EVERY = 300;
@@ -228,6 +229,63 @@ export function sigmaDiff(
     out[p] = s > 0 && Number.isFinite(d) ? d / s : NaN;
   }
   return out;
+}
+
+/** Per-pixel |difference| / σ is clipped at this before the shift scores are averaged (outliers). */
+export const GAP_SHIFT_CLIP = 10;
+
+/** How one replay frame compares with the compressor's input of the same frame (`replayGap`). */
+export interface FrameGap {
+  /** Median and 99th percentile over pixels of `|replay − input| / σ`. */
+  median: number;
+  p99: number;
+  /**
+   * The shift `[dy, dx]`, px, in {−1, 0, 1}² for which the replay frame's pixel `(y + dy, x + dx)`
+   * is closest to the input's `(y, x)` (mean clipped `|difference| / σ` over the pixels at least
+   * 1 px from the edge): `[0, 0]` when the replay frame is registered as the input was.
+   */
+  shift: [number, number];
+}
+
+/**
+ * The gap between a replay frame and the compressor's input of the same frame (a kept input
+ * sample), in units of Discover's noise `σ`, and the 1-px shift that minimises it. Pixels where
+ * any input is not finite or `σ` is not positive are skipped; null when none is left.
+ */
+export function replayGap(
+  replay: Float32Array,
+  input: Float32Array,
+  sigma: Float32Array,
+  width: number,
+  height: number,
+): FrameGap | null {
+  const d = sigmaDiff(replay, input, sigma);
+  let n = 0;
+  for (let p = 0; p < d.length; p++) if (Number.isFinite(d[p])) d[n++] = Math.abs(d[p]);
+  if (n === 0) return null;
+  const abs = d.subarray(0, n).sort();
+  let best: [number, number] = [0, 0];
+  let bestScore = Infinity;
+  for (const dy of [0, -1, 1])
+    for (const dx of [0, -1, 1]) {
+      let sum = 0;
+      let n = 0;
+      for (let y = 1; y < height - 1; y++)
+        for (let x = 1; x < width - 1; x++) {
+          const p = y * width + x;
+          const s = sigma[p];
+          const v = (replay[p + dy * width + dx] - input[p]) / s;
+          if (!(s > 0) || !Number.isFinite(v)) continue;
+          sum += Math.min(GAP_SHIFT_CLIP, Math.abs(v));
+          n++;
+        }
+      const score = n > 0 ? sum / n : Infinity;
+      if (score < bestScore) {
+        bestScore = score;
+        best = [dy, dx];
+      }
+    }
+  return { median: quantile(abs, 0.5)!, p99: quantile(abs, 0.99)!, shift: best };
 }
 
 /**

@@ -110,6 +110,8 @@ import {
 } from './lib/recent-projects.ts';
 import { LIBRARY_MODE_LABEL } from './lib/session-run.ts';
 import { createLookbackClient } from './lib/lookback-client.ts';
+import type { ReplayInputs } from './lib/replay-frames.ts';
+import type { LookbackSource } from './workers/lookback-types.ts';
 import { loadSpeedSettings } from './lib/speed-track.ts';
 import { PACE_SLACK } from './lib/frame-pacer.ts';
 import { PACE_BATCH } from './lib/pipeline-plan.ts';
@@ -1241,7 +1243,7 @@ const App: Component = () => {
   });
   // The run whose factors the compress worker holds (until the next run's start), for the
   // factors inspector of a saved result: noted at each compress status.
-  let heldFactors: { run: string; streams: string[] } | null = null;
+  let heldFactors: { run: string; streams: string[]; source: LookbackSource | null } | null = null;
   if (compress)
     createEffect(() => {
       const s = compress.status();
@@ -1256,7 +1258,10 @@ const App: Component = () => {
           plan.kind === 'joint'
             ? plan.sessions.map((x) => x.stream)
             : [plan.sessions[multiRun.current()]?.stream ?? ''];
-        heldFactors = { run: id, streams };
+        // The run's files, as they were open during it (the replay frames re-read them).
+        const same =
+          heldFactors?.run === id && heldFactors.streams.join('\n') === streams.join('\n');
+        heldFactors = { run: id, streams, source: same ? heldFactors!.source : store.source() };
       });
     });
   /** The factors of `r`'s run when this page still holds them, else why not. */
@@ -1271,8 +1276,13 @@ const App: Component = () => {
       }) ?? (compress?.status()?.final ? null : 'The factors are still being written.');
     if (why || !info) return { unavailable: why ?? 'This run kept no factors.' };
     await initCalaWasm();
+    const run = pipeline.replayInputs();
+    const replay: ReplayInputs | null = run
+      ? { ...run, source: heldFactors?.source ?? null }
+      : null;
     return {
       source: new FactorSource(info, factorFiles(info.folder), (b) => FactorWindow.fromBytes(b)),
+      replay,
     };
   }
   // Anonymous usage analytics (docs/analytics.md): aggregate events only.

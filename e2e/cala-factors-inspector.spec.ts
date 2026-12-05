@@ -9,8 +9,9 @@ import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
  * opens it in the same page, whose compress worker still holds the run's factors (`?factors=file`,
  * the CPU route, which runs headless). `fwait` makes the Final settle wait for the compressor's last
  * window: without it a slow machine whose compressor is more than a window behind at Discover's
- * end re-reads the file, and the run keeps no factors. After a reload the page holds no factors: the toggle is
- * disabled with the reason.
+ * end re-reads the file, and the run keeps no factors. Raw is the replay frame: every frame of the
+ * recording re-read and preprocessed by the replay path, compared with the compressor's kept input
+ * frames. After a reload the page holds no factors: the toggle is disabled with the reason.
  */
 
 // Two 600-frame windows and a short last one (600, 600, 50), with kept input frames at 150, 450,
@@ -18,36 +19,54 @@ import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
 const FRAMES = 1250;
 const SIDE = 100;
 
-/** Write the recording into the origin-private folder `rec` and have the picker return it. */
-async function plantRecording(page: Page): Promise<void> {
+/**
+ * Write `files` (paths relative to the folder, `/`-separated; bytes as base64 or text) into the
+ * origin-private folder `rec`, have the picker return it, and open cala at `query`.
+ */
+async function plantFolder(
+  page: Page,
+  files: { path: string; base64?: string; text?: string }[],
+  query: string,
+): Promise<void> {
   await page.addInitScript(() => {
     (window as unknown as { showDirectoryPicker: () => Promise<unknown> }).showDirectoryPicker =
       async () => (await navigator.storage.getDirectory()).getDirectoryHandle('rec');
   });
-  const movie = cellMovie(SIDE, SIDE, FRAMES);
-  const avi = Buffer.from(
-    buildAvi({ width: SIDE, height: SIDE, frames: FRAMES, payload: (f) => movie.payload(f) }),
+  await page.goto(`Cala/${query}`);
+  await page.evaluate(async (files) => {
+    const root = await navigator.storage.getDirectory();
+    await root.removeEntry('rec', { recursive: true }).catch(() => {});
+    const rec = await root.getDirectoryHandle('rec', { create: true });
+    for (const f of files) {
+      const parts = f.path.split('/');
+      let dir = rec;
+      for (const d of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(d, { create: true });
+      const w = await (await dir.getFileHandle(parts.at(-1)!, { create: true })).createWritable();
+      const data =
+        f.base64 !== undefined ? Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0)) : f.text!;
+      await w.write(data as FileSystemWriteChunkType);
+      await w.close();
+    }
+  }, files);
+}
+
+/** A cell movie of `frames` frames, `side` px a side, as an AVI in base64. */
+function aviBase64(side: number, frames: number): string {
+  const movie = cellMovie(side, side, frames);
+  return Buffer.from(
+    buildAvi({ width: side, height: side, frames, payload: (f) => movie.payload(f) }),
   ).toString('base64');
-  const meta = `{"frameRate":"20FPS","framesPerFile":${FRAMES}}`;
-  await page.goto('Cala/?factors=file&debug&fwait');
-  await page.evaluate(
-    async ({ avi, meta }) => {
-      const root = await navigator.storage.getDirectory();
-      await root.removeEntry('rec', { recursive: true }).catch(() => {});
-      const dir = await root.getDirectoryHandle('rec', { create: true });
-      const put = async (name: string, data: Uint8Array | string) => {
-        const f = await dir.getFileHandle(name, { create: true });
-        const w = await f.createWritable();
-        await w.write(data as FileSystemWriteChunkType);
-        await w.close();
-      };
-      await put(
-        '0.avi',
-        Uint8Array.from(atob(avi), (c) => c.charCodeAt(0)),
-      );
-      await put('metaData.json', meta);
-    },
-    { avi, meta },
+}
+
+/** The recording (one folder) in the origin-private folder `rec`, cala opened at `query`. */
+async function plantRecording(page: Page, query = '?factors=file&debug&fwait'): Promise<void> {
+  await plantFolder(
+    page,
+    [
+      { path: '0.avi', base64: aviBase64(SIDE, FRAMES) },
+      { path: 'metaData.json', text: `{"frameRate":"20FPS","framesPerFile":${FRAMES}}` },
+    ],
+    query,
   );
 }
 
@@ -108,13 +127,28 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await toggle.check();
   const inspector = page.getByTestId('factors-inspector');
   await expect(inspector).toBeVisible();
-  // The first kept frame, its difference from the rebuild on the fixed ±3σ scale.
-  await expect(page.getByTestId('factors-readout')).toContainText('frame 150');
+  // The session's first frame, its difference from the rebuild on the fixed ±3σ scale: Raw is
+  // the replay frame, on every frame.
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 0 ·');
   await expect(page.getByTestId('factors-legend')).toContainText('purple −3 to orange +3');
   await expect(page.getByTestId('factors-empty')).toHaveCount(0);
   await expect(inspector).toContainText('The Final settle read the factors; Extract solved');
   await expect(inspector).toContainText('3 windows of up to 600 frames');
-  const box = async () => page.getByTestId('factors-image').boundingBox();
+  // The replay frames against the compressor's input at the four kept frames.
+  await expect(page.getByTestId('factors-raw-source')).toContainText(
+    'Raw: replay frames · vs the compress input',
+  );
+  await expect(page.getByTestId('factors-raw-source')).toContainText('σ median (4/4 kept frames)', {
+    timeout: 30_000,
+  });
+  // The image's box within the inspector (the app shell may scroll a pixel sideways under it).
+  const box = async () => {
+    const [b, i] = await Promise.all([
+      page.getByTestId('factors-image').boundingBox(),
+      inspector.boundingBox(),
+    ]);
+    return b && i ? { ...b, x: b.x - i.x, y: b.y - i.y } : null;
+  };
   const startBox = await box();
   for (const mode of ['Raw', 'Rebuilt', 'Leftover']) {
     await page.getByTestId('factors-mode').getByRole('radio', { name: mode }).click();
@@ -187,22 +221,45 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await expect(legend).toHaveText(declared!);
   await expect(page.getByTestId('factors-levels-refit')).toHaveCount(0);
 
-  // The difference view snaps to the nearest kept frame; its ±σ range is adjustable.
+  // Raw and Difference on a frame that is not a kept one: no snapping, a picture.
   await slider.fill('1249');
   await page.getByTestId('factors-mode').getByRole('radio', { name: 'Difference' }).click();
-  await expect(page.getByTestId('factors-readout')).toContainText('frame 1050 · window 1');
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 1249 · window 2');
+  await expect(page.getByTestId('factors-empty')).toHaveCount(0);
+  await page.getByTestId('factors-mode').getByRole('radio', { name: 'Raw' }).click();
+  await slider.fill('601');
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 601 · window 1');
+  await expect(page.getByTestId('factors-empty')).toHaveCount(0);
+  await page.getByTestId('factors-mode').getByRole('radio', { name: 'Difference' }).click();
+  await expect(page.getByTestId('factors-empty')).toHaveCount(0);
+  // Its ±σ range is adjustable.
   await page.getByTestId('factors-diff-levels-hi').fill('5');
   await page.getByTestId('factors-diff-levels-hi').press('Enter');
   await expect(legend).toContainText('purple −3 to orange +5, set by hand');
-  // Play steps through the kept frames only, looping in the session.
-  await expect(page.getByTestId('factors-speed-multiple')).toContainText(
-    'frames with a raw view only (one in 300)',
-  );
+  // Play in Difference steps every frame.
+  await expect(page.getByTestId('factors-speed-multiple')).toContainText('real time');
+  await page.getByTestId('factors-speed').fill('10');
+  await page.getByTestId('factors-speed').press('Enter');
+  await slider.fill('290');
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 290 ·');
+  await expect(page.getByTestId('factors-empty')).toHaveCount(0);
+  await page.evaluate(() => {
+    const w = window as unknown as { __frames: number[] };
+    w.__frames = [];
+    const readout = document.querySelector('[data-testid="factors-readout"]')!;
+    new MutationObserver(() => {
+      const m = /frame (\d+)/.exec(readout.textContent ?? '');
+      const f = m ? Number(m[1]) : NaN;
+      if (w.__frames.at(-1) !== f) w.__frames.push(f);
+    }).observe(readout, { childList: true, subtree: true, characterData: true });
+  });
   await page.getByTestId('factors-play').click();
-  await expect(page.getByTestId('factors-readout')).toContainText('frame 150 ·', {
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 302 ·', {
     timeout: 10_000,
   });
   await page.getByTestId('factors-play').click();
+  const played = await page.evaluate(() => (window as unknown as { __frames: number[] }).__frames);
+  expect(played.slice(0, 12)).toEqual(Array.from({ length: 12 }, (_, k) => 291 + k));
   expect(await scrolling(page)).toEqual([]);
   await page.getByTestId('factors-scan').click();
   await expect(page.getByTestId('factors-scan')).toHaveText('Scan again');
@@ -211,6 +268,12 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await page.getByRole('radio', { name: 'Session' }).click();
   await expect(page.getByTestId('factors-empty')).toHaveCount(0);
   expect(await box()).toEqual(startBox);
+  // The Raw view's "?": the gap in σ and the alignment check (clicking it may scroll the page).
+  await page.getByTestId('factors-raw-help').click();
+  await expect(page.getByTestId('factors-raw-gap')).toContainText(
+    'Each lines up best with its input unshifted',
+  );
+  await page.getByTestId('factors-raw-help').click();
   // A larger window: still no scrolling.
   await page.setViewportSize({ width: 1920, height: 1200 });
   await expect.poll(() => scrolling(page)).toEqual([]);
@@ -225,4 +288,101 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await expect(page.getByTestId('factors-toggle')).toBeDisabled();
   await expect(page.getByTestId('factors-note')).toContainText('newest run');
   expect(errors).toEqual([]);
+});
+
+test('Cala: without look-back the inspector falls back to the kept input frames and says why', async ({
+  page,
+  browserName,
+}) => {
+  skipWithoutOpfs(browserName);
+  test.skip(browserName !== 'chromium', 'the origin-private folder stands in for a picked folder');
+  test.setTimeout(400_000);
+  await plantRecording(page, '?factors=file&debug&fwait&lookback=0');
+  await page.getByRole('button', { name: 'Open a Miniscope folder' }).click();
+  await page.getByTestId('run-start').click();
+  // Without look-back there is no Final settle to wait for the compressor: Extract may re-read
+  // the file, and the factors are held once the compressor finishes.
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done', {
+    timeout: 360_000,
+  });
+  await page.getByTestId('back-to-project').click();
+  await page.getByTestId('view-current').click();
+  await page.getByTestId('result-advanced').locator('summary').click();
+  await expect(page.getByTestId('factors-toggle')).toBeEnabled({ timeout: 60_000 });
+  await page.getByTestId('factors-toggle').check();
+  await expect(page.getByTestId('factors-raw-source')).toHaveText(
+    'Raw: the kept compress input, one frame in 300',
+  );
+  await page.getByTestId('factors-raw-help').click();
+  await expect(page.locator('.cala-factors__help')).toContainText('ran without look-back');
+  await page.getByTestId('factors-raw-help').click();
+  // The first kept frame; Difference snaps to the nearest kept one and plays those only.
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 150 ·');
+  await page.getByTestId('factors-frame').fill('1249');
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 1050 ·');
+  await expect(page.getByTestId('factors-speed-multiple')).toContainText(
+    'frames with a raw view only (one in 300)',
+  );
+});
+
+test("Cala: a Joint run's second session replays its own frames in the inspector", async ({
+  page,
+  browserName,
+}) => {
+  skipWithoutOpfs(browserName);
+  test.skip(browserName !== 'chromium', 'the origin-private folder stands in for a picked folder');
+  test.setTimeout(600_000);
+  // Two sessions of 590 frames: the second starts at stream frame 590, its kept frames are 750
+  // and 1050 (session frames 160 and 460).
+  const frames = 590;
+  const avi = aviBase64(96, frames);
+  const rows = Array.from({ length: frames }, (_, f) => `${f},${f * 50},0`).join('\n');
+  const files = ['2026_11_10', '2026_11_11'].flatMap((day, i) => {
+    const scope = `${day}/09_00_00/My_V4_Miniscope`;
+    return [
+      { path: `${scope}/0.avi`, base64: avi },
+      { path: `${scope}/metaData.json`, text: `{"frameRate":"20FPS","framesPerFile":${frames}}` },
+      {
+        path: `${scope}/timeStamps.csv`,
+        text: `Frame Number,Time Stamp (ms),Buffer Index\n${rows}\n`,
+      },
+      {
+        path: `${day}/09_00_00/metaData.json`,
+        text: JSON.stringify({
+          recordingStartTime: { msecSinceEpoch: Date.UTC(2026, 10, 10 + i, 9) },
+        }),
+      },
+    ];
+  });
+  await plantFolder(page, files, '?factors=file&debug&fwait');
+  await page.getByRole('button', { name: 'Open a Miniscope folder' }).click();
+  await expect(page.getByTestId('project-row')).toHaveCount(2);
+  for (const i of [0, 1])
+    await page.getByTestId('project-row').nth(i).getByTestId('row-select').check();
+  await page.getByTestId('plan-chain').click();
+  await expect(page.getByTestId('plan-group').nth(0)).toContainText('Joint: 2 sessions');
+  await page.getByTestId('plan-start').click();
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors', {
+    timeout: 500_000,
+  });
+  await page.getByTestId('back-to-project').click();
+  await expect(page.getByTestId('view-current')).toHaveCount(2, { timeout: 60_000 });
+  await page.getByTestId('view-current').nth(1).click();
+  await page.getByTestId('result-advanced').locator('summary').click();
+  await page.getByTestId('factors-toggle').check();
+  const source = page.getByTestId('factors-raw-source');
+  await expect(source).toContainText('σ median (2/2 kept frames)', { timeout: 60_000 });
+  await page.getByTestId('factors-raw-help').click();
+  await expect(page.getByTestId('factors-raw-gap')).toContainText(
+    'Each lines up best with its input unshifted',
+  );
+  const gap = Number(
+    /by ([\d.]+) σ/.exec((await page.getByTestId('factors-raw-gap').textContent())!)![1],
+  );
+  expect(gap).toBeLessThan(1);
+  await page.getByTestId('factors-raw-help').click();
+  // A frame of the session that is not a kept one: Raw and Difference draw.
+  await page.getByTestId('factors-frame').fill(String(590 + 300));
+  await expect(page.getByTestId('factors-readout')).toContainText('frame 300 ·');
+  await expect(page.getByTestId('factors-empty')).toHaveCount(0);
 });

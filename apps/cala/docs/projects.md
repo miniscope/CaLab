@@ -453,10 +453,10 @@ folder's handle, or among the files of a folder picked through a file input).
   300 (`s<k>.f32`, frames 150, 450, ...: the frame the fast loop solved, registered, flat
   field applied, background floor removed) and each session's newest noise map
   (`n<s>.f32`, `Preprocessor.noiseSigma`). What it shows:
-  - Raw, Rebuilt: a kept frame and the frame rebuilt from its window
+  - Raw, Rebuilt: the replay frame (below) and the frame rebuilt from its window
     (`FactorWindow.reconstruct`), grey on the export's `fov_max` range (the same
-    domain) or the levels set by hand. Raw and Difference snap the frame to the nearest
-    one with a raw view.
+    domain) or the levels set by hand. With the kept samples as Raw, Raw and Difference
+    snap the frame to the nearest one with a raw view.
   - Difference: `(raw − rebuilt) / σ`, purple to orange on ±3 (or the range set by
     hand).
   - Leftover: per pixel `discarded / σ² − 1`, where `discarded` is the variance the rank
@@ -473,16 +473,43 @@ folder's handle, or among the files of a folder picked through a file input).
     stored), its spatial components as unit vectors (±4/√pixels) and its temporal
     components (±4/√frames) with the current frame, and the outlines of the cells over it.
   - Timeline: the session's windows, coloured by mean rank or mean leftover after a
-    scan, the frames with a raw view as ticks and the current frame.
+    scan, the current frame, and with the kept samples as Raw those frames as ticks.
   - Raw views come through `RawFrames` (`factor-source.ts`: which frames have one, and
-    each one's frame); `keptInputFrames` serves the kept samples. Raw and Difference
-    exist only on those frames.
+    each one's frame). `chooseRawFrames` (`src/lib/replay-frames.ts`) picks the source
+    when the inspector opens:
+    - **Replay frames** (`ReplayFrames`, every frame of the session): the replay-frame
+      worker (`src/workers/replay-frame-worker.ts`) opens its own `FrameSource` on the
+      run's files (a Joint run's sessions together, so a frame of the run's axis maps to
+      its session's file and frame as in look-back) and preprocesses one frame at a time
+      by look-back's replay path (`ReplayReader` over `LookbackReader.prepare`: the
+      recorded flicker and the newest flat field, the session warp and the recorded
+      rigid shift, then `backFramesRegistered`). Each frame is a block of its own,
+      started from its session's final back-half state, so a frame's view depends on
+      the frame only. What it needs is what the pipeline store keeps of the newest run
+      (`replayInputs`: plan params, `RunRecord.snapshot()`, the newest flat-field map,
+      and a copy of the newest back state of each session, kept from look-back's feed;
+      after `stop` until the next start), with the files the run read
+      (`heldFactors.source`). A read asks for the next `READ_AHEAD` frames too and
+      cancels queued reads it no longer needs, so play finds frames ready.
+    - **Kept samples** (`keptInputFrames`, one frame in 300) when `replayUnavailable`
+      says why not (no look-back, hence no back state; a live stream; a gap in the
+      record; no state for the session) or the recording does not open. Raw and
+      Difference then exist only on those frames. There is no re-grant of folder
+      access: the factors live only in the page that ran the run, which holds the
+      `File`s it read.
+  - Replay vs compress input: replay applies the corrections as they stand at the end of
+    the run, the compressor those of each frame's time. At the kept samples of the
+    session the inspector measures `|replay − sample| / σ` (`replayGap`, median and 99th
+    percentile over pixels) and the shift in {−1, 0, 1}² px that minimises it (0: the
+    two are registered alike), one frame at a time behind the frames on screen
+    (`measureReplayGap`); the line above the grid controls shows the median over the
+    frames, its "?" the 99th percentile and any frame closer with a shift.
   - Play (`startPlayback` in `src/lib/viewer-store.ts`, shared with the Raw file tab, and
     the shared `Transport` controls): never steps before the previous frame is drawn,
     and with `keepRate` advances every frame that fell due, so a speed above the
     display's refresh rate skips frames and time spent reading does not count (a slow
     read slows play). Rebuilt steps through every frame, Raw and Difference through the
-    frames with a raw view (`playNext`); Leftover does not play; **Loop the session**
+    frames with a raw view (`playNext`: every frame with replay frames); Leftover does not play; **Loop the session**
     wraps to its first frame. Speed is in frames per second (1 to 240, the recording's
     rate by default); the readout shows the frames advanced and drawn in the last
     second. Play never starts by itself.
