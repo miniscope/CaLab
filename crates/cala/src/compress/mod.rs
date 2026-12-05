@@ -280,6 +280,25 @@ impl WindowFactors {
         never
     }
 
+    /// Pixels with a valid sample in every frame of the window (valid share 1
+    /// in every tile that covers them). Elsewhere `discarded` counts the
+    /// missing frames as zero residual, so it reads low there.
+    pub fn always_valid(&self) -> Vec<bool> {
+        let width = self.dims.width;
+        let mut always = vec![true; self.dims.pixels()];
+        for tf in &self.tiles {
+            for y in 0..tf.h {
+                let row = (tf.y0 + y) * width + tf.x0;
+                for x in 0..tf.w {
+                    if tf.valid[y * tf.w + x] < 1.0 {
+                        always[row + x] = false;
+                    }
+                }
+            }
+        }
+        always
+    }
+
     /// Per pixel, the variance over the window that the rank cut removed
     /// (`TileFactors::discarded`), averaged over the tiles that cover the
     /// pixel with a valid sample (both grids of an offset tiling); NaN where
@@ -1319,7 +1338,7 @@ mod tests {
     }
 
     #[test]
-    fn never_valid_marks_pixels_without_a_valid_sample_in_the_window() {
+    fn never_and_always_valid_mark_pixels_by_their_valid_frames_in_the_window() {
         let dims = Dims::new(96, 80).unwrap();
         let cfg = CompressConfig {
             window: 50,
@@ -1345,6 +1364,10 @@ mod tests {
         assert!(never[5]);
         assert!(!never[9]);
         assert_eq!(never.iter().filter(|&&n| n).count(), 1);
+        let always = wf.always_valid();
+        assert!(!always[5]);
+        assert!(!always[9]);
+        assert_eq!(always.iter().filter(|&&a| !a).count(), 2);
     }
 
     #[test]

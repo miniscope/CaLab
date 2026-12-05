@@ -464,14 +464,34 @@ folder's handle, or among the files of a folder picked through a file input).
     every frame), averaged over the tiles covering the pixel
     (`FactorWindow.discardedMean`). That is the per-tile residual, not the blended
     rebuild's (which is at most it); for the session, **Scan** reads every window once
-    and averages the window maps by frames. Fixed ±3.
+    and averages the window maps by frames. No data (NaN, dark grey) where the pixel
+    misses a sample in some frame of the window (`FactorWindow.alwaysValid`: the
+    compressor counts missing frames as zero residual) or `discarded` is exactly 0 (a
+    constant pixel, e.g. outside the lens): `discardedOf` in `factor-source.ts`. Purple
+    to orange on ±0.5 (or the range set by hand); the legend gives the map's min, median
+    and p99 (`mapSpread`). Real data sits near 0: see
+    `tools/cala-eval/results/2026-12-04-factors-leftover-range.md`.
   - Tiles: both grids of the offset tiling (A: cuts at multiples of 64 px; B: offset by
     half a tile, dashed), shaded by rank (0 to 64) or explained variance (kept / total
-    mean-removed energy, 0 to 1). A clicked tile shows its spectrum (each kept
-    component's s² over the tile's energy, the column norms of `spatial`, log axis 1e-4
-    to 1, then one bar for all the energy the cut dropped: only kept components are
-    stored), its spatial components as unit vectors (±4/√pixels) and its temporal
-    components (±4/√frames) with the current frame, and the outlines of the cells over it.
+    mean-removed energy, 0 to 1). A clicked tile draws the outlines of the cells over it
+    and opens its component panel (`src/components/FactorComponents.tsx`) in the right
+    column in place of the tabs (hidden, not unmounted), until **Close**, a switch of the
+    clicked grid (A or B) or the inspector's end. The panel holds the window, the kept
+    rank and the explained share, the spectrum (each kept component's s² over the tile's
+    energy, the column norms of `spatial`, log axis 1e-4 to 1, then one bar for all the
+    energy the cut dropped: only kept components are stored), and one row per kept
+    component, largest first (`componentRows`): its share, its spatial component as a
+    unit vector (±4/√pixels), its time course over the window as a unit vector
+    (±4/√frames, the window's times from the session start on the axis, a marker at the
+    frame on screen) and its lag-1 autocorrelation against the keep rule's cut,
+    `max(0.2, 4/√frames)` (`keepThreshold`, mirroring `CompressConfig::default`). The
+    rows are read once per window and tile from the shown window (`InspectedWindow`), so
+    the panel never mixes one window's stats with another's components. A clicked row
+    tints its spatial component over the tile on the image (the same fixed range).
+  - Zoom and pan: the field of view's (`components/ZoomPan.tsx`, shared with `FovPanel`),
+    inside the image's fixed box; the image and overlay canvases sit in one transformed
+    layer, so grids, the picked tile and the tint stay aligned, and a click maps through
+    the overlay's zoomed rect.
   - Timeline: the session's windows, coloured by mean rank or mean leftover after a
     scan, the current frame, and with the kept samples as Raw those frames as ticks.
   - Raw views come through `RawFrames` (`factor-source.ts`: which frames have one, and
