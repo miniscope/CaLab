@@ -37,7 +37,7 @@ The engine is `crates/cala` (its own `CLAUDE.md`); the only WASM import point is
 | `visit-worker`                                                                   | tile visits; no state between visits besides the noise map                                      |
 | `lookback-worker`                                                                | look-back reads for the slow loop, incl. Background settle and Final settle (`LookbackService`) |
 | `flat-field-worker`                                                              | the sensor flat field (`FlatFieldEstimator`)                                                    |
-| `compress-worker` (+ `compress-helper-worker`)                                   | factors: compression, factor files, Extract on factors                                          |
+| `compress-worker` (+ `compress-helper-worker`)                                   | factors: compression, factor files, a live stream's Extract on factors                          |
 | `replay-frame-worker`                                                            | the factors inspector's Raw view: single frames re-read and preprocessed by the replay path     |
 | `review-worker`, `corr-distance-worker`, `opfs-writer-worker`, `donation-worker` | one job each                                                                                    |
 

@@ -206,8 +206,8 @@ little GPU memory the run reads the file and says why. When the GPU falls behind
 most 30 s without progress, then the run reads the file). A GPU that makes Discover wait more than 10 % of its
 time (judged after each window, from the third on, while the recording runs) gives its factors up, and the Run
 panel and the export say "the GPU compressor made Discover wait N % of its time; the file is read instead". A
-streamed recording (the example) keeps its factors however long Discover waits: reading it again would download
-it again. The export's `compress_wait_s` says how long Discover waited. `?factors=0` turns factors off for streams and
+streamed recording (the example) keeps its factors however long Discover waits, so its settle does not download
+it again (its Extract does). The export's `compress_wait_s` says how long Discover waited. `?factors=0` turns factors off for streams and
 recordings: Discover only for a stream, and a recording's settle reads the file too.
 `?factors=file` (experimental) compresses a recording's factors on the CPU instead. Look-back and Background settle run
 inside Discover.

@@ -520,13 +520,18 @@ const App: Component = () => {
     lookbackClient.release?.();
     slow.release();
   });
-  // A finished Extract leaves the compress helpers nothing to do until the next run, back-fill
-  // or Extract on factors (`helpersReady`); the factor files stay for the factors inspector.
+  // A finished Extract on factors, or a finished Extract after the compressor wrote its last
+  // window, leaves the compress helpers nothing to do until the next run, back-fill or Extract on
+  // factors (`helpersReady`). A recording's Extract on the file can end while the helpers still
+  // compress (no Final settle waited for them): they are kept then. The factor files stay for
+  // the factors inspector.
   createEffect(
     on(
       () => pass2.status(),
       (st) => {
-        if (st === 'done' && untrack(pass2.result)?.source !== undefined)
+        if (st !== 'done') return;
+        const source = untrack(pass2.result)?.source;
+        if (source === 'factors' || (source === 'file' && untrack(() => compress?.status()?.final)))
           compressClient?.releaseHelpers();
       },
     ),
@@ -1345,8 +1350,10 @@ const App: Component = () => {
           created: r.created,
         },
       };
-      setViewFactors(factors);
+      // An open view gives its factors up before the next one mounts (each view disposes its own).
+      setViewFactors(undefined);
       setViewing(shown);
+      setViewFactors(factors);
       setViewState({ busy: false, error: null });
       // Extract does not wait for the compressor (it reads the file), so a result can open before
       // its run's last window is written: the inspector turns on once the compressor is final.
