@@ -1,7 +1,7 @@
 /**
  * The factors inspector's arithmetic (the saved-result viewer's "Show factors"): which window and
  * tile a frame and a pixel fall in, each tile's rank and explained variance, the singular values
- * of a tile, the difference of a kept input frame from its rebuild in units of Discover's noise,
+ * of a tile and its components with the keep rule's autocorrelation, the difference of a kept input frame from its rebuild in units of Discover's noise,
  * and the leftover-structure map. Pure: the factor files are read by `factor-source.ts`.
  *
  * Beside its factor files a factor run keeps, in the same OPFS run folder:
@@ -214,6 +214,105 @@ export function droppedNorm(t: Pick<TileStat, 'energy' | 'kept'>): number {
 }
 
 /**
+ * The compressor's keep rule, as `CompressConfig::default` in `crates/cala/src/compress/mod.rs`
+ * sets it (the app does not change it): a component is kept when the lag-1 autocorrelation of its
+ * time course exceeds `max(KEEP_Z / √frames, KEEP_RHO_MIN)`.
+ */
+export const KEEP_RHO_MIN = 0.2;
+/** See `KEEP_RHO_MIN`. */
+export const KEEP_Z = 4;
+
+/** The keep rule's lag-1 cut for a window of `frames` frames. */
+export function keepThreshold(frames: number): number {
+  return Math.max(KEEP_Z / Math.sqrt(Math.max(1, frames)), KEEP_RHO_MIN);
+}
+
+/**
+ * Lag-1 autocorrelation of column `j` of the row-major `frames x rank` matrix `temporal`, as the
+ * compressor computes it (`lag1_autocorr`): mean removed, the lag-1 sum over the full sum of
+ * squares, in float64. In [-1, 1]; 0 for a constant column.
+ */
+export function lag1Autocorr(
+  temporal: ArrayLike<number>,
+  frames: number,
+  rank: number,
+  j: number,
+): number {
+  let mu = 0;
+  for (let i = 0; i < frames; i++) mu += temporal[i * rank + j];
+  mu /= Math.max(1, frames);
+  let num = 0;
+  let den = 0;
+  let prev = 0;
+  for (let i = 0; i < frames; i++) {
+    const a = temporal[i * rank + j] - mu;
+    den += a * a;
+    if (i > 0) num += a * prev;
+    prev = a;
+  }
+  return num / Math.max(den, 1e-30);
+}
+
+/**
+ * Column `j` of the row-major `rows x rank` matrix `m`, scaled to unit length (all zeros stays
+ * zeros): the shape of a component without its size, for the fixed ±4/√rows display range.
+ */
+export function unitColumn(
+  m: ArrayLike<number>,
+  rows: number,
+  rank: number,
+  j: number,
+): Float32Array {
+  const out = new Float32Array(rows);
+  let norm = 0;
+  for (let r = 0; r < rows; r++) {
+    out[r] = m[r * rank + j];
+    norm += out[r] * out[r];
+  }
+  const k = norm > 0 ? 1 / Math.sqrt(norm) : 0;
+  for (let r = 0; r < rows; r++) out[r] *= k;
+  return out;
+}
+
+/** One kept component of a tile, as the component panel lists it. */
+export interface ComponentRow {
+  /** Column in the tile's factors, 0-based (stored largest singular value first). */
+  j: number;
+  /** `s² / energy`: the component's share of the tile's mean-removed energy (NaN: no energy). */
+  share: number;
+  /** Lag-1 autocorrelation of its time course (`lag1Autocorr`). */
+  rho: number;
+  /** Spatial component as a unit vector, `w * h` row-major. */
+  spatial: Float32Array;
+  /** Time course over the window as a unit vector, one value per frame of the window. */
+  temporal: Float32Array;
+}
+
+/**
+ * Every kept component of a tile, in stored order: `spatial` is `pixels x rank` (U·S) and
+ * `temporal` is `frames x rank`, both row-major; `frames` is read from `temporal`'s length.
+ */
+export function componentRows(
+  tile: Pick<TileStat, 'w' | 'h' | 'energy'>,
+  comps: { rank: number; spatial: Float32Array; temporal: Float32Array },
+): { rows: ComponentRow[]; frames: number } {
+  const { rank, spatial, temporal } = comps;
+  const pixels = tile.w * tile.h;
+  const frames = rank > 0 ? temporal.length / rank : 0;
+  const s = singularValues(spatial, pixels, rank);
+  const rows: ComponentRow[] = [];
+  for (let j = 0; j < rank; j++)
+    rows.push({
+      j,
+      share: tile.energy > 0 ? (s[j] * s[j]) / tile.energy : NaN,
+      rho: lag1Autocorr(temporal, frames, rank, j),
+      spatial: unitColumn(spatial, pixels, rank, j),
+      temporal: unitColumn(temporal, frames, rank, j),
+    });
+  return { rows, frames };
+}
+
+/**
  * `(raw − rebuilt) / σ` per pixel into `out`: the difference in units of Discover's noise. NaN
  * where any input is not finite or `σ` is not positive.
  */
@@ -302,6 +401,31 @@ export function leftoverOf(discarded: Float32Array, sigma: Float32Array): Float3
     out[p] = s > 0 && Number.isFinite(d) ? d / (s * s) - 1 : NaN;
   }
   return out;
+}
+
+/** The spread of a map's finite values: minimum, median, 99th percentile and maximum. */
+export interface MapSpread {
+  min: number;
+  p50: number;
+  p99: number;
+  max: number;
+  /** Finite pixels counted. */
+  n: number;
+}
+
+/** `MapSpread` of the finite values of `map` (null: none finite). */
+export function mapSpread(map: ArrayLike<number>): MapSpread | null {
+  const v: number[] = [];
+  for (let p = 0; p < map.length; p++) if (Number.isFinite(map[p])) v.push(map[p]);
+  if (v.length === 0) return null;
+  const sorted = Float64Array.from(v).sort();
+  return {
+    min: sorted[0],
+    p50: quantile(sorted, 0.5)!,
+    p99: quantile(sorted, 0.99)!,
+    max: sorted[sorted.length - 1],
+    n: sorted.length,
+  };
 }
 
 /** The leftover maps of several windows, averaged per pixel with each window's frames as weight. */

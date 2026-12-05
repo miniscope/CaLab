@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  discardedOf,
   FactorSource,
   KEPT_WINDOWS,
   keptInputFrames,
@@ -60,6 +61,16 @@ function deferredFiles() {
 
 const source = (files: { read: (n: string) => Promise<Uint8Array> }) =>
   new FactorSource({ folder: 'run', tiling: 'plain', windows }, files, fakeWindow);
+
+describe('the discarded map', () => {
+  it('is NaN where a pixel misses a sample in some frame of the window, or is constant', () => {
+    const win = fakeWindow(Uint8Array.of(0));
+    win.discardedMean = () => new Float32Array([1, 2, 3, 0, 5, 6, 7, 8]);
+    expect([...discardedOf(win)]).toEqual([1, 2, 3, NaN, 5, 6, 7, 8]);
+    win.alwaysValid = () => Uint8Array.from([0, 1, 1, 1, 1, 1, 1, 0]);
+    expect([...discardedOf(win)]).toEqual([NaN, 2, 3, NaN, 5, 6, 7, NaN]);
+  });
+});
 
 describe('the window cache', () => {
   it('a slider moved 599 -> 600 -> 599: the late decode of window 1 never closes window 0', async () => {

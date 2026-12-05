@@ -347,6 +347,10 @@ export function ResultView(props: {
     />
   );
   const [showFactors, setShowFactors] = createSignal(false);
+  /** Where the inspector's component panel mounts: the right column, in place of the tabs. */
+  const [panelHost, setPanelHost] = createSignal<HTMLElement>();
+  /** A tile's component panel is open: the right column shows it instead of the tabs. */
+  const [tileOpen, setTileOpen] = createSignal(false);
   /* eslint-disable solid/reactivity */
   const factors = props.factors;
   /* eslint-enable solid/reactivity */
@@ -365,6 +369,8 @@ export function ResultView(props: {
         geometry={result.ids.length > 0 ? buildGeometry(result.library) : null}
         rebuiltNote={rebuiltNote(result.stages)}
         fps={fps}
+        panelHost={panelHost()}
+        onTileOpen={setTileOpen}
       />
     ) : null;
   const missing = () => [...result.missing].map((p) => PART_LABEL[p]);
@@ -486,7 +492,7 @@ export function ResultView(props: {
             <p class="cala-muted" data-testid="factors-note">
               {'unavailable' in f()
                 ? (f() as { unavailable: string }).unavailable
-                : "The field of view shows the factors instead: frames rebuilt from them, their difference from the kept input frames, the tile grids and each tile's components."}
+                : 'The field of view shows the factors instead: frames rebuilt from them, their difference from the raw frames, the tile grids; a clicked tile shows its components in this column.'}
             </p>
           </details>
         )}
@@ -570,7 +576,16 @@ export function ResultView(props: {
       </div>
       <div class="cala-main__rail">{strip}</div>
       <div class="cala-main__side">
-        <SideColumn tabs={tabs} active={tab.active()} onActive={tab.set} />
+        <div
+          ref={setPanelHost}
+          class="cala-main__panel"
+          classList={{ 'cala-main__hidden': !tileOpen() }}
+          data-testid="factors-panel"
+        />
+        {/* Hidden, not unmounted, while the panel is open: the kept-mounted tabs keep their state. */}
+        <div class="cala-main__tabs" classList={{ 'cala-main__hidden': tileOpen() }}>
+          <SideColumn tabs={tabs} active={tab.active()} onActive={tab.set} />
+        </div>
       </div>
     </div>
   );
