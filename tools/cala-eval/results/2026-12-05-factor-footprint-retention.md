@@ -7,8 +7,8 @@ subspace), which a solve with the projected Gram would undo?
 
 ## Answers
 
-**Scaled, not erased; but the scaling is steep enough to drop a large share of them below detection.** Per true
-event (5 sim seeds, 3 arms, 320,000 events), with one detection rule on both routes (amplitude ≥ 3 σ of the route's
+**Mostly kept but scaled down, by a gain that varies per cell-window over nearly the whole 0–1 range (median near a half); enough to drop a large share below detection.** Per true
+event (5 sim seeds, 3 arms, 330,615 events), with one detection rule on both routes (amplitude ≥ 3 σ of the route's
 own residual):
 
 | arm          | events 0.1–0.25 in weak windows: factor/replay (sums) | detected, replay → factor | 0.25–0.5, weak: factor/replay | detected    | events ≥ 0.5 (any window): factor/replay |
@@ -17,14 +17,16 @@ own residual):
 | gt110 motion | 0.51 ± 0.03                                           | 0.60 → 0.33               | 0.70 ± 0.02                   | 0.87 → 0.71 | 0.94–0.97                                |
 | ctl          | 0.39 ± 0.04                                           | 0.59 → 0.23               | 0.57 ± 0.04                   | 0.91 → 0.66 | 0.89–0.95                                |
 
-- The amplitude of a small event in a weak window is a continuous fraction of replay's, with no pile-up at 0 beyond
-  noise. The per cell-window gain (slope of the factor trace on the truth within the window, over replay's) in
+- The amplitude of a small event in a weak window is a fraction of replay's that varies from window to window, with
+  no spike at 0 beyond noise. The per cell-window gain (slope of the factor trace on the truth within the window, over replay's) in
   weak windows has median 0.46 (ctl), 0.52 (static) and 0.62 (motion), and a lower tail: 13–23 % of weak
   cell-windows keep less than a quarter of the signal (`share < 0.25`, 0.20 ± 0.03 static). In those windows the
-  events are as good as gone.
-- Because the gain is about one half, an event that replay detects at 1–2× threshold falls under it: half of the
-  0.1–0.25 events that replay detects in weak windows are lost (0.6 → 0.25–0.33); a quarter of the 0.25–0.5 ones are
-  lost (0.9 → 0.7). Events of at least half the cell's amplitude are kept (96 % against 98 %) at 0.89–0.97 of
+  events are as good as gone. Its histogram (0.1 bins) is broad and roughly flat from 0.2 to 1.0, highest at
+  0.3–0.6 on ctl and static and at 0.6–1.0 on motion, with no separate group at 0: neither "a few windows lose
+  everything, the rest keep it" nor "all are halved".
+- Because the gain is often about one half, an event that replay detects at 1–2× threshold falls under it. Of the
+  0.1–0.25 events in weak windows that replay detects, the factor route still detects 0.45 ± 0.04 (static),
+  0.55 ± 0.05 (motion) and 0.39 ± 0.05 (ctl); of the 0.25–0.5 ones, 0.76 ± 0.02, 0.82 ± 0.03 and 0.72 ± 0.05. Events of at least half the cell's amplitude are kept (96 % against 98 %) at 0.89–0.97 of
   replay's size.
 - Single spikes (true size below 0.1) in quiet windows keep 0.29–0.40 of their size, and detection on factors falls
   from 0.09–0.18 to 0.02–0.05. Small events in strong windows keep about 0.8.
@@ -46,10 +48,14 @@ of itself than the library column does.
 **The consistent (projected) Gram does not help.** Solving the deviation with G̃ = FᵀPF (neighbours and ring
 included) over-corrects and amplifies noise. With the guard λ = 0.001 traces blow up (σ 4–14× replay's, detection
 of even large events 0.3–0.85). With λ = 0.1 the small-event gain returns to about 1 (1.07–1.18 for events below
-0.25), but every event is now 15–25 % too large, σ doubles, and detection falls below the plain factor route's in
+0.25), but every event is now 15–25 % above truth (replay: 4–8 %), σ doubles, and detection falls below the plain factor route's in
 every size bin (0.1–0.25: 0.33–0.39 against 0.42–0.47). With λ = 1 it sits between the two and still detects less.
-Total error rises on every arm (λ = 0.1: +0.040 to +0.051; plain factors: −0.002 to +0.002). The arm undoes rᵢw,
-and rᵢw is smaller than the retention the data actually had (the previous paragraph), so it scales by too much.
+Total error rises on every arm (λ = 0.1: +0.040 to +0.051; plain factors: −0.002 to +0.002). The over-correction
+follows from Test A alone: any correction that divides by rᵢw multiplies by about 1/rᵢw, while the data kept far more
+than rᵢw (about 6× at low rᵢw). The probe's arithmetic is checked (gates below) but not end to end: on isolated
+cells (largest neighbour overlap < 0.1) with large events at r 0.5–0.75 the λ = 0.001 arm raises amplitudes 1.35–1.39×
+over the factor route against 1/rᵢw = 1.52–1.56 (1.04–1.05 against 1.06–1.07 above r 0.9); the shortfall is not
+explained.
 
 **Test C: compression raises neighbour overlap and a little leakage.** In the projected Gram the median normalised
 overlap of neighbouring cells (|ρ| ≥ 0.05) rises from 0.06–0.10 to 0.17–0.24, most where a cell's retention is low
@@ -57,8 +63,8 @@ overlap of neighbouring cells (|ρ| ≥ 0.05) rises from 0.06–0.10 to 0.17–0
 their true traces) rises by 0.007–0.009 of the amplitude (0.13–0.25 on replay). ρ̃ is a library-column quantity, so
 it carries the same caveat as rᵢw.
 
-**What it means for factor traces.** Small events in windows where the cell is quiet come out at roughly half size,
-continuously, not as a missing/present split; QC and downstream event detection will lose a share of them that no
+**What it means for factor traces.** Small events in windows where the cell is quiet come out shrunk by a
+window-dependent gain (median about a half), not as a missing/present split; QC and downstream event detection will lose a share of them that no
 threshold restores, and a per-window correction from library columns (rᵢw or the projected Gram) over-corrects.
 A correction would need the retention of the cell's actual signal in the window, not of its library column.
 
@@ -66,7 +72,8 @@ A correction would need the retention of the cell's actual signal in the window,
 
 - **Runs.** gt110 static and motion, sim seeds 5–9 (`sims-gt110`, 9,600 frames at 20 fps), and ctl seeds 5–9
   (`sims-joint`, two sessions stitched at frame 5,000). Each run fixes the final library of the run that
-  `factor_trace_error.sh` reused (`--library`: the QC-noise study's runs for gt110, the `R` run of each Joint pair for
+  `factor_trace_error.sh` reused (branch `results/factor-trace-error`, note `2026-12-04-factor-trace-error.md`, the
+  previous study) (`--library`: the QC-noise study's runs for gt110, the `R` run of each Joint pair for
   ctl), extracts on the file (replay) and on factors written by the same run (offset tiling, 600-frame windows,
   today's rank cut), so replay and factor traces come from one run and one library
   (`factor_retention.sh run`). Main at `8bb928b5` plus the probe patch below.
@@ -174,7 +181,7 @@ amplitude of a 0.1–0.25 event has a noise of about ±0.3 of its size, which wi
 | ctl          | 0.1–0.25 | 0.33   | 0.16–0.52 | −0.04–0.79 | 0.39 ± 0.04  |
 |              | 0.25–0.5 | 0.54   | 0.32–0.79 | 0.18–0.95  | 0.18 ± 0.04  |
 
-A single broad mode around 0.3–0.7, not a split between 0 and 1. Figure: `event_ratio.png` (points: events
+Broad, centred at 0.3–0.7, with no split between 0 and 1 (part of the width is the replay amplitude's noise). Figure: `event_ratio.png` (points: events
 detected on both routes; solid lines: ratio of sums over those; dashed: over all events, so the gap is the
 selection).
 
@@ -236,17 +243,17 @@ Whole-trace error (as in the previous study, per cell, paired with replay):
 |              | weak-window scale (replay 1.02) | −0.50 ± 0.04     | +0.19 ± 0.05   | −0.35 ± 0.03   |
 
 The plain factor route reproduces the previous study (weak-window scale 0.54 / 0.61 / 0.52 of replay; total error
-within ±0.002). λ = 0.001 is far worse (total +0.17 to +1.1). On large events in windows with r > 0.5, the
-λ = 0.001 arm's amplitude over the factor route's rises with 1/pred in the same direction but by less (1.37 against
-1.60 at r 0.5–0.75; 1.03–1.04 against 1.07 above 0.9).
+within ±0.002). λ = 0.001 is far worse (total +0.17 to +1.1). Slow error (< 1 Hz), λ 0.1 / λ 1 − replay: +0.040 / +0.019
+(static), +0.037 / +0.016 (motion), +0.049 / +0.017 (ctl), against +0.003 to +0.007 on plain factors.
+Detection shares carry 95 % CIs of at most ±0.05 over the seeds (full tables in `report.md`).
 
 ### 2.5 Test C: neighbour overlap and leakage
 
-| arm | median |ρ| → |ρ̃| (all pair-windows) | at min r < 0.1 | share |ρ̃| > |ρ| | leakage, factor − replay (replay level) |
-| --- | --- | --- | --- | --- |
-| gt110 static | 0.098 → 0.186 | 0.092 → 0.280 | 0.88 | +0.0085 ± 0.0020 (0.219) |
-| gt110 motion | 0.098 → 0.169 | 0.092 → 0.256 | 0.88 | +0.0068 ± 0.0022 (0.255) |
-| ctl | 0.064 → 0.242 | 0.061 → 0.307 | 0.87 | +0.0075 ± 0.0021 (0.130) |
+| arm          | median overlap, original → projected (all pair-windows) | at min r < 0.1 | share where projected overlap is larger | leakage, factor − replay (replay level) |
+| ------------ | ------------------------------------------------------- | -------------- | --------------------------------------- | --------------------------------------- |
+| gt110 static | 0.098 → 0.186                                           | 0.092 → 0.280  | 0.88                                    | +0.0085 ± 0.0020 (0.219)                |
+| gt110 motion | 0.098 → 0.169                                           | 0.092 → 0.256  | 0.88                                    | +0.0068 ± 0.0022 (0.255)                |
+| ctl          | 0.064 → 0.242                                           | 0.061 → 0.307  | 0.87                                    | +0.0075 ± 0.0021 (0.130)                |
 
 ρ = G_ij/√(G_ii G_jj), ρ̃ the same on G̃ (symmetrised), for pairs with |ρ| ≥ 0.05. Leakage: the factor or replay
 residual (after the fit on the cell's own truth) regressed on the true traces of GT units within 20 px,
