@@ -1,0 +1,629 @@
+diff --git a/crates/cala/examples/qc_eval.rs b/crates/cala/examples/qc_eval.rs
+index 10c39d8d..8b561071 100644
+--- a/crates/cala/examples/qc_eval.rs
++++ b/crates/cala/examples/qc_eval.rs
+@@ -5238,6 +5238,91 @@ fn extract_on_factors(
+     Ok(out)
+ }
+ 
++/// PROBE (uncommitted): Extract on factors with the projected Gram (`compress::project::pg`), every window from
++/// its factors (rebuilt windows too, flagged); writes `dump_{trace,signed}_factors_pg{k}.f32` per guard λ_k of
++/// `PROBE_PG_RIDGES` (λ diag(G − S Q), default 0.001,0.1,1), `retention.tsv`, `pairs.tsv` and `pg_check.txt`.
++fn probe_pg(dir: &Path, lib: &Arc<Library>, solver: SolverConfig, out_dir: &Path) {
++    use calab_cala::compress::project::pg::{PgLib, PgWindow};
++    let t0 = Instant::now();
++    let ridges: Vec<f64> = std::env::var("PROBE_PG_RIDGES")
++        .unwrap_or_else(|_| "0.001,0.1,1".into())
++        .split(',')
++        .map(|v| v.parse().unwrap())
++        .collect();
++    let pl = PgLib::new(lib);
++    let mut check = format!("{}\nridges {ridges:?}\n", pl.check);
++    let mut engs: Vec<TraceEngine> = ridges
++        .iter()
++        .map(|_| {
++            let mut e = TraceEngine::new(lib.clone(), solver).unwrap();
++            e.set_signed(true);
++            e
++        })
++        .collect();
++    let n = lib.len();
++    let nf = n + lib.background_len();
++    let ids = lib.ids().to_vec();
++    let mut clipped = vec![Vec::new(); ridges.len()];
++    let mut signed = vec![Vec::new(); ridges.len()];
++    let mut raw = vec![0.0f32; nf];
++    let mut ret = String::from("win\tstart\trebuilt\tslot\tid\tgii\tgtii\tmii\tmtii\tpred\n");
++    let mut pairs = String::from("win\tid_i\tid_j\tgij\tgtij\tgtji\n");
++    let mut vals = vec![0.0f32; nf];
++    let mut tr = FrameTraces::default();
++    let mut frames = 0usize;
++    let mut w = 0usize;
++    loop {
++        let path = dir.join(format!("w{:07}.fac", frames));
++        let Ok(bytes) = std::fs::read(&path) else { break };
++        let wf = WindowFactors::from_bytes(&bytes).expect("factor file");
++        let rebuilt = never_valid_under(lib, &wf);
++        let proj = WindowProjector::new(lib, &wf).unwrap();
++        let pw = PgWindow::new(&pl, &wf, &proj, &ridges, w == 0);
++        if w == 0 {
++            check += &format!("{}\n", pw.selfcheck);
++        }
++        check += &format!("window {w}: asymmetry ||Gt - Gt^T|| / ||Gt|| = {:.3e}\n", pw.asym);
++        for (i, c) in pw.cells.iter().enumerate() {
++            let _ = writeln!(
++                ret,
++                "{w}\t{}\t{}\t{i}\t{}\t{:.6e}\t{:.6e}\t{:.6e}\t{:.6e}\t{:.6e}",
++                wf.start, u8::from(rebuilt), ids[i], c.gii, c.gtii, c.mii, c.mtii, c.pred
++            );
++        }
++        for &(i, j, g, a, b) in &pw.pairs {
++            let _ = writeln!(pairs, "{w}\t{}\t{}\t{g:.6e}\t{a:.6e}\t{b:.6e}", ids[i as usize], ids[j as usize]);
++        }
++        for e in engs.iter_mut() {
++            e.restore(&TraceState::default()).unwrap();
++        }
++        for t in 0..wf.frames {
++            proj.project(&wf, t, &mut raw);
++            for (a, e) in engs.iter_mut().enumerate() {
++                vals.copy_from_slice(&raw);
++                pw.correct(a, &mut vals);
++                let (c, b) = vals.split_at(n);
++                e.process_projected(c, b, &mut tr).unwrap();
++                clipped[a].extend_from_slice(&tr.traces);
++                signed[a].extend_from_slice(&tr.signed);
++            }
++        }
++        frames += wf.frames;
++        w += 1;
++    }
++    let write = |name: &str, v: &[f32]| {
++        let mut f = BufWriter::new(File::create(out_dir.join(name)).unwrap());
++        write_f32s(&mut f, v);
++    };
++    for a in 0..ridges.len() {
++        write(&format!("dump_trace_factors_pg{a}.f32"), &clipped[a]);
++        write(&format!("dump_signed_factors_pg{a}.f32"), &signed[a]);
++    }
++    std::fs::write(out_dir.join("retention.tsv"), ret).unwrap();
++    std::fs::write(out_dir.join("pairs.tsv"), pairs).unwrap();
++    std::fs::write(out_dir.join("pg_check.txt"), check).unwrap();
++    println!("probe pg: {w} windows, {frames} frames in {:.1} s", t0.elapsed().as_secs_f64());
++}
++
+ /// DIAG (`CALA_DIVERGE_DIR`): per-frame solver log (sweeps, largest
+ /// |trace|) and, at the first frames that hit the sweep cap or go
+ /// non-finite, the library bytes, the frame and the warm start.
+@@ -7940,6 +8025,9 @@ fn main() {
+         if dump_signed {
+             write("dump_signed_factors.f32", &fx.signed);
+         }
++        if std::env::var("PROBE_PG").is_ok() {
++            probe_pg(Path::new(&dir), &lib, ecfg.solver, &out_dir);
++        }
+         println!(
+             "extract on factors: {} cells x {} frames in {:.3} s, windows projected {} / rebuilt {}, raw frames read 0",
+             lib.len(),
+diff --git a/crates/cala/src/compress/project.rs b/crates/cala/src/compress/project.rs
+index e26d2d6d..fb21e2f8 100644
+--- a/crates/cala/src/compress/project.rs
++++ b/crates/cala/src/compress/project.rs
+@@ -599,6 +599,9 @@ impl SettleCrop {
+ }
+ 
+ /// Fixtures shared with the window-moment tests (`discover::moments_tests`).
++/// PROBE (uncommitted): projected-Gram Extract on factors.
++pub mod pg;
++
+ #[cfg(test)]
+ pub(crate) mod tests {
+     use super::*;
+diff --git a/crates/cala/src/compress/project/pg.rs b/crates/cala/src/compress/project/pg.rs
+new file mode 100644
+index 00000000..deb503e7
+--- /dev/null
++++ b/crates/cala/src/compress/project/pg.rs
+@@ -0,0 +1,503 @@
++//! PROBE (uncommitted, not shipped): Extract on factors with the projected Gram.
++//!
++//! The rebuild of a window is `ŷ_t = μ + P (y_t − μ)`, `P = Σ_k diag(b_k) W_k (W_kᵀW_k)⁻¹ W_kᵀ`
++//! (per tile an orthogonal projection, blended). The factor route reads `z = Φᵀ ŷ` (cell functionals F,
++//! ring means R) and solves with the frame-route terms `G = FᵀF`, `Q = RᵀF`, `s`. This probe estimates the
++//! deviation from the window mean with the projected terms, `(G̃ − S Q̃) Δĉ = (z_c − F̄) − S (z_r − R̄)`,
++//! `G̃ = FᵀPF`, `Q̃ = RᵀPF`, and adds back what `P` removed of the cells' light,
++//! `z' = z + [G − G̃; Q − Q̃] Δĉ`, so the unchanged engine sees the frame route's functionals (noise-free) and
++//! applies non-negativity to the traces.
++
++use super::*;
++use crate::trace::Library;
++
++/// Per-library terms: each functional as a sparse pixel list, and `G = FᵀF`, `Q = RᵀF` (dense, f64).
++pub struct PgLib {
++    pub n: usize,
++    pub ring: bool,
++    cells: Vec<Vec<(u32, f32)>>,
++    rings: Vec<Vec<(u32, f32)>>,
++    cbox: Vec<[usize; 4]>,
++    rbox: Vec<[usize; 4]>,
++    pub g: Vec<f64>,
++    pub q: Vec<f64>,
++    pub s: Vec<f64>,
++    /// Largest |G − lib.gram| over the diagonal, relative, and the same for Q against lib's q.
++    pub check: String,
++}
++
++fn bbox_of(list: &[(u32, f32)], width: usize) -> [usize; 4] {
++    let pix: Vec<u32> = list.iter().map(|e| e.0).collect();
++    bbox(&pix, width)
++}
++
++fn box_overlap(a: &[usize; 4], b: &[usize; 4]) -> bool {
++    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
++}
++
++impl PgLib {
++    pub fn new(lib: &Library) -> PgLib {
++        let n = lib.len();
++        let dims = lib.dims();
++        let (width, n_px) = (dims.width, dims.pixels());
++        let fov = lib.fov();
++        let gl = lib.grid_len();
++        let mut block_pix: Vec<Vec<u32>> = vec![Vec::new(); gl];
++        if gl > 0 {
++            for q in 0..n_px {
++                if fov[q] != 0 {
++                    block_pix[lib.block_of(q as u32)].push(q as u32);
++                }
++            }
++        }
++        let mut scratch = vec![0.0f32; n_px];
++        let mut touched: Vec<u32> = Vec::new();
++        let mut cells = Vec::with_capacity(n);
++        for i in 0..n {
++            let (pix, vc) = lib.core_col(i);
++            for (&q, &a) in pix.iter().zip(vc) {
++                if scratch[q as usize] == 0.0 {
++                    touched.push(q);
++                }
++                scratch[q as usize] += a;
++            }
++            let (blks, low) = lib.lowpass(i);
++            for (&blk, &l) in blks.iter().zip(low) {
++                for &q in &block_pix[blk as usize] {
++                    if scratch[q as usize] == 0.0 {
++                        touched.push(q);
++                    }
++                    scratch[q as usize] -= l;
++                }
++            }
++            touched.sort_unstable();
++            touched.dedup();
++            let list: Vec<(u32, f32)> = touched
++                .iter()
++                .map(|&q| (q, scratch[q as usize]))
++                .filter(|e| e.1 != 0.0)
++                .collect();
++            for &q in &touched {
++                scratch[q as usize] = 0.0;
++            }
++            touched.clear();
++            cells.push(list);
++        }
++        let (ring, rings, s) = match &lib.bg {
++            BgTerms::Ring {
++                ring_start,
++                ring_pix,
++                s,
++                ..
++            } => {
++                let rings: Vec<Vec<(u32, f32)>> = (0..n)
++                    .map(|i| {
++                        let px = &ring_pix[ring_start[i]..ring_start[i + 1]];
++                        let inv = 1.0 / px.len().max(1) as f32;
++                        px.iter().map(|&q| (q, inv)).collect()
++                    })
++                    .collect();
++                (true, rings, s.iter().map(|&v| f64::from(v)).collect())
++            }
++            BgTerms::None => (false, Vec::new(), vec![0.0; n]),
++            BgTerms::Basis { .. } => panic!("PROBE_PG: basis background not supported"),
++        };
++        let cbox: Vec<[usize; 4]> = cells.iter().map(|c| bbox_of(c, width)).collect();
++        let rbox: Vec<[usize; 4]> = rings.iter().map(|c| bbox_of(c, width)).collect();
++        let mut g = vec![0.0f64; n * n];
++        let mut q = vec![0.0f64; n * n];
++        for j in 0..n {
++            for &(p, v) in &cells[j] {
++                scratch[p as usize] = v;
++            }
++            for i in 0..n {
++                if box_overlap(&cbox[i], &cbox[j]) {
++                    g[i * n + j] = cells[i]
++                        .iter()
++                        .map(|&(p, v)| f64::from(v) * f64::from(scratch[p as usize]))
++                        .sum();
++                }
++                if ring && box_overlap(&rbox[i], &cbox[j]) {
++                    q[i * n + j] = rings[i]
++                        .iter()
++                        .map(|&(p, v)| f64::from(v) * f64::from(scratch[p as usize]))
++                        .sum();
++                }
++            }
++            for &(p, _) in &cells[j] {
++                scratch[p as usize] = 0.0;
++            }
++        }
++        // P = I gate: these terms against the library's own.
++        let mut worst_g = 0.0f64;
++        let mut worst_q = 0.0f64;
++        for i in 0..n {
++            let gii = g[i * n + i].abs().max(1e-12);
++            let (cols, vals) = lib.gram.row(i);
++            for (&j, &v) in cols.iter().zip(vals) {
++                worst_g = worst_g.max((g[i * n + j as usize] - f64::from(v)).abs() / gii);
++            }
++            if let BgTerms::Ring { q: lq, .. } = &lib.bg {
++                let (cols, vals) = lq.row(i);
++                for (&j, &v) in cols.iter().zip(vals) {
++                    if j as usize == i && v == 0.0 {
++                        continue; // the ring self rule zeroed it
++                    }
++                    let ref_ = q[i * n + i].abs().max(g[i * n + i].abs() * 1e-6).max(1e-12);
++                    worst_q = worst_q.max((q[i * n + j as usize] - f64::from(v)).abs() / ref_);
++                }
++            }
++        }
++        let check = format!(
++            "P=I gate: max |G - lib.gram| / G_ii = {worst_g:.3e}; max |Q - lib.q| / Q_ii = {worst_q:.3e}"
++        );
++        PgLib {
++            n,
++            ring,
++            cells,
++            rings,
++            cbox,
++            rbox,
++            g,
++            q,
++            s,
++            check,
++        }
++    }
++}
++
++/// Dense LU with partial pivoting (f64), in place; `None` for an exactly singular matrix.
++fn lu(a: &mut [f64], n: usize) -> Option<Vec<usize>> {
++    let mut piv: Vec<usize> = (0..n).collect();
++    for k in 0..n {
++        let (mut p, mut best) = (k, a[k * n + k].abs());
++        for r in k + 1..n {
++            if a[r * n + k].abs() > best {
++                best = a[r * n + k].abs();
++                p = r;
++            }
++        }
++        if best == 0.0 {
++            return None;
++        }
++        if p != k {
++            for c in 0..n {
++                a.swap(k * n + c, p * n + c);
++            }
++            piv.swap(k, p);
++        }
++        let d = a[k * n + k];
++        for r in k + 1..n {
++            let f = a[r * n + k] / d;
++            if f == 0.0 {
++                continue;
++            }
++            a[r * n + k] = f;
++            let (top, bot) = a.split_at_mut(r * n);
++            let krow = &top[k * n + k + 1..k * n + n];
++            for (x, &y) in bot[k + 1..n].iter_mut().zip(krow) {
++                *x -= f * y;
++            }
++        }
++    }
++    Some(piv)
++}
++
++/// Solve with an `lu` factorisation, `b` in place.
++fn lu_solve(a: &[f64], piv: &[usize], n: usize, b: &mut [f64]) {
++    let mut x: Vec<f64> = piv.iter().map(|&p| b[p]).collect();
++    for i in 0..n {
++        let mut s = x[i];
++        for k in 0..i {
++            s -= a[i * n + k] * x[k];
++        }
++        x[i] = s;
++    }
++    for i in (0..n).rev() {
++        let mut s = x[i];
++        for k in i + 1..n {
++            s -= a[i * n + k] * x[k];
++        }
++        x[i] = s / a[i * n + i];
++    }
++    b.copy_from_slice(&x);
++}
++
++/// One cell's terms in one window.
++#[derive(Debug, Clone)]
++pub struct PgCell {
++    pub gii: f64,
++    pub gtii: f64,
++    /// Frame-route and projected effective curvature `(G − S Q)_ii`, `(G̃ − S Q̃)_ii`.
++    pub mii: f64,
++    pub mtii: f64,
++    /// `[(G − S Q)⁻¹ (G̃ − S Q̃)]_ii`: the plain factor route's predicted gain on the cell's own deviation.
++    pub pred: f64,
++}
++
++/// One window's correction.
++pub struct PgWindow {
++    n: usize,
++    ring: bool,
++    /// Per guard λ: `[G − G̃; Q − Q̃] (G̃ − S Q̃ + λ diag M)⁻¹`, `(2n or n) x n`, row-major.
++    k: Vec<Vec<f32>>,
++    s: Vec<f64>,
++    off: Vec<f64>,
++    pub cells: Vec<PgCell>,
++    /// Cell pairs `(i, j, G_ij, G̃_ij, G̃_ji)` with `i < j` and `G_ij ≠ 0`.
++    pub pairs: Vec<(u32, u32, f64, f64, f64)>,
++    pub asym: f64,
++    pub selfcheck: String,
++}
++
++impl PgWindow {
++    pub fn new(pl: &PgLib, wf: &WindowFactors, proj: &WindowProjector, ridges: &[f64], selfcheck: bool) -> PgWindow {
++        let n = pl.n;
++        let nf = if pl.ring { 2 * n } else { n };
++        let width = wf.dims.width;
++        let mut gt = vec![0.0f64; nf * n];
++        let mut x: Vec<f64> = Vec::new();
++        let mut hit: Vec<usize> = Vec::new();
++        for (k, (tf, rows)) in wf.tiles.iter().zip(&proj.tiles).enumerate() {
++            let r = tf.rank;
++            if r == 0 {
++                continue;
++            }
++            debug_assert_eq!(rows.rank, r);
++            let tb = [tf.x0, tf.y0, tf.x0 + tf.w, tf.y0 + tf.h];
++            // (WᵀW)⁻¹ by LU (r is small).
++            let mut wtw = vec![0.0f64; r * r];
++            for p in 0..tf.w * tf.h {
++                let row = &tf.spatial[p * r..(p + 1) * r];
++                for a in 0..r {
++                    let va = f64::from(row[a]);
++                    for b in 0..r {
++                        wtw[a * r + b] += va * f64::from(row[b]);
++                    }
++                }
++            }
++            let Some(piv) = lu(&mut wtw, r) else { continue };
++            hit.clear();
++            x.clear();
++            for j in 0..n {
++                if !box_overlap(&pl.cbox[j], &tb) {
++                    continue;
++                }
++                let mut u = vec![0.0f64; r];
++                let mut any = false;
++                for &(q, v) in &pl.cells[j] {
++                    let (yy, xx) = (q as usize / width, q as usize % width);
++                    if xx >= tf.x0 && xx < tf.x0 + tf.w && yy >= tf.y0 && yy < tf.y0 + tf.h {
++                        any = true;
++                        let p = (yy - tf.y0) * tf.w + (xx - tf.x0);
++                        let row = &tf.spatial[p * r..(p + 1) * r];
++                        for a in 0..r {
++                            u[a] += f64::from(v) * f64::from(row[a]);
++                        }
++                    }
++                }
++                if !any {
++                    continue;
++                }
++                lu_solve(&wtw, &piv, r, &mut u);
++                hit.push(j);
++                x.extend_from_slice(&u);
++            }
++            let _ = k;
++            for (fi, &f) in rows.funcs.iter().enumerate() {
++                let f = f as usize;
++                let row = &rows.rows[fi * r..(fi + 1) * r];
++                for (h, &j) in hit.iter().enumerate() {
++                    let xj = &x[h * r..(h + 1) * r];
++                    let mut sacc = 0.0f64;
++                    for a in 0..r {
++                        sacc += f64::from(row[a]) * xj[a];
++                    }
++                    gt[f * n + j] += sacc;
++                }
++            }
++        }
++        // Effective systems: projected A = G̃ − S Q̃, frame route M = G − S Q.
++        let mut a = vec![0.0f64; n * n];
++        let mut m = vec![0.0f64; n * n];
++        for i in 0..n {
++            for j in 0..n {
++                let (ga, qa) = (gt[i * n + j], if pl.ring { gt[(n + i) * n + j] } else { 0.0 });
++                a[i * n + j] = ga - pl.s[i] * qa;
++                m[i * n + j] = pl.g[i * n + j] - pl.s[i] * pl.q[i * n + j];
++            }
++        }
++        let mut num = 0.0f64;
++        let mut den = 0.0f64;
++        for i in 0..n {
++            for j in 0..n {
++                let d = gt[i * n + j] - gt[j * n + i];
++                num += d * d;
++                den += gt[i * n + j] * gt[i * n + j];
++            }
++        }
++        let asym = (num / den.max(1e-300)).sqrt();
++        let mut cells: Vec<PgCell> = (0..n)
++            .map(|i| PgCell {
++                gii: pl.g[i * n + i],
++                gtii: gt[i * n + i],
++                mii: m[i * n + i],
++                mtii: a[i * n + i],
++                pred: f64::NAN,
++            })
++            .collect();
++        // Predicted gain of the plain route: diag of M⁻¹ A.
++        {
++            let mut mf = m.clone();
++            if let Some(piv) = lu(&mut mf, n) {
++                let mut col = vec![0.0f64; n];
++                for j in 0..n {
++                    for i in 0..n {
++                        col[i] = a[i * n + j];
++                    }
++                    lu_solve(&mf, &piv, n, &mut col);
++                    cells[j].pred = col[j];
++                }
++            }
++        }
++        let mut pairs = Vec::new();
++        for i in 0..n {
++            for j in i + 1..n {
++                let g = pl.g[i * n + j];
++                if g != 0.0 {
++                    pairs.push((i as u32, j as u32, g, gt[i * n + j], gt[j * n + i]));
++                }
++            }
++        }
++        // K = D (A + λ diag M)⁻¹, built from Kᵀ = (A + λ diag M)⁻ᵀ Dᵀ: solve Aᵀ X = Dᵀ column by column.
++        let mut ks = Vec::new();
++        for &ridge in ridges {
++        let mut at = vec![0.0f64; n * n];
++        for i in 0..n {
++            for j in 0..n {
++                at[j * n + i] = a[i * n + j];
++            }
++            at[i * n + i] += ridge * m[i * n + i].abs();
++        }
++        let mut kmat = vec![0.0f32; nf * n];
++        if let Some(piv) = lu(&mut at, n) {
++            let mut col = vec![0.0f64; n];
++            for f in 0..nf {
++                let mut any = false;
++                for j in 0..n {
++                    let d = if f < n {
++                        pl.g[f * n + j] - gt[f * n + j]
++                    } else {
++                        pl.q[(f - n) * n + j] - gt[f * n + j]
++                    };
++                    col[j] = d;
++                    any |= d != 0.0;
++                }
++                if !any {
++                    continue;
++                }
++                lu_solve(&at, &piv, n, &mut col);
++                for j in 0..n {
++                    kmat[f * n + j] = col[j] as f32;
++                }
++            }
++        }
++        ks.push(kmat);
++        }
++        let mut sc = String::new();
++        if selfcheck {
++            sc = self_check(pl, wf, &gt, n);
++        }
++        PgWindow {
++            n,
++            ring: pl.ring,
++            k: ks,
++            s: pl.s.clone(),
++            off: proj.offset.iter().map(|&v| f64::from(v)).collect(),
++            cells,
++            pairs,
++            asym,
++            selfcheck: sc,
++        }
++    }
++
++    /// `vals` (cells then rings, as `WindowProjector::project` writes them) corrected in place.
++    pub fn correct(&self, arm: usize, vals: &mut [f32]) {
++        let n = self.n;
++        let mut rhs = vec![0.0f32; n];
++        for i in 0..n {
++            let mut v = f64::from(vals[i]) - self.off[i];
++            if self.ring {
++                v -= self.s[i] * (f64::from(vals[n + i]) - self.off[n + i]);
++            }
++            rhs[i] = v as f32;
++        }
++        let nf = if self.ring { 2 * n } else { n };
++        for f in 0..nf {
++            let row = &self.k[arm][f * n..(f + 1) * n];
++            let mut acc = 0.0f32;
++            for (a, b) in row.iter().zip(&rhs) {
++                acc += a * b;
++            }
++            vals[f] += acc;
++        }
++    }
++}
++
++/// `P f_j` rebuilt through the blend layout for a few cells, then read by the dense functionals: against `G̃`.
++fn self_check(pl: &PgLib, wf: &WindowFactors, gt: &[f64], n: usize) -> String {
++    let width = wf.dims.width;
++    let layout = wf.layout();
++    let mut worst = 0.0f64;
++    let mut frame = vec![0.0f32; wf.dims.pixels()];
++    let picks: Vec<usize> = (0..n).step_by((n / 6).max(1)).take(6).collect();
++    for &j in &picks {
++        let mut fake = wf.clone();
++        fake.frames = 1;
++        for tf in fake.tiles.iter_mut() {
++            let r = tf.rank;
++            tf.mean.iter_mut().for_each(|v| *v = 0.0);
++            let mut u = vec![0.0f64; r];
++            let mut wtw = vec![0.0f64; r * r];
++            for p in 0..tf.w * tf.h {
++                let row = &tf.spatial[p * r..(p + 1) * r];
++                for a in 0..r {
++                    for b in 0..r {
++                        wtw[a * r + b] += f64::from(row[a]) * f64::from(row[b]);
++                    }
++                }
++            }
++            for &(q, v) in &pl.cells[j] {
++                let (yy, xx) = (q as usize / width, q as usize % width);
++                if xx >= tf.x0 && xx < tf.x0 + tf.w && yy >= tf.y0 && yy < tf.y0 + tf.h {
++                    let p = (yy - tf.y0) * tf.w + (xx - tf.x0);
++                    for a in 0..r {
++                        u[a] += f64::from(v) * f64::from(tf.spatial[p * r + a]);
++                    }
++                }
++            }
++            if r > 0 {
++                if let Some(piv) = lu(&mut wtw, r) {
++                    lu_solve(&wtw, &piv, r, &mut u);
++                }
++            }
++            tf.temporal = u.iter().map(|&v| v as f32).collect();
++        }
++        layout.reconstruct(&fake, 0, &mut frame);
++        for i in 0..n {
++            let g = gt[i * n + j];
++            if g == 0.0 && !box_overlap(&pl.cbox[i], &pl.cbox[j]) {
++                continue;
++            }
++            let d: f64 = pl.cells[i]
++                .iter()
++                .map(|&(p, v)| f64::from(v) * f64::from(frame[p as usize]))
++                .sum();
++            let scale = gt[j * n + j].abs().max(1e-12);
++            worst = worst.max((d - g).abs() / scale);
++        }
++        let _ = &pl.rings;
++        let _ = &pl.rbox;
++    }
++    format!("rebuild self-check over {} cells: max |f_iᵀ(P f_j) − G̃_ij| / G̃_jj = {worst:.3e}", picks.len())
++}
