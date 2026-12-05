@@ -113,6 +113,7 @@ def _results(**overrides: object) -> dict:
         "baselines": [0.0],
         "pves": [0.9],
         "num_iterations": 4,
+        "num_subsets": 8,
         "converged": True,
         "schema_version": 2,
     }
@@ -128,6 +129,7 @@ def test_build_cadecon_result_normal_payload() -> None:
     assert result.kernel_slow.size > 0
     assert result.metadata["tau_decay"] == 0.4
     assert result.metadata["residual"] == 0.02
+    assert result.metadata["num_subsets"] == 8
 
 
 def test_build_cadecon_result_passes_a_missing_fit_through_as_none() -> None:

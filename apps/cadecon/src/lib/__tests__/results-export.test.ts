@@ -27,7 +27,8 @@ import { createRoot } from 'solid-js';
 import { unzipSync } from 'fflate';
 import { parseMat, parseNpy, processNpyResult } from '@calab/io';
 import { downloadResults, FIELD_DESCRIPTIONS } from '../results-export.ts';
-import { buildCaDeconResultsPayload } from '../export-utils.ts';
+import { buildCaDeconResultsPayload, subsetsUsed } from '../export-utils.ts';
+import type { RunSnapshot } from '../cadecon-app.ts';
 import {
   resetIterationState,
   updateTraceResult,
@@ -50,6 +51,7 @@ const store = vi.hoisted(() => ({
 vi.mock('../data-store.ts', () => ({
   rawFile: () => store.file,
   numTimepoints: () => store.timepoints,
+  numCells: () => 0,
   samplingRate: () => store.fs,
   nonFiniteCounts: () => store.nonFinite,
 }));
@@ -490,5 +492,22 @@ describe('buildCaDeconResultsPayload: finalized kernel', () => {
     // Fit terms the final pass does not use stay the last iteration's.
     expect(payload.beta).toBe(1.5);
     expect(payload.residual).toBe(0.02);
+  });
+});
+
+describe('buildCaDeconResultsPayload: subset count', () => {
+  it('reports the default number of subsets (8, not one per worker)', () => {
+    expect(buildCaDeconResultsPayload().num_subsets).toBe(8);
+  });
+
+  it('reports the total placed for a run over several sessions', () => {
+    const run = (perSession: number[]) =>
+      ({
+        params: { subsets: { num_subsets: 8 } },
+        subsets: { perSession },
+      }) as unknown as RunSnapshot;
+    expect(subsetsUsed(run([8]), 4)).toBe(8);
+    expect(subsetsUsed(run([3, 5, 4]), 4)).toBe(12);
+    expect(subsetsUsed(null, 4)).toBe(4);
   });
 });
