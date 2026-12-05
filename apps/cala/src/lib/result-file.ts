@@ -89,6 +89,15 @@ export function stagesFromMeta(v: unknown): StageRun[] {
     ];
     for (const [k, key] of opt)
       if (key in x) (r as unknown as Record<string, unknown>)[k] = x[key] as number | null;
+    if (x.settle_source === 'factors' || x.settle_source === 'file')
+      r.settleSource = x.settle_source;
+    if (x.source === 'factors' || x.source === 'file') r.source = x.source;
+    if (x.extract_engine === 'factors')
+      r.extractor = {
+        projected: num(x.factor_windows_projected, 0),
+        rebuilt: num(x.factor_windows_rebuilt, 0),
+        workers: num(x.extract_workers, 0),
+      };
     return r;
   });
 }

@@ -443,6 +443,35 @@ folder's handle, or among the files of a folder picked through a file input).
     format).
 - **Only format 10 opens.** An export of format 9 or older is refused with
   the reason (`openCalaExport`): run that session again.
+- **Show factors** (Result tab, Advanced; `src/components/FactorsInspector.tsx`,
+  arithmetic in `src/lib/factor-inspect.ts`, reads in `src/lib/factor-source.ts`). The
+  factors are not in the export: they stay in the compress worker's OPFS run folder
+  until the next compressing run starts. So the inspector opens only for a result of
+  the run whose factors this page still holds (its run id, and for a Separate step its
+  last session; `factorsUnavailable`); otherwise the toggle is disabled with the reason.
+  Beside the factor files a factor run keeps the compress input of one stream frame in
+  300 (`s<k>.f32`, frames 150, 450, ...: the frame the fast loop solved, registered, flat
+  field applied, background floor removed) and each session's newest noise map
+  (`n<s>.f32`, `Preprocessor.noiseSigma`). What it shows:
+  - Raw, Rebuilt: a kept frame and the frame rebuilt from its window
+    (`FactorWindow.reconstruct`), grey on the export's `fov_max` range (the same
+    domain). Raw and Difference snap the frame to the nearest kept one.
+  - Difference: `(raw − rebuilt) / σ`, purple to orange on a fixed ±3.
+  - Leftover: per pixel `discarded / σ² − 1`, where `discarded` is the variance the rank
+    cut removed over the window (`TileFactors.discarded`, stored at compression over
+    every frame), averaged over the tiles covering the pixel
+    (`FactorWindow.discardedMean`). That is the per-tile residual, not the blended
+    rebuild's (which is at most it); for the session, **Scan** reads every window once
+    and averages the window maps by frames. Fixed ±3.
+  - Tiles: both grids of the offset tiling (A: cuts at multiples of 64 px; B: offset by
+    half a tile, dashed), shaded by rank (0 to 64) or explained variance (kept / total
+    mean-removed energy, 0 to 1). A clicked tile shows its spectrum (each kept
+    component's s² over the tile's energy, the column norms of `spatial`, log axis 1e-4
+    to 1, then one bar for all the energy the cut dropped: only kept components are
+    stored), its spatial components as unit vectors (±4/√pixels) and its temporal
+    components (±4/√frames) with the current frame, and the outlines of the cells over it.
+  - Timeline: the session's windows, coloured by mean rank or mean leftover after a
+    scan, the kept frames as ticks and the current frame.
 
 ## Run plans
 
