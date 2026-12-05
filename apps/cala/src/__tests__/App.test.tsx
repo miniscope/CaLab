@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, onTestFinished, vi } from 'vitest';
 import { render } from 'solid-js/web';
+import { LEAVE_MESSAGE, atRisk } from '@calab/ui';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
 import type { FrameClient } from '../lib/frame-client.ts';
 import type { PipelineStepResult } from '../lib/pipeline-types.ts';
@@ -207,7 +208,15 @@ async function pick(root: HTMLElement, files: File[]): Promise<void> {
 }
 
 /** "Open another folder" in the header. */
+/** Answer `window.confirm` with `yes` for the rest of the test. */
+function answerConfirm(yes: boolean): void {
+  const spy = vi.spyOn(window, 'confirm').mockReturnValue(yes);
+  onTestFinished(() => spy.mockRestore());
+}
+
+/** Leave the run page, saying yes if it asks first (a run going or an unsaved result). */
 function leave(root: HTMLElement): void {
+  answerConfirm(true);
   [...root.querySelectorAll<HTMLButtonElement>('.compact-header__actions button')]
     .find((b) => b.textContent?.startsWith('Open another'))!
     .click();
@@ -217,6 +226,8 @@ describe('App', () => {
   it('opens on the folder picker with a directory input', () => {
     const root = mount();
     expect(root.querySelector('.app-header__title')?.textContent).toBe('Cala');
+    // Nothing loaded, nothing running: leaving asks nothing.
+    expect(atRisk()).toBe(false);
     expect(root.querySelector('.drop-zone')).not.toBeNull();
     const folder = root.querySelector('[data-testid="folder-input"]')!;
     expect(folder.hasAttribute('webkitdirectory')).toBe(true);
@@ -386,10 +397,13 @@ describe('App', () => {
     );
     expect(row?.textContent).toContain('12');
     expect(row?.textContent).toContain('Set on the setup page');
+    answerConfirm(true);
     root.querySelector<HTMLButtonElement>('[data-testid="change-settings"]')!.click();
     await vi.waitFor(() =>
       expect(root.querySelector('[data-testid="setup-settings"]')).not.toBeNull(),
     );
+    // The setup page has nothing at stake: Back to CaLab and closing the tab ask nothing.
+    expect(atRisk()).toBe(false);
     expect(root.querySelector<HTMLInputElement>('[data-testid="cell-diameter-px"]')!.value).toBe(
       '12',
     );
@@ -549,7 +563,22 @@ describe('App', () => {
     await pick(root, [makeFile('0.avi', new Uint8Array(4))]);
     await vi.waitFor(() => expect(root.querySelector('.dashboard-shell')).not.toBeNull());
     leave(root);
+    expect(window.confirm).toHaveBeenCalledWith(LEAVE_MESSAGE);
     expect(root.querySelector('.drop-zone')).not.toBeNull();
+    // Off the run page nothing is at stake any more.
+    expect(atRisk()).toBe(false);
+  });
+
+  it('stays on the run page when leaving a running run is not confirmed', async () => {
+    fake.open.mockResolvedValue(INFO);
+    fake.readFrame.mockImplementation(async () => new Uint8Array(12));
+    const root = mount();
+    await pick(root, [makeFile('0.avi', new Uint8Array(4))]);
+    await vi.waitFor(() => expect(root.querySelector('.dashboard-shell')).not.toBeNull());
+    answerConfirm(false);
+    root.querySelector<HTMLButtonElement>('.compact-header__brand-button')!.click();
+    expect(window.confirm).toHaveBeenCalledOnce();
+    expect(root.querySelector('.dashboard-shell')).not.toBeNull();
   });
 });
 

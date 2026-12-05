@@ -37,6 +37,7 @@ export const {
   isDemo,
   // Actions
   resetImport,
+  backToStart,
   loadDemoData,
   loadFromBridge,
   // Bridge

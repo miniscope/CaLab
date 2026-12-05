@@ -52,3 +52,23 @@ test('CaTune: demo data loads, the WASM solver pool solves, and traces render', 
   await expect(cards.first().locator('canvas').first()).toBeVisible();
   await expect(page.getByText(/solver workers failed/)).toHaveCount(0);
 });
+
+test('CaTune: the title goes back to the import start with the data and rate kept', async ({
+  page,
+}) => {
+  await page.goto('CaTune/');
+  await page.getByLabel('Cells').fill('5');
+  await page.getByLabel('Duration (min)').fill('1');
+  await page.getByRole('button', { name: 'Load Demo Data' }).click();
+  const header = page.getByRole('banner');
+  await expect(header.getByText(/5 cells/)).toBeVisible();
+
+  // Nothing tuned, so nothing to lose: no question.
+  await page.getByRole('button', { name: 'CaTune', exact: true }).click();
+  await expect(page.getByText('Step 2 of 4: Confirm Dimensions')).toBeVisible();
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  // The rate is asked again with the previous one filled in, so Confirm goes straight on.
+  await expect(page.getByText('Step 3 of 4: Set Sampling Rate')).toBeVisible();
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(header.getByText(/5 cells/)).toBeVisible();
+});

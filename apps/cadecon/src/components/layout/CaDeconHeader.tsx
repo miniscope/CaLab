@@ -1,13 +1,8 @@
 import { Show, type JSX } from 'solid-js';
 import { CompactHeader, WorkerIndicator } from '@calab/ui';
+import { backToStart, changeData } from '../../lib/leave.ts';
 import { resolveWorkerCount } from '@calab/compute';
-import {
-  rawFile,
-  effectiveShape,
-  samplingRate,
-  durationSeconds,
-  resetImport,
-} from '../../lib/data-store.ts';
+import { rawFile, effectiveShape, samplingRate, durationSeconds } from '../../lib/data-store.ts';
 import { FeedbackMenu, CommunityAuthMenu } from '@calab/community-ui';
 import { TutorialLauncher } from './TutorialLauncher.tsx';
 import { formatDuration } from '@calab/core';
@@ -48,6 +43,8 @@ export function CaDeconHeader(props: CaDeconHeaderProps): JSX.Element {
       <CompactHeader
         title="CaDecon"
         version={version()}
+        onBrandClick={backToStart}
+        brandTitle="Back to CaDecon start (the loaded data stays; the run is cleared)"
         info={
           <>
             <Show when={rawFile()}>
@@ -114,7 +111,7 @@ export function CaDeconHeader(props: CaDeconHeaderProps): JSX.Element {
             >
               Sidebar
             </button>
-            <button class="btn-secondary btn-small" onClick={resetImport}>
+            <button class="btn-secondary btn-small" onClick={changeData}>
               Change Data
             </button>
             <CommunityAuthMenu />

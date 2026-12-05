@@ -14,16 +14,18 @@ apps/catune, apps/cabana
 
 ## Exports
 
-| Export             | Source                 | Description                                                           |
-| ------------------ | ---------------------- | --------------------------------------------------------------------- |
-| `DashboardShell`   | `DashboardShell.tsx`   | 3-section CSS grid layout (header / main / sidebar)                   |
-| `DashboardPanel`   | `DashboardPanel.tsx`   | Variant-based panel wrapper with `data-panel-id` for layout targeting |
-| `VizLayout`        | `VizLayout.tsx`        | Scroll/dashboard mode switcher for visualization content              |
-| `CompactHeader`    | `CompactHeader.tsx`    | Shared header component with app title, version, and action buttons   |
-| `CardGrid`         | `CardGrid.tsx`         | Responsive grid for multi-cell trace cards                            |
-| `TutorialPanel`    | `TutorialPanel.tsx`    | Tutorial selection and progress panel                                 |
-| `TutorialLauncher` | `TutorialLauncher.tsx` | Tutorial launch button component                                      |
-| `Card`             | `Card.tsx`             | Generic card wrapper component                                        |
+| Export             | Source                 | Description                                                                |
+| ------------------ | ---------------------- | -------------------------------------------------------------------------- |
+| `DashboardShell`   | `DashboardShell.tsx`   | 3-section CSS grid layout (header / main / sidebar)                        |
+| `DashboardPanel`   | `DashboardPanel.tsx`   | Variant-based panel wrapper with `data-panel-id` for layout targeting      |
+| `VizLayout`        | `VizLayout.tsx`        | Scroll/dashboard mode switcher for visualization content                   |
+| `CompactHeader`    | `CompactHeader.tsx`    | Shared header component with app title, version, and action buttons        |
+| `BackToCalab`      | `BackToCalab.tsx`      | "Back to CaLab" link to the landing page (`calabHomeUrl`), every header    |
+| `useLeaveGuard`    | `leave-guard.ts`       | Ask before leaving while work runs or results are unsaved (`confirmLeave`) |
+| `CardGrid`         | `CardGrid.tsx`         | Responsive grid for multi-cell trace cards                                 |
+| `TutorialPanel`    | `TutorialPanel.tsx`    | Tutorial selection and progress panel                                      |
+| `TutorialLauncher` | `TutorialLauncher.tsx` | Tutorial launch button component                                           |
+| `Card`             | `Card.tsx`             | Generic card wrapper component                                             |
 
 ### Instruments
 

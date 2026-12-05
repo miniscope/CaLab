@@ -380,8 +380,11 @@ cap, the flat field, the QC pass/fail export filter) are not repeated on the set
 lists each value the run asked for and where it came from (set on the setup page, a file,
 the project, the step or the session). Only **Find new cells** can change there, as it
 applies at once. **Restart** (↻ on the rail) runs again with the same settings; **Change
-settings and run again** (in the Settings tab) and **Back to setup** in the header go back
-to the setup page with the settings as they were (a running run stops). A
+settings and run again** (in the Settings tab), **Back to setup** and the **Cala** title in the
+header go back to the setup page with the settings as they were (a running run stops). From the
+start of a run until its result is exported or written into the project, and while an export is
+being written, these, **Open another folder**, **Back to CaLab** (the CaLab landing page, at the
+right of every header) and closing or reloading the tab ask first. A
 saved result opened with **View results** has **Run again with these settings**: the setup
 page with that run's settings loaded, as **Load config…** would.
 

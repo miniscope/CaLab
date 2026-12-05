@@ -29,7 +29,7 @@ const App: Component = () => {
           demoButtonLabel="Load Demo Data"
           samplingRatePurpose="the time axis"
           footer={<ImportFeedbackLinks appId={__APP_ID__} />}
-          hasFile={!!store.rawFile()}
+          hasFile={!!store.rawFile() || !!store.parsedData()}
           onReset={store.resetImport}
           onLoadDemo={(opts) => void store.loadDemoData(opts)}
         />
@@ -43,6 +43,7 @@ const App: Component = () => {
             numTimepoints={store.numTimepoints()}
             samplingRate={store.samplingRate() ?? 0}
             onChangeData={store.resetImport}
+            onBackToStart={store.backToStart}
           />
         }
       >

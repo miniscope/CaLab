@@ -1,5 +1,5 @@
 import { Show, type Accessor, type JSX } from 'solid-js';
-import { CompactHeader, WorkerIndicator } from '@calab/ui';
+import { CompactHeader, WorkerIndicator, confirmLeave } from '@calab/ui';
 import { resolveWorkerCount } from '@calab/compute';
 import {
   rawFile,
@@ -7,6 +7,7 @@ import {
   samplingRate,
   durationSeconds,
   resetImport,
+  backToStart,
 } from '../../lib/data-store.ts';
 import { clearMultiCellState } from '../../lib/multi-cell-store.ts';
 import { resetSpectrumStore } from '../../lib/spectrum/spectrum-store.ts';
@@ -25,6 +26,7 @@ export interface CaTuneHeaderProps {
 
 export function CaTuneHeader(props: CaTuneHeaderProps): JSX.Element {
   const handleChangeData = () => {
+    if (!confirmLeave()) return;
     clearMultiCellState();
     resetSpectrumStore();
     resetImport();
@@ -40,6 +42,8 @@ export function CaTuneHeader(props: CaTuneHeaderProps): JSX.Element {
     <CompactHeader
       title="CaTune"
       version={version()}
+      onBrandClick={backToStart}
+      brandTitle="Back to CaTune start (the loaded data and parameters stay)"
       data-tutorial="header-bar"
       info={
         <>
