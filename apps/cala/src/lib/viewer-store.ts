@@ -12,6 +12,47 @@ import { errMsg } from './errors.ts';
 /** Playback rate when the recording has neither timestamps nor metadata. */
 export const FALLBACK_PLAYBACK_FPS = 20;
 
+/** What `startPlayback` drives. */
+export interface PlaybackDrive {
+  /** Playback rate, frames per second (read every animation frame). */
+  fps: () => number;
+  /** The previous step is not on screen yet: the next one waits, so a slow source slows playback. */
+  busy: () => boolean;
+  /** Show the next frame; false at the end (playback stops and `onEnd` runs). */
+  step: () => boolean;
+  onEnd: () => void;
+}
+
+/**
+ * Steps `drive` once per `1000 / fps()` ms on animation frames, at most one step per animation
+ * frame, never while `busy()`. Lateness up to one interval carries over to the next step, so the
+ * rate holds below the display's refresh rate. Returns the function that stops it.
+ */
+export function startPlayback(drive: PlaybackDrive): () => void {
+  let raf = 0;
+  let stopped = false;
+  let last = performance.now();
+  const tick = (now: number) => {
+    if (stopped) return;
+    const interval = 1000 / drive.fps();
+    const late = now - last - interval;
+    if (!drive.busy() && late >= 0) {
+      last = now - Math.min(late, interval);
+      if (!drive.step()) {
+        stopped = true;
+        drive.onEnd();
+        return;
+      }
+    }
+    raf = requestAnimationFrame(tick);
+  };
+  raf = requestAnimationFrame(tick);
+  return () => {
+    stopped = true;
+    cancelAnimationFrame(raf);
+  };
+}
+
 /** The frame on display: its stream index and pixels. */
 export interface CurrentFrame {
   index: number;
@@ -31,7 +72,6 @@ export function createViewerStore(client: FrameClient) {
 
   let inFlight = false;
   let wanted: number | null = null;
-  let raf = 0;
   let generation = 0; // bumps on open/close, so stale reads are dropped
 
   async function pump(): Promise<void> {
@@ -63,9 +103,12 @@ export function createViewerStore(client: FrameClient) {
     void pump();
   }
 
+  let stopPlayback: (() => void) | null = null;
+
   function pause(): void {
     setPlaying(false);
-    cancelAnimationFrame(raf);
+    stopPlayback?.();
+    stopPlayback = null;
   }
 
   function play(): void {
@@ -73,24 +116,18 @@ export function createViewerStore(client: FrameClient) {
     if (!i || playing()) return;
     if (frameIndex() >= i.frameCount - 1) showFrame(0);
     setPlaying(true);
-    let last = performance.now();
-    const tick = (now: number) => {
-      if (!playing()) return;
-      const interval = 1000 / (info()?.fps ?? FALLBACK_PLAYBACK_FPS);
-      // Wait for the previous frame so a slow disk slows playback instead of
-      // building a queue.
-      if (!inFlight && now - last >= interval) {
-        last = now;
+    stopPlayback = startPlayback({
+      fps: () => info()?.fps ?? FALLBACK_PLAYBACK_FPS,
+      // Wait for the previous frame so a slow disk slows playback instead of building a queue.
+      busy: () => inFlight,
+      step: () => {
         const next = frameIndex() + 1;
-        if (next >= (info()?.frameCount ?? 0)) {
-          pause();
-          return;
-        }
+        if (next >= (info()?.frameCount ?? 0)) return false;
         showFrame(next);
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
+        return true;
+      },
+      onEnd: pause,
+    });
   }
 
   /** What the open recording was opened from (look-back opens its own reader on it); null for a live source. */

@@ -271,11 +271,12 @@ describe('the files beside the factors', () => {
     expect(await src.noiseMap(0, PX)).toEqual(new Float32Array(PX).fill(0.5));
     expect(await src.noiseMap(1, PX)).toBeNull();
     expect(await src.sample(151, PX)).toBeNull();
-    // A summary leaves the open window open; opening another closes the first view.
+    // A summary leaves the cache as it is; the views stay open until their window is evicted.
     expect((await src.summary(windows[0])).tiles).toHaveLength(win.tiles.length);
     expect(() => win.rebuild(150)).not.toThrow();
     await src.window(windows[2]);
-    expect(() => win.rebuild(150)).toThrow(/no longer open/);
+    expect(() => win.rebuild(150)).not.toThrow();
     src.dispose();
+    expect(() => win.rebuild(150)).toThrow(/no longer open/);
   });
 });

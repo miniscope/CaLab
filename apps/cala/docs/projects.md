@@ -455,8 +455,10 @@ folder's handle, or among the files of a folder picked through a file input).
   (`n<s>.f32`, `Preprocessor.noiseSigma`). What it shows:
   - Raw, Rebuilt: a kept frame and the frame rebuilt from its window
     (`FactorWindow.reconstruct`), grey on the export's `fov_max` range (the same
-    domain). Raw and Difference snap the frame to the nearest kept one.
-  - Difference: `(raw − rebuilt) / σ`, purple to orange on a fixed ±3.
+    domain) or the levels set by hand. Raw and Difference snap the frame to the nearest
+    one with a raw view.
+  - Difference: `(raw − rebuilt) / σ`, purple to orange on ±3 (or the range set by
+    hand).
   - Leftover: per pixel `discarded / σ² − 1`, where `discarded` is the variance the rank
     cut removed over the window (`TileFactors.discarded`, stored at compression over
     every frame), averaged over the tiles covering the pixel
@@ -471,7 +473,25 @@ folder's handle, or among the files of a folder picked through a file input).
     stored), its spatial components as unit vectors (±4/√pixels) and its temporal
     components (±4/√frames) with the current frame, and the outlines of the cells over it.
   - Timeline: the session's windows, coloured by mean rank or mean leftover after a
-    scan, the kept frames as ticks and the current frame.
+    scan, the frames with a raw view as ticks and the current frame.
+  - Raw views come through `RawFrames` (`factor-source.ts`: which frames have one, and
+    each one's frame); `keptInputFrames` serves the kept samples. Raw and Difference
+    exist only on those frames.
+  - Play (`startPlayback` in `src/lib/viewer-store.ts`, shared with the Raw file tab):
+    one step per `1000 / speed` ms, never before the previous frame is drawn, so a slow
+    read slows play instead of skipping. Rebuilt steps every frame, Raw and Difference
+    the frames with a raw view (`playNext`), Leftover does not play; **Loop the
+    session** wraps to its first frame. Speed is in frames shown per second (1 to 240,
+    the recording's rate by default); play never starts by itself.
+  - Reads: `FactorSource` keeps up to three decoded windows (`KEPT_WINDOWS`: the one on
+    screen, the one asked for, one read ahead) and reads the window after the shown
+    one ahead. Window reads may overlap and resolve in any order: the inspector takes a
+    result only for its newest request, and the image keeps the last frame drawn until
+    the asked one is ready (no placeholder between windows).
+  - Levels: Raw and Rebuilt draw on black and white levels held by hand
+    (`RangeControl` with the declared range): they start at the export's `fov_max`
+    range and change only by typing; the button restores the declared range. Difference
+    has its own range, ±3 to start with. There is no fit from the data.
 
 ## Run plans
 

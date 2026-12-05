@@ -355,6 +355,7 @@ export function ResultView(props: {
         range={result.images.find((im) => im.key === 'fov_max')?.range ?? null}
         geometry={result.ids.length > 0 ? buildGeometry(result.library) : null}
         rebuiltNote={rebuiltNote(result.stages)}
+        fps={fps}
       />
     ) : null;
   const missing = () => [...result.missing].map((p) => PART_LABEL[p]);
