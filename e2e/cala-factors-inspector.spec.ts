@@ -7,7 +7,9 @@ import { buildAvi, cellMovie } from '../apps/cala/src/__tests__/synth-avi.ts';
  * Chromium: the folder picker returns a folder of the origin-private file system holding the
  * recording, as a picked folder would be, so the run writes its result there and View results
  * opens it in the same page, whose compress worker still holds the run's factors (`?factors=file`,
- * the CPU route, which runs headless). After a reload the page holds no factors: the toggle is
+ * the CPU route, which runs headless). `fwait` makes the Final settle wait for the compressor's last
+ * window: without it a slow machine whose compressor is more than a window behind at Discover's
+ * end re-reads the file, and the run keeps no factors. After a reload the page holds no factors: the toggle is
  * disabled with the reason.
  */
 
@@ -27,7 +29,7 @@ async function plantRecording(page: Page): Promise<void> {
     buildAvi({ width: SIDE, height: SIDE, frames: FRAMES, payload: (f) => movie.payload(f) }),
   ).toString('base64');
   const meta = `{"frameRate":"20FPS","framesPerFile":${FRAMES}}`;
-  await page.goto('Cala/?factors=file');
+  await page.goto('Cala/?factors=file&debug&fwait');
   await page.evaluate(
     async ({ avi, meta }) => {
       const root = await navigator.storage.getDirectory();
@@ -65,7 +67,9 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await expect(page.getByTestId('session-run-status')).toContainText('results written', {
     timeout: 360_000,
   });
-  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors');
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors', {
+    timeout: 120_000,
+  });
   await page.getByTestId('back-to-project').click();
   await page.getByTestId('view-current').click();
   await expect(page.getByTestId('result-view')).toBeVisible();

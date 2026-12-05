@@ -1079,7 +1079,6 @@ export class CompressRunner {
     this.postRoom();
   }
 
-  /** Quantize a chunk into the open window (the GPU's ring on a GPU run). */
   /**
    * The chunk's kept input samples (`factor-inspect.ts`: one frame in `SAMPLE_EVERY`), each as a
    * file of its own beside the factors, for the factors inspector.
@@ -1112,6 +1111,7 @@ export class CompressRunner {
     }
   }
 
+  /** Quantize a chunk into the open window (the GPU's ring on a GPU run). */
   private async chunk(
     msg: Extract<FastToCompress, { type: 'chunk' }>,
     init: CompressInit,
