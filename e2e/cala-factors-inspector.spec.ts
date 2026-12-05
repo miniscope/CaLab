@@ -470,6 +470,11 @@ test("Cala: a Joint run's second session replays its own frames in the inspector
   await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors', {
     timeout: 500_000,
   });
+  // Extract's line can say done before the run's results are written; leaving earlier asks
+  // first (the leave guard), and the dismissed dialog keeps the page.
+  await expect(page.getByTestId('session-run-status')).toContainText('results written', {
+    timeout: 120_000,
+  });
   await page.getByTestId('back-to-project').click();
   await expect(page.getByTestId('view-current')).toHaveCount(2, { timeout: 60_000 });
   await page.getByTestId('view-current').nth(1).click();
