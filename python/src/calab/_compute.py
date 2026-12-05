@@ -70,6 +70,16 @@ class CaDeconResult(NamedTuple):
         whose trace contains NaN or Inf samples; the solver skips such cells,
         so their ``activity`` row and ``alphas``/``baselines``/``pves`` entries
         are NaN. It is ``None`` for every solved cell.
+    activity_fit : np.ndarray or None
+        The continuous fit before counting, same shape and row order as
+        ``activity``, float32: per frame the relaxed solution over the cell's
+        picked spike size, ``max(x, 0) / a``. Continuous, not whole counts.
+        Its scale is one unknown factor per cell (the spike size, which the
+        data do not pin down), so it is not spikes/s and not comparable in
+        absolute terms across cells. The first and last ``2 * tau_decay``
+        seconds of each trace are 0 (not counted either). ``None`` when the
+        run has no fit (it stopped before the final pass finished) or the app
+        build predates it.
     """
 
     activity: np.ndarray
@@ -80,6 +90,7 @@ class CaDeconResult(NamedTuple):
     kernel_fast: np.ndarray
     fs: float
     metadata: dict
+    activity_fit: np.ndarray | None = None
 
 
 def _build_biexp_waveform(

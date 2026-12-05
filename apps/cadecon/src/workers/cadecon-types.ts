@@ -3,6 +3,10 @@
 /** Results from InDeCa trace inference (mirrors Rust InDecaResult). */
 export interface TraceResult {
   sCounts: Float32Array;
+  /** Continuous fit before counting (Rust `s_fit`): per frame max(x, 0) / a,
+   *  the relaxed mass over the picked spike size, same length as sCounts, zero
+   *  in the edge zones. One unknown scale per cell, not spikes/s. Output only. */
+  activityFit?: Float32Array;
   filteredTrace?: Float32Array;
   alpha: number;
   baseline: number;

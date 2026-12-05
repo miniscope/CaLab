@@ -8,6 +8,7 @@ import {
   convergedAtIteration,
   runKernel,
 } from './iteration-store.ts';
+import type { TraceResultEntry } from './iteration-store.ts';
 import { samplingRate, numTimepoints, nonFiniteCounts } from './data-store.ts';
 import { cellsWithNonFinite, NON_FINITE_SKIP_REASON } from '@calab/io';
 
@@ -32,6 +33,31 @@ export function buildCaDeconActivityMatrix(): {
   data: Float32Array;
   shape: [number, number];
 } {
+  return buildMatrix((entry) => entry.sCounts);
+}
+
+/**
+ * The continuous fit before counting (`activity_fit`), same layout as
+ * {@link buildCaDeconActivityMatrix}: per frame the final pass's relaxed mass
+ * over the cell's picked spike size, max(x, 0) / a. One unknown scale per cell
+ * (the spike size the data do not pin down), not spikes/s. The edge zones (2
+ * tau_decay at each end, also uncounted) are zero; skipped cells are NaN as in
+ * the counts. `null` when there is no fit: some solved cell has none (the run
+ * stopped before the final pass finished), or nothing was solved.
+ */
+export function buildCaDeconActivityFitMatrix(): {
+  data: Float32Array;
+  shape: [number, number];
+} | null {
+  const entries = [...cellResultLookup().values()];
+  if (entries.length === 0 || entries.some((e) => !e.activityFit)) return null;
+  return buildMatrix((entry) => entry.activityFit!);
+}
+
+function buildMatrix(pick: (entry: TraceResultEntry) => Float32Array): {
+  data: Float32Array;
+  shape: [number, number];
+} {
   const lookup = cellResultLookup();
   const nTime = numTimepoints() ?? 0;
 
@@ -46,8 +72,9 @@ export function buildCaDeconActivityMatrix(): {
       data.fill(NaN, offset, offset + nTime);
       continue;
     }
-    const len = Math.min(entry.sCounts.length, nTime);
-    data.set(entry.sCounts.subarray(0, len), offset);
+    const values = pick(entry);
+    const len = Math.min(values.length, nTime);
+    data.set(values.subarray(0, len), offset);
   }
 
   return { data, shape: [sortedCells.length, nTime] };

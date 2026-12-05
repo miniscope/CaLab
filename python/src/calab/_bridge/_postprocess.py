@@ -39,11 +39,11 @@ def cadecon_result(result: BridgeResult, fs: float) -> CaDeconResult | None:
     if activity is None:
         print("Warning: results received but activity matrix was missing.")
         return None
-    return _build_cadecon_result(result.payload, activity, fs)
+    return _build_cadecon_result(result.payload, activity, fs, result.arrays.get("activity_fit"))
 
 
 def _build_cadecon_result(
-    results: dict, activity: object, fs: float,
+    results: dict, activity: object, fs: float, activity_fit: object = None,
 ) -> CaDeconResult:
     """Assemble a :class:`CaDeconResult` from the browser's results payload.
 
@@ -130,4 +130,5 @@ def _build_cadecon_result(
         kernel_fast=kernel_fast,
         fs=result_fs,
         metadata=metadata,
+        activity_fit=None if activity_fit is None else np.asarray(activity_fit, dtype=np.float32),
     )
