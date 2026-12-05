@@ -12,6 +12,7 @@ import {
   machineContext,
   resetRunRecordContext,
   curveFromChanges,
+  motionChoiceRecord,
   repeatableResult,
   RunTrace,
   settingsFromRecord,
@@ -71,6 +72,7 @@ function input(over: Partial<RunRecordInput> = {}): RunRecordInput {
     },
     runtime: {
       motion_backend: 'webgpu',
+      motion_choice: null,
       flat_field: { enabled: true, reused_from_cache: false, key_source: 'folder' },
     },
     stages: [stage],
@@ -538,6 +540,7 @@ describe('gatherRunRecord', () => {
     const r = gatherRunRecord(sources()) as Rec;
     expect(r.runtime).toEqual({
       motion_backend: 'wasm-off',
+      motion_choice: null,
       flat_field: { enabled: true, reused_from_cache: true, key_source: 'device' },
     });
     expect(r.software).toMatchObject({ git_dirty: true, engine_version: '0.1.0' });
@@ -1310,5 +1313,34 @@ describe('a Discover-only run', () => {
     const full = buildRunRecord(input()) as Rec;
     expect(full.stages.some((x: Rec) => x.outcome === 'skipped')).toBe(false);
     expect(EXTRACT_SKIPPED_STAGE.outcome).toBe('skipped');
+  });
+});
+
+describe('motionChoiceRecord', () => {
+  const timed = { by: 'timed' as const, pick: 'cpu' as const, gpuMs: 12.834, cpuMs: 10.29 };
+
+  it('records a trial with its medians, rounded', () => {
+    expect(motionChoiceRecord(timed, false)).toEqual({
+      by: 'timed',
+      pick: 'cpu',
+      gpu_ms_per_frame: 12.83,
+      cpu_ms_per_frame: 10.29,
+    });
+  });
+
+  it('a repeatable run in Firefox: no trial, WebGPU', () => {
+    expect(motionChoiceRecord(timed, true)).toEqual({
+      by: 'repeatable',
+      pick: null,
+      gpu_ms_per_frame: null,
+      cpu_ms_per_frame: null,
+    });
+  });
+
+  it('the URL or the browser decided', () => {
+    const none = { pick: null, gpuMs: null, cpuMs: null };
+    expect(motionChoiceRecord({ by: 'url', ...none }, true)?.by).toBe('url');
+    expect(motionChoiceRecord({ by: 'browser', ...none }, false)?.by).toBe('browser');
+    expect(motionChoiceRecord(null, false)).toBeNull();
   });
 });

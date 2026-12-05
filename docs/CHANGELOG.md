@@ -29,6 +29,7 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Changed
 
+- Cala: **faster runs in Firefox.** Firefox copies every buffer sent on a `MessageChannel` between two workers, so cala now sends its frames between workers through the page there, and times WebGPU against the CPU for motion correction at the start of Discover and keeps the faster (the run record's `runtime.motion_choice` says which and why; repeatable runs stay on WebGPU). On a 20-minute recording a whole run took 8:52 instead of about 9:30. Chrome and Safari are unchanged. `?relay=0` and `?gpu=1` turn either off. Results note: `tools/cala-eval/results/2026-12-02-firefox-stage-messages.md`. (#719)
 - calab.miniscope.org and dev.calab.miniscope.org: app URLs are case-insensitive (`/cabana/` redirects to `/CaBaNA/`, also for versioned URLs).
 - Cala: a recording whose frame count is one more than a multiple of the factor window (600 frames) keeps its Final settle and Extract on the factors. Its last two windows are 599 and 2 frames; before, its last frame was left out of the factors and both stages re-read the file.
 - Cala: Discover with factors on (a recording's default) spends about 0.12–0.15 ms less per 600 x 600 frame on its slowest stage: the field-of-view images are taken from the frames the back half already holds, and the frames for the compressor are written into reused buffers. Results are unchanged.

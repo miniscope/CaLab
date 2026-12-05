@@ -12,6 +12,7 @@ import type { FlatFieldEvent, FlatFieldMap } from './flat-field.ts';
 import type { ReplayInput } from './pipeline-stages.ts';
 import type { FrameView } from './preview.ts';
 import type { PaceStats } from './frame-pacer.ts';
+import { channelsCopy, type PortLike, RelayRouter, realPorts, wirePort } from './relay-port.ts';
 import type { CellsSettings } from '../workers/frame-types.ts';
 import type {
   FrameRequest,
@@ -88,9 +89,18 @@ export interface FrameClient extends PipelineClient {
   /** `count` consecutive frames in one buffer of `count * width * height` samples. */
   readFrames(start: number, count: number): Promise<FramePixels>;
   /** Hand the trace worker its port to the slow worker (cell discovery). */
-  connectSlow?(port: MessagePort): Promise<void>;
+  connectSlow?(port: PortLike): Promise<void>;
   /** Hand the trace worker its port to the compress worker. */
-  connectCompress?(port: MessagePort): Promise<void>;
+  connectCompress?(port: PortLike): Promise<void>;
+  /**
+   * With the relay on: a link between the trace worker and `other`, relayed through the page
+   * (`lib/relay-port.ts`); null without the relay (use a `MessageChannel`).
+   */
+  relayChannel?(other: Worker): { trace: PortLike; other: PortLike } | null;
+  /** `other` is being terminated: drop its relayed links (no-op without the relay). */
+  relayRelease?(other: Worker): void;
+  /** What decides where motion correction runs, and a trial's outcome (`lib/motion-choice.ts`). */
+  motionChoice?(): MotionChoiceInfo;
   dispose(): void;
 }
 
@@ -113,14 +123,35 @@ function expectType<T extends FrameResponse['type']>(
 /** Step requests outstanding on the client: one per stage plus one in transit. */
 export const PIPELINED_IN_FLIGHT = 4;
 
+/**
+ * What decides where motion correction runs (`runtime.motion_choice` of the run record): the
+ * URL (`?gpu=`), the browser (WebGPU outside Firefox), or a trial in Firefox (`timed`; `pick`
+ * and the medians once one ran in this page, ms a frame).
+ */
+export interface MotionChoiceInfo {
+  by: 'url' | 'browser' | 'timed';
+  pick: 'gpu' | 'cpu' | null;
+  gpuMs: number | null;
+  cpuMs: number | null;
+}
+
 /** Worker factories (tests pass fakes) and the motion backend. */
 export interface FrameClientOptions {
-  /** WebGPU motion correction (default true; falls back to WASM when unavailable). */
-  gpu?: boolean;
+  /**
+   * WebGPU motion correction (default true; falls back to WASM when unavailable); `auto`: in
+   * Firefox, unless the CPU times faster (`lib/motion-choice.ts`); elsewhere WebGPU.
+   */
+  gpu?: boolean | 'auto';
   makeMotionWorker?: () => WorkerLike;
   makeTraceWorker?: () => WorkerLike;
   /** The flat-field estimator's worker (`false`: none, so no online flat field). */
   makeFlatFieldWorker?: (() => WorkerLike) | false;
+  /**
+   * The frame links (frame -> motion -> trace, and trace -> compress and slow workers) go through
+   * the page (`lib/relay-port.ts`) instead of a `MessageChannel`, which copies transferred buffers
+   * in Firefox. `auto`: where a `MessageChannel` copies (`channelsCopy`). Default false.
+   */
+  relay?: boolean | 'auto';
 }
 
 /** Create the pipeline workers, wire their stage and flat-field links, and return the client. */
@@ -141,6 +172,19 @@ export function createFrameClient(
       (() => new Worker(new URL('../workers/trace-worker.ts', import.meta.url), { type: 'module' }))
     )(),
   ];
+  // Firefox: its `MessageChannel`s copy, and its WebGPU motion can be slower than the CPU's.
+  const firefoxLike = typeof navigator !== 'undefined' && channelsCopy(navigator.userAgent);
+  // With the relay on, the page forwards the frame links; its listeners go on before the client's own `onmessage`.
+  const relayOn = options.relay === 'auto' ? firefoxLike : options.relay === true;
+  // The GPU/CPU trial only there: elsewhere WebGPU motion was the faster, and Chrome's Discover was
+  // no faster with the trial (tools/cala-eval/results/2026-12-02-firefox-stage-messages.md).
+  const gpu = options.gpu === 'auto' && !firefoxLike ? true : options.gpu;
+  const motionBy: MotionChoiceInfo['by'] =
+    options.gpu === 'auto' ? (firefoxLike ? 'timed' : 'browser') : 'url';
+  let motionTrial: { pick: 'gpu' | 'cpu'; gpuMs: number; cpuMs: number } | null = null;
+  const relay = relayOn ? new RelayRouter() : null;
+  const asTarget = (w: WorkerLike) => w as unknown as Worker;
+  for (const w of [worker, ...stageWorkers]) relay?.attach(asTarget(w));
   const makeFlatWorker: (() => WorkerLike) | null =
     options.makeFlatFieldWorker !== false
       ? (options.makeFlatFieldWorker ??
@@ -188,6 +232,11 @@ export function createFrameClient(
       progressListeners.get(id)?.(p);
       return;
     }
+    if (e.data.type === 'motion-choice') {
+      const { pick, gpuMs, cpuMs } = e.data;
+      motionTrial = { pick, gpuMs, cpuMs };
+      return;
+    }
     if (e.data.type === 'repeatable-lost') {
       const { session, cause, frame } = e.data;
       for (const l of lostListeners) l({ session, cause, frame });
@@ -225,14 +274,18 @@ export function createFrameClient(
     void call({ type: 'link-flat', port: af.port1 }, [af.port1]).catch(() => {});
   }
   // frame (A) -> motion (B) -> trace (C): jobs go down, freed buffers come back up.
-  const ab = new MessageChannel();
-  const bc = new MessageChannel();
+  const ab = relay
+    ? relay.channel(asTarget(worker), asTarget(stageWorkers[0]))
+    : new MessageChannel();
+  const bc = relay
+    ? relay.channel(asTarget(stageWorkers[0]), asTarget(stageWorkers[1]))
+    : new MessageChannel();
   stageWorkers[0].postMessage(
-    { type: 'stage-link', up: ab.port2, down: bc.port1, gpu: options.gpu },
-    [ab.port2, bc.port1],
+    { type: 'stage-link', up: ab.port2, down: bc.port1, gpu },
+    realPorts([ab.port2, bc.port1]),
   );
-  stageWorkers[1].postMessage({ type: 'stage-link', up: bc.port2 }, [bc.port2]);
-  void call({ type: 'link', down: ab.port1 }, [ab.port1]).catch(() => {});
+  stageWorkers[1].postMessage({ type: 'stage-link', up: bc.port2 }, realPorts([bc.port2]));
+  void call({ type: 'link', down: wirePort(ab.port1) }, realPorts([ab.port1])).catch(() => {});
   if (makeFlatWorker) startFlatWorker(makeFlatWorker);
 
   function call(
@@ -336,10 +389,36 @@ export function createFrameClient(
       expectType(await call({ type: 'set-frame-preview', view }), 'ok');
     },
     async connectSlow(port) {
-      expectType(await call({ type: 'connect-slow', port }, [port], traceTarget), 'ok');
+      expectType(
+        await call({ type: 'connect-slow', port: wirePort(port) }, realPorts([port]), traceTarget),
+        'ok',
+      );
     },
     async connectCompress(port) {
-      expectType(await call({ type: 'connect-compress', port }, [port], traceTarget), 'ok');
+      expectType(
+        await call(
+          { type: 'connect-compress', port: wirePort(port) },
+          realPorts([port]),
+          traceTarget,
+        ),
+        'ok',
+      );
+    },
+    relayChannel(other) {
+      if (!relay) return null;
+      const ch = relay.channel(asTarget(traceTarget), other);
+      return { trace: ch.port1, other: ch.port2 };
+    },
+    relayRelease(other) {
+      relay?.release(other);
+    },
+    motionChoice() {
+      return {
+        by: motionBy,
+        pick: motionTrial?.pick ?? null,
+        gpuMs: motionTrial && Number.isFinite(motionTrial.gpuMs) ? motionTrial.gpuMs : null,
+        cpuMs: motionTrial && Number.isFinite(motionTrial.cpuMs) ? motionTrial.cpuMs : null,
+      };
     },
     async stepPipeline() {
       return expectType(await call({ type: 'pipeline-step' }), 'pipeline-step').step;

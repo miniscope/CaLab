@@ -9,11 +9,12 @@ describe('parsePageFlags', () => {
     expect(parsePageFlags('').expanded).toBe(false);
   });
 
-  it('defaults: WebGPU, look-back and QC on, nothing from the URL', () => {
+  it('defaults: motion backend and relay chosen by cala, look-back and QC on, nothing from the URL', () => {
     const f = parsePageFlags('');
     expect(f).toMatchObject({
       debug: false,
-      gpu: true,
+      gpu: 'auto',
+      relay: 'auto',
       visits: null,
       lookbackOff: false,
       noqc: false,
@@ -79,6 +80,9 @@ describe('parsePageFlags', () => {
       flatFieldOff: true,
       lookbackOff: true,
     });
+    expect(parsePageFlags('?relay')).toMatchObject({ relay: true });
+    expect(parsePageFlags('?relay=1')).toMatchObject({ relay: true });
+    expect(parsePageFlags('?relay=0')).toMatchObject({ relay: false });
     expect(parsePageFlags('?gpu&flatfield&lookback')).toMatchObject({
       gpu: true,
       flatFieldOff: false,
@@ -99,6 +103,9 @@ describe('urlFlags', () => {
 
   it('on: a value the app acts on is in effect', () => {
     expect(inEffect('?gpu=0', 'gpu')).toBe(true);
+    // `?gpu=1` keeps WebGPU where cala would time it against the CPU.
+    expect(inEffect('?gpu=1', 'gpu')).toBe(true);
+    expect(inEffect('?gpu', 'gpu')).toBe(true);
     expect(inEffect('?flatfield=0', 'flatfield')).toBe(true);
     expect(inEffect('?lookback=0', 'lookback')).toBe(true);
     expect(inEffect('?noqc', 'noqc')).toBe(true);
@@ -125,8 +132,6 @@ describe('urlFlags', () => {
   });
 
   it('no-op values are not in effect', () => {
-    expect(inEffect('?gpu=1', 'gpu')).toBe(false);
-    expect(inEffect('?gpu', 'gpu')).toBe(false);
     expect(inEffect('?flatfield=1', 'flatfield')).toBe(false);
     expect(inEffect('?lookback', 'lookback')).toBe(false);
     expect(inEffect('?visits=', 'visits')).toBe(false);

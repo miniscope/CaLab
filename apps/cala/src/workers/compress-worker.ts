@@ -9,6 +9,8 @@
  * A recording's GPU run (the default) compresses its windows on the GPU (`openGpuCompressor`).
  */
 /// <reference types="@webgpu/types" />
+// First: relayed links (`?relay`) must reach their ports before `onmessage` sees anything.
+import '../lib/relay-port.ts';
 import { paramsHandle } from '../lib/params-handle.ts';
 import {
   FactorExtractor,

@@ -7,6 +7,7 @@
  * ends the helpers (only ending a worker returns its WASM memory); a run, a
  * back-fill or an Extract started after it gets new ones (`helpersReady`).
  */
+import { closePort, realPorts, wirePort } from './relay-port.ts';
 import type { FrameClient } from './frame-client.ts';
 import type { CompressToMain, MainToCompress } from '../workers/compress-types.ts';
 import { errMsg } from './errors.ts';
@@ -35,7 +36,7 @@ export type CompressWorkerLike = Pick<
 >;
 
 export function createCompressClient(
-  frames: Pick<FrameClient, 'connectCompress'>,
+  frames: Pick<FrameClient, 'connectCompress' | 'relayChannel' | 'relayRelease'>,
   onMessage: (msg: CompressToMain) => void,
   makeWorker: () => CompressWorkerLike = () =>
     new Worker(new URL('../workers/compress-worker.ts', import.meta.url), { type: 'module' }),
@@ -45,7 +46,9 @@ export function createCompressClient(
   helpers?: { count: number; make?: () => CompressWorkerLike },
 ): CompressClient {
   const worker = makeWorker();
-  const channel = new MessageChannel();
+  // With the relay on (Firefox), the trace -> compress link goes through the page.
+  const relayed = frames.relayChannel?.(worker as unknown as Worker) ?? null;
+  const channel = relayed ? { port1: relayed.trace, port2: relayed.other } : new MessageChannel();
   const fail = (message: string): void => onMessage({ type: 'error', session: -1, message });
   worker.onmessage = (e: MessageEvent<CompressToMain>) => onMessage(e.data);
   worker.onerror = (e) => fail(e.message || 'The compress worker crashed.');
@@ -91,11 +94,15 @@ export function createCompressClient(
   }
   const connect: MainToCompress = {
     type: 'connect',
-    port: channel.port2,
+    port: wirePort(channel.port2),
     ...(review ? { review } : {}),
     ...(helperPorts.length > 0 ? { helpers: helperPorts } : {}),
   };
-  worker.postMessage(connect, [channel.port2, ...(review ? [review.port] : []), ...helperPorts]);
+  worker.postMessage(connect, [
+    ...realPorts([channel.port2]),
+    ...(review ? [review.port] : []),
+    ...helperPorts,
+  ]);
   void frames.connectCompress?.(channel.port1).catch((err: unknown) => fail(errMsg(err)));
   return {
     backfill(session, version) {
@@ -127,8 +134,9 @@ export function createCompressClient(
     helpersReady,
     dispose() {
       worker.terminate();
+      frames.relayRelease?.(worker as unknown as Worker);
       for (const h of helperWorkers) h.terminate();
-      channel.port1.close();
+      closePort(channel.port1);
     },
   };
 }

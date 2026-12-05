@@ -179,4 +179,9 @@ export type FrameResponse =
    * schedule, `FrontStage.flatLostAt`) at stream frame `frame`, in run `session`.
    */
   | { type: 'repeatable-lost'; id: number; session: number; cause: 'flat-field'; frame: number }
+  /**
+   * Unsolicited (`id` -1), from the motion worker: a Discover run timed WebGPU against the CPU
+   * (`lib/motion-choice.ts`) and picked `pick`; the medians in ms a frame.
+   */
+  | { type: 'motion-choice'; id: number; pick: 'gpu' | 'cpu'; gpuMs: number; cpuMs: number }
   | { type: 'error'; id: number; message: string };

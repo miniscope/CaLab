@@ -51,8 +51,11 @@ export interface StageShifts {
 export interface StageLink {
   type: 'stage-link';
   up: MessagePort;
-  /** Motion worker: use WebGPU for the prefilter and warp when available (default true). */
-  gpu?: boolean;
+  /**
+   * Motion worker: use WebGPU for the prefilter and warp when available (default true); `auto`:
+   * unless the CPU times faster (`lib/motion-choice.ts`).
+   */
+  gpu?: boolean | 'auto';
   /** The motion worker's port to the trace worker. */
   down?: MessagePort;
 }

@@ -17,6 +17,10 @@ export const MAX_SQUARES = 32;
 const MOTION_BACKEND = {
   webgpu: ['motion correction', 'Motion prefilter and warp run on the GPU (WebGPU).'],
   'wasm-off': ['motion on the CPU', 'WebGPU turned off with ?gpu=0.'],
+  'wasm-faster': [
+    'motion on the CPU',
+    'Timed against WebGPU at the start of Discover, the CPU was faster in this browser (?gpu=1 keeps the GPU).',
+  ],
   'wasm-unavailable': [
     'motion on the CPU',
     'WebGPU is not available in this browser (or cannot run these settings).',

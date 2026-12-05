@@ -23,6 +23,7 @@
  * `null` until its feature fills it; add fields under the slot, and bump
  * `RUN_RECORD_VERSION` only when an existing field changes meaning.
  */
+import type { MotionChoiceInfo } from './frame-client.ts';
 import { psfRecord, type RunParams } from './run-params.ts';
 import type { VisitRateSummary } from './visit-rate.ts';
 import type { SettleVisits, SettleWindows } from '../workers/lookback-types.ts';
@@ -565,6 +566,18 @@ export interface RealisedWork {
 }
 
 /** The Speed block's mode for a run: `stream` for a live source, else what was set. */
+/** `runtime.motion_choice` from the frame client's answer; a repeatable run never times. */
+export function motionChoiceRecord(
+  c: MotionChoiceInfo | null,
+  repeatable: boolean,
+): RunRecordInput['runtime']['motion_choice'] {
+  if (!c) return null;
+  if (c.by === 'timed' && repeatable)
+    return { by: 'repeatable', pick: null, gpu_ms_per_frame: null, cpu_ms_per_frame: null };
+  const ms = (v: number | null) => (v === null ? null : Math.round(v * 100) / 100);
+  return { by: c.by, pick: c.pick, gpu_ms_per_frame: ms(c.gpuMs), cpu_ms_per_frame: ms(c.cpuMs) };
+}
+
 /** Why a run that started repeatable is not (`settings.repeatable_result.lost`). */
 export interface RepeatableLoss {
   /**
@@ -717,6 +730,17 @@ export interface RunRecordInput {
   /** What actually ran. */
   runtime: {
     motion_backend: string | null;
+    /**
+     * What decided `motion_backend`: `url` (`?gpu=`), `browser` (WebGPU outside Firefox),
+     * `repeatable` (a repeatable run in Firefox: WebGPU, no trial) or `timed` (Firefox timed
+     * WebGPU against the CPU; `pick` and the medians, ms a frame, once a trial ran in the page).
+     */
+    motion_choice: {
+      by: 'url' | 'browser' | 'repeatable' | 'timed';
+      pick: 'gpu' | 'cpu' | null;
+      gpu_ms_per_frame: number | null;
+      cpu_ms_per_frame: number | null;
+    } | null;
     flat_field: { enabled: boolean; reused_from_cache: boolean; key_source: string | null };
   };
   stages: readonly StageRun[];
@@ -865,6 +889,8 @@ export interface RunRecordSources {
     paceFps(): number;
     smoothPlayback(): boolean;
     motionBackend(): string | null;
+    /** What decided the motion backend (`FrameClient.motionChoice`; absent: not recorded). */
+    motionChoice?(): MotionChoiceInfo | null;
     flatField(): { reused: boolean; keySource: string | null };
   };
   slowStatus(): {
@@ -1126,6 +1152,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
     },
     runtime: {
       motion_backend: p.motionBackend(),
+      motion_choice: motionChoiceRecord(p.motionChoice?.() ?? null, p.repeatableRun?.() === true),
       flat_field: {
         enabled: p.flatEnabled(),
         reused_from_cache: p.flatField().reused,
