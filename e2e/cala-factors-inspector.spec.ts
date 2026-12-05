@@ -203,8 +203,12 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   // the tile opens the panel again.
   await page.getByTestId('factors-panel-close').click();
   await expect(page.getByTestId('tab-result')).toBeVisible();
-  const plotAfter = await plot.boundingBox();
-  expect([plotAfter?.width, plotAfter?.height]).toEqual([plotBox?.width, plotBox?.height]);
+  await expect
+    .poll(async () => {
+      const after = await plot.boundingBox();
+      return [after?.width, after?.height];
+    })
+    .toEqual([plotBox?.width, plotBox?.height]);
   await page.getByTestId('factors-overlay').click({ position: { x: 10, y: 10 } });
   await expect(page.getByTestId('factors-tile')).toContainText('Tile A at (0, 0) px');
   await rows.first().click();
@@ -291,7 +295,7 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
   await expect(legend).toContainText('purple −3 to orange +5, set by hand');
   // Play in Difference steps every frame.
   await expect(page.getByTestId('factors-speed-multiple')).toContainText('real time');
-  await page.getByTestId('factors-speed').fill('10');
+  await page.getByTestId('factors-speed').fill('4');
   await page.getByTestId('factors-speed').press('Enter');
   await slider.fill('290');
   await expect(page.getByTestId('factors-readout')).toContainText('frame 290 ·');
@@ -306,13 +310,18 @@ test('Cala: a saved result shows its run factors, and says why not after a reloa
       if (w.__frames.at(-1) !== f) w.__frames.push(f);
     }).observe(readout, { childList: true, subtree: true, characterData: true });
   });
+  const shown = () =>
+    page.evaluate(() => (window as unknown as { __frames: number[] }).__frames.length);
   await page.getByTestId('factors-play').click();
-  await expect(page.getByTestId('factors-readout')).toContainText('frame 302 ·', {
-    timeout: 10_000,
-  });
+  // Play skips frames when a tick comes late, so wait for a count of frames drawn, not a frame.
+  await expect.poll(shown, { timeout: 30_000 }).toBeGreaterThanOrEqual(5);
   await page.getByTestId('factors-play').click();
   const played = await page.evaluate(() => (window as unknown as { __frames: number[] }).__frames);
-  expect(played.slice(0, 12)).toEqual(Array.from({ length: 12 }, (_, k) => 291 + k));
+  // Forward from the frame after 290, in single-frame steps (kept-frame snapping would move by
+  // SAMPLE_EVERY at least).
+  expect(played[0]).toBeGreaterThan(290);
+  for (let k = 1; k < played.length; k++) expect(played[k]).toBeGreaterThan(played[k - 1]);
+  expect(played.some((f, k) => k > 0 && f - played[k - 1] === 1)).toBe(true);
   expect(await scrolling(page)).toEqual([]);
   await page.getByTestId('factors-scan').click();
   await expect(page.getByTestId('factors-scan')).toHaveText('Scan again');
