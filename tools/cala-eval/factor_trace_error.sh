@@ -5,12 +5,12 @@
 #   factor_trace_error.sh score OUT.tsv [ROOT] [cells flags...]
 #       Scores the reused runs: gt110 static and motion seeds 5-9 from ROOT/static_s*, ROOT/motion_s*
 #       (default: the QC-noise study's runs, `qc_noise_map.sh`) and the ctl `R` runs of `joint_factors.sh`.
-#   factor_trace_error.sh rerun TAG RHO_MIN NAME...
+#   factor_trace_error.sh rerun TAG RHO_MIN NAME...   (PROBE_Z in the environment: the cut's z, default 4)
 #       Each NAME's final library fixed (`--library`), Extract on the file and on factors written by this run
 #       (offset tiling), in $RUNS/TAG/NAME; the factor tiles' ranks go to ranks.tsv and tiles.tsv
 #       (`factor_tile_ranks.py`), then the factors are deleted. NAME: static_sN, motion_sN, ctl_sN.
-#       BIN must be a qc_eval whose `--factors-out` reads the rank cut floor from PROBE_RHO_MIN (the probe patch
-#       in the note); RHO_MIN 0.2 is today's cut.
+#       BIN must be a qc_eval whose `--factors-out` reads the rank cut max(z/√T, rho_min) from PROBE_Z and
+#       PROBE_RHO_MIN (the probe patch in the note); z 4 and RHO_MIN 0.2 are today's cut.
 #   factor_trace_error.sh rescore TAG OUT.tsv
 #       Scores the runs of `rerun TAG`, with their ranks.
 #
@@ -58,7 +58,7 @@ rerun)
     [ -f "$out/done" ] && continue
     mkdir -p "$out"
     # shellcheck disable=SC2086
-    PROBE_RHO_MIN=$RHO ${RUNNER:-} "$BIN" sim "$rec" "$out" --batch 8 --frames 9600 --library "$run/footprints.bin" \
+    PROBE_Z=${PROBE_Z:-4} PROBE_RHO_MIN=$RHO ${RUNNER:-} "$BIN" sim "$rec" "$out" --batch 8 --frames 9600 --library "$run/footprints.bin" \
       --dump --no-heldout --factors-tiling offset $flags --factors-out "$out/factors" \
       --extract-factors "$out/factors" > "$out/run.log" 2>&1
     "$MINISIM_PY" "$T/factor_tile_ranks.py" "$out/ranks.tsv" "$TAG/$n=$out/factors=$run/footprints.bin" \
@@ -74,7 +74,7 @@ rescore)
   first=1
   for s in $SEEDS; do
     for n in static_s$s motion_s$s ctl_s$s; do
-      [ -f "$RUNS/$TAG/$n/done" ] || continue
+      [ -f "$RUNS/$TAG/$n/done" ] && [ -f "$RUNS/$TAG/$n/ranks.tsv" ] || continue
       read -r _ rec _ <<< "$(src_of "$n")"
       args+=("$(label_of "$n")=$RUNS/$TAG/$n=$rec")
       # ranks.tsv labels are TAG/NAME; the cells labels are label_of NAME.

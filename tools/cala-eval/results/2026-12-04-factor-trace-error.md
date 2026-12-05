@@ -31,7 +31,13 @@ seeds. Errors are RMS of the residual against the affinely fitted true calcium, 
   (+0.0064 ± 0.0007) as its signal falls 6.6 %; on ctl the noise drop of the dimmest third (−0.0243) balances its
   slow rise (+0.0179), total −0.0014 ± 0.0016.
 
-TBD: rank breakdown and rank-cut probe summary.
+- **The lag-1 rank cut drives it, and the 0.2 floor is not the binding part.** Removing the floor (cut
+  4/√600 = 0.163) keeps 0.3 more components per tile and closes about 1 % of the gap. Lowering the cut to
+  1/√600 ≈ 0.04 (static seeds 5–7) raises the kept rank from 6.5 to 37 per tile: total error falls below the file
+  route's (−0.0006 ± 0.0007), the slow excess falls by two thirds, and the fast error stays lower than replay's.
+  Yet the weak-window scale only rises from 0.53 to 0.67: even six times the rank keeps a third of the small-event
+  loss (section 3).
+- **The QC-noise study's "truth-derived trace noise" was replay's own residual for both routes** (section 4).
 
 ## 1. What ran
 
@@ -153,16 +159,98 @@ The excess slow error and the lost signal sit in the dimmest third. Bright cells
 
 Edges are a little worse than the interior (+0.001 to +0.002 slow), but the excess is spread over the whole window.
 
-TBD: by rank.
+**By kept rank of the tiles under the cell.** The QC-noise runs deleted their factors, so each run's final
+library was run again fixed (`--library`, no slow loop) with its factors kept (`factor_trace_error.sh rerun`).
+These reruns are not byte-identical to the originals (trace r between them 0.998), so their own replay is the
+reference; they reproduce section 2.1 within 0.001 on static and ctl (the motion arm's levels are lower on both
+routes: total 0.092 against 0.113, the differences alike). Tiles keep a mean rank of 6.3 (static) to 7.8 (all arms)
+per 64 px tile and window, about 20 % of the window's variance. `rank` is the footprint-weighted kept rank of the
+tiles under the cell, averaged over windows; thirds over each arm's cells, factors − file:
+
+| arm | rank third | mean rank | mean truth SNR | total | fast | slow | < 1/30 Hz |
+| --- | --- | ---: | ---: | --- | --- | --- | --- |
+| gt110 static | low | 6.5 | 6.4 | +0.0016 ± 0.0004 | −0.0079 ± 0.0007 | +0.0054 ± 0.0007 | +0.0027 ± 0.0003 |
+| | mid | 7.9 | 8.0 | +0.0018 ± 0.0007 | −0.0056 ± 0.0013 | +0.0043 ± 0.0011 | +0.0022 ± 0.0008 |
+| | high | 9.0 | 8.8 | +0.0018 ± 0.0007 | −0.0046 ± 0.0007 | +0.0037 ± 0.0007 | +0.0016 ± 0.0005 |
+| gt110 motion | low | 8.0 | 6.8 | −0.0007 ± 0.0006 | −0.0092 ± 0.0010 | +0.0036 ± 0.0010 | +0.0028 ± 0.0008 |
+| | mid | 9.2 | 8.9 | −0.0001 ± 0.0011 | −0.0064 ± 0.0007 | +0.0027 ± 0.0010 | +0.0017 ± 0.0005 |
+| | high | 10.8 | 11.7 | −0.0001 ± 0.0006 | −0.0045 ± 0.0005 | +0.0017 ± 0.0006 | +0.0010 ± 0.0004 |
+| ctl | low | 7.6 | 6.6 | −0.0037 ± 0.0010 | −0.0159 ± 0.0013 | +0.0087 ± 0.0018 | +0.0029 ± 0.0009 |
+| | mid | 9.2 | 8.1 | −0.0020 ± 0.0008 | −0.0115 ± 0.0015 | +0.0067 ± 0.0009 | +0.0015 ± 0.0004 |
+| | high | 11.3 | 10.5 | −0.0008 ± 0.0006 | −0.0089 ± 0.0011 | +0.0053 ± 0.0003 | +0.0016 ± 0.0004 |
+
+Cells under low-rank tiles lose more fast error and gain more slow error, but rank tracks brightness (bright cells
+raise their tiles' rank), and the spread in total error between thirds is within the CIs. Rank alone does not
+separate the excess from brightness here; the probe below tests the cut directly.
 
 ## 3. Rank-cut probe
 
-TBD.
+Arm `4/√T`: the same reruns with the 0.2 floor removed, so a component is kept when its lag-1 autocorrelation
+exceeds 4/√600 = 0.163. The cut is not a params field (it sits in `CompressConfig`, built in `qc_eval`'s factor
+writer), and making it one means a schema change, so the probe used an uncommitted `qc_eval` (main `ecfc1166`)
+that reads the cut from the environment in `FactorDump::new`:
+
+```diff
+             window: FACTOR_WINDOW,
+             tiling,
++            rho_min: std::env::var("PROBE_RHO_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.2),
++            z: std::env::var("PROBE_Z").ok().and_then(|v| v.parse().ok()).unwrap_or(4.0),
+             ..calab_cala::compress::CompressConfig::default()
+```
+
+The replay traces of both arms are identical (same fixed library, same frames), so the comparison is the factor
+route alone. Mean of seeds, 95 % CI over 5 seeds:
+
+| arm | metric | file | factors, cut 0.2 | factors, cut 0.163 | 0.163 − file | 0.163 − 0.2 |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| gt110 static | total | 0.0815 | 0.0833 | 0.0832 | +0.0017 ± 0.0002 | −0.0001 ± 0.0000 |
+| | fast | 0.0294 | 0.0234 | 0.0234 | −0.0059 ± 0.0007 | +0.0001 ± 0.0000 |
+| | slow | 0.0747 | 0.0792 | 0.0791 | +0.0044 ± 0.0005 | −0.0001 ± 0.0000 |
+| | weak-window scale | 1.016 | 0.543 | 0.546 | −0.469 ± 0.012 | +0.003 ± 0.002 |
+| gt110 motion | total | 0.0920 | 0.0917 | 0.0917 | −0.0003 ± 0.0003 | −0.0000 ± 0.0000 |
+| | fast | 0.0342 | 0.0274 | 0.0275 | −0.0067 ± 0.0004 | +0.0001 ± 0.0000 |
+| | slow | 0.0840 | 0.0866 | 0.0866 | +0.0026 ± 0.0002 | −0.0001 ± 0.0000 |
+| | weak-window scale | 1.008 | 0.608 | 0.612 | −0.396 ± 0.016 | +0.004 ± 0.001 |
+| ctl | total | 0.0792 | 0.0770 | 0.0769 | −0.0023 ± 0.0006 | −0.0001 ± 0.0000 |
+| | fast | 0.0480 | 0.0358 | 0.0360 | −0.0120 ± 0.0011 | +0.0001 ± 0.0000 |
+| | slow | 0.0597 | 0.0666 | 0.0664 | +0.0067 ± 0.0009 | −0.0002 ± 0.0001 |
+| | weak-window scale | 1.022 | 0.520 | 0.524 | −0.499 ± 0.036 | +0.004 ± 0.001 |
+
+Removing the floor keeps 0.3 more components per tile (7.75 → 8.05, kept variance 20.1 → 20.3 %) and closes
+about 1 % of the gap: **the 0.2 floor is not the cause.** At 20 fps, 4/√600 = 0.163 is already the binding scale
+of the cut. 
+
+Arm `z1`: z = 1, so the cut is max(1/√600, 0) ≈ 0.041, on gt110 static seeds 5–7 only (each run took about 35 min
+against 3 min, as the kept rank grows sixfold). Mean of 3 seeds, 95 % CI over the seeds:
+
+| metric | file | factors, cut 0.2 | factors, cut 0.041 | 0.041 − file | 0.041 − 0.2 |
+| --- | ---: | ---: | ---: | --- | --- |
+| kept rank per tile | | 6.5 | 37.4 | | |
+| kept share of window variance | | 0.169 | 0.246 | | |
+| r | 0.9227 | 0.9199 | 0.9238 | +0.0011 ± 0.0010 | +0.0039 ± 0.0016 |
+| within-window r | 0.9442 | 0.9277 | 0.9377 | −0.0065 ± 0.0019 | +0.0100 ± 0.0044 |
+| scale a | 0.8752 | 0.8460 | 0.8603 | −0.0148 ± 0.0036 | +0.0144 ± 0.0043 |
+| total | 0.0802 | 0.0820 | 0.0796 | −0.0006 ± 0.0007 | −0.0024 ± 0.0008 |
+| fast | 0.0294 | 0.0233 | 0.0245 | −0.0049 ± 0.0015 | +0.0012 ± 0.0004 |
+| slow | 0.0733 | 0.0779 | 0.0749 | +0.0015 ± 0.0004 | −0.0031 ± 0.0012 |
+| QC σ estimator on e | 0.0304 | 0.0191 | 0.0223 | −0.0081 ± 0.0021 | +0.0032 ± 0.0009 |
+| weak-window scale | 0.996 | 0.526 | 0.673 | −0.322 ± 0.023 | +0.148 ± 0.010 |
+| strong-window scale | 1.045 | 0.969 | 1.005 | −0.040 ± 0.013 | +0.036 ± 0.012 |
+
+A much looser cut moves the factor route towards (A): total error at least as low as the file's, with lower fast
+error and a third of the slow excess. The QC σ ratio rises from 0.63 to 0.73 of replay's, so the QC SNR inflation
+shrinks with it. But a third of the weak-window loss remains (scale 0.67), so the rank cut is the main lever and
+not the only one. The other losses were not separated here (blending of the offset grids, the window's
+mean-plus-low-rank model, quantization).
+
+No sim set at another frame rate was on hand (gt110, ctl and v3 are all 20 fps), so the frame-rate arm was not
+run. At 10 fps a lag-1 cut sees a transient's decay over half as many frames, so a fixed cut in lag-1 should be
+stricter at low fps; that is untested here.
 
 ## 4. The truth noise of the QC-noise study
 
-`2026-12-04-qc-noise-from-map.md`'s "truth-derived trace noise" was **one shared reference, the replay route's
-residual**, not each route's own. `qc_noise_map.py` computes both (`sigma_truth`: the route's own residual;
+`2026-12-04-qc-noise-from-map.md`'s "truth-derived trace noise" was **one shared reference: for both routes it
+was replay's own residual error** (Extract on the file minus its fit on truth), not each route's own. `qc_noise_map.py` computes both (`sigma_truth`: the route's own residual;
 `sigma_truth_replay`: replay's), but `qc_noise_diag.py` and `qc_noise_plots.py` divide by `sigma_truth_replay`.
 So "factors' MAD σ at 0.44–0.71 of truth" means "of replay's residual noise". Against its own residual the
 factor trace's MAD σ is 0.89–0.99 (replay: 0.82–0.96), and the factor residual's own MAD σ is 0.51–0.71 of
@@ -176,9 +264,17 @@ what σ does not see is the slow error and the lost signal.
 - A recalibrated threshold on today's QC SNR would treat a factor trace as cleaner than its replay trace while its
   total error is the same and its small events are half size. QC on factors needs a σ that reflects the slow error
   (or the map σ of the QC-noise study), not just a new threshold.
-- TBD after the probe.
+- The rank cut is the lever that changes the trade-off; the 0.2 floor is not. A looser lag-1 cut (z near 1)
+  gives factor traces whose total error matches the file's and whose QC σ is less deflated, at a much higher cost on
+  these 600 × 600 sims: 140–180 MB of factors per 600-frame window against about 30 MB, and a fixed-library
+  `qc_eval` run of 35 min against 3 min. Whether
+  a looser cut, a cut that keeps components overlapping cells' footprints, or a QC σ that sees slow error is the
+  better fix is a design question this note does not settle.
 
 ## 6. Files
 
-- `factor_trace_error.py` (`cells`, `report`, `probe`), `factor_tile_ranks.py`, `factor_trace_error.sh` (this PR).
+- `factor_trace_error.py` (`cells`, `report`, `probe`), `factor_tile_ranks.py`, `factor_trace_error.sh`
+  (`score`, `rerun`, `rescore`) (this PR). Section 2 is `factor_trace_error.sh score`; the rank table and section 3
+  are `rerun base 0.2`, `rerun rho0 0.0` and `PROBE_Z=1 rerun z1 0.0` with the probe `qc_eval`, then `rescore` and
+  `probe`.
 - Raw outputs, cells tables and figures in `~/Projects/cala-data/runs/factor-trace-error/` (not in the repo).
