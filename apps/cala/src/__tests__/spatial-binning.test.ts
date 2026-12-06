@@ -8,6 +8,7 @@ import { detectScope } from '../lib/scope-detect.ts';
 import { mergeLayers, type ParamsLayer } from '../lib/run-params.ts';
 import { spatialBinningRefusal } from '../components/RunSettings.tsx';
 import { scopePreset } from '../params/presets.ts';
+import { seedGridRefusal } from '../lib/seed.ts';
 import { buildAvi, makeFile } from './synth-avi.ts';
 import { initTestWasm } from './wasm-test.ts';
 
@@ -96,8 +97,17 @@ describe('spatial binning', () => {
   it('takes a detected microscope at binning 1 whatever the width (a crop or a subsampled file)', () => {
     const detected = detectScope({ device: { deviceType: 'Miniscope_V4_BNO' } })!;
     // A 304 px frame named V4 by its metadata is read as a crop: 1.6 µm per pixel, 10 px cells,
-    // so 2 × 2 is offered (5 px). The page warns only for the assumed microscope.
+    // so 2 × 2 is offered (5 px); the footprint readout notes the frame is half the sensor.
     expect(diameterPlan(detected.layer, 304).px).toBe(10);
+    expect(diameterPlan(detected.layer, 304).binningNote).toMatch(/set Sensor binning to 2/);
     expect(spatialBinningRefusal(detected.layer, 304)).toBeNull();
+  });
+
+  it('refuses footprints from a past run on another grid, naming the binning', () => {
+    // This run bins a 600 px recording to 300 px: a 1 × run's 600 px footprints do not fit.
+    expect(seedGridRefusal({ width: 600, height: 600 }, 300, 300, 2)).toMatch(
+      /600 × 600 px grid.*300 × 300 px frames \(2 × 2 spatial binning\)/,
+    );
+    expect(seedGridRefusal({ width: 300, height: 300 }, 300, 300, 2)).toBeNull();
   });
 });

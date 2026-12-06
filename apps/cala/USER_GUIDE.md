@@ -330,7 +330,10 @@ grouped:
   offered only when the binned footprint stays at least 4 px wide and the point-spread σ at
   least 0.6 px (it was measured down to 5 px footprints, a Miniscope V4 at full frame); greyed,
   its tooltip says why. A recording already reduced 2 × 2 at acquisition (304 px from a
-  Miniscope V4 with the microscope picked) has no room for it. Every session of a run uses the
+  Miniscope V4 with the microscope picked) has no room for it. A detected microscope reads any
+  frame at sensor binning 1, so a 304 px V4 recording counts as a crop at 1.6 µm per pixel; the
+  footprint readout then notes that the frame is 1/2 of the sensor. If it was binned or
+  subsampled at acquisition, set **Sensor binning** to 2. Every session of a run uses the
   same binning, and a run started from the footprints of a past run needs the same frame size
   and binning.
 - **Cell size**: **Cell body diameter** in µm at the sample (default 10 µm), what you would

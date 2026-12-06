@@ -291,11 +291,21 @@ export function diameterPlan(requested: ParamsLayer, frameWidth: number): Diamet
   };
 }
 
-/** `DiameterPlan.binningNote` of known optics on frames `frameWidth` px wide. */
+/**
+ * `DiameterPlan.binningNote` of known optics on frames `frameWidth` px wide. Binning 1 given (a
+ * detected microscope gives it) on a frame that is a whole fraction of the sensor gets a note too:
+ * the frame may be binned or subsampled at acquisition, which the width alone cannot tell from a crop.
+ */
 function binningNote(optics: CalaParams['optics'], frameWidth: number): string | null {
   const sensor = optics.sensor_width_px;
-  if (optics.binning != null || sensor == null || !(frameWidth > 0) || frameWidth === sensor)
-    return null;
+  if (sensor == null || !(frameWidth > 0) || frameWidth === sensor) return null;
+  if (optics.binning === 1) {
+    const n = binnedFraction(sensor, frameWidth);
+    return n === null
+      ? null
+      : `binning 1: the ${frameWidth} px frame is 1/${n} of the ${sensor} px sensor, taken as a crop; set Sensor binning to ${n} if the sensor was binned or subsampled`;
+  }
+  if (optics.binning != null) return null;
   const b = binningOf(optics, frameWidth).value;
   return b > 1
     ? `binning ${b}: the ${frameWidth} px frame is 1/${b} of the ${sensor} px sensor`

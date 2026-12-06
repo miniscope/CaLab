@@ -313,7 +313,13 @@ describe('the footprint diameter', () => {
     });
     expect(diameterPlan(v4, 608).binningNote).toBeNull();
     expect(diameterPlan(v4, 0).binningNote).toBeNull();
-    expect(diameterPlan({ optics: { ...v4.optics, binning: 1 } }, 304).binningNote).toBeNull();
+    // Binning 1 given (as a detected microscope gives it) on a frame that is 1/2 of the sensor:
+    // a crop or a subsampled read-out, which the width cannot tell apart.
+    expect(diameterPlan({ optics: { ...v4.optics, binning: 1 } }, 304).binningNote).toBe(
+      'binning 1: the 304 px frame is 1/2 of the 608 px sensor, taken as a crop; set Sensor binning to 2 if the sensor was binned or subsampled',
+    );
+    expect(diameterPlan({ optics: { ...v4.optics, binning: 1 } }, 400).binningNote).toBeNull();
+    expect(diameterPlan({ optics: { ...v4.optics, binning: 2 } }, 304).binningNote).toBeNull();
   });
 
   it('with the optics assumed, a frame that does not fit the assumed sensor is warned about', () => {

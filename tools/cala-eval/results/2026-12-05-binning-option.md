@@ -19,19 +19,21 @@ every stage. This note checks three things:
   `spatial_binning_divides_every_scale_and_names_its_refusal`).
 - **So the quality of 2 × is the measured one** (bounded hot-pixel test in both arms, seeds 5–9, paired):
   recall −0.011 ± 0.008 (10 → 5 px cells, static), −0.020 ± 0.007 (10 → 5 px, motion), −0.000 ± 0.011 (6 → 3 px,
-  static). False cells, noise over amplitude and trace r do not change beyond +3 %. 2.1–2.2× faster, 2.7–3.3× less
+  static). False cells and trace r do not change measurably; noise over amplitude rises 1.7–3.4 %. 2.1–2.2× faster, 2.7–3.3× less
   peak memory in `qc_eval` (section 2).
 - **Already-subsampled input gets the right scale when its microscope is picked by hand.** Five read-1-skip-1
   subsampled `v3_static` sims (300 px) run with the V4 preset resolve to 3.2 µm per pixel, 5 px cells and the
   default tile 64 px, margin 24 px. Detection matches the run with tile 32 / margin 12 (recall +0.002 ± 0.006, false
-  cells −0.4 ± 0.7); the larger tile costs 1.2× the time. Against the full-resolution recording the subsampled one
+  cells −0.4 ± 0.7); the larger tile costs 1.3× the time. Against the full-resolution recording the subsampled one
   loses recall 0.085 ± 0.017 and has 1.86× the noise over amplitude. That is the light thrown away at
   acquisition: the ideal estimator's bound doubles (`2026-12-05-binning-trace-noise.md`, section 4), so it is not
   a cost of cala. 2 × spatial binning on top is refused (2.5 px cells).
-- **A gap stays: a detected microscope is always read at sensor binning 1.** A V4 file of 304 px whose metadata names
-  the V4 is taken as a crop at 1.6 µm per pixel. Cells then resolve to 10 px instead of 5, and 2 × is offered. The
-  setup page warns about the width only for the assumed microscope. The Miniscope Zero's metadata device name is
-  unknown here, so no rule for it was added.
+- **A detected microscope is read at sensor binning 1.** A V4 file of 304 px whose metadata names the V4 (the
+  subsampled sims do) is taken as a crop at 1.6 µm per pixel: cells resolve to 10 px instead of 5, and 2 × is offered,
+  which would bin the subsampled frames again. The width alone cannot tell a subsampled read-out from a centred crop
+  of half the sensor, so no rule changes the scale; the footprint readout notes that the frame is 1/2 of the sensor
+  and that Sensor binning should be 2 if the sensor was binned or subsampled. The Miniscope Zero's metadata device
+  name is not known here.
 - **In the app** (workshop CA1 recording, 600 × 600 px, 23,711 frames, headed Chrome, two runs per arm): 2 × takes
   142 s from start to saved result against 302 s (2.1×). Discover is 2.3× faster, the Final settle 2.2×, Extract 2.0×.
   Peak renderer memory falls from 4.3–4.4 GB to 2.1–2.2 GB; the workers' WebAssembly memory falls from 2.9 GB to
