@@ -79,12 +79,15 @@ export function assumedPreset(): ScopePreset {
   return p;
 }
 
-/** µm per frame pixel of the assumed preset at full frame: its sensor pixel ÷ its magnification. */
-export function assumedUmPerPx(): number {
+/**
+ * µm per frame pixel of the assumed preset at full frame, of pixels `k` × `k` sensor pixels wide:
+ * its sensor pixel × `k` ÷ its magnification (`assumed_um_per_px_binned` in Rust).
+ */
+export function assumedUmPerPx(k = 1): number {
   const o = assumedPreset().layer.optics;
   if (o?.sensor_pixel_um == null || o.magnification == null)
     throw new Error('the assumed microscope preset gives no sensor pixel or magnification');
-  return o.sensor_pixel_um / o.magnification;
+  return (o.sensor_pixel_um * k) / o.magnification;
 }
 
 /**

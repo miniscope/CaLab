@@ -39,6 +39,8 @@
 //!   --every K          checkpoint every K frames (default 300)
 //!   --perturb-frac F   oracle: share of cells perturbed (default 0.3)
 //!   --seed S           oracle: perturbation seed
+//!   --oracle-ring I:O  oracle: inner and outer radius of the library's ring
+//!                      background, px (default 12:20, whatever the pixel size)
 //!   --slow-seed S      slow-loop seed (held-out split, random slots)
 //!   --passes N         run the recording N times (default 1). Pass 1 is
 //!                      the app's Discover stage; later passes replay the
@@ -258,8 +260,10 @@
 //!   --psf-sigma S      the slow loop's PSF smoothing σ, px (default 1.5)
 //!   --flatten-sigma S  the glow flattener's σ, px (default 2 × the diameter)
 //!   --tile-px T / --margin-px M  slow-loop tile side and margin (64 / 24)
-//!   --bin K            `real` only: mean of each K × K pixel block, rounded
-//!                      to u8 (a recording at 1/K the resolution)
+//!   --bin K            mean of each K × K pixel block, rounded to u8 (a
+//!                      recording at 1/K the resolution). A sim also needs
+//!                      its ground truth binned (`tools/cala-eval/bin_sim.py`
+//!                      writes a sim directory with a binned `oracle.bin`).
 //!   --stats-half-life F  half-life (frames) of the footprint statistics
 //!                      (default 6000).
 //!   --drop-step        keep stepping the slow loop on dropped batches (only
@@ -352,6 +356,28 @@
 //!                      `flat_field.f32` (+ `_offset`)); `auto[:N]` estimates once from a first pass
 //!                      over frames 0..N (3000) and corrects from frame 0; a
 //!                      file path divides by that gain map (f32 LE per pixel)
+//!   --ff-radius R / --ff-highpass-sigma S  measurement only, not params:
+//!                      override the flat-field estimator's largest binned
+//!                      shift (px, default 4) and its high-pass σ (px,
+//!                      default 8), which are fixed in pixels whatever the
+//!                      pixel size (results/2026-12-05-spatial-binning-eval.md)
+//!   --hot-pixels M     measurement only, not a param: `off` runs with an
+//!                      empty hot-pixel map (no pixel is replaced); `psf` is
+//!                      the default detector (`HotPixelMap::detect`, bounded
+//!                      by `scales.psf_sigma_px`), accepted so the binning
+//!                      notes' `psf` arms reproduce. `--hot-dump` writes the
+//!                      map's flags (`hot_flags.u8`, one byte per pixel: 0 ok,
+//!                      1 hot, 2 cold, 3 stuck). The map's counts are printed
+//!                      either way (results/2026-12-05-binning-trace-noise.md,
+//!                      results/2026-12-05-hot-pixel-psf-default.md)
+//!   --inject-hot N:E   add N synthetic hot pixels to every frame read
+//!                      (constant excesses of E × 1, 2, 4, 8 grey levels in
+//!                      turn, `Recording::inject_hot`) and print how many the
+//!                      hot-pixel map flags
+//!   --motion-dog-small S / --motion-median off  measurement only, not
+//!                      params: the rigid registration's band-pass high-cut σ
+//!                      (px, default 1.5) and its 3 × 3 median prefilter, both
+//!                      fixed in pixels (same note)
 //!   --inject-drift gain=A,offset=B  add a synthetic sensor drift growing
 //!                      linearly over the run (pixel gain ±A, column offset
 //!                      ±B grey levels; patterns written to `drift_*.f32`)
@@ -552,6 +578,7 @@ use calab_cala::preprocess::flatfield::{
     DitherFlatField, FlatField, FlatFieldConfig, FlatFieldSeed, OnlineFlatField, RefineOutcome,
 };
 use calab_cala::preprocess::flatten::GlowFlattener;
+use calab_cala::preprocess::hot_pixels::{HotPixelMap, FLAG_COLD, FLAG_HOT, FLAG_STUCK};
 use calab_cala::preprocess::warmup::WarmupAccumulator;
 use calab_cala::preprocess::{Calibration, Dims, Preprocessor};
 use calab_cala::qc::heldout::{HeldOutConfig, HeldOutScore, HeldOutWindow};
@@ -3388,6 +3415,7 @@ fn oracle_library(
     flat: &mut GlowFlattener,
     frac: f64,
     seed: u64,
+    ring: (f32, f32),
 ) -> (Library, HashMap<u64, (Vec<usize>, u32)>) {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let n = gt.kept.len();
@@ -3429,8 +3457,8 @@ fn oracle_library(
         .fov(fov.to_vec())
         .noise(noise.to_vec())
         .background(BackgroundModel::Ring {
-            inner_px: 12.0,
-            outer_px: 20.0,
+            inner_px: ring.0,
+            outer_px: ring.1,
         });
     let mut own: HashMap<u64, (Vec<usize>, u32)> = HashMap::new();
     for j in 0..n {
@@ -5707,6 +5735,10 @@ fn main() {
     let start: usize = arg_value(&args, "--start").map_or(50, |s| s.parse().unwrap());
     let every: usize = arg_value(&args, "--every").map_or(300, |s| s.parse().unwrap());
     let frac: f64 = arg_value(&args, "--perturb-frac").map_or(0.3, |s| s.parse().unwrap());
+    let oracle_ring: (f32, f32) = arg_value(&args, "--oracle-ring").map_or((12.0, 20.0), |s| {
+        let (i, o) = s.split_once(':').expect("--oracle-ring INNER:OUTER");
+        (i.parse().unwrap(), o.parse().unwrap())
+    });
     let seed: u64 = arg_value(&args, "--seed").map_or(1, |s| s.parse().unwrap());
     let batch_n: usize = arg_value(&args, "--batch").map_or(1, |s| s.parse().unwrap());
     let keep: f64 = arg_value(&args, "--slow-keep").map_or(1.0, |s| s.parse().unwrap());
@@ -5809,18 +5841,56 @@ fn main() {
     } else {
         input.clone()
     };
+    // The recording's frame rate: `--fps R`, else the app's rule on its
+    // timestamps and metadata.
+    let fps: f32 = match arg_value(&args, "--fps") {
+        Some(s) => s.parse().unwrap(),
+        None => {
+            let (f, from) = fps::recording_fps(&avi_dir).unwrap_or_else(|| {
+                panic!("{avi_dir:?} has no frame rate (timeStamps.csv, metaData.json): pass --fps")
+            });
+            println!("frame rate {f:.3} Hz from {from}");
+            f as f32
+        }
+    };
+    // The run's params: the app's configuration, `--params FILE`, then the
+    // config flags (`common/eval_params.rs`).
+    let params = eval_params::eval_params(&args, f64::from(fps));
+    // `--bin K` reads the frames binned and takes the binned frame as the
+    // recording; `input.spatial_binning` (`--spatial-binning K`) bins them
+    // the same way and resolves the scales from the recording as saved, as
+    // the app does.
+    let spatial = params.input.spatial_binning as usize;
     let bin: usize = arg_value(&args, "--bin").map_or(1, |s| s.parse().unwrap());
-    assert!(bin == 1 || mode == "real", "--bin is for `real` only");
-    let mut rec = Recording::open(&avi_dir, bin);
+    assert!(
+        bin == 1 || spatial == 1,
+        "--bin and --spatial-binning both bin the frames: pass one"
+    );
+    let mut rec = Recording::open(&avi_dir, bin.max(spatial));
     if bin > 1 {
         println!(
             "binned {bin}x{bin}: {}x{} px",
             rec.dims.width, rec.dims.height
         );
     }
+    if let Some(spec) = arg_value(&args, "--inject-hot") {
+        let (n, level) = spec.split_once(':').expect("--inject-hot N:E");
+        rec.inject_hot(n.parse().unwrap(), level.parse().unwrap());
+    }
     let dims = rec.dims;
     let n_px = dims.pixels();
     let mut oracle = has_gt.then(|| read_oracle(&input.join("oracle.bin")));
+    if let Some(o) = &oracle {
+        assert!(
+            o.dims.width == dims.width && o.dims.height == dims.height,
+            "oracle.bin is {}x{} px, the (binned) recording {}x{}: with --bin K a sim needs \
+             its ground truth binned K x K too (tools/cala-eval/bin_sim.py)",
+            o.dims.width,
+            o.dims.height,
+            dims.width,
+            dims.height
+        );
+    }
     // GT frame alignment (motion runs): cala registers to its warm-up
     // template, not to the sim's tissue frame; see [`FrameOffset`].
     let gt_offset = arg_value(&args, "--gt-offset").unwrap_or_else(|| "auto".into());
@@ -5878,26 +5948,15 @@ fn main() {
     } else {
         Vec::new()
     };
-    // The recording's frame rate: `--fps R`, else the app's rule on its
-    // timestamps and metadata.
-    let fps: f32 = match arg_value(&args, "--fps") {
-        Some(s) => s.parse().unwrap(),
-        None => {
-            let (f, from) = fps::recording_fps(&avi_dir).unwrap_or_else(|| {
-                panic!("{avi_dir:?} has no frame rate (timeStamps.csv, metaData.json): pass --fps")
-            });
-            println!("frame rate {f:.3} Hz from {from}");
-            f as f32
-        }
-    };
-    // The run's params: the app's configuration, `--params FILE`, then the
-    // config flags (`common/eval_params.rs`).
-    let params = eval_params::eval_params(&args, f64::from(fps));
     let ecfg = Engine::build(
         &params,
         Context {
             fps: Some(f64::from(fps)),
-            frame: [dims.width as u32, dims.height as u32],
+            frame: if spatial > 1 {
+                [rec.raw_dims.width as u32, rec.raw_dims.height as u32]
+            } else {
+                [dims.width as u32, dims.height as u32]
+            },
         },
     )
     .unwrap_or_else(|e| panic!("params: {e}"));
@@ -5914,9 +5973,18 @@ fn main() {
     }
     let cfg = ecfg.preprocess;
     let scfg = ecfg.slow_loop.clone();
-    let motion_setup = motion.then(|| MotionSetup {
-        cfg: ecfg.motion.clone(),
-        warm: ecfg.motion_warmup_frames as u32,
+    let motion_setup = motion.then(|| {
+        let mut cfg = ecfg.motion.clone();
+        if let Some(s) = arg_value(&args, "--motion-dog-small") {
+            cfg.dog_sigma_small = s.parse().expect("--motion-dog-small: px");
+        }
+        if let Some(m) = arg_value(&args, "--motion-median") {
+            cfg.median_prefilter = m != "off";
+        }
+        MotionSetup {
+            cfg,
+            warm: ecfg.motion_warmup_frames as u32,
+        }
     });
     let scales_set = [
         "--cell-diameter",
@@ -6023,6 +6091,38 @@ fn main() {
     }
     drop(warm);
     let cal = Calibration::from_warmup(&acc, &cfg).unwrap();
+    let cal = match arg_value(&args, "--hot-pixels").as_deref() {
+        None | Some("psf") => cal,
+        Some("off") => Calibration::new(cal.fov().clone(), HotPixelMap::empty(dims)).unwrap(),
+        Some(m) => panic!("--hot-pixels {m}: off or psf"),
+    };
+    {
+        let hot = cal.hot_pixels();
+        println!(
+            "hot-pixel map: {} hot, {} cold, {} stuck of {} px",
+            hot.count(FLAG_HOT),
+            hot.count(FLAG_COLD),
+            hot.count(FLAG_STUCK),
+            n_px
+        );
+        if !rec.hot.is_empty() {
+            // Found per injected level (the levels cycle over the pixels).
+            let mut found = [0usize; 4];
+            for (j, &(i, _)) in rec.hot.iter().enumerate() {
+                found[j % 4] += usize::from(hot.flags()[i as usize] == FLAG_HOT);
+            }
+            println!(
+                "injected hot pixels: {} of {} flagged; by level x1 x2 x4 x8: {:?} of {} each",
+                found.iter().sum::<usize>(),
+                rec.hot.len(),
+                found,
+                rec.hot.len() / 4
+            );
+        }
+        if args.iter().any(|a| a == "--hot-dump") {
+            std::fs::write(out_dir.join("hot_flags.u8"), hot.flags()).unwrap();
+        }
+    }
     let fov = cal.fov().mask().to_vec();
     if tile_visits {
         write_fov(&out_dir.join("fov.tsv"), &fov, dims);
@@ -6052,7 +6152,13 @@ fn main() {
         println!("flat field: off");
     } else if ff_mode == "online" {
         assert!(motion, "--flat-field online needs --motion");
-        let c = ecfg.flat_field;
+        let mut c = ecfg.flat_field;
+        if let Some(r) = arg_value(&args, "--ff-radius") {
+            c.estimator.radius = r.parse().expect("--ff-radius: integer px");
+        }
+        if let Some(s) = arg_value(&args, "--ff-highpass-sigma") {
+            c.estimator.highpass_sigma = s.parse().expect("--ff-highpass-sigma: px");
+        }
         let seed = arg_value(&args, "--ff-seed").map(|f| FlatFieldSeed {
             gain: read_f32_file(&f),
             offset: None,
@@ -6632,8 +6738,17 @@ fn main() {
                         #[cfg(feature = "diagnostics")]
                         calab_cala::discover::merge_log_set_gt(g.cols.clone(), dims.width);
                         if oracle_mode {
-                            let (lib, m) =
-                                oracle_library(o, &g, dims, &fov, &noise, &mut flat, frac, seed);
+                            let (lib, m) = oracle_library(
+                                o,
+                                &g,
+                                dims,
+                                &fov,
+                                &noise,
+                                &mut flat,
+                                frac,
+                                seed,
+                                oracle_ring,
+                            );
                             println!("oracle library: {} cells", lib.len());
                             engine.set_library(Arc::new(lib)).unwrap();
                             own = Some(m);

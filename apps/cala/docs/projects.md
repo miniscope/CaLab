@@ -323,7 +323,11 @@ QC it holds what downstream apps align on:
 - `um_per_pixel` (float64 [1]): the size of one frame pixel at the sample, µm,
   with `meta_json.um_per_pixel_source`: `optics` (the run's optics) or
   `assumed:miniscope-v4`; NaN and null when the run set a pixel diameter without
-  the optics.
+  the optics. With spatial binning it is the binned pixel's.
+- `meta_json.spatial_binning` (1 or 2): the run's spatial binning. Footprints,
+  `fov_shape`, the FOV images, the flat-field map and the motion shifts are on the
+  binned grid (`fov_width` × `fov_height`, px); `meta_json.recorded_width` and
+  `recorded_height` give the recording's frame as saved.
 
 A result is `written`, with a `path`, only once its file is on disk. When a
 write fails, the run stops: the session whose file failed, and in a Joint run
@@ -443,6 +447,105 @@ folder's handle, or among the files of a folder picked through a file input).
     format).
 - **Only format 10 opens.** An export of format 9 or older is refused with
   the reason (`openCalaExport`): run that session again.
+- **Show factors** (Result tab, Advanced; `src/components/FactorsInspector.tsx`,
+  arithmetic in `src/lib/factor-inspect.ts`, reads in `src/lib/factor-source.ts`). The
+  factors are not in the export: they stay in the compress worker's OPFS run folder
+  until the next compressing run starts. So the inspector opens only for a result of
+  the run whose factors this page still holds (its run id, and for a Separate step its
+  last session; `factorsUnavailable`); otherwise the toggle is disabled with the reason.
+  Beside the factor files a factor run keeps the compress input of one stream frame in
+  300 (`s<k>.f32`, frames 150, 450, ...: the frame the fast loop solved, registered, flat
+  field applied, background floor removed) and each session's newest noise map
+  (`n<s>.f32`, `Preprocessor.noiseSigma`). What it shows:
+  - Raw, Rebuilt: the replay frame (below) and the frame rebuilt from its window
+    (`FactorWindow.reconstruct`), grey on the export's `fov_max` range (the same
+    domain) or the levels set by hand. With the kept samples as Raw, Raw and Difference
+    snap the frame to the nearest one with a raw view.
+  - Difference: `(raw − rebuilt) / σ`, purple to orange on ±3 (or the range set by
+    hand).
+  - Leftover: per pixel `discarded / σ² − 1`, where `discarded` is the variance the rank
+    cut removed over the window (`TileFactors.discarded`, stored at compression over
+    every frame), averaged over the tiles covering the pixel
+    (`FactorWindow.discardedMean`). That is the per-tile residual, not the blended
+    rebuild's (which is at most it); for the session, **Scan** reads every window once
+    and averages the window maps by frames. No data (NaN, dark grey) where the pixel
+    misses a sample in some frame of the window (`FactorWindow.alwaysValid`: the
+    compressor counts missing frames as zero residual) or `discarded` is exactly 0 (a
+    constant pixel, e.g. outside the lens): `discardedOf` in `factor-source.ts`. Purple
+    to orange on ±0.5 (or the range set by hand); the legend gives the map's min, median
+    and p99 (`mapSpread`). Real data sits near 0: see
+    `tools/cala-eval/results/2026-12-04-factors-leftover-range.md`.
+  - Tiles: both grids of the offset tiling (A: cuts at multiples of 64 px; B: offset by
+    half a tile, dashed), shaded by rank (0 to 64) or explained variance (kept / total
+    mean-removed energy, 0 to 1). A clicked tile draws the outlines of the cells over it
+    and opens its component panel (`src/components/FactorComponents.tsx`) in the right
+    column in place of the tabs (hidden, not unmounted), until **Close**, a switch of the
+    clicked grid (A or B) or the inspector's end. The panel holds the window, the kept
+    rank and the explained share, the spectrum (each kept component's s² over the tile's
+    energy, the column norms of `spatial`, log axis 1e-4 to 1, then one bar for all the
+    energy the cut dropped: only kept components are stored), and one row per kept
+    component, largest first (`componentRows`): its share, its spatial component as a
+    unit vector (±4/√pixels), its time course over the window as a unit vector
+    (±4/√frames, the window's times from the session start on the axis, a marker at the
+    frame on screen) and its lag-1 autocorrelation against the keep rule's cut,
+    `max(0.2, 4/√frames)` (`keepThreshold`, mirroring `CompressConfig::default`). The
+    rows are read once per window and tile from the shown window (`InspectedWindow`), so
+    the panel never mixes one window's stats with another's components. A clicked row
+    tints its spatial component over the tile on the image (the same fixed range).
+  - Zoom and pan: the field of view's (`components/ZoomPan.tsx`, shared with `FovPanel`),
+    inside the image's fixed box; the image and overlay canvases sit in one transformed
+    layer, so grids, the picked tile and the tint stay aligned, and a click maps through
+    the overlay's zoomed rect.
+  - Timeline: the session's windows, coloured by mean rank or mean leftover after a
+    scan, the current frame, and with the kept samples as Raw those frames as ticks.
+  - Raw views come through `RawFrames` (`factor-source.ts`: which frames have one, and
+    each one's frame). `chooseRawFrames` (`src/lib/replay-frames.ts`) picks the source
+    when the inspector opens:
+    - **Replay frames** (`ReplayFrames`, every frame of the session): the replay-frame
+      worker (`src/workers/replay-frame-worker.ts`) opens its own `FrameSource` on the
+      run's files (a Joint run's sessions together, so a frame of the run's axis maps to
+      its session's file and frame as in look-back) and preprocesses one frame at a time
+      by look-back's replay path (`ReplayReader` over `LookbackReader.prepare`: the
+      recorded flicker and the newest flat field, the session warp and the recorded
+      rigid shift, then `backFramesRegistered`). Each frame is a block of its own,
+      started from its session's final back-half state, so a frame's view depends on
+      the frame only. What it needs is what the pipeline store keeps of the newest run
+      (`replayInputs`: plan params, `RunRecord.snapshot()`, the newest flat-field map,
+      and a copy of the newest back state of each session, kept from look-back's feed;
+      after `stop` until the next start), with the files the run read
+      (`heldFactors.source`). A read asks for the next `READ_AHEAD` frames too and
+      cancels queued reads it no longer needs, so play finds frames ready.
+    - **Kept samples** (`keptInputFrames`, one frame in 300) when `replayUnavailable`
+      says why not (no look-back, hence no back state; a live stream; a gap in the
+      record; no state for the session) or the recording does not open. Raw and
+      Difference then exist only on those frames. There is no re-grant of folder
+      access: the factors live only in the page that ran the run, which holds the
+      `File`s it read.
+  - Replay vs compress input: replay applies the corrections as they stand at the end of
+    the run, the compressor those of each frame's time. At the kept samples of the
+    session the inspector measures `|replay − sample| / σ` (`replayGap`, median and 99th
+    percentile over pixels) and the shift in {−1, 0, 1}² px that minimises it (0: the
+    two are registered alike), one frame at a time behind the frames on screen
+    (`measureReplayGap`); the line above the grid controls shows the median over the
+    frames, its "?" the 99th percentile and any frame closer with a shift.
+  - Play (`startPlayback` in `src/lib/viewer-store.ts`, shared with the Raw file tab, and
+    the shared `Transport` controls): never steps before the previous frame is drawn,
+    and with `keepRate` advances every frame that fell due, so a speed above the
+    display's refresh rate skips frames and time spent reading does not count (a slow
+    read slows play). Rebuilt steps through every frame, Raw and Difference through the
+    frames with a raw view (`playNext`: every frame with replay frames); Leftover does not play; **Loop the session**
+    wraps to its first frame. Speed is in frames per second (1 to 240, the recording's
+    rate by default); the readout shows the frames advanced and drawn in the last
+    second. Play never starts by itself.
+  - Reads: `FactorSource` keeps up to three decoded windows (`KEPT_WINDOWS`: the one on
+    screen, the one asked for, one read ahead) and reads the window after the shown
+    one ahead. Window reads may overlap and resolve in any order: the inspector takes a
+    result only for its newest request, and the image keeps the last frame drawn until
+    the asked one is ready (no placeholder between windows).
+  - Levels: Raw and Rebuilt draw on black and white levels held by hand
+    (`RangeControl` with the declared range): they start at the export's `fov_max`
+    range and change only by typing; the button restores the declared range. Difference
+    has its own range, ±3 to start with. There is no fit from the data.
 
 ## Run plans
 
@@ -517,11 +620,12 @@ badge offers **Re-plan as Separate**: the chain's sessions go into the run plan
 as Separate runs (only the plan changes; nothing starts). View results shows
 the flag of the result's session.
 
-A Joint run's Final settle and Extract read the factors Discover wrote, as a
-recording's do (the GPU route by default, `?factors=file` the CPU one), whose
-windows end at every session start. `?factors=0` makes them re-read the files.
-The run falls back to the files as a whole, never one session at a time (`docs/stages.md`, "A Joint
-run on factors").
+A Joint run's Final settle reads the factors Discover wrote, as a
+recording's does (the GPU route by default, `?factors=file` the CPU one), whose
+windows end at every session start. `?factors=0` makes it re-read the files.
+The settle falls back to the files as a whole, never one session at a time (`docs/stages.md`, "A Joint
+run on factors"). Every session's Extract replays its file, as a recording's does, so the
+traces written to each run folder are solved on the recorded frames.
 
 ## Not yet (later PRs)
 

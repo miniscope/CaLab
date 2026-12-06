@@ -160,6 +160,7 @@ fn preprocess(v: &EngineView, fps: f32) -> PreprocessConfig {
     c.fov.fit_disk = pv.fov_fit_disk;
     c.fov.margin_px = pv.fov_margin_px as usize;
     c.hot.k_sigma = pv.hot_pixel_k_sigma as f32;
+    c.hot.psf_sigma_px = v.slow_loop.psf_sigma_px as f32;
     c.background.boxcar = pv.background_boxcar as usize;
     c.background.relax_frames = pv.background_relax_frames as f32;
     c.noise.estimator = NoiseEstimator::MedianTracker {

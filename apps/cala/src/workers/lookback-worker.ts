@@ -11,6 +11,7 @@
  */
 import { initCalaWasm } from '../lib/cala-wasm.ts';
 import { FrameSource } from '../lib/frame-source.ts';
+import { binnedReader } from '../lib/spatial-binning.ts';
 import { FactorReader } from '../lib/factor-reader.ts';
 import {
   FactorExtractor,
@@ -94,8 +95,9 @@ const service = new LookbackService({
       'entries' in msg.source
         ? await FrameSource.open(msg.source.entries)
         : await FrameSource.openSessions(msg.source.sessions);
-    const reader = new LookbackReader(src, msg.prune ? { keepSessions: 2 } : {});
-    const pool = new StagePool(buffers, LOOKBACK.takeMax * src.info.width * src.info.height);
+    const binned = binnedReader(src, msg.source.spatialBinning ?? 1);
+    const reader = new LookbackReader(binned, msg.prune ? { keepSessions: 2 } : {});
+    const pool = new StagePool(buffers, LOOKBACK.takeMax * binned.info.width * binned.info.height);
     return { server: reader, reader, pool, dispose: () => src.dispose() };
   },
   factorServer,

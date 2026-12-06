@@ -27,7 +27,8 @@ pub struct Context {
     /// The recording's frame rate, Hz (before `time.fps_override`); `None`
     /// when the recording does not give one (its timestamps and metadata).
     pub fps: Option<f64>,
-    /// Frame width and height, px.
+    /// Frame width and height of the recording as saved, px (before
+    /// `input.spatial_binning`).
     pub frame: [u32; 2],
 }
 
@@ -109,7 +110,11 @@ pub struct PsfSigma {
 pub struct EngineView {
     /// The frame rate in force, Hz.
     pub fps: f64,
+    /// The processed frame, px: the recording's binned by
+    /// `input.spatial_binning` ([`crate::preprocess::binning::binned_dims`]).
     pub frame: [u32; 2],
+    /// The recording's frame as saved, px ([`Context::frame`]).
+    pub recorded_frame: [u32; 2],
     pub cell_diameter: CellDiameter,
     pub psf_sigma: PsfSigma,
     pub preprocess: PreprocessView,
@@ -354,22 +359,37 @@ impl PixelScale {
     }
 }
 
-/// The pixel scale of frames `frame` px: the optics' µm per frame pixel
-/// when the sensor pixel size and the magnification are both set (binning
-/// given, else [`derived_binning`]); else the
-/// assumed microscope's at full frame ([`super::assumed_um_per_px`],
-/// binning 1 whatever the frame width).
+/// The pixel scale of the processed frames of a recording saved at
+/// `frame` px: the recording's µm per pixel × `input.spatial_binning`. The
+/// recording's is the optics' when the sensor pixel size and the
+/// magnification are both set (binning given, else [`derived_binning`] of
+/// the saved width); else the assumed microscope's at full frame
+/// ([`super::assumed_um_per_px`], binning 1 whatever the frame width).
 pub fn pixel_scale(p: &CalaParams, frame: [u32; 2]) -> PixelScale {
-    match optics_um_per_px(p, frame) {
+    let k = p.input.spatial_binning.max(1);
+    match optics_um_per_px(p, frame, k) {
         Some(um_per_px) => PixelScale {
             um_per_px,
             assumed: false,
         },
         None => PixelScale {
-            um_per_px: super::assumed_um_per_px(),
+            um_per_px: super::assumed_um_per_px_binned(k),
             assumed: true,
         },
     }
+}
+
+/// The processed frame of a recording saved at `frame` px:
+/// [`crate::preprocess::binning::binned_dims`] at `input.spatial_binning`.
+pub fn processed_frame(p: &CalaParams, frame: [u32; 2]) -> [u32; 2] {
+    let k = p.input.spatial_binning.max(1);
+    [frame[0] / k, frame[1] / k]
+}
+
+/// `px` pixels of the recording as saved in processed pixels at spatial
+/// binning `k`, rounded up (the slow-loop tile and margin).
+fn recorded_px(px: u32, k: u32) -> u32 {
+    px.div_ceil(k.max(1))
 }
 
 /// The footprint diameter in pixels: `scales.cell_diameter_px` when set,
@@ -379,7 +399,7 @@ pub fn cell_diameter(p: &CalaParams, frame: [u32; 2]) -> CellDiameter {
     let scale = pixel_scale(p, frame);
     match p.scales.cell_diameter_px {
         Some(px) => CellDiameter {
-            px,
+            px: px / f64::from(p.input.spatial_binning.max(1)),
             source: DiameterSource::Px,
             um_per_px: (!scale.assumed).then_some(scale.um_per_px),
         },
@@ -419,10 +439,10 @@ fn check_footprint(d: &CellDiameter) -> Result<(), ResolveError> {
 /// [`super::DEFAULT_PSF_SIGMA_UM`], through the scale. Fails when the
 /// σ is outside the range of `scales.psf_sigma_px` (the slow loop's limits),
 /// as a coarse pixel can make a σ in µm.
-fn psf_sigma(s: &super::Scales, scale: PixelScale) -> Result<PsfSigma, ResolveError> {
+fn psf_sigma(s: &super::Scales, scale: PixelScale, k: u32) -> Result<PsfSigma, ResolveError> {
     let psf = match (s.psf_sigma_px, s.psf_sigma_um) {
         (Some(px), _) => PsfSigma {
-            px,
+            px: px / f64::from(k),
             um: None,
             source: PsfSource::Px,
         },
@@ -453,9 +473,11 @@ fn psf_sigma(s: &super::Scales, scale: PixelScale) -> Result<PsfSigma, ResolveEr
     })
 }
 
-/// µm per frame pixel at the sample, when the sensor pixel size and the
-/// magnification are known.
-fn optics_um_per_px(p: &CalaParams, frame: [u32; 2]) -> Option<f64> {
+/// µm per processed pixel at the sample (the recording's binning × the
+/// spatial binning `k`, one product, so 2 × 2 binned at acquisition and
+/// 2 × 2 spatially binned give the same float), when the sensor pixel size
+/// and the magnification are known.
+fn optics_um_per_px(p: &CalaParams, frame: [u32; 2], k: u32) -> Option<f64> {
     let o = &p.optics;
     let (pixel, mag) = (o.sensor_pixel_um?, o.magnification?);
     let binning = match o.binning {
@@ -464,7 +486,7 @@ fn optics_um_per_px(p: &CalaParams, frame: [u32; 2]) -> Option<f64> {
             .sensor_width_px
             .map_or(1, |w| derived_binning(w, frame[0]).unwrap_or(1)),
     };
-    Some(pixel * f64::from(binning) / mag)
+    Some(pixel * f64::from(binning * k) / mag)
 }
 
 /// The binning a frame `frame_width` px wide of a sensor `sensor_width` px
@@ -484,9 +506,10 @@ pub fn derived_binning(sensor_width: u32, frame_width: u32) -> Option<u32> {
 }
 
 /// The slow loop's background ring (inner, outer radius, px) and tile
-/// margin (px) at pixel scale `scale`: the ring is `ring.*_um` through the
-/// scale, the margin `discover.margin_px` or, unset,
-/// `max(24, ceil(1.2 × outer))`.
+/// margin (px) at pixel scale `scale` and spatial binning `k`: the ring is
+/// `ring.*_um` through the scale, the margin `discover.margin_px` or, unset,
+/// `max(24, ceil(1.2 × outer))`, where `discover.margin_px` and the 24 are
+/// pixels of the recording as saved ([`recorded_px`]).
 ///
 /// The margin must cover the ring: a cell centred on a tile core's edge
 /// has its ring reach `outer` px into the margin. (The per-cell clamp in
@@ -496,13 +519,15 @@ pub fn derived_binning(sensor_width: u32, frame_width: u32) -> Option<u32> {
 fn ring_and_margin(
     dis: &super::Discover,
     scale: PixelScale,
+    k: u32,
 ) -> Result<([f64; 2], u32), ResolveError> {
     let ring = [scale.px(dis.ring.inner_um), scale.px(dis.ring.outer_um)];
     // Snapped before the ceiling, so 1.2 × 20 px is 24, not 25.
     let slack = (1.2 * ring[1] * 1e6).round() / 1e6;
-    let margin = dis
-        .margin_px
-        .unwrap_or_else(|| slack.ceil().max(24.0) as u32);
+    let margin = dis.margin_px.map_or_else(
+        || (slack.ceil() as u32).max(recorded_px(24, k)),
+        |m| recorded_px(m, k),
+    );
     if dis.background == super::BackgroundModel::Ring {
         if ring[1].partial_cmp(&ring[0]) != Some(std::cmp::Ordering::Greater) {
             return Err(ResolveError {
@@ -563,6 +588,29 @@ fn motion_shifts(m: &super::Motion, scale: PixelScale) -> Result<(f64, f64), Res
 /// positive frame rate.
 pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError> {
     check_ranges(p)?;
+    resolve_binned(p, ctx).map_err(|e| {
+        // A spatial binning the recording's scales cannot take: the refusal
+        // names the binning when the same params resolve unbinned.
+        if p.input.spatial_binning <= 1 || e.pointer == "/time/fps_override" {
+            return e;
+        }
+        let mut unbinned = p.clone();
+        unbinned.input.spatial_binning = 1;
+        match resolve_binned(&unbinned, ctx) {
+            Ok(_) => ResolveError {
+                pointer: "/input/spatial_binning".into(),
+                message: format!(
+                    "{} × {} spatial binning is too coarse for this recording: {}",
+                    p.input.spatial_binning, p.input.spatial_binning, e.message
+                ),
+            },
+            Err(_) => e,
+        }
+    })
+}
+
+/// [`resolve`] after the range check.
+fn resolve_binned(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError> {
     let err = |message: String| ResolveError {
         pointer: "/time/fps_override".into(),
         message,
@@ -590,12 +638,14 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
     let m = &p.motion;
     let ff = &p.flat_field;
     let dis = &p.discover;
-    let (ring_px, margin_px) = ring_and_margin(dis, scale)?;
+    let k = p.input.spatial_binning.max(1);
+    let (ring_px, margin_px) = ring_and_margin(dis, scale, k)?;
     let (max_shift, max_patch_shift) = motion_shifts(m, scale)?;
-    let psf = psf_sigma(s, scale)?;
+    let psf = psf_sigma(s, scale, k)?;
     Ok(EngineView {
         fps,
-        frame: ctx.frame,
+        frame: processed_frame(p, ctx.frame),
+        recorded_frame: ctx.frame,
         cell_diameter: d,
         psf_sigma: psf,
         preprocess: PreprocessView {
@@ -604,7 +654,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
             lines: pre.lines,
             fov_rel_threshold: pre.fov.rel_threshold,
             fov_fit_disk: pre.fov.fit_disk,
-            fov_margin_px: pre.fov.margin_px,
+            fov_margin_px: recorded_px(pre.fov.margin_px, k),
             hot_pixel_k_sigma: pre.hot_pixel_k_sigma,
             background_boxcar: u64::from(pre.background.boxcar_frames),
             background_relax_frames: f64::from(pre.background.relax_s as f32 * fps32),
@@ -612,7 +662,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
             flatten_cell_diameter_px: dpx,
             flatten_sigma_px: s
                 .flatten_sigma_px
-                .unwrap_or_else(|| scale.px(s.flatten_sigma_um)),
+                .map_or_else(|| scale.px(s.flatten_sigma_um), |v| v / f64::from(k)),
         },
         motion: MotionView {
             max_shift,
@@ -645,7 +695,7 @@ pub fn resolve(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveError>
             cell_diameter_px: dpx,
             psf_sigma_px: psf.px,
             smooth_sigma_px: scale.px(s.smooth_sigma_um),
-            tile_px: dis.tile_px,
+            tile_px: recorded_px(dis.tile_px, k),
             margin_px,
             frames_per_tile: dis.frames_per_tile,
             reservoir_max_bytes: u64::from(dis.reservoir_max_mb) << 20,

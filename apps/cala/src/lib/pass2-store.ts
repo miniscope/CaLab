@@ -37,6 +37,7 @@ import type { FovProjections } from './fov-projection.ts';
 import { startReplayPipeline } from './replay-pipeline.ts';
 import type { FactorInfo } from './compress-store.ts';
 import type { FactorExtractPort, FactorJob } from './factor-extract.ts';
+import { EXTRACT_FILE_REASON } from './factor-run.ts';
 import { errMsg } from './errors.ts';
 
 export type Pass2Status = 'idle' | 'running' | 'done' | 'error' | 'cancelled';
@@ -78,9 +79,9 @@ export interface Pass2Result {
   /** Mean and max projections of every frame (absent: the workers kept none). */
   projection?: FovProjections;
   /**
-   * Extract solved frames rebuilt from the factors (`?factors`, `?factors=file`),
-   * with which factors; or, on a `?factors=file` recording, replayed the file
-   * (`sourceReason` says why).
+   * Extract solved a live stream's factors (with which factors), or replayed the file of a
+   * recording or Joint run on the factor route (`sourceReason`: `EXTRACT_FILE_REASON`). Absent:
+   * a run without factors (`?factors=0`), whose Extract replays the file.
    */
   source?: 'factors' | 'file';
   sourceReason?: string;
@@ -94,7 +95,7 @@ export function createPass2Store(
   pipeline: PipelineStore,
   cells: CellStore,
   clock: () => number = () => performance.now(),
-  /** A `?factors` stream's factors: Extract solves on them in the compress worker (absent: never). */
+  /** A live stream's factors: its Extract solves on them in the compress worker (absent: never). */
   factors?: FactorExtractPort,
 ) {
   const [status, setStatus] = createSignal<Pass2Status>('idle');
@@ -107,7 +108,7 @@ export function createPass2Store(
   const [motionBackend, setMotionBackend] = createSignal<MotionBackend | null>(null);
   /** Why a factor run waits (the compressor is not done), or null. */
   const [waiting, setWaiting] = createSignal<string | null>(null);
-  /** A `?factors=file` run replays the file: why (the factors were not ready), or null. */
+  /** A recording or Joint run on the factor route replays the file: why (`EXTRACT_FILE_REASON`), or null. */
   const [fileReason, setFileReason] = createSignal<string | null>(null);
 
   let generation = 0;
@@ -137,11 +138,8 @@ export function createPass2Store(
     if (st === 'running' || st === 'paused' || st === 'starting')
       return 'Extract runs after Discover finishes.';
     if (st !== 'done') return 'Extract runs after Discover finishes.';
-    // A factor run reads no file, so no record to replay; it waits for the factors itself.
-    const replay =
-      factors?.active() || (factors?.mode?.() === 'file' && factors.state() === 'ready')
-        ? null
-        : replayBlocked(pipeline);
+    // A stream's Extract reads no file, so no record to replay; it waits for the factors itself.
+    const replay = factors?.active() ? null : replayBlocked(pipeline);
     if (replay) return replay;
     if (!cells.library() || !cells.libraryBytes()) return 'No cells were found.';
     if ((cells.library()?.ids.length ?? 0) === 0) return 'No cells were found.';
@@ -256,12 +254,12 @@ export function createPass2Store(
    * solved its last frames with an earlier version than the final one).
    */
   async function run(use?: { library: LibraryView; bytes: Uint8Array }): Promise<void> {
-    const mode = factors?.mode?.() ?? (factors?.active() ? 'stream' : null);
-    // A recording never waits for its factors (the factors when ready, else the file).
-    factorMode = mode === 'stream' || (mode === 'file' && factors!.state() === 'ready');
-    setFileReason(
-      mode === 'file' && !factorMode ? (factors!.blocked() ?? 'The factors cannot be read.') : null,
-    );
+    // Only a live stream's Extract solves on factors (it has no file). A recording or Joint run
+    // on the factor route replays the file whatever state its factors are in: the factors serve
+    // its Final settle only. See tools/cala-eval/results/2026-12-04-factor-trace-error.md and
+    // tools/cala-eval/results/2026-12-05-factor-footprint-retention.md.
+    factorMode = factors?.active() === true;
+    setFileReason(!factorMode && pipeline.factorFileRun() ? EXTRACT_FILE_REASON : null);
     if (factors && factorMode) return runFactors(factors);
     const reason = blockedReason();
     if (reason) {

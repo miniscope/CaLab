@@ -65,7 +65,8 @@ import { ImagingSampler } from './imaging-stats.ts';
 import type { RunSpan } from './run-record.ts';
 import type { FovProjector } from './fov-projection.ts';
 import { paramsHandle, resolveRunParams } from './params-handle.ts';
-import { runParams, type RunParams } from './run-params.ts';
+import { binnedReader } from './spatial-binning.ts';
+import { runParams, spatialBinningOf, type RunParams } from './run-params.ts';
 
 const now = (): number => performance.now();
 
@@ -281,8 +282,12 @@ export class FrontStage {
    * `acquireFront` hands out a buffer of `plan.batchSize * width * height`
    * floats (waiting while stage B holds all of them: the backpressure).
    */
+  /** The recording, binned by the run's `input.spatial_binning` (`binnedReader`). */
+  private readonly reader: FrameReader;
+
   constructor(
-    private readonly reader: FrameReader,
+    /** The recording as saved; params resolve against its size, every stage reads it binned. */
+    rawReader: FrameReader,
     options: PipelineOptions,
     private readonly acquireFront: () => Promise<Float32Array>,
     /** Extract: replay the recorded flicker and motion over the first `replay.frameCount` frames. */
@@ -290,6 +295,11 @@ export class FrontStage {
     /** Discover: the sensor flat field (estimator sink, stored map). Extract uses `replay.flatField`. */
     private readonly flat?: FlatFieldRun,
   ) {
+    this.params = runParams(
+      options.resolvedParams ?? resolveRunParams(options.paramsLayer ?? {}, rawReader.info),
+    );
+    const reader = binnedReader(rawReader, spatialBinningOf(this.params.params));
+    this.reader = reader;
     const { width, height, bitDepth, frameCount: recorded } = reader.info;
     const frameCount = replay ? replay.frameCount : recorded;
     if (replay && (replay.frameCount < 1 || replay.frameCount > recorded))
@@ -299,9 +309,6 @@ export class FrontStage {
     for (const k of ['dy', 'dx', 'flags', 'flickerOffset', 'flickerGain'] as const)
       if (replay && replay[k].length < replay.frameCount)
         throw new RangeError(`Replay: the recorded ${k} has fewer values than frames.`);
-    this.params = runParams(
-      options.resolvedParams ?? resolveRunParams(options.paramsLayer ?? {}, reader.info),
-    );
     this.flatOn = options.flatField !== false && this.params.engine.flat_field.enabled;
     this.flatSink = this.flatOn && !replay ? flat?.sink : undefined;
     this.flatInitial = this.flatOn ? ((replay ? replay.flatField : flat?.initial) ?? null) : null;

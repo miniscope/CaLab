@@ -479,6 +479,35 @@ fn noise_map_matches_simulator_noise() {
     }
 }
 
+/// A version 3 state (before the hot-pixel test's point-spread σ was stored)
+/// still loads, keeps its flag image and reads σ as the default.
+#[test]
+fn version_3_state_loads() {
+    let fx = fixture();
+    let mut cfg = PreprocessConfig::for_fps(20.0);
+    // A σ whose bytes are unique in the encoding, to find and cut them.
+    cfg.hot.psf_sigma_px = 1.234_567;
+    let cal = calibrate(&fx, &cfg);
+    let p = Preprocessor::new(cal.clone(), &cfg).unwrap();
+    let v4 = p.state().to_bytes();
+    let needle = cfg.hot.psf_sigma_px.to_le_bytes();
+    let at = v4.windows(4).position(|w| w == needle).unwrap();
+    assert_eq!(v4.windows(4).filter(|w| *w == needle).count(), 1);
+    let mut v3 = v4[..at].to_vec();
+    v3.extend_from_slice(&v4[at + 4..]);
+    v3[8..12].copy_from_slice(&3u32.to_le_bytes());
+    let st = PreprocessState::from_bytes(&v3).unwrap();
+    assert_eq!(
+        st.config.hot.psf_sigma_px,
+        PreprocessConfig::for_fps(20.0).hot.psf_sigma_px
+    );
+    assert_eq!(
+        st.calibration.hot_pixels().flags(),
+        cal.hot_pixels().flags()
+    );
+    assert!(Preprocessor::from_state(&st).is_ok());
+}
+
 #[test]
 fn replay_from_serialized_state_is_bit_exact() {
     let fx = fixture();

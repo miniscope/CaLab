@@ -1,6 +1,13 @@
 import type { Component, JSX } from 'solid-js';
 import { createEffect, createSignal, Show } from 'solid-js';
-import { DashboardShell, DashboardPanel, VizLayout, createDashboardSidebar } from '@calab/ui';
+import {
+  DashboardShell,
+  DashboardPanel,
+  VizLayout,
+  createDashboardSidebar,
+  useLeaveGuard,
+} from '@calab/ui';
+import { changeData } from './lib/leave.ts';
 import {
   isAuthCallback,
   AuthCallback,
@@ -31,14 +38,13 @@ import { DatasetPanel } from './components/overview/DatasetPanel.tsx';
 import {
   importStep,
   rawFile,
-  resetImport,
   loadDemoData,
   loadFromBridge,
   bridgeUrl,
   parsedData,
 } from './lib/data-store.ts';
 import { setSeed } from './lib/subset-store.ts';
-import { isRunLocked } from './lib/iteration-store.ts';
+import { isRunLocked, resultsUnsaved } from './lib/iteration-store.ts';
 import { setupOverviewEffects, overview } from './lib/overview-store.ts';
 
 import '@calab/ui/styles/app-controls.css';
@@ -89,6 +95,8 @@ const App: Component = () => {
   }
   setupBridgeEffects();
   setupOverviewEffects();
+  // A run going (or paused), or a finished run not saved, downloaded or sent: leaving asks first.
+  useLeaveGuard(() => isRunLocked() || resultsUnsaved());
 
   // Right sidebar: Dataset overview (always) + Community (when configured).
   const sidebar = createDashboardSidebar('dataset');
@@ -128,7 +136,11 @@ const App: Component = () => {
     <Show
       when={importStep() === 'ready'}
       fallback={
-        <ImportOverlay hasFile={!!rawFile()} onReset={resetImport} onLoadDemo={loadDemoData} />
+        <ImportOverlay
+          hasFile={!!rawFile() || !!parsedData()}
+          onReset={changeData}
+          onLoadDemo={loadDemoData}
+        />
       }
     >
       <>

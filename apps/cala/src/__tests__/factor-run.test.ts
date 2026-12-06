@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EXTRACT_FILE_REASON,
   FACTOR_CUTS_FILE,
   FACTOR_QUOTA_SHARE,
   FACTOR_TILING,
@@ -7,8 +8,10 @@ import {
   factorRunPlan,
   factorStorageReason,
   factorsFromPage,
+  fileFactorNotes,
   fileFromStart,
 } from '../lib/factor-run.ts';
+import type { StageRun } from '../lib/run-stages.ts';
 
 /** A Joint run of two sessions of 590 frames. */
 const JOINT = { sessionStarts: [590], frameCount: 1180 };
@@ -273,7 +276,9 @@ describe('factorStorageReason: the storage check at a factor run start', () => {
     expect(reason).toMatch(
       /^The factors of this run would need about \d+\.\d GB of browser storage/,
     );
-    expect(reason).toContain('so the settle and Extract read the file');
+    // Only the settle depends on the factors: Extract replays the file in every factor run.
+    expect(reason).toContain('so the Final settle reads the file');
+    expect(reason).not.toContain('Extract');
     // Usage counts against the quota.
     expect(
       await factorStorageReason(run, async () => ({ quota: need * 10, usage: need * 9.9 })),
@@ -298,5 +303,36 @@ describe('factorStorageReason: the storage check at a factor run start', () => {
   it('sizes the factors by frames and pixels', () => {
     expect(factorBytes(2000, 600, 600)).toBe(2 * factorBytes(1000, 600, 600));
     expect(factorBytes(1000, 300, 600)).toBe(factorBytes(1000, 600, 600) / 2);
+  });
+});
+
+describe("fileFactorNotes: a recording's factor run reads the factors for the settle only", () => {
+  const discover = (settleSource?: 'factors' | 'file'): StageRun =>
+    ({ stage: 'discover', outcome: 'done', ...(settleSource ? { settleSource } : {}) }) as StageRun;
+  const extract: StageRun = {
+    stage: 'extract',
+    outcome: 'done',
+    source: 'file',
+    sourceReason: EXTRACT_FILE_REASON,
+  } as StageRun;
+  it('says the settle read the factors and Extract replayed the file', () => {
+    expect(fileFactorNotes([discover('factors'), extract])).toEqual([
+      "A recording's factor run: the Final settle read the factors; Extract replayed the file (stage records: settle_source, source and their reasons).",
+    ]);
+  });
+  it('a settle on the file, and a run with no Extract yet', () => {
+    expect(fileFactorNotes([discover('file'), extract])[0]).toContain(
+      'the Final settle re-read the file; Extract replayed the file',
+    );
+    expect(fileFactorNotes([discover('factors')])[0]).toContain('Extract did not run');
+  });
+  it('a run without factors has no notes', () => {
+    expect(
+      fileFactorNotes([discover(), { stage: 'extract', outcome: 'done' } as StageRun]),
+    ).toEqual([]);
+  });
+  it("Extract's reason names what solving on the factors does to weak events", () => {
+    expect(EXTRACT_FILE_REASON).toMatch(/^Extract reads the file/);
+    expect(EXTRACT_FILE_REASON).toContain('weak events');
   });
 });

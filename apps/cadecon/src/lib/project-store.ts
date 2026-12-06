@@ -26,6 +26,7 @@ import {
   runError,
   runState,
   sessionCheck,
+  markResultsKept,
   type TraceResultEntry,
 } from './iteration-store.ts';
 import { maxFiringRate } from './algorithm-store.ts';
@@ -509,6 +510,7 @@ export async function saveToProject(): Promise<void> {
     );
     if (mine) active = null;
     setOpened({ ...p, index: out.index });
+    markResultsKept();
     setLastSave({
       run: out.run.run.id,
       started: snap?.started,

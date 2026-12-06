@@ -36,7 +36,7 @@ import {
 import type { CalaParams } from '../params/cala-params.d.ts';
 import { schemaDefaults } from '../params/schema.ts';
 import { PARAMS_SCHEMA, configText, type LoadedConfig, type RequestSource } from './config-file.ts';
-import type { ParamsLayer } from './run-params.ts';
+import { spatialBinningOf, type ParamsLayer } from './run-params.ts';
 import {
   assumedPreset,
   assumedPsfSigmaUm,
@@ -116,15 +116,17 @@ function binningOf(
 }
 
 /**
- * µm per frame pixel at the sample: `sensor_pixel_um × binning ÷ magnification`, null when the
- * sensor pixel size or the magnification is unknown. Binning, when not given, is `binnedFraction`
- * of the sensor width when that is known, else 1. The same expression as `optics_um_per_px` in
- * `crates/cala/src/params/resolve.rs` (a vitest checks the two agree).
+ * µm per pixel at the sample of a recording saved `frameWidth` px wide, its pixels binned `k` × `k`
+ * by cala (`input.spatial_binning`; 1: the recording's own pixel): `sensor_pixel_um × binning × k
+ * ÷ magnification`, null when the sensor pixel size or the magnification is unknown. Binning, when
+ * not given, is `binnedFraction` of the sensor width when that is known, else 1. The same
+ * expression as `optics_um_per_px` in `crates/cala/src/params/resolve.rs` (a vitest checks the two
+ * agree).
  */
-export function umPerPx(optics: CalaParams['optics'], frameWidth: number): number | null {
+export function umPerPx(optics: CalaParams['optics'], frameWidth: number, k = 1): number | null {
   const { sensor_pixel_um: pixel, magnification: mag } = optics;
   if (pixel == null || mag == null) return null;
-  return (pixel * binningOf(optics, frameWidth).value) / mag;
+  return (pixel * (binningOf(optics, frameWidth).value * k)) / mag;
 }
 
 /**
@@ -138,12 +140,20 @@ export interface PixelScale {
   assumed: boolean;
 }
 
-/** The pixel scale of frames `frameWidth` px wide (0: unknown), as `pixel_scale` in Rust. */
-export function pixelScale(optics: CalaParams['optics'], frameWidth: number): PixelScale {
-  const per = umPerPx(optics, frameWidth);
+/**
+ * The pixel scale of a recording saved `frameWidth` px wide (0: unknown) with its pixels binned
+ * `k` × `k` (`input.spatial_binning`), as `pixel_scale` in Rust.
+ */
+export function pixelScale(optics: CalaParams['optics'], frameWidth: number, k = 1): PixelScale {
+  const per = umPerPx(optics, frameWidth, k);
   return per === null
-    ? { umPerPx: assumedUmPerPx(), assumed: true }
+    ? { umPerPx: assumedUmPerPx(k), assumed: true }
     : { umPerPx: per, assumed: false };
+}
+
+/** `px` pixels of the recording as saved at spatial binning `k`, rounded up (`recorded_px` in Rust). */
+function recordedPx(px: number, k: number): number {
+  return Math.ceil(px / k);
 }
 
 /** `um` at the sample in frame pixels, snapped to a 1e-6 px grid as `PixelScale::px` does. */
@@ -182,15 +192,30 @@ export interface DiameterPlan {
   sensorMismatch: string | null;
   /** The footprint is out of the engine's range (empty: fine). */
   issues: ParamIssue[];
+  /** `input.spatial_binning` in force: `px`, `umPerPx` and `um` are of the binned pixel. */
+  spatialBinning: number;
 }
 
-/** The footprint diameter a requested layer gives on frames `frameWidth` px wide (0: unknown). */
+/** A refusal of binned scales named after the binning when the unbinned ones pass (as `resolve`). */
+function binningIssue(issue: ParamIssue, k: number, unbinned: () => boolean): ParamIssue {
+  if (k === 1 || !unbinned()) return issue;
+  return {
+    pointer: SPATIAL_BINNING,
+    message: `${k} × ${k} spatial binning is too coarse for this recording: ${issue.message.charAt(0).toLowerCase()}${issue.message.slice(1)}`,
+  };
+}
+
+/**
+ * The footprint diameter a requested layer gives on a recording saved `frameWidth` px wide (0:
+ * unknown), after its `input.spatial_binning`.
+ */
 export function diameterPlan(requested: ParamsLayer, frameWidth: number): DiameterPlan {
   const p = mergeLayer(
     schemaDefaults() as unknown as Record<string, unknown>,
     requested,
   ) as unknown as CalaParams;
-  const per = umPerPx(p.optics, frameWidth);
+  const k = spatialBinningOf(p);
+  const per = umPerPx(p.optics, frameWidth, k);
   const binningPending =
     per !== null &&
     p.optics.binning == null &&
@@ -208,29 +233,50 @@ export function diameterPlan(requested: ParamsLayer, frameWidth: number): Diamet
     sensorMismatch: per === null ? sensorMismatch(frameWidth) : null,
   };
   const issues: ParamIssue[] = [];
+  const f = PARAMS_SCHEMA.$defs?.Scales?.properties?.cell_diameter_px;
+  const min = f?.minimum ?? 0;
+  const max = f?.maximum ?? Infinity;
+  const inRange = (v: number) => v >= min && v <= max;
   const set = p.scales.cell_diameter_px;
-  if (set != null)
+  if (set != null) {
+    const px = set / k;
+    if (!inRange(px))
+      issues.push(
+        binningIssue(
+          {
+            pointer: '/scales/cell_diameter_px',
+            message: `The footprint is ${px.toFixed(1)} px; it must be ${min}–${max} px.`,
+          },
+          k,
+          () => inRange(set),
+        ),
+      );
     return {
       source: 'px',
-      px: set,
+      px,
       umPerPx: per,
-      um: per !== null ? set * per : null,
+      um: per !== null ? px * per : null,
       binningPending,
       ...notes,
       partialOptics,
       issues,
+      spatialBinning: k,
     };
-  const scale = pixelScale(p.optics, frameWidth);
+  }
+  const scale = pixelScale(p.optics, frameWidth, k);
   const um = p.scales.cell_body_diameter_um * p.scales.footprint_spread;
   const px = umToPx(um, scale);
-  const f = PARAMS_SCHEMA.$defs?.Scales?.properties?.cell_diameter_px;
-  const min = f?.minimum ?? 0;
-  const max = f?.maximum ?? Infinity;
-  if (px < min || px > max) {
-    issues.push({
-      pointer: BODY_UM,
-      message: `The footprint is ${px.toFixed(1)} px; it must be ${min}–${max} px.`,
-    });
+  if (!inRange(px)) {
+    issues.push(
+      binningIssue(
+        {
+          pointer: BODY_UM,
+          message: `The footprint is ${px.toFixed(1)} px; it must be ${min}–${max} px.`,
+        },
+        k,
+        () => inRange(umToPx(um, pixelScale(p.optics, frameWidth))),
+      ),
+    );
   }
   return {
     source: scale.assumed ? 'assumed' : 'optics',
@@ -241,14 +287,25 @@ export function diameterPlan(requested: ParamsLayer, frameWidth: number): Diamet
     ...notes,
     partialOptics,
     issues,
+    spatialBinning: k,
   };
 }
 
-/** `DiameterPlan.binningNote` of known optics on frames `frameWidth` px wide. */
+/**
+ * `DiameterPlan.binningNote` of known optics on frames `frameWidth` px wide. Binning 1 given (a
+ * detected microscope gives it) on a frame that is a whole fraction of the sensor gets a note too:
+ * the frame may be binned or subsampled at acquisition, which the width alone cannot tell from a crop.
+ */
 function binningNote(optics: CalaParams['optics'], frameWidth: number): string | null {
   const sensor = optics.sensor_width_px;
-  if (optics.binning != null || sensor == null || !(frameWidth > 0) || frameWidth === sensor)
-    return null;
+  if (sensor == null || !(frameWidth > 0) || frameWidth === sensor) return null;
+  if (optics.binning === 1) {
+    const n = binnedFraction(sensor, frameWidth);
+    return n === null
+      ? null
+      : `binning 1: the ${frameWidth} px frame is 1/${n} of the ${sensor} px sensor, taken as a crop; set Sensor binning to ${n} if the sensor was binned or subsampled`;
+  }
+  if (optics.binning != null) return null;
   const b = binningOf(optics, frameWidth).value;
   return b > 1
     ? `binning ${b}: the ${frameWidth} px frame is 1/${b} of the ${sensor} px sensor`
@@ -268,6 +325,7 @@ function sensorMismatch(frameWidth: number): string | null {
 
 const RING_OUTER = '/discover/ring/outer_um';
 const PSF_UM = '/scales/psf_sigma_um';
+const SPATIAL_BINNING = '/input/spatial_binning';
 
 /**
  * The first request the run cannot start with other than a footprint out of range (`null`:
@@ -290,17 +348,29 @@ export function layerIssue(requested: ParamsLayer, frameWidth: number): ParamIss
     schemaDefaults() as unknown as Record<string, unknown>,
     requested,
   ) as unknown as CalaParams;
-  const scale = pixelScale(p.optics, frameWidth);
+  const k = spatialBinningOf(p);
+  const issue = binnedLayerIssue(p, frameWidth, k);
+  return issue && binningIssue(issue, k, () => binnedLayerIssue(p, frameWidth, 1) === null);
+}
+
+/** `layerIssue`'s checks past the footprint, at spatial binning `k`. */
+function binnedLayerIssue(p: CalaParams, frameWidth: number, k: number): ParamIssue | null {
+  const scale = pixelScale(p.optics, frameWidth, k);
+  const f = PARAMS_SCHEMA.$defs?.Scales?.properties?.psf_sigma_px;
+  const min = f?.minimum ?? 0;
+  const max = f?.maximum ?? Infinity;
   if (p.scales.psf_sigma_px == null) {
     const psf = umToPx(p.scales.psf_sigma_um ?? assumedPsfSigmaUm(), scale);
-    const f = PARAMS_SCHEMA.$defs?.Scales?.properties?.psf_sigma_px;
-    const min = f?.minimum ?? 0;
-    const max = f?.maximum ?? Infinity;
     if (psf < min || psf > max)
       return {
         pointer: PSF_UM,
         message: `The point-spread σ is ${psf.toFixed(2)} px at ${scale.umPerPx.toFixed(3)} µm per pixel; it must be ${min}–${max} px.`,
       };
+  } else if (p.scales.psf_sigma_px / k < min) {
+    return {
+      pointer: '/scales/psf_sigma_px',
+      message: `The point-spread σ is ${(p.scales.psf_sigma_px / k).toFixed(2)} px; it must be ${min}–${max} px.`,
+    };
   }
   const dis = p.discover;
   if (dis.background !== 'ring') return null;
@@ -311,7 +381,10 @@ export function layerIssue(requested: ParamsLayer, frameWidth: number): ParamIss
       pointer: RING_OUTER,
       message: `The background ring's outer radius (${outer.toFixed(1)} px) must exceed its inner radius (${inner.toFixed(1)} px).`,
     };
-  const margin = dis.margin_px ?? Math.max(24, Math.ceil(Math.round(1.2 * outer * 1e6) / 1e6));
+  const margin =
+    dis.margin_px != null
+      ? recordedPx(dis.margin_px, k)
+      : Math.max(recordedPx(24, k), Math.ceil(Math.round(1.2 * outer * 1e6) / 1e6));
   if (margin < Math.ceil(outer))
     return {
       pointer: dis.margin_px != null ? '/discover/margin_px' : RING_OUTER,

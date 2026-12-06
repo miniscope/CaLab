@@ -280,6 +280,59 @@ impl WindowFactors {
         never
     }
 
+    /// Pixels with a valid sample in every frame of the window (valid share 1
+    /// in every tile that covers them). Elsewhere `discarded` counts the
+    /// missing frames as zero residual, so it reads low there.
+    pub fn always_valid(&self) -> Vec<bool> {
+        let width = self.dims.width;
+        let mut always = vec![true; self.dims.pixels()];
+        for tf in &self.tiles {
+            for y in 0..tf.h {
+                let row = (tf.y0 + y) * width + tf.x0;
+                for x in 0..tf.w {
+                    if tf.valid[y * tf.w + x] < 1.0 {
+                        always[row + x] = false;
+                    }
+                }
+            }
+        }
+        always
+    }
+
+    /// Per pixel, the variance over the window that the rank cut removed
+    /// (`TileFactors::discarded`), averaged over the tiles that cover the
+    /// pixel with a valid sample (both grids of an offset tiling); NaN where
+    /// none does. An average of per-tile residuals, not the residual of the
+    /// blended rebuild (which is at most this, by convexity). All 0 for a v1
+    /// file, which stores no residual.
+    pub fn discarded_mean(&self) -> Vec<f32> {
+        let width = self.dims.width;
+        let mut sum = vec![0.0f64; self.dims.pixels()];
+        let mut n = vec![0u32; self.dims.pixels()];
+        for tf in &self.tiles {
+            for y in 0..tf.h {
+                let row = (tf.y0 + y) * width + tf.x0;
+                for x in 0..tf.w {
+                    let p = y * tf.w + x;
+                    if tf.valid[p] > 0.0 {
+                        sum[row + x] += f64::from(tf.discarded[p]);
+                        n[row + x] += 1;
+                    }
+                }
+            }
+        }
+        sum.iter()
+            .zip(&n)
+            .map(|(&s, &k)| {
+                if k > 0 {
+                    (s / f64::from(k)) as f32
+                } else {
+                    f32::NAN
+                }
+            })
+            .collect()
+    }
+
     /// The tiles and blending weights of this window's tiling.
     pub fn layout(&self) -> BlendLayout {
         BlendLayout::new(self.dims, self.tile, self.tiling)
@@ -1285,7 +1338,7 @@ mod tests {
     }
 
     #[test]
-    fn never_valid_marks_pixels_without_a_valid_sample_in_the_window() {
+    fn never_and_always_valid_mark_pixels_by_their_valid_frames_in_the_window() {
         let dims = Dims::new(96, 80).unwrap();
         let cfg = CompressConfig {
             window: 50,
@@ -1311,6 +1364,83 @@ mod tests {
         assert!(never[5]);
         assert!(!never[9]);
         assert_eq!(never.iter().filter(|&&n| n).count(), 1);
+        let always = wf.always_valid();
+        assert!(!always[5]);
+        assert!(!always[9]);
+        assert_eq!(always.iter().filter(|&&a| !a).count(), 2);
+    }
+
+    #[test]
+    fn discarded_mean_is_the_residual_variance_of_the_tiles_and_spatial_norms_the_kept_energy() {
+        // Rank-1 signal plus noise on an offset tiling. Per pixel, `discarded_mean` is the window
+        // mean of the squared residual of each covering tile's own rebuild, averaged over those
+        // tiles; a never-valid pixel is NaN. The squared column norms of `spatial` (left factors
+        // scaled by the singular values) sum to the tile's kept energy: the factors inspector's
+        // spectrum.
+        let dims = Dims::new(64, 64).unwrap();
+        let cfg = CompressConfig {
+            window: 40,
+            tiling: Tiling::Offset,
+            ..CompressConfig::default()
+        };
+        let mut wc = WindowCompressor::new(dims, cfg);
+        let mut done = None;
+        let mut frames = Vec::new();
+        for t in 0..40usize {
+            let mut fr: Vec<f32> = (0..dims.pixels())
+                .map(|p| {
+                    let h = ((p * 2_654_435_761 + t * 40_503) % 1000) as f32 / 1000.0 - 0.5;
+                    10.0 + (t as f32 * 0.3).sin() * (p % 13) as f32 + 2.0 * h
+                })
+                .collect();
+            fr[3] = f32::NAN;
+            frames.push(fr.clone());
+            if let Some(w) = wc.push(&fr) {
+                done = Some(w);
+            }
+        }
+        let wf = done.or_else(|| wc.flush()).unwrap();
+        let d = wf.discarded_mean();
+        assert!(d[3].is_nan());
+        let (px, py) = (40usize, 40usize);
+        let mut want = 0.0f64;
+        let mut covering = 0;
+        for tf in &wf.tiles {
+            let norms: f64 = (0..tf.rank)
+                .map(|j| {
+                    (0..tf.pixels())
+                        .map(|p| f64::from(tf.spatial[p * tf.rank + j]).powi(2))
+                        .sum::<f64>()
+                })
+                .sum();
+            assert!(
+                (norms - tf.kept_energy).abs() <= 1e-3 * tf.kept_energy.max(1.0),
+                "spatial norms {norms} against kept energy {}",
+                tf.kept_energy
+            );
+            if px < tf.x0 || px >= tf.x0 + tf.w || py < tf.y0 || py >= tf.y0 + tf.h {
+                continue;
+            }
+            let p = (py - tf.y0) * tf.w + (px - tf.x0);
+            let mut s = 0.0f64;
+            for (t, fr) in frames.iter().enumerate() {
+                let mut r = tf.mean[p];
+                for j in 0..tf.rank {
+                    r += tf.spatial[p * tf.rank + j] * tf.temporal[t * tf.rank + j];
+                }
+                let e = f64::from(fr[py * 64 + px] - r);
+                s += e * e;
+            }
+            want += s / 40.0;
+            covering += 1;
+        }
+        assert_eq!(covering, 2, "two offset grids cover an inner pixel");
+        want /= 2.0;
+        let got = f64::from(d[py * 64 + px]);
+        assert!(
+            (got - want).abs() <= 0.05 * want + 1e-3,
+            "discarded {got} against the rebuilt residual {want}"
+        );
     }
 
     #[test]

@@ -60,6 +60,8 @@ function input(over: Partial<RunRecordInput> = {}): RunRecordInput {
       fps: 30,
       width: 10,
       height: 8,
+      processed_width: 10,
+      processed_height: 8,
       bitDepth: 8,
       files: [{ position: 0, name: '0.avi', frames: 6000, size: 1234 }],
       sessions: [],

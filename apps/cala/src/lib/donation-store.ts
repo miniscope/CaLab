@@ -11,7 +11,8 @@
  * never those of a running donation.
  */
 import { errMsg } from './errors.ts';
-import { createSignal, onCleanup } from 'solid-js';
+import { createSignal } from 'solid-js';
+import { useLeaveGuard } from '@calab/ui';
 import {
   createDonation,
   donationUploadUrl,
@@ -95,15 +96,7 @@ export function createDonationStore() {
   const active = () => ACTIVE.has(phase().kind);
 
   // Leaving the page drops the donation: ask first while one is running.
-  const onBeforeUnload = (e: BeforeUnloadEvent) => {
-    if (!active()) return;
-    e.preventDefault();
-    e.returnValue = '';
-  };
-  if (typeof window !== 'undefined') {
-    window.addEventListener('beforeunload', onBeforeUnload);
-    onCleanup(() => window.removeEventListener('beforeunload', onBeforeUnload));
-  }
+  useLeaveGuard(active);
 
   async function refresh(): Promise<void> {
     setListState({ loading: true, error: null });

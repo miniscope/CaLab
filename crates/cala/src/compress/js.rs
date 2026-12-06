@@ -514,6 +514,59 @@ impl JsFactorWindow {
         self.inner.never_valid().into_iter().map(u8::from).collect()
     }
 
+    /// Per pixel, 1 where the pixel has a valid sample in every frame of the
+    /// window (`WindowFactors::always_valid`), for the factors inspector.
+    #[wasm_bindgen(js_name = alwaysValid)]
+    pub fn always_valid(&self) -> Vec<u8> {
+        self.inner
+            .always_valid()
+            .into_iter()
+            .map(u8::from)
+            .collect()
+    }
+
+    /// Per tile, in file order, 8 numbers: `x0, y0, w, h, rank, svdRank,
+    /// energy, keptEnergy` (see `TileFactors`), for the factors inspector.
+    #[wasm_bindgen(js_name = tileStats)]
+    pub fn tile_stats(&self) -> Vec<f64> {
+        let mut out = Vec::with_capacity(8 * self.inner.tiles.len());
+        for t in &self.inner.tiles {
+            out.extend_from_slice(&[
+                t.x0 as f64,
+                t.y0 as f64,
+                t.w as f64,
+                t.h as f64,
+                t.rank as f64,
+                t.svd_rank as f64,
+                t.energy,
+                t.kept_energy,
+            ]);
+        }
+        out
+    }
+
+    /// A copy of tile `i`'s factors (file order, as `tileStats`).
+    #[wasm_bindgen(js_name = tileFactors)]
+    pub fn tile_factors(&self, i: u32) -> Result<JsTileFactors, JsError> {
+        self.inner
+            .tiles
+            .get(i as usize)
+            .map(|t| JsTileFactors { inner: t.clone() })
+            .ok_or_else(|| {
+                js_err(
+                    "FactorWindow.tileFactors",
+                    format!("tile {i} of {}", self.inner.tiles.len()),
+                )
+            })
+    }
+
+    /// Per pixel, the variance the rank cut removed, averaged over the tiles
+    /// covering it (`WindowFactors::discarded_mean`; NaN: no valid sample).
+    #[wasm_bindgen(js_name = discardedMean)]
+    pub fn discarded_mean(&self) -> Vec<f32> {
+        self.inner.discarded_mean()
+    }
+
     /// Frames `t0..t0 + count` of the window rebuilt into `out`
     /// (`count * width * height` values, frame after frame).
     pub fn reconstruct(&self, t0: u32, count: u32, out: &mut [f32]) -> Result<(), JsError> {

@@ -12,6 +12,66 @@ import { errMsg } from './errors.ts';
 /** Playback rate when the recording has neither timestamps nor metadata. */
 export const FALLBACK_PLAYBACK_FPS = 20;
 
+/** What `startPlayback` drives. */
+export interface PlaybackDrive {
+  /** Playback rate, frames per second (read every animation frame). */
+  fps: () => number;
+  /** The previous step is not on screen yet: the next one waits, so a slow source slows playback. */
+  busy: () => boolean;
+  /** Advance `n` frames (n >= 1) and show the frame reached; false at the end (playback stops and `onEnd` runs). */
+  step: (n: number) => boolean;
+  onEnd: () => void;
+  /**
+   * Hold the rate: steps advance as many frames as fell due since the last one, so a rate above
+   * the display's refresh rate skips frames instead of slowing. Off: one frame per step, at most
+   * one step per animation frame and interval.
+   */
+  keepRate?: boolean;
+}
+
+/**
+ * Steps `drive` on animation frames, never while `busy()`: one frame per `1000 / fps()` ms, or
+ * with `keepRate` every frame that fell due (time spent busy does not count). Returns the
+ * function that stops it.
+ */
+export function startPlayback(drive: PlaybackDrive): () => void {
+  let raf = 0;
+  let stopped = false;
+  let last = performance.now();
+  let credit = 0;
+  const advance = (n: number): boolean => {
+    if (drive.step(n)) return true;
+    stopped = true;
+    drive.onEnd();
+    return false;
+  };
+  const tick = (now: number) => {
+    if (stopped) return;
+    if (drive.keepRate) {
+      if (drive.busy()) {
+        last = now;
+      } else {
+        credit += ((now - last) * drive.fps()) / 1000;
+        last = now;
+        const n = Math.floor(credit);
+        if (n >= 1) {
+          credit -= n;
+          if (!advance(n)) return;
+        }
+      }
+    } else if (!drive.busy() && now - last >= 1000 / drive.fps()) {
+      last = now;
+      if (!advance(1)) return;
+    }
+    raf = requestAnimationFrame(tick);
+  };
+  raf = requestAnimationFrame(tick);
+  return () => {
+    stopped = true;
+    cancelAnimationFrame(raf);
+  };
+}
+
 /** The frame on display: its stream index and pixels. */
 export interface CurrentFrame {
   index: number;
@@ -31,7 +91,6 @@ export function createViewerStore(client: FrameClient) {
 
   let inFlight = false;
   let wanted: number | null = null;
-  let raf = 0;
   let generation = 0; // bumps on open/close, so stale reads are dropped
 
   async function pump(): Promise<void> {
@@ -63,9 +122,12 @@ export function createViewerStore(client: FrameClient) {
     void pump();
   }
 
+  let stopPlayback: (() => void) | null = null;
+
   function pause(): void {
     setPlaying(false);
-    cancelAnimationFrame(raf);
+    stopPlayback?.();
+    stopPlayback = null;
   }
 
   function play(): void {
@@ -73,24 +135,18 @@ export function createViewerStore(client: FrameClient) {
     if (!i || playing()) return;
     if (frameIndex() >= i.frameCount - 1) showFrame(0);
     setPlaying(true);
-    let last = performance.now();
-    const tick = (now: number) => {
-      if (!playing()) return;
-      const interval = 1000 / (info()?.fps ?? FALLBACK_PLAYBACK_FPS);
-      // Wait for the previous frame so a slow disk slows playback instead of
-      // building a queue.
-      if (!inFlight && now - last >= interval) {
-        last = now;
+    stopPlayback = startPlayback({
+      fps: () => info()?.fps ?? FALLBACK_PLAYBACK_FPS,
+      // Wait for the previous frame so a slow disk slows playback instead of building a queue.
+      busy: () => inFlight,
+      step: () => {
         const next = frameIndex() + 1;
-        if (next >= (info()?.frameCount ?? 0)) {
-          pause();
-          return;
-        }
+        if (next >= (info()?.frameCount ?? 0)) return false;
         showFrame(next);
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
+        return true;
+      },
+      onEnd: pause,
+    });
   }
 
   /** What the open recording was opened from (look-back opens its own reader on it); null for a live source. */

@@ -30,6 +30,7 @@ import {
   runPhase,
   currentTauRise,
   currentTauDecay,
+  markResultsKept,
 } from './iteration-store.ts';
 import { maxIterations } from './algorithm-store.ts';
 import {
@@ -92,6 +93,7 @@ export async function runBridgeExport(url: string): Promise<void> {
   await postResultsToBridge(url, results);
   stopBridgeHeartbeat();
   setBridgeExportDone(true);
+  markResultsKept();
 }
 
 /**
