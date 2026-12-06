@@ -206,6 +206,23 @@ function binningIssue(issue: ParamIssue, k: number, unbinned: () => boolean): Pa
 }
 
 /**
+ * The clause a too-small footprint from optics gets when the sensor was binned or subsampled at
+ * acquisition (`check_footprint` in `crates/cala/src/params/resolve.rs`, the same text); empty
+ * otherwise.
+ */
+function binningCause(
+  optics: CalaParams['optics'],
+  frameWidth: number,
+  tooSmall: boolean,
+  umPerPx: number,
+): string {
+  const b = binningOf(optics, frameWidth).value;
+  return tooSmall && b > 1
+    ? ` (sensor binning ${b} makes a pixel ${umPerPx.toFixed(3)} µm: too coarse for cells of this size)`
+    : '';
+}
+
+/**
  * The footprint diameter a requested layer gives on a recording saved `frameWidth` px wide (0:
  * unknown), after its `input.spatial_binning`.
  */
@@ -271,7 +288,7 @@ export function diameterPlan(requested: ParamsLayer, frameWidth: number): Diamet
       binningIssue(
         {
           pointer: BODY_UM,
-          message: `The footprint is ${px.toFixed(1)} px; it must be ${min}–${max} px.`,
+          message: `The footprint is ${px.toFixed(1)} px; it must be ${min}–${max} px${binningCause(p.optics, frameWidth, px < min, scale.umPerPx)}.`,
         },
         k,
         () => inRange(umToPx(um, pixelScale(p.optics, frameWidth))),

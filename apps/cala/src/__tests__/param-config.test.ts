@@ -322,6 +322,23 @@ describe('the footprint diameter', () => {
     expect(diameterPlan({ optics: { ...v4.optics, binning: 2 } }, 304).binningNote).toBeNull();
   });
 
+  it('the Miniscope Zero preset is binning 1 on a 200 px frame, and a subsampled read-out names its cause', () => {
+    const zero = scopePreset('miniscope-zero')!.layer;
+    // The width rule alone would take 200 px of 808 for 4 × 4 binning.
+    expect(binnedFraction(808, 200)).toBe(4);
+    expect(zero.optics?.binning).toBe(1);
+    const crop = diameterPlan(zero, 200);
+    expect(crop.source).toBe('optics');
+    expect(crop.umPerPx).toBeCloseTo(3, 9);
+    expect(crop.px).toBeCloseTo(16 / 3, 5);
+    expect(crop.issues).toEqual([]);
+    expect(crop.binningNote).toMatch(/^binning 1: the 200 px frame is 1\/4 of the 808 px sensor/);
+    const sub = diameterPlan({ optics: { ...zero.optics, binning: 2 } }, 200);
+    expect(sub.issues[0]?.message).toMatch(/2\.7 px.*sensor binning 2.*6\.000 µm/);
+    const binned = diameterPlan({ ...zero, input: { spatial_binning: 2 } }, 200);
+    expect(binned.issues[0]?.pointer).toBe('/input/spatial_binning');
+  });
+
   it('with the optics assumed, a frame that does not fit the assumed sensor is warned about', () => {
     for (const w of [608, 600, 400, 0]) expect(diameterPlan({}, w).sensorMismatch).toBeNull();
     expect(diameterPlan({}, 304)).toMatchObject({ source: 'assumed', px: 10 });
@@ -349,10 +366,11 @@ describe('the footprint diameter', () => {
 });
 
 describe('microscope presets', () => {
-  it('lists V4 then V3, each a valid layer', () => {
+  it('lists V4, V3 then Zero, each a valid layer', () => {
     expect(SCOPE_PRESETS.map((p) => [p.id, p.label])).toEqual([
       ['miniscope-v4', 'Miniscope V4'],
       ['miniscope-v3', 'Miniscope V3'],
+      ['miniscope-zero', 'Miniscope Zero'],
     ]);
     expect(scopePreset('miniscope-v4')!.layer).toEqual({
       optics: { sensor_pixel_um: 4.8, magnification: 3, sensor_width_px: 608 },

@@ -14,13 +14,27 @@ pub struct Avi {
 }
 
 impl Avi {
-    /// Parse the header and the `idx1` index (panics on an unreadable file).
+    /// Parse the header and the frame index: the OpenDML standard indexes of a file over 1 GB, else
+    /// `idx1` (panics on an unreadable file).
     pub fn open(path: &Path) -> Avi {
         let mut file = File::open(path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
         let size = file.metadata().unwrap().len();
         let mut prefix = vec![0u8; (64 * 1024).min(size as usize)];
         file.read_exact(&mut prefix).unwrap();
         let layout = AviHeader::parse_header(&prefix).expect("AVI header");
+        if !layout.super_index.is_empty() {
+            let (mut chunks, mut lens) = (Vec::new(), Vec::new());
+            for &(offset, len) in &layout.super_index {
+                let mut b = vec![0u8; len as usize];
+                file.seek(SeekFrom::Start(offset)).unwrap();
+                file.read_exact(&mut b).unwrap();
+                chunks.extend(b);
+                lens.push(len);
+            }
+            let header =
+                AviHeader::parse_opendml(&prefix, &chunks, &lens, size).expect("AVI OpenDML index");
+            return Avi { file, header };
+        }
         let mut idx1 = None;
         if layout.info.movi_end > 0 && layout.info.movi_end + 8 <= size {
             let mut hdr = [0u8; 8];

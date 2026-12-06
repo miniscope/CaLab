@@ -38,6 +38,8 @@ export interface ScopeClues {
 const RULES: readonly { id: string; pattern: RegExp }[] = [
   { id: 'miniscope-v4', pattern: /\bminiscope v ?4\b|\bpython ?480\b/ },
   { id: 'miniscope-v3', pattern: /\bminiscope v ?3\b|\bmt9v032\b/ },
+  // The Miniscope Zero has no rule: the `deviceType` of a raw Zero recording is not known, and its
+  // sensor name (Python480) is the V4's. Detection is one more entry here with that string.
 ];
 
 /** The preset id `text` names (null: none, or more than one). */
