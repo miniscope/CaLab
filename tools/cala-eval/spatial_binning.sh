@@ -29,7 +29,10 @@
 #         o1, o2   the fast loop and Extract alone on the ground-truth footprints (`qc_eval oracle`, none perturbed)
 #                  at 1 x 1 and 2 x 2: the trace noise binning leaves when the footprints are exact
 #         <o1|o2|b1|b2>nh   that variant with the hot-pixel stage off (`--hot-pixels off`)
-#         <o1|o2|b1|b2>psf  that variant with the hot-pixel test bounded by the optics (`--hot-pixels psf`)
+#         <o1|o2|b1|b2>psf  that variant with the hot-pixel test bounded by the optics (`--hot-pixels psf`). That
+#                  test is qc_eval's only detector from results/2026-12-05-hot-pixel-psf-default.md on, so with a later
+#                  binary the variants without `psf` run it too; the plain test of the binning notes runs only with
+#                  a binary built at or before commit a41eebff
 #         o1nhl, o2nhl, o1nhf, o2nhf   o1nh, o2nh with the line correction (l) or the flicker correction (f) off
 #         o2nhr, o2nhg      o2nh with the oracle ring at 6 / 10 px (r) or the flatten σ at 20 px (g)
 #         d2, od2  b2, o2 on the 2 x 2 subsampled recording (<name>_d2); also d2nh, d2psf, od2nh, od2psf

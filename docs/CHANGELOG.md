@@ -30,6 +30,7 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Changed
 
+- Cala: hot-pixel repair no longer takes the peaks of small cells for sensor defects. A pixel counts as hot or cold only if it stands out more than light through the microscope's optics can (the point-spread σ the run already uses), so cells a few pixels wide keep their brightest pixel. Results change: fewer pixels are repaired, small cells' traces are less noisy, and a few very faint defects (a few grey levels) are no longer repaired. The run record names the test (`tunables.hotPixels.test`). Results note: `tools/cala-eval/results/2026-12-05-hot-pixel-psf-default.md`.
 - calab.miniscope.org and dev.calab.miniscope.org: app URLs are case-insensitive (`/cabana/` redirects to `/CaBaNA/`, also for versioned URLs).
 - Cala: a recording whose frame count is one more than a multiple of the factor window (600 frames) keeps its Final settle on the factors. Its last two windows are 599 and 2 frames; before, its last frame was left out of the factors and the settle re-read the file.
 - Cala: Discover with factors on (a recording's default) spends about 0.12–0.15 ms less per 600 x 600 frame on its slowest stage: the field-of-view images are taken from the frames the back half already holds, and the frames for the compressor are written into reused buffers. Results are unchanged.

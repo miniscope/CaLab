@@ -1100,6 +1100,9 @@ const App: Component = () => {
         pacer: { PACE_BATCH, PACE_SLACK },
         floor: { FLOOR, TRACKER },
         factorStorage: { FACTOR_BYTES_PER_PIXEL_FRAME, FACTOR_QUOTA_SHARE },
+        // The engine's hot-pixel detector (`crates/cala/src/preprocess/hot_pixels.rs`):
+        // the 5x5-median test bounded by the point-spread σ in `record.params.psf_sigma`.
+        hotPixels: { test: 'psf-bounded' },
       };
     },
     params: () => pipeline.runParams(),
