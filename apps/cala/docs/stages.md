@@ -149,6 +149,22 @@ and the look-back requests issued at that batch end name both (`LookbackPins`): 
 worker preprocesses them with exactly that snapshot and map, waiting for them, whatever newer
 one came meanwhile.
 
+## Spatial binning
+
+`input.spatial_binning` (1 or 2) bins the raw frames K × K as they are read
+(`binnedReader` in `src/lib/spatial-binning.ts`, the engine's
+`preprocess::binning`): the front stage (Discover, Extract on the file, a live
+stream), look-back (Background and Final settle) and the factors inspector's Raw
+view all read through it, so every stage, factors included, sees the same
+binned frames. Params resolve against the recording as saved: µm per pixel × K,
+and every pixel-valued field (tile, margin, pixel diameter, pixel σ) counts
+pixels of the recording, so it is divided by K. The resolve refuses binned
+scales below the engine's floors (footprint 4 px, point-spread σ 0.6 px) and
+names `/input/spatial_binning` when the unbinned scales would pass; the setup
+page offers 2 × 2 only then. A Joint run's sessions share one binning, a
+seed's footprints must be on the run's grid, and flat-field maps are cached
+per processed frame size.
+
 ## Order
 
 - Extract runs only after Discover has finished and the slow loop has

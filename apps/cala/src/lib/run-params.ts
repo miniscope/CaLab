@@ -303,3 +303,19 @@ export function psfRecord(
     (tag.startsWith('preset:') || tag.startsWith('detected:'));
   return { px, um, source: fromPreset ? 'preset' : 'override', set_by: tag };
 }
+
+/**
+ * The spatial binning a params object asks for (`input.spatial_binning`; 1 when absent: a layer
+ * that leaves it out, or params older than the field).
+ */
+export function spatialBinningOf(params: {
+  input?: { spatial_binning?: number | null } | null;
+}): number {
+  const k = params.input?.spatial_binning;
+  return typeof k === 'number' && Number.isInteger(k) && k >= 1 ? k : 1;
+}
+
+/** The binned size of a `width × height` frame at factor `k`. */
+export function binnedSize(width: number, height: number, k: number): [number, number] {
+  return [Math.floor(width / k), Math.floor(height / k)];
+}

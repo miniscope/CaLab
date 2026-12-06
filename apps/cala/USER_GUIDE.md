@@ -321,14 +321,29 @@ grouped:
   MT9V032 (6 µm pixels, 752 px wide) at about 6×: 1.0 µm per pixel. The run file records the
   preset as the source of those values (`preset:miniscope-v4`). Presets are files in
   `crates/cala/presets/`; another microscope is one more file.
+- **Spatial binning** (under the footprint gauge): **Off** or **2 × 2**. 2 × 2 averages each
+  2 × 2 block of pixels as the frames are read, before any processing, so every stage works on a
+  quarter of the pixels: roughly 2–2.5× faster and much lighter on memory, for a small loss on
+  small or dim cells. Sizes in µm keep their meaning and halve in pixels (the footprint gauge
+  shows the binned footprint and µm per pixel). Footprints, traces and the export are on the
+  binned grid; the export says so (`spatial_binning`, with the recording's own size). 2 × 2 is
+  offered only when the binned footprint stays at least 4 px wide and the point-spread σ at
+  least 0.6 px (it was measured down to 5 px footprints, a Miniscope V4 at full frame); greyed,
+  its tooltip says why. A recording already reduced 2 × 2 at acquisition (304 px from a
+  Miniscope V4 with the microscope picked) has no room for it. A detected microscope reads any
+  frame at sensor binning 1, so a 304 px V4 recording counts as a crop at 1.6 µm per pixel; the
+  footprint readout then notes that the frame is 1/2 of the sensor. If it was binned or
+  subsampled at acquisition, set **Sensor binning** to 2. Every session of a run uses the
+  same binning, and a run started from the footprints of a past run needs the same frame size
+  and binning.
 - **Cell size**: **Cell body diameter** in µm at the sample (default 10 µm), what you would
   measure, and **Footprint spread**, how much larger a cell's footprint looks than its body
   (mostly scattering: deeper or blurrier imaging spreads more). The engine works on the
   footprint, and the page shows it live under them ("Footprint ≈ 10 px (16 µm) at 1.60 µm per
   pixel" at the defaults). The defaults are physical: 10 µm bodies and a spread of 1.6, so a Miniscope V4
   (1.6 µm per pixel) gives a 10 px footprint and a V3 (1.0 µm per pixel) 16 px. When unsure, err large: a footprint set too small loses far more cells than one too large.
-- **Microscope**: **Sensor pixel size** (µm), **Magnification**, **Binning** and **Sensor
-  width** (px). One frame pixel is sensor pixel size × binning ÷ magnification at the
+- **Microscope**: **Sensor pixel size** (µm), **Magnification**, **Sensor binning** (binning at
+  acquisition, not **Spatial binning**) and **Sensor width** (px). One frame pixel is sensor pixel size × binning ÷ magnification at the
   sample; with the sensor width and no binning given, the binning is the sensor width over
   the frame width when that is within 3 % of a whole number of at least 2, else 1 (a crop), and
   the readout says which it took. These optics are used once the sensor pixel size and the magnification are

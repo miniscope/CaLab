@@ -23,7 +23,7 @@
  * `null` until its feature fills it; add fields under the slot, and bump
  * `RUN_RECORD_VERSION` only when an existing field changes meaning.
  */
-import { psfRecord, type RunParams } from './run-params.ts';
+import { binnedSize, psfRecord, spatialBinningOf, type RunParams } from './run-params.ts';
 import type { VisitRateSummary } from './visit-rate.ts';
 import type { SettleVisits, SettleWindows } from '../workers/lookback-types.ts';
 import type { SettleEngine } from '../params/cala-params.d.ts';
@@ -683,8 +683,12 @@ export interface RunRecordInput {
     live: boolean;
     frames: number | null;
     fps: number | null;
+    /** The recording's frame as saved, px. */
     width: number;
     height: number;
+    /** The frame every stage processed: the recording's binned by `settings.spatial_binning`, px. */
+    processed_width: number;
+    processed_height: number;
     bitDepth: number;
     /** A plain folder's files (a multi-session recording lists them per session). */
     files: RecordFile[];
@@ -1027,6 +1031,8 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
     curve: src.trace.curve() !== null,
     auto: auto !== null,
   });
+  const runParamsNow = src.params?.() ?? null;
+  const spatial = runParamsNow ? spatialBinningOf(runParamsNow.params) : 1;
   const record = buildRunRecord({
     createdAt: (src.now ?? (() => new Date()))().toISOString(),
     appVersion: src.appVersion,
@@ -1035,6 +1041,8 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
     gitDirty: src.gitDirty,
     search: src.search,
     settings: {
+      // `input.spatial_binning` of the run's params (1: none, or no params resolved).
+      spatial_binning: spatial,
       flat_field: p.flatEnabled(),
       discovery: p.discover(),
       residual_preview: p.residual(),
@@ -1097,6 +1105,8 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       fps: info?.fps ?? null,
       width: info?.width ?? 0,
       height: info?.height ?? 0,
+      processed_width: binnedSize(info?.width ?? 0, info?.height ?? 0, spatial)[0],
+      processed_height: binnedSize(info?.width ?? 0, info?.height ?? 0, spatial)[1],
       bitDepth: info?.bitDepth ?? 0,
       files: (info?.sessions ? [] : (info?.files ?? [])).map((f, position) => {
         const size = sizes.get(f.name);

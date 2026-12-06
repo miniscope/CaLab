@@ -245,6 +245,11 @@ export interface ExportInput {
   frameTimesSource?: Extract<FrameTimeSource, 'timestamps' | 'stream'>;
   /** Size of one frame pixel at the sample, µm, and where it comes from (omit or null: unknown). */
   umPerPixel?: { value: number; source: PixelScaleSource } | null;
+  /**
+   * The run's spatial binning (`input.spatial_binning`) and the recording's frame as saved, px:
+   * `width` × `height` are that frame binned (omit: 1, the frame as saved).
+   */
+  spatialBinning?: { factor: number; recordedWidth: number; recordedHeight: number };
   result: Pass2Result;
   /** A `?factors` stream: the traces Discover solved live, written as `traces_live` beside Extract's. */
   liveTraces?: TraceFile;
@@ -577,6 +582,9 @@ export async function writeCalaExport(
     cells: n,
     fov_height: height,
     fov_width: width,
+    spatial_binning: input.spatialBinning?.factor ?? 1,
+    recorded_height: input.spatialBinning?.recordedHeight ?? height,
+    recorded_width: input.spatialBinning?.recordedWidth ?? width,
     sampling_rate_hz: input.fps > 0 ? input.fps : null,
     frame_times: {
       source: times.source,

@@ -250,3 +250,20 @@ export function parseIds(text: string): number[] {
   }
   return [...out].sort((x, y) => x - y);
 }
+
+/**
+ * Why a seed cannot start a run whose stages process `width × height` frames (the recording
+ * binned by `spatialBinning`), or null when it can: its footprints are on another grid (another
+ * recording size, or another spatial binning).
+ */
+export function seedGridRefusal(
+  wire: Pick<SeedWire, 'width' | 'height'>,
+  width: number,
+  height: number,
+  spatialBinning: number,
+): string | null {
+  if (wire.width === width && wire.height === height) return null;
+  const binned =
+    spatialBinning > 1 ? ` (${spatialBinning} × ${spatialBinning} spatial binning)` : '';
+  return `The past run's footprints are on a ${wire.width} × ${wire.height} px grid, but this run processes ${width} × ${height} px frames${binned}: start from a run with the same frame size and spatial binning.`;
+}

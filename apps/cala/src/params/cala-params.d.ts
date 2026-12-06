@@ -119,7 +119,7 @@ export interface Scales {
    */
   footprint_spread: number;
   /**
-   * The footprint diameter in pixels, set directly. When set it overrides the diameter from the cell body, the spread and the optics. Detection and every cell-scale radius follow the resolved diameter. `null`: the cell body diameter × the spread ÷ µm per pixel, of the optics when they are known, else of the assumed microscope (Miniscope V4, `x-assumed-preset`).
+   * The footprint diameter in pixels of the recording as saved (divided by `input.spatial_binning`), set directly. When set it overrides the diameter from the cell body, the spread and the optics. Detection and every cell-scale radius follow the resolved diameter. `null`: the cell body diameter × the spread ÷ µm per pixel, of the optics when they are known, else of the assumed microscope (Miniscope V4, `x-assumed-preset`).
    * Unit: px.
    */
   cell_diameter_px: number | null;
@@ -129,7 +129,7 @@ export interface Scales {
    */
   psf_sigma_um: number | null;
   /**
-   * The point-spread σ in frame pixels, set directly; overrides `psf_sigma_um` and the optics. A params file of layout version 6 or older that sets it keeps its value, so it reproduces its runs. `null`: `psf_sigma_um` through the optics.
+   * The point-spread σ in pixels of the recording as saved (divided by `input.spatial_binning`), set directly; overrides `psf_sigma_um` and the optics. A params file of layout version 6 or older that sets it keeps its value, so it reproduces its runs. `null`: `psf_sigma_um` through the optics.
    * Unit: px.
    */
   psf_sigma_px: number | null;
@@ -139,7 +139,7 @@ export interface Scales {
    */
   flatten_sigma_um: number;
   /**
-   * σ of the flattening low-pass in pixels; overrides the length above. `null`: `flatten_sigma_um` through the optics.
+   * σ of the flattening low-pass in pixels of the recording as saved (divided by `input.spatial_binning`); overrides the length above. `null`: `flatten_sigma_um` through the optics.
    * Unit: px.
    */
   flatten_sigma_px: number | null;
@@ -162,7 +162,7 @@ export interface Time {
 }
 
 /**
- * Which part of the frame is processed.
+ * Which part of the frame is processed, and at what resolution.
  */
 export interface Input {
   /**
@@ -170,6 +170,11 @@ export interface Input {
    * Unit: px.
    */
   crop: CropRect | null;
+  /**
+   * Average each 2 × 2 block of the recording's pixels into one as the frames are read, before every stage: a quarter of the pixels, so faster and lighter, with a small loss on small or dim cells. Lengths at the sample stay the same and halve in pixels; the slow-loop tile and margin and every pixel-valued field count pixels of the recording as saved, so they halve too. Footprints, traces and exports are on the binned grid. A run is refused when the binned footprint is under 4 px or the point-spread σ under 0.6 px; it was measured down to 5 px footprints. Binning at acquisition is `optics.binning`.
+   * Unit: count.
+   */
+  spatial_binning: 1 | 2;
 }
 
 /**
@@ -309,7 +314,7 @@ export interface Fov {
    */
   fit_disk: boolean;
   /**
-   * Pixels removed from the field of view's edge.
+   * Pixels of the recording as saved removed from the field of view's edge (divided by `input.spatial_binning`, rounded up).
    * Unit: px.
    */
   margin_px: number;
@@ -486,12 +491,12 @@ export interface Discover {
    */
   ring: Ring;
   /**
-   * Side of a slow-loop tile.
+   * Side of a slow-loop tile, in pixels of the recording as saved: at `input.spatial_binning` K the tile is `ceil(tile_px / K)` processed pixels, the same tissue.
    * Unit: px.
    */
   tile_px: number;
   /**
-   * Margin stored around each tile; it must cover the background ring's outer radius. `null`: derived from that radius.
+   * Margin stored around each tile, in pixels of the recording as saved (divided by `input.spatial_binning` and rounded up, as the tile); it must cover the background ring's outer radius. `null`: derived from that radius.
    * Unit: px.
    */
   margin_px: number | null;

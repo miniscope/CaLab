@@ -323,7 +323,11 @@ QC it holds what downstream apps align on:
 - `um_per_pixel` (float64 [1]): the size of one frame pixel at the sample, µm,
   with `meta_json.um_per_pixel_source`: `optics` (the run's optics) or
   `assumed:miniscope-v4`; NaN and null when the run set a pixel diameter without
-  the optics.
+  the optics. With spatial binning it is the binned pixel's.
+- `meta_json.spatial_binning` (1 or 2): the run's spatial binning. Footprints,
+  `fov_shape`, the FOV images, the flat-field map and the motion shifts are on the
+  binned grid (`fov_width` × `fov_height`, px); `meta_json.recorded_width` and
+  `recorded_height` give the recording's frame as saved.
 
 A result is `written`, with a `path`, only once its file is on disk. When a
 write fails, the run stops: the session whose file failed, and in a Joint run
