@@ -423,6 +423,17 @@ def match(A: sp.csr_matrix, B: sp.csr_matrix) -> tuple[np.ndarray, np.ndarray, n
     return ri, ci, R[ri, ci]
 
 
+def read_export(path: Path) -> tuple:
+    """The app's `cala-export.npz` as a workshop library: (height, width, footprints CSR on the export grid, traces
+    frames x cells, the file). Negative footprint values are clipped as in `lookback_settled.to_csr`."""
+    z = np.load(path)
+    h, w = (int(v) for v in z["fov_shape"])
+    st, px, val = z["footprint_starts"], z["footprint_pixels"], z["footprint_values"]
+    rows = np.repeat(np.arange(len(st) - 1), np.diff(st))
+    A = sp.csr_matrix((np.maximum(val, 0), (rows, px)), shape=(len(st) - 1, h * w))
+    return h, w, A, z["traces"].T, path
+
+
 def cmd_workshop(a) -> int:
     """Agreement of the workshop runs with Minian and with each other, every library on Minian's grid binned to the
     coarsest run's (footprints are block means, so a footprint r compares like with like)."""
@@ -434,6 +445,9 @@ def cmd_workshop(a) -> int:
     runs = dict(r.split("=", 1) for r in a.run)
     libs = {}
     for name, d in runs.items():
+        if d.endswith(".npz"):
+            libs[name] = read_export(Path(d))
+            continue
         h, w, ids, cells, _ = M.read_library(Path(d) / "footprints.bin")
         fin = pd.read_csv(Path(d) / "final.tsv", sep="\t")
         tr = np.fromfile(Path(d) / "dump_trace.f32", "<f4").reshape(-1, len(fin))
@@ -454,8 +468,8 @@ def cmd_workshop(a) -> int:
         ok5 = r >= 0.5
         T = min(tr.shape[0], C.shape[1])
         trr = [np.corrcoef(tr[:T, i], C[j, :T])[0, 1] for i, j in zip(ri[ok5], ci[ok5])]
-        qc = qc_counts(d)
-        c = cost(d)
+        qc = {"cells_pass": int(np.load(d)["qc_pass"].sum())} if d.suffix == ".npz" else qc_counts(d)
+        c = {} if d.suffix == ".npz" else cost(d)
         print(f"| {n} | {A.shape[0]} | {qc.get('cells_pass', '–')} | {int(ok5.sum())} | {int((r >= 0.7).sum())} | "
               f"{np.median(r[ok5]):.3f} | {np.nanmedian(trr):.3f} | {fmt(c.get('wall_s'), 0)} | {fmt(c.get('cpu_s'), 0)} |")  # fmt: skip
     print("\n| pair | cells | matched r ≥ .5 | r ≥ .7 | median footprint r (≥ .5) | median trace r (≥ .5) |")
@@ -490,7 +504,7 @@ def main(argv=None) -> int:
     q.add_argument("--tsv", help="per-seed paired metrics")
     w = sub.add_parser("workshop")
     w.add_argument("--minian", required=True, help="Minian output directory (A.zarr, C.zarr)")
-    w.add_argument("--run", action="append", required=True, help="NAME=RUN (qc_eval real ... --dump)")
+    w.add_argument("--run", action="append", required=True, help="NAME=RUN (qc_eval real ... --dump, or an app cala-export.npz)")
     a = p.parse_args(argv)
     return {"score": cmd_score, "report": cmd_report, "paired": cmd_paired, "workshop": cmd_workshop}[a.cmd](a)
 
