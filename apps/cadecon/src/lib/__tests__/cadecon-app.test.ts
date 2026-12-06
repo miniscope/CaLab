@@ -19,8 +19,9 @@ describe('CaDecon in the project layer', () => {
 
   it('starts the stores from the schema defaults, which the schema accepts', () => {
     const now = currentParams();
-    // The number of subsets defaults to one per solver worker (a machine fact).
-    expect({ ...now, subsets: { ...now.subsets, num_subsets: null } }).toEqual(CADECON_DEFAULTS);
+    // A fixed default, not one per solver worker.
+    expect(now).toEqual(CADECON_DEFAULTS);
+    expect(now.subsets.num_subsets).toBe(8);
     const check = checkLayer(CADECON_PARAMS_SCHEMA_DOC, now);
     expect(check.errors).toEqual([]);
     expect(check.unknown).toEqual([]);
