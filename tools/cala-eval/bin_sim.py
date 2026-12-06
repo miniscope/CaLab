@@ -1,8 +1,8 @@
 #!/usr/bin/env python
-"""A minisim recording's ground truth binned K x K, for `qc_eval sim ... --bin K`
-(results/2026-12-05-spatial-binning-explore.md).
+"""A minisim recording and its ground truth binned or subsampled K x K
+(results/2026-12-05-spatial-binning-explore.md, results/2026-12-05-binning-trace-noise.md).
 
-    bin_sim.py SIM OUT_DIR K
+    bin_sim.py SIM OUT_DIR K [--skip]
 
 Writes OUT_DIR (made if missing) with
 - `daq`: for K = 1 a symlink to SIM/daq. For K > 1, `daq/Miniscope/<i>.avi` are SIM's AVIs binned K x K (mean of each
@@ -15,6 +15,12 @@ Writes OUT_DIR (made if missing) with
   flag and the same units count towards recall in every arm).
 - `shifts.npy` (motion sims): the true rigid shifts divided by K.
 - `spec.json`: SIM's spec, copied.
+
+`--skip` subsamples instead of binning: the pixel at the top left of each K x K block is kept and the others are
+dropped (rows and columns 0, K, 2K, ...), the read-1-skip-1 subsampling of a monochrome onsemi PYTHON 480 in both
+directions (datasheet NOIP1SN0480A/D, "Subsampling"; its colour variant reads 2 and skips 2, which is not modelled).
+The kept pixels keep their own noise, so a cell's light falls to 1 / K² of the full frame's. The ground-truth
+footprints are sampled at the same pixels and their centres become c / K.
 
 Needs numpy.
 """
@@ -29,14 +35,15 @@ from pathlib import Path
 import numpy as np
 
 
-def bin_patch(y0: int, x0: int, ph: int, pw: int, vals: np.ndarray, k: int, h: int, w: int):
-    """Mean of each k x k block of a patch at (y0, x0) of the raw frame, on the binned grid of an h x w frame."""
+def bin_patch(y0: int, x0: int, ph: int, pw: int, vals: np.ndarray, k: int, h: int, w: int, skip: bool = False):
+    """Mean of each k x k block of a patch at (y0, x0) of the raw frame (with `skip`: the block's top-left pixel), on
+    the binned grid of an h x w frame."""
     by0, bx0 = y0 // k, x0 // k
     by1, bx1 = -(-(y0 + ph) // k), -(-(x0 + pw) // k)
     big = np.zeros(((by1 - by0) * k, (bx1 - bx0) * k), np.float64)
     oy, ox = y0 - by0 * k, x0 - bx0 * k
     big[oy : oy + ph, ox : ox + pw] = vals.reshape(ph, pw)
-    out = big.reshape(by1 - by0, k, bx1 - bx0, k).mean(axis=(1, 3))
+    out = big[::k, ::k] if skip else big.reshape(by1 - by0, k, bx1 - bx0, k).mean(axis=(1, 3))
     # crop to the binned frame (the recording drops a partial last row or column)
     cy0, cx0 = max(by0, 0), max(bx0, 0)
     cy1, cx1 = min(by1, h), min(bx1, w)
@@ -46,7 +53,7 @@ def bin_patch(y0: int, x0: int, ph: int, pw: int, vals: np.ndarray, k: int, h: i
     return cy0, cx0, cy1 - cy0, cx1 - cx0, out.astype(np.float32).ravel()
 
 
-def bin_oracle(src: Path, dst: Path, k: int) -> tuple[int, int, int]:
+def bin_oracle(src: Path, dst: Path, k: int, skip: bool = False) -> tuple[int, int, int]:
     b = src.read_bytes()
     assert b[:8] == b"CALAORC1", f"{src}: not a CALAORC1 file"
     h, w, n, t = struct.unpack_from("<4I", b, 8)
@@ -56,13 +63,14 @@ def bin_oracle(src: Path, dst: Path, k: int) -> tuple[int, int, int]:
     for _ in range(n):
         uid, flags, cy, cx = struct.unpack_from("<I4sff", b, o)
         o += 16
-        out.append(struct.pack("<I4sff", uid, flags, (cy - (k - 1) / 2) / k, (cx - (k - 1) / 2) / k))
+        off = 0.0 if skip else (k - 1) / 2
+        out.append(struct.pack("<I4sff", uid, flags, (cy - off) / k, (cx - off) / k))
         for _ in range(2):  # full, then core
             y0, x0, ph, pw = struct.unpack_from("<iiII", b, o)
             o += 16
             vals = np.frombuffer(b, "<f4", ph * pw, o)
             o += 4 * ph * pw
-            ny0, nx0, nh, nw, nv = bin_patch(y0, x0, ph, pw, vals, k, hb, wb)
+            ny0, nx0, nh, nw, nv = bin_patch(y0, x0, ph, pw, vals, k, hb, wb, skip)
             out.append(struct.pack("<iiII", ny0, nx0, nh, nw))
             out.append(nv.astype("<f4").tobytes())
     assert len(b) - o == 4 * n * t, "trailing bytes are not n x t traces"
@@ -114,8 +122,8 @@ def write_avi(path: Path, w: int, h: int, frames: list[bytes], fps: int) -> None
     path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
 
 
-def bin_video(src: Path, dst: Path, k: int) -> None:
-    """SIM's daq folder with every Miniscope AVI binned k x k (see the module doc)."""
+def bin_video(src: Path, dst: Path, k: int, skip: bool = False) -> None:
+    """SIM's daq folder with every Miniscope AVI binned k x k, or subsampled with `skip` (see the module doc)."""
     (dst / "Miniscope").mkdir(parents=True, exist_ok=True)
     for f in ("metaData.json",):
         if (src / f).exists():
@@ -139,28 +147,33 @@ def bin_video(src: Path, dst: Path, k: int) -> None:
         out = []
         for o in offs:
             fr = np.asarray(b[o : o + w * h], np.uint32).reshape(h, w)[: hb * k, : wb * k]
+            if skip:
+                out.append(fr[::k, ::k].astype(np.uint8).tobytes())
+                continue
             sm = fr.reshape(hb, k, wb, k).sum(axis=(1, 3))
             out.append(((sm + nn // 2) // nn).astype(np.uint8).tobytes())
         write_avi(q, wb, hb, out, fps)
 
 
 def main(argv: list[str]) -> None:
+    skip = "--skip" in argv
+    argv = [a for a in argv if a != "--skip"]
     if len(argv) != 3:
         sys.exit(__doc__)
     sim, out, k = Path(argv[0]).resolve(), Path(argv[1]), int(argv[2])
-    assert k >= 1
+    assert k >= 1 and not (skip and k == 1)
     out.mkdir(parents=True, exist_ok=True)
     if k == 1:
         link = out / "daq"
         if not link.exists():
             link.symlink_to(sim / "daq")
     else:
-        bin_video(sim / "daq", out / "daq", k)
-    hb, wb, n = bin_oracle(sim / "oracle.bin", out / "oracle.bin", k)
+        bin_video(sim / "daq", out / "daq", k, skip)
+    hb, wb, n = bin_oracle(sim / "oracle.bin", out / "oracle.bin", k, skip)
     if (sim / "shifts.npy").exists():
         np.save(out / "shifts.npy", np.load(sim / "shifts.npy") / k)
     shutil.copy(sim / "spec.json", out / "spec.json")
-    print(f"{out}: {wb}x{hb} px, {n} units, bin {k}")
+    print(f"{out}: {wb}x{hb} px, {n} units, {'subsampled' if skip else 'bin'} {k}")
 
 
 if __name__ == "__main__":

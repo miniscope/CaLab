@@ -39,6 +39,8 @@
 //!   --every K          checkpoint every K frames (default 300)
 //!   --perturb-frac F   oracle: share of cells perturbed (default 0.3)
 //!   --seed S           oracle: perturbation seed
+//!   --oracle-ring I:O  oracle: inner and outer radius of the library's ring
+//!                      background, px (default 12:20, whatever the pixel size)
 //!   --slow-seed S      slow-loop seed (held-out split, random slots)
 //!   --passes N         run the recording N times (default 1). Pass 1 is
 //!                      the app's Discover stage; later passes replay the
@@ -359,6 +361,19 @@
 //!                      shift (px, default 4) and its high-pass σ (px,
 //!                      default 8), which are fixed in pixels whatever the
 //!                      pixel size (results/2026-12-05-spatial-binning-eval.md)
+//!   --hot-pixels M     measurement only, not a param: `off` runs with an
+//!                      empty hot-pixel map (no pixel is replaced); `psf`
+//!                      detects with the test bounded by the optics
+//!                      (`HotPixelMap::detect_psf_bounded` at the run's
+//!                      `scales.psf_sigma_px`). `--hot-dump` writes the map's
+//!                      flags (`hot_flags.u8`, one byte per pixel: 0 ok, 1
+//!                      hot, 2 cold, 3 stuck). The map's counts are printed
+//!                      either way
+//!                      (results/2026-12-05-binning-trace-noise.md)
+//!   --inject-hot N:E   add N synthetic hot pixels to every frame read
+//!                      (constant excesses of E × 1, 2, 4, 8 grey levels in
+//!                      turn, `Recording::inject_hot`) and print how many the
+//!                      hot-pixel map flags
 //!   --motion-dog-small S / --motion-median off  measurement only, not
 //!                      params: the rigid registration's band-pass high-cut σ
 //!                      (px, default 1.5) and its 3 × 3 median prefilter, both
@@ -563,6 +578,7 @@ use calab_cala::preprocess::flatfield::{
     DitherFlatField, FlatField, FlatFieldConfig, FlatFieldSeed, OnlineFlatField, RefineOutcome,
 };
 use calab_cala::preprocess::flatten::GlowFlattener;
+use calab_cala::preprocess::hot_pixels::{HotPixelMap, FLAG_COLD, FLAG_HOT, FLAG_STUCK};
 use calab_cala::preprocess::warmup::WarmupAccumulator;
 use calab_cala::preprocess::{Calibration, Dims, Preprocessor};
 use calab_cala::qc::heldout::{HeldOutConfig, HeldOutScore, HeldOutWindow};
@@ -3399,6 +3415,7 @@ fn oracle_library(
     flat: &mut GlowFlattener,
     frac: f64,
     seed: u64,
+    ring: (f32, f32),
 ) -> (Library, HashMap<u64, (Vec<usize>, u32)>) {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let n = gt.kept.len();
@@ -3440,8 +3457,8 @@ fn oracle_library(
         .fov(fov.to_vec())
         .noise(noise.to_vec())
         .background(BackgroundModel::Ring {
-            inner_px: 12.0,
-            outer_px: 20.0,
+            inner_px: ring.0,
+            outer_px: ring.1,
         });
     let mut own: HashMap<u64, (Vec<usize>, u32)> = HashMap::new();
     for j in 0..n {
@@ -5718,6 +5735,10 @@ fn main() {
     let start: usize = arg_value(&args, "--start").map_or(50, |s| s.parse().unwrap());
     let every: usize = arg_value(&args, "--every").map_or(300, |s| s.parse().unwrap());
     let frac: f64 = arg_value(&args, "--perturb-frac").map_or(0.3, |s| s.parse().unwrap());
+    let oracle_ring: (f32, f32) = arg_value(&args, "--oracle-ring").map_or((12.0, 20.0), |s| {
+        let (i, o) = s.split_once(':').expect("--oracle-ring INNER:OUTER");
+        (i.parse().unwrap(), o.parse().unwrap())
+    });
     let seed: u64 = arg_value(&args, "--seed").map_or(1, |s| s.parse().unwrap());
     let batch_n: usize = arg_value(&args, "--batch").map_or(1, |s| s.parse().unwrap());
     let keep: f64 = arg_value(&args, "--slow-keep").map_or(1.0, |s| s.parse().unwrap());
@@ -5827,6 +5848,10 @@ fn main() {
             "binned {bin}x{bin}: {}x{} px",
             rec.dims.width, rec.dims.height
         );
+    }
+    if let Some(spec) = arg_value(&args, "--inject-hot") {
+        let (n, level) = spec.split_once(':').expect("--inject-hot N:E");
+        rec.inject_hot(n.parse().unwrap(), level.parse().unwrap());
     }
     let dims = rec.dims;
     let n_px = dims.pixels();
@@ -6053,6 +6078,46 @@ fn main() {
     }
     drop(warm);
     let cal = Calibration::from_warmup(&acc, &cfg).unwrap();
+    let cal = match arg_value(&args, "--hot-pixels").as_deref() {
+        None => cal,
+        Some("off") => Calibration::new(cal.fov().clone(), HotPixelMap::empty(dims)).unwrap(),
+        Some("psf") => {
+            let psf = scfg.psf_sigma_px;
+            let (mean, var) = (acc.mean().unwrap(), acc.variance().unwrap());
+            let hot = HotPixelMap::detect_psf_bounded(dims, &mean, &var, cal.fov(), &cfg.hot, psf)
+                .unwrap();
+            println!("hot pixels: test bounded by the optics, psf sigma {psf} px");
+            Calibration::new(cal.fov().clone(), hot).unwrap()
+        }
+        Some(m) => panic!("--hot-pixels {m}: off or psf"),
+    };
+    {
+        let hot = cal.hot_pixels();
+        println!(
+            "hot-pixel map: {} hot, {} cold, {} stuck of {} px",
+            hot.count(FLAG_HOT),
+            hot.count(FLAG_COLD),
+            hot.count(FLAG_STUCK),
+            n_px
+        );
+        if !rec.hot.is_empty() {
+            // Found per injected level (the levels cycle over the pixels).
+            let mut found = [0usize; 4];
+            for (j, &(i, _)) in rec.hot.iter().enumerate() {
+                found[j % 4] += usize::from(hot.flags()[i as usize] == FLAG_HOT);
+            }
+            println!(
+                "injected hot pixels: {} of {} flagged; by level x1 x2 x4 x8: {:?} of {} each",
+                found.iter().sum::<usize>(),
+                rec.hot.len(),
+                found,
+                rec.hot.len() / 4
+            );
+        }
+        if args.iter().any(|a| a == "--hot-dump") {
+            std::fs::write(out_dir.join("hot_flags.u8"), hot.flags()).unwrap();
+        }
+    }
     let fov = cal.fov().mask().to_vec();
     if tile_visits {
         write_fov(&out_dir.join("fov.tsv"), &fov, dims);
@@ -6668,8 +6733,17 @@ fn main() {
                         #[cfg(feature = "diagnostics")]
                         calab_cala::discover::merge_log_set_gt(g.cols.clone(), dims.width);
                         if oracle_mode {
-                            let (lib, m) =
-                                oracle_library(o, &g, dims, &fov, &noise, &mut flat, frac, seed);
+                            let (lib, m) = oracle_library(
+                                o,
+                                &g,
+                                dims,
+                                &fov,
+                                &noise,
+                                &mut flat,
+                                frac,
+                                seed,
+                                oracle_ring,
+                            );
                             println!("oracle library: {} cells", lib.len());
                             engine.set_library(Arc::new(lib)).unwrap();
                             own = Some(m);

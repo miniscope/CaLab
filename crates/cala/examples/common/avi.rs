@@ -68,6 +68,9 @@ pub struct Recording {
     /// Frames skipped at the start ([`Recording::skip`]): frame 0 of
     /// [`Recording::read`] is file frame `offset`.
     pub offset: u32,
+    /// Synthetic hot pixels added to every frame read ([`Recording::inject_hot`]):
+    /// (pixel of the binned frame, excess in grey levels).
+    pub hot: Vec<(u32, f32)>,
 }
 
 impl Recording {
@@ -100,6 +103,42 @@ impl Recording {
             bin,
             raw_dims,
             offset: 0,
+            hot: Vec::new(),
+        }
+    }
+
+    /// Add `n` synthetic hot pixels to every frame [`Recording::read`]
+    /// returns: constant excesses of `level` × 1, 2, 4 and 8 grey levels in
+    /// turn, at pixels drawn from a fixed sequence at least 3 px inside the
+    /// frame, with a per-frame dither so the u8 rounding keeps fractions.
+    pub fn inject_hot(&mut self, n: usize, level: f32) {
+        let (w, h) = (self.dims.width as u64, self.dims.height as u64);
+        let mut st = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            st = st
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            st >> 33
+        };
+        self.hot = (0..n)
+            .map(|j| {
+                let (y, x) = (3 + next() % (h - 6), 3 + next() % (w - 6));
+                ((y * w + x) as u32, level * f32::from(1u8 << (j % 4)))
+            })
+            .collect();
+    }
+
+    fn add_hot(&self, frames: &mut [u8], first: u32) {
+        for (t, f) in frames.chunks_exact_mut(self.dims.pixels()).enumerate() {
+            let mut hsh = (first + t as u32).wrapping_mul(2654435761) | 1;
+            for &(i, e) in &self.hot {
+                hsh ^= hsh << 13;
+                hsh ^= hsh >> 17;
+                hsh ^= hsh << 5;
+                let dith = (hsh >> 8) as f32 / (1u32 << 24) as f32;
+                let v = &mut f[i as usize];
+                *v = (f32::from(*v) + e + dith).floor().clamp(0.0, 255.0) as u8;
+            }
         }
     }
 
@@ -130,6 +169,9 @@ impl Recording {
             s += n;
         }
         if self.bin == 1 {
+            if !self.hot.is_empty() {
+                self.add_hot(&mut out, start);
+            }
             return out;
         }
         // Mean of each bin x bin block, rounded; a partial last row or column is dropped.
@@ -148,6 +190,9 @@ impl Recording {
                     binned.push(((sum + n / 2) / n) as u8);
                 }
             }
+        }
+        if !self.hot.is_empty() {
+            self.add_hot(&mut binned, start);
         }
         binned
     }
