@@ -15,6 +15,7 @@ import { sectionOfBlock, stagePreview, stageWords, type StagePlan } from '../lib
 import {
   ConfigBar,
   FootprintGauge,
+  SpatialBinningField,
   RepeatableField,
   ScopePresetPicker,
   SettingsForm,
@@ -97,6 +98,7 @@ export function SetupSettings(props: SetupSettingsProps): JSX.Element {
         >
           <ScopePresetPicker pipeline={props.pipeline} />
           <FootprintGauge pipeline={props.pipeline} frameWidth={props.frameWidth} />
+          <SpatialBinningField pipeline={props.pipeline} frameWidth={props.frameWidth} />
           {form('scope', 'params-scope')}
         </SettingsSection>
         <div class="settings-grid__stack">

@@ -6,7 +6,7 @@ import {
   notSettled,
   settleNote,
 } from '../lib/lookback-text.ts';
-import { leaveWarning } from '../lib/export-state.ts';
+import { resultAtRisk } from '../lib/export-state.ts';
 import type { BgSettleStatus, LookbackStatus } from '../workers/lookback-types.ts';
 
 const base: LookbackStatus = {
@@ -201,12 +201,12 @@ describe('Background settle', () => {
 });
 
 describe('leaving a result', () => {
-  it('warns before dropping an unexported result only', () => {
-    const o = { extractDone: true, exported: false, written: false };
-    expect(leaveWarning(o)).toContain('not been exported');
-    expect(leaveWarning({ ...o, exported: true })).toBeNull();
-    expect(leaveWarning({ ...o, written: true })).toBeNull();
-    expect(leaveWarning({ ...o, extractDone: false })).toBeNull();
+  it('counts a started run as at risk until its result is exported or written', () => {
+    const o = { started: true, exported: false, written: false };
+    expect(resultAtRisk(o)).toBe(true);
+    expect(resultAtRisk({ ...o, exported: true })).toBe(false);
+    expect(resultAtRisk({ ...o, written: true })).toBe(false);
+    expect(resultAtRisk({ ...o, started: false })).toBe(false);
   });
 });
 

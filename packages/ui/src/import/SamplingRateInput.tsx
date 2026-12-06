@@ -1,7 +1,7 @@
 // Sampling-rate gate: presets plus a custom value. The import cannot proceed
 // until a positive rate is confirmed.
 
-import { createSignal, Show, For, type JSX } from 'solid-js';
+import { createSignal, Show, For, untrack, type JSX } from 'solid-js';
 import { SAMPLING_RATE_PRESETS } from '@calab/core';
 import type { ImportStore } from '@calab/io';
 
@@ -12,8 +12,12 @@ export interface SamplingRateInputProps {
 }
 
 export function SamplingRateInput(props: SamplingRateInputProps): JSX.Element {
-  const [selectedRate, setSelectedRate] = createSignal<number | null>(null);
-  const [customValue, setCustomValue] = createSignal<string>('');
+  // Back at this step with data kept (`backToStart`), the previous rate is the starting choice.
+  const initialRate = untrack(() => props.store.lastSamplingRate());
+  const [selectedRate, setSelectedRate] = createSignal<number | null>(initialRate);
+  const [customValue, setCustomValue] = createSignal<string>(
+    initialRate ? String(initialRate) : '',
+  );
 
   const duration = () => {
     const rate = selectedRate();

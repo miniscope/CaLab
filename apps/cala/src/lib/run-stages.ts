@@ -156,7 +156,10 @@ export interface StageRun {
   /** Discover: the Final settle read the factors or the file, and why. */
   settleSource?: 'factors' | 'file';
   settleSourceReason?: string;
-  /** Extract: it solved the frames rebuilt from the factors (and which), or replayed the file and why. */
+  /**
+   * Extract: it solved a live stream's factors (and which), or replayed the file of a run on the
+   * factor route and why (`EXTRACT_FILE_REASON`). Absent: a run without factors.
+   */
   source?: 'factors' | 'file';
   sourceReason?: string;
   /** Extract on the file: where its motion correction ran at the end (`wasm-failed`: the GPU failed during the run). */

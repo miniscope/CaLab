@@ -6,15 +6,19 @@ import { test, expect, skipWithoutOpfs } from './fixtures.ts';
 import { extract, metaText, noFileSystemAccess, unzip, writeAnimal } from './cala-helpers.ts';
 
 /**
- * A Joint run of two sessions on the factor route, on the CPU (`?factors=file`, which runs
- * headless): its windows are cut at the session start (two sessions of 590 frames, shorter than
- * one 600-frame window, so a window without the cut would hold frames of both), and every
- * session's export says the Final settle and Extract read the factors. With the factors given up
- * mid-run (`?debug&cbacklog`, a backlog cap no window fits), every session's export says both read
- * the file, with the reason. With too little browser storage for its factors
- * (`navigator.storage.estimate` stubbed), the run compresses nothing and every session reads the
- * files from the start, with the reason.
+ * A Joint run of two sessions on the factor route (the default, on the GPU; `?factors=file` is
+ * the CPU route, which runs headless; `?factors=0` re-reads the files): its windows are cut at
+ * the session start (two sessions of 590 frames, shorter than one 600-frame window, so a window
+ * without the cut would hold frames of both), and every session's export says the Final settle
+ * read the factors and Extract replayed the file, with Extract's reason (`EXTRACT_FILE_REASON`).
+ * With the factors given up mid-run (`?debug&cbacklog`, a backlog cap no window fits), every
+ * session's export says the settle read the file too, with the reason. With too little browser
+ * storage for its factors (`navigator.storage.estimate` stubbed), the run compresses nothing and
+ * every session's settle reads the files from the start, with the reason.
  */
+
+/** The start of Extract's reason on the factor route (`EXTRACT_FILE_REASON`). */
+const EXTRACT_FILE = 'Extract reads the file of a recording';
 
 const FRAMES = 590;
 const DAYS = ['2026_11_10', '2026_11_11'];
@@ -88,29 +92,78 @@ async function jointRun(
   };
 }
 
-test('Cala: a Joint run with ?factors=file settles and extracts every session on its factors', async ({
+test('Cala: a Joint run with ?factors=file settles every session on its factors and extracts from the files', async ({
   page,
   browserName,
 }) => {
   skipWithoutOpfs(browserName);
   test.setTimeout(600_000);
   const { metas, discover, extract: ext } = await jointRun(page, '?factors=file&debug');
-  // The run file: what the measurement counts (both stages on the factors).
+  // The run file: what the measurement counts (the settle on the factors, Extract on the files).
   expect(discover.settle_source).toBe('factors');
-  expect(ext.source).toBe('factors');
+  expect(ext.source).toBe('file');
+  expect(ext.source_reason).toContain(EXTRACT_FILE);
   for (const meta of metas) {
     const text = JSON.stringify(meta);
     expect(meta.format_version).toBe(10);
     expect(text).toContain('"settle_source":"factors"');
-    expect(text).toContain('"source":"factors"');
-    expect(text).not.toContain('"source":"file"');
-    expect(text).toContain('Extract read the factors');
+    // Extract's stage record (the run record's `final_settle.source` is the settle's, the factors).
+    expect((meta.stages as Stage[]).find((s) => s.stage === 'extract')).toMatchObject({
+      source: 'file',
+    });
+    expect(text).toContain(EXTRACT_FILE);
+    expect(text).toContain('the Final settle read the factors; Extract replayed the file');
     // Each session's export holds its own frames.
     expect(meta.frames).toBe(FRAMES);
   }
 });
 
-test('Cala: a Joint run whose factors are given up mid-run settles and extracts every session on the files, saying why', async ({
+test('Cala: a Joint run without a switch is a GPU factor run; without WebGPU it reads the files and says why', async ({
+  page,
+  browserName,
+}) => {
+  skipWithoutOpfs(browserName);
+  test.setTimeout(600_000);
+  const { metas, discover, extract: ext } = await jointRun(page, '?debug');
+  const webgpu = await page.evaluate(async () => {
+    const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
+    return gpu !== undefined && (await gpu.requestAdapter()) !== null;
+  });
+  test.info().annotations.push({ type: 'webgpu', description: String(webgpu) });
+  // The run took the factor plan: Extract's stage record names its source, the file, with its
+  // reason (Discover's settle source can be missing on a run this short, which ends before the
+  // settle reports its source).
+  expect(ext.source).toBe('file');
+  expect(ext.source_reason).toContain(EXTRACT_FILE);
+  if (webgpu) return;
+  // Headless Chromium and Firefox have no WebGPU adapter: the compressor cannot start.
+  expect(discover.settle_source ?? 'file').toBe('file');
+  for (const meta of metas) {
+    const text = JSON.stringify(meta);
+    expect(text).toContain('"source":"file"');
+    expect(text).toContain('GPU compressor could not start');
+    expect(meta.frames).toBe(FRAMES);
+  }
+});
+
+test('Cala: a Joint run with ?factors=0 re-reads the files and records no factor route', async ({
+  page,
+  browserName,
+}) => {
+  skipWithoutOpfs(browserName);
+  test.setTimeout(600_000);
+  const { metas, discover, extract: ext } = await jointRun(page, '?factors=0&debug');
+  expect(discover.settle_source).toBeUndefined();
+  expect(ext.source).toBeUndefined();
+  for (const meta of metas) {
+    const text = JSON.stringify(meta);
+    expect(text).not.toContain('settle_source');
+    expect(text).not.toContain('"source":"factors"');
+    expect(meta.frames).toBe(FRAMES);
+  }
+});
+
+test('Cala: a Joint run whose factors are given up mid-run settles every session on the files, saying why', async ({
   page,
   browserName,
 }) => {
@@ -124,7 +177,7 @@ test('Cala: a Joint run whose factors are given up mid-run settles and extracts 
   expect(discover).toMatchObject({ settle_source: 'file' });
   expect(discover.settle_source_reason).toContain('The windows waiting for compression');
   expect(ext).toMatchObject({ source: 'file' });
-  expect(ext.source_reason).toContain('The windows waiting for compression');
+  expect(ext.source_reason).toContain(EXTRACT_FILE);
   for (const meta of metas) {
     const text = JSON.stringify(meta);
     expect(text).toContain('"settle_source":"file"');
@@ -151,7 +204,7 @@ test('Cala: a Joint run whose factors would not fit in the browser storage reads
   expect(discover).toMatchObject({ settle_source: 'file' });
   expect(discover.settle_source_reason).toContain('The factors of this run would need about');
   expect(ext).toMatchObject({ source: 'file' });
-  expect(ext.source_reason).toContain('The factors of this run would need about');
+  expect(ext.source_reason).toContain(EXTRACT_FILE);
   for (const meta of metas) {
     const text = JSON.stringify(meta);
     expect(text).toContain('"settle_source":"file"');

@@ -6,7 +6,6 @@ import {
   type FactorState,
 } from './compress-store.ts';
 
-/** One Extract job in the compress worker. */
 /** How an Extract job on factors ended: frames, wall ms per frame, and (with the extractor) its windows and helpers. */
 export interface FactorJobDone {
   frames: number;
@@ -16,6 +15,7 @@ export interface FactorJobDone {
   workers?: number;
 }
 
+/** One Extract job in the compress worker. */
 export interface FactorJob {
   done: Promise<FactorJobDone>;
   cancel(): void;
@@ -23,10 +23,8 @@ export interface FactorJob {
 
 /** What `pass2-store` needs of a live stream's factors. */
 export interface FactorExtractPort {
-  /** This run is a `?factors` stream. */
+  /** This run is a `?factors` stream (only a stream's Extract reads factors; a recording's replays the file). */
   active(): boolean;
-  /** 'stream': a `?factors` stream (waits for `ready`); 'file': a `?factors=file` recording (never waits); null: neither. */
-  mode?(): 'stream' | 'file' | null;
   state(): FactorState;
   /** Why the factors cannot be read yet or at all (null: they can). */
   blocked(): string | null;
@@ -59,7 +57,6 @@ export function createFactorExtract(
   active: () => boolean,
   ended: () => boolean,
   frames: () => number,
-  fileRun: () => boolean = () => false,
 ): FactorExtractPort {
   let next = 1;
   let cur: {
@@ -97,15 +94,10 @@ export function createFactorExtract(
         ...(msg.workers !== undefined ? { workers: msg.workers } : {}),
       });
   };
-  const fileState = (): FactorState => store.fileFactors(ended(), frames());
   return {
     active,
-    mode: () => (active() ? 'stream' : fileRun() ? 'file' : null),
-    state: () => (fileRun() && !active() ? fileState() : store.factors(ended(), frames())),
-    blocked: () =>
-      fileRun() && !active()
-        ? store.fileBlocked(ended(), frames())
-        : factorsBlocked(store.factors(ended(), frames()), store.status(), store.error()),
+    state: () => store.factors(ended(), frames()),
+    blocked: () => factorsBlocked(store.factors(ended(), frames()), store.status(), store.error()),
     changed: () => store.changed(),
     info: () => store.factorInfo(),
     run(version, library, onWindow) {

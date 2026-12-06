@@ -44,14 +44,14 @@ async function openAndExtract(page: Page, query: string, frames = FRAMES): Promi
   });
 }
 
-test('Cala: with ?factors=file a recording settles and extracts on its factors', async ({
+test('Cala: with ?factors=file a recording settles on its factors and extracts from the file', async ({
   page,
   browserName,
 }) => {
   skipWithoutOpfs(browserName);
   test.setTimeout(300_000);
   await openAndExtract(page, '?factors=file&debug');
-  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors');
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (from the file)');
   const settle = await page.evaluate(() => {
     const c = (
       window as unknown as {
@@ -73,8 +73,14 @@ test('Cala: with ?factors=file a recording settles and extracts on its factors',
   const meta = metaText(npz);
   expect(meta).toContain('"format_version":10');
   expect(meta).toContain('"settle_source":"factors"');
-  expect(meta).toContain('"source":"factors"');
-  expect(meta).toContain('Extract read the factors');
+  // Extract's stage record: the file, and why (the run record's `final_settle.source` is the
+  // settle's, the factors).
+  const extract = (JSON.parse(meta).stages as { stage: string; source?: string }[]).find(
+    (s) => s.stage === 'extract',
+  );
+  expect(extract).toMatchObject({ source: 'file' });
+  expect(meta).toContain('"source_reason":"Extract reads the file of a recording');
+  expect(meta).toContain('Extract replayed the file');
 });
 
 test('Cala: the settle on the factors goes window by window by default', async ({
@@ -89,7 +95,7 @@ test('Cala: the settle on the factors goes window by window by default', async (
   await page.goto('Cala/?factors=file&debug');
   await page.getByTestId('folder-input').setInputFiles(writeMovie());
   await startRun(page);
-  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors', {
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (from the file)', {
     timeout: 180_000,
   });
   const settle = await page.evaluate(() => {
@@ -167,7 +173,7 @@ test('Cala: a params file with the frame settle engine settles frame by frame on
   await sheet.getByTestId('config-load-input').setInputFiles(config);
   await expect(sheet.getByTestId('config-file')).toContainText('frame.json');
   await startRun(page);
-  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors', {
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (from the file)', {
     timeout: 180_000,
   });
   const run = JSON.parse(metaText(await exportNpz(page))).run;
@@ -191,21 +197,22 @@ test('Cala: with ?factors=0 a recording has no factors', async ({ page }) => {
   expect(meta).not.toContain('No factors');
 });
 
-test('Cala: a ?factors=file recording compressed and extracted by a pool of three settles and extracts on its factors', async ({
+test('Cala: a ?factors=file recording compressed by a pool of three settles on its factors', async ({
   page,
   browserName,
 }) => {
   skipWithoutOpfs(browserName);
   test.setTimeout(300_000);
   await openAndExtract(page, '?factors=file&debug&cpool=3,3,3');
-  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (on the factors');
+  await expect(page.getByTestId('pass2-status')).toContainText('Extract done (from the file)');
   await expect(page.getByTestId('compress-readout')).toContainText('3 workers');
   const meta = metaText(await exportNpz(page));
   expect(meta).toContain('"format_version":10');
   expect(meta).toContain('"settle_source":"factors"');
   expect(meta).toContain('"compress_workers":3');
   expect(meta).toContain('"compress_workers_after":3');
-  expect(meta).toContain('"extract_workers":3');
+  // A recording's Extract replays the file: the factor extractor's pool (X) has no work.
+  expect(meta).not.toContain('"extract_workers"');
 });
 
 test('Cala: a recording without a switch is a GPU factor run; without WebGPU it reads the file and says why', async ({
@@ -215,7 +222,7 @@ test('Cala: a recording without a switch is a GPU factor run; without WebGPU it 
   skipWithoutOpfs(browserName);
   test.setTimeout(300_000);
   // No switch: the GPU route (what ?factors=gpu asks for). Headless Chromium and Firefox have no
-  // WebGPU adapter: the compressor cannot start, so the settle and Extract read the file.
+  // WebGPU adapter: the compressor cannot start, so the settle reads the file (Extract always does).
   // Playwright's WebKit can have one; with a GPU the run may take either way.
   await openAndExtract(page, '?debug', FILE_FRAMES);
   const webgpu = await page.evaluate(async () => {

@@ -143,7 +143,23 @@ export const HISTORY_BYTE_BUDGET = 256 * 1024 * 1024;
 // --- Signals ---
 
 const [iterationHistory, setIterationHistory] = createSignal<IterationHistoryEntry[]>([]);
-const [runState, setRunState] = createSignal<RunState>('idle');
+const [runState, setRunStateSignal] = createSignal<RunState>('idle');
+/** The finished run's results were saved to the project, downloaded or sent to the bridge. */
+const [resultsKept, setResultsKept] = createSignal(false);
+
+/** Set where the run stands; a run that starts or resumes has nothing kept yet. */
+function setRunState(state: RunState): void {
+  if (state === 'running') setResultsKept(false);
+  setRunStateSignal(state);
+}
+
+/** Record that the finished run's results were saved to the project, downloaded or sent to the bridge. */
+function markResultsKept(): void {
+  setResultsKept(true);
+}
+
+/** True while a finished run's results exist only on screen (not saved, downloaded or sent). */
+const resultsUnsaved = (): boolean => runState() === 'complete' && !resultsKept();
 const [currentIteration, setCurrentIteration] = createSignal(0);
 const [totalSubsetTraceJobs, setTotalSubsetTraceJobs] = createSignal(0);
 const [completedSubsetTraceJobs, setCompletedSubsetTraceJobs] = createSignal(0);
@@ -206,6 +222,7 @@ const pveValues = createMemo(() => [...cellResultLookup().values()].map((r) => r
 
 function resetIterationState(): void {
   setRunState('idle');
+  setResultsKept(false);
   setRunPhase('idle');
   setCurrentIteration(0);
   setTotalSubsetTraceJobs(0);
@@ -331,6 +348,8 @@ function bulkUpdateTraceResults(entries: Record<string, TraceResultEntry>): void
 export {
   runState,
   setRunState,
+  markResultsKept,
+  resultsUnsaved,
   currentIteration,
   setCurrentIteration,
   totalSubsetTraceJobs,

@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { boundaryFlagJson, summarize } from '../lib/boundary-flags.ts';
+import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { StreamHistory } from '@calab/compute';
 import {
@@ -21,6 +22,8 @@ import { seedWire } from '../lib/seed.ts';
 import { FLAG_LOW_SNR, FLAG_UNMEASURED, type CellQcRow, type QcSnapshot } from '../lib/qc.ts';
 import type { StageRun } from '../lib/run-stages.ts';
 import type { LibraryView } from '../workers/slow-types.ts';
+import type { ResultFactors } from '../components/ResultView.tsx';
+import type { FactorSource } from '../lib/factor-source.ts';
 import { initTestWasm } from './wasm-test.ts';
 
 beforeAll(initTestWasm);
@@ -479,6 +482,37 @@ describe('ResultView', () => {
       dispose();
       root.remove();
     }
+  });
+
+  it('turns Show factors on when the factors arrive after the result opened, and disposes them', async () => {
+    const { ResultView } = await import('../components/ResultView.tsx');
+    const r = await openResult(new Blob([await buildCalaExport(await input())]));
+    const [factors, setFactors] = createSignal<ResultFactors>({
+      unavailable: 'The factors are still being written.',
+    });
+    const disposed = vi.fn();
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <ResultView result={r} origin={{}} factors={factors()} />, root);
+    try {
+      const details = root.querySelector<HTMLDetailsElement>('[data-testid="result-advanced"]')!;
+      details.open = true;
+      const toggle = () => root.querySelector<HTMLInputElement>('[data-testid="factors-toggle"]')!;
+      expect(toggle().disabled).toBe(true);
+      expect(root.querySelector('[data-testid="factors-note"]')?.textContent).toMatch(
+        /still being written/,
+      );
+      setFactors({ source: { dispose: disposed } as unknown as FactorSource, replay: null });
+      // The same panel, still open: only the toggle and its note change.
+      expect(root.querySelector('[data-testid="result-advanced"]')).toBe(details);
+      expect(details.open).toBe(true);
+      expect(toggle().disabled).toBe(false);
+      expect(disposed).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+      root.remove();
+    }
+    expect(disposed).toHaveBeenCalledTimes(1);
   });
 
   it('offers the mean and max images of an export', async () => {

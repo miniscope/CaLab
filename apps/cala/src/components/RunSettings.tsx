@@ -17,11 +17,11 @@ import {
   readConfigFile,
   type ConfigRefusal,
 } from '../lib/config-file.ts';
-import { NOT_APPLIED, type ParamsLayer } from '../lib/run-params.ts';
+import { mergeLayers, NOT_APPLIED, type ParamsLayer } from '../lib/run-params.ts';
 import { SET_AT_START, sheetShows } from '../lib/sheet-fields.ts';
 import { FPS_OVERRIDE_POINTER, sectionOfBlock, type SetupSection } from '../lib/setup-view.ts';
 import { assumedPreset, SCOPE_PRESETS, scopePreset } from '../params/presets.ts';
-import { assumedScopeLabel, pixelScale } from '../lib/param-layers.ts';
+import { assumedScopeLabel, diameterPlan, layerIssue, pixelScale } from '../lib/param-layers.ts';
 import type { CalaParams } from '../params/cala-params.d.ts';
 
 /**
@@ -405,6 +405,71 @@ export function RepeatableField(props: { pipeline: PipelineStore; live?: boolean
             : undefined
         }
         testid="params-repeatable"
+      />
+    </section>
+  );
+}
+
+const SPATIAL_BINNING = '/input/spatial_binning';
+
+/**
+ * Why 2 × 2 spatial binning cannot run on a recording saved `frameWidth` px wide with the
+ * request's other settings (null: it can): the engine's refusal of the binned scales (footprint
+ * diameter, point-spread σ, background ring), as `resolve` gives it.
+ */
+export function spatialBinningRefusal(requested: ParamsLayer, frameWidth: number): string | null {
+  const at2 = mergeLayers(requested, { input: { spatial_binning: 2 } } as ParamsLayer);
+  const d = diameterPlan(at2, frameWidth);
+  return (d.issues[0] ?? layerIssue(at2, frameWidth))?.message ?? null;
+}
+
+/**
+ * Spatial binning (`input.spatial_binning`): Off or 2 × 2. 2 × 2 is offered when the binned
+ * scales stay in the engine's range (`spatialBinningRefusal`); a request already at 2 × 2 keeps
+ * the control so it can go back to Off.
+ */
+export function SpatialBinningField(props: {
+  pipeline: PipelineStore;
+  frameWidth: number;
+}): JSX.Element {
+  const params = () => props.pipeline.params;
+  const on = () => params().value(SPATIAL_BINNING) === 2;
+  const refusal = () => spatialBinningRefusal(params().requested(), props.frameWidth);
+  const d = () => params().diameter(props.frameWidth);
+  return (
+    <section class="cala-sheet__slot" aria-label="Spatial binning" data-slot="spatial-binning">
+      <ParamForm
+        schema={PARAMS_SCHEMA}
+        level="main"
+        value={(ptr) => params().value(ptr)}
+        source={(ptr) => params().source(ptr)}
+        onChange={(ptr, v) => params().set(ptr, v)}
+        onReset={(ptr) => params().reset(ptr)}
+        include={(f) => f.pointer === SPATIAL_BINNING}
+        groupTitles={{ input: 'Spatial binning' }}
+        extras={(f) =>
+          f.pointer === SPATIAL_BINNING
+            ? {
+                testid: 'spatial-binning',
+                disabled:
+                  !on() && refusal() !== null ? `Not for this recording: ${refusal()}` : null,
+                note: (
+                  <span data-testid="spatial-binning-note">
+                    {on() && refusal() !== null
+                      ? `Too coarse for this recording: ${refusal()}`
+                      : on()
+                        ? `Every stage reads the frames averaged 2 × 2: about 4× fewer pixels, faster and lighter. Footprints and exports are on the binned grid${
+                            d().umPerPx !== null
+                              ? ` (${d().umPerPx!.toPrecision(3)} µm per pixel)`
+                              : ''
+                          }.`
+                        : 'Average 2 × 2 pixels before every stage, for speed and memory.'}
+                  </span>
+                ),
+              }
+            : undefined
+        }
+        testid="params-spatial-binning"
       />
     </section>
   );

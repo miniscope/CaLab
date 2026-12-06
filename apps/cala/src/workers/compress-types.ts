@@ -112,6 +112,12 @@ export type FastToCompress =
       /** `count * width * height` values, frame after frame. Transferred. */
       data: Float32Array;
     }
+  /**
+   * Discover's per-pixel noise map (`Preprocessor.noiseSigma`) as of the batch starting at stream
+   * frame `start`, for the factors inspector: the runner keeps the newest map of each session
+   * beside the factors (`noiseName`). Transferred.
+   */
+  | { type: 'noise'; session: number; start: number; data: Float32Array }
   /** The newest footprint library (`TraceLibrary.toBytes()`), for the back-fill. Transferred. */
   | { type: 'library'; session: number; version: number; bytes: Uint8Array }
   /** Close the open (shorter) window; `final`: the recording ended. */

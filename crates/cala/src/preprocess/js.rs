@@ -43,6 +43,39 @@ fn check_batch(func: &str, len: usize, count: u32, n: usize) -> Result<usize, Js
     }
 }
 
+/// `src` (whole 8-bit frames of `width × height`) binned `k` × `k`
+/// ([`super::binning::bin_frames`]): `⌊width / k⌋ × ⌊height / k⌋` per frame.
+#[wasm_bindgen(js_name = binFrames)]
+pub fn bin_frames(src: &[u8], width: u32, height: u32, k: u32) -> Result<Vec<u8>, JsError> {
+    bin_into("binFrames", src, width, height, k)
+}
+
+/// [`bin_frames`] for 16-bit frames.
+#[wasm_bindgen(js_name = binFrames16)]
+pub fn bin_frames16(src: &[u16], width: u32, height: u32, k: u32) -> Result<Vec<u16>, JsError> {
+    bin_into("binFrames16", src, width, height, k)
+}
+
+fn bin_into<T: super::binning::BinSample + Default>(
+    func: &str,
+    src: &[T],
+    width: u32,
+    height: u32,
+    k: u32,
+) -> Result<Vec<T>, JsError> {
+    if k == 0 {
+        return Err(JsError::new(&format!(
+            "{func}: spatial binning must be at least 1"
+        )));
+    }
+    let (w, h, k) = (width as usize, height as usize, k as usize);
+    let (bw, bh) = super::binning::binned_dims(w, h, k);
+    let frames = src.len().checked_div(w * h).unwrap_or(0);
+    let mut dst = vec![T::default(); frames * bw * bh];
+    super::binning::bin_frames(src, w, h, k, &mut dst).map_err(|e| js_err(func, e))?;
+    Ok(dst)
+}
+
 /// Accumulates the warm-up frames, then builds a [`JsPreprocessor`].
 #[wasm_bindgen(js_name = PreprocessWarmup)]
 pub struct JsWarmup {

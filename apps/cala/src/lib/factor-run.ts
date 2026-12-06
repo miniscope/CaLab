@@ -1,13 +1,15 @@
 /**
  * Factor runs: a live stream's Final settle and Extract read the factors
- * Discover wrote during the stream. A recording's windows are compressed on the GPU
- * while Discover runs and its settle and Extract read those factors when
- * complete (the GPU route, what `?factors=gpu` asks for). Both are the default;
+ * Discover wrote during the stream (a stream has no file). A recording's windows are
+ * compressed on the GPU while Discover runs and its Final settle reads those factors
+ * when complete (the GPU route, what `?factors=gpu` asks for); its Extract always
+ * replays the file (`EXTRACT_FILE_REASON`). Both routes are the default;
  * `?factors=0` turns them off. `?factors=file` selects the recording's
  * factor run on the CPU, and `?factors` on a recording is a `?compress` run.
- * A Joint run of several sessions takes the factor route only with an explicit
- * `?factors=file` or `?factors=gpu`, and as a whole: every session's settle
- * and Extract read the factors, or every session's reads the files.
+ * A Joint run of several sessions takes the same route a recording does (the GPU by
+ * default) and takes it as a whole: every session's settle reads the factors, or every
+ * session's reads the files (`?factors=0` asks for the files); every session's Extract
+ * replays its file.
  */
 import type { CompressTiling } from '../workers/compress-types.ts';
 import type { StageRun } from './run-stages.ts';
@@ -22,7 +24,10 @@ export interface FactorRunPlan {
   compress: CompressTiling | null;
   /** The slow loop settles on the factors after the stream ends (`SlowInit.factorSettle`). */
   factorSettle: boolean;
-  /** A recording's factor run: the settle and Extract read the factors when complete (`SlowInit.factorFile`). */
+  /**
+   * A recording's or Joint run's factor run: the Final settle reads the factors when complete
+   * (`SlowInit.factorFile`); Extract replays the file (`EXTRACT_FILE_REASON`).
+   */
   factorFile: boolean;
   /** A factor file run compressed on the GPU (the default, `?factors=gpu`; absent: on the CPU, `?factors=file`). */
   gpu?: boolean;
@@ -33,8 +38,8 @@ export interface FactorRunPlan {
   gpuKeepOnWait?: boolean;
   /**
    * With `factorFile` and `compress` null: a factor run refused at its start. Nothing is
-   * compressed, and the settle and Extract read the file, for this reason (their stage records'
-   * `settle_source_reason` and `source_reason`).
+   * compressed, and the Final settle reads the file, for this reason (Discover's stage record's
+   * `settle_source_reason`).
    */
   fileReason?: string;
 }
@@ -47,18 +52,18 @@ const MIN_FACTOR_WINDOW = 20;
 
 /** Why a Joint run refuses the factor route at its start: its windows cannot be cut. */
 export const FACTOR_CUTS_FILE =
-  'A session of one frame cannot be cut into factor windows, so this Joint run reads the files.';
+  'A session of one frame cannot be cut into factor windows, so the Final settle of this Joint run reads the files.';
 
 /**
- * Which route a run takes. A Joint run takes the factor route only when the page asks for it
- * (`?factors=file` or `?factors=gpu`); without a switch it reads the files. It refuses the route
- * at its start (`fileReason`) when its windows cannot be cut at every session start.
+ * Which route a run takes. A Joint run takes the route a recording takes: the GPU factor route
+ * without a switch, the CPU one with `?factors=file`, the files with `?factors=0`. It refuses the
+ * route at its start (`fileReason`) when its windows cannot be cut at every session start.
  */
 export function factorRunPlan(o: {
   live: boolean;
   /** `?factors` (or `?factors=file`) on the page. */
   factors: boolean;
-  /** A recording's factor run (`?factors=file`, `?factors=gpu` or no switch). */
+  /** A recording's or Joint run's factor run (`?factors=file`, `?factors=gpu` or no switch). */
   factorsFile?: boolean;
   /** A factor file run compresses on the GPU (`?factors=gpu` or no switch). */
   factorsGpu?: boolean;
@@ -78,9 +83,10 @@ export function factorRunPlan(o: {
   const none = { factorSettle: false, factorFile: false };
   if ((o.factors || o.factorsDefault) && o.live && o.discover)
     return { compress: FACTOR_TILING, factorSettle: true, factorFile: false };
-  // A Joint run's route: only an explicit `?factors=file` or `?factors=gpu` (`factors` is the
-  // page's switch, `factorsFile` true without one too).
-  const jointRoute = o.joint !== undefined && o.factors && o.factorsFile;
+  // A Joint run's route is a recording's factor file route: `?factors=file`, `?factors=gpu` or
+  // no switch (`factorsFile` is false with `?factors=0` and a bare `?factors`).
+  const jointRoute =
+    o.joint !== undefined && o.factorsFile === true && (o.factors || o.factorsDefault === true);
   if (
     jointRoute &&
     o.discover &&
@@ -126,7 +132,7 @@ export function factorBytes(frames: number, width: number, height: number): numb
 /** Why a factor run reads the file from its start: its factors would not fit in the browser's storage. */
 export function factorStorageText(need: number, free: number): string {
   const gb = (b: number) => (b / 2 ** 30).toFixed(1);
-  return `The factors of this run would need about ${gb(need)} GB of browser storage and ${gb(free)} GB is free, so the settle and Extract read the file.`;
+  return `The factors of this run would need about ${gb(need)} GB of browser storage and ${gb(free)} GB is free, so the Final settle reads the file.`;
 }
 
 /**
@@ -217,11 +223,21 @@ export function factorsFromPage(p: URLSearchParams): PageFactors {
   };
 }
 
+/**
+ * Why a recording's or Joint run's Extract replays the file although the run compressed factors
+ * (Extract's stage record's `source_reason`). Extract solved on the factors scales a cell's weak
+ * events down in windows where that cell has no large event; see
+ * tools/cala-eval/results/2026-12-04-factor-trace-error.md and
+ * tools/cala-eval/results/2026-12-05-factor-footprint-retention.md.
+ */
+export const EXTRACT_FILE_REASON =
+  "Extract reads the file of a recording: solved on the factors, a cell's weak events in windows without a large event come out too small.";
+
 /** The Results note of a `?factors` stream (the plain stream says `LIVE_NOTE`). */
 export const FACTORS_LIVE_NOTE =
   "A live stream settles and extracts on the factors Discover wrote during the stream (there is no file to re-read; ?factors=0 turns this off). The export keeps the live traces beside Extract's.";
 
-/** `meta_json.notes` of a recording's factor run (GPU or `?factors=file`): what the settle and Extract read. */
+/** `meta_json.notes` of a recording's factor run (GPU or `?factors=file`): what the Final settle and Extract read. */
 export function fileFactorNotes(
   stages: readonly Pick<StageRun, 'stage' | 'settleSource' | 'source'>[],
 ): string[] {
@@ -234,18 +250,8 @@ export function fileFactorNotes(
       : d?.settleSource === 'file'
         ? 'the Final settle re-read the file'
         : 'there was no Final settle';
-  const extract =
-    e?.source === 'factors'
-      ? 'Extract read the factors'
-      : e?.source === 'file'
-        ? 'Extract replayed the file'
-        : 'Extract did not run';
-  const notes = [
+  const extract = e?.source === 'file' ? 'Extract replayed the file' : 'Extract did not run';
+  return [
     `A recording's factor run: ${settle}; ${extract} (stage records: settle_source, source and their reasons).`,
   ];
-  if (e?.source === 'factors')
-    notes.push(
-      "Extract's traces (traces, traces_signed) are solved on low-rank frames rebuilt from the factors and carry less per-frame noise than traces solved on the file.",
-    );
-  return notes;
 }

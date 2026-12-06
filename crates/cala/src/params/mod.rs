@@ -134,18 +134,24 @@ pub fn preset_psf_sigma_um(id: &str) -> Option<f64> {
 
 /// µm per frame pixel of the assumed microscope ([`ASSUMED_PRESET`]) at
 /// full frame: its sensor pixel ÷ its magnification, binning 1 whatever the
-/// frame width (a cropped or unknown frame is not taken as binned). Read
-/// once.
+/// frame width (a cropped or unknown frame is not taken as binned).
 pub fn assumed_um_per_px() -> f64 {
-    static UM: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *UM.get_or_init(|| {
+    assumed_um_per_px_binned(1)
+}
+
+/// [`assumed_um_per_px`] for pixels of `k` × `k` sensor pixels: sensor pixel
+/// × `k` ÷ magnification. The optics are read once.
+pub fn assumed_um_per_px_binned(k: u32) -> f64 {
+    static OPTICS: std::sync::OnceLock<(f64, f64)> = std::sync::OnceLock::new();
+    let (pixel, mag) = *OPTICS.get_or_init(|| {
         let o = preset_optics(ASSUMED_PRESET).expect("the assumed preset exists");
         let pixel = o
             .sensor_pixel_um
             .expect("the assumed preset's sensor pixel");
         let mag = o.magnification.expect("the assumed preset's magnification");
-        pixel / mag
-    })
+        (pixel, mag)
+    });
+    pixel * f64::from(k) / mag
 }
 
 /// All run parameters of cala.
@@ -237,7 +243,7 @@ pub struct Optics {
     /// ratio is within 3 % of a whole number of at least 2 (a binned frame),
     /// else 1 (a full or cropped frame: a crop can be any width).
     #[schemars(
-        title = "Binning",
+        title = "Sensor binning",
         range(min = 1, max = 16),
         extend(
             "x-unit" = "count",
@@ -285,9 +291,9 @@ pub struct Scales {
         extend("x-unit" = "ratio", "x-level" = "main")
     )]
     pub footprint_spread: f64,
-    /// The footprint diameter in pixels, set directly. When set it
-    /// overrides the diameter from the cell body, the spread and the
-    /// optics. Detection and every cell-scale radius follow the resolved
+    /// The footprint diameter in pixels of the recording as saved (divided
+    /// by `input.spatial_binning`), set directly. When set it overrides the
+    /// diameter from the cell body, the spread and the optics. Detection and every cell-scale radius follow the resolved
     /// diameter. `null`: the cell body diameter × the spread
     /// ÷ µm per pixel, of the optics when they are known, else of the
     /// assumed microscope (Miniscope V4, `x-assumed-preset`).
@@ -318,8 +324,9 @@ pub struct Scales {
         )
     )]
     pub psf_sigma_um: Option<f64>,
-    /// The point-spread σ in frame pixels, set directly; overrides
-    /// `psf_sigma_um` and the optics. A params file of layout version 6 or
+    /// The point-spread σ in pixels of the recording as saved (divided by
+    /// `input.spatial_binning`), set directly; overrides `psf_sigma_um` and
+    /// the optics. A params file of layout version 6 or
     /// older that sets it keeps its value, so it reproduces its runs.
     /// `null`: `psf_sigma_um` through the optics.
     #[schemars(
@@ -340,7 +347,8 @@ pub struct Scales {
         extend("x-unit" = "um", "x-level" = "advanced")
     )]
     pub flatten_sigma_um: f64,
-    /// σ of the flattening low-pass in pixels; overrides the length above.
+    /// σ of the flattening low-pass in pixels of the recording as saved
+    /// (divided by `input.spatial_binning`); overrides the length above.
     /// `null`: `flatten_sigma_um` through the optics.
     #[schemars(
         title = "Flatten σ in pixels",
@@ -400,8 +408,8 @@ pub struct Time {
 
 // ---- input ----
 
-/// Which part of the frame is processed.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// Which part of the frame is processed, and at what resolution.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Input {
     /// The rectangle of the motion-corrected frame that is processed.
@@ -411,6 +419,34 @@ pub struct Input {
         extend("x-unit" = "px", "x-level" = "main", "x-widget" = "crop-rect")
     )]
     pub crop: Option<CropRect>,
+    /// Average each 2 × 2 block of the recording's pixels into one as the
+    /// frames are read, before every stage: a quarter of the pixels, so
+    /// faster and lighter, with a small loss on small or dim cells.
+    /// Lengths at the sample stay the same and halve in pixels; the slow-loop
+    /// tile and margin and every pixel-valued field count pixels of the
+    /// recording as saved, so they halve too. Footprints, traces and exports
+    /// are on the binned grid. A run is refused when the binned footprint is
+    /// under 4 px or the point-spread σ under 0.6 px; it was measured down to
+    /// 5 px footprints. Binning at acquisition is `optics.binning`.
+    #[schemars(
+        title = "Spatial binning",
+        extend(
+            "x-unit" = "count",
+            "x-level" = "main",
+            "enum" = [1, 2],
+            "x-enum-labels" = ["Off", "2 × 2"]
+        )
+    )]
+    pub spatial_binning: u32,
+}
+
+impl Default for Input {
+    fn default() -> Self {
+        Input {
+            crop: None,
+            spatial_binning: 1,
+        }
+    }
 }
 
 /// A rectangle of the frame, in pixels from the top-left corner.
@@ -635,7 +671,8 @@ pub struct Fov {
         extend("x-unit" = "none", "x-level" = "advanced")
     )]
     pub fit_disk: bool,
-    /// Pixels removed from the field of view's edge.
+    /// Pixels of the recording as saved removed from the field of view's
+    /// edge (divided by `input.spatial_binning`, rounded up).
     #[schemars(
         title = "Edge margin",
         range(min = 0, max = 256),
@@ -940,22 +977,26 @@ pub struct Discover {
     /// The local background ring of each footprint.
     #[schemars(title = "Background ring")]
     pub ring: Ring,
-    /// Side of a slow-loop tile.
+    /// Side of a slow-loop tile, in pixels of the recording as saved: at
+    /// `input.spatial_binning` K the tile is `ceil(tile_px / K)` processed
+    /// pixels, the same tissue.
     #[schemars(
         title = "Tile side",
         range(min = 8, max = 1024),
         extend("x-unit" = "px", "x-level" = "internal")
     )]
     pub tile_px: u32,
-    /// Margin stored around each tile; it must cover the background ring's
-    /// outer radius. `null`: derived from that radius.
+    /// Margin stored around each tile, in pixels of the recording as saved
+    /// (divided by `input.spatial_binning` and rounded up, as the tile); it
+    /// must cover the background ring's outer radius. `null`: derived from
+    /// that radius.
     #[schemars(
         title = "Tile margin",
         range(min = 0, max = 512),
         extend(
             "x-unit" = "px",
             "x-level" = "internal",
-            "x-derived" = "max(24, ceil(1.2 × ring outer radius in px))"
+            "x-derived" = "max(ceil(24 ÷ spatial binning), ceil(1.2 × ring outer radius in px))"
         )
     )]
     pub margin_px: Option<u32>,

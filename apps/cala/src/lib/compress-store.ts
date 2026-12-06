@@ -33,7 +33,7 @@ export interface BackfillSink {
 /** A live run's factors (`?factors`). */
 export type FactorState = 'none' | 'compressing' | 'ready' | 'unusable';
 
-/** What Extract and the settle read: the run folder and its windows. */
+/** What the settle (and a live stream's Extract) read: the run folder and its windows. */
 export interface FactorInfo {
   folder: string;
   tiling: CompressTiling;
@@ -115,7 +115,7 @@ export function factorsBlocked(
   }
 }
 
-/** Why a recording's settle or Extract re-reads the file (null: the factors can be read). */
+/** Why a recording's Final settle re-reads the file (null: the factors can be read). */
 export function fileFactorsBlocked(
   state: FactorState,
   s: CompressStatus | null,
@@ -232,8 +232,8 @@ export function createCompressStore(
     changed: (): Promise<void> => new Promise<void>((r) => waiters.push(r)),
     /**
      * Mark the factors unusable (the compressor stalled, or the settle re-read the file), with
-     * the reason. Factors already unusable keep their first reason, so the settle and Extract
-     * name the same cause.
+     * the reason. Factors already unusable keep their first reason, so the settle and a live
+     * stream's Extract name the same cause.
      */
     fail(message: string): void {
       if (error() === null) setError(message);
@@ -244,7 +244,7 @@ export function createCompressStore(
       return factorState(status(), error(), ended, frames, true, sessionStarts());
     },
     fileFactors,
-    /** Why a recording's settle or Extract reads the file (null: the factors can be read). */
+    /** Why a recording's Final settle reads the file (null: the factors can be read). */
     fileBlocked(ended: boolean, frames: number): string | null {
       return skipped() ?? fileFactorsBlocked(fileFactors(ended, frames), status(), error(), frames);
     },
@@ -252,7 +252,7 @@ export function createCompressStore(
     behind(frames: number): number {
       return Math.max(0, frames - (status()?.frames ?? 0));
     },
-    /** The run folder and windows Extract and the settle read (null before the first status). */
+    /** The run folder and windows the settle, a live stream's Extract and the factors inspector read (null before the first status). */
     factorInfo(): FactorInfo | null {
       const s = status();
       if (!s) return null;

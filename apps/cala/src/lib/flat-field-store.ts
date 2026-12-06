@@ -2,6 +2,7 @@
  * The online sensor flat field on the main thread, for the pipeline store: the setting, the
  * estimator's status and maps, and the per-device cache (`flat-field-cache.ts`).
  */
+import { binnedSize } from './run-params.ts';
 import { createSignal } from 'solid-js';
 import {
   flatFieldKey,
@@ -183,9 +184,14 @@ export function createFlatFieldStore(deps: FlatFieldDeps) {
 
   /**
    * Run `session` starts: whether it runs the flat field, and the cache read of this device's
-   * stored map (null: nothing to read). Pass the record read to `seed` once it is in.
+   * stored map (null: nothing to read). Pass the record read to `seed` once it is in. The map is
+   * of the processed frame, the recording binned `spatialBinning` × `spatialBinning`, so maps of
+   * different binnings are kept apart (the key holds the frame size).
    */
-  function begin(session: number): {
+  function begin(
+    session: number,
+    spatialBinning = 1,
+  ): {
     useFlat: boolean;
     read: Promise<FlatFieldRecord | null> | null;
   } {
@@ -197,9 +203,10 @@ export function createFlatFieldStore(deps: FlatFieldDeps) {
     // the cache: a stored map is never applied silently to a stream, and a stream
     // cannot overwrite a map cached for a file or device. It estimates fresh.
     if (!id || id.live) return { useFlat, read: null };
-    flatKey = flatFieldKey(id);
-    flatDims = { width: id.width, height: id.height };
-    return { useFlat, read: flat.cache ? flat.cache.get(flatKey.key, id.width, id.height) : null };
+    const [width, height] = binnedSize(id.width, id.height, spatialBinning);
+    flatKey = flatFieldKey({ ...id, width, height });
+    flatDims = { width, height };
+    return { useFlat, read: flat.cache ? flat.cache.get(flatKey.key, width, height) : null };
   }
 
   /**

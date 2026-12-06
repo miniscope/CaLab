@@ -149,6 +149,22 @@ and the look-back requests issued at that batch end name both (`LookbackPins`): 
 worker preprocesses them with exactly that snapshot and map, waiting for them, whatever newer
 one came meanwhile.
 
+## Spatial binning
+
+`input.spatial_binning` (1 or 2) bins the raw frames K × K as they are read
+(`binnedReader` in `src/lib/spatial-binning.ts`, the engine's
+`preprocess::binning`): the front stage (Discover, Extract on the file, a live
+stream), look-back (Background and Final settle) and the factors inspector's Raw
+view all read through it, so every stage, factors included, sees the same
+binned frames. Params resolve against the recording as saved: µm per pixel × K,
+and every pixel-valued field (tile, margin, pixel diameter, pixel σ) counts
+pixels of the recording, so it is divided by K. The resolve refuses binned
+scales below the engine's floors (footprint 4 px, point-spread σ 0.6 px) and
+names `/input/spatial_binning` when the unbinned scales would pass; the setup
+page offers 2 × 2 only then. A Joint run's sessions share one binning, a
+seed's footprints must be on the run's grid, and flat-field maps are cached
+per processed frame size.
+
 ## Order
 
 - Extract runs only after Discover has finished and the slow loop has
@@ -190,36 +206,45 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   no compression, no settle, no Extract (save the stream and load it as a
   recording to Extract it). With `?compress` it compresses plain tiles, and
   `?review` reviews the history on them.
-- **A recording settles and extracts on factors compressed on the GPU** by
-  default (WebGPU; `src/lib/factor-run.ts`): its Final settle and Extract read
-  the factors when they are complete, and the run re-reads the file, saying
+- **A recording settles on factors compressed on the GPU** by
+  default (WebGPU; `src/lib/factor-run.ts`): its Final settle reads
+  the factors when they are complete, and re-reads the file, saying
   why, when the GPU route cannot start or gives up. `?factors=0` turns this
   off.
+- **A recording's Extract always reads the file**, on every factor route and
+  whatever state the factors are in. Solved on the factors, a cell's weak events in
+  windows where that cell has no large event come out scaled down (many below
+  detection), while total trace error stays the same:
+  `tools/cala-eval/results/2026-12-04-factor-trace-error.md` and
+  `tools/cala-eval/results/2026-12-05-factor-footprint-retention.md`. Its stage
+  record says so (`source: "file"`, `source_reason`: `EXTRACT_FILE_REASON` in
+  `src/lib/factor-run.ts`). The factors stay on disk until the next compressing
+  run, for the factors inspector (Result, Advanced, Show factors). Only a live
+  stream, which has no file, extracts on factors.
 - **A recording with `?factors=file` (experimental).** Discover compresses
   its frames on the CPU instead. At its last frame the Final settle reads frames
   rebuilt from the factors if the compressor is at most as many windows
   behind as it has workers after Discover's end (one on a machine without
   helpers: the last window only), and waits for those; otherwise it re-reads
-  the file as without the switch. Extract reads the factors if they cover every frame
-  when it starts, else it replays the file. It never waits. The Run tab and
+  the file as without the switch. Extract replays the file. The Run tab and
   the export say which source each stage read and why.
 - **The storage check.** A recording's factor run (either route) first
   compares the factors' expected size (frames × pixels ×
   `FACTOR_BYTES_PER_PIXEL_FRAME`) with half of what the browser says the
   origin may still store (`navigator.storage.estimate()`). If they would not
-  fit, the run compresses nothing and its Final settle and Extract read the
-  file from the start; their stage records (`settle_source_reason`,
-  `source_reason`) say why. A browser that does not say runs the factor route.
-- **A Joint run on factors (opt-in).** Without a switch a Joint run of several
-  sessions reads the files for its Final settle and Extract. With
-  `?factors=gpu` or `?factors=file` it takes the factor route as a recording
-  does: Discover compresses every session, each window ends at a session start
-  (`windowCuts`), and the settle and Extract read the factors. The route is
+  fit, the run compresses nothing and its Final settle reads the
+  file from the start; Discover's stage record (`settle_source_reason`) says
+  why. A browser that does not say runs the factor route.
+- **A Joint run on factors.** A Joint run of several sessions takes the factor
+  route as a recording does (the GPU route by default, `?factors=file` the CPU
+  one; `?factors=0` reads the files for its Final settle): Discover compresses every session, each window ends at a session start
+  (`windowCuts`), and the settle reads the factors. Every session's Extract
+  replays its file, as a recording's does. The route is
   taken or given up for the whole run, never per session: a run whose sessions
   cannot be cut into windows (a session of one frame) reads the files from its
   start, and factors that become unusable at any point (the storage check, a
   GPU give-up, a failed write, a window across a session start) send every
-  session's settle and Extract to the files, with the reason in each session's
+  session's settle to the files, with the reason in each session's
   export. The settle on factors uses the slow loop's one noise map for the
   frames of every session, as the settle on the files does. Its crop
   (`SettleCrop`) leaves out every pixel without data in some window of the
@@ -231,7 +256,7 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   steps one factor window at a time (`settle.on_factors.engine` `window`);
   `frame` (set it in a config file) feeds the slow loop frame by frame
   instead, each frame rebuilt and solved. The window engine: look-back worker 0 solves every frame of a window, as
-  Extract on factors solves a window (by projection from the factors, or on
+  a live stream's Extract on factors solves a window (by projection from the factors, or on
   frames rebuilt from them where a pixel without data lies under the
   library). The settle's solve first leaves out every pixel without data in
   some factor window of the run (`SettleCrop`: rim pixels of the field of view
@@ -517,8 +542,8 @@ registers the new session onto the source: without rotation the cells move by `(
 tissue that moved down 7 and left 11 px is stored as `dy −7, dx 11`. The run page shows how the
 tissue moved, the negated transform (`shift 7, −11 px`; a rotation as the negated angle). A cell whose centre leaves the frame or the FOV is dropped and counted
 (`cells_offered` vs `cells_kept` in the run file's link). A source without `fov_mean` places the
-cells without a transform (`alignment.method` `none`). An Extract that reads the factors (the
-default on a GPU) replays no frames, so its export's `fov_mean` and `fov_max` are taken over
+cells without a transform (`alignment.method` `none`). A live stream's Extract reads the
+factors and replays no frames, so its export's `fov_mean` and `fov_max` are taken over
 Discover's frames (`fov_images.pass` `discover`, the flat field in force at each frame).
 
 An export carries the footprints' skirts from format version 9. A rebuild from the footprints

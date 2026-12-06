@@ -17,6 +17,8 @@ import {
   mergeLayers,
   repeatableAsked,
   runParamsLayer,
+  spatialBinningOf,
+  binnedSize,
   type BackgroundCap,
   type ParamsLayer,
 } from './run-params.ts';
@@ -26,12 +28,14 @@ import type { CompressStore } from './compress-store.ts';
 import { factorRunPlan, factorStorageReason, fileFromStart } from './factor-run.ts';
 import { poolForRun, type PoolWidth } from './compress-pool.ts';
 import type { FlatFieldMap } from './flat-field.ts';
+import type { RunReplayInputs } from './replay-frames.ts';
 import { createFlatFieldStore, type FlatFieldStoreOptions } from './flat-field-store.ts';
 import type { PipelineClient, RepeatableLost } from './frame-client.ts';
 import { errMsg } from './errors.ts';
 import { normalizeRunCells } from './run-cells.ts';
 import type {
   LiveBatchInfo,
+  BackStateSnapshot,
   MotionBackend,
   PipelineStepResult,
   StageTimings,
@@ -42,7 +46,7 @@ import { RunRecord } from './run-record.ts';
 import { createParamLayers } from './param-layers.ts';
 import { schemaDefaults } from '../params/schema.ts';
 import { detectScope } from './scope-detect.ts';
-import { seedRequest, type PreparedSeed, type SeedProvider } from './seed.ts';
+import { seedGridRefusal, seedRequest, type PreparedSeed, type SeedProvider } from './seed.ts';
 import { deleteAt } from '@calab/core';
 import type { RequestSource } from './config-file.ts';
 import { extractAfterDiscover, setExtractAfterDiscover } from './run-stages.ts';
@@ -324,6 +328,30 @@ export function createPipelineStore(
   let framesDone = 0;
   /** Discover's per-frame motion and flicker, kept in full for Extract and the export. */
   let record = new RunRecord();
+  /**
+   * A look-back run: the newest back-half state of each session (copies of what look-back is
+   * sent), so the factors inspector can replay frames after look-back is released.
+   */
+  let backStates = new Map<number, BackStateSnapshot>();
+  /** The session index (`SessionStart.index`; 0: the first) of the batches arriving now. */
+  let batchSession = 0;
+  function keepBackState(snap: BackStateSnapshot): void {
+    backStates.set(batchSession, { frame: snap.frame, state: snap.state.slice() });
+  }
+  /** What the current run leaves for replaying its frames (null: no run started yet). */
+  function currentReplay(): RunReplayInputs | null {
+    const p = plan();
+    if (!p) return null;
+    return {
+      params: p.params,
+      record: record.snapshot(),
+      complete: record.complete,
+      flat: flatStore.flatFieldMap(),
+      states: [...backStates].sort(([a], [b]) => a - b).map(([, v]) => v),
+    };
+  }
+  /** The stopped run's `currentReplay`, kept by `stop` until the next start. */
+  let stoppedReplay: RunReplayInputs | null = null;
   let meter = new ThroughputMeter();
   let totals: StageTimings = { ...ZERO_TIMINGS };
   let busyTotals: number[] = [];
@@ -422,7 +450,10 @@ export function createPipelineStore(
         return;
       case 'batch': {
         if (step.flatField) flatStore.noteApplied(step.flatField);
-        if (step.session) noteSessionStart(step.session);
+        if (step.session) {
+          batchSession = step.session.index;
+          noteSessionStart(step.session);
+        }
         if (boundaryMonitor) {
           const m = boundaryMonitor;
           if (step.session) m.onSessionStart(step.session);
@@ -444,7 +475,10 @@ export function createPipelineStore(
             step.flickerOffset,
             step.flickerGain,
           );
-          if (step.backState) lookbackFeed?.backState(lookbackSession, step.backState);
+          if (step.backState) {
+            keepBackState(step.backState);
+            lookbackFeed?.backState(lookbackSession, step.backState);
+          }
         }
         if (wasComplete && !record.complete)
           runHistory?.log({
@@ -511,8 +545,10 @@ export function createPipelineStore(
       case 'done':
         showMax();
         if (step.projection) setDiscoverProjection({ ...step.projection, pass: 'discover' });
-        if (lookbackSession && step.backState)
+        if (lookbackSession && step.backState) {
+          keepBackState(step.backState);
           lookbackFeed?.backState(lookbackSession, step.backState);
+        }
         noteFinalInputs({ back: true });
         speed.endCurve();
         if (!exhausted) {
@@ -608,6 +644,8 @@ export function createPipelineStore(
   }
 
   function reset(): void {
+    // Before the flat field and the record go.
+    stoppedReplay = currentReplay() ?? stoppedReplay;
     flatStore.reset();
     generation++;
     inFlight = 0;
@@ -623,6 +661,8 @@ export function createPipelineStore(
     setFactorFileRun(false);
     setGpuFactorRun(false);
     record = new RunRecord();
+    backStates = new Map();
+    batchSession = 0;
     meter = new ThroughputMeter();
     totals = { ...ZERO_TIMINGS };
     workReadout.reset();
@@ -650,6 +690,7 @@ export function createPipelineStore(
   /** Start (or restart) the pipeline from frame 0. */
   async function start(): Promise<void> {
     reset();
+    stoppedReplay = null;
     const gen = generation;
     setStatus('starting');
     setDiscoverProjection(null);
@@ -666,7 +707,8 @@ export function createPipelineStore(
         if (gen !== generation) return;
       }
       // Flat field: a stored map of this device (if any) is in force from the first processed frame.
-      const { useFlat, read } = flatStore.begin(session);
+      const spatial = spatialBinningOf(mergeLayers(options.paramsLayer ?? {}, params.requested()));
+      const { useFlat, read } = flatStore.begin(session, spatial);
       const rec = read ? await read : null;
       if (gen !== generation) return;
       const seed = flatStore.seed(rec);
@@ -695,11 +737,22 @@ export function createPipelineStore(
         if (!seeds) throw new Error('Seed footprints cannot be read here.');
         seedPlan = await seeds.prepare(seedAsk);
         if (gen !== generation) return;
+        // The recording's size (the flat field's identity of it), binned as this run's frames.
+        const recording = flat.identity?.();
+        if (recording) {
+          const [w, h] = binnedSize(recording.width, recording.height, spatial);
+          const refusal = seedGridRefusal(seedPlan.wire, w, h, spatial);
+          if (refusal) throw new Error(refusal);
+        }
         // The seed's expected cell diameter, unless one was asked for.
         const sc = (baseLayer as { scales?: Record<string, unknown> }).scales ?? {};
         const d = seedPlan.origin.sourceDiameterPx;
         if (d !== null && sc.cell_diameter_px == null && sc.cell_body_diameter_um == null) {
-          baseLayer = mergeLayers(baseLayer, { scales: { cell_diameter_px: d } } as ParamsLayer);
+          // `cell_diameter_px` counts pixels of the recording as saved; the seed's are binned as
+          // this run's (a seed on another grid is refused).
+          baseLayer = mergeLayers(baseLayer, {
+            scales: { cell_diameter_px: d * spatial },
+          } as ParamsLayer);
           seedDiameter = d;
         }
       }
@@ -707,7 +760,8 @@ export function createPipelineStore(
       const applyRun = seedPlan?.request.apply === true;
       // Look-back (on by default for recordings): from this start on, if the recording allows it.
       // An Apply run changes no cell, so it has none.
-      const lb = lookback() && discover() && !applyRun && lookbackFeed?.begin(session) === true;
+      const lb =
+        lookback() && discover() && !applyRun && lookbackFeed?.begin(session, spatial) === true;
       const rep = repeatableAsked(baseLayer, repeatableDebug) && !live;
       setRepeatableRun(rep);
       const joint = jointOf();
@@ -1234,6 +1288,11 @@ export function createPipelineStore(
     flushFlatField,
     /** What Discover recorded per frame (motion shifts and flicker) so far. */
     record: () => record,
+    /**
+     * What the newest run leaves for replaying its frames (the factors inspector's Raw view): the
+     * current run's, or after `stop` the stopped run's until the next start (null: none).
+     */
+    replayInputs: (): RunReplayInputs | null => currentReplay() ?? stoppedReplay,
     /** Joint: Discover's session-boundary health flags, one per boundary reached (`boundary-flags.ts`). */
     boundaryFlags,
     finishEarly,

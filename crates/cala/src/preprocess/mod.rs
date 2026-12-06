@@ -4,6 +4,7 @@
 //!
 //! | stage | module | per-frame state | what it removes |
 //! |---|---|---|---|
+//! | spatial binning | [`binning`] | stateless | (averages K × K pixels, before every stage; `input.spatial_binning`) |
 //! | warm-up statistics | [`warmup`] | accumulates, then frozen | (estimates the two maps below) |
 //! | FOV mask | [`fov`] | frozen | the unlit sensor outside the lens |
 //! | hot / stuck pixels | [`hot_pixels`] | frozen | sensor defects that do not move with tissue |
@@ -51,6 +52,7 @@
 //! [`PreprocessError`], because a panic traps the WASM module.
 
 pub mod background;
+pub mod binning;
 mod codec;
 pub mod flatfield;
 pub mod flatten;

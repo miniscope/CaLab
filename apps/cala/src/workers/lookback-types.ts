@@ -165,8 +165,14 @@ export type LookbackToSlow =
     }
   | { type: 'error'; session: number; id: number; message: string };
 
-/** The recording the look-back worker opens (its own `FrameSource`, from the same `File`s). */
-export type LookbackSource = { entries: FolderEntry[] } | { sessions: SessionInput[] };
+/**
+ * The recording the look-back worker opens (its own `FrameSource`, from the same `File`s).
+ * `spatialBinning`: the run's `input.spatial_binning` (absent: 1); the worker reads the frames
+ * binned as the pipeline does.
+ */
+export type LookbackSource = ({ entries: FolderEntry[] } | { sessions: SessionInput[] }) & {
+  spatialBinning?: number;
+};
 
 /** A live stream's factors (`?factors`): the compress worker's run folder and its compressed windows. */
 export type FactorSource = {

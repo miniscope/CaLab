@@ -14,6 +14,7 @@ export const SHEET_OMITS: Record<string, string> = {
   '/compute/': 'the Speed block; Repeatable is rendered under it (`RepeatableField`)',
   '/export/pass_qc_only': 'chosen in the Export menu',
   '/input/crop': 'its slot (crop region)',
+  '/input/spatial_binning': 'its field under the footprint gauge (`SpatialBinningField`)',
   '/seed/': 'its slot (footprints of a past run)',
   '/flat_field/enabled': 'decided per device by the flat-field store',
   '/discover/visit/':

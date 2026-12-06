@@ -197,15 +197,18 @@ Discover 26 s left · whole run about 2 min`; a live stream has no "/"). Times l
 
 The figures update at most twice a second; a grey dash means not measured. A live stream gets the Final settle and Extract after it
 ends, on the factors it wrote. A recording's frames are compressed on the GPU while Discover runs (the GPU
-route, by default; `?factors=gpu` asks for the same), and its Final settle and Extract read those factors
-when they are complete; when not they say "re-reads the file" with the reason. Without WebGPU or with too
+route, by default; `?factors=gpu` asks for the same), and its Final settle reads those factors
+when they are complete; when not it says "re-reads the file" with the reason. A recording's Extract
+always reads the file (its line says "from the file"): traces solved on the factors shrink a cell's
+weak events, so Extract never uses them on a recording or a Joint run. The factors stay for
+**Show factors** until the next run that compresses. Without WebGPU or with too
 little GPU memory the run reads the file and says why. When the GPU falls behind, Discover waits for it (at
 most 30 s without progress, then the run reads the file). A GPU that makes Discover wait more than 10 % of its
 time (judged after each window, from the third on, while the recording runs) gives its factors up, and the Run
 panel and the export say "the GPU compressor made Discover wait N % of its time; the file is read instead". A
-streamed recording (the example) keeps its factors however long Discover waits: reading it again would download
-it again. The export's `compress_wait_s` says how long Discover waited. `?factors=0` turns factors off for streams and
-recordings: Discover only for a stream, and a recording's settle and Extract read the file, as before.
+streamed recording (the example) keeps its factors however long Discover waits, so its settle does not download
+it again (its Extract does). The export's `compress_wait_s` says how long Discover waited. `?factors=0` turns factors off for streams and
+recordings: Discover only for a stream, and a recording's settle reads the file too.
 `?factors=file` (experimental) compresses a recording's factors on the CPU instead. Look-back and Background settle run
 inside Discover.
 
@@ -318,14 +321,29 @@ grouped:
   MT9V032 (6 µm pixels, 752 px wide) at about 6×: 1.0 µm per pixel. The run file records the
   preset as the source of those values (`preset:miniscope-v4`). Presets are files in
   `crates/cala/presets/`; another microscope is one more file.
+- **Spatial binning** (under the footprint gauge): **Off** or **2 × 2**. 2 × 2 averages each
+  2 × 2 block of pixels as the frames are read, before any processing, so every stage works on a
+  quarter of the pixels: roughly 2–2.5× faster and much lighter on memory, for a small loss on
+  small or dim cells. Sizes in µm keep their meaning and halve in pixels (the footprint gauge
+  shows the binned footprint and µm per pixel). Footprints, traces and the export are on the
+  binned grid; the export says so (`spatial_binning`, with the recording's own size). 2 × 2 is
+  offered only when the binned footprint stays at least 4 px wide and the point-spread σ at
+  least 0.6 px (it was measured down to 5 px footprints, a Miniscope V4 at full frame); greyed,
+  its tooltip says why. A recording already reduced 2 × 2 at acquisition (304 px from a
+  Miniscope V4 with the microscope picked) has no room for it. A detected microscope reads any
+  frame at sensor binning 1, so a 304 px V4 recording counts as a crop at 1.6 µm per pixel; the
+  footprint readout then notes that the frame is 1/2 of the sensor. If it was binned or
+  subsampled at acquisition, set **Sensor binning** to 2. Every session of a run uses the
+  same binning, and a run started from the footprints of a past run needs the same frame size
+  and binning.
 - **Cell size**: **Cell body diameter** in µm at the sample (default 10 µm), what you would
   measure, and **Footprint spread**, how much larger a cell's footprint looks than its body
   (mostly scattering: deeper or blurrier imaging spreads more). The engine works on the
   footprint, and the page shows it live under them ("Footprint ≈ 10 px (16 µm) at 1.60 µm per
   pixel" at the defaults). The defaults are physical: 10 µm bodies and a spread of 1.6, so a Miniscope V4
   (1.6 µm per pixel) gives a 10 px footprint and a V3 (1.0 µm per pixel) 16 px. When unsure, err large: a footprint set too small loses far more cells than one too large.
-- **Microscope**: **Sensor pixel size** (µm), **Magnification**, **Binning** and **Sensor
-  width** (px). One frame pixel is sensor pixel size × binning ÷ magnification at the
+- **Microscope**: **Sensor pixel size** (µm), **Magnification**, **Sensor binning** (binning at
+  acquisition, not **Spatial binning**) and **Sensor width** (px). One frame pixel is sensor pixel size × binning ÷ magnification at the
   sample; with the sensor width and no binning given, the binning is the sensor width over
   the frame width when that is within 3 % of a whole number of at least 2, else 1 (a crop), and
   the readout says which it took. These optics are used once the sensor pixel size and the magnification are
@@ -380,8 +398,11 @@ cap, the flat field, the QC pass/fail export filter) are not repeated on the set
 lists each value the run asked for and where it came from (set on the setup page, a file,
 the project, the step or the session). Only **Find new cells** can change there, as it
 applies at once. **Restart** (↻ on the rail) runs again with the same settings; **Change
-settings and run again** (in the Settings tab) and **Back to setup** in the header go back
-to the setup page with the settings as they were (a running run stops). A
+settings and run again** (in the Settings tab), **Back to setup** and the **Cala** title in the
+header go back to the setup page with the settings as they were (a running run stops). From the
+start of a run until its result is exported or written into the project, and while an export is
+being written, these, **Open another folder**, **Back to CaLab** (the CaLab landing page, at the
+right of every header) and closing or reloading the tab ask first. A
 saved result opened with **View results** has **Run again with these settings**: the setup
 page with that run's settings loaded, as **Load config…** would.
 
@@ -755,6 +776,44 @@ The project's table:
   saved; the strip shows the traces being read). It is read-only: to Discover or Extract again, start a new run
   from the table. **Back to setup** returns to the table. Exports written before
   format 10 (v2.24.0 and older) are refused with the reason: run those sessions again.
+- **Show factors** (Result tab, **Advanced**): for the curious and for debugging the
+  factor route. The field of view shows the run's factors instead of the cells: **Raw**
+  (the frame read again from the recording and preprocessed as the Final settle reads
+  the file, on every frame), **Rebuilt** (the frame rebuilt from
+  the factors), **Difference** ((raw − rebuilt) / σ with Discover's noise map, fixed
+  ±3σ) and **Leftover** (where the rank cut dropped signal rather than noise, per window
+  or, after **Scan**, over the session: 0 is noise only, orange is structure the cut
+  dropped, on ±0.5 to start with; the legend gives the window's minimum, median and 99th
+  percentile, and dark grey is no data: a pixel missing in some frame of the window, as at
+  the motion edge, or constant over it, as outside the lens). Zoom and pan as in the
+  field of view: scroll or **-**, **+**, **Fit**, **1:1**, and drag; a click still picks
+  the tile under the pointer. The two offset 64 px tile grids can be drawn and
+  shaded by rank or explained variance. A clicked tile opens its components in the
+  right column, in place of the tabs (**Close** brings them back): the window, the kept
+  rank and the share of the tile's energy they explain, the spectrum with the rank cut,
+  and one row per kept component, largest first, with its share of the energy, its
+  spatial component, its time course over the window (the times on the axis, a line at
+  the frame on screen) and how strongly it carries over from one frame to the next
+  (lag-1 autocorrelation) against the cut it had to pass to be kept. Images and time
+  courses are unit vectors on fixed ranges. Click a row to tint that component over the
+  tile on the image. A timeline under the frame slider shows the windows. **Play**
+  plays every frame of the session at **Speed** (frames shown per second; the
+  recording's rate by default, with its multiple of real time beside it), from the end
+  back to the start when **Loop the session** is on; Leftover is one image per window
+  and does not play (the line beside **Speed** says so). Raw applies the corrections as they stand at the end of the run
+  (the newest flat field, the recorded motion, the final background floor), while the
+  compressor read each frame with those of its time: the line above the grid
+  checkboxes gives how far apart the two are, in σ, at the frames where the run kept
+  the compressor's input (one in 300), and its **?** the 99th percentile and whether
+  the frames line up. When the recording cannot be read again (a run without
+  look-back, a live stream, a file that changed), Raw and Difference fall back to those
+  kept frames only, and the line says why. The figures beside the colour bar are the black and white levels of Raw and
+  Rebuilt (the export's fixed range to start with) and the ranges of Difference (±3σ) and
+  Leftover (±0.5):
+  type a value to change one, and the button beside them puts the fixed range back. They
+  never adjust by themselves. The inspector keeps one height in the field of view. The factors live in the browser
+  only until the next run starts, in the page that ran them: for any other result the
+  toggle is off and says why.
 - **Where results go.** Each run gets its own folder below `calab-project/runs/`, with
   each session's export at the session's path (a single recording's at the run folder's
   root):

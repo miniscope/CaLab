@@ -646,6 +646,7 @@ export class FastLoop {
         },
         [],
       );
+      this.feed?.noise?.(start, calibration.noiseSigma());
       this.initSent = true;
       this.lastNoise = start;
     }
@@ -665,6 +666,7 @@ export class FastLoop {
       noise = calibration.noiseSigma();
       transfer.push(noise.buffer as ArrayBuffer);
       this.lastNoise = start;
+      this.feed?.noise?.(start, noise.slice());
     }
     const seedMoving = this.seedMean();
     if (seedMoving) transfer.push(seedMoving.buffer as ArrayBuffer);

@@ -532,11 +532,14 @@ factor run. `?review` adds the history review to whatever the run compresses
 (offset grids on the factor routes, plain tiles with `?factors=0&compress`).
 The compress worker exists on every page but `?factors=0`. A recording
 compresses on the GPU by default (`?factors=gpu`; see `src/lib/factor-run.ts`):
-its Final settle and Extract read those factors when they are complete, and
-`?factors=0` makes them re-read the file. `?factors` alone on a recording runs
+its Final settle reads those factors when they are complete, and
+`?factors=0` makes it re-read the file. A recording's Extract always replays
+the file (`EXTRACT_FILE_REASON` in `src/lib/factor-run.ts`; see
+`tools/cala-eval/results/2026-12-04-factor-trace-error.md`); only a live
+stream extracts on factors. `?factors` alone on a recording runs
 as with `?compress`.
 
-### A recording's settle and Extract on factors compressed on the CPU (`?factors=file`)
+### A recording's settle on factors compressed on the CPU (`?factors=file`)
 
 With `?factors=file` (experimental) a recording's Discover compresses its
 frames on the CPU, on the offset grids, instead of on the GPU (the default). Discover and its look-back are unchanged
@@ -550,20 +553,18 @@ compressor beyond the last window:
   150 s), then the slow worker switches look-back worker 0 to the factors
   over the port that carries its requests (`ServerSlot`, `FactorReader`),
   and the settle runs on rebuilt frames.
-- Extract reads the factors when they are `ready` (every frame covered) as
-  it starts, in the compress worker as for a stream; otherwise it replays
-  the file. It never waits.
+- Extract replays the file, as on every factor route of a recording.
 - The Run tab and the export say which source each stage read and why
   (`settle_source`, `settle_source_reason`, `source`, `source_reason`,
   a note in `meta_json.notes`).
 
 At 600 px one compress worker (about 40 frames/s) is slower than Discover
-reads a file, so the settle and often Extract re-read the file there; see
+reads a file, so the settle often re-reads the file there; see
 `tools/cala-eval/results/2026-11-23-factors-file-speed.md`. While the compressor is behind, its
 waiting windows sit in OPFS as raw int16 frames (432 MB per window at
 600 px), so a long backlog needs several GB of free disk; a write that fails
-marks the factors unusable and both stages re-read the file. A Joint run
-with `?factors=file` runs as with `?compress`. `?factors=file` on a live
+marks the factors unusable and the settle re-reads the file. A Joint run
+takes the same route as a recording. `?factors=file` on a live
 stream means `?factors`.
 
 ### History review (Advanced: **History review**, off by default)

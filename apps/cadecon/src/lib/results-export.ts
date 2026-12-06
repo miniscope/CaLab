@@ -22,6 +22,7 @@ import {
   buildCaDeconResultsPayload,
 } from './export-utils.ts';
 import { rawFile } from './data-store.ts';
+import { markResultsKept } from './iteration-store.ts';
 
 type ArrayFormat = 'npy' | 'mat';
 
@@ -158,4 +159,5 @@ export function downloadResults(): void {
   });
 
   downloadBlob(`${base}_cadecon_results.zip`, new Blob([zip], { type: 'application/zip' }));
+  markResultsKept();
 }

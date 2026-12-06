@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EXTRACT_FILE_REASON,
   FACTOR_CUTS_FILE,
   FACTOR_QUOTA_SHARE,
   FACTOR_TILING,
@@ -7,8 +8,10 @@ import {
   factorRunPlan,
   factorStorageReason,
   factorsFromPage,
+  fileFactorNotes,
   fileFromStart,
 } from '../lib/factor-run.ts';
+import type { StageRun } from '../lib/run-stages.ts';
 
 /** A Joint run of two sessions of 590 frames. */
 const JOINT = { sessionStarts: [590], frameCount: 1180 };
@@ -147,15 +150,16 @@ describe('factorsFromPage: the stream default and its switches', () => {
     expect(streamed('factors=file')).toEqual(cpuFile);
     expect(plan('', false)).toEqual(gpu);
   });
-  it('a Joint run takes the factor route only when the page asks for it', () => {
-    // No switch: the file route (the page's default compresses nothing for it).
-    expect(plan('', false, JOINT)).toEqual(none);
-    expect(plan('compress', false, JOINT)).toEqual(plain);
-    expect(plan('factors', false, JOINT)).toEqual(plain);
-    expect(plan('factors=0', false, JOINT)).toEqual(none);
-    // Explicit: the same routes as a single recording's.
+  it('a Joint run takes the route a recording takes: the GPU route by default', () => {
+    expect(plan('', false, JOINT)).toEqual(gpu);
+    expect(plan('', false, JOINT)).toEqual(plan('', false));
     expect(plan('factors=gpu', false, JOINT)).toEqual(gpu);
     expect(plan('factors=file', false, JOINT)).toEqual(cpuFile);
+    // Replay: `?factors=0`, with or without `?compress`; a bare `?factors` is a compress run.
+    expect(plan('factors=0', false, JOINT)).toEqual(none);
+    expect(plan('factors=0&compress', false, JOINT)).toEqual(plain);
+    expect(plan('compress', false, JOINT)).toEqual(gpu);
+    expect(plan('factors', false, JOINT)).toEqual(plain);
   });
   it('a Joint run whose windows cannot be cut reads the files from its start, with the reason', () => {
     // A session of one frame (the second), and a last session of one frame.
@@ -163,6 +167,7 @@ describe('factorsFromPage: the stream default and its switches', () => {
       { sessionStarts: [590, 591], frameCount: 1180 },
       { sessionStarts: [590], frameCount: 591 },
     ]) {
+      expect(plan('', false, joint)).toEqual(fileFromStart(FACTOR_CUTS_FILE));
       expect(plan('factors=gpu', false, joint)).toEqual(fileFromStart(FACTOR_CUTS_FILE));
       expect(plan('factors=file', false, joint)).toEqual({
         compress: null,
@@ -170,10 +175,11 @@ describe('factorsFromPage: the stream default and its switches', () => {
         factorFile: true,
         fileReason: FACTOR_CUTS_FILE,
       });
-      // Without the switch there is nothing to refuse.
-      expect(plan('', false, joint)).toEqual(none);
+      // `?factors=0` asks for the files: nothing to refuse.
+      expect(plan('factors=0', false, joint)).toEqual(none);
     }
     // Sessions of 2 frames can be cut.
+    expect(plan('', false, { sessionStarts: [2, 4], frameCount: 6 })).toEqual(gpu);
     expect(plan('factors=file', false, { sessionStarts: [2, 4], frameCount: 6 })).toEqual(cpuFile);
   });
   it('?factors=0 turns factors off for streams and recordings (no compress worker)', () => {
@@ -270,7 +276,9 @@ describe('factorStorageReason: the storage check at a factor run start', () => {
     expect(reason).toMatch(
       /^The factors of this run would need about \d+\.\d GB of browser storage/,
     );
-    expect(reason).toContain('so the settle and Extract read the file');
+    // Only the settle depends on the factors: Extract replays the file in every factor run.
+    expect(reason).toContain('so the Final settle reads the file');
+    expect(reason).not.toContain('Extract');
     // Usage counts against the quota.
     expect(
       await factorStorageReason(run, async () => ({ quota: need * 10, usage: need * 9.9 })),
@@ -295,5 +303,36 @@ describe('factorStorageReason: the storage check at a factor run start', () => {
   it('sizes the factors by frames and pixels', () => {
     expect(factorBytes(2000, 600, 600)).toBe(2 * factorBytes(1000, 600, 600));
     expect(factorBytes(1000, 300, 600)).toBe(factorBytes(1000, 600, 600) / 2);
+  });
+});
+
+describe("fileFactorNotes: a recording's factor run reads the factors for the settle only", () => {
+  const discover = (settleSource?: 'factors' | 'file'): StageRun =>
+    ({ stage: 'discover', outcome: 'done', ...(settleSource ? { settleSource } : {}) }) as StageRun;
+  const extract: StageRun = {
+    stage: 'extract',
+    outcome: 'done',
+    source: 'file',
+    sourceReason: EXTRACT_FILE_REASON,
+  } as StageRun;
+  it('says the settle read the factors and Extract replayed the file', () => {
+    expect(fileFactorNotes([discover('factors'), extract])).toEqual([
+      "A recording's factor run: the Final settle read the factors; Extract replayed the file (stage records: settle_source, source and their reasons).",
+    ]);
+  });
+  it('a settle on the file, and a run with no Extract yet', () => {
+    expect(fileFactorNotes([discover('file'), extract])[0]).toContain(
+      'the Final settle re-read the file; Extract replayed the file',
+    );
+    expect(fileFactorNotes([discover('factors')])[0]).toContain('Extract did not run');
+  });
+  it('a run without factors has no notes', () => {
+    expect(
+      fileFactorNotes([discover(), { stage: 'extract', outcome: 'done' } as StageRun]),
+    ).toEqual([]);
+  });
+  it("Extract's reason names what solving on the factors does to weak events", () => {
+    expect(EXTRACT_FILE_REASON).toMatch(/^Extract reads the file/);
+    expect(EXTRACT_FILE_REASON).toContain('weak events');
   });
 });

@@ -1,7 +1,20 @@
 import type { Component } from 'solid-js';
-import { clearResultExported, leaveWarning, resultExported } from './lib/export-state.ts';
+import {
+  clearResultExported,
+  exportInProgress,
+  resultAtRisk,
+  resultExported,
+} from './lib/export-state.ts';
 import { createEffect, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js';
-import { Badge, CompactHeader, DashboardShell, HelpTip, MeterRow } from '@calab/ui';
+import {
+  Badge,
+  CompactHeader,
+  DashboardShell,
+  HelpTip,
+  MeterRow,
+  confirmLeave,
+  useLeaveGuard,
+} from '@calab/ui';
 import { ThemeMenu } from './components/ThemeMenu.tsx';
 import { soul } from './lib/soul.ts';
 import { focusPageTitle } from './lib/focus.ts';
@@ -22,7 +35,7 @@ import { createPipelineStore } from './lib/pipeline-store.ts';
 import { createCellStore } from './lib/cell-store.ts';
 import { extractQc, QC_SCOPE_DEFAULT } from './lib/extract-qc.ts';
 import { loadSpanStats } from './lib/extract-qc-wasm.ts';
-import { effectiveFps, type RunParams } from './lib/run-params.ts';
+import { binnedSize, effectiveFps, spatialBinningOf, type RunParams } from './lib/run-params.ts';
 import type { QcSnapshot } from './lib/qc.ts';
 import { createCompressClient } from './lib/compress-client.ts';
 import { helpersFor } from './lib/compress-pool.ts';
@@ -97,6 +110,8 @@ import {
 } from './lib/recent-projects.ts';
 import { LIBRARY_MODE_LABEL } from './lib/session-run.ts';
 import { createLookbackClient } from './lib/lookback-client.ts';
+import type { ReplayInputs } from './lib/replay-frames.ts';
+import type { LookbackSource } from './workers/lookback-types.ts';
 import { loadSpeedSettings } from './lib/speed-track.ts';
 import { PACE_SLACK } from './lib/frame-pacer.ts';
 import { PACE_BATCH } from './lib/pipeline-plan.ts';
@@ -120,7 +135,11 @@ import { plannedSeedLink, prepareSeed, seedLink, type SeedRequest } from './lib/
 import type { SeedPickerSource } from './components/SeedPicker.tsx';
 import { CALA_APP, CALA_EXPORT_FILE } from './lib/cala-app.ts';
 import { isRefusal, readConfigFile } from './lib/config-file.ts';
-import { ResultView, type ResultOrigin } from './components/ResultView.tsx';
+import { ResultView, type ResultFactors, type ResultOrigin } from './components/ResultView.tsx';
+import { factorsUnavailable } from './lib/factor-inspect.ts';
+import { FactorSource } from './lib/factor-source.ts';
+import { factorFiles } from './lib/window-store.ts';
+import { FactorWindow, initCalaWasm } from './lib/cala-wasm.ts';
 import { DonatePanel, MyDonationsEntry } from './components/DonatePanel.tsx';
 import { BrowseDonationsEntry } from './components/BrowseDonations.tsx';
 import { createDonationStore } from './lib/donation-store.ts';
@@ -160,7 +179,8 @@ const App: Component = () => {
   // `?review`: the history review of whatever the run compresses, every 8 compressed
   // windows (`?review=N`: every N), in a worker of its own. One core is left for it.
   // A live stream settles and extracts on the factors Discover writes, and a recording
-  // on the factors the GPU compresses while Discover runs, by default (`?factors=0`: off).
+  // settles on the factors the GPU compresses while Discover runs, by default (`?factors=0`:
+  // off); a recording's Extract replays the file (`EXTRACT_FILE_REASON`).
   // On a recording `?factors` runs as with `?compress`, and `?factors=file` compresses on
   // the CPU.
   const pageFactors = flags.factors;
@@ -468,7 +488,7 @@ const App: Component = () => {
     liveFactors: pipeline.factorRun(),
   });
   const availability = () => stageAvailability(stageInput());
-  // `?factors`: Extract on a stream solves in the compress worker, on the factors.
+  // A live stream's Extract solves in the compress worker, on the factors.
   const factorExtract =
     compress && compressClient
       ? createFactorExtract(
@@ -478,7 +498,6 @@ const App: Component = () => {
           () => pipeline.factorRun(),
           () => pipeline.status() === 'done',
           () => pipeline.processed(),
-          () => pipeline.factorFileRun(),
         )
       : undefined;
   const pass2 = createPass2Store(client, pipeline, cells, undefined, factorExtract);
@@ -501,13 +520,18 @@ const App: Component = () => {
     lookbackClient.release?.();
     slow.release();
   });
-  // A finished Extract on factors leaves the compress helpers nothing to do until the next run,
-  // back-fill or Extract (`helpersReady`).
+  // A finished Extract on factors, or a finished Extract after the compressor wrote its last
+  // window, leaves the compress helpers nothing to do until the next run, back-fill or Extract on
+  // factors (`helpersReady`). A recording's Extract on the file can end while the helpers still
+  // compress (no Final settle waited for them): they are kept then. The factor files stay for
+  // the factors inspector.
   createEffect(
     on(
       () => pass2.status(),
       (st) => {
-        if (st === 'done' && untrack(pass2.result)?.source === 'factors')
+        if (st !== 'done') return;
+        const source = untrack(pass2.result)?.source;
+        if (source === 'factors' || (source === 'file' && untrack(() => compress?.status()?.final)))
           compressClient?.releaseHelpers();
       },
     ),
@@ -581,6 +605,16 @@ const App: Component = () => {
   });
   /** The run's frame rate (the recording's, or the override); null before either is known. */
   const runFps = (): number | null => pipeline.runParams()?.engine.fps ?? store.info()?.fps ?? null;
+  /**
+   * The frame the run's stages process, footprints and exports included: the recording `i`
+   * binned by the run's `input.spatial_binning` (the recording's own size before a run has
+   * resolved its params).
+   */
+  const runFrame = (i: { width: number; height: number }): { width: number; height: number } => {
+    const k = spatialBinningOf(pipeline.runParams()?.params ?? {});
+    const [width, height] = binnedSize(i.width, i.height, k);
+    return { width, height };
+  };
   // Live QC: peak SNR on the current session so far, the Extract definition on
   // Discover's traces (live-qc.ts). The statistics function (and with it the
   // main thread's wasm module) is loaded at the run's first QC snapshot, not
@@ -777,8 +811,7 @@ const App: Component = () => {
             session,
             folder: info.folder,
             names: recentWindows(info.windows, historyFrames(params)).map(factorName),
-            width: i.width,
-            height: i.height,
+            ...runFrame(i),
             params,
             library: cells.libraryBytes() ?? null,
             bands: finalBands(cores),
@@ -1076,6 +1109,9 @@ const App: Component = () => {
         pacer: { PACE_BATCH, PACE_SLACK },
         floor: { FLOOR, TRACKER },
         factorStorage: { FACTOR_BYTES_PER_PIXEL_FRAME, FACTOR_QUOTA_SHARE },
+        // The engine's hot-pixel detector (`crates/cala/src/preprocess/hot_pixels.rs`):
+        // the 5x5-median test bounded by the point-spread σ in `record.params.psf_sigma`.
+        hotPixels: { test: 'psf-bounded' },
       };
     },
     params: () => pipeline.runParams(),
@@ -1191,8 +1227,12 @@ const App: Component = () => {
       if (!r || !i) return null;
       return {
         label: store.label(),
-        width: i.width,
-        height: i.height,
+        ...runFrame(i),
+        spatialBinning: {
+          factor: spatialBinningOf(pipeline.runParams()?.params ?? {}),
+          recordedWidth: i.width,
+          recordedHeight: i.height,
+        },
         fps: runFps() ?? 0,
         frameTimesMs: i.frameTimesMs,
         umPerPixel: pixelScaleOf(pipeline.runParams()?.engine.cell_diameter),
@@ -1222,6 +1262,52 @@ const App: Component = () => {
     fpsOverride: () => pipeline.runParams()?.params.time.fps_override ?? null,
     version,
   });
+  // The run whose factors the compress worker holds (until the next run's start), for the
+  // factors inspector of a saved result: noted at each compress status.
+  let heldFactors: { run: string; streams: string[]; source: LookbackSource | null } | null = null;
+  if (compress)
+    createEffect(() => {
+      const s = compress.status();
+      untrack(() => {
+        const plan = multiRun.plan();
+        const id = multiRun.runFile()?.run.id;
+        if (!s || !plan || !id) {
+          if (!s) heldFactors = null;
+          return;
+        }
+        const streams =
+          plan.kind === 'joint'
+            ? plan.sessions.map((x) => x.stream)
+            : [plan.sessions[multiRun.current()]?.stream ?? ''];
+        // The run's files, as they were open during it (the replay frames re-read them).
+        const same =
+          heldFactors?.run === id && heldFactors.streams.join('\n') === streams.join('\n');
+        heldFactors = { run: id, streams, source: same ? heldFactors!.source : store.source() };
+      });
+    });
+  /** Why `r`'s factors are not shown yet: the compressor is still writing them (`FACTORS_WRITING`). */
+  const FACTORS_WRITING = 'The factors are still being written.';
+  /** The factors of `r`'s run when this page still holds them, else why not. */
+  async function resultFactors(r: ProjectResult): Promise<ResultFactors> {
+    const info = compress?.factorInfo() ?? null;
+    const why =
+      factorsUnavailable({
+        compressing: !!compress,
+        held: heldFactors,
+        result: { run: r.run, session: r.session },
+        windows: info?.windows.length ?? 0,
+      }) ?? (compress?.status()?.final ? null : FACTORS_WRITING);
+    if (why || !info) return { unavailable: why ?? 'This run kept no factors.' };
+    await initCalaWasm();
+    const run = pipeline.replayInputs();
+    const replay: ReplayInputs | null = run
+      ? { ...run, source: heldFactors?.source ?? null }
+      : null;
+    return {
+      source: new FactorSource(info, factorFiles(info.folder), (b) => FactorWindow.fromBytes(b)),
+      replay,
+    };
+  }
   // Anonymous usage analytics (docs/analytics.md): aggregate events only.
   setupAnalyticsEffects({
     stageRuns: () => stageLog.runs(),
@@ -1258,6 +1344,8 @@ const App: Component = () => {
     /** The export file, to load its settings back for another run. */
     file: File;
   } | null>(null);
+  /** The viewed result's run factors, for "Show factors": they may arrive after it opens (`viewResult`). */
+  const [viewFactors, setViewFactors] = createSignal<ResultFactors | undefined>(undefined);
   const [viewState, setViewState] = createSignal<{ busy: boolean; error: string | null }>({
     busy: false,
     error: null,
@@ -1267,7 +1355,8 @@ const App: Component = () => {
     try {
       const file = await project.resultFile(r);
       const result = await openResult(file, r.session);
-      setViewing({
+      const factors = await resultFactors(r);
+      const shown = {
         result,
         file,
         origin: {
@@ -1276,8 +1365,22 @@ const App: Component = () => {
           path: `${project.location().label}/${r.export_path}`,
           created: r.created,
         },
-      });
+      };
+      // An open view gives its factors up before the next one mounts (each view disposes its own).
+      setViewFactors(undefined);
+      setViewing(shown);
+      setViewFactors(factors);
       setViewState({ busy: false, error: null });
+      // Extract does not wait for the compressor (it reads the file), so a result can open before
+      // its run's last window is written: the inspector turns on once the compressor is final.
+      if ('unavailable' in factors && factors.unavailable === FACTORS_WRITING && compress) {
+        while (viewing() === shown && !compress.status()?.final && compress.error() === null)
+          await compress.changed();
+        if (viewing() === shown) {
+          const later = await resultFactors(r);
+          if (viewing() === shown) setViewFactors(later);
+        }
+      }
     } catch (err) {
       setViewState({
         busy: false,
@@ -1287,10 +1390,32 @@ const App: Component = () => {
   }
 
   /**
-   * From the run page back to the setup page (a running plan stops). The settings stay as they
-   * were, so a changed run starts from them.
+   * What leaving the run page could lose: Discover (incl. a paused one and its Final settle),
+   * Extract or a plan step in progress; a run's result, from its start, until it is exported or
+   * written into the project; an export being written. Holds only while the run page is open
+   * (`store.info()`): leaving it closes the recording, so the setup page never asks.
+   */
+  const runAtRisk = (): boolean => {
+    if (!store.info()) return false;
+    const st = pipeline.status();
+    if (st === 'starting' || st === 'running' || st === 'paused') return true;
+    if (pass2.status() === 'running' || project.planState().kind === 'running') return true;
+    if (exportInProgress()) return true;
+    return resultAtRisk({
+      started: st !== 'idle',
+      exported: resultExported(),
+      written: multiRun.records().some((r) => r.status === 'written'),
+    });
+  };
+  useLeaveGuard(runAtRisk);
+
+  /**
+   * From the run page back to the setup page (a running plan stops), after asking while the run
+   * is going or its result is unsaved. The settings stay as they were, so a changed run starts
+   * from them.
    */
   function backToProject(): void {
+    if (!confirmLeave()) return;
     pipeline.stop();
     multiRun.stop();
     store.close();
@@ -1723,9 +1848,10 @@ const App: Component = () => {
    */
   function Layout(lp: { info: NonNullable<ReturnType<typeof store.info>> }) {
     let main!: HTMLDivElement;
+    const frame = () => runFrame(lp.info);
     const layout = createFovLayout(
       () => main,
-      () => ({ width: lp.info.width, height: lp.info.height }),
+      () => frame(),
     );
     const expanded = () => historyUi.expanded() && !layout().narrow;
     const qcState = createQcTableState();
@@ -1733,13 +1859,12 @@ const App: Component = () => {
       <FovPanel
         source={pipelineFovSource(pipeline, lp.info.width)}
         cells={cells}
-        width={lp.info.width}
-        height={lp.info.height}
+        width={frame().width}
+        height={frame().height}
         fps={runFps() ?? FALLBACK_PLAYBACK_FPS}
         name={store.label()}
       />
     );
-    /* eslint-disable solid/reactivity -- built once per opened recording */
     const tabs = [
       {
         id: 'run',
@@ -1795,7 +1920,9 @@ const App: Component = () => {
         cells,
         qc: qcState,
         viewer: store,
-        info: lp.info,
+        get info() {
+          return { ...lp.info, ...frame() };
+        },
         ui: historyUi,
         fov: () => (expanded() ? fov() : null),
         compute: () => (
@@ -1822,7 +1949,6 @@ const App: Component = () => {
         ),
       }),
     ];
-    /* eslint-enable solid/reactivity */
     const ids = tabs.map((t) => t.id);
     const tab = createSideTab('run', 'run', () => ids);
     // Expanding swaps History into the large area and shows the FOV in the History tab.
@@ -1878,8 +2004,8 @@ const App: Component = () => {
                 liveError={liveResult.error}
                 discoverOnly={discoverOnly()}
                 label={store.label()}
-                width={lp.info.width}
-                height={lp.info.height}
+                width={frame().width}
+                height={frame().height}
                 fps={runFps() ?? 0}
                 bitDepth={lp.info.bitDepth}
                 runFile={exportRunFile}
@@ -1903,6 +2029,8 @@ const App: Component = () => {
         <CompactHeader
           title="Cala"
           version={`CaLab ${import.meta.env.VITE_APP_VERSION || 'dev'}`}
+          onBrandClick={() => setViewing(null)}
+          brandTitle="Back to the project's setup page (the project stays open)"
           info={
             <>
               <span class="compact-header__file">{v.result.label}</span>
@@ -1953,7 +2081,7 @@ const App: Component = () => {
           </div>
         )}
       </Show>
-      <ResultView result={v.result} origin={v.origin} />
+      <ResultView result={v.result} origin={v.origin} factors={viewFactors()} />
     </DashboardShell>
   );
 
@@ -2038,6 +2166,8 @@ const App: Component = () => {
               <CompactHeader
                 title="Cala"
                 version={`CaLab ${import.meta.env.VITE_APP_VERSION || 'dev'}`}
+                onBrandClick={backToProject}
+                brandTitle="Back to the project's setup page (the project and its settings stay; a running run stops)"
                 info={
                   <>
                     <span class="compact-header__file">{store.label()}</span>
@@ -2075,8 +2205,8 @@ const App: Component = () => {
                             The rate is the download speed over the last 3 s. One frame is{' '}
                             {((info().width * info().height) / 1e6).toFixed(2)} MB, so each MB/s
                             feeds about {Math.round(1e6 / (info().width * info().height))} frames
-                            per second; Final settle and Extract read the recording again unless the
-                            run kept its factors.
+                            per second; Extract reads the recording again, and so does the Final
+                            settle unless the run kept its factors.
                           </p>
                         </HelpTip>
                       </span>
@@ -2094,12 +2224,7 @@ const App: Component = () => {
                     <button
                       class="btn-secondary btn-small"
                       onClick={() => {
-                        const warn = leaveWarning({
-                          extractDone: pass2.status() === 'done',
-                          exported: resultExported(),
-                          written: multiRun.records().some((r) => r.status === 'written'),
-                        });
-                        if (warn && !window.confirm(warn)) return;
+                        if (!confirmLeave()) return;
                         pipeline.stop();
                         multiRun.stop();
                         project.close();

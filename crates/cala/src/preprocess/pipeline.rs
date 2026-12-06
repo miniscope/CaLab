@@ -50,6 +50,7 @@ use super::lines::{LineCorrector, LineMode};
 use super::noise::{NoiseConfig, NoiseEstimator, NoiseMap, NoiseState};
 use super::warmup::{WarmupAccumulator, DEFAULT_WARMUP_FRAMES};
 use super::{Dims, PreprocessError, RawPixel};
+use crate::discover::PSF_SIGMA_PX;
 use crate::motion::{Interpolation, SourceMask};
 
 /// Motion correction, as the preprocessing chain sees it.
@@ -774,7 +775,9 @@ pub struct PreprocessState {
 const MAGIC: &[u8; 8] = b"CALAPRE\0";
 /// 2: adds the flicker stage (config and reference).
 /// 3: adds the noise map's per-pixel difference counts (missing samples).
-const VERSION: u32 = 3;
+/// 4: adds the hot-pixel test's point-spread σ. A state of version 2 or 3 reads
+/// with [`PSF_SIGMA_PX`]; its stored flag image is what it applies.
+const VERSION: u32 = 4;
 
 impl PreprocessState {
     /// Little-endian binary encoding (see `codec.rs`), versioned.
@@ -792,6 +795,7 @@ impl PreprocessState {
         w.f32(c.hot.sigma_floor);
         w.f32(c.hot.stuck_rel_std);
         w.u8(u8::from(c.hot.detect_cold));
+        w.f32(c.hot.psf_sigma_px);
         w.f32(c.flatten.cell_diameter_px);
         match c.flatten.sigma_px {
             Some(s) => {
@@ -873,7 +877,7 @@ impl PreprocessState {
             ));
         }
         let v = r.u32("version")?;
-        if v != VERSION && v != 2 {
+        if !(2..=VERSION).contains(&v) {
             return Err(PreprocessError::InvalidState(format!(
                 "unsupported state version {v}"
             )));
@@ -890,6 +894,7 @@ impl PreprocessState {
             sigma_floor: r.f32("hot")?,
             stuck_rel_std: r.f32("hot")?,
             detect_cold: r.u8("hot")? != 0,
+            psf_sigma_px: if v >= 4 { r.f32("hot")? } else { PSF_SIGMA_PX },
         };
         let cell_diameter_px = r.f32("flatten")?;
         let has_sigma = r.u8("flatten")? != 0;
