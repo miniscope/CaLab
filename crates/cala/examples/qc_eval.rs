@@ -362,14 +362,14 @@
 //!                      default 8), which are fixed in pixels whatever the
 //!                      pixel size (results/2026-12-05-spatial-binning-eval.md)
 //!   --hot-pixels M     measurement only, not a param: `off` runs with an
-//!                      empty hot-pixel map (no pixel is replaced); `psf`
-//!                      detects with the test bounded by the optics
-//!                      (`HotPixelMap::detect_psf_bounded` at the run's
-//!                      `scales.psf_sigma_px`). `--hot-dump` writes the map's
-//!                      flags (`hot_flags.u8`, one byte per pixel: 0 ok, 1
-//!                      hot, 2 cold, 3 stuck). The map's counts are printed
-//!                      either way
-//!                      (results/2026-12-05-binning-trace-noise.md)
+//!                      empty hot-pixel map (no pixel is replaced); `psf` is
+//!                      the default detector (`HotPixelMap::detect`, bounded
+//!                      by `scales.psf_sigma_px`), accepted so the binning
+//!                      notes' `psf` arms reproduce. `--hot-dump` writes the
+//!                      map's flags (`hot_flags.u8`, one byte per pixel: 0 ok,
+//!                      1 hot, 2 cold, 3 stuck). The map's counts are printed
+//!                      either way (results/2026-12-05-binning-trace-noise.md,
+//!                      results/2026-12-05-hot-pixel-psf-default.md)
 //!   --inject-hot N:E   add N synthetic hot pixels to every frame read
 //!                      (constant excesses of E × 1, 2, 4, 8 grey levels in
 //!                      turn, `Recording::inject_hot`) and print how many the
@@ -6079,16 +6079,8 @@ fn main() {
     drop(warm);
     let cal = Calibration::from_warmup(&acc, &cfg).unwrap();
     let cal = match arg_value(&args, "--hot-pixels").as_deref() {
-        None => cal,
+        None | Some("psf") => cal,
         Some("off") => Calibration::new(cal.fov().clone(), HotPixelMap::empty(dims)).unwrap(),
-        Some("psf") => {
-            let psf = scfg.psf_sigma_px;
-            let (mean, var) = (acc.mean().unwrap(), acc.variance().unwrap());
-            let hot = HotPixelMap::detect_psf_bounded(dims, &mean, &var, cal.fov(), &cfg.hot, psf)
-                .unwrap();
-            println!("hot pixels: test bounded by the optics, psf sigma {psf} px");
-            Calibration::new(cal.fov().clone(), hot).unwrap()
-        }
         Some(m) => panic!("--hot-pixels {m}: off or psf"),
     };
     {
