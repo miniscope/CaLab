@@ -163,4 +163,4 @@ $MINISIM_PY tools/cala-eval/binning_score.py score <score dir> static_s5_b2=<run
 $MINISIM_PY tools/cala-eval/binning_score.py report <score dir>
 ```
 
-Runs, binned sims and scores: `~/Projects/cala-data/runs/spatial-binning/` (lab Mac).
+Runs and scores: `~/Projects/cala-data/runs/spatial-binning/explore/` (lab Mac); the binned videos were deleted, `spatial_binning.sh prep` rebuilds them.
