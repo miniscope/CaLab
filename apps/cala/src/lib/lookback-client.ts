@@ -44,8 +44,11 @@ import type {
 export interface LookbackFeed {
   /** Why look-back cannot run on the open recording (null: it can). */
   blocked(): string | null;
-  /** A Discover run with look-back starts; false: it cannot (nothing was started). */
-  begin(session: number): boolean;
+  /**
+   * A Discover run with look-back starts, its frames binned `spatialBinning` × `spatialBinning`
+   * (`input.spatial_binning`); false: it cannot (nothing was started).
+   */
+  begin(session: number, spatialBinning?: number): boolean;
   /**
    * A live stream with `?factors` ends and its factors are ready: start
    * look-back worker 0 on them (no pool, nothing recorded is fed), with the
@@ -261,8 +264,10 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
     blocked() {
       return o.blocked() ?? (o.source() ? null : 'Open a recording on disk first.');
     },
-    begin(session) {
-      const source = o.source();
+    begin(session, spatialBinning = 1) {
+      const recording = o.source();
+      const source =
+        recording && spatialBinning !== 1 ? { ...recording, spatialBinning } : recording;
       if (!source || o.blocked() !== null) return false;
       run = {
         session,

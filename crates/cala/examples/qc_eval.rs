@@ -5841,8 +5841,32 @@ fn main() {
     } else {
         input.clone()
     };
+    // The recording's frame rate: `--fps R`, else the app's rule on its
+    // timestamps and metadata.
+    let fps: f32 = match arg_value(&args, "--fps") {
+        Some(s) => s.parse().unwrap(),
+        None => {
+            let (f, from) = fps::recording_fps(&avi_dir).unwrap_or_else(|| {
+                panic!("{avi_dir:?} has no frame rate (timeStamps.csv, metaData.json): pass --fps")
+            });
+            println!("frame rate {f:.3} Hz from {from}");
+            f as f32
+        }
+    };
+    // The run's params: the app's configuration, `--params FILE`, then the
+    // config flags (`common/eval_params.rs`).
+    let params = eval_params::eval_params(&args, f64::from(fps));
+    // `--bin K` reads the frames binned and takes the binned frame as the
+    // recording; `input.spatial_binning` (`--spatial-binning K`) bins them
+    // the same way and resolves the scales from the recording as saved, as
+    // the app does.
+    let spatial = params.input.spatial_binning as usize;
     let bin: usize = arg_value(&args, "--bin").map_or(1, |s| s.parse().unwrap());
-    let mut rec = Recording::open(&avi_dir, bin);
+    assert!(
+        bin == 1 || spatial == 1,
+        "--bin and --spatial-binning both bin the frames: pass one"
+    );
+    let mut rec = Recording::open(&avi_dir, bin.max(spatial));
     if bin > 1 {
         println!(
             "binned {bin}x{bin}: {}x{} px",
@@ -5924,26 +5948,15 @@ fn main() {
     } else {
         Vec::new()
     };
-    // The recording's frame rate: `--fps R`, else the app's rule on its
-    // timestamps and metadata.
-    let fps: f32 = match arg_value(&args, "--fps") {
-        Some(s) => s.parse().unwrap(),
-        None => {
-            let (f, from) = fps::recording_fps(&avi_dir).unwrap_or_else(|| {
-                panic!("{avi_dir:?} has no frame rate (timeStamps.csv, metaData.json): pass --fps")
-            });
-            println!("frame rate {f:.3} Hz from {from}");
-            f as f32
-        }
-    };
-    // The run's params: the app's configuration, `--params FILE`, then the
-    // config flags (`common/eval_params.rs`).
-    let params = eval_params::eval_params(&args, f64::from(fps));
     let ecfg = Engine::build(
         &params,
         Context {
             fps: Some(f64::from(fps)),
-            frame: [dims.width as u32, dims.height as u32],
+            frame: if spatial > 1 {
+                [rec.raw_dims.width as u32, rec.raw_dims.height as u32]
+            } else {
+                [dims.width as u32, dims.height as u32]
+            },
         },
     )
     .unwrap_or_else(|e| panic!("params: {e}"));

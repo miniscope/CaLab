@@ -1,6 +1,7 @@
 {
   "fps": 30.0,
   "frame": [600, 600],
+  "recorded_frame": [600, 600],
   "cell_diameter": {
     "px": 10.0,
     "source": "assumed:miniscope-v4",

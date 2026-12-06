@@ -17,6 +17,8 @@ import {
   mergeLayers,
   repeatableAsked,
   runParamsLayer,
+  spatialBinningOf,
+  binnedSize,
   type BackgroundCap,
   type ParamsLayer,
 } from './run-params.ts';
@@ -44,7 +46,7 @@ import { RunRecord } from './run-record.ts';
 import { createParamLayers } from './param-layers.ts';
 import { schemaDefaults } from '../params/schema.ts';
 import { detectScope } from './scope-detect.ts';
-import { seedRequest, type PreparedSeed, type SeedProvider } from './seed.ts';
+import { seedGridRefusal, seedRequest, type PreparedSeed, type SeedProvider } from './seed.ts';
 import { deleteAt } from '@calab/core';
 import type { RequestSource } from './config-file.ts';
 import { extractAfterDiscover, setExtractAfterDiscover } from './run-stages.ts';
@@ -705,7 +707,8 @@ export function createPipelineStore(
         if (gen !== generation) return;
       }
       // Flat field: a stored map of this device (if any) is in force from the first processed frame.
-      const { useFlat, read } = flatStore.begin(session);
+      const spatial = spatialBinningOf(mergeLayers(options.paramsLayer ?? {}, params.requested()));
+      const { useFlat, read } = flatStore.begin(session, spatial);
       const rec = read ? await read : null;
       if (gen !== generation) return;
       const seed = flatStore.seed(rec);
@@ -734,11 +737,22 @@ export function createPipelineStore(
         if (!seeds) throw new Error('Seed footprints cannot be read here.');
         seedPlan = await seeds.prepare(seedAsk);
         if (gen !== generation) return;
+        // The recording's size (the flat field's identity of it), binned as this run's frames.
+        const recording = flat.identity?.();
+        if (recording) {
+          const [w, h] = binnedSize(recording.width, recording.height, spatial);
+          const refusal = seedGridRefusal(seedPlan.wire, w, h, spatial);
+          if (refusal) throw new Error(refusal);
+        }
         // The seed's expected cell diameter, unless one was asked for.
         const sc = (baseLayer as { scales?: Record<string, unknown> }).scales ?? {};
         const d = seedPlan.origin.sourceDiameterPx;
         if (d !== null && sc.cell_diameter_px == null && sc.cell_body_diameter_um == null) {
-          baseLayer = mergeLayers(baseLayer, { scales: { cell_diameter_px: d } } as ParamsLayer);
+          // `cell_diameter_px` counts pixels of the recording as saved; the seed's are binned as
+          // this run's (a seed on another grid is refused).
+          baseLayer = mergeLayers(baseLayer, {
+            scales: { cell_diameter_px: d * spatial },
+          } as ParamsLayer);
           seedDiameter = d;
         }
       }
@@ -746,7 +760,8 @@ export function createPipelineStore(
       const applyRun = seedPlan?.request.apply === true;
       // Look-back (on by default for recordings): from this start on, if the recording allows it.
       // An Apply run changes no cell, so it has none.
-      const lb = lookback() && discover() && !applyRun && lookbackFeed?.begin(session) === true;
+      const lb =
+        lookback() && discover() && !applyRun && lookbackFeed?.begin(session, spatial) === true;
       const rep = repeatableAsked(baseLayer, repeatableDebug) && !live;
       setRepeatableRun(rep);
       const joint = jointOf();

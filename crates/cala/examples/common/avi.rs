@@ -174,23 +174,16 @@ impl Recording {
             }
             return out;
         }
-        // Mean of each bin x bin block, rounded; a partial last row or column is dropped.
-        let (b, rw) = (self.bin, self.raw_dims.width);
-        let (h, w) = (self.dims.height, self.dims.width);
-        let mut binned = Vec::with_capacity(count as usize * h * w);
-        for f in out.chunks_exact(self.raw_dims.pixels()) {
-            for y in 0..h {
-                for x in 0..w {
-                    let mut sum = 0u32;
-                    for dy in 0..b {
-                        let row = (y * b + dy) * rw + x * b;
-                        sum += f[row..row + b].iter().map(|&v| u32::from(v)).sum::<u32>();
-                    }
-                    let n = (b * b) as u32;
-                    binned.push(((sum + n / 2) / n) as u8);
-                }
-            }
-        }
+        // The engine's binning (`preprocess::binning`), the app's arithmetic.
+        let mut binned = vec![0u8; count as usize * self.dims.pixels()];
+        calab_cala::preprocess::binning::bin_frames(
+            &out,
+            self.raw_dims.width,
+            self.raw_dims.height,
+            self.bin,
+            &mut binned,
+        )
+        .expect("whole frames bin");
         if !self.hot.is_empty() {
             self.add_hot(&mut binned, start);
         }

@@ -40,7 +40,8 @@
       "title": "Input",
       "description": "Which part of the frame is processed.",
       "default": {
-        "crop": null
+        "crop": null,
+        "spatial_binning": 1
       }
     },
     "seed": {
@@ -296,7 +297,7 @@
           "type": ["integer", "null"],
           "format": "uint32",
           "minimum": 1,
-          "title": "Binning",
+          "title": "Sensor binning",
           "description": "Sensor pixels per frame pixel along each side. `null`: the sensor width over the frame width when the sensor width is known and that ratio is within 3 % of a whole number of at least 2 (a binned frame), else 1 (a full or cropped frame: a crop can be any width).",
           "maximum": 16,
           "default": null,
@@ -356,7 +357,7 @@
           "type": ["number", "null"],
           "format": "double",
           "title": "Footprint diameter in pixels",
-          "description": "The footprint diameter in pixels, set directly. When set it overrides the diameter from the cell body, the spread and the optics. Detection and every cell-scale radius follow the resolved diameter. `null`: the cell body diameter × the spread ÷ µm per pixel, of the optics when they are known, else of the assumed microscope (Miniscope V4, `x-assumed-preset`).",
+          "description": "The footprint diameter in pixels of the recording as saved (divided by `input.spatial_binning`), set directly. When set it overrides the diameter from the cell body, the spread and the optics. Detection and every cell-scale radius follow the resolved diameter. `null`: the cell body diameter × the spread ÷ µm per pixel, of the optics when they are known, else of the assumed microscope (Miniscope V4, `x-assumed-preset`).",
           "minimum": 4.0,
           "maximum": 64.0,
           "default": null,
@@ -385,7 +386,7 @@
           "type": ["number", "null"],
           "format": "double",
           "title": "Point-spread σ in pixels",
-          "description": "The point-spread σ in frame pixels, set directly; overrides `psf_sigma_um` and the optics. A params file of layout version 6 or older that sets it keeps its value, so it reproduces its runs. `null`: `psf_sigma_um` through the optics.",
+          "description": "The point-spread σ in pixels of the recording as saved (divided by `input.spatial_binning`), set directly; overrides `psf_sigma_um` and the optics. A params file of layout version 6 or older that sets it keeps its value, so it reproduces its runs. `null`: `psf_sigma_um` through the optics.",
           "minimum": 0.6,
           "maximum": 8.0,
           "default": null,
@@ -412,7 +413,7 @@
           "type": ["number", "null"],
           "format": "double",
           "title": "Flatten σ in pixels",
-          "description": "σ of the flattening low-pass in pixels; overrides the length above. `null`: `flatten_sigma_um` through the optics.",
+          "description": "σ of the flattening low-pass in pixels of the recording as saved (divided by `input.spatial_binning`); overrides the length above. `null`: `flatten_sigma_um` through the optics.",
           "minimum": 1.0,
           "maximum": 256.0,
           "default": null,
@@ -477,9 +478,23 @@
           "x-widget": "crop-rect",
           "x-scope": "run",
           "x-affects": "results"
+        },
+        "spatial_binning": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "title": "Spatial binning",
+          "description": "Average each 2 × 2 block of the recording's pixels into one as the frames are read, before every stage: a quarter of the pixels, so faster and lighter, with a small loss on small or dim cells. Lengths at the sample stay the same and halve in pixels; the slow-loop tile and margin and every pixel-valued field count pixels of the recording as saved, so they halve too. Footprints, traces and exports are on the binned grid. A run is refused when the binned footprint is under 4 px or the point-spread σ under 0.6 px; it was measured down to 5 px footprints. Binning at acquisition is `optics.binning`.",
+          "default": 1,
+          "x-unit": "count",
+          "x-level": "main",
+          "enum": [1, 2],
+          "x-enum-labels": ["Off", "2 × 2"],
+          "x-scope": "run",
+          "x-affects": "results"
         }
       },
-      "description": "Which part of the frame is processed."
+      "description": "Which part of the frame is processed, and at what resolution."
     },
     "CropRect": {
       "type": "object",
@@ -802,7 +817,7 @@
           "format": "uint32",
           "minimum": 0,
           "title": "Edge margin",
-          "description": "Pixels removed from the field of view's edge.",
+          "description": "Pixels of the recording as saved removed from the field of view's edge (divided by `input.spatial_binning`, rounded up).",
           "maximum": 256,
           "default": 0,
           "x-unit": "px",
@@ -1220,7 +1235,7 @@
           "format": "uint32",
           "minimum": 8,
           "title": "Tile side",
-          "description": "Side of a slow-loop tile.",
+          "description": "Side of a slow-loop tile, in pixels of the recording as saved: at `input.spatial_binning` K the tile is `ceil(tile_px / K)` processed pixels, the same tissue.",
           "maximum": 1024,
           "default": 64,
           "x-unit": "px",
@@ -1233,12 +1248,12 @@
           "format": "uint32",
           "minimum": 0,
           "title": "Tile margin",
-          "description": "Margin stored around each tile; it must cover the background ring's outer radius. `null`: derived from that radius.",
+          "description": "Margin stored around each tile, in pixels of the recording as saved (divided by `input.spatial_binning` and rounded up, as the tile); it must cover the background ring's outer radius. `null`: derived from that radius.",
           "maximum": 512,
           "default": null,
           "x-unit": "px",
           "x-level": "internal",
-          "x-derived": "max(24, ceil(1.2 × ring outer radius in px))",
+          "x-derived": "max(ceil(24 ÷ spatial binning), ceil(1.2 × ring outer radius in px))",
           "x-scope": "run",
           "x-affects": "results"
         },

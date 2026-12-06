@@ -35,7 +35,7 @@ import { createPipelineStore } from './lib/pipeline-store.ts';
 import { createCellStore } from './lib/cell-store.ts';
 import { extractQc, QC_SCOPE_DEFAULT } from './lib/extract-qc.ts';
 import { loadSpanStats } from './lib/extract-qc-wasm.ts';
-import { effectiveFps, type RunParams } from './lib/run-params.ts';
+import { binnedSize, effectiveFps, spatialBinningOf, type RunParams } from './lib/run-params.ts';
 import type { QcSnapshot } from './lib/qc.ts';
 import { createCompressClient } from './lib/compress-client.ts';
 import { helpersFor } from './lib/compress-pool.ts';
@@ -605,6 +605,16 @@ const App: Component = () => {
   });
   /** The run's frame rate (the recording's, or the override); null before either is known. */
   const runFps = (): number | null => pipeline.runParams()?.engine.fps ?? store.info()?.fps ?? null;
+  /**
+   * The frame the run's stages process, footprints and exports included: the recording `i`
+   * binned by the run's `input.spatial_binning` (the recording's own size before a run has
+   * resolved its params).
+   */
+  const runFrame = (i: { width: number; height: number }): { width: number; height: number } => {
+    const k = spatialBinningOf(pipeline.runParams()?.params ?? {});
+    const [width, height] = binnedSize(i.width, i.height, k);
+    return { width, height };
+  };
   // Live QC: peak SNR on the current session so far, the Extract definition on
   // Discover's traces (live-qc.ts). The statistics function (and with it the
   // main thread's wasm module) is loaded at the run's first QC snapshot, not
@@ -801,8 +811,7 @@ const App: Component = () => {
             session,
             folder: info.folder,
             names: recentWindows(info.windows, historyFrames(params)).map(factorName),
-            width: i.width,
-            height: i.height,
+            ...runFrame(i),
             params,
             library: cells.libraryBytes() ?? null,
             bands: finalBands(cores),
@@ -1218,8 +1227,12 @@ const App: Component = () => {
       if (!r || !i) return null;
       return {
         label: store.label(),
-        width: i.width,
-        height: i.height,
+        ...runFrame(i),
+        spatialBinning: {
+          factor: spatialBinningOf(pipeline.runParams()?.params ?? {}),
+          recordedWidth: i.width,
+          recordedHeight: i.height,
+        },
         fps: runFps() ?? 0,
         frameTimesMs: i.frameTimesMs,
         umPerPixel: pixelScaleOf(pipeline.runParams()?.engine.cell_diameter),
@@ -1835,9 +1848,10 @@ const App: Component = () => {
    */
   function Layout(lp: { info: NonNullable<ReturnType<typeof store.info>> }) {
     let main!: HTMLDivElement;
+    const frame = () => runFrame(lp.info);
     const layout = createFovLayout(
       () => main,
-      () => ({ width: lp.info.width, height: lp.info.height }),
+      () => frame(),
     );
     const expanded = () => historyUi.expanded() && !layout().narrow;
     const qcState = createQcTableState();
@@ -1845,13 +1859,12 @@ const App: Component = () => {
       <FovPanel
         source={pipelineFovSource(pipeline, lp.info.width)}
         cells={cells}
-        width={lp.info.width}
-        height={lp.info.height}
+        width={frame().width}
+        height={frame().height}
         fps={runFps() ?? FALLBACK_PLAYBACK_FPS}
         name={store.label()}
       />
     );
-    /* eslint-disable solid/reactivity -- built once per opened recording */
     const tabs = [
       {
         id: 'run',
@@ -1907,7 +1920,9 @@ const App: Component = () => {
         cells,
         qc: qcState,
         viewer: store,
-        info: lp.info,
+        get info() {
+          return { ...lp.info, ...frame() };
+        },
         ui: historyUi,
         fov: () => (expanded() ? fov() : null),
         compute: () => (
@@ -1934,7 +1949,6 @@ const App: Component = () => {
         ),
       }),
     ];
-    /* eslint-enable solid/reactivity */
     const ids = tabs.map((t) => t.id);
     const tab = createSideTab('run', 'run', () => ids);
     // Expanding swaps History into the large area and shows the FOV in the History tab.
@@ -1990,8 +2004,8 @@ const App: Component = () => {
                 liveError={liveResult.error}
                 discoverOnly={discoverOnly()}
                 label={store.label()}
-                width={lp.info.width}
-                height={lp.info.height}
+                width={frame().width}
+                height={frame().height}
                 fps={runFps() ?? 0}
                 bitDepth={lp.info.bitDepth}
                 runFile={exportRunFile}

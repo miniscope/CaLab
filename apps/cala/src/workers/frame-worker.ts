@@ -261,7 +261,7 @@ async function handle(req: FrameRequest): Promise<void> {
         );
         frontPool = new StagePool(
           FRONT_BUFFERS,
-          stage.plan.batchSize * src.info.width * src.info.height,
+          stage.plan.batchSize * stage.setup.width * stage.setup.height,
         );
         stage.framePreview = framePreview.current;
         front = stage;

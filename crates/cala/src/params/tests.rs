@@ -1575,3 +1575,47 @@ fn internal_lengths_follow_the_pixel_size() {
     );
     assert_eq!(e.heldout.tile_px, 205);
 }
+
+/// Spatial binning K: µm per pixel × K from the recording as saved, every
+/// length in µm and every pixel field in 1 / K as many pixels, the tile and
+/// the margin floor in pixels of the recording (64 → 32, 24 → 12), and a
+/// refusal naming the binning when the binned scales leave the engine's
+/// range but the unbinned ones do not.
+#[test]
+fn spatial_binning_divides_every_scale_and_names_its_refusal() {
+    let ctx = |w: u32| Context {
+        fps: Some(20.0),
+        frame: [w, w],
+    };
+    let mut p = preset("miniscope-v4");
+    p.input.spatial_binning = 2;
+    let v = resolve(&p, ctx(600)).unwrap();
+    assert_eq!((v.frame, v.recorded_frame), ([300, 300], [600, 600]));
+    assert_eq!(v.cell_diameter.um_per_px, Some(4.8 * 2.0 / 3.0));
+    assert_eq!((v.cell_diameter.px, v.psf_sigma.px), (5.0, 0.75));
+    assert_eq!((v.slow_loop.tile_px, v.slow_loop.margin_px), (32, 12));
+    assert_eq!(v.slow_loop.ring_px, [6.0, 10.0]);
+    // The same view as a recording saved binned (the measured 2 × 2 arms:
+    // tile and margin set by hand), but for the recorded frame.
+    let mut pre = preset("miniscope-v4");
+    pre.discover.tile_px = 32;
+    pre.discover.margin_px = Some(12);
+    let mut w = resolve(&pre, ctx(300)).unwrap();
+    w.recorded_frame = v.recorded_frame;
+    assert_eq!(w, v);
+    // Pixel fields count pixels of the recording as saved.
+    p.scales.cell_diameter_px = Some(12.0);
+    p.scales.psf_sigma_px = Some(2.0);
+    let v = resolve(&p, ctx(600)).unwrap();
+    assert_eq!((v.cell_diameter.px, v.psf_sigma.px), (6.0, 1.0));
+    // A V4 recording saved 2 × 2 subsampled (304 px, the preset picked):
+    // binning it again leaves a 2.5 px footprint.
+    let mut p = preset("miniscope-v4");
+    p.input.spatial_binning = 2;
+    let e = resolve(&p, ctx(304)).unwrap_err();
+    assert_eq!(e.pointer, "/input/spatial_binning");
+    assert!(e.message.contains("2.5 px"), "{}", e.message);
+    // Unbinned it resolves (5 px).
+    p.input.spatial_binning = 1;
+    assert_eq!(resolve(&p, ctx(304)).unwrap().cell_diameter.px, 5.0);
+}
