@@ -18,6 +18,13 @@
 //!   cold if `r < −k·σ_r`. Being noise-relative, the same `k` carries across
 //!   gains and bit depths.
 //!
+//!   The 5x5 median follows only structure wider than its window. The peak
+//!   of a cell a few pixels wide stands above it as a defect does and is
+//!   flagged, and its replacement removes the cell's brightest pixel from
+//!   every frame ([`HotPixelMap::detect_psf_bounded`] is the test that tells
+//!   the two apart; see
+//!   `tools/cala-eval/results/2026-12-05-binning-trace-noise.md`).
+//!
 //!   σ_r depends on brightness. Texture is multiplicative (it scales with the
 //!   local intensity: bright cells show pixel-scale structure that dim
 //!   neuropil does not), while a hot pixel's excess is additive dark current
@@ -180,6 +187,49 @@ impl BrightnessScale {
     }
 }
 
+/// The least share of a point source's excess that its eight neighbours
+/// show, for optics with a Gaussian point-spread function of σ `psf_sigma_px`:
+/// the neighbours' median over the centre, both above the median of the 16
+/// pixels of the 5x5 ring, with the source centred on the pixel (off centre,
+/// and for anything wider than a point, the neighbours get more). In (0, 1).
+fn neighbour_share(psf_sigma_px: f32) -> f32 {
+    let at = |d2: f32| (-d2 / (2.0 * psf_sigma_px * psf_sigma_px)).exp();
+    // Neighbours at distances 1 and √2 (four each); the ring's median pixel at √5.
+    (0.5 * (at(1.0) + at(2.0)) - at(5.0)) / (1.0 - at(5.0))
+}
+
+/// How far pixel `i` of `mean` stands beyond what optics with neighbour
+/// share `share` can explain, in grey levels: its excess over the median of
+/// the 5x5 ring, minus the excess of its eight neighbours' median over `share`.
+/// `sign` is 1 for a hot pixel and −1 for a cold one. Windows are clipped at
+/// the frame edge.
+fn defect_excess(mean: &[f32], dims: Dims, i: usize, sign: f32, share: f32) -> f32 {
+    let Dims { width, height } = dims;
+    let (y, x) = (i / width, i % width);
+    let (mut near, mut ring) = ([0.0f32; 8], [0.0f32; 16]);
+    let (mut n_near, mut n_ring) = (0, 0);
+    for yy in y.saturating_sub(2)..=(y + 2).min(height - 1) {
+        for xx in x.saturating_sub(2)..=(x + 2).min(width - 1) {
+            let d = yy.abs_diff(y).max(xx.abs_diff(x));
+            let v = mean[yy * width + xx];
+            if d == 1 {
+                near[n_near] = v;
+                n_near += 1;
+            } else if d == 2 {
+                ring[n_ring] = v;
+                n_ring += 1;
+            }
+        }
+    }
+    let (Some(near), Some(ring)) = (
+        median_small(&mut near[..n_near]),
+        median_small(&mut ring[..n_ring]),
+    ) else {
+        return 0.0;
+    };
+    sign * (mean[i] - ring) - (sign * (near - ring)).max(0.0) / share
+}
+
 /// One flagged pixel and the slice of [`HotPixelMap::neighbours`] used to fix it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Fix {
@@ -218,6 +268,46 @@ impl HotPixelMap {
         fov: &FovMask,
         cfg: &HotPixelConfig,
     ) -> Result<HotPixelMap, PreprocessError> {
+        HotPixelMap::detect_with(dims, mean, variance, fov, cfg, None)
+    }
+
+    /// [`HotPixelMap::detect`] with the hot and cold tests bounded by the
+    /// optics: light that came through the lens is never sharper than the
+    /// point-spread function, so a pixel's excess over the 5x5 ring counts
+    /// only beyond what its eight neighbours' excess allows for a point
+    /// source of σ `psf_sigma_px` (px of this frame, positive and finite; see
+    /// [`neighbour_share`]). Cell peaks a few pixels wide pass; a defect's
+    /// neighbours carry none of its excess. The stuck test is unchanged.
+    ///
+    /// Opt-in, reached by `qc_eval --hot-pixels psf` only. Whether it
+    /// replaces [`HotPixelMap::detect`] is decided on
+    /// `tools/cala-eval/results/2026-12-05-binning-trace-noise.md`.
+    pub fn detect_psf_bounded(
+        dims: Dims,
+        mean: &[f32],
+        variance: &[f32],
+        fov: &FovMask,
+        cfg: &HotPixelConfig,
+        psf_sigma_px: f32,
+    ) -> Result<HotPixelMap, PreprocessError> {
+        if !(psf_sigma_px.is_finite() && psf_sigma_px > 0.0) {
+            return Err(PreprocessError::InvalidConfig(format!(
+                "point-spread sigma must be > 0, got {psf_sigma_px}"
+            )));
+        }
+        let share = neighbour_share(psf_sigma_px);
+        HotPixelMap::detect_with(dims, mean, variance, fov, cfg, Some(share))
+    }
+
+    /// `share`: `None` for the plain test, or [`neighbour_share`] of the optics.
+    fn detect_with(
+        dims: Dims,
+        mean: &[f32],
+        variance: &[f32],
+        fov: &FovMask,
+        cfg: &HotPixelConfig,
+        share: Option<f32>,
+    ) -> Result<HotPixelMap, PreprocessError> {
         dims.check("mean image", mean.len())?;
         dims.check("variance image", variance.len())?;
         dims.check("fov mask", fov.mask().len())?;
@@ -234,11 +324,15 @@ impl HotPixelMap {
         let sigma = robust_sigma(&inside).unwrap_or(0.0).max(floor);
         let scale = BrightnessScale::fit(&local, &resid, fov, floor, sigma);
         let mut flags = vec![FLAG_OK; dims.pixels()];
-        for ((f, &r), &l) in flags.iter_mut().zip(&resid).zip(&local) {
+        for (i, ((f, &r), &l)) in flags.iter_mut().zip(&resid).zip(&local).enumerate() {
             let cut = cfg.k_sigma * scale.at(l);
+            let beyond_optics =
+                |sign: f32| share.is_none_or(|s| defect_excess(mean, dims, i, sign, s) > cut);
             if r > cut {
-                *f = FLAG_HOT;
-            } else if cfg.detect_cold && r < -cut {
+                if beyond_optics(1.0) {
+                    *f = FLAG_HOT;
+                }
+            } else if cfg.detect_cold && r < -cut && beyond_optics(-1.0) {
                 *f = FLAG_COLD;
             }
         }
@@ -389,6 +483,41 @@ mod tests {
         let mut f2 = m.clone();
         rebuilt.apply(&mut f2).unwrap();
         assert_eq!(frame, f2);
+    }
+
+    /// A mean image of blobs of σ 1.2 px on a textured ramp, with a hot and
+    /// a cold pixel: the plain test flags blob peaks, the bounded one does not.
+    #[test]
+    fn psf_bounded_test_spares_small_cells() {
+        let w = 64;
+        let dims = Dims::new(w, w).unwrap();
+        let mut m: Vec<f32> = (0..w * w)
+            .map(|i| 50.0 + (i % w) as f32 * 0.5 + ((i * 7919 % 13) as f32 - 6.0) * 0.3)
+            .collect();
+        let peaks: [(usize, usize); 4] = [(16, 16), (16, 48), (48, 16), (48, 48)];
+        for &(cy, cx) in &peaks {
+            for y in cy - 4..=cy + 4 {
+                for x in cx - 4..=cx + 4 {
+                    let d2 = (y.abs_diff(cy).pow(2) + x.abs_diff(cx).pow(2)) as f32;
+                    m[y * w + x] += 60.0 * (-d2 / (2.0 * 1.2 * 1.2)).exp();
+                }
+            }
+        }
+        let (hot, cold) = (30 * w + 13, 26 * w + 39);
+        m[hot] += 40.0;
+        m[cold] -= 30.0;
+        let var = vec![9.0f32; w * w];
+        let fov = FovMask::full(dims);
+        let cfg = HotPixelConfig::default();
+        let plain = HotPixelMap::detect(dims, &m, &var, &fov, &cfg).unwrap();
+        assert!(peaks
+            .iter()
+            .all(|&(y, x)| plain.flags()[y * w + x] == FLAG_HOT));
+        let bounded = HotPixelMap::detect_psf_bounded(dims, &m, &var, &fov, &cfg, 0.75).unwrap();
+        assert_eq!(bounded.flags()[hot], FLAG_HOT);
+        assert_eq!(bounded.flags()[cold], FLAG_COLD);
+        assert_eq!(bounded.flagged(), 2);
+        assert!(HotPixelMap::detect_psf_bounded(dims, &m, &var, &fov, &cfg, 0.0).is_err());
     }
 
     #[test]
