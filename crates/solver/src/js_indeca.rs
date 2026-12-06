@@ -53,8 +53,10 @@ pub(crate) fn to_js<T: serde::Serialize>(func: &str, value: &T) -> Result<JsValu
 /// { s_counts, filtered_trace, alpha, baseline, threshold, pve, iterations,
 ///   converged, loop_converged, noise_var_processed, chain_noise_gain,
 ///   cap_limited, no_size_fit, peak_outlier_ratio,
-///   dropped_spikes, rectified_input }
-/// where `iterations` is the iteration count of the relaxed solve (tens of
+///   dropped_spikes, rectified_input, s_fit }
+/// where `s_fit` is the continuous fit before counting (`max(x, 0) / a` per
+/// frame, zero in the edge zones; see `InDecaResult::s_fit`), and
+/// `iterations` is the iteration count of the relaxed solve (tens of
 /// Newton steps of the exact interior-point solve at any frame rate and
 /// indicator speed; FISTA iterations only when the problem has a penalty or
 /// no noise model, or if the interior point had to hand over to FISTA) and

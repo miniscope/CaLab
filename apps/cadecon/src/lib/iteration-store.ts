@@ -86,6 +86,8 @@ export interface TraceResultEntry {
   cellIndex: number;
   subsetIdx: number; // -1 during finalization (no subset)
   sCounts: Float32Array;
+  /** Continuous fit before counting; set by the final pass only (see TraceResult). */
+  activityFit?: Float32Array;
   filteredTrace?: Float32Array;
   alpha: number;
   baseline: number;

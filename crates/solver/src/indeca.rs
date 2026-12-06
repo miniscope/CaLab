@@ -366,6 +366,15 @@ pub struct InDecaResult {
     /// `C`). Not a supported input: the preprocessing is unchanged and the
     /// result is unreliable. A warning for apps and callers only.
     pub rectified_input: bool,
+    /// The continuous fit before counting (`activity_fit`): per frame
+    /// `max(x[t], 0) / a`, with `x` the relaxed frame masses and `a` the spike
+    /// size the counting picked (same units). Same length as `s_counts`.
+    /// Zero in the edge zones (the `pad` frames at each end, which are not
+    /// counted either) and everywhere when `a` is not finite and positive
+    /// (no events). One unknown scale per cell, not spikes/s: `a` is the
+    /// counting's spike size, which the data do not pin down. Output only;
+    /// never feeds counts, kernel or alpha.
+    pub s_fit: Vec<f32>,
 }
 
 /// Return the interior slice of `s` excluding `pad` samples from each end.
@@ -1027,6 +1036,7 @@ fn finish(rt: RelaxedTrace, em: EventMassResult) -> (InDecaResult, SolveStats) {
     } else {
         0.0
     };
+    let s_fit = continuous_fit(&rt.x, em.diag.a_pick, pad);
     (
         InDecaResult {
             s_counts: em.counts,
@@ -1047,9 +1057,24 @@ fn finish(rt: RelaxedTrace, em: EventMassResult) -> (InDecaResult, SolveStats) {
             peak_outlier_ratio: em.diag.peak_outlier_ratio,
             dropped_spikes: em.diag.dropped_spikes,
             rectified_input: rt.rectified_input,
+            s_fit,
         },
         stats,
     )
+}
+
+/// `max(x, 0) / a` on the interior `[pad, n - pad)`, zero in the edge zones
+/// and everywhere when `a` is not finite and positive (see
+/// [`InDecaResult::s_fit`]).
+fn continuous_fit(x: &[f32], a: f64, pad: usize) -> Vec<f32> {
+    let n = x.len();
+    let mut out = vec![0.0_f32; n];
+    if a.is_finite() && a > 0.0 {
+        for t in pad.min(n)..n.saturating_sub(pad) {
+            out[t] = (x[t].max(0.0) as f64 / a) as f32;
+        }
+    }
+    out
 }
 
 /// The result of [`solve_trace_segments`]: one cell solved over several
@@ -1396,6 +1421,59 @@ mod tests {
             );
             assert!(r.s_counts.iter().sum::<f32>() > 0.0, "mfr {mfr}");
         }
+    }
+
+    #[test]
+    fn continuous_fit_is_mass_over_size_with_zero_edges() {
+        let x = [1.0_f32, -1.0, 2.0, 4.0, 3.0, 1.0];
+        assert_eq!(
+            continuous_fit(&x, 2.0, 1),
+            vec![0.0, 0.0, 1.0, 2.0, 1.5, 0.0]
+        );
+        // No positive size (no events): all zeros, never NaN or inf.
+        assert_eq!(continuous_fit(&x, 0.0, 1), vec![0.0; 6]);
+        assert_eq!(continuous_fit(&x, f64::NAN, 1), vec![0.0; 6]);
+        // pad larger than half the trace: no interior.
+        assert_eq!(continuous_fit(&x, 2.0, 4), vec![0.0; 6]);
+    }
+
+    #[test]
+    fn activity_fit_on_the_rate_cap_path() {
+        // The shipped solve (no given unit): s_fit is set, the edge zones are
+        // zero, and per event its mass is the count before rounding, so the
+        // totals agree to within half a count per event.
+        let spikes = [40, 41, 120, 200];
+        let trace = make_trace(0.02, 0.4, 30.0, 300, &spikes);
+        let r = solve_trace(
+            &trace, 0.02, 0.4, 30.0, 300.0, 500, 1e-4, None, false, false, 0.0,
+        );
+        let pad = crate::threshold::boundary_padding(0.4, 30.0).min(trace.len() / 4);
+        assert_eq!(r.s_fit.len(), trace.len());
+        assert!(r.s_fit.iter().all(|v| v.is_finite() && *v >= 0.0));
+        assert!(r.s_fit[..pad]
+            .iter()
+            .chain(&r.s_fit[trace.len() - pad..])
+            .all(|&v| v == 0.0));
+        let (fit, counts): (f32, f32) = (r.s_fit.iter().sum(), r.s_counts.iter().sum());
+        assert!(
+            counts > 0.0 && (fit - counts).abs() <= 0.5 * spikes.len() as f32,
+            "fit {fit} counts {counts}"
+        );
+        // A flat trace has no events: all zeros.
+        let flat = solve_trace(
+            &[0.0_f32; 100],
+            0.02,
+            0.4,
+            30.0,
+            300.0,
+            100,
+            1e-4,
+            None,
+            false,
+            false,
+            0.0,
+        );
+        assert!(flat.s_fit.iter().all(|&v| v == 0.0));
     }
 
     #[test]

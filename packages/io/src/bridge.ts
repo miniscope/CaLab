@@ -179,22 +179,32 @@ export function stopBridgeHeartbeat(): void {
 
 /**
  * POST an activity matrix as .npy binary to the bridge server (sent before
- * the JSON results by apps that return one, e.g. CaDecon).
+ * the JSON results by apps that return one, e.g. CaDecon). `route` is the path
+ * under `/api/v1/results/` (default the legacy `activity`; other arrays use
+ * `<app slug>/<array name>`, e.g. `cadecon/activity_fit`).
+ *
+ * With `optional`, a 404 (a bridge that predates this array) returns false
+ * instead of throwing; every other failure still throws. Returns true when the
+ * bridge took the array.
  */
 export async function postActivityToBridge(
   bridgeUrl: string,
   activity: Float32Array,
   shape: [number, number],
-): Promise<void> {
+  route = 'activity',
+  optional = false,
+): Promise<boolean> {
   const npyBuffer = writeNpy(activity, shape);
-  const resp = await bridgeFetch(`${bridgeUrl}/api/v1/results/activity`, {
+  const resp = await bridgeFetch(`${bridgeUrl}/api/v1/results/${route}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
     body: npyBuffer,
   });
+  if (optional && resp.status === 404) return false;
   if (!resp.ok) {
-    throw new Error(`Bridge: failed to post activity (${resp.status})`);
+    throw new Error(`Bridge: failed to post ${route} (${resp.status})`);
   }
+  return true;
 }
 
 /**

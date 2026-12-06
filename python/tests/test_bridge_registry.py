@@ -208,7 +208,10 @@ def test_status_advertises_routes_and_versions(cadecon_server: BridgeServer) -> 
     assert data["solver_version"] == _solver.__version__
     assert data["results"] == {
         "path": "/api/v1/results/cadecon",
-        "arrays": {"activity": "/api/v1/results/cadecon/activity"},
+        "arrays": {
+            "activity": "/api/v1/results/cadecon/activity",
+            "activity_fit": "/api/v1/results/cadecon/activity_fit",
+        },
         "schema": "cadecon-results",
         "schema_version": 2,
     }
@@ -235,6 +238,24 @@ def test_generic_routes_cadecon_two_post(cadecon_server: BridgeServer) -> None:
     # Legacy attribute names still work.
     npt.assert_array_equal(cadecon_server.received_activity, activity)
     assert cadecon_server.received_results == CADECON_OK
+
+
+def test_cadecon_activity_fit_round_trip(cadecon_server: BridgeServer) -> None:
+    """activity_fit posted as its own array reaches CaDeconResult.activity_fit."""
+    from calab._bridge._postprocess import cadecon_result
+
+    activity = np.arange(10, dtype=np.float32).reshape(2, 5)
+    fit = activity / 4
+    for name, arr in (("activity", activity), ("activity_fit", fit)):
+        status, _ = _call(cadecon_server, f"/api/v1/results/cadecon/{name}", data=_npy(arr))
+        assert status == 200
+    status, _ = _call(cadecon_server, "/api/v1/results/cadecon", json_body=CADECON_OK)
+    assert status == 200
+    result = cadecon_server.result()
+    assert result is not None
+    built = cadecon_result(result, 30.0)
+    assert built is not None and built.activity_fit is not None
+    npt.assert_array_equal(built.activity_fit, fit)
 
 
 def test_results_for_other_app_is_409(catune_server: BridgeServer) -> None:

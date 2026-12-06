@@ -92,16 +92,19 @@ Parameters after `headless` are keyword-only. Any parameter set to `None` falls 
 
 Returns a `CaDeconResult` namedtuple, or `None` if the session was cancelled or timed out.
 
-| Attribute     | Type         | Description                                                             |
-| ------------- | ------------ | ----------------------------------------------------------------------- |
-| `activity`    | `np.ndarray` | Deconvolved activity matrix, shape `(n_cells, n_timepoints)`, float32   |
-| `alphas`      | `np.ndarray` | Per-cell scaling factors, shape `(n_cells,)`, float64                   |
-| `baselines`   | `np.ndarray` | Per-cell baseline estimates, shape `(n_cells,)`, float64                |
-| `pves`        | `np.ndarray` | Per-cell proportion of variance explained, shape `(n_cells,)`, float64  |
-| `kernel_slow` | `np.ndarray` | Slow biexponential kernel waveform, float32                             |
-| `kernel_fast` | `np.ndarray` | Fast biexponential kernel waveform, float32 (empty if single-component) |
-| `fs`          | `float`      | Effective sampling rate in Hz                                           |
-| `metadata`    | `dict`       | Estimated tau values, convergence info, version, etc.                   |
+| Attribute      | Type                   | Description                                                                                       |
+| -------------- | ---------------------- | ------------------------------------------------------------------------------------------------- |
+| `activity`     | `np.ndarray`           | Deconvolved activity matrix, shape `(n_cells, n_timepoints)`, float32                             |
+| `alphas`       | `np.ndarray`           | Per-cell scaling factors, shape `(n_cells,)`, float64                                             |
+| `baselines`    | `np.ndarray`           | Per-cell baseline estimates, shape `(n_cells,)`, float64                                          |
+| `pves`         | `np.ndarray`           | Per-cell proportion of variance explained, shape `(n_cells,)`, float64                            |
+| `kernel_slow`  | `np.ndarray`           | Slow biexponential kernel waveform, float32                                                       |
+| `kernel_fast`  | `np.ndarray`           | Fast biexponential kernel waveform, float32 (empty if single-component)                           |
+| `fs`           | `float`                | Effective sampling rate in Hz                                                                     |
+| `metadata`     | `dict`                 | Estimated tau values, convergence info, version, etc.                                             |
+| `activity_fit` | `np.ndarray` or `None` | Continuous fit before counting, same shape as `activity`, float32; `None` when the run has no fit |
+
+`activity_fit` is the final pass's relaxed solution over each cell's picked spike size, `max(x, 0) / a`, before it is rounded into counts. Its scale is one unknown factor per cell (the spike size, which the data do not pin down), so it is not spikes/s and not comparable in absolute terms across cells; use it for timing and relative amplitude within a cell. The first and last `2 * tau_decay` seconds of each trace are 0, as in the counts. It is `None` when the run stopped before the final pass finished, or with an app build that predates it.
 
 The `metadata` dict typically contains:
 
