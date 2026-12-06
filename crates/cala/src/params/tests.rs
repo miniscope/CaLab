@@ -1619,3 +1619,38 @@ fn spatial_binning_divides_every_scale_and_names_its_refusal() {
     p.input.spatial_binning = 1;
     assert_eq!(resolve(&p, ctx(304)).unwrap().cell_diameter.px, 5.0);
 }
+
+/// The Miniscope Zero preset: 3.0 µm per pixel at binning 1 on a 200 px frame
+/// (which the width rule alone would take for 4 × 4 binning of 808 px), a
+/// 5.3 px footprint and 0.86 px point-spread σ; a recording saved 2 × 2
+/// subsampled (binning 2) and 2 × 2 spatial binning of the crop are refused,
+/// the first naming the sensor binning.
+#[test]
+fn miniscope_zero_crop_resolves_and_subsampled_is_refused_with_its_cause() {
+    let ctx = Context {
+        fps: Some(20.0),
+        frame: [200, 200],
+    };
+    let zero = preset("miniscope-zero");
+    assert_eq!(resolve::derived_binning(808, 200), Some(4));
+    assert_eq!(zero.optics.binning, Some(1));
+    let s = resolve::pixel_scale(&zero, ctx.frame);
+    assert!((s.um_per_px - 4.8 / 1.6).abs() < 1e-12 && !s.assumed);
+    let v = resolve(&zero, ctx).unwrap();
+    assert!((v.cell_diameter.px - 16.0 / 3.0).abs() < 1e-5);
+    assert!((v.psf_sigma.px - 2.57 / 3.0).abs() < 1e-5);
+
+    let mut sub = zero.clone();
+    sub.optics.binning = Some(2);
+    let e = resolve(&sub, ctx).unwrap_err();
+    assert_eq!(e.pointer, "/scales/cell_body_diameter_um");
+    assert!(e.message.contains("2.7 px"), "{}", e.message);
+    assert!(e.message.contains("sensor binning 2"), "{}", e.message);
+    assert!(e.message.contains("6.000 µm"), "{}", e.message);
+
+    let mut binned = zero;
+    binned.input.spatial_binning = 2;
+    let e = resolve(&binned, ctx).unwrap_err();
+    assert_eq!(e.pointer, "/input/spatial_binning");
+    assert!(e.message.contains("2.7 px"), "{}", e.message);
+}

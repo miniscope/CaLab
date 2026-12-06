@@ -101,6 +101,10 @@ pub const PRESETS: &[(&str, &str)] = &[
         "miniscope-v4",
         include_str!("../../presets/miniscope-v4.json"),
     ),
+    (
+        "miniscope-zero",
+        include_str!("../../presets/miniscope-zero.json"),
+    ),
 ];
 
 /// The microscope assumed when the params do not give the optics (no sensor
