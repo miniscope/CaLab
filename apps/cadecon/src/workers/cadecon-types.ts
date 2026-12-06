@@ -83,10 +83,12 @@ export interface KernelResult {
   tauDecayFast: number;
   betaFast: number;
   fitMode: FitMode;
+  /** The valid-window kernel fit had fewer valid rows than kernel lags and used the plain fit. */
+  validWindowFallback?: boolean;
 }
 
 /** Previous biexponential result for warm-starting the next fit (fit_mode not needed). */
-export type WarmBiexp = Omit<KernelResult, 'hFree' | 'fitMode'>;
+export type WarmBiexp = Omit<KernelResult, 'hFree' | 'fitMode' | 'validWindowFallback'>;
 
 /** Model-free per-cell overview metrics (display only; never fed to the solver). */
 export type { CellOverview } from '@calab/core';
@@ -132,6 +134,8 @@ export type CaDeconWorkerInbound =
       warmKernel?: Float32Array;
       /** Previous biexp result for warm-starting the fit. */
       warmBiexp?: WarmBiexp;
+      /** tau_decay the trace jobs used; > 0 fits the kernel only on each trace's valid window (frames the counted events fully explain). */
+      validTauD?: number;
     }
   | {
       /** One cell over several segments with one spike size

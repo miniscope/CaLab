@@ -16,6 +16,7 @@ import {
   indeca_solve_trace,
   indeca_solve_trace_segments,
   indeca_estimate_kernel,
+  indeca_estimate_kernel_valid,
   indeca_fit_biexponential,
   seed_trace,
   overview_cell,
@@ -178,18 +179,40 @@ function handleKernelJob(req: Extract<CaDeconWorkerInbound, { type: 'kernel-job'
     cancelled = false;
 
     // Step 1: Free-form kernel estimation
-    const hFree = indeca_estimate_kernel(
-      req.tracesFlat,
-      req.spikesFlat,
-      req.traceLengths,
-      req.alphas,
-      req.baselines,
-      req.kernelLength,
-      req.maxIters,
-      req.tol,
-      req.warmKernel ?? EMPTY_F32,
-      req.smoothLambda,
-    );
+    const validTauD = req.validTauD ?? 0;
+    let validWindowFallback = false;
+    let hFree: ArrayLike<number>;
+    if (validTauD > 0) {
+      const fit = indeca_estimate_kernel_valid(
+        req.tracesFlat,
+        req.spikesFlat,
+        req.traceLengths,
+        req.alphas,
+        req.baselines,
+        req.kernelLength,
+        req.maxIters,
+        req.tol,
+        req.warmKernel ?? EMPTY_F32,
+        req.smoothLambda,
+        validTauD,
+        req.fs,
+      ) as { kernel: number[]; valid_rows: number; fell_back: boolean };
+      hFree = fit.kernel;
+      validWindowFallback = fit.fell_back;
+    } else {
+      hFree = indeca_estimate_kernel(
+        req.tracesFlat,
+        req.spikesFlat,
+        req.traceLengths,
+        req.alphas,
+        req.baselines,
+        req.kernelLength,
+        req.maxIters,
+        req.tol,
+        req.warmKernel ?? EMPTY_F32,
+        req.smoothLambda,
+      );
+    }
 
     if (cancelled) {
       post({ type: 'cancelled', jobId: req.jobId });
@@ -238,6 +261,7 @@ function handleKernelJob(req: Extract<CaDeconWorkerInbound, { type: 'kernel-job'
           tauDecayFast: biexpJs.tau_decay_fast,
           betaFast: biexpJs.beta_fast,
           fitMode: biexpJs.fit_mode as FitMode,
+          validWindowFallback,
         },
       },
       [hFreeArr.buffer],

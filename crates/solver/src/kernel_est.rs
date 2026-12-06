@@ -151,7 +151,29 @@ pub fn estimate_free_kernel(
     // (see `build_gram` for its cost); every FISTA iteration is then O(k^2),
     // independent of the data size.
     let (gram, rhs) = build_gram(spike_trains, &y_adj, trace_lengths, kernel_length);
-    let lipschitz = gram_lipschitz(&gram, kernel_length);
+    solve_gram(
+        &gram,
+        &rhs,
+        kernel_length,
+        max_iters,
+        tol,
+        warm_start,
+        smooth_lambda,
+    )
+}
+
+/// FISTA on the normal equations G h = b (gradient G h - b), shared by
+/// `estimate_free_kernel` and `estimate_free_kernel_valid`.
+fn solve_gram(
+    gram: &[f64],
+    rhs: &[f64],
+    kernel_length: usize,
+    max_iters: u32,
+    tol: f64,
+    warm_start: Option<&[f32]>,
+    smooth_lambda: f64,
+) -> Vec<f32> {
+    let lipschitz = gram_lipschitz(gram, kernel_length);
     fista_kernel(
         kernel_length,
         max_iters,
@@ -170,6 +192,144 @@ pub fn estimate_free_kernel(
             }
         },
     )
+}
+
+/// Valid-window kernel fit: `estimate_free_kernel` fitted only on the frames
+/// the counted events fully explain.
+///
+/// The trace jobs count events only on [pad, n - pad) of each trace (see
+/// `prepare`), with pad = `threshold::edge_pad(tau_d, fs, n)`. Rows
+/// [0, pad + k) still carry calcium from uncounted events (up to one kernel
+/// length k after the zone ends) and rows [n - pad, n) have none of their
+/// events counted, so the fit would absorb that calcium into the kernel; the
+/// shorter the trace, the larger that share. Those rows' terms (S_t S_t^T and
+/// y_t S_t) are subtracted from the Gram matrix and right-hand side.
+///
+/// `tau_d` is the decay time constant the trace jobs used, `fs` the frame rate.
+/// `tau_d` <= 0 (or NaN) gives `estimate_free_kernel` unchanged
+/// (`fell_back` false: the plain fit was asked for).
+///
+/// Fewer valid rows than kernel lags (summed over traces) cannot determine the
+/// kernel: windows shorter than about 2 pad + k leave nothing to fit, and since
+/// pad follows the current tau_d while k is fixed, this can start mid-run.
+/// The Gram system would then be (near) zero and the solve would return zeros
+/// or the warm start unchanged, which the loop could read as converged. In
+/// that case the plain fit is used and `fell_back` is set.
+#[allow(clippy::too_many_arguments)]
+pub fn estimate_free_kernel_valid(
+    traces: &[f32],
+    spike_trains: &[f32],
+    alphas: &[f64],
+    baselines: &[f64],
+    trace_lengths: &[usize],
+    kernel_length: usize,
+    max_iters: u32,
+    tol: f64,
+    warm_start: Option<&[f32]>,
+    smooth_lambda: f64,
+    tau_d: f64,
+    fs: f64,
+) -> ValidKernelFit {
+    let n_traces = trace_lengths.len();
+    let total_len: usize = trace_lengths.iter().sum();
+    let k = kernel_length;
+    let plain = |fell_back: bool, valid_rows: usize| ValidKernelFit {
+        kernel: estimate_free_kernel(
+            traces,
+            spike_trains,
+            alphas,
+            baselines,
+            trace_lengths,
+            kernel_length,
+            max_iters,
+            tol,
+            warm_start,
+            smooth_lambda,
+        ),
+        valid_rows,
+        fell_back,
+    };
+    if tau_d.is_nan()
+        || tau_d <= 0.0
+        || alphas.len() != n_traces
+        || baselines.len() != n_traces
+        || traces.len() != total_len
+        || spike_trains.len() != total_len
+        || k == 0
+        || total_len == 0
+    {
+        return plain(false, total_len);
+    }
+    let windows: Vec<(usize, usize)> = trace_lengths
+        .iter()
+        .map(|&n| valid_window(n, k, tau_d, fs))
+        .collect();
+    let valid_rows: usize = windows.iter().map(|&(lead, tail)| tail - lead).sum();
+    if valid_rows < k {
+        return plain(true, valid_rows);
+    }
+    let y_adj = adjust_targets(traces, alphas, baselines, trace_lengths);
+    let (mut gram, mut rhs) = build_gram(spike_trains, &y_adj, trace_lengths, kernel_length);
+    let mut offset = 0;
+    let mut nz: Vec<(usize, f64)> = Vec::with_capacity(k);
+    for (&n, &(lead, tail_start)) in trace_lengths.iter().zip(&windows) {
+        let s = &spike_trains[offset..offset + n];
+        let yt = &y_adj[offset..offset + n];
+        offset += n;
+        for t in (0..lead).chain(tail_start..n) {
+            nz.clear();
+            for j in 0..k.min(t + 1) {
+                let v = s[t - j] as f64;
+                if v != 0.0 {
+                    nz.push((j, v));
+                }
+            }
+            let yv = yt[t] as f64;
+            for &(a, va) in &nz {
+                rhs[a] -= va * yv;
+                for &(b, vb) in &nz {
+                    gram[a * k + b] -= va * vb;
+                }
+            }
+        }
+    }
+    ValidKernelFit {
+        kernel: solve_gram(
+            &gram,
+            &rhs,
+            kernel_length,
+            max_iters,
+            tol,
+            warm_start,
+            smooth_lambda,
+        ),
+        valid_rows,
+        fell_back: false,
+    }
+}
+
+/// Result of [`estimate_free_kernel_valid`].
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "jsbindings", derive(serde::Serialize))]
+pub struct ValidKernelFit {
+    /// The free-form kernel, `kernel_length` lags.
+    pub kernel: Vec<f32>,
+    /// Rows the valid-window fit had to work with, summed over traces (the
+    /// whole input when the plain fit was asked for).
+    pub valid_rows: usize,
+    /// True when fewer valid rows than kernel lags were left, so the plain
+    /// (every-row) fit was used instead.
+    pub fell_back: bool,
+}
+
+/// The valid rows [lead, tail_start) of an `n`-frame trace window: after the
+/// uncounted start zone plus one kernel length, before the uncounted end zone.
+/// Empty (lead == tail_start) when the window is shorter than about 2 pad + k.
+fn valid_window(n: usize, k: usize, tau_d: f64, fs: f64) -> (usize, usize) {
+    let pad = crate::threshold::edge_pad(tau_d, fs, n);
+    let lead = (pad + k).min(n);
+    let tail_start = n.saturating_sub(pad).max(lead);
+    (lead, tail_start)
 }
 
 /// Build adjusted targets y_adj = (y - baseline) / alpha per trace. Traces
@@ -1093,5 +1253,117 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod valid_window_tests {
+    use super::*;
+
+    const FS: f64 = 10.0;
+    const TAU_D: f64 = 0.5; // boundary_padding = 10 frames
+    const K: usize = 12;
+
+    fn true_kernel() -> Vec<f32> {
+        (0..K)
+            .map(|j| (-(j as f32) / 4.0).exp() - (-(j as f32) / 0.8).exp())
+            .collect()
+    }
+
+    /// One noiseless trace y = s * h, spikes only in the counted zone
+    /// [pad, n - pad), with junk written into exactly the rows outside the
+    /// valid window (what uncounted events would leave there).
+    fn trace(n: usize, step: usize, h: &[f32]) -> (Vec<f32>, Vec<f32>) {
+        let pad = crate::threshold::edge_pad(TAU_D, FS, n);
+        let mut s = vec![0.0f32; n];
+        for t in (pad..n - pad).step_by(step) {
+            s[t] = 1.0 + (t % 3) as f32;
+        }
+        let mut y = vec![0.0f32; n];
+        for t in 0..n {
+            for j in 0..K.min(t + 1) {
+                y[t] += s[t - j] * h[j];
+            }
+        }
+        let (lead, tail) = valid_window(n, K, TAU_D, FS);
+        for (t, v) in y.iter_mut().enumerate() {
+            if t < lead || t >= tail {
+                *v += 5.0;
+            }
+        }
+        (s, y)
+    }
+
+    fn max_err(x: &[f32], h: &[f32]) -> f32 {
+        x.iter()
+            .zip(h)
+            .map(|(p, q)| (p - q).abs())
+            .fold(0.0f32, f32::max)
+    }
+
+    /// The valid-window fit recovers h on one trace; the plain fit does not.
+    #[test]
+    fn valid_window_fit_ignores_edge_rows() {
+        let h = true_kernel();
+        let n = 400;
+        let (s, y) = trace(n, 17, &h);
+        let (a, b, l) = ([1.0f64], [0.0f64], [n]);
+        let fit =
+            estimate_free_kernel_valid(&y, &s, &a, &b, &l, K, 20000, 1e-12, None, 0.0, TAU_D, FS);
+        let hp = estimate_free_kernel(&y, &s, &a, &b, &l, K, 20000, 1e-12, None, 0.0);
+        assert!(!fit.fell_back);
+        assert_eq!(fit.valid_rows, 400 - 2 * 10 - K);
+        let ev = max_err(&fit.kernel, &h);
+        assert!(ev < 0.01, "valid-window error {ev}");
+        assert!(
+            max_err(&hp, &h) > 10.0 * ev,
+            "plain error {}",
+            max_err(&hp, &h)
+        );
+    }
+
+    /// Several traces of different lengths, one of them short enough that the
+    /// pad hits the n / 4 cap (n = 36: boundary_padding 10, cap 9): each trace
+    /// gets its own window, and h is still recovered.
+    #[test]
+    fn valid_window_fit_mixed_lengths() {
+        let h = true_kernel();
+        let lengths = [400usize, 150, 36];
+        assert_eq!(crate::threshold::edge_pad(TAU_D, FS, 36), 9);
+        let (mut s, mut y) = (Vec::new(), Vec::new());
+        for &n in &lengths {
+            let (si, yi) = trace(n, if n < 100 { 5 } else { 13 }, &h);
+            s.extend(si);
+            y.extend(yi);
+        }
+        let (a, b) = ([1.0f64; 3], [0.0f64; 3]);
+        let fit = estimate_free_kernel_valid(
+            &y, &s, &a, &b, &lengths, K, 20000, 1e-12, None, 0.0, TAU_D, FS,
+        );
+        assert!(!fit.fell_back);
+        // 400: [22, 390); 150: [22, 140); 36: pad 9 -> [21, 27).
+        assert_eq!(fit.valid_rows, 368 + 118 + 6);
+        let ev = max_err(&fit.kernel, &h);
+        assert!(ev < 0.01, "valid-window error {ev}");
+    }
+
+    /// A window shorter than about 2 pad + k leaves fewer valid rows than
+    /// kernel lags: the plain fit is used, flagged, and its kernel returned
+    /// exactly. tau_d <= 0 asks for the plain fit without the flag.
+    #[test]
+    fn valid_window_fit_falls_back_when_window_too_short() {
+        let h = true_kernel();
+        let n = 30; // pad min(10, 7) = 7 -> valid [19, 23): 4 rows < K
+        let (s, y) = trace(n, 3, &h);
+        let (a, b, l) = ([1.0f64], [0.0f64], [n]);
+        let plain = estimate_free_kernel(&y, &s, &a, &b, &l, K, 2000, 1e-9, None, 0.0);
+        let fit =
+            estimate_free_kernel_valid(&y, &s, &a, &b, &l, K, 2000, 1e-9, None, 0.0, TAU_D, FS);
+        assert!(fit.fell_back);
+        assert_eq!(fit.valid_rows, 4);
+        assert_eq!(fit.kernel, plain);
+        let off = estimate_free_kernel_valid(&y, &s, &a, &b, &l, K, 2000, 1e-9, None, 0.0, 0.0, FS);
+        assert!(!off.fell_back);
+        assert_eq!(off.kernel, plain);
     }
 }

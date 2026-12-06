@@ -211,7 +211,7 @@ fn run(c: &Cell, fs: f64, mfr: f64, cfg: SolveConfig) -> (InDecaResult, SolveSta
 fn analyze(c: &Cell, fs: f64, mfr: f64, r: InDecaResult, st: SolveStats, ms: f64) -> M {
     let cap = crate::indeca::spike_cap(mfr, fs) as f32;
     let n = r.s_counts.len();
-    let pad = crate::threshold::boundary_padding(c.tau_d, fs).min(n / 4);
+    let pad = crate::threshold::edge_pad(c.tau_d, fs, n);
     let (lo, hi) = (pad.min(n), n.saturating_sub(pad));
     let x: Vec<f32> = st.relaxed_x.iter().map(|&v| v as f32 * cap).collect();
     let ev = segment(&x, lo, hi);
