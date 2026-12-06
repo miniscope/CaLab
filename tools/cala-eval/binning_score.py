@@ -1,9 +1,11 @@
 #!/usr/bin/env python
 """Score the spatial-binning runs of `spatial_binning.sh` against ground truth and against the full-resolution run
-(results/2026-12-05-spatial-binning-explore.md).
+(results/2026-12-05-spatial-binning-explore.md, results/2026-12-05-spatial-binning-eval.md).
 
     binning_score.py score OUT_DIR LABEL=RUN=SIM ...
     binning_score.py report OUT_DIR [--base-variant b1] [--md OUT.md]
+    binning_score.py paired OUT_DIR --pair BASE:ARM [--pair ...] [--md OUT.md] [--tsv PER_SEED.tsv]
+    binning_score.py workshop --minian MINIAN_OUT --run NAME=RUN [--run ...]
 
 `score`: per run, writes OUT_DIR/<LABEL>.cells.tsv, <LABEL>.events.tsv and <LABEL>.run.json. RUN is a qc_eval run
 with `--dump` (`dump_signed.f32`, Extract on the file) and SIM the (binned) recording of `bin_sim.py`
@@ -26,6 +28,17 @@ with `--dump` (`dump_signed.f32`, Extract on the file) and SIM the (binned) reco
 `report`: per recording and variant, the detection and trace numbers, and against the base variant on units
 matched in both runs: the ratio of summed event amplitudes per size bin (< 0.25, 0.25–0.5, ≥ 0.5) and the detected
 share per bin on both; and the run's cost from `time.txt` and `run.log`.
+
+`score` also records, from the QC of the Extract traces (`cells_pass2.tsv`), the cells and false cells passing QC
+and the false cells by qc_eval's `fp_class`.
+
+`paired`: labels `<recording>_s<seed>_<variant>`; per recording and variant pair, the per-seed differences ARM − BASE
+(`pair_metrics`) as mean ± 95 % t-CI over the seeds both have.
+
+`workshop`: real runs (no ground truth) against Minian and against each other, every library binned to the coarsest
+run's grid (Minian's A shifted one row first, `lookback_settled.read_minian`); Hungarian match on whole-frame
+footprint r, counted at r ≥ 0.5 and ≥ 0.7, and the trace r of the matches. Minian is a reference with missing and
+wrong cells: this is agreement, not recall.
 
 Needs numpy, scipy, pandas and zarr (the minisim venv).
 """
@@ -115,6 +128,22 @@ def cost(run: Path) -> dict:
     return out
 
 
+def qc_counts(run: Path) -> dict:
+    """From the QC of the Extract traces (`cells_pass2.tsv`, last frame): cells passing QC, false cells passing QC,
+    and the false cells by qc_eval's `fp_class` (dup: overlaps a matched unit's footprint; adjacent, partial,
+    noise)."""
+    p = run / "cells_pass2.tsv"
+    if not p.exists():
+        return {}
+    c = pd.read_csv(p, sep="\t")
+    c = c[c.frame == c.frame.max()]
+    um = c[c.matched == 0]
+    out = dict(cells_pass=int(c["pass"].sum()), false_pass=int(um["pass"].sum()))
+    for k, v in um.fp_class.value_counts().items():
+        out[f"false_{k}"] = int(v)
+    return out
+
+
 def score_run(label: str, run: Path, sim: Path, out_dir: Path) -> None:
     fps = read_fps(run)
     fin = pd.read_csv(run / "final.tsv", sep="\t")
@@ -140,6 +169,7 @@ def score_run(label: str, run: Path, sim: Path, out_dir: Path) -> None:
         recall=float(det[best.best_gt.values].sum() / det.sum()),
     )  # fmt: skip
     summary.update(cost(run))
+    summary.update(qc_counts(run))
     crow, erow = [], []
     for _, row in best.iterrows():
         s, g = int(row.slot), int(row.best_gt)
@@ -223,7 +253,7 @@ def cmd_report(a) -> int:
     out = Path(a.out_dir)
     runs = {p.name[: -len(".run.json")]: json.loads(p.read_text()) for p in sorted(out.glob("*.run.json"))}
     recs = sorted({lab.rsplit("_", 1)[0] for lab in runs})
-    order = ["b1", "b2", "b2t64", "b3"]
+    order = sorted({lab.rsplit("_", 1)[1] for lab in runs}, key=lambda v: (v != a.base_variant, v))
     lines = []
     for rec in recs:
         base = f"{rec}_{a.base_variant}"
@@ -269,6 +299,180 @@ def cmd_report(a) -> int:
     return 0
 
 
+LABEL_RE = re.compile(r"^(?P<fam>.+)_s(?P<seed>\d+)_(?P<var>[a-z0-9]+)$")
+
+# Paired metrics: name -> (column header, decimals).
+PAIRED = {
+    "d_recall": ("Δ recall", 3),
+    "d_false": ("Δ false cells", 1),
+    "d_false_share": ("Δ false share, pp", 2),
+    "d_false_pass": ("Δ false cells passing QC", 1),
+    "rel_noise": ("noise / amp change", 3),
+    "d_det_lt25": ("Δ detected < 0.25", 3),
+    "d_det_25_50": ("Δ detected 0.25–0.5", 3),
+    "d_det_ge50": ("Δ detected ≥ 0.5", 3),
+    "d_r_common": ("Δ median r (common)", 4),
+    "amp_lt25": ("amp ratio < 0.25", 3),
+    "wall_ratio": ("wall base / arm", 2),
+    "cpu_ratio": ("CPU base / arm", 2),
+    "rss_ratio": ("peak RSS base / arm", 2),
+}
+
+
+def pair_metrics(out: Path, base: str, lab: str) -> dict:
+    """Paired differences of run `lab` against run `base` (labels of `score`), on the units matched in both for the
+    trace and event metrics. `rel_noise` is the ratio of the median noise / amplitude over the common units, minus 1;
+    `d_det_*` the change of the share of events of that size bin at least 3 noise SD tall."""
+    Rb, Rk = (json.loads((out / f"{x}.run.json").read_text()) for x in (base, lab))
+    eb, ek = (pd.read_csv(out / f"{x}.events.tsv", sep="\t") for x in (base, lab))
+    cb, ck = (pd.read_csv(out / f"{x}.cells.tsv", sep="\t") for x in (base, lab))
+    common = sorted(set(cb.unit) & set(ck.unit))
+    j = eb[eb.unit.isin(common)].merge(ek[ek.unit.isin(common)], on=["unit", "ev"], suffixes=("_b", "_k"))
+    j["bin"] = pd.cut(j.size_b, SIZE_BINS, labels=SIZE_LABELS, right=False)
+    sd = j.groupby("unit")[["sd_b", "sd_k"]].first()
+    m = dict(
+        d_recall=Rk["recall"] - Rb["recall"],
+        d_false=Rk["false_cells"] - Rb["false_cells"],
+        d_false_share=100 * (Rk["false_cells"] / Rk["cells"] - Rb["false_cells"] / Rb["cells"]),
+        rel_noise=sd.sd_k.median() / sd.sd_b.median() - 1,
+        d_r_common=ck[ck.unit.isin(common)].r.median() - cb[cb.unit.isin(common)].r.median(),
+    )
+    if "false_pass" in Rb and "false_pass" in Rk:
+        m["d_false_pass"] = Rk["false_pass"] - Rb["false_pass"]
+    for key, lb in zip(("lt25", "25_50", "ge50"), SIZE_LABELS):
+        q = j[j.bin == lb]
+        m[f"d_det_{key}"] = (q.amp_k >= K_DET * q.sd_k).mean() - (q.amp_b >= K_DET * q.sd_b).mean()
+        if key == "lt25":
+            m["amp_lt25"] = q.amp_k.sum() / q.amp_b.sum()
+    for k, r in (("wall_s", "wall_ratio"), ("cpu_s", "cpu_ratio"), ("rss_gb", "rss_ratio")):
+        if k in Rb and k in Rk:
+            m[r] = Rb[k] / Rk[k]
+    return m
+
+
+def mean_ci(x: list[float]) -> tuple[float, float, int]:
+    """Mean and the half-width of its 95 % t confidence interval."""
+    from scipy import stats
+
+    a = np.asarray([v for v in x if np.isfinite(v)], float)
+    if a.size < 2:
+        return (float(a.mean()) if a.size else np.nan), np.nan, int(a.size)
+    return float(a.mean()), float(stats.t.ppf(0.975, a.size - 1) * a.std(ddof=1) / np.sqrt(a.size)), int(a.size)
+
+
+def cmd_paired(a) -> int:
+    out = Path(a.out_dir)
+    labs = {}
+    for p in sorted(out.glob("*.run.json")):
+        mm = LABEL_RE.match(p.name[: -len(".run.json")])
+        if mm:
+            labs.setdefault((mm["fam"], mm["var"]), {})[int(mm["seed"])] = mm.group(0)
+    rows, per_seed = [], []
+    for pair in a.pair:
+        bv, kv = pair.split(":")
+        for fam in sorted({f for f, _ in labs}):
+            B, K = labs.get((fam, bv), {}), labs.get((fam, kv), {})
+            seeds = sorted(set(B) & set(K))
+            if not seeds:
+                continue
+            ms = {s: pair_metrics(out, B[s], K[s]) for s in seeds}
+            for s in seeds:
+                per_seed.append(dict(family=fam, base=bv, arm=kv, seed=s, **ms[s]))
+            row = [fam, f"{bv} → {kv}", ",".join(map(str, seeds))]
+            for k, (_, d) in PAIRED.items():
+                mu, hw, n = mean_ci([ms[s].get(k, np.nan) for s in seeds])
+                row.append("–" if not np.isfinite(mu) else (f"{mu:+.{d}f}" if k.startswith(("d_", "rel")) else f"{mu:.{d}f}") + (f" ± {hw:.{d}f}" if np.isfinite(hw) else ""))  # fmt: skip
+            rows.append(row)
+    hdr = ["recording", "arms", "seeds"] + [h for h, _ in PAIRED.values()]
+    lines = ["| " + " | ".join(hdr) + " |", "|" + "---|" * len(hdr)] + ["| " + " | ".join(r) + " |" for r in rows]
+    text = "\n".join(lines)
+    print(text)
+    if a.md:
+        Path(a.md).write_text(text + "\n")
+    if a.tsv:
+        pd.DataFrame(per_seed).to_csv(a.tsv, sep="\t", index=False)
+    return 0
+
+
+def block_mean(A: sp.csr_matrix, h: int, w: int, k: int) -> sp.csr_matrix:
+    """Footprints (cells x h·w pixels) as the mean of each k x k block, on the (h // k) x (w // k) grid (a partial last
+    row or column dropped, as `bin_sim.py` and `qc_eval --bin` do)."""
+    if k == 1:
+        return A
+    hb, wb = h // k, w // k
+    y, x = np.divmod(np.arange(h * w), w)
+    ok = (y < hb * k) & (x < wb * k)
+    P = sp.csr_matrix((np.full(ok.sum(), 1.0 / (k * k)), (np.flatnonzero(ok), (y[ok] // k) * wb + x[ok] // k)),
+                      shape=(h * w, hb * wb))  # fmt: skip
+    return (A @ P).tocsr()
+
+
+def match(A: sp.csr_matrix, B: sp.csr_matrix) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Hungarian match on whole-frame footprint Pearson r (`lookback_settled.agreement`): rows of A, rows of B, r."""
+    from scipy.optimize import linear_sum_assignment
+
+    N = A.shape[1]
+
+    def mom(X):
+        m = np.asarray(X.sum(1)).ravel() / N
+        return m, np.sqrt(np.maximum(np.asarray(X.multiply(X).sum(1)).ravel() / N - m * m, 0)) + 1e-12
+
+    (ma, sa), (mb, sb) = mom(A), mom(B)
+    R = (np.asarray((A @ B.T).todense()) / N - np.outer(ma, mb)) / np.outer(sa, sb)
+    ri, ci = linear_sum_assignment(-R)
+    return ri, ci, R[ri, ci]
+
+
+def cmd_workshop(a) -> int:
+    """Agreement of the workshop runs with Minian and with each other, every library on Minian's grid binned to the
+    coarsest run's (footprints are block means, so a footprint r compares like with like)."""
+    import zarr
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import lookback_settled as LS
+
+    runs = dict(r.split("=", 1) for r in a.run)
+    libs = {}
+    for name, d in runs.items():
+        h, w, ids, cells, _ = M.read_library(Path(d) / "footprints.bin")
+        fin = pd.read_csv(Path(d) / "final.tsv", sep="\t")
+        tr = np.fromfile(Path(d) / "dump_trace.f32", "<f4").reshape(-1, len(fin))
+        order = [int(np.flatnonzero(fin.id.values == c)[0]) for c in ids]
+        libs[name] = (h, w, LS.to_csr(cells, h * w), tr[:, order], Path(d))
+    H = max(v[0] for v in libs.values())
+    W = max(v[1] for v in libs.values())
+    k_out = max(round(W / v[1]) for v in libs.values())
+    mini = block_mean(LS.read_minian(Path(a.minian), H * W, W), H, W, k_out)
+    C = np.asarray(zarr.open(str(Path(a.minian) / "C.zarr"), mode="r")["C"], dtype=np.float64)
+    on_grid = {n: block_mean(v[2], v[0], v[1], k_out // round(W / v[1])) for n, v in libs.items()}
+    print(f"grid {W // k_out} px; Minian units {mini.shape[0]}\n")
+    print("| run | cells | cells passing QC | matched Minian r ≥ .5 | r ≥ .7 | median footprint r (≥ .5) | "
+          "median trace r with Minian C (≥ .5) | wall s | CPU s |")  # fmt: skip
+    print("|---|---|---|---|---|---|---|---|---|")
+    for n, (h, w, A, tr, d) in libs.items():
+        ri, ci, r = match(on_grid[n], mini)
+        ok5 = r >= 0.5
+        T = min(tr.shape[0], C.shape[1])
+        trr = [np.corrcoef(tr[:T, i], C[j, :T])[0, 1] for i, j in zip(ri[ok5], ci[ok5])]
+        qc = qc_counts(d)
+        c = cost(d)
+        print(f"| {n} | {A.shape[0]} | {qc.get('cells_pass', '–')} | {int(ok5.sum())} | {int((r >= 0.7).sum())} | "
+              f"{np.median(r[ok5]):.3f} | {np.nanmedian(trr):.3f} | {fmt(c.get('wall_s'), 0)} | {fmt(c.get('cpu_s'), 0)} |")  # fmt: skip
+    print("\n| pair | cells | matched r ≥ .5 | r ≥ .7 | median footprint r (≥ .5) | median trace r (≥ .5) |")
+    print("|---|---|---|---|---|---|")
+    names = list(libs)
+    for i, x in enumerate(names):
+        for y in names[i + 1 :]:
+            ri, ci, r = match(on_grid[x], on_grid[y])
+            ok5 = r >= 0.5
+            tx, ty = libs[x][3], libs[y][3]
+            T = min(tx.shape[0], ty.shape[0])
+            trr = [np.corrcoef(tx[:T, p], ty[:T, q])[0, 1] for p, q in zip(ri[ok5], ci[ok5])]
+            print(f"| {x} vs {y} | {on_grid[x].shape[0]} / {on_grid[y].shape[0]} | {int(ok5.sum())} | "
+                  f"{int((r >= 0.7).sum())} | {np.median(r[ok5]):.3f} | {np.nanmedian(trr):.3f} |")  # fmt: skip
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -279,8 +483,16 @@ def main(argv=None) -> int:
     r.add_argument("out_dir")
     r.add_argument("--base-variant", default="b1")
     r.add_argument("--md")
+    q = sub.add_parser("paired")
+    q.add_argument("out_dir")
+    q.add_argument("--pair", action="append", required=True, help="BASE:ARM variants, e.g. b1:b2 (repeatable)")
+    q.add_argument("--md")
+    q.add_argument("--tsv", help="per-seed paired metrics")
+    w = sub.add_parser("workshop")
+    w.add_argument("--minian", required=True, help="Minian output directory (A.zarr, C.zarr)")
+    w.add_argument("--run", action="append", required=True, help="NAME=RUN (qc_eval real ... --dump)")
     a = p.parse_args(argv)
-    return cmd_score(a) if a.cmd == "score" else cmd_report(a)
+    return {"score": cmd_score, "report": cmd_report, "paired": cmd_paired, "workshop": cmd_workshop}[a.cmd](a)
 
 
 if __name__ == "__main__":

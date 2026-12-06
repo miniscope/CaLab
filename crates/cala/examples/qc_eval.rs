@@ -354,6 +354,15 @@
 //!                      `flat_field.f32` (+ `_offset`)); `auto[:N]` estimates once from a first pass
 //!                      over frames 0..N (3000) and corrects from frame 0; a
 //!                      file path divides by that gain map (f32 LE per pixel)
+//!   --ff-radius R / --ff-highpass-sigma S  measurement only, not params:
+//!                      override the flat-field estimator's largest binned
+//!                      shift (px, default 4) and its high-pass σ (px,
+//!                      default 8), which are fixed in pixels whatever the
+//!                      pixel size (results/2026-12-05-spatial-binning-eval.md)
+//!   --motion-dog-small S / --motion-median off  measurement only, not
+//!                      params: the rigid registration's band-pass high-cut σ
+//!                      (px, default 1.5) and its 3 × 3 median prefilter, both
+//!                      fixed in pixels (same note)
 //!   --inject-drift gain=A,offset=B  add a synthetic sensor drift growing
 //!                      linearly over the run (pixel gain ±A, column offset
 //!                      ±B grey levels; patterns written to `drift_*.f32`)
@@ -5926,9 +5935,18 @@ fn main() {
     }
     let cfg = ecfg.preprocess;
     let scfg = ecfg.slow_loop.clone();
-    let motion_setup = motion.then(|| MotionSetup {
-        cfg: ecfg.motion.clone(),
-        warm: ecfg.motion_warmup_frames as u32,
+    let motion_setup = motion.then(|| {
+        let mut cfg = ecfg.motion.clone();
+        if let Some(s) = arg_value(&args, "--motion-dog-small") {
+            cfg.dog_sigma_small = s.parse().expect("--motion-dog-small: px");
+        }
+        if let Some(m) = arg_value(&args, "--motion-median") {
+            cfg.median_prefilter = m != "off";
+        }
+        MotionSetup {
+            cfg,
+            warm: ecfg.motion_warmup_frames as u32,
+        }
     });
     let scales_set = [
         "--cell-diameter",
@@ -6064,7 +6082,13 @@ fn main() {
         println!("flat field: off");
     } else if ff_mode == "online" {
         assert!(motion, "--flat-field online needs --motion");
-        let c = ecfg.flat_field;
+        let mut c = ecfg.flat_field;
+        if let Some(r) = arg_value(&args, "--ff-radius") {
+            c.estimator.radius = r.parse().expect("--ff-radius: integer px");
+        }
+        if let Some(s) = arg_value(&args, "--ff-highpass-sigma") {
+            c.estimator.highpass_sigma = s.parse().expect("--ff-highpass-sigma: px");
+        }
         let seed = arg_value(&args, "--ff-seed").map(|f| FlatFieldSeed {
             gain: read_f32_file(&f),
             offset: None,
