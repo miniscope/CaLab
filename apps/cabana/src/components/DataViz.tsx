@@ -82,7 +82,7 @@ export const DataViz: Component = () => {
           class="cabana-viz__main"
           testid="neural-box"
           actions={<ReviewButton box="neural" />}
-          help="Heat map: every cell on one fixed range. Traces: the picked cells (click the heat map or a footprint). Below: position, speed, behavioral states and events on the same time axis."
+          help="Heat map: every cell on one fixed range. Traces: the picked cells (click the heat map or a footprint). Below: position, speed, epochs and time markers on the same time axis."
           pills={
             <Show when={prepared()?.series}>
               <Badge

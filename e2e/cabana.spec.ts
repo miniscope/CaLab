@@ -180,7 +180,7 @@ test('CaBaNA: the timeline holds its ranges until the user fits them', async ({ 
   });
 });
 
-test('CaBaNA: a behaviour import asks the units and clock, then writes a zip from a read-only folder', async ({
+test('CaBaNA: a behavior import asks the units and clock, then writes a zip from a read-only folder', async ({
   page,
 }) => {
   await withRoot(async (root) => {
@@ -193,7 +193,7 @@ test('CaBaNA: a behaviour import asks the units and clock, then writes a zip fro
     await expect(page.getByTestId('import-blockers')).toContainText('px or cm');
     await page.getByTestId('ask-units').getByLabel('centimetres (cm)').check();
     await expect(run).toBeDisabled();
-    await page.getByTestId('ask-clock').getByLabel('behaviour camera').check();
+    await page.getByTestId('ask-clock').getByLabel('behavior camera').check();
     await expect(run).toBeEnabled();
     await run.click();
     await expect(page.getByTestId('import-result')).toContainText(`${FRAMES} position samples`);
@@ -238,7 +238,7 @@ test('CaBaNA: NumPy arrays map to roles and import with their shapes validated',
     await page.getByTestId('map-time-kind').getByText('sample rate').click();
     await page.getByTestId('map-rate').fill('30');
     await page.getByTestId('ask-units').getByLabel('centimetres (cm)').check();
-    await page.getByTestId('ask-clock').getByLabel('behaviour camera').check();
+    await page.getByTestId('ask-clock').getByLabel('behavior camera').check();
     await expect(page.getByTestId('import-run')).toBeEnabled();
     await page.getByTestId('import-run').click();
     await expect(page.getByTestId('import-result')).toContainText('300 position samples');
@@ -289,7 +289,7 @@ test('CaBaNA: the example session runs the place-cell analysis, shows and export
     await expect(page.getByTestId('place-overview')).toContainText('Place cells');
     await expect(page.getByTestId('place-scatter').locator('circle')).toHaveCount(24);
 
-    // The gallery lists place cells with a stated colour scale; a click opens the cell.
+    // The gallery lists place cells with a stated color scale; a click opens the cell.
     await expect(page.getByTestId('gallery-scale-note')).toContainText('same range');
     const cells = page.getByTestId('gallery-cell');
     expect(await cells.count()).toBeGreaterThan(0);
@@ -405,7 +405,7 @@ test('CaBaNA: saved runs of the project reopen with their record and results', a
   });
 });
 
-test('CaBaNA: the auROC workspace runs on the example states, warns and exports', async ({
+test('CaBaNA: the auROC workspace runs on the example behaviors, warns and exports', async ({
   page,
 }) => {
   await withRoot(async (root) => {
@@ -418,7 +418,7 @@ test('CaBaNA: the auROC workspace runs on the example states, warns and exports'
     await expect(page.getByTestId('auroc-state')).toHaveCount(2);
     await page.getByTestId('auroc-state').first().uncheck();
     await page.getByTestId('configure-discard').click();
-    // Discarded: both states are still chosen.
+    // Discarded: both behaviors are still chosen.
     await expect(page.getByTestId('configure-auroc')).toHaveCount(0);
     await page.getByTestId('configure-open-auroc').click();
     await expect(page.getByTestId('auroc-state').first()).toBeChecked();
@@ -459,7 +459,7 @@ test('CaBaNA: the PETH workspace runs on epoch onsets and shows curves, counts a
     await expect(rows).toHaveCount(3);
     await expect(rows.filter({ hasText: 'center' })).toHaveClass(/is-selected/);
     await expect(rows.filter({ hasText: 'center' })).toContainText(/Ready|Too few/);
-    await expect(page.getByTestId('peth-event-summary')).toContainText('analysed');
+    await expect(page.getByTestId('peth-event-summary')).toContainText('analyzed');
     await expect(page.getByTestId('peth-events-timeline').locator('circle').first()).toBeVisible();
     await rows.filter({ hasText: 'periphery' }).click();
     await expect(page.getByTestId('peth-value')).toHaveValue('periphery');
@@ -469,7 +469,7 @@ test('CaBaNA: the PETH workspace runs on epoch onsets and shows curves, counts a
     await runFromCard(page, 'peth');
     await openResultsPage(page, 'peth');
     await expect(page.getByTestId('peth-results')).toBeVisible();
-    await expect(page.getByTestId('peth-event-counts')).toContainText('Events analysed');
+    await expect(page.getByTestId('peth-event-counts')).toContainText('Time markers analyzed');
     await expect(page.getByTestId('peth-heatmap')).toBeVisible();
     await page
       .getByTestId('peth-heatmap')
@@ -538,7 +538,7 @@ for (const id of ['tuned', 'tracking', 'drift', 'late-marker', 'no-position'])
     await openCards(page);
     if (id === 'no-position')
       await expect(page.getByTestId('analysis-page')).toContainText(
-        'The behaviour has no position.',
+        'The behavior has no position.',
       );
     else await expect(page.getByTestId('place-run-start')).toBeEnabled();
     await expect(page.getByTestId('peth-run-start')).toBeEnabled();
@@ -834,7 +834,7 @@ test('CaBaNA: a saved run opens in the Results window, whose views switch and ex
     expect((await grid).suggestedFilename()).toMatch(/-place-maps\.png$/);
     const how = page.getByTestId('rw-figure').getByTestId('how-to-read');
     await how.locator('summary').click();
-    await expect(how).toContainText('shares one colour range');
+    await expect(how).toContainText('shares one color range');
     // The Summary's cell list sorts by a column.
     const cells = page.getByTestId('rw-cell-list');
     await expect(page.getByTestId('rw-cell-list-count')).toHaveText('24 rows');
@@ -916,7 +916,7 @@ test('CaBaNA: PETH Configure says when the engine refuses the drafted windows', 
     await row.locator('input').fill('1');
     await row.locator('input').blur();
     await page.getByTestId('configure-section-events').click();
-    await expect(page.getByTestId('peth-events-plan')).toContainText('Events not counted');
+    await expect(page.getByTestId('peth-events-plan')).toContainText('Time markers not counted');
     await expect(page.getByTestId('peth-events-timeline')).toHaveCount(0);
     await expect(dialog).toBeVisible();
     await page.getByTestId('configure-discard').click();

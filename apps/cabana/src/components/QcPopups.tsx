@@ -113,11 +113,7 @@ export const BehaviorTimingPopup: Component<{ onClose: () => void }> = (p) => {
         <FactTile
           label="Position clock"
           value={
-            clock() === 'neural'
-              ? 'neural frames'
-              : clock() === 'camera'
-                ? 'behavior camera'
-                : null
+            clock() === 'neural' ? 'neural frames' : clock() === 'camera' ? 'behavior camera' : null
           }
           note={clock() === 'camera' ? 'mapped onto the neural frames by time' : undefined}
         />
@@ -135,8 +131,8 @@ export const BehaviorTimingPopup: Component<{ onClose: () => void }> = (p) => {
           tone={report()?.dropped_status === 'flagged' ? 'warning' : undefined}
           note={report()?.dropped_status === 'flagged' ? 'flagged' : undefined}
         />
-        <FactTile label="State sets" value={String(prepared()?.epochs.length ?? 0)} />
-        <FactTile label="Event sets" value={String(prepared()?.markers.length ?? 0)} />
+        <FactTile label="Epoch sets" value={String(prepared()?.epochs.length ?? 0)} />
+        <FactTile label="Marker sets" value={String(prepared()?.markers.length ?? 0)} />
       </div>
     </QcFrame>
   );

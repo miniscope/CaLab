@@ -87,7 +87,7 @@ export const DataSetup: Component = () => {
       <div class="cabana-setup__grid">
         <Box
           title="Neural data"
-          help="Found in the project: CaDecon activity when there is one for the session, else cala's traces; footprints and frame times from the cala result."
+          help="Found in the project: CaDecon deconvolved events when there are any for the session, else cala's traces; footprints and frame times from the cala result."
           testid="neural-card"
         >
           <ul class="cabana-inputs">
@@ -118,7 +118,7 @@ export const DataSetup: Component = () => {
         </Box>
         <Box
           title="Behavior data"
-          help="The session's imported behavior artifact: position, behavioral states (epochs), events (markers) and per-frame labels, on the neural frames."
+          help="The session's imported behavior artifact: position, behaviors as epochs, time markers and per-frame labels, on the neural frames."
           testid="behavior-card"
           actions={
             <button
@@ -148,7 +148,7 @@ export const DataSetup: Component = () => {
               testid="input-position"
             />
             <InputRow
-              name="Behavioral states"
+              name="Epochs"
               status={(pre()?.epochs.length ?? 0) > 0 ? 'ok' : 'missing'}
               from={
                 pre()
@@ -159,14 +159,14 @@ export const DataSetup: Component = () => {
               testid="input-epochs"
             />
             <InputRow
-              name="Events"
+              name="Time markers"
               status={(pre()?.markers.length ?? 0) > 0 ? 'ok' : 'missing'}
               from={
                 pre()
                   ?.markers.map((m) => m.name)
                   .join(', ') || null
               }
-              shape={events() > 0 ? `${events()} events` : null}
+              shape={events() > 0 ? `${events()} time markers` : null}
               testid="input-markers"
             />
           </ul>

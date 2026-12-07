@@ -77,7 +77,7 @@ export const Timeline: Component = () => {
   const inputProblem = (): string => {
     const l = load();
     if (l.state === 'loading') return 'Reading the session...';
-    if (l.state === 'ready') return l.activityError ?? 'The session has no neural activity.';
+    if (l.state === 'ready') return l.activityError ?? 'The session has no neural data.';
     return '';
   };
   const span = createMemo(() => {

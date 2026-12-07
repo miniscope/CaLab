@@ -19,7 +19,7 @@ const KIND_LABEL: Record<QcEventKind, string> = {
 
 /**
  * The position checks of the session's tracking: one tile per check with its count and status, the
- * strip of where each problem lies on the camera clock, and the list of events.
+ * strip of where each problem lies on the camera clock, and the list of problems.
  */
 export const PositionQcView: Component = () => {
   const qc = () => prepared()?.qc ?? null;
@@ -143,7 +143,7 @@ export const PositionQcView: Component = () => {
                 )}
               </For>
             </svg>
-            <h3 class="qc__h">Events ({events().length})</h3>
+            <h3 class="qc__h">Problems ({events().length})</h3>
             <div class="qc__table-wrap">
               <table class="qc__table" data-testid="qc-events">
                 <thead>
