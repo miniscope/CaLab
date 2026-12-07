@@ -6,6 +6,9 @@
  * A project is opened from a folder handle, from the files of a file-input pick (read-only), or as
  * a built-in example generated into a folder in memory: writes then go to memory and are lost with
  * the page unless the copy is saved (`project-write.saveExampleCopy`).
+ *
+ * A folder of CaBaNA sessions (`cabana-folder.ts`) opens before a cala project is looked for: its
+ * sessions read the CaBaNA files, and each session's config is the settings layer of a loaded file.
  */
 import { batch, createEffect, createMemo, createRoot, createSignal, on } from 'solid-js';
 import { errMsg } from '@calab/core';
@@ -22,9 +25,12 @@ import { notifyIfWaiting } from './tutorial-actions.ts';
 import { goTo } from './nav-store.ts';
 import { ACTION_OPEN_SESSION } from '../tutorials/place-cells.ts';
 import { cabanaClient } from './cabana-client.ts';
-import { params, useProjectDefaults } from './settings-store.ts';
+import { params, useFolderConfig, useProjectDefaults } from './settings-store.ts';
 import { resolveSessions, type LooseActivity, type ResolvedSession } from './resolve-inputs.ts';
 import { describeLoose, readActivity, readBehavior, type SessionActivity } from './session-data.ts';
+import type { CabanaSession } from './cabana-folder.ts';
+import { cabanaProject, findFolderSessions } from './cabana-project.ts';
+import { readCabanaActivity, readCabanaBehavior, type SourceFile } from './cabana-folder-data.ts';
 import { prepareBehavior, type PreparedBehavior } from './prepare-behavior.ts';
 import { exampleScenario, type ExampleId, type ExampleScenario } from './examples/scenarios.ts';
 import { generateExample } from './examples/generate.ts';
@@ -41,8 +47,17 @@ const [loose, setLoose] = createSignal<
 const [unsaved, setUnsaved] = createSignal<ReadonlyMap<string, Behavior>>(new Map());
 /** The built-in example that is open (its folder is in memory), or null for a real folder. */
 const [example, setExample] = createSignal<ExampleScenario | null>(null);
+/** The sessions of an open CaBaNA folder by id; empty for a cala project. */
+const [folderSessions, setFolderSessions] = createSignal<ReadonlyMap<string, CabanaSession>>(
+  new Map(),
+);
+/** The CaBaNA files each session was read from (session id → files), for the run record. */
+const [sourceFiles, setSourceFiles] = createSignal<ReadonlyMap<string, SourceFile[]>>(new Map());
 
-export { opened, openError, busy, selected, unsaved, example };
+export { opened, openError, busy, selected, unsaved, example, folderSessions, sourceFiles };
+
+/** Whether the open project is a folder of CaBaNA sessions. */
+export const isCabanaFolder = (): boolean => folderSessions().size > 0;
 
 /** The resolved inputs of every session of the open project. */
 export const sessions = createMemo<ResolvedSession[]>(() => {
@@ -51,6 +66,7 @@ export const sessions = createMemo<ResolvedSession[]>(() => {
   return resolveSessions(p.project, p.index, {
     streamChoice: streamChoice(),
     loose: loose(),
+    cabana: folderSessions(),
   });
 });
 
@@ -110,8 +126,13 @@ async function openFolder(
   setOpenError(null);
   setBusy('Reading the project...');
   try {
-    const p = await openProject(folder, new Date());
+    const now = new Date();
+    const found = scenario ? [] : await findFolderSessions(folder);
+    const p =
+      found.length > 0 ? await cabanaProject(folder, found, now) : await openProject(folder, now);
     batch(() => {
+      setFolderSessions(new Map(found.map((s) => [s.id, s])));
+      setSourceFiles(new Map());
       setOpened(p);
       setExample(scenario);
       setSelected(null);
@@ -124,6 +145,7 @@ async function openFolder(
   } catch (e) {
     setOpened(null);
     setExample(null);
+    setFolderSessions(new Map());
     setOpenError(errMsg(e));
   } finally {
     setBusy(null);
@@ -189,6 +211,7 @@ export async function openProjectFiles(files: readonly File[]): Promise<void> {
 export function closeProject(): void {
   batch(() => {
     setOpened(null);
+    setFolderSessions(new Map());
     setExample(null);
     setSelected(null);
     setOpenError(null);
@@ -264,24 +287,57 @@ createRoot(() => {
           let activityError: string | null = null;
           let behavior: Behavior | null = null;
           let behaviorError: string | null = null;
+          const sources: SourceFile[] = [];
           try {
             const l = loose().get(s.session);
-            activity = await readActivity(p.folder, s, l ? { file: l.file, fs: l.fs } : undefined);
+            if (s.folder) {
+              const a = await readCabanaActivity(p.folder, s.folder);
+              sources.push(...a.sources);
+              activity = a;
+            } else
+              activity = await readActivity(
+                p.folder,
+                s,
+                l ? { file: l.file, fs: l.fs } : undefined,
+              );
           } catch (e) {
             activityError = errMsg(e);
           }
           const kept = unsaved().get(s.session);
           if (kept) behavior = kept;
-          else if (s.behavior.status === 'ok') {
+          else if (s.folder && s.behavior.status === 'ok') {
+            try {
+              behavior = (await readCabanaBehavior(p.folder, s.folder, new Date())).behavior;
+              sources.push(
+                ...behavior.doc.sources.map((f) => ({
+                  ...f,
+                  bytes: f.bytes ?? 0,
+                  sha256: f.sha256 ?? '',
+                })),
+              );
+            } catch (e) {
+              behaviorError = errMsg(e);
+            }
+          } else if (s.behavior.status === 'ok') {
             try {
               behavior = await readBehavior(p.folder, s);
             } catch (e) {
               behaviorError = errMsg(e);
             }
           }
-          if (token === loadToken)
-            setLoad({ state: 'ready', activity, activityError, behavior, behaviorError });
+          if (token !== loadToken) return;
+          if (s.folder) setSourceFiles((m) => new Map(m).set(s.session, sources));
+          setLoad({ state: 'ready', activity, activityError, behavior, behaviorError });
         })();
+      },
+    ),
+  );
+  // A CaBaNA session's config is the settings layer of a loaded file while the session is open.
+  createEffect(
+    on(
+      () => session()?.folder ?? null,
+      (f) => {
+        if (f) useFolderConfig(f.config, f.settings);
       },
     ),
   );

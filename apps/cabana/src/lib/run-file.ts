@@ -3,7 +3,7 @@
  * force, the links to the results the run was made from, the analysis' record and the results
  * artifact it wrote. Pure: nothing here touches a file.
  */
-import type { RunFile, RunLink } from '@calab/project';
+import type { RunFile, RunInput, RunLink } from '@calab/project';
 import type { ResolvedSession } from './resolve-inputs.ts';
 import type { ActivityKind } from './session-data.ts';
 import { CABANA_APP, CABANA_PARAMS_SCHEMA_NAME } from './app-ids.ts';
@@ -28,6 +28,8 @@ export interface RunFileInput {
   /** The artifact kind the run wrote and its path below the run folder. */
   artifact: string;
   path: string;
+  /** The files the run read directly (a CaBaNA folder's), with their hashes; none for a cala project. */
+  files?: RunInput[];
 }
 
 /** The run file of run `id`, finished at `now`. */
@@ -49,7 +51,7 @@ export function cabanaRunFile(id: string, input: RunFileInput, now: Date): RunFi
       created: input.started,
       updated: t,
     },
-    inputs: [],
+    inputs: input.files ?? [],
     links: input.links,
     config: {
       schema: CABANA_PARAMS_SCHEMA_NAME,
