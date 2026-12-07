@@ -1,6 +1,6 @@
 /**
  * Reading a CaBaNA session (`cabana-folder.ts`) into what the app analyses: the neural matrix on
- * its frame times, and the behaviour imported in the page by the same importer as a cala project's
+ * its frame times, and the behavior imported in the page by the same importer as a cala project's
  * files, with the answers the session config gives (position units; epochs and markers on the
  * neural clock, CaBaNA's session clock). Each file read is described for the run record.
  */
@@ -20,7 +20,7 @@ import { SessionInputError, type SessionActivity } from './session-data.ts';
 export interface SourceFile {
   /** Relative to the opened folder. */
   path: string;
-  /** `neural-activity`, `neural-timestamps`, or the behaviour importer's `behavior-` role. */
+  /** `neural-activity`, `neural-timestamps`, or the behavior importer's `behavior-` role. */
   role: string;
   bytes: number;
   sha256: string;
@@ -106,7 +106,7 @@ export async function readCabanaActivity(
 }
 
 /**
- * The session's behaviour, imported from its files in the page: epochs and markers named as in
+ * The session's behavior, imported from its files in the page: epochs and markers named as in
  * the config and on the neural clock, epochs cleaned as the config asks. Throws
  * `SessionInputError` when a file cannot be read or imported.
  */
@@ -133,7 +133,7 @@ export async function readCabanaBehavior(
       sha256: await sha256Hex(buf),
     });
   }
-  if (files.length === 0) throw new SessionInputError('The session has no behaviour files.');
+  if (files.length === 0) throw new SessionInputError('The session has no behavior files.');
   const stemOf = (p: string) => (p.split('/').pop() as string).replace(/\.[^.]+$/, '');
   let imported;
   try {

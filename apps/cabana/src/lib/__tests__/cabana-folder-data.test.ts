@@ -69,7 +69,7 @@ describe('reading a CaBaNA session', () => {
     await expect(readCabanaActivity(folder, wrong)).rejects.toThrow(/has 3 frames but/);
   });
 
-  it('imports the behaviour with the config’s names, clock and epoch cleanup', async () => {
+  it('imports the behavior with the config’s names, clock and epoch cleanup', async () => {
     const { folder, session } = await tiny();
     const { behavior } = await readCabanaBehavior(folder, session, new Date(0));
     const { doc } = behavior;

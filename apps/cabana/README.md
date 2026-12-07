@@ -135,13 +135,13 @@ page, nothing downloaded: two 10 min sessions at 30 fps with cala exports, CaDec
 center and periphery epochs, jittered tones). Session A has 8 place cells, 6 cells excited and 2 suppressed by the tones, 4 cells
 that fire more in the center and 4 untuned cells. Each example plants one problem:
 
-| Example                    | Planted                                            | Where CaBaNA shows it                                     |
-| -------------------------- | -------------------------------------------------- | --------------------------------------------------------- |
-| Tuned open field (default) | a few lost frames, a 4 s dropout, five jumps       | every analysis finds its cells; Position checks           |
-| Poor tracking              | a 70 s dropout, lost frames every 4.5 s, ten jumps | Position checks flag lost samples, gaps and jumps         |
-| Camera clock drift         | camera clock 0.35 s ahead and 0.04 % slow          | `preprocess.clock` in the project's settings maps it back |
-| Tone after the session     | a tone marker 15 s past the end                    | the PETH time markers table drops it as outside the recording   |
-| No position                | epochs and time markers only                             | Place cells says the behavior has no position             |
+| Example                    | Planted                                            | Where CaBaNA shows it                                         |
+| -------------------------- | -------------------------------------------------- | ------------------------------------------------------------- |
+| Tuned open field (default) | a few lost frames, a 4 s dropout, five jumps       | every analysis finds its cells; Position checks               |
+| Poor tracking              | a 70 s dropout, lost frames every 4.5 s, ten jumps | Position checks flag lost samples, gaps and jumps             |
+| Camera clock drift         | camera clock 0.35 s ahead and 0.04 % slow          | `preprocess.clock` in the project's settings maps it back     |
+| Tone after the session     | a tone marker 15 s past the end                    | the PETH time markers table drops it as outside the recording |
+| No position                | epochs and time markers only                       | Place cells says the behavior has no position                 |
 
 An example is opened from a folder in memory: runs, imports and settings save there and are lost with the page.
 **Save a copy to a folder** writes the example with everything saved since as a new animal folder (inside a folder you pick, which

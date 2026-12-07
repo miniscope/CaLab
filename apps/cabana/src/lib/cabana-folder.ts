@@ -10,7 +10,7 @@
  *   data files `project.yaml` lists (their copies in `data/`, else a file of the same name);
  * - a folder without a config whose files CaBaNA's names match (deconvolved events, neural time
  *   stamps).
- * Files the config does not name are matched by name, as CaBaNA's GUI does, for the behaviour
+ * Files the config does not name are matched by name, as CaBaNA's GUI does, for the behavior
  * inputs the config leaves empty.
  */
 import { parse } from 'yaml';
@@ -46,9 +46,9 @@ export interface CabanaNeural {
   fs: number | null;
 }
 
-/** The behaviour files of a session, all optional. */
+/** The behavior files of a session, all optional. */
 export interface CabanaBehaviorFiles {
-  /** The behaviour camera's Miniscope time-stamp file. */
+  /** The behavior camera's Miniscope time-stamp file. */
   timestamps: string | null;
   position: { path: string; units: 'cm' | 'px' } | null;
   epochs: CabanaEpochFile[];
@@ -252,7 +252,7 @@ function fromConfig(
         })
       : [];
   const behavior: CabanaBehaviorFiles = {
-    timestamps: at(beh.timestamps, 'The behaviour time-stamp file'),
+    timestamps: at(beh.timestamps, 'The behavior time-stamp file'),
     position: null,
     epochs,
     markers: groups(beh.markers, 'Marker file'),
@@ -264,7 +264,7 @@ function fromConfig(
     else notes.push(`behavior.position.units "${String(units)}" is not cm or px: not read.`);
   }
   if (beh.clock !== undefined && !behavior.timestamps)
-    notes.push('behavior.clock is set but there is no behaviour time-stamp file.');
+    notes.push('behavior.clock is set but there is no behavior time-stamp file.');
   for (const k of ['head_orientation', 'signals'])
     if (beh[k] !== undefined) notes.push(`behavior.${k} is not read.`);
   if (isObj(cfg.arena) && (cfg.arena.zones !== undefined || cfg.arena.enclosures !== undefined))

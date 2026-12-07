@@ -19,7 +19,7 @@
  * Nothing is joined by row position across results of different id spaces: a result whose cala run
  * is not in the project, or whose id space differs from the cala result's, is `blocked`.
  *
- * A session of a CaBaNA folder (`cabana-folder.ts`) reads its activity, footprints and behaviour
+ * A session of a CaBaNA folder (`cabana-folder.ts`) reads its neural data, footprints and behavior
  * from the folder's files instead; its footprints are optional.
  */
 import {
