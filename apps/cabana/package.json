@@ -6,20 +6,20 @@
   "calab": {
     "id": "cabana",
     "displayName": "CaBaNA",
-    "description": "Place cells, state selectivity and event responses from calcium activity and behaviour",
-    "longDescription": "Relates the activity of every cell to the animal's behaviour, in the browser. It opens an animal's CaLab project (cala and CaDecon outputs, plus behaviour imported from CSV or NumPy arrays as a calab-behavior file), checks and preprocesses the position, and runs three analyses: place cells, auROC between behavioural states, and peri-event time histograms (PETH). Each cell is tested against a circular-shift null of its own activity, with Benjamini-Hochberg or Bonferroni correction. Runs are saved into the project and give the same p-values as the calab Python package.",
+    "description": "Place cells, behavior selectivity and time-marker responses from calcium imaging and behavior",
+    "longDescription": "Relates the neural data of every cell to the animal's behavior, in the browser. It opens an animal's CaLab project (cala and CaDecon outputs, plus behavior imported from CSV or NumPy arrays as a calab-behavior file), checks and preprocesses the position, and runs three analyses: place cells, auROC between behaviors, and peri-event time histograms (PETH). Each cell is tested against a circular-shift null of its own neural signal, with Benjamini-Hochberg or Bonferroni correction. Runs are saved into the project and give the same p-values as the calab Python package.",
     "features": [
-      "Place cells: spatial information and map stability, rate maps on one fixed colour range",
-      "auROC: each state against the rest, or chosen pairs, with a speed-confound check",
+      "Place cells: spatial information and map stability, rate maps on one fixed color range",
+      "auROC: each behavior against the rest, or chosen pairs, with a speed-confound check",
       "PETH: responses around markers and the onsets or offsets of epochs and labels, with latency",
       "Circular-shift null per cell, corrected with Benjamini-Hochberg or Bonferroni",
-      "Reads the project's cala and CaDecon outputs; imports behaviour from CSV or NumPy arrays",
+      "Reads the project's cala and CaDecon outputs; imports behavior from CSV or NumPy arrays",
       "Results window with figures, tables and CSV / SVG / PNG export; runs match the calab Python package"
     ],
     "status": "beta",
     "pipeline": {
-      "input": "Activity and behaviour",
-      "output": "place cells, state-selective cells (auROC) and event responses (PETH)",
+      "input": "Neural data and behavior",
+      "output": "place cells, behavior-selective cells (auROC) and time-marker responses (PETH)",
       "step": 3
     },
     "screenshot": "screenshot.png",
