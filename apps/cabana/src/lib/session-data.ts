@@ -28,7 +28,7 @@ export class SessionInputError extends Error {
 }
 
 /** What a session's neural activity is, as read. */
-export type ActivityKind = 'CaDecon deconvolved events' | 'cala traces' | 'attached file';
+export type ActivityKind = 'CaDecon deconvolved events' | 'cala traces' | 'attached file' | 'CaBaNA file';
 
 /** One session's neural activity on its frame times. */
 export interface SessionActivity {

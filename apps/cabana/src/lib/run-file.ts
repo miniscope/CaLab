@@ -110,7 +110,9 @@ export function activitySourceOf(kind: ActivityKind): string {
     ? 'cadecon'
     : kind === 'cala traces'
       ? 'cala:traces'
-      : 'attached';
+      : kind === 'CaBaNA file'
+        ? 'cabana'
+        : 'attached';
 }
 
 /** The seconds a session spans, from its frame count and rate. */
