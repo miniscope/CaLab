@@ -53,7 +53,7 @@ export const EXAMPLE_SCENARIOS: readonly ExampleScenario[] = [
   {
     id: 'drift',
     title: 'Camera clock drift',
-    planted: `The behaviour camera runs ${DRIFT_CLOCK.offset_s} s ahead and 0.04 % slow; the project's clock setting maps it back.`,
+    planted: `The behavior camera runs ${DRIFT_CLOCK.offset_s} s ahead and 0.04 % slow; the project's clock setting maps it back.`,
     folder: 'example-drift',
     options: { ...base, tracking: null, cameraClock: DRIFT_CLOCK },
   },

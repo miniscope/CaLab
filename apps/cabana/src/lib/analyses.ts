@@ -170,7 +170,7 @@ export const ANALYSES: Record<AnalysisId, AnalysisDef> = {
   auroc: {
     id: 'auroc',
     title: 'auROC',
-    purpose: 'Finds cells whose activity is higher or lower in one behavioural state than another.',
+    purpose: 'Finds cells whose activity is higher or lower in one behavioral state than another.',
     sections: [
       { id: 'states', title: 'States', prefixes: [] },
       { id: 'auroc', title: 'auROC', prefixes: ['/auroc'] },

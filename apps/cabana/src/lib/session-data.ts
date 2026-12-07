@@ -162,12 +162,12 @@ export async function describeLoose(file: File): Promise<LooseActivity> {
 }
 
 /**
- * The session's behaviour artifact: its JSON and the npz beside it. Throws when either is missing
+ * The session's behavior artifact: its JSON and the npz beside it. Throws when either is missing
  * or cannot be read.
  */
 export async function readBehavior(folder: ProjectFolder, r: ResolvedSession): Promise<Behavior> {
   const res = r.behavior.result;
-  if (!res) throw new SessionInputError('The session has no behaviour artifact.');
+  if (!res) throw new SessionInputError('The session has no behavior artifact.');
   const text = await (await projectFile(folder, res.path)).text();
   const dir = res.path.slice(0, res.path.lastIndexOf('/') + 1);
   const read = await readBehaviorFiles(text, async (name) => {

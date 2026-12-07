@@ -84,7 +84,7 @@ export function sessionArtifactPath(session: string, file: string): string {
   return `${session === '.' ? '_root' : session.replace(/\//g, '__')}/${file}`;
 }
 
-/** The links a run records: the results the session's activity, traces and behaviour came from. */
+/** The links a run records: the results the session's activity, traces and behavior came from. */
 export function inputLinks(s: ResolvedSession): RunLink[] {
   const out: RunLink[] = [];
   const a = s.activity.result;

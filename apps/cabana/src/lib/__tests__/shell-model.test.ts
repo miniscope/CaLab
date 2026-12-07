@@ -58,11 +58,11 @@ describe('step status lines', () => {
     expect(stepStatus(facts({ session: a, qc: report(0) })).viz).toBe('0 of 4 reviewed');
   });
 
-  it('session B: behaviour to import or missing; runs read as available or as needing a rerun', async () => {
+  it('session B: behavior to import or missing; runs read as available or as needing a rerun', async () => {
     const o = await exampleOpened();
     const b = resolveSession(o.project, o.index, SESSION_B);
     expect(setupStatus({ ...b, behavior: { ...b.behavior, status: 'importable' } })).toBe(
-      'Behaviour to import',
+      'Behavior to import',
     );
     const withRuns = { ...b, cabana: { ...b.cabana, runs: 2, state: 'current' as const } };
     expect(stepStatus(facts({ session: withRuns })).results).toBe('Results available');
@@ -75,7 +75,7 @@ describe('step status lines', () => {
     expect(latest(2, 0)).toBe('Results available');
     expect(latest(3, 1)).toBe('1 of 3 need a rerun');
     expect(setupStatus({ ...b, behavior: { ...b.behavior, status: 'missing' } })).toBe(
-      'Behaviour missing',
+      'Behavior missing',
     );
     expect(setupStatus({ ...b, activity: { ...b.activity, status: 'missing' } })).toBe(
       'Neural activity missing',

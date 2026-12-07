@@ -33,7 +33,7 @@ async function opened() {
 }
 
 describe('input resolution on the example animal', () => {
-  it('session A reads CaDecon activity, its cala footprints and the imported behaviour', async () => {
+  it('session A reads CaDecon activity, its cala footprints and the imported behavior', async () => {
     const o = await opened();
     const r = resolveSession(o.project, o.index, SESSION_A);
     expect(r.activity).toMatchObject({
@@ -52,7 +52,7 @@ describe('input resolution on the example animal', () => {
     expect(r.ready).toBe(true);
   });
 
-  it('session B falls back to cala traces and has behaviour to import', async () => {
+  it('session B falls back to cala traces and has behavior to import', async () => {
     const o = await opened();
     const r = resolveSession(o.project, o.index, SESSION_B);
     expect(r.activity).toMatchObject({ status: 'ok', source: 'cala', calaRun: CALA_RUN_B });
@@ -148,7 +148,7 @@ describe('input resolution on the example animal', () => {
     expect(loose.footprints.status).toBe('missing');
   });
 
-  it('behaviour is picked per session: a behaviour result of another session is not used', async () => {
+  it('behavior is picked per session: a behavior result of another session is not used', async () => {
     const o = await opened();
     const target = { scope: 'session' as const, stream: null, sessions: [SESSION_B] };
     expect(currentResultFor(o.index, o.project.current, 'behavior', target)).toBeNull();
@@ -158,7 +158,7 @@ describe('input resolution on the example animal', () => {
     );
   });
 
-  it('registered but unimported behaviour files read as importable', async () => {
+  it('registered but unimported behavior files read as importable', async () => {
     const o = await opened();
     const project: ProjectFile = {
       ...o.project,

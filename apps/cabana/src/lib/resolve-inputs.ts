@@ -11,7 +11,7 @@
  *   activity traces to, never from a newer cala result: a CaDecon result made from a cala result
  *   that is no longer current is `stale`, and its rows still match the older cala result.
  * - **Footprints**: that cala result.
- * - **Behaviour**: the session's current `calab-behavior` artifact; else files registered on the
+ * - **Behavior**: the session's current `calab-behavior` artifact; else files registered on the
  *   session that can be imported; else nothing.
  * - **CaBaNA results**: the session's analysis runs, and whether the newest was made from inputs
  *   that have since been replaced.
@@ -69,12 +69,12 @@ export interface FootprintsInput {
   notes: string[];
 }
 
-/** The session's behaviour. */
+/** The session's behavior. */
 export interface BehaviorInput {
   /** `importable`: no artifact yet, but files are registered on the session. */
   status: 'ok' | 'importable' | 'missing';
   result: IndexResult | null;
-  /** Paths of the registered behaviour files. */
+  /** Paths of the registered behavior files. */
   files: string[];
   notes: string[];
 }
@@ -103,7 +103,7 @@ export interface ResolvedSession {
   footprints: FootprintsInput;
   behavior: BehaviorInput;
   cabana: CabanaStatus;
-  /** Activity and behaviour can both be read (stale inputs can; blocked and missing cannot). */
+  /** Activity and behavior can both be read (stale inputs can; blocked and missing cannot). */
   ready: boolean;
 }
 
@@ -269,10 +269,10 @@ function resolveBehavior(
       result: null,
       files,
       notes: [
-        `${files.length} behaviour file${files.length === 1 ? ' is' : 's are'} registered but not imported.`,
+        `${files.length} behavior file${files.length === 1 ? ' is' : 's are'} registered but not imported.`,
       ],
     };
-  return { status: 'missing', result: null, files, notes: ['No behaviour for this session.'] };
+  return { status: 'missing', result: null, files, notes: ['No behavior for this session.'] };
 }
 
 function resolveCabana(index: IndexFile, project: Project, session: string): CabanaStatus {

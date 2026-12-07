@@ -1,7 +1,7 @@
 /**
  * Writes CaBaNA's example animal as a real folder to open with "Open animal folder":
  * `npm run example-project -w apps/cabana -- <outdir> [minutes]`. Two sessions (default 15 min at
- * 30 fps): cala exports, CaDecon activity and an imported behaviour with a position, center and
+ * 30 fps): cala exports, CaDecon activity and an imported behavior with a position, center and
  * periphery epochs and jittered tones. Session A has 24 cells: 8 place cells, 6 tone-excited,
  * 2 tone-suppressed, 4 that follow the center zone and 4 untuned.
  */

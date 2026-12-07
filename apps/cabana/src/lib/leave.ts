@@ -17,7 +17,7 @@ export function runsUnsaved(): boolean {
   });
 }
 
-/** True while a shown run or behaviour imported into the page is not saved. */
+/** True while a shown run or behavior imported into the page is not saved. */
 export function resultsUnsaved(): boolean {
   return unsaved().size > 0 || runsUnsaved();
 }
@@ -25,5 +25,5 @@ export function resultsUnsaved(): boolean {
 /** What going back to the project page could lose: a running analysis or unsaved shown runs. */
 export const sessionAtRisk = (): boolean => analysisRunning() || runsUnsaved();
 
-/** What leaving the project or the app could lose: also behaviour imported but not saved. */
+/** What leaving the project or the app could lose: also behavior imported but not saved. */
 export const appAtRisk = (): boolean => analysisRunning() || resultsUnsaved();

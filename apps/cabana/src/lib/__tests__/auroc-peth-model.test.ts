@@ -57,7 +57,7 @@ async function runs() {
   return { i, prepared, auroc, peth };
 }
 
-describe('behaviour sources', () => {
+describe('behavior sources', () => {
   it('offers the example epoch and marker sets and refuses a missing one', async () => {
     const { prepared } = await runs();
     expect(
@@ -98,7 +98,7 @@ describe('auROC results', () => {
     expect(Array.from(back.results.member)).toEqual(Array.from(auroc.member));
   });
 
-  it('summarises counts, the histogram and the activity split consistently', async () => {
+  it('summarizes counts, the histogram and the activity split consistently', async () => {
     const { i, auroc } = await runs();
     const c = auroc.comparisons[0];
     const s = summarizeComparison(c);

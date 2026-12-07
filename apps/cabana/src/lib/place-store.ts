@@ -40,9 +40,9 @@ export { placeState, placeRun, selectedCell, setSelectedCell };
 export function placeInputsBlock(l: SessionLoad, p: PreparedBehavior | null): string | null {
   if (l.state !== 'ready') return 'The session is still being read.';
   if (!l.activity) return l.activityError ?? 'The session has no neural activity.';
-  if (!l.behavior) return l.behaviorError ?? 'The session has no behaviour: import it first.';
-  if (!p) return 'The behaviour is being prepared on the neural frames.';
-  if (!p.series) return 'The behaviour has no position.';
+  if (!l.behavior) return l.behaviorError ?? 'The session has no behavior: import it first.';
+  if (!p) return 'The behavior is being prepared on the neural frames.';
+  if (!p.series) return 'The behavior has no position.';
   if (!p.pre) return p.preError ?? 'The position could not be prepared.';
   return null;
 }
