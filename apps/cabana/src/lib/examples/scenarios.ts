@@ -60,14 +60,14 @@ export const EXAMPLE_SCENARIOS: readonly ExampleScenario[] = [
   {
     id: 'late-marker',
     title: 'Tone after the session',
-    planted: 'One tone marker 15 s after the recording ends: the PETH events table drops it.',
+    planted: 'One tone marker 15 s after the recording ends: the PETH time markers table drops it.',
     folder: 'example-late-marker',
     options: { ...base, tracking: null, extraTones: [LATE_TONE_S] },
   },
   {
     id: 'no-position',
     title: 'No position',
-    planted: 'States and events only, no tracking: Place cells says why it cannot run.',
+    planted: 'Epochs and time markers only, no tracking: Place cells says why it cannot run.',
     folder: 'example-no-position',
     options: { ...base, tracking: null, position: false },
   },

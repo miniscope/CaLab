@@ -85,7 +85,7 @@ function labelRows(p: PreparedBehavior, column: string): { t: number; v: string 
 
 /** The states of `spec` for the worker; throws a sentence when the behavior lacks the source. */
 export function statesInput(spec: StatesSpec, p: PreparedBehavior): StatesInput {
-  if (spec.values.length < 2) throw new Error('Choose at least two states.');
+  if (spec.values.length < 2) throw new Error('Choose at least two behaviors.');
   if (spec.source === 'epochs') {
     const set = p.epochs.find((e) => e.name === spec.set);
     if (!set) throw new Error(`The behavior has no epoch set "${spec.set}".`);
@@ -135,7 +135,8 @@ export function eventsInput(spec: EventSpec, p: PreparedBehavior): EventsInput {
       edge,
     };
   }
-  if (spec.value === null) throw new Error('Choose the label value whose runs give the events.');
+  if (spec.value === null)
+    throw new Error('Choose the label value whose runs give the time markers.');
   const rows = labelRows(p, spec.set);
   return {
     kind: 'labels',

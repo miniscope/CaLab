@@ -28,7 +28,7 @@ export class SessionInputError extends Error {
 }
 
 /** What a session's neural activity is, as read. */
-export type ActivityKind = 'CaDecon activity' | 'cala traces' | 'attached file';
+export type ActivityKind = 'CaDecon deconvolved events' | 'cala traces' | 'attached file';
 
 /** One session's neural activity on its frame times. */
 export interface SessionActivity {
@@ -69,22 +69,22 @@ export async function readActivity(
 ): Promise<SessionActivity> {
   const a = r.activity;
   if (a.status === 'missing' || a.status === 'blocked')
-    throw new SessionInputError(a.notes.join(' ') || 'The session has no neural activity.');
+    throw new SessionInputError(a.notes.join(' ') || 'The session has no neural data.');
   if (a.source === 'loose') {
-    if (!loose) throw new SessionInputError('The attached activity file is not loaded.');
+    if (!loose) throw new SessionInputError('The attached neural data file is not loaded.');
     return readLoose(loose.file, loose.fs);
   }
-  if (!a.result) throw new SessionInputError('The session has no neural activity.');
+  if (!a.result) throw new SessionInputError('The session has no neural data.');
   const file = await projectFile(folder, a.result.path);
   if (a.source === 'cadecon') {
     const x = await openCadeconActivity(asSource(file));
     return {
-      kind: 'CaDecon activity',
+      kind: 'CaDecon deconvolved events',
       values: x.activity,
       cellIds: x.cellIds,
       frames: x.frames,
       fs: x.samplingRateHz,
-      frameTimes: checkedTimes(x.frameTimes, 'The CaDecon activity'),
+      frameTimes: checkedTimes(x.frameTimes, 'The CaDecon deconvolved events'),
       notes: [],
     };
   }
@@ -150,7 +150,7 @@ export async function readLoose(file: File, fs: number | null): Promise<SessionA
       };
     } catch {
       throw new SessionInputError(
-        `${file.name} is neither a CaDecon activity file nor a cala export (${errMsg(e)}).`,
+        `${file.name} is neither a CaDecon deconvolved-events file nor a cala export (${errMsg(e)}).`,
       );
     }
   }

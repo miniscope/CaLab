@@ -63,7 +63,7 @@ export const BEHAVIOR_IMPORT_SCHEMA: ParamSchema = {
     event_clock: {
       type: ['string', 'null'],
       enum: ['camera', 'neural', null],
-      title: 'Event clock',
+      title: 'Scoring clock',
       description: 'The clock the epochs and markers were scored on.',
       default: null,
       'x-unit': 'none',

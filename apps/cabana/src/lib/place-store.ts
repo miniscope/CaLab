@@ -39,7 +39,7 @@ export { placeState, placeRun, selectedCell, setSelectedCell };
 /** Why a place run cannot start on the session read as `l` and prepared as `p`, or null. */
 export function placeInputsBlock(l: SessionLoad, p: PreparedBehavior | null): string | null {
   if (l.state !== 'ready') return 'The session is still being read.';
-  if (!l.activity) return l.activityError ?? 'The session has no neural activity.';
+  if (!l.activity) return l.activityError ?? 'The session has no neural data.';
   if (!l.behavior) return l.behaviorError ?? 'The session has no behavior: import it first.';
   if (!p) return 'The behavior is being prepared on the neural frames.';
   if (!p.series) return 'The behavior has no position.';
@@ -123,7 +123,7 @@ export function runWarnings(r: PlaceResults, rule?: string): string[] {
   if (rule === 'information') out.push(INFORMATION_ONLY_WARNING);
   if (r.negativeSamplesClipped > 0)
     out.push(
-      `${r.negativeSamplesClipped} negative activity samples were read as 0 (noise below a trace's baseline).`,
+      `${r.negativeSamplesClipped} negative neural signal samples were read as 0 (noise below a trace's baseline).`,
     );
   if (r.cellsNonfinite > 0)
     out.push(

@@ -106,7 +106,7 @@ export function inputLinks(s: ResolvedSession): RunLink[] {
 
 /** The activity source a record names. */
 export function activitySourceOf(kind: ActivityKind): string {
-  return kind === 'CaDecon activity'
+  return kind === 'CaDecon deconvolved events'
     ? 'cadecon'
     : kind === 'cala traces'
       ? 'cala:traces'

@@ -33,7 +33,7 @@ async function opened() {
 }
 
 describe('input resolution on the example animal', () => {
-  it('session A reads CaDecon activity, its cala footprints and the imported behavior', async () => {
+  it('session A reads CaDecon deconvolved events, its cala footprints and the imported behavior', async () => {
     const o = await opened();
     const r = resolveSession(o.project, o.index, SESSION_A);
     expect(r.activity).toMatchObject({
@@ -56,7 +56,7 @@ describe('input resolution on the example animal', () => {
     const o = await opened();
     const r = resolveSession(o.project, o.index, SESSION_B);
     expect(r.activity).toMatchObject({ status: 'ok', source: 'cala', calaRun: CALA_RUN_B });
-    expect(r.activity.notes.join(' ')).toMatch(/No CaDecon activity/);
+    expect(r.activity.notes.join(' ')).toMatch(/No CaDecon deconvolved events/);
     expect(r.behavior).toMatchObject({ status: 'missing' });
     expect(r.ready).toBe(false);
   });
@@ -69,7 +69,7 @@ describe('input resolution on the example animal', () => {
     ]);
   });
 
-  it('CaDecon activity made from a replaced cala result is stale and keeps its own footprints', async () => {
+  it('CaDecon deconvolved events made from a replaced cala result is stale and keeps its own footprints', async () => {
     const o = await opened();
     const runs = await runFilesOf();
     const base = runs.find((r) => r.run.run.id === CALA_RUN_A)!.run;
@@ -93,7 +93,7 @@ describe('input resolution on the example animal', () => {
     expect(r.ready).toBe(true);
   });
 
-  it('CaDecon activity whose cala run is not in the project is blocked, not joined by row', async () => {
+  it('CaDecon deconvolved events whose cala run is not in the project is blocked, not joined by row', async () => {
     const o = await opened();
     const runs = (await runFilesOf()).filter((r) => r.run.run.id !== CALA_RUN_A);
     const index = rebuildIndex(runs, o.index.streams, NOW);

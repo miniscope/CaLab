@@ -67,7 +67,7 @@ export interface InputChip {
 
 /** What the chips read about the open session. */
 export interface ChipFacts {
-  /** The activity's kind (`CaDecon activity`, `cala traces`, ...), or null without one. */
+  /** The activity's kind (`CaDecon deconvolved events`, `cala traces`, ...), or null without one. */
   activity: string | null;
   position: boolean;
   /** True when the position is in cm (the arena's scale is known). */
@@ -80,7 +80,7 @@ export interface ChipFacts {
 
 /** The inputs analysis `id` reads, each found or not. */
 export function inputChips(id: AnalysisId, f: ChipFacts): InputChip[] {
-  const neural = { label: f.activity ?? 'Neural activity', ok: f.activity !== null };
+  const neural = { label: f.activity ?? 'Neural data', ok: f.activity !== null };
   switch (id) {
     case 'place':
       return [
@@ -89,9 +89,15 @@ export function inputChips(id: AnalysisId, f: ChipFacts): InputChip[] {
         { label: 'Arena scale', ok: f.arenaScale },
       ];
     case 'auroc':
-      return [neural, { label: 'States (epochs or labels)', ok: f.stateSources > 0 }];
+      return [neural, { label: 'Behaviors (epochs or frame labels)', ok: f.stateSources > 0 }];
     case 'peth':
-      return [neural, { label: 'Events (markers, epochs or labels)', ok: f.eventSources > 0 }];
+      return [
+        neural,
+        {
+          label: 'Time markers (markers, epoch onsets and offsets, or frame labels)',
+          ok: f.eventSources > 0,
+        },
+      ];
   }
 }
 
@@ -150,7 +156,7 @@ export const ANALYSES: Record<AnalysisId, AnalysisDef> = {
     id: 'place',
     title: 'Place cells',
     purpose:
-      'Finds cells whose activity carries information about position and keeps the same map across the session.',
+      'Finds cells whose neural signal carries information about position and keeps the same map across the session.',
     sections: [
       { id: 'place', title: 'Place cells', prefixes: ['/place', '/preprocess/grid/bin_cm'] },
       ...SHARED_SECTIONS,
@@ -170,9 +176,9 @@ export const ANALYSES: Record<AnalysisId, AnalysisDef> = {
   auroc: {
     id: 'auroc',
     title: 'auROC',
-    purpose: 'Finds cells whose activity is higher or lower in one behavioral state than another.',
+    purpose: 'Finds cells whose neural signal is higher or lower in one behavior than another.',
     sections: [
-      { id: 'states', title: 'States', prefixes: [] },
+      { id: 'states', title: 'Behaviors', prefixes: [] },
       { id: 'auroc', title: 'auROC', prefixes: ['/auroc'] },
       ...SHARED_SECTIONS,
     ],
@@ -193,14 +199,14 @@ export const ANALYSES: Record<AnalysisId, AnalysisDef> = {
     saved: aurocSavedRuns,
     openSaved: openSavedAurocRun,
     readRunInfo: readAurocRunInfo,
-    choiceOf: (rec) => ({ label: 'States', ran: rec.states, now: statesSpec() }),
+    choiceOf: (rec) => ({ label: 'Behaviors', ran: rec.states, now: statesSpec() }),
   },
   peth: {
     id: 'peth',
     title: 'PETH',
-    purpose: 'Aligns each cell’s activity to events and tests its response after them.',
+    purpose: 'Aligns each cell’s neural signal to time markers and tests its response after them.',
     sections: [
-      { id: 'events', title: 'Events', prefixes: [] },
+      { id: 'events', title: 'Time markers', prefixes: [] },
       { id: 'peth', title: 'Windows and response', prefixes: ['/peth'] },
       ...SHARED_SECTIONS,
     ],
@@ -214,7 +220,7 @@ export const ANALYSES: Record<AnalysisId, AnalysisDef> = {
     saved: pethSavedRuns,
     openSaved: openSavedPethRun,
     readRunInfo: readPethRunInfo,
-    choiceOf: (rec) => ({ label: 'Events', ran: rec.events, now: eventSpec() }),
+    choiceOf: (rec) => ({ label: 'Time markers', ran: rec.events, now: eventSpec() }),
   },
 };
 

@@ -78,7 +78,7 @@ describe('step status lines', () => {
       'Behavior missing',
     );
     expect(setupStatus({ ...b, activity: { ...b.activity, status: 'missing' } })).toBe(
-      'Neural activity missing',
+      'Neural data missing',
     );
     expect(setupStatus({ ...b, footprints: { ...b.footprints, status: 'blocked' } })).toBe(
       'Footprints missing',

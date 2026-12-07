@@ -161,11 +161,12 @@ export const aurocBlock = createMemo<string | null>(() => {
   if (slot.state().state === 'running') return 'A run is going.';
   const l = load();
   if (l.state !== 'ready') return 'The session is still being read.';
-  if (!l.activity) return l.activityError ?? 'The session has no neural activity.';
+  if (!l.activity) return l.activityError ?? 'The session has no neural data.';
   if (!l.behavior) return l.behaviorError ?? 'The session has no behavior: import it first.';
   if (!prepared()) return 'The behavior is being prepared on the neural frames.';
-  if (!stateOption()) return 'The behavior has no epoch set or label column to take states from.';
-  if (chosenValues().length < 2) return 'Choose at least two states.';
+  if (!stateOption())
+    return 'The behavior has no epoch set or label column to take behaviors from.';
+  if (chosenValues().length < 2) return 'Choose at least two behaviors.';
   return null;
 });
 
@@ -181,7 +182,7 @@ export const aurocLiveWarnings = createMemo<string[]>(() => {
     a.speed_strata &&
     a.time_bin_s === 0 &&
     l.state === 'ready' &&
-    l.activity?.kind !== 'CaDecon activity'
+    l.activity?.kind !== 'CaDecon deconvolved events'
   )
     out.push(CALCIUM_BANDS_NOTE);
   return out;

@@ -54,7 +54,7 @@ const readable = (s: string) => s === 'ok' || s === 'stale';
 
 /** The Data setup status: "Complete", or the first input that is missing. */
 export function setupStatus(s: ResolvedSession): string {
-  if (!readable(s.activity.status)) return 'Neural activity missing';
+  if (!readable(s.activity.status)) return 'Neural data missing';
   if (!readable(s.footprints.status)) return 'Footprints missing';
   if (s.behavior.status === 'importable') return 'Behavior to import';
   if (s.behavior.status !== 'ok') return 'Behavior missing';

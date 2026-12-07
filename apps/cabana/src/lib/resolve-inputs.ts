@@ -182,7 +182,7 @@ function resolveActivity(
       : null;
     if (!calaRun || !source) {
       const why = calaRun
-        ? `The cala run ${calaRun} that the CaDecon activity was made from is not in the project.`
+        ? `The cala run ${calaRun} that the CaDecon deconvolved events were made from is not in the project.`
         : 'The CaDecon run names no cala run it was made from.';
       return {
         activity: {
@@ -202,7 +202,7 @@ function resolveActivity(
       source.id_space !== null &&
       cadecon.id_space !== source.id_space
     ) {
-      const why = `The CaDecon activity's cell ids (${cadecon.id_space}) are not the cala result's (${source.id_space}).`;
+      const why = `The CaDecon deconvolved events' cell ids (${cadecon.id_space}) are not the cala result's (${source.id_space}).`;
       return {
         activity: {
           status: 'blocked',
@@ -219,7 +219,7 @@ function resolveActivity(
     const stale = tracesStale(index, project, cadecon.run, ref);
     const notes = stale
       ? [
-          `The CaDecon activity was made from cala run ${calaRun}; cala has a newer result${cala ? ` (${cala.run})` : ''}. Run CaDecon again to use it.`,
+          `The CaDecon deconvolved events were made from cala run ${calaRun}; cala has a newer result${cala ? ` (${cala.run})` : ''}. Run CaDecon again to use it.`,
         ]
       : [];
     return {
@@ -244,7 +244,7 @@ function resolveActivity(
         result: cala,
         loose: null,
         calaRun: cala.run,
-        notes: ['No CaDecon activity for this stream: using cala’s traces.'],
+        notes: ['No CaDecon deconvolved events for this stream: using cala’s traces.'],
       },
       footprints: { status: 'ok', result: cala, notes: [] },
     };
