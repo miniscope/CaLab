@@ -1,50 +1,50 @@
 //! The peri-event block of the params ([`Peth`]): the windows around each
-//! event, the tested direction and the rules that keep or drop events.
+//! time marker, the tested direction and the rules that keep or drop time markers.
 //!
-//! Every time is in seconds relative to the event; windows are half-open,
+//! Every time is in seconds relative to the time marker; windows are half-open,
 //! `[start, end)`, and become frame offsets by rounding `time × fs` with the
 //! session's real frame rate.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The peri-event time histogram (PETH) analysis: each cell's mean activity
-/// around events, and a test of its response.
+/// The peri-event time histogram (PETH) analysis: each cell's mean neural signal
+/// around time markers, and a test of its response.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Peth {
-    /// Seconds of the curve before each event.
+    /// Seconds of the curve before each time marker.
     #[schemars(
-        title = "Before the event",
+        title = "Before the time marker",
         range(min = 0.0),
         extend("x-unit" = "s", "x-level" = "main")
     )]
     pub pre_s: f64,
-    /// Seconds of the curve after each event.
+    /// Seconds of the curve after each time marker.
     #[schemars(
-        title = "After the event",
+        title = "After the time marker",
         range(min = 0.0),
         extend("x-unit" = "s", "x-level" = "main")
     )]
     pub post_s: f64,
-    /// Start of the baseline window, relative to the event. Each event's
+    /// Start of the baseline window, relative to the time marker. Each time marker's
     /// response is measured against its own baseline, so slow changes of the
-    /// activity cancel.
+    /// neural signal cancel.
     #[schemars(
         title = "Baseline start",
         extend("x-unit" = "s", "x-level" = "main", "x-changes-test" = true)
     )]
     pub baseline_start_s: f64,
-    /// End of the baseline window (excluded), relative to the event.
+    /// End of the baseline window (excluded), relative to the time marker.
     #[schemars(title = "Baseline end", extend("x-unit" = "s", "x-level" = "main", "x-changes-test" = true))]
     pub baseline_end_s: f64,
-    /// Start of the response window, relative to the event.
+    /// Start of the response window, relative to the time marker.
     #[schemars(
         title = "Response start",
         extend("x-unit" = "s", "x-level" = "main", "x-changes-test" = true)
     )]
     pub response_start_s: f64,
-    /// End of the response window (excluded), relative to the event.
+    /// End of the response window (excluded), relative to the time marker.
     #[schemars(title = "Response end", extend("x-unit" = "s", "x-level" = "main", "x-changes-test" = true))]
     pub response_end_s: f64,
     /// Width of a curve bin. It sets the resolution of the curve, its null
@@ -61,14 +61,14 @@ pub struct Peth {
         extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
     )]
     pub direction: Direction,
-    /// Fewer events than this leave every result of the event set undefined.
+    /// Fewer time markers than this leave every result of the time marker set undefined.
     #[schemars(
-        title = "Minimum events",
+        title = "Minimum time markers",
         range(min = 1, max = 100000),
         extend("x-unit" = "count", "x-level" = "advanced")
     )]
     pub min_events: u32,
-    /// What happens to an event whose window overlaps the window of the event
+    /// What happens to a time marker whose window overlaps the window of the time marker
     /// before it.
     #[schemars(
         title = "Overlapping windows",
@@ -83,7 +83,7 @@ pub struct Peth {
         extend("x-unit" = "s", "x-level" = "advanced")
     )]
     pub latency_hold_s: f64,
-    /// Epochs shorter than this give no onset or offset event. Marker events
+    /// Epochs shorter than this give no onset or offset time marker. Time markers of a marker set
     /// are not filtered.
     #[schemars(
         title = "Shortest epoch",
@@ -116,29 +116,29 @@ impl Default for Peth {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Direction {
-    /// Activity rises or falls after the event.
+    /// Neural signal rises or falls after the time marker.
     #[schemars(title = "Either (two-sided)")]
     Two,
-    /// Activity rises after the event.
+    /// Neural signal rises after the time marker.
     #[schemars(title = "Excited")]
     Excited,
-    /// Activity falls after the event.
+    /// Neural signal falls after the time marker.
     #[schemars(title = "Inhibited")]
     Inhibited,
 }
 
-/// What happens to events whose windows overlap.
+/// What happens to time markers whose windows overlap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Overlap {
-    /// An event whose window starts before the window of the last kept event
+    /// An time marker whose window starts before the window of the last kept time marker
     /// ends is dropped and counted: every frame belongs to at most one
-    /// event's window, so a baseline never holds the previous event's
-    /// response and the events are separate trials.
-    #[schemars(title = "Drop the later event")]
+    /// time marker's window, so a baseline never holds the previous time marker's
+    /// response and the time markers are separate trials.
+    #[schemars(title = "Drop the later time marker")]
     Drop,
-    /// Every event is kept; overlapping windows share frames.
-    #[schemars(title = "Keep every event")]
+    /// Every time marker is kept; overlapping windows share frames.
+    #[schemars(title = "Keep every time marker")]
     Keep,
 }
 
