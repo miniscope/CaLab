@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { cleanBouts, findCabanaSessions, matchSlot, settingsFromConfig } from '../cabana-folder.ts';
+import {
+  cleanBouts,
+  describeSettings,
+  findCabanaSessions,
+  matchSlot,
+  settingsFromConfig,
+} from '../cabana-folder.ts';
 
 /** A folder as paths and the text of its YAML files. */
 function folder(files: Record<string, string>) {
@@ -223,6 +229,16 @@ describe('settings and names', () => {
       },
     });
     expect(settingsFromConfig({ arena: { size: [40, 40], units: 'px' } })).toEqual({});
+    expect(
+      describeSettings({
+        preprocess: {
+          arena: { width_cm: 40, height_cm: 40 },
+          clock: { offset_s: 0.35, scale: 1.0004 },
+          tracking: { max_gap_s: 0.5 },
+        },
+      }),
+    ).toBe('arena 40 × 40 cm, camera clock offset 0.35 s, scale 1.0004, longest gap bridged 0.5 s');
+    expect(describeSettings({})).toBe('none');
   });
 
   it('matches file names as CaBaNA does', () => {

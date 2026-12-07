@@ -486,3 +486,17 @@ export function cleanBouts<T extends { label: string; start_s: number; stop_s: n
   }
   return merged.filter((b) => b.stop_s - b.start_s >= minDurationS);
 }
+
+/** The settings a config fixes, in words for Data setup ("arena 40 × 40 cm, ..."); `none` when empty. */
+export function describeSettings(settings: Record<string, unknown>): string {
+  const pre = (isObj(settings.preprocess) ? settings.preprocess : {}) as Obj;
+  const out: string[] = [];
+  const arena = isObj(pre.arena) ? pre.arena : null;
+  if (arena)
+    out.push(`arena ${arena.width_cm} × ${arena.height_cm} cm${arena.flip_y ? ', y down' : ''}`);
+  const clock = isObj(pre.clock) ? pre.clock : null;
+  if (clock) out.push(`camera clock offset ${clock.offset_s ?? 0} s, scale ${clock.scale ?? 1}`);
+  const tracking = isObj(pre.tracking) ? pre.tracking : null;
+  if (tracking) out.push(`longest gap bridged ${tracking.max_gap_s} s`);
+  return out.length ? out.join(', ') : 'none';
+}
