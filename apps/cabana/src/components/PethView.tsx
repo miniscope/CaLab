@@ -49,7 +49,7 @@ export const EventChooser: Component = () => (
     />
     <Show
       when={eventSets().length > 0}
-      fallback={<p data-testid="peth-no-sets">The behaviour has no set of this kind.</p>}
+      fallback={<p data-testid="peth-no-sets">The behavior has no set of this kind.</p>}
     >
       <label>
         Set{' '}
@@ -120,7 +120,7 @@ export const PethOverview: Component<{ run: PethRunView }> = (props) => {
     <div class="peth-overview" data-testid="peth-overview">
       <div class="place-overview__tiles" data-testid="peth-event-counts">
         <MetricTile title="Events given" value={String(counts().given)} />
-        <MetricTile title="Events analysed" value={String(counts().kept)} />
+        <MetricTile title="Events analyzed" value={String(counts().kept)} />
         <MetricTile title="Dropped: outside the recording" value={String(counts().outside)} />
         <MetricTile title="Dropped: window past an edge" value={String(counts().edge)} />
         <MetricTile title="Dropped: overlapping" value={String(counts().overlap)} />
@@ -153,7 +153,7 @@ export const PethOverview: Component<{ run: PethRunView }> = (props) => {
             ]}
           />
           <label>
-            Colour range ±{' '}
+            Color range ±{' '}
             <input
               type="number"
               min="0"
@@ -224,7 +224,7 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
     if (cell === null || l.state !== 'ready' || !l.activity) return null;
     return l.activity.values.subarray(cell * l.activity.frames, (cell + 1) * l.activity.frames);
   };
-  /** The top of the trial raster's one colour range: the session's highest finite activity over every cell. */
+  /** The top of the trial raster's one color range: the session's highest finite activity over every cell. */
   const sessionTop = createMemo(() => {
     const l = load();
     if (l.state !== 'ready' || !l.activity) return 1;
@@ -396,7 +396,7 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
         </Show>
         <p class="place-overview__legend">
           Line: mean change from the baseline window; shaded: standard error over events. Dashed:
-          the 1 - alpha pointwise band of the shifted (null) curves. Grey area: the simultaneous
+          the 1 - alpha pointwise band of the shifted (null) curves. Gray area: the simultaneous
           threshold, the curve counts as responding only after it leaves this area for the hold time
           (orange line: latency).
         </p>
@@ -449,7 +449,7 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
               }}
             />
             <figcaption>
-              One row per analysed event (in time order), the cell's raw activity per bin from 0 to
+              One row per analyzed event (in time order), the cell's raw activity per bin from 0 to
               the session's highest activity over all cells ({sessionTop().toPrecision(3)}), the
               same range for every cell; red cells lie outside the recording.
             </figcaption>
@@ -493,7 +493,7 @@ export const PethDetails: Component<{ run: PethRunView }> = (props) => {
     ['Response window', `${w().response_start_s} to ${w().response_end_s} s`],
     ['Bin', `${w().bin_s} s`],
     ['Events given', String(rec().n_events_given)],
-    ['Events analysed', String(rec().n_events)],
+    ['Events analyzed', String(rec().n_events)],
     ['Dropped: outside, edge, overlap', `${rec().n_outside}, ${rec().n_edge}, ${rec().n_overlap}`],
     [
       'Strict period',

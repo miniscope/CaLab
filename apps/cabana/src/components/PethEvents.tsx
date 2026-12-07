@@ -52,7 +52,7 @@ export const PethEvents: Component<{ params: () => CabanaParams }> = (p) => {
             <th />
             <th>{eventSource().startsWith('label') ? 'Label value' : 'Label'}</th>
             <th>Events</th>
-            <th>Analysed</th>
+            <th>Analyzed</th>
             <th>Dropped</th>
             <th>Too short</th>
             <th>Status</th>
@@ -136,12 +136,12 @@ const EventSummary: Component<{ name: string; c: PethEventCount; prm: CabanaPara
         p.c.edge,
         `Window (${p.prm.peth.pre_s} s before, ${p.prm.peth.post_s} s after) runs past the recording's edge`,
       ],
-      [p.c.overlap, 'Window overlaps the previous analysed event'],
+      [p.c.overlap, 'Window overlaps the previous analyzed event'],
     ].filter(([n]) => (n as number) > 0) as [number, string][];
   return (
     <div class="peth-event-summary" data-testid="peth-event-summary">
       <p>
-        <strong>{p.name}</strong>: {p.c.given + p.c.short} events, {p.c.kept.length} analysed,{' '}
+        <strong>{p.name}</strong>: {p.c.given + p.c.short} events, {p.c.kept.length} analyzed,{' '}
         {dropped(p.c) + p.c.short} left out.
       </p>
       <Show when={reasons().length > 0}>
@@ -157,7 +157,7 @@ const EventSummary: Component<{ name: string; c: PethEventCount; prm: CabanaPara
       </Show>
       <Show when={!p.c.enoughEvents}>
         <StatusNote tone="warning">
-          Fewer than {Math.max(2, p.prm.peth.min_events)} events are analysed: the run gives no
+          Fewer than {Math.max(2, p.prm.peth.min_events)} events are analyzed: the run gives no
           p-values.
         </StatusNote>
       </Show>
@@ -169,7 +169,7 @@ const TW = 640;
 const LANE = 18;
 const LEFT = 96;
 
-/** One lane per row over the whole session: bouts as bars, analysed events filled, dropped hollow. */
+/** One lane per row over the whole session: bouts as bars, analyzed events filled, dropped hollow. */
 const EventTimeline: Component<{
   counts: PethEventCount[];
   t: Float64Array;
@@ -196,7 +196,7 @@ const EventTimeline: Component<{
       <svg
         viewBox={`0 0 ${TW} ${h()}`}
         role="img"
-        aria-label="Events of each label over the session: analysed events filled, dropped events hollow"
+        aria-label="Events of each label over the session: analyzed events filled, dropped events hollow"
         data-testid="peth-events-timeline"
       >
         <For each={rows()}>
@@ -245,7 +245,7 @@ const EventTimeline: Component<{
       <HowToRead>
         One lane per label, over the whole session ({end().toFixed(0)} s, a fixed axis). Filled dots
         are the events a run analyses; hollow dots are events dropped because their window runs past
-        the recording's edge or overlaps the previous analysed event. Bars are the bouts of an epoch
+        the recording's edge or overlaps the previous analyzed event. Bars are the bouts of an epoch
         set: a bout with no dot is too short to give an event. Counts follow the settings in this
         window, saved or not.
       </HowToRead>

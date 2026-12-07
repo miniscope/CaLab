@@ -20,13 +20,13 @@ const SORTS: { value: SortKey; label: string }[] = [
   { value: 'cell', label: 'Cell id' },
 ];
 
-/** The top of the rate maps' colour range the user typed, or null for the population's peak. */
+/** The top of the rate maps' color range the user typed, or null for the population's peak. */
 const [fixedMax, setFixedMax] = createSignal<number | null>(null);
 
 /**
- * The top of the one colour range every rate map of run results `r` is drawn with (gallery and
+ * The top of the one color range every rate map of run results `r` is drawn with (gallery and
  * inspector), activity per second: the user's value, else the highest peak among the place cells.
- * Maps are never scaled to their own peak, so a colour means the same rate on every map.
+ * Maps are never scaled to their own peak, so a color means the same rate on every map.
  */
 export const rateMapTop = (r: PlaceRunView['results']): number => fixedMax() ?? populationPeak(r);
 

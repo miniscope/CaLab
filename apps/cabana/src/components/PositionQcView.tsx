@@ -40,7 +40,7 @@ export const PositionQcView: Component = () => {
           <Show
             when={prepared()?.qcError}
             fallback={
-              <Note>This session has no position to check. Import it in the Behaviour tab.</Note>
+              <Note>This session has no position to check. Import it in the Behavior tab.</Note>
             }
           >
             {(m) => <StatusNote tone="critical">{m()}</StatusNote>}

@@ -56,7 +56,7 @@ export const StatesChooser: Component = () => {
     <div class="auroc-states" data-testid="auroc-states">
       <Show
         when={stateOptions().length > 0}
-        fallback={<p>The behaviour has no epoch set or label column to take states from.</p>}
+        fallback={<p>The behavior has no epoch set or label column to take states from.</p>}
       >
         <label>
           States from{' '}
@@ -272,7 +272,7 @@ export const AurocOverview: Component<{ run: AurocRunView }> = (props) => {
         {cmp().name}: bars are cells; cells called higher
         <span class="auroc-legend__swatch" style={{ background: HIGHER_FILL }} /> or lower
         <span class="auroc-legend__swatch" style={{ background: LOWER_FILL }} /> in the first group
-        at the corrected significance level, the rest grey.
+        at the corrected significance level, the rest gray.
       </HowToRead>
     </div>
   );

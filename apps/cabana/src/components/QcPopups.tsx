@@ -89,7 +89,7 @@ export const PositionQcPopup: Component<{ onClose: () => void }> = (p) => {
 };
 
 /**
- * Behaviour timing: how the behaviour clock maps onto the neural frames, the rates of both and
+ * Behavior timing: how the behavior clock maps onto the neural frames, the rates of both and
  * what the import found. Read only; the clock settings are edited in Experimental setup.
  */
 export const BehaviorTimingPopup: Component<{ onClose: () => void }> = (p) => {
@@ -99,7 +99,7 @@ export const BehaviorTimingPopup: Component<{ onClose: () => void }> = (p) => {
   const c = () => params().preprocess.clock;
   return (
     <QcFrame
-      title="Behaviour timing"
+      title="Behavior timing"
       box="behavior"
       testid="qc-timing"
       onClose={() => p.onClose()}
@@ -116,7 +116,7 @@ export const BehaviorTimingPopup: Component<{ onClose: () => void }> = (p) => {
             clock() === 'neural'
               ? 'neural frames'
               : clock() === 'camera'
-                ? 'behaviour camera'
+                ? 'behavior camera'
                 : null
           }
           note={clock() === 'camera' ? 'mapped onto the neural frames by time' : undefined}
@@ -127,7 +127,7 @@ export const BehaviorTimingPopup: Component<{ onClose: () => void }> = (p) => {
           value={report() ? `${report()!.fps_hz.toFixed(2)} Hz` : null}
           note="from the position time stamps"
         />
-        <FactTile label="Clock offset" value={`${c().offset_s} s`} note="behaviour minus neural" />
+        <FactTile label="Clock offset" value={`${c().offset_s} s`} note="behavior minus neural" />
         <FactTile label="Clock scale" value={String(c().scale)} />
         <FactTile
           label="Dropped camera frames"

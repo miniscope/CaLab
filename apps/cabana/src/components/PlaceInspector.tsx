@@ -142,7 +142,7 @@ export const PlaceInspector: Component<{ run: PlaceRunView }> = (props) => {
               </figure>
             </div>
             <p class="place-inspector__scale">
-              The three maps share one colour range, 0 to {hi().toPrecision(3)} activity per second.
+              The three maps share one color range, 0 to {hi().toPrecision(3)} activity per second.
             </p>
             <table class="place-inspector__table">
               <thead>
@@ -175,7 +175,7 @@ export const PlaceInspector: Component<{ run: PlaceRunView }> = (props) => {
                     <th>Field</th>
                     <th>Area (cm²)</th>
                     <th>Peak rate</th>
-                    <th>Centre (cm)</th>
+                    <th>Center (cm)</th>
                   </tr>
                 </thead>
                 <tbody>

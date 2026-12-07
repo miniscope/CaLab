@@ -39,9 +39,9 @@ const count = (n: number) => n.toLocaleString('en-US');
 
 /**
  * Data setup: the session's inputs as the project resolves them (neural: activity, footprints,
- * frame times; behaviour: position, states, events, labels), the experiment's facts with the
- * Experimental setup pop-up, and reuse of settings from a config file. Behaviour that is not in
- * the project yet is imported from "+" on the Behaviour data card.
+ * frame times; behavior: position, states, events, labels), the experiment's facts with the
+ * Experimental setup pop-up, and reuse of settings from a config file. Behavior that is not in
+ * the project yet is imported from "+" on the Behavior data card.
  */
 export const DataSetup: Component = () => {
   const [popup, setPopup] = createSignal<'import' | 'setup' | 'timing' | null>(null);
@@ -117,15 +117,15 @@ export const DataSetup: Component = () => {
           </ul>
         </Box>
         <Box
-          title="Behaviour data"
-          help="The session's imported behaviour artifact: position, behavioural states (epochs), events (markers) and per-frame labels, on the neural frames."
+          title="Behavior data"
+          help="The session's imported behavior artifact: position, behavioral states (epochs), events (markers) and per-frame labels, on the neural frames."
           testid="behavior-card"
           actions={
             <button
               type="button"
               class="btn-secondary btn-small"
               data-testid="behavior-import-open"
-              aria-label="Import behaviour"
+              aria-label="Import behavior"
               onClick={() => setPopup('import')}
             >
               + Import
@@ -134,7 +134,7 @@ export const DataSetup: Component = () => {
         >
           <ul class="cabana-inputs">
             <InputRow
-              name="Behaviour"
+              name="Behavior"
               status={s().behavior.status}
               from={s().behavior.result?.path ?? null}
               notes={s().behavior.notes}
@@ -148,7 +148,7 @@ export const DataSetup: Component = () => {
               testid="input-position"
             />
             <InputRow
-              name="Behavioural states"
+              name="Behavioral states"
               status={(pre()?.epochs.length ?? 0) > 0 ? 'ok' : 'missing'}
               from={
                 pre()
@@ -235,7 +235,7 @@ export const DataSetup: Component = () => {
       </div>
       <Show when={popup() === 'import'}>
         <Dialog
-          title="Import behaviour"
+          title="Import behavior"
           size="wide"
           testid="import-dialog"
           onClose={() => setPopup(null)}

@@ -20,13 +20,13 @@ export const placeCellsTutorial: Tutorial = {
     {
       title: 'Place cells in an open field',
       description:
-        'A place cell fires mostly where the animal is in the arena. CaBaNA tests every cell against shuffles of its own activity (shifted in time against the behaviour), so a cell is called only when its spatial information and the stability of its map beat chance. Open an animal folder made by cala, or choose Tuned open field under Try example data on Getting started, to follow along.',
+        'A place cell fires mostly where the animal is in the arena. CaBaNA tests every cell against shuffles of its own activity (shifted in time against the behavior), so a cell is called only when its spatial information and the stability of its map beat chance. Open an animal folder made by cala, or choose Tuned open field under Try example data on Getting started, to follow along.',
     },
     {
       element: '[data-testid="session-table"]',
       title: 'The sessions',
       description:
-        'One row per session, with the neural activity, footprints and behaviour found for it. A session needs activity and an imported behaviour with a position. Open one.',
+        'One row per session, with the neural activity, footprints and behavior found for it. A session needs activity and an imported behavior with a position. Open one.',
       side: 'bottom',
       waitForAction: ACTION_OPEN_SESSION,
     },
@@ -34,7 +34,7 @@ export const placeCellsTutorial: Tutorial = {
       element: '[data-testid="step-viz"]',
       title: 'Check the position first',
       description:
-        'Data visualization shows the session’s neural activity, arena and behaviour on one time window. The amber pill on its title opens the position checks: lost samples, gaps, jumps and dropped camera frames. A tracker that loses the animal or jumps makes maps that are not the animal’s.',
+        'Data visualization shows the session’s neural activity, arena and behavior on one time window. The amber pill on its title opens the position checks: lost samples, gaps, jumps and dropped camera frames. A tracker that loses the animal or jumps makes maps that are not the animal’s.',
       side: 'bottom',
     },
     {
@@ -79,7 +79,7 @@ export const placeCellsTutorial: Tutorial = {
       element: '[data-testid="place-gallery"]',
       title: 'Rate maps',
       description:
-        'Each map is the cell’s activity per second in each bin, all on one fixed colour range stated above the maps, so a colour means the same rate on every map. Each map’s own peak is printed under it.',
+        'Each map is the cell’s activity per second in each bin, all on one fixed color range stated above the maps, so a color means the same rate on every map. Each map’s own peak is printed under it.',
       side: 'top',
     },
     {
@@ -100,7 +100,7 @@ export const placeCellsTutorial: Tutorial = {
       element: '[data-testid="back-to-analyses"]',
       title: 'Beyond place cells',
       description:
-        '← Analysis goes back to the cards. auROC asks how well each cell’s activity separates one behaviour state from the rest or from another state; PETH aligns every cell to events and tests its response against shifted copies of its own activity. Each has its own Configure (states or events first; PETH counts the events each label gives before you run), Quick look and Run; "Run selected" runs the ticked cards one after another. View results › Results window shows one run with a Plot list of its figures and a sortable cell list.',
+        '← Analysis goes back to the cards. auROC asks how well each cell’s activity separates one behavior state from the rest or from another state; PETH aligns every cell to events and tests its response against shifted copies of its own activity. Each has its own Configure (states or events first; PETH counts the events each label gives before you run), Quick look and Run; "Run selected" runs the ticked cards one after another. View results › Results window shows one run with a Plot list of its figures and a sortable cell list.',
       side: 'bottom',
     },
   ],

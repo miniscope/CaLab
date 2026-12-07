@@ -70,7 +70,7 @@ function Ask<T extends string>(p: {
 }
 
 /**
- * Importing a session's behaviour: from CSV files recognised by their headers, or from NumPy
+ * Importing a session's behavior: from CSV files recognized by their headers, or from NumPy
  * arrays the user maps to roles. The position units and the clock are asked every time and never
  * defaulted. The result is one `calab-behavior` artifact, used in the page at once and written
  * into the project (or delivered as a zip when the folder is read-only).
@@ -231,7 +231,7 @@ export const BehaviorImportView: Component = () => {
                   />{' '}
                   {c.path}
                 </label>{' '}
-                <Show when={c.format} fallback={<Badge tone="neutral">not a behaviour file</Badge>}>
+                <Show when={c.format} fallback={<Badge tone="neutral">not a behavior file</Badge>}>
                   <Badge tone="accent">{FORMAT_LABEL[c.format as string]}</Badge>
                 </Show>
               </li>
@@ -241,7 +241,7 @@ export const BehaviorImportView: Component = () => {
         <Show when={questions().cameraTimestamps}>
           {(paths) => (
             <Ask
-              label="Which time-stamp file is the behaviour camera's?"
+              label="Which time-stamp file is the behavior camera's?"
               testid="ask-camera"
               value={answers().camera_timestamps}
               options={paths().map((p) => ({ value: p, label: p }))}
@@ -282,8 +282,8 @@ export const BehaviorImportView: Component = () => {
           options={[
             {
               value: 'camera',
-              label: 'behaviour camera',
-              title: 'Times on the behaviour camera’s own clock',
+              label: 'behavior camera',
+              title: 'Times on the behavior camera’s own clock',
             },
             {
               value: 'neural',

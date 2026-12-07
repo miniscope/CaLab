@@ -35,7 +35,7 @@ export const ProjectPage: Component = () => (
             <th>Session</th>
             <th>Activity</th>
             <th>Footprints</th>
-            <th>Behaviour</th>
+            <th>Behavior</th>
             <th>CaBaNA runs</th>
             <th />
           </tr>
