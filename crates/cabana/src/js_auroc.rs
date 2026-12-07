@@ -81,7 +81,7 @@ pub fn states_from_bouts(
     const F: &str = "statesFromBouts";
     let p = parse_params(F, params_json)?;
     if bout_state.len() != bout_start_s.len() || bout_state.len() != bout_stop_s.len() {
-        return Err(js_err(F, "one state, start and stop per bout"));
+        return Err(js_err(F, "one behavior, start and stop per bout"));
     }
     let bouts: Vec<Bout> = (0..bout_state.len())
         .map(|i| Bout {
@@ -301,10 +301,10 @@ pub fn simulate_state_session(
 ) -> Result<SimulatedStateSession, JsError> {
     const F: &str = "simulateStateSession";
     if group_sizes.len() != state_gains.len() || group_sizes.len() != speed_gains.len() {
-        return Err(js_err(F, "one state gain and speed gain per group"));
+        return Err(js_err(F, "one behavior gain and speed gain per group"));
     }
     if speed_means.len() < 2 {
-        return Err(js_err(F, "at least two states"));
+        return Err(js_err(F, "at least two behaviors"));
     }
     if !(fs_hz > 0.0 && duration_s > 0.0) {
         return Err(js_err(F, "the frame rate and duration must be positive"));
