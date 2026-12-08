@@ -485,7 +485,7 @@
 //! these are the app's Refine runs, see `apps/cala/docs/stages.md`): after the last frame the
 //! loop restarts at frame 0 and runs the recording again. Carried over: the
 //! fast loop's library and trace engine state (traces continue across the
-//! wrap), the whole slow loop (footprints, fpstats, ledger, probation, frame
+//! wrap), the whole slow loop (footprints, fpstats, ledger, tombstones, frame
 //! counter: running statistics with half-lives see a later pass as more
 //! time), the QC monitor, the held-out score and the convergence tracker.
 //! Fixed after pass 1: the calibration and FOV mask, the motion corrector

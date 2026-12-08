@@ -2,7 +2,7 @@
 // Do not edit: change the Rust structs in crates/cala/src/params and regenerate.
 
 /** The params layout version this file describes. */
-export type CalaParamsVersion = 8;
+export type CalaParamsVersion = 9;
 
 /**
  * All run parameters of cala.
@@ -444,11 +444,6 @@ export interface Discover {
    * Unit: s.
    */
   event_s: number;
-  /**
-   * A cell with no event in this time after its birth is deleted.
-   * Unit: s.
-   */
-  probation_s: number;
   /**
    * Half-life of the running footprint statistics.
    * Unit: s.

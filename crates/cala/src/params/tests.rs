@@ -637,7 +637,6 @@ fn durations_and_rates_follow_the_frame_rate() {
         let s = &v.slow_loop;
         assert_eq!(s.event_half_life_frames, at(2000.0), "{fps}");
         assert_eq!(s.reject_cooldown_frames, at(400.0), "{fps}");
-        assert_eq!(s.probation_frames, at(4800.0), "{fps}");
         assert_eq!(s.probe_gap_frames, at(100.0), "{fps}");
         assert_eq!(s.stats_half_life_frames, at(6000.0), "{fps}");
         assert_eq!(s.reservoir_refine_frames, at(2400.0), "{fps}");
@@ -837,7 +836,6 @@ fn defaults_resolve_to_the_engines_values() {
         );
         assert_eq!(sv.reject_cooldown_frames, s.reject_cooldown_frames);
         assert_eq!(sv.event_frames, u64::from(s.event_frames));
-        assert_eq!(sv.probation_frames, s.probation_frames);
         assert_eq!(sv.probe_gap_frames, s.probe_gap_frames);
         assert_eq!(sv.stats_half_life_frames as f32, s.stats_half_life_frames);
         assert_eq!(sv.support_alpha as f32, s.support_alpha);

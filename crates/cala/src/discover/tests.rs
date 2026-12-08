@@ -229,7 +229,6 @@ fn library_from_seed_matches_builder() {
 
 fn v2_config() -> SlowLoopConfig {
     SlowLoopConfig {
-        probation_frames: 300,
         probe_gap_frames: 20,
         ..config()
     }
@@ -270,29 +269,23 @@ fn near(c: (f32, f32), y: f32, x: f32) -> bool {
     (c.0 - y).abs() < 2.0 && (c.1 - x).abs() < 2.0
 }
 
+/// Silence is not evidence against a cell: a seeded cell where there is
+/// only noise has no transients, so no probes, and it stays (on probation).
 #[test]
-fn a_spurious_cell_on_noise_is_deleted_and_not_re_added() {
+fn a_cell_without_transients_is_never_deleted() {
     let t = 1500;
     let mut rng = Lcg(5);
     let cells = vec![(blob(0, 60.0, 60.0), trace(&mut rng, t, 0.03, 6.0))];
     let m = movie(&cells, t, 23);
-    // A true cell plus a cell where there is only noise.
     let (mut slow, mut eng) = start(v2_config(), &[blob(1, 60.0, 60.0), blob(2, 28.0, 30.0)]);
     let mut deleted = Vec::new();
     drive(&m, 0..t, &mut slow, &mut eng, &mut deleted);
     let lib = slow.finalize().unwrap();
-    assert_eq!(
-        lib.ids(),
-        &[1],
-        "deleted {deleted:?}, stats {:?}",
-        slow.stats()
-    );
-    assert_eq!(deleted.len(), 1);
-    assert_eq!(deleted[0].info.id, 2);
-    assert_eq!(deleted[0].reason, DeleteReason::Silent);
-    // No add / delete cycle at the spot.
-    assert!(!centres(&lib).iter().any(|&c| near(c, 28.0, 30.0)));
-    assert_eq!(slow.stats().deletes, 1);
+    assert!(deleted.is_empty(), "deleted {deleted:?}");
+    assert_eq!(lib.ids(), &[1, 2], "stats {:?}", slow.stats());
+    let quiet = slow.cell_info(2).expect("kept");
+    assert_eq!(quiet.transients, 0, "{quiet:?}");
+    assert_eq!(quiet.status, CellStatus::Probation, "{quiet:?}");
 }
 
 #[test]
@@ -318,7 +311,8 @@ fn a_true_cell_is_never_deleted_over_a_long_run() {
 }
 
 /// Under either merge rule a duplicate of an established cell is merged
-/// (under the split-half rule: its light and the cell's form one basin).
+/// (under the split-half rule: its light and the cell's form one basin),
+/// and its spot keeps a tombstone.
 #[test]
 fn a_duplicate_of_an_established_cell_is_merged() {
     let t = 1200;
@@ -349,37 +343,61 @@ fn a_duplicate_of_an_established_cell_is_merged() {
             deleted.is_empty(),
             "{rule:?}: merged, not deleted: {deleted:?}"
         );
+        // The merged-away cell's spot is marked like a deletion's.
+        let gone = slow.take_removal_log();
+        assert_eq!(gone.len(), 1, "{rule:?}: {gone:?}");
+        let (cy, cx) = gone[0].center;
+        let ti = slow.tile_of(cy, cx).expect("inside");
+        assert!(slow.tomb(ti, cy, cx).is_some(), "{rule:?}: {gone:?}");
     }
 }
 
 #[test]
 fn a_deleted_spot_comes_back_only_on_new_evidence() {
-    // Quiet for the first half, then a real cell starts firing at the spot
-    // of a deleted (silent) one: it is added again, once.
-    let t = 2400;
+    // Diffuse light under a seeded compact cell at first (its keep tests
+    // fail and it is deleted as unsupported), then a real cell starts
+    // firing at the spot: it is added there again, once.
+    let t = 3000;
+    let half = 600;
     let mut rng = Lcg(51);
+    let mut glow = trace(&mut rng, t, 0.03, 4.0);
+    glow[half..].iter_mut().for_each(|v| *v = 0.0);
     let mut c = trace(&mut rng, t, 0.03, 6.0);
-    c[..1200].iter_mut().for_each(|v| *v = 0.0);
-    let m = movie(&[(blob(0, 47.0, 47.0), c)], t, 53);
+    c[..half].iter_mut().for_each(|v| *v = 0.0);
+    let m = movie(
+        &[
+            (blob_w(0, 47.0, 47.0, 10.0), glow),
+            (blob(0, 47.0, 47.0), c),
+        ],
+        t,
+        53,
+    );
     let (mut slow, mut eng) = start(v2_config(), &[blob(1, 47.0, 47.0)]);
     let mut deleted = Vec::new();
     drive(&m, 0..t, &mut slow, &mut eng, &mut deleted);
     let lib = slow.finalize().unwrap();
     assert_eq!(deleted.len(), 1, "{deleted:?}");
-    assert_eq!(deleted[0].reason, DeleteReason::Silent);
-    let c = centres(&lib);
-    assert_eq!(c.len(), 1, "{c:?}, stats {:?}", slow.stats());
-    assert!(near(c[0], 47.0, 47.0), "{c:?}");
-    assert_ne!(lib.ids()[0], 1, "a new cell, not the deleted one");
-    assert_eq!(slow.stats().deletes, 1);
-    // Accounting: the seeded cell's deletion is an established removal and
-    // the cell added back at its spot is a re-add, not a new cell.
-    let cc = slow.churn_counts();
-    assert_eq!((cc.adds_new, cc.adds_readd), (0, 1), "{cc:?}");
-    assert_eq!((cc.churned, cc.established_removals), (0, 1), "{cc:?}");
-    let adds = slow.take_add_log();
-    assert_eq!(adds.len(), 1);
-    assert!(adds[0].dist < 2.0 && adds[0].cos > 0.5, "{adds:?}");
+    assert_eq!(deleted[0].info.id, 1);
+    assert_eq!(deleted[0].reason, DeleteReason::Unsupported);
+    assert!(deleted[0].frame < half as u64, "{deleted:?}");
+    let at_spot: Vec<_> = lib
+        .ids()
+        .iter()
+        .zip(centres(&lib))
+        .filter(|(_, c)| near(*c, 47.0, 47.0))
+        .map(|(&id, _)| id)
+        .collect();
+    assert_eq!(at_spot.len(), 1, "{at_spot:?}, stats {:?}", slow.stats());
+    assert_ne!(at_spot[0], 1, "a new cell, not the deleted one");
+    // Accounting: the cell added back at the deleted spot is a re-add.
+    let readds: Vec<_> = slow
+        .take_add_log()
+        .into_iter()
+        .filter(|a| a.class == AddClass::ReAdd)
+        .collect();
+    assert_eq!(readds.len(), 1, "{readds:?}");
+    assert!(readds[0].dist < 2.0 && readds[0].cos > 0.5, "{readds:?}");
+    assert_eq!(slow.churn_counts().adds_readd, 1);
 }
 
 #[test]
@@ -579,17 +597,26 @@ fn neighbours_with_lagging_footprints_are_not_merged() {
 }
 
 #[test]
-fn a_fragment_beside_its_cell_is_not_kept() {
+fn a_fragment_beside_its_cell_takes_none_of_its_light() {
     let t = 1500;
     let mut rng = Lcg(97);
     let cells = vec![(blob(0, 47.0, 47.0), trace(&mut rng, t, 0.03, 6.0))];
     let m = movie(&cells, t, 99);
     // The cell, and a small fragment on its edge (supports overlap by less
-    // than half, so the refitted pair is tried): the fragment must not be
-    // kept as a second cell (merged, or deleted by the keep tests).
+    // than half, so the refitted pair is tried): the fragment must not take
+    // the cell's signal. It shows no transient of its own, so it has given
+    // no evidence either way and stays on probation.
     let seed = [blob(1, 47.0, 47.0), blob_w(2, 47.0, 52.0, 1.5)];
-    let (merges, n) = merges_with(v2_config(), &m, t, &seed);
-    assert_eq!(n, 1, "{merges} merges");
+    let (mut slow, mut eng) = start(v2_config(), &seed);
+    let mut deleted = Vec::new();
+    drive(&m, 0..t, &mut slow, &mut eng, &mut deleted);
+    let cell = slow.cell_info(1).expect("kept");
+    assert_eq!(cell.status, CellStatus::Established, "{cell:?}");
+    assert_eq!((cell.fails, cell.redundant), (0, 0), "{cell:?}");
+    if let Some(frag) = slow.cell_info(2) {
+        assert_eq!(frag.transients, 0, "{frag:?}");
+        assert_eq!(frag.status, CellStatus::Probation, "{frag:?}");
+    }
 }
 
 /// Pure noise resampled by a random sub-pixel shift on every frame (what
@@ -820,7 +847,6 @@ fn busy_movie(t: usize) -> (Vec<f32>, Vec<Footprint>) {
 
 fn shard_config() -> SlowLoopConfig {
     SlowLoopConfig {
-        probation_frames: 300,
         probe_gap_frames: 20,
         tile_px: 24,
         ..config()

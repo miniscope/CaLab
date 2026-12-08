@@ -126,19 +126,19 @@
 //! * **Decisions** (`SlowLoop::prune`, every step). Established: at least
 //!   `establish_events` transients and no more failed than passed probes.
 //!   Deleted as unsupported: `delete_fails` failed probes, outnumbering the
-//!   passed ones `fail_ratio` to one. Deleted as silent: not a single
-//!   transient within `probation_frames` of birth. A cell that is mostly
-//!   redundant with one neighbour gets a merge test with it.
+//!   passed ones `fail_ratio` to one. Silence is not evidence against a
+//!   cell: one without transients stays (cells can be quiet for hours, and
+//!   across the sessions of a Joint run). A cell that is mostly redundant
+//!   with one neighbour gets a merge test with it.
 //! * **Merging established cells.** A pair whose merge test was rejected no
 //!   longer blocks the tile's other pairs. Pairs whose filtered footprints
 //!   largely coincide (cosine ≥ 0.5) are tested even when their traces do
 //!   not correlate (an exact fit gives a duplicate no signal). Such a pair
 //!   is merged when its held-out traces move together (`merge_corr`) or
 //!   when the merge test above accepts it.
-//! * **No oscillation.** A deleted spot keeps a tombstone. Nothing is added
-//!   there for 4^k cooldowns after the k-th deletion, and a new cell there
-//!   needs held-out events from after the deletion. A re-added cell gets a
-//!   probation window that is longer by the number of earlier deletions.
+//! * **No oscillation.** The spot of a deleted or merged-away cell keeps a
+//!   tombstone. Nothing is added there for 4^k cooldowns after the k-th
+//!   removal, and a new cell there needs held-out events from after it.
 //!
 //! [`SlowLoop::cell_infos`] reports each cell's status and evidence,
 //! [`SlowLoop::take_edit_counts`] gives per-interval counts of adds, merges,
@@ -389,8 +389,6 @@ pub struct SlowLoop {
     edits: EditCounts,
     /// Evidence per published cell, by id.
     ledger: HashMap<u64, Evidence>,
-    /// Earlier deletions at the spot a cell was added on, by id.
-    lives: HashMap<u64, u32>,
     /// Projection of the residual onto each slot of the library the ledger
     /// last read (rebuilt when the version changes).
     lproj: LedgerProj,
@@ -653,7 +651,6 @@ impl SlowLoop {
             stats: SlowStats::default(),
             edits: EditCounts::default(),
             ledger: HashMap::new(),
-            lives: HashMap::new(),
             lproj: LedgerProj {
                 version: u64::MAX,
                 ..LedgerProj::default()

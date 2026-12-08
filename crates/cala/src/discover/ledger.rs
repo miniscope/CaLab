@@ -41,11 +41,10 @@ impl CellStatus {
     }
 }
 
-/// Why a cell was removed from the library.
+/// Why a cell was removed from the library. Silence is never a reason: a
+/// cell without transients has given no evidence against itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeleteReason {
-    /// No transients after its birth within the probation window.
-    Silent,
     /// On held-out frames where the fast loop says it fired, a smooth local
     /// background explains the signal about as well as its footprint does
     /// (diffuse light, a neighbour's leftover light or halo, a noise pattern).
@@ -55,7 +54,6 @@ pub enum DeleteReason {
 impl DeleteReason {
     pub fn as_str(self) -> &'static str {
         match self {
-            DeleteReason::Silent => "silent",
             DeleteReason::Unsupported => "unsupported",
         }
     }

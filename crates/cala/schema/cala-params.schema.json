@@ -123,7 +123,6 @@
         "event_z": 4.0,
         "min_events": 2,
         "event_s": 0.15,
-        "probation_s": 240.0,
         "stats_half_life_s": 300.0,
         "reject_cooldown_s": 20.0,
         "event_half_life_s": 100.0,
@@ -1101,19 +1100,6 @@
           "minimum": 0.0,
           "maximum": 10.0,
           "default": 0.15,
-          "x-unit": "s",
-          "x-level": "advanced",
-          "x-scope": "run",
-          "x-affects": "results"
-        },
-        "probation_s": {
-          "type": "number",
-          "format": "double",
-          "title": "Probation",
-          "description": "A cell with no event in this time after its birth is deleted.",
-          "minimum": 1.0,
-          "maximum": 36000.0,
-          "default": 240.0,
           "x-unit": "s",
           "x-level": "advanced",
           "x-scope": "run",
@@ -2247,5 +2233,5 @@
       "description": "The preset curves of Curve mode."
     }
   },
-  "x-params-version": 8
+  "x-params-version": 9
 }

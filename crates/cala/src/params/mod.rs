@@ -46,7 +46,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the [`CalaParams`] layout. A params file of any other
 /// `params_version` is refused: params are never migrated.
-pub const PARAMS_VERSION: u32 = 8;
+pub const PARAMS_VERSION: u32 = 9;
 
 /// The default footprint spread: a footprint appears about 1.6 × as wide
 /// as the cell body (scattering and the optics' blur). A plain physical
@@ -925,13 +925,6 @@ pub struct Discover {
         extend("x-unit" = "s", "x-level" = "advanced")
     )]
     pub event_s: f64,
-    /// A cell with no event in this time after its birth is deleted.
-    #[schemars(
-        title = "Probation",
-        range(min = 1.0, max = 36000.0),
-        extend("x-unit" = "s", "x-level" = "advanced")
-    )]
-    pub probation_s: f64,
     /// Half-life of the running footprint statistics.
     #[schemars(
         title = "Footprint statistics half-life",
@@ -1079,7 +1072,6 @@ impl Default for Discover {
             event_z: 4.0,
             min_events: 2,
             event_s: 0.15,
-            probation_s: 240.0,
             stats_half_life_s: 300.0,
             reject_cooldown_s: 20.0,
             event_half_life_s: 100.0,

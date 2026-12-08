@@ -17,6 +17,14 @@ stage runs load, and those runs show as "Refine (removed stage)".
 | **Discover** | Finds cells and builds their footprints from an empty library, with live traces. Every edit is allowed: adds, absorbs, splits, merges, keep tests and deletions. For a recording it runs with look-back and ends with the Final settle. | yes       | yes (first)                                                   |
 | **Extract**  | Solves the final traces of every frame with the footprints frozen.                                                                                                                                                                      | no        | after Discover; once at the end, again if the library changed |
 
+**How a cell leaves the library.** Only evidence against a cell removes it: its keep
+tests fail (on held-out frames where it fired, a smooth local background explains the
+light about as well as its footprint does), or a merge test folds it into a neighbour.
+Silence never does: a cell that shows no event for minutes or hours, or through a whole
+session of a Joint run, stays with its footprint and id. The spot of a deleted or
+merged-away cell is marked, so a cell added there again needs new evidence from after
+the removal.
+
 ## Discover's visit rate
 
 Discover's slow loop refines the model tile by tile ("visits"). How many visits it
