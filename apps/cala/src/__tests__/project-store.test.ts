@@ -906,7 +906,7 @@ describe('settings layers', () => {
     expect(baseLayers(bad, null, [])).toEqual([]);
     expect(layerWarnings(bad).join(' ')).toContain('/scales/cell_diameter_px');
     const newer: ProjectFile = { ...proj, defaults: { cala: { params_version: 10, params: {} } } };
-    expect(layerWarnings(newer)[0]).toContain('params version 9');
+    expect(layerWarnings(newer)[0]).toContain('params version 10');
     const unknown: ProjectFile = {
       ...proj,
       defaults: { cala: { params_version: CALA_PARAMS_VERSION, params: { zz: 1 } } },
