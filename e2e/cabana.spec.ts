@@ -616,7 +616,7 @@ test('CaBaNA: the steps are closed without a session and show the example sessio
     await expect(page.getByTestId('step-analysis')).toContainText('3 of 3 ready');
     await expect(page.getByTestId('step-results')).toContainText('No results yet');
     await page.getByTestId('session-next').click();
-    await expect(page.getByTestId('step-setup')).toContainText('Behaviour missing');
+    await expect(page.getByTestId('step-setup')).toContainText('Behavior missing');
   });
 });
 
