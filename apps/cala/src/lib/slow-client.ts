@@ -16,7 +16,6 @@ import type {
   SlowConnect,
   SlowLookbackPort,
   SeedWire,
-  SlowReviewed,
   SlowSeed,
   SlowLookbackFailed,
   SlowSettleCap,
@@ -37,8 +36,6 @@ export interface SlowClient {
   readonly visitWorkers: number;
   /** The footprints `session`'s run starts from (send before the run starts; arrays copied). */
   seed(session: number, seed: SeedWire): void;
-  /** Pass what a history review found to the slow loop (the array is transferred). */
-  addReviewed(session: number, candidates: Float32Array): void;
   /** The port to look-back worker `index` (default 0; transferred; see `lookback-client.ts`). */
   connectLookback(port: MessagePort, index?: number): void;
   /** The pacer's target live fps (0: Max) and pause, for the settle governor. */
@@ -56,7 +53,7 @@ export interface SlowClient {
   factorsFailed(session: number, reason: string): void;
   /**
    * End the slow worker and its visit workers. Run messages sent while they are ended
-   * (`addReviewed`, `settlePool`, `stopSettling`, `factors*`) are dropped: they belong to a run
+   * (`settlePool`, `stopSettling`, `factors*`) are dropped: they belong to a run
    * that is over. The pacer's target and the settle's cap are kept and sent to the next workers.
    */
   release(): void;
@@ -203,10 +200,6 @@ export function createSlowClient(
     seed(session, seed) {
       const msg: SlowSeed = { type: 'seed', session, seed };
       live?.worker.postMessage(msg);
-    },
-    addReviewed(session, candidates) {
-      const msg: SlowReviewed = { type: 'reviewed', session, candidates };
-      live?.worker.postMessage(msg, [candidates.buffer as ArrayBuffer]);
     },
     connectLookback(port, index = 0) {
       const msg: SlowLookbackPort = { type: 'lookback-port', port, ...(index ? { index } : {}) };

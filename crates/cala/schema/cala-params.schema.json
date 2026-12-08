@@ -230,8 +230,7 @@
       "title": "Factors",
       "description": "Windowed low-rank factors of the preprocessed frames.",
       "default": {
-        "window_frames": 600,
-        "history_review": false
+        "window_frames": 600
       }
     },
     "compute": {
@@ -2100,16 +2099,6 @@
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
-        },
-        "history_review": {
-          "type": "boolean",
-          "title": "History review",
-          "description": "Look back over the last 10 minutes of the compressed recording, every 8 factor windows and once more before the Final settle, for cells Discover missed; they join on probation. On sims its candidates are real cells, but mostly ones Discover finds later anyway. Costs about 0.4 GB and a short wait before the Final settle. Needs factors.",
-          "default": false,
-          "x-unit": "none",
-          "x-level": "advanced",
-          "x-scope": "run",
-          "x-affects": "results"
         }
       },
       "description": "Windowed low-rank factors of the preprocessed frames."
@@ -2258,5 +2247,5 @@
       "description": "The preset curves of Curve mode."
     }
   },
-  "x-params-version": 7
+  "x-params-version": 8
 }

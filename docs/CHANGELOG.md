@@ -47,6 +47,7 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 ### Removed
 
 - Cala: three settings the app never applied: `export.pass_qc_only` (the Export menu chooses the QC filter), `factors.mode` (the factor run plan decides it) and `compute.settle_pool` (sized from the machine). The params layout is version 7; config files, project defaults and run records of version 6 are refused, as for any other version.
+- Cala: the **History review** (Advanced › Factors, `factors.history_review`, off by default) and its `?review` URL flag, with its workers, its Compute tab row and its Review worker squares. On simulated recordings its candidates were real cells, but ones Discover found later anyway: the final cells did not change beyond run-to-run noise (results note: `tools/cala-eval/results/2026-12-01-history-review-quality.md`). The params layout is version 8; config files, project defaults and run records of version 7 are refused, as for any other version.
 
 ## [py/v0.7.0] - 2026-12-02
 

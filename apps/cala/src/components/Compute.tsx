@@ -1,17 +1,16 @@
 /**
  * The Compute tab: where the run's machine time goes, as four sections with one heading style.
  * Speed (the user-set budget, the tab's one control), Workers (the worker squares), Background
- * jobs (compress and history review, one row of figures each) and, folded, Time per frame. The
+ * jobs (compress, one row of figures) and, folded, Time per frame. The
  * machine itself (CPU threads, GPU, Memory) is on the run rail (`MachineRow`), so the CPU thread
  * count appears here once, in the Workers heading.
  */
 import { createSignal, For, Show, type JSX } from 'solid-js';
 import type { CellStore } from '../lib/cell-store.ts';
 import type { CompressStore } from '../lib/compress-store.ts';
-import { compressRow, reviewRow, type JobFigure, type JobRow } from '../lib/compute-summary.ts';
+import { compressRow, type JobFigure, type JobRow } from '../lib/compute-summary.ts';
 import { parsePageFlags } from '../lib/page-flags.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
-import type { ReviewStore } from '../lib/review-store.ts';
 import { workText } from '../lib/work-meter.ts';
 import { SpeedControl } from './SpeedControl.tsx';
 import { TimingPanel } from './TimingPanel.tsx';
@@ -30,8 +29,6 @@ export interface ComputeProps {
   cores?: number;
   /** Present when the run compresses its frames. */
   compress?: CompressStore;
-  /** Present when the run reviews its compressed history. */
-  review?: ReviewStore;
 }
 
 /** A figure: the number in tabular ink, its unit in the secondary ink, a space between (so text reads "4 workers"). */
@@ -90,7 +87,7 @@ export function Compute(props: ComputeProps): JSX.Element {
     <section class="cala-compute" aria-label="Compute" data-testid="compute">
       <SpeedControl pipeline={s()} cells={c()} live={props.live} fps={props.fps} />
       <WorkerSquares pipeline={s()} cells={c()} live={props.live} cores={props.cores} />
-      <Show when={props.compress || props.review}>
+      <Show when={props.compress}>
         <section class="cala-run__section" aria-labelledby="compute-jobs">
           <h3 id="compute-jobs" class="cala-run__heading">
             Background jobs
@@ -103,21 +100,6 @@ export function Compute(props: ComputeProps): JSX.Element {
                   row={compressRow(compress().status(), compress().backfill())}
                   error={compress().error()}
                   testid="compress-readout"
-                />
-              )}
-            </Show>
-            <Show when={props.review}>
-              {(review) => (
-                <JobLine
-                  label="History review"
-                  row={reviewRow(
-                    review().status(),
-                    c().status()?.counters.reviewAdds ?? 0,
-                    review().every,
-                    props.compress?.status()?.window,
-                  )}
-                  error={review().error()}
-                  testid="review-readout"
                 />
               )}
             </Show>

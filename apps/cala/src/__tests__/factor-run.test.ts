@@ -125,7 +125,6 @@ describe('factorsFromPage: the stream default and its switches', () => {
       factorsGpu: true,
       factorsDefault: true,
       compressWorker: true,
-      review: false,
     });
     expect(plan('', true)).toEqual(settle);
     expect(plan('', false)).toEqual(gpu);
@@ -200,27 +199,6 @@ describe('factorsFromPage: the stream default and its switches', () => {
     expect(plan('factors=file', false)).toEqual(cpuFile);
     expect(plan('factors=gpu', false)).toEqual(gpu);
     expect(plan('factors=gpu', false)).toEqual(plan('', false));
-  });
-  it('?review keeps the factor default and reviews its offset-grid factors', () => {
-    expect(page('review')).toMatchObject({ factorsDefault: true, review: true });
-    expect(plan('review', true)).toEqual(settle);
-    expect(plan('review', false)).toEqual(gpu);
-    expect(page('compress&review')).toMatchObject({ factorsDefault: true, review: true });
-    // `?review=0` forces it off for every run; no switch leaves it to each run's setting.
-    expect(page('review=0')).toMatchObject({ review: false, reviewOff: true });
-    expect(page('')).toMatchObject({ review: false, reviewOff: false });
-    expect(plan('compress&review', false)).toEqual(gpu);
-  });
-  it('?review goes with an explicit ?factors route', () => {
-    expect(page('factors&review').review).toBe(true);
-    expect(page('factors=file&review').review).toBe(true);
-    expect(plan('factors=file&review', false)).toEqual(cpuFile);
-  });
-  it('?review needs a compress worker: off with ?factors=0 alone, plain tiles with ?compress', () => {
-    expect(page('factors=0&review')).toMatchObject({ compressWorker: false, review: false });
-    expect(page('factors=0&compress&review')).toMatchObject({ review: true });
-    expect(plan('factors=0&compress&review', false)).toEqual(plain);
-    expect(plan('factors=0&compress&review', true)).toEqual(plain);
   });
   it('?compress alone changes no default: a stream is a factor run, a recording a GPU factor run', () => {
     expect(plan('compress', true)).toEqual(settle);

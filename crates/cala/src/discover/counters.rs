@@ -86,8 +86,6 @@ pub struct SlowStats {
     pub pretest_rejects: u64,
     /// Merge tests that kept the two cells apart.
     pub merge_rejects: u64,
-    /// Of `adds`, cells added by the history review (`add_reviewed`).
-    pub review_adds: u64,
     /// Work spent loading frames, refining, merging and adding.
     pub work_load: u64,
     pub work_refine: u64,

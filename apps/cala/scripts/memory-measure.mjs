@@ -147,7 +147,7 @@ const smoothOpt = opt('--smooth', '');
 const lbPool = opt('--lbpool', '');
 // `--settle-engine frame|window`: the Final settle's engine on factors, set by a config file.
 const settleEngine = opt('--settle-engine', '');
-/** `--params '{"factors":{"history_review":true}}'`: params a config file sets on the setup page (with `--single`). */
+/** `--params '{"motion":{"template_tau_s":30}}'`: params a config file sets on the setup page (with `--single`). */
 const paramsOpt = opt('--params', '');
 if (settleEngine && !['frame', 'window'].includes(settleEngine))
   throw new Error(`--settle-engine ${settleEngine}: frame or window`);
@@ -190,7 +190,7 @@ const ctx = await chromium.launchPersistentContext(udd, {
 });
 const page = ctx.pages()[0] ?? (await ctx.newPage());
 page.on('pageerror', (e) => L(`[pageerror] ${e.message}`));
-// The app's own console lines (`cala ...`: the final history review's outcome, worker notes).
+// The app's own console lines (`cala ...`: worker notes).
 page.on('console', (m) => {
   if (m.text().startsWith('cala ')) L(`[console] ${m.text()}`);
 });
@@ -733,7 +733,7 @@ const single = args.includes('--single');
 let planRuns = 1;
 await page.setInputFiles('[data-testid=folder-input]', data);
 if (single && (settleEngine || paramsOpt)) {
-  // Settings the URL has no flag for (`settle.on_factors.engine`, `factors.history_review`, ...):
+  // Settings the URL has no flag for (`settle.on_factors.engine`, ...):
   // a config file sets them, as Load config does.
   const params = paramsOpt ? JSON.parse(paramsOpt) : {};
   if (settleEngine) params.settle = { ...params.settle, on_factors: { engine: settleEngine } };
@@ -848,9 +848,6 @@ async function probeReport() {
       join(out, `${tag}-final.json`),
       JSON.stringify({ ...libs.final, noise: libs.noise }),
     );
-  // The history review's candidates as they went to the slow loop (null: the review is off).
-  const reviewed = await page.evaluate(() => window.__cala.reviewed ?? null).catch(() => null);
-  if (reviewed) writeFileSync(join(out, `${tag}-reviewed.json`), JSON.stringify(reviewed));
   writeFileSync(join(out, `${tag}-probe.json`), JSON.stringify({ probe: p, endSettleChange: ch }));
 }
 
@@ -1145,10 +1142,6 @@ while (!stop) {
     if (r.st?.pst === 'done' && framesDoneAt === null) {
       framesDoneAt = r.t;
       L(`DISCOVER_FRAMES_DONE ${r.t.toFixed(1)}s`);
-      L(
-        'REVIEW_AT_DISCOVER_END ' +
-          JSON.stringify(await page.evaluate(() => window.__cala?.review?.status() ?? null)),
-      );
     }
     const settled = r.st?.pst === 'done' && r.st?.final && !r.st?.lb?.settling;
     if (settled && discoverDoneAt === null) {
@@ -1296,17 +1289,6 @@ await page.waitForTimeout(5000);
 const end = await sample(true);
 samples.push({ ...end, gc: true });
 L('end(gc) ' + fmt(end));
-// The history review's status and error at the end (null: the review is off).
-L(
-  'REVIEW ' +
-    JSON.stringify(
-      await page.evaluate(() => {
-        const r = window.__cala?.review;
-        const f = window.__cala?.finalReview;
-        return r ? { status: r.status(), error: r.error(), final: f?.result() ?? null } : null;
-      }),
-    ),
-);
 writeFileSync(join(out, `${tag}.json`), JSON.stringify(samples));
 if (process.env.HOLD) await page.waitForTimeout(+process.env.HOLD * 1000);
 ws.close();

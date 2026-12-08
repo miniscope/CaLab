@@ -1,11 +1,11 @@
 // @vitest-environment node
-import type { CompressToReview } from '../workers/review-types.ts';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   FactorExtractor,
   FactorWindow,
   factorHeader,
   quantizeTiles,
+  SeedSource,
   SettleCrop,
   SlowLoop,
   tileLayout,
@@ -803,19 +803,34 @@ function ringLibrary(): Uint8Array {
     new Float32Array(PX).fill(1),
     paramsHandle(DEFAULT_PARAMS),
   );
+  // The cells as a past run's export (CSR footprints), seeded where they are.
+  const pixels: number[] = [];
+  const values: number[] = [];
+  for (const c of CELLS) {
+    for (let y = 0; y < PATCH; y++)
+      for (let x = 0; x < PATCH; x++) {
+        pixels.push((c.cy - 4 + y) * W + (c.cx - 4 + x));
+        values.push(blob(y - 4, x - 4));
+      }
+  }
+  const source = new SeedSource(
+    W,
+    H,
+    Uint32Array.from(CELLS, (c) => c.id),
+    Uint32Array.from(CELLS.map((_, i) => i * PATCH * PATCH).concat(CELLS.length * PATCH * PATCH)),
+    Uint32Array.from(pixels),
+    Float32Array.from(values),
+    Float32Array.from(CELLS.flatMap((c) => [c.cy, c.cx])),
+    Float32Array.from(CELLS, () => 4),
+  );
   try {
-    for (const c of CELLS) {
-      const cand = new Float32Array(6 + PATCH * PATCH);
-      cand.set([c.cy - 4, c.cx - 4, PATCH, PATCH, 10, 10]);
-      for (let y = 0; y < PATCH; y++)
-        for (let x = 0; x < PATCH; x++) cand[6 + y * PATCH + x] = blob(y - 4, x - 4);
-      slow.addReviewed(cand);
-    }
+    slow.seedFrom(source, new Uint32Array(0), new Float32Array(0));
     const lib = slow.finalize();
     const bytes = lib.toBytes();
     lib.free();
     return bytes;
   } finally {
+    source.free();
     slow.free();
   }
 }
@@ -1447,7 +1462,6 @@ describe('a recording compressed on the GPU', () => {
     open?: CompressRunnerDeps['openGpu'],
     toFast?: CompressRunnerDeps['toFast'],
     now?: () => number,
-    review?: CompressRunnerDeps['review'],
   ) {
     const store = memoryStore();
     const toMain: CompressToMain[] = [];
@@ -1461,7 +1475,6 @@ describe('a recording compressed on the GPU', () => {
       toMain: { postMessage: (m) => toMain.push(m) },
       ...(toFast ? { toFast } : {}),
       ...(now ? { now } : {}),
-      ...(review ? { review } : {}),
       yieldNow: () => Promise.resolve(),
       openGpu:
         open ??
@@ -1622,21 +1635,6 @@ describe('a recording compressed on the GPU', () => {
       else expect(got).toEqual(fixed);
       expect(factorCoverage(got).frames).toBe(n);
     }
-  });
-
-  it('a GPU run asks the history review to read its offset-grid factor files', async () => {
-    const toReview: CompressToReview[] = [];
-    const review = {
-      port: { postMessage: (m: CompressToReview) => toReview.push(m) },
-      every: 1,
-      force: true,
-    };
-    const { r, store, fakes } = gpuRunner(undefined, undefined, undefined, review);
-    await feedAnswering(r, fakes, gpuFeed(120, 7, false));
-    expect(toReview.map((m) => m.type)).toEqual(['init', 'review', 'review']);
-    const names = toReview.flatMap((m) => (m.type === 'review' ? [m.names] : []));
-    expect(names).toEqual([['f0.bin'], ['f0.bin', 'f1.bin']]);
-    for (const n of names.flat()) expect(store.files.has(n)).toBe(true);
   });
 
   it('a GPU that falls behind gives the factors up and never blocks', async () => {

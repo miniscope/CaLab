@@ -113,8 +113,6 @@ describe('urlFlags', () => {
     expect(inEffect('?live=ws://h', 'live')).toBe(true);
     expect(inEffect('?pass2=memory', 'pass2')).toBe(true);
     expect(inEffect('?factors=0', 'factors')).toBe(true);
-    expect(inEffect('?compress&review=4', 'review')).toBe(true);
-    expect(inEffect('?review=4', 'review')).toBe(true);
     expect(inEffect('?debug&smooth=0', 'smooth')).toBe(true);
     expect(inEffect('?debug&visitrate=off', 'visitrate')).toBe(true);
     expect(inEffect('?debug&cbacklog=4', 'cbacklog')).toBe(true);
@@ -136,7 +134,6 @@ describe('urlFlags', () => {
     expect(inEffect('?lookback', 'lookback')).toBe(false);
     expect(inEffect('?visits=', 'visits')).toBe(false);
     expect(inEffect('?pass2=x', 'pass2')).toBe(false);
-    expect(inEffect('?factors=0&review=4', 'review')).toBe(false);
     expect(inEffect('?debug&smooth=1', 'smooth')).toBe(false);
     expect(inEffect('?debug&smooth', 'smooth')).toBe(false);
     expect(inEffect('?debug&needfirst=0', 'needfirst')).toBe(false);

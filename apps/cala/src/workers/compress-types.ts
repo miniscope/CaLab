@@ -266,16 +266,10 @@ export type CompressToMain =
 
 /** Main thread -> compress worker. */
 export type MainToCompress =
-  /**
-   * The port to the fast worker and, on a page that can review its history,
-   * the port to the main thread's review pool, the compressed windows between
-   * two reviews and `force` (`?review`: true, `?review=0`: false; absent: each
-   * run's `factors.history_review` decides).
-   */
+  /** The port to the fast worker. */
   | {
       type: 'connect';
       port: MessagePort;
-      review?: { port: MessagePort; every: number; force?: boolean };
       /** One port per compress helper (`compress-helper-worker.ts`). */
       helpers?: MessagePort[];
     }

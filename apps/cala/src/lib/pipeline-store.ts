@@ -1120,10 +1120,10 @@ export function createPipelineStore(
     paceStats: speed.paceStats,
     /**
      * Who is doing what, over the last second or so (the slow, visit and look-back workers, and in
-     * `side` the compress and review workers); null until a second of data.
+     * `side` the compress workers); null until a second of data.
      */
     work: workReadout.work,
-    /** A compress or review status's busy snapshot (`SideBusyMeter`), as it arrives. */
+    /** A compress status's busy snapshot (`SideBusyMeter`), as it arrives. */
     noteSideBusy: workReadout.noteSideBusy,
     /** The open interval's work since the last reading (`WorkReadout.workPeek`; read it, don't track it). */
     workPeek: workReadout.workPeek,

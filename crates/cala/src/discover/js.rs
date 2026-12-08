@@ -27,7 +27,6 @@ use super::{
     EditScope, HeldOutRecord, LookBack, LookbackNext, LookbackOutcome, SettleSched, SlowLoop,
     VisitJob, VisitResult, VisitRunner, VisitSchedule, VISIT_HOLD_FLOOR_RATIO,
 };
-use crate::compress::review::footprints_from_wire;
 use crate::js_util::{init_panic_hook, js_err};
 use crate::motion::SessionAlignConfig;
 use crate::params::js::ResolvedParams;
@@ -858,23 +857,6 @@ impl JsSlowLoop {
         self.inner.reservoir_plan().warning()
     }
 
-    /// Add the candidates of a history review (`HistoryReview.finish`) as
-    /// new cells on probation; one on an existing cell or a recently deleted
-    /// spot is skipped. Returns how many were added; they are published
-    /// with the next commit. Call it while no visit is out (every
-    /// `takeJob` answered by `applyJob`): a visit in flight does not know
-    /// the new cells.
-    #[wasm_bindgen(js_name = addReviewed)]
-    pub fn add_reviewed(&mut self, candidates: &[f32]) -> Result<u32, JsError> {
-        let fps = footprints_from_wire(candidates)
-            .ok_or_else(|| js_err("addReviewed", "malformed candidates"))?;
-        let added = self
-            .inner
-            .add_reviewed(&fps)
-            .map_err(|e| js_err("addReviewed", e))?;
-        Ok(added as u32)
-    }
-
     /// Start from the cells of a past run (`source`): those listed in `keep`
     /// (empty: every cell), moved into this run's frame and added as they
     /// are, ids kept (new cells get ids above them). `moving` holds this
@@ -992,8 +974,7 @@ impl JsSlowLoop {
     /// Counters: visits, proposals, adds, rejects, merges, merge tests,
     /// refines, commits, deletes, splits, absorbs, then the add
     /// classification: new adds, re-adds, churned adds, churned re-adds,
-    /// established removals (all cumulative; see `ChurnCounts`), then the
-    /// adds that came from the history review.
+    /// established removals (all cumulative; see `ChurnCounts`).
     pub fn stats(&self) -> Vec<f64> {
         let s = self.inner.stats();
         let c = self.inner.churn_counts();
@@ -1014,7 +995,6 @@ impl JsSlowLoop {
             c.churned,
             c.churned_readd,
             c.established_removals,
-            s.review_adds,
         ]
         .map(|v| v as f64)
         .to_vec()

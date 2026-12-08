@@ -12,10 +12,6 @@
  * never touch the same cells (see `discover/shard.rs`). This worker then
  * only observes, so it keeps up with the fast loop.
  *
- * Cells a history review found (`handleReviewed`) are added while no visit
- * is out, as a visit in flight does not know them: no new visit is handed
- * out until the ones out are back and the cells are in.
- *
  * Its stalls (a tile visit or a library rebuild) only
  * delay this worker; the fast worker drops batches for it instead of waiting
  * (see `ForwardPool`).
@@ -81,7 +77,6 @@ import type {
   PortLike,
   SlowFactors,
   SlowInit,
-  SlowReviewed,
   SlowStatus,
   SeedWire,
   SlowToFast,
@@ -173,8 +168,6 @@ export interface SlowLoopLike {
   housekeep(): PublishedLibrary | undefined;
   /** The last published library without publishing (none before the first). */
   publishedLibrary(): PublishedLibrary | undefined;
-  /** Adds the candidates of a history review; returns how many. */
-  addReviewed(candidates: Float32Array): number;
   readonly cellCount: number;
   readonly reservoirBytes: number;
   /** Frames stored per tile, and why that is below target. */
@@ -468,8 +461,6 @@ export class SlowRunner {
   private waitSum = 0;
   private waitLast = 0;
   private readonly waitMax = new WindowMax(1000);
-  /** History-review candidates waiting for the visits out to come back. */
-  private reviewed: Float32Array[] = [];
   // ---- look-back ----
   /** Ports to the look-back workers: 0 for need-driven look-back and the Final settle, 1..S the settle pool. */
   private lbPorts: (PortLike<SlowToLookback> | null)[];
@@ -698,12 +689,6 @@ export class SlowRunner {
       },
       set scope(v) {
         r.scope = v;
-      },
-      get reviewed() {
-        return r.reviewed;
-      },
-      set reviewed(v) {
-        r.reviewed = v;
       },
       get settleStatus() {
         return r.settleStatus;
@@ -1117,35 +1102,6 @@ export class SlowRunner {
     this.publish(loop.finalize());
   }
 
-  /** What a history review found, from the main thread. */
-  handleReviewed(msg: SlowReviewed): void {
-    if (
-      msg.session !== this.session ||
-      !this.loop ||
-      this.ending ||
-      this.final ||
-      this.finalSettle.state ||
-      // A frozen cell set (Apply, or a seeded run without Find new cells) takes no new cells.
-      this.scope !== 'all'
-    )
-      return;
-    try {
-      this.reviewed.push(msg.candidates);
-      this.addReviewed();
-      // A repeatable run hands out visits at batch ends only.
-      if (!this.barrierOn) this.dispatch();
-    } catch (err) {
-      this.fail(err);
-    }
-  }
-
-  /** Add the waiting history-review candidates, once no visit is out. */
-  private addReviewed(): void {
-    const loop = this.loop;
-    if (!loop || this.reviewed.length === 0 || this.busy.some((b) => b)) return;
-    for (const candidates of this.reviewed.splice(0)) loop.addReviewed(candidates);
-  }
-
   /** A message from visit worker `i`. */
   handleVisit(i: number, msg: VisitToOwner): void {
     if (msg.session !== this.session || !this.loop) return;
@@ -1175,12 +1131,7 @@ export class SlowRunner {
         } else if (!this.busy.some((b) => b)) this.finalSettle.settlePump();
       } else if (this.ending) {
         if (!this.busy.some((b) => b)) this.finish();
-      } else {
-        this.addReviewed();
-        const held = this.factorsHeld;
-        if (held && this.reviewed.length === 0) this.factors(held);
-        else this.dispatch();
-      }
+      } else this.dispatch();
     } catch (err) {
       this.fail(err);
     }
@@ -1354,9 +1305,6 @@ export class SlowRunner {
           const s = this.now();
           this.housekeep();
           maxStep = this.now() - s;
-          // History-review candidates wait for every visit out; under the barrier the last one is
-          // applied here, not on arrival.
-          if (this.barrierOn) this.addReviewed();
           this.dispatch();
         }
         if (this.lookbackLive) {
@@ -1408,8 +1356,7 @@ export class SlowRunner {
    */
   private dispatch(limit = Infinity): number {
     const loop = this.loop;
-    // Reviewed cells wait for the visits out: hand out no new one meanwhile.
-    if (!loop || this.ending || this.reviewed.length > 0 || !(limit > 0)) return 0;
+    if (!loop || this.ending || !(limit > 0)) return 0;
     const settling = this.finalSettle.state !== null;
     return this.clock.span('visit', () => {
       let handed = 0;
@@ -1997,7 +1944,6 @@ export class SlowRunner {
     if (this.factorWait) {
       const view = this.waitView();
       this.factorWait = null;
-      this.factorsHeld = null;
       this.askTimer?.();
       this.askTimer = null;
       this.settleStatus = { ...view, waiting: false, stopped: true, done: true };
@@ -2023,7 +1969,6 @@ export class SlowRunner {
         // Discover's requests still out would mix sources: drop them; nothing is asked while waiting.
         this.cancelRequests();
         this.bgSettle.bgSettleStop();
-        this.reviewed = [];
         this.factorWait = { since: this.now(), file: true };
         const session = this.session;
         this.askTimer = this.timer(() => {
@@ -2039,7 +1984,6 @@ export class SlowRunner {
     // A ?factors stream waits for its factors, then settles on them (`factors`).
     if (this.factorOn && this.run === 1) {
       this.factorWait = { since: this.now() };
-      this.reviewed = [];
       this.status(0, 0);
       return;
     }
@@ -2048,19 +1992,9 @@ export class SlowRunner {
     if (!this.busy.some((b) => b)) this.finish();
   }
 
-  /** The factors' answer, held until the final review's cells are added (`factors`). */
-  private factorsHeld: SlowFactors | null = null;
-
   /** The main thread on the stream's factors: settle on them, or end with Discover's library. */
   factors(msg: SlowFactors): void {
     if (msg.session !== this.session || !this.factorWait || !this.loop) return;
-    // The final history review's cells come first: they wait for the visits out, and so does the settle.
-    this.addReviewed();
-    if (this.reviewed.length > 0) {
-      this.factorsHeld = msg;
-      return;
-    }
-    this.factorsHeld = null;
     const wait = this.factorWait;
     this.factorWait = null;
     // `?debug`: Discover's end to the factors' answer (the compressor's last windows), ms.
@@ -2376,13 +2310,11 @@ export class SlowRunner {
     this.waitSum = 0;
     this.waitLast = 0;
     this.waitMax.clear();
-    this.reviewed = [];
     for (const cancel of this.lbTimers) cancel?.();
     this.lbTimers = [];
     this.lbOn = false;
     this.factorOn = false;
     this.factorWait = null;
-    this.factorsHeld = null;
     this.factorLive = false;
     this.factorSource = null;
     this.factorWindows = null;
