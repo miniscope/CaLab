@@ -147,6 +147,12 @@ export type FrameRequest =
    * at the first stage so batches already requested are not released while paused.
    */
   | { type: 'pace'; id: number; fps?: number; paused?: boolean }
+  /**
+   * The port to the front helper worker (transferred; `workers/front-helper-worker.ts`): an Extract
+   * started after it hands every other process batch there. Absent: none (Extract runs every batch
+   * in the frame worker).
+   */
+  | { type: 'link-front'; id: number; port?: MessagePort }
   /** The port to the flat-field worker (transferred; see `workers/flat-field-worker.ts`). */
   | { type: 'link-flat'; id: number; port: MessagePort };
 

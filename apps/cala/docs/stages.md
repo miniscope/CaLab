@@ -308,12 +308,18 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   extracted traces.
 
 **Where Extract on the file runs.** The frame and motion workers replay the
-front half and the warp as in Discover; the trace worker runs the back half
-(background, noise map) and the FOV images; a solve worker of its own solves the
-traces, batch after batch in frame order with one engine, so the warm start
-carries from batch to batch and the traces are bit for bit those of a single
-worker. Extract makes no preview images (it shows no frames). The solve worker
-starts with the first Extract and ends at the next Discover start.
+front half and the warp as in Discover. The front half of Extract carries
+nothing from frame to frame (the flicker is the recorded one, the flat field
+Discover's last map), so a front helper worker of its own, with its own reader of
+the recording, takes every other batch: it starts from the frame worker's
+calibrated state after calibration and runs the same code, and the frame worker
+keeps the cursor and the per-batch bookkeeping and sends every batch on to the
+motion worker in frame order. The trace worker runs the back half (background,
+noise map) and the FOV images; a solve worker of its own solves the traces,
+batch after batch in frame order with one engine, so the warm start carries from
+batch to batch. The traces are bit for bit those of a single worker. Extract
+makes no preview images (it shows no frames). The solve worker and the front
+helper start with the first Extract and end at the next Discover start.
 
 ## Per-stage readout
 

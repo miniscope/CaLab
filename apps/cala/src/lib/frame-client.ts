@@ -3,7 +3,8 @@
  * and the pipeline calls, over the message protocol in
  * `workers/frame-types.ts`. The per-frame work is split across three workers
  * (frame -> motion -> trace, see `lib/pipeline-stages.ts`), with the flat-field
- * estimator in a fourth and, during Extract, the trace solve in a fifth (the solve worker).
+ * estimator in a fourth and, during Extract, the trace solve in a fifth (the solve worker) and every
+ * other batch's read and front half in a sixth (the front helper).
  */
 import type { FolderEntry, FramePixels, FrameSourceInfo, SessionInput } from './frame-source.ts';
 import type { PipelineStepResult } from './pipeline-types.ts';
@@ -15,6 +16,7 @@ import type { PaceStats } from './frame-pacer.ts';
 import { channelsCopy, type PortLike, RelayRouter, realPorts, wirePort } from './relay-port.ts';
 import type { CellsSettings } from '../workers/frame-types.ts';
 import type { SolveLink } from '../workers/solve-types.ts';
+import type { FrontHelperLink } from '../workers/front-helper-types.ts';
 import type {
   FrameRequest,
   FrameRequestBody,
@@ -70,7 +72,10 @@ export interface PipelineClient {
    * memory; the next Discover start with the flat field on starts and links another.
    */
   releaseFlatField?(): void;
-  /** Step requests the caller may keep outstanding (default 2; `createFrameClient` sets `PIPELINED_IN_FLIGHT`). */
+  /**
+   * Step requests the caller may keep outstanding (default 2; `createFrameClient` sets
+   * `PIPELINED_IN_FLIGHT`, and `EXTRACT_IN_FLIGHT` while an Extract runs).
+   */
   readonly maxInFlight?: number;
 }
 
@@ -136,6 +141,12 @@ export interface MotionChoiceInfo {
   cpuMs: number | null;
 }
 
+/**
+ * Extract's step requests outstanding: its stages are the two front workers, motion, the back half
+ * and the solve, one batch each, plus one in transit.
+ */
+export const EXTRACT_IN_FLIGHT = 6;
+
 /** Worker factories (tests pass fakes) and the motion backend. */
 export interface FrameClientOptions {
   /**
@@ -150,11 +161,16 @@ export interface FrameClientOptions {
   /** The flat-field estimator's worker (`false`: none, so no online flat field). */
   makeFlatFieldWorker?: (() => WorkerLike) | false;
   /**
-   * The frame links (frame -> motion -> trace, and trace -> compress, slow and solve workers) go through
-   * the page (`lib/relay-port.ts`) instead of a `MessageChannel`, which copies transferred buffers
-   * in Firefox. `auto`: where a `MessageChannel` copies (`channelsCopy`). Default false.
+   * The frame links (frame -> motion -> trace, frame <-> front helper, and trace -> compress, slow
+   * and solve workers) go through the page (`lib/relay-port.ts`) instead of a `MessageChannel`,
+   * which copies transferred buffers in Firefox. `auto`: where a `MessageChannel` copies (`channelsCopy`). Default false.
    */
   relay?: boolean | 'auto';
+  /**
+   * Extract's front helper worker, started at the first Extract (`false`: none; the frame worker
+   * runs every batch).
+   */
+  makeFrontWorker?: (() => WorkerLike) | false;
 }
 
 /** Create the pipeline workers, wire their stage and flat-field links, and return the client. */
@@ -202,11 +218,23 @@ export function createFrameClient(
         (() =>
           new Worker(new URL('../workers/solve-worker.ts', import.meta.url), { type: 'module' })))
       : null;
+  const makeFrontWorker: (() => WorkerLike) | null =
+    options.makeFrontWorker !== false
+      ? (options.makeFrontWorker ??
+        (() =>
+          new Worker(new URL('../workers/front-helper-worker.ts', import.meta.url), {
+            type: 'module',
+          })))
+      : null;
   /**
    * The solve worker (null: none yet, or ended): started by an Extract start and ended by any
    * other start, so Discover never holds its memory.
    */
   let solveWorker: WorkerLike | null = null;
+  /** The front helper worker (null: none yet, or ended), with the solve worker's lifetime. */
+  let frontWorker: WorkerLike | null = null;
+  /** The running pipeline is an Extract (`EXTRACT_IN_FLIGHT` step requests). */
+  let extractRun = false;
   /** The flat-field worker (null: none on this page, or ended by `releaseFlatField`). */
   let flatWorker: WorkerLike | null = null;
   const flatListeners = new Set<(e: FlatFieldEvent) => void>();
@@ -320,6 +348,35 @@ export function createFrameClient(
       'ok',
     );
   }
+  /**
+   * Before a pipeline start: an Extract gets a front helper linked to the frame worker (started
+   * if none is running); any other run ends it and unlinks it.
+   */
+  async function linkFrontWorker(replay: boolean): Promise<void> {
+    if (!makeFrontWorker || replay === (frontWorker !== null)) return;
+    if (!replay) {
+      relay?.release(asTarget(frontWorker!));
+      frontWorker!.terminate();
+      frontWorker = null;
+      expectType(await call({ type: 'link-front' }), 'ok');
+      return;
+    }
+    const w = makeFrontWorker();
+    // frame (A) <-> front helper: batches go out, filled frames come back. A relayed channel
+    // attaches its listener to `w` before the client's `onmessage` below.
+    const af = relay ? relay.channel(asTarget(worker), asTarget(w)) : new MessageChannel();
+    w.onmessage = onmessage;
+    w.onerror = onerror;
+    frontWorker = w;
+    w.postMessage(
+      { type: 'front-link', port: wirePort(af.port2) } satisfies FrontHelperLink,
+      realPorts([af.port2]),
+    );
+    expectType(
+      await call({ type: 'link-front', port: wirePort(af.port1) }, realPorts([af.port1])),
+      'ok',
+    );
+  }
   // frame (A) -> motion (B) -> trace (C): jobs go down, freed buffers come back up.
   const ab = relay
     ? relay.channel(asTarget(worker), asTarget(stageWorkers[0]))
@@ -360,7 +417,9 @@ export function createFrameClient(
   }
 
   return {
-    maxInFlight: PIPELINED_IN_FLIGHT,
+    get maxInFlight() {
+      return extractRun ? EXTRACT_IN_FLIGHT : PIPELINED_IN_FLIGHT;
+    },
     subscribePaceStats(listener: (s: PaceStats) => void) {
       paceListeners.add(listener);
       return () => void paceListeners.delete(listener);
@@ -410,6 +469,8 @@ export function createFrameClient(
         startFlatWorker(makeFlatWorker);
       gpuRun = cells?.compressGpu === true;
       await linkSolveWorker(replay !== undefined);
+      await linkFrontWorker(replay !== undefined);
+      extractRun = replay !== undefined;
       return expectType(
         await call({
           type: 'pipeline-start',
@@ -482,6 +543,8 @@ export function createFrameClient(
       flatWorker?.terminate();
       if (solveWorker) relay?.release(asTarget(solveWorker));
       solveWorker?.terminate();
+      if (frontWorker) relay?.release(asTarget(frontWorker));
+      frontWorker?.terminate();
       fail(new Error('The frame client was disposed.'));
     },
   };
