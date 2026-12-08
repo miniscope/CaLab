@@ -221,15 +221,48 @@ def block_sums(t, x, nb, weights=None):
     return idx, s, c
 
 
+# Baseline of a coordinate: the median of its block means over the previous BASELINE_S seconds (at least
+# BASELINE_MIN earlier blocks), so a static offset or slow drift at a spot is not read as events. None: no baseline
+# (the statistic as first written). Set by `run --baseline`.
+BASELINE_S: float | None = 60.0
+BASELINE_MIN = 3
+_FPS = 20.0
+
+
+def causal_baseline(idx, mean, nb=None):
+    """Per block: median of `mean` over earlier blocks within BASELINE_S (NaN with fewer than BASELINE_MIN); zeros
+    when no baseline is used."""
+    if BASELINE_S is None:
+        return np.zeros(len(mean))
+    win = max(1, int(round(BASELINE_S * _FPS / (nb or _NB))))
+    out = np.full(len(mean), np.nan)
+    lo = 0
+    for k in range(len(mean)):
+        while idx[lo] < idx[k] - win:
+            lo += 1
+        prev = mean[lo:k]
+        prev = prev[np.isfinite(prev)]
+        if prev.size >= BASELINE_MIN:
+            out[k] = np.median(prev)
+    return out
+
+
+_NB = 20
+
+
 def block_z(t, u, v, nb, kappa=1.0):
-    """Block statistic `sum(u/v) / sqrt(kappa sum(1/v))` and the block indices; blocks with < nb/2 valid frames
-    dropped."""
+    """Block statistic `sum((u - b)/v) / sqrt(kappa sum(1/v))` (b: the causal baseline) and the block indices;
+    blocks with < nb/2 valid frames, or without a baseline yet, dropped."""
     ok = np.isfinite(u) & np.isfinite(v) & (v > 0)
     idx, s1, c = block_sums(t[ok], u[ok] / v[ok], nb)
     _, s2, _ = block_sums(t[ok], 1.0 / v[ok], nb)
     keep = c >= nb / 2
+    idx, s1, s2 = idx[keep], s1[keep], s2[keep]
+    b = causal_baseline(idx, s1 / s2, nb)
+    s1 = s1 - b * s2
     with np.errstate(invalid="ignore", divide="ignore"):
         z = s1 / np.sqrt(kappa * s2)
+    keep = np.isfinite(z)
     return idx[keep], z[keep], s1[keep], s2[keep]
 
 
@@ -358,16 +391,23 @@ def cell_rules(c, nb, kappa):
     bi, ds1, dc = block_sums(t[ok], dlt[ok] / vd[ok], nb)
     _, ds2, _ = block_sums(t[ok], 1.0 / vd[ok], nb)
     _, us1, _ = block_sums(t[ok], c["uloc"][ok] / vd[ok], nb)
+    if bi.size:
+        full = dc >= nb / 2
+        bi, ds1, dc, ds2, us1 = bi[full], ds1[full], dc[full], ds2[full], us1[full]
+        ds1 = ds1 - causal_baseline(bi, ds1 / ds2) * ds2
+        us1 = us1 - causal_baseline(bi, us1 / ds2) * ds2
     pos = {b: k for k, b in enumerate(bi)}
-    terms = []
+    terms, fr = [], []
     for b in idx[ev]:
         k = pos.get(b)
-        if k is None or dc[k] < nb / 2:
+        if k is None or not (np.isfinite(ds1[k]) and np.isfinite(us1[k])):
             continue
         zd = ds1[k] / np.sqrt(kappa * ds2[k])
         m = us1[k] / np.sqrt(kappa * ds2[k])
         terms.append(min(m * zd - m * m / 2, cap))
+        fr.append(zd / m if m > 0 else np.nan)
     terms = np.array(terms)
+    r["bg_frac"] = float(np.nanmedian(fr)) if fr else np.nan
     r["bg_blocks"] = int(terms.size)
     r["bg_lam"] = float(terms.sum()) if terms.size else 0.0
     r["bg_removed"] = bool(terms.size and np.cumsum(terms).max() >= np.log(1 / BETA))
@@ -377,35 +417,45 @@ def cell_rules(c, nb, kappa):
     sums = []
     for j in range(3):
         mi, ms, mc = block_sums(t[okm], M[okm, j], nb)
+        if mi.size:
+            full = mc >= nb / 2
+            mi, ms, mc = mi[full], ms[full], mc[full]
+            ms = ms - causal_baseline(mi, ms / mc) * mc
         sums.append(ms)
     G = np.stack(sums, axis=1) if sums and len(sums[0]) else np.zeros((0, 3))
     mpos = {b: k for k, b in enumerate(mi)} if sums and len(sums[0]) else {}
-    silent = [mpos[b] for b, zz in zip(idx, z) if abs(zz) < SILENT_Z and b in mpos and mc[mpos[b]] >= nb / 2]
+    silent = [mpos[b] for b, zz in zip(idx, z) if abs(zz) < SILENT_Z and b in mpos and np.isfinite(G[mpos[b]]).all()]
     if len(silent) >= 20:
         g2 = (G[silent] ** 2).sum(axis=1) / mc[silent]
         scale = float(np.mean(g2) / 3)
     else:
         scale = np.nan
     r["misfit_scale"] = scale
-    terms = []
+    terms, fr = [], []
     if np.isfinite(scale):
         for b, zz in zip(idx[ev], z[ev]):
             k = mpos.get(b)
-            if k is None or mc[k] < nb / 2:
+            if k is None or not np.isfinite(G[k]).all():
                 continue
             g = G[k] / np.sqrt(mc[k] * scale)
             tau = (MISFIT_F * zz) ** 2 / 3
             le = -1.5 * np.log1p(tau) + tau * float(g @ g) / (2 * (1 + tau))
             terms.append(min(le, cap))
+            fr.append(np.sqrt(max(float(g @ g) - 3, 0)) / zz)
     terms = np.array(terms)
+    r["misfit_frac"] = float(np.median(fr)) if fr else np.nan
     r["misfit_blocks"] = int(terms.size)
     r["misfit_lam"] = float(terms.sum()) if terms.size else 0.0
     r["misfit_removed"] = bool(terms.size and np.cumsum(terms).max() >= np.log(1 / BETA))
     return r
 
 
-def pair_rule(p, nb, kappa):
-    """Pair accumulator over informative blocks: (final sum, first crossing, informative blocks)."""
+def pair_rule(p, nb, kappa, gate="both"):
+    """Pair accumulator over informative blocks: (final sum, first crossing, informative blocks).
+
+    gate "either": a block counts when either cell's z >= A (the design as written). gate "both": once the ratio is
+    known from blocks where both cells were active, a block counts only when the one-cell fit predicts both cells at
+    A or more, so a silent neighbour (ratio near 0) is not evidence for "one cell"."""
     t, ui, uj, V = p["t"], p["ui"], p["uj"], p["V"]
     ok = np.isfinite(ui) & np.isfinite(uj)
     t, ui, uj, V = t[ok], ui[ok], uj[ok], V[ok]
@@ -419,21 +469,38 @@ def pair_rule(p, nb, kappa):
     Vjj = np.bincount(inv, V[:, 1])
     Vij = np.bincount(inv, V[:, 2])
     full = cnt >= nb / 2
+    ub, Ui, Uj, Vii, Vjj, Vij, cnt = ub[full], Ui[full], Uj[full], Vii[full], Vjj[full], Vij[full], cnt[full]
+    Ui = Ui - causal_baseline(ub, Ui / cnt) * cnt
+    Uj = Uj - causal_baseline(ub, Uj / cnt) * cnt
+    full = np.isfinite(Ui) & np.isfinite(Uj)
     zi = Ui / np.sqrt(kappa * Vii)
     zj = Uj / np.sqrt(kappa * Vjj)
-    act = full & ((zi >= A_EV) | (zj >= A_EV))
     S = np.zeros((2, 2))
     steps = []
-    for k in np.nonzero(act)[0]:
+    for k in np.nonzero(full)[0]:
         x = np.array([Ui[k], Uj[k]])
-        if S.trace() > 0:
-            w_, vec = np.linalg.eigh(S)
-            a, b = vec[:, -1]
-            wv = np.array([b, -a])
-            Vb = np.array([[Vii[k], Vij[k]], [Vij[k], Vjj[k]]])
-            var = kappa * float(wv @ Vb @ wv)
-            if var > 0:
-                steps.append(float(log_e_two_sided(float(wv @ x) / np.sqrt(var))))
+        both = zi[k] >= A_EV and zj[k] >= A_EV
+        if S.trace() == 0:
+            if both or (gate == "either" and (zi[k] >= A_EV or zj[k] >= A_EV)):
+                S += np.outer(x, x)
+            continue
+        _w, vec = np.linalg.eigh(S)
+        a, b = vec[:, -1]
+        Vb = np.array([[Vii[k], Vij[k]], [Vij[k], Vjj[k]]])
+        if gate == "either":
+            use = zi[k] >= A_EV or zj[k] >= A_EV
+        else:
+            # One-cell fit along (a, b): informative when it predicts both cells at A or more.
+            xv = np.array([a, b])
+            vinv = np.linalg.inv(Vb)
+            c = float(xv @ vinv @ x) / float(xv @ vinv @ xv)
+            use = (abs(c * a) / np.sqrt(kappa * Vii[k]) >= A_EV) and (abs(c * b) / np.sqrt(kappa * Vjj[k]) >= A_EV)
+        if not use:
+            continue
+        wv = np.array([b, -a])
+        var = kappa * float(wv @ Vb @ wv)
+        if var > 0:
+            steps.append(float(log_e_two_sided(float(wv @ x) / np.sqrt(var))))
         S += np.outer(x, x)
     steps = np.array(steps)
     side, _ = first_crossing(steps, np.log((1 - BETA) / ALPHA), np.log(BETA / (1 - ALPHA))) if steps.size else (0, -1)
@@ -549,9 +616,11 @@ def auc(pos, neg):
 
 
 def run_screens(run: Path, sim: Path | None, fps: float):
+    global _FPS, _NB
+    _FPS, _NB = fps, max(1, int(round(fps)))
     d = Dump(run / "evidence.bin")
     hours = d.frames / fps / 3600
-    res = dict(run=str(run), sim=str(sim) if sim else None, fps=fps, frames=d.frames, hours=hours,
+    res = dict(run=str(run), sim=str(sim) if sim else None, fps=fps, frames=d.frames, hours=hours, baseline_s=BASELINE_S,
                cells_ever=len(d.cells), placebos=d.n_placebo, diam=d.diam)
     lab = final = units = None
     offset = (0.0, 0.0)
@@ -582,9 +651,11 @@ def run_screens(run: Path, sim: Path | None, fps: float):
             la, lb = lab[a], lab[b]
             if la["host"] < 0 or lb["host"] < 0 or la["cls"] in ("noise", "merge") or lb["cls"] in ("noise", "merge"):
                 continue
-            lam, side, nblk = pair_rule(p, nb, kappa)
+            lam, side, nblk = pair_rule(p, nb, kappa, "both")
+            lam_e, side_e, nblk_e = pair_rule(p, nb, kappa, "either")
             dist = float(np.hypot(cen[a][0] - cen[b][0], cen[a][1] - cen[b][1]))
             prow.append(dict(a=a, b=b, same=la["host"] == lb["host"], lam=lam, side=side, blocks=nblk,
+                             lam_either=lam_e, side_either=side_e, blocks_either=nblk_e,
                              dist_d=dist / d.diam, both_true=la["cls"] == "true" and lb["cls"] == "true"))
         res["pairs"] = prow
     return res
@@ -618,21 +689,91 @@ def summarise(results):
                 misfit_removed_fire=sum(r["misfit_removed"] for r in fire),
             )
         out[pop] = o
+        for key in ("bg_frac", "misfit_frac"):
+            tv = [r[key] for r in by.get("true", []) if np.isfinite(r.get(key, np.nan))]
+            fv = [r[key] for c2, rs in by.items() if c2 not in ("true", "dim") for r in rs
+                  if np.isfinite(r.get(key, np.nan))]
+            out[f"{pop}_{key}_auc"] = dict(auc=auc(fv, tv), n_true=len(tv), n_false=len(fv))
     pairs = [p for res in results for p in res.get("pairs", [])]
     if pairs:
         o = {}
-        for name, sel in (("all", lambda p: True), ("informative", lambda p: p["blocks"] > 0),
-                          ("close_0.6d", lambda p: p["dist_d"] < 0.6), ("true_true", lambda p: p["both_true"])):
-            ps = [p for p in pairs if sel(p)]
-            same = [p["lam"] for p in ps if p["same"]]
-            two = [p["lam"] for p in ps if not p["same"]]
-            merged = [p for p in ps if p["side"] == -1]
-            o[name] = dict(n_same=len(same), n_two=len(two), auc=auc(two, same), merged=len(merged),
-                           merged_two=sum(not p["same"] for p in merged),
-                           split_two=sum(p["side"] == 1 and not p["same"] for p in ps),
-                           split_same=sum(p["side"] == 1 and p["same"] for p in ps))
+        for gate, sfx in (("both", ""), ("either", "_either")):
+            for name, sel in (("all", lambda p: True), ("informative", lambda p, sfx=sfx: p["blocks" + sfx] > 0),
+                              ("close_0.6d", lambda p: p["dist_d"] < 0.6), ("true_true", lambda p: p["both_true"])):
+                ps = [p for p in pairs if sel(p)]
+                same = [p["lam" + sfx] for p in ps if p["same"]]
+                two = [p["lam" + sfx] for p in ps if not p["same"]]
+                merged = [p for p in ps if p["side" + sfx] == -1]
+                o[f"{gate}/{name}"] = dict(
+                    n_same=len(same), n_two=len(two), auc=auc(two, same), merged=len(merged),
+                    merged_two=sum(not p["same"] for p in merged),
+                    merged_same=sum(p["same"] for p in merged),
+                    split_two=sum(p["side" + sfx] == 1 and not p["same"] for p in ps),
+                    split_same=sum(p["side" + sfx] == 1 and p["same"] for p in ps))
         out["pairs"] = o
     return out
+
+
+def wilson(k, n, z=1.96):
+    """95 % Wilson interval of k / n."""
+    if n == 0:
+        return (np.nan, np.nan)
+    p = k / n
+    c = (p + z * z / (2 * n)) / (1 + z * z / n)
+    h = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return (c - h, c + h)
+
+
+def pct(k, n):
+    if n == 0:
+        return "-"
+    lo, hi = wilson(k, n)
+    return f"{k}/{n} ({100 * k / n:.1f} %, {100 * lo:.1f}-{100 * hi:.1f})"
+
+
+def markdown(results):
+    """The note's tables: per-run null, entries per hour, and the pooled gate quantities."""
+    out = ["| run | sites (lib-free / GT-free) | kappa frame | kappa 1 s | kappa 1 s (MAD) | T_B s | P(z > 4) | P(z > 5) |"
+           " mean e | sites confirmed |", "|" + " --- |" * 10]
+    for r in results:
+        name = Path(r["run"]).name
+        for key in ("null_gt_free", "null_lib_free"):
+            n = r.get(key)
+            if not n:
+                continue
+            ent = r["entries"][f"{ALPHA:g}"] if (key == "null_gt_free" or "null_gt_free" not in r) else None
+            conf = f"{ent['sites_reached']}/{n['sites']}" if ent else ""
+            out.append(f"| {name} ({key[5:]}) | {n['sites']} | {n['kappa_frame']:.2f} | {n['kappa_1s']:.2f} | "
+                       f"{n['kappa_mad_1s']:.2f} | {n['tb_s']:.2f} | {n['tail4_1s']:.2e} | {n['tail5_1s']:.2e} | "
+                       f"{n['mean_e_1s']:.3f} | {conf} |")
+    out += ["", "| run | hours | add 0.2 per site-hour | add 0.05 | add 0.01 | sites |", "|" + " --- |" * 6]
+    for r in results:
+        e = r["entries"]
+        n = r.get("null_gt_free") or r.get("null_lib_free") or {}
+        out.append(f"| {Path(r['run']).name} | {r['hours']:.3f} | " + " | ".join(
+            f"{e[f'{lv:g}']['per_site_hour']:.3f}" for lv in ADD_LEVELS) + f" | {n.get('sites', 0)} |")
+    lab = [r for r in results if r.get("cells") and "cls" in r["cells"][0]]
+    if lab:
+        sm = summarise(lab)
+        for pop in ("final_library", "discover_ids"):
+            out += ["", f"**{pop}**", "",
+                    "| class | n | confirmed | first design removed | fire | background test removed | misfit test removed |"
+                    " either removed |", "|" + " --- |" * 8]
+            for cls, o in sm[pop].items():
+                n = o["n"]
+                out.append(f"| {cls} | {n} | {pct(o['confirmed'], n)} | {pct(o['first_removed'], n)} | {o['fire']} | "
+                           f"{pct(o['bg_removed'], n)} | {pct(o['misfit_removed'], n)} | {pct(o['either_removed'], n)} |")
+        out += [""] + [f"- AUC of `{k}` (false cells above true; per-cell median over event blocks): "
+                       f"{v['auc']:.3f} (true {v['n_true']}, false {v['n_false']})"
+                       for k, v in sm.items() if k.endswith("_auc")]
+        if "pairs" in sm:
+            out += ["", "| gate/pairs | same-unit | two-unit | AUC | merged | of which two-unit | same-unit merged |"
+                    " split (two-unit) | split (same-unit) |", "|" + " --- |" * 9]
+            for name, o in sm["pairs"].items():
+                out.append(f"| {name} | {o['n_same']} | {o['n_two']} | {o['auc']:.3f} | {o['merged']} | "
+                           f"{pct(o['merged_two'], o['merged'])} | {pct(o['merged_same'], o['n_same'])} | "
+                           f"{o['split_two']} | {o['split_same']} |")
+    return "\n".join(out)
 
 
 def main(argv=None):
@@ -643,10 +784,13 @@ def main(argv=None):
     r.add_argument("--sim", type=Path)
     r.add_argument("--fps", type=float, default=20.0)
     r.add_argument("--out", type=Path)
+    r.add_argument("--baseline", default="60", help="causal baseline window, s, or 'none'")
     t = sub.add_parser("table")
     t.add_argument("files", nargs="+", type=Path)
     a = ap.parse_args(argv)
     if a.cmd == "run":
+        global BASELINE_S
+        BASELINE_S = None if a.baseline == "none" else float(a.baseline)
         res = run_screens(a.run_dir, a.sim, a.fps)
         out = a.out or a.run_dir / "evidence_screens.json"
         out.write_text(json.dumps(res, default=float))
@@ -655,7 +799,7 @@ def main(argv=None):
             print(json.dumps(summarise([res]), indent=1, default=float))
     else:
         results = [json.loads(f.read_text()) for f in a.files]
-        print(json.dumps(summarise(results), indent=1, default=float))
+        print(markdown(results))
 
 
 if __name__ == "__main__":

@@ -60,6 +60,22 @@ Pooled over v3_static and v3_motion s5-s9; msv3_halo s5-s9 for the background te
   Placebo streams see every frame, while real proposals come from residual peaks of held-out frames: the count is
   per location over all frames, not the engine's rate.
 
+### Two changes after the smoke run (2,400 frames of v3_static_s5), before the seed 5-9 runs were scored
+
+- **Baseline.** The coordinates have a positive offset at cell-free spots (placebo means 0.35 to 4.5 σ per frame
+  even with the moat) and cells carry their resting fluorescence, so the statistic as written confirms every cell
+  and many placebos from the offset alone. The primary statistic subtracts a causal baseline: the median of the
+  coordinate's block means over the previous 60 s (at least 3 earlier blocks; no evidence before that). The raw
+  statistic is reported for the null.
+- **Pair gate.** With the gate as written (either cell active), a real neighbour that stays silent while the other
+  fires looks proportional with ratio 0 and is merged: in the smoke run 99 merges, all of two distinct cells. The
+  primary gate ("both") counts a block only once the ratio is known from blocks where both cells were active, and
+  only when the one-cell fit predicts both cells at 4 σ or more; the gate as written ("either") is reported beside
+  it. G-E is judged on "both".
+- The evidence-against tests are also summarised by an effect-size score that needs no null: per cell, the median
+  over its event blocks of the share of the event the background column takes (`bg_frac`) and of the misfit
+  modes' excess over noise relative to the event (`misfit_frac`), as AUC between true and false cells.
+
 ## Results
 
 Pending.

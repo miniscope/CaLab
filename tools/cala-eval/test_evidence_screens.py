@@ -52,6 +52,22 @@ class EvidenceFunctions(unittest.TestCase):
 
 
 class Blocks(unittest.TestCase):
+    def setUp(self):
+        self.saved = E.BASELINE_S
+        E.BASELINE_S = None
+
+    def tearDown(self):
+        E.BASELINE_S = self.saved
+
+    def test_the_causal_baseline_removes_a_static_offset(self):
+        E.BASELINE_S = 60.0
+        rng = np.random.default_rng(2)
+        t = np.arange(20000)
+        u = 3.0 + rng.normal(0, 0.5, t.size)
+        _i, z, _a, _b = E.block_z(t, u, np.full(t.size, 0.25), 20)
+        self.assertEqual(z.size, 1000 - E.BASELINE_MIN)
+        self.assertLess(abs(float(np.mean(z))), 0.2)
+        self.assertAlmostEqual(float(np.var(z)), 1.0, delta=0.15)
     def test_block_z_is_unit_normal_for_white_coordinates(self):
         rng = np.random.default_rng(1)
         t = np.arange(40000)
@@ -71,6 +87,13 @@ class Blocks(unittest.TestCase):
 
 
 class PairRule(unittest.TestCase):
+    def setUp(self):
+        self.saved = E.BASELINE_S
+        E.BASELINE_S = None
+
+    def tearDown(self):
+        E.BASELINE_S = self.saved
+
     def pair(self, ci, cj):
         rng = np.random.default_rng(3)
         n = ci.size
@@ -93,6 +116,15 @@ class PairRule(unittest.TestCase):
         lam2, side2, _ = E.pair_rule(two, nb, 1.0)
         self.assertEqual(side2, 1)
         self.assertGreater(lam2, lam)
+
+    def test_a_silent_neighbour_is_not_merged_under_the_both_gate(self):
+        n, nb = 20 * 600, 20
+        rng = np.random.default_rng(7)
+        act = np.repeat(rng.random(n // nb) < 0.1, nb) * 3.0
+        quiet = self.pair(act, np.zeros(n))
+        self.assertEqual(E.pair_rule(quiet, nb, 1.0, "either")[1], -1)
+        _lam, side, blocks = E.pair_rule(quiet, nb, 1.0, "both")
+        self.assertEqual((side, blocks), (0, 0))
 
 
 if __name__ == "__main__":
