@@ -17,10 +17,10 @@ plain comparisons remove the WASM penalty, with identical results?
 
 ## Setup
 
-- Apple M5 Max, Node v24.18.0 (V8 13.6), rustc stable. Native: `cargo build --release --example
+- Apple M5 Max, Node v24.18.0 (V8 13.6), rustc 1.100.1. Native: `cargo build --release --example
 motion_stage_bench --no-default-features --features timing` (aarch64, NEON). WASM: `wasm-pack build --target
 nodejs --release -- --features timing` with the crate's `+simd128`.
-- Bench: a measurement-only branch (not merged) that adds per-stage timers behind the `timing` feature,
+- Bench: the local measurement-only branch `measure/motion-stage-timing` (8c85717e, not merged) that adds per-stage timers behind the `timing` feature,
   `examples/motion_stage_bench.rs` and `tools/cala-eval/motion_stage_bench.mjs`. Both replay the frames the
   motion stage sees through `process_batch` / `processF32` in batches of 8, under the app's default params
   (rigid, median on, DoG σ 1.5 / 15 px, max shift 15 px, upsampling × 10).
@@ -28,7 +28,7 @@ nodejs --release -- --features timing` with the crate's `+simd128`.
   filtered (extended) region 418 × 418. Frames before 400 are warm-up (motion, then V8 tier-up) and are not
   counted.
 - Before = `origin/main` c922d9a2 + timers; after = this branch + the same timers. Two rounds, interleaved
-  (native before, native after, WASM before, WASM after). No other heavy load on the machine.
+  (native before, native after, WASM before, WASM after). Load average 4.6–6.5 on 18 cores, no Chrome or other process near the top by CPU.
 
 ## Results (ms/frame, mean over batches; round 1 / round 2)
 
@@ -48,8 +48,8 @@ Native totals differ within run-to-run noise (the DoG rows vary by ±0.05 ms bet
   as before.)
 - `qc_eval sim sims-gt110/motion_s5 OUT --motion --frames 3000 --slow-seed 1`, built on `main` and on the branch:
   the app's default params (look-back on). Every output file is identical (motion, footprints, traces, cells,
-  flat field) except for wall-time columns (`cost.txt`, and the seconds columns of `passes.tsv`, `lookback.tsv`,
-  `slow_cost.tsv`, `flat_field_updates.tsv`); work counters in those files match.
+  flat field) except for wall-time columns (`cost.txt`, `wall_s` in `passes.tsv` and `lookback.tsv`, `solve_s` in
+  `flat_field_updates.tsv`, the `*_ms_per_frame` columns of `slow_cost.tsv`); work counters in those files match.
 - Unit test `motion::filter::tests::median_matches_minmax_formulation` compares the new median with the
   `f32::min`/`max` formulation on random frames of 13 sizes (1 × 1, 1 × n, n × 1, 2 × n, widths not multiples of
   4), with ties, ±0.0, subnormal-adjacent values and ±`f32::MAX`: equal as numbers everywhere, and bit-equal when
