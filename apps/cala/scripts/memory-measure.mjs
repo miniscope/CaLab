@@ -123,10 +123,17 @@ const again = args.includes('--again');
 // `--reextract` (with `--extract`, or a plan): Extract once more in the same page with the same
 // library; the second digest is `<tag>-extract2.json` (equal to the first: Extract depends on the
 // library only).
-const reextract = args.includes('--reextract') || args.includes('--reextract-fused');
+const reextract =
+  args.includes('--reextract') ||
+  args.includes('--reextract-fused') ||
+  args.includes('--reextract-one-front');
 // `--reextract-fused` (a plan, with `--tap`): the second Extract solves in the trace worker
 // (fused), so its digest compares the solve worker's traces with the fused path's.
 const reextractFused = args.includes('--reextract-fused');
+// `--reextract-one-front` (a plan, with `--tap`): the second Extract runs every batch's front half
+// in the frame worker (the front helper unlinked), so its digest compares the two front workers'
+// traces with one front worker's.
+const reextractOneFront = args.includes('--reextract-one-front');
 let round = 1;
 let restartAt = null;
 // `--pace-after S:N`: once Discover has run S seconds, set the target to N fps mid-run (0 = Max).
@@ -1229,7 +1236,9 @@ while (!stop) {
     // `--reextract`: Extract the plan's (last) run once more in the same page, as the result
     // page's Extract button does; `<tag>-extract2.json` must equal the first digest.
     if (reextract) {
-      L(`REEXTRACT ${r.t.toFixed(1)}s${reextractFused ? ' (fused)' : ''}`);
+      L(
+        `REEXTRACT ${r.t.toFixed(1)}s${reextractFused ? ' (fused)' : ''}${reextractOneFront ? ' (one front worker)' : ''}`,
+      );
       // `--reextract-fused` (with `--tap`): unlink the solve worker first, so the trace worker
       // solves in its fused call as it does without one (the frame client still counts it as
       // linked and does not link it again for this Extract).
@@ -1238,12 +1247,20 @@ while (!stop) {
           const t = window.__calaWorkers.find((w) => w.name.startsWith('trace-worker'));
           t.worker.postMessage({ type: 'connect-solve', id: -1 });
         });
+      // `--reextract-one-front`: unlink the front helper the same way (the frame client still
+      // counts it as linked and does not link it again).
+      if (reextractOneFront)
+        await page.evaluate(() => {
+          const f = window.__calaWorkers.find((w) => w.name.startsWith('frame-worker'));
+          f.worker.postMessage({ type: 'link-front', id: -1 });
+        });
       await page.evaluate(() => void window.__cala.pass2.run());
       await page.waitForFunction(() => window.__cala.pass2.status() === 'done', null, {
         timeout: 30 * 60_000,
         polling: 1000,
       });
-      // Stages that reported busy time (4: the solve worker ran, 3: the trace worker solved).
+      // Stages that reported busy time (5: with the front helper, 4: the solve worker ran, 3: the
+      // trace worker solved).
       L(
         `REEXTRACT_DONE stages ${await page.evaluate(() => window.__cala.pass2.stageBusy().length)}`,
       );

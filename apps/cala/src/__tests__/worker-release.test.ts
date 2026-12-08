@@ -3,13 +3,13 @@
  * Workers ended once their stage is over (only ending a worker returns its WASM memory) and
  * started again, wired anew, when the next run needs them: the slow worker with its visit
  * workers, the look-back workers, the flat-field worker, the compress helpers, Extract's solve
- * worker.
+ * worker and front helper.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { createSlowClient, type SlowWorkerLike } from '../lib/slow-client.ts';
 import { createLookbackClient, type LookbackWorkerLike } from '../lib/lookback-client.ts';
 import { createCompressClient, type CompressWorkerLike } from '../lib/compress-client.ts';
-import { createFrameClient } from '../lib/frame-client.ts';
+import { createFrameClient, EXTRACT_IN_FLIGHT, PIPELINED_IN_FLIGHT } from '../lib/frame-client.ts';
 import { inertWorker } from './fake-workers.ts';
 
 /** Workers made by a factory, in order, each recording what it is sent. */
@@ -123,6 +123,7 @@ describe('flat-field worker release', () => {
       makeTraceWorker: inertWorker,
       makeFlatFieldWorker: flat.make,
       makeSolveWorker: false,
+      makeFrontWorker: false,
     });
     const sent = () =>
       vi.mocked(frame.postMessage).mock.calls.map(([m]) => (m as { type: string }).type);
@@ -179,6 +180,7 @@ describe('solve worker release', () => {
       makeTraceWorker: () => trace,
       makeFlatFieldWorker: false,
       makeSolveWorker: solve.make,
+      makeFrontWorker: false,
     });
     const extract = { frameCount: 1 } as never;
     await client.startPipeline({});
@@ -206,6 +208,65 @@ describe('solve worker release', () => {
     expect(solve.made).toHaveLength(2);
     client.dispose();
     expect(solve.made[1].terminate).toHaveBeenCalledOnce();
+  });
+});
+
+describe('front helper release', () => {
+  it('an Extract start starts and links one; another start ends it and unlinks it', async () => {
+    const front = factory<ReturnType<typeof inertWorker>>();
+    const frame = inertWorker();
+    vi.mocked(frame.postMessage).mockImplementation((m: unknown) => {
+      const { id, type } = m as { id: number; type: string };
+      queueMicrotask(() =>
+        frame.onmessage!.call(
+          {} as Worker,
+          {
+            data:
+              type === 'pipeline-start'
+                ? { type: 'pipeline-ready', id, plan: {} }
+                : { type: 'ok', id },
+          } as MessageEvent,
+        ),
+      );
+    });
+    const client = createFrameClient(() => frame, {
+      makeMotionWorker: inertWorker,
+      makeTraceWorker: inertWorker,
+      makeFlatFieldWorker: false,
+      makeSolveWorker: false,
+      makeFrontWorker: front.make,
+    });
+    const links = () =>
+      vi
+        .mocked(frame.postMessage)
+        .mock.calls.map(([m]) => m as { type: string; port?: unknown })
+        .filter((m) => m.type === 'link-front');
+    const extract = { frameCount: 1 } as never;
+    await client.startPipeline({});
+    expect(front.made).toHaveLength(0);
+    expect(client.maxInFlight).toBe(PIPELINED_IN_FLIGHT);
+    await client.startPipeline({}, undefined, extract);
+    expect(front.made).toHaveLength(1);
+    expect(front.types(0)).toEqual(['front-link']);
+    expect(links()).toHaveLength(1);
+    expect(links()[0].port).toBeDefined();
+    expect(client.maxInFlight).toBe(EXTRACT_IN_FLIGHT);
+    // Linked before the pipeline starts.
+    expect(vi.mocked(frame.postMessage).mock.calls.at(-1)![0]).toMatchObject({
+      type: 'pipeline-start',
+    });
+    await client.startPipeline({}, undefined, extract);
+    expect(front.made).toHaveLength(1);
+    // Discover: ended and unlinked.
+    await client.startPipeline({});
+    expect(front.made[0].terminate).toHaveBeenCalledOnce();
+    expect(links()).toHaveLength(2);
+    expect(links()[1].port).toBeUndefined();
+    expect(client.maxInFlight).toBe(PIPELINED_IN_FLIGHT);
+    await client.startPipeline({}, undefined, extract);
+    expect(front.made).toHaveLength(2);
+    client.dispose();
+    expect(front.made[1].terminate).toHaveBeenCalledOnce();
   });
 });
 
