@@ -317,7 +317,6 @@ describe('SlowRunner seeding', () => {
     runner.handle(INIT);
     runner.handle(frames(50, seedMoving));
     runner.handle(frames(52));
-    runner.handleReviewed({ type: 'reviewed', session: 1, candidates: new Float32Array(3) });
     runner.handle({ type: 'end', session: 1 });
     return { loop, toMain, free };
   }
@@ -332,7 +331,6 @@ describe('SlowRunner seeding', () => {
     const seeded = toMain.find((m) => m.type === 'seeded');
     expect(seeded && seeded.type === 'seeded' && seeded.report.kept).toBe(2);
     expect(loop.setEditScope).not.toHaveBeenCalled();
-    expect(loop.addReviewed).toHaveBeenCalledTimes(1);
     expect(loop.step).toHaveBeenCalled();
     expect(loop.touch).not.toHaveBeenCalled();
     expect(toMain.some((m) => m.type === 'library')).toBe(true);
@@ -347,7 +345,6 @@ describe('SlowRunner seeding', () => {
   it('an Apply run freezes the cell set, makes no visits and rebuilds its last library', () => {
     const { loop } = run(true);
     expect(loop.setEditScope).toHaveBeenCalledWith('refine');
-    expect(loop.addReviewed).not.toHaveBeenCalled();
     expect(loop.step).not.toHaveBeenCalled();
     expect(loop.touch).toHaveBeenCalledTimes(1);
   });
@@ -356,7 +353,6 @@ describe('SlowRunner seeding', () => {
     const { loop } = run(false, 1, true);
     expect(loop.setEditScope).toHaveBeenCalledWith('refine');
     expect(loop.setEditScope).not.toHaveBeenCalledWith('all');
-    expect(loop.addReviewed).not.toHaveBeenCalled();
     expect(loop.step).toHaveBeenCalled();
     expect(loop.touch).not.toHaveBeenCalled();
   });

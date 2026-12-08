@@ -373,10 +373,7 @@ grouped:
   the sample: 24 µm, 15 px on a V4; the template time constant; **Chance-peak probability**,
   default 1e-6: a frame whose correlation peak noise alone could often reach keeps the previous
   frame's shift and is counted as **held**), preprocessing, the cell finder's thresholds and memory, the look-back
-  horizon, the QC pass rule and **History review** (off by default: every 8 factor windows,
-  and once more before the Final settle, the run looks back over the last 10 minutes of its
-  compressed recording for cells Discover missed, which join on probation; it costs about
-  0.4 GB and a short wait before the Final settle, and needs factors). Each field's **?** explains it and gives its range; a value
+  horizon and the QC pass rule. Each field's **?** explains it and gives its range; a value
   outside the range is refused with a message under the field.
 - **Start from footprints of a past run** (in the **Stages** card): pick a result of the project or an export file,
   which cells (**All**, **Pass QC** or **Listed ids**) and what the run does with them:
@@ -560,23 +557,21 @@ a row to select the cell; its sort, filter and columns stay while you look at ot
   there can be more workers than threads; the system shares the threads out, and many
   workers wait for work most of the time): one 28 px square per worker (a browser thread),
   grouped as Frame loop, Cell model, Footprint helpers, Look-back and settle, and, when the
-  run compresses its frames or reviews its history, **Compress** (the compress worker and
-  its helpers; their time waiting on the GPU does not count) and **Review** (the history
-  review). Each square fills from the bottom with one colour per job (**Read frames** light
+  run compresses its frames, **Compress** (the compress worker and its helpers; their time
+  waiting on the GPU does not count). Each square fills from the bottom with one colour per job (**Read frames** light
   blue and **Find cells** blue, the Discover colour; **Look-back** teal; **Background
   settle** plum stripes and **Final settle** plum, the Final settle colour; **Compress**
-  olive; **Review** amber; grey is **Idle**), each as tall as that job's share of the last
+  olive; grey is **Idle**), each as tall as that job's share of the last
   second; the figure under the square is how busy the worker was, in percent. The **?**
   beside Workers explains the squares; hover a square for the split. Read frames, Find
   cells, Look-back and Background settle are the jobs of Discover; while the Final settle
-  runs, all the work of the Discover workers is Final settle. Compress and Review are in
+  runs, all the work of the Discover workers is Final settle. Compress is in
   the squares and the rail's CPU figure only; the History and the time strip plot
   Discover's jobs. Extract runs after it and is not in the grid. A browser cannot read the
   whole machine's CPU load or the GPU's utilisation, so these are cala's own workers only.
-- **Background jobs**, one row each when the run has them: **Compress** (windows, workers,
-  fps, windows waiting, and the factor files' size) and **History review** (how often,
-  reviews, cells added). Hover a row for the detail (mean rank, time per frame, the last
-  review's time). A stopped job says why.
+- **Background jobs**, when the run has them: **Compress** (windows, workers, fps, windows
+  waiting, and the factor files' size). Hover the row for the detail (mean rank, time per
+  frame). A stopped job says why.
 - **Time per frame** (folded; open it to see): where the time per frame goes, as rows on
   one fixed log axis in ms (0.01 to 1,000): the pipeline stages (one dot each, the mean per
   frame), then the fast loop, online QC and slow loop over recent batches, each a bar from

@@ -192,8 +192,7 @@
 //!   --joint            add test with the joint neighbour-trace check
 //!   --factors-out DIR  compress pass 1's preprocessed frames in 600-frame
 //!                      windows ([`calab_cala::compress`]) and write every
-//!                      window's factors to `DIR/w<start>.fac` (`CALAFAC2`), the
-//!                      input of tools/cala-diagnostics/history_wholetest.py.
+//!                      window's factors to `DIR/w<start>.fac` (`CALAFAC2`).
 //!                      With --sessions a window also ends at every session
 //!                      start, and a session whose last window would be one
 //!                      frame ends 599 + 2 ([`calab_cala::compress::window_cuts`]);

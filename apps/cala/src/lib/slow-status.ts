@@ -42,7 +42,6 @@ export function counters(s: ArrayLike<number>): SlowCounters {
     reAdds: s[12] ?? 0,
     churned: s[13] ?? 0,
     establishedRemovals: s[15] ?? 0,
-    reviewAdds: s[16] ?? 0,
   };
 }
 

@@ -8,12 +8,10 @@ import { compressPoolSize, type PoolWidth } from './compress-pool.ts';
 import { settlePoolSize } from './settle.ts';
 import { clampVisitWorkers, visitWorkerCount } from './slow-client.ts';
 
-/** The page's overrides of the core-count rules (URL flags) and what else takes a core. */
+/** The page's overrides of the core-count rules (URL flags). */
 export interface ThreadOverrides {
   /** `?visits=N`: that many visit workers (null: from the core count). */
   visits: number | null;
-  /** The history review runs (`?review`): one core is left for its worker. */
-  review: boolean;
   /** `?debug&lbpool=S`: the settle pool's size (null: from the core count). */
   lbpool: number | null;
   /** `?debug&cpool=D,E[,X]`: the compress pool's widths (null: from the core count). */
@@ -36,7 +34,7 @@ export function threadBudget(cores: number | undefined, o: ThreadOverrides): Thr
   const visitWorkers =
     o.visits !== null
       ? clampVisitWorkers(Number.isFinite(o.visits) ? o.visits : 0)
-      : visitWorkerCount(cores === undefined ? undefined : cores - (o.review ? 1 : 0));
+      : visitWorkerCount(cores);
   const settlePool = settlePoolSize(cores, o.lbpool);
   const compressPool = o.cpool ?? compressPoolSize(cores, visitWorkers, settlePool);
   return { visitWorkers, settlePool, compressPool };

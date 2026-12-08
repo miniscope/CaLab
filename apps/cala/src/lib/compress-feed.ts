@@ -37,7 +37,7 @@ export interface CompressFeedOptions {
   session: number;
   /** Tile edge, px. */
   tile?: number;
-  /** How the frame is cut into tiles (default plain: the history review reads side-by-side tiles). */
+  /** How the frame is cut into tiles (default plain). */
   tiling?: CompressTiling;
   /** Which frames these are (default Discover's). */
   source?: CompressSource;

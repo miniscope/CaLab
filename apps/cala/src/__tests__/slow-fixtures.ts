@@ -62,7 +62,6 @@ export function stubSlowLoop(over: Partial<SlowLoopLike> = {}): SlowLoopLike {
     applyJob: vi.fn(),
     housekeep: vi.fn(() => undefined),
     publishedLibrary: vi.fn(() => undefined),
-    addReviewed: vi.fn(() => 0),
     cellCount: 0,
     reservoirBytes: 0,
     framesPerTile: 0,

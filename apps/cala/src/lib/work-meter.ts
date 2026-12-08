@@ -329,8 +329,8 @@ export interface WorkRates {
    */
   fast?: { stages: number[] };
   /**
-   * The compress pool's and the review worker's busy shares over the same window (`SideBusyMeter`).
-   * Set by the caller; absent when neither runs. Not part of `workByKind`: the History and time
+   * The compress pool's busy shares over the same window (`SideBusyMeter`).
+   * Set by the caller; absent when it does not run. Not part of `workByKind`: the History and time
    * strip keep Discover's kinds only, the worker squares add them (`squareWork`).
    */
   side?: SideShares;
@@ -600,9 +600,9 @@ export type WorkKind = (typeof WORK_KINDS)[number];
 
 /**
  * Work of the workers outside Discover's accounting, shown in the worker squares only:
- * compressing frames into factors (the compress pool) and the history review.
+ * compressing frames into factors (the compress pool).
  */
-export const SIDE_KINDS = ['compress', 'review'] as const;
+export const SIDE_KINDS = ['compress'] as const;
 export type SideKind = (typeof SIDE_KINDS)[number];
 /** Every kind a worker square shows, in fill order (bottom up). */
 export const SQUARE_KINDS = [...WORK_KINDS, ...SIDE_KINDS] as const;
@@ -619,7 +619,6 @@ export const WORK_KIND_LABELS: Record<SquareKind | 'spare', string> = {
   bgSettle: 'Background settle',
   finalSettle: 'Final settle',
   compress: 'Compress',
-  review: 'Review',
   spare: 'Idle',
 };
 
@@ -632,8 +631,8 @@ export const WORK_KIND_LABELS: Record<SquareKind | 'spare', string> = {
  * Background settle shares the settle hue and is told apart by its hatch (HTML, SVG) or dash
  * (History line), never by colour alone. The light and dark steps (`styles/global.css`) pass
  * the palette validator's colour-vision checks on their surfaces, all pairs; the exceptions it
- * reports are noted there. Compress and Review (`--work-compress`, `--work-review`) are not a
- * stage's work; their squares sit in groups of their own.
+ * reports are noted there. Compress (`--work-compress`) is not a stage's work; its squares sit
+ * in a group of their own.
  */
 export const KIND_COLOR: Record<SquareKind, string> = {
   live: 'var(--work-read)',
@@ -642,7 +641,6 @@ export const KIND_COLOR: Record<SquareKind, string> = {
   bgSettle: 'var(--stage-settle)',
   finalSettle: 'var(--stage-settle)',
   compress: 'var(--work-compress)',
-  review: 'var(--work-review)',
 };
 
 /** Colour of idle worker time (the "Idle" kind of the work bar and squares). */
@@ -652,14 +650,14 @@ export const IDLE_COLOR = 'var(--work-idle)';
 export const BG_SETTLE_GROUND = 'var(--stage-settle-tint)';
 
 /** Which worker a row is. */
-export type WorkerGroup = 'fast' | 'slow' | 'visit' | 'lookback' | 'compress' | 'review';
+export type WorkerGroup = 'fast' | 'slow' | 'visit' | 'lookback' | 'compress';
 
 export interface WorkerKindShares {
   name: string;
   group: WorkerGroup;
   /**
    * Share of this worker's wall time by kind; the sum is at most 1 (the rest is spare). The side
-   * kinds are present only on the compress and review rows (`squareWork`).
+   * kind is present only on the compress rows (`squareWork`).
    */
   shares: Record<WorkKind, number> & Partial<Record<SideKind, number>>;
 }
@@ -799,7 +797,7 @@ export function compressWorkerName(i: number): string {
 
 /**
  * What the worker squares show: `workByKind`'s rows, then one row per compress-pool worker
- * (kind Compress) and the review worker (kind Review) from `r.side`; the totals and count
+ * (kind Compress) from `r.side`; the totals and count
  * include them. Without `r.side` it is `workByKind(r)`.
  */
 export function squareWork(r: WorkRates): WorkByKind {
@@ -812,18 +810,12 @@ export function squareWork(r: WorkRates): WorkByKind {
       group: 'compress',
       shares: { ...noShares(), compress: clamp01(v) },
     })),
-    ...side.review.map((v): WorkerKindShares => ({
-      name: 'Review worker',
-      group: 'review',
-      shares: { ...noShares(), review: clamp01(v) },
-    })),
   ];
   if (rows.length === 0) return by;
-  const totals = { ...by.totals, compress: 0, review: 0 };
+  const totals = { ...by.totals, compress: 0 };
   for (const w of rows) {
-    const used = (w.shares.compress ?? 0) + (w.shares.review ?? 0);
-    totals.compress += w.shares.compress ?? 0;
-    totals.review += w.shares.review ?? 0;
+    const used = w.shares.compress ?? 0;
+    totals.compress += used;
     totals.spare += 1 - used;
   }
   const workers = [...by.workers, ...rows];
