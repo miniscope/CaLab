@@ -61,7 +61,7 @@
  *   Extract: arrival time, stage timings, busy ms, solve ms) and writes them as `<tag>-tap.json`
  *   when Extract is done (`tools/cala-eval/extract_profile_tap.py` reads them).
  *   `--profile-extract A:L` (measurement): CPU profiles of the main thread and the frame, motion,
- *   trace and OPFS-writer workers, A s after Extract starts, for L s
+ *   trace, solve and OPFS-writer workers, A s after Extract starts, for L s
  *   (`<tag>-x-<thread>.cpuprofile`; `tools/cala-eval/extract_profile_cpu.py`). Rust function
  *   names need a WASM build that keeps its name section: add `-g` to the `wasm-opt` list in
  *   `crates/cala/Cargo.toml` locally and rebuild; release builds strip it.
@@ -120,9 +120,13 @@ const restartAfter = Number(opt('--restart-after-settle', '0'));
 // `--again` (with `--extract`): after Extract, Discover and Extract once more in the same page
 // (workers ended after a run must come back); the second Extract's digest is `<tag>-extract2.json`.
 const again = args.includes('--again');
-// `--reextract` (with `--extract`): Extract once more in the same page with the same library; the
-// second digest is `<tag>-extract2.json` (equal to the first: Extract depends on the library only).
-const reextract = args.includes('--reextract');
+// `--reextract` (with `--extract`, or a plan): Extract once more in the same page with the same
+// library; the second digest is `<tag>-extract2.json` (equal to the first: Extract depends on the
+// library only).
+const reextract = args.includes('--reextract') || args.includes('--reextract-fused');
+// `--reextract-fused` (a plan, with `--tap`): the second Extract solves in the trace worker
+// (fused), so its digest compares the solve worker's traces with the fused path's.
+const reextractFused = args.includes('--reextract-fused');
 let round = 1;
 let restartAt = null;
 // `--pace-after S:N`: once Discover has run S seconds, set the target to N fps mid-run (0 = Max).
@@ -246,10 +250,12 @@ if (tap)
   await page.addInitScript(() => {
     const W = window.Worker;
     const rows = (window.__calaTap = []);
+    const made = (window.__calaWorkers = []);
     window.Worker = class extends W {
       constructor(u, o) {
         super(u, o);
         const name = String(u).split('/').pop().split('?')[0];
+        made.push({ name, worker: this });
         this.addEventListener('message', (e) => {
           const d = e.data;
           if (!d || d.type !== 'pipeline-step' || !d.step || d.step.kind !== 'batch') return;
@@ -979,7 +985,13 @@ let extractProfiled = false;
 async function profileExtractOnce(len) {
   const targets = [{ sid: pageSession, name: 'main' }];
   for (const [sid, u] of workers)
-    for (const w of ['frame-worker', 'motion-worker', 'trace-worker', 'opfs-writer-worker'])
+    for (const w of [
+      'frame-worker',
+      'motion-worker',
+      'trace-worker',
+      'solve-worker',
+      'opfs-writer-worker',
+    ])
       if (u.startsWith(w)) targets.push({ sid, name: w.replace('-worker', '') });
   for (const t of targets) {
     await send('Profiler.enable', {}, t.sid);
@@ -1115,6 +1127,8 @@ while (!stop) {
     extractSaved = true;
     L(`EXTRACT_DONE_SEEN ${r.t.toFixed(1)}s`);
     await saveExtractArtifacts().catch((e) => L(`EXTRACT_SAVE failed: ${e.message}`));
+    // A plan's (first) Extract: its digest, as `--single --lookback --extract` writes one.
+    if (!single) await saveExtractDigest('extract');
   }
   const key = `${r.st?.pst}|${r.st?.extract}`;
   if (key !== lastKey) lastKey = key;
@@ -1211,7 +1225,32 @@ while (!stop) {
     if (r.st?.pst === 'error') stop = 'error';
   }
   // A plan ends when its status says every session is done and each run's results zip arrived.
-  if (!single && downloads >= planRuns && /done/i.test(run)) stop = 'done';
+  if (!single && downloads >= planRuns && /done/i.test(run)) {
+    // `--reextract`: Extract the plan's (last) run once more in the same page, as the result
+    // page's Extract button does; `<tag>-extract2.json` must equal the first digest.
+    if (reextract) {
+      L(`REEXTRACT ${r.t.toFixed(1)}s${reextractFused ? ' (fused)' : ''}`);
+      // `--reextract-fused` (with `--tap`): unlink the solve worker first, so the trace worker
+      // solves in its fused call as it does without one (the frame client still counts it as
+      // linked and does not link it again for this Extract).
+      if (reextractFused)
+        await page.evaluate(() => {
+          const t = window.__calaWorkers.find((w) => w.name.startsWith('trace-worker'));
+          t.worker.postMessage({ type: 'connect-solve', id: -1 });
+        });
+      await page.evaluate(() => void window.__cala.pass2.run());
+      await page.waitForFunction(() => window.__cala.pass2.status() === 'done', null, {
+        timeout: 30 * 60_000,
+        polling: 1000,
+      });
+      // Stages that reported busy time (4: the solve worker ran, 3: the trace worker solved).
+      L(
+        `REEXTRACT_DONE stages ${await page.evaluate(() => window.__cala.pass2.stageBusy().length)}`,
+      );
+      await saveExtractDigest('extract2');
+    }
+    stop = 'done';
+  }
   if (!single && /^Stopped|error|failed/i.test(run)) stop = 'error: ' + run;
   if (!single && (r.st?.pst === 'error' || r.st?.extract === 'error')) stop = 'error';
   if (r.t > maxMin * 60) stop = 'time';

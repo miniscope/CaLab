@@ -7,6 +7,7 @@
  *                   flat-field apply (the estimator itself runs in a worker of its own)
  *   MotionStage (B) the motion corrector (template, warm-up, per-batch registration)
  *   BackStage (C)   preprocess back half (background, noise), fast loop (traces, slow feed)
+ *   SolveStage      Extract only: the fast loop, apart from C (C then runs the back half alone)
  *
  * Each piece of state lives in exactly one stage: the flicker reference in A,
  * the motion template in B, the background and noise map, the trace engine
@@ -19,7 +20,7 @@
  * themselves are transport-free, so Node tests chain them directly.
  */
 import { MotionCorrector, Preprocessor, PreprocessWarmup, SessionAligner } from './cala-wasm.ts';
-import type { FastLoop } from './fast-loop.ts';
+import type { CalibrationSource, FastLoop } from './fast-loop.ts';
 import { type FlatFieldApplied, type FlatFieldMap, type FlatFieldSource } from './flat-field.ts';
 import type { FlatFieldSink } from './flat-field-runner.ts';
 import { sessionBoundaries, type FramePixels } from './frame-source.ts';
@@ -438,8 +439,13 @@ export class FrontStage {
       }
       this.pendingRaw.set(s.start, { raw: raw.slice(0, s.count * this.px), count: s.count });
     }
-    const rawPreview = downsampleFrame(raw, last, this.width, this.height, this.factor);
-    const preprocessed = downsampleFrame(frontView, last, this.width, this.height, this.factor);
+    // Extract shows no frames: no previews (display work only).
+    const rawPreview = rp
+      ? undefined
+      : downsampleFrame(raw, last, this.width, this.height, this.factor);
+    const preprocessed = rp
+      ? undefined
+      : downsampleFrame(frontView, last, this.width, this.height, this.factor);
     const view = this.framePreview;
     const frames =
       view === 'raw' || view === 'preprocessed'
@@ -464,8 +470,8 @@ export class FrontStage {
       flickerOffset,
       flickerGain,
       ...shifts,
-      raw: rawPreview,
-      preprocessed,
+      ...(rawPreview ? { raw: rawPreview } : {}),
+      ...(preprocessed ? { preprocessed } : {}),
       ...(view ? { framePreview: view } : {}),
       ...(frames ? { frames } : {}),
       timings,
@@ -1016,13 +1022,10 @@ export class MotionStage {
     const n = s.count * this.px;
     const len = records.length / s.count;
     const out = corrected.subarray(0, n);
-    const before = downsampleFrame(
-      out,
-      s.count - 1,
-      this.setup.width,
-      this.setup.height,
-      this.factor,
-    );
+    // Extract shows no frames: no previews.
+    const before = this.setup.replay
+      ? undefined
+      : downsampleFrame(out, s.count - 1, this.setup.width, this.setup.height, this.factor);
     if (job.framePreview === 'corrected')
       job.frames = downsampleFrames(
         out,
@@ -1056,7 +1059,7 @@ export class MotionStage {
     job.dx = dx;
     job.quality = quality;
     job.flags = flags;
-    job.before = before;
+    if (before) job.before = before;
     job.timings.motionMs = t1 - t0;
     job.timings.otherMs += t2 - t1;
     job.busyMs[1] = t2 - t0;
@@ -1200,13 +1203,11 @@ export class BackStage {
     split?.addOutput(corrected, s.start, s.count);
     const t1 = now();
     const imaging = this.imaging.sample(pre, s.start, s.count);
-    const output = downsampleFrame(
-      corrected,
-      s.count - 1,
-      this.setup.width,
-      this.setup.height,
-      this.factor,
-    );
+    // Extract shows no frames: no previews.
+    const replay = this.setup.replay === true;
+    const output = replay
+      ? undefined
+      : downsampleFrame(corrected, s.count - 1, this.setup.width, this.setup.height, this.factor);
     const frames =
       job.framePreview === 'output'
         ? downsampleFrames(
@@ -1230,16 +1231,18 @@ export class BackStage {
     t.traceMs = t1 - t0;
     t.otherMs += t3 - t1;
     job.busyMs[2] = t3 - t0;
-    const previews: BatchPreviews = {
-      frame: s.start + s.count - 1,
-      raw: job.raw!,
-      preprocessed: job.preprocessed!,
-      corrected: job.before!,
-      output,
-      ...(frames ? { frames } : {}),
-    };
+    const previews: BatchPreviews | undefined = output
+      ? {
+          frame: s.start + s.count - 1,
+          raw: job.raw!,
+          preprocessed: job.preprocessed!,
+          corrected: job.before!,
+          output,
+          ...(frames ? { frames } : {}),
+        }
+      : undefined;
     const residual = takeResidualPreview(cells, this.setup.width, this.setup.height, this.factor);
-    if (residual) previews.residual = residual;
+    if (residual && previews) previews.residual = residual;
     return {
       kind: 'batch',
       start: s.start,
@@ -1250,7 +1253,7 @@ export class BackStage {
       flags: job.flags!,
       flickerOffset: job.flickerOffset!,
       flickerGain: job.flickerGain!,
-      previews,
+      ...(previews ? { previews } : {}),
       timings: t,
       stageBusyMs: job.busyMs,
       ...(job.motionBackend ? { motionBackend: job.motionBackend } : {}),
@@ -1316,5 +1319,52 @@ export class BackStage {
     this.projector?.free();
     this.pre?.free();
     this.pre = null;
+  }
+}
+
+/**
+ * Extract's solve has no QC and no slow loop, the only readers of the calibration: a read is a
+ * wiring error.
+ */
+const NO_CALIBRATION: CalibrationSource = {
+  fovMask: () => {
+    throw new Error("Extract's solve reads no calibration (no QC, no slow loop).");
+  },
+  noiseSigma: () => {
+    throw new Error("Extract's solve reads no calibration (no QC, no slow loop).");
+  },
+};
+
+/**
+ * Extract's trace solve, apart from stage C (the solve worker, `workers/solve-worker.ts`):
+ * stage C runs the back half without a fast loop and hands every batch's frames here in frame
+ * order. One `FastLoop` solves them in turn, so its warm start carries from batch to batch as it
+ * does in stage C's fused call, and the traces are the same bit for bit.
+ */
+export class SolveStage {
+  /** `fast`: an Extract fast loop (frozen library, no QC, no slow loop); owned here. */
+  constructor(private readonly fast: FastLoop) {}
+
+  /**
+   * Solve `frames` (at least `count * width * height` values, after the back half) of stage C's
+   * batch result `step`, and return the step with its traces, the solve's time added to
+   * `traceMs` and as a fourth `stageBusyMs` entry. Other steps pass through.
+   */
+  handle(step: PipelineStepResult, frames?: Float32Array): PipelineStepResult {
+    if (step.kind !== 'batch') return step;
+    if (!frames) throw new Error('The solve stage got a batch without its frames.');
+    const t0 = now();
+    const cells = this.fast.process(frames, step.start, step.count, NO_CALIBRATION);
+    const ms = now() - t0;
+    return {
+      ...step,
+      cells,
+      timings: { ...step.timings, traceMs: step.timings.traceMs + ms },
+      stageBusyMs: [...(step.stageBusyMs ?? []), ms],
+    };
+  }
+
+  dispose(): void {
+    this.fast.dispose();
   }
 }

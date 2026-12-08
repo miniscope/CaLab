@@ -81,7 +81,10 @@ export interface StageTimings {
   motionMs: number;
   /** Preview downsampling and bookkeeping. */
   otherMs: number;
-  /** Stage C: the back half of preprocessing and the fast loop (one fused call when there is a library). */
+  /**
+   * Stage C: the back half of preprocessing and the fast loop (one fused call when there is a
+   * library). Extract: the back half in stage C plus the solve in the solve worker.
+   */
   traceMs: number;
 }
 
@@ -142,9 +145,13 @@ export type PipelineStepResult =
       flickerOffset: Float32Array;
       /** ... and relative gain `m_t` (the frame was scaled by `1 + m_t`). */
       flickerGain: Float32Array;
-      previews: BatchPreviews;
+      /** Discover's display images of the batch (absent in Extract, which shows no frames). */
+      previews?: BatchPreviews;
       timings: StageTimings;
-      /** Busy wall time of each pipeline stage (A, B, C) for this batch, ms. */
+      /**
+       * Busy wall time of each pipeline stage for this batch, ms: A, B, C, and in Extract the
+       * solve worker as a fourth.
+       */
       stageBusyMs?: number[];
       /** Where motion correction ran for this batch. */
       motionBackend?: MotionBackend;
@@ -195,11 +202,8 @@ export function transferablesOf(r: PipelineStepResult): ArrayBuffer[] {
     r.flags,
     r.flickerOffset,
     r.flickerGain,
-    p.raw.data,
-    p.preprocessed.data,
-    p.corrected.data,
-    p.output.data,
-    ...(p.frames ? [p.frames.data] : []),
+    ...(p ? [p.raw.data, p.preprocessed.data, p.corrected.data, p.output.data] : []),
+    ...(p?.frames ? [p.frames.data] : []),
     ...(r.cells ? [r.cells.ids, r.cells.traces] : []),
     ...(r.cells?.signed ? [r.cells.signed] : []),
     ...(r.backState ? [r.backState.state] : []),
