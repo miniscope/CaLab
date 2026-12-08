@@ -126,6 +126,10 @@ export interface RegisteredPreprocessor extends CalibrationSource {
     dy: Float32Array,
     dx: Float32Array,
   ): Float64Array;
+  /** NaN at the last `backFramesRegistered` batch's samples without data, for the trace solve. */
+  hideMissing?(frames: Float32Array): void;
+  /** Puts back the levels `hideMissing` replaced. */
+  restoreMissing?(frames: Float32Array): void;
 }
 
 /** The fast loop's settings; the slow loop's run options (`RunCells`) go to its `init`. */
@@ -408,6 +412,9 @@ export class FastLoop {
     if (this.engine && this.ids.length > 0) {
       const qc = this.qcMonitor(start, calibration, fused);
       qcOn = qc !== null;
+      // The separate calls hide the samples without data as the fused ones do.
+      const hide = !fused && registered && shifts;
+      if (hide) registered.hideMissing?.(batch);
       traces = fused
         ? this.backend.backAndTrace!(
             registered!,
@@ -425,6 +432,7 @@ export class FastLoop {
             ? qc.processFramesShifted(this.engine, batch, count, shifts.dy, shifts.dx)
             : qc.processFrames(this.engine, batch, count)
           : this.engine.processFrames(batch, count);
+      if (hide) registered.restoreMissing?.(batch);
       if (qc) this.qcFrame = start + count;
       background = this.engine.lastBackground?.();
       if (this.o.signed) signed = this.engine.lastSigned?.();

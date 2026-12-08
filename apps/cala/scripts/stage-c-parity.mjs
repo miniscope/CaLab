@@ -73,7 +73,9 @@ for (const withQc of [false, true]) {
     a.backFramesRegistered(x, count, dy, dx);
     fa.addMax(x, count);
     if (refresh && qa) qa.setNoise(a.noiseSigma());
+    a.hideMissing(x);
     const ta = qa ? qa.processFramesShifted(ea, x, count, dy, dx) : ea.processFrames(x, count);
+    a.restoreMissing(x);
     const prior = wasm.memory.buffer;
     wasm.memory.grow(1);
     assert.equal(prior.byteLength, 0);

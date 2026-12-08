@@ -142,7 +142,8 @@ impl JsWarmup {
 #[wasm_bindgen(js_name = Preprocessor)]
 pub struct JsPreprocessor {
     inner: Preprocessor,
-    /// Scratch of the fused back-and-solve calls: a batch's missing samples.
+    /// The samples without data of the last batch back-processed by
+    /// `back_registered` (index into the batch, held level).
     held: Vec<(u32, f32)>,
 }
 
@@ -255,8 +256,6 @@ impl JsPreprocessor {
 
     /// The batch of `backFramesRegistered`, with `fov` (if any, and of more
     /// than 0 pixels) folded around the back half.
-    /// With `held`, the batch's missing samples are appended to it
-    /// (`Preprocessor::missing_samples`).
     fn back_registered(
         &mut self,
         frames: &mut [f32],
@@ -264,7 +263,6 @@ impl JsPreprocessor {
         dy: &[f32],
         dx: &[f32],
         fov: Option<&mut FovAccumulator>,
-        mut held: Option<&mut Vec<(u32, f32)>>,
     ) -> Result<Vec<f64>, JsError> {
         const FUNC: &str = "backFramesRegistered";
         let n = self.inner.dims().pixels();
@@ -276,6 +274,7 @@ impl JsPreprocessor {
                 dx.len()
             )));
         }
+        self.held.clear();
         let mut rec = Vec::with_capacity(count * HALF_RECORD_STRIDE);
         let mut back = |frames: &mut [f32]| -> Result<(), JsError> {
             for (i, f) in frames.chunks_exact_mut(n).enumerate() {
@@ -283,10 +282,8 @@ impl JsPreprocessor {
                     .inner
                     .back_rigid(f, (dy[i], dx[i]))
                     .map_err(|e| js_err(FUNC, e))?;
-                if let Some(h) = held.as_deref_mut() {
-                    let inner = &self.inner;
-                    inner.missing_samples(f, inner.last_valid(), (i * n) as u32, h);
-                }
+                let inner = &self.inner;
+                inner.missing_samples(f, inner.last_valid(), (i * n) as u32, &mut self.held);
                 rec.extend_from_slice(&[
                     r.frame_index as f64,
                     f64::from(r.floor_mean),
@@ -399,7 +396,36 @@ impl JsPreprocessor {
         dy: &[f32],
         dx: &[f32],
     ) -> Result<Vec<f64>, JsError> {
-        self.back_registered(frames, count, dy, dx, None, None)
+        self.back_registered(frames, count, dy, dx, None)
+    }
+
+    /// NaN in `frames` (the batch the last `backFramesRegistered` returned)
+    /// at its samples that hold no data, for a trace solve: the solve gives
+    /// them zero weight instead of reading the back half's held level.
+    /// `restoreMissing` puts the levels back. The fused calls do both.
+    #[wasm_bindgen(js_name = hideMissing)]
+    pub fn hide_missing(&self, frames: &mut [f32]) -> Result<(), JsError> {
+        self.check_held("hideMissing", frames)?;
+        super::hide_missing(frames, &self.held);
+        Ok(())
+    }
+
+    /// Puts back the levels `hideMissing` replaced in `frames`.
+    #[wasm_bindgen(js_name = restoreMissing)]
+    pub fn restore_missing(&self, frames: &mut [f32]) -> Result<(), JsError> {
+        self.check_held("restoreMissing", frames)?;
+        super::restore_missing(frames, &self.held);
+        Ok(())
+    }
+
+    fn check_held(&self, func: &str, frames: &[f32]) -> Result<(), JsError> {
+        match self.held.last() {
+            Some(&(i, _)) if i as usize >= frames.len() => Err(JsError::new(&format!(
+                "{func}: {} samples, fewer than the last backFramesRegistered batch",
+                frames.len()
+            ))),
+            _ => Ok(()),
+        }
     }
 
     /// Back-process and solve one registered batch while its pixels are in
@@ -424,18 +450,11 @@ impl JsPreprocessor {
         dx: &[f32],
         fov: &mut JsFovAccumulator,
     ) -> Result<Vec<f32>, JsError> {
-        let mut held = std::mem::take(&mut self.held);
-        held.clear();
-        let r = self
-            .back_registered(frames, count, dy, dx, Some(&mut fov.inner), Some(&mut held))
-            .and_then(|_| {
-                super::hide_missing(frames, &held);
-                let traces = engine.process_frames(frames, count);
-                super::restore_missing(frames, &held);
-                traces
-            });
-        self.held = held;
-        r
+        self.back_registered(frames, count, dy, dx, Some(&mut fov.inner))?;
+        super::hide_missing(frames, &self.held);
+        let traces = engine.process_frames(frames, count);
+        super::restore_missing(frames, &self.held);
+        traces
     }
 
     /// As `backTraceFramesRegistered`, with online QC. A newly made or
@@ -455,21 +474,14 @@ impl JsPreprocessor {
         refresh_qc_noise: bool,
         fov: &mut JsFovAccumulator,
     ) -> Result<Vec<f32>, JsError> {
-        let mut held = std::mem::take(&mut self.held);
-        held.clear();
-        let r = self
-            .back_registered(frames, count, dy, dx, Some(&mut fov.inner), Some(&mut held))
-            .and_then(|_| {
-                if refresh_qc_noise {
-                    qc.set_noise(&self.inner.noise().sigma())?;
-                }
-                super::hide_missing(frames, &held);
-                let traces = qc.process_frames_shifted(engine, frames, count, dy, dx);
-                super::restore_missing(frames, &held);
-                traces
-            });
-        self.held = held;
-        r
+        self.back_registered(frames, count, dy, dx, Some(&mut fov.inner))?;
+        if refresh_qc_noise {
+            qc.set_noise(&self.inner.noise().sigma())?;
+        }
+        super::hide_missing(frames, &self.held);
+        let traces = qc.process_frames_shifted(engine, frames, count, dy, dx);
+        super::restore_missing(frames, &self.held);
+        traces
     }
 
     /// A new session starts with the next frame of `frontFrames`: re-seat
@@ -951,6 +963,12 @@ mod tests {
                     }
                 }
             }
+            // `hideMissing` writes the same NaN; `restoreMissing` undoes it.
+            let mut hidden = by_hand.clone();
+            split.hide_missing(&mut hidden).unwrap();
+            assert_eq!(bits(&hidden), bits(&nan), "batch {k}");
+            split.restore_missing(&mut hidden).unwrap();
+            assert_eq!(bits(&hidden), bits(&by_hand), "batch {k}");
             let want = e_split.process_frames(&nan, 4).unwrap();
             assert_eq!(bits(&traces), bits(&want), "batch {k}");
             // Solving on the held levels instead gives other traces.
