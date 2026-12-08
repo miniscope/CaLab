@@ -31,6 +31,14 @@ const FRAMES = 590;
 const DAYS = ['2026_11_10', '2026_11_11', '2026_11_12'];
 const STREAMS = DAYS.map((d) => `${d}/09_00_00/My_V4_Miniscope`);
 
+/**
+ * The layers test's budget and each of its runs' wait for the download, in ms. A run of this
+ * recording takes seconds; the test's budget stays well under CI's job timeout (two tries of it
+ * plus the rest of the suite), so a stall fails with its step's name instead of cancelling the job.
+ */
+const LAYERS_TEST_MS = 240_000;
+const RUN_POLL = { timeout: 120_000, intervals: [1000] };
+
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
 
 /**
@@ -369,13 +377,27 @@ function writeRecording(base: string, name: string): string {
   return folder;
 }
 
+/**
+ * Open the setup page's Advanced settings, and leave them open if they are. Just after a folder
+ * opens, the setup page's layout is still settling, so the section can move under a click: the
+ * press lands on its summary, the release elsewhere, and the section stays shut. The click is
+ * repeated until the section is open.
+ */
+async function openAdvanced(page: Page): Promise<void> {
+  const advanced = page.getByTestId('setup-settings').getByTestId('params-advanced');
+  await expect(async () => {
+    if (!(await advanced.evaluate((el) => (el as HTMLDetailsElement).open)))
+      await advanced.locator('summary').click();
+    await expect(advanced).toHaveJSProperty('open', true, { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+}
+
 /** Set a number field of the setup page's settings (Advanced opened first) and leave it. */
 async function setField(page: Page, pointer: string, value: string): Promise<void> {
-  const sheet = page.getByTestId('setup-settings');
-  const advanced = sheet.getByTestId('params-advanced');
-  if (!(await advanced.evaluate((el) => (el as HTMLDetailsElement).open)))
-    await advanced.locator('summary').click();
-  const input = sheet.locator(`#param-${pointer.slice(1).replace(/\//g, '-')}`);
+  await openAdvanced(page);
+  const input = page
+    .getByTestId('setup-settings')
+    .locator(`#param-${pointer.slice(1).replace(/\//g, '-')}`);
   await input.fill(value);
   await input.press('Tab');
 }
@@ -394,43 +416,49 @@ function onlyRun(tree: string) {
 test("Cala: project defaults and a session's own value reach the run file; its export loads as a config", async ({
   page,
 }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(LAYERS_TEST_MS);
   const base = mkdtempSync(join(tmpdir(), 'cala-layers-e2e-'));
   const folder = writeRecording(base, 'My_V4_Miniscope');
   await noFileSystemAccess(page);
   const downloads: Download[] = [];
   page.on('download', (d) => downloads.push(d));
 
-  await page.goto('Cala/');
-  await page.getByTestId('folder-input').setInputFiles(folder);
-  await expect(page.getByTestId('setup-settings')).toBeVisible();
-  // Two values saved as the project's defaults; then this session's own diameter over one.
-  await setField(page, '/scales/cell_diameter_px', '12');
-  await setField(page, '/motion/template_tau_s', '30');
-  await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('set');
-  await page.getByTestId('config-save-defaults').click();
-  await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('project');
-  await expect(badge(page, '/motion/template_tau_s')).toHaveText('project');
-  await setField(page, '/scales/cell_diameter_px', '14');
-  await page.getByTestId('config-session-only').check();
-  await expect(page.getByTestId('config-save-defaults')).toHaveText('Save for this session');
-  await page.getByTestId('config-save-defaults').click();
-  await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('stream');
-  await expect(page.getByTestId('config-save-defaults')).toBeDisabled();
+  await test.step('save project defaults and a session value', async () => {
+    await page.goto('Cala/');
+    await page.getByTestId('folder-input').setInputFiles(folder);
+    await expect(page.getByTestId('setup-settings')).toBeVisible();
+    // Two values saved as the project's defaults; then this session's own diameter over one.
+    await setField(page, '/scales/cell_diameter_px', '12');
+    await setField(page, '/motion/template_tau_s', '30');
+    await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('set');
+    await page.getByTestId('config-save-defaults').click();
+    await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('project');
+    await expect(badge(page, '/motion/template_tau_s')).toHaveText('project');
+    await setField(page, '/scales/cell_diameter_px', '14');
+    await page.getByTestId('config-session-only').check();
+    await expect(page.getByTestId('config-save-defaults')).toHaveText('Save for this session');
+    await page.getByTestId('config-save-defaults').click();
+    await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('stream');
+    await expect(page.getByTestId('config-save-defaults')).toBeDisabled();
+  });
 
   // Without the File System Access API a reload keeps them (browser storage): the same folder
   // picked again.
-  await page.reload();
-  await page.getByTestId('folder-input').setInputFiles(folder);
-  await expect(page.getByTestId('setup-settings')).toBeVisible();
-  await page.getByTestId('params-advanced').locator('summary').click();
-  await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('stream');
-  await expect(badge(page, '/motion/template_tau_s')).toHaveText('project');
+  await test.step('reload: the layers are kept', async () => {
+    await page.reload();
+    await page.getByTestId('folder-input').setInputFiles(folder);
+    await expect(page.getByTestId('setup-settings')).toBeVisible();
+    await openAdvanced(page);
+    await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('stream');
+    await expect(badge(page, '/motion/template_tau_s')).toHaveText('project');
+  });
 
-  await page.getByTestId('run-start').click();
-  await expect.poll(() => downloads.length, { timeout: 360_000, intervals: [2000] }).toBe(1);
   const out = join(base, 'unzipped');
-  extract(unzip(readFileSync((await downloads[0].path())!)), out);
+  await test.step('first run downloads its project tree', async () => {
+    await page.getByTestId('run-start').click();
+    await expect.poll(() => downloads.length, RUN_POLL).toBe(1);
+    extract(unzip(readFileSync((await downloads[0].path())!)), out);
+  });
   const tree = join(out, 'calab-project');
   const project = json(join(tree, 'calab-project.json'));
   expect(project.defaults.cala).toEqual({
@@ -456,23 +484,27 @@ test("Cala: project defaults and a session's own value reach the run file; its e
   // it ran at (Max). Its data set only the frame rate, which belongs to the recording: nothing
   // to pin.
   const other = writeRecording(base, 'Other_Miniscope');
-  await page.goto('Cala/');
-  await page.getByTestId('folder-input').setInputFiles(other);
-  await expect(page.getByTestId('setup-settings')).toBeVisible();
-  await expect(page.getByTestId('config-count')).toHaveText('All defaults');
-  await page
-    .getByTestId('config-load-input')
-    .setInputFiles(join(tree, runFolder, 'cala-export.npz'));
-  await expect(page.getByTestId('config-file')).toContainText('cala-export.npz');
-  await page.getByTestId('params-advanced').locator('summary').click();
-  await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('file');
-  await expect(badge(page, '/motion/template_tau_s')).toHaveText('file');
-  await expect(page.getByTestId('config-count')).toHaveText('3 set');
-  await expect(page.getByTestId('config-pin-derived')).toHaveCount(0);
-  await page.getByTestId('run-start').click();
-  await expect.poll(() => downloads.length, { timeout: 360_000, intervals: [2000] }).toBe(2);
+  await test.step('a new recording loads the export as its config', async () => {
+    await page.goto('Cala/');
+    await page.getByTestId('folder-input').setInputFiles(other);
+    await expect(page.getByTestId('setup-settings')).toBeVisible();
+    await expect(page.getByTestId('config-count')).toHaveText('All defaults');
+    await page
+      .getByTestId('config-load-input')
+      .setInputFiles(join(tree, runFolder, 'cala-export.npz'));
+    await expect(page.getByTestId('config-file')).toContainText('cala-export.npz');
+    await openAdvanced(page);
+    await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('file');
+    await expect(badge(page, '/motion/template_tau_s')).toHaveText('file');
+    await expect(page.getByTestId('config-count')).toHaveText('3 set');
+    await expect(page.getByTestId('config-pin-derived')).toHaveCount(0);
+  });
   const out2 = join(base, 'unzipped2');
-  extract(unzip(readFileSync((await downloads[1].path())!)), out2);
+  await test.step('second run downloads its project tree', async () => {
+    await page.getByTestId('run-start').click();
+    await expect.poll(() => downloads.length, RUN_POLL).toBe(2);
+    extract(unzip(readFileSync((await downloads[1].path())!)), out2);
+  });
   const second = onlyRun(join(out2, 'calab-project')).run;
   expect(second.config.sources).toEqual({
     '/scales/cell_diameter_px': 'file:cala-export.npz',
@@ -485,16 +517,18 @@ test("Cala: project defaults and a session's own value reach the run file; its e
   const again = join(base, 'again', 'My_V4_Miniscope');
   cpSync(folder, again, { recursive: true });
   cpSync(tree, join(again, 'calab-project'), { recursive: true });
-  await page.goto('Cala/');
-  await page.getByTestId('folder-input').setInputFiles(again);
-  await page.getByTestId('view-current').click();
-  await expect(page.getByTestId('result-badge')).toBeVisible();
-  await page.getByTestId('rerun-from-result').click();
-  await expect(page.getByTestId('setup-settings')).toBeVisible();
-  await expect(page.getByTestId('config-file')).toContainText('cala-export.npz');
-  await page.getByTestId('params-advanced').locator('summary').click();
-  await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('file');
-  await expect(page.getByTestId('run-refused')).toHaveCount(0);
+  await test.step('a saved result goes back to the setup page with its settings', async () => {
+    await page.goto('Cala/');
+    await page.getByTestId('folder-input').setInputFiles(again);
+    await page.getByTestId('view-current').click();
+    await expect(page.getByTestId('result-badge')).toBeVisible();
+    await page.getByTestId('rerun-from-result').click();
+    await expect(page.getByTestId('setup-settings')).toBeVisible();
+    await expect(page.getByTestId('config-file')).toContainText('cala-export.npz');
+    await openAdvanced(page);
+    await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('file');
+    await expect(page.getByTestId('run-refused')).toHaveCount(0);
+  });
   rmSync(base, { recursive: true, force: true });
 });
 
