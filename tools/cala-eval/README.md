@@ -56,6 +56,11 @@ Design: sections 3.2 to 3.5 of the cala overhaul plan (not in the repo).
 - `baseline_table.py`: per-arm mean and sd over seeds of one or more run trees
   (`main=<runs>/base [LABEL=DIR ...] [--arms ...]`); the reference numbers in
   `results/2026-11-baseline.md`.
+- `evidence_screens.py`: offline screens of a sequential decision rule for cells (confirmation by
+  accumulated e-values, evidence-against tests, a pair test) on `qc_eval --evidence-dump DIR` files
+  (`crates/cala/src/qc/evidence.rs`): placebo null (κ, T_B, tails), per-cell and per-pair replays with
+  ground-truth labels (`--sim`), and undecided entries per hour. Needs numpy; tests in
+  `test_evidence_screens.py` (`results/2026-12-07-evidence-screens.md`).
 - `seed_jaccard.py`: seed-to-seed reproducibility of two `qc_eval real` runs
   (`<runA> <runB> [--min-cos 0.5]`); needs numpy.
 - `churn_attribution.py`: attributes late footprint changes in a

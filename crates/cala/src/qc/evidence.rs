@@ -58,11 +58,12 @@
 //!
 //! ```text
 //! header  b"CALAEV01", width u32, height u32, cell_diameter f32,
-//!         flatten_sigma f32, bump_sigma f32, bump_reach f32,
+//!         flatten_sigma f32, bump_sigma f32, bump_reach f32 (in bump σ),
 //!         placebo_sigma f32, placebo_radius f32, P u32, P × (cy f32, cx f32)
 //! b'V'    library version: version u64, frame u64, K u32, ids K × u32,
 //!         v K × f32, v_loc K × f32, v_bg K × f32,
-//!         n u32, n × (slot_i u32, slot_j u32, cov f32)  (overlapping pairs),
+//!         n u32, n × (slot_i u32, slot_j u32, cov f32)  (pairs sharing
+//!         support pixels; cov is their entry of the group's G⁻¹),
 //!         placebo v P × f32
 //! b'F'    frame u64, then K × [u, u_loc, u_bg, m1, m2, m3] f32 (slot order of
 //!         the latest V), then P × f32 placebo u
@@ -71,6 +72,8 @@
 //!         before it left (D), or at the end (E): frame u64, id u32,
 //!         cy f32, cx f32, n u32, n × pixel u32, n × unfiltered value f32
 //! ```
+//!
+//! The header's other lengths and σ values are px.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;

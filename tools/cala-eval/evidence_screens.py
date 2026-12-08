@@ -160,7 +160,7 @@ class Dump:
         cells = defaultdict(list)
         pairs = defaultdict(list)
         pt, pu, pv = [], [], []
-        for ver in self.versions:
+        for vi_, ver in enumerate(self.versions):
             t = np.asarray(ver["t"], np.int64)
             rows, plac = self._rows(ver)
             ids, v = ver["ids"], ver["v"]
@@ -173,7 +173,7 @@ class Dump:
                 vi, vj = float(v[0, i]), float(v[0, j])
                 if a > bb:
                     ui, uj, vi, vj = uj, ui, vj, vi
-                pairs[key].append((t, ui, uj, vi, vj, float(c)))
+                pairs[key].append((t, ui, uj, vi, vj, float(c), vi_))
             pt.append(t)
             pu.append(plac)
             pv.append(np.broadcast_to(ver["pv"], plac.shape))
@@ -190,7 +190,8 @@ class Dump:
             ui = np.concatenate([x[1] for x in parts]).astype(np.float64)
             uj = np.concatenate([x[2] for x in parts]).astype(np.float64)
             V = np.concatenate([np.broadcast_to(np.array([x[3], x[4], x[5]]), (len(x[0]), 3)) for x in parts])
-            self.pairs[key] = dict(t=t, ui=ui, uj=uj, V=V.astype(np.float64))
+            ver = np.concatenate([np.full(len(x[0]), x[6]) for x in parts])
+            self.pairs[key] = dict(t=t, ui=ui, uj=uj, V=V.astype(np.float64), ver=ver)
         self.placebo_t = np.concatenate(pt) if pt else np.zeros(0, np.int64)
         self.placebo_u = np.concatenate(pu).astype(np.float64) if pu else np.zeros((0, self.n_placebo))
         self.placebo_v = np.concatenate(pv).astype(np.float64) if pv else np.zeros((0, self.n_placebo))
@@ -348,14 +349,16 @@ def null_stats(d: Dump, sites, fps):
     return out
 
 
-def placebo_entries(d: Dump, sites, fps, kappa, hours):
+def placebo_entries(d: Dump, sites, fps, kappa, hours, skip_s=0.0):
     """Per add level: the share of cell-free placebo sites whose running evidence from frame 0 ever reaches
     log(1/level), and that per hour; and the share ever confirmed (alpha)."""
     nb = max(1, int(round(fps)))
     out = {}
     lam_max = []
+    keep = d.placebo_t >= skip_s * fps
+    hours = hours - skip_s / 3600
     for k in sites:
-        _i, z, _a, _b = block_z(d.placebo_t, d.placebo_u[:, k], d.placebo_v[:, k], nb, kappa)
+        _i, z, _a, _b = block_z(d.placebo_t[keep], d.placebo_u[keep, k], d.placebo_v[keep, k], nb, kappa)
         s = np.cumsum(log_e(z))
         lam_max.append(s.max() if s.size else 0.0)
     lam_max = np.array(lam_max)
@@ -455,10 +458,12 @@ def pair_rule(p, nb, kappa, gate="both"):
 
     gate "either": a block counts when either cell's z >= A (the design as written). gate "both": once the ratio is
     known from blocks where both cells were active, a block counts only when the one-cell fit predicts both cells at
-    A or more, so a silent neighbour (ratio near 0) is not evidence for "one cell"."""
+    A or more, so a silent neighbour (ratio near 0) is not evidence for "one cell". gate "both_v": as "both", with
+    the ratio re-learned under each library version (a footprint change moves the ratio)."""
     t, ui, uj, V = p["t"], p["ui"], p["uj"], p["V"]
+    pver = p.get("ver", np.zeros(len(t), int))
     ok = np.isfinite(ui) & np.isfinite(uj)
-    t, ui, uj, V = t[ok], ui[ok], uj[ok], V[ok]
+    t, ui, uj, V, pver = t[ok], ui[ok], uj[ok], V[ok], pver[ok]
     if t.size == 0:
         return 0.0, 0, 0
     blk = t // nb
@@ -468,8 +473,11 @@ def pair_rule(p, nb, kappa, gate="both"):
     Vii = np.bincount(inv, V[:, 0])
     Vjj = np.bincount(inv, V[:, 1])
     Vij = np.bincount(inv, V[:, 2])
+    bver = np.zeros(len(ub), int)
+    bver[inv] = pver
     full = cnt >= nb / 2
     ub, Ui, Uj, Vii, Vjj, Vij, cnt = ub[full], Ui[full], Uj[full], Vii[full], Vjj[full], Vij[full], cnt[full]
+    bver = bver[full]
     Ui = Ui - causal_baseline(ub, Ui / cnt) * cnt
     Uj = Uj - causal_baseline(ub, Uj / cnt) * cnt
     full = np.isfinite(Ui) & np.isfinite(Uj)
@@ -477,9 +485,13 @@ def pair_rule(p, nb, kappa, gate="both"):
     zj = Uj / np.sqrt(kappa * Vjj)
     S = np.zeros((2, 2))
     steps = []
+    s_ver = -1
     for k in np.nonzero(full)[0]:
         x = np.array([Ui[k], Uj[k]])
         both = zi[k] >= A_EV and zj[k] >= A_EV
+        if gate == "both_v" and bver[k] != s_ver:
+            S = np.zeros((2, 2))
+            s_ver = bver[k]
         if S.trace() == 0:
             if both or (gate == "either" and (zi[k] >= A_EV or zj[k] >= A_EV)):
                 S += np.outer(x, x)
@@ -521,7 +533,7 @@ def gt_labels(d: Dump, sim: Path, run: Path):
     for cid in ids:
         _fr, _cy, _cx, idx, val = d.last_footprint(cid)
         cells.append((idx, np.maximum(val, 0)))
-    G = np.stack([DM.dense_patch(u["full"], h, w).ravel() for u in units])
+    G = np.stack([dense(u["full"], h, w).ravel() for u in units])
     R = DM.pearson_matrix(cells, G, h, w)
     best = R.argmax(axis=1)
     rbest = R[np.arange(len(ids)), best]
@@ -537,7 +549,7 @@ def gt_labels(d: Dump, sim: Path, run: Path):
             vp = np.maximum(DM.nd_shift(np.pad(v, pad), (dy, dx), order=3, mode="constant"), 0)
             moved.append({**u, "full": (y0 - pad, x0 - pad, vp)})
         units = moved
-        G = np.stack([DM.dense_patch(u["full"], h, w).ravel() for u in units])
+        G = np.stack([dense(u["full"], h, w).ravel() for u in units])
         R = DM.pearson_matrix(cells, G, h, w)
         best = R.argmax(axis=1)
         rbest = R[np.arange(len(ids)), best]
@@ -573,6 +585,17 @@ def gt_labels(d: Dump, sim: Path, run: Path):
                 if final[cid] in ("true", "dim"):
                     final[cid] = "dup"  # r >= 0.7 to a unit Hungarian gave another cell
     return lab, final, units, (dy, dx)
+
+
+def dense(fp, h, w):
+    """A unit's patch `(y0, x0, v)` on the full frame, clipped at every edge (origins may be negative)."""
+    y0, x0, v = fp
+    img = np.zeros((h, w), np.float32)
+    ya, xa = max(y0, 0), max(x0, 0)
+    yb, xb = min(h, y0 + v.shape[0]), min(w, x0 + v.shape[1])
+    if yb > ya and xb > xa:
+        img[ya:yb, xa:xb] = v[ya - y0 : yb - y0, xa - x0 : xb - x0]
+    return img
 
 
 def hosts(idx, val, G, units, w):
@@ -634,6 +657,8 @@ def run_screens(run: Path, sim: Path | None, fps: float):
     kappa = res["null_gt_free" if gt_free is not None else "null_lib_free"].get("kappa_1s", 1.0)
     res["kappa_used"] = kappa
     res["entries"] = placebo_entries(d, sites, fps, kappa, hours)
+    # Sensitivity: the first minute (preprocessing warm-up, a near-empty library) left out.
+    res["entries_after_60s"] = placebo_entries(d, sites, fps, kappa, hours, skip_s=60.0)
     nb = max(1, int(round(fps)))
     per = {cid: cell_rules(c, nb, kappa) for cid, c in d.cells.items()}
     res["cells"] = per_rows = []
@@ -653,9 +678,11 @@ def run_screens(run: Path, sim: Path | None, fps: float):
                 continue
             lam, side, nblk = pair_rule(p, nb, kappa, "both")
             lam_e, side_e, nblk_e = pair_rule(p, nb, kappa, "either")
+            lam_v, side_v, nblk_v = pair_rule(p, nb, kappa, "both_v")
             dist = float(np.hypot(cen[a][0] - cen[b][0], cen[a][1] - cen[b][1]))
             prow.append(dict(a=a, b=b, same=la["host"] == lb["host"], lam=lam, side=side, blocks=nblk,
                              lam_either=lam_e, side_either=side_e, blocks_either=nblk_e,
+                             lam_both_v=lam_v, side_both_v=side_v, blocks_both_v=nblk_v,
                              dist_d=dist / d.diam, both_true=la["cls"] == "true" and lb["cls"] == "true"))
         res["pairs"] = prow
     return res
@@ -697,10 +724,10 @@ def summarise(results):
     pairs = [p for res in results for p in res.get("pairs", [])]
     if pairs:
         o = {}
-        for gate, sfx in (("both", ""), ("either", "_either")):
+        for gate, sfx in (("both", ""), ("both_v", "_both_v"), ("either", "_either")):
             for name, sel in (("all", lambda p: True), ("informative", lambda p, sfx=sfx: p["blocks" + sfx] > 0),
                               ("close_0.6d", lambda p: p["dist_d"] < 0.6), ("true_true", lambda p: p["both_true"])):
-                ps = [p for p in pairs if sel(p)]
+                ps = [p for p in pairs if sel(p) and ("lam" + sfx) in p]
                 same = [p["lam" + sfx] for p in ps if p["same"]]
                 two = [p["lam" + sfx] for p in ps if not p["same"]]
                 merged = [p for p in ps if p["side" + sfx] == -1]
@@ -746,12 +773,17 @@ def markdown(results):
             out.append(f"| {name} ({key[5:]}) | {n['sites']} | {n['kappa_frame']:.2f} | {n['kappa_1s']:.2f} | "
                        f"{n['kappa_mad_1s']:.2f} | {n['tb_s']:.2f} | {n['tail4_1s']:.2e} | {n['tail5_1s']:.2e} | "
                        f"{n['mean_e_1s']:.3f} | {conf} |")
-    out += ["", "| run | hours | add 0.2 per site-hour | add 0.05 | add 0.01 | sites |", "|" + " --- |" * 6]
+    out += ["", "| run | from | hours | add 0.2 per site-hour | add 0.05 | add 0.01 | confirmed (alpha) | sites |",
+            "|" + " --- |" * 8]
     for r in results:
-        e = r["entries"]
         n = r.get("null_gt_free") or r.get("null_lib_free") or {}
-        out.append(f"| {Path(r['run']).name} | {r['hours']:.3f} | " + " | ".join(
-            f"{e[f'{lv:g}']['per_site_hour']:.3f}" for lv in ADD_LEVELS) + f" | {n.get('sites', 0)} |")
+        for key, frm, hrs in (("entries", "0 s", r["hours"]), ("entries_after_60s", "60 s", r["hours"] - 60 / 3600)):
+            e = r.get(key)
+            if not e:
+                continue
+            out.append(f"| {Path(r['run']).name} | {frm} | {hrs:.3f} | " + " | ".join(
+                f"{e[f'{lv:g}']['per_site_hour']:.3f}" for lv in ADD_LEVELS) +
+                f" | {e[f'{ALPHA:g}']['sites_reached']} | {n.get('sites', 0)} |")
     lab = [r for r in results if r.get("cells") and "cls" in r["cells"][0]]
     if lab:
         sm = summarise(lab)
