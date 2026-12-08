@@ -7,8 +7,10 @@ folds it into a neighbour.
 
 The same window also decided whether a merged-away cell was "young", and only a young merge entombed its spot
 (nothing added there for 4^k cooldowns, and a re-add needs held-out events from after the removal). With the window
-gone, every merge entombs the merged-away cell's spot, whatever its age. That is the variant the screen below
-measured: at `probation_s` 36000 (720000 frames) every merged-away cell in a 9600-frame run counts as young.
+gone, every merge entombs the merged-away cell's spot, whatever its age. That is the variant an earlier screen
+measured: a paired run of main at default params against main at `probation_s` 36000 (720000 frames, so no silent
+delete and every merged-away cell in a 9600-frame run counts as young), with the same sims and flags as below; its
+outputs are not in the repo.
 
 ## Answers
 
