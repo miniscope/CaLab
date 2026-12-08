@@ -125,6 +125,17 @@ export type SlowToFast =
    */
   | { type: 'library'; session: number; version: number; bytes: Uint8Array; frame?: number };
 
+/**
+ * The keep region's counters: cells removed because their centre left it
+ * (`SlowLoop.cellsDroppedByCrop`), those removed when a Joint session start shrank it (by session
+ * index, 1-based), and the frames the look-back workers' trace solves met with a non-finite pixel.
+ */
+export interface SlowKeepCounters {
+  cellsDropped: number;
+  sessionDrops: { index: number; dropped: number }[];
+  lookbackFramesWithMissing: number;
+}
+
 /** Slow-loop counters (`SlowLoop.stats()`). */
 export interface SlowCounters {
   visits: number;
@@ -245,16 +256,8 @@ export interface SlowStatus {
    * run had reached, in every run.
    */
   drops: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
-  /**
-   * The keep region: cells removed because their centre left it (`SlowLoop.cellsDroppedByCrop`),
-   * those removed when a Joint session start shrank it (by session index, 1-based), and the frames
-   * the look-back workers' trace solves met with a non-finite pixel. Absent: not reported.
-   */
-  keep?: {
-    cellsDropped: number;
-    sessionDrops: { index: number; dropped: number }[];
-    lookbackFramesWithMissing: number;
-  };
+  /** The keep region's counters (absent: not reported). */
+  keep?: SlowKeepCounters;
   /** Stream index after the last observed frame. */
   frame: number;
   /** Stream index after the last batch received, observed or not (a Refine run's backpressure). */

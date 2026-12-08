@@ -326,6 +326,8 @@ export function createPipelineStore(
 
   /** Frames processed this run (the denominator of the per-frame timing means). */
   let framesDone = 0;
+  /** Frames Discover's trace solve met with a non-finite pixel (null: none counted yet). */
+  let framesWithMissing: number | null = null;
   /** Discover's per-frame motion and flicker, kept in full for Extract and the export. */
   let record = new RunRecord();
   /**
@@ -464,6 +466,8 @@ export function createPipelineStore(
           refreshBoundaryFlags();
         }
         if (step.keep) record.noteKeep(step.keep);
+        if (step.cells?.framesWithMissing !== undefined)
+          framesWithMissing = step.cells.framesWithMissing;
         const wasComplete = record.complete;
         record.push(step.start, step.dy, step.dx, step.flags, step.flickerOffset, step.flickerGain);
         if (lookbackSession) {
@@ -664,6 +668,7 @@ export function createPipelineStore(
     setFactorFileRun(false);
     setGpuFactorRun(false);
     record = new RunRecord();
+    framesWithMissing = null;
     backStates = new Map();
     batchSession = 0;
     meter = new ThroughputMeter();
@@ -1291,6 +1296,8 @@ export function createPipelineStore(
     flushFlatField,
     /** What Discover recorded per frame (motion shifts and flicker) so far. */
     record: () => record,
+    /** Frames Discover's trace solve met with a non-finite pixel (null: not counted). */
+    framesWithMissing: () => framesWithMissing,
     /**
      * What the newest run leaves for replaying its frames (the factors inspector's Raw view): the
      * current run's, or after `stop` the stopped run's until the next start (null: none).

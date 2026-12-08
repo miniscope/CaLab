@@ -952,7 +952,10 @@ const App: Component = () => {
         const f = pipeline.flatField();
         return { reused: f.reused, keySource: f.key?.source ?? null };
       },
+      keep: () => pipeline.record().keep,
+      framesWithMissing: pipeline.framesWithMissing,
     },
+    extractFramesWithMissing: pass2.framesWithMissing,
     slowStatus: () => cells.status(),
     stageRuns: () => stageLog.runs(),
     info: () => store.info(),
