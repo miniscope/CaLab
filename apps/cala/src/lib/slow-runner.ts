@@ -424,6 +424,16 @@ export class SlowRunner {
   private version = 0;
   private final = false;
   private ending = false;
+  /**
+   * Discover's last frame is in and its visits are being drained (`end`): the visits out come
+   * back and are applied, and the credit its frames earned is spent on the tiles due, before
+   * anything freezes the cell set or publishes the final library.
+   */
+  private draining = false;
+  /** The drain's results of the visits out, by slot: applied in slot order once all are back. */
+  private drainResults: (Extract<VisitToOwner, { type: 'result' }> | undefined)[] = [];
+  /** The factors' answer when it came during the drain: taken up once the end waits for it. */
+  private drainFactors: SlowFactors | null = null;
   /** Runs into this loop (1 = Discover) and the current run's scope. */
   private run = 0;
   private scope: EditScopeName = 'all';
@@ -909,6 +919,7 @@ export class SlowRunner {
       this.run === 1 &&
       this.scope === 'all' &&
       !this.ending &&
+      !this.draining &&
       !this.final &&
       this.finalSettle.state === null &&
       this.factorWait === null
@@ -1111,6 +1122,10 @@ export class SlowRunner {
       // its frames-fed point (`FinalSettleDriver.visitArrived`).
       if (this.bar.arrive('visit', i, msg)) return;
       if (this.finalSettle.visitArrived(i, msg)) return;
+      if (this.draining) {
+        this.drainArrived(i, msg);
+        return;
+      }
       this.busy[i] = false;
       this.busyDetail();
       this.applyVisit(i, msg);
@@ -1959,10 +1974,79 @@ export class SlowRunner {
     this.finalSettle.settlePump();
   }
 
+  /**
+   * Discover's last frame is in. With visit workers, its visits are drained first (`drainRound`):
+   * the end waits for the slow loop's work on the frames it observed, never for a timer, so a
+   * recording shorter than the visit workers' first answers still gets its visits.
+   */
   private end(): void {
     const loop = this.loop;
-    if (!loop || this.final || this.ending || this.finalSettle.state || this.factorWait) return;
+    if (
+      !loop ||
+      this.final ||
+      this.ending ||
+      this.draining ||
+      this.finalSettle.state ||
+      this.factorWait
+    )
+      return;
     this.det?.row('end', this.observed);
+    if (this.parallel && !this.applyRun) {
+      this.draining = true;
+      // Look-back answers would otherwise land between the drain's visits wherever the machine
+      // puts them; every branch of the end drops them anyway.
+      this.cancelRequests();
+      this.bgSettle.bgSettleStop();
+      if (this.drainRound()) return;
+    }
+    this.endDiscover();
+  }
+
+  /**
+   * One round of Discover's end drain. With visits out, it waits for them (`drainArrived`).
+   * With none out, in Discover's own scope with the visit cap on, it hands out the visits that
+   * are due and allowed: the cap bounds them by the credit Discover's frames banked, so the drain
+   * ends. With the cap off or the cell set frozen it hands out nothing. True while visits are out.
+   */
+  private drainRound(): boolean {
+    const loop = this.loop;
+    if (!loop) return false;
+    if (this.busy.some((b) => b)) return true;
+    if (this.scope === 'all' && visitRateCounters(loop.visitRateStats()).rate > 0) {
+      if (this.dispatch() > 0) return true;
+    }
+    this.draining = false;
+    return false;
+  }
+
+  /**
+   * A visit result during the drain: held until every visit out is back, then the round is
+   * applied in slot order (an order that does not depend on when the results arrived) and the
+   * next round goes out; once none does, Discover ends.
+   */
+  private drainArrived(i: number, msg: Extract<VisitToOwner, { type: 'result' }>): void {
+    this.drainResults[i] = msg;
+    this.busy[i] = false;
+    if (this.busy.some((b) => b)) return;
+    const round = this.drainResults;
+    this.drainResults = [];
+    round.forEach((m, k) => {
+      if (m) this.applyVisit(k, m);
+    });
+    this.housekeep();
+    if (!this.drainRound()) this.endDiscover();
+  }
+
+  /** Discover's end once its visits are drained: settle, wait for factors, or publish. */
+  private endDiscover(): void {
+    const early = this.drainFactors;
+    this.drainFactors = null;
+    this.endBranch();
+    if (early && this.factorWait) this.factors(early);
+  }
+
+  /** Discover's end after the drain: the Final settle, the wait for factors, or the final library. */
+  private endBranch(): void {
     // A look-back Discover settles first (`settlePump`).
     if (this.lbOn && this.run === 1) {
       if (this.factorFile && this.lbError === undefined) {
@@ -1994,6 +2078,10 @@ export class SlowRunner {
 
   /** The main thread on the stream's factors: settle on them, or end with Discover's library. */
   factors(msg: SlowFactors): void {
+    if (msg.session === this.session && this.draining) {
+      this.drainFactors = msg;
+      return;
+    }
     if (msg.session !== this.session || !this.factorWait || !this.loop) return;
     const wait = this.factorWait;
     this.factorWait = null;
@@ -2289,6 +2377,9 @@ export class SlowRunner {
     this.version = 0;
     this.final = false;
     this.ending = false;
+    this.draining = false;
+    this.drainResults = [];
+    this.drainFactors = null;
     this.run = 0;
     this.scope = 'all';
     this.statusAt = -Infinity;
