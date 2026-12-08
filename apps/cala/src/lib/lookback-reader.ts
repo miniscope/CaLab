@@ -70,7 +70,12 @@ import {
 } from './cala-wasm.ts';
 import type { FlatFieldMap } from './flat-field.ts';
 import { paramsHandle } from './params-handle.ts';
-import { sessionOfFrame, type FrameSourceInfo, type FramePixels } from './frame-source.ts';
+import {
+  newFramePixels,
+  sessionOfFrame,
+  type FrameSourceInfo,
+  type FramePixels,
+} from './frame-source.ts';
 import { frontReplay, rigidRecords } from './pipeline-stages.ts';
 import { RunRecord } from './run-record.ts';
 import type { SessionTransform } from './session-boundary.ts';
@@ -87,7 +92,7 @@ import type { LookbackPins } from '../workers/lookback-types.ts';
 export interface HistorySource {
   readonly info: { width: number; height: number; bitDepth: number; frameCount: number } & Pick<
     FrameSourceInfo,
-    'sessions'
+    'sessions' | 'spatialBinning'
   >;
   /** `count` raw frames from global frame `start` (into `out` when given). */
   readFrames(start: number, count: number, out?: FramePixels): Promise<FramePixels>;
@@ -217,9 +222,9 @@ export class LookbackReader {
     private readonly source: HistorySource,
     private readonly opts: { keepSessions?: number } = {},
   ) {
-    const { width, height, bitDepth } = source.info;
+    const { width, height } = source.info;
     this.px = width * height;
-    this.raw = bitDepth === 16 ? new Uint16Array(0) : new Uint8Array(0);
+    this.raw = newFramePixels(source.info, 0);
     this.buf = new Float32Array(this.px);
   }
 
@@ -561,10 +566,7 @@ export class LookbackReader {
       const lo = frame - (frame % LOOKBACK_READ_SPAN);
       const n = Math.min(LOOKBACK_READ_SPAN, total - lo);
       if (this.raw.length < n * this.px)
-        this.raw =
-          this.raw instanceof Uint16Array
-            ? new Uint16Array(LOOKBACK_READ_SPAN * this.px)
-            : new Uint8Array(LOOKBACK_READ_SPAN * this.px);
+        this.raw = newFramePixels(this.source.info, LOOKBACK_READ_SPAN * this.px);
       this.rawCount = 0;
       const got = await this.source.readFrames(lo, n, this.raw.subarray(0, n * this.px));
       if (got.buffer !== this.raw.buffer) this.raw = got;

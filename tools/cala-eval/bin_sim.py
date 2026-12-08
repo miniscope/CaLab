@@ -6,9 +6,10 @@
 
 Writes OUT_DIR (made if missing) with
 - `daq`: for K = 1 a symlink to SIM/daq. For K > 1, `daq/Miniscope/<i>.avi` are SIM's AVIs binned K x K (mean of each
-  block, rounded half up to u8, a partial last row or column dropped: the arithmetic of `qc_eval --bin K`, so a run on
-  them with `--bin 1` sees the same frames without paying for the binning on every read), uncompressed 8-bit GREY;
-  the frame timestamps and metadata are copied and `daq/ground_truth` is a symlink.
+  block, rounded half up to u8, a partial last row or column dropped), uncompressed 8-bit GREY; the frame timestamps
+  and metadata are copied and `daq/ground_truth` is a symlink. An 8-bit file cannot hold the mean's fraction, so a run
+  on them with `--bin 1` reads coarser frames than the app and `qc_eval --bin K` on SIM, which keep the block mean in
+  f32 (`preprocess/binning.rs`). To score `qc_eval --bin K`, pair the full-resolution video with this `oracle.bin`.
 - `oracle.bin`: SIM's CALAORC1 ground truth at the binned size. Every footprint (full and core) is the mean of its
   K x K blocks, on the binned frame's grid; centres move to binned pixel coordinates, (c - (K - 1) / 2) / K, with
   pixel centres at integers; flags and true traces are copied unchanged (so `detectable` is the full-resolution

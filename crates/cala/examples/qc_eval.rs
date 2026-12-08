@@ -828,9 +828,9 @@ impl Drift {
         }
     }
 
-    fn apply(&self, frame: &mut [u8], t: usize) {
+    fn apply(&self, frame: &mut [f32], t: usize) {
         let a = t as f32 / self.total;
-        // Deterministic sub-grey dither so the u8 rounding does not quantise
+        // Deterministic sub-grey dither so the floor to whole grey levels does not quantise
         // the small injected changes away.
         let mut h = (t as u32).wrapping_mul(2654435761);
         for (i, v) in frame.iter_mut().enumerate() {
@@ -838,9 +838,9 @@ impl Drift {
             h ^= h >> 17;
             h ^= h << 5;
             let dith = (h >> 8) as f32 / (1u32 << 24) as f32;
-            let x = f32::from(*v) * (1.0 + self.gain * a * self.p[i])
-                + self.offset * a * self.c[i % self.width];
-            *v = (x + dith).floor().clamp(0.0, 255.0) as u8;
+            let x =
+                *v * (1.0 + self.gain * a * self.p[i]) + self.offset * a * self.c[i % self.width];
+            *v = (x + dith).floor().clamp(0.0, 255.0);
         }
     }
 }
@@ -1136,7 +1136,7 @@ struct LookBack {
     buf: Vec<f32>,
     y: Vec<f32>,
     valid: Vec<u8>,
-    raw: Vec<u8>,
+    raw: Vec<f32>,
     raw_start: usize,
     raw_n: usize,
     frames: u64,
@@ -2425,7 +2425,7 @@ impl Pipeline {
 
     /// Front half, session warp and motion of `raw` into `out` (registered,
     /// before the back half) and `self.valid`.
-    fn front_motion(&mut self, raw: &[u8], out: &mut [f32]) -> (MotionRecord, [f32; 5]) {
+    fn front_motion(&mut self, raw: &[f32], out: &mut [f32]) -> (MotionRecord, [f32; 5]) {
         let fr = self.pre.front(raw, &mut self.buf).unwrap();
         let front = [
             fr.input_mean,
@@ -2455,7 +2455,7 @@ impl Pipeline {
     /// session on them, and keep them for `frame`.
     fn prefetch_session(
         &mut self,
-        raws: &[u8],
+        raws: &[f32],
         cfg: &calab_cala::preprocess::session::SessionBackConfig,
     ) -> calab_cala::preprocess::session::SessionBackFit {
         let px = self.pre.dims().pixels();
@@ -2476,7 +2476,7 @@ impl Pipeline {
 
     /// Like `frame`, but a motion run warps by the stored record of frame
     /// `t` (no estimation, the corrector's state is unchanged).
-    fn frame_replay(&mut self, raw: &[u8], out: &mut [f32], t: usize) -> Option<(f32, f32)> {
+    fn frame_replay(&mut self, raw: &[f32], out: &mut [f32], t: usize) -> Option<(f32, f32)> {
         self.pre.front(raw, &mut self.buf).unwrap();
         if let Some(w) = self.warp_at(t).cloned() {
             let mut tmp = Vec::new();
@@ -2500,7 +2500,7 @@ impl Pipeline {
     }
 
     /// Returns the rigid shift of the frame (motion runs).
-    fn frame(&mut self, raw: &[u8], out: &mut [f32]) -> Option<(f32, f32)> {
+    fn frame(&mut self, raw: &[f32], out: &mut [f32]) -> Option<(f32, f32)> {
         if self.mc.is_some() && (self.session_warp.is_some() || !self.prepared.is_empty()) {
             let (rec, front) = match self.prepared.pop_front() {
                 Some((f, v, rec, front)) => {
@@ -2968,7 +2968,7 @@ fn rescore(
 
 impl Pipeline {
     /// Like `frame`, also returning the registered frame before the floor.
-    fn frame_split(&mut self, raw: &[u8], pre: &mut [f32], out: &mut [f32]) {
+    fn frame_split(&mut self, raw: &[f32], pre: &mut [f32], out: &mut [f32]) {
         self.pre.front(raw, &mut self.buf).unwrap();
         match &mut self.mc {
             Some(mc) => {

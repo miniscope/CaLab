@@ -24,7 +24,7 @@ import { MotionCorrector, Preprocessor, PreprocessWarmup, SessionAligner } from 
 import type { CalibrationSource, FastLoop } from './fast-loop.ts';
 import { type FlatFieldApplied, type FlatFieldMap, type FlatFieldSource } from './flat-field.ts';
 import type { FlatFieldSink } from './flat-field-runner.ts';
-import { sessionBoundaries, type FramePixels } from './frame-source.ts';
+import { newFramePixels, sessionBoundaries, type FramePixels } from './frame-source.ts';
 import {
   boundariesInBatch,
   NO_SESSION_HOOKS,
@@ -236,7 +236,6 @@ export class FrontStage {
   private readonly width: number;
   private readonly height: number;
   private readonly px: number;
-  private readonly sixteen: boolean;
   private readonly factor: number;
   private warmup: PreprocessWarmup | null = null;
   private pre: Preprocessor | null = null;
@@ -296,7 +295,7 @@ export class FrontStage {
     );
     const reader = binnedReader(rawReader, spatialBinningOf(this.params.params));
     this.reader = reader;
-    const { width, height, bitDepth, frameCount: recorded } = reader.info;
+    const { width, height, frameCount: recorded } = reader.info;
     const frameCount = replay ? replay.frameCount : recorded;
     if (replay && (replay.frameCount < 1 || replay.frameCount > recorded))
       throw new RangeError(
@@ -315,11 +314,10 @@ export class FrontStage {
     this.width = width;
     this.height = height;
     this.px = width * height;
-    this.sixteen = bitDepth === 16;
     this.factor = previewFactor(width, height, this.plan.previewMaxSide);
     this.warmup = new PreprocessWarmup(width, height, paramsHandle(this.params.json));
     this.fastSetup = { width, height, batchSize: this.plan.batchSize, params: this.params.json };
-    this.raw = this.sixteen ? new Uint16Array(0) : new Uint8Array(0);
+    this.raw = newFramePixels(reader.info, 0);
   }
 
   /**
@@ -386,8 +384,9 @@ export class FrontStage {
     };
     if (s.phase === 'calibrate') {
       const w = this.warmup!;
-      if (this.sixteen) w.pushFrames16(raw as Uint16Array, s.count);
-      else w.pushFrames(raw as Uint8Array, s.count);
+      if (raw instanceof Float32Array) w.pushFramesF32(raw, s.count);
+      else if (raw instanceof Uint16Array) w.pushFrames16(raw, s.count);
+      else w.pushFrames(raw, s.count);
       let calib: StageCalibration | undefined;
       if (s.last) calib = this.finishCalibration();
       const t2 = now();
@@ -743,7 +742,6 @@ export class FrontStage {
       height: this.height,
       fovMask: pre.fovMask(),
       params: this.params.json,
-      sixteen: this.sixteen,
       ...(this.flat?.initial ? { seed: this.flat.initial } : {}),
     });
     return { fovMask: pre.fovMask(), preState: pre.state() };
@@ -755,13 +753,14 @@ export class FrontStage {
     count: number,
     out: Float32Array,
   ): Float64Array {
-    if (this.sixteen) return pre.frontFrames16(raw as Uint16Array, count, out);
-    return pre.frontFrames(raw as Uint8Array, count, out);
+    if (raw instanceof Float32Array) return pre.frontFramesF32(raw, count, out);
+    if (raw instanceof Uint16Array) return pre.frontFrames16(raw, count, out);
+    return pre.frontFrames(raw, count, out);
   }
 
   private async readRaw(start: number, count: number): Promise<FramePixels> {
     const n = count * this.px;
-    if (this.raw.length < n) this.raw = this.sixteen ? new Uint16Array(n) : new Uint8Array(n);
+    if (this.raw.length < n) this.raw = newFramePixels(this.reader.info, n);
     return this.reader.readFrames(start, count, this.raw.subarray(0, n));
   }
 }
@@ -781,6 +780,7 @@ export function frontReplay(
 ): Float64Array {
   const offset = rec.flickerOffset.subarray(start, start + count);
   const gain = rec.flickerGain.subarray(start, start + count);
+  if (raw instanceof Float32Array) return pre.frontFramesReplayF32(raw, count, offset, gain, out);
   if (raw instanceof Uint16Array) return pre.frontFramesReplay16(raw, count, offset, gain, out);
   return pre.frontFramesReplay(raw, count, offset, gain, out);
 }
@@ -805,7 +805,6 @@ export interface FrontReplayBatch {
 export class FrontReplay {
   private raw: FramePixels;
   private readonly px: number;
-  private readonly sixteen: boolean;
 
   constructor(
     /** The recording, binned as the run's (`binnedReader`). */
@@ -813,17 +812,16 @@ export class FrontReplay {
     private readonly pre: Preprocessor,
     private readonly rec: Pick<RunSpan, 'flickerOffset' | 'flickerGain'>,
   ) {
-    const { width, height, bitDepth } = reader.info;
+    const { width, height } = reader.info;
     this.px = width * height;
-    this.sixteen = bitDepth === 16;
-    this.raw = this.sixteen ? new Uint16Array(0) : new Uint8Array(0);
+    this.raw = newFramePixels(reader.info, 0);
   }
 
   /** Frames `[start, start + count)` into the first `count` frames of `out`. */
   async run(start: number, count: number, out: Float32Array): Promise<FrontReplayBatch> {
     const t0 = now();
     const n = count * this.px;
-    if (this.raw.length < n) this.raw = this.sixteen ? new Uint16Array(n) : new Uint8Array(n);
+    if (this.raw.length < n) this.raw = newFramePixels(this.reader.info, n);
     const raw = await this.reader.readFrames(start, count, this.raw.subarray(0, n));
     const t1 = now();
     const rec = frontReplay(this.pre, raw, count, out.subarray(0, n), this.rec, start);

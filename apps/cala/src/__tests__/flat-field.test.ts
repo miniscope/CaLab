@@ -179,7 +179,7 @@ describe('flat field in the stages', () => {
     const sink = new RecordingSink();
     const r = await chain({ flat: { sink, session: 7 } });
     expect(sink.started).toHaveLength(1);
-    expect(sink.started[0]).toMatchObject({ session: 7, width: W, height: H, sixteen: false });
+    expect(sink.started[0]).toMatchObject({ session: 7, width: W, height: H });
     expect(sink.started[0].fovMask.length).toBe(PX);
     expect(sink.stopped).toBe(1);
     // Every process batch arrived once, with B's shifts and the raw frames of that batch.
@@ -410,7 +410,6 @@ describe('flat-field runner (the estimator driver)', () => {
       height: H,
       fovMask: fov,
       params: resolvedParams({ flat_field: { first_map_s: 20, refine_every_s: 10 } }, 20, W, H),
-      sixteen: false,
     });
     // Frames of a scene panned over four positions, 20 frames each.
     const positions: [number, number][] = [
