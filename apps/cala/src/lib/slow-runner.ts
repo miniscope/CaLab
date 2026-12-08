@@ -2071,7 +2071,7 @@ export class SlowRunner {
       this.status(0, 0);
       return;
     }
-    // Visits out still come back and are applied before the final library.
+    // No visit is out here (the drain applied them); `ending` stops any further hand-out.
     this.ending = true;
     if (!this.busy.some((b) => b)) this.finish();
   }
