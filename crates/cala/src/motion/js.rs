@@ -8,7 +8,7 @@
 use wasm_bindgen::prelude::*;
 
 use super::filter::{box_sizes, gaussian_kernel};
-use super::{Frame, Frames, MotionCorrector, MotionError, MotionRecord, Warper};
+use super::{Frames, MotionCorrector};
 use crate::js_util::{init_panic_hook, js_err};
 use crate::params::js::ResolvedParams;
 
@@ -40,11 +40,6 @@ impl JsMotionCorrector {
         self.inner.record_len() as u32
     }
 
-    #[wasm_bindgen(getter, js_name = isInitialized)]
-    pub fn is_initialized(&self) -> bool {
-        self.inner.is_initialized()
-    }
-
     /// Lit field-of-view mask (`width * height`, nonzero = inside) bounding
     /// the automatic registration region. Call before initialising.
     #[wasm_bindgen(js_name = setFovMask)]
@@ -54,42 +49,11 @@ impl JsMotionCorrector {
             .map_err(|e| js_err("setFovMask", e))
     }
 
-    /// Build the warm-up template from a batch of 8-bit frames.
-    #[wasm_bindgen(js_name = initializeU8)]
-    pub fn initialize_u8(&mut self, frames: &[u8]) -> Result<(), JsError> {
-        self.inner
-            .initialize(Frames::U8(frames))
-            .map_err(|e| js_err("initializeU8", e))
-    }
-
-    /// Build the warm-up template from a batch of float frames.
-    #[wasm_bindgen(js_name = initializeF32)]
-    pub fn initialize_f32(&mut self, frames: &[f32]) -> Result<(), JsError> {
-        self.inner
-            .initialize(Frames::F32(frames))
-            .map_err(|e| js_err("initializeF32", e))
-    }
-
-    /// Open a streaming warm-up. Push batches with `warmupPushU8` /
-    /// `warmupPushF32`, then `warmupFinish`. Builds the same template as
-    /// `initializeU8` / `initializeF32` without a JS-side frame stack.
+    /// Open a streaming warm-up. Push batches with `warmupPushF32`, then
+    /// `warmupFinish`: the warm-up template without a JS-side frame stack.
     #[wasm_bindgen(js_name = warmupBegin)]
     pub fn warmup_begin(&mut self) {
         self.inner.warmup_begin();
-    }
-
-    /// Frames pushed to the open warm-up so far.
-    #[wasm_bindgen(getter, js_name = warmupCount)]
-    pub fn warmup_count(&self) -> u32 {
-        self.inner.warmup_count() as u32
-    }
-
-    /// Add a batch of 8-bit frames to the open warm-up.
-    #[wasm_bindgen(js_name = warmupPushU8)]
-    pub fn warmup_push_u8(&mut self, frames: &[u8]) -> Result<(), JsError> {
-        self.inner
-            .warmup_push(Frames::U8(frames))
-            .map_err(|e| js_err("warmupPushU8", e))
     }
 
     /// Add a batch of float frames to the open warm-up.
@@ -108,19 +72,6 @@ impl JsMotionCorrector {
             .map_err(|e| js_err("warmupFinish", e))
     }
 
-    /// Correct a batch of 8-bit frames into `out`, records into `records`.
-    #[wasm_bindgen(js_name = processU8)]
-    pub fn process_u8(
-        &mut self,
-        frames: &[u8],
-        out: &mut [f32],
-        records: &mut [f32],
-    ) -> Result<(), JsError> {
-        self.inner
-            .process_batch(Frames::U8(frames), out, records)
-            .map_err(|e| js_err("processU8", e))
-    }
-
     /// Correct a batch of float frames into `out`, records into `records`.
     #[wasm_bindgen(js_name = processF32)]
     pub fn process_f32(
@@ -134,19 +85,6 @@ impl JsMotionCorrector {
             .map_err(|e| js_err("processF32", e))
     }
 
-    /// Replay a batch of 8-bit frames with their records (no estimation).
-    #[wasm_bindgen(js_name = applyU8)]
-    pub fn apply_u8(
-        &mut self,
-        frames: &[u8],
-        records: &[f32],
-        out: &mut [f32],
-    ) -> Result<(), JsError> {
-        self.inner
-            .apply_batch(Frames::U8(frames), records, out)
-            .map_err(|e| js_err("applyU8", e))
-    }
-
     /// Replay a batch of float frames with their records (no estimation).
     #[wasm_bindgen(js_name = applyF32)]
     pub fn apply_f32(
@@ -158,32 +96,6 @@ impl JsMotionCorrector {
         self.inner
             .apply_batch(Frames::F32(frames), records, out)
             .map_err(|e| js_err("applyF32", e))
-    }
-
-    /// Validity mask (1 = source pixel inside the frame) of one flat record.
-    #[wasm_bindgen(js_name = validMask)]
-    pub fn valid_mask(&mut self, record: &[f32], out: &mut [u8]) -> Result<(), JsError> {
-        let rec = MotionRecord::from_flat(record).map_err(|e| js_err("validMask", e))?;
-        let warper: Warper = match self.inner.geometry() {
-            Some(g) => g.warper().map_err(|e| js_err("validMask", e))?,
-            None => return Err(js_err("validMask", MotionError::NotInitialized)),
-        };
-        warper
-            .validity_mask((rec.dy, rec.dx), &rec.residual, out)
-            .map_err(|e| js_err("validMask", e))
-    }
-
-    /// Correct one 8-bit frame (convenience for interactive use).
-    #[wasm_bindgen(js_name = processFrameU8)]
-    pub fn process_frame_u8(&mut self, frame: &[u8], out: &mut [f32]) -> Result<Vec<f32>, JsError> {
-        let rec = self
-            .inner
-            .process(Frame::U8(frame), out)
-            .map_err(|e| js_err("processFrameU8", e))?;
-        let mut flat = vec![0.0; MotionRecord::flat_len(rec.residual.len())];
-        rec.write_flat(&mut flat)
-            .map_err(|e| js_err("processFrameU8", e))?;
-        Ok(flat)
     }
 
     /// `[y0, x0, height, width]` of the registration region (empty before
@@ -248,22 +160,6 @@ impl JsMotionCorrector {
             .map_err(|e| js_err("estimateF32Prefiltered", e))
     }
 
-    /// Patch-centre rows (frame px) of the residual grid.
-    #[wasm_bindgen(js_name = nodeYs)]
-    pub fn node_ys(&self) -> Vec<f64> {
-        self.inner
-            .geometry()
-            .map_or_else(Vec::new, |g| g.node_ys.clone())
-    }
-
-    /// Patch-centre columns (frame px) of the residual grid.
-    #[wasm_bindgen(js_name = nodeXs)]
-    pub fn node_xs(&self) -> Vec<f64> {
-        self.inner
-            .geometry()
-            .map_or_else(Vec::new, |g| g.node_xs.clone())
-    }
-
     /// The current band-passed template of the registration region.
     pub fn template(&self) -> Vec<f32> {
         self.inner.template().map_or_else(Vec::new, |t| t.to_vec())
@@ -315,12 +211,6 @@ impl JsSessionAligner {
     #[wasm_bindgen(js_name = pushReference)]
     pub fn push_reference(&mut self, frames: &[f32]) {
         self.reference.push(frames, self.h * self.w);
-    }
-
-    /// Frames in the reference so far.
-    #[wasm_bindgen(getter, js_name = referenceFrames)]
-    pub fn reference_frames(&self) -> u32 {
-        self.reference.frames()
     }
 
     /// Add registered frames to the current within-session null block
