@@ -6698,11 +6698,10 @@ fn main() {
         dims.width,
         dims.height
     );
-    // Engine library versions checked against keep, and the last pending
-    // library cropped to the slow loop's keep (source version, crop).
+    // The engine library version last checked against keep, and a keep the
+    // slow loop takes with the first forwarded frame solved under it.
     let mut keep_checked: u64 = u64::MAX;
-    let mut keep_fit_ok: u64 = u64::MAX;
-    let mut keep_crop: Option<(u64, Arc<Library>)> = None;
+    let mut slow_keep_due: Option<Vec<u8>> = None;
     pipe.null_on = session_fix.register && !sessions.is_empty();
     pipe.null_ref = session_ref_frames;
     pipe.null_fit = session_fit_frames;
@@ -6985,13 +6984,12 @@ fn main() {
                     if let Some(h) = ho.as_mut() {
                         h.set_keep(&k).unwrap();
                     }
-                    if let Some(sl) = slow.as_mut() {
-                        sl.set_keep(&k).unwrap();
+                    // The slow loop takes keep at the batch boundary: the
+                    // frames already pending were solved under the earlier
+                    // keep, and their traces belong to that library.
+                    if slow.is_some() {
+                        slow_keep_due = Some(k);
                     }
-                    if let Some(r) = via.as_mut() {
-                        r.set_keep(&k).unwrap();
-                    }
-                    keep_fit_ok = u64::MAX;
                 }
                 // A session warp's translation is part of the frame's
                 // registration (scoring, flat field); with a rotation the
@@ -7269,14 +7267,16 @@ fn main() {
                 if let (Some(fd), 0) = (factors.as_mut(), pass) {
                     fd.push(&y);
                 }
+                // A library the slow loop published under an earlier keep
+                // is cropped when the fast loop takes it.
                 if let Some(k) = pipe.keep_mask() {
                     let v = engine.library().version();
                     if v != keep_checked {
-                        assert!(
-                            engine.library().fov_within(k),
-                            "frame {t}: the fast loop's library reads pixels outside keep"
-                        );
-                        keep_checked = v;
+                        if !engine.library().fov_within(k) {
+                            let c = engine.library().cropped(k).unwrap();
+                            engine.set_library(Arc::new(c)).unwrap();
+                        }
+                        keep_checked = engine.library().version();
                     }
                 }
                 let warm = diverge.as_ref().map(|_| engine.state());
@@ -7481,27 +7481,16 @@ fn main() {
                             n_fwd += 1;
                         }
                         for (yy, tt, ll, tf) in pending.drain(..) {
-                            // A batch solved before keep last shrank: its
-                            // library is cropped to the slow loop's keep.
-                            let ll = if ll.version() == keep_fit_ok
-                                || keep_crop
-                                    .as_ref()
-                                    .is_some_and(|c| c.1.version() == ll.version())
-                            {
-                                ll
-                            } else if ll.fov_within(sl.fov_mask()) {
-                                keep_fit_ok = ll.version();
-                                ll
-                            } else {
-                                match &keep_crop {
-                                    Some((v, c)) if *v == ll.version() => c.clone(),
-                                    _ => {
-                                        let c = Arc::new(ll.cropped(sl.fov_mask()).unwrap());
-                                        keep_crop = Some((ll.version(), c.clone()));
-                                        c
-                                    }
+                            // Keep changed: the slow loop takes it before the
+                            // first frame solved under it (the app's `keep`
+                            // message goes ahead of that batch).
+                            if slow_keep_due.as_ref().is_some_and(|k| ll.fov_within(k)) {
+                                let k = slow_keep_due.take().unwrap();
+                                sl.set_keep(&k).unwrap();
+                                if let Some(r) = via.as_mut() {
+                                    r.set_keep(&k).unwrap();
                                 }
-                            };
+                            }
                             if forward {
                                 let a = Instant::now();
                                 sl.observe(&yy, &ll, &tt).unwrap();
