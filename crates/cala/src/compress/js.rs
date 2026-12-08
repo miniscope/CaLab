@@ -379,6 +379,16 @@ pub fn chol_inv_upper_batch(g: &[f32], stride: u32, ls: &[u32]) -> Result<Vec<f3
     Ok(out)
 }
 
+/// The quantization scale for preprocessed frames of `bitDepth`-bit
+/// recordings ([`super::quant_for_bit_depth`]).
+#[wasm_bindgen(js_name = compressQuant)]
+pub fn compress_quant(bit_depth: u32) -> Result<f32, JsError> {
+    if !(1..=16).contains(&bit_depth) {
+        return Err(js_err("compressQuant", "bit depth must be 1 to 16"));
+    }
+    Ok(super::quant_for_bit_depth(bit_depth))
+}
+
 /// Frames quantized as `WindowCompressor` buffers them (`quantize`: a
 /// non-finite pixel is a missing sample).
 #[wasm_bindgen(js_name = quantizeFrames)]

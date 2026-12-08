@@ -316,7 +316,13 @@ export class FrontStage {
     this.px = width * height;
     this.factor = previewFactor(width, height, this.plan.previewMaxSide);
     this.warmup = new PreprocessWarmup(width, height, paramsHandle(this.params.json));
-    this.fastSetup = { width, height, batchSize: this.plan.batchSize, params: this.params.json };
+    this.fastSetup = {
+      width,
+      height,
+      batchSize: this.plan.batchSize,
+      params: this.params.json,
+      bitDepth: reader.info.bitDepth,
+    };
     this.raw = newFramePixels(reader.info, 0);
   }
 

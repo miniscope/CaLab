@@ -24,6 +24,8 @@ export interface FastLoopSetup {
   batchSize: number;
   /** The run's resolved params (`run-params.ts`; the slow loop's flattening must match the preprocessing's). */
   params: string;
+  /** The recording's bit depth (8 or 16): the scale the factors quantize the frames at (`compressQuant`). */
+  bitDepth: number;
 }
 
 /** A live source's view of the batch just read (see `lib/live-source.ts`). */
