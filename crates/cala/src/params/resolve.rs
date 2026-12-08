@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use super::ranges::{check_ranges, field_range};
 use super::{
-    BackgroundModel, CalaParams, ClusterSign, ClusterUpdate, FactorsMode, FinalSettleLevel,
-    Flicker, Lines, MergeRule, RefineGate, SettleEngine,
+    BackgroundModel, CalaParams, ClusterSign, ClusterUpdate, FinalSettleLevel, Flicker, Lines,
+    MergeRule, RefineGate, SettleEngine,
 };
 use crate::discover::REFINE_EVERY_VISITS;
 
@@ -290,7 +290,6 @@ pub struct QcView {
 /// The factor settings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FactorsView {
-    pub mode: FactorsMode,
     pub window_frames: u64,
     /// The history review runs (`factors.history_review`).
     pub history_review: bool,
@@ -782,7 +781,6 @@ fn resolve_binned(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveErr
             motion_r2_flag: p.qc.pass.motion_r2_flag,
         },
         factors: FactorsView {
-            mode: p.factors.mode,
             window_frames: u64::from(p.factors.window_frames),
             history_review: p.factors.history_review,
         },

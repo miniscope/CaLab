@@ -166,8 +166,8 @@ describe('readConfig', () => {
     expect(msg('{"format": "cala-run"}')).toMatch(/not a config file/);
     expect(msg('{"format": "calab-config", "app": "cadecon"}')).toMatch(/cadecon/);
     expect(msg('{"format": "calab-config", "version": 99}')).toMatch(/this cala reads version/);
-    expect(msg('{"format": "calab-config", "params_version": 7, "params": {}}')).toMatch(
-      /version 7/,
+    expect(msg('{"format": "calab-config", "params_version": 99, "params": {}}')).toMatch(
+      /version 99/,
     );
     expect(msg('{"hello": 1}')).toMatch(/No cala settings/);
     expect(msg('not json')).toMatch(/Not JSON/);
@@ -741,7 +741,7 @@ describe('createParamLayers', () => {
         format: 'calab-config',
         version: 2,
         app: 'cala',
-        params_version: 6,
+        params_version: 7,
         params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 40 }, x: 1 },
         sources: {
           '/scales/cell_diameter_px': 'file:v4.json',
@@ -991,8 +991,8 @@ describe('a config from a past run', () => {
   });
 
   it('refuses a run file of another params version (read from its config)', () => {
-    const r = readConfigJson({ ...run, config: { ...run.config, params_version: 7 } }, 'x');
-    expect(isRefusal(r) && r.message).toContain('Params version 7');
+    const r = readConfigJson({ ...run, config: { ...run.config, params_version: 99 } }, 'x');
+    expect(isRefusal(r) && r.message).toContain('Params version 99');
   });
 
   it("writes a run's request as a config file, with the run's sources", () => {
