@@ -38,8 +38,8 @@ This note screens those statistics offline on Discover-time dumps. Nothing in th
 ## Gates (declared before the seed 5-9 runs were scored)
 
 Populations: the final library of each run (classes from `final.tsv`: matched = Hungarian footprint r ≥ 0.7 to a
-detectable unit; false cells by their light on ground-truth bodies: `noise` has no host, `piece_dup` one, `merge`
-two or more), and every cell id Discover ever held (labelled from its last Discover footprint, r ≥ 0.7 to a unit
+detectable unit; false cells by their light on ground-truth bodies: `noise` has no host, a piece or duplicate one,
+`merge` two or more), and every cell id Discover ever held (labelled from its last Discover footprint, r ≥ 0.7 to a unit
 without the Hungarian step). Cells born in the Final settle have no Discover frames and are reported apart.
 Pooled over v3_static and v3_motion s5-s9; msv3_halo s5-s9 for the background test.
 
@@ -75,6 +75,20 @@ Pooled over v3_static and v3_motion s5-s9; msv3_halo s5-s9 for the background te
 - The evidence-against tests are also summarised by an effect-size score that needs no null: per cell, the median
   over its event blocks of the share of the event the background column takes (`bg_frac`) and of the misfit
   modes' excess over noise relative to the event (`misfit_frac`), as AUC between true and false cells.
+
+### Changes after the seed 5 runs were scored (gates unchanged)
+
+- **Classes from the shared classifier.** The false-cell classes come from `fp_classes.py` (main thresholds τ 0.2,
+  θ 0.25, κ 0.5), the classifier other cala measurements use, in place of this script's simplified copy. It splits
+  `piece_dup` into `piece_m`, `piece_u`, `dup` and `miss`; `noise` (no host) and `merge` (two or more hosts) keep
+  their definitions, so G-D and G-against read the same populations. On seed 5 the noise class went from 4 to 3
+  cells (motion) and the matched counts did not change.
+- **Rows added after seed 5 was scored (post hoc, no gate):** placebo confirmations counted from 60 s (a start-up
+  transient confirms a few sites in frames 220-380 of static s5); the pair gate `both_v` (ratio re-learned per
+  library version); the gate denominators "of firing"; matched cells and pairs by event size.
+- **Exploratory variants (fixed after seed 5, judged on seeds 6-9 apart):** the misfit test with misfit up to 10 %
+  of the event counted as consistent, and the pair test with deviations from the fitted ratio up to 20 % of the
+  block's vector length counted as "one cell".
 
 ## Results
 

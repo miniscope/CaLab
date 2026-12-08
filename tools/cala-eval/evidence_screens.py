@@ -628,7 +628,7 @@ def auc(pos, neg):
 # ------------------------------------------------------------------------------------------------------- one run
 
 
-def run_screens(run: Path, sim: Path | None, fps: float, until_s: float | None = None):
+def run_screens(run: Path, sim: Path | None, fps: float, until_s: float | None = None, kappa: float | None = None):
     global _FPS, _NB
     _FPS, _NB = fps, max(1, int(round(fps)))
     d = Dump(run / "evidence.bin", None if until_s is None else int(round(until_s * fps)), with_pairs=sim is not None)
@@ -643,7 +643,10 @@ def run_screens(run: Path, sim: Path | None, fps: float, until_s: float | None =
     if gt_free is not None:
         res["null_gt_free"] = null_stats(d, gt_free, fps)
     sites = gt_free if gt_free is not None else lib_free
-    kappa = res["null_gt_free" if gt_free is not None else "null_lib_free"].get("kappa_1s", 1.0)
+    measured = res["null_gt_free" if gt_free is not None else "null_lib_free"].get("kappa_1s")
+    # Without cell-free placebo sites the null is unmeasured: kappa must be given, else 1 (uncalibrated).
+    kappa = kappa if kappa is not None else (measured if measured is not None else 1.0)
+    res["kappa_measured"] = measured
     res["kappa_used"] = kappa
     res["entries"] = placebo_entries(d, sites, fps, kappa, hours)
     # Sensitivity: the first minute (preprocessing warm-up, a near-empty library) left out.
@@ -861,13 +864,14 @@ def main(argv=None):
     r.add_argument("--out", type=Path)
     r.add_argument("--baseline", default="60", help="causal baseline window, s, or 'none'")
     r.add_argument("--until-s", type=float, help="score only the frames before this time, s (real recordings)")
+    r.add_argument("--kappa", type=float, help="kappa at 1 s blocks to use instead of the run's placebo estimate")
     t = sub.add_parser("table")
     t.add_argument("files", nargs="+", type=Path)
     a = ap.parse_args(argv)
     if a.cmd == "run":
         global BASELINE_S
         BASELINE_S = None if a.baseline == "none" else float(a.baseline)
-        res = run_screens(a.run_dir, a.sim, a.fps, a.until_s)
+        res = run_screens(a.run_dir, a.sim, a.fps, a.until_s, a.kappa)
         out = a.out or a.run_dir / "evidence_screens.json"
         out.write_text(json.dumps(res, default=float))
         print(json.dumps({k: v for k, v in res.items() if k not in ("cells", "pairs")}, indent=1, default=float))
