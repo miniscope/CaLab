@@ -29,8 +29,10 @@ motion), every finite output sample quantized at 64 and at 1/4:
 | 64        | −1383.7 … 5974.3                | 46,239,462 (12.8 %)            | 0                    | 2.0                  |
 
 The clipped samples are the brightest ones, the peaks of events. The step of 4 grey levels adds 4²/12 ≈ 1.3 grey
-level² of rounding variance; at G = 16 the sim's noise is 16 times its 8-bit σ, so that is far below the noise, and
-it reaches the factors only (Extract reads the file).
+level² of rounding variance, in the factors only (Extract reads the file). For data that fill the 16-bit range (the
+scaled sims here) that is far below the noise. When an unscaled 10–12-bit sensor value sits in a `u16` container, the
+step of 4 can be comparable to the noise σ: the quantizer follows the container's bit depth, not the sensor's. Not
+measured on such data.
 
 The measuring program was a throwaway binary linking the crate; its whole logic is the paragraph above. The unit test
 `compress::tests::the_quantization_range_follows_the_bit_depth` and `run-cells.test.ts` ("quantizes a 16-bit recording
@@ -41,3 +43,4 @@ on a range that holds its values") hold the contract.
 - No paired seeds 5–9 evaluation: every sim and every real recording in `cala-data` is 8-bit, where the change is
   bit-identical by construction (the same constant reaches the same code). `qc_eval` reads 8-bit AVI only.
 - No 16-bit recording was run end to end.
+- No 10–12-bit data in a 16-bit container, where the step of 4 may matter.
