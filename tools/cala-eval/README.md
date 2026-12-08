@@ -59,8 +59,12 @@ Design: sections 3.2 to 3.5 of the cala overhaul plan (not in the repo).
 - `evidence_screens.py`: offline screens of a sequential decision rule for cells (confirmation by
   accumulated e-values, evidence-against tests, a pair test) on `qc_eval --evidence-dump DIR` files
   (`crates/cala/src/qc/evidence.rs`): placebo null (κ, T_B, tails), per-cell and per-pair replays with
-  ground-truth labels (`--sim`), and undecided entries per hour. Needs numpy; tests in
-  `test_evidence_screens.py` (`results/2026-12-07-evidence-screens.md`).
+  ground-truth labels (`--sim`), and undecided entries per hour; `--until-s` scores a recording's first
+  seconds only. Needs numpy; tests in `test_evidence_screens.py`
+  (`results/2026-12-07-evidence-screens.md`).
+- `fp_classes.py`: the false-cell classifier of `qc_eval` sim runs (noise, merge, piece of a matched or
+  unmatched unit, duplicate, missed unit) from the cells' light on ground-truth bodies, with a sensitivity
+  grid of its thresholds (`OUT.tsv LABEL=RUN=SIM ...`); `evidence_screens.py` uses its classes.
 - `seed_jaccard.py`: seed-to-seed reproducibility of two `qc_eval real` runs
   (`<runA> <runB> [--min-cos 0.5]`); needs numpy.
 - `churn_attribution.py`: attributes late footprint changes in a
