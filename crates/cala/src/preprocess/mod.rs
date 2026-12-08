@@ -74,8 +74,8 @@ pub mod warmup;
 mod js;
 
 pub use pipeline::{
-    Calibration, FrameRegistrar, NoRegistration, PreprocessConfig, PreprocessRecord,
-    PreprocessState, Preprocessor,
+    hide_missing, restore_missing, Calibration, FrameRegistrar, NoRegistration, PreprocessConfig,
+    PreprocessRecord, PreprocessState, Preprocessor,
 };
 
 use std::fmt;

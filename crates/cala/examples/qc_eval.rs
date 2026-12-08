@@ -579,7 +579,7 @@ use calab_cala::preprocess::flatfield::{
 use calab_cala::preprocess::flatten::GlowFlattener;
 use calab_cala::preprocess::hot_pixels::{HotPixelMap, FLAG_COLD, FLAG_HOT, FLAG_STUCK};
 use calab_cala::preprocess::warmup::WarmupAccumulator;
-use calab_cala::preprocess::{Calibration, Dims, Preprocessor};
+use calab_cala::preprocess::{hide_missing, restore_missing, Calibration, Dims, Preprocessor};
 use calab_cala::qc::heldout::{HeldOutConfig, HeldOutScore, HeldOutWindow};
 use calab_cala::qc::{CellQc, GlobalQc, QcMonitor};
 use calab_cala::trace::{
@@ -6396,6 +6396,7 @@ fn main() {
     let mut own: Option<HashMap<u64, (Vec<usize>, u32)>> = None;
     let mut hist = History::default();
     let mut y = vec![0.0f32; n_px];
+    let mut held: Vec<(u32, f32)> = Vec::new();
     let mut cells_out = qc_header();
     let mut global = String::new();
     for f in GlobalQc::FIELDS.iter().take(GlobalQc::FIELDS.len() - 1) {
@@ -6908,7 +6909,15 @@ fn main() {
                     fd.push(&y);
                 }
                 let warm = diverge.as_ref().map(|_| engine.state());
+                // The solve and QC see the samples that hold no data as missing, as the
+                // app's fused back-and-solve does; everything else reads the back half's levels.
+                held.clear();
+                if pipe.mc.is_some() {
+                    pipe.pre.missing_samples(&y, &pipe.valid, 0, &mut held);
+                }
+                hide_missing(&mut y, &held);
                 let tr = engine.process(&y).unwrap();
+                restore_missing(&mut y, &held);
                 if let (Some(dv), Some(warm)) = (diverge.as_mut(), warm) {
                     dv.frame(t, &y, &engine, &warm, &tr);
                 }
@@ -6936,7 +6945,9 @@ fn main() {
                     b.frame(t, &pipe, lib.ids(), &tr);
                 }
                 let a = Instant::now();
+                hide_missing(&mut y, &held);
                 q.observe_shifted(&y, &lib, &tr, shift).unwrap();
+                restore_missing(&mut y, &held);
                 qc_ms.push(a.elapsed().as_secs_f64() * 1e3);
                 if t.is_multiple_of(200) {
                     q.set_noise(pipe.pre.noise().sigma()).unwrap();

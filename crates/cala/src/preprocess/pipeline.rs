@@ -541,6 +541,39 @@ impl Preprocessor {
         rec
     }
 
+    /// The validity of the frame [`Self::back_rigid`] last processed
+    /// (`valid != 0`: the sample holds data; empty before the first call).
+    pub fn last_valid(&self) -> &[u8] {
+        &self.valid
+    }
+
+    /// Appends to `held` the samples of `frame` (a [`Self::back_masked`]
+    /// output with validity `valid`) at FOV pixels that hold no data: each
+    /// one's index plus `offset` and its value. The back half gives such a
+    /// pixel its recent level (so the slow loop and the factors see no step);
+    /// the trace solve must see it as missing (NaN: zero weight,
+    /// [`crate::trace::TraceEngine::process_into`]), not as data. Write NaN
+    /// there for the solve with [`hide_missing`] and the levels back after
+    /// it with [`restore_missing`].
+    pub fn missing_samples(
+        &self,
+        frame: &[f32],
+        valid: &[u8],
+        offset: u32,
+        held: &mut Vec<(u32, f32)>,
+    ) {
+        for (i, ((&v, &m), &ok)) in frame
+            .iter()
+            .zip(self.calib.fov.mask())
+            .zip(valid)
+            .enumerate()
+        {
+            if m != 0 && ok == 0 && v.is_finite() {
+                held.push((offset + i as u32, v));
+            }
+        }
+    }
+
     /// A new session starts with the next frame fed to [`Self::front`]: the
     /// flicker reference is re-seated on it (see [`super::session`]).
     pub fn begin_session_front(&mut self) {
@@ -1009,6 +1042,21 @@ impl PreprocessState {
     }
 }
 
+/// NaN at the samples [`Preprocessor::missing_samples`] listed (`held`:
+/// index into `frames`, value).
+pub fn hide_missing(frames: &mut [f32], held: &[(u32, f32)]) {
+    for &(i, _) in held {
+        frames[i as usize] = f32::NAN;
+    }
+}
+
+/// Puts back the values [`hide_missing`] replaced.
+pub fn restore_missing(frames: &mut [f32], held: &[(u32, f32)]) {
+    for &(i, v) in held {
+        frames[i as usize] = v;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1111,6 +1159,53 @@ mod tests {
             }
         }
         assert_eq!(bits(&c.noise().sigma()), bits(&d.noise().sigma()));
+    }
+
+    #[test]
+    fn the_samples_missing_after_a_shift_are_listed_hidden_and_restored() {
+        let dims = Dims::new(24, 20).unwrap();
+        let frames = synthetic(dims, 40);
+        let cfg = PreprocessConfig::for_fps(20.0);
+        let mut a = calibrated(dims, &frames, &cfg);
+        let n = dims.pixels();
+        let mut out = vec![0.0; n];
+        let mut v = vec![0u8; n];
+        let mut seen = 0;
+        for (t, f) in frames.iter().enumerate() {
+            // Shift by 0 or 3 rows: the top rows of the FOV come and go.
+            let s = if t % 4 < 2 { 0.0 } else { 3.0 };
+            a.process(f, &mut out, &mut RowShift(s)).unwrap();
+            a.source_mask().fill_rigid((s, 0.0), &mut v).unwrap();
+            assert_eq!(a.last_valid(), &v[..], "frame {t}");
+            // Listed at an offset into a batch of two frames.
+            let mut batch = [vec![0.0; n], out.clone()].concat();
+            let mut held = Vec::new();
+            a.missing_samples(&out, a.last_valid(), n as u32, &mut held);
+            let fov = a.calibration().fov().mask();
+            let want: Vec<(u32, f32)> = (0..n)
+                .filter(|&i| fov[i] != 0 && v[i] == 0 && out[i].is_finite())
+                .map(|i| ((n + i) as u32, out[i]))
+                .collect();
+            assert_eq!(held, want, "frame {t}");
+            seen += held.len();
+            let before: Vec<u32> = batch.iter().map(|x| x.to_bits()).collect();
+            hide_missing(&mut batch, &held);
+            for (i, x) in batch.iter().enumerate() {
+                let listed = held.iter().any(|&(j, _)| j as usize == i);
+                assert_eq!(
+                    x.is_nan(),
+                    listed || f32::from_bits(before[i]).is_nan(),
+                    "frame {t}"
+                );
+            }
+            restore_missing(&mut batch, &held);
+            assert_eq!(
+                batch.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                before
+            );
+        }
+        // Pixels valid before the shift are held at a finite level, so some are listed.
+        assert!(seen > 0);
     }
 
     #[test]

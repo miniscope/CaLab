@@ -131,7 +131,10 @@ impl JsWarmup {
         let cal =
             Calibration::from_warmup(&self.acc, &self.cfg).map_err(|e| js_err("finish", e))?;
         let inner = Preprocessor::new(cal, &self.cfg).map_err(|e| js_err("finish", e))?;
-        Ok(JsPreprocessor { inner })
+        Ok(JsPreprocessor {
+            inner,
+            held: Vec::new(),
+        })
     }
 }
 
@@ -139,6 +142,8 @@ impl JsWarmup {
 #[wasm_bindgen(js_name = Preprocessor)]
 pub struct JsPreprocessor {
     inner: Preprocessor,
+    /// Scratch of the fused back-and-solve calls: a batch's missing samples.
+    held: Vec<(u32, f32)>,
 }
 
 impl JsPreprocessor {
@@ -250,6 +255,8 @@ impl JsPreprocessor {
 
     /// The batch of `backFramesRegistered`, with `fov` (if any, and of more
     /// than 0 pixels) folded around the back half.
+    /// With `held`, the batch's missing samples are appended to it
+    /// (`Preprocessor::missing_samples`).
     fn back_registered(
         &mut self,
         frames: &mut [f32],
@@ -257,6 +264,7 @@ impl JsPreprocessor {
         dy: &[f32],
         dx: &[f32],
         fov: Option<&mut FovAccumulator>,
+        mut held: Option<&mut Vec<(u32, f32)>>,
     ) -> Result<Vec<f64>, JsError> {
         const FUNC: &str = "backFramesRegistered";
         let n = self.inner.dims().pixels();
@@ -275,6 +283,10 @@ impl JsPreprocessor {
                     .inner
                     .back_rigid(f, (dy[i], dx[i]))
                     .map_err(|e| js_err(FUNC, e))?;
+                if let Some(h) = held.as_deref_mut() {
+                    let inner = &self.inner;
+                    inner.missing_samples(f, inner.last_valid(), (i * n) as u32, h);
+                }
                 rec.extend_from_slice(&[
                     r.frame_index as f64,
                     f64::from(r.floor_mean),
@@ -387,12 +399,15 @@ impl JsPreprocessor {
         dy: &[f32],
         dx: &[f32],
     ) -> Result<Vec<f64>, JsError> {
-        self.back_registered(frames, count, dy, dx, None)
+        self.back_registered(frames, count, dy, dx, None, None)
     }
 
     /// Back-process and solve one registered batch while its pixels are in
     /// WASM memory. `frames` is copied back to JS once, after both operations;
-    /// the separate calls copy the whole batch into WASM twice.
+    /// the separate calls copy the whole batch into WASM twice. The solve
+    /// sees the samples that hold no data (moved in from outside the FOV
+    /// mask) as missing (NaN); `frames` comes back with the back half's
+    /// levels there, as `backFramesRegistered` gives them.
     ///
     /// `fov`: the FOV images of the session these frames belong to, folded
     /// from the frames in WASM memory (`FovAccumulator::fold_around`): the
@@ -409,8 +424,18 @@ impl JsPreprocessor {
         dx: &[f32],
         fov: &mut JsFovAccumulator,
     ) -> Result<Vec<f32>, JsError> {
-        self.back_registered(frames, count, dy, dx, Some(&mut fov.inner))?;
-        engine.process_frames(frames, count)
+        let mut held = std::mem::take(&mut self.held);
+        held.clear();
+        let r = self
+            .back_registered(frames, count, dy, dx, Some(&mut fov.inner), Some(&mut held))
+            .and_then(|_| {
+                super::hide_missing(frames, &held);
+                let traces = engine.process_frames(frames, count);
+                super::restore_missing(frames, &held);
+                traces
+            });
+        self.held = held;
+        r
     }
 
     /// As `backTraceFramesRegistered`, with online QC. A newly made or
@@ -430,11 +455,21 @@ impl JsPreprocessor {
         refresh_qc_noise: bool,
         fov: &mut JsFovAccumulator,
     ) -> Result<Vec<f32>, JsError> {
-        self.back_registered(frames, count, dy, dx, Some(&mut fov.inner))?;
-        if refresh_qc_noise {
-            qc.set_noise(&self.inner.noise().sigma())?;
-        }
-        qc.process_frames_shifted(engine, frames, count, dy, dx)
+        let mut held = std::mem::take(&mut self.held);
+        held.clear();
+        let r = self
+            .back_registered(frames, count, dy, dx, Some(&mut fov.inner), Some(&mut held))
+            .and_then(|_| {
+                if refresh_qc_noise {
+                    qc.set_noise(&self.inner.noise().sigma())?;
+                }
+                super::hide_missing(frames, &held);
+                let traces = qc.process_frames_shifted(engine, frames, count, dy, dx);
+                super::restore_missing(frames, &held);
+                traces
+            });
+        self.held = held;
+        r
     }
 
     /// A new session starts with the next frame of `frontFrames`: re-seat
@@ -507,7 +542,10 @@ impl JsPreprocessor {
         init_panic_hook();
         let st = PreprocessState::from_bytes(state).map_err(|e| js_err("fromState", e))?;
         let inner = Preprocessor::from_state(&st).map_err(|e| js_err("fromState", e))?;
-        Ok(JsPreprocessor { inner })
+        Ok(JsPreprocessor {
+            inner,
+            held: Vec::new(),
+        })
     }
 
     /// Restore the running state (same recording, same calibration).
@@ -809,5 +847,118 @@ impl JsFovAccumulator {
     /// The max image (NaN: a pixel no value reached).
     pub fn max(&self) -> Vec<f32> {
         self.inner.max()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::trace::js::JsTraceLibraryBuilder;
+
+    const W: usize = 24;
+    const H: usize = 20;
+
+    /// A glow (whose bright disc becomes the FOV) with a little noise; plus
+    /// `act` in rows 0..6, columns 8..16 (a cell at the top of the FOV).
+    fn frame(t: usize, act: f32) -> Vec<f32> {
+        (0..W * H)
+            .map(|i| {
+                let (x, y) = ((i % W) as f32, (i / W) as f32);
+                let d =
+                    ((x - W as f32 / 2.0).powi(2) + (y - H as f32 / 2.0).powi(2)).sqrt() / W as f32;
+                let glow = (120.0 * (1.0 - 2.0 * d)).max(0.0);
+                let noise = ((i * 7919 + t * 104729) % 7) as f32 - 3.0;
+                let cell = if y < 6.0 && (8.0..16.0).contains(&x) {
+                    act
+                } else {
+                    0.0
+                };
+                glow + noise + cell
+            })
+            .collect()
+    }
+
+    fn preprocessor() -> JsPreprocessor {
+        let dims = Dims::new(W, H).unwrap();
+        let cfg = PreprocessConfig::for_fps(20.0);
+        let mut acc = WarmupAccumulator::new(dims);
+        for t in 0..40 {
+            let f: Vec<u8> = frame(t, 0.0)
+                .iter()
+                .map(|&v| v.clamp(0.0, 255.0) as u8)
+                .collect();
+            acc.push(&f).unwrap();
+        }
+        let cal = Calibration::from_warmup(&acc, &cfg).unwrap();
+        JsPreprocessor {
+            inner: Preprocessor::new(cal, &cfg).unwrap(),
+            held: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_fused_solve_sees_the_samples_without_data_as_missing() {
+        let params = ResolvedParams::new(
+            crate::params::CalaParams::default(),
+            crate::params::resolve::Context {
+                fps: Some(20.0),
+                frame: [W as u32, H as u32],
+            },
+        )
+        .unwrap();
+        let mut b = JsTraceLibraryBuilder::new(W as u32, H as u32).unwrap();
+        b.add_footprint(1, 0, 8, 6, 8, &[1.0; 48]).unwrap();
+        let lib = b.build_unfiltered().unwrap();
+        let mut fused = preprocessor();
+        let mut split = preprocessor();
+        let mut e_fused = JsTraceEngine::new(&lib, &params).unwrap();
+        let mut e_split = JsTraceEngine::new(&lib, &params).unwrap();
+        let mut e_held = JsTraceEngine::new(&lib, &params).unwrap();
+        let mut none = JsFovAccumulator::new(0);
+        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        let n = W * H;
+        let mut hidden_any = false;
+        // Unshifted batches, then batches shifted down 3 rows: the top rows
+        // of the FOV were valid and now hold no data.
+        for (k, s) in [0.0f32, 0.0, 3.0, 3.0].into_iter().enumerate() {
+            let mut batch: Vec<f32> = (0..4)
+                .flat_map(|t| frame(4 * k + t, 20.0 * ((4 * k + t) % 3) as f32))
+                .collect();
+            let (dy, dx) = ([s; 4], [0.0f32; 4]);
+            let mut by_hand = batch.clone();
+            let traces = fused
+                .back_trace_frames_registered(&mut e_fused, &mut batch, 4, &dy, &dx, &mut none)
+                .unwrap();
+            split
+                .back_frames_registered(&mut by_hand, 4, &dy, &dx)
+                .unwrap();
+            // The frames come back as the back half gives them.
+            assert_eq!(bits(&batch), bits(&by_hand), "batch {k}");
+            // The solve saw NaN at each FOV sample without data this frame.
+            let mut valid = vec![0u8; n];
+            split
+                .inner
+                .source_mask()
+                .fill_rigid((s, 0.0), &mut valid)
+                .unwrap();
+            let fov = split.inner.calibration().fov().mask().to_vec();
+            let mut nan = by_hand.clone();
+            for f in nan.chunks_exact_mut(n) {
+                for i in 0..n {
+                    if fov[i] != 0 && valid[i] == 0 && f[i].is_finite() {
+                        f[i] = f32::NAN;
+                        hidden_any = true;
+                    }
+                }
+            }
+            let want = e_split.process_frames(&nan, 4).unwrap();
+            assert_eq!(bits(&traces), bits(&want), "batch {k}");
+            // Solving on the held levels instead gives other traces.
+            let held = e_held.process_frames(&by_hand, 4).unwrap();
+            if s != 0.0 {
+                assert_ne!(bits(&traces), bits(&held), "batch {k}");
+            }
+        }
+        assert!(hidden_any);
     }
 }
