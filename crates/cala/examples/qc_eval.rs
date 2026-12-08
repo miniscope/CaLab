@@ -6723,6 +6723,9 @@ fn main() {
     let mut via: Option<VisitRunner> = None;
     let mut qc: Option<QcMonitor> = None;
     let mut gt: Option<Gt> = None;
+    // The ground truth's library on the sensor FOV: with keep on, `gt.cols`
+    // is this library cropped to the current keep.
+    let mut gt_lib: Option<Library> = None;
     let mut own: Option<HashMap<u64, (Vec<usize>, u32)>> = None;
     let mut hist = History::default();
     let mut y = vec![0.0f32; n_px];
@@ -6987,6 +6990,9 @@ fn main() {
                     // The slow loop takes keep at the batch boundary: the
                     // frames already pending were solved under the earlier
                     // keep, and their traces belong to that library.
+                    if let (Some(g), Some(gl)) = (gt.as_mut(), &gt_lib) {
+                        g.cols = columns(&gl.cropped(&k).unwrap(), dims, (0, 0));
+                    }
                     if slow.is_some() {
                         slow_keep_due = Some(k);
                     }
@@ -7058,6 +7064,7 @@ fn main() {
                 }
                 if t == start {
                     let noise = pipe.pre.noise().sigma();
+                    let sensor_fov = fov.clone();
                     // Consumers built now take the keep current at this frame.
                     let fov = pipe.keep_mask().map_or_else(|| fov.clone(), <[u8]>::to_vec);
                     if let (Some(o), Some(m), "auto") =
@@ -7074,7 +7081,14 @@ fn main() {
                         );
                     }
                     if let Some(o) = &oracle {
-                        let (g, _) = build_gt(o, dims, &fov, &noise, &mut flat);
+                        // Truth is built on the sensor FOV, so `gt.tsv` (units,
+                        // centres, SNR) is the same with keep on and off; with
+                        // keep on, matching reads it restricted to keep.
+                        let (mut g, gl) = build_gt(o, dims, &sensor_fov, &noise, &mut flat);
+                        if let Some(k) = pipe.keep_mask() {
+                            g.cols = columns(&gl.cropped(k).unwrap(), dims, (0, 0));
+                        }
+                        gt_lib = Some(gl);
                         let mut t = String::from("gt\tcy\tcx\tdetectable\tsnr\tunit\n");
                         for j in 0..g.kept.len() {
                             let _ = writeln!(
