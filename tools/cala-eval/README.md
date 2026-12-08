@@ -56,6 +56,9 @@ Design: sections 3.2 to 3.5 of the cala overhaul plan (not in the repo).
 - `baseline_table.py`: per-arm mean and sd over seeds of one or more run trees
   (`main=<runs>/base [LABEL=DIR ...] [--arms ...]`); the reference numbers in
   `results/2026-11-baseline.md`.
+- `fp_classes.py`: the false-cell classifier of `qc_eval` sim runs (noise, merge, piece of a matched or
+  unmatched unit, duplicate, missed unit) from the cells' light on ground-truth bodies, with a sensitivity
+  grid of its thresholds (`OUT.tsv LABEL=RUN=SIM ...`).
 - `seed_jaccard.py`: seed-to-seed reproducibility of two `qc_eval real` runs
   (`<runA> <runB> [--min-cos 0.5]`); needs numpy.
 - `churn_attribution.py`: attributes late footprint changes in a
