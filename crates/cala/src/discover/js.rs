@@ -15,9 +15,8 @@
 //! its result back, and `housekeep` publishes.
 //!
 //! Run stages (`apps/cala/docs/stages.md`): Discover is a run with the
-//! default edit scope from an empty library; a Refine run keeps this loop
-//! (all its state), sets the `refine` scope and is fed the recording again
-//! from frame 0. The same path as qc_eval's `--later-passes refine`.
+//! default edit scope from an empty library; the Final settle keeps this
+//! loop (all its state) and sets the `refine` scope.
 
 use std::sync::Arc;
 
@@ -341,12 +340,10 @@ impl JsSlowLoop {
     }
 
     /// Restrict the structural edits from now on: `all` (Discover, the
-    /// default), `refine` (the Refine stage: footprints keep converging,
-    /// the cell set is frozen), `refine-prune` or `refine-merge` (see
-    /// `EditScope`; not used by the app). For a Refine run, call it with
-    /// `refine` after Discover's `finalize`, then feed the recording again
-    /// from frame 0 (`observe` / `step` or visit jobs, as in Discover) and
-    /// `finalize` at its end. Visits handed out from now on carry the scope.
+    /// default), `refine` (the Final settle, and runs that keep their cell
+    /// set: footprints keep converging, the cell set is frozen), `refine-prune` or
+    /// `refine-merge` (see `EditScope`; not used by the app). Visits handed
+    /// out from now on carry the scope.
     #[wasm_bindgen(js_name = setEditScope)]
     pub fn set_edit_scope(&mut self, scope: &str) -> Result<(), JsError> {
         let s = EditScope::from_name(scope)

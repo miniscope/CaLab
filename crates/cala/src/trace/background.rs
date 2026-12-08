@@ -1,35 +1,25 @@
 //! Background models for the trace solve, and learning their spatial maps.
 //!
-//! On real 1-photon data the light left after the σ = 20 px high-pass that is
-//! not explained by cells is dominated by one global mode (most of the
-//! non-noise variance: common-mode flicker and
-//! slow gain changes, spatially a smooth vignetted gain map), then a smooth
-//! local field with a ~100-120 px correlation length. So the default model is
-//! a few smooth spatial maps with a free coefficient each per frame
-//! ([`BackgroundModel::Basis`]): the leading one is the global mode, the rest
-//! a low-rank local field. A CNMF-E-style ring (the mean of the residual in an
-//! annulus around each cell, [`BackgroundModel::Ring`]) is the alternative.
+//! [`BackgroundModel`] is the background term of a [`super::Library`]:
+//! nothing, fixed spatial maps with a free coefficient each per frame
+//! ([`BackgroundModel::Basis`]: one map is a global mode, more a global mode
+//! plus a low-rank local field), or a CNMF-E-style ring, the mean of the
+//! residual in an annulus around each cell ([`BackgroundModel::Ring`]).
 //!
-//! On the calibrated minisim recordings (`examples/trace_eval.rs`, oracle
-//! footprints) the ring is the most accurate (median trace r 0.955-0.968,
-//! 90th-percentile crosstalk ~0.11) and global + rank-k is close behind
-//! (0.948-0.960, ~0.18), both far ahead of no background (0.90-0.92, ~0.37).
-//! The ring wins there because what it removes is mostly *local*: neighbours'
-//! filtered tails outside their tight supports and cells missing from the
-//! library. Which wins on real data (where the global mode is much stronger
-//! than in the simulator) is still open, so both stay.
+//! A run's params choose between None and Ring only (`discover.background`);
+//! Basis is built by the eval examples (`examples/trace_eval.rs`,
+//! `examples/discover_eval.rs`, which compare the models on oracle
+//! footprints) and by tests.
 //!
-//! [`BackgroundLearner`] finds the maps: feed it the residual
+//! [`BackgroundLearner`] finds Basis maps: feed it the residual
 //! `y − Σ ã_i c_i` of some frames (e.g. a warm-up solved without a
 //! background), then [`BackgroundLearner::fit`] returns the leading principal
 //! components of the spatially smoothed residual (uncentred, so a static
 //! offset left by the floor subtraction is part of the span). Learn, solve
 //! the same frames again with the learned maps, and learn from that residual:
 //! the first residual is biased because the traces soaked up part of the
-//! background (three rounds lift the median trace r from 0.926 to 0.951 at
-//! halo fraction 0.45). The residual is
-//! stored block-averaged (`factor` x `factor`), so 400 frames of 600 x 600
-//! cost 9 MB at the default factor 4.
+//! background. The residual is stored block-averaged (`factor` x `factor`),
+//! so 400 frames of 600 x 600 cost 9 MB at the default factor 4.
 
 use super::{check_len, TraceError};
 use crate::preprocess::gaussian::RecursiveGaussian;

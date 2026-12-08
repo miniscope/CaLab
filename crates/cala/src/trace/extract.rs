@@ -1,8 +1,8 @@
 //! Re-extraction: traces for a span of frames as a pure function of the
 //! library, the recorded preprocessing / motion, and the raw frames.
 //!
-//! Pass 2 (back-propagation of a newer library into earlier frames) is the
-//! same per-frame solve as the online pass, so it is written as a replay:
+//! Back-propagating a newer library into earlier frames is the same
+//! per-frame solve as the online pass, so it is written as a replay:
 //! restore the [`PreprocessState`] saved at the start of the span, apply the
 //! recorded motion correction of each frame instead of re-estimating it
 //! ([`ReplayRegistrar`]), and solve with the given library. With the library
