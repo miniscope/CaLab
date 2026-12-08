@@ -38,7 +38,6 @@ describe('flat-field worker', () => {
         height: 2,
         fovMask: new Uint8Array(4),
         params: '{}',
-        sixteen: false,
       },
     });
     await vi.waitFor(() => expect(posted).toHaveLength(1));

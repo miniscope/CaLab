@@ -25,7 +25,7 @@
  * Transport-free: fed through `onSocketMessage` / `onSocketClose` by a
  * socket-like object, so it is tested with a fake socket.
  */
-import type { FramePixels, FrameSourceInfo } from './frame-source.ts';
+import type { RecordedPixels, FrameSourceInfo } from './frame-source.ts';
 import type { FrameReader, LiveBatchInfo } from './pipeline-types.ts';
 import { UNBOUNDED } from './pipeline-plan.ts';
 
@@ -102,7 +102,7 @@ export const LIVE_DEFAULTS = {
 } as const;
 
 interface Queued {
-  pixels: FramePixels;
+  pixels: RecordedPixels;
   /** Index on the acquisition side. */
   sourceIndex: number;
   /** Arrival time, performance.now(). */
@@ -381,7 +381,7 @@ export class LiveSource implements FrameReader {
    * walk, which must read in order. A read that reaches past the retained
    * frames releases everything it read and what came before.
    */
-  async readFrames(start: number, count: number, out?: FramePixels): Promise<FramePixels> {
+  async readFrames(start: number, count: number, out?: RecordedPixels): Promise<RecordedPixels> {
     if (!Number.isInteger(start) || !Number.isInteger(count) || count < 1 || start < 0)
       throw new RangeError(`Bad live read ${start}..${start + count}.`);
     this.readCalled = true;

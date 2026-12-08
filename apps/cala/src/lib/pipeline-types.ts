@@ -44,7 +44,7 @@ export interface LiveBatchInfo {
 export interface FrameReader {
   readonly info: Pick<
     FrameSourceInfo,
-    'width' | 'height' | 'bitDepth' | 'frameCount' | 'fps' | 'sessions'
+    'width' | 'height' | 'bitDepth' | 'frameCount' | 'fps' | 'sessions' | 'spatialBinning'
   >;
   readFrames(start: number, count: number, out?: FramePixels): Promise<FramePixels>;
   /**

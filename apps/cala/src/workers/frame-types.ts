@@ -1,7 +1,7 @@
 import type {
   FolderEntry,
   FrameSourceInfo,
-  FramePixels,
+  RecordedPixels,
   SessionInput,
 } from '../lib/frame-source.ts';
 import type { PipelineStepResult } from '../lib/pipeline-types.ts';
@@ -176,7 +176,7 @@ export type FrameResponse =
       start: number;
       count: number;
       /** `count * width * height` samples; `Uint16Array` for 16-bit. Transferred, not copied. */
-      pixels: FramePixels;
+      pixels: RecordedPixels;
     }
   | { type: 'pipeline-ready'; id: number; plan: PipelinePlan }
   /** Buffers inside `step` are transferred, not copied. */

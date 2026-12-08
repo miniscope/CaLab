@@ -6,7 +6,7 @@
  */
 import { createSignal, onCleanup } from 'solid-js';
 import type { FrameClient } from './frame-client.ts';
-import type { FolderEntry, FramePixels, FrameSourceInfo, SessionInput } from './frame-source.ts';
+import type { FolderEntry, RecordedPixels, FrameSourceInfo, SessionInput } from './frame-source.ts';
 import { errMsg } from './errors.ts';
 
 /** Playback rate when the recording has neither timestamps nor metadata. */
@@ -75,7 +75,7 @@ export function startPlayback(drive: PlaybackDrive): () => void {
 /** The frame on display: its stream index and pixels. */
 export interface CurrentFrame {
   index: number;
-  pixels: FramePixels;
+  pixels: RecordedPixels;
 }
 
 /** Creates the viewer state (opened recording, current frame, playback) over a frame client. */

@@ -8,7 +8,8 @@
 #       (K = 3 too with B3=1). With no NAME: the exploration's recordings (static_s5, static_s6, motion_s5,
 #       v3_static_s5) for K = 1, 2, 3. The runs read the binned AVIs as ordinary recordings, so binning costs nothing per
 #       read (`qc_eval --bin K` would decode the full-resolution frame and bin it on every read, look-back and
-#       settle re-reads included). With D2=1 also $OUT/sims/<name>_d2, the recording 2 x 2 subsampled
+#       settle re-reads included). The binned AVIs hold the block means rounded to u8; the app and `qc_eval --bin K`
+#       keep them in f32 (bin_sim.py). With D2=1 also $OUT/sims/<name>_d2, the recording 2 x 2 subsampled
 #       (`bin_sim.py --skip`).
 #   spatial_binning.sh run ARM...
 #       ARM = <name>:<variant>, e.g. v3_static_s5:b2. NAME is a sim (where it lives and its microscope preset

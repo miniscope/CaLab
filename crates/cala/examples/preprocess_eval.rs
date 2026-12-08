@@ -592,7 +592,7 @@ fn main() {
     time("convert + hot pixels", &mut || {
         for raw in sample.chunks_exact(n) {
             for (b, &v) in buf.iter_mut().zip(raw) {
-                *b = f32::from(v);
+                *b = v;
             }
             hotmap.apply(&mut buf).unwrap();
         }
