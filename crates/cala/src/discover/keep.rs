@@ -161,7 +161,6 @@ impl SlowLoop {
         let info = self.info(&self.cells[i]);
         self.cells.remove(i);
         self.ledger.remove(&id);
-        self.lives.remove(&id);
         self.fpstats.remove(&id);
         self.deleted.push(DeletedCell {
             info,
