@@ -127,5 +127,21 @@ class PairRule(unittest.TestCase):
         self.assertEqual((side, blocks), (0, 0))
 
 
+class Truncate(unittest.TestCase):
+    def test_truncate_keeps_only_early_frames(self):
+        d = object.__new__(E.Dump)
+        t = np.arange(10)
+        d.cells = {1: dict(t=t, u=t * 1.0, m=np.zeros((10, 3)), v=np.ones(10)), 2: dict(t=t + 8, u=t * 1.0)}
+        d.pairs = {(1, 2): dict(t=t + 5, ui=t * 1.0, uj=t * 1.0, V=np.ones((10, 3)), ver=np.zeros(10))}
+        d.placebo_t, d.placebo_u, d.placebo_v = t, np.ones((10, 4)), np.ones((10, 4))
+        d.frames = 18
+        d.truncate(6)
+        self.assertEqual(d.frames, 6)
+        self.assertEqual(list(d.cells), [1])
+        self.assertEqual(d.cells[1]["m"].shape, (6, 3))
+        self.assertEqual(d.pairs[(1, 2)]["t"].tolist(), [5])
+        self.assertEqual(d.placebo_u.shape, (6, 4))
+
+
 if __name__ == "__main__":
     unittest.main()

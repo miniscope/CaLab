@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Offline screens of a sequential decision rule for cala, on `qc_eval --evidence-dump` files.
 
-    evidence_screens.py run RUN_DIR [--sim SIM_DIR] [--fps F] [--out OUT.json]
+    evidence_screens.py run RUN_DIR [--sim SIM_DIR] [--fps F] [--until-s S] [--out OUT.json]
     evidence_screens.py table OUT.json ...            (markdown tables over runs)
 
 `RUN_DIR/evidence.bin` (format: `crates/cala/src/qc/evidence.rs`) holds, for every Discover frame, each library
@@ -54,8 +54,8 @@ ADD_LEVELS = (0.2, 0.05, 0.01)
 Q_PAIR = 0.5
 MISFIT_F = 0.25
 SILENT_Z = 2.0
-# Ground-truth labels: a cell matches a unit at footprint r >= R_MATCH; a unit's body is where its footprint is at
-# least TAU of its peak; a host holds at least THETA of the cell's light.
+# Ground truth, with the thresholds of `fp_classes.MAIN`: a cell matches a unit at footprint r >= R_MATCH; a unit's
+# body is where its footprint is at least TAU of its peak; a host holds at least THETA of the cell's light.
 R_MATCH, TAU, THETA = 0.7, 0.2, 0.25
 
 
@@ -198,6 +198,19 @@ class Dump:
         self.frames = int(self.placebo_t.max()) + 1 if self.placebo_t.size else 0
         del self._b
 
+    def truncate(self, frames: int):
+        """Keep frames < `frames` only; cells and pairs with no frame left are dropped (footprints are kept)."""
+        def cut(x):
+            k = x["t"] < frames
+            return {key: (val[k] if isinstance(val, np.ndarray) and val.shape[:1] == k.shape else val)
+                    for key, val in x.items()}
+
+        self.cells = {cid: c for cid, c in ((cid, cut(c)) for cid, c in self.cells.items()) if c["t"].size}
+        self.pairs = {key: p for key, p in ((key, cut(p)) for key, p in self.pairs.items()) if p["t"].size}
+        k = self.placebo_t < frames
+        self.placebo_t, self.placebo_u, self.placebo_v = self.placebo_t[k], self.placebo_u[k], self.placebo_v[k]
+        self.frames = min(self.frames, frames)
+
     def last_footprint(self, cid):
         f = self.footprints[cid]
         return f.get("E") or f.get("D") or f.get("B")
@@ -270,9 +283,10 @@ def block_z(t, u, v, nb, kappa=1.0):
 # ------------------------------------------------------------------------------------------------------- the null
 
 
-def cell_free_placebos(d: Dump, gt_units=None, offset=(0.0, 0.0)):
+def cell_free_placebos(d: Dump, gt_units=None):
     """Placebo indices clear of every cell the run ever had (light >= TAU of its peak within the placebo radius
-    plus half a cell diameter), and, with ground truth, also clear of every GT unit (dim ones included)."""
+    plus half a cell diameter), and, with ground truth, also clear of every GT unit (dim ones included; patches in
+    cala's frame)."""
     pc = d.placebo_centres
     reach = d.pl_radius + 0.5 * d.diam
     blocked = np.zeros(len(pc), bool)
@@ -288,14 +302,13 @@ def cell_free_placebos(d: Dump, gt_units=None, offset=(0.0, 0.0)):
     if gt_units is None:
         return lib_free, None
     gblocked = blocked.copy()
-    dy, dx = offset
     for u in gt_units:
         y0, x0, v = u["full"]
         if v.max() <= 0:
             continue
         ys, xs = np.nonzero(v >= TAU * v.max())
-        ys, xs = ys + y0 + dy, xs + x0 + dx
-        near = np.abs(pc[:, 0] - (y0 + dy + v.shape[0] / 2)) < reach + v.shape[0]
+        ys, xs = ys + y0, xs + x0
+        near = np.abs(pc[:, 0] - (y0 + v.shape[0] / 2)) < reach + v.shape[0]
         if not near.any():
             continue
         sel = np.nonzero(near)[0]
@@ -523,11 +536,20 @@ def pair_rule(p, nb, kappa, gate="both"):
 
 
 def gt_labels(d: Dump, sim: Path, run: Path):
-    """Labels of every Discover cell id from its last Discover footprint, of the final library from final.tsv, and
-    the GT units (moved into cala's frame on motion sims)."""
+    """Class labels from `fp_classes.py` (the shared false-cell classifier, its main thresholds) for the final
+    library and for every Discover cell id (from its last Discover footprint; true or dim at r >= R_MATCH to a unit,
+    without the Hungarian step), each cell's host unit for the pair screen, and the GT units in cala's frame."""
     import demix_metrics as DM
+    import fp_classes as FC
 
-    h, w, units, _C = DM.read_oracle(sim / "oracle.bin")
+    P = FC.prepare(run, sim)
+    h, w = P["h"], P["w"]
+    units = [{"full": g} for g in P["G"]]  # already moved into cala's frame on motion sims
+    det = np.zeros(len(units), bool)
+    _h, _w, oracle_units, _C = DM.read_oracle(sim / "oracle.bin")
+    det[:] = [u["det"] for u in oracle_units]
+    to_label = {"tp": "true"}
+    final = {int(r["id"]): to_label.get(c, c) for r, c in zip(P["fin"], FC.classify(P, *FC.MAIN))}
     ids = sorted(d.footprints)
     cells = []
     for cid in ids:
@@ -537,54 +559,18 @@ def gt_labels(d: Dump, sim: Path, run: Path):
     R = DM.pearson_matrix(cells, G, h, w)
     best = R.argmax(axis=1)
     rbest = R[np.arange(len(ids)), best]
-    loose = {i: int(best[i]) for i in range(len(ids)) if rbest[i] >= R_MATCH}
-    dy, dx = DM.estimate_offset(cells, units, loose, w)
-    if not (sim / "shifts.npy").exists():
-        dy = dx = 0.0
-    if dy or dx:
-        moved = []
-        for u in units:
-            y0, x0, v = u["full"]
-            pad = 4
-            vp = np.maximum(DM.nd_shift(np.pad(v, pad), (dy, dx), order=3, mode="constant"), 0)
-            moved.append({**u, "full": (y0 - pad, x0 - pad, vp)})
-        units = moved
-        G = np.stack([dense(u["full"], h, w).ravel() for u in units])
-        R = DM.pearson_matrix(cells, G, h, w)
-        best = R.argmax(axis=1)
-        rbest = R[np.arange(len(ids)), best]
-    det = np.array([u["det"] for u in units])
+    status = ["false" if rb < R_MATCH else ("tp" if det[b] else "dim") for b, rb in zip(best, rbest)]
+    cls_d = FC.classify({**P, "cells": cells, "status": status}, *FC.MAIN)
     lab = {}
     for i, cid in enumerate(ids):
         idx, val = cells[i]
         host, nhost = hosts(idx, val, G, units, w)
         if rbest[i] >= R_MATCH:
-            cls = "true" if det[best[i]] else "dim"
             host = int(best[i])
-        elif nhost == 0:
-            cls = "noise"
-        elif nhost >= 2:
-            cls = "merge"
-        else:
-            cls = "piece_dup"
-        lab[cid] = dict(cls=cls, host=host if nhost <= 1 or rbest[i] >= R_MATCH else -1, r=float(rbest[i]))
-    final = {}
-    fin_path = run / "final.tsv"
-    if fin_path.exists():
-        import csv
-
-        rows = list(csv.DictReader(open(fin_path), delimiter="\t"))
-        gt_rows = list(csv.DictReader(open(run / "gt.tsv"), delimiter="\t"))
-        gt_det = [r["detectable"] == "1" for r in gt_rows]
-        for r in rows:
-            cid = int(r["id"])
-            if r["matched"] == "1":
-                final[cid] = "true" if gt_det[int(r["best_gt"])] else "dim"
-            else:
-                final[cid] = lab.get(cid, {}).get("cls", "unknown")
-                if final[cid] in ("true", "dim"):
-                    final[cid] = "dup"  # r >= 0.7 to a unit Hungarian gave another cell
-    return lab, final, units, (dy, dx)
+        elif nhost != 1:
+            host = -1
+        lab[cid] = dict(cls=to_label.get(cls_d[i], cls_d[i]), host=host, r=float(rbest[i]))
+    return lab, final, units
 
 
 def dense(fp, h, w):
@@ -638,18 +624,19 @@ def auc(pos, neg):
 # ------------------------------------------------------------------------------------------------------- one run
 
 
-def run_screens(run: Path, sim: Path | None, fps: float):
+def run_screens(run: Path, sim: Path | None, fps: float, until_s: float | None = None):
     global _FPS, _NB
     _FPS, _NB = fps, max(1, int(round(fps)))
     d = Dump(run / "evidence.bin")
+    if until_s is not None:
+        d.truncate(int(round(until_s * fps)))
     hours = d.frames / fps / 3600
-    res = dict(run=str(run), sim=str(sim) if sim else None, fps=fps, frames=d.frames, hours=hours, baseline_s=BASELINE_S,
+    res = dict(run=str(run), sim=str(sim) if sim else None, fps=fps, until_s=until_s, frames=d.frames, hours=hours, baseline_s=BASELINE_S,
                cells_ever=len(d.cells), placebos=d.n_placebo, diam=d.diam)
     lab = final = units = None
-    offset = (0.0, 0.0)
     if sim is not None:
-        lab, final, units, offset = gt_labels(d, sim, run)
-    lib_free, gt_free = cell_free_placebos(d, units, offset)
+        lab, final, units = gt_labels(d, sim, run)
+    lib_free, gt_free = cell_free_placebos(d, units)
     res["null_lib_free"] = null_stats(d, lib_free, fps)
     if gt_free is not None:
         res["null_gt_free"] = null_stats(d, gt_free, fps)
@@ -758,12 +745,18 @@ def pct(k, n):
     return f"{k}/{n} ({100 * k / n:.1f} %, {100 * lo:.1f}-{100 * hi:.1f})"
 
 
+def run_label(r):
+    """A run's name in the tables, with the scored span when cut short."""
+    name = Path(r["run"]).name
+    return f"{name} (first {r['until_s']:g} s)" if r.get("until_s") else name
+
+
 def markdown(results):
     """The note's tables: per-run null, entries per hour, and the pooled gate quantities."""
     out = ["| run | sites (lib-free / GT-free) | kappa frame | kappa 1 s | kappa 1 s (MAD) | T_B s | P(z > 4) | P(z > 5) |"
            " mean e | sites confirmed |", "|" + " --- |" * 10]
     for r in results:
-        name = Path(r["run"]).name
+        name = run_label(r)
         for key in ("null_gt_free", "null_lib_free"):
             n = r.get(key)
             if not n:
@@ -781,7 +774,7 @@ def markdown(results):
             e = r.get(key)
             if not e:
                 continue
-            out.append(f"| {Path(r['run']).name} | {frm} | {hrs:.3f} | " + " | ".join(
+            out.append(f"| {run_label(r)} | {frm} | {hrs:.3f} | " + " | ".join(
                 f"{e[f'{lv:g}']['per_site_hour']:.3f}" for lv in ADD_LEVELS) +
                 f" | {e[f'{ALPHA:g}']['sites_reached']} | {n.get('sites', 0)} |")
     lab = [r for r in results if r.get("cells") and "cls" in r["cells"][0]]
@@ -817,13 +810,14 @@ def main(argv=None):
     r.add_argument("--fps", type=float, default=20.0)
     r.add_argument("--out", type=Path)
     r.add_argument("--baseline", default="60", help="causal baseline window, s, or 'none'")
+    r.add_argument("--until-s", type=float, help="score only the frames before this time, s (real recordings)")
     t = sub.add_parser("table")
     t.add_argument("files", nargs="+", type=Path)
     a = ap.parse_args(argv)
     if a.cmd == "run":
         global BASELINE_S
         BASELINE_S = None if a.baseline == "none" else float(a.baseline)
-        res = run_screens(a.run_dir, a.sim, a.fps)
+        res = run_screens(a.run_dir, a.sim, a.fps, a.until_s)
         out = a.out or a.run_dir / "evidence_screens.json"
         out.write_text(json.dumps(res, default=float))
         print(json.dumps({k: v for k, v in res.items() if k not in ("cells", "pairs")}, indent=1, default=float))
