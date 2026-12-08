@@ -2,7 +2,7 @@
 // Do not edit: change the Rust structs in crates/cala/src/params and regenerate.
 
 /** The params layout version this file describes. */
-export type CalaParamsVersion = 7;
+export type CalaParamsVersion = 8;
 
 /**
  * All run parameters of cala.

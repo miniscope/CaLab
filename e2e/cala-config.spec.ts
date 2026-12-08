@@ -34,7 +34,7 @@ test('Cala: a config file sets the cell diameter, and the run carries it', async
     config,
     `// 2 µm per pixel: 24 µm is 12 px, about the size of the movie's cells.
 {
-  "format": "calab-config", "version": 2, "app": "cala", "params_version": 7,
+  "format": "calab-config", "version": 2, "app": "cala", "params_version": 8,
   "params": {
     "optics": { "sensor_pixel_um": 4, "magnification": 2 },
     "scales": { "cell_body_diameter_um": 24, "footprint_spread": 1 },

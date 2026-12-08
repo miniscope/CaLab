@@ -46,7 +46,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the [`CalaParams`] layout. A params file of any other
 /// `params_version` is refused: params are never migrated.
-pub const PARAMS_VERSION: u32 = 7;
+pub const PARAMS_VERSION: u32 = 8;
 
 /// The default footprint spread: a footprint appears about 1.6 × as wide
 /// as the cell body (scattering and the optics' blur). A plain physical
@@ -1716,9 +1716,7 @@ pub struct Factors {
 
 impl Default for Factors {
     fn default() -> Factors {
-        Factors {
-            window_frames: 600,
-        }
+        Factors { window_frames: 600 }
     }
 }
 
