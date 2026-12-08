@@ -256,7 +256,8 @@ describe('look-back pool', () => {
   it('a pool joining before the first library gets it with the first publish', () => {
     const t = setup({ pool: 1, join: false, csettle: 2 });
     t.r.setSettlePool(1, 1);
-    expect(t.toLb[1]).toEqual([]);
+    // Only the keep region its requests will name, no library yet.
+    expect(t.toLb[1].map((m) => m.type)).toEqual(['keep']);
     t.live(1);
     expect(t.toLb[1].filter((m) => m.type === 'library')).toHaveLength(1);
   });
@@ -497,8 +498,14 @@ describe("settle pool on a recording's factors (?factors=file)", () => {
     t.r.setSettlePool(1, 2);
     for (const i of [1, 2]) {
       const kinds = since(t, i);
-      expect(kinds.slice(0, 2).sort()).toEqual(['factors', 'library']);
+      expect(
+        kinds
+          .filter((k) => k !== 'keep')
+          .slice(0, 2)
+          .sort(),
+      ).toEqual(['factors', 'library']);
       expect(kinds.indexOf('request')).toBeGreaterThan(kinds.indexOf('factors'));
+      expect(kinds.indexOf('request')).toBeGreaterThan(kinds.indexOf('keep'));
     }
     answerAll(t);
     expect(t.status().lookback!.settle).toMatchObject({ source: 'factors', done: true, fed: 400 });

@@ -16,7 +16,7 @@ import type {
   SlowToMain,
   VisitToOwner,
 } from '../workers/slow-types.ts';
-import { fakeLib, INIT, stubSlowLoop } from './slow-fixtures.ts';
+import { fakeLib, fakeTraceLibrary, INIT, stubSlowLoop } from './slow-fixtures.ts';
 import { DEFAULT_PARAMS } from './params-fixtures.ts';
 
 describe('ApplyBarrier', () => {
@@ -430,7 +430,7 @@ describe('FastLoop stamped libraries', () => {
   function fastLoop() {
     const swaps: number[] = [];
     const backend: TraceBackend = {
-      libraryFromBytes: (bytes) => ({ version: bytes[0], ids: () => Uint32Array.of(1), free() {} }),
+      libraryFromBytes: (bytes) => fakeTraceLibrary(bytes[0], [1]),
       newEngine(l) {
         swaps.push(l.version);
         return {

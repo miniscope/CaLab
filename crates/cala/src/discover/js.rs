@@ -338,6 +338,44 @@ impl JsSlowLoop {
             .map_err(|e| js_err("setNoise", e))
     }
 
+    /// Replace the FOV mask with keep region `keep` (`width * height`, 1 =
+    /// kept) of version `version` (`KeepRegion.version`), between visits
+    /// (`SlowLoop::set_keep`): footprints are cropped to it, and a cell whose
+    /// centre left it is removed and counted (`cellsDroppedByCrop`). Every
+    /// published library this loop holds for `observe` is replaced by its
+    /// copy cropped to `keep` (`TraceLibrary.cropped`; the empty version 0
+    /// stays), so frames the fast loop and look-back solve with their cropped
+    /// copy find it by version.
+    #[wasm_bindgen(js_name = setKeep)]
+    pub fn set_keep(&mut self, keep: &[u8], version: u32) -> Result<(), JsError> {
+        self.inner
+            .set_keep(keep)
+            .map_err(|e| js_err("setKeep", e))?;
+        let held = self.held_version;
+        // Version 0 (the empty start library) stays: the fast loop sends
+        // frames under it before it holds a library to crop.
+        for lib in self.libs.iter_mut() {
+            if lib.version() == 0 || lib.fov_within(keep) {
+                continue;
+            }
+            let was = lib.version();
+            let c = lib
+                .cropped_for_keep(keep, version)
+                .map_err(|e| js_err("setKeep", e))?;
+            *lib = Arc::new(c);
+            if held == Some(was) {
+                self.held_version = Some(lib.version());
+            }
+        }
+        Ok(())
+    }
+
+    /// Cells removed because their centre left the keep region (`setKeep`).
+    #[wasm_bindgen(getter, js_name = cellsDroppedByCrop)]
+    pub fn cells_dropped_by_crop(&self) -> f64 {
+        self.inner.cells_dropped_by_crop() as f64
+    }
+
     /// Restrict the structural edits from now on: `all` (Discover, the
     /// default), `refine` (the Final settle, and runs that keep their cell
     /// set: footprints keep converging, the cell set is frozen), `refine-prune` or
@@ -1080,6 +1118,13 @@ impl JsVisitWorker {
         self.inner
             .set_noise(noise.to_vec())
             .map_err(|e| js_err("setNoise", e))
+    }
+
+    /// The keep region the slow loop it serves took (`SlowLoop.setKeep`),
+    /// before the next visit.
+    #[wasm_bindgen(js_name = setKeep)]
+    pub fn set_keep(&mut self, keep: &[u8]) -> Result<(), JsError> {
+        self.inner.set_keep(keep).map_err(|e| js_err("setKeep", e))
     }
 
     /// Run one visit (`SlowLoop.takeJob` bytes); returns the result bytes

@@ -154,6 +154,13 @@ export interface SlowLoopLike {
   step(budget: number): PublishedLibrary | undefined;
   finalize(): PublishedLibrary;
   setNoise(noise: Float32Array): void;
+  /**
+   * Replace the FOV mask with keep region `keep` (1 = kept) of `KeepRegion.version` `version`:
+   * cells are cropped to it, those centred outside it removed, and the held libraries cropped.
+   */
+  setKeep(keep: Uint8Array, version: number): void;
+  /** Cells removed because their centre left the keep region. */
+  readonly cellsDroppedByCrop: number;
   /** Restrict the structural edits. */
   setEditScope(scope: string): void;
   /** Run the Discover visit rate's schedule of the params (`discover.visit`). */
@@ -422,6 +429,12 @@ export class SlowRunner {
   private observed = 0;
   private skipped = 0;
   private version = 0;
+  /** The keep region the loop holds (null: before the run's init). */
+  private keepNow: { version: number; mask: Uint8Array } | null = null;
+  /** Cells the keep region of each Joint session start removed (by 1-based index). */
+  private keepSessionDrops: { index: number; dropped: number }[] = [];
+  /** Per look-back port: frames its trace solve met with a non-finite pixel (cumulative). */
+  private lbMissing: number[] = [];
   private final = false;
   private ending = false;
   /**
@@ -862,6 +875,8 @@ export class SlowRunner {
       this.lbRun[i] = true;
       // On a recording's factors: switched before its library, so its first settle request reads them.
       this.sendFactors(i);
+      // (A port connected after the run's init has no keep yet.)
+      this.sendKeep(i);
     }
     const loop = this.loop;
     if (!loop || !this.lbOn || this.lbError || this.version <= 0) return;
@@ -1014,6 +1029,9 @@ export class SlowRunner {
         for (const v of this.visits) v.postMessage({ type: 'reset', session: msg.session });
       if (msg.type === 'init') {
         const { width, height, fov, noise, params, budget } = msg;
+        this.keepNow = { version: msg.keepVersion ?? 0, mask: fov };
+        this.keepSessionDrops = [];
+        this.lbMissing = [];
         // Tests feed raw inits here: the run's rules apply as in every other layer.
         const run = normalizeRunCells(msg);
         const lookback = run.lookback === true;
@@ -1056,12 +1074,14 @@ export class SlowRunner {
         if (this.pool?.session === msg.session) this.joinPool(this.pool.workers);
         for (const v of this.visits)
           v.postMessage({ type: 'init', session: msg.session, ...this.init });
+        this.sendKeep();
       }
       return;
     }
     if (msg.session !== this.session) return;
     try {
-      if (msg.type === 'frames') this.frames(msg);
+      if (msg.type === 'keep') this.applyKeep(msg);
+      else if (msg.type === 'frames') this.frames(msg);
       else if (msg.type === 'end') {
         this.streamFrames = Math.max(this.consumed, msg.frames ?? 0);
         this.end();
@@ -1069,6 +1089,44 @@ export class SlowRunner {
     } catch (err) {
       this.fail(err);
     }
+  }
+
+  /**
+   * Stage C's keep region changed: the loop, its visit workers and the look-back workers take it
+   * before the next batch (whose frames were solved under it).
+   */
+  private applyKeep(msg: Extract<FastToSlow, { type: 'keep' }>): void {
+    const loop = this.loop;
+    if (!loop) return;
+    const before = loop.cellsDroppedByCrop;
+    loop.setKeep(msg.mask, msg.version);
+    this.keepNow = { version: msg.version, mask: msg.mask };
+    if (msg.sessionStart !== undefined)
+      this.keepSessionDrops.push({
+        index: msg.sessionStart,
+        dropped: loop.cellsDroppedByCrop - before,
+      });
+    for (const v of this.visits)
+      v.postMessage({ type: 'keep', session: this.session, mask: msg.mask.slice() });
+    this.sendKeep();
+  }
+
+  /**
+   * The keep region in force to look-back worker `only`, or to worker 0 and every pool worker in
+   * this run (a request names the version it is served under: `keepVersion`; a pool worker gets
+   * it when it joins).
+   */
+  private sendKeep(only?: number): void {
+    const k = this.keepNow;
+    if (!k || !this.lbOn) return;
+    this.lbPorts.forEach((port, i) => {
+      if (!port || this.lbPortOff[i]) return;
+      if (only !== undefined ? i !== only : i > 0 && !this.lbRun[i]) return;
+      const mask = k.mask.slice();
+      port.postMessage({ type: 'keep', session: this.session, version: k.version, mask }, [
+        mask.buffer as ArrayBuffer,
+      ]);
+    });
   }
 
   /**
@@ -1099,6 +1157,9 @@ export class SlowRunner {
     } finally {
       src.free();
     }
+    // Seeded cells are cropped to keep like any other: a source cell centred outside this run's
+    // keep is removed (an Apply run then lists fewer cells than its source).
+    if (this.keepNow) loop.setKeep(this.keepNow.mask, this.keepNow.version);
     // An Apply run keeps its cells as they are, and a seeded run without Find new cells keeps
     // its cell set: nothing may prune, merge or add (the Final settle's scope).
     if (w.apply || w.frozenSet) {
@@ -1567,6 +1628,7 @@ export class SlowRunner {
           ...(hold ? { hold: true } : {}),
           ...(barrier ? { version: this.version } : {}),
           ...(pins ? { pins: { ...pins } } : {}),
+          ...(this.keepNow ? { keepVersion: this.keepNow.version } : {}),
         },
         [flat.buffer as ArrayBuffer],
       ),
@@ -1801,6 +1863,8 @@ export class SlowRunner {
     loop: SlowLoopLike,
   ): void {
     if (this.lbReqs[port]?.id === req.id) this.lbReqs[port] = null;
+    if (msg.type === 'frames' && msg.framesWithMissing !== undefined)
+      this.lbMissing[port] = Math.max(this.lbMissing[port] ?? 0, msg.framesWithMissing);
     // (A repeatable Final settle logs its answers as it takes them up, in request order.)
     if (!(req.kind === 'end' && this.finalSettle.state?.ordered && msg.type !== 'error'))
       this.det?.row(
@@ -2326,6 +2390,11 @@ export class SlowRunner {
       ...(this.lbOn || this.factorOn ? { lookback: this.lookbackStatus(loop) } : {}),
       visitRate: visitRateCounters(loop.visitRateStats(), loop.visitSchedule()),
       drops: [...this.drops],
+      keep: {
+        cellsDropped: loop.cellsDroppedByCrop,
+        sessionDrops: this.keepSessionDrops.map((d) => ({ ...d })),
+        lookbackFramesWithMissing: this.lbMissing.reduce((a, b) => a + (b ?? 0), 0),
+      },
       ...(this.init?.repeatable
         ? {
             repeatable: {

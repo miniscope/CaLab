@@ -47,6 +47,9 @@ function fakeReader(): LookbackReaderLike {
     pushRows: () => {},
     setBackState: () => {},
     setSession: () => {},
+    setKeep: () => {},
+    useKeep: () => {},
+    framesWithMissing: 0,
     setParams: () => {},
     setFlatField: () => {},
     setLibrary: (v) => {

@@ -25,8 +25,10 @@ export type EditScopeName = 'all' | 'refine' | 'refine-prune' | 'refine-merge';
 export interface SlowInit extends RunCells {
   width: number;
   height: number;
-  /** FOV mask of the preprocessor (1 = inside). */
+  /** The keep region in force when the slow loop starts (1 = kept; the sensor FOV mask before any shrink). */
   fov: Uint8Array;
+  /** `KeepRegion.version` of `fov` (absent: 0, the sensor FOV mask). */
+  keepVersion?: number;
   /** Per-pixel noise sigma of the preprocessed frames. */
   noise: Float32Array;
   /** The run's resolved params (`run-params.ts`): the slow loop and its visit workers are built from them. */
@@ -88,6 +90,13 @@ export type FastToSlow =
        */
       pins?: LookbackPins;
     }
+  /**
+   * Stage C's keep region changed (`KeepRegion.version` `version`; 1 = kept): the slow loop takes
+   * it (`SlowLoop.setKeep`) before the next batch, whose frames were solved under it. A copy,
+   * not transferred (the fast loop keeps its own). `sessionStart`: the change came with the
+   * start of that session (1-based) of a Joint run.
+   */
+  | { type: 'keep'; session: number; version: number; mask: Uint8Array; sessionStart?: number }
   /**
    * The recording ended: publish what is pending. `frames`: stream frames Discover read (the
    * fast loop solved them), whether or not their batches were forwarded; absent: the end of the
@@ -236,6 +245,16 @@ export interface SlowStatus {
    * run had reached, in every run.
    */
   drops: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
+  /**
+   * The keep region: cells removed because their centre left it (`SlowLoop.cellsDroppedByCrop`),
+   * those removed when a Joint session start shrank it (by session index, 1-based), and the frames
+   * the look-back workers' trace solves met with a non-finite pixel. Absent: not reported.
+   */
+  keep?: {
+    cellsDropped: number;
+    sessionDrops: { index: number; dropped: number }[];
+    lookbackFramesWithMissing: number;
+  };
   /** Stream index after the last observed frame. */
   frame: number;
   /** Stream index after the last batch received, observed or not (a Refine run's backpressure). */
@@ -530,6 +549,8 @@ export interface VisitConnect {
 export type OwnerToVisit =
   | ({ type: 'init'; session: number } & SlowInit)
   | { type: 'noise'; session: number; noise: Float32Array }
+  /** The keep region the slow loop took (`SlowLoop.setKeep`); a copy each. */
+  | { type: 'keep'; session: number; mask: Uint8Array }
   /** `SlowLoop.takeJob()` bytes (transferred). */
   | { type: 'job'; session: number; bytes: Uint8Array }
   | { type: 'reset'; session: number };

@@ -527,6 +527,18 @@ impl JsPreprocessor {
             .map_err(|e| js_err("setSourceMask", e))
     }
 
+    /// Restrict the back half to the keep region (`width * height`, 1 =
+    /// kept; `KeepRegion.mask`), or turn that off when empty: the frame is
+    /// 0 outside keep, and every keep pixel is read as data in every frame
+    /// (`backFramesRegistered` takes no validity from the shifts). Keep is not
+    /// part of `state()`: a preprocessor from `fromState` starts without it.
+    #[wasm_bindgen(js_name = setKeep)]
+    pub fn set_keep(&mut self, keep: &[u8]) -> Result<(), JsError> {
+        self.inner
+            .set_keep((!keep.is_empty()).then_some(keep))
+            .map_err(|e| js_err("setKeep", e))
+    }
+
     /// Serialized config, calibration and running state.
     pub fn state(&self) -> Vec<u8> {
         self.inner.state().to_bytes()

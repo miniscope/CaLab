@@ -4575,3 +4575,57 @@ fn set_keep_crops_footprints_drops_cells_centred_outside_and_keeps_evidence() {
     assert!(lib.fov_within(&keep));
     assert!(centres(&lib).iter().all(|c| c.1.round() >= 15.0));
 }
+
+/// The JS surface under keep: `setKeep` swaps every published library it
+/// holds for its copy cropped to keep under `keep_crop_version`, so a frame
+/// solved with a worker's cropped copy is found by version.
+#[cfg(feature = "jsbindings")]
+#[test]
+fn js_set_keep_finds_frames_by_the_cropped_version() {
+    use super::js::JsSlowLoop;
+    use crate::trace::keep_crop_version;
+    let t = 120;
+    let mut rng = Lcg(5);
+    let cells = vec![
+        (blob(0, 47.0, 51.0), trace(&mut rng, t, 0.03, 6.0)),
+        (blob(1, 70.0, 13.0), trace(&mut rng, t, 0.03, 6.0)),
+    ];
+    let m = movie(&cells, t, 17);
+    let seeds: Vec<Footprint> = cells.iter().map(|c| c.0.clone()).collect();
+    let (slow, mut eng) = start(v2_config(), &seeds);
+    let mut js = JsSlowLoop::from_parts(slow, eng.library().clone(), None);
+    let n_px = N * N;
+    let published = js.finalize().unwrap().arc().clone();
+    eng.set_library(published.clone()).unwrap();
+    let keep: Vec<u8> = (0..n_px).map(|i| u8::from(i % N >= 15)).collect();
+    js.set_keep(&keep, 1).unwrap();
+    assert_eq!(js.cells_dropped_by_crop(), 1.0);
+    // Two workers cropping the same published library agree on its version.
+    let a = published.cropped_for_keep(&keep, 1).unwrap();
+    let b = published.cropped_for_keep(&keep, 1).unwrap();
+    assert_eq!(a.version(), b.version());
+    assert_eq!(a.version(), keep_crop_version(published.version(), 1));
+    assert_ne!(a.version(), published.version());
+    // Cropped again to a later keep, it still names its published version.
+    assert_eq!(
+        a.cropped_for_keep(&keep, 3).unwrap().version(),
+        keep_crop_version(published.version(), 3)
+    );
+    eng.set_library(Arc::new(a)).unwrap();
+    let f = &m[..n_px];
+    let tr = eng.process(f).unwrap();
+    let v = eng.library().version() as f64;
+    assert!(js
+        .observe(f, v, &tr.traces, Some(tr.background.clone()), None)
+        .unwrap());
+    // The uncropped published version is no longer held.
+    assert!(!js
+        .observe(
+            f,
+            published.version() as f64,
+            &tr.traces,
+            Some(tr.background.clone()),
+            None
+        )
+        .unwrap());
+}

@@ -73,6 +73,9 @@ function fakeReader(rand: () => number) {
     pushRows: () => {},
     setBackState: () => {},
     setSession: () => {},
+    setKeep: () => {},
+    useKeep: () => {},
+    framesWithMissing: 0,
     setFlatField: () => {},
     setParams: () => {},
     setLibrary: (v) => {

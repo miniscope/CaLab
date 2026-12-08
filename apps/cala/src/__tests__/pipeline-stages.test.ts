@@ -305,7 +305,8 @@ describe('pipeline stages', () => {
         expect(Array.from(framePreviewImage(fp, fp.count - 1).data)).toEqual(
           Array.from(b.previews![view].data),
         );
-        expect(transferablesOf(b)).toHaveLength(11);
+        // (The first batch also carries the keep region's mask.)
+        expect(transferablesOf(b)).toHaveLength(b.keep ? 12 : 11);
       }
     },
   );

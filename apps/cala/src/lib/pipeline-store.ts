@@ -463,6 +463,7 @@ export function createPipelineStore(
           if (step.cells) m.onTraces(step.start, step.count, step.cells.ids, step.cells.traces);
           refreshBoundaryFlags();
         }
+        if (step.keep) record.noteKeep(step.keep);
         const wasComplete = record.complete;
         record.push(step.start, step.dy, step.dx, step.flags, step.flickerOffset, step.flickerGain);
         if (lookbackSession) {

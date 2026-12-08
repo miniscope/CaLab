@@ -30,6 +30,11 @@ export interface CellsSettings extends Omit<RunCells, 'sessionStarts'> {
    * with this library (`TraceLibrary.toBytes()`). Nothing goes to the slow loop.
    */
   library?: Uint8Array;
+  /**
+   * With `library` (Extract): Discover's final keep region (1 = kept), in force from frame 0 in
+   * stage C and the trace solve. Absent: the sensor FOV mask (a run recorded before keep existed).
+   */
+  keep?: Uint8Array;
   /** Batches in flight to the slow worker (default `FAST_LOOP_DEFAULTS.poolSize`). */
   forwardBuffers?: number;
   /**

@@ -141,6 +141,7 @@ export function fastLoopOptions(
     residual: cells?.residual ?? false,
     signed: cells?.signed ?? false,
     ...(cells?.library ? { initialLibrary: cells.library } : {}),
+    ...(cells?.library && cells.keep ? { keep: cells.keep } : {}),
     ...(cells && !replay
       ? normalizeRunCells({ ...cells, ...(boundaries ? { sessionStarts: boundaries } : {}) })
       : {}),
