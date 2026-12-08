@@ -381,8 +381,6 @@ impl SlowLoop {
                 self.edits.merges += 1;
                 let (kept_id, gone) = (self.cells[stay].id, self.cells[go].id);
                 let gone_center = self.cells[go].center;
-                let gone_young =
-                    self.frames.saturating_sub(self.cells[go].born) < self.cfg.probation_frames;
                 let mut new = match merged {
                     Some(m) => {
                         // A new footprint: its running statistics start over.
@@ -416,7 +414,6 @@ impl SlowLoop {
                         .absorb(&ev);
                 }
                 journal!(self, Op::LedgerAbsorb(kept_id, gone));
-                self.lives.remove(&gone);
                 self.fpstats.remove(&gone);
                 journal!(self, Op::Replace(kept_id, new.clone()));
                 journal!(self, Op::Remove(gone));
@@ -425,15 +422,13 @@ impl SlowLoop {
                 self.pending = true;
                 self.touch(bbox);
                 self.tiles[ti].fresh = 0;
-                // The merged cell's surroundings are not re-proposed at once;
-                // a young cell merged back marks its spot (the cooldown
-                // doubles each time the same residual comes back).
+                // The merged cell's surroundings are not re-proposed at once,
+                // and the merged-away cell's spot is marked like a deletion's,
+                // whatever the cell's age: the kept cell explains its light, so
+                // a cell added there again needs new evidence, and a residual
+                // that is added and merged back again and again backs off.
                 self.reject(ti, center.0, center.1);
-                if gone_young {
-                    // The same residual added and merged back again and
-                    // again: treat the spot like a deletion's.
-                    self.entomb(gone_center);
-                }
+                self.entomb(gone_center);
             } else {
                 self.merge_rejected.push((pair.0, pair.1, cooldown));
                 journal!(self, Op::MergeRejected(pair.0, pair.1, cooldown));

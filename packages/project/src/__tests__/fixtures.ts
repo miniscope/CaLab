@@ -278,7 +278,7 @@ export function configFile(): ConfigFile {
     format: 'calab-config',
     version: 2,
     app: 'cala',
-    params_version: 8,
+    params_version: 9,
     note: 'V4, 2x2 binned',
     params: { scales: { cell_body_diameter_um: 12 } },
     sources: { '/scales/cell_body_diameter_um': 'ui' },

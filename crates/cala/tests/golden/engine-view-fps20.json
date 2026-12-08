@@ -63,7 +63,6 @@
     "ledger_base_rate": 0.019999999552965164,
     "ledger_scale_rate": 0.009999999776482582,
     "ledger_max_freeze_frames": 100,
-    "probation_frames": 4800,
     "probe_gap_frames": 100,
     "stats_half_life_frames": 6000,
     "support_alpha": 0.05,
