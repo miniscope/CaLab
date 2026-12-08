@@ -230,17 +230,8 @@
       "title": "Factors",
       "description": "Windowed low-rank factors of the preprocessed frames.",
       "default": {
-        "mode": "auto",
         "window_frames": 600,
         "history_review": false
-      }
-    },
-    "export": {
-      "$ref": "#/$defs/Export",
-      "title": "Export",
-      "description": "What is written to the export.",
-      "default": {
-        "pass_qc_only": true
       }
     },
     "compute": {
@@ -255,8 +246,7 @@
           "curve": "find-fast",
           "auto_budget": 1.0
         },
-        "visit_workers": null,
-        "settle_pool": null
+        "visit_workers": null
       }
     }
   },
@@ -386,7 +376,7 @@
           "type": ["number", "null"],
           "format": "double",
           "title": "Point-spread σ in pixels",
-          "description": "The point-spread σ in pixels of the recording as saved (divided by `input.spatial_binning`), set directly; overrides `psf_sigma_um` and the optics. A params file of layout version 6 or older that sets it keeps its value, so it reproduces its runs. `null`: `psf_sigma_um` through the optics.",
+          "description": "The point-spread σ in pixels of the recording as saved (divided by `input.spatial_binning`), set directly; overrides `psf_sigma_um` and the optics, which then do not change it. `null`: `psf_sigma_um` through the optics.",
           "minimum": 0.6,
           "maximum": 8.0,
           "default": null,
@@ -2098,16 +2088,6 @@
     "Factors": {
       "type": "object",
       "properties": {
-        "mode": {
-          "$ref": "#/$defs/FactorsMode",
-          "title": "Factors",
-          "description": "Where factors come from and how they are used.",
-          "default": "auto",
-          "x-unit": "none",
-          "x-level": "advanced",
-          "x-scope": "run",
-          "x-affects": "results"
-        },
         "window_frames": {
           "type": "integer",
           "format": "uint32",
@@ -2133,57 +2113,6 @@
         }
       },
       "description": "Windowed low-rank factors of the preprocessed frames."
-    },
-    "FactorsMode": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "auto",
-          "title": "Auto",
-          "description": "The app's choice: factor files on the GPU for a recording, stream factors for a live stream."
-        },
-        {
-          "type": "string",
-          "const": "off",
-          "title": "Off",
-          "description": "No factors."
-        },
-        {
-          "type": "string",
-          "const": "plain",
-          "title": "Plain",
-          "description": "Factors on the CPU, kept in memory."
-        },
-        {
-          "type": "string",
-          "const": "file",
-          "title": "File",
-          "description": "Factors on the CPU, kept in files."
-        },
-        {
-          "type": "string",
-          "const": "gpu",
-          "title": "GPU",
-          "description": "Factors on the GPU."
-        }
-      ],
-      "description": "Where factors come from and how they are used."
-    },
-    "Export": {
-      "type": "object",
-      "properties": {
-        "pass_qc_only": {
-          "type": "boolean",
-          "title": "Only cells that pass QC",
-          "description": "Export only the cells that pass QC.",
-          "default": true,
-          "x-unit": "none",
-          "x-level": "main",
-          "x-affects": "output",
-          "x-scope": "run"
-        }
-      },
-      "description": "What is written to the export."
     },
     "Compute": {
       "type": "object",
@@ -2217,19 +2146,6 @@
           "title": "Visit workers",
           "description": "Visit workers. `null`: from the machine's core count.",
           "maximum": 64,
-          "default": null,
-          "x-unit": "count",
-          "x-level": "internal",
-          "x-affects": "compute",
-          "x-scope": "run"
-        },
-        "settle_pool": {
-          "type": ["integer", "null"],
-          "format": "uint32",
-          "minimum": 0,
-          "title": "Settle pool",
-          "description": "Settle look-back workers besides the first. `null`: from the machine's core count.",
-          "maximum": 4,
           "default": null,
           "x-unit": "count",
           "x-level": "internal",
@@ -2342,5 +2258,5 @@
       "description": "The preset curves of Curve mode."
     }
   },
-  "x-params-version": 6
+  "x-params-version": 7
 }

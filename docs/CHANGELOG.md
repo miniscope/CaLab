@@ -44,6 +44,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 - Cala: a recording whose frame count is one more than a multiple of the factor window (600 frames) keeps its Final settle on the factors. Its last two windows are 599 and 2 frames; before, its last frame was left out of the factors and the settle re-read the file.
 - Cala: Discover with factors on (a recording's default) spends about 0.12–0.15 ms less per 600 x 600 frame on its slowest stage: the field-of-view images are taken from the frames the back half already holds, and the frames for the compressor are written into reused buffers. Results are unchanged.
 
+### Removed
+
+- Cala: three settings the app never applied: `export.pass_qc_only` (the Export menu chooses the QC filter), `factors.mode` (the factor run plan decides it) and `compute.settle_pool` (sized from the machine). The params layout is version 7; config files, project defaults and run records of version 6 are refused, as for any other version.
+
 ## [py/v0.7.0] - 2026-12-02
 
 Python package `calab` `py/v0.7.0`, released with `v2.25.0`: it reads and writes what the v2.25.0 apps do. The changes are listed under 2.25.0 (For developers and evaluation, the Python line).

@@ -422,9 +422,8 @@ only some settings: the rest keep their defaults. Load refuses a file with a val
 a setting's range and names it; a key that is not a setting is listed (with the setting it
 probably meant) and kept in the file, but not used. The **Speed** block is part of the
 settings: a file that sets any of its fields sets the block (the fields it leaves out take
-their defaults). A setting the app does not apply (the worker counts, the crop region, non-rigid motion, the
-Export menu's QC filter) is named under the buttons as not used, and the run uses its
-default. **Clear** returns every setting, the Speed block included, to its
+their defaults). A setting the app does not apply (the visit worker count, the crop region,
+non-rigid motion) is named under the buttons as not used, and the run uses its default. **Clear** returns every setting, the Speed block included, to its
 default. An example is in `apps/cala/docs/example-config.json`; every setting, its unit and
 its range are in `crates/cala/schema/cala-params.schema.json`. The export's run record
 holds what was asked for, where each value came from, and the footprint diameter in pixels

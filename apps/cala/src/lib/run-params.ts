@@ -42,11 +42,8 @@ export type ParamsLayer = DeepPartial<CalaParams>;
  */
 export const NOT_APPLIED: Record<string, string> = {
   '/compute/visit_workers': 'the visit workers are counted from the machine when the page loads',
-  '/compute/settle_pool': 'the settle pool is sized from the machine when the page loads',
-  '/export/pass_qc_only': 'chosen in the Export menu',
   '/input/crop': 'no crop is applied',
   '/motion/nonrigid': "the app's motion correction is rigid",
-  '/factors/mode': 'the factor run plan (`?factors`) decides it',
 };
 
 /** What a Discover start's settings say about the params. */

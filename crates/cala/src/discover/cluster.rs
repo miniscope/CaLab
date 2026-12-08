@@ -1,5 +1,5 @@
 //! Cluster history replay: a joint footprint update for overlapping cells
-//! (`demix-bench/design_joint_update.md`, Stage 1; [`super::JointUpdate`]).
+//! ([`super::JointUpdate`]).
 //!
 //! A later-born neighbour is born from a residual that the older cell's
 //! trace already explains, so it starts "bitten": without the light under

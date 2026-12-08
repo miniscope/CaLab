@@ -165,17 +165,6 @@ impl JsTileCompressor {
         })
     }
 
-    /// Starting and largest rank of a tile.
-    #[wasm_bindgen(js_name = setRank)]
-    pub fn set_rank(&mut self, k0: u32, max_rank: u32) -> Result<(), JsError> {
-        if k0 == 0 || max_rank < k0 {
-            return Err(js_err("setRank", "need 1 <= k0 <= maxRank"));
-        }
-        self.cfg.k0 = k0 as usize;
-        self.cfg.max_rank = max_rank as usize;
-        Ok(())
-    }
-
     /// `raw`: `frames x (w * h)` quantized values of the tile at `(x0, y0)`,
     /// a frame per row. `prev_rank`: the rank this tile kept in the previous
     /// window (absent or 0: none), where its sketch starts (`k0_after`).
@@ -949,19 +938,6 @@ impl JsHistoryReview {
         );
         self.windows.push(w);
         Ok(self.windows.len() as u32)
-    }
-
-    /// Forget the oldest window (to bound the memory of a long session).
-    /// Not while a review runs.
-    #[wasm_bindgen(js_name = dropOldest)]
-    pub fn drop_oldest(&mut self) -> Result<(), JsError> {
-        if self.run.is_some() {
-            return Err(js_err("dropOldest", "a review is running"));
-        }
-        if !self.windows.is_empty() {
-            self.windows.remove(0);
-        }
-        Ok(())
     }
 
     /// Windows held.

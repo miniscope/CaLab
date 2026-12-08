@@ -55,11 +55,11 @@
 //! and a frame counter: `(k + 1) · W · H` floats.
 //! Restoring a state and feeding the same frames reproduces the outputs bit
 //! for bit. With `snapshot_every > 0` the stage keeps a copy of its state
-//! every that many frames, so pass 2 can replay any frame by restoring the
+//! every that many frames, so any frame can be replayed by restoring the
 //! nearest earlier snapshot and stepping forward; mind the memory (one state
-//! per snapshot). Pass 2 normally uses [`RunningMinBackground::final_estimate`]
-//! instead: the floor at the end of pass 1, which has seen the whole
-//! recording, frozen with [`RunningMinBackground::freeze`].
+//! per snapshot). [`RunningMinBackground::freeze`] stops the updates and
+//! subtracts the current floor only; no app path uses it (Extract re-runs the
+//! causal floor from the calibrated state, see the `preprocess` module docs).
 
 use super::{Dims, PreprocessError};
 
@@ -333,7 +333,7 @@ impl RunningMinBackground {
     ///   0, a pixel that switches between data and none would switch between
     ///   its level above the floor and 0, an edge of false events along the
     ///   FOV edge.) It is NaN while the pixel has no valid sample yet, and
-    ///   when frozen (pass 2), where the boxcar is not current.
+    ///   when frozen, where the boxcar is not current.
     ///
     /// Start a recording in this mode (the first frame sets it up) and do
     /// not mix it with [`Self::process`].
@@ -517,8 +517,7 @@ impl RunningMinBackground {
         self.frozen = true;
     }
 
-    /// The current floor (after the last frame): the "final" estimate when
-    /// called at the end of pass 1.
+    /// The current floor (after the last frame).
     pub fn final_estimate(&self) -> &[f32] {
         &self.st.floor
     }
@@ -727,7 +726,7 @@ mod tests {
         let (mv, mm) = (mean(&out_valid), mean(&out_missing));
         assert!(mv > 0.0 && mv < 6.0, "{mv}");
         assert!((mm - mv).abs() < 0.5, "missing {mm} vs valid {mv}");
-        // Frozen (pass 2): missing samples stay NaN.
+        // Frozen: missing samples stay NaN.
         masked.freeze();
         let mut f = [50.0, 50.0];
         masked.process_masked(&mut f, &[0, 1]).unwrap();
