@@ -302,7 +302,7 @@ fn real(args: &[String]) {
         for (k, f) in raw.chunks_exact(n_px).enumerate() {
             let t = s as usize + k;
             for (r, &v) in repaired.iter_mut().zip(f) {
-                *r = f32::from(v);
+                *r = v;
             }
             cal.hot_pixels().apply(&mut repaired).unwrap();
             scratch.copy_from_slice(&repaired);

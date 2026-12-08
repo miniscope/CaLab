@@ -717,7 +717,7 @@ fn compress_report(
                     "front" => &src.buf,
                     _ => {
                         for (o, &v) in rawf.iter_mut().zip(f) {
-                            *o = f32::from(v);
+                            *o = v;
                         }
                         &rawf
                     }

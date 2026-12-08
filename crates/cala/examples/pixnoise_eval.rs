@@ -204,7 +204,7 @@ fn main() {
                 *o = lap(&yy, p);
             }
             let oh = median_abs(&mut scratch) / MAD_LAP;
-            let rr = |p: usize| f32::from(r[p]);
+            let rr = |p: usize| r[p];
             for (o, &p) in scratch.iter_mut().zip(&interior) {
                 *o = lap(&rr, p);
             }
