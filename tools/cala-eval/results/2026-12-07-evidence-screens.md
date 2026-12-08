@@ -81,8 +81,11 @@ Pooled over v3_static and v3_motion s5-s9; msv3_halo s5-s9 for the background te
 - **Classes from the shared classifier.** The false-cell classes come from `fp_classes.py` (main thresholds τ 0.2,
   θ 0.25, κ 0.5), the classifier other cala measurements use, in place of this script's simplified copy. It splits
   `piece_dup` into `piece_m`, `piece_u`, `dup` and `miss`; `noise` (no host) and `merge` (two or more hosts) keep
-  their definitions, so G-D and G-against read the same populations. On seed 5 the noise class went from 4 to 3
-  cells (motion) and the matched counts did not change.
+  their definitions, so G-D and G-against read the same populations. On seed 5 the matched counts did not change
+  (708 static, 713 motion); the noise class went from 4 to 5 cells (static) and from 4 to 3 (motion). No verdict
+  below depends on the change; the seed 5 scores under the old labels are kept in the run folder (`old_json/`).
+- **`--kappa` (post hoc):** msv3_halo has no cell-free placebo site, so its κ is unmeasured; a sensitivity run
+  borrows κ = 3.7 from v3_static.
 - **Rows added after seed 5 was scored (post hoc, no gate):** placebo confirmations counted from 60 s (a start-up
   transient confirms a few sites in frames 220-380 of static s5); the pair gate `both_v` (ratio re-learned per
   library version); the gate denominators "of firing"; matched cells and pairs by event size.
@@ -97,23 +100,26 @@ intervals. Tables: `evidence_screens.py table runs/v3_*_s*/evidence_screens.json
 
 ### Gate verdicts
 
-| gate                                                 | quantity                                                    | value                                        | go when   | verdict                                                |
-| ---------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------- | --------- | ------------------------------------------------------ |
-| G-null                                               | mean e over cell-free placebo blocks                        | 1.005 (729,454 blocks)                       | ≤ 1       | fail (marginal)                                        |
-| G-null                                               | placebo sites ever confirmed                                | 52/1560 (3.3 %, 2.6-4.3)                     | ≤ α = 1 % | **fail**                                               |
-| G-D                                                  | noise-class false cells left unconfirmed (final library)    | 9/22 (41 %, 23-61)                           | ≥ half    | **fail**                                               |
-| G-D                                                  | matched cells removed by an evidence-against test           | 4046/7257 (55.8 %, 54.6-56.9)                | ≤ 0.5 %   | **fail**                                               |
-| G-against, background                                | matched cells removed                                       | 322/7257 (4.4 %, 4.0-4.9)                    | ≤ 5 %     | pass                                                   |
-| G-against, background                                | noise-class false cells that fire, removed                  | 4/14 (29 %, 12-55)                           | ≥ half    | **fail**                                               |
-| G-against, background (msv3_halo, all false classes) | see below                                                   | not calibrated: no cell-free placebo site    |           | **not evaluable as declared; fails with a borrowed κ** |
-| G-against, misfit                                    | matched cells removed                                       | 3980/7257 (54.8 %, 53.7-56.0)                | ≤ 5 %     | **fail**                                               |
-| G-against, misfit                                    | noise-class false cells that fire, removed                  | 8/14 (57 %, 33-79)                           | ≥ half    | pass                                                   |
-| G-E                                                  | AUC of pair evidence (two-unit pairs positive), gate "both" | 0.521 (507 same-unit, 24,343 two-unit pairs) | ≥ 0.9     | **fail**                                               |
-| G-E                                                  | two-unit pairs among merges, gate "both"                    | 168/176 (95.5 %, 91.3-97.7)                  | ≤ 10 %    | **fail**                                               |
+| gate                                              | quantity                                                    | value                                        | go when        | verdict                                                 |
+| ------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------- | -------------- | ------------------------------------------------------- |
+| G-null                                            | mean e over cell-free placebo blocks                        | 1.005 (729,454 blocks)                       | ≤ 1            | fail (marginal)                                         |
+| G-null                                            | placebo sites ever confirmed                                | 52/1560 (3.3 %, 2.6-4.3)                     | ≤ α = 1 %      | **fail**                                                |
+| G-D                                               | noise-class false cells left unconfirmed (final library)    | 9/22 (41 %, 23-61)                           | ≥ half         | **fail**                                                |
+| G-D                                               | matched cells removed by an evidence-against test           | 4046/7257 (55.8 %, 54.6-56.9)                | ≤ 0.5 %        | **fail**                                                |
+| G-against, background                             | matched cells removed                                       | 322/7257 (4.4 %, 4.0-4.9)                    | ≤ 5 %          | pass                                                    |
+| G-against, background                             | noise-class false cells that fire, removed                  | 4/14 (29 %, 12-55)                           | ≥ half         | **fail**                                                |
+| G-against, background (msv3_halo, κ = 1 fallback) | matched / all false cells that fire, removed                | 469/947 (49.5 %) / 1402/3042 (46.1 %)        | ≤ 5 % / ≥ half | **fail** (null uncalibrated: no cell-free placebo site) |
+| G-against, misfit (msv3_halo, κ = 1 fallback)     | matched / all false cells removed                           | 3/951 / 3/3071 (test evaluated on 87 / 175)  | ≤ 5 % / ≥ half | **fail** (power)                                        |
+| G-against, misfit                                 | matched cells removed                                       | 3980/7257 (54.8 %, 53.7-56.0)                | ≤ 5 %          | **fail**                                                |
+| G-against, misfit                                 | noise-class false cells that fire, removed                  | 8/14 (57 %, 33-79)                           | ≥ half         | pass                                                    |
+| G-E                                               | AUC of pair evidence (two-unit pairs positive), gate "both" | 0.521 (507 same-unit, 24,343 two-unit pairs) | ≥ 0.9          | **fail**                                                |
+| G-E                                               | two-unit pairs among merges, gate "both"                    | 168/176 (95.5 %, 91.3-97.7)                  | ≤ 10 %         | **fail**                                                |
 
-Every pre-declared go condition for PR D (G-D, and G-null) and for PR E (G-E) fails. The Discover-id population
-gives the same verdicts (noise unconfirmed 12/29; matched removed 56.3 %; pair numbers are per pair, not per
-population).
+Every pre-declared go condition for the cell accumulator (G-D, G-null) and for the pair test (G-E) fails. The
+Discover-id population gives the same verdicts (noise unconfirmed 12/29; matched removed 56.3 %). The noise-class
+halves rest on 14-22 cells (intervals span one half; s6-s9 alone give 7/14 unconfirmed), so those verdicts are
+underpowered, but each gate also fails on its other half, which has thousands of cells. No final cell was born in
+the Final settle (0 of 7,488), so every final cell has Discover frames.
 
 ### The null
 
@@ -144,35 +150,41 @@ answers "is there light here", not "is there a cell here".
   951 matched cells there, so every placebo is near a cell), so κ falls back to 1 and the declared test is
   uncalibrated (it then removes 49 % of matched and 46 % of false cells). With κ = 3.7 borrowed from v3_static
   (sensitivity, post hoc) it removes 513/945 (54 %) firing matched cells and 1479/3024 (49 %) firing false cells: no
-  separation, so the halo background is not what this statistic detects.
-- **Misfit.** It removes 55 % of matched cells, flat above z_max 16 (46 % at 8-16, 54 % at 16-32, 56 % above 32;
-  8 % at 4-8; 0 below 4). A null of zero misfit is wrong for real footprints at event SNR: the footprint error is a
-  share of the event, so its whitened norm grows with z and crosses any fixed-scale null once z ≳ 8. As an effect
-  size, `misfit_frac` separates somewhat (AUC 0.70-0.73, 191-217 false cells). On msv3_halo it removes 3 % of
-  matched and 5 % of false cells (κ 3.7).
+  separation, so the halo background is not what this statistic detects. (cala itself is far off on this sim, with
+  three false cells per matched one, so it screens the test on an unusual library.)
+- **Misfit.** It removes 55 % of matched cells: none below z_max 4, 8 % at 4-8, then 46 % at 8-16, 54 % at 16-32
+  and 56 % above 32. The step near z 8 says the test needs events of that size to see misfit at all; the plateau
+  says that above it about half of the matched cells carry misfit the null calls significant and half do not, at
+  any event size (the 10 % tolerance variant is also flat, at 17-21 %). So the misfit is a property of the cell's
+  footprint (a persistent shape error), not noise that grows with z, and a null of zero misfit is wrong for it. As
+  an effect size, `misfit_frac` separates somewhat (AUC 0.70-0.73, 191-217 false cells). On msv3_halo with κ 3.7,
+  where the test could be evaluated (572 matched, 1505 false cells with enough quiet blocks to scale it), it removes
+  30 matched (5 %) and 137 false (9 %).
 
 ### The pair test (G-E)
 
-| gate                | AUC   | merges | of which two-unit | same-unit pairs merged | same-unit pairs called two |
-| ------------------- | ----- | ------ | ----------------- | ---------------------- | -------------------------- |
-| both (primary)      | 0.521 | 176    | 168 (95.5 %)      | 8/507 (1.6 %)          | 382/507 (75 %)             |
-| both_v (post hoc)   | 0.555 | 167    | 159 (95.2 %)      | 8/507                  | 338/507                    |
-| either (as written) | 0.626 | 3213   | 3186 (99.2 %)     | 27/507 (5.3 %)         | 458/507                    |
+| gate                | AUC   | merges | of which two-unit | same-unit pairs merged | same-unit pairs called two | two-unit pairs called two |
+| ------------------- | ----- | ------ | ----------------- | ---------------------- | -------------------------- | ------------------------- |
+| both (primary)      | 0.521 | 176    | 168 (95.5 %)      | 8/507 (1.6 %)          | 382/507 (75 %)             | 20000/24343 (82 %)        |
+| both_v (post hoc)   | 0.555 | 167    | 159 (95.2 %)      | 8/507                  | 338/507                    | 18676/24343               |
+| either (as written) | 0.626 | 3213   | 3186 (99.2 %)     | 27/507 (5.3 %)         | 458/507                    | 20486/24343               |
 
 Two-unit pairs outnumber same-unit pairs 48 to 1, so a wrong-merge rate of 0.7 % per two-unit pair already makes
 95 % of merges wrong. The statistic also calls most same-unit pairs (pieces and duplicates with their host's cell)
-"two", and more often the larger the events (by the smaller cell's z_max: 21 % at 4-8, 66 % at 8-16, 92 % at 16-32,
-91 % above 32), the same dose-response as the misfit test: two partial coordinates of one source are not exactly
-proportional once the event is large, because their footprints differ and the joint solve splits the light by
-footprint, not by a fixed ratio.
+"two", and it does not discriminate at any event size: by the smaller cell's z_max, same-unit against two-unit
+pairs reach "two" 21 against 18 % at 4-8, 66 against 54 % at 8-16, 92 against 77 % at 16-32 and 91 against 88 %
+above 32. Both rise with event size, so what it detects is that two partial coordinates are not exactly
+proportional, which holds for a piece and its host as much as for two cells: their footprints differ, and the
+joint solve splits the light by footprint, not by a fixed ratio.
 
 ### Exploratory composite nulls (judged on s6-s9, 8 runs)
 
 - **Misfit with 10 % tolerance:** matched cells removed 970/5803 firing (16.7 %, 15.8-17.7), firing noise cells
   1/7, all firing false cells 50/152 (33 %). Better than 55 %, still three times the 5 % budget, and power falls with it.
-- **Pair test with 20 % ratio tolerance:** AUC 0.491; merges 1748, of which 1693 (96.9 %) two-unit; same-unit pairs
-  merged 55/385 (14 %). A tolerance makes merging easier for every pair, and there are far more two-unit pairs:
-  worse.
+- **Pair test with a 20 % shrinkage of the deviation** (one form of ratio tolerance): AUC 0.491; merges 1748, of
+  which 1693 (96.9 %) two-unit; same-unit pairs merged 55/385 (14 %). It makes merging easier for every pair, and
+  there are far more two-unit pairs: worse than without it. Other forms (a tolerance on the ratio itself, learned
+  per pair) were not tried.
 
 ### Real recordings
 
@@ -183,9 +195,9 @@ cala ever held; with no ground truth, a confirmed placebo may also sit on a cell
 | recording         | sites | κ per frame | κ at 1 s | κ at 1 s (MAD) | T_B    | P(z > 4) after κ | mean e | sites ever confirmed |
 | ----------------- | ----- | ----------- | -------- | -------------- | ------ | ---------------- | ------ | -------------------- |
 | workshop          | 385   | 4.60        | 9.82     | 7.59           | 5.8 s  | 1.7e-3           | 1.011  | 47/385 (12.2 %)      |
-| Samara            | 590   | 4.69        | 10.88    | 7.04           | 10.0 s | 2.7e-3           | 1.024  | 52/590 (8.8 %)       |
+| Samara            | 590   | 4.69        | 10.88    | 7.04           | ≥ 10 s | 2.7e-3           | 1.024  | 52/590 (8.8 %)       |
 | WL25, whole       | 18    | 2.20        | 5.45     | 4.77           | 4.9 s  | 1.2e-3           | 1.010  | 2/18                 |
-| WL25, first 6 min | 18    | 2.80        | 7.23     | 6.48           | 10.0 s | 8.0e-4           | 1.003  | 0/18                 |
+| WL25, first 6 min | 18    | 2.80        | 7.23     | 6.48           | ≥ 10 s | 8.0e-4           | 1.003  | 0/18                 |
 
 Placebo sites reaching an add level, per site and hour (from frame 0; undecided entries the revised rule would keep):
 
@@ -196,7 +208,11 @@ Placebo sites reaching an add level, per site and hour (from frame 0; undecided 
 | WL25, whole       | 0.86 | 0.43 | 0.22 |
 | WL25, first 6 min | 0.56 | 0    | 0    |
 
-Real data are further from the null than the sims: the placebo correlation time is 5-10 s, not 1-2 s, so 1 s blocks
+(T_B is searched up to 10 s; "≥ 10 s" means the autocorrelation had not fallen below 0.1 by then.) The sims'
+placebo sites reached an add level at 0.27-0.57 (0.2), 0.18-0.50 (0.05) and 0.16-0.39 (0.01) per site and hour.
+Workshop's frame rate is taken as 20 fps (its folder has no timestamps). WL24 and the minian demo were not run.
+
+Real data are further from the null than the sims: the placebo correlation time is 5 s to at least 10 s, not 1-2 s, so 1 s blocks
 are not independent and κ at 1 s is 2-4 times κ per frame; and placebo confirmations run at 9-12 % (101/993 sites
 over the three whole recordings, 10.2 %, 8.4-12.2) against α = 1 %. WL25 has only 18 cell-free sites, too few to
 calibrate on; its first 6 minutes show no confirmation but cover a fifth of the hours.
@@ -207,7 +223,7 @@ The screens reject the decision rule as designed. What fails, per component:
 
 - **Null calibration.** κ fixes the variance but not the tail; z > 4 is 10-40 times more common than Gaussian at
   cell-free spots, and the confirmation e-value lives in that tail. Placebo confirmations: 3.3 % on sims and 9-12 %
-  on real recordings against α = 1 %, where the null is also correlated over 5-10 s.
+  on real recordings against α = 1 %, where the null is also correlated over 5 s to at least 10 s.
   Direction: calibrate the e-value on the empirical tail of placebo blocks (a placebo-quantile or rank transform of
   z, or a heavier-tailed alternative such as a t), and exclude the start-up minute or give it its own null.
 - **Confirmation does not separate false cells.** 92 % of false cells are confirmed. Light at a spot is common in
@@ -219,22 +235,22 @@ The screens reject the decision rule as designed. What fails, per component:
   published footprint (misfit that a refit removes is the footprint lagging, not a non-cell).
 - **Background test.** Calibrated on v3 (removes matched cells at about β) but without power (4/14 firing noise
   cells; AUC 0.47-0.49), and on the halo sim it does not separate at all. Direction: the shared background model
-  (PR B2's winner) as the column, not a fixed Gaussian; re-screen once B2 has picked it.
+  cala picks for its trace solve as the column, not a fixed Gaussian; re-screen once that model is chosen.
 - **Pair test.** Exact proportionality fails both ways: same-unit pairs look like two at event SNR, and with 48
   two-unit pairs per same-unit pair even a small wrong-merge rate makes most merges wrong. A ratio tolerance makes
-  it worse. Direction: not a time-domain proportionality test on partial coordinates. Candidates: the evidence that
+  it worse (in the one form tried). Direction: not a time-domain proportionality test on partial coordinates. Candidates: the evidence that
   a merged footprint explains both cells' event frames as well as the two (a footprint-space likelihood ratio on
   the pair's event blocks), with a prior that two overlapping detections are two cells; keep today's merge rules,
   the design's own fallback.
 
-For the migration: PR D (cell accumulator) does not go as designed; its confirmation half is usable only with a
-tail-calibrated null, and its removal half needs a new misfit statistic. PR E (pair test) does not go; merges stay
-as they are until a different pair statistic passes a re-run of this screen.
+For the plan built on these statistics: the cell accumulator does not go as designed; its confirmation half is
+usable only with a tail-calibrated null, and its removal half needs a new misfit statistic. The pair test does not
+go; merges stay as they are until a different pair statistic passes a re-run of this screen.
 
 ## Next
 
 - Redesign the three statistics above and re-run this screen (`--evidence-dump` runs are reproducible from the
   run folder's `jobs.txt`) before any engine change.
-- Calibrate on real recordings, not sims: blocks of the measured T_B (5-10 s) or a block bootstrap, and a tail
+- Calibrate on real recordings, not sims: blocks of the measured T_B (5 s to beyond 10 s) or a block bootstrap, and a tail
   calibration measured on each recording's placebos; WL25-like dense fields need time-shifted columns.
 - A calibrated halo sim with cell-free regions before the background test is screened again.
