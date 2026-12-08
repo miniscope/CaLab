@@ -53,6 +53,11 @@ ALPHA, BETA = 0.01, 0.05
 ADD_LEVELS = (0.2, 0.05, 0.01)
 Q_PAIR = 0.5
 MISFIT_F = 0.25
+# Exploratory composite nulls, fixed after the seed 5 scores and judged on seeds 6-9 apart (not part of the declared
+# gates): the misfit test treats misfit up to MISFIT_TOL of the event as consistent, the pair test a deviation from the
+# fitted ratio up to PAIR_TOL of the block's vector length as "one cell".
+MISFIT_TOL = 0.1
+PAIR_TOL = 0.2
 SILENT_Z = 2.0
 # Ground truth, with the thresholds of `fp_classes.MAIN`: a cell matches a unit at footprint r >= R_MATCH; a unit's
 # body is where its footprint is at least TAU of its peak; a host holds at least THETA of the cell's light.
@@ -436,7 +441,7 @@ def cell_rules(c, nb, kappa):
     else:
         scale = np.nan
     r["misfit_scale"] = scale
-    terms, fr = [], []
+    terms, terms_tol, fr = [], [], []
     if np.isfinite(scale):
         for b, zz in zip(idx[ev], z[ev]):
             k = mpos.get(b)
@@ -447,6 +452,11 @@ def cell_rules(c, nb, kappa):
             le = -1.5 * np.log1p(tau) + tau * float(g @ g) / (2 * (1 + tau))
             terms.append(min(le, cap))
             fr.append(np.sqrt(max(float(g @ g) - 3, 0)) / zz)
+            gn = float(np.sqrt(g @ g))
+            g2 = max(gn - MISFIT_TOL * zz, 0.0) ** 2
+            terms_tol.append(min(-1.5 * np.log1p(tau) + tau * g2 / (2 * (1 + tau)), cap))
+    terms_tol = np.array(terms_tol)
+    r["misfit_tol_removed"] = bool(terms_tol.size and np.cumsum(terms_tol).max() >= np.log(1 / BETA))
     terms = np.array(terms)
     r["misfit_frac"] = float(np.median(fr)) if fr else np.nan
     r["misfit_blocks"] = int(terms.size)
@@ -455,8 +465,11 @@ def cell_rules(c, nb, kappa):
     return r
 
 
-def pair_rule(p, nb, kappa, gate="both"):
+def pair_rule(p, nb, kappa, gate="both", tol=0.0):
     """Pair accumulator over informative blocks: (final sum, first crossing, informative blocks).
+
+    tol (exploratory): the block's deviation from the fitted ratio is shrunk towards 0 by tol times the length of the
+    block's (U_i, U_j), so ratio changes up to that share count as "one cell".
 
     gate "either": a block counts when either cell's z >= A (the design as written). gate "both": once the ratio is
     known from blocks where both cells were active, a block counts only when the one-cell fit predicts both cells at
@@ -514,7 +527,9 @@ def pair_rule(p, nb, kappa, gate="both"):
         wv = np.array([b, -a])
         var = kappa * float(wv @ Vb @ wv)
         if var > 0:
-            steps.append(float(log_e_two_sided(float(wv @ x) / np.sqrt(var))))
+            dev = float(wv @ x)
+            dev = np.sign(dev) * max(abs(dev) - tol * float(np.sqrt(x @ x)), 0.0)
+            steps.append(float(log_e_two_sided(dev / np.sqrt(var))))
         S += np.outer(x, x)
     steps = np.array(steps)
     side, _ = first_crossing(steps, np.log((1 - BETA) / ALPHA), np.log(BETA / (1 - ALPHA))) if steps.size else (0, -1)
@@ -653,16 +668,21 @@ def run_screens(run: Path, sim: Path | None, fps: float, until_s: float | None =
             lam, side, nblk = pair_rule(p, nb, kappa, "both")
             lam_e, side_e, nblk_e = pair_rule(p, nb, kappa, "either")
             lam_v, side_v, nblk_v = pair_rule(p, nb, kappa, "both_v")
+            lam_t, side_t, nblk_t = pair_rule(p, nb, kappa, "both", PAIR_TOL)
             dist = float(np.hypot(cen[a][0] - cen[b][0], cen[a][1] - cen[b][1]))
             prow.append(dict(a=a, b=b, same=la["host"] == lb["host"], lam=lam, side=side, blocks=nblk,
                              lam_either=lam_e, side_either=side_e, blocks_either=nblk_e,
                              lam_both_v=lam_v, side_both_v=side_v, blocks_both_v=nblk_v,
+                             lam_tol=lam_t, side_tol=side_t, blocks_tol=nblk_t,
                              dist_d=dist / d.diam, both_true=la["cls"] == "true" and lb["cls"] == "true"))
         res["pairs"] = prow
     return res
 
 
 # -------------------------------------------------------------------------------------------------------- tables
+
+
+Z_BINS = ((-np.inf, 4.0), (4.0, 8.0), (8.0, 16.0), (16.0, 32.0), (32.0, np.inf))
 
 
 def summarise(results):
@@ -674,7 +694,9 @@ def summarise(results):
         for r in rows:
             by[r[key]].append(r)
         o = {}
-        for cls, rs in sorted(by.items()):
+        groups = sorted(by.items())
+        groups.append(("all false", [r for c2, rs in by.items() if c2 not in ("true", "dim") for r in rs]))
+        for cls, rs in groups:
             n = len(rs)
             fire = [r for r in rs if r["events"] > 0]
             o[cls] = dict(
@@ -688,6 +710,8 @@ def summarise(results):
                 either_removed=sum(r["bg_removed"] or r["misfit_removed"] for r in rs),
                 bg_removed_fire=sum(r["bg_removed"] for r in fire),
                 misfit_removed_fire=sum(r["misfit_removed"] for r in fire),
+                misfit_tol_removed=sum(r.get("misfit_tol_removed", False) for r in rs),
+                misfit_tol_removed_fire=sum(r.get("misfit_tol_removed", False) for r in fire),
             )
         out[pop] = o
         for key in ("bg_frac", "misfit_frac"):
@@ -695,10 +719,19 @@ def summarise(results):
             fv = [r[key] for c2, rs in by.items() if c2 not in ("true", "dim") for r in rs
                   if np.isfinite(r.get(key, np.nan))]
             out[f"{pop}_{key}_auc"] = dict(auc=auc(fv, tv), n_true=len(tv), n_false=len(fv))
+        # Descriptive: matched cells removed by each test against their largest block z.
+        bins = {}
+        for lo, hi in Z_BINS:
+            rs = [r for r in by.get("true", []) if lo <= r["z_max"] < hi]
+            bins[f"{lo:g}-{hi:g}"] = dict(n=len(rs), bg=sum(r["bg_removed"] for r in rs),
+                                         misfit=sum(r["misfit_removed"] for r in rs),
+                                         misfit_tol=sum(r.get("misfit_tol_removed", False) for r in rs))
+        out[f"{pop}_true_by_zmax"] = bins
     pairs = [p for res in results for p in res.get("pairs", [])]
     if pairs:
         o = {}
-        for gate, sfx in (("both", ""), ("both_v", "_both_v"), ("either", "_either")):
+        for gate, sfx in (("both", ""), ("both_v", "_both_v"), ("either", "_either"),
+                          (f"both, tol {PAIR_TOL:g} (exploratory)", "_tol")):
             for name, sel in (("all", lambda p: True), ("informative", lambda p, sfx=sfx: p["blocks" + sfx] > 0),
                               ("close_0.6d", lambda p: p["dist_d"] < 0.6), ("true_true", lambda p: p["both_true"])):
                 ps = [p for p in pairs if sel(p) and ("lam" + sfx) in p]
@@ -712,6 +745,15 @@ def summarise(results):
                     split_two=sum(p["side" + sfx] == 1 and not p["same"] for p in ps),
                     split_same=sum(p["side" + sfx] == 1 and p["same"] for p in ps))
         out["pairs"] = o
+        zmax = {(res["run"], r["id"]): r["z_max"] for res in results for r in res.get("cells", [])}
+        bins = {}
+        for lo, hi in Z_BINS:
+            for same in (True, False):
+                ps = [p for res in results for p in res.get("pairs", []) if p["same"] == same
+                      and lo <= min(zmax[(res["run"], p["a"])], zmax[(res["run"], p["b"])]) < hi]
+                bins[f"{'same' if same else 'two'} {lo:g}-{hi:g}"] = dict(
+                    n=len(ps), two=sum(p["side"] == 1 for p in ps), one=sum(p["side"] == -1 for p in ps))
+        out["pairs_by_zmax"] = bins
     return out
 
 
@@ -764,17 +806,34 @@ def markdown(results):
             out.append(f"| {run_label(r)} | {frm} | {hrs:.3f} | " + " | ".join(
                 f"{e[f'{lv:g}']['per_site_hour']:.3f}" for lv in ADD_LEVELS) +
                 f" | {e[f'{ALPHA:g}']['sites_reached']} | {n.get('sites', 0)} |")
+    # Pooled G-null: placebo sites ever confirmed (Wilson 95 %) and the block-weighted mean e.
+    nulls = [r.get("null_gt_free") or r.get("null_lib_free") or {} for r in results]
+    sites = sum(n.get("sites", 0) for n in nulls)
+    blocks = sum(n.get("blocks_1s", 0) for n in nulls)
+    mean_e = sum(n.get("mean_e_1s", 0) * n.get("blocks_1s", 0) for n in nulls) / max(blocks, 1)
+    out += ["", f"- Pooled over {len(results)} runs: mean e {mean_e:.3f} over {blocks} placebo blocks; sites ever "
+            f"confirmed from 0 s {pct(sum(r['entries'][f'{ALPHA:g}']['sites_reached'] for r in results), sites)}, "
+            f"from 60 s {pct(sum(r['entries_after_60s'][f'{ALPHA:g}']['sites_reached'] for r in results), sites)}"]
     lab = [r for r in results if r.get("cells") and "cls" in r["cells"][0]]
     if lab:
         sm = summarise(lab)
         for pop in ("final_library", "discover_ids"):
             out += ["", f"**{pop}**", "",
                     "| class | n | confirmed | first design removed | fire | background test removed | misfit test removed |"
-                    " either removed |", "|" + " --- |" * 8]
+                    " either removed | background removed, of firing | misfit removed, of firing |"
+                    f" misfit tol {MISFIT_TOL:g} removed, of firing (exploratory) |", "|" + " --- |" * 11]
             for cls, o in sm[pop].items():
-                n = o["n"]
-                out.append(f"| {cls} | {n} | {pct(o['confirmed'], n)} | {pct(o['first_removed'], n)} | {o['fire']} | "
-                           f"{pct(o['bg_removed'], n)} | {pct(o['misfit_removed'], n)} | {pct(o['either_removed'], n)} |")
+                n, f = o["n"], o["fire"]
+                out.append(f"| {cls} | {n} | {pct(o['confirmed'], n)} | {pct(o['first_removed'], n)} | {f} | "
+                           f"{pct(o['bg_removed'], n)} | {pct(o['misfit_removed'], n)} | {pct(o['either_removed'], n)} | "
+                           f"{pct(o['bg_removed_fire'], f)} | {pct(o['misfit_removed_fire'], f)} | "
+                           f"{pct(o['misfit_tol_removed_fire'], f)} |")
+            out += ["", f"Matched cells of {pop} by largest block z (descriptive):", "",
+                    f"| z_max | n | background test removed | misfit test removed | misfit tol {MISFIT_TOL:g} (exploratory) |",
+                    "|" + " --- |" * 5]
+            for b, o in sm[f"{pop}_true_by_zmax"].items():
+                out.append(f"| {b} | {o['n']} | {pct(o['bg'], o['n'])} | {pct(o['misfit'], o['n'])} | "
+                           f"{pct(o['misfit_tol'], o['n'])} |")
         out += [""] + [f"- AUC of `{k}` (false cells above true; per-cell median over event blocks): "
                        f"{v['auc']:.3f} (true {v['n_true']}, false {v['n_false']})"
                        for k, v in sm.items() if k.endswith("_auc")]
@@ -785,6 +844,10 @@ def markdown(results):
                 out.append(f"| {name} | {o['n_same']} | {o['n_two']} | {o['auc']:.3f} | {o['merged']} | "
                            f"{pct(o['merged_two'], o['merged'])} | {pct(o['merged_same'], o['n_same'])} | "
                            f"{o['split_two']} | {o['split_same']} |")
+            out += ["", "Pairs (gate both) by the smaller of the two cells' largest block z (descriptive):", "",
+                    "| pairs, z | n | reached two | reached one (merge) |", "|" + " --- |" * 4]
+            for b, o in sm["pairs_by_zmax"].items():
+                out.append(f"| {b} | {o['n']} | {pct(o['two'], o['n'])} | {pct(o['one'], o['n'])} |")
     return "\n".join(out)
 
 
