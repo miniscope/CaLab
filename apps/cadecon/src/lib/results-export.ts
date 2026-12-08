@@ -6,6 +6,7 @@
  *
  *   <source>_cadecon_results.zip
  *     activity.npy|.mat   the activity matrix (format rule below)
+ *     activity_fit.npy|.mat   the continuous fit before counting, when the run has one
  *     results.json     buildCaDeconResultsPayload() + self-documenting descriptions
  *
  * .mat imports get activity.mat; everything else (.npy/.npz imports, plus demo-
@@ -15,7 +16,11 @@
  */
 
 import { writeNpy, writeMat, zipFiles } from '@calab/io';
-import { buildCaDeconActivityMatrix, buildCaDeconResultsPayload } from './export-utils.ts';
+import {
+  buildCaDeconActivityMatrix,
+  buildCaDeconActivityFitMatrix,
+  buildCaDeconResultsPayload,
+} from './export-utils.ts';
 import { rawFile } from './data-store.ts';
 import { markResultsKept } from './iteration-store.ts';
 
@@ -32,6 +37,13 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
     'Stored in the sibling activity.<ext> file. Rows are ordered by ascending cell index and ' +
     'their orientation matches the imported traces; row i corresponds to alphas[i]/baselines[i]/pves[i]. ' +
     'Rows of cells skipped for NaN/Inf samples are all NaN (see skipped_reason).',
+  activity_fit:
+    'Continuous fit before counting, same shape and row order as activity, float32, in the sibling ' +
+    'activity_fit.<ext> file (absent when the run has no fit). Per frame the relaxed solution over ' +
+    "the cell's picked spike size, max(x, 0) / a: continuous, not whole counts. Its scale is one " +
+    'unknown factor per cell (the spike size, which the data do not pin down), so it is not ' +
+    'spikes/s and is not comparable in absolute terms across cells. The first and last 2 tau_decay ' +
+    'of each trace are zero (not counted either).',
   fs: 'Sampling rate of the traces, in Hz.',
   alphas:
     'Per-cell amplitude scale relating deconvolved event counts to fluorescence units (length n_cells).',
@@ -64,6 +76,7 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
     'Free-form (nonparametric) calcium kernel re-estimated from the current spike solution ' +
     'each iteration; the parametric bi-exponential (tau_*, beta) is fit to this shape.',
   num_iterations: 'Total CaDecon iterations run.',
+  num_subsets: 'Subset rectangles per iteration the run used (the kernel depends on it).',
   converged: 'Whether the run met the convergence criterion.',
   converged_at_iteration:
     'Iteration index at which convergence was reached, or null if the iteration cap was hit.',
@@ -90,10 +103,11 @@ function serializeActivity(
   format: ArrayFormat,
   data: Float32Array,
   shape: [number, number],
+  name = 'activity',
 ): ArrayBuffer {
   switch (format) {
     case 'mat':
-      return writeMat('activity', data, shape);
+      return writeMat(name, data, shape);
     case 'npy':
     default:
       return writeNpy(data, shape);
@@ -132,8 +146,16 @@ export function downloadResults(): void {
   const results = { ...buildCaDeconResultsPayload(), field_descriptions: FIELD_DESCRIPTIONS };
   const resultsJson = new TextEncoder().encode(JSON.stringify(results, null, 2));
 
+  const fit = buildCaDeconActivityFitMatrix();
   const zip = zipFiles({
     [`activity.${format}`]: new Uint8Array(activityBuffer),
+    ...(fit
+      ? {
+          [`activity_fit.${format}`]: new Uint8Array(
+            serializeActivity(format, fit.data, fit.shape, 'activity_fit'),
+          ),
+        }
+      : {}),
     'results.json': resultsJson,
   });
 

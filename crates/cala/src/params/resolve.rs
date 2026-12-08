@@ -418,7 +418,9 @@ pub fn cell_diameter(p: &CalaParams, frame: [u32; 2]) -> CellDiameter {
 /// The footprint diameter `d` within the range of
 /// `scales.cell_diameter_px`, whatever it was derived from (the app's form
 /// checks the same, `diameterPlan` in `apps/cala/src/lib/param-layers.ts`).
-fn check_footprint(d: &CellDiameter) -> Result<(), ResolveError> {
+/// A footprint too small from optics at acquisition `binning` > 1 names the
+/// binning in its message.
+fn check_footprint(d: &CellDiameter, binning: u32) -> Result<(), ResolveError> {
     let (min, max) = field_range("/scales/cell_diameter_px");
     let (min, max) = (min.unwrap_or(0.0), max.unwrap_or(f64::INFINITY));
     if d.px >= min && d.px <= max {
@@ -428,9 +430,18 @@ fn check_footprint(d: &CellDiameter) -> Result<(), ResolveError> {
         DiameterSource::Px => "/scales/cell_diameter_px",
         _ => "/scales/cell_body_diameter_um",
     };
+    let cause = match d.um_per_px {
+        Some(um) if d.px < min && binning > 1 && d.source != DiameterSource::Px => format!(
+            " (sensor binning {binning} makes a pixel {um:.3} µm: too coarse for cells of this size)"
+        ),
+        _ => String::new(),
+    };
     Err(ResolveError {
         pointer: pointer.into(),
-        message: format!("the footprint is {:.1} px; it must be {min}–{max} px", d.px),
+        message: format!(
+            "the footprint is {:.1} px; it must be {min}–{max} px{cause}",
+            d.px
+        ),
     })
 }
 
@@ -480,13 +491,19 @@ fn psf_sigma(s: &super::Scales, scale: PixelScale, k: u32) -> Result<PsfSigma, R
 fn optics_um_per_px(p: &CalaParams, frame: [u32; 2], k: u32) -> Option<f64> {
     let o = &p.optics;
     let (pixel, mag) = (o.sensor_pixel_um?, o.magnification?);
-    let binning = match o.binning {
+    Some(pixel * f64::from(acquisition_binning(p, frame) * k) / mag)
+}
+
+/// Sensor pixels per frame pixel along a side: `optics.binning` when set,
+/// else [`derived_binning`] of the sensor width when that is known, else 1.
+fn acquisition_binning(p: &CalaParams, frame: [u32; 2]) -> u32 {
+    let o = &p.optics;
+    match o.binning {
         Some(b) => b,
         None => o
             .sensor_width_px
             .map_or(1, |w| derived_binning(w, frame[0]).unwrap_or(1)),
-    };
-    Some(pixel * f64::from(binning * k) / mag)
+    }
 }
 
 /// The binning a frame `frame_width` px wide of a sensor `sensor_width` px
@@ -630,7 +647,7 @@ fn resolve_binned(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveErr
     let fps32 = fps as f32;
     let rate = |tau_s: f32| f64::from(per_frame_rate(tau_s, fps32));
     let d = cell_diameter(p, ctx.frame);
-    check_footprint(&d)?;
+    check_footprint(&d, acquisition_binning(p, ctx.frame))?;
     let dpx = d.px;
     let scale = pixel_scale(p, ctx.frame);
     let s = &p.scales;

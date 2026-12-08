@@ -1,0 +1,26 @@
+{
+  "format": "calab-config",
+  "version": 2,
+  "app": "cala",
+  "params_version": 6,
+  "preset": {
+    "id": "miniscope-zero",
+    "order": 3,
+    "label": "Miniscope Zero",
+    "sensor": "Python480",
+    "description": "UCLA Miniscope Zero (wireless): Python480 sensor (808 × 608 px of 4.8 µm), 1.6× magnification: 3.0 µm per pixel in crop mode (a 200 × 200 px ROI read without subsampling). Frames subsampled 2 × 2 on the sensor (6.0 µm per pixel, cells under 3 px) are not supported: set Sensor binning to 2 and cala refuses the run."
+  },
+  "note": "Microscope preset. Cell bodies of 10 µm; the footprint spread is left at its default. Magnification 1.6 is the measured value (1.602 from grid and USAF targets; the design is 1.814). Point-spread σ 2.57 µm = the measured FWHM 6.05 µm ÷ 2.355 (0.86 px at 3.0 µm per pixel). Sensor binning is 1 on purpose: a 200 px frame is 1/4.04 of the 808 px sensor, which the width rule would take for 4 × 4 binning, and a 2 × 2 subsampled frame has the same width as a crop, so the mode is this setting, never the frame width.",
+  "params": {
+    "optics": {
+      "sensor_pixel_um": 4.8,
+      "magnification": 1.6,
+      "binning": 1,
+      "sensor_width_px": 808
+    },
+    "scales": {
+      "cell_body_diameter_um": 10,
+      "psf_sigma_um": 2.57
+    }
+  }
+}

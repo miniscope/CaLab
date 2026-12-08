@@ -15,6 +15,18 @@ pub const EXACT_SIGMA_MAX: f32 = 4.0;
 /// Uses the separable "sorted columns" form: each vertical triple is sorted
 /// once, and the median of the 3x3 block is the median of (max of the column
 /// minima, median of the column medians, min of the column maxima).
+///
+/// Contract: `src` is finite. The motion corrector guarantees it (every frame
+/// passes `Frame::to_f32`, which rejects NaN and infinity). For finite input
+/// each output is the exact median of its 3x3 block; when that median is a
+/// zero and the block holds both `+0.0` and `-0.0`, either sign may come out,
+/// as with `f32::min`/`max`. A NaN input gives an unspecified output.
+///
+/// The min/max are plain comparisons (`pmin`, `pmax`) rather than
+/// `f32::min`/`max`: those ignore NaN, which WASM's `f32x4.min`/`max` do not,
+/// so under wasm32 they do not vectorize; the comparisons lower to
+/// `f32x4.pmin`/`pmax`. The WebGPU prefilter (`apps/cala/src/lib/gpu-motion.ts`)
+/// runs the same selection network and gives the same medians.
 pub fn median3x3(src: &[f32], h: usize, w: usize, dst: &mut [f32], scratch: &mut Vec<f32>) {
     debug_assert_eq!(src.len(), h * w);
     debug_assert_eq!(dst.len(), h * w);
@@ -27,11 +39,11 @@ pub fn median3x3(src: &[f32], h: usize, w: usize, dst: &mut [f32], scratch: &mut
         let c = &src[(y + 1).min(h - 1) * w..][..w];
         for x in 0..w {
             let (p, q, r) = (a[x], b[x], c[x]);
-            let mn = p.min(q);
-            let mx = p.max(q);
-            lo[x + 1] = mn.min(r);
-            hi[x + 1] = mx.max(r);
-            mid[x + 1] = mn.max(mx.min(r));
+            let mn = pmin(p, q);
+            let mx = pmax(p, q);
+            lo[x + 1] = pmin(mn, r);
+            hi[x + 1] = pmax(mx, r);
+            mid[x + 1] = pmax(mn, pmin(mx, r));
         }
         lo[0] = lo[1];
         mid[0] = mid[1];
@@ -41,18 +53,37 @@ pub fn median3x3(src: &[f32], h: usize, w: usize, dst: &mut [f32], scratch: &mut
         hi[w + 1] = hi[w];
         let out = &mut dst[y * w..][..w];
         for x in 0..w {
-            let l = lo[x].max(lo[x + 1]).max(lo[x + 2]);
-            let u = hi[x].min(hi[x + 1]).min(hi[x + 2]);
-            let (m0, m1, m2) = (mid[x], mid[x + 1], mid[x + 2]);
-            let m = m0.min(m1).max(m0.max(m1).min(m2));
-            out[x] = med3(l, m, u);
+            let l = pmax(pmax(lo[x], lo[x + 1]), lo[x + 2]);
+            let u = pmin(pmin(hi[x], hi[x + 1]), hi[x + 2]);
+            out[x] = med3(l, med3(mid[x], mid[x + 1], mid[x + 2]), u);
         }
     }
 }
 
-#[inline]
+/// Median of three finite values.
+#[inline(always)]
 fn med3(a: f32, b: f32, c: f32) -> f32 {
-    a.min(b).max(a.max(b).min(c))
+    pmax(pmin(a, b), pmin(pmax(a, b), c))
+}
+
+/// Smaller of two finite values: `b` if `b < a`, else `a` (WASM `f32x4.pmin`).
+#[inline(always)]
+fn pmin(a: f32, b: f32) -> f32 {
+    if b < a {
+        b
+    } else {
+        a
+    }
+}
+
+/// Larger of two finite values: `b` if `a < b`, else `a` (WASM `f32x4.pmax`).
+#[inline(always)]
+fn pmax(a: f32, b: f32) -> f32 {
+    if a < b {
+        b
+    } else {
+        a
+    }
 }
 
 /// Gaussian blur of `src` into `dst` with replicated borders. `tmp` is
@@ -260,6 +291,119 @@ mod tests {
                 }
                 v.sort_by(|a, b| a.partial_cmp(b).unwrap());
                 assert_eq!(dst[y * w + x], v[4], "at {y},{x}");
+            }
+        }
+    }
+
+    /// `median3x3` written with `f32::min`/`max`: the reference the
+    /// comparison form must reproduce.
+    fn median3x3_minmax(src: &[f32], h: usize, w: usize) -> Vec<f32> {
+        let med3 = |a: f32, b: f32, c: f32| a.min(b).max(a.max(b).min(c));
+        let mut dst = vec![0.0; h * w];
+        let mut lo = vec![0.0; w + 2];
+        let mut mid = vec![0.0; w + 2];
+        let mut hi = vec![0.0; w + 2];
+        for y in 0..h {
+            let a = &src[y.saturating_sub(1) * w..][..w];
+            let b = &src[y * w..][..w];
+            let c = &src[(y + 1).min(h - 1) * w..][..w];
+            for x in 0..w {
+                let (p, q, r) = (a[x], b[x], c[x]);
+                lo[x + 1] = p.min(q).min(r);
+                hi[x + 1] = p.max(q).max(r);
+                mid[x + 1] = med3(p, q, r);
+            }
+            for v in [&mut lo, &mut mid, &mut hi] {
+                v[0] = v[1];
+                v[w + 1] = v[w];
+            }
+            for x in 0..w {
+                let l = lo[x].max(lo[x + 1]).max(lo[x + 2]);
+                let u = hi[x].min(hi[x + 1]).min(hi[x + 2]);
+                dst[y * w + x] = med3(l, med3(mid[x], mid[x + 1], mid[x + 2]), u);
+            }
+        }
+        dst
+    }
+
+    /// Deterministic xorshift stream for the comparison test.
+    struct XorShift(u64);
+
+    impl XorShift {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        /// A finite value from a mix that exercises ties and zeros: small
+        /// integers, signed zeros, wide-range floats and extremes.
+        fn value(&mut self) -> f32 {
+            let r = self.next();
+            match r % 8 {
+                0 => ((r >> 8) % 5) as f32,
+                1 => 0.0,
+                2 => -0.0,
+                3 => f32::MAX * if r & 256 == 0 { 1.0 } else { -1.0 },
+                4 => f32::MIN_POSITIVE * ((r >> 9) % 3) as f32,
+                _ => {
+                    let v = f32::from_bits((r >> 16) as u32);
+                    if v.is_finite() {
+                        v
+                    } else {
+                        ((r >> 40) % 1000) as f32 - 500.0
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn median_matches_minmax_formulation() {
+        let sizes = [
+            (1, 1),
+            (1, 7),
+            (7, 1),
+            (2, 2),
+            (2, 5),
+            (3, 3),
+            (5, 2),
+            (4, 4),
+            (6, 7),
+            (9, 13),
+            (17, 31),
+            (32, 32),
+            (33, 65),
+        ];
+        let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
+        let mut scratch = Vec::new();
+        for &(h, w) in &sizes {
+            for trial in 0..50 {
+                let src: Vec<f32> = (0..h * w).map(|_| rng.value()).collect();
+                let want = median3x3_minmax(&src, h, w);
+                let mut got = vec![f32::NAN; h * w];
+                median3x3(&src, h, w, &mut got, &mut scratch);
+                for i in 0..h * w {
+                    // Equal as numbers; bit-equal except for the sign of a
+                    // zero, which the contract leaves open.
+                    assert!(
+                        got[i] == want[i]
+                            && (got[i] == 0.0 || got[i].to_bits() == want[i].to_bits()),
+                        "{h}x{w} trial {trial} at {i}: {} vs {}",
+                        got[i],
+                        want[i]
+                    );
+                }
+                // Without negative zeros the result is bit-identical.
+                let pos: Vec<f32> = src
+                    .iter()
+                    .map(|&v| if v == 0.0 { 0.0 } else { v })
+                    .collect();
+                let want = median3x3_minmax(&pos, h, w);
+                median3x3(&pos, h, w, &mut got, &mut scratch);
+                let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                assert_eq!(bits(&got), bits(&want), "{h}x{w} trial {trial}");
             }
         }
     }

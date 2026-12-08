@@ -459,6 +459,7 @@ async function dispatchKernelJobs(
   kernelLength: number,
   prevKernels?: Float32Array[],
   prevBiexpResults?: WarmBiexp[],
+  validTauD = 0,
 ): Promise<{ results: KernelJobResult[]; outcome: PhaseOutcome }> {
   const kernelResults: KernelJobResult[] = [];
 
@@ -531,6 +532,7 @@ async function dispatchKernelJobs(
       biexpSkip: BIEXP_FIT_SKIP,
       warmKernel,
       warmBiexp,
+      validTauD,
       onComplete(result: KernelResult) {
         kernelResults.push({ ...result, subsetIdx: si });
         settle();
@@ -974,6 +976,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
       kernelLength,
       prevKernels,
       prevBiexpResults,
+      tauD,
     );
     assertCurrent(runId);
     checkPhase('kernel estimation', kernelJobs.outcome);
@@ -1072,6 +1075,15 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
     const degenerateSubsets = kernelResults.filter(
       (r) => r.fitMode === 'Degenerate' || r.fitMode === 'Empty',
     ).length;
+    // Subsets whose windows left too few frames for the valid-window kernel fit
+    // (shorter than about 2 * pad + kernel length) and fell back to the plain fit.
+    const validWindowFallbacks = kernelResults.filter((r) => r.validWindowFallback).length;
+    if (validWindowFallbacks > 0) {
+      console.warn(
+        `[CaDecon] iteration ${iter + 1}: ${validWindowFallbacks}/${kernelResults.length} subset kernel fits ` +
+          'had too few valid frames and used the plain fit',
+      );
+    }
 
     batch(() => {
       setCurrentTauRise(tauR);
@@ -1095,6 +1107,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
         traceStability,
         degenerateSubsets,
         totalSubsetFits: kernelResults.length,
+        validWindowFallbacks,
         subsets: kernelResults.map((r) => ({
           subsetIdx: r.subsetIdx,
           trustworthy: isTrustworthyFit(r),
@@ -1207,8 +1220,8 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
 }
 
 /**
- * Cell `cell`'s final result from its segments solve: counts and working trace over every
- * frame (zeros in a session it was not solved in), each session's own fit in `sessions`, and
+ * Cell `cell`'s final result from its segments solve: counts, continuous fit and working trace
+ * over every frame (zeros in a session it was not solved in), each session's own fit in `sessions`, and
  * the cell's shared spike size. The cell's scalars are those of the session that set the size
  * (else its first solved one): with one session, exactly the trace solve's.
  */
@@ -1226,6 +1239,7 @@ export function finalEntry(
       cellIndex: cell,
       subsetIdx: -1,
       sCounts: head.sCounts,
+      activityFit: head.activityFit,
       filteredTrace: head.filteredTrace,
       alpha: head.alpha,
       baseline: head.baseline,
@@ -1241,17 +1255,21 @@ export function finalEntry(
   const sCounts = new Float32Array(total);
   const hasFiltered = solved.every((k) => r.segments[k]!.filteredTrace);
   const filteredTrace = hasFiltered ? new Float32Array(total) : undefined;
+  const hasFit = solved.every((k) => r.segments[k]!.activityFit);
+  const activityFit = hasFit ? new Float32Array(total) : undefined;
   let dropped = 0;
   r.segments.forEach((seg, k) => {
     if (!seg) return;
     sCounts.set(seg.sCounts, sessions[k].start);
     if (filteredTrace && seg.filteredTrace) filteredTrace.set(seg.filteredTrace, sessions[k].start);
+    if (activityFit && seg.activityFit) activityFit.set(seg.activityFit, sessions[k].start);
     dropped += seg.droppedSpikes ?? 0;
   });
   return {
     cellIndex: cell,
     subsetIdx: -1,
     sCounts,
+    activityFit,
     filteredTrace,
     alpha: head.alpha,
     baseline: head.baseline,

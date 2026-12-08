@@ -27,7 +27,12 @@ import { createRoot } from 'solid-js';
 import { unzipSync } from 'fflate';
 import { parseMat, parseNpy, processNpyResult } from '@calab/io';
 import { downloadResults, FIELD_DESCRIPTIONS } from '../results-export.ts';
-import { buildCaDeconResultsPayload } from '../export-utils.ts';
+import {
+  buildCaDeconResultsPayload,
+  buildCaDeconActivityFitMatrix,
+  subsetsUsed,
+} from '../export-utils.ts';
+import type { RunSnapshot } from '../cadecon-app.ts';
 import {
   resetIterationState,
   updateTraceResult,
@@ -50,16 +55,23 @@ const store = vi.hoisted(() => ({
 vi.mock('../data-store.ts', () => ({
   rawFile: () => store.file,
   numTimepoints: () => store.timepoints,
+  numCells: () => 0,
   samplingRate: () => store.fs,
   nonFiniteCounts: () => store.nonFinite,
 }));
 
 /** Register one finalized cell result (subsetIdx -1) with a recognizable trace. */
-function addCell(cellIndex: number, sCounts: number[], alpha: number): void {
+function addCell(
+  cellIndex: number,
+  sCounts: number[],
+  alpha: number,
+  activityFit?: number[],
+): void {
   updateTraceResult(cellSubsetKey(cellIndex, -1), {
     cellIndex,
     subsetIdx: -1,
     sCounts: new Float32Array(sCounts),
+    activityFit: activityFit && new Float32Array(activityFit),
     alpha,
     baseline: 0,
     threshold: 0,
@@ -354,7 +366,7 @@ describe('downloadResults', () => {
  * description behind). The key set is state-independent, so an empty store is
  * enough to enumerate it.
  */
-const SIBLING_FILE_KEYS = ['activity']; // documents activity.<ext>, not a results.json key
+const SIBLING_FILE_KEYS = ['activity', 'activity_fit']; // sibling files, not results.json keys
 
 describe('FIELD_DESCRIPTIONS', () => {
   describe('happy path', () => {
@@ -490,5 +502,56 @@ describe('buildCaDeconResultsPayload: finalized kernel', () => {
     // Fit terms the final pass does not use stay the last iteration's.
     expect(payload.beta).toBe(1.5);
     expect(payload.residual).toBe(0.02);
+  });
+});
+
+// ── activity_fit ───────────────────────────────────────────────────────────
+
+describe('activity_fit export', () => {
+  it('writes activity_fit as [n_cells, n_timepoints] beside the counts, NaN for skipped cells', () => {
+    store.file = new File([], 'traces.npy');
+    store.timepoints = 3;
+    store.nonFinite = new Uint32Array([0, 0, 1]);
+    addCell(0, [0, 1, 0], 1, [0, 0.75, 0]);
+    addCell(1, [2, 0, 0], 2, [1.5, 0.25, 0]);
+
+    const entries = unzipSync(download().bytes);
+    const fit = parseNpy(new Uint8Array(entries['activity_fit.npy']).buffer as ArrayBuffer);
+
+    expect(fit.shape).toEqual([3, 3]);
+    const rows = Array.from(fit.data);
+    expect(rows.slice(0, 6)).toEqual([0, 0.75, 0, 1.5, 0.25, 0]);
+    expect(rows.slice(6).every(Number.isNaN)).toBe(true);
+  });
+
+  it('writes no activity_fit file when a solved cell has no fit', () => {
+    store.file = new File([], 'traces.npy');
+    store.timepoints = 2;
+    addCell(0, [1, 0], 1, [0.9, 0]);
+    addCell(1, [0, 1], 1);
+
+    expect(buildCaDeconActivityFitMatrix()).toBeNull();
+    const entries = unzipSync(download().bytes);
+    expect(entries['activity_fit.npy']).toBeUndefined();
+    expect(entries['activity.npy']).toBeDefined();
+  });
+});
+
+// ── subset count ───────────────────────────────────────────────────────────
+
+describe('buildCaDeconResultsPayload: subset count', () => {
+  it('reports the default number of subsets (8, not one per worker)', () => {
+    expect(buildCaDeconResultsPayload().num_subsets).toBe(8);
+  });
+
+  it('reports the total placed for a run over several sessions', () => {
+    const run = (perSession: number[]) =>
+      ({
+        params: { subsets: { num_subsets: 8 } },
+        subsets: { perSession },
+      }) as unknown as RunSnapshot;
+    expect(subsetsUsed(run([8]), 4)).toBe(8);
+    expect(subsetsUsed(run([3, 5, 4]), 4)).toBe(12);
+    expect(subsetsUsed(null, 4)).toBe(4);
   });
 });

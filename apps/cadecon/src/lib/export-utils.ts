@@ -8,7 +8,10 @@ import {
   convergedAtIteration,
   runKernel,
 } from './iteration-store.ts';
+import type { TraceResultEntry } from './iteration-store.ts';
 import { samplingRate, numTimepoints, nonFiniteCounts } from './data-store.ts';
+import { numSubsets } from './subset-store.ts';
+import { runSnapshot, type RunSnapshot } from './cadecon-app.ts';
 import { cellsWithNonFinite, NON_FINITE_SKIP_REASON } from '@calab/io';
 
 /**
@@ -32,6 +35,31 @@ export function buildCaDeconActivityMatrix(): {
   data: Float32Array;
   shape: [number, number];
 } {
+  return buildMatrix((entry) => entry.sCounts);
+}
+
+/**
+ * The continuous fit before counting (`activity_fit`), same layout as
+ * {@link buildCaDeconActivityMatrix}: per frame the final pass's relaxed mass
+ * over the cell's picked spike size, max(x, 0) / a. One unknown scale per cell
+ * (the spike size the data do not pin down), not spikes/s. The edge zones (2
+ * tau_decay at each end, also uncounted) are zero; skipped cells are NaN as in
+ * the counts. `null` when there is no fit: some solved cell has none (the run
+ * stopped before the final pass finished), or nothing was solved.
+ */
+export function buildCaDeconActivityFitMatrix(): {
+  data: Float32Array;
+  shape: [number, number];
+} | null {
+  const entries = [...cellResultLookup().values()];
+  if (entries.length === 0 || entries.some((e) => !e.activityFit)) return null;
+  return buildMatrix((entry) => entry.activityFit!);
+}
+
+function buildMatrix(pick: (entry: TraceResultEntry) => Float32Array): {
+  data: Float32Array;
+  shape: [number, number];
+} {
   const lookup = cellResultLookup();
   const nTime = numTimepoints() ?? 0;
 
@@ -46,11 +74,19 @@ export function buildCaDeconActivityMatrix(): {
       data.fill(NaN, offset, offset + nTime);
       continue;
     }
-    const len = Math.min(entry.sCounts.length, nTime);
-    data.set(entry.sCounts.subarray(0, len), offset);
+    const values = pick(entry);
+    const len = Math.min(values.length, nTime);
+    data.set(values.subarray(0, len), offset);
   }
 
   return { data, shape: [sortedCells.length, nTime] };
+}
+
+/** Subsets a run used: its setting, or over several sessions the total it placed. */
+export function subsetsUsed(run: RunSnapshot | null, fallback: number): number {
+  if (!run) return fallback;
+  const per = run.subsets.perSession;
+  return per.length > 1 ? per.reduce((a, b) => a + b, 0) : run.params.subsets.num_subsets;
 }
 
 /**
@@ -110,6 +146,9 @@ export function buildCaDeconResultsPayload(solverVersion?: string): Record<strin
     residual,
     h_free: hFree,
     num_iterations: history.length,
+    // The run's own setting (the slider may have moved since); over several sessions, the
+    // total placed, as the project run file records it.
+    num_subsets: subsetsUsed(runSnapshot(), numSubsets()),
     converged: convergedAt !== null,
     converged_at_iteration: convergedAt,
     schema_version: 2,

@@ -300,7 +300,7 @@ the **footprint** the run will use as a figure on its 4 to 64 px range, with how
 is not set); the **Stages** card shows the stages that will run, in order. The settings are
 grouped:
 
-- **Microscope preset** (above the fields): **Miniscope V4** or **Miniscope V3** fills the
+- **Microscope preset** (above the fields): **Miniscope V4**, **Miniscope V3** or **Miniscope Zero** fills the
   optics, the cell body diameter and the point-spread σ (each stays editable; the field shows
   **preset**). With none
   picked, the recording picks it when it names its microscope: a Miniscope DAQ `metaData.json`
@@ -318,7 +318,16 @@ grouped:
   With no microscope set, a frame that is a whole fraction of the V4's 608 px, or wider than
   it, gets a warning on the footprint readout and the Field of view tile: the assumed scale is
   probably wrong, pick the microscope. The V3 is an
-  MT9V032 (6 µm pixels, 752 px wide) at about 6×: 1.0 µm per pixel. The run file records the
+  MT9V032 (6 µm pixels, 752 px wide) at about 6×: 1.0 µm per pixel. The Miniscope Zero (wireless)
+  is the same Python480 sensor (4.8 µm pixels, 808 × 608 px) at a measured 1.6×: 3.0 µm per
+  pixel in **crop mode**, a 200 × 200 px ROI read without subsampling (about 600 µm across, cells
+  of about 5 px). The preset sets **Sensor binning** to 1 whatever the frame width: a 200 px
+  frame is no fraction of the 808 px sensor that tells a crop from a 2 × 2 subsampled read-out
+  (both are 200 px wide), so the preset says which. A Zero recording saved 2 × 2 subsampled
+  (set **Sensor binning** to 2: 6.0 µm per pixel, cells under 3 px) is refused with the cause
+  named, and so is **Spatial binning** 2 × 2 on a crop-mode recording. A Zero recording is not
+  detected from its files (the public ones carry no `metaData.json`): pick the preset by hand.
+  The run file records the
   preset as the source of those values (`preset:miniscope-v4`). Presets are files in
   `crates/cala/presets/`; another microscope is one more file.
 - **Spatial binning** (under the footprint gauge): **Off** or **2 × 2**. 2 × 2 averages each

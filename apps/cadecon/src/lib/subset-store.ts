@@ -1,5 +1,4 @@
 import { createEffect, createMemo, createRoot, createSignal, on } from 'solid-js';
-import { resolveWorkerCount } from '@calab/compute';
 import { numCells } from './data-store.ts';
 import { CADECON_DEFAULTS, JOINT_SUBSET_DEFAULTS } from './cadecon-params.ts';
 import { isJoint, runSessions } from './session-store.ts';
@@ -21,7 +20,7 @@ export interface SubsetRectangle {
 // --- Config Signals ---
 
 const D = CADECON_DEFAULTS.subsets;
-const [numSubsets, setNumSubsets] = createSignal(D.num_subsets ?? resolveWorkerCount());
+const [numSubsets, setNumSubsets] = createSignal(D.num_subsets);
 const [subsetsPerSession, setSubsetsPerSession] = createSignal(D.subsets_per_session);
 const [targetCoverage, setTargetCoverage] = createSignal(D.target_coverage);
 const [aspectRatio, setAspectRatio] = createSignal(D.aspect_ratio);
