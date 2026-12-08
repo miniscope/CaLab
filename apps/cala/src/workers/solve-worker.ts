@@ -6,6 +6,8 @@
  * pooled frames go back to the trace worker once solved (the queue between the two workers is
  * bounded by the motion worker's pool).
  */
+// First: a relayed trace link (`?relay`) must reach its port before `onmessage` sees anything.
+import '../lib/relay-port.ts';
 import { initCalaWasm } from '../lib/cala-wasm.ts';
 import { errMsg } from '../lib/errors.ts';
 import { FastLoop } from '../lib/fast-loop.ts';

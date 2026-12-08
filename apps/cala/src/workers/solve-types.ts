@@ -1,7 +1,7 @@
 /**
  * Messages between the trace worker (stage C) and the solve worker, which solves Extract's
  * traces (see `SolveStage` in `lib/pipeline-stages.ts`). The main thread wires one
- * `MessageChannel` between them (`frame-client.ts`); the solve worker answers the main thread
+ * `MessageChannel` between them, or a relayed channel with the relay on (`frame-client.ts`); the solve worker answers the main thread
  * directly with each step's `pipeline-step` response, in the order the steps came.
  */
 import type { FastLoopOptions } from '../lib/fast-loop.ts';

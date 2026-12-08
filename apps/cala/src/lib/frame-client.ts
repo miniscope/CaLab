@@ -150,7 +150,7 @@ export interface FrameClientOptions {
   /** The flat-field estimator's worker (`false`: none, so no online flat field). */
   makeFlatFieldWorker?: (() => WorkerLike) | false;
   /**
-   * The frame links (frame -> motion -> trace, and trace -> compress and slow workers) go through
+   * The frame links (frame -> motion -> trace, and trace -> compress, slow and solve workers) go through
    * the page (`lib/relay-port.ts`) instead of a `MessageChannel`, which copies transferred buffers
    * in Firefox. `auto`: where a `MessageChannel` copies (`channelsCopy`). Default false.
    */
@@ -294,20 +294,29 @@ export function createFrameClient(
   async function linkSolveWorker(replay: boolean): Promise<void> {
     if (!makeSolveWorker || replay === (solveWorker !== null)) return;
     if (!replay) {
+      relay?.release(asTarget(solveWorker!));
       solveWorker!.terminate();
       solveWorker = null;
       expectType(await call({ type: 'connect-solve' }, [], traceTarget), 'ok');
       return;
     }
     const w = makeSolveWorker();
+    // trace (C) <-> solve worker: steps go out, solved batches' frames come back. A relayed
+    // channel attaches its listener to `w` before the client's `onmessage` below.
+    const cs = relay ? relay.channel(asTarget(traceTarget), asTarget(w)) : new MessageChannel();
     w.onmessage = onmessage;
     w.onerror = onerror;
     solveWorker = w;
-    // trace (C) <-> solve worker: steps go out, solved batches' frames come back.
-    const cs = new MessageChannel();
-    w.postMessage({ type: 'solve-link', port: cs.port2 } satisfies SolveLink, [cs.port2]);
+    w.postMessage(
+      { type: 'solve-link', port: wirePort(cs.port2) } satisfies SolveLink,
+      realPorts([cs.port2]),
+    );
     expectType(
-      await call({ type: 'connect-solve', port: cs.port1 }, [cs.port1], traceTarget),
+      await call(
+        { type: 'connect-solve', port: wirePort(cs.port1) },
+        realPorts([cs.port1]),
+        traceTarget,
+      ),
       'ok',
     );
   }
@@ -471,6 +480,7 @@ export function createFrameClient(
       worker.terminate();
       for (const w of stageWorkers) w.terminate();
       flatWorker?.terminate();
+      if (solveWorker) relay?.release(asTarget(solveWorker));
       solveWorker?.terminate();
       fail(new Error('The frame client was disposed.'));
     },

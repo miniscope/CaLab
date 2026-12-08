@@ -207,6 +207,38 @@ describe('solve worker release', () => {
     client.dispose();
     expect(solve.made[1].terminate).toHaveBeenCalledOnce();
   });
+
+  it('with the relay on, the trace <-> solve link goes through the page (nothing transferred)', async () => {
+    // The relay listens on each worker it links (`addEventListener`).
+    const relayable = <W extends object>(w: W) => Object.assign(w, { addEventListener: vi.fn() });
+    const solve = factory<ReturnType<typeof inertWorker>>();
+    const frame = relayable(answering());
+    const trace = relayable(answering());
+    const client = createFrameClient(() => frame, {
+      makeMotionWorker: () => relayable(inertWorker()),
+      makeTraceWorker: () => trace,
+      makeFlatFieldWorker: false,
+      makeSolveWorker: () => relayable(solve.make()),
+      relay: true,
+    });
+    await client.startPipeline({}, undefined, { frameCount: 1 } as never);
+    const [link, linkTransfer] = solve.made[0].postMessage.mock.calls[0] as [
+      { type: string; port: unknown },
+      unknown[],
+    ];
+    expect(link.type).toBe('solve-link');
+    expect(link.port).not.toBeInstanceOf(MessagePort);
+    expect(linkTransfer).toEqual([]);
+    const [connect, connectTransfer] = vi
+      .mocked(trace.postMessage)
+      .mock.calls.find(([m]) => (m as { type: string }).type === 'connect-solve')! as [
+      { port: unknown },
+      unknown[],
+    ];
+    expect(connect.port).not.toBeInstanceOf(MessagePort);
+    expect(connectTransfer).toEqual([]);
+    client.dispose();
+  });
 });
 
 describe('compress helpers release', () => {
