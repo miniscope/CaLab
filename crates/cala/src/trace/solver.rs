@@ -110,6 +110,8 @@ pub struct TraceEngine {
     /// the prediction and the last frame's background coefficients.
     filled: Vec<f32>,
     missing: Vec<u32>,
+    /// Frames [`TraceEngine::process_into`] met with a non-finite pixel.
+    frames_with_missing: u64,
     miss_flag: Vec<u8>,
     field: Vec<f32>,
     last_bg: Vec<f32>,
@@ -168,6 +170,7 @@ impl TraceEngine {
             next_frame: 0,
             filled: Vec::new(),
             missing: Vec::new(),
+            frames_with_missing: 0,
             miss_flag: Vec::new(),
             field: Vec::new(),
             last_bg: Vec::new(),
@@ -254,6 +257,13 @@ impl TraceEngine {
     /// Frames processed so far (the index the next frame gets).
     pub fn next_frame(&self) -> u64 {
         self.next_frame
+    }
+
+    /// Frames this engine (and the engine it was cloned from, before the
+    /// clone) solved with a non-finite pixel in them: the missing-sample
+    /// path of [`Self::process_into`].
+    pub fn frames_with_missing(&self) -> u64 {
+        self.frames_with_missing
     }
 
     /// Replace the library before the next frame. Cells present in both keep
@@ -455,6 +465,7 @@ impl TraceEngine {
         if self.missing.is_empty() {
             return false;
         }
+        self.frames_with_missing += 1;
         filled.clear();
         filled.extend_from_slice(frame);
         true

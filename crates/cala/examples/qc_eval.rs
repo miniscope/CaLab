@@ -9,6 +9,17 @@
 //!                      params (`/motion`; by default the app's rigid
 //!                      registration). `nonrigid` adds the patch refinement
 //!                      (the legacy preset sets it too), `rigid` forces it off
+//!   --keep on|off      motion runs (default on): the preprocessing back
+//!                      half, the trace solve, QC, the held-out score and
+//!                      the slow loop read only the keep region, the pixels
+//!                      of the registered frame that held data in every
+//!                      frame so far (`motion::KeepRegion`; frames are 0
+//!                      outside it, footprints are cropped to it and a cell
+//!                      centred outside it is dropped; Extract uses the
+//!                      final keep from frame 0). `off`: the sensor FOV mask
+//!                      with each frame's validity (missing samples held or
+//!                      NaN). Not a params field: the app has no such
+//!                      switch. `--offered-fps` needs `off`
 //!   --false-peak-chance P  `/motion/false_peak_chance`: a frame whose
 //!                      correlation peak could be a chance one with a
 //!                      probability above P keeps the previous shift (1
@@ -516,6 +527,14 @@
 //! tells a distant unit's light from signal no GT unit made), and, with
 //! `--dump`, `dump_{trace,ring,pre,post}.f32` (frames x cells, final library
 //! order) and `cells_pass2.tsv` (QC of the re-extracted traces).
+//! Every run writes `keep.u8` (the final keep region, one byte per pixel,
+//! 1 = kept; the FOV mask with `--keep off`), `keep.tsv` (every change of
+//! keep: frame, version, band lost per side in px, area) and
+//! `keep_summary.tsv` (keep and FOV area, changes, cells dropped by the crop,
+//! frames each trace engine solved with a non-finite pixel: Discover,
+//! look-back, Extract, and frames whose validity missed a kept pixel, all
+//! expected 0 with `--keep on`); `global.tsv` carries the same counters per
+//! checkpoint.
 //! `--extract-factors` writes `dump_{trace,signed}_factors.f32` in the same
 //! layout.
 //!
@@ -2127,6 +2146,13 @@ impl LookBack {
             let src = self.settle_src.as_mut().unwrap();
             src.frame(f, &mut self.y)
                 .unwrap_or_else(|m| panic!("settle on factors: {m}"));
+            if let Some(k) = pipe.keep_mask() {
+                for (v, &m) in self.y.iter_mut().zip(k) {
+                    if m == 0 {
+                        *v = 0.0;
+                    }
+                }
+            }
         } else {
             if self.settling {
                 self.settle_raw += 1;
@@ -2146,7 +2172,22 @@ impl LookBack {
                     .unwrap();
                 mc.validity(r, pipe.src.as_ref().unwrap(), &mut self.valid)
                     .unwrap();
-                pre.back_masked(&mut self.y, &self.valid).unwrap();
+                match pipe.keep.as_ref() {
+                    // The current keep: a subset of the keep of every
+                    // earlier frame, so every sample in it is data.
+                    Some(k) => {
+                        if pre.keep() != Some(k.mask()) {
+                            pre.set_keep(Some(k.mask())).unwrap();
+                        }
+                        if keep_violated(k.mask(), &self.valid) {
+                            pipe.keep_violations += 1;
+                        }
+                        pre.back(&mut self.y).unwrap();
+                    }
+                    None => {
+                        pre.back_masked(&mut self.y, &self.valid).unwrap();
+                    }
+                }
             } else {
                 self.y.copy_from_slice(&self.buf);
                 pre.back(&mut self.y).unwrap();
@@ -2247,6 +2288,22 @@ struct Pipeline {
     null_last: Option<f32>,
     /// The session re-registration's settings (the run's `Engine::session_align`).
     session_align: calab_cala::motion::SessionAlignConfig,
+    /// `--keep on` (motion runs): the keep region, whether it follows the
+    /// rigid shift box (else each frame's validity), whether it changed
+    /// since `take_keep_changed`, the frames it has taken, its log
+    /// (`keep.tsv`), and the frames whose validity missed a kept pixel
+    /// (pass 1, look-back, Extract; expected 0).
+    keep: Option<calab_cala::motion::KeepRegion>,
+    keep_rigid: bool,
+    keep_changed: bool,
+    keep_frames: usize,
+    keep_log: String,
+    keep_violations: u64,
+}
+
+/// Whether `valid` misses a pixel of `keep`.
+fn keep_violated(keep: &[u8], valid: &[u8]) -> bool {
+    keep.iter().zip(valid).any(|(&k, &v)| k != 0 && v == 0)
 }
 
 /// A frame through front + motion whose back half waits: registered frame,
@@ -2371,6 +2428,102 @@ impl Pipeline {
             null_moving: calab_cala::motion::session::ReferenceMean::new(),
             null_last: None,
             session_align: calab_cala::motion::SessionAlignConfig::default(),
+            keep: None,
+            keep_rigid: true,
+            keep_changed: false,
+            keep_frames: 0,
+            keep_log: String::from("frame\tversion\ttop\tbottom\tleft\tright\tarea\n"),
+            keep_violations: 0,
+        }
+    }
+
+    /// `--keep on`: the keep region starts on the FOV mask; `rigid`: it
+    /// follows the shift box (else each frame's validity).
+    fn enable_keep(&mut self, rigid: bool) {
+        let d = self.pre.dims();
+        let k = calab_cala::motion::KeepRegion::new(d.height, d.width, &self.fov_mask).unwrap();
+        self.pre.set_keep(Some(k.mask())).unwrap();
+        self.keep = Some(k);
+        self.keep_rigid = rigid;
+    }
+
+    fn keep_mask(&self) -> Option<&[u8]> {
+        self.keep.as_ref().map(|k| k.mask())
+    }
+
+    /// Whether keep changed since the last call.
+    fn take_keep_changed(&mut self) -> bool {
+        std::mem::take(&mut self.keep_changed)
+    }
+
+    /// After a frame's motion (`self.valid` its validity): keep takes the
+    /// frame, and the frame counts as a violation if its validity misses a
+    /// kept pixel.
+    fn extend_keep(&mut self, rec: &MotionRecord) {
+        let Some(k) = self.keep.as_mut() else {
+            return;
+        };
+        let changed = if self.keep_rigid {
+            k.extend((rec.dy, rec.dx)).unwrap()
+        } else {
+            k.extend_valid(&self.valid).unwrap()
+        };
+        self.keep_frames += 1;
+        if changed {
+            self.keep_updated();
+        }
+        let k = self.keep.as_ref().unwrap();
+        if keep_violated(k.mask(), &self.valid) {
+            self.keep_violations += 1;
+        }
+    }
+
+    /// A session starts at the next frame: keep starts a new shift box on
+    /// the current validity source and stays the intersection with the
+    /// earlier sessions' keep.
+    fn keep_begin_session(&mut self) {
+        let (Some(k), Some(src)) = (self.keep.as_mut(), self.src.as_ref()) else {
+            return;
+        };
+        if k.begin_session(src.mask()).unwrap() {
+            self.keep_updated();
+        }
+    }
+
+    fn keep_updated(&mut self) {
+        let k = self.keep.as_ref().unwrap();
+        self.pre.set_keep(Some(k.mask())).unwrap();
+        self.keep_changed = true;
+        let b = k.bounds();
+        let _ = writeln!(
+            self.keep_log,
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            self.keep_frames.saturating_sub(1),
+            k.version(),
+            b.top,
+            b.bottom,
+            b.left,
+            b.right,
+            k.area()
+        );
+    }
+
+    /// The back half of a registered frame: with keep, the plain back half
+    /// (0 outside keep); without, the masked one on `self.valid`.
+    fn back_registered(&mut self, out: &mut [f32]) -> calab_cala::preprocess::BackRecord {
+        if self.keep.is_some() {
+            self.pre.back(out).unwrap()
+        } else {
+            self.pre.back_masked(out, &self.valid).unwrap()
+        }
+    }
+
+    /// The validity masks of `n` frames given to `begin_session_back`: with
+    /// keep, keep itself for each.
+    fn session_valid(&self, valid: Vec<u8>, n: usize) -> Vec<u8> {
+        match self.keep_mask() {
+            Some(k) => k.repeat(n),
+            None => valid,
         }
     }
 
@@ -2471,6 +2624,7 @@ impl Pipeline {
         let rec = mc.process(Frame::F32(&self.buf), out).unwrap();
         let m = self.src.as_ref().unwrap();
         mc.validity(&rec, m, &mut self.valid).unwrap();
+        self.extend_keep(&rec);
         if self.collect_reference {
             self.reference.push(out, out.len());
         }
@@ -2498,6 +2652,7 @@ impl Pipeline {
             self.prepared
                 .push_back((out, self.valid.clone(), rec, front));
         }
+        let valid = self.session_valid(valid, raws.len() / px);
         self.pre
             .begin_session_back(&frames, Some(&valid), cfg)
             .unwrap()
@@ -2517,8 +2672,9 @@ impl Pipeline {
                 mc.apply(Frame::F32(&self.buf), rec, out, None).unwrap();
                 let m = self.src.as_ref().unwrap();
                 mc.validity(rec, m, &mut self.valid).unwrap();
-                self.pre.back_masked(out, &self.valid).unwrap();
-                Some((rec.dy, rec.dx))
+                let shift = (rec.dy, rec.dx);
+                self.back_registered(out);
+                Some(shift)
             }
             None => {
                 out.copy_from_slice(&self.buf);
@@ -2540,7 +2696,7 @@ impl Pipeline {
                 None => self.front_motion(raw, out),
             };
             self.last_front = front;
-            let b = self.pre.back_masked(out, &self.valid).unwrap();
+            let b = self.back_registered(out);
             self.last_back = [b.floor_mean, b.floor_lowered_fraction];
             self.last_motion = (rec.quality, rec.flags);
             let shift = Some((rec.dy, rec.dx));
@@ -2563,12 +2719,13 @@ impl Pipeline {
                 let rec = mc.process(Frame::F32(&self.buf), out).unwrap();
                 let m = self.src.as_ref().unwrap();
                 mc.validity(&rec, m, &mut self.valid).unwrap();
+                self.extend_keep(&rec);
                 if self.collect_reference {
                     self.reference.push(out, out.len());
                 }
                 self.add_fov(out);
                 self.observe_null(out);
-                let b = self.pre.back_masked(out, &self.valid).unwrap();
+                let b = self.back_registered(out);
                 self.last_back = [b.floor_mean, b.floor_lowered_fraction];
                 self.last_motion = (rec.quality, rec.flags);
                 let shift = Some((rec.dy, rec.dx));
@@ -3028,6 +3185,10 @@ impl Pipeline {
         }
         assert!(self.prepared.is_empty());
         self.pre = pre;
+        // Extract runs under Discover's final keep from frame 0.
+        if let Some(k) = &self.keep {
+            self.pre.set_keep(Some(k.mask())).unwrap();
+        }
         self.set_source(None);
     }
 
@@ -3054,6 +3215,13 @@ impl Pipeline {
                 mc.apply(Frame::F32(&self.buf), rec, out, None).unwrap();
                 mc.validity(rec, self.src.as_ref().unwrap(), &mut self.valid)
                     .unwrap();
+                if self
+                    .keep
+                    .as_ref()
+                    .is_some_and(|k| keep_violated(k.mask(), &self.valid))
+                {
+                    self.keep_violations += 1;
+                }
             }
             None => out.copy_from_slice(&self.buf),
         }
@@ -3085,6 +3253,7 @@ impl Pipeline {
             rescale_floor: fix.floor,
             rescale_noise: fix.noise,
         };
+        let valid = self.session_valid(valid, raws.len() / px);
         self.pre
             .begin_session_back(&frames, Some(&valid), &cfg)
             .unwrap();
@@ -3101,7 +3270,7 @@ impl Pipeline {
         }
         out.copy_from_slice(registered);
         if self.mc.is_some() {
-            self.pre.back_masked(out, &self.valid).unwrap();
+            self.back_registered(out);
         } else {
             self.pre.back(out).unwrap();
         }
@@ -6499,6 +6668,41 @@ fn main() {
         );
     }
     pipe.keep_records = passes > 1 || lookback.is_some() || dump;
+    // `--keep on|off` (default on; motion runs): tissue-coordinate stages
+    // read only the keep region, the pixels that held data in every frame
+    // so far. `off` is the masked missing-sample path (the base arm of the
+    // keep evaluation); it is not a params field because the app has no
+    // such switch.
+    let keep_on = match arg_value(&args, "--keep").as_deref() {
+        None | Some("on") => true,
+        Some("off") => false,
+        Some(v) => panic!("--keep: on or off, not {v:?}"),
+    };
+    if keep_on && pipe.mc.is_some() {
+        assert!(
+            offered_fps.is_none(),
+            "--offered-fps does not pass the keep region to its visit runners: use --keep off"
+        );
+        let rigid = motion_setup
+            .as_ref()
+            .is_some_and(|m| m.cfg.nonrigid.is_none());
+        pipe.enable_keep(rigid);
+    }
+    println!(
+        "keep: {} (frame {}x{})",
+        match (&pipe.keep, keep_on) {
+            (Some(_), _) => "on",
+            (None, true) => "on (no motion: the FOV mask)",
+            (None, false) => "off",
+        },
+        dims.width,
+        dims.height
+    );
+    // Engine library versions checked against keep, and the last pending
+    // library cropped to the slow loop's keep (source version, crop).
+    let mut keep_checked: u64 = u64::MAX;
+    let mut keep_fit_ok: u64 = u64::MAX;
+    let mut keep_crop: Option<(u64, Arc<Library>)> = None;
     pipe.null_on = session_fix.register && !sessions.is_empty();
     pipe.null_ref = session_ref_frames;
     pipe.null_fit = session_fit_frames;
@@ -6529,7 +6733,7 @@ fn main() {
         let _ = write!(global, "{f}\t");
     }
     global.push_str("gt_precision\tgt_recall\tgt_median_true_r\t");
-    global.push_str("adds_new\tadds_readd\tchurned\tchurned_readd\testablished_removals\tslow_adds\tslow_merges\tslow_deletes\tslow_splits\tslow_frames\tslow_cells\tforwarded_frames\tdropped_frames\tslow_visits\tvisit_jobs\tvirtual_ms\tho_frames\tho_gain_per_frame\tho_cells\tho_placebos\tho_mu\tho_penalty\tho_score\tho_penalty_ci\tho_signal\tho_score_frac\tvisit_target\tvisit_cap\tvisit_yield_slow\tvisit_yield_fast\tvisit_fed_new\n");
+    global.push_str("adds_new\tadds_readd\tchurned\tchurned_readd\testablished_removals\tslow_adds\tslow_merges\tslow_deletes\tslow_splits\tslow_frames\tslow_cells\tforwarded_frames\tdropped_frames\tslow_visits\tvisit_jobs\tvirtual_ms\tho_frames\tho_gain_per_frame\tho_cells\tho_placebos\tho_mu\tho_penalty\tho_score\tho_penalty_ci\tho_signal\tho_score_frac\tvisit_target\tvisit_cap\tvisit_yield_slow\tvisit_yield_fast\tvisit_fed_new\tkeep_px\tkeep_frac\tkeep_updates\tcells_dropped_by_crop\tframes_with_missing\tkeep_violations\n");
     // Batches waiting to be forwarded: (frame, traces, library, recording frame).
     let mut pending: Vec<(Vec<f32>, FrameTraces, Arc<Library>, usize)> = Vec::new();
     let (mut n_batches, mut n_fwd, mut fwd_frames) = (0u64, 0u64, 0u64);
@@ -6738,6 +6942,7 @@ fn main() {
                         } else {
                             session_log.push_str("\t\t\t\t\t\t\t\t\t\t\t");
                         }
+                        pipe.keep_begin_session();
                         if session_fix.floor || session_fix.noise {
                             let cfg = calab_cala::preprocess::session::SessionBackConfig {
                                 rescale_floor: session_fix.floor,
@@ -6765,6 +6970,28 @@ fn main() {
                 };
                 if let Some(v) = pipe.null_last.take() {
                     let _ = writeln!(null_log, "{t_rec}\t{v:.5}");
+                }
+                // Keep shrank: every tissue-coordinate consumer follows
+                // before this frame is solved (the fast loop crops the
+                // library in hand; the slow loop crops its cells).
+                if pipe.take_keep_changed() {
+                    let k = pipe.keep_mask().unwrap().to_vec();
+                    engine
+                        .set_library(Arc::new(engine.library().cropped(&k).unwrap()))
+                        .unwrap();
+                    if let Some(q) = qc.as_mut() {
+                        q.set_keep(&k).unwrap();
+                    }
+                    if let Some(h) = ho.as_mut() {
+                        h.set_keep(&k).unwrap();
+                    }
+                    if let Some(sl) = slow.as_mut() {
+                        sl.set_keep(&k).unwrap();
+                    }
+                    if let Some(r) = via.as_mut() {
+                        r.set_keep(&k).unwrap();
+                    }
+                    keep_fit_ok = u64::MAX;
                 }
                 // A session warp's translation is part of the frame's
                 // registration (scoring, flat field); with a rotation the
@@ -6833,6 +7060,8 @@ fn main() {
                 }
                 if t == start {
                     let noise = pipe.pre.noise().sigma();
+                    // Consumers built now take the keep current at this frame.
+                    let fov = pipe.keep_mask().map_or_else(|| fov.clone(), <[u8]>::to_vec);
                     if let (Some(o), Some(m), "auto") =
                         (oracle.as_mut(), &gt_shifts, gt_offset.as_str())
                     {
@@ -6885,6 +7114,12 @@ fn main() {
                         let lib = read_footprints(path, dims, &fov, &noise, &scfg, &mut flat);
                         println!("fixed library: {} cells from {}", lib.len(), path.display());
                         engine.set_library(Arc::new(lib)).unwrap();
+                    }
+                    if !engine.library().fov_within(&fov) {
+                        // The oracle library is built on the sensor FOV.
+                        engine
+                            .set_library(Arc::new(engine.library().cropped(&fov).unwrap()))
+                            .unwrap();
                     }
                     if heldout_on {
                         let hcfg = HeldOutConfig {
@@ -7034,6 +7269,16 @@ fn main() {
                 if let (Some(fd), 0) = (factors.as_mut(), pass) {
                     fd.push(&y);
                 }
+                if let Some(k) = pipe.keep_mask() {
+                    let v = engine.library().version();
+                    if v != keep_checked {
+                        assert!(
+                            engine.library().fov_within(k),
+                            "frame {t}: the fast loop's library reads pixels outside keep"
+                        );
+                        keep_checked = v;
+                    }
+                }
                 let warm = diverge.as_ref().map(|_| engine.state());
                 let tr = engine.process(&y).unwrap();
                 if let (Some(dv), Some(warm)) = (diverge.as_mut(), warm) {
@@ -7180,6 +7425,10 @@ fn main() {
                             print!("seed: {report}");
                             std::fs::write(out_dir.join("seed.tsv"), report).unwrap();
                             std::fs::write(out_dir.join("seed_ids.txt"), ids).unwrap();
+                            // Seeded cells are cropped to keep like any other.
+                            if let Some(k) = pipe.keep_mask() {
+                                sl.set_keep(k).unwrap();
+                            }
                             engine.set_library(sl.finalize().unwrap()).unwrap();
                         }
                         let forward = if keep >= 1.0 {
@@ -7232,6 +7481,27 @@ fn main() {
                             n_fwd += 1;
                         }
                         for (yy, tt, ll, tf) in pending.drain(..) {
+                            // A batch solved before keep last shrank: its
+                            // library is cropped to the slow loop's keep.
+                            let ll = if ll.version() == keep_fit_ok
+                                || keep_crop
+                                    .as_ref()
+                                    .is_some_and(|c| c.1.version() == ll.version())
+                            {
+                                ll
+                            } else if ll.fov_within(sl.fov_mask()) {
+                                keep_fit_ok = ll.version();
+                                ll
+                            } else {
+                                match &keep_crop {
+                                    Some((v, c)) if *v == ll.version() => c.clone(),
+                                    _ => {
+                                        let c = Arc::new(ll.cropped(sl.fov_mask()).unwrap());
+                                        keep_crop = Some((ll.version(), c.clone()));
+                                        c
+                                    }
+                                }
+                            };
                             if forward {
                                 let a = Instant::now();
                                 sl.observe(&yy, &ll, &tt).unwrap();
@@ -7649,6 +7919,18 @@ fn main() {
                         vr.yield_slow,
                         vr.yield_fast,
                         vr.fed_new as f64,
+                    ]);
+                    let fov_px = fov.iter().filter(|&&m| m != 0).count();
+                    let keep_px = pipe
+                        .keep_mask()
+                        .map_or(fov_px, |k| k.iter().filter(|&&m| m != 0).count());
+                    extra.extend([
+                        keep_px as f64,
+                        keep_px as f64 / fov_px.max(1) as f64,
+                        pipe.keep.as_ref().map_or(0, |k| k.version()) as f64,
+                        slow.as_ref().map_or(0, |sl| sl.cells_dropped_by_crop()) as f64,
+                        engine.frames_with_missing() as f64,
+                        pipe.keep_violations as f64,
                     ]);
                     global.push_str(&global_line(&g, &extra));
                     if t_end.is_multiple_of(1200) || last {
@@ -8201,6 +8483,40 @@ fn main() {
             );
         }
     }
+    let lb_missing = lookback
+        .as_ref()
+        .and_then(|l| l.engine.as_ref())
+        .map_or(0, TraceEngine::frames_with_missing);
+    let keep_row = |extract_missing: Option<u64>, pipe: &Pipeline| {
+        let fov_px = fov.iter().filter(|&&m| m != 0).count();
+        let keep_px = pipe
+            .keep_mask()
+            .map_or(fov_px, |k| k.iter().filter(|&&m| m != 0).count());
+        let b = pipe.keep.as_ref().map(|k| k.bounds()).unwrap_or_default();
+        format!(
+            "keep\tfov_px\tkeep_px\tkeep_frac\tkeep_updates\ttop\tbottom\tleft\tright\tcells_dropped_by_crop\tframes_with_missing\tframes_with_missing_lookback\tframes_with_missing_extract\tkeep_violations\n{}\t{fov_px}\t{keep_px}\t{:.5}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{lb_missing}\t{}\t{}\n",
+            if pipe.keep.is_some() { "on" } else { "off" },
+            keep_px as f64 / fov_px.max(1) as f64,
+            pipe.keep.as_ref().map_or(0, |k| k.version()),
+            b.top,
+            b.bottom,
+            b.left,
+            b.right,
+            slow.as_ref().map_or(0, |sl| sl.cells_dropped_by_crop()),
+            engine.frames_with_missing(),
+            extract_missing.map_or_else(|| "nan".to_string(), |v| v.to_string()),
+            pipe.keep_violations,
+        )
+    };
+    // `keep.u8`: the final keep (1 = kept, row-major, the frame's size; the
+    // FOV mask without keep); `keep.tsv`: every change of keep.
+    std::fs::write(
+        out_dir.join("keep.u8"),
+        pipe.keep_mask().map_or_else(|| fov.clone(), <[u8]>::to_vec),
+    )
+    .unwrap();
+    std::fs::write(out_dir.join("keep.tsv"), &pipe.keep_log).unwrap();
+    std::fs::write(out_dir.join("keep_summary.tsv"), keep_row(None, &pipe)).unwrap();
     if !dump {
         return;
     }
@@ -8217,8 +8533,12 @@ fn main() {
     let mut eng = TraceEngine::new(lib.clone(), ecfg.solver).unwrap();
     eng.set_signed(dump_signed);
     eng.set_consolidated_ring_gradient(true);
-    let mut q2 =
-        QcMonitor::new(dims, fov.clone(), pipe.pre.noise().sigma(), ecfg.qc.clone()).unwrap();
+    let fov2 = pipe.keep_mask().map_or_else(|| fov.clone(), <[u8]>::to_vec);
+    assert!(
+        lib.fov_within(&fov2),
+        "--dump: the final library reads pixels outside keep"
+    );
+    let mut q2 = QcMonitor::new(dims, fov2, pipe.pre.noise().sigma(), ecfg.qc.clone()).unwrap();
     let n = lib.len();
     let norms: Vec<f32> = (0..n)
         .map(|s| lib.filtered(s).1.iter().map(|a| a * a).sum())
@@ -8337,6 +8657,11 @@ fn main() {
         }
     }
     std::fs::write(out_dir.join("cells_pass2.tsv"), out).unwrap();
+    std::fs::write(
+        out_dir.join("keep_summary.tsv"),
+        keep_row(Some(eng.frames_with_missing()), &pipe),
+    )
+    .unwrap();
     println!("pass 2 dump: {n} cells x {t_len} frames");
 }
 

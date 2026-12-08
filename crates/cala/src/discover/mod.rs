@@ -244,6 +244,7 @@ mod estimate;
 mod evidence;
 mod fpstats;
 mod handout;
+mod keep;
 mod ledger;
 mod local;
 mod lookback;
@@ -488,6 +489,11 @@ pub struct SlowLoop {
     sweep_from: Option<Vec<u32>>,
     /// Bumped by every `set_noise` (a visit must run on the same map).
     noise_gen: u64,
+    /// A keep region was set ([`SlowLoop::set_keep`]): publishes crop late
+    /// cells to the FOV mask first.
+    keep_set: bool,
+    /// Cells removed because their centre left the keep region.
+    cells_dropped_by_crop: u64,
     /// Within a visit: the last problem's Gram terms
     /// ([`Problem::new_reusing`]) and the tile's moat grid (both are
     /// cleared when the visit ends).
@@ -607,13 +613,7 @@ impl SlowLoop {
             width: dims.width.div_ceil(2),
             height: dims.height.div_ceil(2),
         };
-        let mut coarse_fov = vec![false; coarse_dims.pixels()];
-        for (i, &m) in fov.iter().enumerate() {
-            if m != 0 {
-                let (y, x) = (i / dims.width, i % dims.width);
-                coarse_fov[(y / 2) * coarse_dims.width + x / 2] = true;
-            }
-        }
+        let coarse_fov = keep::coarse_fov(&fov, dims);
         let coarse_sigma = scales::coarse_sigma_px(cfg.cell_diameter_px);
         let coarse_gauss = RecursiveGaussian::new(coarse_dims, coarse_sigma)
             .map_err(|e| TraceError::InvalidConfig(e.to_string()))?;
@@ -707,6 +707,8 @@ impl SlowLoop {
             job_seq: 0,
             sweep_from: None,
             noise_gen: 0,
+            keep_set: false,
+            cells_dropped_by_crop: 0,
             gram_memo: None,
             grid_memo: std::cell::RefCell::new(None),
             col_memo: std::cell::RefCell::default(),
