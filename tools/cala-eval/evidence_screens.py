@@ -92,9 +92,10 @@ def first_crossing(steps, upper, lower=None):
 
 
 class Dump:
-    """`evidence.bin`, regrouped per cell id, per overlapping pair and per placebo."""
+    """`evidence.bin`, regrouped per cell id, per overlapping pair and per placebo. `until`: keep only frames before
+    it; `with_pairs=False`: skip the pair series (they are scored only with ground truth)."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, until: int | None = None, with_pairs: bool = True):
         b = path.read_bytes()
         assert b[:8] == b"CALAEV01", "not a CALAEV01 file"
         self.w, self.h = struct.unpack_from("<2I", b, 8)
@@ -130,8 +131,9 @@ class Dump:
             elif tag == ord("F"):
                 t = struct.unpack_from("<Q", b, o)[0]
                 o += 8
-                cur["t"].append(t)
-                cur["off"].append(o)
+                if until is None or t < until:
+                    cur["t"].append(t)
+                    cur["off"].append(o)
                 o += 4 * (6 * len(cur["ids"]) + p)
             elif tag in (ord("B"), ord("D"), ord("E")):
                 fr, cid, cy, cx, m = struct.unpack_from("<QIffI", b, o)
@@ -146,7 +148,7 @@ class Dump:
         self._b = b
         self.versions = [x for x in versions if x["t"]]
         self.n_placebo = p
-        self._regroup()
+        self._regroup(with_pairs)
 
     def _rows(self, ver):
         k, p = len(ver["ids"]), self.n_placebo
@@ -156,7 +158,7 @@ class Dump:
             arr[r] = np.frombuffer(self._b, "<f4", rec, off)
         return arr[:, : 6 * k].reshape(-1, k, 6), arr[:, 6 * k :]
 
-    def _regroup(self):
+    def _regroup(self, with_pairs: bool):
         cells = defaultdict(list)
         pairs = defaultdict(list)
         pt, pu, pv = [], [], []
@@ -166,7 +168,7 @@ class Dump:
             ids, v = ver["ids"], ver["v"]
             for s, cid in enumerate(ids):
                 cells[int(cid)].append((t, rows[:, s, :], v[:, s]))
-            for i, j, c in ver["pairs"]:
+            for i, j, c in (ver["pairs"] if with_pairs else ()):
                 a, bb = int(ids[i]), int(ids[j])
                 key = (a, bb) if a < bb else (bb, a)
                 ui, uj = rows[:, i, 0], rows[:, j, 0]
@@ -197,19 +199,6 @@ class Dump:
         self.placebo_v = np.concatenate(pv).astype(np.float64) if pv else np.zeros((0, self.n_placebo))
         self.frames = int(self.placebo_t.max()) + 1 if self.placebo_t.size else 0
         del self._b
-
-    def truncate(self, frames: int):
-        """Keep frames < `frames` only; cells and pairs with no frame left are dropped (footprints are kept)."""
-        def cut(x):
-            k = x["t"] < frames
-            return {key: (val[k] if isinstance(val, np.ndarray) and val.shape[:1] == k.shape else val)
-                    for key, val in x.items()}
-
-        self.cells = {cid: c for cid, c in ((cid, cut(c)) for cid, c in self.cells.items()) if c["t"].size}
-        self.pairs = {key: p for key, p in ((key, cut(p)) for key, p in self.pairs.items()) if p["t"].size}
-        k = self.placebo_t < frames
-        self.placebo_t, self.placebo_u, self.placebo_v = self.placebo_t[k], self.placebo_u[k], self.placebo_v[k]
-        self.frames = min(self.frames, frames)
 
     def last_footprint(self, cid):
         f = self.footprints[cid]
@@ -627,9 +616,7 @@ def auc(pos, neg):
 def run_screens(run: Path, sim: Path | None, fps: float, until_s: float | None = None):
     global _FPS, _NB
     _FPS, _NB = fps, max(1, int(round(fps)))
-    d = Dump(run / "evidence.bin")
-    if until_s is not None:
-        d.truncate(int(round(until_s * fps)))
+    d = Dump(run / "evidence.bin", None if until_s is None else int(round(until_s * fps)), with_pairs=sim is not None)
     hours = d.frames / fps / 3600
     res = dict(run=str(run), sim=str(sim) if sim else None, fps=fps, until_s=until_s, frames=d.frames, hours=hours, baseline_s=BASELINE_S,
                cells_ever=len(d.cells), placebos=d.n_placebo, diam=d.diam)

@@ -1,6 +1,7 @@
 """Tests for evidence_screens.py: `python -m unittest discover tools/cala-eval` (or pytest)."""
 
 import math
+import struct
 import sys
 import unittest
 from pathlib import Path
@@ -127,20 +128,31 @@ class PairRule(unittest.TestCase):
         self.assertEqual((side, blocks), (0, 0))
 
 
-class Truncate(unittest.TestCase):
-    def test_truncate_keeps_only_early_frames(self):
-        d = object.__new__(E.Dump)
-        t = np.arange(10)
-        d.cells = {1: dict(t=t, u=t * 1.0, m=np.zeros((10, 3)), v=np.ones(10)), 2: dict(t=t + 8, u=t * 1.0)}
-        d.pairs = {(1, 2): dict(t=t + 5, ui=t * 1.0, uj=t * 1.0, V=np.ones((10, 3)), ver=np.zeros(10))}
-        d.placebo_t, d.placebo_u, d.placebo_v = t, np.ones((10, 4)), np.ones((10, 4))
-        d.frames = 18
-        d.truncate(6)
-        self.assertEqual(d.frames, 6)
-        self.assertEqual(list(d.cells), [1])
-        self.assertEqual(d.cells[1]["m"].shape, (6, 3))
-        self.assertEqual(d.pairs[(1, 2)]["t"].tolist(), [5])
-        self.assertEqual(d.placebo_u.shape, (6, 4))
+class DumpFile(unittest.TestCase):
+    @staticmethod
+    def write(path, frames):
+        """One cell (id 7), one placebo, no pairs, one library version, a frame record per entry of `frames`."""
+        b = b"CALAEV01" + struct.pack("<2I6f", 4, 4, 5.0, 1.0, 1.0, 2.0, 1.0, 2.0) + struct.pack("<I2f", 1, 2.0, 2.0)
+        b += b"V" + struct.pack("<QQI", 0, 0, 1) + struct.pack("<I", 7) + struct.pack("<3f", 1.0, 1.0, 2.0)
+        b += struct.pack("<I", 0) + struct.pack("<f", 1.0)
+        for t in frames:
+            b += b"F" + struct.pack("<Q", t) + struct.pack("<7f", float(t), 0, 0, 0, 0, 0, -float(t))
+        path.write_bytes(b)
+
+    def test_reads_cells_and_placebos_and_cuts_at_until(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "evidence.bin"
+            self.write(p, range(10))
+            d = E.Dump(p)
+            self.assertEqual(d.frames, 10)
+            self.assertEqual(d.cells[7]["u"].tolist(), list(map(float, range(10))))
+            self.assertEqual(d.placebo_u[:, 0].tolist(), [-float(t) for t in range(10)])
+            d = E.Dump(p, until=6, with_pairs=False)
+            self.assertEqual(d.frames, 6)
+            self.assertEqual(d.cells[7]["t"].tolist(), list(range(6)))
+            self.assertEqual(d.pairs, {})
 
 
 if __name__ == "__main__":
