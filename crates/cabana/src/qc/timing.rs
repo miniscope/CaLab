@@ -55,7 +55,7 @@ pub fn timing_report(t: &[f64]) -> Result<TimingReport, PreprocessError> {
     }
     let dt: Vec<f64> = t.windows(2).map(|w| w[1] - w[0]).collect();
     let med = median(&dt);
-    if !(med > 0.0) {
+    if med.is_nan() || med <= 0.0 {
         return Err(PreprocessError::NotIncreasing("time stamps"));
     }
     let (mut gap_start_s, mut gap_frames, mut regular) = (Vec::new(), Vec::new(), Vec::new());
