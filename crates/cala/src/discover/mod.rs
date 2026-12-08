@@ -83,7 +83,13 @@
 //!   over the fitting frames are refitted as one (rank 1 on the union of the
 //!   supports, from the residual plus both cells' fitted signal). The merge
 //!   is accepted unless keeping them separate beats it on held-out frames by
-//!   the same margin an add needs, so add and merge share one test.
+//!   `merge_z` σ of the noise-column null, a smaller margin than the add
+//!   test's `accept_z` (hysteresis: a cell that passed the add test is not
+//!   merged away on one unlucky set of test frames), or when the footprints
+//!   largely coincide and their held-out traces correlate. Under the default
+//!   [`MergeRule::SplitHalf`] a pair that does not largely coincide (or lies
+//!   beyond the separation guard) must also have the same measured shape
+//!   (`merge.rs`).
 //! * **Refine.** Each cell's footprint is re-estimated on a disk
 //!   `scales::REFINE_DISK_GROWTH_PX` (2 px) wider than its support, from
 //!   the residual plus its own signal over the fitting frames where its
@@ -127,8 +133,8 @@
 //!   longer blocks the tile's other pairs. Pairs whose filtered footprints
 //!   largely coincide (cosine ≥ 0.5) are tested even when their traces do
 //!   not correlate (an exact fit gives a duplicate no signal). Such a pair
-//!   is merged when its held-out traces move together, or when one of the
-//!   two carries under a quarter of the pair's signal.
+//!   is merged when its held-out traces move together (`merge_corr`) or
+//!   when the merge test above accepts it.
 //! * **No oscillation.** A deleted spot keeps a tombstone. Nothing is added
 //!   there for 4^k cooldowns after the k-th deletion, and a new cell there
 //!   needs held-out events from after the deletion. A re-added cell gets a
@@ -725,9 +731,11 @@ impl SlowLoop {
     /// Restrict the structural edits from now on (default
     /// [`EditScope::All`]). Applies to visits run by [`SlowLoop::step`] and
     /// to the visits handed out from now on (a [`VisitJob`] carries the
-    /// scope, so a [`VisitRunner`] follows it). A refine replay (the app's
-    /// Refine stage, qc_eval's `--later-passes refine`) sets
-    /// [`EditScope::Refine`] and feeds the recording again from frame 0.
+    /// scope, so a [`VisitRunner`] follows it). The app sets
+    /// [`EditScope::Refine`] for the Final settle and for runs that keep
+    /// their cell set (Apply, or seeded without finding new cells); qc_eval's
+    /// `--later-passes refine` sets it and feeds the recording again from
+    /// frame 0.
     pub fn set_edit_scope(&mut self, scope: EditScope) {
         self.scope = scope;
         if !self.joint_active() {

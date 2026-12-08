@@ -1,9 +1,8 @@
 //! Running footprint statistics: every fitting frame refines every cell.
 //!
 //! The tile reservoir holds a few dozen frames per tile, so a footprint
-//! re-estimated from it is noisy and changes on every visit (v2 made about
-//! two refinements per cell per minute on real data, and the noise made
-//! cells drift onto their neighbours). The fast loop, though, solves *every*
+//! re-estimated from it is noisy and changes on every visit, and that noise
+//! makes cells drift onto their neighbours. The fast loop, though, solves *every*
 //! frame for every cell. Correlating each cell's own-signal residual
 //! `r_t = y_t − model_t − level_t + h_t c_t` with a trace of the cell over
 //! all fitting frames gives the footprint with the trace held fixed,
@@ -23,9 +22,8 @@
 //! `λ = cov(x, z) / var(z)` in the standard error. Both are the fast loop's
 //! trace `c_t` (`λ = 1`), so a pixel's noise enters its own estimate through
 //! the trace. Cross-fitted instruments (leave one frame out, other parity)
-//! were measured in S1.2 and gave no gain
-//! (`tools/cala-eval/results/2026-11-11-s12-crossfit.md`); they were removed
-//! after a64cd09.
+//! gave no gain (`tools/cala-eval/results/2026-11-11-s12-crossfit.md`), so
+//! the instrument is the trace itself.
 //!
 //! The own-signal term `h_t c_t` uses the column the fast loop had at frame
 //! `t`, so it cancels that frame's own model exactly whatever the footprint

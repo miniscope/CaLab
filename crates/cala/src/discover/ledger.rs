@@ -26,7 +26,9 @@
 pub enum CellStatus {
     /// Added recently and not yet confirmed by transients after its birth.
     Probation,
-    /// Has shown enough transients (and few enough dips) after its birth.
+    /// Has shown `establish_events` transients after its birth and passed at
+    /// least as many probes as it failed (shown in the app; no edit depends
+    /// on it).
     Established,
 }
 

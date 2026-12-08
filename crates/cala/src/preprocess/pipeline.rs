@@ -60,7 +60,8 @@ use crate::motion::{Interpolation, SourceMask};
 /// (background, noise), with the frame in place. `register` estimates and
 /// applies the correction and returns a record of it (shifts, a piecewise
 /// field, a template version, ...); `replay` applies a recorded correction
-/// again without re-estimating, which is what makes pass 2 exact. Both work on
+/// again without re-estimating, which is what makes a re-read of past frames
+/// exact. Both work on
 /// a row-major `width x height` `f32` frame.
 ///
 /// To plug in a motion corrector: implement this trait for it (or for a thin
@@ -355,11 +356,6 @@ impl Preprocessor {
             level: if level.is_finite() { level } else { 0.0 },
         });
         Ok(())
-    }
-
-    /// Whether a flat field is set.
-    pub fn has_flat_field(&self) -> bool {
-        self.flat.is_some()
     }
 
     pub fn dims(&self) -> Dims {
@@ -711,7 +707,7 @@ impl Preprocessor {
         &self.background
     }
 
-    /// For [`RunningMinBackground::freeze`] (pass 2) and snapshot management.
+    /// For snapshot management and restoring a background state.
     pub fn background_mut(&mut self) -> &mut RunningMinBackground {
         &mut self.background
     }

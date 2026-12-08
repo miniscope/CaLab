@@ -29,8 +29,8 @@
 //!
 //! # Replayable by construction
 //!
-//! The pipeline has a fast loop and a slow loop and re-extracts traces later
-//! (pass 2 re-reads past frames). So every stage is either stateless given its
+//! The pipeline has a fast loop and a slow loop and re-reads past frames
+//! (look-back, Extract). So every stage is either stateless given its
 //! frozen calibration ([`Calibration`]: the FOV mask, the hot-pixel map and the
 //! flattening normaliser), or driven by explicit state that can be captured
 //! and restored ([`background::BackgroundState`], [`noise::NoiseState`],
@@ -38,8 +38,10 @@
 //! estimate, so a past frame's front half replays without its state. Any
 //! past frame is reprocessed bit-for-bit by restoring the state recorded at or
 //! before it and stepping forward (see [`Preprocessor::state`] and
-//! [`PreprocessState`]); pass 2 normally uses the final background instead
-//! ([`background::RunningMinBackground::final_estimate`]).
+//! [`PreprocessState`]). Extract restores the state taken right after
+//! calibration and runs the back half again from frame 0, so its background
+//! floor is the same causal running minimum that Discover ran (no final,
+//! frozen floor).
 //!
 //! # Cost
 //!

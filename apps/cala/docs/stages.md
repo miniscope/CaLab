@@ -1,19 +1,16 @@
 # Run stages: Discover, Extract
 
-A cala run is made of named stages. They replace the older "pass 1 / pass 2".
-The names are the same in the UI, the export metadata (`meta_json.stages`), the
-run's event log and these docs.
+A cala run is made of named stages. The names are the same in the UI, the export
+metadata (`meta_json.stages`), the run's event log and these docs.
 
-There used to be a third stage, **Refine**, which replayed the recording from
-frame 0 so footprints could keep converging. It was removed: Discover for a
-recording now runs with **look-back** (re-reads earlier frames for each new
-cell) and ends with the **Final settle** (Thorough by default), which lets the
-footprints converge with the cell set frozen. Evaluation showed that gives
-better footprints (fewer bites and less crosstalk, fewer false cells, the same
-true cells) than Discover + Refine: `tools/cala-eval/results/2026-11-22-beta-gate.md`
-and `tools/cala-eval/results/2026-11-22-settle-size.md`. Results and run records saved
-before the removal may still list `refine` stage runs; they load, and the
-Refine runs show as "Refine (removed stage)".
+There is no Refine stage that replays the recording from frame 0. Discover for a
+recording runs with **look-back** (re-reads earlier frames for each new cell) and ends
+with the **Final settle** (Thorough by default), which lets the footprints converge
+with the cell set frozen. That gives better footprints (fewer bites and less
+crosstalk, fewer false cells, the same true cells) than Discover followed by a replay:
+`tools/cala-eval/results/2026-11-22-beta-gate.md` and
+`tools/cala-eval/results/2026-11-22-settle-size.md`. Run records that list `refine`
+stage runs load, and those runs show as "Refine (removed stage)".
 
 | Stage        | What it does                                                                                                                                                                                                                            | Streaming | Recording                                                     |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------- |
