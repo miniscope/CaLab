@@ -72,10 +72,26 @@ impl SlowLoop {
         Ok(())
     }
 
-    /// The FOV mask, the coarse map's mask and the whitening follow `fov`
-    /// (`h * w`, nonzero = inside); the cells are left as they are.
+    /// The FOV mask, the coarse map's mask, the whitening and the background
+    /// basis of every patch that lost a pixel follow `fov` (`h * w`, nonzero
+    /// = inside; such a patch's slots project onto the new basis when next
+    /// loaded); the cells are left as they are.
     pub(super) fn set_fov(&mut self, fov: &[u8]) -> Result<(), TraceError> {
         crate::trace::check_len("keep mask", self.dims.pixels(), fov.len())?;
+        let w = self.dims.width;
+        for ti in 0..self.tiles.len() {
+            let r = self.tiles[ti].rect;
+            let changed = (r.y0..r.y0 + r.h).any(|y| {
+                (y * w + r.x0..y * w + r.x0 + r.w).any(|p| (self.fov[p] != 0) != (fov[p] != 0))
+            });
+            if changed {
+                self.bgs[ti] = None;
+                let tile = &mut self.tiles[ti];
+                for s in tile.slots() {
+                    tile.slot_mut(s).proj = None;
+                }
+            }
+        }
         self.fov.clear();
         self.fov.extend(fov.iter().map(|&k| u8::from(k != 0)));
         self.coarse_fov = coarse_fov(&self.fov, self.dims);
