@@ -397,6 +397,13 @@
 //!                      10 frames, motion quality and flags) and
 //!                      `boundary_traces.bin` (every cell's online trace and
 //!                      ring level, pass 1). Read-only; see `BoundaryLog`
+//!   --evidence-dump DIR  write `DIR/evidence.bin`: every pass-1 frame's
+//!                      partial coordinates of the cells, of a fixed placebo
+//!                      grid and of the footprints' misfit modes, and the
+//!                      cells' footprints at birth, removal and the end
+//!                      (`calab_cala::qc::evidence`; read by
+//!                      tools/cala-eval/evidence_screens.py). Read-only: the
+//!                      other outputs are unchanged
 //!   --probe-bg-reset F diagnostics builds only: what-if probe (not a fix)
 //!                      replacing the preprocessor's background floor with a
 //!                      fresh one before frame F (session-boundary study)
@@ -588,6 +595,7 @@ use calab_cala::preprocess::flicker::FlickerRecord;
 use calab_cala::preprocess::hot_pixels::{HotPixelMap, FLAG_COLD, FLAG_HOT, FLAG_STUCK};
 use calab_cala::preprocess::warmup::WarmupAccumulator;
 use calab_cala::preprocess::{Calibration, Dims, Preprocessor};
+use calab_cala::qc::evidence::{EvidenceConfig, EvidenceRecorder};
 use calab_cala::qc::heldout::{HeldOutConfig, HeldOutScore, HeldOutWindow};
 use calab_cala::qc::{CellQc, GlobalQc, QcMonitor};
 use calab_cala::trace::{
@@ -5920,6 +5928,10 @@ fn main() {
         "--boundary-log needs a build with --features diagnostics"
     );
     let mut boundary = boundary_flag.then(BoundaryLog::new);
+    // `--evidence-dump DIR`: per-frame partial coordinates of pass 1
+    // (Discover) for the evidence screens (`calab_cala::qc::evidence`).
+    let evidence_dir = arg_value(&args, "--evidence-dump").map(PathBuf::from);
+    let mut evidence: Option<EvidenceRecorder> = None;
     // `--probe-bg-reset F` (diagnostics builds): a what-if probe for the
     // session-boundary study, not a fix: before recording frame F of pass 1
     // the preprocessor's background floor is replaced by a fresh one, which
@@ -7039,6 +7051,17 @@ fn main() {
                 if let (Some(dv), Some(warm)) = (diverge.as_mut(), warm) {
                     dv.frame(t, &y, &engine, &warm, &tr);
                 }
+                if let (Some(dir), 0) = (evidence_dir.as_ref(), pass) {
+                    let lib = engine.library();
+                    if evidence.is_none() && !lib.is_empty() {
+                        let ecfg = EvidenceConfig::new(scfg.cell_diameter_px, cfg.flatten.sigma());
+                        evidence = Some(EvidenceRecorder::new(dir, ecfg, lib).unwrap());
+                        println!("evidence dump: {}", dir.join("evidence.bin").display());
+                    }
+                    if let Some(ev) = evidence.as_mut() {
+                        ev.frame(t_rec as u64, &y, lib).unwrap();
+                    }
+                }
                 let Some(q) = qc.as_mut() else { continue };
                 let lib = engine.library().clone();
                 if let Some(h) = ho.as_mut() {
@@ -7748,6 +7771,9 @@ fn main() {
                 );
             }
         }
+    }
+    if let Some(ev) = evidence.take() {
+        ev.finish(t_len as u64).unwrap();
     }
     std::fs::write(out_dir.join("passes.tsv"), &passes_out).unwrap();
     if let (Some(l), Some(sl)) = (&lookback, slow.as_ref()) {
