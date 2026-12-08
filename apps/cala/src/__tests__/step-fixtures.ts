@@ -4,7 +4,7 @@ import type { PipelineStepResult } from '../lib/pipeline-types.ts';
 export type StepBatch = Extract<PipelineStepResult, { kind: 'batch' }>;
 
 /** A 1 x 1 preview image (the previews are never looked at unless a test says so). */
-export const unitImage = (): StepBatch['previews']['raw'] => ({
+export const unitImage = (): NonNullable<StepBatch['previews']>['raw'] => ({
   width: 1,
   height: 1,
   data: new Float32Array(1),

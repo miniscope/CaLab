@@ -307,6 +307,14 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   export come from Discover's last snapshot, then are recomputed from the
   extracted traces.
 
+**Where Extract on the file runs.** The frame and motion workers replay the
+front half and the warp as in Discover; the trace worker runs the back half
+(background, noise map) and the FOV images; a solve worker of its own solves the
+traces, batch after batch in frame order with one engine, so the warm start
+carries from batch to batch and the traces are bit for bit those of a single
+worker. Extract makes no preview images (it shows no frames). The solve worker
+starts with the first Extract and ends at the next Discover start.
+
 ## Per-stage readout
 
 The stage log (`createStageLog`) records each run: stage, index, start and end

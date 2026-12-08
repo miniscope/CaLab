@@ -9,6 +9,7 @@ import {
   FrontStage,
   MotionStage,
   type ReplayInput,
+  SolveStage,
   type StageJob,
 } from '../lib/pipeline-stages.ts';
 import { RunRecord } from '../lib/run-record.ts';
@@ -82,6 +83,10 @@ async function run(
     qc?: boolean;
     /** No fast loop: Stage C runs the back half alone. */
     noFast?: boolean;
+    /** Extract's split: Stage C runs the back half alone and a `SolveStage` solves its batches. */
+    split?: boolean;
+    /** Collects every batch's frames after the back half (copies). */
+    outputs?: Float32Array[];
     /**
      * `stage` goes to Stage C as its projector; `reference` is fed each batch the plain way
      * (`addRegistered` before Stage C, `addOutput` after), from copies of the frames. `got`:
@@ -111,7 +116,12 @@ async function run(
     options.fused === false ? { ...traceBackend, backAndTrace: undefined } : traceBackend,
   );
   if (options.noFast) fast.dispose();
-  const c = new BackStage(a.setup, options.noFast ? null : fast, options.images?.stage ?? null);
+  const solve = options.split ? new SolveStage(fast) : null;
+  const c = new BackStage(
+    a.setup,
+    options.noFast || options.split ? null : fast,
+    options.images?.stage ?? null,
+  );
   const batches: Batch[] = [];
   let n = 0;
   for (;;) {
@@ -128,7 +138,10 @@ async function run(
       });
     const process = options.images && done.step.phase === 'process';
     const registered = process ? done.corrected!.slice(0, done.step.count * W * H) : null;
-    const r = c.handle(done);
+    let r = c.handle(done);
+    if (solve) r = solve.handle(r, done.corrected);
+    if (options.outputs && r.kind === 'batch')
+      options.outputs.push(done.corrected!.slice(0, r.count * W * H));
     if (process) {
       const { start, count } = done.step;
       options.images!.reference.addRegistered(registered!, start, count);
@@ -145,6 +158,7 @@ async function run(
   a.dispose();
   b.dispose();
   c.dispose();
+  solve?.dispose();
   return batches;
 }
 
@@ -258,7 +272,10 @@ describe('pass 2', () => {
 
     // Pass 2 over the first 56 frames only (a pass 1 that was finished early).
     const N = 56;
-    const pass2 = await run({ library: libA.bytes, replay: replayOf(rec, N) });
+    const outputs1: Float32Array[] = [];
+    const outputs2: Float32Array[] = [];
+    await run({ library: libA.bytes, outputs: outputs1 });
+    const pass2 = await run({ library: libA.bytes, replay: replayOf(rec, N), outputs: outputs2 });
     expect(pass2.length).toBe(N / 8);
     let compared = 0;
     for (let i = 0; i < pass2.length; i++) {
@@ -270,7 +287,9 @@ describe('pass 2', () => {
         expect(s[k], `${k} of batch ${i}`).toEqual(o[k]);
       expect(s.cells?.ids).toEqual(o.cells?.ids);
       expect(s.cells?.traces, `traces of batch ${i}`).toEqual(o.cells?.traces);
-      expect(s.previews.output, `output of batch ${i}`).toEqual(o.previews.output);
+      expect(outputs2[i], `frames after the back half of batch ${i}`).toEqual(outputs1[i]);
+      // Extract shows no frames: it makes no previews.
+      expect(s.previews).toBeUndefined();
       compared += s.count;
     }
     expect(compared).toBe(N);
@@ -343,6 +362,41 @@ describe('pass 2', () => {
     expect(clipped).toBeGreaterThan(0);
     expect(negative / clipped).toBeGreaterThan(0.7);
     expect(worstActive).toBeLessThan(0.1);
+  });
+
+  it('solves Extract apart from Stage C bit for bit as the fused Stage C does', async () => {
+    const bits = (a: Float32Array) => Array.from(new Uint32Array(a.buffer.slice(0)));
+    const replay = replayOf(recordOf(await run({ library: libA.bytes })), FRAMES);
+    const imagesOf = () => ({ stage: new FovProjector(W, H), reference: new FovProjector(W, H) });
+    const fusedImages: Parameters<typeof run>[0]['images'] = imagesOf();
+    const splitImages: Parameters<typeof run>[0]['images'] = imagesOf();
+    const fused = await run({ library: libA.bytes, signed: true, replay, images: fusedImages });
+    const split = await run({
+      library: libA.bytes,
+      signed: true,
+      replay,
+      images: splitImages,
+      split: true,
+    });
+    fusedImages!.reference.free();
+    splitImages!.reference.free();
+    expect(split.length).toBe(fused.length);
+    for (let i = 0; i < split.length; i++) {
+      const f = fused[i].cells!;
+      const s = split[i].cells!;
+      expect(s.ids).toEqual(f.ids);
+      expect(bits(s.traces), `traces of batch ${i}`).toEqual(bits(f.traces));
+      expect(bits(s.signed!), `signed traces of batch ${i}`).toEqual(bits(f.signed!));
+      // The solve's busy time is the fourth stage's.
+      expect(fused[i].stageBusyMs).toHaveLength(3);
+      expect(split[i].stageBusyMs).toHaveLength(4);
+    }
+    const a = fusedImages!.got!.spans[0];
+    const b = splitImages!.got!.spans[0];
+    expect(bits(b.mean)).toEqual(bits(a.mean));
+    expect(bits(b.max)).toEqual(bits(a.max));
+    // Not a trivial comparison: the cells have signal.
+    expect(Math.max(...split[split.length - 1].cells!.traces)).toBeGreaterThan(0);
   });
 
   it('refuses a replay longer than the recording or a short record', () => {

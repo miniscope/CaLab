@@ -2,11 +2,12 @@
  * The Extract stage (docs/stages.md), on the main thread: with the final cell library, extract the traces of every
  * frame from the recording on disk, footprints frozen.
  *
- * The recording is walked again through the same three workers as Discover,
+ * The recording is walked again through the same three stage workers as Discover,
  * but nothing is estimated: the frame worker replays the flicker Discover
  * recorded (`Preprocessor.frontFramesReplay`), the motion worker warps by the
- * recorded shifts (the GPU warp when Discover used it), and the trace worker solves every
- * frame with the final library from frame 0. Background and noise restart from
+ * recorded shifts (the GPU warp when Discover used it), the trace worker runs the
+ * back half, and the solve worker solves every frame with the final library from
+ * frame 0 (`SolveStage`). Background and noise restart from
  * the calibrated state (calibration is a pure function of the first frames,
  * so it is recomputed identically) and are rebuilt by the same frames in the
  * same order, which gives the same state Discover had at each frame: that is why

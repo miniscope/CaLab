@@ -2,7 +2,8 @@
 /**
  * Workers ended once their stage is over (only ending a worker returns its WASM memory) and
  * started again, wired anew, when the next run needs them: the slow worker with its visit
- * workers, the look-back workers, the flat-field worker, the compress helpers.
+ * workers, the look-back workers, the flat-field worker, the compress helpers, Extract's solve
+ * worker.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { createSlowClient, type SlowWorkerLike } from '../lib/slow-client.ts';
@@ -121,6 +122,7 @@ describe('flat-field worker release', () => {
       makeMotionWorker: inertWorker,
       makeTraceWorker: inertWorker,
       makeFlatFieldWorker: flat.make,
+      makeSolveWorker: false,
     });
     const sent = () =>
       vi.mocked(frame.postMessage).mock.calls.map(([m]) => (m as { type: string }).type);
@@ -142,6 +144,68 @@ describe('flat-field worker release', () => {
     expect(s.lastIndexOf('link-flat')).toBeLessThan(s.lastIndexOf('pipeline-start'));
     t.client.dispose();
     expect(t.flat.made[1].terminate).toHaveBeenCalledOnce();
+  });
+});
+
+describe('solve worker release', () => {
+  /** A worker that answers every request at once (`pipeline-start` with a plan, else `ok`). */
+  function answering() {
+    const w = inertWorker();
+    vi.mocked(w.postMessage).mockImplementation((m: unknown) => {
+      const { id, type } = m as { id: number; type: string };
+      queueMicrotask(() =>
+        w.onmessage!.call(
+          {} as Worker,
+          {
+            data:
+              type === 'pipeline-start'
+                ? { type: 'pipeline-ready', id, plan: {} }
+                : { type: 'ok', id },
+          } as MessageEvent,
+        ),
+      );
+    });
+    return w;
+  }
+  const types = (w: ReturnType<typeof inertWorker>) =>
+    vi.mocked(w.postMessage).mock.calls.map(([m]) => m as { type: string; port?: unknown });
+
+  it('an Extract start starts and links one; another start ends it and unlinks it', async () => {
+    const solve = factory<ReturnType<typeof inertWorker>>();
+    const frame = answering();
+    const trace = answering();
+    const client = createFrameClient(() => frame, {
+      makeMotionWorker: inertWorker,
+      makeTraceWorker: () => trace,
+      makeFlatFieldWorker: false,
+      makeSolveWorker: solve.make,
+    });
+    const extract = { frameCount: 1 } as never;
+    await client.startPipeline({});
+    expect(solve.made).toHaveLength(0);
+    await client.startPipeline({}, undefined, extract);
+    expect(solve.made).toHaveLength(1);
+    expect(solve.types(0)).toEqual(['solve-link']);
+    const linked = types(trace).filter((m) => m.type === 'connect-solve');
+    expect(linked).toHaveLength(1);
+    expect(linked[0].port).toBeDefined();
+    // Linked before the pipeline starts.
+    expect(vi.mocked(frame.postMessage).mock.calls.at(-1)![0]).toMatchObject({
+      type: 'pipeline-start',
+    });
+    // Extract again: the same worker.
+    await client.startPipeline({}, undefined, extract);
+    expect(solve.made).toHaveLength(1);
+    // Discover: ended and unlinked.
+    await client.startPipeline({});
+    expect(solve.made[0].terminate).toHaveBeenCalledOnce();
+    const unlinked = types(trace).filter((m) => m.type === 'connect-solve');
+    expect(unlinked).toHaveLength(2);
+    expect(unlinked[1].port).toBeUndefined();
+    await client.startPipeline({}, undefined, extract);
+    expect(solve.made).toHaveLength(2);
+    client.dispose();
+    expect(solve.made[1].terminate).toHaveBeenCalledOnce();
   });
 });
 
