@@ -80,8 +80,8 @@ export interface ProbeProgress {
 
 /**
  * Main thread -> pipeline workers. `id` pairs a request with its response. The frame worker takes
- * all but `connect-slow`, `connect-compress`, `release-compress`, `set-discovery` and
- * `set-residual`, which go to the trace worker (`frame-client.ts`).
+ * all but `connect-slow`, `connect-compress`, `connect-solve`, `release-compress`,
+ * `set-discovery` and `set-residual`, which go to the trace worker (`frame-client.ts`).
  */
 export type FrameRequest =
   /** Entries carry their folder path as data: a File property would not survive structured clone. */
@@ -119,6 +119,11 @@ export type FrameRequest =
   | { type: 'connect-slow'; id: number; port: MessagePort }
   /** The port to the compress worker (transferred). */
   | { type: 'connect-compress'; id: number; port: MessagePort }
+  /**
+   * The port to the solve worker (transferred; `workers/solve-worker.ts`): Extract's batches are
+   * solved there. Absent: none (Extract solves in the trace worker).
+   */
+  | { type: 'connect-solve'; id: number; port?: MessagePort }
   /**
    * Trace worker, answered at once: the run is stopped or replaced, so a batch
    * waiting for room in the GPU compressor's ring goes on without the run's

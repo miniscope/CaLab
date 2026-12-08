@@ -3,7 +3,7 @@
  * and the pipeline calls, over the message protocol in
  * `workers/frame-types.ts`. The per-frame work is split across three workers
  * (frame -> motion -> trace, see `lib/pipeline-stages.ts`), with the flat-field
- * estimator in a fourth.
+ * estimator in a fourth and, during Extract, the trace solve in a fifth (the solve worker).
  */
 import type { FolderEntry, FramePixels, FrameSourceInfo, SessionInput } from './frame-source.ts';
 import type { PipelineStepResult } from './pipeline-types.ts';
@@ -14,6 +14,7 @@ import type { FrameView } from './preview.ts';
 import type { PaceStats } from './frame-pacer.ts';
 import { channelsCopy, type PortLike, RelayRouter, realPorts, wirePort } from './relay-port.ts';
 import type { CellsSettings } from '../workers/frame-types.ts';
+import type { SolveLink } from '../workers/solve-types.ts';
 import type {
   FrameRequest,
   FrameRequestBody,
@@ -144,6 +145,8 @@ export interface FrameClientOptions {
   gpu?: boolean | 'auto';
   makeMotionWorker?: () => WorkerLike;
   makeTraceWorker?: () => WorkerLike;
+  /** Extract's solve worker, started at the first Extract (`false`: none; Extract solves in the trace worker). */
+  makeSolveWorker?: (() => WorkerLike) | false;
   /** The flat-field estimator's worker (`false`: none, so no online flat field). */
   makeFlatFieldWorker?: (() => WorkerLike) | false;
   /**
@@ -193,6 +196,17 @@ export function createFrameClient(
             type: 'module',
           })))
       : null;
+  const makeSolveWorker: (() => WorkerLike) | null =
+    options.makeSolveWorker !== false
+      ? (options.makeSolveWorker ??
+        (() =>
+          new Worker(new URL('../workers/solve-worker.ts', import.meta.url), { type: 'module' })))
+      : null;
+  /**
+   * The solve worker (null: none yet, or ended): started by an Extract start and ended by any
+   * other start, so Discover never holds its memory.
+   */
+  let solveWorker: WorkerLike | null = null;
   /** The flat-field worker (null: none on this page, or ended by `releaseFlatField`). */
   let flatWorker: WorkerLike | null = null;
   const flatListeners = new Set<(e: FlatFieldEvent) => void>();
@@ -272,6 +286,30 @@ export function createFrameClient(
     w.postMessage({ type: 'flat-link', port: af.port2 }, [af.port2]);
     // The frame worker handles `link-flat` at once, so a request sent after it sees the link.
     void call({ type: 'link-flat', port: af.port1 }, [af.port1]).catch(() => {});
+  }
+  /**
+   * Before a pipeline start: an Extract (`replay`) gets a solve worker linked to the trace worker
+   * (started if none is running); any other run ends it and unlinks it.
+   */
+  async function linkSolveWorker(replay: boolean): Promise<void> {
+    if (!makeSolveWorker || replay === (solveWorker !== null)) return;
+    if (!replay) {
+      solveWorker!.terminate();
+      solveWorker = null;
+      expectType(await call({ type: 'connect-solve' }, [], traceTarget), 'ok');
+      return;
+    }
+    const w = makeSolveWorker();
+    w.onmessage = onmessage;
+    w.onerror = onerror;
+    solveWorker = w;
+    // trace (C) <-> solve worker: steps go out, solved batches' frames come back.
+    const cs = new MessageChannel();
+    w.postMessage({ type: 'solve-link', port: cs.port2 } satisfies SolveLink, [cs.port2]);
+    expectType(
+      await call({ type: 'connect-solve', port: cs.port1 }, [cs.port1], traceTarget),
+      'ok',
+    );
   }
   // frame (A) -> motion (B) -> trace (C): jobs go down, freed buffers come back up.
   const ab = relay
@@ -362,6 +400,7 @@ export function createFrameClient(
       if (makeFlatWorker && !flatWorker && !replay && options.flatField !== false)
         startFlatWorker(makeFlatWorker);
       gpuRun = cells?.compressGpu === true;
+      await linkSolveWorker(replay !== undefined);
       return expectType(
         await call({
           type: 'pipeline-start',
@@ -432,6 +471,7 @@ export function createFrameClient(
       worker.terminate();
       for (const w of stageWorkers) w.terminate();
       flatWorker?.terminate();
+      solveWorker?.terminate();
       fail(new Error('The frame client was disposed.'));
     },
   };

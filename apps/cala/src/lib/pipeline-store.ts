@@ -489,8 +489,10 @@ export function createPipelineStore(
         setProcessed(step.start + step.count);
         speed.driveCurve(step.start + step.count);
         const rate = meter.record(clock(), step.count);
-        offerPreviews(step.previews, rate);
-        maxAcc.add(step.previews.output, step.flags[step.count - 1]);
+        if (step.previews) {
+          offerPreviews(step.previews, rate);
+          maxAcc.add(step.previews.output, step.flags[step.count - 1]);
+        }
         if (clock() - maxShownAt >= MAX_SHOW_MS) showMax();
         setFps(rate);
         const t = step.timings;

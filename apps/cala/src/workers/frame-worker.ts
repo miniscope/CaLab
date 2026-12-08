@@ -281,7 +281,7 @@ async function handle(req: FrameRequest): Promise<void> {
       case 'pipeline-step': {
         // A paced step has already waited at the gate (`PacedQueue`), outside the serial queue
         // and before any stage's timing starts, so the wait is not busy time. The answer comes
-        // from the trace worker, with this request's id.
+        // from the trace worker (in Extract, from the solve worker), with this request's id.
         if (!front || !down) throw new Error('The pipeline is not running.');
         const job = await front.next();
         // A repeatable run that lost its flat-field schedule: said once, for the run record.

@@ -1,5 +1,5 @@
 /**
- * The fast loop, inside the trace worker: solves every preprocessed,
+ * The fast loop, inside the trace worker (in Extract, the solve worker): solves every preprocessed,
  * motion-corrected frame for the traces of the current footprint library,
  * forwards frames to the slow worker (cell discovery) without ever waiting
  * for it, and swaps in the libraries it publishes between batches.

@@ -271,10 +271,11 @@ describe('pipeline stages', () => {
     }
 
     const last = batches[batches.length - 1];
-    expect(last.previews.frame).toBe(59);
-    expect(last.previews.raw.width).toBe(48);
-    expect(last.previews.raw.height).toBe(40);
-    for (const img of Object.values(last.previews).filter((v) => typeof v === 'object')) {
+    const previews = last.previews!;
+    expect(previews.frame).toBe(59);
+    expect(previews.raw.width).toBe(48);
+    expect(previews.raw.height).toBe(40);
+    for (const img of Object.values(previews).filter((v) => typeof v === 'object')) {
       expect(img.data.every(Number.isFinite)).toBe(true);
     }
     expect(last.timings.motionMs).toBeGreaterThanOrEqual(0);
@@ -295,14 +296,14 @@ describe('pipeline stages', () => {
       const batches = (await runAll(chain)).filter((r) => r.kind === 'batch');
       chain.dispose();
       for (const b of batches) {
-        const fp = b.previews.frames!;
+        const fp = b.previews!.frames!;
         expect(fp.view).toBe(view);
         expect(fp.first).toBe(b.start);
         expect(fp.count).toBe(b.count);
         expect(fp.data).toHaveLength(b.count * fp.width * fp.height);
         // The last frame of the batch is the batch's own preview of that view.
         expect(Array.from(framePreviewImage(fp, fp.count - 1).data)).toEqual(
-          Array.from(b.previews[view].data),
+          Array.from(b.previews![view].data),
         );
         expect(transferablesOf(b)).toHaveLength(11);
       }

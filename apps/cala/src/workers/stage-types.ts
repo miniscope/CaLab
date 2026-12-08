@@ -4,7 +4,9 @@
  * `MessageChannel` the main thread wires up. Jobs flow downstream; pooled
  * buffers flow back upstream as `free` acks. C answers the main thread
  * directly with the `pipeline-step` response of the request that started the
- * job, so the main thread pairs it by id like an answer from the frame worker.
+ * job, so the main thread pairs it by id like an answer from the frame worker
+ * (in Extract, C passes each step to the solve worker, which answers instead:
+ * `solve-types.ts`).
  */
 import type { CellsSettings } from './frame-types.ts';
 import type { FastLoopSetup } from '../lib/pipeline-types.ts';
