@@ -101,6 +101,16 @@ async function input(range?: { start: number; end: number }): Promise<ExportInpu
   for (let f = 0; f < T; f++) for (let c = 0; c < 2; c++) traces[f * 2 + c] = 100 * c + f;
   const rec = new RunRecord(2);
   for (let t = 0; t < T; t++) rec.push(t, [0], [0], [0], [0], [0]);
+  const keep = new Uint8Array(W * H).fill(1);
+  keep[0] = 0;
+  rec.noteKeep({
+    version: 1,
+    frame: 0,
+    areaPx: W * H - 1,
+    fovPx: W * H,
+    bounds: [1, 0, 1, 0],
+    mask: keep,
+  });
   const row = (id: number, pass: boolean, flags: number): CellQcRow =>
     ({ id, slot: 0, peakSnr: 7, pass, flags, maxNeighbourId: -1 }) as CellQcRow;
   const rows = [row(4, true, 0), row(9, false, FLAG_LOW_SNR)];
@@ -286,6 +296,9 @@ describe('export format 10 and the result reader', () => {
     expect(r.flatField?.data[0]).toBeCloseTo(1.05);
     expect(r.flatField?.gainSd).toBeCloseTo(0.03);
     expect(r.flatField?.range).toEqual({ lo: 0.9, hi: 1.1 });
+    // The run's final keep, in every session.
+    expect(r.keep?.length).toBe(W * H);
+    expect([r.keep?.[0], r.keep?.[1]]).toEqual([0, 1]);
     // Traces: frames 5..9 of the run, frame-major.
     expect([...(await r.readFrames(1, 3))]).toEqual([6, 106, 7, 107]);
     expect([...(await r.readSignedFrames!(1, 2))]).toEqual([6 - 1000, 106 - 1000]);

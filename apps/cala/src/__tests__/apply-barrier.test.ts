@@ -123,6 +123,8 @@ function setup(o: { repeatable?: boolean; pace?: number; lookback?: boolean } = 
   });
   const sentVisits: { slot: number; bytes: Uint8Array }[] = [];
   const sentLb: Extract<SlowToLookback, { type: 'request' }>[] = [];
+  const visitKeeps: { slot: number; mask: number[] }[] = [];
+  const lbKeeps: { version: number; mask: number[] }[] = [];
   const released: number[] = [];
   /** Timeouts started (look-back requests), fired by the test. */
   const timers: { fn: () => void; cancelled: boolean }[] = [];
@@ -131,6 +133,7 @@ function setup(o: { repeatable?: boolean; pace?: number; lookback?: boolean } = 
   const visits = [0, 1].map((slot) => ({
     postMessage: (m: OwnerToVisit) => {
       if (m.type === 'job') sentVisits.push({ slot, bytes: m.bytes });
+      if (m.type === 'keep') visitKeeps.push({ slot, mask: Array.from(m.mask) });
     },
   }));
   const r = new SlowRunner({
@@ -141,6 +144,7 @@ function setup(o: { repeatable?: boolean; pace?: number; lookback?: boolean } = 
     lookback: {
       postMessage: (m) => {
         if (m.type === 'request') sentLb.push(m);
+        if (m.type === 'keep') lbKeeps.push({ version: m.version, mask: Array.from(m.mask) });
         if (m.type === 'release') released.push(m.frames.length);
       },
     },
@@ -188,7 +192,20 @@ function setup(o: { repeatable?: boolean; pace?: number; lookback?: boolean } = 
     if (order === 'reverse') answers.reverse();
     for (const a of answers) a();
   }
-  return { r, calls, toFast, toMain, deliver, sentVisits, sentLb, released, timers };
+  return {
+    r,
+    loop,
+    calls,
+    toFast,
+    toMain,
+    deliver,
+    sentVisits,
+    sentLb,
+    visitKeeps,
+    lbKeeps,
+    released,
+    timers,
+  };
 }
 
 const pause = () => Promise.resolve();
@@ -423,6 +440,123 @@ describe('SlowRunner apply barrier: look-back requests', () => {
     expect(t.calls.filter((c) => c.startsWith('l'))).toEqual([]);
     // Neither timeout is still running.
     expect(t.timers.slice(0, 2).every((x) => x.cancelled)).toBe(true);
+  });
+});
+
+describe('SlowRunner keep region', () => {
+  const keep = (version: number, mask: number[]): FastToSlow => ({
+    type: 'keep',
+    session: 1,
+    version,
+    mask: Uint8Array.from(mask),
+  });
+
+  it('hands a keep change to the loop, every visit worker and the look-back worker', () => {
+    const t = setup();
+    t.r.handle(keep(2, [1, 0]));
+    expect(t.loop.setKeep).toHaveBeenCalledTimes(1);
+    expect(Array.from((t.loop.setKeep as ReturnType<typeof vi.fn>).mock.calls[0][0])).toEqual([
+      1, 0,
+    ]);
+    expect((t.loop.setKeep as ReturnType<typeof vi.fn>).mock.calls[0][1]).toBe(2);
+    expect(t.visitKeeps).toEqual([
+      { slot: 0, mask: [1, 0] },
+      { slot: 1, mask: [1, 0] },
+    ]);
+    expect(t.lbKeeps.at(-1)).toEqual({ version: 2, mask: [1, 0] });
+  });
+
+  it('names the keep version in force in a look-back request, and the newest after a change', async () => {
+    const t = setup();
+    t.r.handle(keep(2, [1, 0]));
+    await t.r.handleAsync(frames(48), pause);
+    expect(t.sentLb.length).toBeGreaterThan(0);
+    for (const req of t.sentLb) expect(req.keepVersion).toBe(2);
+    t.sentLb.length = 0;
+    t.r.handle(keep(3, [1, 1]));
+    await t.r.handleAsync(frames(56), pause);
+    expect(t.lbKeeps.map((k) => k.version).slice(-2)).toEqual([2, 3]);
+    for (const req of t.sentLb) expect(req.keepVersion).toBe(3);
+  });
+
+  it("an init's keep version is the one requests name before any keep message", async () => {
+    const t = setup();
+    await t.r.handleAsync(frames(48), pause);
+    expect(t.sentLb.length).toBeGreaterThan(0);
+    for (const req of t.sentLb) expect(req.keepVersion).toBe(INIT.keepVersion ?? 0);
+  });
+});
+
+describe('FastLoop keep region', () => {
+  function fastLoop() {
+    const sent: FastToSlow[] = [];
+    const backend: TraceBackend = {
+      libraryFromBytes: (bytes) => fakeTraceLibrary(bytes[0], [1]),
+      newEngine: () => ({
+        setLibrary: () => {},
+        processFrames: (_f, count) => new Float32Array(count),
+        lastBackground: () => new Float32Array(0),
+        free() {},
+      }),
+    };
+    const fl = new FastLoop(
+      {
+        width: 2,
+        height: 2,
+        batchSize: 8,
+        session: 5,
+        params: DEFAULT_PARAMS,
+        poolSize: 4,
+        qc: false,
+      },
+      { postMessage: (m: FastToSlow) => void sent.push(m) },
+      backend,
+    );
+    return { fl, sent };
+  }
+  const calibration = {
+    fovMask: () => new Uint8Array(4).fill(1),
+    noiseSigma: () => new Float32Array(4).fill(1),
+  };
+
+  it('sends a keep change before the frames solved under it, which carry the cropped version', () => {
+    const { fl, sent } = fastLoop();
+    const px = new Float32Array(32);
+    fl.process(px, 48, 8, calibration);
+    fl.handleSlow({ type: 'library', session: 5, version: 2, bytes: Uint8Array.of(2) });
+    fl.process(px, 56, 8, calibration);
+    const before = sent.length;
+    const mask = Uint8Array.of(1, 1, 0, 0);
+    fl.setKeep(mask, 3, 1);
+    // Nothing is posted by the frames' path until the next batch, and the mask is a copy.
+    mask.fill(0);
+    const { version } = fl.process(px, 64, 8, calibration);
+    const posted = sent.slice(before);
+    expect(posted.map((m) => m.type)).toEqual(['keep', 'frames']);
+    const [k, f] = posted as [
+      Extract<FastToSlow, { type: 'keep' }>,
+      Extract<FastToSlow, { type: 'frames' }>,
+    ];
+    expect(k).toMatchObject({ session: 5, version: 3, sessionStart: 1 });
+    expect(Array.from(k.mask)).toEqual([1, 1, 0, 0]);
+    // The published version 2 under keep version 3.
+    expect(f.version).toBe(2 + 3 * 2 ** 32);
+    // The library version the batch reports stays the published one.
+    expect(version).toBe(2);
+  });
+
+  it('sends no keep message before the init, and none for a library already within it', () => {
+    const { fl, sent } = fastLoop();
+    fl.setKeep(Uint8Array.of(1, 1, 1, 1), 1);
+    expect(sent).toEqual([]);
+    const px = new Float32Array(32);
+    fl.process(px, 48, 8, calibration);
+    fl.handleSlow({ type: 'library', session: 5, version: 2, bytes: Uint8Array.of(2) });
+    fl.process(px, 56, 8, calibration);
+    fl.setKeep(Uint8Array.of(1, 1, 1, 1), 2);
+    // A library reading only inside the new keep is not cropped: its version stays.
+    expect(fl.process(px, 64, 8, calibration).version).toBe(2);
+    expect(sent.filter((m) => m.type === 'keep')).toHaveLength(1);
   });
 });
 

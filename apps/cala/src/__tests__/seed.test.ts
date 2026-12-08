@@ -92,6 +92,7 @@ function result(over: Partial<LoadedResult> = {}): LoadedResult {
     readFrames: async () => new Float32Array(0),
     readSignedFrames: null,
     boundary: null,
+    keep: null,
     ...over,
   };
 }
@@ -293,7 +294,13 @@ describe('SlowRunner seeding', () => {
     };
   }
 
-  function run(apply: boolean, seedSession = 1, frozenSet = false, seedMoving?: Float32Array) {
+  function run(
+    apply: boolean,
+    seedSession = 1,
+    frozenSet = false,
+    seedMoving?: Float32Array,
+    keep?: { version: number; mask: Uint8Array },
+  ) {
     const toMain: SlowToMain[] = [];
     const free = vi.fn();
     const loop = stubSlowLoop({
@@ -315,6 +322,8 @@ describe('SlowRunner seeding', () => {
     };
     runner.setSeed(seedSession, wire);
     runner.handle(INIT);
+    // The fast loop sends a keep change ahead of the frames solved under it.
+    if (keep) runner.handle({ type: 'keep', session: 1, ...keep });
     runner.handle(frames(50, seedMoving));
     runner.handle(frames(52));
     runner.handle({ type: 'end', session: 1 });
@@ -334,6 +343,30 @@ describe('SlowRunner seeding', () => {
     expect(loop.step).toHaveBeenCalled();
     expect(loop.touch).not.toHaveBeenCalled();
     expect(toMain.some((m) => m.type === 'library')).toBe(true);
+  });
+
+  it('crops the seeded cells to the keep region in force, after placing the seed', () => {
+    const keep = { version: 3, mask: Uint8Array.of(1, 0) };
+    const { loop } = run(false, 1, false, undefined, keep);
+    const seeded = (loop.seedFrom as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
+    const sets = loop.setKeep as ReturnType<typeof vi.fn>;
+    // The keep message reaches the loop before the seed is placed (nothing to crop yet), and the
+    // placed cells are cropped to the same keep afterwards.
+    expect(sets.mock.calls.map(([m, v]) => [Array.from(m as Uint8Array), v])).toEqual([
+      [[1, 0], 3],
+      [[1, 0], 3],
+    ]);
+    expect(sets.mock.invocationCallOrder[0]).toBeLessThan(seeded);
+    expect(sets.mock.invocationCallOrder[1]).toBeGreaterThan(seeded);
+  });
+
+  it('crops the seeded cells to the keep region its init carries', () => {
+    const { loop } = run(false);
+    const seeded = (loop.seedFrom as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
+    const sets = loop.setKeep as ReturnType<typeof vi.fn>;
+    expect(sets).toHaveBeenCalledTimes(1);
+    expect(sets.mock.calls[0]).toEqual([INIT.fov, INIT.keepVersion ?? 0]);
+    expect(sets.mock.invocationCallOrder[0]).toBeGreaterThan(seeded);
   });
 
   it('aligns by the frames before the background floor when the fast loop sends them', () => {

@@ -55,7 +55,7 @@ export interface RunKeep {
   updates: number;
   /** First frame under the last change (null: it never changed). */
   lastUpdateFrame: number | null;
-  /** A Joint run: the keep at each session start (index 1-based, as `SessionStart.index`). */
+  /** A Joint run: the keep at each session start (`index` as `SessionStart.index`). */
   sessions: {
     index: number;
     frame: number;

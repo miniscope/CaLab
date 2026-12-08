@@ -202,7 +202,7 @@ export interface KeepChange {
   bounds: [number, number, number, number];
   /** 1 = kept, `width * height` (transferred). */
   mask: Uint8Array;
-  /** Session `session` (1-based) of a Joint run started at this batch (the keep is then its first). */
+  /** A Joint run: this batch starts the session of index `session` (as `SessionStart.index`); the keep is then that session's first. */
   session?: number;
 }
 

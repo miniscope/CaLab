@@ -111,9 +111,14 @@ def add_run(project: Project, folder: str, doc: dict[str, Any]) -> Path:
 
 
 def write_cala_export(
-    path: Path, activity: np.ndarray, fs_hz: float, ids: np.ndarray | None = None
+    path: Path,
+    activity: np.ndarray,
+    fs_hz: float,
+    ids: np.ndarray | None = None,
+    keep_mask: np.ndarray | None = None,
 ) -> None:
-    """A cala export (format 10) with these traces (cells, frames); no footprints."""
+    """A cala export (format 10) with these traces (cells, frames) on an 8 x 8 field; no footprints.
+    ``keep_mask`` (8 x 8, 1 = kept) is written when given."""
     n, t = activity.shape
     ids = np.arange(n, dtype=np.uint32) if ids is None else ids
     meta = {
@@ -124,8 +129,10 @@ def write_cala_export(
         "um_per_pixel_source": "assumed:miniscope-v4",
         "run": None,
     }
+    extra = {} if keep_mask is None else {"keep_mask": np.asarray(keep_mask, dtype=np.uint8)}
     np.savez(
         path,
+        **extra,
         meta_json=np.frombuffer(json.dumps(meta).encode(), dtype=np.uint8),
         cell_ids=ids,
         fov_shape=np.array([8, 8], dtype=np.int32),

@@ -1120,6 +1120,7 @@ const App: Component = () => {
         umPerPixel: pixelScaleOf(pipeline.runParams()?.engine.cell_diameter),
         result: r,
         run: pipeline.record().snapshot(),
+        keepCellsDropped: cells.status()?.keep?.cellsDropped ?? null,
         flatField: pipeline.record().flatFieldApplied,
         flatFieldMap: pipeline.flatFieldMap(),
         bitDepth: i.bitDepth,

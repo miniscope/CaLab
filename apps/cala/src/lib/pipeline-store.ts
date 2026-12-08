@@ -182,6 +182,8 @@ export function createPipelineStore(
   /** The run's "Max so far" image (`max-so-far.ts`), published at most every `MAX_SHOW_MS`. */
   const maxAcc = new MaxSoFar();
   const [maxSoFar, setMaxSoFar] = createSignal<PreviewImage | null>(null);
+  /** Discover's keep region so far (stage C's last `KeepChange` mask; null: none reported). */
+  const [keepMask, setKeepMask] = createSignal<Uint8Array | null>(null);
   let maxShownAt = -Infinity;
   const showMax = (): void => {
     maxShownAt = clock();
@@ -465,7 +467,10 @@ export function createPipelineStore(
           if (step.cells) m.onTraces(step.start, step.count, step.cells.ids, step.cells.traces);
           refreshBoundaryFlags();
         }
-        if (step.keep) record.noteKeep(step.keep);
+        if (step.keep) {
+          record.noteKeep(step.keep);
+          setKeepMask(step.keep.mask);
+        }
         if (step.cells?.framesWithMissing !== undefined)
           framesWithMissing = step.cells.framesWithMissing;
         const wasComplete = record.complete;
@@ -681,6 +686,7 @@ export function createPipelineStore(
     maxAcc.reset();
     maxShownAt = -Infinity;
     setMaxSoFar(null);
+    setKeepMask(null);
     setFps(0);
     setStageMs(ZERO_TIMINGS);
     busyTotals = [];
@@ -1277,6 +1283,8 @@ export function createPipelineStore(
     previews,
     /** The brightest each pixel has been in the run's Bg-removed previews (null: none yet). */
     maxSoFar,
+    /** Discover's keep region so far, 1 = kept, `width * height` of the processed frame (null: none yet). */
+    keepMask,
     fps,
     stageMs,
     stageBusy,
