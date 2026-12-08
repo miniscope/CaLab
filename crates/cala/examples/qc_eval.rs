@@ -2229,7 +2229,7 @@ struct Pipeline {
     /// source's `fov_mean`), until the first slow-loop batch places it.
     seed_pre: Option<calab_cala::motion::session::ReferenceMean>,
     /// Frames already through front + motion whose back half waits (a
-    /// boundary's first frames, see `prefetch_session`):
+    /// boundary's first frames, see `prefetch_session` and `extract_session`):
     /// (registered frame, validity, record, front record).
     prepared: std::collections::VecDeque<PreparedFrame>,
     /// Add this frame's registered image to `reference`.
@@ -2250,7 +2250,8 @@ struct Pipeline {
 }
 
 /// A frame through front + motion whose back half waits: registered frame,
-/// validity, motion record, front record (`Pipeline::last_front`).
+/// validity, motion record, front record (`Pipeline::last_front`; NaN from
+/// `extract_session`, which does not read it).
 type PreparedFrame = (Vec<f32>, Vec<u8>, MotionRecord, [f32; 5]);
 
 /// The flicker correction of a front record (`Pipeline::last_front`): its
@@ -3015,9 +3016,9 @@ impl Pipeline {
 }
 
 /// Extract on the recording (`--dump`), as the app's: every frame replays
-/// pass 1's records (flicker, session warp, motion) through a fresh copy of
-/// the calibrated preprocessor, so the frames registered here are pass 1's
-/// and only the back half starts over.
+/// pass 1's flicker correction, session warp and motion record (no
+/// estimation) through a fresh copy of the calibrated preprocessor, with the
+/// final flat field from frame 0; the back half starts over.
 impl Pipeline {
     /// Start Extract with `pre`; needs `keep_records` through pass 1.
     fn begin_extract(&mut self, pre: Preprocessor, frames: usize) {
