@@ -196,7 +196,7 @@ test('auROC refusals are errors, not traps', () => {
         '{"auroc": {"pairs": [["a", "z"]]}}',
         2,
       ),
-    /no state/,
+    /no behavior is named/,
   );
   assert.throws(
     () =>
