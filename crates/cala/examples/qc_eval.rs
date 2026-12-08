@@ -20,6 +20,10 @@
 //!                      with each frame's validity (missing samples held or
 //!                      NaN). Not a params field: the app has no such
 //!                      switch. `--offered-fps` needs `off`
+//!   --keep-shifts FILE with `--keep on` and rigid motion: keep takes every
+//!                      shift of FILE (an earlier run's `motion.tsv`)
+//!                      before frame 0, so it is that run's final keep
+//!                      throughout
 //!   --false-peak-chance P  `/motion/false_peak_chance`: a frame whose
 //!                      correlation peak could be a chance one with a
 //!                      probability above P keeps the previous shift (1
@@ -2445,6 +2449,19 @@ impl Pipeline {
         self.pre.set_keep(Some(k.mask())).unwrap();
         self.keep = Some(k);
         self.keep_rigid = rigid;
+    }
+
+    /// `--keep-shifts`: keep takes every rigid shift of `motion.tsv` at
+    /// `path` (an earlier run of the same recording) before frame 0, so it
+    /// is that run's final keep from the start and does not change.
+    fn keep_from_shifts(&mut self, path: &Path) {
+        let text = std::fs::read_to_string(path).unwrap();
+        let k = self.keep.as_mut().unwrap();
+        for line in text.lines().skip(1) {
+            let f: Vec<f32> = line.split('\t').map(|v| v.parse().unwrap()).collect();
+            k.extend((f[1], f[2])).unwrap();
+        }
+        self.keep_updated();
     }
 
     fn keep_mask(&self) -> Option<&[u8]> {
@@ -6687,6 +6704,10 @@ fn main() {
             .as_ref()
             .is_some_and(|m| m.cfg.nonrigid.is_none());
         pipe.enable_keep(rigid);
+        if let Some(path) = arg_value(&args, "--keep-shifts") {
+            assert!(rigid, "--keep-shifts needs rigid motion");
+            pipe.keep_from_shifts(Path::new(&path));
+        }
     }
     println!(
         "keep: {} (frame {}x{})",
