@@ -40,7 +40,8 @@
 //! before it and stepping forward (see [`Preprocessor::state`] and
 //! [`PreprocessState`]). Extract restores the state taken right after
 //! calibration and runs the back half again from frame 0, so its background
-//! floor is the same causal running minimum Discover saw.
+//! floor is the same causal running minimum that Discover ran (no final,
+//! frozen floor).
 //!
 //! # Cost
 //!

@@ -7,9 +7,8 @@
 //! residual in an annulus around each cell ([`BackgroundModel::Ring`]).
 //!
 //! A run's params choose between None and Ring only (`discover.background`);
-//! Basis is built by the eval examples (`examples/trace_eval.rs`,
-//! `examples/discover_eval.rs`, which compare the models on oracle
-//! footprints) and by tests.
+//! Basis is built by the eval examples that compare the models
+//! (`examples/trace_eval.rs`, `examples/discover_eval.rs`) and by tests.
 //!
 //! [`BackgroundLearner`] finds Basis maps: feed it the residual
 //! `y − Σ ã_i c_i` of some frames (e.g. a warm-up solved without a

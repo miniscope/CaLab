@@ -358,11 +358,6 @@ impl Preprocessor {
         Ok(())
     }
 
-    /// Whether a flat field is set.
-    pub fn has_flat_field(&self) -> bool {
-        self.flat.is_some()
-    }
-
     pub fn dims(&self) -> Dims {
         self.calib.dims()
     }

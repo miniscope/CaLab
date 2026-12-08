@@ -86,7 +86,10 @@
 //!   `merge_z` σ of the noise-column null, a smaller margin than the add
 //!   test's `accept_z` (hysteresis: a cell that passed the add test is not
 //!   merged away on one unlucky set of test frames), or when the footprints
-//!   largely coincide and their held-out traces correlate (`merge.rs`).
+//!   largely coincide and their held-out traces correlate. Under the default
+//!   [`MergeRule::SplitHalf`] a pair that does not largely coincide (or lies
+//!   beyond the separation guard) must also have the same measured shape
+//!   (`merge.rs`).
 //! * **Refine.** Each cell's footprint is re-estimated on a disk
 //!   `scales::REFINE_DISK_GROWTH_PX` (2 px) wider than its support, from
 //!   the residual plus its own signal over the fitting frames where its
@@ -131,7 +134,7 @@
 //!   largely coincide (cosine ≥ 0.5) are tested even when their traces do
 //!   not correlate (an exact fit gives a duplicate no signal). Such a pair
 //!   is merged when its held-out traces move together (`merge_corr`) or
-//!   when the held-out test above accepts it.
+//!   when the merge test above accepts it.
 //! * **No oscillation.** A deleted spot keeps a tombstone. Nothing is added
 //!   there for 4^k cooldowns after the k-th deletion, and a new cell there
 //!   needs held-out events from after the deletion. A re-added cell gets a

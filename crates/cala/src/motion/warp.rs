@@ -374,24 +374,6 @@ impl Warper {
         }
     }
 
-    /// Validity mask of a record alone (1 = source inside the frame).
-    pub fn validity_mask(
-        &self,
-        rigid: (f32, f32),
-        residual: &[f32],
-        mask: &mut [u8],
-    ) -> Result<(), MotionError> {
-        if mask.len() != self.h * self.w {
-            return Err(MotionError::SizeMismatch("mask size".into()));
-        }
-        if !residual.is_empty() && residual.len() != self.residual_len() {
-            return Err(MotionError::SizeMismatch("record residual length".into()));
-        }
-        let mut copy = self.clone();
-        copy.fill_mask(rigid, residual, mask);
-        Ok(())
-    }
-
     /// Validity of a frame warped by `rigid` and `residual` (see
     /// [`SourceMask`]): 1 where the output pixel was sampled only from
     /// inside `src`. An all-zero residual takes [`SourceMask::fill_rigid`].
