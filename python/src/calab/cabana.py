@@ -265,6 +265,38 @@ def camera_to_neural(times_s: Any, params: dict[str, Any] | None = None) -> F64:
     return out
 
 
+def timing_report(times_s: Any) -> dict[str, Any]:
+    """Dropped frames and jitter of one clock's frame times (s), with CaBaNA's verdict.
+
+    Keys as in ``crates/cabana/src/qc/timing.rs`` ``TimingReport``; ``verdict`` is
+    ``"pass"`` or ``"warn"`` (over 1% of frames dropped, or jitter over a quarter frame).
+    """
+    out: dict[str, Any] = json.loads(_cabana.timing_report(_f64(times_s)))
+    return out
+
+
+def frame_counts(n_timestamps: int, counts: list[int]) -> dict[str, Any]:
+    """Each neural file's frame count against the timestamp rows; ``"fail"`` if any differs."""
+    out: dict[str, Any] = json.loads(_cabana.frame_counts(int(n_timestamps), [int(c) for c in counts]))
+    return out
+
+
+def camera_coverage(neural_t: Any, camera_t: Any) -> dict[str, Any]:
+    """Neural frames outside the camera recording, both on the neural clock (s).
+
+    ``verdict`` is ``"warn"`` when over 1% of neural frames are outside: they get no position.
+    """
+    out: dict[str, Any] = json.loads(_cabana.camera_coverage(_f64(neural_t), _f64(camera_t)))
+    return out
+
+
+def clock_progress(a: Any, b: Any) -> dict[str, Any]:
+    """Two clocks merged on one time axis: ``t``, and each frame's percent through its own
+    recording in ``a_pct`` or ``b_pct`` (``None`` for the other clock's frames)."""
+    out: dict[str, Any] = json.loads(_cabana.clock_progress(_f64(a), _f64(b)))
+    return out
+
+
 def peth(
     activity: Any,
     neural_t: Any,
