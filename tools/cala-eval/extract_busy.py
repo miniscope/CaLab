@@ -5,9 +5,9 @@
 Reads `<tag>-tap.json` (one row per `pipeline-step` batch answer the page got) and `<tag>.json`
 (the memory samples). For Extract's batches (the first 5 skipped as warm-up) it prints the wall ms
 per frame from the answers' arrival times, each stage's busy ms per frame (`stageBusyMs`: frame
-worker, motion worker, trace worker and, where it runs, the solve worker) and its share of the
-wall time, and the peak memory of Discover and Extract: renderer and GPU process footprint, and
-per worker kind the WASM heap, JS heap and ArrayBuffer backing, MB.
+worker, motion worker, trace worker and, where they run, the solve worker and the front helper)
+and its share of the wall time, and the peak memory of Discover and Extract: renderer and GPU
+process footprint, and per worker kind the WASM heap, JS heap and ArrayBuffer backing, MB.
 """
 
 import json
@@ -15,7 +15,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-WORKERS = ["frame", "motion", "trace", "solve"]
+WORKERS = ["frame", "motion", "trace", "solve", "front helper"]
 
 
 def extract_pace(rows):

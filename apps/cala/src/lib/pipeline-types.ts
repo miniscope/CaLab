@@ -150,7 +150,8 @@ export type PipelineStepResult =
       timings: StageTimings;
       /**
        * Busy wall time of each pipeline stage for this batch, ms: A, B, C, and in Extract the
-       * solve worker as a fourth.
+       * solve worker as a fourth and, with a front helper, the helper as a fifth (stage A's
+       * entry is then the frame worker's share of A).
        */
       stageBusyMs?: number[];
       /** Where motion correction ran for this batch. */

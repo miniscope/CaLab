@@ -565,6 +565,9 @@ export class FrameSource {
   private readonly ahead = new Map<string, Promise<Uint8Array>>();
   /** End frame of the last `readFrames` call (to spot sequential reading). */
   private lastEnd = -1;
+  /** Start frame of the last `readFrames` call, and its step from the call before (to spot strided reading). */
+  private lastStart = -1;
+  private lastStride = 0;
   readonly info: FrameSourceInfo;
 
   // Explicit fields rather than parameter properties, so the file also runs
@@ -786,8 +789,18 @@ export class FrameSource {
     const bytesPerFrame = px * (sixteen ? 2 : 1);
 
     const spans = this.plan(start, count);
-    const sequential = start === this.lastEnd;
+    // Read-ahead for a sequential reader, and for a strided one (a front worker of two in
+    // Extract reads every other batch): the next call is expected at the same step again.
+    const stride = start - this.lastStart;
+    const next =
+      start === this.lastEnd
+        ? start + count
+        : stride > 0 && stride === this.lastStride
+          ? start + stride
+          : null;
     this.lastEnd = start + count;
+    this.lastStride = stride;
+    this.lastStart = start;
     // Up to READ_AHEAD_SPANS reads in flight: this span's, and the next's.
     const reads: (Promise<Uint8Array> | undefined)[] = new Array(spans.length);
     const kick = (i: number): void => {
@@ -800,7 +813,7 @@ export class FrameSource {
     for (let i = 0; i < spans.length; i++) {
       for (let k = 0; k < READ_AHEAD_SPANS; k++) kick(i + k);
       const { avi, run } = spans[i];
-      if (i === 0 && sequential) this.prefetchNext(start + count, count);
+      if (i === 0 && next !== null) this.prefetchNext(next, count);
       try {
         const span = await reads[i]!;
         avi.header.decodeSpanInto(

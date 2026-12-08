@@ -35,6 +35,7 @@ The engine is `crates/cala` (its own `CLAUDE.md`); the only WASM import point is
 | `motion-worker`                                                                  | stage B: motion correction                                                                      |
 | `trace-worker`                                                                   | stage C: preprocess back half, the fast loop, QC, feed to the slow worker                       |
 | `solve-worker`                                                                   | Extract on the file: the trace solve, fed by the trace worker (which keeps the back half)       |
+| `front-helper-worker`                                                            | Extract on the file: read and front half of every other batch, for the frame worker             |
 | `slow-worker`                                                                    | the slow loop (`SlowLoop` via `SlowRunner`); hands tile visits to visit workers                 |
 | `visit-worker`                                                                   | tile visits; no state between visits besides the noise map                                      |
 | `lookback-worker`                                                                | look-back reads for the slow loop, incl. Background settle and Final settle (`LookbackService`) |
