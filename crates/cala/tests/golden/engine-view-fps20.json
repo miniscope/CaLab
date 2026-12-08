@@ -118,7 +118,6 @@
     "motion_r2_flag": 0.2
   },
   "factors": {
-    "mode": "auto",
     "window_frames": 600,
     "history_review": false
   }

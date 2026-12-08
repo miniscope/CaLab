@@ -309,14 +309,12 @@ fn qc(v: &EngineView, fps: f32) -> QcConfig {
 /// no whitespace), over the fields that may change results. Of `compute`
 /// it keeps `repeatable` and the target speed (`speed.mode` and the one field
 /// that mode reads: below Max, Background settle runs and the visit rate
-/// holds the speed). The worker counts are left out (results never depend
-/// on them), and so is the `export` block (what is written, not what is
-/// found). Two runs with the same fingerprint were asked for the same
+/// holds the speed). The visit worker count is left out (results never
+/// depend on it). Two runs with the same fingerprint were asked for the same
 /// results.
 pub fn fingerprint(p: &CalaParams) -> [u8; 32] {
     let mut v = serde_json::to_value(p).expect("params serialise");
     if let Value::Object(m) = &mut v {
-        m.remove("export");
         if let Some(Value::Object(c)) = m.get_mut("compute") {
             c.retain(|k, _| matches!(k.as_str(), "repeatable" | "speed"));
             if let Some(Value::Object(speed)) = c.get_mut("speed") {

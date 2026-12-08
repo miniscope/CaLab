@@ -12,7 +12,6 @@ import type { ParamField } from '@calab/core';
 export const SHEET_OMITS: Record<string, string> = {
   '/settle/background/cap': 'set by the Speed block (Compute)',
   '/compute/': 'the Speed block; Repeatable is rendered under it (`RepeatableField`)',
-  '/export/pass_qc_only': 'chosen in the Export menu',
   '/input/crop': 'its slot (crop region)',
   '/input/spatial_binning': 'its field under the footprint gauge (`SpatialBinningField`)',
   '/seed/': 'its slot (footprints of a past run)',
@@ -20,7 +19,6 @@ export const SHEET_OMITS: Record<string, string> = {
   '/discover/visit/':
     "the Speed block's visit-rate setting; the governor's floor and cap follow the target the engine reports",
   '/qc/enabled': "the page's QC switch",
-  '/factors/mode': 'the factor run plan (`?factors`)',
   '/discover/merge/guard_min_sep_d': 'follows Look-back',
   '/time/fps_override': "its field beside the Data card's Frame rate tile (`FpsOverrideField`)",
   '/motion/nonrigid/': "the app's motion correction is rigid",

@@ -437,7 +437,7 @@ fn the_psf_sigma_is_micrometres_through_the_optics() {
     hand.scales.psf_sigma_um = None;
     let s = psf(&hand, 752);
     assert_eq!((s.px, s.source), (2.4, resolve::PsfSource::Scaled));
-    // A pixel σ (a version 6 file that set one) is kept whatever the optics.
+    // A pixel σ is kept whatever the optics.
     hand.scales.psf_sigma_px = Some(1.5);
     let s = psf(&hand, 752);
     assert_eq!((s.px, s.um, s.source), (1.5, None, resolve::PsfSource::Px));
@@ -1105,15 +1105,12 @@ fn the_fingerprint_follows_the_results_fields_only() {
     let mut faster = fixed.clone();
     faster.compute.speed.fps += 10.0;
     assert_ne!(fingerprint(&fixed), fingerprint(&faster));
-    // What the chosen mode does not read, the worker counts and the export
-    // block leave it alone.
+    // What the chosen mode does not read and the worker count leave it alone.
     let mut d = a.clone();
     d.compute.speed.fps += 10.0;
     d.compute.speed.curve = SpeedCurve::StepDown;
     d.compute.speed.auto_budget = 2.0;
     d.compute.visit_workers = Some(3);
-    d.compute.settle_pool = Some(1);
-    d.export.pass_qc_only = !d.export.pass_qc_only;
     assert_eq!(fingerprint(&a), fingerprint(&d));
     let mut fixed_other = fixed.clone();
     fixed_other.compute.speed.curve = SpeedCurve::StepDown;
