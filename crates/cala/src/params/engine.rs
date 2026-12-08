@@ -3,8 +3,8 @@
 //! [`Engine::build`] resolves [`CalaParams`] for a recording and builds
 //! every config the engine reads: preprocessing (with its flattening),
 //! motion, the online flat field, the slow loop and its visit schedule,
-//! look-back, the trace solver, the QC and the history review. Engine code keeps reading those
-//! structs; only their construction lives here.
+//! look-back, the trace solver and the QC. Engine code keeps reading those structs; only their
+//! construction lives here.
 //!
 //! Values the params do not set (the engine's internal constants) come
 //! from each struct's own `Default` or `for_fps`. A value the params set is
@@ -24,7 +24,6 @@ use super::{
     BackgroundModel, CalaParams, ClusterSign, ClusterUpdate, Flicker, Lines, MergeRule, RefineGate,
     SpeedMode,
 };
-use crate::compress::review::ReviewConfig;
 use crate::discover::{
     JointSign, JointUpdate, LookbackConfig, MergeRule as EMergeRule, RefineGate as ERefineGate,
     SlowLoopConfig, VisitSchedule,
@@ -62,8 +61,6 @@ pub struct Engine {
     /// The held-out score (evaluation only): its placebo step is the cell
     /// diameter. The caller sets its seed.
     pub heldout: HeldOutConfig,
-    /// The history review: its distances follow the cell diameter.
-    pub review: ReviewConfig,
     /// Session-level re-registration (multi-session runs).
     pub session_align: SessionAlignConfig,
 }
@@ -115,7 +112,6 @@ impl Engine {
                 tile_px: (scale.px(HELDOUT_TILE_UM).round() as usize).max(1),
                 ..HeldOutConfig::default()
             },
-            review: ReviewConfig::for_cell_diameter(view.slow_loop.cell_diameter_px),
             session_align: session_align(&view, scale),
             fingerprint,
             view,

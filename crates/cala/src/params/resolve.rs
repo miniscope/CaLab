@@ -291,8 +291,6 @@ pub struct QcView {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FactorsView {
     pub window_frames: u64,
-    /// The history review runs (`factors.history_review`).
-    pub history_review: bool,
 }
 
 /// `seconds` at `fps` as a whole number of frames: `max(1, round(s × fps))`,
@@ -782,7 +780,6 @@ fn resolve_binned(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveErr
         },
         factors: FactorsView {
             window_frames: u64::from(p.factors.window_frames),
-            history_review: p.factors.history_review,
         },
     })
 }

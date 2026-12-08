@@ -32,7 +32,6 @@ pub mod cuts;
 pub mod gpu;
 pub mod moments;
 pub mod project;
-pub mod review;
 
 #[cfg(feature = "jsbindings")]
 mod js;
@@ -90,8 +89,8 @@ pub struct CompressConfig {
     /// Threads that share a window's tiles (native builds; wasm uses one).
     pub threads: usize,
     /// How the frame is cut into tiles. Plain for the live factors of
-    /// Discover (the history review reads them as side-by-side tiles); the
-    /// factors that Refine and Extract use are cut on the offset grids.
+    /// Discover; the factors that Refine and Extract use are cut on the
+    /// offset grids.
     pub tiling: Tiling,
 }
 

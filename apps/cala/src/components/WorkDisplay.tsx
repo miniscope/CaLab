@@ -124,8 +124,8 @@ export function WorkerSquares(props: WorkerSquaresProps): JSX.Element {
             Each square is one worker. It fills from the bottom with one colour per job, each as
             tall as that job's share of the last second; the figure under it is how busy the worker
             was over that second (100: the whole second). Hover a square for its split. The compress
-            and review squares appear when the run compresses its frames or reviews its history.
-            Extract is not shown: it runs after Discover, on its own.
+            squares appear when the run compresses its frames. Extract is not shown: it runs after
+            Discover, on its own.
           </p>
           <p>
             Only cala's own workers are measured: a browser cannot read the whole machine's CPU load

@@ -7,7 +7,7 @@
 # DATASET: `samara` (the Joint of 4 from the verdict's APFS clones, one Joint step) or `workshop` (one
 # recording, read in place). ARM: `file` (`?factors=0`: settle and Extract read the file) or `factors` (no
 # factor flag: the default GPU factor run, settle and Extract on factors). Every run: defaults at Max,
-# look-back on, the history review at its default (off).
+# look-back on.
 #
 # Run the queue under `caffeinate -dims`. One run at a time: waits until no qc_eval at normal priority, Playwright test or Chrome
 # for Testing runs (a niced qc_eval is logged per 5 s tick to <tag>-niced-qc_eval.txt, not waited for), then holds a heavy

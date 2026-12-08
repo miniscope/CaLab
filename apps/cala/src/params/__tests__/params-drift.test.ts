@@ -20,8 +20,8 @@ describe('cala params drift', () => {
     expect(checkedIn, 'stale: run `npm run gen:params`').toBe(fresh);
   });
 
-  it('the schema is params version 7', () => {
-    expect(CALA_PARAMS_VERSION).toBe(7);
+  it('the schema is params version 8', () => {
+    expect(CALA_PARAMS_VERSION).toBe(8);
   });
 
   it('the schema defaults are the values the app ships', () => {

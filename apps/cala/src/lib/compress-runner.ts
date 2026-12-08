@@ -24,11 +24,6 @@
  * `extracted` message per window in stream order (traces and signed traces)
  * and `extract-done`; one job at a time, cancelled by `extractCancel`.
  *
- * History review (`review`): each compressed window's factor file also goes
- * to the review worker, and after every `every` windows the newest library
- * with the request to review (see `review-history.ts`). The review itself
- * never runs here: it would hold up the writes of the incoming batches.
- *
  * Compress pool (`compress-pool.ts`): a window's tiles are shared with the
  * helpers of `pool`, `discover` of them while the recording runs and `after`
  * from its end on; the factor bytes are the same for any width. The window
@@ -75,7 +70,6 @@ import type {
   FastToCompress,
   GpuCheck,
 } from '../workers/compress-types.ts';
-import type { CompressToReview } from '../workers/review-types.ts';
 import type { PortLike } from '../workers/slow-types.ts';
 import { quantizeFrames as wasmQuantizeFrames, WindowStats } from './cala-wasm.ts';
 import { GPU_STALL_S } from './compress-feed.ts';
@@ -92,7 +86,6 @@ import {
 } from './gpu-compress.ts';
 import type { StoreFile, WindowStore } from './window-store.ts';
 import type { BusySnapshot } from './side-busy.ts';
-import { historyFrames, recentWindows, reviewOn } from './review-history.ts';
 import { errMsg } from './errors.ts';
 import { cutEnd, windowCuts, type WindowCut } from './window-cuts.ts';
 import { noiseName, sampleFramesIn, sampleIndex, sampleName, sessionOf } from './factor-inspect.ts';
@@ -227,11 +220,6 @@ export interface CompressRunnerDeps {
   windows?: WindowPool;
   /** What the origin may store (`navigator.storage.estimate`; absent: the cap is `BACKLOG_MAX_BYTES`). */
   estimate?: () => Promise<{ quota?: number; usage?: number }>;
-  /**
-   * The review pool's port, the compressed windows between two reviews, and `force` (true or
-   * false: the URL decides; absent: each run's `factors.history_review`). Absent: no review.
-   */
-  review?: { port: PortLike<CompressToReview>; every: number; force?: boolean };
   /** Open the GPU compressor of a `gpu` run (absent: such a run has no factors). */
   openGpu?: (init: CompressInit) => Promise<GpuCompressorLike | { reason: string }>;
   /** A GPU window's pixel statistics (default: the WASM `WindowStats`). */
@@ -432,13 +420,6 @@ export class CompressRunner {
       }
       this.pool.begin(msg.quant);
       this.pool.setWidth(this.widths.discover);
-      this.reviewOf(msg)?.port.postMessage({
-        type: 'init',
-        session: msg.session,
-        width: msg.width,
-        height: msg.height,
-        params: msg.params,
-      });
       if (stuck) {
         // A GPU run's feed waits for room that will not come.
         if (msg.gpu) this.roomOff();
@@ -459,7 +440,6 @@ export class CompressRunner {
     if (msg.session !== this.session || !this.init) return;
     if (msg.type === 'reset') {
       await this.clear();
-      this.reviewOf(this.init)?.port.postMessage({ type: 'reset', session: msg.session });
       this.session = -1;
       this.init = null;
       this.resetWaits();
@@ -987,39 +967,6 @@ export class CompressRunner {
     } finally {
       close();
     }
-    if (epoch === this.epoch) this.feedReview();
-  }
-
-  /** The review pool's port, if there is one, a run is set up and that run reviews its history. */
-  private reviewOf(init: CompressInit | null): CompressRunnerDeps['review'] {
-    const review = this.deps.review;
-    if (!init || !review) return undefined;
-    return (review.force ?? reviewOn(init.params)) ? review : undefined;
-  }
-
-  /**
-   * Every `every` compressed windows, ask the review worker for a review of
-   * the factor files of the last `REVIEW_HISTORY_S` against the newest
-   * library. Not after the end of the recording: the final review
-   * (`final-review.ts`) takes over then.
-   */
-  private feedReview(): void {
-    const review = this.reviewOf(this.init);
-    if (!review || this.final || !this.init) return;
-    if (this.done.length % Math.max(1, review.every) !== 0) return;
-    const names = recentWindows(this.done, historyFrames(this.init.params)).map(factorName);
-    const library = this.library?.bytes.slice() ?? null;
-    review.port.postMessage(
-      {
-        type: 'review',
-        session: this.session,
-        version: this.library?.version ?? 0,
-        library,
-        folder: this.deps.store.folder,
-        names,
-      },
-      library ? [library.buffer as ArrayBuffer] : [],
-    );
   }
 
   // ---- A GPU run ----
@@ -1279,7 +1226,6 @@ export class CompressRunner {
       const w = this.gpending[0];
       const ok = await this.compressGpu(g, w, epoch);
       if (!ok || epoch !== this.epoch) return;
-      this.feedReview();
       const share = this.init?.gpuKeepOnWait ? null : this.waitShare();
       if (share !== null) {
         // Not awaited: the give-up waits for this loop to end.

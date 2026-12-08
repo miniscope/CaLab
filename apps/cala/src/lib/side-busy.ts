@@ -1,7 +1,6 @@
 /**
  * Busy time of the workers outside Discover's own accounting: the compress pool (the compress
- * worker and its helpers) and the history-review worker. Each sends a `BusySnapshot` with its
- * status; the main thread's `SideBusyMeter` turns the
+ * worker and its helpers). It sends a `BusySnapshot` with its status; the main thread's `SideBusyMeter` turns the
  * snapshots into per-worker busy shares once per work reading (`WorkRates.side`), on the main
  * thread's clock. Only the time these workers spend computing counts: a browser exposes neither
  * whole-machine CPU load nor GPU utilisation.
@@ -18,7 +17,7 @@ export interface BusySnapshot {
 }
 
 /** The workers whose busy time `SideBusyMeter` rates. */
-export const SIDE_SOURCES = ['compress', 'review'] as const;
+export const SIDE_SOURCES = ['compress'] as const;
 export type SideSource = (typeof SIDE_SOURCES)[number];
 
 /** Per source, each worker's busy share of the interval since the previous reading, in [0, 1]. */
@@ -71,7 +70,7 @@ export class SideBusyMeter {
     const prev = this.lastTake;
     this.lastTake = now;
     const span = prev === null ? 0 : now - prev;
-    const out: SideShares = { compress: [], review: [] };
+    const out: SideShares = { compress: [] };
     for (const source of SIDE_SOURCES) {
       const s = this.src.get(source);
       if (!s) continue;

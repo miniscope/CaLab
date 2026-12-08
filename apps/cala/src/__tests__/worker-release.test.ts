@@ -43,7 +43,6 @@ describe('slow client release', () => {
     t.client.settlePool(3, 0);
     t.client.stopSettling(3);
     t.client.factorsFailed(3, 'x');
-    t.client.addReviewed(3, new Float32Array(1));
     expect(t.slow.made[0].postMessage.mock.calls.length).toBe(before);
     // Nothing was started again for them.
     expect(t.slow.made).toHaveLength(1);
@@ -278,7 +277,6 @@ describe('compress helpers release', () => {
       { connectCompress: () => Promise.resolve() },
       () => {},
       main.make,
-      undefined,
       { count: 2, make: helpers.make },
     );
     client.releaseHelpers();
