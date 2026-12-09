@@ -1,6 +1,6 @@
 //! Quality checks of the recordings. This file checks a tracked position series: lost samples, gaps that
 //! preprocessing will not bridge, tracker jumps, speed outliers and dropped
-//! camera frames. [`timing`]: the recording clocks. [`behavior`]: annotated epochs.
+//! camera frames. [`timing`]: the recording clocks. [`behavior`]: annotated epochs; [`frame_labels`]: frame-label files.
 //!
 //! The checks read the raw samples on the behaviour camera's own clock, before
 //! bridging and smoothing hide what they report. Distances are in cm: the
@@ -20,6 +20,7 @@
 use serde::Serialize;
 
 pub mod behavior;
+pub mod frame_labels;
 pub mod timing;
 
 /// A check's outcome by CaBaNA's rules: fail when a share of frames, steps,
