@@ -87,7 +87,7 @@ any status → deleted (by uploader, lab manager or admin; files deleted in R2 a
 
 | Limit                            | Default            | Set by                                |
 | -------------------------------- | ------------------ | ------------------------------------- |
-| Per share                        | 100 GB             | env `SHARE_MAX_BYTES`                 |
+| Per share                        | 300 GB (= per lab) | env `SHARE_MAX_BYTES`                 |
 | Shares awaiting review, per user | 3                  | env `SHARE_MAX_OPEN_PER_USER`         |
 | Per lab (or personal space)      | 300 GB             | env default; admin can change per lab |
 | Whole bucket                     | 1 TB, later 2 TB   | env `SHARE_GLOBAL_CAP_BYTES`          |
@@ -216,7 +216,7 @@ are negligible at this scale. solaris disk is the other long-term cost.
 1. **Remove the DANDI route** (one PR): cala shares go to the CaLab team
    exactly as today.
 2. **Rename donation → share** in UI, code, env and docs, and raise the limits
-   (100 GB per share, 3 awaiting review, 1 TB bucket).
+   (300 GB per share, 3 awaiting review, 1 TB bucket).
 3. **Shares and labs in the database + `share` edge function** with multipart
    upload; cala's Share data moves onto it.
 4. **`apps/storage`** page and the admin Shares and Labs views; deploy the
