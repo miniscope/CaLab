@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect } from './fixtures.ts';
 import { buildAvi, pixelAt } from '../apps/cala/src/__tests__/synth-avi.ts';
-import { openMoreTab, startRun } from './cala-helpers.ts';
+import { noFileSystemAccess, openMoreTab, startRun } from './cala-helpers.ts';
 
 /**
  * Cala is a beta app: a landing card, built at /CaLab/Cala/. This drives
@@ -335,6 +335,30 @@ test('Cala: a target speed chosen on the setup page is what the run starts with'
     return /"target_speed":\{"changes":\[\{[^}]*"fps":([0-9.]+)/.exec(rec)?.[1] ?? null;
   });
   expect(Number(first)).toBeGreaterThan(0);
+});
+
+test('Cala: a run with Find new cells off and no seed still ends with its final library and export', async ({
+  page,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'cala-no-new-cells-e2e-'));
+  writeFileSync(join(folder, '0.avi'), buildAvi({ width: 24, height: 16, frames: 120 }));
+  writeFileSync(join(folder, 'metaData.json'), '{"frameRate":"20FPS"}');
+  await noFileSystemAccess(page);
+  await page.goto('Cala/?debug');
+  await page.getByTestId('folder-input').setInputFiles(folder);
+  await page.getByTestId('run-more-settings').uncheck();
+  // Without a file-system folder, the finished run's results arrive as a download.
+  const download = page.waitForEvent('download', { timeout: 60_000 });
+  await startRun(page);
+  await download;
+  expect(
+    await page.evaluate(
+      () =>
+        (
+          window as unknown as { __cala: { cells: { status(): { final: boolean } | null } } }
+        ).__cala.cells.status()?.final ?? null,
+    ),
+  ).toBe(true);
 });
 
 test('Cala: a folder without Miniscope videos reports an error', async ({ page }) => {

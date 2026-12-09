@@ -297,3 +297,36 @@ For full API documentation with parameter details, see [calab.readthedocs.io](ht
 | `RandomWalkDrift`       | Mean-reverting random walk drift (default)                                    |
 | `PhotobleachingConfig`  | Exponential photobleaching model                                              |
 | `SaturationConfig`      | Hill equation indicator saturation model                                      |
+
+## Lab server: share backup job (`scripts/backup_shares.py`)
+
+Copies approved CaLab shares onto solaris and drops deleted ones. Standard library
+only; outbound HTTPS only; needs just the ingest token. Details in the script's
+docstring.
+
+- **Inputs:** the `share` edge function (`ingest_list`, `ingest_download_url`), with
+  `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `INGEST_TOKEN` from `~/calab-ingest/ingest.env`
+  (the same file as `ingest_donations.py`).
+- **Outputs:** `/mnt/data_1/mbrosch/calab_data/<user_id>/<share_id>/` (by uploader;
+  override with `--dest` or `CALAB_SHARES_DEST`): every file checked against its declared
+  size and SHA-256, files `0444`, folder `0555`, plus `.share.json` (the `ingest_list` row).
+  The share is then marked `backed_up` (`ingest_done`). A mismatch goes to
+  `.rejected/<share_id>/` with `reason.txt` and is not marked; delete that folder to retry.
+  Deleted shares: their folder is removed, then confirmed with `ingest_removed`.
+- **Exit status:** 0 ok (or another run holds the lock), 1 a share failed or was rejected,
+  2 configuration error. Try `--dry-run -v` first.
+
+Install: copy `backup_shares.py` next to `ingest_donations.py` in `~/calab-ingest`, then add
+a second `ExecStart` to the `calab-ingest` service (a `Type=oneshot` unit runs them in order).
+Prefix the donation line with `-` so a failed donation does not skip the backup:
+
+```ini
+[Service]
+Type=oneshot
+EnvironmentFile=%h/calab-ingest/ingest.env
+ExecStart=-%h/calab-ingest/.venv/bin/python %h/calab-ingest/ingest_donations.py --dest /mnt/data_1/mbrosch/calab_donations
+ExecStart=%h/calab-ingest/.venv/bin/python %h/calab-ingest/backup_shares.py --dest /mnt/data_1/mbrosch/calab_data
+```
+
+Then `systemctl --user daemon-reload`. Keep the existing unit's way of loading
+`ingest.env` if it differs from `EnvironmentFile=`.

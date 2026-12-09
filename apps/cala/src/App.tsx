@@ -128,9 +128,9 @@ import { factorsUnavailable } from './lib/factor-inspect.ts';
 import { FactorSource } from './lib/factor-source.ts';
 import { factorFiles } from './lib/window-store.ts';
 import { FactorWindow, initCalaWasm } from './lib/cala-wasm.ts';
-import { DonatePanel, MyDonationsEntry } from './components/DonatePanel.tsx';
-import { createDonationStore } from './lib/donation-store.ts';
-import type { DonationSource } from './workers/donation-types.ts';
+import { SharePanel, MySharesEntry } from './components/SharePanel.tsx';
+import { createShareStore } from './lib/share-store.ts';
+import type { ShareSource } from './workers/share-types.ts';
 import { errMsg } from './lib/errors.ts';
 
 const App: Component = () => {
@@ -138,7 +138,7 @@ const App: Component = () => {
   // `isAuthCallback()` inspects window.location at mount time; the URL
   // doesn't change within a single component lifetime, so the early
   // return is safe.
-  // A donation sign-in link (its own Supabase project) is confirmed against that project.
+  // A sharing sign-in link (its own Supabase project) is confirmed against that project.
   // eslint-disable-next-line solid/components-return-once
   if (isDonationAuthReturn()) {
     return (
@@ -819,13 +819,13 @@ const App: Component = () => {
     });
   }
 
-  // ---- Data donation (docs/data-donation.md): only with a donation backend ----
-  const donation = donationEnabled ? createDonationStore() : null;
-  // Follow the donation sign-in from the start (its own project, if configured),
+  // ---- Share data (docs/data-sharing.md): only with a sharing backend ----
+  const share = donationEnabled ? createShareStore() : null;
+  // Follow the sharing sign-in from the start (its own project, if configured),
   // so a sign-in completed in another tab shows up here.
-  if (donation) initDonationAuth();
-  /** The open recording's files, for a donation (null: live, or nothing open). */
-  const [donationSource, setDonationSource] = createSignal<DonationSource | null>(null);
+  if (share) initDonationAuth();
+  /** The open recording's files, for a share (null: live, or nothing open). */
+  const [shareSource, setShareSource] = createSignal<ShareSource | null>(null);
   /** True while the open recording is read from a web host (`UrlFile`s), not local files. */
   const [streamed, setStreamed] = createSignal(false);
   const isStreamed = (entries: readonly { file: unknown }[]) =>
@@ -876,7 +876,7 @@ const App: Component = () => {
         workers: 0,
       });
     }
-    setDonationSource(info ? { entries: candidate.entries } : null);
+    setShareSource(info ? { entries: candidate.entries } : null);
     setStreamed(info !== null && isStreamed(candidate.entries));
   }
 
@@ -1055,7 +1055,7 @@ const App: Component = () => {
         inputs,
         `${sessions[0].candidate.name} + ${n - 1} more (${n} sessions)`,
       );
-      setDonationSource(store.info() ? { sessions: inputs } : null);
+      setShareSource(store.info() ? { sessions: inputs } : null);
       setStreamed(store.info() !== null && sessions.some((s) => isStreamed(s.candidate.entries)));
       openedOrThrow();
       void pipeline.start();
@@ -1502,7 +1502,7 @@ const App: Component = () => {
   async function connectLive(url: string) {
     pipeline.stop();
     openCandidate = null;
-    setDonationSource(null);
+    setShareSource(null);
     setStreamed(false);
     await store.openLive(url);
     if (store.info()) void pipeline.start();
@@ -1759,12 +1759,12 @@ const App: Component = () => {
               visible={tab.active() === 'run'}
             />
             <SessionRunStatus />
-            {/* Donate data: a recording opened from local files (not a stream or the hosted example), with a community backend. */}
-            <Show when={donation && !lp.info.live && !streamed()}>
-              <DonatePanel
-                donation={donation!}
+            {/* Share data: a recording opened from local files (not a stream or the hosted example), with a community backend. */}
+            <Show when={share && !lp.info.live && !streamed()}>
+              <SharePanel
+                share={share!}
                 info={lp.info}
-                source={donationSource()}
+                source={shareSource()}
                 label={store.label()}
                 version={version}
               />
@@ -1988,8 +1988,8 @@ const App: Component = () => {
                   onOpenLive={(url) => void openLive(url)}
                   liveUrl={liveParam ?? undefined}
                 />
-                <Show when={donation && screen() === 'open'}>
-                  <MyDonationsEntry donation={donation!} />
+                <Show when={share && screen() === 'open'}>
+                  <MySharesEntry share={share!} />
                 </Show>
               </>
             }
