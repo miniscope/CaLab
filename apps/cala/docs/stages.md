@@ -239,7 +239,9 @@ frame is 0, as it is outside the FOV mask, so no stage meets a missing sample.
   that ran. The Look-back level Off stops only Discover's look-back reads: the
   slow loop's options and the Final settle are those of every other level.
   `lookback.enabled` off (a config file, or `?lookback=0`, which holds it)
-  is Off: the engine runs it as rate 0 whatever `lookback.rate` says.
+  is Off on either source kind: the engine runs it as rate 0 whatever
+  `lookback.rate` says, so a recording's default Off and `lookback.enabled`
+  off run the same path.
   Only a run that cannot have look-back (an Apply run, a seeded run without
   Find new cells, a source that cannot be re-read) runs without its workers
   and the Final settle; it is sent `lookback.enabled` off with the cluster

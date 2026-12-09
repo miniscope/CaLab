@@ -1259,6 +1259,31 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     });
   });
 
+  it('lookback.enabled off is Off over either default: a recording and a live stream run at rate 0', async () => {
+    for (const live of [false, true]) {
+      const { client } = manualClient();
+      await createRoot(async (dispose) => {
+        const store = make(feed(), client, live);
+        store.params.load(
+          readConfig(
+            JSON.stringify({ params: { lookback: { enabled: false } } }),
+            'a.json',
+          ) as LoadedConfig,
+        );
+        expect(store.lookbackLevel(), String(live)).toBe('off');
+        await store.start();
+        expect(layerOf(client).lookback, String(live)).toEqual({
+          enabled: false,
+          rate: live ? 1 : 0,
+        });
+        expect(store.lookbackRun(), String(live)).toBe(true);
+        expect(store.runLookbackLevel(), String(live)).toBe('off');
+        expect(store.runLookbackRate(), String(live)).toBe(0);
+        dispose();
+      });
+    }
+  });
+
   it('`?lookback=0` holds the level at Off: a setting or a file cannot change it', async () => {
     const { client } = manualClient();
     await createRoot(async (dispose) => {
