@@ -888,8 +888,8 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     if (live) store.setFactorsDefault(true);
     return store;
   };
-  const cellsOf = (client: ReturnType<typeof manualClient>['client']) =>
-    (client.startPipeline.mock.calls[0] as unknown as [unknown, { lookback?: boolean }])[1];
+  const cellsOf = (client: ReturnType<typeof manualClient>['client'], i = 0) =>
+    (client.startPipeline.mock.calls[i] as unknown as [unknown, { lookback?: boolean }])[1];
 
   it('a live stream gets look-back on its factors only: none with `?factors=0`', async () => {
     for (const factorsOn of [true, false]) {
@@ -985,21 +985,13 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     });
   });
 
-  it('a recording that cannot be re-read runs without look-back; turning it off does too', async () => {
+  it('a recording that cannot be re-read runs without look-back', async () => {
     const blocked = manualClient();
     await createRoot(async (dispose) => {
       const store = make(feed('Look-back needs a recording on disk.'), blocked.client);
       await store.start();
       expect(cellsOf(blocked.client).lookback).toBeUndefined();
       expect(store.lookbackRun()).toBe(false);
-      dispose();
-    });
-    const off = manualClient();
-    await createRoot(async (dispose) => {
-      const store = make(feed(), off.client);
-      store.setLookback(false);
-      await store.start();
-      expect(cellsOf(off.client).lookback).toBeUndefined();
       dispose();
     });
   });
@@ -1231,7 +1223,43 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     });
   });
 
-  it('`?lookback=0` holds look-back disabled: a setting or a file cannot turn it on', async () => {
+  it('lookback.enabled off from a file is Off: look-back at rate 0 with its Final settle', async () => {
+    const { client } = manualClient();
+    let begun = 0;
+    await createRoot(async (dispose) => {
+      const store = make({ ...feed(), begin: () => (begun++, true) }, client);
+      store.params.load(
+        readConfig(
+          JSON.stringify({ params: { lookback: { enabled: false, rate: 2 } } }),
+          'a.json',
+        ) as LoadedConfig,
+      );
+      expect(store.lookback()).toBe(false);
+      expect(store.lookbackLevel()).toBe('off');
+      await store.start();
+      // Sent as asked (the engine runs it at rate 0), and the run has look-back: its worker,
+      // its Final settle and the slow loop's options of every level.
+      expect(layerOf(client, 0).lookback).toEqual({ enabled: false, rate: 2 });
+      expect(store.runRequest()!.overridden).not.toHaveProperty('/lookback/enabled');
+      expect(cellsOf(client, 0).lookback).toBe(true);
+      expect(begun).toBe(1);
+      expect(store.lookbackRun()).toBe(true);
+      expect(store.runLookbackLevel()).toBe('off');
+      expect(store.runLookbackRate()).toBe(0);
+      // The same start at the level Off: the same cluster replay, merge guard and Final settle.
+      store.params.clear();
+      store.setLookbackLevel('off');
+      await store.start();
+      expect(layerOf(client, 1).lookback).toEqual({ enabled: true, rate: 0 });
+      const { lookback: _a, ...disabled } = layerOf(client, 0) as Record<string, unknown>;
+      const { lookback: _b, ...off } = layerOf(client, 1) as Record<string, unknown>;
+      expect(disabled).toEqual(off);
+      expect({ ...cellsOf(client, 1), session: 0 }).toEqual({ ...cellsOf(client, 0), session: 0 });
+      dispose();
+    });
+  });
+
+  it('`?lookback=0` holds the level at Off: a setting or a file cannot change it', async () => {
     const { client } = manualClient();
     await createRoot(async (dispose) => {
       const store = make(feed(), client);
@@ -1239,12 +1267,14 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
       store.setLookbackLevel('thorough');
       store.params.set('/lookback/enabled', true);
       expect(store.lookback()).toBe(false);
-      expect(store.lookbackLevel()).toBe('custom');
+      expect(store.lookbackLevel()).toBe('off');
       expect(store.lookbackForcedOff()).toBe('Set by the page address.');
       await store.start();
       expect(layerOf(client).lookback?.enabled).toBe(false);
-      expect(cellsOf(client).lookback).toBeUndefined();
-      expect(store.runLookbackLevel()).toBe('custom');
+      expect(cellsOf(client).lookback).toBe(true);
+      expect(store.lookbackRun()).toBe(true);
+      expect(store.runLookbackLevel()).toBe('off');
+      expect(store.runLookbackRate()).toBe(0);
       dispose();
     });
   });

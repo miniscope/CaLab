@@ -106,7 +106,8 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
   const s = () => props.pipeline;
   const params = () => s().params;
   const blocked = () => (props.context === 'setup' ? null : s().lookbackBlocked());
-  const lookbackOn = () => s().lookback() && blocked() === null;
+  /** The run has look-back and its Final settle (at every Look-back level, Off included). */
+  const lookbackOn = () => blocked() === null;
   /** Why the Look-back level cannot be changed (null: it can). */
   const lookbackFixed = () => s().lookbackForcedOff() ?? blocked();
   const running = () =>
@@ -116,8 +117,7 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
   const lookbackPending = () =>
     running() &&
     (s().runLookbackLevel() !== s().lookbackLevel() ||
-      s().runLookbackRate() !== s().lookbackRate() ||
-      s().runLookbackEnabled() !== s().lookback());
+      (s().lookbackLevel() === 'custom' && s().runLookbackRate() !== s().lookbackRate()));
   /** The Look-back level's field: one level of `LOOKBACK_LEVELS`, written as `enabled` and `rate`. */
   const lookbackPicker = (f: ParamField): JSX.Element => (
     <>
@@ -209,31 +209,21 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
               when={s().lookbackForcedOff()}
               fallback={
                 <Show
-                  when={s().lookback() ? blocked() : null}
+                  when={blocked()}
                   fallback={
                     <>
                       <span data-testid="lookback-level-help">
                         {s().lookbackLevel() !== 'custom'
                           ? LOOKBACK_LEVELS[s().lookbackLevel() as LookbackLevel].help
-                          : s().lookback()
-                            ? `${s().lookbackRate()} look-back frames per Discover frame, as asked for (no level has this rate).`
-                            : 'No look-back and no Final settle, as asked for (lookback.enabled off).'}
+                          : `${s().lookbackRate()} look-back frames per Discover frame, as asked for (no level has this rate).`}
                       </span>
                       <Show when={lookbackPending()}>
                         {' '}
                         <span data-testid="lookback-level-pending" title={applies()}>
                           this run:{' '}
-                          {lookbackLevelLabel(
-                            s().runLookbackLevel(),
-                            s().runLookbackRate(),
-                            s().runLookbackEnabled(),
-                          )}
+                          {lookbackLevelLabel(s().runLookbackLevel(), s().runLookbackRate())}
                           {props.context === 'separate' ? ', next session: ' : ', next start: '}
-                          {lookbackLevelLabel(
-                            s().lookbackLevel(),
-                            s().lookbackRate(),
-                            s().lookback(),
-                          )}
+                          {lookbackLevelLabel(s().lookbackLevel(), s().lookbackRate())}
                         </span>
                       </Show>
                     </>
@@ -911,8 +901,7 @@ export function SettingsSummary(
 ): JSX.Element {
   const s = () => props.pipeline;
   const lookbackOn = () => s().lookbackRun();
-  const lookbackLevelText = () =>
-    lookbackLevelLabel(s().runLookbackLevel(), s().runLookbackRate(), s().runLookbackEnabled());
+  const lookbackLevelText = () => lookbackLevelLabel(s().runLookbackLevel(), s().runLookbackRate());
   const level = () =>
     FINAL_SETTLE_LEVELS[s().runFinalSettleLevel() as FinalSettleLevel]?.label ?? '';
   const fields = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f]));

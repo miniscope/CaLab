@@ -65,6 +65,7 @@ import {
   lookbackLevel,
   lookbackLevelDefault,
   lookbackLevelOf,
+  lookbackRateUsed,
   lookbackLevelParams,
   type LookbackLevelOrCustom,
 } from './lookback-level.ts';
@@ -210,9 +211,10 @@ export function createPipelineStore(
   const [discoverProjection, setDiscoverProjection] = createSignal<FovProjections | null>(null);
   const [residual, setResidualSignal] = createSignal(false);
   /**
-   * Look-back (and its Final settle) on for the next Discover start (the setting), and on in the
-   * current run. On by default: it is how footprints converge (there is no Refine stage). A live
-   * stream has it on the factor route only; a source that cannot be re-read has none
+   * `lookback.enabled` for the next Discover start (the setting), and whether the current run has
+   * look-back (its workers and the Final settle). Off, Discover's look-back runs at rate 0
+   * (`lookbackRateUsed`); the run still has look-back and its Final settle. A live stream has
+   * look-back on the factor route only; a source that cannot be re-read has none
    * (`lookbackBlocked`). With `lookbackRate` it makes the Look-back level (`lookbackLevelOf`).
    */
   const [lookback, setLookbackSig] = createSignal(true);
@@ -238,8 +240,8 @@ export function createPipelineStore(
   /** The rate of the next Discover start: the one set, else the source kind's default. */
   const lookbackRate = (): number => lookbackRateSet() ?? lookbackRateDefault();
   /**
-   * Why look-back is off whatever the setting says (`?lookback=0`; null: nothing forces it). While
-   * set, the setting stays Off.
+   * Why the Look-back level is Off whatever the setting says (`?lookback=0`; null: nothing forces
+   * it). While set, `lookback.enabled` stays off.
    */
   const [lookbackForcedOff, setLookbackForcedOff] = createSignal<string | null>(null);
   const setLookback = (on: boolean): void => {
@@ -343,10 +345,10 @@ export function createPipelineStore(
   /** The Final settle level the current run started with (null: no run yet), so the run record names what ran. */
   let runLevel: ReturnType<typeof finalSettleLevel> | null = null;
   /**
-   * The Look-back level and rate the current run started with, as set (null: no run yet). Like
-   * `lookback`, a level that is not Off may still not run (`lookbackRun`).
+   * The Look-back level the current run started with, as set, and the rate Discover's look-back
+   * ran at (null: no run yet). A run may still have no look-back at all (`lookbackRun`).
    */
-  let runLookback: { level: LookbackLevelOrCustom; rate: number; enabled: boolean } | null = null;
+  let runLookback: { level: LookbackLevelOrCustom; rate: number } | null = null;
   /** Session of the current run with look-back (0: none). */
   let lookbackSession = 0;
   /**
@@ -670,7 +672,7 @@ export function createPipelineStore(
     gatePace: speed.gatePace,
     paceStats: speed.paceStats,
     visitMaxFps: speed.visitMaxFps,
-    needRate: () => runLookback?.rate ?? lookbackRate(),
+    needRate: () => runLookback?.rate ?? lookbackRateUsed(lookback(), lookbackRate()),
   });
   // Registration order is evaluation order within one status: the floor and the work readout
   // read the visit hold before the visit governor updates it.
@@ -862,24 +864,25 @@ export function createPipelineStore(
         ? poolForRun(flat.identity?.()?.live === true, compressPool())
         : null;
       setRunPool(pool);
-      // Look-back (on by default): from this start on, if the source allows it. An Apply run
-      // changes no cell, so it has none. A live stream re-reads only the factors it compresses,
-      // so it has look-back on the factor route only (`?factors=0`: none).
+      // Look-back (its workers and the Final settle): from this start on, if the source allows it,
+      // whatever the Look-back level (`lookback.enabled` off is rate 0). An Apply run changes no
+      // cell, so it has none. A live stream re-reads only the factors it compresses, so it has
+      // look-back on the factor route only (`?factors=0`: none).
       const streamFactors = runPlan.factorSettle && runPlan.compress !== null;
       const lb =
-        lookback() &&
         discover() &&
         !applyRun &&
         (!live || streamFactors) &&
         lookbackFeed?.begin(session, spatial) === true;
       runLevel = lb || runPlan.factorSettle ? finalSettleLevelSig() : FINAL_SETTLE_LEVEL_DEFAULT;
-      const rate = lookbackRate();
-      runLookback = { level: lookbackLevelOf(lookback(), rate), rate, enabled: lookback() };
+      const rate = lookbackRateUsed(lookback(), lookbackRate());
+      runLookback = { level: lookbackLevelOf(lookback(), lookbackRate()), rate };
       // The run's params: the settings of this start over the caller's layer. The frame worker
       // resolves them against the recording; every worker is built from the result.
       const paramsLayer = runParamsLayer({
         lookback: lb,
-        lookbackRate: rate,
+        lookbackEnabled: lookback(),
+        lookbackRate: lookbackRate(),
         factorSettle: runPlan.factorSettle,
         visitMode: untrack(speed.visitRateSetting) === 'auto' ? 'auto' : 'fixed',
         flatField: useFlat,
@@ -1114,11 +1117,7 @@ export function createPipelineStore(
     },
     /** The residual preview is being produced (the residual view is shown). */
     residual,
-    /**
-     * Look-back (on by default for recordings): the setting for the next Discover start, why
-     * the open recording cannot have it (null: it can), and whether the
-     * current run has it.
-     */
+    /** `lookback.enabled` for the next Discover start (off: the Look-back level Off). */
     lookback,
     setLookback,
     /** Look-back frames per Discover frame for the next Discover start (`lookback.rate`). */
@@ -1146,13 +1145,12 @@ export function createPipelineStore(
     /** The level the current run started with (the setting before any run); what the run record names. */
     runLookbackLevel: (): LookbackLevelOrCustom =>
       runLookback?.level ?? lookbackLevelOf(lookback(), lookbackRate()),
-    /** The rate the current run started with (the setting before any run). */
-    runLookbackRate: (): number => runLookback?.rate ?? lookbackRate(),
-    /** `lookback.enabled` as the current run started with it (the setting before any run). */
-    runLookbackEnabled: (): boolean => runLookback?.enabled ?? lookback(),
-    /** Why look-back is off whatever the setting says (null: nothing forces it). */
+    /** The rate Discover's look-back ran at in the current run (the setting's before any run). */
+    runLookbackRate: (): number =>
+      runLookback?.rate ?? lookbackRateUsed(lookback(), lookbackRate()),
+    /** Why the Look-back level is Off whatever the setting says (null: nothing forces it). */
     lookbackForcedOff,
-    /** Force look-back off for every start (`?lookback=0`), `why` shown beside the setting. */
+    /** Hold the Look-back level at Off for every start (`?lookback=0`), `why` shown beside the setting. */
     forceLookbackOff(why: string): void {
       setLookbackForcedOff(why);
       setLookbackSig(false);

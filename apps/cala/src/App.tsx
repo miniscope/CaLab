@@ -99,6 +99,7 @@ import {
 } from './lib/recent-projects.ts';
 import { LIBRARY_MODE_LABEL } from './lib/session-run.ts';
 import { createLookbackClient } from './lib/lookback-client.ts';
+import { lookbackRateUsed } from './lib/lookback-level.ts';
 import type { ReplayInputs } from './lib/replay-frames.ts';
 import type { LookbackSource } from './workers/lookback-types.ts';
 import { loadSpeedSettings } from './lib/speed-track.ts';
@@ -342,12 +343,10 @@ const App: Component = () => {
   pipeline.setSpeedParam('curve', speed.preset, 'setting');
   pipeline.setSpeedParam('auto_budget', speed.autoBudget, 'setting');
   pipeline.setSpeedParam('mode', speed.mode, 'setting');
-  // `?lookback=0` holds look-back (`lookback.enabled`) off for every start, over the setting:
-  // no look-back and no Final settle (plain Discover, `scripts/memory-measure.mjs`).
+  // `?lookback=0` holds `lookback.enabled` off for every start, over the setting: the Look-back
+  // level Off (Discover's look-back reads nothing; the Final settle runs).
   if (flags.lookbackOff)
-    pipeline.forceLookbackOff(
-      'Look-back and the Final settle off: set by the page address (?lookback=0).',
-    );
+    pipeline.forceLookbackOff('Look-back Off: set by the page address (?lookback=0).');
   if (pageFactors.factors) pipeline.setFactors(true);
   pipeline.setFactorsDefault(pageFactors.factorsDefault);
   pipeline.setCompressAsked(pageFactors.compressAsked);
@@ -978,7 +977,7 @@ const App: Component = () => {
           jointUpdate: e?.slow_loop.joint_update ?? null,
           jointSign: e?.slow_loop.joint_sign_rule ?? null,
           mergeGuardMinSep: e ? (e.slow_loop.merge_guard_min_sep ?? Infinity) : null,
-          rate: e?.lookback.rate ?? null,
+          rate: e ? lookbackRateUsed(e.lookback.enabled, e.lookback.rate) : null,
           maxFrames: e?.lookback.max_frames ?? null,
         },
         pacer: { PACE_BATCH, PACE_SLACK },

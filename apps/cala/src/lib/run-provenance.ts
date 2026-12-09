@@ -847,7 +847,7 @@ export interface RunRecordSources {
     discover(): boolean;
     residual(): boolean;
     lookback(): boolean;
-    /** Look-back actually ran in the current run (the setting can be on while it is blocked). */
+    /** Look-back actually ran in the current run (a blocked source or an Apply run has none). */
     lookbackRun?(): boolean;
     /** The current run is repeatable (`RunCells.repeatable`). */
     repeatableRun?(): boolean;
@@ -856,7 +856,7 @@ export interface RunRecordSources {
     finalSettleLevel(): string;
     /** The Look-back level the run started with, as set (`LookbackLevelOrCustom`; `lookbackRun` says whether it ran). */
     lookbackLevel(): string;
-    /** The look-back rate the run started with (`lookback.rate`). */
+    /** The rate Discover's look-back ran at (`lookback.rate`; 0 with `lookback.enabled` off). */
     lookbackRate(): number;
     paceFps(): number;
     smoothPlayback(): boolean;
@@ -1064,14 +1064,14 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       discovery: p.discover(),
       residual_preview: p.residual(),
       lookback: p.lookback(),
-      // The setting above is on by default; this says whether the run really had look-back
-      // (not for a live stream; a Joint run has it).
+      // Whether the run had look-back (its workers and the Final settle) at all, at any level:
+      // not an Apply run, a live stream without factors or a source that cannot be re-read.
       lookback_ran: p.lookbackRun ? p.lookbackRun() : p.lookback(),
-      // The level and rate the run started with, like `lookback` (`lookback_ran` says whether it
-      // ran): the ones set, else the source kind's default level; the rate is null when `lookback`
-      // is off (no look-back and no Final settle).
+      // The level the run started with, like `lookback` (`lookback_ran` says whether it ran): the
+      // one set, else the source kind's default level (`lookback` off reads as Off); the rate is
+      // the one Discover's look-back ran at (0 with `lookback` off).
       lookback_level: p.lookbackLevel(),
-      lookback_rate: p.lookback() ? p.lookbackRate() : null,
+      lookback_rate: p.lookbackRate(),
       // The app has no Background settle (Discover's look-back reads the factors); the keys stay
       // so records compare with older ones, which may say `auto-below-max` and a cap.
       background_settle: 'off',

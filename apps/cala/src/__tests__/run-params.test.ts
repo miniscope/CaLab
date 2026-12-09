@@ -236,6 +236,53 @@ describe("the app's params resolved", () => {
     },
   );
 
+  it('lookback.enabled off runs as rate 0: the slow loop of the level Off, with look-back for its settle', () => {
+    const ctx = { fps: 20, width: 32, height: 32 };
+    const disabled = resolveRunParams(
+      runParamsLayer({
+        lookback: true,
+        lookbackEnabled: false,
+        lookbackRate: 2,
+        factorSettle: false,
+        visitMode: 'fixed',
+        flatField: true,
+      }),
+      ctx,
+    );
+    const off = resolveRunParams(
+      runParamsLayer({
+        lookback: true,
+        lookbackRate: 0,
+        factorSettle: false,
+        visitMode: 'fixed',
+        flatField: true,
+      }),
+      ctx,
+    );
+    // The cluster replay and the merge guard are those of every level, Off included.
+    expect(runParams(disabled).engine.slow_loop).toEqual(runParams(off).engine.slow_loop);
+    expect(runParams(disabled).params.discover).toEqual(runParams(off).params.discover);
+    expect(runParams(disabled).engine.lookback.enabled).toBe(false);
+    // The engine's slow loop has look-back (its held-out record and the settle need it): a frame
+    // without its stream index is refused, and the settle can be turned on.
+    const n = ctx.width * ctx.height;
+    const loop = new SlowLoop(
+      ctx.width,
+      ctx.height,
+      new Uint8Array(n).fill(1),
+      new Float32Array(n).fill(1),
+      paramsHandle(disabled),
+    );
+    expect(() =>
+      loop.observe(new Float32Array(n), 0, new Float32Array(0), undefined, undefined),
+    ).toThrow(/stream index/);
+    expect(loop.observe(new Float32Array(n), 0, new Float32Array(0), undefined, 0)).toBe(true);
+    loop.lookbackNote(1, 1);
+    expect(loop.lookbackTake(16)).toHaveLength(0);
+    expect(() => loop.enableSettle(4)).not.toThrow();
+    loop.free();
+  });
+
   it('the look-back workers get the run params of a look-back run', async () => {
     const feed = acceptingLookbackFeed();
     const startPipeline = vi.fn(async () => testPlan(100));

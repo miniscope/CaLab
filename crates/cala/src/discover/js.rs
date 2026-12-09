@@ -202,9 +202,10 @@ const SEED_REPORT_HEAD: usize = 12;
 impl JsSlowLoop {
     /// `fov` and `noise` (per-pixel σ of the preprocessed frames) come from
     /// the preprocessor, which must have been built from the same `params`
-    /// (the slow loop's flattening copies its). Look-back is on when the
-    /// params turn it on; `observe` then needs the stream index of every
-    /// frame (its held-out decision is recorded).
+    /// (the slow loop's flattening copies its). The loop always has
+    /// look-back, at the params' rate (0 with `lookback.enabled` off), so
+    /// `observe` needs the stream index of every frame (its held-out
+    /// decision is recorded).
     #[wasm_bindgen(constructor)]
     pub fn new(
         width: u32,
@@ -216,7 +217,7 @@ impl JsSlowLoop {
         let (inner, empty) = build("SlowLoop", width, height, fov, noise, params)?;
         let e = params.engine();
         let mut out = JsSlowLoop::wrap(inner, Arc::new(empty), e.visit, e.session_align.clone());
-        out.lookback = e.lookback.clone().map(LookBack::new);
+        out.lookback = Some(LookBack::new(e.lookback.clone()));
         Ok(out)
     }
 

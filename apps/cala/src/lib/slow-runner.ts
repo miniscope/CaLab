@@ -1267,9 +1267,9 @@ export class SlowRunner {
           const frame = msg.frames.subarray(i * px, (i + 1) * px);
           const traces = msg.traces.subarray(i * msg.cells, (i + 1) * msg.cells);
           const background = bg?.subarray(i * nb, (i + 1) * nb);
-          // The stream index records the frame's held-out decision for look-back
-          // (required with it on); without look-back there is none.
-          const stream = this.lbOn ? msg.start + i : undefined;
+          // The stream index records the frame's held-out decision for look-back (the loop
+          // always has look-back in its params, at rate 0 with `lookback.enabled` off).
+          const stream = msg.start + i;
           const t0 = this.dt ? this.now() : 0;
           const ok = loop.observe(frame, msg.version, traces, background, stream);
           if (this.dt) {
