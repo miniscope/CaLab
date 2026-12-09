@@ -298,9 +298,13 @@ to a live stream does not start a run. It shows the **setup page**, from top to 
   cells and starting footprints. **Final settle** shows the fraction of the pass selected.
   **Extract** is optional for recordings. A live stream with factors finishes both stages
   after its last frame. The sticky bar shows the stages that will run.
-- **Microscope and cell size** shows the footprint scale alongside binning and optics.
-  **Advanced** holds detection and merging details, plus Speed and Repeatable for recordings.
-  The camera paces a live stream.
+- **Microscope and cell size** leads with the one number it decides, the footprint in pixels,
+  as a chain: **[microscope · µm per pixel] × [cell µm × spread] → footprint px**, with the
+  footprint on its fixed 4 to 64 px gauge under it. Below are the microscope picker and the
+  **Cell body diameter**; **Fine-tune** (folded) holds the footprint spread and **Custom
+  optics** (folded) the microscope's sensor and lens values.
+  **Advanced** holds **Process at half resolution (2 × 2)**, detection and merging details,
+  plus Speed and Repeatable for recordings. The camera paces a live stream.
 - **The run bar**, which stays at the bottom of the window however far the page is scrolled:
   what will run (sessions, frames, recording length, the stages in order, the speed, the
   footprint) and **Run** (one session) or **Run plan** (several). When the run cannot start,
@@ -311,29 +315,37 @@ to a live stream does not start a run. It shows the **setup page**, from top to 
 
 **Run** opens the run page, which starts at once. With look-back enabled at a nonzero
 rate, Discover shows the cumulative frames re-read and a sparkline of recent re-reads
-per second (0–500). The **Microscope and cell size** card shows
-the **footprint** the run will use as a figure on its 4 to 64 px range, with how it is found
-(cell body × spread ÷ µm per pixel, a value set in pixels, or the default when the microscope
-is not set); the **Processing stages** card shows the stages that will run, in order. The settings are
-grouped:
+per second (0–500).
 
-- **Microscope preset** (above the fields): **Miniscope V4**, **Miniscope V3** or **Miniscope Zero** fills the
-  optics, the cell body diameter and the point-spread σ (each stays editable; the field shows
+The **Microscope and cell size** card shows the **footprint** the run will use as a chain of
+chips: the microscope with its µm per pixel, times the cell body (µm) and the footprint spread,
+gives the footprint in pixels (and µm at the sample); with **Process at half resolution** on,
+one more link shows the footprint after 2 × 2. Each chip goes to its setting. The gauge under the
+chain places the footprint on its fixed 4 to 64 px range; out of range, the gauge and the
+footprint turn red, the run is held, and the chip that caused it is marked (the cell, the
+microscope, the half-resolution step, or a footprint set in pixels). A footprint set in pixels
+(Advanced) shows as **set in pixels** in place of the cell. The **Processing stages** card shows
+the stages that will run, in order. The settings are grouped:
+
+- **Microscope** (the picker beside the cell body): **Miniscope V4**, **Miniscope V3** or **Miniscope Zero** fills the
+  optics, the cell body diameter and the point-spread σ (each can be changed, the optics after
+  **Edit optics**; the field shows
   **preset**). With none
   picked, the recording picks it when it names its microscope: a Miniscope DAQ `metaData.json`
   whose `deviceType` (or `deviceName`) names a Miniscope V4 or V3 (`Miniscope_V4_BNO`,
   `Miniscope_V3`) or its sensor (Python480, MT9V032), or a live source whose hello does. The
   page then says **Detected Miniscope V4 from the recording (deviceType "Miniscope_V4_BNO" in
-  metaData.json)**, the fields show **detected**, and the run file records `detected:<id>`. A
+  metaData.json)** (a **detected** badge on the picker and the microscope chip; hover it for
+  the evidence), the fields show **detected**, and the run file records `detected:<id>`. A
   detection is never saved into a config file or the project defaults, and any optics value
-  you, a file or the project set replaces it whole. When nothing names the microscope, the page
-  says **Microscope not identified — assuming Miniscope V4. Change it if this is wrong.** and
+  you, a file or the project set replaces it whole. When nothing names the microscope, the picker
+  reads **Not identified** with an amber **assumed V4** badge, and the page
   sizes the footprint at the V4's 1.6 µm per pixel (binning 1, whatever the frame width). The V4
   is a Python480 sensor (4.8 µm pixels, 608 px wide) at 3×: 1.6 µm per pixel, or 3.2 µm when
   its frames are 2 × 2 subsampled to 304 px (the binning follows the frame width when it is a
   whole fraction of the sensor's, within 3 %; any other width is taken as a crop, binning 1).
   With no microscope set, a frame that is a whole fraction of the V4's 608 px, or wider than
-  it, gets a warning on the footprint readout and the Field of view tile: the assumed scale is
+  it, gets an amber **check frame** badge and a warning on the Field of view tile: the assumed scale is
   probably wrong, pick the microscope. The V3 is an
   MT9V032 (6 µm pixels, 752 px wide) at about 6×: 1.0 µm per pixel. The Miniscope Zero (wireless)
   is the same Python480 sensor (4.8 µm pixels, 808 × 608 px) at a measured 1.6×: 3.0 µm per
@@ -342,38 +354,42 @@ grouped:
   frame is no fraction of the 808 px sensor that tells a crop from a 2 × 2 subsampled read-out
   (both are 200 px wide), so the preset says which. A Zero recording saved 2 × 2 subsampled
   (set **Sensor binning** to 2: 6.0 µm per pixel, cells under 3 px) is refused with the cause
-  named, and so is **Spatial binning** 2 × 2 on a crop-mode recording. A Zero recording is not
+  named, and so is **Process at half resolution (2 × 2)** on a crop-mode recording. A Zero recording is not
   detected from its files (the public ones carry no `metaData.json`): pick the preset by hand.
   The run file records the
   preset as the source of those values (`preset:miniscope-v4`). Presets are files in
   `crates/cala/presets/`; another microscope is one more file.
-- **Spatial binning** (under the footprint gauge): **Off** or **2 × 2**. 2 × 2 averages each
+- **Process at half resolution (2 × 2)** (spatial binning, under **Advanced**; off by default;
+  not the microscope's **Sensor binning**). On, it averages each
   2 × 2 block of pixels as the frames are read, before any processing, so every stage works on a
   quarter of the pixels: roughly 2–2.5× faster and much lighter on memory, for a small loss on
-  small or dim cells. Sizes in µm keep their meaning and halve in pixels (the footprint gauge
-  shows the binned footprint and µm per pixel). Footprints, traces and the export are on the
+  small or dim cells. Sizes in µm keep their meaning and halve in pixels (the footprint chain
+  ends with the footprint after 2 × 2). Footprints, traces and the export are on the
   binned grid; the export says so (`spatial_binning`, with the recording's own size). 2 × 2 is
   offered only when the binned footprint stays at least 4 px wide and the point-spread σ at
   least 0.6 px (it was measured down to 5 px footprints, a Miniscope V4 at full frame); greyed,
   its tooltip says why. A recording already reduced 2 × 2 at acquisition (304 px from a
   Miniscope V4 with the microscope picked) has no room for it. A detected microscope reads any
   frame at sensor binning 1, so a 304 px V4 recording counts as a crop at 1.6 µm per pixel; the
-  footprint readout then notes that the frame is 1/2 of the sensor. If it was binned or
+  microscope then gets an amber **binned or cropped?** badge (hover it for the detail). If it was binned or
   subsampled at acquisition, set **Sensor binning** to 2. Every session of a run uses the
   same binning, and a run started from the footprints of a past run needs the same frame size
   and binning.
-- **Cell size**: **Cell body diameter** in µm at the sample (default 10 µm), what you would
-  measure, and **Footprint spread**, how much larger a cell's footprint looks than its body
-  (mostly scattering: deeper or blurrier imaging spreads more). The engine works on the
-  footprint, and the page shows it live under them ("Footprint ≈ 10 px (16 µm) at 1.60 µm per
-  pixel" at the defaults). The defaults are physical: 10 µm bodies and a spread of 1.6, so a Miniscope V4
+- **Cell body diameter** in µm at the sample (default 10 µm), what you would measure, and
+  under **Fine-tune**, **Footprint spread**, how much larger a cell's footprint looks than its
+  body (mostly scattering: deeper or blurrier imaging spreads more; the fold's title shows its
+  value). The engine works on the footprint, and the chain shows it live ("footprint 10 px ·
+  16 µm" at the defaults). The defaults are physical: 10 µm bodies and a spread of 1.6, so a Miniscope V4
   (1.6 µm per pixel) gives a 10 px footprint and a V3 (1.0 µm per pixel) 16 px. When unsure, err large: a footprint set too small loses far more cells than one too large.
-- **Microscope**: **Sensor pixel size** (µm), **Magnification**, **Sensor binning** (binning at
-  acquisition, not **Spatial binning**) and **Sensor width** (px). One frame pixel is sensor pixel size × binning ÷ magnification at the
+- **Custom optics** (folded under the picker; its title shows the values): **Sensor pixel
+  size** (µm), **Magnification**, **Sensor binning** (binning at acquisition, not **Process at
+  half resolution**) and **Sensor width** (px). While a preset or a detected microscope gives
+  them they are shown read-only; **Edit optics** makes them editable, and a value you change
+  then sits over the preset's (its badge reads **set**, the microscope's **edited**). One frame pixel is sensor pixel size × binning ÷ magnification at the
   sample; with the sensor width and no binning given, the binning is the sensor width over
   the frame width when that is within 3 % of a whole number of at least 2, else 1 (a crop), and
-  the readout says which it took. These optics are used once the sensor pixel size and the magnification are
-  both set (else the assumed Miniscope V4's are, and the readout says so); a footprint out of range (4–64 px) holds the run and the readout
+  the microscope's badge says which it took. These optics are used once the sensor pixel size and the magnification are
+  both set (else the assumed Miniscope V4's are, and the badge says so); a footprint out of range (4–64 px) holds the run and the card
   says why.
 - **Look-back**: how much Discover re-reads for each new cell. **Off** (the default for
   recordings) re-reads nothing during Discover, so a footprint is built only from the frames

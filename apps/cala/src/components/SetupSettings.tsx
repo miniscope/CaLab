@@ -8,14 +8,13 @@ import type { PipelineStore } from '../lib/pipeline-store.ts';
 import { sectionOfBlock, type StagePlan } from '../lib/setup-view.ts';
 import {
   ConfigBar,
-  FootprintGauge,
   SpatialBinningField,
   RepeatableField,
-  ScopePresetPicker,
   SettingsForm,
   SheetSlot,
   type ProjectParams,
 } from './RunSettings.tsx';
+import { MicroscopeCard } from './MicroscopeCard.tsx';
 import { FINAL_SETTLE_LEVELS } from '../lib/settle.ts';
 import { SpeedControl } from './SpeedControl.tsx';
 import { SeedPicker, type SeedPickerSource } from './SeedPicker.tsx';
@@ -40,6 +39,7 @@ export interface SetupSettingsProps {
 }
 
 const FIELDS = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f]));
+const SPATIAL_BINNING = '/input/spatial_binning';
 
 /** The settings of the setup page, as one card per section. */
 export function SetupSettings(props: SetupSettingsProps): JSX.Element {
@@ -53,11 +53,12 @@ export function SetupSettings(props: SetupSettingsProps): JSX.Element {
   };
   /** How many values of each section are not at their default. */
   const changed = createMemo(() => {
-    const n = { scope: 0, run: 0, speed: 0, advanced: 0 };
+    const n = { scope: 0, run: 0, speed: 0, advanced: 0, binning: 0 };
     for (const ptr of Object.keys(props.pipeline.params.sources())) {
       const f = FIELDS.get(ptr);
       if (!f) continue;
       if (f.block === 'compute') n.speed++;
+      else if (ptr === SPATIAL_BINNING) n.binning++;
       else if (f.level === 'advanced') n.advanced++;
       else if (f.level === 'main') n[sectionOfBlock(f.block)]++;
     }
@@ -194,29 +195,22 @@ export function SetupSettings(props: SetupSettingsProps): JSX.Element {
             </section>
           </div>
         </SettingsSection>
-        <SettingsSection
-          class="cala-optics"
-          wide
-          title="Microscope and cell size"
-          summary="How large a cell is in the recording's pixels."
+        <MicroscopeCard
+          pipeline={props.pipeline}
+          frameWidth={props.frameWidth}
+          projectParams={props.projectParams}
           changed={changed().scope}
-        >
-          <div class="cala-optics__preview">
-            <ScopePresetPicker pipeline={props.pipeline} />
-            <FootprintGauge pipeline={props.pipeline} frameWidth={props.frameWidth} />
-          </div>
-          <div class="cala-optics__fields">
-            <SpatialBinningField pipeline={props.pipeline} frameWidth={props.frameWidth} />
-            {form('scope', 'params-scope')}
-          </div>
-        </SettingsSection>
+          onInvalid={props.onInvalid}
+        />
       </div>
       <SettingsSection
         title="Advanced"
         summary={
-          props.live ? 'Detection and merging' : 'Speed, repeatability, detection and merging'
+          props.live
+            ? 'Resolution, detection and merging'
+            : 'Speed, resolution, repeatability, detection and merging'
         }
-        changed={changed().advanced + (props.live ? 0 : changed().speed)}
+        changed={changed().advanced + changed().binning + (props.live ? 0 : changed().speed)}
         collapsible
         testid="params-advanced"
       >
@@ -232,6 +226,7 @@ export function SetupSettings(props: SetupSettingsProps): JSX.Element {
           </section>
           <RepeatableField pipeline={props.pipeline} live={props.live} />
         </Show>
+        <SpatialBinningField pipeline={props.pipeline} frameWidth={props.frameWidth} />
         {form('advanced', 'params-advanced-form')}
       </SettingsSection>
     </section>

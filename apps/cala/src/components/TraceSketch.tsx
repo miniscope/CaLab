@@ -25,6 +25,7 @@ const cells = [
   },
 ];
 
+/** The start page's illustration: three footprints, each linked to its trace. */
 export function TraceSketch(): JSX.Element {
   return (
     <svg class="cala-traces" viewBox="0 0 358 146" fill="none" aria-hidden="true">

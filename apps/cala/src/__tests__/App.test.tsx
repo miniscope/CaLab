@@ -314,6 +314,39 @@ describe('App', () => {
       'Microscope not identified — assuming Miniscope V4. Change it if this is wrong.',
     );
     expect(root.querySelector('[data-testid="scope-preset"]')).not.toBeNull();
+    // The card leads with the footprint as a chain: microscope × cell × spread → footprint.
+    const chain = () => root.querySelector('[data-testid="footprint-chain"]')?.textContent ?? '';
+    expect(chain()).toMatch(/Miniscope V4.*1\.60 µm\/px.*cell 10 µm.*spread 1\.6.*footprint 10 px/);
+    expect(root.querySelector('[data-testid="footprint-gauge"]')?.getAttribute('data-source')).toBe(
+      'assumed',
+    );
+    // Picking a preset shows its optics read-only until Edit optics.
+    const pick = root.querySelector<HTMLSelectElement>('[data-testid="scope-preset"]')!;
+    pick.value = 'miniscope-v4';
+    pick.dispatchEvent(new Event('change', { bubbles: true }));
+    const pixel = () =>
+      root.querySelector<HTMLInputElement>('[data-pointer="/optics/sensor_pixel_um"] input')!;
+    expect(pixel().value).toBe('4.8');
+    expect(pixel().disabled).toBe(true);
+    // A locked row has no reset, so the preset's value cannot be cleared from it.
+    expect(
+      root
+        .querySelector('[data-pointer="/optics/sensor_pixel_um"]')
+        ?.classList.contains('param-form__field--off'),
+    ).toBe(true);
+    root.querySelector<HTMLButtonElement>('[data-testid="scope-optics-edit"]')!.click();
+    expect(pixel().disabled).toBe(false);
+    pick.value = '';
+    pick.dispatchEvent(new Event('change', { bubbles: true }));
+    // Spatial binning is a processing choice under Advanced, not a microscope value; on, the
+    // chain shows the footprint after it.
+    const binning = root.querySelector<HTMLInputElement>('[data-testid="spatial-binning"]')!;
+    expect(binning.closest('[data-testid="params-advanced"]')).not.toBeNull();
+    expect(binning.closest('.cala-optics')).toBeNull();
+    binning.click();
+    expect(chain()).toMatch(/footprint 10 px.*5 px after 2 × 2/);
+    binning.click();
+    expect(chain()).not.toContain('after 2 × 2');
     // Look-back is a level picker: Off (a recording's default), Light, Standard and Thorough.
     const lookback = main?.querySelector('[data-testid="lookback-level"]');
     expect(
