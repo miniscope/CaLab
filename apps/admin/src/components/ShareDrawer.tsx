@@ -63,7 +63,11 @@ function Uploader(props: { share: Share }): JSX.Element {
 function fields(s: Share): [string, string | JSX.Element][] {
   const meta = Object.entries(s.meta ?? {}).map(([k, v]): [string, string] => [
     k,
-    typeof v === 'string' ? v : JSON.stringify(v),
+    typeof v === 'string'
+      ? v
+      : Array.isArray(v) && v.every((x) => typeof x === 'string')
+        ? v.join(', ')
+        : JSON.stringify(v),
   ]);
   return [
     ['ID', s.id],

@@ -101,6 +101,20 @@ describe('share form', () => {
     ]);
   });
 
+  it('keeps the behavior measures in their list order', () => {
+    const f = filled({
+      raw: false,
+      behavior: true,
+      measures: ['trial events', 'position'],
+      task: 'linear track',
+    });
+    expect(metaOf(f)).toMatchObject({
+      behavior_measures: ['position', 'trial events'],
+      task: 'linear track',
+    });
+    expect(metaOf({ ...f, measures: [] })).not.toHaveProperty('behavior_measures');
+  });
+
   it('keeps only the fields of the checked sections in meta', () => {
     const f = filled({
       raw: true,

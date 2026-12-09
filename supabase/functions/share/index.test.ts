@@ -2045,12 +2045,18 @@ Deno.test('notification config, text and Resend request', async () => {
       app: 'general',
       uploader_email: null,
       contact_ok: true,
-      meta: { task: 'open field', analysis_tool: 'CaImAn', fps: 20 },
+      meta: {
+        task: 'open field',
+        analysis_tool: 'CaImAn',
+        fps: 20,
+        behavior_measures: ['position', 'head direction'],
+      },
     },
     null,
   );
   assertStringIncludes(general.subject, '(raw-imaging, behavior, ');
   assertStringIncludes(general.text, 'From:       - (contact OK: yes)');
+  assertStringIncludes(general.text, 'Behavior:   position, head direction');
   assertStringIncludes(general.text, 'Task:       open field');
   assertStringIncludes(general.text, 'Analysis:   CaImAn');
   assertEquals(general.text.includes('App:'), false);

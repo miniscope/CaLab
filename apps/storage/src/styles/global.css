@@ -421,6 +421,17 @@
   padding: 0 0 var(--space-2) var(--space-6);
 }
 
+/* Behavior: what was extracted from the video, one checkbox per measure. */
+.storage-measures {
+  border: 0;
+  margin: 0 0 var(--space-2);
+  padding: 0;
+}
+
+.storage-measures .storage-check {
+  margin: var(--space-1) 0;
+}
+
 /* How shared data is used, right above the submit button. */
 .storage-disclaimer {
   margin: 0;
