@@ -64,6 +64,7 @@ import type {
   BgSettleStatus,
   FactorSource,
   LookbackPins,
+  LookbackSourceCounts,
   LookbackStatus,
   LookbackToSlow,
   SettleStatus,
@@ -489,6 +490,10 @@ export class SlowRunner {
   private lbPorts: (PortLike<SlowToLookback> | null)[];
   /** This run uses look-back (`SlowInit.lookback`). */
   private lbOn = false;
+  /** Stream frames the slow loop has seen in Discover (a look-back request on factors carries it). */
+  private lbAt = 0;
+  /** Discover's look-back frames by source (null: no answer yet). */
+  private lbSource: LookbackSourceCounts | null = null;
   // ---- the Final settle on a stream's factors (`SlowInit.factorSettle`) ----
   /** This run settles on its factors after the last frame (`SlowInit.factorSettle`, Discover). */
   private factorOn = false;
@@ -1044,6 +1049,7 @@ export class SlowRunner {
           params,
           budget,
           ...(lookback ? { lookback } : {}),
+          ...(run.lookbackFactors ? { lookbackFactors: true } : {}),
           ...(run.factorSettle ? { factorSettle: true } : {}),
           ...(run.csettle ? { csettle: true } : {}),
           ...(run.settleFraction !== undefined ? { settleFraction: run.settleFraction } : {}),
@@ -1398,6 +1404,10 @@ export class SlowRunner {
           const tn = this.dt ? this.now() : 0;
           this.sessionFloor(loop, msg.start);
           loop.lookbackNote(msg.start + msg.count, observed);
+          this.lbAt = Math.max(this.lbAt, msg.start + msg.count);
+          // On factors: the open window's frames no later request reads can go.
+          if (this.init?.lookbackFactors && this.lbPort && this.lbError === undefined)
+            this.lbPort.postMessage({ type: 'seen', session: this.session, at: this.lbAt });
           this.dt?.add('live.lookbackNote', this.now() - tn);
           const bgs = this.bgSettle.bgs;
           if (bgs) {
@@ -1612,6 +1622,8 @@ export class SlowRunner {
     const req: LookbackReq = { id, port, kind, items, ...(skip ? { skip } : {}) };
     // Under the barrier a request may wait behind others, so it names the library to solve with.
     const barrier = !hold && kind !== 'end' && this.barrierOn;
+    // Discover's look-back on factors: the frames seen decide each frame's source (`FactorTap`).
+    const at = kind === 'need' && this.init?.lookbackFactors === true ? this.lbAt : undefined;
     const pins = barrier ? this.pins : null;
     this.det?.row(
       'req',
@@ -1637,6 +1649,7 @@ export class SlowRunner {
           // (Not on factors: they hold Discover's own preprocessed frames, see `relayed`.)
           ...(kind === 'end' && !this.factorLive ? { final: true } : {}),
           ...(hold ? { hold: true } : {}),
+          ...(at !== undefined ? { at } : {}),
           ...(barrier ? { version: this.version } : {}),
           ...(pins ? { pins: { ...pins } } : {}),
           ...(this.keepNow ? { keepVersion: this.keepNow.version } : {}),
@@ -1898,6 +1911,7 @@ export class SlowRunner {
       if (msg.timing?.finalWaitMs !== undefined)
         this.dt.add(`${k}.finalWait`, msg.timing.finalWaitMs);
     }
+    if (msg.type === 'frames' && req.kind === 'need') this.countSource(msg);
     if (msg.type !== 'error') {
       addLookbackAnswer(this.lbWork[req.kind], msg.count, msg.timing);
       const busy = msg.timing ? timingBusyMs(msg.timing) : 0;
@@ -1913,6 +1927,19 @@ export class SlowRunner {
       this.answered(msg, loop, req);
     } finally {
       this.clock.end();
+    }
+  }
+
+  /** Discover's look-back frames of answer `msg` by source (`LookbackStatus.source`). */
+  private countSource(msg: Extract<LookbackToSlow, { type: 'frames' }>): void {
+    const s = (this.lbSource ??= { written: 0, open: 0, file: 0 });
+    if (msg.from) {
+      s.written += msg.from.written;
+      s.open += msg.from.open;
+    } else s.file += msg.count;
+    if (msg.fileReason !== undefined && s.fileReason === undefined) {
+      s.fileReason = msg.fileReason;
+      console.warn(`cala look-back reads the file from frame ${this.lbAt}: ${msg.fileReason}`);
     }
   }
 
@@ -2332,6 +2359,7 @@ export class SlowRunner {
           : this.settleStatus,
       csettle: this.bgSettle.bgs ? this.bgSettleStatus(loop, this.bgSettle.bgs) : undefined,
       error: this.lbError,
+      ...(this.lbSource ? { source: this.lbSource } : {}),
     });
   }
 
@@ -2484,6 +2512,8 @@ export class SlowRunner {
     for (const cancel of this.lbTimers) cancel?.();
     this.lbTimers = [];
     this.lbOn = false;
+    this.lbAt = 0;
+    this.lbSource = null;
     this.factorOn = false;
     this.factorWait = null;
     this.factorLive = false;

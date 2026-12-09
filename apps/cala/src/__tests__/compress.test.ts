@@ -45,6 +45,7 @@ import {
 import { memoryStore, type WindowStore } from '../lib/window-store.ts';
 import type {
   CompressToFast,
+  CompressToLookback,
   CompressToMain,
   CoordinatorToHelper,
   FastToCompress,
@@ -83,6 +84,21 @@ function batch(start: number, count: number): Float32Array {
   const out = new Float32Array(count * PX);
   for (let i = 0; i < count; i++) out.set(frame(start + i), i * PX);
   return out;
+}
+
+/** What the tap posted: the frames covered (each once, in order), and the window events in order. */
+function tapOrder(tap: CompressToLookback[]): { frames: number; events: string[] } {
+  let next = 0;
+  const events: string[] = [];
+  for (const m of tap) {
+    if (m.type === 'frames') {
+      expect(m.start).toBe(next);
+      next += m.count;
+    } else if (m.type === 'closed' || m.type === 'written')
+      events.push(`${m.type} ${m.window.index}`);
+    else events.push(m.type);
+  }
+  return { frames: next, events };
 }
 
 /** A feed whose messages are collected instead of posted. */
@@ -323,6 +339,32 @@ describe('CompressFeed', () => {
 });
 
 describe('CompressRunner', () => {
+  it("taps Discover's look-back on the CPU: frames in order as quantized, each window closed before written", async () => {
+    const { feed, sent } = collectingFeed(50, { tap: true });
+    for (let s = 0; s < 120; s += 7)
+      feed.push(batch(s, Math.min(7, 120 - s)), s, Math.min(7, 120 - s));
+    feed.end();
+    const tap: CompressToLookback[] = [];
+    const { r } = runner(undefined, undefined, { postMessage: (m) => void tap.push(m) });
+    for (const m of sent) await r.handle(m);
+    await r.idle();
+    const order = tapOrder(tap);
+    expect(order.frames).toBe(120);
+    for (const w of [0, 1, 2])
+      expect(order.events.indexOf(`closed ${w}`)).toBeLessThan(
+        order.events.indexOf(`written ${w}`),
+      );
+    expect(order.events.filter((e) => e.startsWith('written')).sort()).toEqual([
+      'written 0',
+      'written 1',
+      'written 2',
+    ]);
+    // A tapped frame is the frame quantized: frame 61, pixel 5.
+    const m = tap.find((x) => x.type === 'frames' && x.start <= 61 && 61 < x.start + x.count)!;
+    if (m.type !== 'frames') throw new Error('no frames');
+    expect(m.data[(61 - m.start) * PX + 5] / m.quant).toBeCloseTo(frame(61)[5], 1);
+  });
+
   it('lays out the tiles like the quantizer', () => {
     const grid = tilesOf(tileLayout(W, H, TILE, 'plain'));
     expect(grid.map((t) => [t.x0, t.y0, t.w, t.h])).toEqual([
@@ -666,17 +708,24 @@ describe('the compress pool and the cap on waiting windows', () => {
 
   it('gives the factors up past the cap: one error, no files, nothing written after; a new run compresses again', async () => {
     const { pool } = stuckPool();
+    const tap: CompressToLookback[] = [];
     const { r, store, toMain } = runnerWith({
+      tap: { postMessage: (m) => void tap.push(m) },
       pool,
       // Half of what the origin may store: one window.
       estimate: () => Promise.resolve({ quota: 3 * WINDOW_BYTES, usage: WINDOW_BYTES }),
     });
-    const { feed, sent } = collectingFeed(50);
+    const { feed, sent } = collectingFeed(50, { tap: true });
     for (let s = 0; s < 150; s += 10) feed.push(batch(s, 10), s, 10);
     for (const m of sent) await r.handle(m);
     const errors = toMain.filter((m) => m.type === 'error');
     expect(errors).toEqual([{ type: 'error', session: 7, message: backlogText(WINDOW_BYTES) }]);
     expect(store.files.size).toBe(0);
+    // Look-back hears it once, as the last thing for this run.
+    expect(tap.at(-1)?.type).toBe('gone');
+    expect(tap.filter((m) => m.type === 'gone')).toEqual([
+      { type: 'gone', session: 7, reason: backlogText(WINDOW_BYTES) },
+    ]);
 
     const again: FastToCompress[] = [];
     const next = new CompressFeed(
@@ -1462,6 +1511,7 @@ describe('a recording compressed on the GPU', () => {
     open?: CompressRunnerDeps['openGpu'],
     toFast?: CompressRunnerDeps['toFast'],
     now?: () => number,
+    tap?: CompressRunnerDeps['tap'],
   ) {
     const store = memoryStore();
     const toMain: CompressToMain[] = [];
@@ -1475,6 +1525,7 @@ describe('a recording compressed on the GPU', () => {
       toMain: { postMessage: (m) => toMain.push(m) },
       ...(toFast ? { toFast } : {}),
       ...(now ? { now } : {}),
+      ...(tap ? { tap } : {}),
       yieldNow: () => Promise.resolve(),
       openGpu:
         open ??
@@ -1542,6 +1593,28 @@ describe('a recording compressed on the GPU', () => {
     toMain.flatMap((m) => (m.type === 'status' ? [m] : []));
   const errors = (toMain: CompressToMain[]) =>
     toMain.flatMap((m) => (m.type === 'error' ? [m] : []));
+
+  it("taps Discover's look-back: every frame once in order, each kept window closed, then written", async () => {
+    const tap: CompressToLookback[] = [];
+    const { r, fakes } = gpuRunner(undefined, undefined, undefined, {
+      postMessage: (m) => void tap.push(m),
+    });
+    await feedAnswering(r, fakes, gpuFeed(120, 7, true, { tap: true }));
+    expect(tapOrder(tap)).toEqual({
+      frames: 120,
+      events: ['closed 0', 'written 0', 'closed 1', 'written 1', 'closed 2', 'written 2'],
+    });
+    expect(tap.every((m) => m.session === 7)).toBe(true);
+  });
+
+  it('taps nothing without `tap` in the init', async () => {
+    const tap: CompressToLookback[] = [];
+    const { r, fakes } = gpuRunner(undefined, undefined, undefined, {
+      postMessage: (m) => void tap.push(m),
+    });
+    await feedAnswering(r, fakes, gpuFeed(60));
+    expect(tap).toEqual([]);
+  });
 
   it("windows of the GPU's length cover every frame but a 1-frame tail", async () => {
     const { r, store, toMain, fakes } = gpuRunner();

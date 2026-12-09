@@ -1440,7 +1440,8 @@ impl Default for Lookback {
         Lookback {
             enabled: true,
             horizon_s: 150.0,
-            rate: 2.0,
+            // See tools/cala-eval/results/2026-12-09-lookback-on-factors.md.
+            rate: 1.0,
         }
     }
 }

@@ -228,6 +228,50 @@ describe('SlowRunner look-back (fake loop)', () => {
     expect(st.lookback).toMatchObject({ settling: false, requested: 4 });
   });
 
+  it('on factors: each need request carries the frames seen, each batch says them, the answers count by source', () => {
+    const t = setup(10);
+    t.r.handle({ ...INIT, lookback: true, lookbackFactors: true });
+    expect(t.created[0].lookbackFactors).toBe(true);
+    t.r.handle(frames(0, 2));
+    const reqs = () => t.toLb.flatMap((m) => (m.type === 'request' ? [m] : []));
+    expect(t.toLb.filter((m) => m.type === 'seen')).toEqual([{ type: 'seen', session: 1, at: 2 }]);
+    expect(reqs()[0].at).toBe(2);
+    t.r.handle(frames(2, 2));
+    expect(t.toLb.filter((m) => m.type === 'seen').at(-1)).toMatchObject({ at: 4 });
+    const reply = (
+      req: Extract<SlowToLookback, { type: 'request' }>,
+      from?: { written: number; open: number },
+    ) => {
+      const n = lookbackFrames(req.items).length;
+      t.r.handleLookback({
+        type: 'frames',
+        session: 1,
+        id: req.id,
+        version: 10,
+        count: n,
+        cells: 1,
+        frames: new Float32Array(2 * n),
+        traces: new Float32Array(n),
+        ...(from ? { from } : {}),
+      });
+      return n;
+    };
+    const n = reply(reqs()[0], { written: 1, open: 3 });
+    expect(reqs()[1].at).toBe(4);
+    const m = reply(reqs()[1]);
+    // The second answer came without `from`: the file. (The next batch's status says so.)
+    t.r.handle(frames(4, 2));
+    expect(statuses(t).at(-1)!.lookback?.source).toEqual({ written: 1, open: n - 1, file: m });
+  });
+
+  it('on the file: need requests carry no frames seen and no batch says them', () => {
+    const t = setup(10);
+    t.r.handle({ ...INIT, lookback: true });
+    t.r.handle(frames(0, 2));
+    expect(t.toLb.some((m) => m.type === 'seen')).toBe(false);
+    expect(t.toLb.find((m) => m.type === 'request')).not.toHaveProperty('at');
+  });
+
   it('publishes libraries to the look-back worker too', () => {
     const t = setup(0);
     t.r.handle({ ...INIT, lookback: true });

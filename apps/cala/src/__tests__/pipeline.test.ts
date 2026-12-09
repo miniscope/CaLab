@@ -806,7 +806,7 @@ describe('pipeline store: Background settle and the settle pool', () => {
       const cells = (
         client.startPipeline.mock.calls[0] as unknown as [unknown, { csettle?: boolean }]
       )[1];
-      expect(cells.csettle).toBe(true);
+      expect(cells.csettle).toBeUndefined();
       store.setBgSettleCeiling(1);
       store.setBgSettleOn(false);
       expect(calls.cap.slice(-2)).toEqual([1, 0]);
@@ -815,7 +815,7 @@ describe('pipeline store: Background settle and the settle pool', () => {
     });
   });
 
-  it('going below Max mid-run starts the pool for that run (with the settle on), never after the run', async () => {
+  it('going below Max never starts the pool: Background settle is off', async () => {
     const order: string[] = [];
     const { feed, calls } = feedSpy(order);
     const { client } = manualClient();
@@ -834,14 +834,10 @@ describe('pipeline store: Background settle and the settle pool', () => {
       expect(calls.pool).toEqual([]);
       expect(started).toEqual([]);
       store.setBgSettleOn(true);
-      expect(calls.pool).toEqual([session]);
-      // The run record hears of the first start only.
       store.setPaceFps(45);
-      expect(started).toEqual([[1, 0]]);
-      store.stop();
-      store.setPaceFps(30);
-      expect(calls.pool).toEqual([session, session]);
-      expect(started).toHaveLength(1);
+      expect(session).toBeGreaterThan(0);
+      expect(calls.pool).toEqual([]);
+      expect(started).toEqual([]);
       dispose();
     });
   });
@@ -906,7 +902,7 @@ describe('pipeline store: Background settle and the settle pool', () => {
     });
   });
 
-  it('a run started below Max starts the pool before its start', async () => {
+  it('a run started below Max never starts the pool', async () => {
     const order: string[] = [];
     const { feed, calls } = feedSpy(order);
     const { client } = manualClient();
@@ -919,7 +915,7 @@ describe('pipeline store: Background settle and the settle pool', () => {
       store.setLookback(true);
       store.setPaceFps(60);
       await store.start();
-      expect(calls.pool).toHaveLength(1);
+      expect(calls.pool).toEqual([]);
       expect(order.indexOf('start')).toBeGreaterThan(order.indexOf('pace'));
       dispose();
     });
@@ -968,14 +964,14 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     });
   });
 
-  it('a recording Discover starts with look-back, Background settle and Thorough without any setting', async () => {
+  it('a recording Discover starts with look-back and Thorough, without Background settle', async () => {
     const { client } = manualClient();
     await createRoot(async (dispose) => {
       const store = make(feed(), client);
       await store.start();
       const cells = cellsOf(client);
       expect(cells.lookback).toBe(true);
-      expect(cells.csettle).toBe(true);
+      expect(cells.csettle).toBeUndefined();
       expect(store.lookbackRun()).toBe(true);
       expect(store.runFinalSettleLevel()).toBe('thorough');
       dispose();

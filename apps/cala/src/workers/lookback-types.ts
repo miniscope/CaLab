@@ -81,9 +81,20 @@ export type SlowToLookback =
        * Absent: the sensor FOV mask (no keep sent yet).
        */
       keepVersion?: number;
+      /**
+       * Discover's look-back on factors (`MainToLookback` `discover-factors`): the stream frames
+       * the slow loop had seen when the request was taken, which decides each frame's source
+       * (`FactorTap`). Absent: the Final settle's requests, and look-back on the file.
+       */
+      at?: number;
     }
   /** Discover's keep region `version` (1 = kept; a copy, transferred), ahead of the requests issued under it. */
   | { type: 'keep'; session: number; version: number; mask: Uint8Array }
+  /**
+   * Discover's look-back on factors: the slow loop has seen `at` stream frames, and every later
+   * request is taken at `at` or more (the open window's frames before it can go).
+   */
+  | { type: 'seen'; session: number; at: number }
   /** Solve the `hold` request `id` now, with the newest library that came before this message. */
   | { type: 'solve'; session: number; id: number }
   /** Give up the `hold` request `id` (Stop, cancelled requests): it is not answered. */
@@ -141,6 +152,10 @@ export type LookbackToSlow =
       timing?: LookbackTiming;
       /** When the worker posted it, epoch ms (instrumentation only: the `?debug` relay timing). */
       postedAt?: number;
+      /** Discover's look-back on factors: frames from written windows and from the open one (absent: from the file). */
+      from?: { written: number; open: number };
+      /** Discover's look-back reads the file from this answer on: why the factors cannot serve it. */
+      fileReason?: string;
     }
   /**
    * The answer to a `window` request: the window's factor file and its traces. No pooled buffer
@@ -193,6 +208,14 @@ export type FactorSource = {
 export type MainToLookback =
   /** The port to the slow worker (transferred). */
   | { type: 'connect'; port: MessagePort }
+  /** The port from the compress worker (`CompressToLookback`, worker 0 only; transferred). */
+  | { type: 'tap'; port: MessagePort }
+  /**
+   * Discover's look-back of this run reads the factors (the compress worker taps them): requests
+   * with `at` are served from the run's `FactorTap`, the Final settle's as before. Sent before
+   * the run's first frame.
+   */
+  | { type: 'discover-factors'; session: number }
   /**
    * A Discover run with look-back starts: open the recording. `prune`: a
    * settle-pool worker, which serves the current session only, keeps the
@@ -279,6 +302,20 @@ export interface LookbackStatus {
   csettle?: BgSettleStatus;
   /** Look-back stopped by an error (Discover goes on without it). */
   error?: string;
+  /**
+   * Discover's look-back frames by source: rebuilt from written factor windows, the open
+   * window's quantized live frames, and re-read from the file (absent: no answer yet).
+   */
+  source?: LookbackSourceCounts;
+}
+
+/** Discover's look-back frames by source (`LookbackStatus.source`). */
+export interface LookbackSourceCounts {
+  written: number;
+  open: number;
+  file: number;
+  /** Discover's look-back was to read the factors and reads the file instead: why. */
+  fileReason?: string;
 }
 
 /**

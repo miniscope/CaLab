@@ -872,6 +872,10 @@ export function createPipelineStore(
         lookbackFeed!.cap?.(settleCap());
         tellSettlePace();
       }
+      // Discover's look-back reads the factors this run compresses (a recording on the factor
+      // route); without them it reads the file.
+      const lbFactors = lb && runPlan.factorFile && runPlan.compress !== null;
+      if (lbFactors) lookbackFeed!.discoverFactors?.(session);
       // The slow worker places the seed with the run's first batch (it reads the frames then).
       // Without Find new cells the seed's cell set is frozen (only refined), as for Apply.
       if (seedPlan) seeds!.send(session, { ...seedPlan.wire, frozenSet: !discover() });
@@ -883,8 +887,10 @@ export function createPipelineStore(
           ...(seedPlan ? { seeded: true } : {}),
           ...normalizeRunCells({
             lookback: lb,
-            // Background settle may run whenever look-back does (below Max, `SlowRunner`).
-            csettle: lb,
+            lookbackFactors: lbFactors,
+            // Background settle is off: Discover's look-back on the factors refines footprints
+            // instead (tools/cala-eval/results/2026-12-09-lookback-on-factors.md).
+            csettle: false,
             csettleYield: bgSettle.bgSettleYield(),
             csettleNeedFirst: bgSettle.bgSettleNeedFirst(),
             factorSettle: runPlan.factorSettle,

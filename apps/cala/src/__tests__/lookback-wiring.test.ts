@@ -119,7 +119,7 @@ class FakeLookbackThread implements Partial<LookbackWorkerLike> {
     const msg = this.inbox.shift();
     if (!msg) return false;
     if (msg.type === 'connect') this.port = msg.port as unknown as FakePort;
-    else this.service.handleMain(msg);
+    else if (msg.type !== 'tap') this.service.handleMain(msg);
     return true;
   }
 }

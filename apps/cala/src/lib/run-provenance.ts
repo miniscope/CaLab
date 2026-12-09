@@ -25,7 +25,11 @@
  */
 import { binnedSize, psfRecord, spatialBinningOf, type RunParams } from './run-params.ts';
 import type { VisitRateSummary } from './visit-rate.ts';
-import type { SettleVisits, SettleWindows } from '../workers/lookback-types.ts';
+import type {
+  LookbackSourceCounts,
+  SettleVisits,
+  SettleWindows,
+} from '../workers/lookback-types.ts';
 import type { SettleEngine } from '../params/cala-params.d.ts';
 import { FINAL_SETTLE_LEVELS, type FinalSettleLevel } from './settle.ts';
 import type { GovernorStatus } from './settle-governor.ts';
@@ -282,6 +286,8 @@ export interface RunCounters {
   paceReanchors: number | null;
   halvings: number | null;
   slowHalvings: number | null;
+  /** Discover's look-back frames by source (`LookbackStatus.source`; absent or null: no answer yet). */
+  lookbackSource?: LookbackSourceCounts | null;
 }
 
 /** Floor rows and Max samples kept; past this the oldest half is thinned (every second one kept). */
@@ -564,6 +570,18 @@ export interface RealisedWork {
   lookback_drops: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
   /** Why Background settle stopped (a worker lost or off for the rest of Discover); null: it did not. */
   background_settle_stopped: string | null;
+  /**
+   * Discover's look-back frames by source: `written` from the factor windows, `open` from the
+   * compressor's quantized frames of the open window, `file` from the recording; `file_reason`
+   * says why it read the recording from some request on (null: it never had to). Null: no
+   * look-back answer.
+   */
+  lookback_source: {
+    written: number;
+    open: number;
+    file: number;
+    file_reason: string | null;
+  } | null;
 }
 
 /** The Speed block's mode for a run: `stream` for a live source, else what was set. */
@@ -945,6 +963,7 @@ export interface RunRecordSources {
       };
       settling?: boolean;
       csettle?: { governor?: GovernorStatus; error?: string };
+      source?: LookbackSourceCounts;
     };
   } | null;
   stageRuns(): readonly StageRun[];
@@ -1093,7 +1112,6 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
   // The settings hold what the run STARTED with; what changed after is `target_speed.changes`
   // and `work.cap_changes` (the first entry of each is the start value).
   const startFps = src.trace.targetSpeedChanges()[0]?.fps ?? p.paceFps();
-  const startCap = src.trace.capChanges()[0]?.cap;
   const auto = src.trace.auto();
   const speedMode = speedModeOf({
     live: info?.live !== undefined,
@@ -1120,17 +1138,10 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       // The setting above is on by default; this says whether the run really had look-back
       // (not for a live stream; a Joint run has it).
       lookback_ran: p.lookbackRun ? p.lookbackRun() : p.lookback(),
-      // Background settle: runs whenever the target is below Max, at most `settle_cap`
-      // re-read frames per live frame; 'off' (the checkbox unticked, `csettle=0`) never.
-      background_settle: p.bgSettleOn() ? 'auto-below-max' : 'off',
-      settle_cap:
-        startCap !== undefined
-          ? startCap > 0
-            ? startCap
-            : 'off'
-          : p.bgSettleOn()
-            ? p.bgSettleCeiling()
-            : 'off',
+      // Background settle never runs: Discover's look-back on the factors refines footprints
+      // instead. The keys stay so records compare.
+      background_settle: 'off',
+      settle_cap: 'off',
       settle_yield_frames: p.bgSettleYield(),
       need_first: p.bgSettleNeedFirst(),
       ...(p.repeatableRun ? { repeatable: p.repeatableRun() } : {}),
@@ -1254,6 +1265,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       fast_max_fps_median: src.trace.fastMaxFpsMedian(),
       lookback_drops: st?.drops ?? [],
       background_settle_stopped: st?.lookback?.csettle?.error ?? null,
+      lookback_source: lookbackSource(n?.lookbackSource ?? st?.lookback?.source),
     },
     achievedFps: achieved,
     keep: keepInput(src, st?.keep),
@@ -1431,4 +1443,13 @@ export function settingsFromRecord(rec: unknown): AppliedSettings | null {
     if (caps.size > 1) out.capChangedDuringRun = true;
   }
   return out;
+}
+
+/** `work.realised.lookback_source` from the slow worker's counts (null: no look-back answer). */
+function lookbackSource(
+  s: LookbackSourceCounts | undefined,
+): NonNullable<RealisedWork['lookback_source']> | null {
+  return s
+    ? { written: s.written, open: s.open, file: s.file, file_reason: s.fileReason ?? null }
+    : null;
 }

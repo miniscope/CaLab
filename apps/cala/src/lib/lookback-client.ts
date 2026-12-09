@@ -72,6 +72,11 @@ export interface LookbackFeed {
   /** The run's resolved params (`run-params.ts`), once the pipeline has them. */
   params(session: number, params: string): void;
   /**
+   * Discover's look-back of `session` reads the factors the run compresses (the compress worker
+   * taps them to worker 0; `RunCells.lookbackFactors`). Call it before the run's first frame.
+   */
+  discoverFactors?(session: number): void;
+  /**
    * A Joint run: Discover re-registered session `index` by `transform`
    * (`RunRecord.noteSession`). Call it before that batch's `rows`.
    */
@@ -136,6 +141,11 @@ export interface LookbackClientOptions {
   onError?: (session: number, message: string, worker: number) => void;
   makeWorker?: () => LookbackWorkerLike;
   makeChannel?: () => { port1: MessagePort; port2: MessagePort };
+  /**
+   * The compress worker's end of worker 0's tap (`CompressClient.tap`), wired whenever worker 0
+   * starts (absent: no compress worker, so look-back never reads the factors in Discover).
+   */
+  tap?: (port: MessagePort) => void;
 }
 
 /** One `rows` call, kept for a pool worker that joins mid-run. */
@@ -251,6 +261,11 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
     const ch = o.makeChannel?.() ?? new MessageChannel();
     w.postMessage({ type: 'connect', port: ch.port2 } satisfies MainToLookback, [ch.port2]);
     o.slow.connectLookback(ch.port1, i);
+    if (i === 0 && o.tap) {
+      const t = o.makeChannel?.() ?? new MessageChannel();
+      w.postMessage({ type: 'tap', port: t.port2 } satisfies MainToLookback, [t.port2]);
+      o.tap(t.port1);
+    }
     workers.push(w);
   }
 
@@ -352,6 +367,10 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
     params(session, params) {
       if (run?.session === session) run.params = params;
       postAll(() => [{ type: 'params', session, params }, []]);
+    },
+    discoverFactors(session) {
+      if (run?.session === session)
+        workers[0]?.postMessage({ type: 'discover-factors', session } satisfies MainToLookback);
     },
     flatField(session, map, seq) {
       if (run?.session === session) run.flats.push({ map, seq });

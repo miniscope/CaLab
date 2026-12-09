@@ -73,11 +73,11 @@ pub struct LookbackConfig {
 }
 
 impl Default for LookbackConfig {
-    /// The validated configuration (`COMBO`): 2 look-back frames per
+    /// The params' default (`params::Lookback`): 1 look-back frame per
     /// Discover frame, `K` = 3000, shared order, no precision demand.
     fn default() -> Self {
         LookbackConfig {
-            rate: 2.0,
+            rate: 1.0,
             max_frames: 3000,
             order: LookbackOrder::Shared,
             target: 0.0,

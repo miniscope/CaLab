@@ -9,6 +9,7 @@ import type {
   SettleStatus,
   SettleVisits,
   SettleWindows,
+  LookbackSourceCounts,
 } from '../workers/lookback-types.ts';
 import type { CellStatusView, SlowCounters } from '../workers/slow-types.ts';
 import type { SettleGovernor } from './settle-governor.ts';
@@ -120,6 +121,7 @@ export function lookbackStatus(
     settle: SettleStatus | undefined;
     csettle: BgSettleStatus | undefined;
     error: string | undefined;
+    source?: LookbackSourceCounts;
   },
 ): LookbackStatus {
   return {
@@ -136,6 +138,7 @@ export function lookbackStatus(
     ...(parts.settle ? { settle: parts.settle } : {}),
     ...(parts.csettle ? { csettle: parts.csettle } : {}),
     ...(parts.error !== undefined ? { error: parts.error } : {}),
+    ...(parts.source ? { source: { ...parts.source } } : {}),
   };
 }
 

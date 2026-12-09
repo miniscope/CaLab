@@ -179,7 +179,7 @@
       "default": {
         "enabled": true,
         "horizon_s": 150.0,
-        "rate": 2.0
+        "rate": 1.0
       }
     },
     "settle": {
@@ -1781,7 +1781,7 @@
           "description": "Look-back frames read per Discover frame.",
           "minimum": 0.0,
           "maximum": 64.0,
-          "default": 2.0,
+          "default": 1.0,
           "x-unit": "ratio",
           "x-level": "internal",
           "x-when": "lookback",
