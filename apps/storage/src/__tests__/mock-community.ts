@@ -120,8 +120,11 @@ export const PERSONAL_SHARES: Share[] = [
     id: 's2',
     status: 'backed_up',
     title: 'Old session',
-    app: 'catune',
+    app: 'general',
     kinds: ['traces'],
+    meta: { data_types: ['analyzed'], analysis_tool: 'CaTune', deconvolved: true },
+    credit_name: 'A. Sharer',
+    credit_lab: 'Sharer Lab',
   }),
   makeShare({ id: 's3', status: 'rejected', title: 'Duplicate' }),
   makeShare({ id: 's4', status: 'deleted', title: 'Gone' }),
@@ -134,8 +137,9 @@ export const LAB_SHARES: Share[] = [
     lab_id: LAB.id,
     user_id: 'other',
     title: 'Open field',
-    app: 'cabana',
+    app: 'general',
     kinds: ['behavior', 'traces'],
+    meta: { data_types: ['behavior', 'analyzed'], task: 'open field', annotation_tool: 'SLEAP' },
   }),
 ];
 

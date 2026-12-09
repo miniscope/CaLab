@@ -3,7 +3,6 @@ import { Badge, confirmAction, showToast } from '@calab/ui';
 import type { Share, ShareFile } from '@calab/community';
 import { api } from '../lib/api.ts';
 import {
-  APP_LABEL,
   DOWNLOADABLE,
   KIND_LABEL,
   STATUS_HELP,
@@ -11,6 +10,7 @@ import {
   STATUS_TONE,
   formatBytes,
   formatDate,
+  shareSummary,
 } from '../lib/format.ts';
 import type { StorageStore } from '../lib/storage-store.ts';
 
@@ -32,7 +32,17 @@ const META_LABELS: [string, string][] = [
   ['brain_region', 'Brain region'],
   ['scope', 'Scope'],
   ['fps', 'Frame rate (Hz)'],
+  ['task', 'Task'],
+  ['annotation_tool', 'Annotation tool'],
+  ['task_details', 'Task details'],
+  ['analysis_tool', 'Analysis tool'],
+  ['analysis_settings', 'Settings used'],
+  ['deconvolved', 'Deconvolution done'],
+  ['deconvolution_method', 'Deconvolution method'],
 ];
+
+/** A meta value as text (booleans as yes / no). */
+const metaValue = (v: unknown): string => (typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v));
 
 /** The shares of the chosen space; a row opens to its files, downloads and delete. */
 export function SharesTable(props: SharesTableProps): JSX.Element {
@@ -63,8 +73,7 @@ export function SharesTable(props: SharesTableProps): JSX.Element {
           <thead>
             <tr>
               <th scope="col">Title</th>
-              <th scope="col">App</th>
-              <th scope="col">Kinds</th>
+              <th scope="col">Shared</th>
               <th scope="col" class="num">
                 Size
               </th>
@@ -97,8 +106,7 @@ export function SharesTable(props: SharesTableProps): JSX.Element {
                           {share.title}
                         </button>
                       </td>
-                      <td>{APP_LABEL[share.app] ?? share.app}</td>
-                      <td>{share.kinds.map((k) => KIND_LABEL[k] ?? k).join(', ')}</td>
+                      <td data-testid="share-summary">{shareSummary(share)}</td>
                       <td class="num">{formatBytes(share.declared_bytes)}</td>
                       <td>
                         <Badge
@@ -114,7 +122,7 @@ export function SharesTable(props: SharesTableProps): JSX.Element {
                     </tr>
                     <Show when={expanded()}>
                       <tr class="storage-table__details">
-                        <td colSpan={7}>
+                        <td colSpan={6}>
                           <ShareDetails
                             share={share}
                             canDelete={canDelete(share)}
@@ -150,8 +158,10 @@ function ShareDetails(props: {
   const meta = () =>
     META_LABELS.flatMap(([key, label]) => {
       const v = props.share.meta?.[key];
-      return v === undefined || v === null || v === '' ? [] : [[label, String(v)] as const];
+      return v === undefined || v === null || v === '' ? [] : [[label, metaValue(v)] as const];
     });
+  const credit = () =>
+    [props.share.credit_name, props.share.credit_lab].filter((x): x is string => !!x).join(', ');
 
   async function download(file: ShareFile): Promise<void> {
     setError(null);
@@ -212,8 +222,8 @@ function ShareDetails(props: {
           <strong>CaLab team:</strong> {props.share.review_note}
         </p>
       </Show>
-      <Show when={meta().length > 0}>
-        <dl class="storage-details__meta">
+      <Show when={meta().length > 0 || credit() !== ''}>
+        <dl class="storage-details__meta" data-testid="share-meta">
           <For each={meta()}>
             {([label, value]) => (
               <>
@@ -222,6 +232,10 @@ function ShareDetails(props: {
               </>
             )}
           </For>
+          <Show when={credit() !== ''}>
+            <dt>Credit</dt>
+            <dd>{credit()}</dd>
+          </Show>
         </dl>
       </Show>
       <ul class="storage-files" data-testid="share-files">
@@ -271,11 +285,6 @@ function ShareDetails(props: {
         )}
       </Show>
       <div class="storage-details__actions">
-        <span class="storage-muted">
-          {props.share.benchmark_ok
-            ? 'The CaLab team may use this to develop and benchmark the tools.'
-            : 'Not used for developing or benchmarking the tools.'}
-        </span>
         <Show when={props.canDelete}>
           <button
             type="button"

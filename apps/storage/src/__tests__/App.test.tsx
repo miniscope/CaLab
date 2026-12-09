@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import App from '../App.tsx';
-import { auth, flush, LAB, ME, mocks, resetMocks } from './mock-community.ts';
+import { auth, flush, GiB, LAB, LIMITS, ME, mocks, resetMocks } from './mock-community.ts';
 
 vi.mock('@calab/community', async (orig) => ({
   ...(await orig<object>()),
@@ -40,7 +40,10 @@ describe('signed out', () => {
     const text = root.textContent ?? '';
     expect(text).toContain('Nothing is public');
     expect(text).toContain('500 GB per share');
-    expect(text).toContain('3 TB');
+    expect(text).not.toContain('3 TB'); // bucket-wide figures are for the CaLab team
+    expect(q('[data-testid="terms"]')!.textContent).toContain(
+      'never published or shared with anyone outside CaLab',
+    );
     expect(q('[data-testid="kind-list"]')!.textContent).toContain('.avi');
     expect(q('[data-testid="kind-list"]')!.textContent).toContain('timeStamps.csv');
     expect(q('[data-testid="terms"]')).not.toBeNull();
@@ -77,8 +80,13 @@ describe('signed in', () => {
     expect(q('[data-testid="usage-personal"]')!.textContent).toContain('12.0 GB of 500.0 GB');
     expect(q(`[data-testid="usage-${LAB.id}"]`)!.textContent).toContain(LAB.name);
     expect(q('[data-testid="usage-open"]')!.textContent).toContain('1 of 3');
-    expect(q('[data-testid="usage-global"]')!.textContent).toBe('2.00 TB');
-    expect(q('[data-testid="usage-all"]')!.textContent).toContain('1.00 TB of 3.00 TB');
+    // Bucket-wide usage is admin information: no bar, no free-space figure.
+    expect(q('[data-testid="usage-all"]')).toBeNull();
+    expect(q('[data-testid="global-low"]')).toBeNull();
+    expect(root.textContent).not.toContain('2.00 TB');
+    expect(q('[data-testid="space-help"]')!.textContent).toContain(
+      'Lab: every member of the lab sees and can download them',
+    );
     expect(mocks.listShares).toHaveBeenCalledWith({ lab_id: null });
     // Deleted shares are left out.
     expect(qa('[data-testid="share-row"]')).toHaveLength(3);
@@ -92,8 +100,22 @@ describe('signed in', () => {
       'you',
       'you',
     ]);
-    expect(root.textContent).toContain('CaTune');
+    // "Shared" says what each share holds (kinds, task / tool), not an app.
+    expect(qa('[data-testid="share-summary"]').map((c) => c.textContent)).toEqual([
+      'Raw imaging · from cala',
+      'Traces · CaTune',
+      'Raw imaging · from cala',
+    ]);
+    expect(qa('th').map((th) => th.textContent)).not.toContain('App');
     expect(root.textContent?.toLowerCase()).not.toContain('donat');
+  });
+
+  it('says CaLab storage is nearly full below 10 % free, without figures', async () => {
+    mocks.getShareLimits.mockResolvedValue({ ...LIMITS, global_free: 200 * GiB });
+    mount();
+    await flush();
+    expect(q('[data-testid="global-low"]')!.textContent).toContain('CaLab storage is nearly full');
+    expect(q('[data-testid="global-low"]')!.textContent).not.toMatch(/GB|TB/);
   });
 
   it('switches to a lab and names the member who uploaded', async () => {
@@ -106,7 +128,9 @@ describe('signed in', () => {
     expect(qa('[data-testid="share-row"]')).toHaveLength(1);
     expect(q('[data-testid="share-uploader"]')!.textContent).toBe('other@lab.edu');
     expect(q('[data-testid="share-status"]')!.textContent).toBe('approved');
-    expect(q('[data-testid="share-row"]')!.textContent).toContain('Behavior, Traces');
+    expect(q('[data-testid="share-summary"]')!.textContent).toBe(
+      'Behavior, Traces · open field · SLEAP',
+    );
   });
 
   it('opens a share to its files and downloads one through a presigned URL', async () => {
@@ -128,6 +152,17 @@ describe('signed in', () => {
     expect(tab.location.href).toBe('https://r2.example/get');
     expect(tab.opener).toBeNull();
     open.mockRestore();
+  });
+
+  it("shows a share's fields and credit in its details, no benchmark line", async () => {
+    mount();
+    await flush();
+    qa('[data-testid="share-row"] button')[1].click();
+    const meta = q('[data-testid="share-meta"]')!.textContent;
+    expect(meta).toContain('Analysis toolCaTune');
+    expect(meta).toContain('Deconvolution doneyes');
+    expect(meta).toContain('CreditA. Sharer, Sharer Lab');
+    expect(q('[data-testid="share-details"]')!.textContent).not.toMatch(/benchmark/i);
   });
 
   it('deletes a share only after the confirmation, and shows the server error', async () => {

@@ -1,6 +1,6 @@
 // Labels and number formats for the Storage page.
 
-import type { ShareApp, ShareKind, ShareStatus } from '@calab/community';
+import type { Share, ShareKind, ShareStatus } from '@calab/community';
 import type { Tone } from '@calab/ui';
 
 const KiB = 1024;
@@ -58,14 +58,6 @@ export const DOWNLOADABLE: ReadonlySet<ShareStatus> = new Set([
   'backed_up',
 ]);
 
-export const APP_LABEL: Record<ShareApp, string> = {
-  cala: 'cala',
-  cabana: 'CaBaNA',
-  cadecon: 'CaDecon',
-  catune: 'CaTune',
-  general: 'General',
-};
-
 export const KIND_LABEL: Record<ShareKind, string> = {
   'raw-imaging': 'Raw imaging',
   behavior: 'Behavior',
@@ -73,3 +65,24 @@ export const KIND_LABEL: Record<ShareKind, string> = {
   results: 'Results',
   other: 'Other',
 };
+
+/** A string meta field, trimmed, or null. */
+function metaText(share: Share, key: string): string | null {
+  const v = share.meta?.[key];
+  return typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
+}
+
+/**
+ * What a share holds, in a few words for the shares table: its kinds, then the
+ * behavior task and the analysis tool when given, and "from cala" for cala's
+ * in-app shares. E.g. "Behavior, Traces · open field · DeepLabCut".
+ */
+export function shareSummary(share: Share): string {
+  const parts = [share.kinds.map((k) => KIND_LABEL[k] ?? k).join(', ')];
+  for (const key of ['task', 'annotation_tool', 'analysis_tool']) {
+    const v = metaText(share, key);
+    if (v) parts.push(v);
+  }
+  if (share.app === 'cala') parts.push('from cala');
+  return parts.filter((p) => p !== '').join(' · ');
+}

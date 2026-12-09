@@ -1,7 +1,12 @@
 // The Share data form's fields and checks (apps/cala/docs/data-sharing.md), kept
 // out of the component so they can be tested without a DOM.
 
-import { SHARE_NOTES_MAX, SHARE_TITLE_MAX } from '@calab/community';
+import {
+  SHARE_CREDIT_LAB_MAX,
+  SHARE_CREDIT_NAME_MAX,
+  SHARE_NOTES_MAX,
+  SHARE_TITLE_MAX,
+} from '@calab/community';
 
 /** Form fields (strings as typed; converted on submit). */
 export interface ShareForm {
@@ -21,19 +26,14 @@ export interface ShareForm {
   fps: string;
   rights_attested: boolean;
   protocol_attested: boolean;
-  benchmark_ok: boolean;
   credit_name: string;
   credit_lab: string;
   notes: string;
 }
 
-/** Who sees a shared recording, and what happens to it. */
-export const WHO_SEES_TEXT =
-  'You, the members of the lab you share it with (if you pick a lab), and the CaLab team. Nothing is public. The CaLab team reviews each share, then backs it up to the lab server. You can delete it at any time.';
-
-/** The `benchmark_ok` checkbox. */
-export const BENCHMARK_OK_TEXT =
-  'The CaLab team may use this recording to develop and benchmark CaLab tools';
+/** What happens to a share after the upload; shown with the use disclaimer above the button. */
+export const REVIEW_TEXT =
+  'The CaLab team reviews each share, then backs it up to the lab server. You can delete it at any time.';
 
 /** An empty form; `title` is the recording's name, cut to the longest title allowed. */
 export function emptyForm(fps: number | null, title = ''): ShareForm {
@@ -52,7 +52,6 @@ export function emptyForm(fps: number | null, title = ''): ShareForm {
     fps: fps === null ? '' : String(fps),
     rights_attested: false,
     protocol_attested: false,
-    benchmark_ok: false,
     credit_name: '',
     credit_lab: '',
     notes: '',
@@ -78,10 +77,17 @@ export function missingFields(form: ShareForm): string[] {
     m.push('a depth of 0 to 10000 um');
   }
   if (!form.credit_name.trim()) m.push('your name (for credit)');
+  else if (form.credit_name.trim().length > SHARE_CREDIT_NAME_MAX) {
+    m.push(`a name of at most ${SHARE_CREDIT_NAME_MAX} characters`);
+  }
   if (!form.credit_lab.trim()) m.push('your lab (for credit)');
+  else if (form.credit_lab.trim().length > SHARE_CREDIT_LAB_MAX) {
+    m.push(`a lab name of at most ${SHARE_CREDIT_LAB_MAX} characters`);
+  }
   if (form.notes.length > SHARE_NOTES_MAX) {
     m.push(`notes of at most ${SHARE_NOTES_MAX} characters`);
   }
-  if (!form.rights_attested || !form.protocol_attested) m.push('both confirmations');
+  if (!form.rights_attested) m.push('confirm that you are authorized to share the data');
+  if (!form.protocol_attested) m.push('confirm the animal protocol');
   return m;
 }

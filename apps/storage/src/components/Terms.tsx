@@ -17,12 +17,16 @@ export function Terms(): JSX.Element {
         delete the lab's shares. The files are then removed from storage and from the backup.
       </li>
       <li>
-        <strong>Use.</strong> The CaLab team uses a share to develop and benchmark the CaLab tools
-        only if you allow it in the form (off unless you tick it).
+        <strong>Use.</strong> Shared data is used only inside the CaLab team, to develop and test
+        the CaLab tools. It is never published or shared with anyone outside CaLab.
       </li>
       <li>
-        <strong>You confirm</strong> that you may share the data and that it was recorded under an
-        approved animal protocol.
+        <strong>You confirm</strong> that you are authorized to share the data and that the animal
+        work was done under an approved animal protocol.
+      </li>
+      <li>
+        <strong>Credit.</strong> Each share carries your name and your lab, so the CaLab team can
+        credit you.
       </li>
       <li>
         <strong>Labs.</strong> Anyone signed in can create a lab and becomes its manager. Only the

@@ -1497,6 +1497,13 @@
 .cala-share__note {
   margin: 0;
 }
+.cala-share__disclaimer {
+  margin: 0;
+  padding: var(--space-xs) var(--space-sm);
+  border-left: 3px solid var(--accent);
+  background: var(--bg-secondary, transparent);
+  font-size: 0.85rem;
+}
 .cala-share__link {
   margin-top: var(--space-xs);
   padding: 0;

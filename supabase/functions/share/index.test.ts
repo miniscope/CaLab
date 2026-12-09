@@ -790,6 +790,8 @@ Deno.test('create stores the row, status uploading, total and normalised fields'
       file('0.avi', 5000),
       { name: 'b.csv', bytes: 0, sha256: SHA.toUpperCase(), kind: 'behavior' },
     ],
+    credit_name: '  A. Uploader ',
+    credit_lab: ' Some Lab  ',
   });
   assertMatch(id, /^[0-9a-f-]{36}$/);
   const row = env.db.shares.get(id)!;
@@ -802,6 +804,7 @@ Deno.test('create stores the row, status uploading, total and normalised fields'
   assertEquals(row.files[1], { name: 'b.csv', bytes: 0, sha256: SHA, kind: 'behavior' });
   assertEquals(row.meta, { indicator: 'GCaMP6f', fps: 20 });
   assertEquals([row.benchmark_ok, row.contact_ok], [true, false]);
+  assertEquals([row.credit_name, row.credit_lab], ['A. Uploader', 'Some Lab']);
   assertEquals(row.uploads, {});
 });
 
@@ -828,6 +831,12 @@ Deno.test('create rejects bad fields', async () => {
     [{ protocol_attested: 'true' }, 400, 'protocol_attested'],
     [{ credit_name: 'x'.repeat(121) }, 400, 'credit_name'],
     [{ credit_lab: 'x'.repeat(201) }, 400, 'credit_lab'],
+    [{ credit_name: undefined }, 400, 'credit_name is required: your name'],
+    [{ credit_name: null }, 400, 'credit_name is required'],
+    [{ credit_name: '   ' }, 400, 'credit_name is required'],
+    [{ credit_name: 7 }, 400, 'credit_name must be text'],
+    [{ credit_lab: undefined }, 400, 'credit_lab is required: the name of your lab'],
+    [{ credit_lab: '' }, 400, 'credit_lab is required'],
     [{ lab_id: 'lab-1' }, 400, 'lab_id'],
     [{ files: [] }, 400, 'files'],
     [{ files: {} }, 400, 'files'],

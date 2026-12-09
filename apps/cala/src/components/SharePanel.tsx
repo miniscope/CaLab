@@ -26,8 +26,13 @@ import {
   EXPRESSION_OPTIONS,
   PREPARATION_OPTIONS,
   SCOPE_MODEL_OPTIONS,
+  SHARE_CREDIT_LAB_MAX,
+  SHARE_CREDIT_NAME_MAX,
   SHARE_NOTES_MAX,
+  SHARE_PROTOCOL_TEXT,
+  SHARE_RIGHTS_TEXT,
   SHARE_TITLE_MAX,
+  SHARE_USE_TEXT,
 } from '@calab/community';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
 import { PresetField } from './PresetField.tsx';
@@ -42,13 +47,7 @@ import {
   type ShareJob,
   type SharePhase,
 } from '../lib/share-runner.ts';
-import {
-  BENCHMARK_OK_TEXT,
-  WHO_SEES_TEXT,
-  emptyForm,
-  missingFields,
-  type ShareForm,
-} from '../lib/share-form.ts';
+import { REVIEW_TEXT, emptyForm, missingFields, type ShareForm } from '../lib/share-form.ts';
 import { DELETABLE, type ShareUiStore } from '../lib/share-store.ts';
 import type { ShareSource } from '../workers/share-types.ts';
 
@@ -124,12 +123,12 @@ export function SharePanel(props: SharePanelProps): JSX.Element {
         </p>
         <ul class="cala-share__why">
           <li>
-            <strong>cala gets better on your kind of data.</strong> If you allow it, the CaLab team
-            develops and benchmarks the tools on your recording.
+            <strong>cala gets better on your kind of data.</strong> The CaLab team develops and
+            tests the tools on your recording.
           </li>
           <li>
             <strong>Private.</strong> Only you, your lab (if you pick one) and the CaLab team see
-            it. Nothing is public.
+            it. It is never published.
           </li>
           <li>
             <strong>Credit.</strong> Our own papers acknowledge every lab whose data they use.
@@ -293,11 +292,10 @@ export function ShareFormView(props: SharePanelProps & { onClose: () => void }):
           title: form.title.trim(),
           notes: optional(form.notes),
           meta,
-          benchmark_ok: form.benchmark_ok,
           rights_attested: form.rights_attested,
           protocol_attested: form.protocol_attested,
-          credit_name: optional(form.credit_name),
-          credit_lab: optional(form.credit_lab),
+          credit_name: form.credit_name.trim(),
+          credit_lab: form.credit_lab.trim(),
           // Signing in with an email already lets the team reach the sharer (no separate opt-in).
           contact_ok: true,
         },
@@ -475,19 +473,22 @@ export function ShareFormView(props: SharePanelProps & { onClose: () => void }):
         {text('led_power', 'LED power', { max: 64 })}
       </fieldset>
 
-      <fieldset class="cala-share__group" data-testid="share-who">
-        <legend>Who sees it?</legend>
-        <p class="cala-share__note" data-testid="share-who-text">
-          {WHO_SEES_TEXT}
-        </p>
-        <label class="cala-share__check">
-          <input
-            type="checkbox"
-            checked={form.benchmark_ok}
-            data-testid="share-benchmark"
-            onChange={(e) => setForm('benchmark_ok', e.currentTarget.checked)}
-          />{' '}
-          {BENCHMARK_OK_TEXT}
+      <fieldset class="cala-share__group">
+        <legend>Credit</legend>
+        {text('credit_name', 'Your name', { required: true, max: SHARE_CREDIT_NAME_MAX })}
+        {text('credit_lab', 'Lab', {
+          required: true,
+          max: SHARE_CREDIT_LAB_MAX,
+          placeholder: 'lab name, institution',
+        })}
+        <label class="cala-share__field">
+          <span>Notes</span>
+          <textarea
+            maxLength={SHARE_NOTES_MAX}
+            rows={2}
+            value={form.notes}
+            onInput={(e) => setForm('notes', e.currentTarget.value)}
+          />
         </label>
       </fieldset>
 
@@ -500,7 +501,7 @@ export function ShareFormView(props: SharePanelProps & { onClose: () => void }):
             data-testid="share-rights"
             onChange={(e) => setForm('rights_attested', e.currentTarget.checked)}
           />{' '}
-          I have the right to share this data with the CaLab team. *
+          {SHARE_RIGHTS_TEXT} *
         </label>
         <label class="cala-share__check">
           <input
@@ -509,26 +510,7 @@ export function ShareFormView(props: SharePanelProps & { onClose: () => void }):
             data-testid="share-protocol"
             onChange={(e) => setForm('protocol_attested', e.currentTarget.checked)}
           />{' '}
-          The recordings were made under an approved animal protocol. *
-        </label>
-      </fieldset>
-
-      <fieldset class="cala-share__group">
-        <legend>Credit</legend>
-        {text('credit_name', 'Name', { required: true, max: 100 })}
-        {text('credit_lab', 'Lab', {
-          required: true,
-          max: 100,
-          placeholder: 'lab name, institution',
-        })}
-        <label class="cala-share__field">
-          <span>Notes</span>
-          <textarea
-            maxLength={SHARE_NOTES_MAX}
-            rows={2}
-            value={form.notes}
-            onInput={(e) => setForm('notes', e.currentTarget.value)}
-          />
+          {SHARE_PROTOCOL_TEXT} *
         </label>
       </fieldset>
 
@@ -549,6 +531,9 @@ export function ShareFormView(props: SharePanelProps & { onClose: () => void }):
           </div>
         )}
       </Show>
+      <p class="cala-share__disclaimer" data-testid="share-disclaimer">
+        {SHARE_USE_TEXT} {REVIEW_TEXT}
+      </p>
       <p class="cala-share__actions">
         <button
           type="submit"

@@ -45,7 +45,6 @@ export function SignedOut(): JSX.Element {
           <li>500 GB per share.</li>
           <li>500 GB per lab, and 500 GB in your personal space.</li>
           <li>3 shares uploading or awaiting review at a time, per person.</li>
-          <li>3 TB for all of CaLab together.</li>
           <li>Uploads not finished within 48 hours are removed.</li>
         </ul>
       </section>

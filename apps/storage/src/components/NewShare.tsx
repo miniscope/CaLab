@@ -3,19 +3,40 @@ import { createStore } from 'solid-js/store';
 import { confirmAction } from '@calab/ui';
 import {
   fieldOptions,
-  kindsFor,
   INDICATOR_OPTIONS,
   SCOPE_MODEL_OPTIONS,
-  SHARE_APPS,
+  SHARE_CREDIT_LAB_MAX,
+  SHARE_CREDIT_NAME_MAX,
   SHARE_NOTES_MAX,
+  SHARE_PROTOCOL_TEXT,
+  SHARE_RIGHTS_TEXT,
   SHARE_TITLE_MAX,
-  type ShareApp,
+  SHARE_USE_TEXT,
   type ShareKind,
 } from '@calab/community';
 import { KIND_LABEL, formatBytes } from '../lib/format.ts';
 import {
+  ANALYSIS_TOOL_OPTIONS,
+  ANNOTATION_TOOL_OPTIONS,
+  DECONVOLUTION_METHOD_OPTIONS,
+  LONG_TEXT_MAX,
+  SECTION_KINDS,
+  SECTION_LABEL,
+  TASK_OPTIONS,
+  WANTED,
+  allowedKinds,
+  consentReady,
+  draftOf,
+  emptyForm,
+  formMissing,
+  type FormState,
+  type Section,
+} from '../lib/share-form.ts';
+import {
   filesFromDataTransfer,
   filesFromInput,
+  fitKinds,
+  kindsWithin,
   stageFiles,
   stagedBytes,
   stagedFileError,
@@ -24,89 +45,10 @@ import {
   type StagedFile,
 } from '../lib/staged.ts';
 import type { StorageStore } from '../lib/storage-store.ts';
-import type { ShareDraft, UploadJob } from '../lib/upload-job.ts';
+import type { UploadJob } from '../lib/upload-job.ts';
 import { PresetField } from './PresetField.tsx';
 import { UploadPanel } from './UploadPanel.tsx';
 import { KindList } from './KindList.tsx';
-
-interface FormState {
-  app: ShareApp | '';
-  title: string;
-  notes: string;
-  indicator: string;
-  species: string;
-  brain_region: string;
-  scope: string;
-  fps: string;
-  credit_name: string;
-  credit_lab: string;
-  rights_attested: boolean;
-  protocol_attested: boolean;
-  contact_ok: boolean;
-  benchmark_ok: boolean;
-}
-
-const emptyForm = (): FormState => ({
-  app: '',
-  title: '',
-  notes: '',
-  indicator: '',
-  species: '',
-  brain_region: '',
-  scope: '',
-  fps: '',
-  credit_name: '',
-  credit_lab: '',
-  rights_attested: false,
-  protocol_attested: false,
-  contact_ok: false,
-  benchmark_ok: false,
-});
-
-const APP_HINT: Record<ShareApp, string> = {
-  cala: 'cala (raw recordings)',
-  cabana: 'CaBaNA (behavior and traces)',
-  cadecon: 'CaDecon',
-  catune: 'CaTune',
-  general: 'General (not for one tool)',
-};
-
-const optional = (s: string): string | null => (s.trim() === '' ? null : s.trim());
-
-/** Why the form (apart from the files) cannot be sent yet. */
-export function formMissing(f: FormState): string[] {
-  const out: string[] = [];
-  if (!f.app) out.push('choose the app the data is for');
-  if (f.title.trim() === '') out.push('give the share a title');
-  if (f.fps.trim() !== '' && !(Number(f.fps) > 0 && Number(f.fps) <= 1000)) {
-    out.push('the frame rate must be a number between 0 and 1000');
-  }
-  if (!f.rights_attested) out.push('confirm that you may share the data');
-  if (!f.protocol_attested) out.push('confirm the animal protocol');
-  return out;
-}
-
-function draftOf(f: FormState, labId: string | null): ShareDraft {
-  const meta: Record<string, unknown> = {};
-  for (const key of ['indicator', 'species', 'brain_region', 'scope'] as const) {
-    const v = optional(f[key]);
-    if (v) meta[key] = v;
-  }
-  if (f.fps.trim() !== '') meta.fps = Number(f.fps);
-  return {
-    lab_id: labId,
-    app: f.app as ShareApp,
-    title: f.title.trim(),
-    notes: optional(f.notes),
-    meta: Object.keys(meta).length > 0 ? meta : null,
-    benchmark_ok: f.benchmark_ok,
-    rights_attested: f.rights_attested,
-    protocol_attested: f.protocol_attested,
-    credit_name: optional(f.credit_name),
-    credit_lab: optional(f.credit_lab),
-    contact_ok: f.contact_ok,
-  };
-}
 
 export interface NewShareProps {
   store: StorageStore;
@@ -114,6 +56,10 @@ export interface NewShareProps {
   /** Show the shares (after an upload). */
   onDone: () => void;
 }
+
+type TextKey = 'title' | 'credit_name' | 'credit_lab';
+type LongKey = 'notes' | 'task_details' | 'analysis_settings';
+type CheckKey = 'rights_attested' | 'protocol_attested' | 'contact_ok';
 
 /** The "New share" tab: resume an unfinished upload, the form, and the upload's progress. */
 export function NewShare(props: NewShareProps): JSX.Element {
@@ -144,7 +90,10 @@ export function NewShare(props: NewShareProps): JSX.Element {
     setStaged((list) => list.map((s) => (s.id === id ? { ...s, kind } : s)));
   const remove = (id: number) => setStaged((list) => list.filter((s) => s.id !== id));
 
-  const fileProblems = () => stagedProblems(staged(), props.store.spaceLimits());
+  /** The staged files with their kinds fitted to the checked sections. */
+  const allowed = () => allowedKinds(form);
+  const fitted = () => fitKinds(staged(), allowed());
+  const fileProblems = () => stagedProblems(fitted(), props.store.spaceLimits());
   const missing = () => formMissing(form);
   const blocked = () =>
     job.pending() !== null ||
@@ -156,16 +105,11 @@ export function NewShare(props: NewShareProps): JSX.Element {
   async function submit(e: Event): Promise<void> {
     e.preventDefault();
     setTried(true);
-    if (blocked()) return;
-    await job.start(draftOf(form, props.store.space()), staged(), props.store.spaceName());
+    if (blocked() || !consentReady(form)) return;
+    await job.start(draftOf(form, props.store.space()), fitted(), props.store.spaceName());
   }
 
-  const text = (
-    key: 'title' | 'credit_name' | 'credit_lab',
-    label: string,
-    max: number,
-    required = false,
-  ) => (
+  const text = (key: TextKey, label: string, max: number, required = false) => (
     <label class="storage-field">
       <span class="storage-field__label">
         {label}
@@ -181,10 +125,20 @@ export function NewShare(props: NewShareProps): JSX.Element {
       />
     </label>
   );
-  const check = (
-    key: 'rights_attested' | 'protocol_attested' | 'contact_ok' | 'benchmark_ok',
-    label: JSX.Element,
-  ) => (
+  const long = (key: LongKey, label: string, max: number, placeholder: string) => (
+    <label class="storage-field">
+      <span class="storage-field__label">{label}</span>
+      <textarea
+        rows={3}
+        value={form[key]}
+        maxLength={max}
+        placeholder={placeholder}
+        data-testid={`field-${key}`}
+        onInput={(e) => setForm(key, e.currentTarget.value)}
+      />
+    </label>
+  );
+  const check = (key: CheckKey, label: JSX.Element) => (
     <label class="storage-check">
       <input
         type="checkbox"
@@ -194,6 +148,28 @@ export function NewShare(props: NewShareProps): JSX.Element {
       />{' '}
       {label}
     </label>
+  );
+  /** One section of "What are you sharing?": a checkbox that reveals its fields. */
+  const section = (key: Section, hint: string, fields: () => JSX.Element) => (
+    <div class="storage-section" classList={{ 'storage-section--open': form[key] }}>
+      <label class="storage-check storage-section__toggle">
+        <input
+          type="checkbox"
+          checked={form[key]}
+          data-testid={`section-${key}`}
+          onChange={(e) => setForm(key, e.currentTarget.checked)}
+        />{' '}
+        <strong>{SECTION_LABEL[key]}</strong>{' '}
+        <span class="storage-muted">
+          ({SECTION_KINDS[key].map((k) => KIND_LABEL[k]).join(', ')} files) {hint}
+        </span>
+      </label>
+      <Show when={form[key]}>
+        <div class="storage-section__fields" data-testid={`section-${key}-fields`}>
+          {fields()}
+        </div>
+      </Show>
+    </div>
   );
   const scopeOptions = () => [
     ...SCOPE_MODEL_OPTIONS,
@@ -220,6 +196,123 @@ export function NewShare(props: NewShareProps): JSX.Element {
             <strong data-testid="form-space">{props.store.spaceName()}</strong> (change it above).
           </p>
 
+          <fieldset class="storage-group" data-testid="what">
+            <legend>What are you sharing? *</legend>
+            <div class="storage-wanted" data-testid="wanted">
+              <p class="storage-wanted__title">What CaLab needs most</p>
+              <ul>
+                <For each={WANTED}>
+                  {(w) => (
+                    <li>
+                      <strong>{w.title}</strong> ({w.detail})
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </div>
+            <p class="storage-muted">Check every part this share holds.</p>
+            {section('raw', 'as recorded, no processing', () => (
+              <>
+                <PresetField
+                  label="Indicator"
+                  value={form.indicator}
+                  options={indicatorOptions()}
+                  onChange={(v) => setForm('indicator', v)}
+                />
+                <PresetField
+                  label="Species"
+                  value={form.species}
+                  options={fieldOptions().species}
+                  onChange={(v) => setForm('species', v)}
+                />
+                <PresetField
+                  label="Brain region"
+                  value={form.brain_region}
+                  options={fieldOptions().brainRegions}
+                  onChange={(v) => setForm('brain_region', v)}
+                />
+                <PresetField
+                  label="Scope"
+                  value={form.scope}
+                  options={scopeOptions()}
+                  onChange={(v) => setForm('scope', v)}
+                />
+                <label class="storage-field">
+                  <span class="storage-field__label">Frame rate (Hz)</span>
+                  <input
+                    type="number"
+                    min="0.1"
+                    max="1000"
+                    step="any"
+                    value={form.fps}
+                    data-testid="field-fps"
+                    onInput={(e) => setForm('fps', e.currentTarget.value)}
+                  />
+                </label>
+              </>
+            ))}
+            {section('behavior', 'annotated, with the task', () => (
+              <>
+                <PresetField
+                  label="Task"
+                  value={form.task}
+                  options={TASK_OPTIONS}
+                  onChange={(v) => setForm('task', v)}
+                />
+                <PresetField
+                  label="Annotation tool"
+                  value={form.annotation_tool}
+                  options={ANNOTATION_TOOL_OPTIONS}
+                  onChange={(v) => setForm('annotation_tool', v)}
+                />
+                {long(
+                  'task_details',
+                  'Task details',
+                  LONG_TEXT_MAX,
+                  'Trial structure, stimuli, timing, what the labels mean',
+                )}
+              </>
+            ))}
+            {section('analyzed', 'with the tool and settings', () => (
+              <>
+                <PresetField
+                  label="Analysis tool"
+                  value={form.analysis_tool}
+                  options={ANALYSIS_TOOL_OPTIONS}
+                  onChange={(v) => setForm('analysis_tool', v)}
+                />
+                {long(
+                  'analysis_settings',
+                  'Settings used',
+                  LONG_TEXT_MAX,
+                  'The parameters you ran it with (a settings file can also be added to the files)',
+                )}
+                <label class="storage-field">
+                  <span class="storage-field__label">Deconvolution done?</span>
+                  <select
+                    value={form.deconvolved}
+                    data-testid="field-deconvolved"
+                    onChange={(e) =>
+                      setForm('deconvolved', e.currentTarget.value as FormState['deconvolved'])
+                    }
+                  >
+                    <option value="">not given</option>
+                    <option value="no">no</option>
+                    <option value="yes">yes</option>
+                  </select>
+                </label>
+                <Show when={form.deconvolved === 'yes'}>
+                  <PresetField
+                    label="Method"
+                    value={form.deconvolution_method}
+                    options={DECONVOLUTION_METHOD_OPTIONS}
+                    onChange={(v) => setForm('deconvolution_method', v)}
+                  />
+                </Show>
+              </>
+            ))}
+          </fieldset>
+
           <fieldset class="storage-group">
             <legend>Files *</legend>
             <FilePicker onFiles={add} />
@@ -244,7 +337,7 @@ export function NewShare(props: NewShareProps): JSX.Element {
                   </tr>
                 </thead>
                 <tbody>
-                  <For each={staged()}>
+                  <For each={fitted()}>
                     {(s) => (
                       <tr data-testid="staged-row">
                         <td>
@@ -259,7 +352,7 @@ export function NewShare(props: NewShareProps): JSX.Element {
                         <td class="num">{formatBytes(s.file.size)}</td>
                         <td>
                           <Show
-                            when={kindsFor(s.name).length > 0}
+                            when={kindsWithin(s.name, allowed()).length > 0}
                             fallback={<span class="storage-muted">none</span>}
                           >
                             <select
@@ -268,7 +361,7 @@ export function NewShare(props: NewShareProps): JSX.Element {
                               data-testid="kind-select"
                               onChange={(e) => setKind(s.id, e.currentTarget.value as ShareKind)}
                             >
-                              <For each={kindsFor(s.name)}>
+                              <For each={kindsWithin(s.name, allowed())}>
                                 {(k) => <option value={k}>{KIND_LABEL[k]}</option>}
                               </For>
                             </select>
@@ -305,89 +398,26 @@ export function NewShare(props: NewShareProps): JSX.Element {
 
           <fieldset class="storage-group">
             <legend>About the share</legend>
-            <label class="storage-field">
-              <span class="storage-field__label">For app *</span>
-              <select
-                value={form.app}
-                data-testid="field-app"
-                onChange={(e) => setForm('app', e.currentTarget.value as ShareApp | '')}
-              >
-                <option value="">choose</option>
-                <For each={SHARE_APPS}>{(a) => <option value={a}>{APP_HINT[a]}</option>}</For>
-              </select>
-            </label>
             {text('title', 'Title', SHARE_TITLE_MAX, true)}
-            <label class="storage-field">
-              <span class="storage-field__label">Notes</span>
-              <textarea
-                rows={3}
-                value={form.notes}
-                maxLength={SHARE_NOTES_MAX}
-                placeholder="What is in it, anything the CaLab team should know"
-                data-testid="field-notes"
-                onInput={(e) => setForm('notes', e.currentTarget.value)}
-              />
-            </label>
+            {long(
+              'notes',
+              'Notes',
+              SHARE_NOTES_MAX,
+              'What is in it, anything the CaLab team should know',
+            )}
           </fieldset>
 
           <fieldset class="storage-group">
-            <legend>Recording (optional)</legend>
-            <PresetField
-              label="Indicator"
-              value={form.indicator}
-              options={indicatorOptions()}
-              onChange={(v) => setForm('indicator', v)}
-            />
-            <PresetField
-              label="Species"
-              value={form.species}
-              options={fieldOptions().species}
-              onChange={(v) => setForm('species', v)}
-            />
-            <PresetField
-              label="Brain region"
-              value={form.brain_region}
-              options={fieldOptions().brainRegions}
-              onChange={(v) => setForm('brain_region', v)}
-            />
-            <PresetField
-              label="Scope"
-              value={form.scope}
-              options={scopeOptions()}
-              onChange={(v) => setForm('scope', v)}
-            />
-            <label class="storage-field">
-              <span class="storage-field__label">Frame rate (Hz)</span>
-              <input
-                type="number"
-                min="0.1"
-                max="1000"
-                step="any"
-                value={form.fps}
-                data-testid="field-fps"
-                onInput={(e) => setForm('fps', e.currentTarget.value)}
-              />
-            </label>
-          </fieldset>
-
-          <fieldset class="storage-group">
-            <legend>Credit (optional)</legend>
-            {text('credit_name', 'Your name', 120)}
-            {text('credit_lab', 'Lab', 200)}
+            <legend>Credit *</legend>
+            {text('credit_name', 'Your name', SHARE_CREDIT_NAME_MAX, true)}
+            {text('credit_lab', 'Lab', SHARE_CREDIT_LAB_MAX, true)}
           </fieldset>
 
           <fieldset class="storage-group">
             <legend>Consent</legend>
-            {check('rights_attested', <>I may share this data with the CaLab team. *</>)}
-            {check(
-              'protocol_attested',
-              <>The animal work was done under an approved animal protocol. *</>,
-            )}
+            {check('rights_attested', <>{SHARE_RIGHTS_TEXT} *</>)}
+            {check('protocol_attested', <>{SHARE_PROTOCOL_TEXT} *</>)}
             {check('contact_ok', <>The CaLab team may email me about this share.</>)}
-            {check(
-              'benchmark_ok',
-              <>The CaLab team may use this to develop and benchmark the CaLab tools.</>,
-            )}
           </fieldset>
 
           <Show when={staged().length > 0 && fileProblems().length > 0}>
@@ -404,15 +434,23 @@ export function NewShare(props: NewShareProps): JSX.Element {
           <Show when={job.pending()}>
             <p class="storage-muted">Resume or delete the unfinished upload above first.</p>
           </Show>
+          <p class="storage-disclaimer" data-testid="use-disclaimer">
+            {SHARE_USE_TEXT}
+          </p>
           <div class="storage-actions">
             <button
               type="submit"
               class="btn-primary"
-              disabled={job.pending() !== null || (tried() && blocked())}
+              disabled={job.pending() !== null || !consentReady(form) || (tried() && blocked())}
               data-testid="submit-share"
             >
               Check files and upload
             </button>
+            <Show when={!consentReady(form)}>
+              <span class="storage-muted" data-testid="submit-hint">
+                Fill in your name and lab and tick both confirmations to upload.
+              </span>
+            </Show>
           </div>
         </form>
       </Show>

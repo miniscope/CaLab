@@ -107,9 +107,11 @@ describe('edge function calls', () => {
       kinds: ['raw-imaging'],
       title: 't',
       files: [{ name: 'a.avi', bytes: 3, sha256: 'ab', kind: 'raw-imaging' }],
-      benchmark_ok: false,
+      benchmark_ok: true,
       rights_attested: true,
       protocol_attested: true,
+      credit_name: 'A. Sharer',
+      credit_lab: 'Sharer Lab',
       contact_ok: false,
     };
     invoke.mockResolvedValueOnce({ data: { share_id: 'S' }, error: null });

@@ -77,6 +77,7 @@ export interface NewShare {
   benchmark_ok: boolean;
   rights_attested: true;
   protocol_attested: true;
+  /** Required on create; null only on rows made before credit was required. */
   credit_name: string | null;
   credit_lab: string | null;
   contact_ok: boolean;
@@ -397,6 +398,16 @@ function requiredText(b: Body, key: string, max: number): string {
   return t;
 }
 
+/** Credit for the share (`credit_name`, `credit_lab`): required, trimmed, with a plain message. */
+function creditText(b: Body, key: string, what: string, max: number): string {
+  const v = b[key];
+  if (v !== undefined && v !== null && typeof v !== 'string') fail(400, `${key} must be text`);
+  const t = typeof v === 'string' ? v.trim() : '';
+  if (t.length === 0) fail(400, `${key} is required: ${what}, for credit`);
+  if (t.length > max) fail(400, `${key} is longer than ${max} characters`);
+  return t;
+}
+
 function optionalText(b: Body, key: string, max: number): string | null {
   const v = b[key];
   if (v === undefined || v === null) return null;
@@ -582,8 +593,8 @@ export function validateCreate(
     benchmark_ok: requiredBool(body, 'benchmark_ok'),
     rights_attested: true,
     protocol_attested: true,
-    credit_name: optionalText(body, 'credit_name', 120),
-    credit_lab: optionalText(body, 'credit_lab', 200),
+    credit_name: creditText(body, 'credit_name', 'your name', 120),
+    credit_lab: creditText(body, 'credit_lab', 'the name of your lab', 200),
     contact_ok: requiredBool(body, 'contact_ok'),
   };
 }

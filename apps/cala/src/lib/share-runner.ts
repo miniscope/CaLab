@@ -143,7 +143,11 @@ export type RecordingMeta = {
 };
 
 /** What `create` gets besides the files; app and kinds are always `cala` / `raw-imaging`. */
-export type ShareRequest = Omit<NewShare, 'app' | 'kinds' | 'files' | 'meta' | 'lab_id'> & {
+/** `benchmark_ok` is not asked: the use disclaimer covers it, so the runner always sends true. */
+export type ShareRequest = Omit<
+  NewShare,
+  'app' | 'kinds' | 'files' | 'meta' | 'lab_id' | 'benchmark_ok'
+> & {
   /** The lab, or null for the uploader's personal space. */
   lab_id: string | null;
   meta: RecordingMeta;
@@ -193,6 +197,9 @@ export function checkJob(job: ShareJob): void {
     );
   }
   if (!s.title.trim()) throw new ShareRefused('The share needs a title.');
+  if (!s.credit_name?.trim() || !s.credit_lab?.trim()) {
+    throw new ShareRefused('Your name and lab are required, for credit.');
+  }
   if (!m.indicator.trim() || !m.species.trim() || !m.brain_region.trim() || !m.scope.trim()) {
     throw new ShareRefused('Indicator, species, brain region and scope are required.');
   }
@@ -233,7 +240,7 @@ export function limitsError(
     return `This recording (${size}) does not fit ${where}: ${formatBytes(space.used)} of ${formatBytes(space.limit)} used.`;
   }
   if (bytes > limits.global_free) {
-    return 'CaLab storage is full right now; please try again in a few days.';
+    return 'CaLab storage is nearly full; please contact the CaLab team.';
   }
   return null;
 }
@@ -604,11 +611,11 @@ export class ShareRunner {
           sha256: f.sha256!,
           kind: 'raw-imaging' as const,
         })),
-        benchmark_ok: s.benchmark_ok,
+        benchmark_ok: true,
         rights_attested: s.rights_attested,
         protocol_attested: s.protocol_attested,
-        credit_name: s.credit_name ?? null,
-        credit_lab: s.credit_lab ?? null,
+        credit_name: s.credit_name.trim(),
+        credit_lab: s.credit_lab.trim(),
         contact_ok: s.contact_ok,
       });
       this.sent = 0;

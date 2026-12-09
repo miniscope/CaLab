@@ -178,7 +178,6 @@ function job(
       title: 'rec-1',
       notes: 'a note',
       meta,
-      benchmark_ok: false,
       rights_attested: true,
       protocol_attested: true,
       credit_name: 'Jane Doe',
@@ -255,7 +254,7 @@ describe('ShareRunner', () => {
       kinds: ['raw-imaging'],
       title: 'rec-1',
       notes: 'a note',
-      benchmark_ok: false,
+      benchmark_ok: true,
       rights_attested: true,
       protocol_attested: true,
       credit_name: 'Jane Doe',
@@ -305,7 +304,7 @@ describe('ShareRunner', () => {
     const { api, calls } = fakeApi();
     const { store } = memStore();
     const { r } = runner(new FakeWorker([10]), api, store);
-    await r.run(job({ lab_id: 'lab-1', benchmark_ok: true }));
+    await r.run(job({ lab_id: 'lab-1' }));
     expect(calls.created[0]).toMatchObject({ lab_id: 'lab-1', benchmark_ok: true });
   });
 
@@ -471,6 +470,18 @@ describe('ShareRunner', () => {
     expect(calls.log).toEqual([]);
   });
 
+  it('refuses without credit (name and lab), before asking for limits', async () => {
+    for (const over of [{ credit_name: '  ' }, { credit_lab: '' }]) {
+      const worker = new FakeWorker([10]);
+      const { api, calls } = fakeApi();
+      const { store } = memStore();
+      const { r } = runner(worker, api, store);
+      const end = await r.run(job(over));
+      expect(end).toMatchObject({ kind: 'error', message: expect.stringMatching(/name and lab/) });
+      expect(calls.log).toEqual([]);
+    }
+  });
+
   it('reports an encoder error without creating anything', async () => {
     const worker = new FakeWorker([10]);
     worker.postMessage = (msg: ShareWorkerRequest) => {
@@ -514,7 +525,7 @@ describe('limitsError', () => {
       ),
     ).toMatch(/does not fit the lab's space/);
     expect(limitsError(limits({ global_free: 0.5 * GiB }), null, GiB)).toMatch(
-      /CaLab storage is full/,
+      /CaLab storage is nearly full; please contact the CaLab team/,
     );
   });
 });

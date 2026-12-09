@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   filesFromInput,
+  fitKinds,
+  kindsWithin,
   safeShareName,
   stageFiles,
   stagedKinds,
@@ -121,7 +123,35 @@ describe('stagedProblems', () => {
     expect(p).toHaveLength(4);
     expect(p[0]).toContain('one share may hold at most 500.0 GB');
     expect(p[1]).toContain('Not enough room in your personal space: 50.0 GB free');
-    expect(p[2]).toContain('CaLab storage has 100.0 GB free');
+    expect(p[2]).toBe('CaLab storage is nearly full; please contact the CaLab team.');
     expect(p[3]).toContain('3 shares uploading or awaiting review');
+  });
+});
+
+describe('fitKinds', () => {
+  const files = () =>
+    stageFiles([], [inc('0.avi'), inc('pose_DLC.csv'), inc('traces.npz'), inc('notes.pdf')]).staged;
+
+  it('keeps the guessed or picked kind when its section is checked', () => {
+    const all = ['raw-imaging', 'behavior', 'traces', 'results', 'other'] as const;
+    const staged = files();
+    expect(fitKinds(staged, all)).toEqual(staged);
+    const picked = staged.map((s) =>
+      s.name === 'pose_DLC.csv' ? { ...s, kind: 'traces' as const } : s,
+    );
+    expect(fitKinds(picked, all)[1].kind).toBe('traces');
+  });
+
+  it('moves a file to an allowed kind, or to none with the section it needs', () => {
+    const fitted = fitKinds(files(), ['behavior', 'other']);
+    expect(fitted.map((s) => s.kind)).toEqual(['behavior', 'behavior', null, 'other']);
+    expect(stagedProblems(fitted, null)).toEqual([
+      'traces.npz: fits only Traces or Results; check that section above or remove the file',
+    ]);
+    expect(kindsWithin('0.avi', ['behavior', 'other'])).toEqual(['behavior']);
+    expect(kindsWithin('pose_DLC.csv', ['traces', 'results', 'other'])).toEqual([
+      'traces',
+      'results',
+    ]);
   });
 });

@@ -26,7 +26,7 @@ const GLOBAL_CAP = 3 * 1024 * GiB;
 /** Space taken by labs the fixture user does not see. */
 const OTHERS_USED = 1100 * GiB;
 const OPEN_MAX = 3;
-const STATE_KEY = 'calab-storage-fixture-v1';
+const STATE_KEY = 'calab-storage-fixture-v2';
 
 const ME: ApiUser = { id: 'fixture-me', email: 'you@lab.example', app_metadata: {} };
 const COLLEAGUE = { id: 'fixture-colleague', email: 'colleague@lab.example' };
@@ -67,11 +67,11 @@ function share(
     notes: null,
     meta: null,
     declared_bytes: declared,
-    benchmark_ok: false,
+    benchmark_ok: true,
     rights_attested: true,
     protocol_attested: true,
-    credit_name: null,
-    credit_lab: null,
+    credit_name: p.user_id === COLLEAGUE.id ? 'B. Colleague' : 'A. You',
+    credit_lab: 'Miniscope Lab',
     contact_ok: true,
     review_note: null,
     backup_removed: false,
@@ -132,7 +132,6 @@ function seed(): State {
             scope: 'UCLA Miniscope V4',
             fps: 30,
           },
-          benchmark_ok: true,
           files: [
             avi(0, 1003 * MiB),
             avi(1, 1003 * MiB),
@@ -146,10 +145,17 @@ function seed(): State {
       share(
         'fx-2',
         {
-          title: 'CA1 traces for CaTune',
-          app: 'catune',
+          title: 'CA1 traces, deconvolved',
+          app: 'general',
           kinds: ['traces'],
           status: 'approved',
+          meta: {
+            data_types: ['analyzed'],
+            analysis_tool: 'Minian',
+            analysis_settings: 'Default Minian pipeline; CNMF with 3 iterations, noise freq 0.06.',
+            deconvolved: true,
+            deconvolution_method: 'CaTune/OASIS',
+          },
           files: [{ name: 'traces_m7_s3.npz', bytes: 118 * MiB, sha256: hex(3), kind: 'traces' }],
         },
         9,
@@ -158,13 +164,20 @@ function seed(): State {
         'fx-3',
         {
           title: 'Open field, DeepLabCut pose and traces',
-          app: 'cabana',
+          app: 'general',
           kinds: ['behavior', 'traces'],
           status: 'backed_up',
           lab_id: LAB_ID,
           user_id: COLLEAGUE.id,
-          credit_name: 'B. Colleague',
-          credit_lab: 'Miniscope Lab',
+          meta: {
+            data_types: ['behavior', 'analyzed'],
+            task: 'open field',
+            annotation_tool: 'DeepLabCut',
+            task_details:
+              '10 min free exploration in a 40 x 40 cm arena. Labels: nose, ears, tail base; 30 fps behavior camera synced to the scope by TTL.',
+            analysis_tool: 'cala',
+            deconvolved: false,
+          },
           files: [
             {
               name: 'openfield_DLC_resnet50.h5',
@@ -182,8 +195,14 @@ function seed(): State {
         'fx-4',
         {
           title: 'CaDecon results, batch 2',
-          app: 'cadecon',
+          app: 'general',
           kinds: ['results'],
+          meta: {
+            data_types: ['analyzed'],
+            analysis_tool: 'CaDecon',
+            deconvolved: true,
+            deconvolution_method: 'CaDecon',
+          },
           status: 'rejected',
           lab_id: LAB_ID,
           review_note: 'Same files as an earlier share; please delete one of them.',
@@ -198,6 +217,14 @@ function seed(): State {
           app: 'general',
           kinds: ['raw-imaging', 'other'],
           status: 'uploading',
+          meta: {
+            data_types: ['raw'],
+            indicator: 'GCaMP7f',
+            species: 'mouse',
+            brain_region: 'dorsal striatum',
+            scope: 'Inscopix nVista',
+            fps: 20,
+          },
           lab_id: LAB_ID,
           user_id: COLLEAGUE.id,
           files: [
@@ -441,6 +468,12 @@ export function installFixtureBackend(): void {
     },
     createShare: async (s: NewShare) => {
       await rtt();
+      if (!s.credit_name?.trim()) {
+        throw new FixtureError('credit_name is required: your name, for credit');
+      }
+      if (!s.credit_lab?.trim()) {
+        throw new FixtureError('credit_lab is required: the name of your lab, for credit');
+      }
       const l = limits();
       const bytes = s.files.reduce((a, f) => a + f.bytes, 0);
       if (l.open_used >= l.open_max) {
@@ -462,8 +495,8 @@ export function installFixtureBackend(): void {
         lab_id: s.lab_id ?? null,
         notes: s.notes ?? null,
         meta: s.meta ?? null,
-        credit_name: s.credit_name ?? null,
-        credit_lab: s.credit_lab ?? null,
+        credit_name: s.credit_name,
+        credit_lab: s.credit_lab,
         created_at: now,
         updated_at: now,
       });

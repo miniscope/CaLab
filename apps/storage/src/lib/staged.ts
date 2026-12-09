@@ -6,6 +6,7 @@ import {
   SHARE_FILE_NAME_MAX,
   guessKind,
   kindAccepts,
+  kindsFor,
   shareFileNameError,
   shareFilesError,
   type ShareKind,
@@ -121,11 +122,41 @@ export function stagedKinds(staged: readonly StagedFile[]): ShareKind[] {
   );
 }
 
+/** The kinds a file may take within `allowed` (the checked sections). */
+export function kindsWithin(name: string, allowed: readonly ShareKind[]): ShareKind[] {
+  return kindsFor(name).filter((k) => allowed.includes(k));
+}
+
+/**
+ * The staged files with each kind fitted to `allowed`: a file keeps its kind
+ * (guessed or picked) if allowed, else takes the guess if allowed, else the
+ * first allowed kind that accepts it, else none (then `stagedFileError` says
+ * which section it needs). The picked kinds are kept, so unchecking a section
+ * brings them back.
+ */
+export function fitKinds(
+  staged: readonly StagedFile[],
+  allowed: readonly ShareKind[],
+): StagedFile[] {
+  return staged.map((s) => {
+    if (s.kind !== null && allowed.includes(s.kind)) return s;
+    const guess = guessKind(s.name);
+    const kind =
+      guess !== null && allowed.includes(guess) ? guess : (kindsWithin(s.name, allowed)[0] ?? null);
+    return kind === s.kind ? s : { ...s, kind };
+  });
+}
+
 /** Why one staged file cannot be shared as it is, or null. */
 export function stagedFileError(s: StagedFile): string | null {
   const nameError = shareFileNameError(s.name);
   if (nameError) return nameError;
-  if (s.kind === null) return 'not an accepted file type';
+  if (s.kind === null) {
+    const fits = kindsFor(s.name);
+    return fits.length === 0
+      ? 'not an accepted file type'
+      : `fits only ${fits.map((k) => KIND_LABEL[k]).join(' or ')}; check that section above or remove the file`;
+  }
   if (!kindAccepts(s.kind, s.name)) return `not accepted as ${KIND_LABEL[s.kind]}`;
   return null;
 }
@@ -174,9 +205,7 @@ export function stagedProblems(
     );
   }
   if (total > l.global_free) {
-    problems.push(
-      `CaLab storage has ${formatBytes(l.global_free)} free right now, less than this share. Please contact the CaLab team.`,
-    );
+    problems.push('CaLab storage is nearly full; please contact the CaLab team.');
   }
   if (l.open_used >= l.open_max) {
     problems.push(

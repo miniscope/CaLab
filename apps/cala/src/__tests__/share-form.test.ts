@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  BENCHMARK_OK_TEXT,
-  WHO_SEES_TEXT,
-  emptyForm,
-  missingFields,
-  type ShareForm,
-} from '../lib/share-form.ts';
+import { SHARE_USE_TEXT } from '@calab/community';
+import { REVIEW_TEXT, emptyForm, missingFields, type ShareForm } from '../lib/share-form.ts';
 
 function filled(over: Partial<ShareForm> = {}): ShareForm {
   return {
@@ -23,19 +18,18 @@ function filled(over: Partial<ShareForm> = {}): ShareForm {
 }
 
 describe('share form', () => {
-  it('starts with the known frame rate, the recording name as title, personal space, benchmark off', () => {
+  it('starts with the known frame rate, the recording name as title, personal space', () => {
     const f = emptyForm(20, 'rec-1');
     expect(f.fps).toBe('20');
     expect(f.title).toBe('rec-1');
     expect(f.lab_id).toBe('');
-    expect(f.benchmark_ok).toBe(false);
+    expect('benchmark_ok' in f).toBe(false);
     expect(emptyForm(null).fps).toBe('');
     expect(emptyForm(null, 'x'.repeat(300)).title).toHaveLength(200);
   });
 
-  it('a complete form needs nothing; benchmark_ok is optional', () => {
+  it('a complete form needs nothing', () => {
     expect(missingFields(filled())).toEqual([]);
-    expect(missingFields(filled({ benchmark_ok: true }))).toEqual([]);
   });
 
   it('an empty form lists every required field', () => {
@@ -48,7 +42,8 @@ describe('share form', () => {
       'frame rate',
       'your name (for credit)',
       'your lab (for credit)',
-      'both confirmations',
+      'confirm that you are authorized to share the data',
+      'confirm the animal protocol',
     ]);
   });
 
@@ -58,21 +53,30 @@ describe('share form', () => {
     expect(missingFields(filled({ fps: '0' }))).toContain('frame rate');
     expect(missingFields(filled({ depth_um: '20000' }))).toContain('a depth of 0 to 10000 um');
     expect(missingFields(filled({ credit_lab: '' }))).toContain('your lab (for credit)');
-    expect(missingFields(filled({ protocol_attested: false }))).toContain('both confirmations');
+    expect(missingFields(filled({ credit_name: '   ' }))).toContain('your name (for credit)');
+    expect(missingFields(filled({ credit_name: 'x'.repeat(121) }))).toContain(
+      'a name of at most 120 characters',
+    );
+    expect(missingFields(filled({ credit_lab: 'x'.repeat(201) }))).toContain(
+      'a lab name of at most 200 characters',
+    );
+    expect(missingFields(filled({ rights_attested: false }))).toEqual([
+      'confirm that you are authorized to share the data',
+    ]);
+    expect(missingFields(filled({ protocol_attested: false }))).toEqual([
+      'confirm the animal protocol',
+    ]);
     expect(missingFields(filled({ notes: 'x'.repeat(4001) }))).toContain(
       'notes of at most 4000 characters',
     );
   });
 
-  it('says who sees a share, that nothing is public and it can be deleted', () => {
-    expect(WHO_SEES_TEXT).toMatch(/lab/);
-    expect(WHO_SEES_TEXT).toMatch(/CaLab team/);
-    expect(WHO_SEES_TEXT).toMatch(/Nothing is public/);
-    expect(WHO_SEES_TEXT).toMatch(/reviews .* backs it up to the lab server/);
-    expect(WHO_SEES_TEXT).toMatch(/delete it at any time/);
-    expect(BENCHMARK_OK_TEXT).toBe(
-      'The CaLab team may use this recording to develop and benchmark CaLab tools',
-    );
-    expect(`${WHO_SEES_TEXT} ${BENCHMARK_OK_TEXT}`).not.toMatch(/donat|DANDI/i);
+  it('says the data stays inside CaLab, is reviewed, and can be deleted', () => {
+    expect(SHARE_USE_TEXT).toMatch(/only inside the CaLab team, to develop and test/);
+    expect(SHARE_USE_TEXT).toMatch(/never published or shared with anyone outside CaLab/);
+    expect(SHARE_USE_TEXT).toMatch(/Members of the lab you share into/);
+    expect(REVIEW_TEXT).toMatch(/reviews .* backs it up to the lab server/);
+    expect(REVIEW_TEXT).toMatch(/delete it at any time/);
+    expect(`${SHARE_USE_TEXT} ${REVIEW_TEXT}`).not.toMatch(/donat|DANDI/i);
   });
 });

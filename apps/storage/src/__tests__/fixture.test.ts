@@ -37,19 +37,32 @@ describe('fixture backend', () => {
     expect(limits.open_used).toBe(1);
     expect(limits.personal.used).toBeGreaterThan(0);
 
+    // Sample shares say what they hold (data types and their fields) and carry credit.
+    const behavior = all.find((s) => s.kinds.includes('behavior'))!;
+    expect(behavior.meta).toMatchObject({ task: 'open field', annotation_tool: 'DeepLabCut' });
+    expect(all.every((s) => s.credit_name && s.credit_lab)).toBe(true);
+    expect(all.filter((s) => s.app !== 'cala').every((s) => s.app === 'general')).toBe(true);
+
     const file = new File([new Uint8Array(1000)], 'x.npz');
-    const id = await settle(
-      api.createShare({
-        app: 'general',
-        kinds: ['traces'],
-        title: 't',
-        files: [{ name: 'x.npz', bytes: 1000, sha256: '0'.repeat(64), kind: 'traces' }],
-        benchmark_ok: false,
-        rights_attested: true,
-        protocol_attested: true,
-        contact_ok: false,
-      }),
+    const newShare = {
+      app: 'general' as const,
+      kinds: ['traces' as const],
+      title: 't',
+      meta: { data_types: ['analyzed'] },
+      files: [{ name: 'x.npz', bytes: 1000, sha256: '0'.repeat(64), kind: 'traces' as const }],
+      benchmark_ok: true,
+      rights_attested: true,
+      protocol_attested: true,
+      credit_name: 'Jane Doe',
+      credit_lab: 'Doe Lab',
+      contact_ok: false,
+    };
+    const refused = expect(api.createShare({ ...newShare, credit_lab: ' ' })).rejects.toThrow(
+      'credit_lab is required',
     );
+    await vi.advanceTimersByTimeAsync(10_000);
+    await refused;
+    const id = await settle(api.createShare(newShare));
     const progress: number[] = [];
     await settle(api.uploadShareFile(id, file, { onProgress: (s) => progress.push(s) }));
     expect(progress.at(-1)).toBe(1000);

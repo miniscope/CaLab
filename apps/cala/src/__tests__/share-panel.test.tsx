@@ -118,17 +118,18 @@ afterEach(() => {
 });
 
 describe('Share data form', () => {
-  it('says who sees it, offers benchmark use (off), and blocks submit', () => {
+  it('shows the use disclaimer above the button, asks no benchmark opt-in, and blocks submit', () => {
     const { host, dispose } = mount();
     expect(host.querySelectorAll('input[type="radio"]').length).toBe(0);
-    expect(host.querySelector('[data-testid="share-who-text"]')!.textContent).toMatch(
-      /Nothing is public/,
+    const disclaimer = host.querySelector('[data-testid="share-disclaimer"]')!;
+    expect(disclaimer.textContent).toMatch(/never published or shared with anyone outside CaLab/);
+    expect(disclaimer.nextElementSibling!.querySelector('[data-testid="share-submit"]')).not.toBe(
+      null,
     );
-    const bench = host.querySelector<HTMLInputElement>('[data-testid="share-benchmark"]')!;
-    expect(bench.checked).toBe(false);
-    expect(bench.parentElement!.textContent).toContain(
-      'The CaLab team may use this recording to develop and benchmark CaLab tools',
-    );
+    expect(host.querySelector('[data-testid="share-benchmark"]')).toBeNull();
+    expect(
+      host.querySelector('[data-testid="share-rights"]')!.parentElement!.textContent,
+    ).toContain('I am authorized to share this data.');
     const submit = host.querySelector<HTMLButtonElement>('[data-testid="share-submit"]')!;
     expect(submit.disabled).toBe(true);
     expect(host.textContent).not.toMatch(/DANDI|donat/i);

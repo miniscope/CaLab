@@ -82,12 +82,20 @@ function type(sel: string, value: string): void {
   el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
 }
 
+const click = (sel: string) => q<HTMLInputElement>(sel)!.click();
+
+function fillCreditAndConsent(): void {
+  type('[data-testid="field-credit_name"]', ' Jane Doe ');
+  type('[data-testid="field-credit_lab"]', 'Doe Lab');
+  click('[data-testid="check-rights_attested"]');
+  click('[data-testid="check-protocol_attested"]');
+}
+
 function fillForm(): void {
-  type('[data-testid="field-app"]', 'cabana');
+  click('[data-testid="section-raw"]');
+  click('[data-testid="section-behavior"]');
   type('[data-testid="field-title"]', 'Open field day 1');
-  for (const k of ['rights_attested', 'protocol_attested']) {
-    q<HTMLInputElement>(`[data-testid="check-${k}"]`)!.click();
-  }
+  fillCreditAndConsent();
 }
 
 const submit = () =>
@@ -118,19 +126,67 @@ describe('New share form', () => {
     submit();
     await flush();
     expect(q('[data-testid="form-missing"]')!.textContent).toContain('add files');
-    expect(q('[data-testid="form-missing"]')!.textContent).toContain('choose the app');
+    expect(q('[data-testid="form-missing"]')!.textContent).toContain('say what you are sharing');
+    expect(q('[data-testid="form-missing"]')!.textContent).toContain('your name');
     expect(q<HTMLButtonElement>('[data-testid="submit-share"]')!.disabled).toBe(true);
     expect(mocks.sha256File).not.toHaveBeenCalled();
     expect(mocks.createShare).not.toHaveBeenCalled();
   });
 
-  it('defaults benchmark use to off', async () => {
+  it('has no app choice and no benchmark box; the use disclaimer sits right above the button', async () => {
     await mount();
-    const box = q<HTMLInputElement>('[data-testid="check-benchmark_ok"]')!;
-    expect(box.checked).toBe(false);
-    expect(box.parentElement!.textContent).toContain(
-      'The CaLab team may use this to develop and benchmark the CaLab tools',
+    expect(q('[data-testid="field-app"]')).toBeNull();
+    expect(q('[data-testid="check-benchmark_ok"]')).toBeNull();
+    const disclaimer = q('[data-testid="use-disclaimer"]')!;
+    expect(disclaimer.textContent).toContain('used only inside the CaLab team');
+    expect(disclaimer.textContent).toContain('never published or shared with anyone outside CaLab');
+    expect(disclaimer.nextElementSibling!.querySelector('[data-testid="submit-share"]')).not.toBe(
+      null,
     );
+    expect(q('[data-testid="check-rights_attested"]')!.parentElement!.textContent).toContain(
+      'I am authorized to share this data.',
+    );
+    expect(q('[data-testid="wanted"]')!.textContent).toContain('Raw calcium imaging, unprocessed');
+    expect(document.body.textContent?.toLowerCase()).not.toContain('donat');
+  });
+
+  it('keeps the button disabled until credit is filled and both boxes are ticked', async () => {
+    await mount();
+    const button = () => q<HTMLButtonElement>('[data-testid="submit-share"]')!;
+    expect(button().disabled).toBe(true);
+    type('[data-testid="field-credit_name"]', 'Jane Doe');
+    type('[data-testid="field-credit_lab"]', '   ');
+    click('[data-testid="check-rights_attested"]');
+    click('[data-testid="check-protocol_attested"]');
+    expect(button().disabled).toBe(true);
+    expect(q('[data-testid="submit-hint"]')).not.toBeNull();
+    type('[data-testid="field-credit_lab"]', 'Doe Lab');
+    expect(button().disabled).toBe(false);
+    expect(q('[data-testid="submit-hint"]')).toBeNull();
+    click('[data-testid="check-protocol_attested"]');
+    expect(button().disabled).toBe(true);
+  });
+
+  it("reveals each section's fields and offers only the kinds of the checked sections", async () => {
+    await mount();
+    expect(q('[data-testid="section-behavior-fields"]')).toBeNull();
+    pick(new File(['x'], '0.avi'), new File(['y'], 'traces.npz'), new File(['z'], 'notes.pdf'));
+    click('[data-testid="section-behavior"]');
+    expect(q('[data-testid="section-behavior-fields"]')!.textContent).toContain('Task details');
+    const selects = qa<HTMLSelectElement>('[data-testid="kind-select"]');
+    // 0.avi as behavior video; traces.npz fits no checked section; notes go with any share.
+    expect(selects.map((s) => s.value)).toEqual(['behavior', 'other']);
+    expect([...selects[0].options].map((o) => o.value)).toEqual(['behavior']);
+    expect(q('[data-testid="file-problems"]')!.textContent).toContain(
+      'traces.npz: fits only Traces or Results',
+    );
+    click('[data-testid="section-analyzed"]');
+    expect(q('[data-testid="file-problems"]')).toBeNull();
+    expect(q('[data-testid="section-analyzed-fields"]')!.textContent).toContain('Settings used');
+    // Unchecking brings the guessed kind back.
+    click('[data-testid="section-behavior"]');
+    click('[data-testid="section-raw"]');
+    expect(qa<HTMLSelectElement>('[data-testid="kind-select"]')[0].value).toBe('raw-imaging');
   });
 
   it('hashes every file, creates the share, uploads each file, then finishes', async () => {
@@ -150,15 +206,15 @@ describe('New share form', () => {
     ]);
     expect(mocks.createShare).toHaveBeenCalledWith({
       lab_id: null,
-      app: 'cabana',
+      app: 'general',
       title: 'Open field day 1',
       notes: null,
-      meta: { fps: 30 },
-      benchmark_ok: false,
+      meta: { data_types: ['raw', 'behavior'], fps: 30 },
+      benchmark_ok: true,
       rights_attested: true,
       protocol_attested: true,
-      credit_name: null,
-      credit_lab: null,
+      credit_name: 'Jane Doe',
+      credit_lab: 'Doe Lab',
       contact_ok: false,
       kinds: ['raw-imaging', 'behavior'],
       files: [

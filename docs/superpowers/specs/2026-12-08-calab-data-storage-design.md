@@ -19,16 +19,20 @@ route goes away completely.
 
 ## Decisions
 
-| Topic            | Decision                                                                                                 |
-| ---------------- | -------------------------------------------------------------------------------------------------------- |
-| Name             | "Share data" / "share", never "donate" / "donation".                                                     |
-| Public data      | None. No DANDI, no public view, no browse page.                                                          |
-| Storage tab      | Visible to anyone; uploading needs sign-in.                                                              |
-| Who sees a share | Its uploader, members of its lab, and the CaLab team (admin role). Nobody else.                          |
-| Where files live | R2 is the primary copy (kept, not transit). solaris holds a reviewed backup.                             |
-| Apps             | App-agnostic: cala, CaBaNA, CaDecon, CaTune. Each share records which app it is for and what kind it is. |
-| Review           | Every share is reviewed by the CaLab team before backup, with the existing notification email.           |
-| Billing          | Separate Cloudflare account "CaLab"; Daniel is Super Administrator and holds the card.                   |
+| Topic            | Decision                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------ |
+| Name             | "Share data" / "share", never "donate" / "donation".                                                   |
+| Public data      | None. No DANDI, no public view, no browse page.                                                        |
+| Storage tab      | Visible to anyone; uploading needs sign-in.                                                            |
+| Who sees a share | Its uploader, members of its lab, and the CaLab team (admin role). Nobody else.                        |
+| Where files live | R2 is the primary copy (kept, not transit). solaris holds a reviewed backup.                           |
+| Apps             | App-agnostic. The Storage form asks what is shared (data-type sections), not an app: `app = general`.  |
+| Credit           | Required on every share: your name and your lab (the edge function refuses `create` without them).     |
+| Consent and use  | Two required boxes (authorized to share; animal protocol). Data is used only inside the CaLab team.    |
+| Benchmark use    | No opt-in box: the use disclaimer above the button covers it, so the forms send `benchmark_ok = true`. |
+| Bucket usage     | Admin information (admin Labs view). Users see it only as "nearly full" (under 10 % free, or no room). |
+| Review           | Every share is reviewed by the CaLab team before backup, with the existing notification email.         |
+| Billing          | Separate Cloudflare account "CaLab"; Daniel is Super Administrator and holds the card.                 |
 
 ## Users, labs and access
 
@@ -50,17 +54,35 @@ route goes away completely.
 A **share** is one upload: one session's files that belong together, e.g. a
 miniscope recording with its timestamps and the matching DeepLabCut file.
 
-| Field              | Notes                                                                                    |
-| ------------------ | ---------------------------------------------------------------------------------------- |
-| `lab_id`           | the lab, or null for the uploader's personal space                                       |
-| `app`              | `cala` \| `cabana` \| `cadecon` \| `catune` \| `general`                                 |
-| `kinds`            | one or more of `raw-imaging`, `behavior`, `traces`, `results`, `other`                   |
-| `title`, `notes`   | free text                                                                                |
-| biology and optics | the existing donation fields (indicator, species, region, scope, fps, ...), optional     |
-| `files`            | `[{name, bytes, sha256, kind}]`                                                          |
-| `benchmark_ok`     | the uploader lets the CaLab team use it to develop and benchmark the tools (default off) |
-| consent            | rights and animal-protocol attestations (as today); credit name and lab                  |
-| `status`           | see below                                                                                |
+| Field            | Notes                                                                                           |
+| ---------------- | ----------------------------------------------------------------------------------------------- |
+| `lab_id`         | the lab, or null for the uploader's personal space                                              |
+| `app`            | `general` from the Storage page, `cala` from cala's panel (server accepts the old list)         |
+| `kinds`          | one or more of `raw-imaging`, `behavior`, `traces`, `results`, `other`                          |
+| `title`, `notes` | free text                                                                                       |
+| `meta`           | the checked sections (`data_types`) and their fields, see below; at most 16 kB                  |
+| `files`          | `[{name, bytes, sha256, kind}]`                                                                 |
+| `benchmark_ok`   | kept in the table; always true from the forms (covered by the use disclaimer)                   |
+| consent          | `rights_attested` ("I am authorized to share this data") and `protocol_attested`, both required |
+| credit           | `credit_name` and `credit_lab`, required (trimmed, non-empty; 120 / 200 characters)             |
+| `status`         | see below                                                                                       |
+
+The Storage form's **What are you sharing?** first lists what CaLab wants most
+(raw imaging as recorded with timestamps; annotated behavior with the task
+details; analyzed data with the tool and settings), then three checkable
+sections, at least one required. Each allows its file kinds (`other` goes with
+any) and reveals its own `meta` fields:
+
+- **Raw imaging** (`raw-imaging`): indicator, species, brain region, scope, fps.
+- **Behavior** (`behavior`): `task`, `annotation_tool`, `task_details`.
+- **Analyzed data** (`traces`, `results`): `analysis_tool`,
+  `analysis_settings`, `deconvolved` (yes/no) and `deconvolution_method`.
+
+Right above the submit button both forms say: the data is used only inside the
+CaLab team to develop and test the CaLab tools, is never published or shared
+outside CaLab, and members of the lab you share into can see that lab's
+shares. The button stays disabled until credit is filled and both boxes are
+ticked.
 
 Accepted files, by extension, checked by the edge function:
 
@@ -136,15 +158,16 @@ key.
 - **`apps/storage`** (new Solid app, served at `/storage/`, linked from the
   landing page and each app's header): what sharing is, limits and terms;
   sign in; "My shares"; lab picker and lab management (create lab, add or
-  remove members); share table (title, app, kinds, size, status, uploaded by,
-  date); upload form (drag in files, pick kinds, metadata); download and
+  remove members); share table (title, what was shared: kinds plus task /
+  tool, size, status, uploaded by, date); upload form (what is shared, drag in
+  files, kinds within the checked sections, credit, consent); download and
   delete.
 - **cala**: the Donate panel becomes **Share data** (in-app decode to
   CALARAW, as today), without the public/CaLab-only choice and the DANDI
   subject fields; it creates a share with `app = cala`.
 - **CaBaNA**: the app is still a placeholder, so its data comes in through the
-  Storage page (`app = cabana`, kind `behavior` plus `traces`). An in-app
-  button follows when CaBaNA ships.
+  Storage page (`app = general`, Behavior and Analyzed data sections). An
+  in-app button follows when CaBaNA ships.
 - **Admin panel**: Shares view (replaces Donations), Labs view (labs, members,
   limits, usage).
 
@@ -226,7 +249,5 @@ are negligible at this scale. solaris disk is the other long-term cost.
 
 ## Open questions
 
-- Should `benchmark_ok` default to off, or be a required choice with nothing
-  preselected?
 - What happens to a lab's data when it is deleted or a lab stops using
   CaLab: kept on solaris, deleted in R2?

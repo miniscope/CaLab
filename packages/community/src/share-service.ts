@@ -84,11 +84,14 @@ export interface NewShare {
   notes?: string | null;
   meta?: Record<string, unknown> | null;
   files: ShareFile[];
+  /** Always true from the share forms: the use disclaimer (`SHARE_USE_TEXT`) covers it. */
   benchmark_ok: boolean;
+  /** "I am authorized to share this data" (`SHARE_RIGHTS_TEXT`); must be true. */
   rights_attested: boolean;
   protocol_attested: boolean;
-  credit_name?: string | null;
-  credit_lab?: string | null;
+  /** Required: the sharer's name and lab, for credit (trimmed, non-empty). */
+  credit_name: string;
+  credit_lab: string;
   contact_ok: boolean;
 }
 
@@ -178,9 +181,23 @@ export const SHARE_FILE_NAME_MAX = 200;
 export const SHARE_TITLE_MAX = 200;
 export const SHARE_NOTES_MAX = 4000;
 export const SHARE_META_MAX_BYTES = 16 * 1024;
+export const SHARE_CREDIT_NAME_MAX = 120;
+export const SHARE_CREDIT_LAB_MAX = 200;
 /** S3 allows 10000 parts, which caps one file at 625 GiB. */
 export const SHARE_MAX_FILE_BYTES = SHARE_PART_SIZE * 10000;
 export const SHARE_MAX_FILES = 10000;
+
+// ---------------------------------------------------------------------------
+// Consent wording, the same in every share form
+// ---------------------------------------------------------------------------
+
+/** The `rights_attested` checkbox. */
+export const SHARE_RIGHTS_TEXT = 'I am authorized to share this data.';
+/** The `protocol_attested` checkbox. */
+export const SHARE_PROTOCOL_TEXT = 'The animal work was done under an approved animal protocol.';
+/** How shared data is used; shown right above every share form's submit button. */
+export const SHARE_USE_TEXT =
+  "The data is used only inside the CaLab team, to develop and test the CaLab tools. It is never published or shared with anyone outside CaLab. Members of the lab you share into can see that lab's shares.";
 
 // ---------------------------------------------------------------------------
 // File names and kinds
