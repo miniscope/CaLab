@@ -249,6 +249,10 @@ describe('file names and kinds', () => {
     expect(guessKind('mouse1DLC_resnet50.h5')).toBe('behavior');
     expect(guessKind('session.boris')).toBe('behavior');
     expect(guessKind('arena.mp4')).toBe('behavior');
+    expect(guessKind('M1.slp')).toBe('behavior');
+    expect(guessKind('M1_tracking.npy')).toBe('behavior');
+    expect(guessKind('arena.mov')).toBe('behavior');
+    expect(guessKind('ephys.mat')).toBe('other');
     expect(guessKind('traces.csv')).toBe('traces');
     expect(guessKind('C.npy')).toBe('traces');
     expect(guessKind('results.zip')).toBe('results');

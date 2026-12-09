@@ -10,7 +10,8 @@ const NAME_SPELLING: Record<string, string> = {
 
 const KIND_HINT: Record<(typeof SHARE_KINDS)[number], string> = {
   'raw-imaging': 'recordings as they came off the scope',
-  behavior: 'DeepLabCut, BORIS or Keypoint-MoSeq files, behavior video',
+  behavior:
+    'tracking, pose, labels or trial events (e.g. DeepLabCut, SLEAP, MoSeq, BORIS), behavior video',
   traces: 'extracted traces',
   results: 'analysis results and CaLab exports',
   other: 'notes and protocols',

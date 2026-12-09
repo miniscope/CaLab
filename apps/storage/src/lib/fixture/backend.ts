@@ -139,6 +139,7 @@ function seed(): State {
           status: 'backed_up',
           meta: {
             data_types: ['behavior', 'analyzed'],
+            behavior_measures: ['position', 'pose keypoints'],
             task: 'open field',
             annotation_tool: 'DeepLabCut',
             task_details:

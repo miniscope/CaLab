@@ -204,7 +204,19 @@ const DATA_EXTENSIONS = ['.npz', '.npy', '.h5', '.nwb', '.csv', '.json', '.zip']
 /** Accepted file extensions per kind (lower case; matched case-insensitively). */
 export const SHARE_KIND_EXTENSIONS: Readonly<Record<ShareKind, readonly string[]>> = {
   'raw-imaging': ['.avi', '.tif', '.tiff', '.mkv', '.calaraw.gz'],
-  behavior: ['.csv', '.h5', '.tsv', '.boris', '.mp4', '.avi'],
+  behavior: [
+    '.csv',
+    '.h5',
+    '.tsv',
+    '.boris',
+    '.slp',
+    '.mat',
+    '.npy',
+    '.nwb',
+    '.mp4',
+    '.avi',
+    '.mov',
+  ],
   traces: DATA_EXTENSIONS,
   results: DATA_EXTENSIONS,
   other: ['.txt', '.md', '.pdf', '.yaml', '.abf', '.mat', '.nwb', '.h5', '.rhd', '.smr'],
@@ -245,13 +257,14 @@ export function kindsFor(name: string): ShareKind[] {
   return SHARE_KINDS.filter((k) => kindAccepts(k, name));
 }
 
-const BEHAVIOR_HINT = /dlc|deeplabcut|boris|moseq|behav|pose|keypoint/i;
+const BEHAVIOR_HINT =
+  /dlc|deeplabcut|sleap|boris|moseq|behav|pose|keypoint|track|ethovision|syllable/i;
 
 /**
  * The most likely kind for a file, from its name; null if no kind accepts it.
  * Ambiguous endings: `.avi` is raw imaging unless the name hints at behavior;
- * `.csv` / `.h5` are behavior if the name hints at it (DeepLabCut, BORIS,
- * Keypoint-MoSeq), otherwise traces; `.zip` and `.json` are results. The user
+ * `.csv` / `.h5` / `.npy` / `.nwb` / `.mat` are behavior if the name hints at it
+ * (DeepLabCut, SLEAP, BORIS, MoSeq, tracking), otherwise traces or other; `.zip` and `.json` are results. The user
  * can always change it.
  */
 export function guessKind(name: string): ShareKind | null {
@@ -264,6 +277,7 @@ export function guessKind(name: string): ShareKind | null {
   if (kinds.includes('raw-imaging')) return 'raw-imaging';
   if (lower.endsWith('.zip') || lower.endsWith('.json')) return 'results';
   if (kinds.includes('traces')) return 'traces';
+  if (kinds.includes('other')) return 'other';
   return kinds[0];
 }
 

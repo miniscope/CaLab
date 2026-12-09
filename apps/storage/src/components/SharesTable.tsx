@@ -35,8 +35,9 @@ const META_LABELS: [string, string][] = [
   ['expression', 'Expression'],
   ['led_power', 'LED power'],
   ['gain', 'Gain'],
+  ['behavior_measures', 'Extracted from video'],
   ['task', 'Task'],
-  ['annotation_tool', 'Annotation tool'],
+  ['annotation_tool', 'Tool used'],
   ['task_details', 'Task details'],
   ['analysis_tool', 'Analysis tool'],
   ['analysis_settings', 'Settings used'],
@@ -44,8 +45,9 @@ const META_LABELS: [string, string][] = [
   ['deconvolution_method', 'Deconvolution method'],
 ];
 
-/** A meta value as text (booleans as yes / no). */
-const metaValue = (v: unknown): string => (typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v));
+/** A meta value as text (booleans as yes / no, lists comma-separated). */
+const metaValue = (v: unknown): string =>
+  typeof v === 'boolean' ? (v ? 'yes' : 'no') : Array.isArray(v) ? v.join(', ') : String(v);
 
 /**
  * The user's shares; a row opens to its details and files. Files cannot be

@@ -21,6 +21,8 @@ import { fpsFromMiniscopeMeta, isMiniscopeMeta } from '../lib/miniscope-meta.ts'
 import {
   ANALYSIS_TOOL_OPTIONS,
   ANNOTATION_TOOL_OPTIONS,
+  BEHAVIOR_MEASURES,
+  BEHAVIOR_MEASURE_HINT,
   DECONVOLUTION_METHOD_OPTIONS,
   LONG_TEXT_MAX,
   SECTION_LABEL,
@@ -32,6 +34,7 @@ import {
   emptyForm,
   formMissing,
   type FormState,
+  type BehaviorMeasure,
   type YesNo,
   type Section,
 } from '../lib/share-form.ts';
@@ -208,6 +211,10 @@ export function NewShare(props: NewShareProps): JSX.Element {
       {label}
     </label>
   );
+  const toggleMeasure = (m: BehaviorMeasure, on: boolean) =>
+    setForm('measures', (list) =>
+      on ? [...list.filter((x) => x !== m), m] : list.filter((x) => x !== m),
+    );
   /** One section of "What are you sharing?": a checkbox that reveals its fields. */
   const section = (key: Section, hint: string, fields: () => JSX.Element) => {
     const hintId = createUniqueId();
@@ -359,8 +366,25 @@ export function NewShare(props: NewShareProps): JSX.Element {
                 </Show>
               </>
             ))}
-            {section('behavior', 'annotated, with the task', () => (
+            {section('behavior', 'tracking, poses or labels, with the task', () => (
               <>
+                <fieldset class="storage-measures" data-testid="behavior-measures">
+                  <legend class="storage-field__label">What was extracted from the video?</legend>
+                  <For each={BEHAVIOR_MEASURES}>
+                    {(m) => (
+                      <label class="storage-check">
+                        <input
+                          type="checkbox"
+                          checked={form.measures.includes(m)}
+                          aria-label={m}
+                          data-testid={`measure-${m.replace(/ /g, '-')}`}
+                          onChange={(e) => toggleMeasure(m, e.currentTarget.checked)}
+                        />{' '}
+                        {m} <span class="storage-muted">({BEHAVIOR_MEASURE_HINT[m]})</span>
+                      </label>
+                    )}
+                  </For>
+                </fieldset>
                 <PresetField
                   label="Task"
                   value={form.task}
@@ -368,7 +392,7 @@ export function NewShare(props: NewShareProps): JSX.Element {
                   onChange={(v) => setForm('task', v)}
                 />
                 <PresetField
-                  label="Annotation tool"
+                  label="Tool used"
                   value={form.annotation_tool}
                   options={ANNOTATION_TOOL_OPTIONS}
                   onChange={(v) => setForm('annotation_tool', v)}
@@ -377,7 +401,7 @@ export function NewShare(props: NewShareProps): JSX.Element {
                   'task_details',
                   'Task details',
                   LONG_TEXT_MAX,
-                  'Trial structure, stimuli, timing, what the labels mean',
+                  'Trial structure, stimuli, timing, arena size, what the labels and keypoints mean',
                 )}
                 <p class="storage-muted">
                   Include the timestamps of both the scope and the behavior camera: without them the

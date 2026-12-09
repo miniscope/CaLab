@@ -43,8 +43,9 @@ export const WANTED: readonly { title: string; detail: string }[] = [
       'straight from the scope, e.g. Miniscope AVI/TIFF + timestamps; several sessions of the same animal are especially useful',
   },
   {
-    title: 'Annotated behavior files',
-    detail: 'plus the task details of the experiment',
+    title: 'Behavior extracted from video',
+    detail:
+      'position, speed, head direction, pose keypoints, behavior labels or syllables, trial events; plus the task details',
   },
   {
     title: 'Analyzed data',
@@ -70,12 +71,41 @@ export const TASK_OPTIONS = [
   'home cage',
 ];
 
+/** What was extracted from the behavior video (multiple choice), in this order. */
+export const BEHAVIOR_MEASURES = [
+  'position',
+  'speed',
+  'head direction',
+  'pose keypoints',
+  'behavior labels',
+  'behavioral syllables',
+  'trial events',
+  'video only',
+] as const;
+export type BehaviorMeasure = (typeof BEHAVIOR_MEASURES)[number];
+
+/** How each measure is explained next to its checkbox. */
+export const BEHAVIOR_MEASURE_HINT: Record<BehaviorMeasure, string> = {
+  position: 'x, y tracking of the animal',
+  speed: 'locomotion, running wheel',
+  'head direction': 'head orientation or angle',
+  'pose keypoints': 'body parts, e.g. DeepLabCut or SLEAP',
+  'behavior labels': 'scored bouts, e.g. freezing, grooming, rearing',
+  'behavioral syllables': 'unsupervised motifs, e.g. MoSeq',
+  'trial events': 'cues, rewards, licks, shocks',
+  'video only': 'the behavior video, nothing extracted yet',
+};
+
 export const ANNOTATION_TOOL_OPTIONS = [
   'DeepLabCut',
   'SLEAP',
-  'BORIS',
   'Keypoint-MoSeq',
+  'BORIS',
+  'EthoVision',
+  'ezTrack',
+  'Bonsai',
   'manual scoring',
+  'custom script',
 ];
 
 export const ANALYSIS_TOOL_OPTIONS = [
@@ -124,6 +154,8 @@ export interface FormState {
   /** Electrophysiology recorded at the same time; '' not given. */
   ephys: YesNo;
   // Behavior
+  /** What was extracted from the video. */
+  measures: BehaviorMeasure[];
   task: string;
   annotation_tool: string;
   task_details: string;
@@ -165,6 +197,7 @@ export const emptyForm = (): FormState => ({
   animal_id: '',
   session_label: '',
   ephys: '',
+  measures: [],
   task: '',
   annotation_tool: '',
   task_details: '',
@@ -231,6 +264,9 @@ export function metaOf(f: FormState): Record<string, unknown> {
     yesNo('ephys_simultaneous', f.ephys);
   }
   if (f.behavior) {
+    // In BEHAVIOR_MEASURES order, whatever order they were checked in.
+    const measures = BEHAVIOR_MEASURES.filter((m) => f.measures.includes(m));
+    if (measures.length > 0) meta.behavior_measures = measures;
     put('task', f.task);
     put('annotation_tool', f.annotation_tool);
     put('task_details', f.task_details);

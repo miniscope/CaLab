@@ -216,7 +216,19 @@ const DATA_EXTENSIONS = ['.npz', '.npy', '.h5', '.nwb', '.csv', '.json', '.zip']
 /** Accepted file extensions per kind (lower case). */
 export const KIND_EXTENSIONS: Record<ShareKind, string[]> = {
   'raw-imaging': ['.avi', '.tif', '.tiff', '.mkv', '.calaraw.gz'],
-  behavior: ['.csv', '.h5', '.tsv', '.boris', '.mp4', '.avi'],
+  behavior: [
+    '.csv',
+    '.h5',
+    '.tsv',
+    '.boris',
+    '.slp',
+    '.mat',
+    '.npy',
+    '.nwb',
+    '.mp4',
+    '.avi',
+    '.mov',
+  ],
   traces: DATA_EXTENSIONS,
   results: DATA_EXTENSIONS,
   other: ['.txt', '.md', '.pdf', '.yaml', '.abf', '.mat', '.nwb', '.h5', '.rhd', '.smr'],
@@ -1857,6 +1869,10 @@ export function notificationText(row: ShareRow, adminUrl: string | null) {
   if (general) {
     const task = metaText(row.meta, 'task');
     const tool = metaText(row.meta, 'analysis_tool');
+    const measures = row.meta?.behavior_measures;
+    if (Array.isArray(measures) && measures.length > 0) {
+      lines.push(`Behavior:   ${measures.map(String).join(', ')}`);
+    }
     if (task) lines.push(`Task:       ${task}`);
     if (tool) lines.push(`Analysis:   ${tool}`);
   }
