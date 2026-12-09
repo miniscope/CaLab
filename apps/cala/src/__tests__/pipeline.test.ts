@@ -234,58 +234,7 @@ describe('pipeline store backpressure', () => {
     });
   });
 
-  it('logs a settle cap change mid-run (Fixed 30, cap 2, then Off) and tells the listeners', async () => {
-    const { client, steps } = manualClient();
-    await createRoot(async (dispose) => {
-      const history = createRunHistory();
-      const store = createPipelineStore(
-        { ...client, setPace: vi.fn(async () => {}) },
-        {},
-        undefined,
-        undefined,
-        true,
-        undefined,
-        {},
-        history,
-      );
-      const seen: [number, string][] = [];
-      store.onCapChange((cap, _frame, source) => seen.push([cap, source]));
-      store.setPaceFps(30);
-      await store.start();
-      steps[0].resolve(batch(0, 8));
-      await flush();
-      // Before any change: the cap in force is 2, no cap event yet.
-      expect(store.capNow()).toBe(2);
-      expect(
-        history
-          .events()
-          .ofKind('setting')
-          .filter((e) => e.key === 'settle_cap'),
-      ).toHaveLength(0);
-      store.setBgSettleOn(false);
-      expect(store.capNow()).toBe(0);
-      const ev = history
-        .events()
-        .ofKind('setting')
-        .filter((e) => e.key === 'settle_cap');
-      expect(ev).toHaveLength(1);
-      expect(ev[0]).toMatchObject({ from: 2, to: 0, frame: 8 });
-      expect(ev[0].detail).toBe('Settle cap 2 per live frame → Off');
-      // Off to a lower cap in two calls is one change (the ceiling alone changes nothing while Off).
-      store.setBgSettleCeiling(1);
-      store.setBgSettleOn(true);
-      expect(seen).toEqual([
-        [0, 'setting'],
-        [1, 'setting'],
-      ]);
-      // A repeat of the same value logs nothing.
-      store.setBgSettleOn(true);
-      expect(seen).toHaveLength(2);
-      dispose();
-    });
-  });
-
-  it('keeps URL-set targets apart, and a live run has no applied target or cap', () => {
+  it('keeps URL-set targets apart, and a live run has no applied target', () => {
     const { client } = manualClient();
     createRoot((dispose) => {
       const store = createPipelineStore({ ...client, setPace: vi.fn(async () => {}) });
@@ -308,7 +257,6 @@ describe('pipeline store backpressure', () => {
       );
       store.setPaceFps(30);
       expect(store.targetNow()).toBe(0);
-      expect(store.capNow()).toBe(0);
       dispose();
     });
   });
@@ -374,7 +322,7 @@ describe('pipeline store backpressure', () => {
       });
     });
 
-    it('merges a step too short for the governor ramp when it normalises, and records both versions', async () => {
+    it('merges a paced step shorter than the minimum when it normalises, and records both versions', async () => {
       await createRoot(async (dispose) => {
         const { store, steps, seen, dispose: d } = curveStore(dispose);
         store.setSpeedCurve(
@@ -387,7 +335,7 @@ describe('pipeline store backpressure', () => {
           { preset: 'custom' },
         );
         await store.start();
-        // 92 frames at 30 fps is 3 s, far under 20 s plus the climb: the 30 fps step is merged away.
+        // 92 frames at 30 fps is 3 s, under the 20 s minimum: the 30 fps step is merged away.
         const rec = store.curveNow()!;
         expect(rec.points).toHaveLength(2);
         expect(rec.effective_points).toEqual([{ at: 0, fps: 'max' }]);
@@ -744,10 +692,9 @@ function fakeWorker(reply: (req: FrameRequest) => FrameResponse) {
   return { worker, sent };
 }
 
-describe('pipeline store: Background settle and the settle pool', () => {
+describe('pipeline store: the settle pool', () => {
   function feedSpy(order: string[]) {
-    const calls: { cap: number[]; pace: [number, boolean][]; pool: number[] } = {
-      cap: [],
+    const calls: { pace: [number, boolean][]; pool: number[] } = {
       pace: [],
       pool: [],
     };
@@ -762,10 +709,6 @@ describe('pipeline store: Background settle and the settle pool', () => {
       pace: (fps, paused) => {
         order.push('pace');
         calls.pace.push([fps, paused]);
-      },
-      cap: (c) => {
-        order.push('cap');
-        calls.cap.push(c);
       },
       startPool: (session) => {
         calls.pool.push(session);
@@ -788,7 +731,7 @@ describe('pipeline store: Background settle and the settle pool', () => {
       feed,
     );
 
-  it('a run at Max sends the cap and target before its start and never starts the pool', async () => {
+  it('a run at Max sends the target before its start and never starts the pool', async () => {
     const order: string[] = [];
     const { feed, calls } = feedSpy(order);
     const { client } = manualClient();
@@ -800,44 +743,35 @@ describe('pipeline store: Background settle and the settle pool', () => {
       const store = make(feed, client);
       store.setLookback(true);
       await store.start();
-      expect(order.slice(0, 3)).toEqual(['cap', 'pace', 'start']);
-      expect(calls.cap).toEqual([2]);
+      expect(order.slice(0, 2)).toEqual(['pace', 'start']);
       expect(calls.pace.at(-1)).toEqual([0, false]);
-      const cells = (
-        client.startPipeline.mock.calls[0] as unknown as [unknown, { csettle?: boolean }]
-      )[1];
-      expect(cells.csettle).toBeUndefined();
-      store.setBgSettleCeiling(1);
-      store.setBgSettleOn(false);
-      expect(calls.cap.slice(-2)).toEqual([1, 0]);
       expect(calls.pool).toEqual([]);
       dispose();
     });
   });
 
-  it('going below Max never starts the pool: Background settle is off', async () => {
+  it('going below Max does not start the pool; with lbpoolmax it starts with the look-back Discover', async () => {
     const order: string[] = [];
     const { feed, calls } = feedSpy(order);
     const { client } = manualClient();
     await createRoot(async (dispose) => {
       const store = make(feed, client);
-      const started: [number, number][] = [];
-      store.onPoolStart((workers, frame) => started.push([workers, frame]));
+      const started: [number, number, boolean][] = [];
+      store.onPoolStart((workers, frame, forFinal) => started.push([workers, frame, forFinal]));
       store.setLookback(true);
-      store.setBgSettleOn(false);
       await store.start();
       const session = (
         client.startPipeline.mock.calls[0] as unknown as [unknown, { session: number }]
       )[1].session;
-      store.setPaceFps(60);
-      // Cap Off: no pool yet.
-      expect(calls.pool).toEqual([]);
-      expect(started).toEqual([]);
-      store.setBgSettleOn(true);
-      store.setPaceFps(45);
       expect(session).toBeGreaterThan(0);
+      store.setPaceFps(60);
+      store.setPaceFps(45);
       expect(calls.pool).toEqual([]);
       expect(started).toEqual([]);
+      store.setPoolAtMax(true);
+      store.setPaceFps(30);
+      expect(calls.pool).toEqual([session]);
+      expect(started).toEqual([[1, 0, false]]);
       dispose();
     });
   });
@@ -946,12 +880,7 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
       f,
     );
   const cellsOf = (client: ReturnType<typeof manualClient>['client']) =>
-    (
-      client.startPipeline.mock.calls[0] as unknown as [
-        unknown,
-        { lookback?: boolean; csettle?: boolean },
-      ]
-    )[1];
+    (client.startPipeline.mock.calls[0] as unknown as [unknown, { lookback?: boolean }])[1];
 
   it('a live stream gets look-back on its factors only: none with `?factors=0`', async () => {
     for (const factorsOn of [true, false]) {
@@ -1017,14 +946,13 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     });
   });
 
-  it('a recording Discover starts with look-back and Thorough, without Background settle', async () => {
+  it('a recording Discover starts with look-back and Thorough', async () => {
     const { client } = manualClient();
     await createRoot(async (dispose) => {
       const store = make(feed(), client);
       await store.start();
       const cells = cellsOf(client);
       expect(cells.lookback).toBe(true);
-      expect(cells.csettle).toBeUndefined();
       expect(store.lookbackRun()).toBe(true);
       expect(store.runFinalSettleLevel()).toBe('thorough');
       dispose();

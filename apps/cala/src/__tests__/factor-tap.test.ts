@@ -203,7 +203,7 @@ describe('FactorReader on a tap', () => {
     tap.handle(written(0, 0, 4));
     tap.handle(frames(4, 2));
     const out = new Float32Array(3 * PX);
-    const s = await r.serve([F(2), F(3), F(5)], out, undefined, { at: 6 });
+    const s = await r.serve([F(2), F(3), F(5)], out, { at: 6 });
     expect(Array.from(out)).toEqual([102, 102, 103, 103, 5, -5]);
     expect(Array.from(s.traces)).toEqual([1102, 1103, 1005]);
     expect(s.from).toEqual({ written: 2, open: 1 });
@@ -215,7 +215,7 @@ describe('FactorReader on a tap', () => {
     tap.handle(closed(0, 0, 4));
     const out = new Float32Array(PX);
     let done = false;
-    const p = r.serve([F(1)], out, undefined, { at: 4 }).then(() => (done = true));
+    const p = r.serve([F(1)], out, { at: 4 }).then(() => (done = true));
     await new Promise((res) => setTimeout(res, 0));
     expect(done).toBe(false);
     tap.handle(written(0, 0, 4));
@@ -227,7 +227,7 @@ describe('FactorReader on a tap', () => {
     const { tap, r } = setup();
     tap.handle(frames(0, 4));
     tap.handle(closed(0, 0, 4));
-    const p = r.serve([F(1)], new Float32Array(PX), undefined, { at: 4 });
+    const p = r.serve([F(1)], new Float32Array(PX), { at: 4 });
     tap.handle({ type: 'gone', session: S, reason: 'GPU lost' });
     await expect(p).rejects.toBeInstanceOf(FactorsUnavailable);
   });
@@ -239,11 +239,11 @@ describe('FactorReader on a tap', () => {
     r.setKeep(3, Uint8Array.of(1, 0));
     tap.handle(frames(0, 2));
     const out = new Float32Array(PX);
-    const s = await r.serve([F(1)], out, undefined, { at: 2, version: 1, keepVersion: 3 });
+    const s = await r.serve([F(1)], out, { at: 2, version: 1, keepVersion: 3 });
     expect(s.version).toBe(1);
     expect(Array.from(out)).toEqual([1, 0]);
     expect(keeps).toEqual([3]);
-    const s2 = await r.serve([F(1)], out, undefined, { at: 2 });
+    const s2 = await r.serve([F(1)], out, { at: 2 });
     expect(s2.version).toBe(2);
     expect(Array.from(out)).toEqual([1, -1]);
   });

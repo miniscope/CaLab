@@ -155,11 +155,10 @@ export function RunRail(props: RunRailProps): JSX.Element {
     const st = steps();
     const running = s().status() === 'running' || s().status() === 'paused';
     const target = s().paceTarget();
-    const gov = c().status()?.lookback?.csettle?.governor ?? null;
     const cur = st.find((v) => v.state === 'running' || v.state === 'paused');
     const discoverNow = cur?.key === 'discover';
     const achieved = discoverNow
-      ? achievedSpeed({ running, target, governor: gov, maxFps: s().workMaxFps() })
+      ? achievedSpeed({ running, target, maxFps: s().workMaxFps() })
       : null;
     const work = s().work();
     const by = work ? squareWork(work) : null;

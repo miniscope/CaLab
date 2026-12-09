@@ -3,7 +3,6 @@
  * logarithmic track, snapping, the settings that persist, and the status
  * sentence. No DOM and no store: `components/SpeedControl.tsx` draws them.
  */
-import { GOVERNOR_LIMIT_TEXT, type GovernorStatus } from './settle-governor.ts';
 import type { FloorDisplay } from './speed-floor.ts';
 
 /** The track: the same 10 to 500 fps scale on every machine and recording; it never rescales. */
@@ -87,18 +86,6 @@ export const stepToFps = (step: number, marks?: readonly number[]): number =>
 /** A speed's step on the range input behind the track. */
 export const fpsToStep = (fps: number): number => Math.round(fpsToPos(fps) * TRACK_STEPS);
 
-// ---- cap ----
-
-/** The cap choices, re-read frames per live frame (0 = Off). */
-export const CAP_CHOICES = [2, 1, 0.5, 0] as const;
-
-/** The label of a cap choice; `live` words it for the live readout. */
-export function capLabel(cap: number, live = false): string {
-  if (cap === 0) return 'Off';
-  if (live && cap === 2) return 'all spare, up to 2 per live frame';
-  return `up to ${cap}${cap === 2 ? ' re-read frames per live frame' : ''}`;
-}
-
 // ---- Auto's time budget ----
 
 /** The budget choices: extra time over a Max run, as a share (0.5 is +50 %). */
@@ -131,8 +118,6 @@ export interface SpeedSettings {
   mode: SpeedMode;
   /** The last Fixed target, fps (kept while in Max). */
   fixedFps: number;
-  /** Background settle cap, re-read frames per live frame (0 = Off). */
-  cap: number;
   /** The curve preset Curve mode uses. */
   preset: CurvePresetId;
   /** Auto's time budget: extra time over a Max run, as a share (1: +100 %). */
@@ -143,7 +128,6 @@ export interface SpeedSettings {
 export const SPEED_DEFAULTS: SpeedSettings = {
   mode: 'max',
   fixedFps: 30,
-  cap: 2,
   preset: 'find-fast',
   autoBudget: AUTO_DEFAULT_BUDGET,
 };
@@ -170,8 +154,6 @@ export function parseSpeedSettings(raw: string | null | undefined): SpeedSetting
     )
       out.fixedFps = r.fixedFps;
     if (isAutoBudget(r.autoBudget)) out.autoBudget = r.autoBudget;
-    if (typeof r.cap === 'number' && (CAP_CHOICES as readonly number[]).includes(r.cap))
-      out.cap = r.cap;
   } catch {
     // Unreadable: defaults.
   }
@@ -205,36 +187,27 @@ export interface SpeedStatusInput {
   target: number;
   /** The floor, fps; null where there is none to show. */
   floor: number | null;
-  governor: GovernorStatus | null;
-  /** Background settle is on (a cap above 0) and look-back is on in this run. */
-  settleOn: boolean;
   /** Discover has read its last frame (the Final settle and Extract may still run). */
   done?: boolean;
 }
-
-const TOL = 0.97;
 
 /** The status line once Discover has read its last frame: the setting applies only to the next run. */
 export const DONE_TEXT = 'Discover has read every frame; a change here applies to the next run.';
 
 /**
- * The speed the headline shows as achieved (null: none). Paced, the settle governor's live-fps
- * reading; at Max, the live top-speed estimate. The governor keeps its last reading when it
- * turns off (a curve or Auto going to Max), so at Max that reading is stale and never shown.
- * Before Discover starts and once it has read its last frame, nothing is being achieved.
+ * The speed the headline shows as achieved (null: none): at Max while Discover runs, the live
+ * top-speed estimate. Paced, before Discover starts and once it has read its last frame, none.
  */
 export function achievedSpeed(i: {
   running: boolean;
   target: number;
-  governor: GovernorStatus | null;
   maxFps: number;
 }): number | null {
-  if (!i.running) return null;
-  if (i.target > 0) return i.governor?.achieved ?? null;
+  if (!i.running || i.target > 0) return null;
   return i.maxFps > 0 ? i.maxFps : null;
 }
 
-/** One or two plain sentences: on target or not, Background settle's rate, and what limits it. */
+/** One plain sentence on what Discover's speed does now ('' while it runs paced). */
 export function speedStatusText(i: SpeedStatusInput): string {
   if (!i.running) {
     if (i.done) return DONE_TEXT;
@@ -242,25 +215,7 @@ export function speedStatusText(i: SpeedStatusInput): string {
       ? 'Discover will read at this speed once it starts.'
       : 'Discover will run as fast as the machine goes.';
   }
-  if (i.target <= 0) return 'Max: no pacing. The Final settle comes after the last frame.';
-  const g = i.governor;
-  const parts: string[] = [];
-  if (g?.achieved != null) {
-    if (g.achieved >= i.target * TOL) parts.push('On target.');
-    else parts.push(`Achieved ${g.achieved.toFixed(0)} · ${GOVERNOR_LIMIT_TEXT.discover}.`);
-  } else if (g) {
-    // The governor needs a library and about 2 s of paced frames before its first reading.
-    parts.push('Measuring the speed.');
-  }
-  if (i.settleOn && g && g.achieved != null && g.achieved > 0) {
-    const perLive = g.deliveredFps / g.achieved;
-    parts.push(
-      `Background settle ${g.deliveredFps.toFixed(0)} re-read frames/s = ${perLive.toFixed(2)} per live frame (cap ${g.cap}) · limited by: ${GOVERNOR_LIMIT_TEXT[g.limit]}`,
-    );
-  } else if (!i.settleOn) {
-    parts.push('Background settle is off.');
-  }
-  return parts.join(' ');
+  return i.target <= 0 ? 'Max: no pacing. The Final settle comes after the last frame.' : '';
 }
 
 /** The note under the track when the target sits under the floor (a choice that stays where the user put it). */

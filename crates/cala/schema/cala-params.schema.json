@@ -185,11 +185,8 @@
     "settle": {
       "$ref": "#/$defs/Settle",
       "title": "Settle",
-      "description": "Background settle and Final settle.",
+      "description": "The Final settle.",
       "default": {
-        "background": {
-          "cap": 2.0
-        },
         "final": {
           "level": "thorough",
           "max_s": null
@@ -1793,14 +1790,6 @@
     "Settle": {
       "type": "object",
       "properties": {
-        "background": {
-          "$ref": "#/$defs/BackgroundSettle",
-          "title": "Background settle",
-          "description": "Background settle during Discover.",
-          "default": {
-            "cap": 2.0
-          }
-        },
         "final": {
           "$ref": "#/$defs/FinalSettle",
           "title": "Final settle",
@@ -1822,26 +1811,7 @@
           }
         }
       },
-      "description": "Background settle and Final settle."
-    },
-    "BackgroundSettle": {
-      "type": "object",
-      "properties": {
-        "cap": {
-          "type": "number",
-          "format": "double",
-          "title": "Background settle cap",
-          "description": "Most frames re-read per live frame to settle footprints. 0: off.",
-          "default": 2.0,
-          "x-unit": "ratio",
-          "x-level": "main",
-          "enum": [0.0, 0.5, 1.0, 2.0],
-          "x-enum-labels": ["Off", "0.5×", "1×", "2×"],
-          "x-scope": "run",
-          "x-affects": "results"
-        }
-      },
-      "description": "Background settle during Discover."
+      "description": "The Final settle."
     },
     "FinalSettle": {
       "type": "object",
@@ -2232,5 +2202,5 @@
       "description": "The preset curves of Curve mode."
     }
   },
-  "x-params-version": 9
+  "x-params-version": 10
 }

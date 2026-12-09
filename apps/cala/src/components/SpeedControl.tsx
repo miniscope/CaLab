@@ -72,8 +72,7 @@ const MODE_TITLES: Record<SpeedMode, string> = {
  * budget used during it. On the setup page, while Discover runs, a Visit rate gauge on the rail's
  * range and band; on both pages, the one sentence saying when the visit rate holds the speed down.
  * Live marks are sampled at most twice a second. Every change goes through the store
- * (`setPaceFps` logs the run-record event; the cap goes to the worker); the Background settle
- * cap is under Advanced.
+ * (`setPaceFps` logs the run-record event).
  */
 export function SpeedControl(props: {
   pipeline: PipelineStore;
@@ -173,7 +172,6 @@ export function SpeedControl(props: {
       ? `The fastest this machine can go now while keeping refinement at ${fmtVisitRate(visitTarget())} visits/frame. Reading frames alone could go faster.`
       : 'The fastest this machine can go now.';
   const marks = () => [...SPEED_TICKS, floorFps()];
-  const gov = () => props.cells.status()?.lookback?.csettle?.governor ?? null;
   const running = () => s().status() === 'running' || s().status() === 'paused';
   /** Discover has read its last frame: the block shows the setting for the next run, not a pre-run promise. */
   const done = () => s().status() === 'done';
@@ -187,7 +185,6 @@ export function SpeedControl(props: {
     achievedSpeed({
       running: running(),
       target: target(),
-      governor: gov(),
       maxFps: s().workMaxFps(),
     });
 
@@ -351,8 +348,6 @@ export function SpeedControl(props: {
       running: running(),
       target: target(),
       floor: floorFps(),
-      governor: gov(),
-      settleOn: false,
       done: done(),
     });
   const autoLine = () =>

@@ -394,22 +394,13 @@ export interface SlowLookbackPort {
 
 /**
  * Main thread -> slow worker: the pacer's target live fps (0: unpaced, Max)
- * and whether the run is paused. Kept across runs; only the settle governor
- * reads it.
+ * and whether the run is paused. Kept across runs; a repeatable run's apply
+ * barrier holds only while it is paced.
  */
 export interface SlowSettlePace {
   type: 'settle-pace';
   fps: number;
   paused: boolean;
-}
-
-/**
- * Main thread -> slow worker: the settle's cap, re-read frames per live
- * frame (0 = Off). Kept across runs; takes effect during a run too.
- */
-export interface SlowSettleCap {
-  type: 'settle-cap';
-  cap: number;
 }
 
 /**
@@ -534,7 +525,6 @@ export type MainToSlow =
   | SlowLookbackPort
   | SlowStopSettling
   | SlowSettlePace
-  | SlowSettleCap
   | SlowLookbackFailed
   | SlowSettlePool;
 

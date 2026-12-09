@@ -34,8 +34,7 @@
 /* Dark values of cala's own tokens, on the selectors of the shared dark set (tokens.css); the
    two blocks are identical. With the dark stage hues, the work steps pass the palette
    validator's colour-vision, normal-vision and contrast checks on the dark surface, all pairs;
-   Read frames and Look-back sit above its lightness band (lighter than a series step), and
-   Background settle is told apart from Final settle by its hatch or dash. Joint id 0 takes a
+   Read frames and Look-back sit above its lightness band (lighter than a series step). Joint id 0 takes a
    lighter blue so the dark label ink reaches 4.5:1. The hidden themes (synthwave, lab notebook;
    `tokens.css`) get their own values after these two blocks. */
 @media (prefers-color-scheme: dark) {

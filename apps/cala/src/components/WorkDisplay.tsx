@@ -10,15 +10,8 @@ import { HelpTip, Icon, Legend, type LegendItem } from '@calab/ui';
 import type { CellStore } from '../lib/cell-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import { workersOnThreads } from '../lib/compute-summary.ts';
+import { squareWork, WORK_KIND_LABELS, WORK_KINDS, type WorkByKind } from '../lib/work-meter.ts';
 import {
-  squareWork,
-  WORK_KIND_LABELS,
-  WORK_KINDS,
-  type SquareKind,
-  type WorkByKind,
-} from '../lib/work-meter.ts';
-import {
-  BG_SETTLE_HATCH,
   displayState,
   gridGroups,
   IDLE_COLOR,
@@ -31,22 +24,11 @@ import {
   stoppedLookbackRows,
 } from '../lib/work-display.ts';
 
-/**
- * Fill of a work kind: its colour, except Background settle, which is hatched so it differs
- * from Final settle by more than lightness. In SVG the hatch is the `cala-work-hatch` pattern
- * the time strip defines.
- */
-export function kindFill(k: SquareKind, target: 'html' | 'svg'): string {
-  if (k !== 'bgSettle') return KIND_COLOR[k];
-  return target === 'svg' ? 'url(#cala-work-hatch)' : BG_SETTLE_HATCH;
-}
-
 /** The legend of the work kinds (the squares and the time strip's work row share it). */
 export const KIND_LEGEND: LegendItem[] = [
   ...WORK_KINDS.map((k): LegendItem => ({
     label: WORK_KIND_LABELS[k],
     color: KIND_COLOR[k],
-    hatched: k === 'bgSettle',
   })),
   { label: WORK_KIND_LABELS.spare, color: IDLE_COLOR },
 ];
@@ -170,7 +152,7 @@ export function WorkerSquares(props: WorkerSquaresProps): JSX.Element {
                                     data-kind={seg().kind}
                                     style={{
                                       height: `${seg().pct}%`,
-                                      background: kindFill(seg().kind, 'html'),
+                                      background: KIND_COLOR[seg().kind],
                                     }}
                                   />
                                 )}

@@ -13,7 +13,6 @@ function setup(
   const ports: unknown[] = [];
   const indices: number[] = [];
   const paces: [number, boolean][] = [];
-  const caps: number[] = [];
   const pools: [number, number][] = [];
   const terminated: number[] = [];
   /** Posts and wirings in the order they happened (`<worker> <type>`, `wired <index>`). */
@@ -26,7 +25,6 @@ function setup(
         log.push(`wired ${i ?? 0}`);
       },
       settlePace: (fps, paused) => paces.push([fps, paused]),
-      settleCap: (cap) => caps.push(cap),
       settlePool: (session, workers) => pools.push([session, workers]),
     },
     pool,
@@ -53,7 +51,6 @@ function setup(
     ports,
     indices,
     paces,
-    caps,
     pools,
     terminated,
     log,
@@ -273,12 +270,6 @@ describe('look-back client', () => {
     expect(t.pools).toEqual([]);
     t.client.backState(1, { frame: 56, state: Uint8Array.of(4) });
     expect(t.pools).toEqual([[1, 1]]);
-  });
-
-  it('the cap goes to the slow worker', () => {
-    const t = setup();
-    t.client.cap?.(0.5);
-    expect(t.caps).toEqual([0.5]);
   });
 
   it('a pool: S + 1 workers, each wired by index and fed its own copies', () => {

@@ -374,18 +374,12 @@ export class LookbackReader {
 
   /**
    * Re-read, preprocess and solve the requested frames, in order, into
-   * `out` (at least `frames.length * width * height` values). A frame with
-   * `skip[i]` set is preprocessed (its block's preprocessor runs on) but not
-   * solved: its traces stay 0 and must not be used. The libraries in hand
-   * when it starts are the ones it solves with.
+   * `out` (at least `frames.length * width * height` values). The libraries
+   * in hand when it starts are the ones it solves with.
    */
-  async serve(
-    frames: LookbackFrame[],
-    out: Float32Array,
-    skip?: ArrayLike<number>,
-  ): Promise<LookbackSolved> {
+  async serve(frames: LookbackFrame[], out: Float32Array): Promise<LookbackSolved> {
     this.applyLibrary();
-    return this.solve(await this.prepare(frames, out), skip);
+    return this.solve(await this.prepare(frames, out));
   }
 
   /**
@@ -418,14 +412,14 @@ export class LookbackReader {
    * library (`applyLibrary` decides which). Synchronous, so no message comes
    * in between its frames.
    */
-  solve(p: LookbackPrepared, skip?: ArrayLike<number>): LookbackSolved {
+  solve(p: LookbackPrepared): LookbackSolved {
     const t0 = performance.now();
     const t = { ...p.timing };
     this.cropLibrary();
     const traces = new Float32Array(p.count * this.cells);
     let background: Float32Array | undefined;
     for (let i = 0; i < p.count; i++) {
-      if (!this.engine || this.cells === 0 || skip?.[i]) continue;
+      if (!this.engine || this.cells === 0) continue;
       const y = p.out.subarray(i * this.px, (i + 1) * this.px);
       const ts = performance.now();
       traces.set(this.engine.processFrames(y, 1), i * this.cells);

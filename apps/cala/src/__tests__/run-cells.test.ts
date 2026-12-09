@@ -12,9 +12,6 @@ describe('normalizeRunCells', () => {
   it('keeps look-back options only with look-back', () => {
     const asked = {
       factorFile: true,
-      csettle: true,
-      csettleYield: 4,
-      csettleNeedFirst: true,
       settleFraction: 0.5,
       sessionStarts: [100],
     };
@@ -40,13 +37,11 @@ describe('normalizeRunCells', () => {
     expect(
       normalizeRunCells({
         lookback: true,
-        csettle: true,
-        csettleYield: 0,
         settleFraction: 1,
         sessionStarts: [],
         settleVisitRate: 0,
       }),
-    ).toEqual({ lookback: true, csettle: true });
+    ).toEqual({ lookback: true });
     expect(normalizeRunCells({ settleVisitRate: Infinity })).toEqual({});
     expect(normalizeRunCells({ visitSchedule: 'auto', settleVisitRate: 0.4 })).toEqual({
       visitSchedule: 'auto',
@@ -66,7 +61,7 @@ describe('fastLoopOptions', () => {
   it('passes a Discover run its normalized options and the plan boundaries', () => {
     const o = fastLoopOptions(
       SETUP,
-      { session: 2, discover: true, lookback: true, csettleYield: 4, forwardBuffers: 3 },
+      { session: 2, discover: true, lookback: true, forwardBuffers: 3 },
       [50],
       true,
     );
