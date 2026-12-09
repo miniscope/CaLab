@@ -4500,3 +4500,132 @@ fn window_sweeps_give_each_tile_its_refining_visits() {
     }
     assert!(held_back > 0, "no visit made a tile due again");
 }
+
+#[test]
+fn set_keep_crops_footprints_drops_cells_centred_outside_and_keeps_evidence() {
+    let t = 400;
+    let mut rng = Lcg(9);
+    let cells = vec![
+        (blob(0, 47.0, 51.0), trace(&mut rng, t, 0.03, 6.0)),
+        (blob(1, 30.0, 16.0), trace(&mut rng, t, 0.03, 6.0)),
+        (blob(2, 70.0, 13.0), trace(&mut rng, t, 0.03, 6.0)),
+    ];
+    let m = movie(&cells, t, 31);
+    let seeds: Vec<Footprint> = cells.iter().map(|c| c.0.clone()).collect();
+    let (mut slow, mut eng) = start(v2_config(), &seeds);
+    let mut deleted = Vec::new();
+    drive(&m, 0..t, &mut slow, &mut eng, &mut deleted);
+    let lib = slow.finalize().unwrap();
+    assert_eq!(lib.len(), 3, "{:?}", centres(&lib));
+    let id_of = |lib: &Library, x: f32| {
+        (0..lib.len())
+            .find(|&s| (lib.support(s).0 .1 - x).abs() < 2.0)
+            .map(|s| lib.ids()[s])
+            .unwrap()
+    };
+    let (inner, edge, out) = (id_of(&lib, 51.0), id_of(&lib, 16.0), id_of(&lib, 13.0));
+    let before: HashMap<u64, (Vec<u32>, Vec<f32>)> = slow
+        .fpstats
+        .iter()
+        .map(|(&id, st)| {
+            let p = st.plain(&slow.stats_p);
+            (id, (st.pix.clone(), p.sums().rc.clone()))
+        })
+        .collect();
+    // Keep loses the 15 leftmost columns: the cell centred at x 13 leaves,
+    // the one at x 16 loses its left flank.
+    let keep: Vec<u8> = (0..N * N).map(|i| u8::from(i % N >= 15)).collect();
+    slow.set_keep(&keep).unwrap();
+    assert_eq!(slow.cells_dropped_by_crop(), 1);
+    let gone = slow.take_deleted();
+    assert_eq!(gone.len(), 1);
+    assert_eq!(
+        (gone[0].info.id, gone[0].reason),
+        (out, DeleteReason::Cropped)
+    );
+    let lib = slow.finalize().unwrap();
+    assert!(lib.fov_within(&keep));
+    assert_eq!(lib.len(), 2);
+    for s in 0..lib.len() {
+        let (pix, raw) = lib.unfiltered(s);
+        assert!(pix
+            .iter()
+            .zip(raw)
+            .all(|(&p, &v)| keep[p as usize] != 0 || v == 0.0));
+    }
+    // Evidence on the surviving pixels is kept, pixel by pixel.
+    for id in [inner, edge] {
+        let st = &slow.fpstats[&id];
+        let (pix0, rc0) = &before[&id];
+        let rc = st.plain(&slow.stats_p).sums().rc.clone();
+        assert!(st.pix.iter().all(|&p| keep[p as usize] != 0));
+        for (i, p) in st.pix.iter().enumerate() {
+            let j = pix0.binary_search(p).unwrap();
+            assert_eq!(rc[i], rc0[j], "cell {id} pixel {p}");
+        }
+        if id == inner {
+            assert_eq!(&st.pix, pix0);
+        } else {
+            assert!(st.pix.len() < pix0.len());
+        }
+    }
+    // The run goes on under keep without reading a pixel outside it.
+    drive(&m, 0..100, &mut slow, &mut eng, &mut deleted);
+    let lib = slow.finalize().unwrap();
+    assert!(lib.fov_within(&keep));
+    assert!(centres(&lib).iter().all(|c| c.1.round() >= 15.0));
+}
+
+/// The JS surface under keep: `setKeep` swaps every published library it
+/// holds for its copy cropped to keep under `keep_crop_version`, so a frame
+/// solved with a worker's cropped copy is found by version.
+#[cfg(feature = "jsbindings")]
+#[test]
+fn js_set_keep_finds_frames_by_the_cropped_version() {
+    use super::js::JsSlowLoop;
+    use crate::trace::keep_crop_version;
+    let t = 120;
+    let mut rng = Lcg(5);
+    let cells = vec![
+        (blob(0, 47.0, 51.0), trace(&mut rng, t, 0.03, 6.0)),
+        (blob(1, 70.0, 13.0), trace(&mut rng, t, 0.03, 6.0)),
+    ];
+    let m = movie(&cells, t, 17);
+    let seeds: Vec<Footprint> = cells.iter().map(|c| c.0.clone()).collect();
+    let (slow, mut eng) = start(v2_config(), &seeds);
+    let mut js = JsSlowLoop::from_parts(slow, eng.library().clone(), None);
+    let n_px = N * N;
+    let published = js.finalize().unwrap().arc().clone();
+    eng.set_library(published.clone()).unwrap();
+    let keep: Vec<u8> = (0..n_px).map(|i| u8::from(i % N >= 15)).collect();
+    js.set_keep(&keep, 1).unwrap();
+    assert_eq!(js.cells_dropped_by_crop(), 1.0);
+    // Two workers cropping the same published library agree on its version.
+    let a = published.cropped_for_keep(&keep, 1).unwrap();
+    let b = published.cropped_for_keep(&keep, 1).unwrap();
+    assert_eq!(a.version(), b.version());
+    assert_eq!(a.version(), keep_crop_version(published.version(), 1));
+    assert_ne!(a.version(), published.version());
+    // Cropped again to a later keep, it still names its published version.
+    assert_eq!(
+        a.cropped_for_keep(&keep, 3).unwrap().version(),
+        keep_crop_version(published.version(), 3)
+    );
+    eng.set_library(Arc::new(a)).unwrap();
+    let f = &m[..n_px];
+    let tr = eng.process(f).unwrap();
+    let v = eng.library().version() as f64;
+    assert!(js
+        .observe(f, v, &tr.traces, Some(tr.background.clone()), None)
+        .unwrap());
+    // The uncropped published version is no longer held.
+    assert!(!js
+        .observe(
+            f,
+            published.version() as f64,
+            &tr.traces,
+            Some(tr.background.clone()),
+            None
+        )
+        .unwrap());
+}

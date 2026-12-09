@@ -64,6 +64,7 @@ import type {
   BgSettleStatus,
   FactorSource,
   LookbackPins,
+  LookbackSourceCounts,
   LookbackStatus,
   LookbackToSlow,
   SettleStatus,
@@ -154,6 +155,13 @@ export interface SlowLoopLike {
   step(budget: number): PublishedLibrary | undefined;
   finalize(): PublishedLibrary;
   setNoise(noise: Float32Array): void;
+  /**
+   * Replace the FOV mask with keep region `keep` (1 = kept) of `KeepRegion.version` `version`:
+   * cells are cropped to it, those centred outside it removed, and the held libraries cropped.
+   */
+  setKeep(keep: Uint8Array, version: number): void;
+  /** Cells removed because their centre left the keep region. */
+  readonly cellsDroppedByCrop: number;
   /** Restrict the structural edits. */
   setEditScope(scope: string): void;
   /** Run the Discover visit rate's schedule of the params (`discover.visit`). */
@@ -422,8 +430,24 @@ export class SlowRunner {
   private observed = 0;
   private skipped = 0;
   private version = 0;
+  /** The keep region the loop holds (null: before the run's init). */
+  private keepNow: { version: number; mask: Uint8Array } | null = null;
+  /** Cells the keep region of each Joint session start removed (by 1-based index). */
+  private keepSessionDrops: { index: number; dropped: number }[] = [];
+  /** Per look-back port: frames its trace solve met with a non-finite pixel (cumulative). */
+  private lbMissing: number[] = [];
   private final = false;
   private ending = false;
+  /**
+   * Discover's last frame is in and its visits are being drained (`end`): the visits out come
+   * back and are applied, and the credit its frames earned is spent on the tiles due, before
+   * anything freezes the cell set or publishes the final library.
+   */
+  private draining = false;
+  /** The drain's results of the visits out, by slot: applied in slot order once all are back. */
+  private drainResults: (Extract<VisitToOwner, { type: 'result' }> | undefined)[] = [];
+  /** The factors' answer when it came during the drain: taken up once the end waits for it. */
+  private drainFactors: SlowFactors | null = null;
   /** Runs into this loop (1 = Discover) and the current run's scope. */
   private run = 0;
   private scope: EditScopeName = 'all';
@@ -466,6 +490,10 @@ export class SlowRunner {
   private lbPorts: (PortLike<SlowToLookback> | null)[];
   /** This run uses look-back (`SlowInit.lookback`). */
   private lbOn = false;
+  /** Stream frames the slow loop has seen in Discover (a look-back request on factors carries it). */
+  private lbAt = 0;
+  /** Discover's look-back frames by source (null: no answer yet). */
+  private lbSource: LookbackSourceCounts | null = null;
   // ---- the Final settle on a stream's factors (`SlowInit.factorSettle`) ----
   /** This run settles on its factors after the last frame (`SlowInit.factorSettle`, Discover). */
   private factorOn = false;
@@ -512,6 +540,11 @@ export class SlowRunner {
   private lbFloor = 0;
   /** Look-back stopped by an error or a timeout (Discover and settling go on without it). */
   private lbError: string | undefined;
+  /**
+   * A stream's Discover look-back stopped with this error; its Final settle reads the factors
+   * through a server of its own, so the error is shown but not in force (`factors`).
+   */
+  private lbDiscoverError: string | undefined;
   /** The settle's cap, re-read frames per live frame (0 = Off; `setCap`; kept across runs like `pace`). */
   private cap: number = BG_SETTLE.rate;
   /** The settle pool the main thread started for a session (`setSettlePool`; applied when that run is here). */
@@ -852,6 +885,8 @@ export class SlowRunner {
       this.lbRun[i] = true;
       // On a recording's factors: switched before its library, so its first settle request reads them.
       this.sendFactors(i);
+      // (A port connected after the run's init has no keep yet.)
+      this.sendKeep(i);
     }
     const loop = this.loop;
     if (!loop || !this.lbOn || this.lbError || this.version <= 0) return;
@@ -909,6 +944,7 @@ export class SlowRunner {
       this.run === 1 &&
       this.scope === 'all' &&
       !this.ending &&
+      !this.draining &&
       !this.final &&
       this.finalSettle.state === null &&
       this.factorWait === null
@@ -1003,6 +1039,9 @@ export class SlowRunner {
         for (const v of this.visits) v.postMessage({ type: 'reset', session: msg.session });
       if (msg.type === 'init') {
         const { width, height, fov, noise, params, budget } = msg;
+        this.keepNow = { version: msg.keepVersion ?? 0, mask: fov };
+        this.keepSessionDrops = [];
+        this.lbMissing = [];
         // Tests feed raw inits here: the run's rules apply as in every other layer.
         const run = normalizeRunCells(msg);
         const lookback = run.lookback === true;
@@ -1015,6 +1054,7 @@ export class SlowRunner {
           params,
           budget,
           ...(lookback ? { lookback } : {}),
+          ...(run.lookbackFactors ? { lookbackFactors: true } : {}),
           ...(run.factorSettle ? { factorSettle: true } : {}),
           ...(run.csettle ? { csettle: true } : {}),
           ...(run.settleFraction !== undefined ? { settleFraction: run.settleFraction } : {}),
@@ -1045,12 +1085,14 @@ export class SlowRunner {
         if (this.pool?.session === msg.session) this.joinPool(this.pool.workers);
         for (const v of this.visits)
           v.postMessage({ type: 'init', session: msg.session, ...this.init });
+        this.sendKeep();
       }
       return;
     }
     if (msg.session !== this.session) return;
     try {
-      if (msg.type === 'frames') this.frames(msg);
+      if (msg.type === 'keep') this.applyKeep(msg);
+      else if (msg.type === 'frames') this.frames(msg);
       else if (msg.type === 'end') {
         this.streamFrames = Math.max(this.consumed, msg.frames ?? 0);
         this.end();
@@ -1058,6 +1100,52 @@ export class SlowRunner {
     } catch (err) {
       this.fail(err);
     }
+  }
+
+  /**
+   * Stage C's keep region changed: the loop, its visit workers and the look-back workers take it
+   * before the next batch (whose frames were solved under it).
+   */
+  private applyKeep(msg: Extract<FastToSlow, { type: 'keep' }>): void {
+    const loop = this.loop;
+    if (!loop) return;
+    const before = loop.cellsDroppedByCrop;
+    loop.setKeep(msg.mask, msg.version);
+    this.keepNow = { version: msg.version, mask: msg.mask };
+    if (msg.sessionStart !== undefined)
+      this.keepSessionDrops.push({
+        index: msg.sessionStart,
+        dropped: loop.cellsDroppedByCrop - before,
+      });
+    this.keepVisits(msg.mask);
+    this.sendKeep();
+  }
+
+  /**
+   * The keep region to every visit worker. Each `SlowLoop.setKeep` must be matched by one here:
+   * both take the noise map again, and a visit job names the loop's noise map generation.
+   */
+  private keepVisits(mask: Uint8Array): void {
+    for (const v of this.visits)
+      v.postMessage({ type: 'keep', session: this.session, mask: mask.slice() });
+  }
+
+  /**
+   * The keep region in force to look-back worker `only`, or to worker 0 and every pool worker in
+   * this run (a request names the version it is served under: `keepVersion`; a pool worker gets
+   * it when it joins).
+   */
+  private sendKeep(only?: number): void {
+    const k = this.keepNow;
+    if (!k || !this.lbOn) return;
+    this.lbPorts.forEach((port, i) => {
+      if (!port || this.lbPortOff[i]) return;
+      if (only !== undefined ? i !== only : i > 0 && !this.lbRun[i]) return;
+      const mask = k.mask.slice();
+      port.postMessage({ type: 'keep', session: this.session, version: k.version, mask }, [
+        mask.buffer as ArrayBuffer,
+      ]);
+    });
   }
 
   /**
@@ -1088,6 +1176,12 @@ export class SlowRunner {
     } finally {
       src.free();
     }
+    // Seeded cells are cropped to keep like any other: a source cell centred outside this run's
+    // keep is removed (an Apply run then lists fewer cells than its source).
+    if (this.keepNow) {
+      loop.setKeep(this.keepNow.mask, this.keepNow.version);
+      this.keepVisits(this.keepNow.mask);
+    }
     // An Apply run keeps its cells as they are, and a seeded run without Find new cells keeps
     // its cell set: nothing may prune, merge or add (the Final settle's scope).
     if (w.apply || w.frozenSet) {
@@ -1111,6 +1205,10 @@ export class SlowRunner {
       // its frames-fed point (`FinalSettleDriver.visitArrived`).
       if (this.bar.arrive('visit', i, msg)) return;
       if (this.finalSettle.visitArrived(i, msg)) return;
+      if (this.draining) {
+        this.drainArrived(i, msg);
+        return;
+      }
       this.busy[i] = false;
       this.busyDetail();
       this.applyVisit(i, msg);
@@ -1306,6 +1404,12 @@ export class SlowRunner {
           this.housekeep();
           maxStep = this.now() - s;
           this.dispatch();
+        }
+        // On factors: the open window's frames no later request reads can go (also once
+        // look-back has stopped, so the tap does not keep them).
+        if (this.init?.lookbackFactors && this.lbOn && this.run === 1 && this.lbPort) {
+          this.lbAt = Math.max(this.lbAt, msg.start + msg.count);
+          this.lbPort.postMessage({ type: 'seen', session: this.session, at: this.lbAt });
         }
         if (this.lookbackLive) {
           const tn = this.dt ? this.now() : 0;
@@ -1525,6 +1629,8 @@ export class SlowRunner {
     const req: LookbackReq = { id, port, kind, items, ...(skip ? { skip } : {}) };
     // Under the barrier a request may wait behind others, so it names the library to solve with.
     const barrier = !hold && kind !== 'end' && this.barrierOn;
+    // Discover's look-back on factors: the frames seen decide each frame's source (`FactorTap`).
+    const at = kind === 'need' && this.init?.lookbackFactors === true ? this.lbAt : undefined;
     const pins = barrier ? this.pins : null;
     this.det?.row(
       'req',
@@ -1550,8 +1656,10 @@ export class SlowRunner {
           // (Not on factors: they hold Discover's own preprocessed frames, see `relayed`.)
           ...(kind === 'end' && !this.factorLive ? { final: true } : {}),
           ...(hold ? { hold: true } : {}),
+          ...(at !== undefined ? { at } : {}),
           ...(barrier ? { version: this.version } : {}),
           ...(pins ? { pins: { ...pins } } : {}),
+          ...(this.keepNow ? { keepVersion: this.keepNow.version } : {}),
         },
         [flat.buffer as ArrayBuffer],
       ),
@@ -1786,6 +1894,8 @@ export class SlowRunner {
     loop: SlowLoopLike,
   ): void {
     if (this.lbReqs[port]?.id === req.id) this.lbReqs[port] = null;
+    if (msg.type === 'frames' && msg.framesWithMissing !== undefined)
+      this.lbMissing[port] = Math.max(this.lbMissing[port] ?? 0, msg.framesWithMissing);
     // (A repeatable Final settle logs its answers as it takes them up, in request order.)
     if (!(req.kind === 'end' && this.finalSettle.state?.ordered && msg.type !== 'error'))
       this.det?.row(
@@ -1808,6 +1918,7 @@ export class SlowRunner {
       if (msg.timing?.finalWaitMs !== undefined)
         this.dt.add(`${k}.finalWait`, msg.timing.finalWaitMs);
     }
+    if (msg.type === 'frames' && req.kind === 'need') this.countSource(msg);
     if (msg.type !== 'error') {
       addLookbackAnswer(this.lbWork[req.kind], msg.count, msg.timing);
       const busy = msg.timing ? timingBusyMs(msg.timing) : 0;
@@ -1823,6 +1934,19 @@ export class SlowRunner {
       this.answered(msg, loop, req);
     } finally {
       this.clock.end();
+    }
+  }
+
+  /** Discover's look-back frames of answer `msg` by source (`LookbackStatus.source`). */
+  private countSource(msg: Extract<LookbackToSlow, { type: 'frames' }>): void {
+    const s = (this.lbSource ??= { written: 0, open: 0, file: 0 });
+    if (msg.from) {
+      s.written += msg.from.written;
+      s.open += msg.from.open;
+    } else s.file += msg.count;
+    if (msg.fileReason !== undefined && s.fileReason === undefined) {
+      s.fileReason = msg.fileReason;
+      console.warn(`cala look-back reads the file from frame ${this.lbAt}: ${msg.fileReason}`);
     }
   }
 
@@ -1959,10 +2083,90 @@ export class SlowRunner {
     this.finalSettle.settlePump();
   }
 
+  /**
+   * Discover's last frame is in. With visit workers, its visits are drained first (`drainRound`):
+   * the end waits for the slow loop's work on the frames it observed, never for a timer, so a
+   * recording shorter than the visit workers' first answers still gets its visits.
+   */
   private end(): void {
     const loop = this.loop;
-    if (!loop || this.final || this.ending || this.finalSettle.state || this.factorWait) return;
+    if (
+      !loop ||
+      this.final ||
+      this.ending ||
+      this.draining ||
+      this.finalSettle.state ||
+      this.factorWait
+    )
+      return;
     this.det?.row('end', this.observed);
+    if (this.parallel && !this.applyRun) {
+      this.draining = true;
+      // Look-back answers would otherwise land between the drain's visits wherever the machine
+      // puts them; every branch of the end drops them anyway.
+      this.cancelRequests();
+      this.bgSettle.bgSettleStop();
+      if (this.drainRound()) return;
+    }
+    this.endDiscover();
+  }
+
+  /**
+   * One round of Discover's end drain. With visits out, it waits for them (`drainArrived`).
+   * With none out, in Discover's own scope with the visit cap on, it hands out the visits that
+   * are due and allowed: the cap bounds them by the credit Discover's frames banked, so the drain
+   * ends. With the cap off or the cell set frozen it hands out nothing. True while visits are out.
+   */
+  private drainRound(): boolean {
+    const loop = this.loop;
+    if (!loop) return false;
+    if (this.busy.some((b) => b)) return true;
+    if (this.scope === 'all' && visitRateCounters(loop.visitRateStats()).rate > 0) {
+      if (this.dispatch() > 0) return true;
+    }
+    this.draining = false;
+    return false;
+  }
+
+  /**
+   * A visit result during the drain: held until every visit out is back, then the round is
+   * applied in slot order (an order that does not depend on when the results arrived) and the
+   * next round goes out; once none does, Discover ends.
+   */
+  private drainArrived(i: number, msg: Extract<VisitToOwner, { type: 'result' }>): void {
+    this.drainResults[i] = msg;
+    this.busy[i] = false;
+    if (this.busy.some((b) => b)) return;
+    const round = this.drainResults;
+    this.drainResults = [];
+    round.forEach((m, k) => {
+      if (m) this.applyVisit(k, m);
+    });
+    this.housekeep();
+    if (!this.drainRound()) this.endDiscover();
+  }
+
+  /** Discover's end once its visits are drained: settle, wait for factors, or publish. */
+  private endDiscover(): void {
+    const early = this.drainFactors;
+    this.drainFactors = null;
+    this.endBranch();
+    if (early && this.factorWait) this.factors(early);
+  }
+
+  /** Discover's end after the drain: the Final settle, the wait for factors, or the final library. */
+  private endBranch(): void {
+    // A stream on factors waits for them, then settles on them (`factors`). With look-back,
+    // Discover's requests still out are dropped (they would mix with the settle's).
+    if (this.factorOn && this.run === 1) {
+      if (this.lbOn) {
+        this.cancelRequests();
+        this.bgSettle.bgSettleStop();
+      }
+      this.factorWait = { since: this.now() };
+      this.status(0, 0);
+      return;
+    }
     // A look-back Discover settles first (`settlePump`).
     if (this.lbOn && this.run === 1) {
       if (this.factorFile && this.lbError === undefined) {
@@ -1981,19 +2185,17 @@ export class SlowRunner {
       this.clock.span('end', () => this.finalSettle.startFinalSettle());
       return;
     }
-    // A ?factors stream waits for its factors, then settles on them (`factors`).
-    if (this.factorOn && this.run === 1) {
-      this.factorWait = { since: this.now() };
-      this.status(0, 0);
-      return;
-    }
-    // Visits out still come back and are applied before the final library.
+    // No visit is out here (the drain applied them); `ending` stops any further hand-out.
     this.ending = true;
     if (!this.busy.some((b) => b)) this.finish();
   }
 
   /** The main thread on the stream's factors: settle on them, or end with Discover's library. */
   factors(msg: SlowFactors): void {
+    if (msg.session === this.session && this.draining) {
+      this.drainFactors = msg;
+      return;
+    }
     if (msg.session !== this.session || !this.factorWait || !this.loop) return;
     const wait = this.factorWait;
     this.factorWait = null;
@@ -2005,25 +2207,32 @@ export class SlowRunner {
     this.askTimer?.();
     this.askTimer = null;
     try {
-      if (wait.file) {
-        if (msg.ready && msg.source) {
-          this.factorWindows = msg.source.windows;
-          // Over each worker's request port, so every settle request below reads the factors:
-          // worker 0 and every pool worker in this run (one that joins later is switched as it joins).
-          this.factorSource = msg.source;
-          this.factorLive = true;
-          for (let i = 0; i < this.lbPorts.length; i++) {
-            if (i > 0 && !this.lbRun[i]) continue;
-            this.sendFactors(i);
-            if (this.lbFactors[i]) this.sendLibrary(i);
-          }
-          this.clock.span('end', () =>
-            this.finalSettle.startFinalSettle(Math.min(this.streamFrames, msg.frames)),
-          );
-        } else {
-          this.fileReason = msg.ready ? 'No factor source was given.' : msg.reason;
-          this.clock.span('end', () => this.finalSettle.startFinalSettle());
+      // A recording's factors, or a stream's with look-back: worker 0 (and the pool) swap to them.
+      if (msg.ready && msg.source && (wait.file || this.lbOn)) {
+        // A stream's Discover look-back error stays Discover's (shown, not in force): the
+        // Final settle reads the factors through a server of its own.
+        if (!wait.file && this.lbError !== undefined) {
+          this.lbDiscoverError = this.lbError;
+          this.lbError = undefined;
         }
+        this.factorWindows = msg.source.windows;
+        // Over each worker's request port, so every settle request below reads the factors:
+        // worker 0 and every pool worker in this run (one that joins later is switched as it joins).
+        this.factorSource = msg.source;
+        this.factorLive = true;
+        for (let i = 0; i < this.lbPorts.length; i++) {
+          if (i > 0 && !this.lbRun[i]) continue;
+          this.sendFactors(i);
+          if (this.lbFactors[i]) this.sendLibrary(i);
+        }
+        this.clock.span('end', () =>
+          this.finalSettle.startFinalSettle(Math.min(this.streamFrames, msg.frames)),
+        );
+        return;
+      }
+      if (wait.file) {
+        this.fileReason = msg.ready ? 'No factor source was given.' : msg.reason;
+        this.clock.span('end', () => this.finalSettle.startFinalSettle());
         return;
       }
       if (!msg.ready) {
@@ -2039,7 +2248,7 @@ export class SlowRunner {
       }
       this.factorLive = true;
       this.factorWindows = msg.source?.windows ?? null;
-      // The worker began this run just now: it has no library yet.
+      // A stream without look-back: the worker began this run just now, with no library yet.
       this.sendLibrary(0);
       this.clock.span('end', () =>
         this.finalSettle.startFinalSettle(Math.min(this.streamFrames, msg.frames)),
@@ -2168,7 +2377,8 @@ export class SlowRunner {
           ? this.waitView()
           : this.settleStatus,
       csettle: this.bgSettle.bgs ? this.bgSettleStatus(loop, this.bgSettle.bgs) : undefined,
-      error: this.lbError,
+      error: this.lbError ?? this.lbDiscoverError,
+      ...(this.lbSource ? { source: this.lbSource } : {}),
     });
   }
 
@@ -2238,6 +2448,11 @@ export class SlowRunner {
       ...(this.lbOn || this.factorOn ? { lookback: this.lookbackStatus(loop) } : {}),
       visitRate: visitRateCounters(loop.visitRateStats(), loop.visitSchedule()),
       drops: [...this.drops],
+      keep: {
+        cellsDropped: loop.cellsDroppedByCrop,
+        sessionDrops: this.keepSessionDrops.map((d) => ({ ...d })),
+        lookbackFramesWithMissing: this.lbMissing.reduce((a, b) => a + (b ?? 0), 0),
+      },
       ...(this.init?.repeatable
         ? {
             repeatable: {
@@ -2289,6 +2504,9 @@ export class SlowRunner {
     this.version = 0;
     this.final = false;
     this.ending = false;
+    this.draining = false;
+    this.drainResults = [];
+    this.drainFactors = null;
     this.run = 0;
     this.scope = 'all';
     this.statusAt = -Infinity;
@@ -2313,6 +2531,8 @@ export class SlowRunner {
     for (const cancel of this.lbTimers) cancel?.();
     this.lbTimers = [];
     this.lbOn = false;
+    this.lbAt = 0;
+    this.lbSource = null;
     this.factorOn = false;
     this.factorWait = null;
     this.factorLive = false;
@@ -2337,6 +2557,7 @@ export class SlowRunner {
     this.bgSettle.bgArm = null;
     this.lbFloor = 0;
     this.lbError = undefined;
+    this.lbDiscoverError = undefined;
     this.finalSettle.state = null;
     // (An answer in pieces: its buffer belongs to a session the look-back worker drops too.)
     this.bgSettle.bgs = null;

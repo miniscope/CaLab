@@ -20,7 +20,13 @@
  * (buffers transferred, a small credit-based pool per link); the stages
  * themselves are transport-free, so Node tests chain them directly.
  */
-import { MotionCorrector, Preprocessor, PreprocessWarmup, SessionAligner } from './cala-wasm.ts';
+import {
+  KeepRegion,
+  MotionCorrector,
+  Preprocessor,
+  PreprocessWarmup,
+  SessionAligner,
+} from './cala-wasm.ts';
 import type { CalibrationSource, FastLoop } from './fast-loop.ts';
 import { type FlatFieldApplied, type FlatFieldMap, type FlatFieldSource } from './flat-field.ts';
 import type { FlatFieldSink } from './flat-field-runner.ts';
@@ -40,6 +46,7 @@ import {
   type BatchPreviews,
   type FastLoopSetup,
   type FrameReader,
+  type KeepChange,
   type LiveBatchInfo,
   type MotionBackend,
   type PipelineStepResult,
@@ -1288,11 +1295,25 @@ export class MotionStage {
   }
 }
 
-/** Stage C: the preprocessing back half and the fast loop. */
+/**
+ * Stage C: the preprocessing back half and the fast loop.
+ *
+ * Stage C owns the keep region (`KeepRegion`): the pixels of the registered frame that held data
+ * in every frame so far. Discover extends it with every batch's shifts before that batch's back
+ * half; on a change the back half, the fast loop (its library, QC, the slow loop) and the imaging
+ * stats take the new keep before the batch is solved. Extract takes Discover's final keep from
+ * frame 0 and never extends it.
+ */
 export class BackStage {
   private pre: Preprocessor | null = null;
   private fovMask: Uint8Array | null = null;
-  private readonly imaging = new ImagingSampler(() => this.fovMask);
+  /** Discover's keep region (null before calibration and in Extract). */
+  private keep: KeepRegion | null = null;
+  /** The keep mask in force (1 = kept; null before calibration). */
+  private keepMask: Uint8Array | null = null;
+  /** Discover: the keep in force was reported with a batch (the first batch reports it). */
+  private keepReported = false;
+  private readonly imaging = new ImagingSampler(() => this.keepMask ?? this.fovMask);
   private readonly px: number;
   private readonly factor: number;
 
@@ -1309,12 +1330,14 @@ export class BackStage {
    * frames (and after the first batch, and after the first and last batch of
    * every session of a Joint run) the batch result carries the back half's
    * state, which look-back blocks start from (0: never).
+   * `fixedKeep`: Extract, Discover's final keep region (1 = kept), in force from frame 0.
    */
   constructor(
     private readonly setup: StageSetup,
     readonly fast: FastLoop | null,
     readonly projector: FovProjector | null = null,
     private readonly snapshotEvery = 0,
+    private readonly fixedKeep: Uint8Array | null = null,
   ) {
     this.px = setup.width * setup.height;
     this.factor = previewFactor(setup.width, setup.height, setup.plan.previewMaxSide);
@@ -1326,6 +1349,16 @@ export class BackStage {
       this.pre?.free();
       this.pre = Preprocessor.fromState(job.calib.preState);
       this.fovMask = job.calib.fovMask;
+      this.keep?.free();
+      this.keep = null;
+      this.keepReported = false;
+      // Extract never extends keep: it takes Discover's final keep (none: the masked back half).
+      if (this.setup.replay) this.keepMask = this.fixedKeep;
+      else {
+        this.keep = new KeepRegion(this.setup.width, this.setup.height, this.fovMask);
+        this.keepMask = this.keep.mask();
+      }
+      if (this.keepMask) this.pre.setKeep(this.keepMask);
     }
     const s = job.step;
     const t = job.timings;
@@ -1343,7 +1376,9 @@ export class BackStage {
     const t0 = now();
     const n = s.count * this.px;
     const corrected = job.corrected!.subarray(0, n);
-    const session = job.session ? this.beginSession(pre, job, corrected) : undefined;
+    const sessionMask = job.session ? this.sessionSourceMask(job) : null;
+    const keep = this.extendKeep(pre, job, sessionMask);
+    const session = job.session ? this.beginSession(pre, job, corrected, sessionMask) : undefined;
     // The FOV images of the batch's session are folded around the back half, inside the fast
     // loop's WASM call when it makes one. A batch across a session boundary (the plan never
     // cuts one) is split by the projector itself.
@@ -1445,6 +1480,44 @@ export class BackStage {
       ...(session ? { session } : {}),
       ...(job.boundaryNull !== undefined ? { boundaryNull: job.boundaryNull } : {}),
       ...(backState ? { backState } : {}),
+      ...(keep ? { keep } : {}),
+    };
+  }
+
+  /**
+   * Discover: extend the keep region with the batch's shifts (after a session start's source
+   * mask, `sessionMask`), and hand a changed keep to the back half and the fast loop before the
+   * batch is processed. Returns the keep to report (a change, the first batch, a session start),
+   * or undefined.
+   */
+  private extendKeep(
+    pre: Preprocessor,
+    job: StageJob,
+    sessionMask: Uint8Array | null,
+  ): KeepChange | undefined {
+    const k = this.keep;
+    if (!k) return undefined;
+    let changed = sessionMask ? k.beginSession(sessionMask) : false;
+    changed = k.extend(job.dy!, job.dx!) || changed;
+    if (!changed && !job.session && this.keepReported) return undefined;
+    this.keepReported = true;
+    if (changed) {
+      const mask = k.mask();
+      this.keepMask = mask;
+      pre.setKeep(mask);
+      this.fast?.setKeep(mask, k.version, job.session?.index);
+    }
+    const b = k.bounds();
+    let fovPx = 0;
+    for (const v of this.fovMask!) if (v !== 0) fovPx++;
+    return {
+      version: k.version,
+      frame: job.step.start,
+      areaPx: k.area,
+      fovPx,
+      bounds: [b[0], b[1], b[2], b[3]],
+      mask: this.keepMask!.slice(),
+      ...(job.session ? { session: job.session.index } : {}),
     };
   }
 
@@ -1463,26 +1536,36 @@ export class BackStage {
     return { frame: this.lastEnd, state: this.pre.state() };
   }
 
+  /** The FOV mask as B's session warp moved it (the FOV mask itself without a warp). */
+  private sessionSourceMask(job: StageJob): Uint8Array {
+    const t = job.sessionTransform;
+    if (!t) return this.fovMask!;
+    const a = new SessionAligner(
+      this.setup.width,
+      this.setup.height,
+      paramsHandle(this.setup.params),
+    );
+    try {
+      a.setTransform(t[0], t[1], t[2]);
+      return a.sourceMask(this.fovMask!);
+    } finally {
+      a.free();
+    }
+  }
+
   /**
-   * A session starts with this batch: validate its pixels against the FOV
-   * mask as B's session warp moved it, and carry the background floor and
-   * noise map into the new session (fitted on this batch).
+   * A session starts with this batch: validate its pixels against `sessionMask` (the FOV mask
+   * as B's session warp moved it), and carry the background floor and noise map into the new
+   * session (fitted on this batch, over the keep region when one is set).
    */
-  private beginSession(pre: Preprocessor, job: StageJob, corrected: Float32Array): SessionStart {
+  private beginSession(
+    pre: Preprocessor,
+    job: StageJob,
+    corrected: Float32Array,
+    sessionMask: Uint8Array | null,
+  ): SessionStart {
     const t = job.sessionTransform ?? [0, 0, 0];
-    if (job.sessionTransform) {
-      const a = new SessionAligner(
-        this.setup.width,
-        this.setup.height,
-        paramsHandle(this.setup.params),
-      );
-      try {
-        a.setTransform(t[0], t[1], t[2]);
-        pre.setSourceMask(a.sourceMask(this.fovMask!));
-      } finally {
-        a.free();
-      }
-    } else pre.setSourceMask(new Uint8Array(0));
+    pre.setSourceMask(job.sessionTransform && sessionMask ? sessionMask : new Uint8Array(0));
     return sessionStart(
       job,
       t,
@@ -1500,6 +1583,8 @@ export class BackStage {
     this.projector?.free();
     this.pre?.free();
     this.pre = null;
+    this.keep?.free();
+    this.keep = null;
   }
 }
 

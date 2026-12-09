@@ -179,7 +179,7 @@
       "default": {
         "enabled": true,
         "horizon_s": 150.0,
-        "rate": 2.0
+        "rate": 1.0
       }
     },
     "settle": {
@@ -1752,11 +1752,10 @@
         "enabled": {
           "type": "boolean",
           "title": "Look-back",
-          "description": "Re-read earlier frames of the recording for each new cell.",
+          "description": "Re-read earlier frames for each new cell (a live stream reads them from its factors).",
           "default": true,
           "x-unit": "none",
           "x-level": "main",
-          "x-when": "recording",
           "x-scope": "run",
           "x-affects": "results"
         },
@@ -1781,7 +1780,7 @@
           "description": "Look-back frames read per Discover frame.",
           "minimum": 0.0,
           "maximum": 64.0,
-          "default": 2.0,
+          "default": 1.0,
           "x-unit": "ratio",
           "x-level": "internal",
           "x-when": "lookback",

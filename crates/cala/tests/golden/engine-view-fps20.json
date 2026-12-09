@@ -94,7 +94,7 @@
   },
   "lookback": {
     "enabled": true,
-    "rate": 2.0,
+    "rate": 1.0,
     "max_frames": 3000
   },
   "settle": {

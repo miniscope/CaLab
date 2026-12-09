@@ -74,7 +74,7 @@ pub mod warmup;
 mod js;
 
 pub use pipeline::{
-    Calibration, FrameRegistrar, NoRegistration, PreprocessConfig, PreprocessRecord,
+    BackRecord, Calibration, FrameRegistrar, NoRegistration, PreprocessConfig, PreprocessRecord,
     PreprocessState, Preprocessor,
 };
 

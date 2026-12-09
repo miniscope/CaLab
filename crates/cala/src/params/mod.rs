@@ -1413,10 +1413,10 @@ impl Default for Churn {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Lookback {
-    /// Re-read earlier frames of the recording for each new cell.
+    /// Re-read earlier frames for each new cell (a live stream reads them from its factors).
     #[schemars(
         title = "Look-back",
-        extend("x-unit" = "none", "x-level" = "main", "x-when" = "recording")
+        extend("x-unit" = "none", "x-level" = "main")
     )]
     pub enabled: bool,
     /// How far before a cell's birth its frames are re-read.
@@ -1440,7 +1440,8 @@ impl Default for Lookback {
         Lookback {
             enabled: true,
             horizon_s: 150.0,
-            rate: 2.0,
+            // See tools/cala-eval/results/2026-12-09-lookback-on-factors.md.
+            rate: 1.0,
         }
     }
 }

@@ -244,6 +244,12 @@ Extract's file, no transpose): `np.load` still returns the (cells, frames) array
   CaDecon's importer (1 GiB limit, no ZIP64) cannot open it: for very long
   recordings use `np.load` on the cala `.npz`, or export fewer cells.
 
+**Keep region.** Every stage in tissue coordinates reads only the pixels that
+held data in every frame so far after motion correction (`KeepRegion`, owned by
+stage C); outside them the frame is 0, so no stage meets a missing sample.
+Extract uses Discover's final region from frame 0, and the export writes it as
+`keep_mask` (docs/stages.md, Keep region).
+
 **Signed traces.** The trace solve keeps every trace non-negative (for
 stability and against crosstalk between overlapping cells), so a quiet cell's
 `traces` row sits at exactly 0 with half-rectified noise. Deconvolution (CaDecon)

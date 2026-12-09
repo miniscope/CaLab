@@ -206,16 +206,24 @@ const App: Component = () => {
       )
     : undefined;
   // Look-back: Discover refines footprints as it goes by re-reading past frames in a
-  // worker of its own, and settles at the end (the Final settle).
-  // A recording on disk (one session or a Joint run of several) only.
+  // worker of its own, and settles at the end (the Final settle). A recording on disk (one
+  // session or a Joint run of several) re-reads its files or its factors; a live stream reads
+  // only the factors it compresses, so it has look-back on the factor route only (the pipeline
+  // store decides per run).
   const lookbackClient = createLookbackClient({
     slow,
     pool: lbPool,
+    ...(compressClient ? { tap: (port: MessagePort) => compressClient.tap(port) } : {}),
     source: () => store.source(),
+    stream: () => {
+      const i = store.info();
+      return i?.live ? { width: i.width, height: i.height } : null;
+    },
     blocked: () => {
       const i = store.info();
       if (!i) return 'Open a recording first.';
-      if (i.live) return 'Look-back needs a recording on disk (not a live stream).';
+      if (i.live && !(pageFactors.factors || pageFactors.factorsDefault))
+        return "A live stream's look-back reads its factors, which ?factors=0 turns off.";
       return null;
     },
     onError: (session, message, worker) => {
@@ -714,7 +722,10 @@ const App: Component = () => {
         height: i?.height ?? 0,
       });
       if (a.kind === 'begin') {
-        lookbackClient.beginFactors?.(a.session, a.factors, pipeline.runParams()?.json);
+        // With look-back, worker 0 already serves this run: the slow worker swaps it to the
+        // factors (`SlowRunner.factors`). Without, it is begun on them now.
+        if (!pipeline.lookbackRun())
+          lookbackClient.beginFactors?.(a.session, a.factors, pipeline.runParams()?.json);
         // With the factors' windows: the window engine's plan is taken from them.
         slow.factorsReady(a.session, a.frames, a.factors);
       } else if (a.kind === 'fail') slow.factorsFailed(a.session, a.reason);
@@ -952,7 +963,10 @@ const App: Component = () => {
         const f = pipeline.flatField();
         return { reused: f.reused, keySource: f.key?.source ?? null };
       },
+      keep: () => pipeline.record().keep,
+      framesWithMissing: pipeline.framesWithMissing,
     },
+    extractFramesWithMissing: pass2.framesWithMissing,
     slowStatus: () => cells.status(),
     stageRuns: () => stageLog.runs(),
     info: () => store.info(),
@@ -1117,6 +1131,7 @@ const App: Component = () => {
         umPerPixel: pixelScaleOf(pipeline.runParams()?.engine.cell_diameter),
         result: r,
         run: pipeline.record().snapshot(),
+        keepCellsDropped: cells.status()?.keep?.cellsDropped ?? null,
         flatField: pipeline.record().flatFieldApplied,
         flatFieldMap: pipeline.flatFieldMap(),
         bitDepth: i.bitDepth,

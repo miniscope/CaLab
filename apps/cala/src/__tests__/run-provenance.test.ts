@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   buildRunRecord,
   EXTRACT_SKIPPED_STAGE,
+  keepRecord,
   achievedFps,
   browserInfo,
   gatherRunRecord,
@@ -495,16 +496,17 @@ describe('gatherRunRecord', () => {
     expect(r.software.git_commit).toBeNull();
   });
 
-  it('records Background settle, its cap and the pool actually started', () => {
+  it('records Background settle as off, and the pool actually started', () => {
     const src = sources();
     src.pipeline.bgSettleOn = () => true;
     src.pipeline.bgSettleCeiling = () => 0.5;
     src.pipeline.bgSettleNeedFirst = () => true;
     // At Max all run: the pool never started.
     let r = gatherRunRecord(src) as Rec;
+    // Background settle never runs, whatever the store says.
     expect(r.settings).toMatchObject({
-      background_settle: 'auto-below-max',
-      settle_cap: 0.5,
+      background_settle: 'off',
+      settle_cap: 'off',
       need_first: true,
       lookback_pool: { planned_S: 1, started_S: 0, started_at_frame: null },
     });
@@ -887,6 +889,7 @@ const sample = (over: Partial<WorkSample> = {}): WorkSample => ({
     paceReanchors: 4,
     halvings: 3,
     slowHalvings: 1,
+    lookbackSource: { written: 900, open: 50, file: 0 },
   },
   ...over,
 });
@@ -1046,6 +1049,7 @@ describe('speed record fields', () => {
       pace_reanchors: 4,
       max_fps_median: 200,
       fast_max_fps_median: 200,
+      lookback_source: { written: 900, open: 50, file: 0, file_reason: null },
     });
     expect(r.slots.slider_schedule).toEqual(sliderSchedule());
     expect(r.slots.slider_schedule.scale).toEqual([10, 500]);
@@ -1057,6 +1061,7 @@ describe('speed record fields', () => {
     expect(old.work.realised.forward_drops).toBeNull();
     expect(old.work.realised.halvings).toBeNull();
     expect(old.work.realised.dose_per_live_frame).toBeNull();
+    expect(old.work.realised.lookback_source).toBeNull();
     expect(old.slots.floor_estimate).toBeNull();
   });
 });
@@ -1248,10 +1253,10 @@ describe('replaying a curve', () => {
       pipeline: { ...gatherSources().pipeline, paceFps: () => 60, bgSettleOn: () => false },
     }) as Rec;
     expect(r.settings.target_speed_fps).toBe(0);
-    expect(r.settings.settle_cap).toBe(1);
+    expect(r.settings.settle_cap).toBe('off');
     expect(settingsFromRecord(JSON.parse(JSON.stringify(r)))).toMatchObject({
       paceFps: 0,
-      bgSettleCeiling: 1,
+      bgSettleOn: false,
       capChangedDuringRun: true,
     });
   });
@@ -1307,5 +1312,49 @@ describe('a Discover-only run', () => {
     const full = buildRunRecord(input()) as Rec;
     expect(full.stages.some((x: Rec) => x.outcome === 'skipped')).toBe(false);
     expect(EXTRACT_SKIPPED_STAGE.outcome).toBe('skipped');
+  });
+});
+
+describe('keep block', () => {
+  it('writes the final region, its bands and the per-session drops', () => {
+    const k = keepRecord({
+      region: {
+        mask: new Uint8Array(12),
+        areaPx: 6,
+        fovPx: 12,
+        bounds: [1, 0, 0, 2],
+        updates: 2,
+        lastUpdateFrame: 40,
+        sessions: [{ index: 2, frame: 30, areaPx: 6, bounds: [1, 0, 0, 2] }],
+      },
+      framesWithMissing: { discover: 0, lookback: 0, extract: null },
+      cellsDropped: 3,
+      sessionDrops: [{ index: 2, dropped: 1 }],
+    });
+    expect(k).toEqual({
+      area_px: 6,
+      fov_px: 12,
+      fraction: 0.5,
+      bounds_px: { top: 1, bottom: 0, left: 0, right: 2 },
+      updates: 2,
+      last_update_frame: 40,
+      frames_with_missing: { discover: 0, lookback: 0, extract: null },
+      cells_dropped: 3,
+      sessions: [
+        {
+          index: 2,
+          start_frame: 30,
+          area_px: 6,
+          bounds_px: { top: 1, bottom: 0, left: 0, right: 2 },
+          cells_dropped: 1,
+        },
+      ],
+    });
+    // The mask is not in the record (the export carries it as `keep_mask`).
+    expect('mask' in k).toBe(false);
+  });
+
+  it('is null when no run reported a keep region', () => {
+    expect((buildRunRecord(input()) as Rec).keep).toBeNull();
   });
 });

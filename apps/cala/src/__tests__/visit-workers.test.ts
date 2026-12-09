@@ -204,6 +204,7 @@ describe('parallel tile visits over the real WASM bindings', () => {
           return {
             processFrames: (e, f, n) => m.processFrames(e as TraceEngine, f, n),
             setNoise: (n) => m.setNoise(n),
+            setKeep: (k) => m.setKeep(k),
             cellMetrics: () => m.cellMetrics(),
             globalMetrics: () => m.globalMetrics(),
             neighbours: (s) => m.neighbours(s),
