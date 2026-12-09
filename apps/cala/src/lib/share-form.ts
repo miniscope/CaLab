@@ -22,6 +22,7 @@ export interface ShareForm {
   depth_um: string;
   led_power: string;
   fps: string;
+  terms_accepted: boolean;
   rights_attested: boolean;
   protocol_attested: boolean;
   credit_name: string;
@@ -47,6 +48,7 @@ export function emptyForm(fps: number | null, title = ''): ShareForm {
     depth_um: '',
     led_power: '',
     fps: fps === null ? '' : String(fps),
+    terms_accepted: false,
     rights_attested: false,
     protocol_attested: false,
     credit_name: '',
@@ -84,7 +86,9 @@ export function missingFields(form: ShareForm): string[] {
   if (form.notes.length > SHARE_NOTES_MAX) {
     m.push(`notes of at most ${SHARE_NOTES_MAX} characters`);
   }
+  if (!form.terms_accepted) m.push('agree to the sharing terms');
   if (!form.rights_attested) m.push('confirm that you are authorized to share the data');
-  if (!form.protocol_attested) m.push('confirm the animal protocol');
+  if (!form.protocol_attested)
+    m.push('confirm the animal protocol and that there is no human data');
   return m;
 }

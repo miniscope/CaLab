@@ -11,6 +11,7 @@ function filled(over: Partial<ShareForm> = {}): ShareForm {
     scope: 'UCLA v4',
     credit_name: 'Jane Doe',
     credit_lab: 'Doe Lab',
+    terms_accepted: true,
     rights_attested: true,
     protocol_attested: true,
     ...over,
@@ -41,8 +42,9 @@ describe('share form', () => {
       'frame rate',
       'your name (for credit)',
       'your lab (for credit)',
+      'agree to the sharing terms',
       'confirm that you are authorized to share the data',
-      'confirm the animal protocol',
+      'confirm the animal protocol and that there is no human data',
     ]);
   });
 
@@ -63,7 +65,10 @@ describe('share form', () => {
       'confirm that you are authorized to share the data',
     ]);
     expect(missingFields(filled({ protocol_attested: false }))).toEqual([
-      'confirm the animal protocol',
+      'confirm the animal protocol and that there is no human data',
+    ]);
+    expect(missingFields(filled({ terms_accepted: false }))).toEqual([
+      'agree to the sharing terms',
     ]);
     expect(missingFields(filled({ notes: 'x'.repeat(4001) }))).toContain(
       'notes of at most 4000 characters',
@@ -71,8 +76,8 @@ describe('share form', () => {
   });
 
   it('says the data stays inside CaLab, is reviewed, and can be deleted', () => {
-    expect(SHARE_USE_TEXT).toMatch(/only inside the CaLab team, to develop and test/);
-    expect(SHARE_USE_TEXT).toMatch(/never published or shared with anyone outside CaLab/);
+    expect(SHARE_USE_TEXT).toMatch(/stays inside the CaLab team, to develop and test/);
+    expect(SHARE_USE_TEXT).toMatch(/never shared outside the team without your permission/);
     expect(SHARE_USE_TEXT).not.toMatch(/lab you share into/);
     expect(REVIEW_TEXT).toMatch(/reviews .* backs it up to the lab server/);
     expect(REVIEW_TEXT).toMatch(/delete it at any time/);

@@ -62,6 +62,8 @@ export interface Share {
   contact_ok: boolean;
   /** The version of the sharing terms the share was made under. */
   terms_version: string;
+  /** The "I agree to the terms" box was checked; null on v1 shares (agreed in the rights box). */
+  terms_accepted: boolean | null;
   status: ShareStatus;
   review_note: string | null;
   backup_removed: boolean;
@@ -85,7 +87,10 @@ export interface NewShare {
   benchmark_ok: boolean;
   /** "I am authorized to share this data" (`SHARE_RIGHTS_TEXT`); must be true. */
   rights_attested: boolean;
+  /** Animal work approved, no human-subject data (`SHARE_PROTOCOL_TEXT`); must be true. */
   protocol_attested: boolean;
+  /** "I agree to the CaLab Data Sharing Terms" (`SHARE_TERMS_AGREE_TEXT`); must be true. */
+  terms_accepted: boolean;
   /** Required: the sharer's name and lab, for credit (trimmed, non-empty). */
   credit_name: string;
   credit_lab: string;
@@ -169,30 +174,65 @@ export const SHARE_MAX_FILES = 10000;
 // Consent wording, the same in every share form
 // ---------------------------------------------------------------------------
 
-/** The `rights_attested` checkbox: authorization plus agreement to the terms. */
-export const SHARE_RIGHTS_TEXT =
-  'I am authorized to share this data and agree to the CaLab Data Sharing Terms (v1).';
+/** The `terms_accepted` checkbox. */
+export const SHARE_TERMS_AGREE_TEXT = 'I agree to the CaLab Data Sharing Terms (v2).';
+/** The `rights_attested` checkbox. */
+export const SHARE_RIGHTS_TEXT = 'I am authorized to share this data.';
 /** The `protocol_attested` checkbox. */
-export const SHARE_PROTOCOL_TEXT = 'The animal work was done under an approved animal protocol.';
+export const SHARE_PROTOCOL_TEXT =
+  'The animal work was approved, and the data holds no human-subject or identifying information.';
 /** How shared data is used; shown right above every share form's submit button. */
 export const SHARE_USE_TEXT =
-  'The data is used only inside the CaLab team, to develop and test the CaLab tools. It is never published or shared with anyone outside CaLab.';
+  'The data stays inside the CaLab team, to develop and test the CaLab tools. It is never shared outside the team without your permission.';
 
 // ---------------------------------------------------------------------------
 // Sharing terms (versioned; every share records the version it was made under)
 // ---------------------------------------------------------------------------
 
-/** The terms in force; `create` refuses any other version (the edge function holds the same value). */
-export const SHARE_TERMS_VERSION = '2026-12-v1';
-export const SHARE_TERMS_TITLE = 'CaLab Data Sharing Terms (v1)';
+/**
+ * The terms in force; `create` refuses any other version (the edge function
+ * holds the same value). The `share_terms` table keeps the text of every
+ * version (migration 024); a test checks it matches `SHARE_TERMS`.
+ */
+export const SHARE_TERMS_VERSION = '2026-12-v2';
+export const SHARE_TERMS_TITLE = 'CaLab Data Sharing Terms (v2)';
 
-/** The sharing terms, in order (shown as a list). */
-export const SHARE_TERMS: readonly string[] = [
-  'You keep ownership. CaLab may use the data internally to develop and test its tools.',
-  'Your data is never published or shared outside CaLab without your permission.',
-  'If we use your data, you and your lab are credited in every resulting paper and release.',
-  'On request, the CaLab team deletes your data from CaLab storage and our backup.',
-  'You confirm you may share the data and the animal work was approved.',
+/** One point of the sharing terms: a short heading and its text. */
+export interface ShareTermsPoint {
+  heading: string;
+  text: string;
+}
+
+/** The sharing terms, in order (shown as a numbered list). */
+export const SHARE_TERMS: readonly ShareTermsPoint[] = [
+  {
+    heading: 'Copyright',
+    text: 'You, or your institution, keep the copyright and all other rights in the data you upload.',
+  },
+  {
+    heading: 'License',
+    text: 'You give the CaLab team a royalty-free, non-exclusive, non-transferable license to store the data privately, analyze it, and make derivative works from it, only to develop, test and validate the CaLab tools.',
+  },
+  {
+    heading: 'No distribution',
+    text: 'The CaLab team does not publish, share or distribute the data, or any derivative work from which it could be rebuilt, outside the team without your written permission. Results that do not contain the data and cannot rebuild it, such as accuracy figures, benchmark scores and default settings, may appear in CaLab software, documentation and papers.',
+  },
+  {
+    heading: 'Credit',
+    text: 'If the data contributes to a CaLab paper, you and your lab are named in its acknowledgments. If it contributes to a software release, you are named on the Data contributors page of the CaLab documentation.',
+  },
+  {
+    heading: 'Deletion',
+    text: 'On request, the CaLab team deletes your data from CaLab storage and its backup within 30 days, and the license ends. Results already released under point 3 stay released.',
+  },
+  {
+    heading: 'Your confirmation',
+    text: 'You confirm that you may share the data, that the animal work was approved, and that the data holds no human-subject or personally identifying information.',
+  },
+  {
+    heading: 'Security and liability',
+    text: 'The CaLab team keeps the data with access limited to the team, and tells you if a security incident affects it. The service is provided as is. As far as the law allows, the CaLab team is not liable for loss of the data, unauthorized access to it, or damages arising from the service.',
+  },
 ];
 
 // ---------------------------------------------------------------------------

@@ -172,6 +172,7 @@ export interface FormState {
   // Credit and consent
   credit_name: string;
   credit_lab: string;
+  terms_accepted: boolean;
   rights_attested: boolean;
   protocol_attested: boolean;
   contact_ok: boolean;
@@ -209,6 +210,7 @@ export const emptyForm = (): FormState => ({
   deconvolution_method: '',
   credit_name: '',
   credit_lab: '',
+  terms_accepted: false,
   rights_attested: false,
   protocol_attested: false,
   // Optional, on by default: the team can ask about the data.
@@ -309,11 +311,12 @@ export function rawMissing(f: FormState): string[] {
   return out;
 }
 
-/** True once your name, your lab and both confirmations are given (the button needs them). */
+/** True once your name, your lab, the terms and both confirmations are given (the button needs them). */
 export function consentReady(f: FormState): boolean {
   return (
     f.credit_name.trim() !== '' &&
     f.credit_lab.trim() !== '' &&
+    f.terms_accepted &&
     f.rights_attested &&
     f.protocol_attested
   );
@@ -340,8 +343,9 @@ export function formMissing(f: FormState): string[] {
   else if (f.credit_lab.trim().length > SHARE_CREDIT_LAB_MAX) {
     out.push(`a lab name of at most ${SHARE_CREDIT_LAB_MAX} characters`);
   }
+  if (!f.terms_accepted) out.push('agree to the sharing terms');
   if (!f.rights_attested) out.push('confirm that you are authorized to share the data');
-  if (!f.protocol_attested) out.push('confirm the animal protocol');
+  if (!f.protocol_attested) out.push('confirm the animal protocol and that there is no human data');
   return out;
 }
 
@@ -354,12 +358,13 @@ export function draftOf(f: FormState): ShareDraft {
     meta: metaOf(f),
     // The use disclaimer above the button covers developing and testing the tools.
     benchmark_ok: true,
+    terms_accepted: f.terms_accepted,
     rights_attested: f.rights_attested,
     protocol_attested: f.protocol_attested,
     credit_name: f.credit_name.trim(),
     credit_lab: f.credit_lab.trim(),
     contact_ok: f.contact_ok,
-    // The terms the rights checkbox agrees to (the server refuses any other).
+    // The terms the agree checkbox accepts (the server refuses any other).
     terms_version: SHARE_TERMS_VERSION,
   };
 }

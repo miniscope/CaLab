@@ -59,6 +59,7 @@ function share(
     credit_lab: 'Example Imaging Lab',
     contact_ok: true,
     terms_version: SHARE_TERMS_VERSION,
+    terms_accepted: true,
     review_note: null,
     backup_removed: false,
     created_at: daysAgo(age),
@@ -336,6 +337,9 @@ export function installFixtureBackend(): void {
       await rtt();
       if (!s.credit_name?.trim()) {
         throw new FixtureError('credit_name is required: your name, for credit');
+      }
+      if (s.terms_accepted !== true) {
+        throw new FixtureError('terms_accepted must be true: please agree to the sharing terms');
       }
       if (s.terms_version !== SHARE_TERMS_VERSION) {
         throw new FixtureError(

@@ -1449,12 +1449,13 @@ INSERT INTO new_share VALUES (jsonb_build_object(
   'files', jsonb_build_array(jsonb_build_object('name', 'n.txt', 'bytes', 10, 'sha256', 'x', 'kind', 'other')),
   'declared_bytes', 10,
   'benchmark_ok', true,
+  'terms_accepted', true,
   'rights_attested', true,
   'protocol_attested', true,
   'credit_name', 'A',
   'credit_lab', 'L',
   'contact_ok', false,
-  'terms_version', '2026-12-v1',
+  'terms_version', '2026-12-v2',
   'status', 'approved'));
 SELECT assert_row_count(
   $sql$SELECT (public.share_create((SELECT p FROM new_share), 1, 1000, 1000, 10) ->> 'open')::int$sql$, 1,
@@ -1475,14 +1476,56 @@ SELECT assert_row_count(
   $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM new_share), 3, 1000, 1000, 10) AS r) x WHERE r ? 'id'$sql$, 1,
   'share_create inserts when every limit allows');
 SELECT assert_row_count(
-  $sql$SELECT COUNT(*)::int FROM shares WHERE title = 'new' AND status = 'uploading' AND kinds = '{other}' AND NOT objects_purged AND declared_bytes = 10$sql$, 1,
-  'share_create stores the row as uploading, whatever status it was given');
+  $sql$SELECT COUNT(*)::int FROM shares WHERE title = 'new' AND status = 'uploading' AND kinds = '{other}' AND NOT objects_purged AND declared_bytes = 10 AND terms_accepted$sql$, 1,
+  'share_create stores the row as uploading, whatever status it was given, with terms_accepted');
 SELECT assert_row_count(
   $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM new_share), 3, 1000, 1000, 3) AS r) x WHERE r ->> 'reason' = 'daily'$sql$, 1,
   'share_create counts the share it just created against the daily limit');
 SELECT assert_allowed(
   $sql$UPDATE shares SET objects_purged = true WHERE id = '5a000000-0000-0000-0000-000000000005'$sql$,
   'shares service role sets objects_purged');
+ROLLBACK;
+
+-- ── sharing terms v2 (024) ───────────────────────────────────────────────
+-- share_terms: readable by anyone, written only by migrations. A share under
+-- v2 or later needs terms_accepted = true; v1 shares keep it NULL. Every
+-- share's terms_version is a recorded version.
+
+BEGIN;
+SET LOCAL ROLE anon;
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM share_terms WHERE version IN ('2026-12-v1', '2026-12-v2') AND jsonb_array_length(points) > 0$sql$, 2,
+  'share_terms readable by anon, v1 and v2 recorded');
+SELECT assert_denied(
+  $sql$INSERT INTO share_terms (version, title, points) VALUES ('x', 'x', '[]')$sql$,
+  'share_terms INSERT by anon denied');
+ROLLBACK;
+
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
+SELECT assert_denied(
+  $sql$UPDATE share_terms SET title = 'changed' WHERE version = '2026-12-v2'$sql$,
+  'share_terms UPDATE by authenticated denied');
+ROLLBACK;
+
+BEGIN;
+SET LOCAL ROLE service_role;
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM shares WHERE terms_version = '2026-12-v1' AND terms_accepted IS NULL$sql$, 5,
+  'v1 shares keep terms_accepted NULL');
+SELECT assert_denied(
+  $sql$UPDATE shares SET terms_version = '2026-12-v2' WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares v2 without terms_accepted denied', '23514');
+SELECT assert_denied(
+  $sql$UPDATE shares SET terms_version = '2026-12-v2', terms_accepted = false WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares v2 with terms_accepted false denied', '23514');
+SELECT assert_allowed(
+  $sql$UPDATE shares SET terms_version = '2026-12-v2', terms_accepted = true WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares v2 with terms_accepted allowed');
+SELECT assert_denied(
+  $sql$UPDATE shares SET terms_version = '2099-01-v9', terms_accepted = true WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares unrecorded terms_version denied', '23503');
 ROLLBACK;
 
 DO $$ BEGIN RAISE NOTICE 'ALL RLS ASSERTIONS PASSED'; END $$;
