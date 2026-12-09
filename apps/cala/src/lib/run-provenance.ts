@@ -854,7 +854,7 @@ export interface RunRecordSources {
     /** Where the current repeatable run lost its guarantee in the frame worker. */
     repeatableLost?(): readonly { cause: 'flat-field'; frame: number }[];
     finalSettleLevel(): string;
-    /** The Look-back level the run started with (`LookbackLevelOrCustom`; `off` when it had none). */
+    /** The Look-back level the run started with, as set (`LookbackLevelOrCustom`; `lookbackRun` says whether it ran). */
     lookbackLevel(): string;
     /** The look-back rate the run started with (`lookback.rate`). */
     lookbackRate(): number;
@@ -1067,8 +1067,8 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       // The setting above is on by default; this says whether the run really had look-back
       // (not for a live stream; a Joint run has it).
       lookback_ran: p.lookbackRun ? p.lookbackRun() : p.lookback(),
-      // The level the run had: `off` whenever look-back did not run (the setting, `?lookback=0`
-      // or a source that cannot be re-read); the rate is null then.
+      // The level as set at the start, like `lookback` (`lookback_ran` says whether it ran); the
+      // rate is null at Off.
       lookback_level: p.lookbackLevel(),
       lookback_rate: p.lookbackLevel() === 'off' ? null : p.lookbackRate(),
       // The app has no Background settle (Discover's look-back reads the factors); the keys stay

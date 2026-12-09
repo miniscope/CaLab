@@ -306,7 +306,7 @@ describe('App', () => {
     (main?.querySelector('[data-testid="lookback-level-thorough"]') as HTMLElement).click();
     expect(lookback?.querySelector('[aria-checked="true"]')?.textContent).toBe('Thorough');
     expect(main?.querySelector('[data-testid="lookback-level-help"]')?.textContent).toMatch(
-      /^Twice the re-reading of Standard/,
+      /^Twice Standard's re-reading/,
     );
     expect(main?.querySelector('[data-testid="extract-after-discover"]')).not.toBeNull();
     expect(main?.querySelector('[data-testid="cell-diameter-px"]')).toBeNull();

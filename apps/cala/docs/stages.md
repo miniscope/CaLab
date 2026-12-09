@@ -232,8 +232,8 @@ frame is 0, as it is outside the FOV mask, so no stage meets a missing sample.
   The **Look-back** level sets it (`src/lib/lookback-level.ts`): **Light**
   0.5, **Standard** 1 (the default), **Thorough** 2, or **Off**
   (`lookback.enabled` false). A config file or project layer may give another
-  rate; the run uses it and the level reads Custom
-  (tools/cala-eval/results/2026-12-09-lookback-on-factors.md).
+  rate; the run uses it and the level reads Custom. Standard's rate is the
+  default chosen in tools/cala-eval/results/2026-12-09-lookback-on-factors.md.
   A request carries the stream frames the slow loop had seen when it was taken
   (`at`); each frame comes from the factors if its window had closed by then,
   else from the compressor's quantized frames of the open window, which the

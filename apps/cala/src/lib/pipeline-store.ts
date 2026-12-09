@@ -317,7 +317,10 @@ export function createPipelineStore(
   let beforeFrames: (() => Promise<void>) | null = null;
   /** The Final settle level the current run started with (null: no run yet), so the run record names what ran. */
   let runLevel: ReturnType<typeof finalSettleLevel> | null = null;
-  /** The Look-back level and rate the current run started with (null: no run yet); off when it had none. */
+  /**
+   * The Look-back level and rate the current run started with, as set (null: no run yet). Like
+   * `lookback`, a level that is not Off may still not run (`lookbackRun`).
+   */
   let runLookback: { level: LookbackLevelOrCustom; rate: number } | null = null;
   /** Session of the current run with look-back (0: none). */
   let lookbackSession = 0;
@@ -846,7 +849,7 @@ export function createPipelineStore(
         lookbackFeed?.begin(session, spatial) === true;
       runLevel = lb || runPlan.factorSettle ? finalSettleLevelSig() : FINAL_SETTLE_LEVEL_DEFAULT;
       const rate = lookbackRate();
-      runLookback = { level: lookbackLevelOf(lb, rate), rate };
+      runLookback = { level: lookbackLevelOf(lookback(), rate), rate };
       // The run's params: the settings of this start over the caller's layer. The frame worker
       // resolves them against the recording; every worker is built from the result.
       const paramsLayer = runParamsLayer({

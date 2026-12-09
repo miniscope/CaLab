@@ -5,8 +5,7 @@
  * fields, and the level is read back from them (`lookbackLevelOf`). A rate that matches no level
  * (a config file's measurement value) runs as given and reads as `custom`.
  *
- * Levels compared on simulated and real recordings: tools/cala-eval/results/
- * 2026-12-09-lookback-on-factors.md.
+ * Standard's rate is the default chosen in tools/cala-eval/results/2026-12-09-lookback-on-factors.md.
  */
 import { schemaDefaults } from '../params/schema.ts';
 
@@ -20,7 +19,7 @@ export const LOOKBACK_LEVELS = {
   light: {
     label: 'Light',
     rate: 0.5,
-    help: 'Half the re-reading of Standard: about 20 s less Discover per 8 minutes of recording, with the same cells and accuracy.',
+    help: "Half Standard's re-reading: about 20 s less Discover per 8 minutes of recording, with the same cells and accuracy.",
   },
   standard: {
     label: 'Standard',
@@ -30,7 +29,7 @@ export const LOOKBACK_LEVELS = {
   thorough: {
     label: 'Thorough',
     rate: 2,
-    help: 'Twice the re-reading of Standard: late-born cells get most of their past frames (about 90 % against 70–80 %) and slightly wider footprints, for about 5–12 % more Discover time. Same cells and accuracy.',
+    help: "Twice Standard's re-reading: about 5–12 % more Discover time; late-born cells get most of their past frames (about 90 % against 70–80 %) and slightly wider footprints.",
   },
 } as const;
 

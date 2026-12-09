@@ -141,8 +141,12 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
       />
     </>
   );
-  /** The level's source: `enabled`'s, or the rate's when only the rate is asked for. */
+  /**
+   * The level's source: `enabled`'s, or the rate's when only the rate is asked for; none while
+   * `?lookback=0` holds it (its note says so).
+   */
   const fieldSource = (ptr: string): ReturnType<PipelineStore['params']['source']> => {
+    if (ptr === LOOKBACK_ENABLED && s().lookbackForcedOff() !== null) return 'default';
     const src = params().source(ptr);
     return ptr === LOOKBACK_ENABLED && src === 'default' ? params().source(LOOKBACK_RATE) : src;
   };

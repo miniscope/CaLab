@@ -1031,6 +1031,21 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     });
   });
 
+  it('a project or session layer sets the level; a run that cannot re-read keeps it as set', async () => {
+    const { client } = manualClient();
+    await createRoot(async (dispose) => {
+      const store = make(feed('Look-back needs a recording on disk.'), client);
+      store.params.setBase([{ tag: 'project', layer: { lookback: { rate: 2 } } }]);
+      expect(store.lookbackLevel()).toBe('thorough');
+      await store.start();
+      expect(layerOf(client).lookback).toEqual({ enabled: false, rate: 2 });
+      // Recorded as set (with `lookbackRun` false), so a replay keeps the level.
+      expect(store.runLookbackLevel()).toBe('thorough');
+      expect(store.lookbackRun()).toBe(false);
+      dispose();
+    });
+  });
+
   it('a loaded file sets the level through enabled and rate; a rate no level has runs as custom', async () => {
     const { client } = manualClient();
     await createRoot(async (dispose) => {
