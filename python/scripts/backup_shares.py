@@ -22,12 +22,13 @@ Lab server setup
 ----------------
 - Python >= 3.11, standard library only. Outbound HTTPS only: to the Supabase
   edge function and to the presigned R2 URLs it hands out.
-- Needs only the ingest token (the same one ``ingest_donations.py`` uses), no
-  R2 keys and no Supabase service key. Environment, from
+- The ingest token (the same one ``ingest_donations.py`` uses) is the only
+  credential: the edge function refuses every ingest action without it. No
+  Supabase key is sent (the public anon key grants nothing here: row level
+  security hides every share from it), and no R2 key. Environment, from
   ``~/calab-ingest/ingest.env`` (mode 0600)::
 
       SUPABASE_URL=https://<project>.supabase.co
-      SUPABASE_ANON_KEY=<public anon key>      # the gateway wants it on every call
       INGEST_TOKEN=<secret, from the edge function's INGEST_TOKEN secret>
       CALAB_SHARES_DEST=/mnt/data_1/mbrosch/calab_data   # optional, the default
 
@@ -131,7 +132,6 @@ class IngestApi:
     """The ingest actions of the ``share`` edge function."""
 
     supabase_url: str
-    anon_key: str
     ingest_token: str
     opener: Opener
 
@@ -146,8 +146,6 @@ class IngestApi:
             method="POST",
             headers={
                 "Content-Type": "application/json",
-                "apikey": self.anon_key,
-                "Authorization": f"Bearer {self.anon_key}",
                 "x-ingest-token": self.ingest_token,
             },
         )
@@ -594,7 +592,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=f"backup root (env {DEST_ENV}, default {DEFAULT_DEST})",
     )
     p.add_argument("--supabase-url", default=os.environ.get("SUPABASE_URL"))
-    p.add_argument("--anon-key", default=os.environ.get("SUPABASE_ANON_KEY"))
     p.add_argument("--timeout", type=float, default=120.0, help="seconds per HTTP request")
     p.add_argument("--dry-run", action="store_true", help="list what would be done, write nothing")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -604,7 +601,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def missing_config(args: argparse.Namespace, token: str | None) -> list[str]:
     pairs = [
         ("SUPABASE_URL", args.supabase_url),
-        ("SUPABASE_ANON_KEY", args.anon_key),
         ("INGEST_TOKEN", token),
     ]
     return [name for name, value in pairs if not value]
@@ -625,7 +621,7 @@ def main(argv: list[str] | None = None, opener: Opener | None = None) -> int:
     if not args.dest.is_dir():
         log.error("%s is not a directory", args.dest)
         return 2
-    api = IngestApi(args.supabase_url, args.anon_key, token, opener or default_opener(args.timeout))
+    api = IngestApi(args.supabase_url, token, opener or default_opener(args.timeout))
 
     with run_lock(args.dest) as locked:
         if not locked:

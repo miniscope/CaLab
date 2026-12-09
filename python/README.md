@@ -305,8 +305,8 @@ only; outbound HTTPS only; needs just the ingest token. Details in the script's
 docstring.
 
 - **Inputs:** the `share` edge function (`ingest_list`, `ingest_download_url`), with
-  `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `INGEST_TOKEN` from `~/calab-ingest/ingest.env`
-  (the same file as `ingest_donations.py`).
+  `SUPABASE_URL` and `INGEST_TOKEN` from `~/calab-ingest/ingest.env` (the same file as
+  `ingest_donations.py`). The ingest token is the only credential; no Supabase key is sent.
 - **Outputs:** `/mnt/data_1/mbrosch/calab_data/<user_id>/<share_id>/` (by uploader;
   override with `--dest` or `CALAB_SHARES_DEST`): every file checked against its declared
   size and SHA-256, files `0444`, folder `0555`, plus `.share.json` (the `ingest_list` row).

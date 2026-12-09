@@ -8,6 +8,7 @@ import {
   donationUser,
   listDonations,
   separateDonationProject,
+  donationCaptchaSiteKey,
   signInForDonation,
   signOutDonation,
   type DonationRow,
@@ -79,6 +80,7 @@ export function DonationsView(): JSX.Element {
             user={donationUser}
             authLoading={donationAuthLoading}
             signInWithEmail={signInForDonation}
+            captchaSiteKey={donationCaptchaSiteKey}
             signOut={signOutDonation}
             prompt="Sign in to review donations"
           />

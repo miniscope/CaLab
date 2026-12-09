@@ -37,6 +37,7 @@ import {
   readEnv,
   readNotifyConfig,
   resendNotifier,
+  supabaseResolveUser,
   timingSafeEqual,
 } from './index.ts';
 
@@ -149,7 +150,7 @@ const GUEST: DonationUser = {
 const USERS: Record<string, DonationUser> = { alice: ALICE, bob: BOB, admin: ADMIN, guest: GUEST };
 
 const INGEST_TOKEN = 'i'.repeat(40);
-const ALLOWED_ORIGIN = 'http://localhost:5173';
+const ALLOWED_ORIGIN = 'https://calab.miniscope.org';
 
 function setup(
   envOverrides: Partial<DonationEnv> = {},
@@ -331,6 +332,53 @@ Deno.test('non-POST is 405, disallowed origin is 403 with no ACAO', async () => 
   assertEquals(evil.status, 403);
   assertEquals(evil.headers.get('access-control-allow-origin'), '');
   await evil.body?.cancel();
+});
+
+Deno.test(
+  'supabaseResolveUser fails closed: only is_anonymous false is a real sign-in',
+  async () => {
+    const resolve = (user: Record<string, unknown> | null, error: unknown = null) =>
+      supabaseResolveUser({
+        auth: { getUser: () => Promise.resolve({ data: { user }, error }) },
+      } as unknown as Parameters<typeof supabaseResolveUser>[0])('Bearer t');
+    const id = 'aaaaaaaa-0000-4000-8000-000000000001';
+
+    assertEquals((await resolve({ id, is_anonymous: false }))?.isAnonymous, false);
+    assertEquals((await resolve({ id, is_anonymous: true }))?.isAnonymous, true);
+    assertEquals((await resolve({ id }))?.isAnonymous, true);
+    assertEquals((await resolve({ id, is_anonymous: null }))?.isAnonymous, true);
+    assertEquals((await resolve({ id, is_anonymous: 'false' }))?.isAnonymous, true);
+
+    assertEquals((await resolve({ id, is_anonymous: false }))?.isAdmin, false);
+    assertEquals(
+      (await resolve({ id, is_anonymous: false, app_metadata: { role: 'admin' } }))?.isAdmin,
+      true,
+    );
+    assertEquals(
+      (await resolve({ id, is_anonymous: false, user_metadata: { role: 'admin' } }))?.isAdmin,
+      false,
+    );
+
+    assertEquals(await resolve(null), null);
+    assertEquals(await resolve({ id, is_anonymous: false }, { message: 'bad jwt' }), null);
+    const noBearer = supabaseResolveUser({} as Parameters<typeof supabaseResolveUser>[0]);
+    assertEquals(await noBearer(null), null);
+    assertEquals(await noBearer('Basic abc'), null);
+  },
+);
+
+Deno.test('localhost is not an allowed origin unless DONATION_EXTRA_ORIGINS lists it', async () => {
+  for (const origin of ['http://localhost:5173', 'http://127.0.0.1:5173']) {
+    const refused = await setup().handler(request({ action: 'create' }, { origin, as: 'alice' }));
+    assertEquals(refused.status, 403);
+    assertEquals(refused.headers.get('access-control-allow-origin'), '');
+    await refused.body?.cancel();
+    const listed = await setup({ extraOrigins: [origin] }).handler(
+      request(null, { method: 'OPTIONS', origin }),
+    );
+    assertEquals(listed.headers.get('access-control-allow-origin'), origin);
+    await listed.body?.cancel();
+  }
 });
 
 Deno.test('DONATION_EXTRA_ORIGINS adds allowed origins', async () => {

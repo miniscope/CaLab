@@ -30,7 +30,8 @@ export function SignedOut(): JSX.Element {
           <AuthGate
             user={() => api.user()}
             authLoading={() => api.authLoading()}
-            signInWithEmail={(email) => api.signIn(email)}
+            signInWithEmail={(email, captchaToken) => api.signIn(email, captchaToken)}
+            captchaSiteKey={api.captchaSiteKey}
             signOut={() => api.signOut()}
             prompt="Sign in with your email to share data or to see your shares. We email you a sign-in link; no password."
           />
@@ -42,6 +43,10 @@ export function SignedOut(): JSX.Element {
         <ul class="storage-list">
           <li>500 GB of storage per account; one share may use all of it.</li>
           <li>3 shares uploading or awaiting review at a time.</li>
+          <li>
+            A new account starts with 25 GB and one share at a time. The full limits open once the
+            CaLab team has approved its first share.
+          </li>
           <li>Uploads not finished within 48 hours are removed.</li>
         </ul>
       </section>

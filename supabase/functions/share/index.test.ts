@@ -17,8 +17,11 @@ import {
   assertThrows,
 } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import {
+  alertText,
   cleanTitle,
   completeXml,
+  CONTENT_RULES,
+  contentProblem,
   type CompletedPart,
   type CreateLimits,
   type CreateOutcome,
@@ -27,6 +30,8 @@ import {
   fileAllowed,
   GET_URL_EXPIRES_S,
   INLINE_PART_URLS,
+  KIND_EXTENSIONS,
+  KINDS,
   multiLine,
   MAX_FILE_BYTES,
   type NewShare,
@@ -35,6 +40,7 @@ import {
   PART_SIZE,
   partBytes,
   partCount,
+  passedShare,
   type PresignedRequest,
   PURGE_AFTER_MS,
   PUT_URL_EXPIRES_S,
@@ -43,6 +49,7 @@ import {
   readBodyCapped,
   readEnv,
   readNotifyConfig,
+  resendAlerter,
   resendNotifier,
   resumableParts,
   S3Error,
@@ -51,11 +58,18 @@ import {
   type SharePatch,
   type ShareRow,
   type ShareStatus,
+  SHARE_NEW_POOL_BYTES,
+  SHARE_NEW_USER_LIMIT_BYTES,
+  SHARE_NEW_USER_MAX_OPEN,
   type ShareUser,
   singleLine,
+  SNIFF_BYTES,
+  type StoredHead,
   type StoredPart,
   STORED_UPLOAD_ID,
+  supabaseResolveUser,
   timingSafeEqual,
+  type UsageAlert,
   validFileName,
   xmlText,
   xmlUnescape,
@@ -88,23 +102,46 @@ class FakeDb implements ShareDb {
   /** Calls of createShare (to check the limits passed from the env). */
   createCalls: CreateLimits[] = [];
 
-  /** Mirrors share_create (migration 023): the same checks in the same order. */
+  private approved(userId: string): boolean {
+    return [...this.shares.values()].some(
+      (r) => r.user_id === userId && (r.status === 'approved' || r.status === 'backed_up'),
+    );
+  }
+  isApproved(userId: string): Promise<boolean> {
+    return Promise.resolve(this.approved(userId));
+  }
+  newAccountsUsage(): Promise<number> {
+    return Promise.resolve(this.sum((r) => !this.approved(r.user_id)));
+  }
+
+  /** Mirrors share_create (migration 026): the same checks in the same order. */
   createShare(row: NewShare, limits: CreateLimits): Promise<CreateOutcome> {
     this.createCalls.push(limits);
+    const fresh = limits.newAccount !== null && !this.approved(row.user_id);
+    const tier = fresh ? 'new' : 'approved';
+    const maxOpen = fresh ? Math.min(limits.newAccount!.maxOpen, limits.maxOpen) : limits.maxOpen;
+    const userLimit = fresh
+      ? Math.min(limits.newAccount!.userLimitBytes, limits.userLimitBytes)
+      : limits.userLimitBytes;
     const mine = [...this.shares.values()].filter((r) => r.user_id === row.user_id);
     const open = mine.filter((r) => r.status === 'uploading' || r.status === 'uploaded').length;
-    if (open >= limits.maxOpen) return Promise.resolve({ reason: 'open', open });
+    if (open >= maxOpen) return Promise.resolve({ reason: 'open', open, tier });
     const dayAgo = this.clock.now() - 24 * HOUR;
     const count = mine.filter((r) => Date.parse(r.created_at) > dayAgo).length;
     if (count >= limits.maxCreatesPerDay) return Promise.resolve({ reason: 'daily', count });
     const used = this.sum((r) => r.user_id === row.user_id);
-    if (used + row.declared_bytes > limits.userLimitBytes) {
-      return Promise.resolve({ reason: 'user', used });
+    if (used + row.declared_bytes > userLimit) {
+      return Promise.resolve({ reason: 'user', used, tier });
     }
-    if (this.sum(() => true) + row.declared_bytes > limits.globalCapBytes) {
-      return Promise.resolve({ reason: 'global' });
+    const total = this.sum(() => true) + row.declared_bytes;
+    if (total > limits.globalCapBytes) return Promise.resolve({ reason: 'global' });
+    let newTotal: number | null = null;
+    if (fresh) {
+      newTotal = this.sum((r) => !this.approved(r.user_id)) + row.declared_bytes;
+      if (newTotal > limits.newAccount!.poolBytes) return Promise.resolve({ reason: 'pool' });
     }
-    return Promise.resolve({ id: this.insert({ ...row, status: 'uploading' }) });
+    const id = this.insert({ ...row, status: 'uploading' });
+    return Promise.resolve({ id, tier, total, newTotal });
   }
 
   /** Put a row straight in (tests). */
@@ -219,6 +256,29 @@ interface FakeUpload {
   parts: Map<number, { etag: string; size: number }>;
 }
 
+const bytesOf = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+
+/** First bytes that pass the content check for a file of this name. */
+function sampleHead(name: string): Uint8Array {
+  const lower = name.toLowerCase();
+  const ends = (...endings: string[]) => endings.some((e) => lower.endsWith(e));
+  if (ends('.calaraw.gz')) return Uint8Array.of(0x1f, 0x8b, 8, 0);
+  if (ends('.avi')) return bytesOf('RIFF\x10\x00\x00\x00AVI LIST');
+  if (ends('.tif', '.tiff')) return bytesOf('II*\x00\x08\x00\x00\x00');
+  if (ends('.mkv')) return Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3, 1);
+  if (ends('.mp4')) return bytesOf('\x00\x00\x00\x18ftypmp42');
+  if (ends('.mov')) return bytesOf('\x00\x00\x00\x14ftypqt  ');
+  if (ends('.npy')) return bytesOf('\x93NUMPY\x01\x00');
+  if (ends('.npz', '.zip')) return bytesOf('PK\x03\x04\x14\x00\x00\x00');
+  if (ends('.h5', '.nwb', '.slp'))
+    return Uint8Array.of(0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a);
+  if (ends('.mat')) return bytesOf('MATLAB 5.0 MAT-file, Platform: MACI64');
+  if (ends('.pdf')) return bytesOf('%PDF-1.7\n');
+  if (ends('.abf')) return bytesOf('ABF2\x00\x00');
+  if (ends('.json', '.boris')) return bytesOf('{"a": 1}');
+  return bytesOf('a,b\n1,2\n');
+}
+
 class FakeStore implements ObjectStore {
   /** key -> size */
   objects = new Map<string, number>();
@@ -232,6 +292,9 @@ class FakeStore implements ObjectStore {
   aborted: string[] = [];
   deleted: string[] = [];
   heads: string[] = [];
+  peeks: string[] = [];
+  /** key -> first bytes; a key without an entry starts like a real file of its name. */
+  contents = new Map<string, Uint8Array>();
   private seq = 0;
 
   presign(
@@ -254,6 +317,13 @@ class FakeStore implements ObjectStore {
   head(key: string) {
     this.heads.push(key);
     return Promise.resolve(this.objects.get(key) ?? null);
+  }
+  peek(key: string, bytes: number): Promise<StoredHead | null> {
+    this.peeks.push(key);
+    const size = this.objects.get(key);
+    if (size === undefined) return Promise.resolve(null);
+    const head = this.contents.get(key) ?? (size === 0 ? new Uint8Array(0) : sampleHead(key));
+    return Promise.resolve({ size, head: head.subarray(0, bytes) });
   }
   delete(key: string) {
     this.deleted.push(key);
@@ -342,16 +412,31 @@ const USERS: Record<string, ShareUser> = {
 };
 
 const INGEST_TOKEN = 'i'.repeat(40);
-const ALLOWED_ORIGIN = 'http://localhost:5173';
+const ALLOWED_ORIGIN = 'https://calab.miniscope.org';
 const SHA = 'ab'.repeat(32);
 
-function setup(envOverrides: Partial<ShareEnv> = {}, notify?: (row: ShareRow) => Promise<void>) {
+/**
+ * The handler on fakes. Unless `envOverrides` sets them, a new account has the
+ * full limits here (`newTier()` gives the real defaults), so a test of
+ * something else can open several shares as one user.
+ */
+function setup(
+  envOverrides: Partial<ShareEnv> = {},
+  notify?: (row: ShareRow) => Promise<void>,
+  alert?: (alert: UsageAlert) => Promise<void>,
+) {
   const clock = new Clock();
   const db = new FakeDb(clock);
   const store = new FakeStore();
-  const env: ShareEnv = {
+  const full: ShareEnv = {
     ...readEnv((k) => (k === 'INGEST_TOKEN' ? INGEST_TOKEN : undefined)),
     ...envOverrides,
+  };
+  const env: ShareEnv = {
+    ...full,
+    newUserLimitBytes: envOverrides.newUserLimitBytes ?? full.userLimitBytes,
+    newMaxOpenPerUser: envOverrides.newMaxOpenPerUser ?? full.maxOpenPerUser,
+    newPoolBytes: envOverrides.newPoolBytes ?? full.globalCapBytes,
   };
   const handler = createHandler({
     db,
@@ -362,6 +447,7 @@ function setup(envOverrides: Partial<ShareEnv> = {}, notify?: (row: ShareRow) =>
       Promise.resolve(auth ? (USERS[auth.replace('Bearer ', '')] ?? null) : null),
     now: clock.now,
     notify,
+    alert,
   });
   const call = async (body: unknown, opts: RequestOpts = {}) => {
     const res = await handler(request(body, opts));
@@ -381,6 +467,14 @@ function setup(envOverrides: Partial<ShareEnv> = {}, notify?: (row: ShareRow) =>
 }
 
 type Env = ReturnType<typeof setup>;
+
+/** The new-account limits as deployed (or `over`), for tests of the tier. */
+const newTier = (over: Partial<ShareEnv> = {}): Partial<ShareEnv> => ({
+  newUserLimitBytes: SHARE_NEW_USER_LIMIT_BYTES,
+  newMaxOpenPerUser: SHARE_NEW_USER_MAX_OPEN,
+  newPoolBytes: SHARE_NEW_POOL_BYTES,
+  ...over,
+});
 
 interface RequestOpts {
   as?: string;
@@ -413,14 +507,23 @@ const file = (name: string, bytes: unknown, kind = 'raw-imaging') => ({
   kind,
 });
 
+/** The least a share with raw imaging must say about the recording. */
+const RAW_META = {
+  indicator: 'GCaMP6f',
+  species: 'mouse',
+  brain_region: 'CA1',
+  scope: 'UCLA Miniscope V4',
+  fps: 20,
+};
+
 function createBody(extra: Record<string, unknown> = {}) {
-  return {
+  const body: Record<string, unknown> = {
     action: 'create',
     app: 'cala',
     kinds: ['raw-imaging', 'behavior'],
     title: 'Mouse 7, open field',
     notes: 'first session',
-    meta: { indicator: 'GCaMP6f', fps: 20 },
+    meta: RAW_META,
     files: [
       file('0.avi', 5000),
       file('timeStamps.csv', 300),
@@ -436,6 +539,14 @@ function createBody(extra: Record<string, unknown> = {}) {
     terms_version: '2026-12-v2',
     ...extra,
   };
+  // Like the apps: other files bring their own kinds.
+  if (extra.kinds === undefined && Array.isArray(extra.files)) {
+    const kinds = extra.files
+      .map((f) => (f as { kind?: unknown } | null)?.kind)
+      .filter((k): k is string => typeof k === 'string' && KINDS.includes(k as never));
+    if (kinds.length > 0) body.kinds = [...new Set(kinds)];
+  }
+  return body;
 }
 
 async function createShare(env: Env, as = 'alice', extra: Record<string, unknown> = {}) {
@@ -498,6 +609,53 @@ Deno.test('non-POST is 405, disallowed origin is 403 with no ACAO', async () => 
   assertEquals(evil.status, 403);
   assertEquals(evil.headers.get('access-control-allow-origin'), '');
   await evil.body?.cancel();
+});
+
+Deno.test(
+  'supabaseResolveUser fails closed: only is_anonymous false is a real sign-in',
+  async () => {
+    const resolve = (user: Record<string, unknown> | null, error: unknown = null) =>
+      supabaseResolveUser({
+        auth: { getUser: () => Promise.resolve({ data: { user }, error }) },
+      } as unknown as Parameters<typeof supabaseResolveUser>[0])('Bearer t');
+    const id = 'aaaaaaaa-0000-4000-8000-000000000001';
+
+    assertEquals((await resolve({ id, is_anonymous: false }))?.isAnonymous, false);
+    assertEquals((await resolve({ id, is_anonymous: true }))?.isAnonymous, true);
+    assertEquals((await resolve({ id }))?.isAnonymous, true);
+    assertEquals((await resolve({ id, is_anonymous: null }))?.isAnonymous, true);
+    assertEquals((await resolve({ id, is_anonymous: 'false' }))?.isAnonymous, true);
+
+    assertEquals((await resolve({ id, is_anonymous: false }))?.isAdmin, false);
+    assertEquals(
+      (await resolve({ id, is_anonymous: false, app_metadata: { role: 'admin' } }))?.isAdmin,
+      true,
+    );
+    assertEquals(
+      (await resolve({ id, is_anonymous: false, user_metadata: { role: 'admin' } }))?.isAdmin,
+      false,
+    );
+
+    assertEquals(await resolve(null), null);
+    assertEquals(await resolve({ id, is_anonymous: false }, { message: 'bad jwt' }), null);
+    const noBearer = supabaseResolveUser({} as Parameters<typeof supabaseResolveUser>[0]);
+    assertEquals(await noBearer(null), null);
+    assertEquals(await noBearer('Basic abc'), null);
+  },
+);
+
+Deno.test('localhost is not an allowed origin unless SHARE_EXTRA_ORIGINS lists it', async () => {
+  for (const origin of ['http://localhost:5173', 'http://127.0.0.1:5173']) {
+    const refused = await setup().handler(request({ action: 'limits' }, { origin, as: 'alice' }));
+    assertEquals(refused.status, 403);
+    assertEquals(refused.headers.get('access-control-allow-origin'), '');
+    await refused.body?.cancel();
+    const listed = await setup({ extraOrigins: [origin] }).handler(
+      request(null, { method: 'OPTIONS', origin }),
+    );
+    assertEquals(listed.headers.get('access-control-allow-origin'), origin);
+    await listed.body?.cancel();
+  }
 });
 
 Deno.test('SHARE_EXTRA_ORIGINS adds allowed origins', async () => {
@@ -576,10 +734,13 @@ Deno.test('limits reports the caller usage and the free bucket space', async () 
 
   const r = await env.ok({ action: 'limits' }, { as: 'alice' });
   assertEquals(r, {
+    tier: 'new',
     max_share_bytes: env.env.maxBytes,
     open_max: 3,
     open_used: 1,
     user: { limit: env.env.userLimitBytes, used: 6534 },
+    full_user_limit: env.env.userLimitBytes,
+    new_pool_free: 1_000_000 - 2 * 6534,
     global_free: 1_000_000 - 2 * 6534,
     global_cap: 1_000_000,
     global_used: 2 * 6534,
@@ -618,7 +779,7 @@ Deno.test('create stores the row, status uploading, total and normalised fields'
   assertEquals(row.declared_bytes, 5000);
   assertEquals(row.kinds, ['raw-imaging', 'behavior']);
   assertEquals(row.files[1], { name: 'b.csv', bytes: 0, sha256: SHA, kind: 'behavior' });
-  assertEquals(row.meta, { indicator: 'GCaMP6f', fps: 20 });
+  assertEquals(row.meta, RAW_META);
   assertEquals([row.benchmark_ok, row.contact_ok], [true, false]);
   assertEquals([row.credit_name, row.credit_lab], ['A. Uploader', 'Some Lab']);
   assertEquals(row.terms_version, '2026-12-v2');
@@ -641,10 +802,7 @@ Deno.test('create rejects bad fields', async () => {
     [{ title: 'x'.repeat(201) }, 400, 'title'],
     [{ notes: 'x'.repeat(4001) }, 400, 'notes'],
     [{ meta: [1, 2] }, 400, 'meta'],
-    [{ meta: { fps: 0 } }, 400, 'meta.fps'],
-    [{ meta: { fps: -5 } }, 400, 'meta.fps'],
-    [{ meta: { fps: '30FPS' } }, 400, 'meta.fps'],
-    [{ meta: { blob: 'x'.repeat(17000) } }, 413, 'meta'],
+    [{ meta: { ...RAW_META, notes: 'x'.repeat(17000) } }, 413, 'meta'],
     [{ benchmark_ok: undefined }, 400, 'benchmark_ok'],
     [{ benchmark_ok: 'yes' }, 400, 'benchmark_ok'],
     [{ contact_ok: null }, 400, 'contact_ok'],
@@ -701,9 +859,12 @@ Deno.test('create validates file names, sizes, hashes and kinds', async () => {
     [[file('a.avi', 0)], 400, 'empty'],
     ['nope', 400, 'files'],
     [[42], 400, 'each file'],
+    [[file('a.avi', 1)], 400, 'kind behavior is listed but no file has it'],
   ];
   for (const [files, status, needle] of cases) {
-    const r = await env.call(createBody({ files }), { as: 'alice' });
+    const r = await env.call(createBody({ files, kinds: ['raw-imaging', 'behavior'] }), {
+      as: 'alice',
+    });
     assertEquals(r.status, status, `${JSON.stringify(files).slice(0, 80)} -> ${r.json.error}`);
     assertStringIncludes(r.json.error as string, needle);
   }
@@ -812,8 +973,24 @@ Deno.test('create passes the env limits to the atomic share_create', async () =>
   });
   await createShare(env);
   assertEquals(env.db.createCalls, [
-    { maxOpen: 4, userLimitBytes: 5_000_000, globalCapBytes: 9_000_000, maxCreatesPerDay: 7 },
+    {
+      maxOpen: 4,
+      userLimitBytes: 5_000_000,
+      globalCapBytes: 9_000_000,
+      maxCreatesPerDay: 7,
+      newAccount: { maxOpen: 4, userLimitBytes: 5_000_000, poolBytes: 9_000_000 },
+    },
   ]);
+  // The new-account limits never exceed the full ones; an admin gets the full ones.
+  const tiered = setup(
+    newTier({ maxOpenPerUser: 4, userLimitBytes: 5_000_000, newUserLimitBytes: 9e15 }),
+  );
+  await createShare(tiered);
+  await createShare(tiered, 'admin');
+  assertEquals(
+    tiered.db.createCalls.map((c) => c.newAccount),
+    [{ maxOpen: 1, userLimitBytes: 5_000_000, poolBytes: SHARE_NEW_POOL_BYTES }, null],
+  );
 });
 
 Deno.test(
@@ -1851,9 +2028,450 @@ Deno.test('the follow-up purge is bounded per call and survives a failing share'
   assertEquals(purged(), 12);
 });
 
+// ── new accounts ───────────────────────────────────────────────────────────
+
+const GiB = 1024 ** 3;
+/** A share of one results file of `bytes` (no raw imaging: no required meta). */
+const sized = (bytes: number, name = 'results.zip') => ({
+  kinds: ['results'],
+  files: [file(name, bytes, 'results')],
+  meta: {},
+});
+
+Deno.test(
+  'a new account has a small storage and one open share until a share is approved',
+  async () => {
+    const env = setup(newTier());
+    let l = await env.ok({ action: 'limits' }, { as: 'alice' });
+    assertEquals(
+      [l.tier, l.open_max, l.user, l.max_share_bytes, l.full_user_limit, l.new_pool_free],
+      ['new', 1, { limit: 25 * GiB, used: 0 }, 25 * GiB, 500 * GiB, 250 * GiB],
+    );
+
+    const tooBig = await env.call(createBody(sized(26 * GiB)), { as: 'alice' });
+    assertEquals(tooBig.status, 507);
+    assertStringIncludes(tooBig.json.error as string, "does not fit a new account's storage");
+    assertStringIncludes(tooBig.json.error as string, '0 B of 25.0 GiB used');
+    assertStringIncludes(tooBig.json.error as string, 'approved your first share');
+
+    const first = await createShare(env, 'alice', sized(20 * GiB));
+    const second = await env.call(createBody(sized(1 * GiB, 'more.zip')), { as: 'alice' });
+    assertEquals(second.status, 429);
+    assertStringIncludes(second.json.error as string, 'a new account has 1 at a time');
+
+    // Uploaded is not approved: still one open share, still 25 GiB.
+    storeAll(env, first);
+    await env.ok({ action: 'finish', share_id: first }, { as: 'alice' });
+    assertEquals((await env.call(createBody(sized(1 * GiB)), { as: 'alice' })).status, 429);
+    l = await env.ok({ action: 'limits' }, { as: 'alice' });
+    assertEquals([l.tier, l.new_pool_free], ['new', 230 * GiB]);
+
+    // Approved: the full limits, and the account's bytes leave the new accounts' pool.
+    await env.ok({ action: 'review', share_id: first, decision: 'approve' }, { as: 'admin' });
+    l = await env.ok({ action: 'limits' }, { as: 'alice' });
+    assertEquals(
+      [l.tier, l.open_max, l.user, l.max_share_bytes, l.new_pool_free],
+      ['approved', 3, { limit: 500 * GiB, used: 20 * GiB }, env.env.maxBytes, null],
+    );
+    await createShare(env, 'alice', sized(100 * GiB, 'a.zip'));
+    await createShare(env, 'alice', sized(100 * GiB, 'b.zip'));
+    assertEquals((await env.ok({ action: 'limits' }, { as: 'bob' })).new_pool_free, 250 * GiB);
+
+    // Backed up still counts as approved; a rejected or deleted first share does not.
+    await env.ok({ action: 'ingest_done', share_id: first }, ingestAs());
+    assertEquals((await env.ok({ action: 'limits' }, { as: 'alice' })).tier, 'approved');
+    const bobs = await uploaded(env, 'bob', sized(1 * GiB));
+    await env.ok({ action: 'review', share_id: bobs, decision: 'reject' }, { as: 'admin' });
+    assertEquals((await env.ok({ action: 'limits' }, { as: 'bob' })).tier, 'new');
+  },
+);
+
+Deno.test('admins always have the full limits', async () => {
+  const env = setup(newTier());
+  const l = await env.ok({ action: 'limits' }, { as: 'admin' });
+  assertEquals([l.tier, l.open_max, l.new_pool_free], ['approved', 3, null]);
+  await createShare(env, 'admin', sized(100 * GiB, 'a.zip'));
+  await createShare(env, 'admin', sized(100 * GiB, 'b.zip'));
+});
+
+Deno.test(
+  'all new accounts together hold at most the pool; approved accounts are not held back',
+  async () => {
+    const env = setup(newTier({ newPoolBytes: 40 * GiB }));
+    await createShare(env, 'alice', sized(20 * GiB));
+    await createShare(env, 'bob', sized(15 * GiB));
+    assertEquals((await env.ok({ action: 'limits' }, { as: 'carol' })).new_pool_free, 5 * GiB);
+    const full = await env.call(createBody(sized(6 * GiB)), { as: 'carol' });
+    assertEquals(full.status, 507);
+    assertStringIncludes(full.json.error as string, 'reviewing many first shares');
+    assertEquals(env.db.shares.size, 2);
+    await createShare(env, 'carol', sized(5 * GiB));
+
+    // An approved account does not draw on the pool.
+    const approvedEnv = setup(newTier({ newPoolBytes: 40 * GiB }));
+    await approved(approvedEnv, sized(20 * GiB));
+    await createShare(approvedEnv, 'bob', sized(25 * GiB));
+    await createShare(approvedEnv, 'carol', sized(15 * GiB));
+    await createShare(approvedEnv, 'alice', sized(300 * GiB, 'big.zip'));
+  },
+);
+
+// ── usage alerts ───────────────────────────────────────────────────────────
+
+Deno.test('passedShare: the largest alert threshold a create went past', () => {
+  assertEquals(passedShare(0, 49, 100), null);
+  assertEquals(passedShare(0, 50, 100), 0.5);
+  assertEquals(passedShare(50, 60, 100), null);
+  assertEquals(passedShare(49, 79, 100), 0.5);
+  assertEquals(passedShare(79, 80, 100), 0.8);
+  assertEquals(passedShare(10, 95, 100), 0.8);
+  assertEquals(passedShare(80, 100, 100), null);
+});
+
+Deno.test(
+  'create mails the team when the bucket or the new accounts pass a threshold',
+  async () => {
+    const alerts: UsageAlert[] = [];
+    const env = setup(
+      newTier({ globalCapBytes: 100 * GiB, newPoolBytes: 40 * GiB }),
+      undefined,
+      (a) => {
+        alerts.push(a);
+        return Promise.resolve();
+      },
+    );
+    const first = await createShare(env, 'alice', sized(10 * GiB));
+    assertEquals(alerts, []);
+    await createShare(env, 'bob', sized(10 * GiB)); // new accounts: 20 of 40 GiB
+    assertEquals(alerts, [{ scope: 'new-accounts', share: 0.5, used: 20 * GiB, cap: 40 * GiB }]);
+    // A refused create (bob has his one open share) alerts nobody.
+    assertEquals((await env.call(createBody(sized(1 * GiB)), { as: 'bob' })).status, 429);
+    assertEquals(alerts.length, 1);
+
+    // alice is approved: her bytes leave the new accounts' pool (10 GiB left in it).
+    storeAll(env, first);
+    await env.ok({ action: 'finish', share_id: first }, { as: 'alice' });
+    await env.ok({ action: 'review', share_id: first, decision: 'approve' }, { as: 'admin' });
+    await createShare(env, 'alice', sized(35 * GiB, 'a.zip')); // bucket: 55 of 100 GiB
+    assertEquals(alerts[1], { scope: 'bucket', share: 0.5, used: 55 * GiB, cap: 100 * GiB });
+    await createShare(env, 'carol', sized(22 * GiB)); // new accounts: 32 of 40 GiB; bucket 77
+    assertEquals(alerts[2], { scope: 'new-accounts', share: 0.8, used: 32 * GiB, cap: 40 * GiB });
+    await createShare(env, 'alice', sized(13 * GiB, 'b.zip')); // bucket: 90 of 100 GiB
+    assertEquals(alerts[3], { scope: 'bucket', share: 0.8, used: 90 * GiB, cap: 100 * GiB });
+    assertEquals(alerts.length, 4);
+  },
+);
+
+Deno.test('a failing alert mail never fails the create', async () => {
+  const env = setup({ globalCapBytes: 10_000 }, undefined, () =>
+    Promise.reject(new Error('mail down')),
+  );
+  await createShare(env); // 6534 of 10000 bytes
+  assertEquals(env.db.shares.size, 1);
+});
+
+Deno.test('alert email text and Resend request', async () => {
+  const bucket = alertText(
+    { scope: 'bucket', share: 0.8, used: 2.5 * 1024 * GiB, cap: 3 * 1024 * GiB },
+    'https://calab.example/Admin/#/shares',
+  );
+  assertEquals(bucket.subject, 'CaLab storage passed 80%: 2.5 TiB of 3.0 TiB');
+  assertStringIncludes(bucket.text, 'SHARE_GLOBAL_CAP_BYTES');
+  assertStringIncludes(bucket.text, 'Review: https://calab.example/Admin/#/shares');
+  const pool = alertText(
+    { scope: 'new-accounts', share: 0.5, used: 125 * GiB, cap: 250 * GiB },
+    null,
+  );
+  assertEquals(pool.subject, 'CaLab new-account storage passed 50%: 125.0 GiB of 250.0 GiB');
+  assertStringIncludes(pool.text, 'abuse');
+  assert(!pool.text.includes('Review:'));
+
+  const sent: { url: string; body: Record<string, unknown>; auth: string | null }[] = [];
+  const fetchFn = ((url: string, init: RequestInit) => {
+    sent.push({
+      url,
+      body: JSON.parse(init.body as string),
+      auth: new Headers(init.headers).get('authorization'),
+    });
+    return Promise.resolve(new Response('{}', { status: sent.length === 1 ? 200 : 500 }));
+  }) as typeof fetch;
+  const cfg = { apiKey: 'k', to: ['a@x.org', 'b@x.org'], from: 'CaLab <x@y.org>', adminUrl: null };
+  const send = resendAlerter(cfg, fetchFn);
+  await send({ scope: 'new-accounts', share: 0.5, used: 125 * GiB, cap: 250 * GiB });
+  assertEquals(sent[0].url, 'https://api.resend.com/emails');
+  assertEquals(sent[0].auth, 'Bearer k');
+  assertEquals(sent[0].body, { from: cfg.from, to: cfg.to, ...pool });
+  await assertRejects(
+    () => send({ scope: 'bucket', share: 0.5, used: 1, cap: 2 }),
+    Error,
+    'Resend 500',
+  );
+});
+
+// ── meta ───────────────────────────────────────────────────────────────────
+
+Deno.test('create: meta holds known fields only, each of its type and range', async () => {
+  const env = setup({ maxCreatesPerDay: 1000, maxOpenPerUser: 1000 });
+  const bad: [Record<string, unknown>, string][] = [
+    [{ blob: 'x' }, 'meta.blob is not a known field'],
+    [JSON.parse('{"__proto__": {"fps": 20}}'), 'meta.__proto__ is not a known field'],
+    [{ constructor: 'x' }, 'meta.constructor is not a known field'],
+    [{ fps: 0 }, 'meta.fps must be a number in (0, 1000]'],
+    [{ fps: -5 }, 'meta.fps'],
+    [{ fps: 1000.5 }, 'meta.fps'],
+    [{ fps: '30' }, 'meta.fps'],
+    [{ pixel_size_um: 0 }, 'meta.pixel_size_um must be a number in (0, 100]'],
+    [{ depth_um: -1 }, 'meta.depth_um must be a number in [0, 10000]'],
+    [{ depth_um: 10001 }, 'meta.depth_um'],
+    [{ width: 1.5 }, 'meta.width must be an integer in [1, 16384]'],
+    [{ bytes_per_pixel: 3 }, 'meta.bytes_per_pixel'],
+    [{ n_frames: 0 }, 'meta.n_frames'],
+    [{ indicator: 7 }, 'meta.indicator must be text'],
+    [{ indicator: { $ne: '' } }, 'meta.indicator must be text'],
+    [{ species: 'x'.repeat(201) }, 'meta.species is longer than 200 characters'],
+    [{ task_details: 'x'.repeat(4001) }, 'meta.task_details is longer than 4000 characters'],
+    [{ cala_version: 'x'.repeat(65) }, 'meta.cala_version is longer than 64 characters'],
+    [{ curated: 'yes' }, 'meta.curated must be true or false'],
+    [{ deconvolved: 1 }, 'meta.deconvolved must be true or false'],
+    [{ data_types: 'raw' }, 'meta.data_types'],
+    [{ data_types: ['raw', 'raw'] }, 'meta.data_types'],
+    [{ data_types: ['raw', 'video'] }, 'meta.data_types'],
+    [{ data_types: [1] }, 'meta.data_types'],
+    [{ behavior_measures: 'position' }, 'meta.behavior_measures'],
+    [{ behavior_measures: ['position', 'position'] }, 'meta.behavior_measures'],
+    [{ behavior_measures: ['mood'] }, 'meta.behavior_measures'],
+  ];
+  for (const [extra, needle] of bad) {
+    const r = await env.call(createBody({ meta: { ...RAW_META, ...extra } }), { as: 'alice' });
+    assertEquals(r.status, 400, `${JSON.stringify(extra)} -> ${r.json.error}`);
+    assertStringIncludes(r.json.error as string, needle);
+  }
+  // Everything both forms send is accepted; text is cleaned, empty answers dropped.
+  const id = await createShare(env, 'alice', {
+    meta: {
+      ...RAW_META,
+      data_types: ['raw', 'behavior', 'analyzed'],
+      indicator: '  GCaMP8m\t(AAV)\n ',
+      pixel_size_um: 1.2,
+      depth_um: 0,
+      preparation: null,
+      expression: '',
+      led_power: '   ',
+      gain: 'high',
+      animal_id: 'M7',
+      session_label: 'day 3',
+      ephys_simultaneous: false,
+      behavior: 'open field',
+      behavior_measures: ['position', 'head direction'],
+      task: 'open field',
+      annotation_tool: 'DeepLabCut',
+      task_details: 'line 1\r\nline 2\u0007',
+      timestamps_synced: true,
+      analysis_tool: 'CaImAn',
+      analysis_settings: 'gSig=4',
+      deconvolved: true,
+      deconvolution_method: 'CaDecon',
+      curated: true,
+      width: 608,
+      height: 608,
+      n_frames: 18000,
+      bytes_per_pixel: 1,
+      cala_version: '2.26.0',
+      dataset_hash: null,
+    },
+  });
+  const meta = env.db.shares.get(id)!.meta;
+  assertEquals(meta.indicator, 'GCaMP8m (AAV)');
+  assertEquals(meta.task_details, 'line 1\nline 2');
+  assertEquals(meta.depth_um, 0);
+  assertEquals(meta.ephys_simultaneous, false);
+  assertEquals(meta.behavior_measures, ['position', 'head direction']);
+  for (const dropped of ['preparation', 'expression', 'led_power', 'dataset_hash']) {
+    assert(!(dropped in meta), dropped);
+  }
+});
+
+Deno.test('create: raw imaging needs indicator, species, brain region, scope and fps', async () => {
+  const env = setup({ maxCreatesPerDay: 1000, maxOpenPerUser: 1000 });
+  for (const key of Object.keys(RAW_META)) {
+    for (const value of [undefined, null, '', '  ']) {
+      if (key === 'fps' && typeof value === 'string') continue;
+      const r = await env.call(createBody({ meta: { ...RAW_META, [key]: value } }), {
+        as: 'alice',
+      });
+      assertEquals(r.status, 400, `${key}=${JSON.stringify(value)}`);
+      assertEquals(r.json.error, `meta.${key} is required for raw imaging`);
+    }
+  }
+  assertEquals((await env.call(createBody({ meta: undefined }), { as: 'alice' })).status, 400);
+
+  // `raw` among the form's sections asks for them too, whatever the files are.
+  const results = { kinds: ['results'], files: [file('results.zip', 10, 'results')] };
+  const raw = await env.call(createBody({ ...results, meta: { data_types: ['raw'] } }), {
+    as: 'alice',
+  });
+  assertEquals(raw.json.error, 'meta.indicator is required for raw imaging');
+  // No raw imaging: nothing of it is required.
+  for (const meta of [undefined, null, {}, { data_types: ['analyzed'], analysis_tool: 'CaImAn' }]) {
+    assertEquals((await env.call(createBody({ ...results, meta }), { as: 'alice' })).status, 200);
+  }
+});
+
+// ── file content ───────────────────────────────────────────────────────────
+
+Deno.test('contentProblem: the first bytes must match the extension', () => {
+  const hdf5 = Uint8Array.of(0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a);
+  const after = (offset: number, sig: Uint8Array) => {
+    const b = new Uint8Array(offset + sig.length).fill(0x20);
+    b.set(sig, offset);
+    return b;
+  };
+  const exe = bytesOf('MZ\x90\x00\x03\x00\x00\x00');
+  const fine: [string, Uint8Array][] = [
+    ['0.avi', bytesOf('RIFF\x10\x00\x00\x00AVI LIST')],
+    ['Scan.TIF', bytesOf('II*\x00')],
+    ['scan.tiff', bytesOf('MM\x00*')],
+    ['big.tif', bytesOf('II+\x00')],
+    ['big.tiff', bytesOf('MM\x00+')],
+    ['v.mkv', Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3)],
+    ['cam.mp4', bytesOf('\x00\x00\x00\x18ftypisom')],
+    ['cam.mp4', bytesOf('\x00\x00\x00\x08wide\x00\x00\x00\x00mdat')],
+    ['cam.mov', bytesOf('\x00\x00\x00\x14ftypqt  ')],
+    ['cam.MOV', bytesOf('\x00\x00\x00\x14pnot\x00\x00')],
+    ['labels.v001.slp', hdf5],
+    ['frames-0000.calaraw.gz', Uint8Array.of(0x1f, 0x8b, 8)],
+    ['a.npy', bytesOf('\x93NUMPY\x01\x00')],
+    ['a.npz', bytesOf('PK\x03\x04\x14\x00\x00\x00')],
+    ['results.zip', bytesOf('PK\x03\x04\x14\x00\x08\x08')],
+    ['empty.zip', bytesOf('PK\x05\x06')],
+    ['a.h5', hdf5],
+    ['a.nwb', after(512, hdf5)],
+    ['a.h5', after(2048, hdf5)],
+    ['a.mat', bytesOf('MATLAB 5.0 MAT-file, Platform: PCWIN64')],
+    ['v73.mat', bytesOf('MATLAB 7.3 MAT-file')],
+    ['paper.pdf', bytesOf('%PDF-1.7')],
+    ['paper.pdf', after(100, bytesOf('%PDF-1.4'))],
+    ['cell.abf', bytesOf('ABF2')],
+    ['cell.abf', bytesOf('ABF ')],
+    ['meta.json', bytesOf('\xef\xbb\xbf \n{"a": 1}')],
+    ['list.json', bytesOf('[1, 2]')],
+    ['project.boris', bytesOf('{"project_name": "x"}')],
+    ['timeStamps.csv', bytesOf('Frame Number,Time Stamp (ms)\n0,12\n')],
+    ['latin1.csv', bytesOf('temp (\xb0C);size (\xb5m)\n')],
+    ['utf16.tsv', Uint8Array.of(0xff, 0xfe, 0x61, 0x00, 0x09, 0x00)],
+    ['empty.csv', new Uint8Array(0)],
+    ['notes.txt', bytesOf('hello')],
+    ['readme.md', bytesOf('# title')],
+    ['cfg.yaml', bytesOf('a: 1')],
+    // No rule: taken on name and size.
+    ['amp.rhd', exe],
+    ['spike2.smr', exe],
+  ];
+  for (const [name, head] of fine) assertEquals(contentProblem(name, head), null, name);
+
+  const refused: [string, Uint8Array, string][] = [
+    ['0.avi', exe, '0.avi is not an AVI video'],
+    ['0.avi', bytesOf('RIFF\x10\x00\x00\x00WAVEfmt '), 'not an AVI video'],
+    ['0.avi', new Uint8Array(0), 'not an AVI video'],
+    ['scan.tif', bytesOf('PK\x03\x04'), 'not a TIFF image'],
+    ['v.mkv', exe, 'not a Matroska video'],
+    ['cam.mp4', exe, 'not an MP4 video'],
+    ['cam.mov', exe, 'not a QuickTime video'],
+    ['labels.slp', bytesOf('PK\x03\x04'), 'not a SLEAP file'],
+    ['frames-0000.calaraw.gz', bytesOf('PK\x03\x04'), 'not a gzip file'],
+    ['a.npy', bytesOf('PK\x03\x04'), 'not a NumPy array'],
+    ['a.npz', exe, 'a.npz is not a zip archive'],
+    ['results.zip', exe, 'not a zip archive'],
+    ['results.zip', bytesOf('Rar!\x1a\x07\x00'), 'not a zip archive'],
+    ['secret.zip', bytesOf('PK\x03\x04\x14\x00\x01\x00'), 'secret.zip is password protected'],
+    ['secret.zip', bytesOf('PK\x03\x04\x33\x00\x09\x00'), 'password protected'],
+    ['a.h5', exe, 'not an HDF5 file'],
+    ['a.h5', after(100, hdf5), 'not an HDF5 file'],
+    ['a.nwb', bytesOf('PK\x03\x04'), 'not an HDF5 file'],
+    ['a.mat', exe, 'not a MAT-file'],
+    ['paper.pdf', exe, 'not a PDF'],
+    ['paper.pdf', after(1024, bytesOf('%PDF-1.4')), 'not a PDF'],
+    ['cell.abf', exe, 'not an ABF recording'],
+    ['meta.json', bytesOf('<html>'), 'not a JSON file'],
+    ['meta.json', new Uint8Array(0), 'not a JSON file'],
+    ['meta.json', bytesOf('{"a":\x00}'), 'not a JSON file'],
+    ['project.boris', exe, 'not a BORIS project'],
+    ['timeStamps.csv', exe, 'not a text file'],
+    ['M1__day3__timeStamps.csv', bytesOf('PK\x03\x04\x00\x00'), 'not a text file'],
+    ['notes.txt', exe, 'not a text file'],
+    ['readme.md', exe, 'not a text file'],
+    ['cfg.yaml', exe, 'not a text file'],
+    ['data.tsv', exe, 'not a text file'],
+  ];
+  for (const [name, head, needle] of refused) {
+    assertStringIncludes(contentProblem(name, head) ?? '', needle, name);
+  }
+
+  // Every accepted extension is either checked or one of the two taken on its name.
+  const checked = new Set(CONTENT_RULES.map(([ending]) => ending));
+  const unchecked = Object.values(KIND_EXTENSIONS)
+    .flat()
+    .filter((ext) => !checked.has(ext));
+  assertEquals([...new Set(unchecked)].sort(), ['.rhd', '.smr']);
+});
+
+Deno.test('finish refuses a file whose content does not match its extension', async () => {
+  const sent: ShareRow[] = [];
+  const env = setup({}, (row) => {
+    sent.push(row);
+    return Promise.resolve();
+  });
+  const id = await createShare(env);
+  storeAll(env, id);
+  const key = `shares/${id}/dlc tracking.h5`;
+  env.store.contents.set(key, bytesOf('MZ\x90\x00 this is a program'));
+  const r = await env.call({ action: 'finish', share_id: id }, { as: 'alice' });
+  assertEquals(r.status, 415);
+  assertStringIncludes(r.json.error as string, 'dlc tracking.h5 is not an HDF5 file');
+  assertEquals(env.db.shares.get(id)!.status, 'uploading');
+  assertEquals(sent.length, 0);
+  // Only the first SNIFF_BYTES are asked for.
+  env.store.contents.set(key, new Uint8Array(3 * SNIFF_BYTES));
+  assertEquals((await env.store.peek(key, SNIFF_BYTES))!.head.length, SNIFF_BYTES);
+
+  env.store.contents.delete(key);
+  await env.ok({ action: 'finish', share_id: id }, { as: 'alice' });
+  assertEquals(env.db.shares.get(id)!.status, 'uploaded');
+});
+
+Deno.test('finish checks every file itself, also one upload_complete never saw', async () => {
+  const env = setup();
+  const id = await bigShare(env);
+  const name = 'big movie.avi';
+  const key = `shares/${id}/${name}`;
+  // The object is there although upload_complete never answered (a call cut short).
+  env.store.objects.set(key, BIG);
+  env.store.contents.set(key, bytesOf('#!/bin/sh\nrm -rf /\n'));
+  const r = await env.call({ action: 'finish', share_id: id }, { as: 'alice' });
+  assertEquals(r.status, 415);
+  assertStringIncludes(r.json.error as string, `${name} is not an AVI video`);
+  assertEquals(env.db.shares.get(id)!.status, 'uploading');
+});
+
+Deno.test('upload_complete says at once that a file is not what its name says', async () => {
+  const env = setup();
+  const id = await bigShare(env);
+  const name = 'big movie.avi';
+  const start = await env.ok({ action: 'upload_start', share_id: id, name }, { as: 'alice' });
+  const uploadId = start.upload_id as string;
+  const parts = putAllParts(env, uploadId, BIG);
+  env.store.contents.set(`shares/${id}/${name}`, bytesOf('PK\x03\x04 not a movie'));
+  const r = await env.call(
+    { action: 'upload_complete', share_id: id, name, upload_id: uploadId, parts },
+    { as: 'alice' },
+  );
+  assertEquals(r.status, 415);
+  assertStringIncludes(r.json.error as string, `${name} is not an AVI video`);
+});
+
 // ── finish: early exit ─────────────────────────────────────────────────────
 
-Deno.test('finish stops HEADing at the first batch with a missing file', async () => {
+Deno.test('finish stops reading at the first batch with a missing file', async () => {
   const env = setup();
   const files = Array.from({ length: 100 }, (_, i) =>
     file(`f${String(i).padStart(3, '0')}.avi`, 10),
@@ -1863,7 +2481,7 @@ Deno.test('finish stops HEADing at the first batch with a missing file', async (
   env.store.objects.delete(`shares/${id}/f020.avi`);
   const r = await env.call({ action: 'finish', share_id: id }, { as: 'alice' });
   assertEquals([r.status, r.json.error], [422, 'f020.avi has not been uploaded']);
-  assertEquals(env.store.heads.length, 32); // two batches of 16, not 100
+  assertEquals(env.store.peeks.length, 32); // two batches of 16, not 100
 });
 
 // ── request body ───────────────────────────────────────────────────────────
@@ -2250,6 +2868,50 @@ function fakeR2(answer: (req: Request, u: URL) => Response) {
 
 const xml = (body: string, status = 200) =>
   new Response(`<?xml version="1.0" encoding="UTF-8"?>${body}`, { status });
+
+Deno.test('r2Store.peek: size and first bytes from one ranged GET', async () => {
+  const body = new Uint8Array(10000).map((_, i) => i % 251);
+  const { seen, store } = fakeR2((req) => {
+    if (req.url.endsWith('/missing')) return xml('<Error><Code>NoSuchKey</Code></Error>', 404);
+    if (req.url.endsWith('/empty')) {
+      return new Response(null, { status: 416, headers: { 'content-range': 'bytes */0' } });
+    }
+    if (req.url.endsWith('/odd')) {
+      return new Response(null, { status: 416, headers: { 'content-range': 'bytes */7' } });
+    }
+    if (req.url.endsWith('/norange')) {
+      return new Response(body, { status: 200, headers: { 'content-length': '10000' } });
+    }
+    if (req.url.endsWith('/nosize')) return new Response(body.subarray(0, 4), { status: 206 });
+    if (req.url.endsWith('/short')) {
+      return new Response(body.subarray(0, 5), {
+        status: 206,
+        headers: { 'content-range': 'bytes 0-4/5' },
+      });
+    }
+    return new Response(body.subarray(0, 4096), {
+      status: 206,
+      headers: { 'content-range': 'bytes 0-4095/123456789012' },
+    });
+  });
+  const got = await store.peek('shares/x/a b.avi', 4096);
+  assertEquals(got!.size, 123456789012);
+  assertEquals(got!.head, body.subarray(0, 4096));
+  assertEquals(seen[0].method, 'GET');
+  assertEquals(seen[0].headers.get('range'), 'bytes=0-4095');
+  assertStringIncludes(seen[0].url, '/shares/x/a%20b.avi');
+  assert(seen[0].headers.get('authorization')?.startsWith('AWS4-HMAC-SHA256'));
+
+  assertEquals(await store.peek('missing', 4096), null);
+  assertEquals(await store.peek('empty', 4096), { size: 0, head: new Uint8Array(0) });
+  assertEquals(await store.peek('short', 4096), { size: 5, head: body.subarray(0, 5) });
+  // A server that ignores Range: the size is the whole body, the rest is not read.
+  const all = await store.peek('norange', 4096);
+  assertEquals([all!.size, all!.head.length], [10000, 4096]);
+  assertEquals(all!.head, body.subarray(0, 4096));
+  await assertRejects(() => store.peek('odd', 4096), S3Error);
+  await assertRejects(() => store.peek('nosize', 4096), Error, 'no object size');
+});
 
 Deno.test('r2Store: head, delete', async () => {
   const { seen, store } = fakeR2((req) => {

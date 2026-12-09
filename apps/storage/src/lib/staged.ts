@@ -7,6 +7,7 @@ import {
   guessKind,
   kindAccepts,
   kindsFor,
+  newPoolError,
   shareFileNameError,
   shareFilesError,
   type ShareKind,
@@ -197,6 +198,9 @@ export function stagedProblems(
   }
   if (total > l.global_free) {
     problems.push('CaLab storage is nearly full; please contact the CaLab team.');
+  } else {
+    const pool = newPoolError(l, total);
+    if (pool) problems.push(pool);
   }
   if (l.open_used >= l.open_max) {
     problems.push(

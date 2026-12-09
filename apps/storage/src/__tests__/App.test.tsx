@@ -80,13 +80,31 @@ describe('signed out', () => {
       new Event('submit', { bubbles: true, cancelable: true }),
     );
     await flush();
-    expect(mocks.signInForDonation).toHaveBeenCalledWith('new@lab.edu');
+    expect(mocks.signInForDonation).toHaveBeenCalledWith('new@lab.edu', undefined);
   });
 });
 
 describe('signed in', () => {
   beforeEach(() => {
     auth.user = ME;
+  });
+
+  it('tells a new account what it starts with and when the rest opens', async () => {
+    mocks.getShareLimits.mockResolvedValue({
+      ...LIMITS,
+      tier: 'new',
+      max_share_bytes: 25 * GiB,
+      open_max: 1,
+      user: { limit: 25 * GiB, used: 0 },
+      full_user_limit: 500 * GiB,
+      new_pool_free: 200 * GiB,
+    });
+    mount();
+    await flush();
+    expect(q('[data-testid="usage-user"]')!.textContent).toContain('0 B of 25.0 GB');
+    expect(q('[data-testid="new-account-note"]')!.textContent).toBe(
+      'New accounts start with 25.0 GB. The full 500.0 GB opens once the CaLab team has approved your first share.',
+    );
   });
 
   it('shows the usage and the own shares with readable statuses', async () => {
@@ -108,6 +126,7 @@ describe('signed in', () => {
     // Bucket-wide usage is admin information: no bar, no free-space figure.
     expect(q('[data-testid="usage-all"]')).toBeNull();
     expect(q('[data-testid="global-low"]')).toBeNull();
+    expect(q('[data-testid="new-account-note"]')).toBeNull();
     expect(root.textContent).not.toContain('2.00 TB');
     expect(mocks.listShares).toHaveBeenCalledWith();
     // Deleted shares and other users' shares (an admin's RLS view) are left out.
