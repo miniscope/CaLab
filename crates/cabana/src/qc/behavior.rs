@@ -1,7 +1,7 @@
 //! Checks of annotated behavior: epochs with a label, a start and a stop.
 //!
 //! Ported from CaBaNA's GUI (`lib/behavior.ts`: `pairIssues`, `pairCheck`,
-//! `mergeBouts`, `dropShortBouts`), with its limits. The input
+//! `mergeBouts`, `dropShortBouts`, `annotationQc`), with its limits. The input
 //! is already parsed: text parsing stays in `@calab/io`. Reports hold counts,
 //! indices and flags, not the GUI's sentences. `tests/fixtures/qc_behavior.json`
 //! holds CaBaNA's outputs; `tests/qc_behavior.rs` checks this module against them.
@@ -11,6 +11,37 @@ use std::cmp::Ordering;
 use serde::{Deserialize, Serialize};
 
 use super::Verdict;
+
+/// An annotation file may have this percent of epochs with an error.
+pub const MAX_ERROR_PCT: f64 = 5.0;
+/// Bouts shorter than this many seconds are flagged.
+pub const MIN_BOUT_S: f64 = 0.25;
+/// Bouts of one label closer than this many seconds are flagged as one bout split in two.
+pub const MERGE_GAP_S: f64 = 0.5;
+/// An epoch may start this far before 0 or stop this far after the session
+/// (s) without being outside it.
+pub const RANGE_SLACK_S: f64 = 0.1;
+/// A label with fewer epochs than this is flagged.
+pub const MIN_EPOCHS_PER_LABEL: usize = 5;
+
+/// The limits of [`annotation_qc`]; the default is CaBaNA's.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AnnotationLimits {
+    /// Fail when more than this percent of epochs have an error.
+    pub max_error_pct: f64,
+    pub min_bout_s: f64,
+    pub merge_gap_s: f64,
+}
+
+impl Default for AnnotationLimits {
+    fn default() -> Self {
+        Self {
+            max_error_pct: MAX_ERROR_PCT,
+            min_bout_s: MIN_BOUT_S,
+            merge_gap_s: MERGE_GAP_S,
+        }
+    }
+}
 
 /// One annotated epoch, times in seconds on the session clock. A blank time in
 /// the file is read as 0 before it gets here, as CaBaNA does.
@@ -183,6 +214,142 @@ pub fn drop_short_bouts(epochs: &[Epoch], min_s: f64) -> KeptBouts {
     }
 }
 
+/// An error in an epoch as written. Errors count toward `max_error_pct`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EpochFlag {
+    /// The stop is not after the start (or a time is missing).
+    StopNotAfterStart,
+    /// Starts more than [`RANGE_SLACK_S`] before 0 or stops more than that after the session.
+    OutsideSession,
+}
+
+/// What the checks found for one epoch, in the order the epochs were given.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct EpochQc {
+    pub flags: Vec<EpochFlag>,
+    /// Advice, not an error: shorter than `min_bout_s` (only when the stop is after the start).
+    pub short: bool,
+    /// The next bout of the same label starts closer than `merge_gap_s`: the
+    /// time (s) from the furthest stop so far to that start, negative when
+    /// they overlap.
+    pub gap_to_next_s: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct CountCheck {
+    pub count: usize,
+    pub verdict: Verdict,
+}
+
+impl CountCheck {
+    /// Warn on any.
+    fn warn_on_any(count: usize) -> Self {
+        Self {
+            count,
+            verdict: if count == 0 {
+                Verdict::Pass
+            } else {
+                Verdict::Warn
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AnnotationQc {
+    pub limits: AnnotationLimits,
+    pub n_epochs: usize,
+    pub duration_s: f64,
+    pub epochs: Vec<EpochQc>,
+    /// Epochs with any flag; fails above `limits.max_error_pct`.
+    pub total: CountCheck,
+    pub flagged_pct: f64,
+    /// Epochs flagged `StopNotAfterStart` (warn on any).
+    pub times: CountCheck,
+    /// Epochs flagged `OutsideSession` (warn on any).
+    pub range: CountCheck,
+    /// Pairs of bouts of one label closer than `merge_gap_s` (warn on any).
+    pub close: CountCheck,
+    /// Bouts under `min_bout_s` (warn on any).
+    pub short: CountCheck,
+    /// Labels with fewer than [`MIN_EPOCHS_PER_LABEL`] epochs, in order of
+    /// first appearance (warn on any).
+    pub few_labels: Vec<String>,
+    pub few_verdict: Verdict,
+}
+
+/// Flags problem epochs and counts them. `duration_s` is the session length.
+pub fn annotation_qc(epochs: &[Epoch], duration_s: f64, limits: &AnnotationLimits) -> AnnotationQc {
+    let mut qc: Vec<EpochQc> = epochs
+        .iter()
+        .map(|e| {
+            let mut q = EpochQc::default();
+            // not "stop <= start": a missing (NaN) time is flagged too
+            if e.stop_s.partial_cmp(&e.start_s) != Some(Ordering::Greater) {
+                q.flags.push(EpochFlag::StopNotAfterStart);
+            } else if e.stop_s - e.start_s < limits.min_bout_s {
+                q.short = true;
+            }
+            if e.start_s < -RANGE_SLACK_S || e.stop_s > duration_s + RANGE_SLACK_S {
+                q.flags.push(EpochFlag::OutsideSession);
+            }
+            q
+        })
+        .collect();
+
+    let groups = by_label(epochs);
+    let mut close = 0;
+    for (_, own) in &groups {
+        let mut own = own.clone();
+        own.sort_by(|&a, &b| by_time(epochs[a].start_s, epochs[b].start_s));
+        let mut reach = f64::NEG_INFINITY;
+        for (k, &i) in own.iter().enumerate() {
+            let gap = epochs[i].start_s - reach;
+            if k > 0 && gap < limits.merge_gap_s {
+                qc[own[k - 1]].gap_to_next_s = Some(gap);
+                close += 1;
+            }
+            reach = js_max(reach, epochs[i].stop_s);
+        }
+    }
+
+    let n = epochs.len();
+    let flagged = |f: EpochFlag| qc.iter().filter(|q| q.flags.contains(&f)).count();
+    let bad = qc.iter().filter(|q| !q.flags.is_empty()).count();
+    let flagged_pct = 100.0 * bad as f64 / n.max(1) as f64;
+    let few_labels: Vec<String> = groups
+        .iter()
+        .filter(|(_, own)| own.len() < MIN_EPOCHS_PER_LABEL)
+        .map(|(l, _)| l.to_string())
+        .collect();
+    AnnotationQc {
+        limits: *limits,
+        n_epochs: n,
+        duration_s,
+        total: CountCheck {
+            count: bad,
+            verdict: if flagged_pct > limits.max_error_pct {
+                Verdict::Fail
+            } else {
+                Verdict::Pass
+            },
+        },
+        flagged_pct,
+        times: CountCheck::warn_on_any(flagged(EpochFlag::StopNotAfterStart)),
+        range: CountCheck::warn_on_any(flagged(EpochFlag::OutsideSession)),
+        close: CountCheck::warn_on_any(close),
+        short: CountCheck::warn_on_any(qc.iter().filter(|q| q.short).count()),
+        few_verdict: if few_labels.is_empty() {
+            Verdict::Pass
+        } else {
+            Verdict::Warn
+        },
+        few_labels,
+        epochs: qc,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,6 +409,43 @@ mod tests {
     }
 
     #[test]
+    fn flags_count_toward_the_error_limit() {
+        let mut e: Vec<Epoch> = (0..20)
+            .map(|k| epoch("a", 3.0 * k as f64, 3.0 * k as f64 + 1.0))
+            .collect();
+        let q = annotation_qc(&e, 100.0, &AnnotationLimits::default());
+        assert_eq!(
+            (q.total.verdict, q.few_verdict),
+            (Verdict::Pass, Verdict::Pass)
+        );
+        // 1 of 20 is 5%: at the limit, not over it
+        e[3].stop_s = 0.0;
+        let q = annotation_qc(&e, 100.0, &AnnotationLimits::default());
+        assert_eq!((q.total.count, q.total.verdict), (1, Verdict::Pass));
+        e[4].start_s = 200.0;
+        e[4].stop_s = 201.0;
+        let q = annotation_qc(&e, 100.0, &AnnotationLimits::default());
+        assert_eq!((q.total.count, q.total.verdict), (2, Verdict::Fail));
+        assert_eq!(q.epochs[4].flags, [EpochFlag::OutsideSession]);
+    }
+
+    #[test]
+    fn close_bouts_report_the_gap_and_overlaps_are_negative() {
+        let e = [
+            epoch("a", 0.0, 2.0),
+            epoch("a", 2.2, 3.0),
+            epoch("a", 2.5, 4.0),
+        ];
+        let q = annotation_qc(&e, 10.0, &AnnotationLimits::default());
+        assert_eq!(q.close.count, 2);
+        assert!((q.epochs[0].gap_to_next_s.unwrap() - 0.2).abs() < 1e-12);
+        // measured from the furthest stop so far (3.0), so 2.5 starts 0.5 before it
+        assert!((q.epochs[1].gap_to_next_s.unwrap() + 0.5).abs() < 1e-12);
+        assert_eq!(q.epochs[2].gap_to_next_s, None);
+        assert_eq!(q.few_labels, ["a"]);
+    }
+
+    #[test]
     fn nan_times_do_not_panic() {
         let e = [
             epoch("a", f64::NAN, 1.0),
@@ -249,5 +453,7 @@ mod tests {
             epoch("a", 1.0, 2.0),
         ];
         let _ = merge_bouts(&e, 0.5);
+        let q = annotation_qc(&e, 10.0, &AnnotationLimits::default());
+        assert_eq!(q.times.count, 2);
     }
 }
