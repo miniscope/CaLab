@@ -408,6 +408,11 @@
   font: inherit;
 }
 
+.storage-field select {
+  width: 100%;
+  max-width: 24rem;
+}
+
 .storage-field__preset {
   display: flex;
   flex-wrap: wrap;

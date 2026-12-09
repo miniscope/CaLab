@@ -20,7 +20,6 @@ import {
   ANNOTATION_TOOL_OPTIONS,
   DECONVOLUTION_METHOD_OPTIONS,
   LONG_TEXT_MAX,
-  SECTION_KINDS,
   SECTION_LABEL,
   TASK_OPTIONS,
   WANTED,
@@ -159,10 +158,7 @@ export function NewShare(props: NewShareProps): JSX.Element {
           data-testid={`section-${key}`}
           onChange={(e) => setForm(key, e.currentTarget.checked)}
         />{' '}
-        <strong>{SECTION_LABEL[key]}</strong>{' '}
-        <span class="storage-muted">
-          ({SECTION_KINDS[key].map((k) => KIND_LABEL[k]).join(', ')} files) {hint}
-        </span>
+        <strong>{SECTION_LABEL[key]}</strong> <span class="storage-muted">{hint}</span>
       </label>
       <Show when={form[key]}>
         <div class="storage-section__fields" data-testid={`section-${key}-fields`}>
