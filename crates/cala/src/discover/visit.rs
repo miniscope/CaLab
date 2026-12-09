@@ -125,13 +125,22 @@ impl SlowLoop {
     }
 
     pub(super) fn publish(&mut self) -> Result<Arc<Library>, TraceError> {
+        if self.keep_set {
+            self.crop_cells_to_fov();
+        }
         let mut b = LibraryBuilder::new(self.dims)
             .fov(self.fov.clone())
             .noise(self.noise.clone())
             .background(self.cfg.background.clone());
         // Only edited cells are filtered again.
         let mut changed = self.cells.len();
-        if let Some(prev) = &self.published {
+        // A library on another FOV mask (a keep region changed it) has moat
+        // block means taken over other pixels: nothing is reused from it.
+        if let Some(prev) = self.published.as_ref().filter(|p| {
+            let f = p.fov_mask();
+            f.len() == self.fov.len()
+                && f.iter().zip(&self.fov).all(|(&a, &b)| (a != 0) == (b != 0))
+        }) {
             b = b.reuse(prev.clone());
             changed = self
                 .cells

@@ -2,7 +2,7 @@
 """Score the spatial-binning runs of `spatial_binning.sh` against ground truth and against the full-resolution run
 (results/2026-12-05-spatial-binning-explore.md, results/2026-12-05-spatial-binning-eval.md).
 
-    binning_score.py score OUT_DIR LABEL=RUN=SIM ...
+    binning_score.py score OUT_DIR LABEL=RUN=SIM[=KEEP] ...
     binning_score.py report OUT_DIR [--base-variant b1] [--md OUT.md]
     binning_score.py paired OUT_DIR --pair BASE:ARM [--pair ...] [--md OUT.md] [--tsv PER_SEED.tsv]
     binning_score.py workshop --minian MINIAN_OUT --run NAME=RUN [--run ...]
@@ -28,6 +28,11 @@ with `--dump` (`dump_signed.f32`, Extract on the file) and SIM the (binned) reco
 `report`: per recording and variant, the detection and trace numbers, and against the base variant on units
 matched in both runs: the ratio of summed event amplitudes per size bin (< 0.25, 0.25–0.5, ≥ 0.5) and the detected
 share per bin on both; and the run's cost from `time.txt` and `run.log`.
+
+With KEEP (a qc_eval `keep.u8`, the final keep region: one byte per pixel of the run's frame, 1 = kept) the score
+is read inside keep: ground-truth units and final cells whose rounded centre lies outside it are left out of recall,
+false cells, duplicates, the QC counts and the per-cell and per-event rows, and counted instead (`n_det_outside`,
+`cells_outside`, `matched_outside`). Give both arms of a pair the same KEEP so they are read on the same units.
 
 `score` also records, from the QC of the Extract traces (`cells_pass2.tsv`), the cells and false cells passing QC
 and the false cells by qc_eval's `fp_class`.
@@ -128,15 +133,17 @@ def cost(run: Path) -> dict:
     return out
 
 
-def qc_counts(run: Path) -> dict:
+def qc_counts(run: Path, slots: set | None = None) -> dict:
     """From the QC of the Extract traces (`cells_pass2.tsv`, last frame): cells passing QC, false cells passing QC,
     and the false cells by qc_eval's `fp_class` (dup: overlaps a matched unit's footprint; adjacent, partial,
-    noise)."""
+    noise). `slots`: only these library slots (the cells inside keep)."""
     p = run / "cells_pass2.tsv"
     if not p.exists():
         return {}
     c = pd.read_csv(p, sep="\t")
     c = c[c.frame == c.frame.max()]
+    if slots is not None:
+        c = c[c.slot.isin(slots)]
     um = c[c.matched == 0]
     out = dict(cells_pass=int(c["pass"].sum()), false_pass=int(um["pass"].sum()))
     for k, v in um.fp_class.value_counts().items():
@@ -144,12 +151,47 @@ def qc_counts(run: Path) -> dict:
     return out
 
 
-def score_run(label: str, run: Path, sim: Path, out_dir: Path) -> None:
+def inside(keep: np.ndarray, cy, cx) -> np.ndarray:
+    """Whether each rounded centre (cy, cx) is a kept pixel of `keep` (H x W)."""
+    y = np.rint(np.asarray(cy, float)).astype(int)
+    x = np.rint(np.asarray(cx, float)).astype(int)
+    ok = (y >= 0) & (x >= 0) & (y < keep.shape[0]) & (x < keep.shape[1])
+    out = np.zeros(y.shape, bool)
+    out[ok] = keep[y[ok], x[ok]] != 0
+    return out
+
+
+def read_keep(path: Path, run: Path) -> np.ndarray:
+    """A `keep.u8` as an H x W array, its shape from the run's `keep: ... (frame WxH)` line (`run.log`)."""
+    k = np.fromfile(path, np.uint8)
+    m = re.search(r"^keep: .*\(frame (\d+)x(\d+)\)", (run / "run.log").read_text(), re.M)
+    w, h = (int(m.group(1)), int(m.group(2))) if m else (int(np.sqrt(k.size)),) * 2
+    assert w * h == k.size, f"{path}: {k.size} bytes, frame {w}x{h}"
+    return k.reshape(h, w)
+
+
+def score_run(label: str, run: Path, sim: Path, out_dir: Path, keep_path: Path | None = None) -> None:
     fps = read_fps(run)
     fin = pd.read_csv(run / "final.tsv", sep="\t")
     gt = pd.read_csv(run / "gt.tsv", sep="\t").set_index("gt")
     n = len(fin)
     y_all = np.fromfile(run / "dump_signed.f32", "<f4").reshape(-1, n)
+    outside = {}
+    keep_slots = None
+    if keep_path is not None:
+        keep = read_keep(keep_path, run)
+        g_in = inside(keep, gt.cy.values, gt.cx.values)
+        f_in = inside(keep, fin.cy.values, fin.cx.values)
+        det0 = gt.detectable.values.astype(bool)
+        outside = dict(
+            n_det_outside=int((det0 & ~g_in).sum()), cells_outside=int((~f_in).sum()),
+            matched_outside=int(((fin.matched == 1).values & ~f_in).sum()),
+        )  # fmt: skip
+        keep_slots = set(fin.slot[f_in])
+        fin = fin[f_in]
+        # A cell inside keep matched to a unit outside it is neither a hit nor a false cell.
+        fin = fin[(fin.matched == 0) | g_in[fin.best_gt.clip(lower=0).values]]
+        gt = gt.assign(detectable=gt.detectable.values.astype(bool) & g_in)
     t = y_all.shape[0]
     _, w_gt, _, C = M.read_oracle(sim / "oracle.bin")
     k_bin = read_bin(sim, w_gt)
@@ -164,12 +206,13 @@ def score_run(label: str, run: Path, sim: Path, out_dir: Path) -> None:
     m = fin[fin.matched == 1].sort_values("best_r", ascending=False)
     best = m.drop_duplicates("best_gt")
     summary = dict(
-        label=label, bin=k_bin, cells=n, false_cells=int((fin.matched == 0).sum()),
+        label=label, bin=k_bin, cells=len(fin), false_cells=int((fin.matched == 0).sum()),
         duplicates=int(len(m) - len(best)), n_det=int(det.sum()),
         recall=float(det[best.best_gt.values].sum() / det.sum()),
     )  # fmt: skip
+    summary.update(outside)
     summary.update(cost(run))
-    summary.update(qc_counts(run))
+    summary.update(qc_counts(run, keep_slots))
     crow, erow = [], []
     for _, row in best.iterrows():
         s, g = int(row.slot), int(row.best_gt)
@@ -240,8 +283,8 @@ def cmd_score(a) -> int:
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     for spec in a.runs:
-        label, run, sim = spec.split("=")
-        score_run(label, Path(run), Path(sim), out)
+        label, run, sim, *keep = spec.split("=")
+        score_run(label, Path(run), Path(sim), out, Path(keep[0]) if keep else None)
     return 0
 
 

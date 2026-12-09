@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   buildRunRecord,
   EXTRACT_SKIPPED_STAGE,
+  keepRecord,
   achievedFps,
   browserInfo,
   gatherRunRecord,
@@ -1339,5 +1340,49 @@ describe('motionChoiceRecord', () => {
     expect(motionChoiceRecord({ by: 'url', ...none }, true)?.by).toBe('url');
     expect(motionChoiceRecord({ by: 'browser', ...none }, false)?.by).toBe('browser');
     expect(motionChoiceRecord(null, false)).toBeNull();
+  });
+});
+
+describe('keep block', () => {
+  it('writes the final region, its bands and the per-session drops', () => {
+    const k = keepRecord({
+      region: {
+        mask: new Uint8Array(12),
+        areaPx: 6,
+        fovPx: 12,
+        bounds: [1, 0, 0, 2],
+        updates: 2,
+        lastUpdateFrame: 40,
+        sessions: [{ index: 2, frame: 30, areaPx: 6, bounds: [1, 0, 0, 2] }],
+      },
+      framesWithMissing: { discover: 0, lookback: 0, extract: null },
+      cellsDropped: 3,
+      sessionDrops: [{ index: 2, dropped: 1 }],
+    });
+    expect(k).toEqual({
+      area_px: 6,
+      fov_px: 12,
+      fraction: 0.5,
+      bounds_px: { top: 1, bottom: 0, left: 0, right: 2 },
+      updates: 2,
+      last_update_frame: 40,
+      frames_with_missing: { discover: 0, lookback: 0, extract: null },
+      cells_dropped: 3,
+      sessions: [
+        {
+          index: 2,
+          start_frame: 30,
+          area_px: 6,
+          bounds_px: { top: 1, bottom: 0, left: 0, right: 2 },
+          cells_dropped: 1,
+        },
+      ],
+    });
+    // The mask is not in the record (the export carries it as `keep_mask`).
+    expect('mask' in k).toBe(false);
+  });
+
+  it('is null when no run reported a keep region', () => {
+    expect((buildRunRecord(input()) as Rec).keep).toBeNull();
   });
 });

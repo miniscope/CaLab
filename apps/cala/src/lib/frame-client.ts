@@ -6,7 +6,7 @@
  * estimator in a fourth and, during Extract, the trace solve in a fifth (the solve worker) and every
  * other batch's read and front half in a sixth (the front helper).
  */
-import type { FolderEntry, FramePixels, FrameSourceInfo, SessionInput } from './frame-source.ts';
+import type { FolderEntry, RecordedPixels, FrameSourceInfo, SessionInput } from './frame-source.ts';
 import type { PipelineStepResult } from './pipeline-types.ts';
 import type { PipelineOptions, PipelinePlan } from './pipeline-plan.ts';
 import type { FlatFieldEvent, FlatFieldMap } from './flat-field.ts';
@@ -91,9 +91,9 @@ export interface FrameClient extends PipelineClient {
   ): Promise<SessionProbeResult[]>;
   /** Connect to a live source at a WebSocket URL (the worker owns the socket). */
   openLive?(url: string): Promise<FrameSourceInfo>;
-  readFrame(index: number): Promise<FramePixels>;
+  readFrame(index: number): Promise<RecordedPixels>;
   /** `count` consecutive frames in one buffer of `count * width * height` samples. */
-  readFrames(start: number, count: number): Promise<FramePixels>;
+  readFrames(start: number, count: number): Promise<RecordedPixels>;
   /** Hand the trace worker its port to the slow worker (cell discovery). */
   connectSlow?(port: PortLike): Promise<void>;
   /** Hand the trace worker its port to the compress worker. */

@@ -49,7 +49,10 @@ export interface CompressFeedOptions {
   sessionStarts?: readonly number[];
   /** The run's resolved params (`run-params.ts`), for the compress worker's trace solver. */
   params: string;
-  /** Quantized values are `round(value * quant)`: 1/64 grey level, ±512 grey levels. */
+  /**
+   * Quantized values are `round(value * quant)`: a step of `1 / quant` grey levels and a range of
+   * ±32767 / quant. A recording's is `compressQuant` of its bit depth (default: 8-bit, 64).
+   */
   quant?: number;
   /** Compress workers while the recording runs and after its end (absent: one and one). */
   pool?: PoolWidth;

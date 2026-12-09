@@ -17,6 +17,14 @@ stage runs load, and those runs show as "Refine (removed stage)".
 | **Discover** | Finds cells and builds their footprints from an empty library, with live traces. Every edit is allowed: adds, absorbs, splits, merges, keep tests and deletions. For a recording it runs with look-back and ends with the Final settle. | yes       | yes (first)                                                   |
 | **Extract**  | Solves the final traces of every frame with the footprints frozen.                                                                                                                                                                      | no        | after Discover; once at the end, again if the library changed |
 
+**How a cell leaves the library.** Only evidence against a cell removes it: its keep
+tests fail (on held-out frames where it fired, a smooth local background explains the
+light about as well as its footprint does), or a merge test folds it into a neighbour.
+Silence never does: a cell that shows no event for minutes or hours, or through a whole
+session of a Joint run, stays with its footprint and id. The spot of a deleted or
+merged-away cell is marked, so a cell added there again needs new evidence from after
+the removal.
+
 ## Discover's visit rate
 
 Discover's slow loop refines the model tile by tile ("visits"). How many visits it
@@ -95,6 +103,19 @@ behaviour before the fixed rate (no cap, no hold); qc_eval's `--visit-rate auto|
 runs the same schedule (with the cap at the target, as a held Max run sits, unless
 `--visit-cap-ratio` says otherwise) and `--visit-rate R` a bare cap of R.
 
+**Discover's end.** The governor acts on windows of run time, so a recording read in less
+than a window or two (a few hundred frames at Max) ends before it can hold the frame loop,
+and its visits may still be out or not handed out at all. Its end therefore drains the
+visits first (`SlowRunner.end`): it waits for every visit out, applies each round in slot
+order once the whole round is back, and hands out the visits the cap still allows (the
+credit its frames banked, at most 16 frames' worth) until none is due or allowed. Only then
+does it freeze the cell set for the Final settle, wait for factors, or publish the final
+library. The drain waits on visit results, never on a timer. With the cap off
+(`?debug&visitrate=off`) or a frozen cell set (Apply, a seeded run without Find new cells)
+it only waits for the visits out. `qc_eval` makes its visits in place, so it never has one
+out at Discover's end. How many visits a short recording gets before its end still depends
+on how fast the visit workers answer, as do the batches the fast loop drops.
+
 ## Repeatable runs
 
 With **Repeatable** on (`compute.repeatable`, off by default; the setup page's field under
@@ -161,6 +182,37 @@ names `/input/spatial_binning` when the unbinned scales would pass; the setup
 page offers 2 × 2 only then. A Joint run's sessions share one binning, a
 seed's footprints must be on the run's grid, and flat-field maps are cached
 per processed frame size.
+
+## Keep region
+
+Registration moves the sensor's FOV mask over the tissue, so near its edge a registered pixel
+holds data in some frames and not in others. **Keep** is the set of registered pixels that held
+data in every frame so far, and every stage in tissue coordinates reads only keep: outside it the
+frame is 0, as it is outside the FOV mask, so no stage meets a missing sample.
+
+- **Stage C owns it.** `BackStage` (trace worker) holds the engine's `KeepRegion` and extends it
+  with each batch's shifts before the back half sees the batch. Keep only shrinks (it starts as
+  the unmoved mask and the first shift replaces it). The back half (`Preprocessor.setKeep`)
+  zeroes the frame outside keep before the noise map and the floor see it.
+- **The fast loop** crops its library to keep (`TraceLibrary.cropped`; every worker gives a
+  published library under a keep the same version, `(v & 0xFFFFFFFF) | (k << 32)`), QC takes
+  it, and a `keep` message goes to the slow worker ahead of the batch solved under it.
+- **The slow loop** takes keep between visits (`SlowLoop.setKeep`): footprints are cropped, and a
+  cell whose rounded centre leaves keep is dropped (no tomb; counted as `cells_dropped`). Visit
+  workers and look-back readers get keep too; each look-back request names the keep version it
+  is for, and the reader crops its library to it before solving.
+- **Joint runs**: a session start intersects keep with the new session's first shift (the run's
+  keep only shrinks); the run record lists keep at each session start. Every session's export
+  carries the run's final keep.
+- **Seeded runs and Apply**: the seed's cells are placed first, then cropped to keep like any
+  other; a seed cell whose centre is outside keep is dropped.
+- **Extract** solves every frame under Discover's final keep (`RunRecord.keep`), from frame 0.
+- **Factors** are compressed from the back half's output, so each frame is already 0 outside the
+  keep in force at that frame; the footprints a live stream's Extract on factors solves with are
+  0 outside the final keep.
+- **Seen in**: the run record's `keep` block (run-record.md), the export's `keep_mask` and
+  `meta_json.keep`, the outline on the registered views of the field of view, and over the
+  factors inspector's frame views, whose Raw shows the whole frame.
 
 ## Order
 
@@ -296,6 +348,7 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
 - **Flicker.** Replayed from the record.
 - **Flat field.** Discover's newest map is applied from frame 0. It gets no
   more updates.
+- **Keep region.** Discover's final keep, from frame 0 (see Keep region).
 - **Noise map and preprocessor state.** Rebuilt by the replay from the
   calibrated state.
 - **Not carried over.** The fast loop's trace-solver warm start: the replay
@@ -414,8 +467,8 @@ nothing changes, and a one-session run is byte-identical to before.
   - The reference is the previous session's registered frames, not the
     corrector's template, because the template covers only the registration
     region (at most 384 px), too small for a ±40 px search.
-  - Pixels the warp brings in from outside the FOV are missing data, as for
-    the per-frame shifts. The flat-field estimator gets the session's
+  - Pixels the warp brings in from outside the FOV leave keep, as for the
+    per-frame shifts (see Keep region). The flat-field estimator gets the session's
     translation added to each shift, and no frames of a rotated session.
 - **Flicker (stage A).** The flicker reference is re-seated on the new session,
   as at the start of a recording, so a brightness step is not read as flicker

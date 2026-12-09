@@ -750,6 +750,17 @@ impl QcMonitor {
         Ok(())
     }
 
+    /// Replace the FOV mask with the keep region (`h * w`, 1 = kept; see
+    /// [`crate::motion::KeepRegion`]): residual blocks then count and read
+    /// only keep pixels, and their noise is recomputed over them.
+    pub fn set_keep(&mut self, keep: &[u8]) -> Result<(), TraceError> {
+        check_len("keep mask", self.dims.pixels(), keep.len())?;
+        self.fov.clear();
+        self.fov.extend(keep.iter().map(|&k| u8::from(k != 0)));
+        let noise = std::mem::take(&mut self.noise);
+        self.set_noise(noise)
+    }
+
     pub fn config(&self) -> &QcConfig {
         &self.cfg
     }

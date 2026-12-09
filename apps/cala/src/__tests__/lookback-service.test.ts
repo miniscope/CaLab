@@ -33,6 +33,9 @@ function fakeReader() {
       back = `back${s[0]}`;
     },
     setSession: () => {},
+    setKeep: () => {},
+    useKeep: () => {},
+    framesWithMissing: 0,
     setParams: (p) => events.push(`params:${p}`),
     setFlatField: (m) => {
       flat = m ? `flat${m.dark}` : 'none';

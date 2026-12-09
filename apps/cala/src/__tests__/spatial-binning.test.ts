@@ -26,18 +26,20 @@ const open = () =>
     ]),
   );
 
-/** Each 2 × 2 block's mean rounded half up, a partial last column or row dropped. */
-function reference(raw: Uint8Array, w: number, h: number): Uint8Array {
+/** Each 2 × 2 block's mean, not rounded, a partial last column or row dropped. */
+function reference(raw: Uint8Array, w: number, h: number): Float32Array {
   const bw = Math.floor(w / 2);
   const bh = Math.floor(h / 2);
-  const out = new Uint8Array(bw * bh);
+  const out = new Float32Array(bw * bh);
   for (let y = 0; y < bh; y++)
     for (let x = 0; x < bw; x++) {
       const i = 2 * y * w + 2 * x;
-      out[y * bw + x] = Math.floor((raw[i] + raw[i + 1] + raw[i + w] + raw[i + w + 1] + 2) / 4);
+      out[y * bw + x] = (raw[i] + raw[i + 1] + raw[i + w] + raw[i + w + 1]) / 4;
     }
   return out;
 }
+
+const isFraction = (v: number) => v !== Math.round(v);
 
 const V2: ParamsLayer = { input: { spatial_binning: 2 } };
 const v4 = () => scopePreset('miniscope-v4')!.layer;
@@ -50,7 +52,11 @@ describe('spatial binning', () => {
     expect(binned.info.frameCount).toBe(FRAMES);
     const raw = (await src.readFrames(3, 1)) as Uint8Array;
     const got = await binned.readFrames(3, 1);
+    expect(got).toBeInstanceOf(Float32Array);
     expect(Array.from(got)).toEqual(Array.from(reference(raw, W, H)));
+    // The block means keep their quarter grey levels: nothing rounds them to 8 bits.
+    expect(Array.from(got).some(isFraction)).toBe(true);
+    expect(binned.info.spatialBinning).toBe(2);
     expect(binnedReader(src, 1)).toBe(src);
     src.dispose();
   });
@@ -71,8 +77,13 @@ describe('spatial binning', () => {
     expect(a.params.context.frame).toEqual([W, H]);
     // A pixel diameter counts pixels of the recording as saved.
     expect(a.params.engine.cell_diameter.px).toBe(6);
-    const job = await a.next();
+    let job = await a.next();
     expect(job).not.toBeNull();
+    // Calibration takes the block means as they are; the first job with a preview of the raw frame
+    // (at full size: the frame itself) shows their quarter grey levels.
+    while (job && !job.raw) job = await a.next();
+    expect(job?.raw).toBeDefined();
+    expect(Array.from(job!.raw!.data).some(isFraction)).toBe(true);
     a.dispose();
     src.dispose();
   });

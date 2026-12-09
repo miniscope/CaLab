@@ -44,25 +44,26 @@ fn check_batch(func: &str, len: usize, count: u32, n: usize) -> Result<usize, Js
 }
 
 /// `src` (whole 8-bit frames of `width × height`) binned `k` × `k`
-/// ([`super::binning::bin_frames`]): `⌊width / k⌋ × ⌊height / k⌋` per frame.
+/// ([`super::binning::bin_frames`]): `⌊width / k⌋ × ⌊height / k⌋` block
+/// means per frame, in `f32` (the `*F32` entry points take them).
 #[wasm_bindgen(js_name = binFrames)]
-pub fn bin_frames(src: &[u8], width: u32, height: u32, k: u32) -> Result<Vec<u8>, JsError> {
+pub fn bin_frames(src: &[u8], width: u32, height: u32, k: u32) -> Result<Vec<f32>, JsError> {
     bin_into("binFrames", src, width, height, k)
 }
 
 /// [`bin_frames`] for 16-bit frames.
 #[wasm_bindgen(js_name = binFrames16)]
-pub fn bin_frames16(src: &[u16], width: u32, height: u32, k: u32) -> Result<Vec<u16>, JsError> {
+pub fn bin_frames16(src: &[u16], width: u32, height: u32, k: u32) -> Result<Vec<f32>, JsError> {
     bin_into("binFrames16", src, width, height, k)
 }
 
-fn bin_into<T: super::binning::BinSample + Default>(
+fn bin_into<T: super::binning::BinSample>(
     func: &str,
     src: &[T],
     width: u32,
     height: u32,
     k: u32,
-) -> Result<Vec<T>, JsError> {
+) -> Result<Vec<f32>, JsError> {
     if k == 0 {
         return Err(JsError::new(&format!(
             "{func}: spatial binning must be at least 1"
@@ -71,7 +72,7 @@ fn bin_into<T: super::binning::BinSample + Default>(
     let (w, h, k) = (width as usize, height as usize, k as usize);
     let (bw, bh) = super::binning::binned_dims(w, h, k);
     let frames = src.len().checked_div(w * h).unwrap_or(0);
-    let mut dst = vec![T::default(); frames * bw * bh];
+    let mut dst = vec![0f32; frames * bw * bh];
     super::binning::bin_frames(src, w, h, k, &mut dst).map_err(|e| js_err(func, e))?;
     Ok(dst)
 }
@@ -108,6 +109,12 @@ impl JsWarmup {
     /// Add `count` 16-bit frames.
     #[wasm_bindgen(js_name = pushFrames16)]
     pub fn push_frames16(&mut self, frames: &[u16], count: u32) -> Result<(), JsError> {
+        self.push(frames, count)
+    }
+
+    /// Add `count` frames of `f32` samples (spatially binned frames, `binFrames`).
+    #[wasm_bindgen(js_name = pushFramesF32)]
+    pub fn push_frames_f32(&mut self, frames: &[f32], count: u32) -> Result<(), JsError> {
         self.push(frames, count)
     }
 
@@ -343,6 +350,17 @@ impl JsPreprocessor {
         self.front(input, count, out)
     }
 
+    /// [`Self::front_frames`] for `f32` input (spatially binned frames).
+    #[wasm_bindgen(js_name = frontFramesF32)]
+    pub fn front_frames_f32(
+        &mut self,
+        input: &[f32],
+        count: u32,
+        out: &mut [f32],
+    ) -> Result<Vec<f64>, JsError> {
+        self.front(input, count, out)
+    }
+
     /// [`Self::front_frames`] replaying recorded flicker (`offset`, `gain`
     /// per frame, as `frontFrames` returned them) instead of estimating it:
     /// stateless, so any frames in any order reproduce the original front
@@ -363,6 +381,19 @@ impl JsPreprocessor {
     pub fn front_frames_replay16(
         &mut self,
         input: &[u16],
+        count: u32,
+        offset: &[f32],
+        gain: &[f32],
+        out: &mut [f32],
+    ) -> Result<Vec<f64>, JsError> {
+        self.front_replay(input, count, offset, gain, out)
+    }
+
+    /// [`Self::front_frames_replay`] for `f32` input (spatially binned frames).
+    #[wasm_bindgen(js_name = frontFramesReplayF32)]
+    pub fn front_frames_replay_f32(
+        &mut self,
+        input: &[f32],
         count: u32,
         offset: &[f32],
         gain: &[f32],
@@ -494,6 +525,18 @@ impl JsPreprocessor {
         self.inner
             .set_source_mask((!mask.is_empty()).then_some(mask))
             .map_err(|e| js_err("setSourceMask", e))
+    }
+
+    /// Restrict the back half to the keep region (`width * height`, 1 =
+    /// kept; `KeepRegion.mask`), or turn that off when empty: the frame is
+    /// 0 outside keep, and every keep pixel is read as data in every frame
+    /// (`backFramesRegistered` takes no validity from the shifts). Keep is not
+    /// part of `state()`: a preprocessor from `fromState` starts without it.
+    #[wasm_bindgen(js_name = setKeep)]
+    pub fn set_keep(&mut self, keep: &[u8]) -> Result<(), JsError> {
+        self.inner
+            .set_keep((!keep.is_empty()).then_some(keep))
+            .map_err(|e| js_err("setKeep", e))
     }
 
     /// Serialized config, calibration and running state.
@@ -628,6 +671,18 @@ impl JsFlatFieldEstimator {
     pub fn push_frames16(
         &mut self,
         frames: &[u16],
+        count: u32,
+        dy: &[f32],
+        dx: &[f32],
+    ) -> Result<(), JsError> {
+        self.push(frames, count, dy, dx)
+    }
+
+    /// Add `count` frames of `f32` samples (spatially binned frames) and their rigid shifts.
+    #[wasm_bindgen(js_name = pushFramesF32)]
+    pub fn push_frames_f32(
+        &mut self,
+        frames: &[f32],
         count: u32,
         dy: &[f32],
         dx: &[f32],

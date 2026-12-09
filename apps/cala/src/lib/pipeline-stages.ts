@@ -20,11 +20,17 @@
  * (buffers transferred, a small credit-based pool per link); the stages
  * themselves are transport-free, so Node tests chain them directly.
  */
-import { MotionCorrector, Preprocessor, PreprocessWarmup, SessionAligner } from './cala-wasm.ts';
+import {
+  KeepRegion,
+  MotionCorrector,
+  Preprocessor,
+  PreprocessWarmup,
+  SessionAligner,
+} from './cala-wasm.ts';
 import type { CalibrationSource, FastLoop } from './fast-loop.ts';
 import { type FlatFieldApplied, type FlatFieldMap, type FlatFieldSource } from './flat-field.ts';
 import type { FlatFieldSink } from './flat-field-runner.ts';
-import { sessionBoundaries, type FramePixels } from './frame-source.ts';
+import { newFramePixels, sessionBoundaries, type FramePixels } from './frame-source.ts';
 import {
   boundariesInBatch,
   NO_SESSION_HOOKS,
@@ -40,6 +46,7 @@ import {
   type BatchPreviews,
   type FastLoopSetup,
   type FrameReader,
+  type KeepChange,
   type LiveBatchInfo,
   type MotionBackend,
   type PipelineStepResult,
@@ -242,7 +249,6 @@ export class FrontStage {
   private readonly width: number;
   private readonly height: number;
   private readonly px: number;
-  private readonly sixteen: boolean;
   private readonly factor: number;
   private warmup: PreprocessWarmup | null = null;
   private pre: Preprocessor | null = null;
@@ -302,7 +308,7 @@ export class FrontStage {
     );
     const reader = binnedReader(rawReader, spatialBinningOf(this.params.params));
     this.reader = reader;
-    const { width, height, bitDepth, frameCount: recorded } = reader.info;
+    const { width, height, frameCount: recorded } = reader.info;
     const frameCount = replay ? replay.frameCount : recorded;
     if (replay && (replay.frameCount < 1 || replay.frameCount > recorded))
       throw new RangeError(
@@ -321,11 +327,16 @@ export class FrontStage {
     this.width = width;
     this.height = height;
     this.px = width * height;
-    this.sixteen = bitDepth === 16;
     this.factor = previewFactor(width, height, this.plan.previewMaxSide);
     this.warmup = new PreprocessWarmup(width, height, paramsHandle(this.params.json));
-    this.fastSetup = { width, height, batchSize: this.plan.batchSize, params: this.params.json };
-    this.raw = this.sixteen ? new Uint16Array(0) : new Uint8Array(0);
+    this.fastSetup = {
+      width,
+      height,
+      batchSize: this.plan.batchSize,
+      params: this.params.json,
+      bitDepth: reader.info.bitDepth,
+    };
+    this.raw = newFramePixels(reader.info, 0);
   }
 
   /**
@@ -392,8 +403,9 @@ export class FrontStage {
     };
     if (s.phase === 'calibrate') {
       const w = this.warmup!;
-      if (this.sixteen) w.pushFrames16(raw as Uint16Array, s.count);
-      else w.pushFrames(raw as Uint8Array, s.count);
+      if (raw instanceof Float32Array) w.pushFramesF32(raw, s.count);
+      else if (raw instanceof Uint16Array) w.pushFrames16(raw, s.count);
+      else w.pushFrames(raw, s.count);
       let calib: StageCalibration | undefined;
       if (s.last) calib = this.finishCalibration();
       const t2 = now();
@@ -749,7 +761,6 @@ export class FrontStage {
       height: this.height,
       fovMask: pre.fovMask(),
       params: this.params.json,
-      sixteen: this.sixteen,
       ...(this.flat?.initial ? { seed: this.flat.initial } : {}),
     });
     return { fovMask: pre.fovMask(), preState: pre.state() };
@@ -761,13 +772,14 @@ export class FrontStage {
     count: number,
     out: Float32Array,
   ): Float64Array {
-    if (this.sixteen) return pre.frontFrames16(raw as Uint16Array, count, out);
-    return pre.frontFrames(raw as Uint8Array, count, out);
+    if (raw instanceof Float32Array) return pre.frontFramesF32(raw, count, out);
+    if (raw instanceof Uint16Array) return pre.frontFrames16(raw, count, out);
+    return pre.frontFrames(raw, count, out);
   }
 
   private async readRaw(start: number, count: number): Promise<FramePixels> {
     const n = count * this.px;
-    if (this.raw.length < n) this.raw = this.sixteen ? new Uint16Array(n) : new Uint8Array(n);
+    if (this.raw.length < n) this.raw = newFramePixels(this.reader.info, n);
     return this.reader.readFrames(start, count, this.raw.subarray(0, n));
   }
 }
@@ -787,6 +799,7 @@ export function frontReplay(
 ): Float64Array {
   const offset = rec.flickerOffset.subarray(start, start + count);
   const gain = rec.flickerGain.subarray(start, start + count);
+  if (raw instanceof Float32Array) return pre.frontFramesReplayF32(raw, count, offset, gain, out);
   if (raw instanceof Uint16Array) return pre.frontFramesReplay16(raw, count, offset, gain, out);
   return pre.frontFramesReplay(raw, count, offset, gain, out);
 }
@@ -811,7 +824,6 @@ export interface FrontReplayBatch {
 export class FrontReplay {
   private raw: FramePixels;
   private readonly px: number;
-  private readonly sixteen: boolean;
 
   constructor(
     /** The recording, binned as the run's (`binnedReader`). */
@@ -819,17 +831,16 @@ export class FrontReplay {
     private readonly pre: Preprocessor,
     private readonly rec: Pick<RunSpan, 'flickerOffset' | 'flickerGain'>,
   ) {
-    const { width, height, bitDepth } = reader.info;
+    const { width, height } = reader.info;
     this.px = width * height;
-    this.sixteen = bitDepth === 16;
-    this.raw = this.sixteen ? new Uint16Array(0) : new Uint8Array(0);
+    this.raw = newFramePixels(reader.info, 0);
   }
 
   /** Frames `[start, start + count)` into the first `count` frames of `out`. */
   async run(start: number, count: number, out: Float32Array): Promise<FrontReplayBatch> {
     const t0 = now();
     const n = count * this.px;
-    if (this.raw.length < n) this.raw = this.sixteen ? new Uint16Array(n) : new Uint8Array(n);
+    if (this.raw.length < n) this.raw = newFramePixels(this.reader.info, n);
     const raw = await this.reader.readFrames(start, count, this.raw.subarray(0, n));
     const t1 = now();
     const rec = frontReplay(this.pre, raw, count, out.subarray(0, n), this.rec, start);
@@ -1362,11 +1373,25 @@ export class MotionStage {
   }
 }
 
-/** Stage C: the preprocessing back half and the fast loop. */
+/**
+ * Stage C: the preprocessing back half and the fast loop.
+ *
+ * Stage C owns the keep region (`KeepRegion`): the pixels of the registered frame that held data
+ * in every frame so far. Discover extends it with every batch's shifts before that batch's back
+ * half; on a change the back half, the fast loop (its library, QC, the slow loop) and the imaging
+ * stats take the new keep before the batch is solved. Extract takes Discover's final keep from
+ * frame 0 and never extends it.
+ */
 export class BackStage {
   private pre: Preprocessor | null = null;
   private fovMask: Uint8Array | null = null;
-  private readonly imaging = new ImagingSampler(() => this.fovMask);
+  /** Discover's keep region (null before calibration and in Extract). */
+  private keep: KeepRegion | null = null;
+  /** The keep mask in force (1 = kept; null before calibration). */
+  private keepMask: Uint8Array | null = null;
+  /** Discover: the keep in force was reported with a batch (the first batch reports it). */
+  private keepReported = false;
+  private readonly imaging = new ImagingSampler(() => this.keepMask ?? this.fovMask);
   private readonly px: number;
   private readonly factor: number;
 
@@ -1383,12 +1408,14 @@ export class BackStage {
    * frames (and after the first batch, and after the first and last batch of
    * every session of a Joint run) the batch result carries the back half's
    * state, which look-back blocks start from (0: never).
+   * `fixedKeep`: Extract, Discover's final keep region (1 = kept), in force from frame 0.
    */
   constructor(
     private readonly setup: StageSetup,
     readonly fast: FastLoop | null,
     readonly projector: FovProjector | null = null,
     private readonly snapshotEvery = 0,
+    private readonly fixedKeep: Uint8Array | null = null,
   ) {
     this.px = setup.width * setup.height;
     this.factor = previewFactor(setup.width, setup.height, setup.plan.previewMaxSide);
@@ -1400,6 +1427,16 @@ export class BackStage {
       this.pre?.free();
       this.pre = Preprocessor.fromState(job.calib.preState);
       this.fovMask = job.calib.fovMask;
+      this.keep?.free();
+      this.keep = null;
+      this.keepReported = false;
+      // Extract never extends keep: it takes Discover's final keep (none: the masked back half).
+      if (this.setup.replay) this.keepMask = this.fixedKeep;
+      else {
+        this.keep = new KeepRegion(this.setup.width, this.setup.height, this.fovMask);
+        this.keepMask = this.keep.mask();
+      }
+      if (this.keepMask) this.pre.setKeep(this.keepMask);
     }
     const s = job.step;
     const t = job.timings;
@@ -1417,7 +1454,9 @@ export class BackStage {
     const t0 = now();
     const n = s.count * this.px;
     const corrected = job.corrected!.subarray(0, n);
-    const session = job.session ? this.beginSession(pre, job, corrected) : undefined;
+    const sessionMask = job.session ? this.sessionSourceMask(job) : null;
+    const keep = this.extendKeep(pre, job, sessionMask);
+    const session = job.session ? this.beginSession(pre, job, corrected, sessionMask) : undefined;
     // The FOV images of the batch's session are folded around the back half, inside the fast
     // loop's WASM call when it makes one. A batch across a session boundary (the plan never
     // cuts one) is split by the projector itself.
@@ -1519,6 +1558,44 @@ export class BackStage {
       ...(session ? { session } : {}),
       ...(job.boundaryNull !== undefined ? { boundaryNull: job.boundaryNull } : {}),
       ...(backState ? { backState } : {}),
+      ...(keep ? { keep } : {}),
+    };
+  }
+
+  /**
+   * Discover: extend the keep region with the batch's shifts (after a session start's source
+   * mask, `sessionMask`), and hand a changed keep to the back half and the fast loop before the
+   * batch is processed. Returns the keep to report (a change, the first batch, a session start),
+   * or undefined.
+   */
+  private extendKeep(
+    pre: Preprocessor,
+    job: StageJob,
+    sessionMask: Uint8Array | null,
+  ): KeepChange | undefined {
+    const k = this.keep;
+    if (!k) return undefined;
+    let changed = sessionMask ? k.beginSession(sessionMask) : false;
+    changed = k.extend(job.dy!, job.dx!) || changed;
+    if (!changed && !job.session && this.keepReported) return undefined;
+    this.keepReported = true;
+    if (changed) {
+      const mask = k.mask();
+      this.keepMask = mask;
+      pre.setKeep(mask);
+      this.fast?.setKeep(mask, k.version, job.session?.index);
+    }
+    const b = k.bounds();
+    let fovPx = 0;
+    for (const v of this.fovMask!) if (v !== 0) fovPx++;
+    return {
+      version: k.version,
+      frame: job.step.start,
+      areaPx: k.area,
+      fovPx,
+      bounds: [b[0], b[1], b[2], b[3]],
+      mask: this.keepMask!.slice(),
+      ...(job.session ? { session: job.session.index } : {}),
     };
   }
 
@@ -1537,26 +1614,36 @@ export class BackStage {
     return { frame: this.lastEnd, state: this.pre.state() };
   }
 
+  /** The FOV mask as B's session warp moved it (the FOV mask itself without a warp). */
+  private sessionSourceMask(job: StageJob): Uint8Array {
+    const t = job.sessionTransform;
+    if (!t) return this.fovMask!;
+    const a = new SessionAligner(
+      this.setup.width,
+      this.setup.height,
+      paramsHandle(this.setup.params),
+    );
+    try {
+      a.setTransform(t[0], t[1], t[2]);
+      return a.sourceMask(this.fovMask!);
+    } finally {
+      a.free();
+    }
+  }
+
   /**
-   * A session starts with this batch: validate its pixels against the FOV
-   * mask as B's session warp moved it, and carry the background floor and
-   * noise map into the new session (fitted on this batch).
+   * A session starts with this batch: validate its pixels against `sessionMask` (the FOV mask
+   * as B's session warp moved it), and carry the background floor and noise map into the new
+   * session (fitted on this batch, over the keep region when one is set).
    */
-  private beginSession(pre: Preprocessor, job: StageJob, corrected: Float32Array): SessionStart {
+  private beginSession(
+    pre: Preprocessor,
+    job: StageJob,
+    corrected: Float32Array,
+    sessionMask: Uint8Array | null,
+  ): SessionStart {
     const t = job.sessionTransform ?? [0, 0, 0];
-    if (job.sessionTransform) {
-      const a = new SessionAligner(
-        this.setup.width,
-        this.setup.height,
-        paramsHandle(this.setup.params),
-      );
-      try {
-        a.setTransform(t[0], t[1], t[2]);
-        pre.setSourceMask(a.sourceMask(this.fovMask!));
-      } finally {
-        a.free();
-      }
-    } else pre.setSourceMask(new Uint8Array(0));
+    pre.setSourceMask(job.sessionTransform && sessionMask ? sessionMask : new Uint8Array(0));
     return sessionStart(
       job,
       t,
@@ -1574,6 +1661,8 @@ export class BackStage {
     this.projector?.free();
     this.pre?.free();
     this.pre = null;
+    this.keep?.free();
+    this.keep = null;
   }
 }
 

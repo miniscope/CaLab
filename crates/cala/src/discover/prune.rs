@@ -15,10 +15,11 @@ impl SlowLoop {
     /// * deleted as unsupported (any status: a cell is never beyond
     ///   re-testing): failed probes reach `delete_fails` and outnumber the
     ///   passed ones `fail_ratio` to one;
-    /// * deleted as silent: no transient at all within `probation_frames`
-    ///   of its birth (times one plus the number of earlier deletions at
-    ///   its spot);
     /// * mostly redundant with one neighbour: the pair is merge-tested.
+    ///
+    /// Silence is not evidence against a cell: only failed probes or a
+    /// merge remove one, so a cell without transients (quiet for minutes or
+    /// hours, or across the sessions of a Joint run) stays.
     pub(super) fn prune(&mut self) {
         if !self.scope.prunes() {
             return;
@@ -44,11 +45,8 @@ impl SlowLoop {
             if self.inflight.iter().any(|f| f.ids.contains(&c.id)) {
                 continue;
             }
-            let lives = u64::from(self.lives.get(&c.id).copied().unwrap_or(0));
             if unsupported {
                 doomed.push((c.id, DeleteReason::Unsupported));
-            } else if ev.transients == 0 && ev.frames >= cfg.probation_frames * (1 + lives) {
-                doomed.push((c.id, DeleteReason::Silent));
             }
         }
         for (id, reason) in doomed {
@@ -68,7 +66,6 @@ impl SlowLoop {
         let info = self.info(&self.cells[i]);
         let cell = self.cells.remove(i);
         self.ledger.remove(&id);
-        self.lives.remove(&id);
         self.deleted.push(DeletedCell {
             info,
             frame: self.frames,
@@ -84,9 +81,9 @@ impl SlowLoop {
         self.touch(cell.bbox);
     }
 
-    /// Mark a spot where a cell was removed: nothing is added there for
-    /// 4^k cooldowns after the k-th removal, and a new cell there needs
-    /// held-out events from after it.
+    /// Mark a spot where a cell was removed (deleted, or merged away):
+    /// nothing is added there for 4^k cooldowns after the k-th removal, and
+    /// a new cell there needs held-out events from after it.
     pub(super) fn entomb(&mut self, (cy, cx): (f32, f32)) {
         journal!(self, Op::Entomb(cy, cx));
         self.entomb_at((cy, cx));

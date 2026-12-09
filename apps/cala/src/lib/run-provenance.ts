@@ -40,6 +40,8 @@ import { SPEED_SCALE } from './speed-track.ts';
 import { median } from './stats.ts';
 import type { SpeedCurve } from './speed-schedule.ts';
 import type { AutoDecision } from './speed-auto.ts';
+import type { RunKeep } from './run-record.ts';
+import type { SlowKeepCounters } from '../workers/slow-types.ts';
 
 /** Bump when an existing field changes meaning (adding fields does not). */
 export const RUN_RECORD_VERSION = 2;
@@ -770,6 +772,46 @@ export interface RunRecordInput {
   machine: MachineContext;
   /** The Speed control's slots (`WORK_SLIDER_SLOTS`); absent slots are written as null. */
   slots?: Partial<Record<WorkSliderSlot, unknown>>;
+  /** The keep region (`keepRecord`; null: no run reported one). */
+  keep?: KeepRecordInput | null;
+}
+
+/** What the run record's `keep` block is built from (`keepRecord`). */
+export interface KeepRecordInput {
+  /** Discover's keep region (stage C's reports, folded by `RunRecord`). */
+  region: RunKeep;
+  /** Frames Discover's, look-back's and Extract's trace solves met with a non-finite pixel (null: not counted). */
+  framesWithMissing: { discover: number | null; lookback: number | null; extract: number | null };
+  /** Cells the slow loop removed because their centre left keep, in all and by Joint session start (null: not known). */
+  cellsDropped: number | null;
+  sessionDrops: readonly { index: number; dropped: number }[];
+}
+
+/**
+ * The run record's `keep` block: the final keep region (the pixels that held data in every frame
+ * of Discover; Extract used it from frame 0), how it got there, and the evidence that no trace
+ * solve met a missing sample. Bands are px of the processed frame.
+ */
+export function keepRecord(k: KeepRecordInput): Record<string, unknown> {
+  const r = k.region;
+  const band = (b: readonly number[]) => ({ top: b[0], bottom: b[1], left: b[2], right: b[3] });
+  return {
+    area_px: r.areaPx,
+    fov_px: r.fovPx,
+    fraction: r.fovPx > 0 ? r.areaPx / r.fovPx : null,
+    bounds_px: band(r.bounds),
+    updates: r.updates,
+    last_update_frame: r.lastUpdateFrame,
+    frames_with_missing: k.framesWithMissing,
+    cells_dropped: k.cellsDropped,
+    sessions: r.sessions.map((x) => ({
+      index: x.index,
+      start_frame: x.frame,
+      area_px: x.areaPx,
+      bounds_px: band(x.bounds),
+      cells_dropped: k.sessionDrops.find((d) => d.index === x.index)?.dropped ?? 0,
+    })),
+  };
 }
 
 /** The stage row of a Discover-only run's skipped Extract (written, never in the stage log). */
@@ -805,6 +847,7 @@ export function buildRunRecord(i: RunRecordInput): Record<string, unknown> {
     input: i.input,
     runtime: i.runtime,
     stages: [...i.stages.map(stageMeta), ...(i.extractSkipped ? [EXTRACT_SKIPPED_STAGE] : [])],
+    keep: i.keep ? keepRecord(i.keep) : null,
     final_settle: {
       ...(i.settle
         ? {
@@ -896,13 +939,21 @@ export interface RunRecordSources {
     /** What decided the motion backend (`FrameClient.motionChoice`; absent: not recorded). */
     motionChoice?(): MotionChoiceInfo | null;
     flatField(): { reused: boolean; keySource: string | null };
+    /** Discover's keep region so far (null: none reported). */
+    keep?(): RunKeep | null;
+    /** Frames Discover's trace solve met with a non-finite pixel (null: not counted). */
+    framesWithMissing?(): number | null;
   };
+  /** Frames the last Extract's trace solve met with a non-finite pixel (null: not counted). */
+  extractFramesWithMissing?(): number | null;
   slowStatus(): {
     /** A repeatable run's barrier counters (`SlowStatus.repeatable`). */
     repeatable?: {
       lateLibraries: number;
       lostAt: number | null;
     };
+    /** The keep region's counters (`SlowStatus.keep`). */
+    keep?: SlowKeepCounters;
     /** Look-back and settle work dropped (`SlowStatus.drops`). */
     drops?: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
     lookback?: {
@@ -1032,6 +1083,25 @@ export function achievedFps(runs: readonly StageRun[]): number | null {
     return s > 0 && r.frames > 0 ? r.frames / s : null;
   }
   return null;
+}
+
+/** The `keep` block's inputs from the run's sources (null: no keep region reported). */
+function keepInput(
+  src: RunRecordSources,
+  slow: SlowKeepCounters | undefined,
+): KeepRecordInput | null {
+  const region = src.pipeline.keep?.() ?? null;
+  if (!region) return null;
+  return {
+    region,
+    framesWithMissing: {
+      discover: src.pipeline.framesWithMissing?.() ?? null,
+      lookback: slow?.lookbackFramesWithMissing ?? null,
+      extract: src.extractFramesWithMissing?.() ?? null,
+    },
+    cellsDropped: slow?.cellsDropped ?? null,
+    sessionDrops: slow?.sessionDrops ?? [],
+  };
 }
 
 export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras = {}) {
@@ -1213,6 +1283,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       background_settle_stopped: st?.lookback?.csettle?.error ?? null,
     },
     achievedFps: achieved,
+    keep: keepInput(src, st?.keep),
     machine: machineContext(),
     slots: {
       slider_schedule: sliderSchedule(),

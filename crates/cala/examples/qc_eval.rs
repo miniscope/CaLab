@@ -9,6 +9,21 @@
 //!                      params (`/motion`; by default the app's rigid
 //!                      registration). `nonrigid` adds the patch refinement
 //!                      (the legacy preset sets it too), `rigid` forces it off
+//!   --keep on|off      motion runs (default on): the preprocessing back
+//!                      half, the trace solve, QC, the held-out score and
+//!                      the slow loop read only the keep region, the pixels
+//!                      of the registered frame that held data in every
+//!                      frame so far (`motion::KeepRegion`; frames are 0
+//!                      outside it, footprints are cropped to it and a cell
+//!                      centred outside it is dropped; Extract uses the
+//!                      final keep from frame 0). `off`: the sensor FOV mask
+//!                      with each frame's validity (missing samples held or
+//!                      NaN). Not a params field: the app has no such
+//!                      switch. `--offered-fps` needs `off`
+//!   --keep-shifts FILE with `--keep on` and rigid motion: keep takes every
+//!                      shift of FILE (an earlier run's `motion.tsv`)
+//!                      before frame 0, so it is that run's final keep
+//!                      throughout
 //!   --false-peak-chance P  `/motion/false_peak_chance`: a frame whose
 //!                      correlation peak could be a chance one with a
 //!                      probability above P keeps the previous shift (1
@@ -80,7 +95,13 @@
 //!   --seed-apply       with --seed-from: Apply (params `seed.apply`): the cell
 //!                      set is frozen, no batch reaches the slow loop, and the
 //!                      last library is rebuilt against the newest noise map
-//!   --dump             re-extract with the final library and write per-cell
+//!   --dump             Extract on the recording, as the app's: re-extract
+//!                      with the final library, replaying pass 1's flicker
+//!                      and motion records, its session warps and, at each
+//!                      `--sessions` start, its source mask and session
+//!                      back-half fit (refitted on the replayed frames); the
+//!                      back half restarts from calibration with the final
+//!                      flat field. Writes per-cell
 //!                      trace, ring background and the footprint projection of
 //!                      the frame before and after the background floor; also
 //!                      the signed (unclipped) traces (`dump_signed.f32`) and,
@@ -479,11 +500,12 @@
 //! these are the app's Refine runs, see `apps/cala/docs/stages.md`): after the last frame the
 //! loop restarts at frame 0 and runs the recording again. Carried over: the
 //! fast loop's library and trace engine state (traces continue across the
-//! wrap), the whole slow loop (footprints, fpstats, ledger, probation, frame
+//! wrap), the whole slow loop (footprints, fpstats, ledger, tombstones, frame
 //! counter: running statistics with half-lives see a later pass as more
 //! time), the QC monitor, the held-out score and the convergence tracker.
 //! Fixed after pass 1: the calibration and FOV mask, the motion corrector
-//! (later passes replay pass 1's motion records, no re-registration) and the
+//! (later passes and `--dump` replay pass 1's motion records, no
+//! re-registration) and the
 //! online flat field (its last pass-1 map stays applied; no more updates).
 //! The preprocessor's running state (noise, background) continues. Frames in the output files are *virtual*: pass `k` (0-based)
 //! frame `t` is written as `k * frames + t` (`global.tsv`, `cells.tsv`,
@@ -509,6 +531,14 @@
 //! tells a distant unit's light from signal no GT unit made), and, with
 //! `--dump`, `dump_{trace,ring,pre,post}.f32` (frames x cells, final library
 //! order) and `cells_pass2.tsv` (QC of the re-extracted traces).
+//! Every run writes `keep.u8` (the final keep region, one byte per pixel,
+//! 1 = kept; the FOV mask with `--keep off`), `keep.tsv` (every change of
+//! keep: frame, version, band lost per side in px, area) and
+//! `keep_summary.tsv` (keep and FOV area, changes, cells dropped by the crop,
+//! frames each trace engine solved with a non-finite pixel: Discover,
+//! look-back, Extract, and frames whose validity missed a kept pixel, all
+//! expected 0 with `--keep on`); `global.tsv` carries the same counters per
+//! checkpoint.
 //! `--extract-factors` writes `dump_{trace,signed}_factors.f32` in the same
 //! layout.
 //!
@@ -577,6 +607,7 @@ use calab_cala::preprocess::flatfield::{
     DitherFlatField, FlatField, FlatFieldConfig, FlatFieldSeed, OnlineFlatField, RefineOutcome,
 };
 use calab_cala::preprocess::flatten::GlowFlattener;
+use calab_cala::preprocess::flicker::FlickerRecord;
 use calab_cala::preprocess::hot_pixels::{HotPixelMap, FLAG_COLD, FLAG_HOT, FLAG_STUCK};
 use calab_cala::preprocess::warmup::WarmupAccumulator;
 use calab_cala::preprocess::{Calibration, Dims, Preprocessor};
@@ -828,9 +859,9 @@ impl Drift {
         }
     }
 
-    fn apply(&self, frame: &mut [u8], t: usize) {
+    fn apply(&self, frame: &mut [f32], t: usize) {
         let a = t as f32 / self.total;
-        // Deterministic sub-grey dither so the u8 rounding does not quantise
+        // Deterministic sub-grey dither so the floor to whole grey levels does not quantise
         // the small injected changes away.
         let mut h = (t as u32).wrapping_mul(2654435761);
         for (i, v) in frame.iter_mut().enumerate() {
@@ -838,9 +869,9 @@ impl Drift {
             h ^= h >> 17;
             h ^= h << 5;
             let dith = (h >> 8) as f32 / (1u32 << 24) as f32;
-            let x = f32::from(*v) * (1.0 + self.gain * a * self.p[i])
-                + self.offset * a * self.c[i % self.width];
-            *v = (x + dith).floor().clamp(0.0, 255.0) as u8;
+            let x =
+                *v * (1.0 + self.gain * a * self.p[i]) + self.offset * a * self.c[i % self.width];
+            *v = (x + dith).floor().clamp(0.0, 255.0);
         }
     }
 }
@@ -1136,7 +1167,7 @@ struct LookBack {
     buf: Vec<f32>,
     y: Vec<f32>,
     valid: Vec<u8>,
-    raw: Vec<u8>,
+    raw: Vec<f32>,
     raw_start: usize,
     raw_n: usize,
     frames: u64,
@@ -2119,6 +2150,13 @@ impl LookBack {
             let src = self.settle_src.as_mut().unwrap();
             src.frame(f, &mut self.y)
                 .unwrap_or_else(|m| panic!("settle on factors: {m}"));
+            if let Some(k) = pipe.keep_mask() {
+                for (v, &m) in self.y.iter_mut().zip(k) {
+                    if m == 0 {
+                        *v = 0.0;
+                    }
+                }
+            }
         } else {
             if self.settling {
                 self.settle_raw += 1;
@@ -2138,7 +2176,22 @@ impl LookBack {
                     .unwrap();
                 mc.validity(r, pipe.src.as_ref().unwrap(), &mut self.valid)
                     .unwrap();
-                pre.back_masked(&mut self.y, &self.valid).unwrap();
+                match pipe.keep.as_ref() {
+                    // The current keep: a subset of the keep of every
+                    // earlier frame, so every sample in it is data.
+                    Some(k) => {
+                        if pre.keep() != Some(k.mask()) {
+                            pre.set_keep(Some(k.mask())).unwrap();
+                        }
+                        if keep_violated(k.mask(), &self.valid) {
+                            pipe.keep_violations += 1;
+                        }
+                        pre.back(&mut self.y).unwrap();
+                    }
+                    None => {
+                        pre.back_masked(&mut self.y, &self.valid).unwrap();
+                    }
+                }
             } else {
                 self.y.copy_from_slice(&self.buf);
                 pre.back(&mut self.y).unwrap();
@@ -2191,10 +2244,12 @@ struct Pipeline {
     /// per-frame validity (samples moved in from outside the mask are missing).
     src: Option<calab_cala::motion::SourceMask>,
     valid: Vec<u8>,
-    /// Motion records of every frame processed, kept when `keep_records`
-    /// (repeated passes replay them).
+    /// Motion records (motion runs) and flicker corrections of every frame
+    /// processed, kept when `keep_records` (repeated passes and `--dump`
+    /// replay them).
     keep_records: bool,
     records: Vec<MotionRecord>,
+    flicker: Vec<FlickerRecord>,
     /// `--boundary-log`: the last frame's preprocessing and motion records
     /// (read-only copies; nothing downstream uses them).
     /// input mean, glow mean, flicker offset, flicker gain, flicker kept share
@@ -2219,7 +2274,7 @@ struct Pipeline {
     /// source's `fov_mean`), until the first slow-loop batch places it.
     seed_pre: Option<calab_cala::motion::session::ReferenceMean>,
     /// Frames already through front + motion whose back half waits (a
-    /// boundary's first frames, see `prefetch_session`):
+    /// boundary's first frames, see `prefetch_session` and `extract_session`):
     /// (registered frame, validity, record, front record).
     prepared: std::collections::VecDeque<PreparedFrame>,
     /// Add this frame's registered image to `reference`.
@@ -2237,11 +2292,38 @@ struct Pipeline {
     null_last: Option<f32>,
     /// The session re-registration's settings (the run's `Engine::session_align`).
     session_align: calab_cala::motion::SessionAlignConfig,
+    /// `--keep on` (motion runs): the keep region, whether it follows the
+    /// rigid shift box (else each frame's validity), whether it changed
+    /// since `take_keep_changed`, the frames it has taken, its log
+    /// (`keep.tsv`), and the frames whose validity missed a kept pixel
+    /// (pass 1, look-back, Extract; expected 0).
+    keep: Option<calab_cala::motion::KeepRegion>,
+    keep_rigid: bool,
+    keep_changed: bool,
+    keep_frames: usize,
+    keep_log: String,
+    keep_violations: u64,
+}
+
+/// Whether `valid` misses a pixel of `keep`.
+fn keep_violated(keep: &[u8], valid: &[u8]) -> bool {
+    keep.iter().zip(valid).any(|(&k, &v)| k != 0 && v == 0)
 }
 
 /// A frame through front + motion whose back half waits: registered frame,
-/// validity, motion record, front record (`Pipeline::last_front`).
+/// validity, motion record, front record (`Pipeline::last_front`; NaN from
+/// `extract_session`, which does not read it).
 type PreparedFrame = (Vec<f32>, Vec<u8>, MotionRecord, [f32; 5]);
+
+/// The flicker correction of a front record (`Pipeline::last_front`): its
+/// offset and gain, what a replay applies (as the app records it).
+fn flicker_of(front: &[f32; 5]) -> FlickerRecord {
+    FlickerRecord {
+        offset: front[2],
+        gain: front[3],
+        ..FlickerRecord::default()
+    }
+}
 
 /// `--sessions` / `--session-fix`: the session-boundary fixes in force.
 #[derive(Debug, Clone, Copy, Default)]
@@ -2331,6 +2413,7 @@ impl Pipeline {
             valid: vec![0; n_px],
             keep_records: false,
             records: Vec::new(),
+            flicker: Vec::new(),
             last_front: [f32::NAN; 5],
             last_back: [f32::NAN; 2],
             last_motion: (f32::NAN, 0),
@@ -2349,29 +2432,145 @@ impl Pipeline {
             null_moving: calab_cala::motion::session::ReferenceMean::new(),
             null_last: None,
             session_align: calab_cala::motion::SessionAlignConfig::default(),
+            keep: None,
+            keep_rigid: true,
+            keep_changed: false,
+            keep_frames: 0,
+            keep_log: String::from("frame\tversion\ttop\tbottom\tleft\tright\tarea\n"),
+            keep_violations: 0,
+        }
+    }
+
+    /// `--keep on`: the keep region starts on the FOV mask; `rigid`: it
+    /// follows the shift box (else each frame's validity).
+    fn enable_keep(&mut self, rigid: bool) {
+        let d = self.pre.dims();
+        let k = calab_cala::motion::KeepRegion::new(d.height, d.width, &self.fov_mask).unwrap();
+        self.pre.set_keep(Some(k.mask())).unwrap();
+        self.keep = Some(k);
+        self.keep_rigid = rigid;
+    }
+
+    /// `--keep-shifts`: keep takes every rigid shift of `motion.tsv` at
+    /// `path` (an earlier run of the same recording) before frame 0, so it
+    /// is that run's final keep from the start and does not change.
+    fn keep_from_shifts(&mut self, path: &Path) {
+        let text = std::fs::read_to_string(path).unwrap();
+        let k = self.keep.as_mut().unwrap();
+        for line in text.lines().skip(1) {
+            let f: Vec<f32> = line.split('\t').map(|v| v.parse().unwrap()).collect();
+            k.extend((f[1], f[2])).unwrap();
+        }
+        self.keep_updated();
+    }
+
+    fn keep_mask(&self) -> Option<&[u8]> {
+        self.keep.as_ref().map(|k| k.mask())
+    }
+
+    /// Whether keep changed since the last call.
+    fn take_keep_changed(&mut self) -> bool {
+        std::mem::take(&mut self.keep_changed)
+    }
+
+    /// After a frame's motion (`self.valid` its validity): keep takes the
+    /// frame, and the frame counts as a violation if its validity misses a
+    /// kept pixel.
+    fn extend_keep(&mut self, rec: &MotionRecord) {
+        let Some(k) = self.keep.as_mut() else {
+            return;
+        };
+        let changed = if self.keep_rigid {
+            k.extend((rec.dy, rec.dx)).unwrap()
+        } else {
+            k.extend_valid(&self.valid).unwrap()
+        };
+        self.keep_frames += 1;
+        if changed {
+            self.keep_updated();
+        }
+        let k = self.keep.as_ref().unwrap();
+        if keep_violated(k.mask(), &self.valid) {
+            self.keep_violations += 1;
+        }
+    }
+
+    /// A session starts at the next frame: keep starts a new shift box on
+    /// the current validity source and stays the intersection with the
+    /// earlier sessions' keep.
+    fn keep_begin_session(&mut self) {
+        let (Some(k), Some(src)) = (self.keep.as_mut(), self.src.as_ref()) else {
+            return;
+        };
+        if k.begin_session(src.mask()).unwrap() {
+            self.keep_updated();
+        }
+    }
+
+    fn keep_updated(&mut self) {
+        let k = self.keep.as_ref().unwrap();
+        self.pre.set_keep(Some(k.mask())).unwrap();
+        self.keep_changed = true;
+        let b = k.bounds();
+        let _ = writeln!(
+            self.keep_log,
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            self.keep_frames.saturating_sub(1),
+            k.version(),
+            b.top,
+            b.bottom,
+            b.left,
+            b.right,
+            k.area()
+        );
+    }
+
+    /// The back half of a registered frame: with keep, the plain back half
+    /// (0 outside keep); without, the masked one on `self.valid`.
+    fn back_registered(&mut self, out: &mut [f32]) -> calab_cala::preprocess::BackRecord {
+        if self.keep.is_some() {
+            self.pre.back(out).unwrap()
+        } else {
+            self.pre.back_masked(out, &self.valid).unwrap()
+        }
+    }
+
+    /// The validity masks of `n` frames given to `begin_session_back`: with
+    /// keep, keep itself for each.
+    fn session_valid(&self, valid: Vec<u8>, n: usize) -> Vec<u8> {
+        match self.keep_mask() {
+            Some(k) => k.repeat(n),
+            None => valid,
         }
     }
 
     /// Install a session warp (None = identity) from frame `t` on.
     fn set_session_warp(&mut self, t: usize, warp: Option<calab_cala::motion::SessionWarp>) {
+        self.set_source(warp.as_ref());
+        self.session_warps.push((t, warp.clone()));
+        self.session_warp = warp;
+    }
+
+    /// Motion runs: the validity source becomes the FOV mask as `warp` moves
+    /// it (None: the FOV mask itself).
+    fn set_source(&mut self, warp: Option<&calab_cala::motion::SessionWarp>) {
+        if self.src.is_none() {
+            return;
+        }
         let d = self.pre.dims();
-        let mask = match &warp {
+        let mask = match warp {
             Some(w) => w.source_mask(&self.fov_mask).unwrap(),
             None => self.fov_mask.clone(),
         };
-        if self.src.is_some() {
-            self.src = Some(
-                calab_cala::motion::SourceMask::new(
-                    d.height,
-                    d.width,
-                    &mask,
-                    calab_cala::motion::Interpolation::Bicubic,
-                )
-                .unwrap(),
-            );
-        }
-        self.session_warps.push((t, warp.clone()));
-        self.session_warp = warp;
+        self.src = Some(
+            calab_cala::motion::SourceMask::new(
+                d.height,
+                d.width,
+                &mask,
+                calab_cala::motion::Interpolation::Bicubic,
+            )
+            .unwrap(),
+        );
     }
 
     /// The translation of the session warp of recording frame `t`.
@@ -2425,7 +2624,7 @@ impl Pipeline {
 
     /// Front half, session warp and motion of `raw` into `out` (registered,
     /// before the back half) and `self.valid`.
-    fn front_motion(&mut self, raw: &[u8], out: &mut [f32]) -> (MotionRecord, [f32; 5]) {
+    fn front_motion(&mut self, raw: &[f32], out: &mut [f32]) -> (MotionRecord, [f32; 5]) {
         let fr = self.pre.front(raw, &mut self.buf).unwrap();
         let front = [
             fr.input_mean,
@@ -2442,6 +2641,7 @@ impl Pipeline {
         let rec = mc.process(Frame::F32(&self.buf), out).unwrap();
         let m = self.src.as_ref().unwrap();
         mc.validity(&rec, m, &mut self.valid).unwrap();
+        self.extend_keep(&rec);
         if self.collect_reference {
             self.reference.push(out, out.len());
         }
@@ -2455,7 +2655,7 @@ impl Pipeline {
     /// session on them, and keep them for `frame`.
     fn prefetch_session(
         &mut self,
-        raws: &[u8],
+        raws: &[f32],
         cfg: &calab_cala::preprocess::session::SessionBackConfig,
     ) -> calab_cala::preprocess::session::SessionBackFit {
         let px = self.pre.dims().pixels();
@@ -2469,6 +2669,7 @@ impl Pipeline {
             self.prepared
                 .push_back((out, self.valid.clone(), rec, front));
         }
+        let valid = self.session_valid(valid, raws.len() / px);
         self.pre
             .begin_session_back(&frames, Some(&valid), cfg)
             .unwrap()
@@ -2476,7 +2677,7 @@ impl Pipeline {
 
     /// Like `frame`, but a motion run warps by the stored record of frame
     /// `t` (no estimation, the corrector's state is unchanged).
-    fn frame_replay(&mut self, raw: &[u8], out: &mut [f32], t: usize) -> Option<(f32, f32)> {
+    fn frame_replay(&mut self, raw: &[f32], out: &mut [f32], t: usize) -> Option<(f32, f32)> {
         self.pre.front(raw, &mut self.buf).unwrap();
         if let Some(w) = self.warp_at(t).cloned() {
             let mut tmp = Vec::new();
@@ -2488,8 +2689,9 @@ impl Pipeline {
                 mc.apply(Frame::F32(&self.buf), rec, out, None).unwrap();
                 let m = self.src.as_ref().unwrap();
                 mc.validity(rec, m, &mut self.valid).unwrap();
-                self.pre.back_masked(out, &self.valid).unwrap();
-                Some((rec.dy, rec.dx))
+                let shift = (rec.dy, rec.dx);
+                self.back_registered(out);
+                Some(shift)
             }
             None => {
                 out.copy_from_slice(&self.buf);
@@ -2500,7 +2702,7 @@ impl Pipeline {
     }
 
     /// Returns the rigid shift of the frame (motion runs).
-    fn frame(&mut self, raw: &[u8], out: &mut [f32]) -> Option<(f32, f32)> {
+    fn frame(&mut self, raw: &[f32], out: &mut [f32]) -> Option<(f32, f32)> {
         if self.mc.is_some() && (self.session_warp.is_some() || !self.prepared.is_empty()) {
             let (rec, front) = match self.prepared.pop_front() {
                 Some((f, v, rec, front)) => {
@@ -2511,12 +2713,13 @@ impl Pipeline {
                 None => self.front_motion(raw, out),
             };
             self.last_front = front;
-            let b = self.pre.back_masked(out, &self.valid).unwrap();
+            let b = self.back_registered(out);
             self.last_back = [b.floor_mean, b.floor_lowered_fraction];
             self.last_motion = (rec.quality, rec.flags);
             let shift = Some((rec.dy, rec.dx));
             if self.keep_records {
                 self.records.push(rec);
+                self.flicker.push(flicker_of(&front));
             }
             return shift;
         }
@@ -2533,21 +2736,26 @@ impl Pipeline {
                 let rec = mc.process(Frame::F32(&self.buf), out).unwrap();
                 let m = self.src.as_ref().unwrap();
                 mc.validity(&rec, m, &mut self.valid).unwrap();
+                self.extend_keep(&rec);
                 if self.collect_reference {
                     self.reference.push(out, out.len());
                 }
                 self.add_fov(out);
                 self.observe_null(out);
-                let b = self.pre.back_masked(out, &self.valid).unwrap();
+                let b = self.back_registered(out);
                 self.last_back = [b.floor_mean, b.floor_lowered_fraction];
                 self.last_motion = (rec.quality, rec.flags);
                 let shift = Some((rec.dy, rec.dx));
                 if self.keep_records {
                     self.records.push(rec);
+                    self.flicker.push(fr.flicker);
                 }
                 shift
             }
             None => {
+                if self.keep_records {
+                    self.flicker.push(fr.flicker);
+                }
                 out.copy_from_slice(&self.buf);
                 self.add_fov(out);
                 let b = self.pre.back(out).unwrap();
@@ -2968,7 +3176,7 @@ fn rescore(
 
 impl Pipeline {
     /// Like `frame`, also returning the registered frame before the floor.
-    fn frame_split(&mut self, raw: &[u8], pre: &mut [f32], out: &mut [f32]) {
+    fn frame_split(&mut self, raw: &[f32], pre: &mut [f32], out: &mut [f32]) {
         self.pre.front(raw, &mut self.buf).unwrap();
         match &mut self.mc {
             Some(mc) => {
@@ -2978,6 +3186,111 @@ impl Pipeline {
         }
         out.copy_from_slice(pre);
         self.pre.back(out).unwrap();
+    }
+}
+
+/// Extract on the recording (`--dump`), as the app's: every frame replays
+/// pass 1's flicker correction, session warp and motion record (no
+/// estimation) through a fresh copy of the calibrated preprocessor, with the
+/// final flat field from frame 0; the back half starts over.
+impl Pipeline {
+    /// Start Extract with `pre`; needs `keep_records` through pass 1.
+    fn begin_extract(&mut self, pre: Preprocessor, frames: usize) {
+        assert_eq!(self.flicker.len(), frames, "--dump: pass 1 records");
+        if self.mc.is_some() {
+            assert_eq!(self.records.len(), frames, "--dump: pass 1 records");
+        }
+        assert!(self.prepared.is_empty());
+        self.pre = pre;
+        // Extract runs under Discover's final keep from frame 0.
+        if let Some(k) = &self.keep {
+            self.pre.set_keep(Some(k.mask())).unwrap();
+        }
+        self.set_source(None);
+    }
+
+    /// Front half, session warp and motion of frame `t` from pass 1's
+    /// records into `out` (registered, before the back half) and
+    /// `self.valid`.
+    fn extract_front(&mut self, raw: &[f32], t: usize, out: &mut [f32]) {
+        self.pre
+            .front_replay(raw, &mut self.buf, &self.flicker[t])
+            .unwrap();
+        let warp = self
+            .session_warps
+            .iter()
+            .rev()
+            .find(|(s, _)| *s <= t)
+            .and_then(|(_, w)| w.as_ref());
+        if let Some(w) = warp {
+            let mut tmp = Vec::new();
+            w.apply_in_place(&mut self.buf, &mut tmp).unwrap();
+        }
+        match &mut self.mc {
+            Some(mc) => {
+                let rec = &self.records[t];
+                mc.apply(Frame::F32(&self.buf), rec, out, None).unwrap();
+                mc.validity(rec, self.src.as_ref().unwrap(), &mut self.valid)
+                    .unwrap();
+                if self
+                    .keep
+                    .as_ref()
+                    .is_some_and(|k| keep_violated(k.mask(), &self.valid))
+                {
+                    self.keep_violations += 1;
+                }
+            }
+            None => out.copy_from_slice(&self.buf),
+        }
+    }
+
+    /// A session starts at frame `t` (`raws`: its first frames, as many as
+    /// pass 1 fitted on): validity comes from the FOV mask as the session's
+    /// warp moves it, and the back half refits the floor and noise map on
+    /// the replayed frames, as pass 1 did with `fix`.
+    fn extract_session(&mut self, t: usize, raws: &[f32], fix: SessionFix) {
+        let warp = self.warp_at(t).cloned();
+        self.set_source(warp.as_ref());
+        if !(fix.floor || fix.noise) {
+            return;
+        }
+        let px = self.pre.dims().pixels();
+        let mut frames = Vec::with_capacity(raws.len());
+        let mut valid = Vec::with_capacity(raws.len());
+        for (k, r) in raws.chunks_exact(px).enumerate() {
+            let mut out = vec![0.0f32; px];
+            self.extract_front(r, t + k, &mut out);
+            frames.extend_from_slice(&out);
+            valid.extend_from_slice(&self.valid);
+            let rec = self.records[t + k].clone();
+            self.prepared
+                .push_back((out, self.valid.clone(), rec, [f32::NAN; 5]));
+        }
+        let cfg = calab_cala::preprocess::session::SessionBackConfig {
+            rescale_floor: fix.floor,
+            rescale_noise: fix.noise,
+        };
+        let valid = self.session_valid(valid, raws.len() / px);
+        self.pre
+            .begin_session_back(&frames, Some(&valid), &cfg)
+            .unwrap();
+    }
+
+    /// Frame `t`: `registered` before the back half, `out` after it.
+    fn extract_frame(&mut self, raw: &[f32], t: usize, registered: &mut [f32], out: &mut [f32]) {
+        match self.prepared.pop_front() {
+            Some((f, v, _, _)) => {
+                registered.copy_from_slice(&f);
+                self.valid.copy_from_slice(&v);
+            }
+            None => self.extract_front(raw, t, registered),
+        }
+        out.copy_from_slice(registered);
+        if self.mc.is_some() {
+            self.back_registered(out);
+        } else {
+            self.pre.back(out).unwrap();
+        }
     }
 }
 
@@ -6371,7 +6684,45 @@ fn main() {
             if lb_double { " (doubling)" } else { "" }
         );
     }
-    pipe.keep_records = passes > 1 || lookback.is_some();
+    pipe.keep_records = passes > 1 || lookback.is_some() || dump;
+    // `--keep on|off` (default on; motion runs): tissue-coordinate stages
+    // read only the keep region, the pixels that held data in every frame
+    // so far. `off` is the masked missing-sample path (the base arm of the
+    // keep evaluation); it is not a params field because the app has no
+    // such switch.
+    let keep_on = match arg_value(&args, "--keep").as_deref() {
+        None | Some("on") => true,
+        Some("off") => false,
+        Some(v) => panic!("--keep: on or off, not {v:?}"),
+    };
+    if keep_on && pipe.mc.is_some() {
+        assert!(
+            offered_fps.is_none(),
+            "--offered-fps does not pass the keep region to its visit runners: use --keep off"
+        );
+        let rigid = motion_setup
+            .as_ref()
+            .is_some_and(|m| m.cfg.nonrigid.is_none());
+        pipe.enable_keep(rigid);
+        if let Some(path) = arg_value(&args, "--keep-shifts") {
+            assert!(rigid, "--keep-shifts needs rigid motion");
+            pipe.keep_from_shifts(Path::new(&path));
+        }
+    }
+    println!(
+        "keep: {} (frame {}x{})",
+        match (&pipe.keep, keep_on) {
+            (Some(_), _) => "on",
+            (None, true) => "on (no motion: the FOV mask)",
+            (None, false) => "off",
+        },
+        dims.width,
+        dims.height
+    );
+    // The engine library version last checked against keep, and a keep the
+    // slow loop takes with the first forwarded frame solved under it.
+    let mut keep_checked: u64 = u64::MAX;
+    let mut slow_keep_due: Option<Vec<u8>> = None;
     pipe.null_on = session_fix.register && !sessions.is_empty();
     pipe.null_ref = session_ref_frames;
     pipe.null_fit = session_fit_frames;
@@ -6393,6 +6744,9 @@ fn main() {
     let mut via: Option<VisitRunner> = None;
     let mut qc: Option<QcMonitor> = None;
     let mut gt: Option<Gt> = None;
+    // The ground truth's library on the sensor FOV: with keep on, `gt.cols`
+    // is this library cropped to the current keep.
+    let mut gt_lib: Option<Library> = None;
     let mut own: Option<HashMap<u64, (Vec<usize>, u32)>> = None;
     let mut hist = History::default();
     let mut y = vec![0.0f32; n_px];
@@ -6402,7 +6756,7 @@ fn main() {
         let _ = write!(global, "{f}\t");
     }
     global.push_str("gt_precision\tgt_recall\tgt_median_true_r\t");
-    global.push_str("adds_new\tadds_readd\tchurned\tchurned_readd\testablished_removals\tslow_adds\tslow_merges\tslow_deletes\tslow_splits\tslow_frames\tslow_cells\tforwarded_frames\tdropped_frames\tslow_visits\tvisit_jobs\tvirtual_ms\tho_frames\tho_gain_per_frame\tho_cells\tho_placebos\tho_mu\tho_penalty\tho_score\tho_penalty_ci\tho_signal\tho_score_frac\tvisit_target\tvisit_cap\tvisit_yield_slow\tvisit_yield_fast\tvisit_fed_new\n");
+    global.push_str("adds_new\tadds_readd\tchurned\tchurned_readd\testablished_removals\tslow_adds\tslow_merges\tslow_deletes\tslow_splits\tslow_frames\tslow_cells\tforwarded_frames\tdropped_frames\tslow_visits\tvisit_jobs\tvirtual_ms\tho_frames\tho_gain_per_frame\tho_cells\tho_placebos\tho_mu\tho_penalty\tho_score\tho_penalty_ci\tho_signal\tho_score_frac\tvisit_target\tvisit_cap\tvisit_yield_slow\tvisit_yield_fast\tvisit_fed_new\tkeep_px\tkeep_frac\tkeep_updates\tcells_dropped_by_crop\tframes_with_missing\tkeep_violations\n");
     // Batches waiting to be forwarded: (frame, traces, library, recording frame).
     let mut pending: Vec<(Vec<f32>, FrameTraces, Arc<Library>, usize)> = Vec::new();
     let (mut n_batches, mut n_fwd, mut fwd_frames) = (0u64, 0u64, 0u64);
@@ -6611,6 +6965,7 @@ fn main() {
                         } else {
                             session_log.push_str("\t\t\t\t\t\t\t\t\t\t\t");
                         }
+                        pipe.keep_begin_session();
                         if session_fix.floor || session_fix.noise {
                             let cfg = calab_cala::preprocess::session::SessionBackConfig {
                                 rescale_floor: session_fix.floor,
@@ -6638,6 +6993,30 @@ fn main() {
                 };
                 if let Some(v) = pipe.null_last.take() {
                     let _ = writeln!(null_log, "{t_rec}\t{v:.5}");
+                }
+                // Keep shrank: every tissue-coordinate consumer follows
+                // before this frame is solved (the fast loop crops the
+                // library in hand; the slow loop crops its cells).
+                if pipe.take_keep_changed() {
+                    let k = pipe.keep_mask().unwrap().to_vec();
+                    engine
+                        .set_library(Arc::new(engine.library().cropped(&k).unwrap()))
+                        .unwrap();
+                    if let Some(q) = qc.as_mut() {
+                        q.set_keep(&k).unwrap();
+                    }
+                    if let Some(h) = ho.as_mut() {
+                        h.set_keep(&k).unwrap();
+                    }
+                    // The slow loop takes keep at the batch boundary: the
+                    // frames already pending were solved under the earlier
+                    // keep, and their traces belong to that library.
+                    if let (Some(g), Some(gl)) = (gt.as_mut(), &gt_lib) {
+                        g.cols = columns(&gl.cropped(&k).unwrap(), dims, (0, 0));
+                    }
+                    if slow.is_some() {
+                        slow_keep_due = Some(k);
+                    }
                 }
                 // A session warp's translation is part of the frame's
                 // registration (scoring, flat field); with a rotation the
@@ -6706,6 +7085,9 @@ fn main() {
                 }
                 if t == start {
                     let noise = pipe.pre.noise().sigma();
+                    let sensor_fov = fov.clone();
+                    // Consumers built now take the keep current at this frame.
+                    let fov = pipe.keep_mask().map_or_else(|| fov.clone(), <[u8]>::to_vec);
                     if let (Some(o), Some(m), "auto") =
                         (oracle.as_mut(), &gt_shifts, gt_offset.as_str())
                     {
@@ -6720,7 +7102,14 @@ fn main() {
                         );
                     }
                     if let Some(o) = &oracle {
-                        let (g, _) = build_gt(o, dims, &fov, &noise, &mut flat);
+                        // Truth is built on the sensor FOV, so `gt.tsv` (units,
+                        // centres, SNR) is the same with keep on and off; with
+                        // keep on, matching reads it restricted to keep.
+                        let (mut g, gl) = build_gt(o, dims, &sensor_fov, &noise, &mut flat);
+                        if let Some(k) = pipe.keep_mask() {
+                            g.cols = columns(&gl.cropped(k).unwrap(), dims, (0, 0));
+                        }
+                        gt_lib = Some(gl);
                         let mut t = String::from("gt\tcy\tcx\tdetectable\tsnr\tunit\n");
                         for j in 0..g.kept.len() {
                             let _ = writeln!(
@@ -6758,6 +7147,12 @@ fn main() {
                         let lib = read_footprints(path, dims, &fov, &noise, &scfg, &mut flat);
                         println!("fixed library: {} cells from {}", lib.len(), path.display());
                         engine.set_library(Arc::new(lib)).unwrap();
+                    }
+                    if !engine.library().fov_within(&fov) {
+                        // The oracle library is built on the sensor FOV.
+                        engine
+                            .set_library(Arc::new(engine.library().cropped(&fov).unwrap()))
+                            .unwrap();
                     }
                     if heldout_on {
                         let hcfg = HeldOutConfig {
@@ -6907,6 +7302,18 @@ fn main() {
                 if let (Some(fd), 0) = (factors.as_mut(), pass) {
                     fd.push(&y);
                 }
+                // A library the slow loop published under an earlier keep
+                // is cropped when the fast loop takes it.
+                if let Some(k) = pipe.keep_mask() {
+                    let v = engine.library().version();
+                    if v != keep_checked {
+                        if !engine.library().fov_within(k) {
+                            let c = engine.library().cropped(k).unwrap();
+                            engine.set_library(Arc::new(c)).unwrap();
+                        }
+                        keep_checked = engine.library().version();
+                    }
+                }
                 let warm = diverge.as_ref().map(|_| engine.state());
                 let tr = engine.process(&y).unwrap();
                 if let (Some(dv), Some(warm)) = (diverge.as_mut(), warm) {
@@ -7053,6 +7460,10 @@ fn main() {
                             print!("seed: {report}");
                             std::fs::write(out_dir.join("seed.tsv"), report).unwrap();
                             std::fs::write(out_dir.join("seed_ids.txt"), ids).unwrap();
+                            // Seeded cells are cropped to keep like any other.
+                            if let Some(k) = pipe.keep_mask() {
+                                sl.set_keep(k).unwrap();
+                            }
                             engine.set_library(sl.finalize().unwrap()).unwrap();
                         }
                         let forward = if keep >= 1.0 {
@@ -7105,6 +7516,16 @@ fn main() {
                             n_fwd += 1;
                         }
                         for (yy, tt, ll, tf) in pending.drain(..) {
+                            // Keep changed: the slow loop takes it before the
+                            // first frame solved under it (the app's `keep`
+                            // message goes ahead of that batch).
+                            if slow_keep_due.as_ref().is_some_and(|k| ll.fov_within(k)) {
+                                let k = slow_keep_due.take().unwrap();
+                                sl.set_keep(&k).unwrap();
+                                if let Some(r) = via.as_mut() {
+                                    r.set_keep(&k).unwrap();
+                                }
+                            }
                             if forward {
                                 let a = Instant::now();
                                 sl.observe(&yy, &ll, &tt).unwrap();
@@ -7522,6 +7943,18 @@ fn main() {
                         vr.yield_slow,
                         vr.yield_fast,
                         vr.fed_new as f64,
+                    ]);
+                    let fov_px = fov.iter().filter(|&&m| m != 0).count();
+                    let keep_px = pipe
+                        .keep_mask()
+                        .map_or(fov_px, |k| k.iter().filter(|&&m| m != 0).count());
+                    extra.extend([
+                        keep_px as f64,
+                        keep_px as f64 / fov_px.max(1) as f64,
+                        pipe.keep.as_ref().map_or(0, |k| k.version()) as f64,
+                        slow.as_ref().map_or(0, |sl| sl.cells_dropped_by_crop()) as f64,
+                        engine.frames_with_missing() as f64,
+                        pipe.keep_violations as f64,
                     ]);
                     global.push_str(&global_line(&g, &extra));
                     if t_end.is_multiple_of(1200) || last {
@@ -8074,6 +8507,40 @@ fn main() {
             );
         }
     }
+    let lb_missing = lookback
+        .as_ref()
+        .and_then(|l| l.engine.as_ref())
+        .map_or(0, TraceEngine::frames_with_missing);
+    let keep_row = |extract_missing: Option<u64>, pipe: &Pipeline| {
+        let fov_px = fov.iter().filter(|&&m| m != 0).count();
+        let keep_px = pipe
+            .keep_mask()
+            .map_or(fov_px, |k| k.iter().filter(|&&m| m != 0).count());
+        let b = pipe.keep.as_ref().map(|k| k.bounds()).unwrap_or_default();
+        format!(
+            "keep\tfov_px\tkeep_px\tkeep_frac\tkeep_updates\ttop\tbottom\tleft\tright\tcells_dropped_by_crop\tframes_with_missing\tframes_with_missing_lookback\tframes_with_missing_extract\tkeep_violations\n{}\t{fov_px}\t{keep_px}\t{:.5}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{lb_missing}\t{}\t{}\n",
+            if pipe.keep.is_some() { "on" } else { "off" },
+            keep_px as f64 / fov_px.max(1) as f64,
+            pipe.keep.as_ref().map_or(0, |k| k.version()),
+            b.top,
+            b.bottom,
+            b.left,
+            b.right,
+            slow.as_ref().map_or(0, |sl| sl.cells_dropped_by_crop()),
+            engine.frames_with_missing(),
+            extract_missing.map_or_else(|| "nan".to_string(), |v| v.to_string()),
+            pipe.keep_violations,
+        )
+    };
+    // `keep.u8`: the final keep (1 = kept, row-major, the frame's size; the
+    // FOV mask without keep); `keep.tsv`: every change of keep.
+    std::fs::write(
+        out_dir.join("keep.u8"),
+        pipe.keep_mask().map_or_else(|| fov.clone(), <[u8]>::to_vec),
+    )
+    .unwrap();
+    std::fs::write(out_dir.join("keep.tsv"), &pipe.keep_log).unwrap();
+    std::fs::write(out_dir.join("keep_summary.tsv"), keep_row(None, &pipe)).unwrap();
     if !dump {
         return;
     }
@@ -8086,13 +8553,16 @@ fn main() {
     if let Some(ff) = online_ff.as_ref().and_then(|o| o.current()) {
         ff.apply(&mut pre2).unwrap();
     }
-    let mut pipe = Pipeline::new(&mut rec, pre2, &cal, motion_setup.as_ref());
-    pipe.session_align = ecfg.session_align.clone();
+    pipe.begin_extract(pre2, t_len);
     let mut eng = TraceEngine::new(lib.clone(), ecfg.solver).unwrap();
     eng.set_signed(dump_signed);
     eng.set_consolidated_ring_gradient(true);
-    let mut q2 =
-        QcMonitor::new(dims, fov.clone(), pipe.pre.noise().sigma(), ecfg.qc.clone()).unwrap();
+    let fov2 = pipe.keep_mask().map_or_else(|| fov.clone(), <[u8]>::to_vec);
+    assert!(
+        lib.fov_within(&fov2),
+        "--dump: the final library reads pixels outside keep"
+    );
+    let mut q2 = QcMonitor::new(dims, fov2, pipe.pre.noise().sigma(), ecfg.qc.clone()).unwrap();
     let n = lib.len();
     let norms: Vec<f32> = (0..n)
         .map(|s| lib.filtered(s).1.iter().map(|a| a * a).sum())
@@ -8121,7 +8591,24 @@ fn main() {
         }
         for (k, f) in raw.chunks_exact(n_px).enumerate() {
             let t = s as usize + k;
-            pipe.frame_split(f, &mut pre, &mut y);
+            if session_fix.any() && sessions.contains(&t) {
+                let end = sessions
+                    .iter()
+                    .copied()
+                    .filter(|&b| b > t)
+                    .min()
+                    .unwrap_or(t_len)
+                    .min(t_len);
+                let n = session_fit_frames.min(end - t);
+                let mut raws = rec.read(t as u32, n as u32);
+                if let Some(d) = &drift {
+                    for (j, fr) in raws.chunks_exact_mut(n_px).enumerate() {
+                        d.apply(fr, t + j);
+                    }
+                }
+                pipe.extract_session(t, &raws, session_fix);
+            }
+            pipe.extract_frame(f, t, &mut pre, &mut y);
             let t_solve = Instant::now();
             eng.process_into(&y, &mut tr).unwrap();
             solve_s += t_solve.elapsed().as_secs_f64();
@@ -8194,6 +8681,11 @@ fn main() {
         }
     }
     std::fs::write(out_dir.join("cells_pass2.tsv"), out).unwrap();
+    std::fs::write(
+        out_dir.join("keep_summary.tsv"),
+        keep_row(Some(eng.frames_with_missing()), &pipe),
+    )
+    .unwrap();
     println!("pass 2 dump: {n} cells x {t_len} frames");
 }
 

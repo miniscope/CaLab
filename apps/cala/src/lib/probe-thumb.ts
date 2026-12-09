@@ -3,7 +3,7 @@
  * Display only: it never enters the run record, the exports or analytics.
  */
 
-import type { FramePixels } from './frame-source.ts';
+import type { RecordedPixels } from './frame-source.ts';
 
 /**
  * A session's first frame, box-averaged down for the setup page. Raw samples scaled to 8 bits on
@@ -33,7 +33,7 @@ export const PROBE_THUMB_MAX_SIDE = 320;
  * Throws on non-positive dimensions or a buffer shorter than one frame.
  */
 export function probeThumb(
-  pixels: FramePixels,
+  pixels: RecordedPixels,
   width: number,
   height: number,
   bitDepth: number,

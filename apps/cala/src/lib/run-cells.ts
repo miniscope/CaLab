@@ -5,6 +5,7 @@
  * them through `normalizeRunCells`, so a rule holds the same in each thread and for tests that
  * feed a layer directly.
  */
+import { compressQuant } from './cala-wasm.ts';
 import { runParams } from './run-params.ts';
 import type { CellsSettings } from '../workers/frame-types.ts';
 import type { CompressFeedOptions } from './compress-feed.ts';
@@ -140,6 +141,7 @@ export function fastLoopOptions(
     residual: cells?.residual ?? false,
     signed: cells?.signed ?? false,
     ...(cells?.library ? { initialLibrary: cells.library } : {}),
+    ...(cells?.library && cells.keep ? { keep: cells.keep } : {}),
     ...(cells && !replay
       ? normalizeRunCells({ ...cells, ...(boundaries ? { sessionStarts: boundaries } : {}) })
       : {}),
@@ -164,6 +166,7 @@ export function compressFeedOptions(
     session: cells.session,
     window: runParams(setup.params).engine.factors.window_frames,
     params: setup.params,
+    quant: compressQuant(setup.bitDepth),
     ...(Number.isFinite(plan.frameCount)
       ? { frameCount: plan.frameCount, sessionStarts: plan.boundaries }
       : {}),

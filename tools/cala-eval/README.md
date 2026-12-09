@@ -56,6 +56,9 @@ Design: sections 3.2 to 3.5 of the cala overhaul plan (not in the repo).
 - `baseline_table.py`: per-arm mean and sd over seeds of one or more run trees
   (`main=<runs>/base [LABEL=DIR ...] [--arms ...]`); the reference numbers in
   `results/2026-11-baseline.md`.
+- `fp_classes.py`: the false-cell classifier of `qc_eval` sim runs (noise, merge, piece of a matched or
+  unmatched unit, duplicate, missed unit) from the cells' light on ground-truth bodies, with a sensitivity
+  grid of its thresholds (`OUT.tsv LABEL=RUN=SIM ...`).
 - `seed_jaccard.py`: seed-to-seed reproducibility of two `qc_eval real` runs
   (`<runA> <runB> [--min-cos 0.5]`); needs numpy.
 - `churn_attribution.py`: attributes late footprint changes in a
@@ -90,6 +93,11 @@ Design: sections 3.2 to 3.5 of the cala overhaul plan (not in the repo).
   while reading); the runner runs the 1×1, 2×2 and 3×3 arms one at a time and the scorer gives recall, false cells,
   trace r, neighbour crosstalk and per-event amplitude against the 1×1 run, with each run's cost
   (`results/2026-12-05-spatial-binning-explore.md`). Needs numpy, scipy, pandas and zarr.
+  `score ... LABEL=RUN=SIM=KEEP` reads the score inside a run's final keep region (`keep.u8`); `paired` gives per-seed
+  arm − base differences with 95 % CIs.
+- `edge_band.py SCORE_DIR --pair BASE:ARM --runs BASE=DIR --runs ARM=DIR --keep-from ARM`: recall, false cells, trace
+  r and noise over amplitude in the band within 16 px of the keep region's edge and in the interior, paired over seeds
+  (`results/2026-12-08-always-valid-crop.md`). Needs numpy, scipy and pandas.
 - `test_summarize.py`: `python -m unittest discover tools/cala-eval`.
 
 ## Run

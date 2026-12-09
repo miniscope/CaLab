@@ -23,6 +23,13 @@ import { normalizeRunCells, type RunCells } from './run-cells.ts';
 export interface TraceLibraryLike {
   readonly version: number;
   ids(): Uint32Array;
+  /** No functional of the library reads a pixel outside `keep` (1 = kept). */
+  fovWithin(keep: Uint8Array): boolean;
+  /**
+   * The same cells cropped to keep region `keep` of version `keepVersion`, under the version every
+   * worker gives this published library under that keep (`TraceLibrary.cropped`).
+   */
+  cropped(keep: Uint8Array, keepVersion: number): TraceLibraryLike;
   free(): void;
 }
 
@@ -41,6 +48,8 @@ export interface TraceEngineLike {
   setSigned?(on: boolean): void;
   /** Reassociated ring gradients, only for a replay with frozen footprints. */
   setConsolidatedRingGradient?(on: boolean): void;
+  /** Frames solved with a non-finite pixel (the missing-sample path); absent in some test fakes. */
+  readonly framesWithMissing?: number;
   /** Signed traces of the last solved batch, laid out as its traces; empty when off. */
   lastSigned?(): Float32Array;
   free(): void;
@@ -59,6 +68,8 @@ export interface QcMonitorLike {
     dx: Float32Array,
   ): Float32Array;
   setNoise(noise: Float32Array): void;
+  /** Replace the FOV mask with the keep region (1 = kept). */
+  setKeep(keep: Uint8Array): void;
   cellMetrics(): Float64Array;
   globalMetrics(): Float64Array;
   neighbours(slot: number): Float64Array;
@@ -159,6 +170,11 @@ export interface FastLoopOptions extends RunCells {
   qcEveryS?: number;
   /** Solve with this library (`TraceLibrary.toBytes()`) from the first frame (Extract: the final library). */
   initialLibrary?: Uint8Array;
+  /**
+   * Extract: the final keep region (1 = kept), fixed from frame 0. The initial library must read
+   * nothing outside it, or the first batch fails (the library and the keep are of different runs).
+   */
+  keep?: Uint8Array;
   /** Return the model residual of each batch's last frame (the app's residual view). */
   residual?: boolean;
   /**
@@ -212,6 +228,8 @@ export interface CellsBatch {
   qc?: QcWire;
   /** Wall time of copying and sending the batch to the compress worker, ms (compression on). */
   compressMs?: number;
+  /** Frames the trace solve met with a non-finite pixel so far (`TraceEngine.framesWithMissing`; absent: not counted). */
+  framesWithMissing?: number;
   /**
    * Full-frame model residual of the batch's last frame (with `residual` on
    * and cells in the library). The worker turns it into a preview and drops
@@ -223,7 +241,9 @@ export interface CellsBatch {
 const now = (): number => performance.now();
 
 export class FastLoop {
-  private readonly o: Required<Omit<FastLoopOptions, 'initialLibrary' | 'budget' | keyof RunCells>>;
+  private readonly o: Required<
+    Omit<FastLoopOptions, 'initialLibrary' | 'budget' | 'keep' | keyof RunCells>
+  >;
   /** The run's frame rate, Hz (the params' `fps`: the recording's or the declared fallback). */
   private readonly fps: number;
   /** Slow-loop work units per observed frame. */
@@ -236,7 +256,17 @@ export class FastLoop {
   private readonly backend: TraceBackend;
   private readonly pool: ForwardPool;
   private engine: TraceEngineLike | null = null;
+  /** The library the engine solves with (cropped to keep when keep is set); owned here. */
+  private lib: TraceLibraryLike | null = null;
+  /** Published version of the library in hand (the slow loop's; 0 = none yet). */
   private version = 0;
+  /** Version of the library the engine solves with (`lib.version`: the cropped copy's under keep). */
+  private solveVersion = 0;
+  /**
+   * The keep region in force (null: the sensor FOV mask, until stage C sets one). `fixed`: Extract's
+   * final keep, which every library must already be within.
+   */
+  private keep: { mask: Uint8Array; version: number; fixed: boolean } | null = null;
   private ids: Uint32Array = new Uint32Array(0);
   private qc: QcMonitorLike | null = null;
   private qcFields: { cell: string[]; global: string[] } | null = null;
@@ -275,7 +305,7 @@ export class FastLoop {
     /** The feed to the compress worker (`null`: no compression). */
     private readonly feed: CompressFeedLike | null = null,
   ) {
-    const { initialLibrary, budget, ...rest } = options;
+    const { initialLibrary, budget, keep, ...rest } = options;
     this.run = normalizeRunCells(rest);
     this.o = { ...FAST_LOOP_DEFAULTS, discover: true, ...rest };
     const engine = runParams(options.params).engine;
@@ -287,6 +317,40 @@ export class FastLoop {
     this.port = port;
     this.backend = backend;
     this.pool = new ForwardPool(this.o.poolSize, this.o.batchSize * this.px);
+    if (keep) this.keep = { mask: keep, version: 0, fixed: true };
+  }
+
+  /**
+   * Keep region `mask` (1 = kept) of version `version` (`KeepRegion.version`) is in force from the
+   * next batch (stage C: before that batch's solve). The library in hand is cropped to it, QC
+   * takes it, and the slow loop gets it ahead of that batch's frames (the port keeps the order).
+   * `sessionStart`: the change came with the start of that session (1-based) of a Joint run.
+   */
+  setKeep(mask: Uint8Array, version: number, sessionStart?: number): void {
+    if (this.keep?.fixed) throw new Error("Extract's keep is fixed from frame 0.");
+    this.keep = { mask, version, fixed: false };
+    const lib = this.lib;
+    if (this.engine && lib && !lib.fovWithin(mask)) {
+      const c = lib.cropped(mask, version);
+      this.engine.setLibrary(c);
+      lib.free();
+      this.lib = c;
+      this.solveVersion = c.version;
+    }
+    this.qc?.setKeep(mask);
+    if (this.initSent && this.port)
+      this.port.postMessage({
+        type: 'keep',
+        session: this.o.session,
+        version,
+        mask: mask.slice(),
+        ...(sessionStart !== undefined ? { sessionStart } : {}),
+      });
+  }
+
+  /** Frames the trace solve met with a non-finite pixel so far (undefined: not counted). */
+  get framesWithMissing(): number | undefined {
+    return this.engine?.framesWithMissing;
   }
 
   get session(): number {
@@ -455,6 +519,9 @@ export class FastLoop {
       qcOn,
       ...(qc ? { qc } : {}),
       ...(compressMs === undefined ? {} : { compressMs }),
+      ...(this.engine?.framesWithMissing === undefined
+        ? {}
+        : { framesWithMissing: this.engine.framesWithMissing }),
       ...(residual && residual.length === this.px ? { residual } : {}),
     };
   }
@@ -474,7 +541,7 @@ export class FastLoop {
       this.qc = b.newQc({
         width: this.o.width,
         height: this.o.height,
-        fov: calibration.fovMask(),
+        fov: this.keep?.mask ?? calibration.fovMask(),
         noise: calibration.noiseSigma(),
         params: this.o.params,
       });
@@ -553,6 +620,8 @@ export class FastLoop {
     this.qc = null;
     this.engine?.free();
     this.engine = null;
+    this.lib?.free();
+    this.lib = null;
     this.pendingLibrary = null;
     this.stamped = [];
   }
@@ -570,20 +639,35 @@ export class FastLoop {
     const bytes = this.pendingLibrary;
     if (!bytes) return;
     this.pendingLibrary = null;
-    const lib = this.backend.libraryFromBytes(bytes);
+    let lib = this.backend.libraryFromBytes(bytes);
+    const published = lib.version;
     try {
+      const keep = this.keep;
+      if (keep && !lib.fovWithin(keep.mask)) {
+        if (keep.fixed)
+          throw new Error(
+            `Library ${published} reads pixels outside the keep region it is solved under.`,
+          );
+        // Built on an older keep (published before the slow loop took the newest).
+        const c = lib.cropped(keep.mask, keep.version);
+        lib.free();
+        lib = c;
+      }
       if (this.engine) this.engine.setLibrary(lib);
       else {
         this.engine = this.backend.newEngine(lib, this.o.params);
         if (this.frozenReplay) this.engine.setConsolidatedRingGradient?.(true);
         if (this.o.signed) this.engine.setSigned?.(true);
       }
-      this.version = lib.version;
-      this.ids = lib.ids();
-    } finally {
-      // The engine holds its own reference to the library.
+    } catch (err) {
       lib.free();
+      throw err;
     }
+    this.lib?.free();
+    this.lib = lib;
+    this.version = published;
+    this.solveVersion = lib.version;
+    this.ids = lib.ids();
   }
 
   /**
@@ -638,7 +722,8 @@ export class FastLoop {
           session,
           width: this.o.width,
           height: this.o.height,
-          fov: calibration.fovMask(),
+          fov: this.keep?.mask.slice() ?? calibration.fovMask(),
+          ...(this.keep ? { keepVersion: this.keep.version } : {}),
           noise: calibration.noiseSigma(),
           params: this.o.params,
           budget: this.budget,
@@ -676,7 +761,7 @@ export class FastLoop {
         session,
         start,
         count,
-        version: this.version,
+        version: this.solveVersion,
         cells: this.ids.length,
         frames: buf,
         traces: tr,

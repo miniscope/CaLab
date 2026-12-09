@@ -249,6 +249,12 @@ inside Discover.
   are hidden while Fun touches are off. They change only the overlay colours.
   A cell that left the library (deleted, or merged into another) keeps a dotted orange
   outline for 300 frames, and the legend counts the run's removed and merged cells.
+  Over the motion-corrected views (Motion-corrected, Bg removed, Max so far, and a saved
+  result's Mean and Max) a thin white line bounds the region **always in view**: the pixels
+  that held data in every frame so far after motion correction. cala reads only these;
+  outside the line the frame is 0, so no cell is found there and footprints stop at the line.
+  The region only shrinks, mostly early in a run, and a Joint run's is the part every session
+  shares. The export holds it as `keep_mask`.
   **Residual heat map** lays the per-block residual (noise units, log scale) over the
   image. Click the chip again to fold the card. On a narrow image (a phone-wide
   window) the card starts folded so it does not cover the cells.
@@ -784,7 +790,8 @@ The project's table:
   (the frame read again from the recording and preprocessed as the Final settle reads
   the file, on every frame), **Rebuilt** (the frame rebuilt from
   the factors), **Difference** ((raw − rebuilt) / σ with Discover's noise map, fixed
-  ±3σ) and **Leftover** (where the rank cut dropped signal rather than noise, per window
+  ±3σ; the white line over Raw, Rebuilt and Difference is the run's region always in view:
+  Raw shows the whole frame, the run read only the pixels inside) and **Leftover** (where the rank cut dropped signal rather than noise, per window
   or, after **Scan**, over the session: 0 is noise only, orange is structure the cut
   dropped, on ±0.5 to start with; the legend gives the window's minimum, median and 99th
   percentile, and dark grey is no data: a pixel missing in some frame of the window, as at
@@ -977,18 +984,14 @@ never changed. See the README for the protocol and the full option list.
 ## Sharing a recording
 
 The **Run** tab of an opened recording (not a live source) has a **Share recording**
-button, shown when the app is connected to the CaLab community backend. You choose how it is
-shared: **public on DANDI** (CC BY 4.0, citable; after review it appears in the CaLab shared
-recordings collection and under **Browse shared recordings** on the start page, where anyone can
-download it) or **CaLab only** (only the team uses it to develop and benchmark cala). Nothing is
-uploaded until you sign in with your email, fill in the form (indicator, species, brain region,
-scope, and for public recordings subject details) and tick both consent boxes. The raw frames are
+button, shown when the app is connected to the CaLab community backend. A shared recording is
+**CaLab only**: only the CaLab team uses it, to develop and benchmark cala, and the raw data is
+never shared. Nothing is uploaded until you sign in with your email, fill in the form (indicator,
+species, brain region, scope) and tick both consent boxes. The raw frames are
 then compressed without loss in the browser (about 1.65x smaller, up to 10 GB per shared recording) and
 uploaded with `timeStamps.csv` (if the recording has one) and the file names, never folder paths.
 **My shared recordings** lists what you sent, whether it is in the benchmark, and lets you withdraw
-it until the lab has taken it in. After that, contact the CaLab team to have it removed. A
-public recording can be removed until the next version of the DANDI collection is published;
-published versions are permanent.
+it until the lab has taken it in. After that, contact the CaLab team to have it removed.
 
 ## Known limitations
 

@@ -146,7 +146,7 @@ fn main() {
     let mut buf = vec![0.0f32; n_px];
     let mut y = vec![0.0f32; n_px];
     let mut yprev = vec![0.0f32; n_px];
-    let mut rprev = vec![0u8; n_px];
+    let mut rprev = vec![0f32; n_px];
     let mut scratch = vec![0.0f32; interior.len()];
     let mut all = vec![0.0f32; n_px];
     let mut s = 0u32;
@@ -192,7 +192,7 @@ fn main() {
                 let kurt = (m4 / nn) / (m2 / nn).powi(2) - 3.0;
                 let od = sd_rob / std::f32::consts::SQRT_2;
                 for (o, &p) in scratch.iter_mut().zip(&interior) {
-                    *o = f32::from(r[p]) - f32::from(rprev[p]);
+                    *o = r[p] - rprev[p];
                 }
                 let rd = median_abs(&mut scratch) / MAD_DIFF;
                 (od, rd, kurt as f32, n5 as f32 / nn as f32)
@@ -204,7 +204,7 @@ fn main() {
                 *o = lap(&yy, p);
             }
             let oh = median_abs(&mut scratch) / MAD_LAP;
-            let rr = |p: usize| f32::from(r[p]);
+            let rr = |p: usize| r[p];
             for (o, &p) in scratch.iter_mut().zip(&interior) {
                 *o = lap(&rr, p);
             }
@@ -236,7 +236,11 @@ fn main() {
                         for &v in &y[row * w + x0..row * w + x0 + cs] {
                             cf.write_all(&v.to_le_bytes()).unwrap();
                         }
-                        rf.write_all(&r[row * w + x0..row * w + x0 + cs]).unwrap();
+                        let row_u8: Vec<u8> = r[row * w + x0..row * w + x0 + cs]
+                            .iter()
+                            .map(|&v| v as u8)
+                            .collect();
+                        rf.write_all(&row_u8).unwrap();
                     }
                 }
             }

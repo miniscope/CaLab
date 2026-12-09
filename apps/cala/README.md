@@ -244,6 +244,12 @@ Extract's file, no transpose): `np.load` still returns the (cells, frames) array
   CaDecon's importer (1 GiB limit, no ZIP64) cannot open it: for very long
   recordings use `np.load` on the cala `.npz`, or export fewer cells.
 
+**Keep region.** Every stage in tissue coordinates reads only the pixels that
+held data in every frame so far after motion correction (`KeepRegion`, owned by
+stage C); outside them the frame is 0, so no stage meets a missing sample.
+Extract uses Discover's final region from frame 0, and the export writes it as
+`keep_mask` (docs/stages.md, Keep region).
+
 **Signed traces.** The trace solve keeps every trace non-negative (for
 stability and against crosstalk between overlapping cells), so a quiet cell's
 `traces` row sits at exactly 0 with half-rectified noise. Deconvolution (CaDecon)
@@ -314,9 +320,8 @@ Every run is the run of a plan step (`lib/multi-run.ts`, `nextAutoAction` in
 ## Data donation
 
 **Donate data** (bottom of the Run tab; only with a Supabase backend
-configured, never for a live source) sends the open recording to the lab, either
-public on DANDI (CC BY 4.0, citable, listed on the start page under "Browse donated
-recordings") or CaLab only, as designed in `docs/data-donation.md`. Nothing is encoded or uploaded until the
+configured, never for a live source) sends the open recording to the lab, CaLab only
+(only the CaLab team uses it), as designed in `docs/data-donation.md`. Nothing is encoded or uploaded until the
 donor is signed in (a real account, not the anonymous analytics session), has
 filled the metadata form and ticked both consent boxes. `workers/donation-worker.ts`
 opens its own `FrameSource` and encodes CALARAW1 chunks (`lib/donation-encode.ts`);

@@ -57,8 +57,6 @@ class FakeDb implements DonationDb {
       in_benchmark: false,
       benchmark_note: null,
       review_note: null,
-      dandi_path: null,
-      published_at: null,
     });
     return Promise.resolve(id);
   }
@@ -283,12 +281,6 @@ const META = {
   credit_name: 'A. Donor',
   credit_lab: 'Some Lab',
   notes: null,
-  sharing: 'public',
-  subject_id: 'm7',
-  subject_sex: 'F',
-  subject_age: 'P90D',
-  session_date: '2025-12-30',
-  genotype: null,
 };
 
 /** Two chunks (20 + 10 frames) matching META, plus a timestamps file. */
@@ -359,6 +351,8 @@ Deno.test('bad JSON, missing and unknown actions are 400', async () => {
   await bad.body?.cancel();
   assertEquals((await call(handler, {}, { as: 'alice' })).status, 400);
   assertEquals((await call(handler, { action: 'nope' }, { as: 'alice' })).status, 400);
+  // The DANDI route is gone.
+  assertEquals((await call(handler, { action: 'ingest_published' }, { as: 'alice' })).status, 400);
 });
 
 Deno.test('no session is 401, anonymous session is 403', async () => {
@@ -417,20 +411,8 @@ Deno.test('create rejects bad metadata', async () => {
     [{ ...META, bytes_per_pixel: 3 }, 'bytes_per_pixel'],
     [{ ...META, depth_um: -1 }, 'depth_um'],
     [{ ...META, license: 'cc-by-4.0' }, 'not a known field'],
-    [{ ...META, sharing: undefined }, 'sharing'],
-    [{ ...META, sharing: 'friends' }, 'sharing'],
-    [{ ...META, subject_id: '' }, 'subject_id'],
-    [{ ...META, subject_id: 'mouse 7' }, 'subject_id'],
-    [{ ...META, subject_id: 'x'.repeat(65) }, 'subject_id'],
-    [{ ...META, subject_sex: 'X' }, 'subject_sex'],
-    [{ ...META, subject_age: 'P' }, 'subject_age'],
-    [{ ...META, subject_age: '90 days' }, 'subject_age'],
-    [{ ...META, subject_age: 'P1D'.padEnd(17, '1') }, 'subject_age'],
-    [{ ...META, session_date: '2025-13-01' }, 'session_date'],
-    [{ ...META, session_date: '2025-02-30' }, 'session_date'],
-    [{ ...META, session_date: '1989-12-31' }, 'session_date'],
-    [{ ...META, session_date: '2026-01-03' }, 'session_date'],
-    [{ ...META, genotype: 'x'.repeat(129) }, 'genotype'],
+    [{ ...META, sharing: 'public' }, 'public sharing is no longer offered'],
+    [{ ...META, sharing: 'friends' }, 'public sharing is no longer offered'],
     [{ ...META, rights_attested: false }, 'rights_attested'],
     [{ ...META, protocol_attested: 'yes' }, 'protocol_attested'],
     [{ ...META, contact_ok: undefined }, 'contact_ok'],
@@ -450,37 +432,39 @@ Deno.test('create rejects bad metadata', async () => {
   );
 });
 
-Deno.test('create derives the license from sharing and stores the subject fields', async () => {
-  const env = setup();
-  const files = [{ name: 'frames-0000.calaraw.gz', bytes: 100 }];
-  const pub = await call(env.handler, { action: 'create', meta: META, files }, { as: 'alice' });
-  assertEquals(pub.status, 200);
-  const row = env.db.rows.get(pub.json.donation_id as string)!;
-  assertEquals(row.license, 'cc-by-4.0');
-  assertEquals(row.sharing, 'public');
-  assertEquals(
-    [row.subject_id, row.subject_sex, row.subject_age, row.session_date],
-    ['m7', 'F', 'P90D', '2025-12-30'],
-  );
-  const lab = await call(
-    env.handler,
-    { action: 'create', meta: { ...META, sharing: 'lab' }, files },
-    { as: 'bob' },
-  );
-  assertEquals(env.db.rows.get(lab.json.donation_id as string)!.license, 'lab-use-only');
-});
+Deno.test(
+  'create stores every donation as CaLab only (sharing lab, license lab-use-only)',
+  async () => {
+    const env = setup();
+    const files = [{ name: 'frames-0000.calaraw.gz', bytes: 100 }];
+    const r = await call(env.handler, { action: 'create', meta: META, files }, { as: 'alice' });
+    assertEquals(r.status, 200, JSON.stringify(r.json));
+    const row = env.db.rows.get(r.json.donation_id as string)!;
+    assertEquals(row.license, 'lab-use-only');
+    assertEquals(row.sharing, 'lab');
+  },
+);
 
-Deno.test('a session date of today east of UTC is accepted (one day of slack)', async () => {
+Deno.test('create accepts and ignores the DANDI fields older cala versions send', async () => {
   const env = setup();
   const files = [{ name: 'frames-0000.calaraw.gz', bytes: 100 }];
-  // Clock: 2026-01-01 01:00 UTC; in UTC+14 it is already 2026-01-01 15:00, and
-  // someone at UTC+14 just after midnight on Jan 2 would pick 2026-01-02.
-  const r = await call(
-    env.handler,
-    { action: 'create', meta: { ...META, session_date: '2026-01-02' }, files },
-    { as: 'alice' },
-  );
+  const legacy = {
+    ...META,
+    sharing: 'lab',
+    subject_id: 'm7',
+    subject_sex: 'F',
+    subject_age: 'P90D',
+    session_date: '2025-12-30',
+    genotype: null,
+  };
+  const r = await call(env.handler, { action: 'create', meta: legacy, files }, { as: 'alice' });
   assertEquals(r.status, 200, JSON.stringify(r.json));
+  const row = env.db.rows.get(r.json.donation_id as string)! as unknown as Record<string, unknown>;
+  assertEquals(row.sharing, 'lab');
+  assertEquals(row.license, 'lab-use-only');
+  for (const k of ['subject_id', 'subject_sex', 'subject_age', 'session_date', 'genotype']) {
+    assertEquals(k in row, false, k);
+  }
 });
 
 Deno.test('create rejects bad file lists', async () => {
@@ -1009,31 +993,13 @@ Deno.test('ingest_list, ingest_download_url, ingest_done', async () => {
   );
 });
 
-async function ingested(env: ReturnType<typeof setup>, sharing: 'public' | 'lab' = 'public') {
-  const { id } = await approved(env);
-  if (sharing === 'lab') {
-    const row = env.db.rows.get(id)!;
-    row.sharing = 'lab';
-    row.license = 'lab-use-only';
-  }
-  const done = await call(
-    env.handler,
-    { action: 'ingest_done', donation_id: id },
-    ingestAs(INGEST_TOKEN),
-  );
-  assertEquals(done.status, 200);
-  return id;
-}
-
-const PATH = 'sub-some-lab-m7/sub-some-lab-m7_ses-20251230-00000000_ophys.nwb';
-
-Deno.test('ingest_list returns sharing and the subject fields', async () => {
+Deno.test('ingest_list rows still carry sharing (always lab) for the lab server', async () => {
   const env = setup();
   await approved(env);
   const list = await call(env.handler, { action: 'ingest_list' }, ingestAs(INGEST_TOKEN));
   const row = (list.json.donations as DonationRow[])[0];
-  assertEquals(row.sharing, 'public');
-  assertEquals(row.subject_id, 'm7');
+  assertEquals(row.sharing, 'lab');
+  assertEquals(row.license, 'lab-use-only');
 });
 
 Deno.test('ingest_list adds the sharer email for the lab records', async () => {
@@ -1042,107 +1008,6 @@ Deno.test('ingest_list adds the sharer email for the lab records', async () => {
   const list = await call(env.handler, { action: 'ingest_list' }, ingestAs(INGEST_TOKEN));
   const row = (list.json.donations as (DonationRow & { contact_email: string | null })[])[0];
   assertEquals(row.contact_email, 'alice@example.org');
-});
-
-Deno.test('ingest_published marks an ingested public donation published', async () => {
-  const env = setup();
-  const id = await ingested(env);
-  const r = await call(
-    env.handler,
-    { action: 'ingest_published', donation_id: id, dandi_path: PATH },
-    ingestAs(INGEST_TOKEN),
-  );
-  assertEquals(r.status, 200, JSON.stringify(r.json));
-  const row = env.db.rows.get(id)!;
-  assertEquals(row.status, 'published');
-  assertEquals(row.dandi_path, PATH);
-  assertEquals(row.published_at, new Date(Date.UTC(2026, 0, 1, 1)).toISOString());
-  // Second call: already published.
-  const again = await call(
-    env.handler,
-    { action: 'ingest_published', donation_id: id, dandi_path: PATH },
-    ingestAs(INGEST_TOKEN),
-  );
-  assertEquals(again.status, 409);
-  assertStringIncludes(again.json.error as string, 'already published');
-});
-
-Deno.test('ingest_published refuses lab donations, wrong status, bad paths, no token', async () => {
-  const env = setup();
-  const labId = await ingested(env, 'lab');
-  const lab = await call(
-    env.handler,
-    { action: 'ingest_published', donation_id: labId, dandi_path: PATH },
-    ingestAs(INGEST_TOKEN),
-  );
-  assertEquals(lab.status, 409);
-  assertStringIncludes(lab.json.error as string, 'CaLab only');
-  assertEquals(env.db.rows.get(labId)!.status, 'ingested');
-
-  const { id: approvedId } = await approved(env);
-  assertEquals(
-    (
-      await call(
-        env.handler,
-        { action: 'ingest_published', donation_id: approvedId, dandi_path: PATH },
-        ingestAs(INGEST_TOKEN),
-      )
-    ).status,
-    409,
-  );
-
-  const pubId = await ingested(env);
-  for (const bad of ['../x.nwb', 'sub-a/x.txt', 'x.nwb', `sub-a/${'x'.repeat(300)}.nwb`, 42]) {
-    const r = await call(
-      env.handler,
-      { action: 'ingest_published', donation_id: pubId, dandi_path: bad },
-      ingestAs(INGEST_TOKEN),
-    );
-    assertEquals(r.status, 400, String(bad));
-  }
-  assertEquals(
-    (
-      await call(
-        env.handler,
-        { action: 'ingest_published', donation_id: pubId, dandi_path: PATH },
-        { as: 'admin' },
-      )
-    ).status,
-    401, // an admin session is not the ingest token
-  );
-});
-
-Deno.test('ingest_published dry_run checks without transitioning', async () => {
-  const env = setup();
-  const dry = (id: string, extra: Record<string, unknown> = {}) =>
-    call(
-      env.handler,
-      { action: 'ingest_published', donation_id: id, dandi_path: PATH, dry_run: true, ...extra },
-      ingestAs(INGEST_TOKEN),
-    );
-
-  const labId = await ingested(env, 'lab');
-  const lab = await dry(labId);
-  assertEquals(lab.status, 409);
-  assertStringIncludes(lab.json.error as string, 'CaLab only');
-  assertEquals(env.db.rows.get(labId)!.status, 'ingested');
-
-  const id = await ingested(env);
-  const ok = await dry(id);
-  assertEquals(ok.status, 200, JSON.stringify(ok.json));
-  assertEquals(ok.json, { status: 'ingested', dry_run: true });
-  assertEquals(env.db.rows.get(id)!.status, 'ingested');
-  assertEquals((await dry(id, { dry_run: 'yes' })).status, 400);
-
-  const real = await call(
-    env.handler,
-    { action: 'ingest_published', donation_id: id, dandi_path: PATH },
-    ingestAs(INGEST_TOKEN),
-  );
-  assertEquals(real.status, 200);
-  const again = await dry(id);
-  assertEquals(again.status, 409);
-  assertStringIncludes(again.json.error as string, 'already published');
 });
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -1366,7 +1231,7 @@ Deno.test('notification config, text and Resend request', async () => {
   assertStringIncludes(text, 'https://admin.test/donations');
   assertEquals(text.includes('@'), false); // no sharer email in the notification
   assertEquals(text.includes('Contact OK'), false);
-  assertStringIncludes(text, 'Sharing:    public on DANDI');
+  assertEquals(text.includes('DANDI'), false);
 
   let seen: { url: string; init: RequestInit } | null = null;
   const notify = resendNotifier(cfg, ((url: string, init: RequestInit) => {

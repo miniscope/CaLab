@@ -51,8 +51,26 @@ export const READ_AHEAD_SPANS = 2;
 /** Spans larger than this are not read ahead of the call that needs them, bytes. */
 const MAX_PREFETCH_BYTES = 64 * 1048576;
 
-/** Decoded pixels: one element per pixel, `Uint16Array` for 16-bit video. */
-export type FramePixels = Uint8Array | Uint16Array;
+/** Decoded pixels as recorded, one element per pixel: `Uint16Array` for 16-bit video. */
+export type RecordedPixels = Uint8Array | Uint16Array;
+
+/**
+ * Frames a stage reads: as recorded (`RecordedPixels`), or spatially binned as `Float32Array`
+ * (each pixel its block's mean, `binnedReader`).
+ */
+export type FramePixels = RecordedPixels | Float32Array;
+
+/**
+ * An array of `n` samples of the type a reader with `info` returns: `Float32Array` when its frames
+ * are spatially binned (`info.spatialBinning` > 1), else by `info.bitDepth`.
+ */
+export function newFramePixels(
+  info: { bitDepth: number; spatialBinning?: number },
+  n: number,
+): FramePixels {
+  if ((info.spatialBinning ?? 1) > 1) return new Float32Array(n);
+  return info.bitDepth === 16 ? new Uint16Array(n) : new Uint8Array(n);
+}
 
 /**
  * A selected file (a local `File` or a hosted `UrlFile`) with its path inside
@@ -132,6 +150,11 @@ export interface FrameSourceInfo {
   device?: DeviceIdentity;
   /** Sessions opened as one recording (`openSessions`), in order. Absent for a plain folder. */
   sessions?: SessionSpan[];
+  /**
+   * K of a reader whose frames are binned K × K (`binnedReader`): its frames are `Float32Array`
+   * block means and `width`, `height` the binned size. Absent: the frames as recorded.
+   */
+  spatialBinning?: number;
 }
 
 /** One session of a multi-session run, as handed to `FrameSource.openSessions`. */
@@ -765,7 +788,7 @@ export class FrameSource {
    * and decoded by wasm straight into `out`, with no allocation per frame.
    * idx1 gaps fall back to shorter slices.
    */
-  async readFrames(start: number, count: number, out?: FramePixels): Promise<FramePixels> {
+  async readFrames(start: number, count: number, out?: RecordedPixels): Promise<RecordedPixels> {
     const n = this.info.frameCount;
     if (
       !Number.isInteger(start) ||
@@ -784,7 +807,7 @@ export class FrameSource {
         `out must be a ${sixteen ? 'Uint16Array' : 'Uint8Array'} of ${total} elements.`,
       );
     }
-    const dst: FramePixels = out ?? (sixteen ? new Uint16Array(total) : new Uint8Array(total));
+    const dst: RecordedPixels = out ?? (sixteen ? new Uint16Array(total) : new Uint8Array(total));
     const bytes = new Uint8Array(dst.buffer, dst.byteOffset, dst.byteLength);
     const bytesPerFrame = px * (sixteen ? 2 : 1);
 
@@ -830,7 +853,7 @@ export class FrameSource {
   }
 
   /** One frame: `readFrames(index, 1)`. */
-  readFrame(index: number): Promise<FramePixels> {
+  readFrame(index: number): Promise<RecordedPixels> {
     return this.readFrames(index, 1);
   }
 
