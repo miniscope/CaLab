@@ -808,6 +808,21 @@ describe('SlowRunner (slow worker side of the hand-off)', () => {
     expect(t.toFast.of('library')).toHaveLength(1);
     expect(t.create).toHaveBeenCalledOnce();
   });
+
+  it('publishes a final library for a run that forwarded no batch (Find new cells off, no seed; or no frame past startFrame)', () => {
+    for (const discover of [false, true]) {
+      const port = recorder<FastToSlow>();
+      const fl = fastLoop(port, fakeBackend().backend, { discover, session: 2 });
+      // Frames 0-2 end before startFrame 6: nothing is forwarded either way.
+      fl.process(new Float32Array(12), 0, 3, calibration);
+      expect(port.of('frames')).toHaveLength(0);
+      fl.end();
+      const t = runner(new Set());
+      for (const { msg } of port.sent) t.r.handle(msg);
+      expect(port.of('end')).toEqual([{ type: 'end', session: 2, frames: 3 }]);
+      expect(t.toMain.of('status').at(-1)?.status.final).toBe(true);
+    }
+  });
 });
 
 describe('cell overlay geometry', () => {

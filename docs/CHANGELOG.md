@@ -28,6 +28,7 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Fixed
 
+- Cala: a run with **Find new cells** off and no seed, or a recording too short to reach the slow loop (under 50 frames), no longer waits forever for its final library: it ends with no cells, as a run that found none, and writes its export.
 - Cala: a short recording (a few hundred frames, read faster than the visit workers first answer) no longer ends Discover with no cells and writes no export ("no cells were found"). Discover's end now waits for its visits out and spends the visit credit its frames banked before the Final settle freezes the cell set.
 - Cala: Discover fits each tile's local background to the pixels inside the field-of-view mask. Where the mask cut a tile (the lens rim, a drawn mask), the background was also pulled towards the zeros outside it. On simulated motion recordings the change is neutral for the whole frame. Results note: `tools/cala-eval/results/2026-12-08-always-valid-crop.md`.
 - Cala: **spatial binning keeps the block mean's fraction.** Binned frames were rounded back to the recording's sample type (whole grey levels), which added about 1/12 grey level² of rounding noise to every binned pixel; they now stay in floating point. Unbinned runs are unchanged. Results note: `tools/cala-eval/results/2026-12-07-binning-precision.md`.

@@ -368,7 +368,7 @@ grouped:
   says why.
 - **Look-back**, **Final settle** (Thorough, Standard, Quick), and under **Stages**,
   **Find new cells** (on by default; off, Discover keeps tracking the cells it has but finds
-  no new ones; this one applies at once, also during a run) and **Extract after Discover**
+  no new ones, so a run without a seed ends with no cells; this one applies at once, also during a run) and **Extract after Discover**
   (on by default; off, the run is **Discover only**: it writes the footprints with the traces
   Discover solved as it read, and skips Extract, for when you only want the footprints).
 - **Advanced** (folded): **Footprint diameter in pixels** set directly (it then overrides the
