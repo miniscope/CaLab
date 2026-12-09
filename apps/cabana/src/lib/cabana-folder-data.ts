@@ -142,6 +142,7 @@ export async function readCabanaBehavior(
       stream: null,
       created,
       positionUnits: b.position?.units ?? 'cm',
+      positionLostValue: b.position ? b.position.lostValue : undefined,
       eventClock: 'neural',
       exclusiveEpochs: b.epochs.filter((e) => e.exclusive).map((e) => stemOf(e.path)),
     });

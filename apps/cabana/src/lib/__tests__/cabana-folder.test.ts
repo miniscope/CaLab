@@ -133,7 +133,11 @@ behavior:
       { name: 'time_markers', path: 'tone/time_markers.csv' },
     ]);
     expect(tone.behavior.epochs).toMatchObject([{ name: 'behavior', exclusive: false }]);
-    expect(labels.behavior.position).toEqual({ path: 'labels/frame_labels.csv', units: 'cm' });
+    expect(labels.behavior.position).toEqual({
+      path: 'labels/frame_labels.csv',
+      units: 'cm',
+      lostValue: -1,
+    });
     expect(labels.behavior.frameLabels).toBe('labels/frame_labels.csv');
   });
 

@@ -9,7 +9,7 @@ const stamps = (ms: number[]) =>
   `Frame Number,Time Stamp (ms),Buffer Index\n${ms.map((t, i) => `${i},${t},0`).join('\n')}\n`;
 
 /** A four-frame, three-cell CaBaNA session folder in memory, events stored frames x cells. */
-const FILES: Record<string, Uint8Array> = {
+const BASE: Record<string, Uint8Array> = {
   'config.yaml': enc(`name: tiny
 neural: {file: neural_deconvolved.npy, timestamps: neural_timestamps.csv, orientation: frames_x_cells}
 behavior:
@@ -34,7 +34,13 @@ behavior:
   'time_markers.csv': enc('label,time_s\ntone,0.05\n'),
 };
 
-async function tiny(): Promise<{ folder: ProjectFolder; session: CabanaSession }> {
+/** The tiny session, with files replaced (or removed, as `null`) by `change`. */
+async function tiny(
+  change: Record<string, Uint8Array | null> = {},
+): Promise<{ folder: ProjectFolder; session: CabanaSession }> {
+  const FILES = Object.fromEntries(
+    Object.entries({ ...BASE, ...change }).filter((e): e is [string, Uint8Array] => e[1] !== null),
+  );
   const files = Object.entries(FILES).map(
     ([p, b]) => [p, new Uint8Array(b)] as [string, Uint8Array<ArrayBuffer>],
   );
@@ -86,5 +92,33 @@ describe('reading a CaBaNA session', () => {
       'time_markers.csv',
       'zone_annotations.csv',
     ]);
+  });
+
+  describe('lost position rows (behavior.position.missing_value)', () => {
+    const configWith = (missing: string) =>
+      enc(
+        new TextDecoder().decode(BASE['config.yaml']).replace('units: cm}', `units: cm${missing}}`),
+      );
+    const xs = async (change: Record<string, Uint8Array | null>) => {
+      const { folder, session } = await tiny(change);
+      const { behavior } = await readCabanaBehavior(folder, session, new Date(0));
+      return Array.from(behavior.arrays.get(behavior.doc.position!.x_cm!)!.data);
+    };
+    const pos = enc('frame,x,y\n0,0,0\n1,-1,-1\n2,3,4\n3,0,6\n');
+
+    it('are rows of -1, -1 by default', async () => {
+      expect(await xs({ 'position.csv': pos })).toEqual([0, Number.NaN, 3, 0]);
+    });
+    it('follow a custom value, and only when both coordinates hold it', async () => {
+      const x = await xs({ 'position.csv': pos, 'config.yaml': configWith(', missing_value: 0') });
+      expect(x).toEqual([Number.NaN, -1, 3, 0]);
+    });
+    it('are none when missing_value is null', async () => {
+      const x = await xs({
+        'position.csv': pos,
+        'config.yaml': configWith(', missing_value: null'),
+      });
+      expect(x).toEqual([0, -1, 3, 0]);
+    });
   });
 });

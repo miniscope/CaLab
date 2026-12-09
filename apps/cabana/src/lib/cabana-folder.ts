@@ -50,7 +50,8 @@ export interface CabanaNeural {
 export interface CabanaBehaviorFiles {
   /** The behavior camera's Miniscope time-stamp file. */
   timestamps: string | null;
-  position: { path: string; units: 'cm' | 'px' } | null;
+  /** `lostValue`: both coordinates of a lost row (`missing_value`, default -1; null = none). */
+  position: { path: string; units: 'cm' | 'px'; lostValue: number | null } | null;
   epochs: CabanaEpochFile[];
   /** Time-marker files (`label, time_s` on the session clock). */
   markers: { name: string; path: string }[];
@@ -260,7 +261,12 @@ function fromConfig(
   };
   const positionPath = position ? at(position.file, 'The position file') : null;
   if (positionPath) {
-    if (units === 'cm' || units === 'px') behavior.position = { path: positionPath, units };
+    const mv = (position as Obj).missing_value;
+    const lostValue = mv === undefined ? -1 : mv === null ? null : (num(mv) ?? -1);
+    if (mv !== undefined && mv !== null && num(mv) === undefined)
+      notes.push(`behavior.position.missing_value "${String(mv)}" is not a number: -1 is used.`);
+    if (units === 'cm' || units === 'px')
+      behavior.position = { path: positionPath, units, lostValue };
     else notes.push(`behavior.position.units "${String(units)}" is not cm or px: not read.`);
   }
   if (beh.clock !== undefined && !behavior.timestamps)
@@ -307,7 +313,7 @@ function fillByName(s: CabanaSession, files: string[]): void {
     if (slot === 'footprints' && !s.footprints) s.footprints = path;
     else if (slot === 'behavior_timestamps' && !b.timestamps) b.timestamps = path;
     else if (slot === 'position' && !b.position) {
-      b.position = { path, units: 'cm' };
+      b.position = { path, units: 'cm', lostValue: -1 };
       s.notes.push(`${baseName(path)}: positions are read as cm (CaBaNA's default).`);
     } else if (slot === 'time_markers' && b.markers.length === 0)
       b.markers.push({ name: stem(path), path });

@@ -20,6 +20,7 @@ import {
   parseMarkersCsv,
   parseMiniscopeTimestamps,
   parseNpz,
+  LOST_POSITION,
   parsePositionCsv,
   sha256Hex,
   writeNpy,
@@ -721,6 +722,11 @@ export interface BehaviorImportOptions {
   eventClock?: ImportClock;
   /** Names of epoch sets whose labels exclude each other (zones). */
   exclusiveEpochs?: string[];
+  /**
+   * The value both coordinates hold in a row the tracker lost; `null` marks none. Default
+   * {@link LOST_POSITION}.
+   */
+  positionLostValue?: number | null;
 }
 
 /** The result of an import. */
@@ -800,9 +806,14 @@ export async function importBehavior(
   const camera = stampFile ? readWith(stampFile, parseMiniscopeTimestamps) : null;
   let position: PositionTable | null = null;
   let positionSource = positionFile;
-  if (positionFile) position = readWith(positionFile, parsePositionCsv);
+  const parsePosition = (text: string) =>
+    parsePositionCsv(
+      text,
+      options.positionLostValue === undefined ? LOST_POSITION : options.positionLostValue,
+    );
+  if (positionFile) position = readWith(positionFile, parsePosition);
   else if (labelsFile && hasColumns(labelsFile.text, 'x', 'y')) {
-    position = readWith(labelsFile, parsePositionCsv);
+    position = readWith(labelsFile, parsePosition);
     positionSource = labelsFile;
     warnings.push(`${labelsFile.path} also gives the position.`);
   }
