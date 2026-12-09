@@ -210,8 +210,8 @@ panel and the export say "the GPU compressor made Discover wait N % of its time;
 streamed recording (the example) keeps its factors however long Discover waits, so its settle does not download
 it again (its Extract does). The export's `compress_wait_s` says how long Discover waited. `?factors=0` turns factors off for streams and
 recordings: Discover only for a stream, and a recording's settle reads the file too.
-`?factors=file` (experimental) compresses a recording's factors on the CPU instead. Look-back runs inside Discover and
-re-reads frames rebuilt from the factors (the window still open from the compressor's frames), not the file; a live
+`?factors=file` (experimental) compresses a recording's factors on the CPU instead. Look-back (at a Look-back level
+above Off) runs inside Discover and re-reads frames rebuilt from the factors (the window still open from the compressor's frames), not the file; a live
 stream's look-back does the same while it streams.
 
 **Field of view.**
@@ -366,7 +366,21 @@ grouped:
   the readout says which it took. These optics are used once the sensor pixel size and the magnification are
   both set (else the assumed Miniscope V4's are, and the readout says so); a footprint out of range (4–64 px) holds the run and the readout
   says why.
-- **Look-back**, **Final settle** (Thorough, Standard, Quick), and under **Stages**,
+- **Look-back**: how much Discover re-reads for each new cell. **Off** (the default for
+  recordings) re-reads nothing during Discover, so a footprint is built only from the frames
+  after its cell's birth until the Final settle, which still runs and gives the same final
+  results as the other levels; nothing else changes. **Standard** (the default for live
+  streams) re-reads one past frame per new frame for the new cell and its neighbours: sharper
+  footprints and cleaner separation of neighbours before the stream ends, for about 10 % more
+  Discover time. **Light** re-reads half as much and **Thorough** twice as much, at about half
+  and twice Standard's extra Discover time; their final results equal Standard's, and the
+  footprints during Discover are slightly less or slightly more sharp. Hover a level for its
+  description; the line under it describes the one picked. A level you pick, or one a config
+  file, the project or the session sets (`lookback.rate`), wins over the default; Save config
+  writes the level only when one is set this way. A config file that sets another
+  `lookback.rate` runs at that rate (shown as Custom). `?lookback=0` turns look-back off altogether, the Final settle too (plain Discover,
+  for measurements), and locks the setting.
+- **Final settle** (Thorough, Standard, Quick), and under **Stages**,
   **Find new cells** (on by default; off, Discover keeps tracking the cells it has but finds
   no new ones, so a run started with it off and without a seed ends with no cells; this one applies at once, also during a run) and **Extract after Discover**
   (on by default; off, the run is **Discover only**: it writes the footprints with the traces
@@ -591,8 +605,8 @@ a row to select the cell; its sort, filter and columns stay while you look at ot
 
 **Settings tab.** What the run was asked to do, from top to bottom:
 
-- **Settings used**: the settings the run started with (for example "Look-back on · Final
-  settle Thorough · Extract after Discover"), and each further value the run asked for
+- **Settings used**: the settings the run started with (for example "Look-back Off ·
+  Final settle Thorough · Extract after Discover"), and each further value the run asked for
   ("Cell body diameter 12 µm") with its source. **Find new cells** can change here (it
   applies at once), and **Change settings and run again** goes back to the setup page with
   these settings.
@@ -697,9 +711,9 @@ A run has two named stages: **Discover** and **Extract** (see
    to keep refinement up"; a slow or paced run no
    longer over-visits. The same recording then gives about the same cells at any speed
    and on any machine. A live stream cannot slow down, so it keeps only the upper limit.
-3. **The Final settle ends Discover.** Discover runs with **look-back**: it also
-   re-reads earlier frames for each new cell, so footprints converge as it goes, and
-   after the last frame it runs a **Final settle** (Thorough by default; pick Quick,
+3. **The Final settle ends Discover.** At a **Look-back** level above Off (a live
+   stream's default, Standard), Discover also re-reads earlier frames for each new cell,
+   so footprints converge as it goes. After the last frame it runs a **Final settle** (Thorough by default; pick Quick,
    Standard or Thorough under **Final settle**) before it publishes the final library.
    The stage track shows **Final settle** while that runs, and **Stop Final settle** on
    the rail keeps what was refined so far. A live stream has no file to re-read: its
@@ -707,8 +721,8 @@ A run has two named stages: **Discover** and **Extract** (see
    the compressor's frames) and runs behind the stream like the rest of the cell model,
    so frames are never held for it. If those factors are given up, look-back stops for the
    rest of the stream and the Run tab says why; with `?factors=0` a stream has no
-   look-back. Untick **Look-back refinement** or open the page with `?lookback=0` to
-   turn it off. There is no separate Refine stage any more: look-back and the Final
+   look-back. **Off** under **Look-back**, a recording's default, stops Discover's look-back
+   reads (the Final settle still runs); open the page with `?lookback=0` to turn off both. There is no separate Refine stage any more: look-back and the Final
    settle replaced it.
 4. **Extract extracts traces.** It replays the recording with the final library, using
    the motion and flicker recorded during Discover, so a cell found late has a trace from

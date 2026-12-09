@@ -256,6 +256,8 @@ const gatherSources = (): RunRecordSources => ({
     residual: () => false,
     lookback: () => true,
     finalSettleLevel: () => 'standard',
+    lookbackLevel: () => 'thorough',
+    lookbackRate: () => 2,
     paceFps: () => 0,
     smoothPlayback: () => true,
     motionBackend: () => 'wasm-off',
@@ -338,6 +340,25 @@ describe('gatherRunRecord', () => {
       pipeline: { ...gatherSources().pipeline, lookbackRun: () => true },
     } as never) as Rec;
     expect(ran.settings).toMatchObject({ lookback: true, lookback_ran: true });
+  });
+
+  it("records the Look-back level and rate the run resolved, the source kind's default included", () => {
+    // A recording with no level set ran at Off: rate 0, not null (null is `lookback` off).
+    const off = gatherRunRecord({
+      ...gatherSources(),
+      pipeline: { ...gatherSources().pipeline, lookbackLevel: () => 'off', lookbackRate: () => 0 },
+    } as never) as Rec;
+    expect(off.settings).toMatchObject({ lookback: true, lookback_level: 'off', lookback_rate: 0 });
+    const disabled = gatherRunRecord({
+      ...gatherSources(),
+      pipeline: {
+        ...gatherSources().pipeline,
+        lookback: () => false,
+        lookbackLevel: () => 'custom',
+        lookbackRate: () => 0,
+      },
+    } as never) as Rec;
+    expect(disabled.settings).toMatchObject({ lookback_level: 'custom', lookback_rate: null });
   });
 
   it('a repeatable run records whether it stayed repeatable, and why not', () => {
@@ -442,6 +463,8 @@ describe('gatherRunRecord', () => {
       residual_preview: false,
       background_settle: 'off',
       settle_cap: 'off',
+      lookback_level: 'thorough',
+      lookback_rate: 2,
       lookback_pool: { planned_S: 1, started_S: 0, started_at_frame: null },
       final_settle_level: 'standard',
       target_speed_fps: 0,
@@ -733,8 +756,20 @@ describe('settingsFromRecord', () => {
       smoothPlayback: false,
     });
     // A record from a build with another level name restores nothing for it.
-    const odd = buildRunRecord(input({ settings: { final_settle_level: 'turbo' } }));
+    const odd = buildRunRecord(
+      input({ settings: { final_settle_level: 'turbo', lookback_level: 'turbo' } }),
+    );
     expect(settingsFromRecord(JSON.parse(JSON.stringify(odd)))).toEqual({});
+    // A Look-back level is restored as itself; a custom one as look-back on at its rate.
+    const level = (lookback_level: string, lookback_rate: number | null) =>
+      settingsFromRecord(
+        JSON.parse(
+          JSON.stringify(buildRunRecord(input({ settings: { lookback_level, lookback_rate } }))),
+        ),
+      );
+    expect(level('light', 0.5)).toEqual({ lookbackLevel: 'light' });
+    expect(level('off', 0)).toEqual({ lookbackLevel: 'off' });
+    expect(level('custom', 3)).toEqual({ lookback: true, lookbackRate: 3 });
     expect(settingsFromRecord(null)).toBeNull();
     expect(settingsFromRecord({ format: 'other' })).toBeNull();
     // A whole run file carries the record inside.
@@ -742,6 +777,21 @@ describe('settingsFromRecord', () => {
       settingsFromRecord(rec),
     );
     expect(settingsFromRecord({ ...rec, record_version: 99 })).toBeNull();
+    // A record with no level (a build before levels) restores the rate its params ran with, as set,
+    // from a whole run file's resolved config; a record alone has no params to read it from.
+    const noLevel = JSON.parse(
+      JSON.stringify(buildRunRecord(input({ settings: { lookback: true } }))),
+    );
+    delete noLevel.settings.lookback_level;
+    delete noLevel.settings.lookback_rate;
+    const runFile = (rate: unknown) => ({
+      format: 'calab-run',
+      config: { resolved: { lookback: { rate } } },
+      record: noLevel,
+    });
+    expect(settingsFromRecord(runFile(1))).toMatchObject({ lookback: true, lookbackRate: 1 });
+    expect(settingsFromRecord(runFile('x'))).not.toHaveProperty('lookbackRate');
+    expect(settingsFromRecord(noLevel)).not.toHaveProperty('lookbackRate');
   });
 
   it('flags a record that ran Refine (a removed stage) without failing', () => {

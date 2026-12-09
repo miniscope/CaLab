@@ -3319,6 +3319,46 @@ fn lookback_2_3000() -> super::LookbackConfig {
     }
 }
 
+/// The app's Look-back level Off (`lookback.enabled` with rate 0): cells are
+/// born and wait for frames, but Discover hands out no look-back frame.
+#[cfg(feature = "jsbindings")]
+#[test]
+fn lookback_rate_0_reads_nothing() {
+    use super::js::JsSlowLoop;
+    let t = 600;
+    let (m, seed) = busy_movie(t);
+    let seed = &seed[..seed.len() / 2];
+    let n_px = N * N;
+    let (slow, mut eng) = start(shard_config(), seed);
+    let off = super::LookbackConfig {
+        rate: 0.0,
+        ..lookback_2_3000()
+    };
+    let mut js = JsSlowLoop::from_parts(slow, eng.library().clone(), Some(off));
+    for k in 0..t {
+        let frame = &m[k * n_px..(k + 1) * n_px];
+        let tr = eng.process(frame).unwrap();
+        let v = eng.library().version() as f64;
+        assert!(js
+            .observe(
+                frame,
+                v,
+                &tr.traces,
+                Some(tr.background.clone()),
+                Some(k as f64)
+            )
+            .unwrap());
+        if let Some(l) = js.step(5_000_000.0).unwrap() {
+            eng.set_library(l.arc().clone()).unwrap();
+        }
+        js.lookback_note((k + 1) as f64, 1.0);
+        assert!(js.lookback_take(1000).is_empty(), "frame {k}");
+    }
+    let st = js.lookback_stats();
+    assert!(st[4] > seed.len() as f64, "births {st:?}");
+    assert_eq!(st[0], 0.0, "requested {st:?}");
+}
+
 /// Hardening: a visit runner built with other slow-loop options refuses the
 /// job; with look-back on, `observe` needs the stream index.
 #[cfg(feature = "jsbindings")]
