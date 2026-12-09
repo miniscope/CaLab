@@ -1,71 +1,71 @@
-# CaLab Data: donations and lab storage
+# CaLab Data: sharing and storage
 
-Status (2026-12-08): design, not built. Replaces the DANDI route of
-[data-donation.md](../../../apps/cala/docs/data-donation.md) (Part A) and
-[open-from-dandi.md](../../../apps/cala/docs/open-from-dandi.md) (Part B).
+Status (2026-12-08): design, not built. Replaces "donations" and the DANDI
+route of [data-donation.md](../../../apps/cala/docs/data-donation.md) (Part A)
+and [open-from-dandi.md](../../../apps/cala/docs/open-from-dandi.md) (Part B).
 
 ## Summary
 
-One private data service for all CaLab apps, at `calab.miniscope.org/storage`:
-
-- **Donate** (any signed-in user): send a recording or a set of files to the
-  CaLab team. Small caps, reviewed by us.
-- **Storage** (approved labs only): a lab uploads raw calcium imaging,
-  behavior annotations (for CaBaNA), traces and results, sees and downloads its
-  own datasets. Larger quota.
+One private data service for all CaLab apps: a **Storage** tab at
+`calab.miniscope.org/storage`, visible to anyone. Any signed-in user can
+**share** data with the CaLab team: raw calcium imaging, behavior annotations
+(for CaBaNA), traces and results. Each share belongs to a lab, whose members
+see, download and delete it.
 
 Nothing is public. Files live in Cloudflare R2 (account "CaLab", bucket
-`calab-shared-datasets`) and are kept there; after our manual review each
-dataset is also backed up to solaris. The DANDI route goes away completely.
+`calab-shared-datasets`) and stay there; after our manual review each share is
+also backed up to solaris. "Donation" is renamed "share" everywhere; the DANDI
+route goes away completely.
 
 ## Decisions
 
-| Topic              | Decision                                                                                                   |
-| ------------------ | ---------------------------------------------------------------------------------------------------------- |
-| Public sharing     | None. No DANDI, no public view, no browse page.                                                            |
-| Who uploads        | Donate: any signed-in user. Storage: members of an approved lab.                                           |
-| Who sees a dataset | Its uploader, members of its lab, and the CaLab team (admin role). Nobody else.                            |
-| Where files live   | R2 is the primary copy (kept, not transit). solaris holds a reviewed backup.                               |
-| Apps               | App-agnostic: cala, CaBaNA, CaDecon, CaTune. Each dataset records which app it is for and what kind it is. |
-| Review             | Every dataset is reviewed by the CaLab team before backup, with the existing notification email.           |
-| Billing            | Separate Cloudflare account "CaLab"; Daniel is Super Administrator and holds the card.                     |
+| Topic            | Decision                                                                                                 |
+| ---------------- | -------------------------------------------------------------------------------------------------------- |
+| Name             | "Share data" / "share", never "donate" / "donation".                                                     |
+| Public data      | None. No DANDI, no public view, no browse page.                                                          |
+| Storage tab      | Visible to anyone; uploading needs sign-in.                                                              |
+| Who sees a share | Its uploader, members of its lab, and the CaLab team (admin role). Nobody else.                          |
+| Where files live | R2 is the primary copy (kept, not transit). solaris holds a reviewed backup.                             |
+| Apps             | App-agnostic: cala, CaBaNA, CaDecon, CaTune. Each share records which app it is for and what kind it is. |
+| Review           | Every share is reviewed by the CaLab team before backup, with the existing notification email.           |
+| Billing          | Separate Cloudflare account "CaLab"; Daniel is Super Administrator and holds the card.                   |
 
-## Users and access
+## Users, labs and access
 
-- **Signed-in user** (Supabase magic link, as today): can donate, sees own
-  donations, can withdraw them.
-- **Lab member**: belongs to one or more approved labs; uploads to, lists,
-  downloads and deletes that lab's datasets.
-- **Lab manager**: a member who can also add and remove members of the lab.
+- **Anyone**: sees the Storage tab, what it is for, the limits and the terms.
+- **Signed-in user** (Supabase magic link, as today): shares data, sees and
+  deletes their own shares.
+- **Lab**: any signed-in user can create a lab (name, PI, institution) and
+  becomes its manager. A user without a lab shares into a personal space with
+  the same limits.
+- **Lab member**: added by the lab's manager by email (they must have signed
+  in once). Sees, downloads and deletes the lab's shares. There is no public
+  list of labs and no self-join, so nobody can add themselves to a lab to read
+  its data.
 - **CaLab team**: `app_metadata.role = 'admin'` (as today); sees and reviews
-  everything, approves labs, sets quotas.
+  everything, can change a lab's limit.
 
-Getting storage access: a signed-in user fills in "Request lab storage" (lab
-name, PI, institution, expected volume). The admin panel lists requests;
-approving creates the lab and makes the requester its manager. The manager
-then adds members by email (they must have signed in once).
+## Shares
 
-## Datasets
-
-A **dataset** is one upload: one session's files that belong together, e.g. a
+A **share** is one upload: one session's files that belong together, e.g. a
 miniscope recording with its timestamps and the matching DeepLabCut file.
 
-| Field              | Notes                                                                                                                              |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `origin`           | `donation` \| `storage`                                                                                                            |
-| `lab_id`           | set for `storage`, null for donations                                                                                              |
-| `app`              | `cala` \| `cabana` \| `cadecon` \| `catune` \| `general`                                                                           |
-| `kinds`            | one or more of `raw-imaging`, `behavior`, `traces`, `results`, `other`                                                             |
-| `title`, `notes`   | free text                                                                                                                          |
-| biology and optics | the existing donation fields (indicator, species, region, scope, fps, ...), all optional for storage                               |
-| `files`            | `[{name, bytes, sha256, kind}]`                                                                                                    |
-| `team_use`         | the uploader allows the CaLab team to use it to develop and benchmark the tools (default off for storage, always on for donations) |
-| `status`           | see below                                                                                                                          |
+| Field              | Notes                                                                                    |
+| ------------------ | ---------------------------------------------------------------------------------------- |
+| `lab_id`           | the lab, or null for the uploader's personal space                                       |
+| `app`              | `cala` \| `cabana` \| `cadecon` \| `catune` \| `general`                                 |
+| `kinds`            | one or more of `raw-imaging`, `behavior`, `traces`, `results`, `other`                   |
+| `title`, `notes`   | free text                                                                                |
+| biology and optics | the existing donation fields (indicator, species, region, scope, fps, ...), optional     |
+| `files`            | `[{name, bytes, sha256, kind}]`                                                          |
+| `benchmark_ok`     | the uploader lets the CaLab team use it to develop and benchmark the tools (default off) |
+| consent            | rights and animal-protocol attestations (as today); credit name and lab                  |
+| `status`           | see below                                                                                |
 
 Accepted files, by extension, checked by the edge function:
 
 - `raw-imaging`: `.avi`, `.tif`/`.tiff`, `.mkv`, `.calaraw.gz` (cala's in-app
-  donate path), `timeStamps.csv`, `metaData.json`
+  share path), `timeStamps.csv`, `metaData.json`
 - `behavior`: DeepLabCut `.csv`/`.h5`, BORIS `.csv`/`.tsv`/`.boris`,
   Keypoint-MoSeq `.h5`/`.csv`, behavior video `.mp4`/`.avi`
 - `traces` and `results`: `.npz`, `.npy`, `.h5`, `.nwb`, `.csv`, `.json`,
@@ -78,25 +78,25 @@ and checks only size and SHA-256.
 Status:
 
 ```text
-uploading → uploaded → approved → backed_up
-                     ↘ rejected (files deleted)
+uploading → uploaded (awaiting review) → approved → backed_up
+                                       ↘ rejected (files deleted)
 any status → deleted (by uploader, lab manager or admin; files deleted in R2 and on solaris)
 ```
 
-## Caps
+## Limits
 
-| Cap                                  | Default              | Set by                        |
-| ------------------------------------ | -------------------- | ----------------------------- |
-| Per donation                         | 10 GB                | `DONATION_MAX_BYTES` (as now) |
-| Open (unreviewed) donations per user | 2                    | as now                        |
-| Per storage dataset                  | 100 GB               | env                           |
-| Per lab total                        | 200 GB               | admin, per lab                |
-| Whole bucket                         | 2 TB                 | env (`DATA_GLOBAL_CAP_BYTES`) |
-| Unfinished upload                    | withdrawn after 48 h | as now                        |
+| Limit                            | Default            | Set by                                |
+| -------------------------------- | ------------------ | ------------------------------------- |
+| Per share                        | 100 GB             | env `SHARE_MAX_BYTES`                 |
+| Shares awaiting review, per user | 3                  | env `SHARE_MAX_OPEN_PER_USER`         |
+| Per lab (or personal space)      | 300 GB             | env default; admin can change per lab |
+| Whole bucket                     | 1 TB, later 2 TB   | env `SHARE_GLOBAL_CAP_BYTES`          |
+| Unfinished upload                | removed after 48 h | as now                                |
 
-Caps are checked before any upload URL is signed, and each signed URL fixes
+Limits are checked before any upload URL is signed, and each signed URL fixes
 its content length, so a client cannot upload more than it declared. A
-Cloudflare budget alert covers the rest (R2 has no hard spend limit).
+Cloudflare budget alert covers the rest (R2 has no hard spend limit). The
+bucket limit is what stops someone from creating many labs to get more space.
 
 ## Upload and download
 
@@ -109,25 +109,24 @@ Cloudflare budget alert covers the rest (R2 has no hard spend limit).
 - The browser computes SHA-256 per file while reading it; solaris re-checks it.
 - Downloads: the edge function checks access and returns a presigned GET
   valid for 1 hour. R2 egress is free.
-- Objects go under `datasets/<dataset_id>/<file>`. The status lives in the
-  row, not in the key, so approval no longer copies objects
-  (`pending/` → `approved/` goes away). The existing `pending/` lifecycle rule
-  stays until the old flow is gone; the default rule keeps aborting unfinished
-  multipart uploads.
+- Objects go under `shares/<share_id>/<file>`. The status lives in the row,
+  not in the key, so approval no longer copies objects (`pending/` →
+  `approved/` goes away). The `pending/` lifecycle rule stays until the old
+  flow is gone; the default rule keeps aborting unfinished multipart uploads.
 
 ## Review and backup
 
 1. Upload finishes → `uploaded`, notification email (as today, now naming the
    app, kinds, lab and size).
-2. Admin panel → **Datasets** (replaces Donations): file list, metadata,
-   preview where the admin panel can decode it (cala raw chunks; CSV head for
-   behavior files), approve or reject.
-3. solaris pulls `approved` datasets hourly (outbound only, existing
+2. Admin panel → **Shares** (replaces Donations): file list, metadata, preview
+   where the admin panel can decode it (cala raw chunks; CSV head for behavior
+   files), approve or reject.
+3. solaris pulls `approved` shares hourly (outbound only, existing
    `calab-ingest` timer), verifies SHA-256, stores them read-only under
-   `/mnt/data_1/mbrosch/calab_data/<lab or donations>/<dataset_id>/`, then marks
-   them `backed_up`. Unlike today, the R2 copy is **not** deleted.
-4. Deletions: the ingest job also lists `deleted` datasets and removes its
-   copy, then confirms.
+   `/mnt/data_1/mbrosch/calab_data/<lab>/<share_id>/`, then marks them
+   `backed_up`. Unlike today, the R2 copy is **not** deleted.
+4. Deletions: the ingest job also lists `deleted` shares and removes its copy,
+   then confirms.
 
 solaris keeps holding only the ingest token: no R2 keys, no Supabase service
 key.
@@ -135,40 +134,51 @@ key.
 ## Pages
 
 - **`apps/storage`** (new Solid app, served at `/storage/`, linked from the
-  landing page and each app's header): sign in; "My donations"; for lab
-  members a lab picker, dataset table (title, app, kinds, size, status,
-  uploaded by, date), upload form (drag in files, pick kinds, metadata), download
-  and delete. "Request lab storage" for signed-in users without a lab.
-- **cala**: the existing Donate panel stays (in-app decode to CALARAW), minus
-  the sharing choice and subject fields; it creates a `donation` dataset with
-  `app = cala`.
+  landing page and each app's header): what sharing is, limits and terms;
+  sign in; "My shares"; lab picker and lab management (create lab, add or
+  remove members); share table (title, app, kinds, size, status, uploaded by,
+  date); upload form (drag in files, pick kinds, metadata); download and
+  delete.
+- **cala**: the Donate panel becomes **Share data** (in-app decode to
+  CALARAW, as today), without the public/CaLab-only choice and the DANDI
+  subject fields; it creates a share with `app = cala`.
 - **CaBaNA**: the app is still a placeholder, so its data comes in through the
   Storage page (`app = cabana`, kind `behavior` plus `traces`). An in-app
   button follows when CaBaNA ships.
-- **Admin panel**: Datasets view (replaces Donations), Labs view (requests,
-  labs, members, quotas, usage).
+- **Admin panel**: Shares view (replaces Donations), Labs view (labs, members,
+  limits, usage).
 
-## Database (donation Supabase project "Cala")
+## Admin access for Daniel
 
-New migration `022_calab_data.sql`:
+- In the "Cala" Supabase project (the one holding shares): Daniel signs in
+  once from the Storage page or cala, then Authentication → Users → his user →
+  App Metadata `{"role": "admin"}`; he signs out and in again. Same in the main
+  project if he should see the other admin tabs.
+- Add his address to `DONATION_NOTIFY_EMAILS` (renamed
+  `SHARE_NOTIFY_EMAILS`) for the review emails.
+- The admin panel is not deployed; today it runs only locally on port 5173 or 5174. Deploying it at `/admin/` is safe (every read and action is checked by
+  RLS and the edge function, not by the page) and saves Daniel a local
+  checkout.
 
-- `labs (id, name, pi, institution, quota_bytes, created_at)`
+## Database (Supabase project "Cala")
+
+New migration `022_calab_shares.sql`:
+
+- `labs (id, name, pi, institution, limit_bytes, created_by, created_at)`
 - `lab_members (lab_id, user_id, role: member | manager)`
-- `lab_requests (id, user_id, lab_name, pi, institution, expected_gb, status, created_at)`
-- `datasets (...)` as above; existing `cala_donations` rows are copied in as
-  `origin = donation, app = cala, kinds = {raw-imaging}`, then
-  `cala_donations` is dropped in a later migration.
-- RLS: read own rows, own labs' rows; admin reads all. All writes go through
-  the edge function (service role), as today.
+- `shares (...)` as above; existing `cala_donations` rows are copied in as
+  `app = cala, kinds = {raw-imaging}`, then `cala_donations` is dropped in a
+  later migration.
+- RLS: read own rows and own labs' rows; admin reads all. All writes go
+  through the edge function (service role), as today.
 - Drops from 021: `sharing`, the DANDI subject fields, `dandi_path`,
   `published_at`, the `published` status and the `cala_donations_public` view.
 
-Edge function: `donation` becomes `data`, with the same auth and cap logic,
+Edge function: `donation` becomes `share`, with the same auth and limit logic,
 plus multipart, lab and download actions. `ingest_published` is removed.
+Env names move from `DONATION_*` to `SHARE_*`.
 
 ## Removing the DANDI route
-
-Code to delete or simplify:
 
 - `packages/community/src/dandi.ts` and its tests; DANDI exports in
   `packages/community/src/index.ts`; `VITE_DONATION_DANDISET` /
@@ -179,42 +189,44 @@ Code to delete or simplify:
   `donation-form.ts`.
 - `ingest_published` and the sharing checks in
   `supabase/functions/donation/index.ts`; the public view.
-- `python/scripts/donation_to_nwb.py` and its tests; DANDI key in
+- `python/scripts/donation_to_nwb.py` and its tests; the DANDI key in
   `~/calab-ingest/ingest.env` on solaris.
 - Docs: `apps/cala/docs/open-from-dandi.md`, the DANDI parts of
   `data-donation.md`, README and USER_GUIDE mentions.
 
 ## Cost
 
-R2 Standard: $0.015 per GB-month now; new account pricing rises to $0.0185
-after 15 March 2027. 1 TB ≈ $15–19 per month, 2 TB (the global cap) ≈ $30–37.
-Egress is free; operations are negligible at this scale. solaris disk is the
-other long-term cost.
+R2 Standard: $0.015 per GB-month now, $0.0185 after 15 March 2027. At the
+1 TB limit ≈ $15–19 per month, at 2 TB ≈ $30–37. Egress is free; operations
+are negligible at this scale. solaris disk is the other long-term cost.
 
 ## Security
 
-| Risk                    | Mitigation                                                                                        |
-| ----------------------- | ------------------------------------------------------------------------------------------------- |
-| Open, unlimited uploads | Sign-in required; caps per donation, user, lab and bucket checked before signing; signed lengths. |
-| Seeing other labs' data | RLS by lab membership; downloads only via edge function after an access check.                    |
-| Leaked keys             | R2 keys only in Supabase secrets; token limited to one bucket; solaris has no R2 keys.            |
-| Malicious files         | Extension allow-list; nothing parsed server-side; solaris stores read-only, checks hashes.        |
-| Runaway cost            | Global cap, lab quotas, Cloudflare budget alert.                                                  |
-| Lost data               | Two copies after review (R2 and solaris).                                                         |
+| Risk                    | Mitigation                                                                                          |
+| ----------------------- | --------------------------------------------------------------------------------------------------- |
+| Open, unlimited uploads | Sign-in required; limits per share, user, lab and bucket checked before signing; signed lengths.    |
+| Seeing other labs' data | RLS by lab membership; members only added by the lab manager; downloads only after an access check. |
+| Leaked keys             | R2 keys only in Supabase secrets; token limited to one bucket; solaris has no R2 keys.              |
+| Malicious files         | Extension allow-list; nothing parsed server-side; solaris stores read-only, checks hashes.          |
+| Runaway cost            | Bucket limit, lab limits, Cloudflare budget alert.                                                  |
+| Lost data               | Two copies after review (R2 and solaris).                                                           |
 
 ## Build order
 
-1. **Remove the DANDI route** (one PR): cala sends `CaLab only` donations
+1. **Remove the DANDI route** (one PR): cala shares go to the CaLab team
    exactly as today.
-2. **Datasets and labs in the database + `data` edge function** with multipart
-   upload; cala donate moves onto it.
-3. **`apps/storage`** page and the admin Datasets and Labs views.
-4. **solaris backup** keeps the R2 copy, verifies hashes, handles deletes.
-5. **CaBaNA** in-app upload, once the app ships.
+2. **Rename donation → share** in UI, code, env and docs, and raise the limits
+   (100 GB per share, 3 awaiting review, 1 TB bucket).
+3. **Shares and labs in the database + `share` edge function** with multipart
+   upload; cala's Share data moves onto it.
+4. **`apps/storage`** page and the admin Shares and Labs views; deploy the
+   admin panel.
+5. **solaris backup** keeps the R2 copy, verifies hashes, handles deletes.
+6. **CaBaNA** in-app upload, once the app ships.
 
 ## Open questions
 
-- Quota defaults (200 GB per lab, 2 TB total) and who pays above them.
-- Should lab storage datasets ever be offered to the cala benchmark (the
-  `team_use` flag), or never by default?
-- What happens to a lab's data when it leaves: kept on solaris, deleted in R2?
+- Should `benchmark_ok` default to off, or be a required choice with nothing
+  preselected?
+- What happens to a lab's data when it is deleted or a lab stops using
+  CaLab: kept on solaris, deleted in R2?
