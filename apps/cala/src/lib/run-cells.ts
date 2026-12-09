@@ -33,6 +33,12 @@ export interface RunCells {
   /** A recording with `?factors=file` (needs `lookback`): at Discover's end the settle may read the factors (`SlowRunner`). */
   factorFile?: boolean;
   /**
+   * Discover's look-back reads the factors the run compresses (needs `lookback` and `compress`):
+   * the compress worker taps its frames and windows to look-back worker 0 (`CompressInit.tap`,
+   * `FactorTap`), and look-back requests carry the frames seen (`at`).
+   */
+  lookbackFactors?: boolean;
+  /**
    * Background settle (frames only; needs `lookback`; absent = off for the run): the run may
    * settle while Discover runs. It starts the first time the target is below Max with a cap
    * above 0; the settle governor (`SettleGovernor` in `lib/settle.ts`) sets its rate. The cap
@@ -89,7 +95,7 @@ export interface RunCells {
 
 /**
  * The run options with their rules applied: `factorSettle` only without `lookback`;
- * `factorFile`, `csettle*` and `sessionStarts` only with `lookback`; `settleFraction` only with
+ * `factorFile`, `lookbackFactors`, `csettle*` and `sessionStarts` only with `lookback`; `settleFraction` only with
  * `lookback` or `factorSettle` and below 1; `csettleYield` and `settleVisitRate` only above 0.
  * Fields that are off or at their default are absent. Idempotent; other keys of `c` are dropped.
  */
@@ -101,6 +107,7 @@ export function normalizeRunCells(c: RunCells): RunCells {
     ...(lookback ? { lookback } : {}),
     ...(factorSettle ? { factorSettle } : {}),
     ...(lookback && c.factorFile === true ? { factorFile: true } : {}),
+    ...(lookback && c.lookbackFactors === true ? { lookbackFactors: true } : {}),
     ...(csettle ? { csettle } : {}),
     ...(csettle && c.csettleYield !== undefined && c.csettleYield > 0
       ? { csettleYield: c.csettleYield }
@@ -177,5 +184,6 @@ export function compressFeedOptions(
     ...(cells.compressGpu ? { gpu: true } : {}),
     ...(cells.compressGpuCheck ? { gpuCheck: cells.compressGpuCheck } : {}),
     ...(cells.compressGpuKeepOnWait ? { gpuKeepOnWait: true } : {}),
+    ...(cells.lookback && cells.lookbackFactors ? { tap: true } : {}),
   };
 }

@@ -211,6 +211,7 @@ const App: Component = () => {
   const lookbackClient = createLookbackClient({
     slow,
     pool: lbPool,
+    ...(compressClient ? { tap: (port: MessagePort) => compressClient.tap(port) } : {}),
     source: () => store.source(),
     blocked: () => {
       const i = store.info();

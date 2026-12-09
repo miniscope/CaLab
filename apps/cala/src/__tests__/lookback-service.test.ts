@@ -93,7 +93,7 @@ async function setup() {
     },
     postMain: () => {},
   });
-  const main = (m: Exclude<MainToLookback, { type: 'connect' }>) => s.handleMain(m);
+  const main = (m: Exclude<MainToLookback, { type: 'connect' | 'tap' }>) => s.handleMain(m);
   main({ type: 'begin', session: 1, source: { entries: [] } });
   // (The worker has taken in the `begin` before any request: the main thread sent it at the start.)
   await settle();
@@ -653,5 +653,136 @@ describe('LookbackService: a throw in a handler is reported', () => {
     ]);
     // The request carries the cause; nothing else is reported.
     expect(t.toMain).toEqual([]);
+  });
+});
+
+describe("LookbackService: Discover's look-back on factors", () => {
+  /** A recording's run with `discover-factors`; the tap server rebuilds frame f as f + 0.5. */
+  async function tapSetup() {
+    const rec = fakeReader();
+    const toSlow: LookbackToSlow[] = [];
+    const pool = new StagePool(3, 4);
+    const tapServed: { frames: number[]; at: number | undefined }[] = [];
+    let taps = 0;
+    const s: LookbackService = new LookbackService({
+      open: () => Promise.resolve({ server: rec.reader, reader: rec.reader, pool }),
+      factorServer: () => {
+        throw new Error('no settle on factors here');
+      },
+      tapServer: (tap) => {
+        taps++;
+        const server: FrameServer = {
+          setLibrary: () => {},
+          async serve(frames, out, _skip, opts) {
+            await tap.reach(opts!.at!);
+            if (tap.gone !== null) {
+              const { FactorsUnavailable } = await import('../lib/factor-tap.ts');
+              throw new FactorsUnavailable(`given up (${tap.gone})`);
+            }
+            tapServed.push({ frames: frames.map((f) => f.frame), at: opts?.at });
+            frames.forEach((f, i) => (out[i] = f.frame + 0.5));
+            return {
+              version: 0,
+              cells: 0,
+              traces: new Float32Array(0),
+              timing: { readMs: 0, preprocessMs: 0, solveMs: 0, otherMs: 0, waitMs: 0 },
+              from: { written: 0, open: frames.length },
+            };
+          },
+          dispose: () => {},
+        };
+        return server;
+      },
+      postSlow: (m) => {
+        toSlow.push(m);
+        if (m.type === 'frames')
+          setTimeout(() => s.handleSlow({ type: 'release', session: m.session, frames: m.frames }));
+      },
+      postMain: () => {},
+    });
+    s.handleMain({ type: 'begin', session: 1, source: { entries: [] } });
+    s.handleMain({ type: 'discover-factors', session: 1 });
+    await settle();
+    let id = 0;
+    const request = (frames: number[], at?: number, final = false) => {
+      const items = Float64Array.from(frames.flatMap((fr) => [fr, -1, 0]));
+      s.handleSlow({
+        type: 'request',
+        session: 1,
+        id: ++id,
+        items,
+        ...(at !== undefined ? { at } : {}),
+        ...(final ? { final } : {}),
+      });
+    };
+    const tapFrames = (start: number, count: number) =>
+      s.handleTap({
+        type: 'frames',
+        session: 1,
+        start,
+        count,
+        quant: 1,
+        data: new Int16Array(count * 2),
+      });
+    return { s, rec, toSlow, request, tapServed, tapFrames, taps: () => taps };
+  }
+
+  it('serves requests with `at` from the tap once it reaches them, and the Final settle from the recording', async () => {
+    const t = await tapSetup();
+    t.request([1, 2], 4);
+    await settle();
+    // The tap has not reached frame 4 yet: nothing is answered.
+    expect(t.toSlow).toHaveLength(0);
+    t.tapFrames(0, 4);
+    await settle();
+    expect(t.tapServed).toEqual([{ frames: [1, 2], at: 4 }]);
+    const a = t.toSlow[0];
+    expect(a.type === 'frames' && a.from).toEqual({ written: 0, open: 2 });
+    // A settle request (no `at`) reads the recording.
+    t.s.handleMain({ type: 'final', session: 1 });
+    t.request([3], undefined, true);
+    await settle();
+    expect(t.rec.prepared.map((p) => p.frames)).toEqual([[3]]);
+    expect(t.taps()).toBe(1);
+  });
+
+  it('reads the recording from the request the factors cannot serve on, and says why once', async () => {
+    const t = await tapSetup();
+    t.tapFrames(0, 2);
+    t.s.handleTap({ type: 'gone', session: 1, reason: 'backlog' });
+    t.request([1], 2);
+    t.request([0], 2);
+    await settle();
+    expect(t.tapServed).toEqual([]);
+    expect(t.rec.prepared.map((p) => p.frames)).toEqual([[1], [0]]);
+    const [a, b] = t.toSlow;
+    expect(a.type === 'frames' && a.fileReason).toMatch(/backlog/);
+    expect(b.type === 'frames' && b.fileReason).toBeFalsy();
+    expect(b.type === 'frames' && b.from).toBeFalsy();
+  });
+
+  it('holds a tap message of a run whose begin has not been handled yet', async () => {
+    const t = await tapSetup();
+    // Session 2's frames come before its begin.
+    t.s.handleTap({
+      type: 'frames',
+      session: 2,
+      start: 0,
+      count: 3,
+      quant: 1,
+      data: new Int16Array(6),
+    });
+    t.s.handleMain({ type: 'begin', session: 2, source: { entries: [] } });
+    t.s.handleMain({ type: 'discover-factors', session: 2 });
+    await settle();
+    t.s.handleSlow({
+      type: 'request',
+      session: 2,
+      id: 50,
+      items: Float64Array.of(1, -1, 0),
+      at: 3,
+    });
+    await settle();
+    expect(t.tapServed).toEqual([{ frames: [1], at: 3 }]);
   });
 });

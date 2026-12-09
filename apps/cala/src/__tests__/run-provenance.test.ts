@@ -496,16 +496,17 @@ describe('gatherRunRecord', () => {
     expect(r.software.git_commit).toBeNull();
   });
 
-  it('records Background settle, its cap and the pool actually started', () => {
+  it('records Background settle as off, and the pool actually started', () => {
     const src = sources();
     src.pipeline.bgSettleOn = () => true;
     src.pipeline.bgSettleCeiling = () => 0.5;
     src.pipeline.bgSettleNeedFirst = () => true;
     // At Max all run: the pool never started.
     let r = gatherRunRecord(src) as Rec;
+    // Background settle never runs, whatever the store says.
     expect(r.settings).toMatchObject({
-      background_settle: 'auto-below-max',
-      settle_cap: 0.5,
+      background_settle: 'off',
+      settle_cap: 'off',
       need_first: true,
       lookback_pool: { planned_S: 1, started_S: 0, started_at_frame: null },
     });
@@ -888,6 +889,7 @@ const sample = (over: Partial<WorkSample> = {}): WorkSample => ({
     paceReanchors: 4,
     halvings: 3,
     slowHalvings: 1,
+    lookbackSource: { written: 900, open: 50, file: 0 },
   },
   ...over,
 });
@@ -1047,6 +1049,7 @@ describe('speed record fields', () => {
       pace_reanchors: 4,
       max_fps_median: 200,
       fast_max_fps_median: 200,
+      lookback_source: { written: 900, open: 50, file: 0, file_reason: null },
     });
     expect(r.slots.slider_schedule).toEqual(sliderSchedule());
     expect(r.slots.slider_schedule.scale).toEqual([10, 500]);
@@ -1058,6 +1061,7 @@ describe('speed record fields', () => {
     expect(old.work.realised.forward_drops).toBeNull();
     expect(old.work.realised.halvings).toBeNull();
     expect(old.work.realised.dose_per_live_frame).toBeNull();
+    expect(old.work.realised.lookback_source).toBeNull();
     expect(old.slots.floor_estimate).toBeNull();
   });
 });
@@ -1249,10 +1253,10 @@ describe('replaying a curve', () => {
       pipeline: { ...gatherSources().pipeline, paceFps: () => 60, bgSettleOn: () => false },
     }) as Rec;
     expect(r.settings.target_speed_fps).toBe(0);
-    expect(r.settings.settle_cap).toBe(1);
+    expect(r.settings.settle_cap).toBe('off');
     expect(settingsFromRecord(JSON.parse(JSON.stringify(r)))).toMatchObject({
       paceFps: 0,
-      bgSettleCeiling: 1,
+      bgSettleOn: false,
       capChangedDuringRun: true,
     });
   });

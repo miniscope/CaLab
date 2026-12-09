@@ -77,8 +77,7 @@ block shows the rate in force during Discover as a **Visit rate** gauge (0 to 0.
 the target ticked and its 2/3 to 4/3 band shaded; its tooltip names the schedule, for example
 "Visit rate 0.075 visits/frame (Auto: fewer new cells lately, …)") and says when the hold binds
 (the gauge turns amber, with "Held at N fps to keep refinement up"); the run log gets an entry
-each time the hold or the target moves. Background settle is told the user's target, not the hold, so a held Max
-run does not start it.
+each time the hold or the target moves.
 
 The Speed block's "max" mark is what the run can actually reach: the fast loop's own
 top speed, lowered to what the visits allow once they have held the run back
@@ -122,7 +121,7 @@ With **Repeatable** on (`compute.repeatable`, off by default; the setup page's f
 Speed, a config file or a project layer), a recording's Discover at a target speed is
 repeatable in its timing (`RunCells.repeatable`; never for a live stream;
 `?debug&repeatable=0|1` overrides the params for measurement). The slow
-worker hands out tile visits and look-back requests (need-driven and Background settle)
+worker hands out tile visits and need-driven look-back requests
 only at batch ends, and applies what comes back two batches (16 frames) later, in the order
 it went out (`ApplyBarrier`, `src/lib/apply-barrier.ts`); it waits there for anything late.
 Libraries are published at batch ends only and stamped with that batch's last frame; the
@@ -226,6 +225,22 @@ frame is 0, as it is outside the FOV mask, so no stage meets a missing sample.
   disk (one session, or a Joint run of several).
   Where they cannot run (a live stream) the panel says why, and
   the footprints get no refinement after Discover.
+- **Look-back reads the factors** on the factor route (a recording's default).
+  Look-back is need-driven: about 1 re-read frame per Discover frame
+  (`lookback.rate`, an internal param, 0 to 64), within the last 150 s
+  (`lookback.horizon_s`).
+  A request carries the stream frames the slow loop had seen when it was taken
+  (`at`); each frame comes from the factors if its window had closed by then,
+  else from the compressor's quantized frames of the open window, which the
+  compress worker taps to look-back worker 0 and keeps until the window is
+  written (`src/lib/factor-tap.ts`). A window closed but not yet written is
+  waited for. The source depends only on frame indices, so a repeatable run
+  stays repeatable. The open buffer holds about one window plus the slow
+  loop's lag, 2 bytes per pixel per frame. If the factors are given up (a
+  compress backlog, the GPU lost), look-back reads the recording from that
+  request on and the run record says why (`work.realised.lookback_source`).
+  Background settle does not run. See
+  `tools/cala-eval/results/2026-12-09-lookback-on-factors.md`.
 - **Extract after Discover** (`stages.extract`, on by default for recordings)
   starts Extract when Discover finishes (its Final settle included). Off, the
   run is **Discover only**: it writes the footprints with the traces Discover
@@ -411,7 +426,7 @@ compose with the sessions. It is the kind of a plan step, chosen in the project 
   cell ids. The engine runs straight across a boundary, as it did when sessions
   were concatenated by hand.
 - **Look-back in a Joint run.** While Discover runs, look-back (need-driven
-  and the Background settle) re-reads frames of the current session only:
+  only) re-reads frames of the current session only:
   from a session's first frame on, the slow loop never hands out an earlier
   frame (`SlowLoop.setLookbackFloor`), so a frame is never preprocessed across
   a boundary. The Final settle after the last frame samples the whole run (the

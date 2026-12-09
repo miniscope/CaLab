@@ -162,6 +162,8 @@ export interface LookbackSolved {
   background?: Float32Array;
   /** Where this answer's time went (instrumentation only). */
   timing: LookbackTiming;
+  /** Discover's look-back on factors: frames from written windows and from the open one (absent: not on factors). */
+  from?: { written: number; open: number };
 }
 
 export class LookbackReader {
