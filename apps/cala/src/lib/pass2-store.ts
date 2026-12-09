@@ -115,6 +115,8 @@ export function createPass2Store(
   let generation = 0;
   /** The trace files of the current run or result (deleted when replaced or cleared). */
   let file: TraceFile | null = null;
+  /** Frames the current Extract's trace solve met with a non-finite pixel (null: none counted yet). */
+  let framesWithMissing: number | null = null;
   let signedFile: TraceFile | null = null;
   /** The job in the compress worker, and whether the current run is a factor run (cancel needs the pipeline for a replay only). */
   let factorJob: FactorJob | null = null;
@@ -161,6 +163,7 @@ export function createPass2Store(
         if (!c || c.ids.length !== ctx.cellCount || c.ids.some((id, i) => id !== ctx.ids[i]))
           throw new Error('Extract got no traces for the final library.');
         ctx.traces.append(step.start, c.traces);
+        if (c.framesWithMissing !== undefined) framesWithMissing = c.framesWithMissing;
         if (ctx.signed) {
           if (c.signed && c.signed.length === c.traces.length) {
             ctx.signed.append(step.start, c.signed);
@@ -255,6 +258,7 @@ export function createPass2Store(
    * solved its last frames with an earlier version than the final one).
    */
   async function run(use?: { library: LibraryView; bytes: Uint8Array }): Promise<void> {
+    framesWithMissing = null;
     // Only a live stream's Extract solves on factors (it has no file). A recording or Joint run
     // on the factor route replays the file whatever state its factors are in: the factors serve
     // its Final settle only. See tools/cala-eval/results/2026-12-04-factor-trace-error.md and
@@ -510,6 +514,8 @@ export function createPass2Store(
     blockedReason,
     /** The trace file of the current run (for measurements). */
     traceFile: () => file,
+    /** Frames the last Extract's trace solve met with a non-finite pixel (null: not counted). */
+    framesWithMissing: () => framesWithMissing,
     run,
     cancel,
     clear,

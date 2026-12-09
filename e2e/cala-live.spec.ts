@@ -209,10 +209,13 @@ test('Cala: a live stream settles and extracts on its factors after it ends, by 
   expect(settle.settle!.fed).toBeGreaterThan(0);
   // The export: Extract's traces, the live traces, the sources and the note.
   const npz = await exportNpz(page);
-  for (const name of ['traces.npy', 'traces_signed.npy', 'traces_live.npy'])
-    expect(hasEntry(npz, name), name).toBe(true);
   const meta = metaText(npz);
+  for (const name of ['traces.npy', 'traces_signed.npy', 'traces_live.npy', 'keep_mask.npy'])
+    expect(hasEntry(npz, name), name).toBe(true);
   expect(meta).toContain('"format_version":10');
+  // The stream's keep region, and no trace solve met a missing sample in Discover or look-back.
+  expect(meta).toMatch(/"keep":\{"mask":"keep_mask","area_px":[1-9]/);
+  expect(meta).toMatch(/"frames_with_missing":\{"discover":0,"lookback":(0|null),/);
   expect(meta).toContain('"settle_source":"factors"');
   expect(meta).toContain('"source":"factors"');
   expect(meta).toContain('there was no file to re-read');

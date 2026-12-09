@@ -75,7 +75,15 @@ export type SlowToLookback =
        * Absent: the newest in hand.
        */
       pins?: LookbackPins;
+      /**
+       * The keep region (`KeepRegion.version`, sent before as `keep`) the slow loop held when it
+       * issued the request: the frames are 0 outside it and solved with the library cropped to it.
+       * Absent: the sensor FOV mask (no keep sent yet).
+       */
+      keepVersion?: number;
     }
+  /** Discover's keep region `version` (1 = kept; a copy, transferred), ahead of the requests issued under it. */
+  | { type: 'keep'; session: number; version: number; mask: Uint8Array }
   /** Solve the `hold` request `id` now, with the newest library that came before this message. */
   | { type: 'solve'; session: number; id: number }
   /** Give up the `hold` request `id` (Stop, cancelled requests): it is not answered. */
@@ -127,6 +135,8 @@ export type LookbackToSlow =
       traces: Float32Array;
       /** The background coefficients of the same solve, frame after frame (absent: no cells). */
       background?: Float32Array;
+      /** Frames this worker's trace solve met with a non-finite pixel so far (absent: not counted). */
+      framesWithMissing?: number;
       /** What the worker spent on this answer (instrumentation only; absent: not reported). */
       timing?: LookbackTiming;
       /** When the worker posted it, epoch ms (instrumentation only: the `?debug` relay timing). */

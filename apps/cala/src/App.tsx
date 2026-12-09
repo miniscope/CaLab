@@ -952,7 +952,10 @@ const App: Component = () => {
         const f = pipeline.flatField();
         return { reused: f.reused, keySource: f.key?.source ?? null };
       },
+      keep: () => pipeline.record().keep,
+      framesWithMissing: pipeline.framesWithMissing,
     },
+    extractFramesWithMissing: pass2.framesWithMissing,
     slowStatus: () => cells.status(),
     stageRuns: () => stageLog.runs(),
     info: () => store.info(),
@@ -1117,6 +1120,7 @@ const App: Component = () => {
         umPerPixel: pixelScaleOf(pipeline.runParams()?.engine.cell_diameter),
         result: r,
         run: pipeline.record().snapshot(),
+        keepCellsDropped: cells.status()?.keep?.cellsDropped ?? null,
         flatField: pipeline.record().flatFieldApplied,
         flatFieldMap: pipeline.flatFieldMap(),
         bitDepth: i.bitDepth,

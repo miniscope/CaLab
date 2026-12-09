@@ -66,6 +66,12 @@ export interface LookbackReaderLike extends FrameServer {
   setFlatField(map: FlatFieldMap | null, seq?: number): void;
   /** The run's resolved params (`run-params.ts`): its motion corrector and trace engine follow them. */
   setParams(params: string): void;
+  /** Keep region `version` (1 = kept), ahead of the requests issued under it. */
+  setKeep(version: number, mask: Uint8Array): void;
+  /** Serve the next requests under keep region `version` (undefined: the sensor FOV mask). */
+  useKeep(version: number | undefined): void;
+  /** Frames the trace solve met with a non-finite pixel so far. */
+  readonly framesWithMissing: number;
   applyLibrary(upTo?: number): void;
   prepare(
     frames: { frame: number; block: number }[],
@@ -234,6 +240,9 @@ export class LookbackService {
     switch (msg.type) {
       case 'library':
         this.withRun(msg.session, (_, o) => o.slot.setLibrary(msg.version, msg.bytes));
+        return;
+      case 'keep':
+        this.withRun(msg.session, (_, o) => o.reader?.setKeep(msg.version, msg.mask));
         return;
       case 'factors': {
         const r = this.run;
@@ -489,6 +498,7 @@ export class LookbackService {
         let prepared: LookbackPrepared | null = null;
         let failed: unknown = null;
         try {
+          reader.useKeep(msg.keepVersion);
           prepared = await reader.prepare(frames, out, msg.pins);
         } catch (err) {
           failed = err;
@@ -507,6 +517,8 @@ export class LookbackService {
           pool.release(out);
           return;
         }
+        // (Another request may have been served under another keep while this one waited.)
+        reader.useKeep(msg.keepVersion);
         solved = reader.solve(prepared!, msg.skip);
       } else {
         // A factor server: nothing to prepare ahead; a held request is served whole on its cue.
@@ -536,6 +548,7 @@ export class LookbackService {
           frames: out,
           traces: solved.traces,
           ...(solved.background ? { background: solved.background } : {}),
+          ...(reader ? { framesWithMissing: reader.framesWithMissing } : {}),
           timing,
         },
         transfer,

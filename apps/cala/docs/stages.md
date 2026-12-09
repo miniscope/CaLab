@@ -183,6 +183,37 @@ page offers 2 × 2 only then. A Joint run's sessions share one binning, a
 seed's footprints must be on the run's grid, and flat-field maps are cached
 per processed frame size.
 
+## Keep region
+
+Registration moves the sensor's FOV mask over the tissue, so near its edge a registered pixel
+holds data in some frames and not in others. **Keep** is the set of registered pixels that held
+data in every frame so far, and every stage in tissue coordinates reads only keep: outside it the
+frame is 0, as it is outside the FOV mask, so no stage meets a missing sample.
+
+- **Stage C owns it.** `BackStage` (trace worker) holds the engine's `KeepRegion` and extends it
+  with each batch's shifts before the back half sees the batch. Keep only shrinks (it starts as
+  the unmoved mask and the first shift replaces it). The back half (`Preprocessor.setKeep`)
+  zeroes the frame outside keep before the noise map and the floor see it.
+- **The fast loop** crops its library to keep (`TraceLibrary.cropped`; every worker gives a
+  published library under a keep the same version, `(v & 0xFFFFFFFF) | (k << 32)`), QC takes
+  it, and a `keep` message goes to the slow worker ahead of the batch solved under it.
+- **The slow loop** takes keep between visits (`SlowLoop.setKeep`): footprints are cropped, and a
+  cell whose rounded centre leaves keep is dropped (no tomb; counted as `cells_dropped`). Visit
+  workers and look-back readers get keep too; each look-back request names the keep version it
+  is for, and the reader crops its library to it before solving.
+- **Joint runs**: a session start intersects keep with the new session's first shift (the run's
+  keep only shrinks); the run record lists keep at each session start. Every session's export
+  carries the run's final keep.
+- **Seeded runs and Apply**: the seed's cells are placed first, then cropped to keep like any
+  other; a seed cell whose centre is outside keep is dropped.
+- **Extract** solves every frame under Discover's final keep (`RunRecord.keep`), from frame 0.
+- **Factors** are compressed from the back half's output, so each frame is already 0 outside the
+  keep in force at that frame; the footprints a live stream's Extract on factors solves with are
+  0 outside the final keep.
+- **Seen in**: the run record's `keep` block (run-record.md), the export's `keep_mask` and
+  `meta_json.keep`, the outline on the registered views of the field of view, and over the
+  factors inspector's frame views, whose Raw shows the whole frame.
+
 ## Order
 
 - Extract runs only after Discover has finished and the slow loop has
@@ -317,6 +348,7 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
 - **Flicker.** Replayed from the record.
 - **Flat field.** Discover's newest map is applied from frame 0. It gets no
   more updates.
+- **Keep region.** Discover's final keep, from frame 0 (see Keep region).
 - **Noise map and preprocessor state.** Rebuilt by the replay from the
   calibrated state.
 - **Not carried over.** The fast loop's trace-solver warm start: the replay
@@ -435,8 +467,8 @@ nothing changes, and a one-session run is byte-identical to before.
   - The reference is the previous session's registered frames, not the
     corrector's template, because the template covers only the registration
     region (at most 384 px), too small for a ±40 px search.
-  - Pixels the warp brings in from outside the FOV are missing data, as for
-    the per-frame shifts. The flat-field estimator gets the session's
+  - Pixels the warp brings in from outside the FOV leave keep, as for the
+    per-frame shifts (see Keep region). The flat-field estimator gets the session's
     translation added to each shift, and no frames of a rotated session.
 - **Flicker (stage A).** The flicker reference is re-seated on the new session,
   as at the start of a recording, so a brightness step is not read as flicker

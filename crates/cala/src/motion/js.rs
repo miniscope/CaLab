@@ -356,3 +356,78 @@ impl JsSessionAligner {
         }
     }
 }
+
+/// The keep region of a rigidly registered recording (see the Rust
+/// `KeepRegion`): the pixels that held data in every frame so far. It only
+/// shrinks, except at a session's first shift, which replaces the unmoved
+/// source mask it starts from.
+#[wasm_bindgen(js_name = KeepRegion)]
+pub struct JsKeepRegion {
+    inner: super::KeepRegion,
+}
+
+#[wasm_bindgen(js_class = KeepRegion)]
+impl JsKeepRegion {
+    /// Keep before any frame: `source_mask` (`width * height`, nonzero =
+    /// inside; the sensor's FOV mask).
+    #[wasm_bindgen(constructor)]
+    pub fn new(width: u32, height: u32, source_mask: &[u8]) -> Result<JsKeepRegion, JsError> {
+        init_panic_hook();
+        let inner = super::KeepRegion::new(height as usize, width as usize, source_mask)
+            .map_err(|e| js_err("KeepRegion", e))?;
+        Ok(JsKeepRegion { inner })
+    }
+
+    /// Take every frame of a batch, registered by the rigid shifts `dy[i]`,
+    /// `dx[i]` (the motion records' shifts). Returns whether keep changed.
+    pub fn extend(&mut self, dy: &[f32], dx: &[f32]) -> Result<bool, JsError> {
+        if dy.len() != dx.len() {
+            return Err(js_err("KeepRegion.extend", "one dx per dy"));
+        }
+        let mut changed = false;
+        for (&a, &b) in dy.iter().zip(dx) {
+            changed |= self
+                .inner
+                .extend((a, b))
+                .map_err(|e| js_err("KeepRegion.extend", e))?;
+        }
+        Ok(changed)
+    }
+
+    /// A new session of a Joint run starts: its frames are registered from
+    /// `source_mask` (the FOV mask as the session warp moved it). Keep stays
+    /// the intersection with the earlier sessions' keep. Returns whether keep
+    /// changed.
+    #[wasm_bindgen(js_name = beginSession)]
+    pub fn begin_session(&mut self, source_mask: &[u8]) -> Result<bool, JsError> {
+        self.inner
+            .begin_session(source_mask)
+            .map_err(|e| js_err("KeepRegion.beginSession", e))
+    }
+
+    /// 1 = kept, `width * height`.
+    pub fn mask(&self) -> Vec<u8> {
+        self.inner.mask().to_vec()
+    }
+
+    /// Pixels kept.
+    #[wasm_bindgen(getter)]
+    pub fn area(&self) -> u32 {
+        self.inner.area() as u32
+    }
+
+    /// Times keep changed (0: never).
+    #[wasm_bindgen(getter)]
+    pub fn version(&self) -> u32 {
+        self.inner.version()
+    }
+
+    /// The band lost per side, px: `[top, bottom, left, right]`.
+    pub fn bounds(&self) -> Vec<u32> {
+        let b = self.inner.bounds();
+        [b.top, b.bottom, b.left, b.right]
+            .iter()
+            .map(|&v| v as u32)
+            .collect()
+    }
+}
