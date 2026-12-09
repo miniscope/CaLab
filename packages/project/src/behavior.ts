@@ -490,6 +490,8 @@ export interface BehaviorParts {
     table: PositionTable;
     units: 'px' | 'cm';
     clock?: ImportClock;
+    /** The frame times a frame-numbered table is placed by, in place of the camera's. */
+    frameTimes?: FrameTimes | null;
     provenance: BehaviorProvenance;
   } | null;
   pose?: PoseParts | null;
@@ -607,7 +609,7 @@ export async function buildBehavior(parts: BehaviorParts): Promise<Behavior> {
           point: 'centroid',
           clock: on(pos.clock ?? 'camera'),
           frames: pos.table.frames ? i32('position.frames', pos.table.frames) : null,
-          t_s: f64('position.t_s', positionTimes(pos.table, cam)),
+          t_s: f64('position.t_s', positionTimes(pos.table, pos.frameTimes ?? cam)),
           x_px: pos.units === 'px' ? f64('position.x_px', pos.table.x) : null,
           y_px: pos.units === 'px' ? f64('position.y_px', pos.table.y) : null,
           x_cm: pos.units === 'cm' ? f64('position.x_cm', pos.table.x) : null,
@@ -727,6 +729,12 @@ export interface BehaviorImportOptions {
    * {@link LOST_POSITION}.
    */
   positionLostValue?: number | null;
+  /**
+   * The miniscope's frame numbers and times. Used only when no camera time stamps are given: a
+   * position or frame-label file that counts frames then counts the miniscope's frames and is on
+   * the neural clock, as CaBaNA's loader reads a session without behavior time stamps.
+   */
+  neuralFrames?: FrameTimes | null;
 }
 
 /** The result of an import. */
@@ -804,6 +812,7 @@ export async function importBehavior(
   const labelsFile = single('frame-labels-csv', 'frame-labels');
 
   const camera = stampFile ? readWith(stampFile, parseMiniscopeTimestamps) : null;
+  const neuralFrames = camera ? null : (options.neuralFrames ?? null);
   let position: PositionTable | null = null;
   let positionSource = positionFile;
   const parsePosition = (text: string) =>
@@ -875,6 +884,9 @@ export async function importBehavior(
         ? {
             table: position,
             units: options.positionUnits,
+            ...(neuralFrames && position.frames
+              ? { clock: 'neural' as const, frameTimes: neuralFrames }
+              : {}),
             provenance: importedProvenance(
               positionSource === labelsFile ? 'frame-labels-csv' : 'position-csv',
             ),
@@ -891,6 +903,7 @@ export async function importBehavior(
     frameLabels: labelsFile
       ? {
           ...readWith(labelsFile, parseFrameLabels),
+          ...(neuralFrames ? { clock: 'neural' as const } : {}),
           provenance: importedProvenance('frame-labels-csv'),
         }
       : null,

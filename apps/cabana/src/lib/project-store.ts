@@ -288,11 +288,13 @@ createRoot(() => {
           let behavior: Behavior | null = null;
           let behaviorError: string | null = null;
           const sources: SourceFile[] = [];
+          let neuralFrames: { frames: number[]; t_s: number[] } | null = null;
           try {
             const l = loose().get(s.session);
             if (s.folder) {
               const a = await readCabanaActivity(p.folder, s.folder);
               sources.push(...a.sources);
+              neuralFrames = { frames: a.frameNumbers, t_s: Array.from(a.frameTimes) };
               activity = a;
             } else
               activity = await readActivity(
@@ -307,7 +309,8 @@ createRoot(() => {
           if (kept) behavior = kept;
           else if (s.folder && s.behavior.status === 'ok') {
             try {
-              behavior = (await readCabanaBehavior(p.folder, s.folder, new Date())).behavior;
+              behavior = (await readCabanaBehavior(p.folder, s.folder, new Date(), neuralFrames))
+                .behavior;
               sources.push(
                 ...behavior.doc.sources.map((f) => ({
                   ...f,

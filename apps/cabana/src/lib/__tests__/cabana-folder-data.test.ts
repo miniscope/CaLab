@@ -94,6 +94,33 @@ describe('reading a CaBaNA session', () => {
     ]);
   });
 
+  it('places frame-numbered position on the neural frames when there are no behavior time stamps', async () => {
+    const config = new TextDecoder()
+      .decode(BASE['config.yaml'])
+      .replace('  timestamps: behavior_timestamps.csv\n', '');
+    const { folder, session } = await tiny({
+      'config.yaml': enc(config),
+      'behavior_timestamps.csv': null,
+    });
+    expect(session.behavior.timestamps).toBeNull();
+    const a = await readCabanaActivity(folder, session);
+    expect(a.frameNumbers).toEqual([0, 1, 2, 3]);
+    const neuralFrames = { frames: a.frameNumbers, t_s: Array.from(a.frameTimes) };
+    const { behavior } = await readCabanaBehavior(folder, session, new Date(0), neuralFrames);
+    const { doc } = behavior;
+    expect(doc.camera).toBeNull();
+    expect(doc.position?.clock).toBe('neural');
+    expect(Array.from(behavior.arrays.get(doc.position!.t_s)!.data)).toEqual([
+      -0.02, 0.013, 0.046, 0.08,
+    ]);
+    expect(doc.epochs[0]).toMatchObject({ name: 'zones', clock: 'neural' });
+    expect(doc.epochs[0].bouts).toHaveLength(1);
+    // Without the neural frames there is nothing to place the position by.
+    await expect(readCabanaBehavior(folder, session, new Date(0))).rejects.toThrow(
+      /counts camera frames/,
+    );
+  });
+
   describe('lost position rows (behavior.position.missing_value)', () => {
     const configWith = (missing: string) =>
       enc(

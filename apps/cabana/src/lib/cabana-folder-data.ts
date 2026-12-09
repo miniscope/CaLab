@@ -43,13 +43,14 @@ const describe = async (path: string, role: string, buf: ArrayBuffer): Promise<S
 
 /**
  * The session's neural matrix, cells x frames, with cell ids the row numbers and frame times from
- * the neural time stamps (else frame / `fs`). Throws `SessionInputError` when it cannot be read or
+ * the neural time stamps (else frame / `fs`), and the frame numbers the time stamps count (else
+ * 0, 1, ...), which place frame-numbered behavior when there are no behavior time stamps. Throws `SessionInputError` when it cannot be read or
  * its frames do not match the time stamps.
  */
 export async function readCabanaActivity(
   folder: ProjectFolder,
   s: CabanaSession,
-): Promise<SessionActivity & { sources: SourceFile[] }> {
+): Promise<SessionActivity & { sources: SourceFile[]; frameNumbers: number[] }> {
   const n = s.neural;
   if (!n) throw new SessionInputError(s.notes.join(' ') || 'The session has no neural file.');
   const buf = await readBytes(folder, n.path);
@@ -70,6 +71,7 @@ export async function readCabanaActivity(
   else values.set(src);
   const sources = [await describe(n.path, 'neural-activity', buf)];
   let frameTimes: Float64Array;
+  let frameNumbers = Array.from({ length: frames }, (_, i) => i);
   let fs: number;
   const notes = [`${n.kind} values from ${n.path}; cell ids are row numbers.`];
   if (n.timestamps) {
@@ -77,7 +79,9 @@ export async function readCabanaActivity(
     sources.push(await describe(n.timestamps, 'neural-timestamps', tbuf));
     let t: number[];
     try {
-      t = parseMiniscopeTimestamps(new TextDecoder().decode(tbuf)).t_s;
+      const parsed = parseMiniscopeTimestamps(new TextDecoder().decode(tbuf));
+      t = parsed.t_s;
+      frameNumbers = parsed.frames;
     } catch (e) {
       throw new SessionInputError(`${n.timestamps}: ${errMsg(e)}`);
     }
@@ -102,18 +106,22 @@ export async function readCabanaActivity(
     frameTimes,
     notes,
     sources,
+    frameNumbers,
   };
 }
 
 /**
  * The session's behavior, imported from its files in the page: epochs and markers named as in
- * the config and on the neural clock, epochs cleaned as the config asks. Throws
- * `SessionInputError` when a file cannot be read or imported.
+ * the config and on the neural clock, epochs cleaned as the config asks. Without behavior time
+ * stamps, frame-numbered position and frame labels count the neural frames (`neuralFrames`, from
+ * `readCabanaActivity`), as CaBaNA's loader reads them. Throws `SessionInputError` when a file
+ * cannot be read or imported.
  */
 export async function readCabanaBehavior(
   folder: ProjectFolder,
   s: CabanaSession,
   created: Date,
+  neuralFrames: { frames: number[]; t_s: number[] } | null = null,
 ): Promise<{ behavior: Behavior; warnings: string[] }> {
   const b = s.behavior;
   const paths = [
@@ -143,6 +151,7 @@ export async function readCabanaBehavior(
       created,
       positionUnits: b.position?.units ?? 'cm',
       positionLostValue: b.position ? b.position.lostValue : undefined,
+      neuralFrames,
       eventClock: 'neural',
       exclusiveEpochs: b.epochs.filter((e) => e.exclusive).map((e) => stemOf(e.path)),
     });
