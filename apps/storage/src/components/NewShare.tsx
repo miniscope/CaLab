@@ -60,7 +60,8 @@ export interface NewShareProps {
   onDone: () => void;
 }
 
-type TextKey = 'title' | 'credit_name' | 'credit_lab' | 'led_power' | 'gain';
+type TextKey =
+  'title' | 'credit_name' | 'credit_lab' | 'led_power' | 'gain' | 'animal_id' | 'session_label';
 type NumberKey = 'pixel_size_um' | 'depth_um';
 type LongKey = 'notes' | 'task_details' | 'analysis_settings';
 type CheckKey = 'rights_attested' | 'protocol_attested' | 'contact_ok';
@@ -326,6 +327,12 @@ export function NewShare(props: NewShareProps): JSX.Element {
                 />
                 {text('led_power', 'LED power', 64)}
                 {text('gain', 'Gain', 64)}
+                <p class="storage-muted">
+                  Several sessions of the same animal are especially useful: share each session
+                  separately and give them the same animal ID.
+                </p>
+                {text('animal_id', 'Animal ID', 64)}
+                {text('session_label', 'Session (e.g. day 3 of 5)', 64)}
               </>
             ))}
             {section('behavior', 'annotated, with the task', () => (

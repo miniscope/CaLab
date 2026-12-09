@@ -39,7 +39,8 @@ export const SECTION_KINDS: Record<Section, readonly ShareKind[]> = {
 export const WANTED: readonly { title: string; detail: string }[] = [
   {
     title: 'Raw calcium imaging, unprocessed',
-    detail: 'straight from the scope, e.g. Miniscope AVI/TIFF + timestamps',
+    detail:
+      'straight from the scope, e.g. Miniscope AVI/TIFF + timestamps; several sessions of the same animal are especially useful',
   },
   {
     title: 'Annotated behavior files',
@@ -108,6 +109,8 @@ export interface FormState {
   expression: string;
   led_power: string;
   gain: string;
+  animal_id: string;
+  session_label: string;
   // Behavior
   task: string;
   annotation_tool: string;
@@ -143,6 +146,8 @@ export const emptyForm = (): FormState => ({
   expression: '',
   led_power: '',
   gain: '',
+  animal_id: '',
+  session_label: '',
   task: '',
   annotation_tool: '',
   task_details: '',
@@ -199,6 +204,8 @@ export function metaOf(f: FormState): Record<string, unknown> {
     put('expression', f.expression);
     put('led_power', f.led_power);
     put('gain', f.gain);
+    put('animal_id', f.animal_id);
+    put('session_label', f.session_label);
   }
   if (f.behavior) {
     put('task', f.task);
