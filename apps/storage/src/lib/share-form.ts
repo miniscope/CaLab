@@ -46,7 +46,14 @@ export const WANTED: readonly { title: string; detail: string }[] = [
     title: 'Annotated behavior files',
     detail: 'plus the task details of the experiment',
   },
-  { title: 'Analyzed data', detail: 'with the tool and settings used' },
+  {
+    title: 'Analyzed data',
+    detail: 'with the tool and settings used; hand-curated cells are especially welcome',
+  },
+  {
+    title: 'Electrophysiology recorded together with imaging',
+    detail: 'ground truth for spike inference; rare and very valuable',
+  },
 ];
 
 /** Behavior task (preset dropdown; "Other…" for anything else). */
@@ -90,6 +97,9 @@ export const LONG_TEXT_MAX = 4000;
 // Form
 // ---------------------------------------------------------------------------
 
+/** A yes / no question; '' not given. */
+export type YesNo = '' | 'no' | 'yes';
+
 export interface FormState {
   title: string;
   notes: string;
@@ -111,16 +121,22 @@ export interface FormState {
   gain: string;
   animal_id: string;
   session_label: string;
+  /** Electrophysiology recorded at the same time; '' not given. */
+  ephys: YesNo;
   // Behavior
   task: string;
   annotation_tool: string;
   task_details: string;
+  /** Timestamps of the scope and the behavior camera included; '' not given. */
+  synced: YesNo;
   // Analyzed data
   analysis_tool: string;
   analysis_settings: string;
   /** '' not given. */
-  deconvolved: '' | 'no' | 'yes';
+  deconvolved: YesNo;
   deconvolution_method: string;
+  /** Cells curated by hand; '' not given. */
+  curated: YesNo;
   // Credit and consent
   credit_name: string;
   credit_lab: string;
@@ -148,12 +164,15 @@ export const emptyForm = (): FormState => ({
   gain: '',
   animal_id: '',
   session_label: '',
+  ephys: '',
   task: '',
   annotation_tool: '',
   task_details: '',
+  synced: '',
   analysis_tool: '',
   analysis_settings: '',
   deconvolved: '',
+  curated: '',
   deconvolution_method: '',
   credit_name: '',
   credit_lab: '',
@@ -189,6 +208,9 @@ export function metaOf(f: FormState): Record<string, unknown> {
     const v = trimmed(value);
     if (v) meta[key] = v;
   };
+  const yesNo = (key: string, value: YesNo) => {
+    if (value !== '') meta[key] = value === 'yes';
+  };
   const num = (key: string, value: string) => {
     if (value.trim() !== '') meta[key] = Number(value);
   };
@@ -206,17 +228,20 @@ export function metaOf(f: FormState): Record<string, unknown> {
     put('gain', f.gain);
     put('animal_id', f.animal_id);
     put('session_label', f.session_label);
+    yesNo('ephys_simultaneous', f.ephys);
   }
   if (f.behavior) {
     put('task', f.task);
     put('annotation_tool', f.annotation_tool);
     put('task_details', f.task_details);
+    yesNo('timestamps_synced', f.synced);
   }
   if (f.analyzed) {
     put('analysis_tool', f.analysis_tool);
     put('analysis_settings', f.analysis_settings);
     if (f.deconvolved !== '') meta.deconvolved = f.deconvolved === 'yes';
     if (f.deconvolved === 'yes') put('deconvolution_method', f.deconvolution_method);
+    yesNo('curated', f.curated);
   }
   return meta;
 }

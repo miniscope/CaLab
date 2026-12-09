@@ -207,7 +207,7 @@ export const SHARE_KIND_EXTENSIONS: Readonly<Record<ShareKind, readonly string[]
   behavior: ['.csv', '.h5', '.tsv', '.boris', '.mp4', '.avi'],
   traces: DATA_EXTENSIONS,
   results: DATA_EXTENSIONS,
-  other: ['.txt', '.md', '.pdf', '.yaml'],
+  other: ['.txt', '.md', '.pdf', '.yaml', '.abf', '.mat', '.nwb', '.h5', '.rhd', '.smr'],
 };
 
 /**

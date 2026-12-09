@@ -219,7 +219,7 @@ export const KIND_EXTENSIONS: Record<ShareKind, string[]> = {
   behavior: ['.csv', '.h5', '.tsv', '.boris', '.mp4', '.avi'],
   traces: DATA_EXTENSIONS,
   results: DATA_EXTENSIONS,
-  other: ['.txt', '.md', '.pdf', '.yaml'],
+  other: ['.txt', '.md', '.pdf', '.yaml', '.abf', '.mat', '.nwb', '.h5', '.rhd', '.smr'],
 };
 
 /**

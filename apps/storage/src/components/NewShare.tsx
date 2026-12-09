@@ -32,6 +32,7 @@ import {
   emptyForm,
   formMissing,
   type FormState,
+  type YesNo,
   type Section,
 } from '../lib/share-form.ts';
 import {
@@ -65,6 +66,7 @@ type TextKey =
 type NumberKey = 'pixel_size_um' | 'depth_um';
 type LongKey = 'notes' | 'task_details' | 'analysis_settings';
 type CheckKey = 'rights_attested' | 'protocol_attested' | 'contact_ok';
+type YesNoKey = 'ephys' | 'synced' | 'curated' | 'deconvolved';
 
 /** The "New share" tab: resume an unfinished upload, the form, and the upload's progress. */
 export function NewShare(props: NewShareProps): JSX.Element {
@@ -149,6 +151,20 @@ export function NewShare(props: NewShareProps): JSX.Element {
         data-testid={`field-${key}`}
         onInput={(e) => setForm(key, e.currentTarget.value)}
       />
+    </label>
+  );
+  const yesNo = (key: YesNoKey, label: string) => (
+    <label class="storage-field">
+      <span class="storage-field__label">{label}</span>
+      <select
+        value={form[key]}
+        data-testid={`field-${key}`}
+        onChange={(e) => setForm(key, e.currentTarget.value as YesNo)}
+      >
+        <option value="">not given</option>
+        <option value="no">no</option>
+        <option value="yes">yes</option>
+      </select>
     </label>
   );
   const number = (key: NumberKey, label: string, min: string, max: string) => (
@@ -333,6 +349,13 @@ export function NewShare(props: NewShareProps): JSX.Element {
                 </p>
                 {text('animal_id', 'Animal ID', 64)}
                 {text('session_label', 'Session (e.g. day 3 of 5)', 64)}
+                {yesNo('ephys', 'Electrophysiology recorded at the same time?')}
+                <Show when={form.ephys === 'yes'}>
+                  <p class="storage-muted">
+                    Very welcome: add the recordings (e.g. .abf, .nwb, .mat, .h5) and say in the
+                    notes which cells they belong to.
+                  </p>
+                </Show>
               </>
             ))}
             {section('behavior', 'annotated, with the task', () => (
@@ -355,6 +378,11 @@ export function NewShare(props: NewShareProps): JSX.Element {
                   LONG_TEXT_MAX,
                   'Trial structure, stimuli, timing, what the labels mean',
                 )}
+                <p class="storage-muted">
+                  Include the timestamps of both the scope and the behavior camera: without them the
+                  behavior cannot be aligned to the imaging.
+                </p>
+                {yesNo('synced', 'Timestamps of both cameras included?')}
               </>
             ))}
             {section('analyzed', 'with the tool and settings', () => (
@@ -371,20 +399,7 @@ export function NewShare(props: NewShareProps): JSX.Element {
                   LONG_TEXT_MAX,
                   'The parameters you ran it with (a settings file can also be added to the files)',
                 )}
-                <label class="storage-field">
-                  <span class="storage-field__label">Deconvolution done?</span>
-                  <select
-                    value={form.deconvolved}
-                    data-testid="field-deconvolved"
-                    onChange={(e) =>
-                      setForm('deconvolved', e.currentTarget.value as FormState['deconvolved'])
-                    }
-                  >
-                    <option value="">not given</option>
-                    <option value="no">no</option>
-                    <option value="yes">yes</option>
-                  </select>
-                </label>
+                {yesNo('deconvolved', 'Deconvolution done?')}
                 <Show when={form.deconvolved === 'yes'}>
                   <PresetField
                     label="Method"
@@ -393,6 +408,7 @@ export function NewShare(props: NewShareProps): JSX.Element {
                     onChange={(v) => setForm('deconvolution_method', v)}
                   />
                 </Show>
+                {yesNo('curated', 'Cells curated by hand?')}
               </>
             ))}
           </fieldset>
