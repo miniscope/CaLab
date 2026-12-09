@@ -138,6 +138,7 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
             paceReanchors: ps?.reanchors ?? null,
             halvings: gov?.halvings ?? null,
             slowHalvings: gov?.slowHalvings ?? null,
+            lookbackSource: st.lookback?.source ?? null,
           },
         };
         for (const cb of workSampleListeners) {

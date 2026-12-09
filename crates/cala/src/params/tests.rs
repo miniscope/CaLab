@@ -993,7 +993,7 @@ fn default_params_are_the_engine_params_plus_the_apps_look_back() {
         }
     );
     let lb = e.lookback.unwrap();
-    assert_eq!((lb.rate, lb.max_frames), (2.0, 3000));
+    assert_eq!((lb.rate, lb.max_frames), (1.0, 3000));
 }
 
 /// The loose-argument entry points keep the ring and the margin at their
@@ -1166,7 +1166,7 @@ fn the_apps_slow_loop_shapes_build_the_engines_configs() {
                 }
             );
             let lb = e.lookback.map(|l| (l.rate, l.max_frames));
-            assert_eq!(lb, lookback.then_some((2.0, 3000)), "{layer}");
+            assert_eq!(lb, lookback.then_some((1.0, 3000)), "{layer}");
         }
     }
 }

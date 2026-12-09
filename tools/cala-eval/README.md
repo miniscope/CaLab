@@ -467,6 +467,10 @@ start, so the solve can be replayed offline.
 under `/private/tmp`; they are not in the repo and macOS may delete them. The
 sim recordings they name are kept in `~/Projects/cala-data/sims` (see Run).
 
+qc_eval's look-back reads frames rebuilt from the factors by default, as the app does
+(`--lookback-source factors`; `results/2026-12-09-lookback-on-factors.md`). Notes written before that read the file:
+add `--lookback-source file` to rerun one of their arms as it ran.
+
 | note                                  | what it settles                                                                                          |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `2026-11-baseline.md`                 | E6 reference numbers at 81f041c (sims and real, seed Jaccard)                                            |

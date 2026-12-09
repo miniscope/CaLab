@@ -18,6 +18,8 @@ export interface CompressClient {
   /** Extract on a stream's factors: solve every window with `library` (transferred). */
   extract(session: number, job: number, version: number, library: Uint8Array): void;
   extractCancel(session: number, job: number): void;
+  /** Wire look-back worker 0's end of a tap channel (`CompressInit.tap`); replaces the one before. */
+  tap(port: MessagePort): void;
   /** Compress no more for this run and drop its files. */
   stop(session: number): void;
   /**
@@ -111,6 +113,9 @@ export function createCompressClient(
     },
     extractCancel(session, job) {
       worker.postMessage({ type: 'extract-cancel', session, job } satisfies MainToCompress);
+    },
+    tap(port) {
+      worker.postMessage({ type: 'tap', port } satisfies MainToCompress, [port]);
     },
     stop(session) {
       worker.postMessage({ type: 'stop', session } satisfies MainToCompress);

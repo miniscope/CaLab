@@ -205,8 +205,9 @@ export function createPipelineStore(
   const [residual, setResidualSignal] = createSignal(false);
   /**
    * Look-back (and its Final settle) on for the next Discover start (the setting), and on in the
-   * current run. On by default for recordings: it is how footprints converge (there is no Refine
-   * stage). A live stream or a source that cannot be re-read has none (`lookbackBlocked`).
+   * current run. On by default: it is how footprints converge (there is no Refine stage). A live
+   * stream has it on the factor route only; a source that cannot be re-read has none
+   * (`lookbackBlocked`).
    */
   const [lookback, setLookback] = createSignal(true);
   const [lookbackRun, setLookbackRun] = createSignal(false);
@@ -772,10 +773,6 @@ export function createPipelineStore(
       }
       setSeedRun(seedPlan);
       const applyRun = seedPlan?.request.apply === true;
-      // Look-back (on by default for recordings): from this start on, if the recording allows it.
-      // An Apply run changes no cell, so it has none.
-      const lb =
-        lookback() && discover() && !applyRun && lookbackFeed?.begin(session, spatial) === true;
       const rep = repeatableAsked(baseLayer, repeatableDebug) && !live;
       setRepeatableRun(rep);
       const joint = jointOf();
@@ -815,6 +812,16 @@ export function createPipelineStore(
         ? poolForRun(flat.identity?.()?.live === true, compressPool())
         : null;
       setRunPool(pool);
+      // Look-back (on by default): from this start on, if the source allows it. An Apply run
+      // changes no cell, so it has none. A live stream re-reads only the factors it compresses,
+      // so it has look-back on the factor route only (`?factors=0`: none).
+      const streamFactors = runPlan.factorSettle && runPlan.compress !== null;
+      const lb =
+        lookback() &&
+        discover() &&
+        !applyRun &&
+        (!live || streamFactors) &&
+        lookbackFeed?.begin(session, spatial) === true;
       runLevel = lb || runPlan.factorSettle ? finalSettleLevelSig() : FINAL_SETTLE_LEVEL_DEFAULT;
       // The run's params: the settings of this start over the caller's layer. The frame worker
       // resolves them against the recording; every worker is built from the result.
@@ -872,6 +879,11 @@ export function createPipelineStore(
         lookbackFeed!.cap?.(settleCap());
         tellSettlePace();
       }
+      // Discover's look-back reads the factors this run compresses (a recording on the factor
+      // route, or a live stream); without them it reads the file.
+      const lbFactors =
+        lb && (runPlan.factorFile || runPlan.factorSettle) && runPlan.compress !== null;
+      if (lbFactors) lookbackFeed!.discoverFactors?.(session);
       // The slow worker places the seed with the run's first batch (it reads the frames then).
       // Without Find new cells the seed's cell set is frozen (only refined), as for Apply.
       if (seedPlan) seeds!.send(session, { ...seedPlan.wire, frozenSet: !discover() });
@@ -883,8 +895,10 @@ export function createPipelineStore(
           ...(seedPlan ? { seeded: true } : {}),
           ...normalizeRunCells({
             lookback: lb,
-            // Background settle may run whenever look-back does (below Max, `SlowRunner`).
-            csettle: lb,
+            lookbackFactors: lbFactors,
+            // Background settle is off: Discover's look-back on the factors refines footprints
+            // instead (tools/cala-eval/results/2026-12-09-lookback-on-factors.md).
+            csettle: false,
             csettleYield: bgSettle.bgSettleYield(),
             csettleNeedFirst: bgSettle.bgSettleNeedFirst(),
             factorSettle: runPlan.factorSettle,
@@ -1233,7 +1247,7 @@ export function createPipelineStore(
     paceFromUrl: speed.paceFromUrl,
     /** The target speed this run is paced at (0: Max, and always 0 for a live stream, which a target does not pace). */
     targetNow: speed.targetNow,
-    /** The settle cap in force for this run (0: Off, and 0 for a live stream, where look-back cannot run). */
+    /** The settle cap in force for this run (0: Off; always 0 for a live stream). */
     capNow: bgSettle.capNow,
     /** Called with the new settle cap, the frame reached and what set it, whenever it changes (the run record's log). */
     onCapChange: bgSettle.onCapChange,

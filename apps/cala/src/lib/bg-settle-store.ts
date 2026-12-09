@@ -92,6 +92,9 @@ export function createBgSettleControl(deps: BgSettleDeps) {
    * `?debug&lbpoolmax`, a measurement arm).
    */
   function startSettlePool(): void {
+    // Background settle is off for every run (`RunCells.csettle`): the pool starts during Discover
+    // only for `?debug&lbpoolmax`; the Final settle on the factors starts its own (`startFactorPool`).
+    if (!poolAtMax) return;
     const st = untrack(status);
     if (st !== 'starting' && st !== 'running' && st !== 'paused') return;
     const lookbackSession = deps.lookbackSession();

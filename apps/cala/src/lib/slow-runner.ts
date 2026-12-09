@@ -64,6 +64,7 @@ import type {
   BgSettleStatus,
   FactorSource,
   LookbackPins,
+  LookbackSourceCounts,
   LookbackStatus,
   LookbackToSlow,
   SettleStatus,
@@ -489,6 +490,10 @@ export class SlowRunner {
   private lbPorts: (PortLike<SlowToLookback> | null)[];
   /** This run uses look-back (`SlowInit.lookback`). */
   private lbOn = false;
+  /** Stream frames the slow loop has seen in Discover (a look-back request on factors carries it). */
+  private lbAt = 0;
+  /** Discover's look-back frames by source (null: no answer yet). */
+  private lbSource: LookbackSourceCounts | null = null;
   // ---- the Final settle on a stream's factors (`SlowInit.factorSettle`) ----
   /** This run settles on its factors after the last frame (`SlowInit.factorSettle`, Discover). */
   private factorOn = false;
@@ -535,6 +540,11 @@ export class SlowRunner {
   private lbFloor = 0;
   /** Look-back stopped by an error or a timeout (Discover and settling go on without it). */
   private lbError: string | undefined;
+  /**
+   * A stream's Discover look-back stopped with this error; its Final settle reads the factors
+   * through a server of its own, so the error is shown but not in force (`factors`).
+   */
+  private lbDiscoverError: string | undefined;
   /** The settle's cap, re-read frames per live frame (0 = Off; `setCap`; kept across runs like `pace`). */
   private cap: number = BG_SETTLE.rate;
   /** The settle pool the main thread started for a session (`setSettlePool`; applied when that run is here). */
@@ -1044,6 +1054,7 @@ export class SlowRunner {
           params,
           budget,
           ...(lookback ? { lookback } : {}),
+          ...(run.lookbackFactors ? { lookbackFactors: true } : {}),
           ...(run.factorSettle ? { factorSettle: true } : {}),
           ...(run.csettle ? { csettle: true } : {}),
           ...(run.settleFraction !== undefined ? { settleFraction: run.settleFraction } : {}),
@@ -1394,6 +1405,12 @@ export class SlowRunner {
           maxStep = this.now() - s;
           this.dispatch();
         }
+        // On factors: the open window's frames no later request reads can go (also once
+        // look-back has stopped, so the tap does not keep them).
+        if (this.init?.lookbackFactors && this.lbOn && this.run === 1 && this.lbPort) {
+          this.lbAt = Math.max(this.lbAt, msg.start + msg.count);
+          this.lbPort.postMessage({ type: 'seen', session: this.session, at: this.lbAt });
+        }
         if (this.lookbackLive) {
           const tn = this.dt ? this.now() : 0;
           this.sessionFloor(loop, msg.start);
@@ -1612,6 +1629,8 @@ export class SlowRunner {
     const req: LookbackReq = { id, port, kind, items, ...(skip ? { skip } : {}) };
     // Under the barrier a request may wait behind others, so it names the library to solve with.
     const barrier = !hold && kind !== 'end' && this.barrierOn;
+    // Discover's look-back on factors: the frames seen decide each frame's source (`FactorTap`).
+    const at = kind === 'need' && this.init?.lookbackFactors === true ? this.lbAt : undefined;
     const pins = barrier ? this.pins : null;
     this.det?.row(
       'req',
@@ -1637,6 +1656,7 @@ export class SlowRunner {
           // (Not on factors: they hold Discover's own preprocessed frames, see `relayed`.)
           ...(kind === 'end' && !this.factorLive ? { final: true } : {}),
           ...(hold ? { hold: true } : {}),
+          ...(at !== undefined ? { at } : {}),
           ...(barrier ? { version: this.version } : {}),
           ...(pins ? { pins: { ...pins } } : {}),
           ...(this.keepNow ? { keepVersion: this.keepNow.version } : {}),
@@ -1898,6 +1918,7 @@ export class SlowRunner {
       if (msg.timing?.finalWaitMs !== undefined)
         this.dt.add(`${k}.finalWait`, msg.timing.finalWaitMs);
     }
+    if (msg.type === 'frames' && req.kind === 'need') this.countSource(msg);
     if (msg.type !== 'error') {
       addLookbackAnswer(this.lbWork[req.kind], msg.count, msg.timing);
       const busy = msg.timing ? timingBusyMs(msg.timing) : 0;
@@ -1913,6 +1934,19 @@ export class SlowRunner {
       this.answered(msg, loop, req);
     } finally {
       this.clock.end();
+    }
+  }
+
+  /** Discover's look-back frames of answer `msg` by source (`LookbackStatus.source`). */
+  private countSource(msg: Extract<LookbackToSlow, { type: 'frames' }>): void {
+    const s = (this.lbSource ??= { written: 0, open: 0, file: 0 });
+    if (msg.from) {
+      s.written += msg.from.written;
+      s.open += msg.from.open;
+    } else s.file += msg.count;
+    if (msg.fileReason !== undefined && s.fileReason === undefined) {
+      s.fileReason = msg.fileReason;
+      console.warn(`cala look-back reads the file from frame ${this.lbAt}: ${msg.fileReason}`);
     }
   }
 
@@ -2122,6 +2156,17 @@ export class SlowRunner {
 
   /** Discover's end after the drain: the Final settle, the wait for factors, or the final library. */
   private endBranch(): void {
+    // A stream on factors waits for them, then settles on them (`factors`). With look-back,
+    // Discover's requests still out are dropped (they would mix with the settle's).
+    if (this.factorOn && this.run === 1) {
+      if (this.lbOn) {
+        this.cancelRequests();
+        this.bgSettle.bgSettleStop();
+      }
+      this.factorWait = { since: this.now() };
+      this.status(0, 0);
+      return;
+    }
     // A look-back Discover settles first (`settlePump`).
     if (this.lbOn && this.run === 1) {
       if (this.factorFile && this.lbError === undefined) {
@@ -2138,12 +2183,6 @@ export class SlowRunner {
         return;
       }
       this.clock.span('end', () => this.finalSettle.startFinalSettle());
-      return;
-    }
-    // A ?factors stream waits for its factors, then settles on them (`factors`).
-    if (this.factorOn && this.run === 1) {
-      this.factorWait = { since: this.now() };
-      this.status(0, 0);
       return;
     }
     // No visit is out here (the drain applied them); `ending` stops any further hand-out.
@@ -2168,25 +2207,32 @@ export class SlowRunner {
     this.askTimer?.();
     this.askTimer = null;
     try {
-      if (wait.file) {
-        if (msg.ready && msg.source) {
-          this.factorWindows = msg.source.windows;
-          // Over each worker's request port, so every settle request below reads the factors:
-          // worker 0 and every pool worker in this run (one that joins later is switched as it joins).
-          this.factorSource = msg.source;
-          this.factorLive = true;
-          for (let i = 0; i < this.lbPorts.length; i++) {
-            if (i > 0 && !this.lbRun[i]) continue;
-            this.sendFactors(i);
-            if (this.lbFactors[i]) this.sendLibrary(i);
-          }
-          this.clock.span('end', () =>
-            this.finalSettle.startFinalSettle(Math.min(this.streamFrames, msg.frames)),
-          );
-        } else {
-          this.fileReason = msg.ready ? 'No factor source was given.' : msg.reason;
-          this.clock.span('end', () => this.finalSettle.startFinalSettle());
+      // A recording's factors, or a stream's with look-back: worker 0 (and the pool) swap to them.
+      if (msg.ready && msg.source && (wait.file || this.lbOn)) {
+        // A stream's Discover look-back error stays Discover's (shown, not in force): the
+        // Final settle reads the factors through a server of its own.
+        if (!wait.file && this.lbError !== undefined) {
+          this.lbDiscoverError = this.lbError;
+          this.lbError = undefined;
         }
+        this.factorWindows = msg.source.windows;
+        // Over each worker's request port, so every settle request below reads the factors:
+        // worker 0 and every pool worker in this run (one that joins later is switched as it joins).
+        this.factorSource = msg.source;
+        this.factorLive = true;
+        for (let i = 0; i < this.lbPorts.length; i++) {
+          if (i > 0 && !this.lbRun[i]) continue;
+          this.sendFactors(i);
+          if (this.lbFactors[i]) this.sendLibrary(i);
+        }
+        this.clock.span('end', () =>
+          this.finalSettle.startFinalSettle(Math.min(this.streamFrames, msg.frames)),
+        );
+        return;
+      }
+      if (wait.file) {
+        this.fileReason = msg.ready ? 'No factor source was given.' : msg.reason;
+        this.clock.span('end', () => this.finalSettle.startFinalSettle());
         return;
       }
       if (!msg.ready) {
@@ -2202,7 +2248,7 @@ export class SlowRunner {
       }
       this.factorLive = true;
       this.factorWindows = msg.source?.windows ?? null;
-      // The worker began this run just now: it has no library yet.
+      // A stream without look-back: the worker began this run just now, with no library yet.
       this.sendLibrary(0);
       this.clock.span('end', () =>
         this.finalSettle.startFinalSettle(Math.min(this.streamFrames, msg.frames)),
@@ -2331,7 +2377,8 @@ export class SlowRunner {
           ? this.waitView()
           : this.settleStatus,
       csettle: this.bgSettle.bgs ? this.bgSettleStatus(loop, this.bgSettle.bgs) : undefined,
-      error: this.lbError,
+      error: this.lbError ?? this.lbDiscoverError,
+      ...(this.lbSource ? { source: this.lbSource } : {}),
     });
   }
 
@@ -2484,6 +2531,8 @@ export class SlowRunner {
     for (const cancel of this.lbTimers) cancel?.();
     this.lbTimers = [];
     this.lbOn = false;
+    this.lbAt = 0;
+    this.lbSource = null;
     this.factorOn = false;
     this.factorWait = null;
     this.factorLive = false;
@@ -2508,6 +2557,7 @@ export class SlowRunner {
     this.bgSettle.bgArm = null;
     this.lbFloor = 0;
     this.lbError = undefined;
+    this.lbDiscoverError = undefined;
     this.finalSettle.state = null;
     // (An answer in pieces: its buffer belongs to a session the look-back worker drops too.)
     this.bgSettle.bgs = null;

@@ -120,6 +120,15 @@
 //!                      new cells' and their neighbours' running statistics
 //!                      and cluster stores, at R look-back frames per
 //!                      Discover frame (see `LookBack`; `lookback.tsv`)
+//!   --lookback-source S  factors (default) | file: where look-back gets its
+//!                      frames, as the app's Discover does: a written
+//!                      window's frames rebuilt from its factors and the open
+//!                      window's as the compressor buffers them (quantized
+//!                      live frames), or re-read from the recording and
+//!                      preprocessed again (the route of results notes before
+//!                      tools/cala-eval/results/2026-12-09-lookback-on-factors.md).
+//!                      Without --factors-out the windows go to
+//!                      OUT/lookback-factors (offset tiling, removed at the end)
 //!   --lookback-reservoir off  accepted (the only value); any other
 //!                      value panics
 //!   --lookback-frames K  at most K frames before its birth per cell
@@ -1192,6 +1201,17 @@ struct LookBack {
     /// `--settle-source factors`: the settle's frames come from Discover's
     /// factor windows instead of the recording.
     settle_src: Option<FactorFrames>,
+    /// `--lookback-source factors`: Discover's look-back and Background
+    /// settle read a closed window's frames rebuilt from its factors, and the
+    /// open window's frames as the compressor buffers them (`lb_open`).
+    lb_src: Option<FactorFrames>,
+    /// The open window's live frames, quantized as the compressor buffers
+    /// them, from stream frame `lb_closed` on (every frame before it is in a
+    /// written window).
+    lb_open: Vec<Vec<i16>>,
+    lb_closed: usize,
+    /// Look-back frames served from closed windows and from the open one.
+    lb_from: [u64; 2],
     /// `--settle-engine window`: the extractor that solves a window by
     /// projection, and the windows solved by projection and on rebuilt
     /// frames.
@@ -1330,6 +1350,10 @@ impl LookBack {
             full_observe: false,
             settling: false,
             settle_src: None,
+            lb_src: None,
+            lb_open: Vec::new(),
+            lb_closed: 0,
+            lb_from: [0; 2],
             settle_raw: 0,
             settle_fx: None,
             settle_windows: [0; 2],
@@ -1352,6 +1376,28 @@ impl LookBack {
             cs_step: 0,
             cs_skipped: 0,
             slow_of: Vec::new(),
+        }
+    }
+
+    /// `--lookback-source factors`: Discover's frame `y` went to the
+    /// compressor, whose written windows now end at stream frame `closed`.
+    fn open_push(&mut self, y: &[f32], closed: usize) {
+        if self.lb_src.is_none() {
+            return;
+        }
+        // Buffer first: the push that completes a window writes it, so
+        // `closed` may already cover this frame.
+        let quant = calab_cala::compress::CompressConfig::default().quant;
+        self.lb_open.push(
+            y.iter()
+                .map(|&v| calab_cala::compress::quantize(v, quant))
+                .collect(),
+        );
+        if closed > self.lb_closed {
+            let n = closed - self.lb_closed;
+            assert!(n <= self.lb_open.len(), "written past the frames buffered");
+            self.lb_open.drain(..n);
+            self.lb_closed = closed;
         }
     }
 
@@ -2125,7 +2171,8 @@ impl LookBack {
         if self.settling && self.settle.engine == SettleEngine::Window {
             return self.window_frame(f, start, live, sl);
         }
-        let from_factors = self.settling && self.settle_src.is_some();
+        let lb_fac = !self.settling && self.lb_src.is_some();
+        let from_factors = (self.settling && self.settle_src.is_some()) || lb_fac;
         if !from_factors && (f < self.raw_start || f >= self.raw_start + self.raw_n) {
             let lo = f - f % LB_BLOCK;
             let cnt = LB_BLOCK.min(rec.total as usize - lo);
@@ -2144,7 +2191,41 @@ impl LookBack {
         let cs_skip = self.cs_jobs && self.cs_now && sl.is_test(idx);
         self.cs_skipped += u64::from(cs_skip);
         let skip = cs_skip || self.target > 0.0 && sl.is_test(idx);
-        if from_factors {
+        if lb_fac {
+            // Look-back on factors: a written window's frame rebuilt, or the
+            // open window's frame as the compressor buffers it.
+            if f < self.lb_closed {
+                self.lb_from[0] += 1;
+                self.lb_src
+                    .as_mut()
+                    .unwrap()
+                    .frame(f, &mut self.y)
+                    .unwrap_or_else(|m| panic!("look-back on factors: {m}"));
+            } else {
+                self.lb_from[1] += 1;
+                assert!(
+                    f - self.lb_closed < self.lb_open.len(),
+                    "look-back frame {f} is not buffered yet"
+                );
+                let q = &self.lb_open[f - self.lb_closed];
+                let quant = calab_cala::compress::CompressConfig::default().quant;
+                for (v, &x) in self.y.iter_mut().zip(q) {
+                    *v = if x == calab_cala::compress::MISSING {
+                        f32::NAN
+                    } else {
+                        x as f32 / quant
+                    };
+                }
+            }
+            // 0 outside the current keep, as the live frames and the settle on factors.
+            if let Some(k) = pipe.keep_mask() {
+                for (v, &m) in self.y.iter_mut().zip(k) {
+                    if m == 0 {
+                        *v = 0.0;
+                    }
+                }
+            }
+        } else if from_factors {
             // The frame as Discover compressed it: no re-read, no
             // preprocessing (the block's preprocessor copy does not run).
             let src = self.settle_src.as_mut().unwrap();
@@ -5188,6 +5269,25 @@ enum SettleSource {
     Factors(PathBuf),
 }
 
+/// Where Discover's look-back gets its frames (`--lookback-source`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LookbackSource {
+    /// Re-read from the recording and preprocessed again.
+    File,
+    /// A written window's frames rebuilt from its factors, the open window's
+    /// frames as the compressor buffers them (the app's route).
+    Factors,
+}
+
+/// `--lookback-source file|factors` (default factors).
+fn lookback_source(args: &[String]) -> Result<LookbackSource, String> {
+    match arg_value(args, "--lookback-source").as_deref() {
+        None | Some("factors") => Ok(LookbackSource::Factors),
+        Some("file") => Ok(LookbackSource::File),
+        Some(o) => Err(format!("--lookback-source: file or factors, not {o:?}")),
+    }
+}
+
 fn settle_source(args: &[String]) -> Result<SettleSource, String> {
     match arg_value(args, "--settle-source").as_deref() {
         None | Some("raw") => Ok(SettleSource::Raw),
@@ -5219,6 +5319,8 @@ struct FactorDump {
     frames_out: Option<std::io::BufWriter<std::fs::File>>,
     /// Frames pushed, and the seconds spent in the compressor (speed report).
     frames: u64,
+    /// Stream frames in written windows (the next window starts here).
+    written: usize,
     secs: f64,
     /// The speed line was printed (once, at the first `finish`).
     reported: bool,
@@ -5239,12 +5341,14 @@ impl FactorDump {
             next_start: 0,
             frames_out: None,
             frames: 0,
+            written: 0,
             secs: 0.0,
             reported: false,
         }
     }
 
-    fn write(&self, wf: calab_cala::compress::WindowFactors) {
+    fn write(&mut self, wf: calab_cala::compress::WindowFactors) {
+        self.written = wf.start as usize + wf.frames;
         let name = format!("w{:07}.fac", wf.start);
         std::fs::write(self.dir.join(name), wf.to_bytes()).unwrap();
     }
@@ -6255,7 +6359,16 @@ fn main() {
     let t_len = frames as usize;
     // `--factors-out` and the readers of its windows: where each window starts
     // (empty without the dump, so `--sessions` alone never fails here).
-    let factor_starts = if arg_value(&args, "--factors-out").is_some() {
+    // Discover's look-back reads the factors, as the app does (`--lookback-source file`: the
+    // recording). Without `--factors-out` the windows go to `OUT/lookback-factors`, offset
+    // tiling as the app's, and are removed when the run ends.
+    let lb_factors = params.lookback.enabled
+        && params.lookback.rate > 0.0
+        && lookback_source(&args).unwrap_or_else(|m| panic!("{m}")) == LookbackSource::Factors;
+    let lb_factor_dir: Option<PathBuf> = (lb_factors
+        && arg_value(&args, "--factors-out").is_none())
+    .then(|| out_dir.join("lookback-factors"));
+    let factor_starts = if arg_value(&args, "--factors-out").is_some() || lb_factor_dir.is_some() {
         factor_window_starts(&sessions, t_len).unwrap_or_else(|m| panic!("{m}"))
     } else {
         Vec::new()
@@ -6674,6 +6787,16 @@ fn main() {
         if let SettleSource::Factors(d) = &settle_src {
             l.settle_src = Some(FactorFrames::new(d, factor_starts.clone()));
         }
+        if lb_factors {
+            let d = arg_value(&args, "--factors-out")
+                .map(PathBuf::from)
+                .or_else(|| lb_factor_dir.clone())
+                .unwrap();
+            l.lb_src = Some(FactorFrames::new(&d, factor_starts.clone()));
+            println!("lookback source: factors (open window: quantized live frames)");
+        } else if lb_rate > 0.0 {
+            println!("lookback source: file");
+        }
         l.settle_never_out = arg_value(&args, "--settle-never-out").map(PathBuf::from);
     }
     if lookback.is_some() && lb_rate == 0.0 && lb_catchup == 0 {
@@ -6817,13 +6940,21 @@ fn main() {
         factors_out.is_some() || frames_out.is_none(),
         "--frames-out needs --factors-out DIR"
     );
-    let mut factors = factors_out.as_deref().map(|d| {
-        let fd = FactorDump::new(d, dims, factors_tiling).with_starts(factor_starts.clone());
-        match frames_out.as_deref() {
-            Some(f) => fd.with_frames_out(f, dims),
-            None => fd,
-        }
-    });
+    let mut factors = factors_out
+        .as_deref()
+        .or(lb_factor_dir.as_deref())
+        .map(|d| {
+            let tiling = if factors_out.is_some() {
+                factors_tiling
+            } else {
+                Tiling::Offset
+            };
+            let fd = FactorDump::new(d, dims, tiling).with_starts(factor_starts.clone());
+            match frames_out.as_deref() {
+                Some(f) => fd.with_frames_out(f, dims),
+                None => fd,
+            }
+        });
     for pass in 0.. {
         // `passes` can change at a branch point (the child applies its tail).
         if pass >= passes {
@@ -7301,6 +7432,9 @@ fn main() {
                 }
                 if let (Some(fd), 0) = (factors.as_mut(), pass) {
                     fd.push(&y);
+                    if let Some(l) = lookback.as_mut() {
+                        l.open_push(&y, fd.written);
+                    }
                 }
                 // A library the slow loop published under an earlier keep
                 // is cropped when the fast loop takes it.
@@ -8082,6 +8216,12 @@ fn main() {
             l.sched.in_need(),
             l.wall_s
         );
+        if l.lb_src.is_some() {
+            println!(
+                "lookback source: {} frames from written windows, {} from the open window",
+                l.lb_from[0], l.lb_from[1]
+            );
+        }
         let mut t = format!(
             "rate\tmax_frames\tcatchup\tdouble\tframes\tpushed\tcell_frames\tbirths\tin_need\twall_s\tdrain_steps\tdrain_frames\n{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{}\t{}\n\ntenth\tframes\tcell_frames\n",
             l.rate,
@@ -8278,6 +8418,10 @@ fn main() {
     }
     if let Some(fd) = factors.as_mut() {
         fd.finish();
+    }
+    // Look-back is over: its implicit factor windows are not part of the output.
+    if let Some(d) = &lb_factor_dir {
+        let _ = std::fs::remove_dir_all(d);
     }
     std::fs::write(out_dir.join("cells.tsv"), &cells_out).unwrap();
     if let Some(b) = &boundary {
@@ -8994,6 +9138,29 @@ mod seed_file {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Look-back on factors: the frame that completes a window leaves the
+    /// open-window buffer with its window, and the first frame after it is
+    /// buffered at index 0 (each frame at its own stream index).
+    #[test]
+    fn lookback_open_window_keeps_frames_at_their_index() {
+        let mut l = LookBack::new(1.0, 64, false, 0, false, 0.0, 2);
+        l.lb_src = Some(FactorFrames::new(&scratch_dir("lbopen"), vec![0, 4]));
+        let frame = |t: usize| vec![t as f32, -(t as f32)];
+        for t in 0..3 {
+            l.open_push(&frame(t), 0);
+        }
+        assert_eq!((l.lb_open.len(), l.lb_closed), (3, 0));
+        // Frame 3 completes window 0..4: written at this push.
+        l.open_push(&frame(3), 4);
+        assert_eq!((l.lb_open.len(), l.lb_closed), (0, 4));
+        l.open_push(&frame(4), 4);
+        assert_eq!((l.lb_open.len(), l.lb_closed), (1, 4));
+        let quant = calab_cala::compress::CompressConfig::default().quant;
+        let q = &l.lb_open[4 - l.lb_closed];
+        assert_eq!(q[0], calab_cala::compress::quantize(4.0, quant));
+        assert_eq!(q[1], calab_cala::compress::quantize(-4.0, quant));
+    }
 
     /// A fresh scratch folder for a test's files.
     fn scratch_dir(tag: &str) -> PathBuf {

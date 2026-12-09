@@ -185,7 +185,7 @@ export interface LookbackWork {
   solveMs: number;
   /** Time in `serve` that is none of those (a new library's decode, buffers), ms. */
   otherMs: number;
-  /** Time the worker waited for the main thread's rows or the back half's state (not busy), ms. */
+  /** Time the worker waited (not busy), ms: for the main thread's rows or the back half's state, or on the factors for the compressor's frames and window files. */
   waitMs: number;
 }
 

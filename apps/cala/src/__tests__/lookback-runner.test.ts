@@ -228,6 +228,50 @@ describe('SlowRunner look-back (fake loop)', () => {
     expect(st.lookback).toMatchObject({ settling: false, requested: 4 });
   });
 
+  it('on factors: each need request carries the frames seen, each batch says them, the answers count by source', () => {
+    const t = setup(10);
+    t.r.handle({ ...INIT, lookback: true, lookbackFactors: true });
+    expect(t.created[0].lookbackFactors).toBe(true);
+    t.r.handle(frames(0, 2));
+    const reqs = () => t.toLb.flatMap((m) => (m.type === 'request' ? [m] : []));
+    expect(t.toLb.filter((m) => m.type === 'seen')).toEqual([{ type: 'seen', session: 1, at: 2 }]);
+    expect(reqs()[0].at).toBe(2);
+    t.r.handle(frames(2, 2));
+    expect(t.toLb.filter((m) => m.type === 'seen').at(-1)).toMatchObject({ at: 4 });
+    const reply = (
+      req: Extract<SlowToLookback, { type: 'request' }>,
+      from?: { written: number; open: number },
+    ) => {
+      const n = lookbackFrames(req.items).length;
+      t.r.handleLookback({
+        type: 'frames',
+        session: 1,
+        id: req.id,
+        version: 10,
+        count: n,
+        cells: 1,
+        frames: new Float32Array(2 * n),
+        traces: new Float32Array(n),
+        ...(from ? { from } : {}),
+      });
+      return n;
+    };
+    const n = reply(reqs()[0], { written: 1, open: 3 });
+    expect(reqs()[1].at).toBe(4);
+    const m = reply(reqs()[1]);
+    // The second answer came without `from`: the file. (The next batch's status says so.)
+    t.r.handle(frames(4, 2));
+    expect(statuses(t).at(-1)!.lookback?.source).toEqual({ written: 1, open: n - 1, file: m });
+  });
+
+  it('on the file: need requests carry no frames seen and no batch says them', () => {
+    const t = setup(10);
+    t.r.handle({ ...INIT, lookback: true });
+    t.r.handle(frames(0, 2));
+    expect(t.toLb.some((m) => m.type === 'seen')).toBe(false);
+    expect(t.toLb.find((m) => m.type === 'request')).not.toHaveProperty('at');
+  });
+
   it('publishes libraries to the look-back worker too', () => {
     const t = setup(0);
     t.r.handle({ ...INIT, lookback: true });
@@ -757,6 +801,50 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
     t.r.factors(ready(20));
     expect(requests(t)).toHaveLength(0);
     expect(finals(t)).toHaveLength(1);
+  });
+
+  it('with look-back: Discover asks on factors; at the end it drops its requests, waits, and swaps worker 0 to the factors', () => {
+    const t = setup(10);
+    t.r.handle({ ...FINIT, lookback: true, lookbackFactors: true });
+    expect(t.created[0]).toMatchObject({ factorSettle: true, lookback: true });
+    t.r.handle(frames(0, 20));
+    const reqs = () => t.toLb.flatMap((m) => (m.type === 'request' ? [m] : []));
+    const discover = reqs();
+    expect(discover.length).toBeGreaterThan(0);
+    expect(discover[0].at).toBe(20);
+    // A Discover request fails (a stream has no file to fall back on): look-back stops for Discover.
+    t.r.handleLookback({
+      type: 'error',
+      session: 1,
+      id: discover[0].id,
+      message: 'the factors were given up (backlog)',
+    });
+    expect(statuses(t).at(-1)!.lookback!.error).toBe('the factors were given up (backlog)');
+    t.r.handle(frames(20, 20));
+    // Look-back has stopped, but the tap still hears what the slow loop has seen (it prunes).
+    expect(t.toLb.filter((m) => m.type === 'seen').at(-1)).toMatchObject({ at: 40 });
+    t.r.handle({ type: 'end', session: 1 });
+    expect(finals(t)).toHaveLength(0);
+    expect(statuses(t).at(-1)!.lookback!.settle).toMatchObject({
+      waiting: true,
+      source: 'factors',
+    });
+    const before = t.toLb.length;
+    t.r.factors({
+      ...ready(40),
+      source: { folder: 'f', windows: factorWindows(40, 16), width: 2, height: 1 },
+    });
+    // The same worker run swaps to the factors, gets the library, then the settle's requests.
+    const after = t.toLb.slice(before).map((m) => m.type);
+    expect(after.slice(0, 2)).toEqual(['factors', 'library']);
+    expect(after).toContain('request');
+    for (const q of reqs().filter((q) => !discover.includes(q))) expect(q.at).toBeUndefined();
+    t.run();
+    expect(finals(t)).toHaveLength(1);
+    const st = statuses(t).at(-1)!.lookback!;
+    // Discover's error is still shown, and did not stop the settle.
+    expect(st.error).toBe('the factors were given up (backlog)');
+    expect(st.settle).toMatchObject({ fed: 40, done: true, source: 'factors' });
   });
 
   it('a stream without factorSettle ends at once, as today', () => {

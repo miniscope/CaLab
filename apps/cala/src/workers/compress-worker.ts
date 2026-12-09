@@ -45,6 +45,8 @@ let runner: CompressRunner | null = null;
 let pool: TilePool | null = null;
 let windowPool: WindowPool | null = null;
 let helperPorts: MessagePort[] = [];
+/** Look-back worker 0's tap (`MainToCompress` `tap`; null: none yet). */
+let tapPort: MessagePort | null = null;
 // Messages are handled one at a time, after the WASM module is ready.
 let queue: Promise<void> = Promise.resolve();
 const store = opfsStore();
@@ -63,6 +65,11 @@ function listenHelper(k: number, p: MessagePort): void {
 
 workerScope.onmessage = (e) => {
   const data = e.data;
+  if (data.type === 'tap') {
+    tapPort?.close();
+    tapPort = data.port;
+    return;
+  }
   if (data.type === 'helper-lost') {
     pool?.lost(data.helper);
     windowPool?.lost(data.helper);
@@ -150,6 +157,8 @@ workerScope.onmessage = (e) => {
     toMain: { postMessage: (m, t) => workerScope.postMessage(m, t) },
     // The port is two-way: room in the GPU's ring and the chunks' buffers go back to the feed.
     toFast: { postMessage: (m, t) => fastPort.postMessage(m, t ?? []) },
+    // The tap in force when a message goes (look-back worker 0 may be started anew).
+    tap: { postMessage: (m, t) => tapPort?.postMessage(m, t ?? []) },
     pool: tilePool,
     windows,
     extractor: (bytes, signed, params) => {
