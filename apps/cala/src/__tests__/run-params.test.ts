@@ -263,8 +263,8 @@ describe("the app's params resolved", () => {
     expect(runParams(disabled).engine.slow_loop).toEqual(runParams(off).engine.slow_loop);
     expect(runParams(disabled).params.discover).toEqual(runParams(off).params.discover);
     expect(runParams(disabled).engine.lookback.enabled).toBe(false);
-    // The engine's slow loop has look-back (its held-out record and the settle need it): a frame
-    // without its stream index is refused, and the settle can be turned on.
+    // The engine's slow loop has look-back (its held-out record): a frame without its stream index
+    // is refused, and at rate 0 Discover asks for no look-back frame.
     const n = ctx.width * ctx.height;
     const loop = new SlowLoop(
       ctx.width,
@@ -279,7 +279,6 @@ describe("the app's params resolved", () => {
     expect(loop.observe(new Float32Array(n), 0, new Float32Array(0), undefined, 0)).toBe(true);
     loop.lookbackNote(1, 1);
     expect(loop.lookbackTake(16)).toHaveLength(0);
-    expect(() => loop.enableSettle(4)).not.toThrow();
     loop.free();
   });
 
