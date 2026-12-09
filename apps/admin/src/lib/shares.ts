@@ -79,8 +79,9 @@ export function labName(labs: readonly Pick<Lab, 'id' | 'name'>[], labId: string
   return labs.find((l) => l.id === labId)?.name ?? `lab ${labId.slice(0, 8)}`;
 }
 
-/** Who uploaded: the credit name when given, else the start of the user id. */
-export function uploaderText(r: Pick<Share, 'user_id' | 'credit_name'>): string {
+/** Who uploaded: their sign-in email, else the credit name, else the start of the user id. */
+export function uploaderText(r: Pick<Share, 'user_id' | 'credit_name' | 'uploader_email'>): string {
+  if (r.uploader_email) return r.uploader_email;
   const credit = r.credit_name?.trim();
   return credit ? `${credit} (${r.user_id.slice(0, 8)})` : r.user_id.slice(0, 8);
 }

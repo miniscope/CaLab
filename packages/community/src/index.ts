@@ -136,6 +136,7 @@ export {
   guessKind,
   kindAccepts,
   kindsFor,
+  listAllLabMembers,
   listLabMembers,
   listLabs,
   listShares,

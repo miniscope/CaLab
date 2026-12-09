@@ -604,6 +604,9 @@ Deno.test('limits reports the caller usage, labs and the free bucket space', asy
     personal: { limit: env.env.labLimitBytes, used: 6534 },
     labs: [{ lab_id: lab, limit: 50_000, used: 6534 }],
     global_free: 1_000_000 - 2 * 6534,
+    lab_limit_default: env.env.labLimitBytes,
+    global_cap: 1_000_000,
+    global_used: 2 * 6534,
   });
   const carol = await env.ok({ action: 'limits' }, { as: 'carol' });
   assertEquals(carol.labs, []);
@@ -615,7 +618,8 @@ Deno.test('limits: global_free never goes negative', async () => {
   const env = setup({ globalCapBytes: 10_000 });
   await createShare(env);
   env.env.globalCapBytes = 1;
-  assertEquals((await env.ok({ action: 'limits' }, { as: 'alice' })).global_free, 0);
+  const r = await env.ok({ action: 'limits' }, { as: 'alice' });
+  assertEquals([r.global_free, r.global_cap, r.global_used], [0, 1, 6534]);
 });
 
 // ── labs ───────────────────────────────────────────────────────────────────
@@ -790,6 +794,7 @@ Deno.test('create stores the row, status uploading, total and normalised fields'
   assertMatch(id, /^[0-9a-f-]{36}$/);
   const row = env.db.shares.get(id)!;
   assertEquals(row.user_id, ALICE.id);
+  assertEquals(row.uploader_email, 'alice@lab.org');
   assertEquals(row.lab_id, null);
   assertEquals(row.status, 'uploading');
   assertEquals(row.declared_bytes, 5000);
@@ -804,6 +809,7 @@ Deno.test('create rejects bad fields', async () => {
   const env = setup();
   const cases: [Record<string, unknown>, number, string][] = [
     [{ evil: 1 }, 400, 'evil is not a known field'],
+    [{ uploader_email: 'spoof@x.org' }, 400, 'uploader_email is not a known field'],
     [{ app: 'imagej' }, 400, 'app'],
     [{ kinds: [] }, 400, 'kinds'],
     [{ kinds: 'behavior' }, 400, 'kinds'],

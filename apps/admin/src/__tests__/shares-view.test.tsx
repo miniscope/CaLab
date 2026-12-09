@@ -28,6 +28,7 @@ function share(over: Partial<Share>): Share {
   return {
     id: 'aaaaaaaa-0000',
     user_id: 'u1111111-0000',
+    uploader_email: 'alice@lab.example',
     lab_id: null,
     app: 'cala',
     kinds: ['raw-imaging'],
@@ -132,7 +133,7 @@ describe('SharesView', () => {
     // Lab names: the lab's name, and "Personal" for none.
     expect(el.textContent).toContain('Golshani lab');
     expect(el.textContent).toContain('Personal');
-    expect(el.textContent).toContain('Ada (u1111111)');
+    expect(el.textContent).toContain('alice@lab.example');
   });
 
   it('filters by status, app and lab', async () => {

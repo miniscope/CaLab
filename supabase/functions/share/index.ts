@@ -9,7 +9,7 @@
 // POST JSON {action, ...}. Actions (client: packages/community/src/share-*.ts):
 //
 //   user (real, non-anonymous sign-in)
-//     limits                                   -> usage and limits of the caller
+//     limits                                   -> usage and limits of the caller and the bucket
 //     lab_create        {name, pi?, institution?}     -> {lab_id}
 //     lab_add_member    {lab_id, email, role?}        -> {user_id}   (lab manager / admin)
 //     lab_remove_member {lab_id, user_id}             -> {}          (lab manager / admin)
@@ -64,6 +64,8 @@ export interface ShareFile {
 /** The columns `create` writes. */
 export interface NewShare {
   user_id: string;
+  /** The uploader's sign-in email at create time (null if unknown). */
+  uploader_email: string | null;
   lab_id: string | null;
   app: ShareApp;
   kinds: ShareKind[];
@@ -542,7 +544,10 @@ const CREATE_KEYS = new Set([
 ]);
 
 /** Validate a `create` request (everything but the limits and membership). */
-export function validateCreate(body: Body, maxBytes: number): Omit<NewShare, 'user_id' | 'status'> {
+export function validateCreate(
+  body: Body,
+  maxBytes: number,
+): Omit<NewShare, 'user_id' | 'uploader_email' | 'status'> {
   for (const key of Object.keys(body)) {
     if (!CREATE_KEYS.has(key)) fail(400, `${key} is not a known field`);
   }
@@ -814,6 +819,9 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
       personal: { limit: env.labLimitBytes, used: personalUsed },
       labs,
       global_free: Math.max(0, env.globalCapBytes - total),
+      lab_limit_default: env.labLimitBytes,
+      global_cap: env.globalCapBytes,
+      global_used: total,
     };
   }
 
@@ -920,7 +928,13 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
       fail(507, 'CaLab storage is full right now; please try again in a few days');
     }
 
-    const id = await db.insertShare({ ...share, user_id: user.id, status: 'uploading' });
+    const email = user.email?.trim() ?? '';
+    const id = await db.insertShare({
+      ...share,
+      user_id: user.id,
+      uploader_email: email.length > 0 && email.length <= 320 ? email : null,
+      status: 'uploading',
+    });
     return { share_id: id };
   }
 

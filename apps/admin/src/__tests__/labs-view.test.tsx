@@ -41,6 +41,7 @@ function share(over: Partial<Share>): Share {
   return {
     id: 's',
     user_id: 'u1',
+    uploader_email: 'alice@lab.example',
     lab_id: 'lab-1',
     app: 'cala',
     kinds: ['raw-imaging'],

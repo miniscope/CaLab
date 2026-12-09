@@ -75,6 +75,8 @@ CREATE TABLE IF NOT EXISTS public.shares (
   -- No cascade: a user who still has shares cannot be deleted by accident;
   -- delete (or move) their shares first.
   user_id UUID NOT NULL REFERENCES auth.users(id),
+  -- The uploader's sign-in email at create time (for lab members and admins).
+  uploader_email TEXT,
   -- NULL: the uploader's personal space.
   lab_id UUID REFERENCES public.labs(id),
   app TEXT NOT NULL,
@@ -126,6 +128,7 @@ CREATE TABLE IF NOT EXISTS public.shares (
   CONSTRAINT valid_share_declared_bytes CHECK (declared_bytes > 0),
   CONSTRAINT valid_share_rights_attested CHECK (rights_attested = true),
   CONSTRAINT valid_share_protocol_attested CHECK (protocol_attested = true),
+  CONSTRAINT valid_share_uploader_email_len CHECK (length(uploader_email) <= 320),
   CONSTRAINT valid_share_credit_name_len CHECK (length(credit_name) <= 120),
   CONSTRAINT valid_share_credit_lab_len CHECK (length(credit_lab) <= 200),
   CONSTRAINT valid_share_review_note_len CHECK (length(review_note) <= 1000),

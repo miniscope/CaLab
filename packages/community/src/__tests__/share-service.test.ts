@@ -33,6 +33,7 @@ import {
   getShareLimits,
   guessKind,
   kindAccepts,
+  listAllLabMembers,
   listLabMembers,
   listLabs,
   listShares,
@@ -71,6 +72,9 @@ describe('edge function calls', () => {
       personal: { limit: 1, used: 0 },
       labs: [],
       global_free: 1,
+      lab_limit_default: 1,
+      global_cap: 2,
+      global_used: 1,
     };
     invoke.mockResolvedValueOnce({ data: limits, error: null });
     expect(await getShareLimits()).toEqual(limits);
@@ -246,6 +250,19 @@ describe('lists', () => {
       ['eq', ['lab_id', 'L']],
       ['order', ['added_at']],
     ]);
+  });
+
+  it('lists the members of every visible lab in one read, by lab then added_at', async () => {
+    queryResult = { data: [{ lab_id: 'A', user_id: 'u' }], error: null };
+    expect(await listAllLabMembers()).toEqual([{ lab_id: 'A', user_id: 'u' }]);
+    expect(calls).toEqual([
+      ['from', ['lab_members']],
+      ['select', ['*']],
+      ['order', ['lab_id']],
+      ['order', ['added_at']],
+    ]);
+    queryResult = { data: null, error: null };
+    expect(await listAllLabMembers()).toEqual([]);
   });
 
   it('turns a database error into a ShareApiError', async () => {

@@ -46,6 +46,8 @@ export interface ShareFile {
 export interface Share {
   id: string;
   user_id: string;
+  /** The uploader's sign-in email at create time (set by the edge function). */
+  uploader_email: string | null;
   lab_id: string | null;
   app: ShareApp;
   kinds: ShareKind[];
@@ -125,6 +127,11 @@ export interface ShareLimits {
   personal: UsageLimit;
   labs: (UsageLimit & { lab_id: string })[];
   global_free: number;
+  /** The lab (and personal-space) limit when no admin override is set. */
+  lab_limit_default: number;
+  /** The whole bucket: its cap and the bytes held by every share not rejected or deleted. */
+  global_cap: number;
+  global_used: number;
 }
 
 /** A presigned request: send it exactly as given (method, URL, headers). */
@@ -458,6 +465,21 @@ export async function listLabMembers(labId: string): Promise<LabMember[]> {
     .from('lab_members')
     .select('*')
     .eq('lab_id', labId)
+    .order('added_at');
+  if (error) throw new ShareApiError(error.message);
+  return (data as LabMember[]) ?? [];
+}
+
+/**
+ * Members of every lab the signed-in user may see (all labs for an admin),
+ * in one read, by lab and then in the order they were added.
+ */
+export async function listAllLabMembers(): Promise<LabMember[]> {
+  const client = await requireClient();
+  const { data, error } = await client
+    .from('lab_members')
+    .select('*')
+    .order('lab_id')
     .order('added_at');
   if (error) throw new ShareApiError(error.message);
   return (data as LabMember[]) ?? [];
