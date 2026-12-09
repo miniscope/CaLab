@@ -16,7 +16,7 @@ was measured on the same sims and dropped.
   footprint r of the cells with SNR < 3 −0.003. It is not kept.
 - **Real recordings** (workshop CA1, a 10_43_21 hippocampal recording; slow seeds 1 and 2): switching the look-back
   source between file and factors changes the cell set less than switching the slow seed (cells in both runs of one
-  arm and neither of the other: 14 / 17 between the arms against 30 / 36 between the seeds), and agreement with the
+  arm and neither of the other on workshop CA1: 14 / 17 between the arms against 30 / 36 between the seeds), and agreement with the
   Minian reference is unchanged.
 - **Discover is faster without Background settle.** In qc_eval, look-back 2 with Background settle (the shipped arm
   before this change) against look-back 1, both on the file: Discover +277 s [+228, +326], matched +1.0 [−2.4, +4.4],
