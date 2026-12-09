@@ -429,3 +429,7 @@ jobs:
       - name: Deno tests (donation edge function)
         working-directory: supabase/functions/donation
         run: deno test --no-check --allow-env --allow-net --lock=deno.lock index.test.ts
+
+      - name: Deno tests (share edge function)
+        working-directory: supabase/functions/share
+        run: deno test --no-check --allow-env --allow-net --lock=deno.lock index.test.ts

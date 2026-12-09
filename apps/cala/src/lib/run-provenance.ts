@@ -33,6 +33,7 @@ import type {
 } from '../workers/lookback-types.ts';
 import type { SettleEngine } from '../params/cala-params.d.ts';
 import { FINAL_SETTLE_LEVELS, type FinalSettleLevel } from './settle.ts';
+import { LOOKBACK_LEVELS, type LookbackLevel } from './lookback-level.ts';
 import type { StageRun } from './run-stages.ts';
 import type { QcBasis } from './qc-view.ts';
 import { stageMeta } from './export.ts';
@@ -870,13 +871,17 @@ export interface RunRecordSources {
     discover(): boolean;
     residual(): boolean;
     lookback(): boolean;
-    /** Look-back actually ran in the current run (the setting can be on while it is blocked). */
+    /** Look-back actually ran in the current run (a blocked source or an Apply run has none). */
     lookbackRun?(): boolean;
     /** The current run is repeatable (`RunCells.repeatable`). */
     repeatableRun?(): boolean;
     /** Where the current repeatable run lost its guarantee in the frame worker. */
     repeatableLost?(): readonly { cause: 'flat-field'; frame: number }[];
     finalSettleLevel(): string;
+    /** The Look-back level the run started with, as set (`LookbackLevelOrCustom`; `lookbackRun` says whether it ran). */
+    lookbackLevel(): string;
+    /** The rate Discover's look-back ran at (`lookback.rate`; 0 with `lookback.enabled` off). */
+    lookbackRate(): number;
     paceFps(): number;
     smoothPlayback(): boolean;
     motionBackend(): string | null;
@@ -1085,9 +1090,14 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       discovery: p.discover(),
       residual_preview: p.residual(),
       lookback: p.lookback(),
-      // The setting above is on by default; this says whether the run really had look-back
-      // (not for a live stream; a Joint run has it).
+      // Whether the run had look-back (its workers and the Final settle) at all, at any level:
+      // not an Apply run, a live stream without factors or a source that cannot be re-read.
       lookback_ran: p.lookbackRun ? p.lookbackRun() : p.lookback(),
+      // The level the run started with, like `lookback` (`lookback_ran` says whether it ran): the
+      // one set, else the source kind's default level (`lookback` off reads as Off); the rate is
+      // the one Discover's look-back ran at (0 with `lookback` off).
+      lookback_level: p.lookbackLevel(),
+      lookback_rate: p.lookbackRate(),
       // The app has no Background settle (Discover's look-back reads the factors); the keys stay
       // so records compare with older ones, which may say `auto-below-max` and a cap.
       background_settle: 'off',
@@ -1235,6 +1245,10 @@ export interface AppliedSettings {
   flatField?: boolean;
   discover?: boolean;
   lookback?: boolean;
+  /** The Look-back level (a known level only; a `custom` record gives `lookback` and `lookbackRate`). */
+  lookbackLevel?: LookbackLevel;
+  /** A `custom` level's rate, look-back frames per Discover frame. */
+  lookbackRate?: number;
   /** Repeatable runs (`RunCells.repeatable`; recordings only). */
   repeatable?: boolean;
   finalSettleLevel?: FinalSettleLevel;
@@ -1293,8 +1307,15 @@ export function curveFromChanges(
 export function settingsFromRecord(rec: unknown): AppliedSettings | null {
   if (!rec || typeof rec !== 'object') return null;
   let r = rec as Record<string, unknown>;
+  /** The run's resolved `lookback.rate`, from a whole run file's config (null: not given). */
+  let resolvedRate: unknown = null;
   // A whole run file (`calab-run.json`, or an export's `meta_json.run`) carries the record inside.
-  if (r.format === 'calab-run') r = (r.record ?? {}) as Record<string, unknown>;
+  if (r.format === 'calab-run') {
+    const resolved = (r.config as { resolved?: { lookback?: { rate?: unknown } } } | undefined)
+      ?.resolved;
+    resolvedRate = resolved?.lookback?.rate ?? null;
+    r = (r.record ?? {}) as Record<string, unknown>;
+  }
   const v = r.record_version;
   if (typeof v !== 'number' || v < 1 || v > RUN_RECORD_VERSION) return null;
   const s = r.settings;
@@ -1319,6 +1340,20 @@ export function settingsFromRecord(rec: unknown): AppliedSettings | null {
     const pool = o.lookback_pool as Record<string, unknown> | null | undefined;
     if (pool && typeof pool === 'object' && finite(pool.planned_S))
       out.lookbackPoolPlanned = pool.planned_S;
+  }
+  // A known level is restored as itself; a custom one as look-back on at its rate.
+  if (
+    typeof o.lookback_level === 'string' &&
+    Object.prototype.hasOwnProperty.call(LOOKBACK_LEVELS, o.lookback_level)
+  )
+    out.lookbackLevel = o.lookback_level as LookbackLevel;
+  else if (o.lookback_level === 'custom' && finite(o.lookback_rate)) {
+    out.lookback = true;
+    out.lookbackRate = o.lookback_rate;
+  } else if (o.lookback_level === undefined && o.lookback === true && finite(resolvedRate)) {
+    // A record with no level ran look-back at its params' rate: restored as set, so the source
+    // kind's default does not replace it.
+    out.lookbackRate = resolvedRate;
   }
   // Only a known level is restored (a record from a newer build with another name is left alone).
   if (

@@ -1184,3 +1184,79 @@ main {
 .schema-status__bad {
   color: var(--error);
 }
+
+/* Shares */
+.share-files {
+  margin: 0;
+  padding-left: 1.2em;
+  font-size: 0.78rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.share-files__btns {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: 8px;
+}
+
+.share-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.share-preview__text {
+  margin: 0;
+  max-height: 24em;
+  overflow: auto;
+  padding: 6px 8px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  white-space: pre;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.share-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.share-usage__total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+
+.share-usage__total meter {
+  width: 160px;
+}
+
+.share-usage__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+
+.share-usage__who {
+  color: var(--text-primary);
+}
+
+.share-files__btns a {
+  text-decoration: none;
+}
+
+.share-contact {
+  color: var(--text-secondary);
+}

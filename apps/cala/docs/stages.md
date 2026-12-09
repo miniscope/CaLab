@@ -4,7 +4,8 @@ A cala run is made of named stages. The names are the same in the UI, the export
 metadata (`meta_json.stages`), the run's event log and these docs.
 
 There is no Refine stage that replays the recording from frame 0. Discover for a
-recording runs with **look-back** (re-reads earlier frames for each new cell) and ends
+recording can run with **look-back** (re-reads earlier frames for each new cell; off by
+default for a recording, see the Look-back level below) and ends
 with the **Final settle** (Thorough by default), which lets the footprints converge
 with the cell set frozen. That gives better footprints (fewer bites and less
 crosstalk, fewer false cells, the same true cells) than Discover followed by a replay:
@@ -12,10 +13,10 @@ crosstalk, fewer false cells, the same true cells) than Discover followed by a r
 `tools/cala-eval/results/2026-11-22-settle-size.md`. Run records that list `refine`
 stage runs load, and those runs show as "Refine (removed stage)".
 
-| Stage        | What it does                                                                                                                                                                                                            | Streaming | Recording                                                     |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------- |
-| **Discover** | Finds cells and builds their footprints from an empty library, with live traces. Every edit is allowed: adds, absorbs, splits, merges, keep tests and deletions. It runs with look-back and ends with the Final settle. | yes       | yes (first)                                                   |
-| **Extract**  | Solves the final traces of every frame with the footprints frozen.                                                                                                                                                      | no        | after Discover; once at the end, again if the library changed |
+| Stage        | What it does                                                                                                                                                                                                                                   | Streaming | Recording                                                     |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------- |
+| **Discover** | Finds cells and builds their footprints from an empty library, with live traces. Every edit is allowed: adds, absorbs, splits, merges, keep tests and deletions. It runs with look-back at its Look-back level and ends with the Final settle. | yes       | yes (first)                                                   |
+| **Extract**  | Solves the final traces of every frame with the footprints frozen.                                                                                                                                                                             | no        | after Discover; once at the end, again if the library changed |
 
 **How a cell leaves the library.** Only evidence against a cell removes it: its keep
 tests fail (on held-out frames where it fired, a smooth local background explains the
@@ -219,16 +220,43 @@ frame is 0, as it is outside the FOV mask, so no stage meets a missing sample.
   published its final library, which comes after the Final settle
   (`stageAvailability` in `src/lib/run-stages.ts`).
 - One replay runs at a time: no Discover restart while Extract runs.
-- **Look-back and the Final settle** are on by default (the
-  "Look-back refinement" checkbox and the "Final settle" level, Thorough, in
-  the Run tab; `?lookback=0` turns look-back off), for a recording (one
-  session, or a Joint run of several) and for a live stream on factors (the
-  default; with `?factors=0` a stream has neither).
+- **Look-back and the Final settle** are on by default (`lookback.enabled`,
+  and the **Final settle** level, Thorough, on the setup page), for a
+  recording (one session, or a Joint run of several) and for a live stream on
+  factors (the default; with `?factors=0` a stream has neither). The
+  **Look-back** level's default depends on the source kind: **Off** for a
+  recording and **Standard** for a live stream. After the Final settle a
+  recording's results at Standard equal those at Off, for about 10 % more
+  Discover time; a live stream's footprints are used before any Final settle,
+  and Standard gives sharper ones and cleaner separation of neighbours there
+  (tools/cala-eval/results/2026-12-09-lookback-on-off.md). The default is
+  resolved at each Discover start from the open source (`lookbackLevelDefault`);
+  a rate set by the picker, a config file, a project, step or stream layer or
+  an applied run record wins (`lookback.rate` in any of them counts as set,
+  even at the engine's default 1). Unset, the rate is not asked for: Save
+  config, project defaults and the run's `params.requested` leave it out, and
+  the run record's `settings.lookback_level` and `lookback_rate` give the level
+  that ran. The Look-back level Off stops only Discover's look-back reads: the
+  slow loop's options and the Final settle are those of every other level.
+  `lookback.enabled` off (a config file, or `?lookback=0`, which holds it)
+  is Off on either source kind: the engine runs it as rate 0 whatever
+  `lookback.rate` says, so a recording's default Off and `lookback.enabled`
+  off run the same path.
+  Only a run that cannot have look-back (an Apply run, a seeded run without
+  Find new cells, a source that cannot be re-read) runs without its workers
+  and the Final settle; it is sent `lookback.enabled` off with the cluster
+  replay and merge guard off (`runParamsLayer`).
 - **Look-back reads the factors** on the factor route (a recording's default,
   and every live stream's).
-  Look-back is need-driven: about 1 re-read frame per Discover frame
-  (`lookback.rate`, an internal param, 0 to 64), within the last 150 s
-  (`lookback.horizon_s`).
+  Look-back is need-driven: a rate of re-read frames per Discover frame
+  (`lookback.rate`, 0 to 64), within the last 150 s (`lookback.horizon_s`).
+  The **Look-back** level sets it (`src/lib/lookback-level.ts`), always with
+  `lookback.enabled` on: **Off** 0 (the scheduler then hands out no frame),
+  **Light** 0.5, **Standard** 1, **Thorough** 2. A config file
+  or project layer may give another rate; the run uses it and the level reads
+  Custom. Standard's rate (the engine's default `lookback.rate`, which
+  `qc_eval` runs with) is the one chosen in
+  tools/cala-eval/results/2026-12-09-lookback-on-factors.md.
   A request carries the stream frames the slow loop had seen when it was taken
   (`at`); each frame comes from the factors if its window had closed by then,
   else from the compressor's quantized frames of the open window, which the

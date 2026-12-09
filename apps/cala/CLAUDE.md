@@ -17,7 +17,7 @@ The engine is `crates/cala` (its own `CLAUDE.md`); the only WASM import point is
 | **fast loop**       | per-frame trace solve against the current library (`FastLoop`, trace worker; in Extract the solve worker)                                                                                                               |                                                        |
 | **slow loop**       | cell discovery: add, merge, refine; publishes library versions (`SlowLoop`, slow worker)                                                                                                                                |                                                        |
 | **visit**           | one slow-loop pass over a tile; the visit rate is visits per Discover frame (`VISIT_RATE`)                                                                                                                              |                                                        |
-| **look-back**       | re-reading past frames for the slow loop (look-back workers): from the file or the factors; a live stream's from its factors                                                                                            | reservoir replay                                       |
+| **look-back**       | re-reading past frames for the slow loop (look-back workers): from the file or the factors; a live stream's from its factors; levels Off/Light/Standard/Thorough (`lookback.rate`)                                      | reservoir replay                                       |
 | **footprint**       | a cell's spatial weight map: one contiguous, single-peaked somatic blob                                                                                                                                                 | ROI, mask                                              |
 | **library**         | the immutable, versioned set of footprints the fast loop solves against                                                                                                                                                 |                                                        |
 | **factors**         | windowed low-rank compression of preprocessed frames, kept in OPFS so past frames can be rebuilt                                                                                                                        | SVD files                                              |
@@ -28,20 +28,20 @@ The engine is `crates/cala` (its own `CLAUDE.md`); the only WASM import point is
 
 ## Workers (`src/workers`, one owner per job)
 
-| Worker                                                          | Owns                                                                                        |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `frame-worker`                                                  | stage A: file reads, AVI decode, preprocess front half, flat-field apply                    |
-| `motion-worker`                                                 | stage B: motion correction                                                                  |
-| `trace-worker`                                                  | stage C: preprocess back half, the fast loop, QC, feed to the slow worker                   |
-| `solve-worker`                                                  | Extract on the file: the trace solve, fed by the trace worker (which keeps the back half)   |
-| `front-helper-worker`                                           | Extract on the file: read and front half of every other batch, for the frame worker         |
-| `slow-worker`                                                   | the slow loop (`SlowLoop` via `SlowRunner`); hands tile visits to visit workers             |
-| `visit-worker`                                                  | tile visits; no state between visits besides the noise map                                  |
-| `lookback-worker`                                               | look-back reads for the slow loop, incl. the Final settle's (`LookbackService`)             |
-| `flat-field-worker`                                             | the sensor flat field (`FlatFieldEstimator`)                                                |
-| `compress-worker` (+ `compress-helper-worker`)                  | factors: compression, factor files, a live stream's Extract on factors                      |
-| `replay-frame-worker`                                           | the factors inspector's Raw view: single frames re-read and preprocessed by the replay path |
-| `corr-distance-worker`, `opfs-writer-worker`, `donation-worker` | one job each                                                                                |
+| Worker                                                       | Owns                                                                                        |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `frame-worker`                                               | stage A: file reads, AVI decode, preprocess front half, flat-field apply                    |
+| `motion-worker`                                              | stage B: motion correction                                                                  |
+| `trace-worker`                                               | stage C: preprocess back half, the fast loop, QC, feed to the slow worker                   |
+| `solve-worker`                                               | Extract on the file: the trace solve, fed by the trace worker (which keeps the back half)   |
+| `front-helper-worker`                                        | Extract on the file: read and front half of every other batch, for the frame worker         |
+| `slow-worker`                                                | the slow loop (`SlowLoop` via `SlowRunner`); hands tile visits to visit workers             |
+| `visit-worker`                                               | tile visits; no state between visits besides the noise map                                  |
+| `lookback-worker`                                            | look-back reads for the slow loop, incl. the Final settle's (`LookbackService`)             |
+| `flat-field-worker`                                          | the sensor flat field (`FlatFieldEstimator`)                                                |
+| `compress-worker` (+ `compress-helper-worker`)               | factors: compression, factor files, a live stream's Extract on factors                      |
+| `replay-frame-worker`                                        | the factors inspector's Raw view: single frames re-read and preprocessed by the replay path |
+| `corr-distance-worker`, `opfs-writer-worker`, `share-worker` | one job each                                                                                |
 
 Pipeline wiring: `src/lib/pipeline-stages.ts`. Message conventions:
 

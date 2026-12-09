@@ -99,6 +99,7 @@ import {
 } from './lib/recent-projects.ts';
 import { LIBRARY_MODE_LABEL } from './lib/session-run.ts';
 import { createLookbackClient } from './lib/lookback-client.ts';
+import { lookbackRateUsed } from './lib/lookback-level.ts';
 import type { ReplayInputs } from './lib/replay-frames.ts';
 import type { LookbackSource } from './workers/lookback-types.ts';
 import { loadSpeedSettings } from './lib/speed-track.ts';
@@ -128,9 +129,9 @@ import { factorsUnavailable } from './lib/factor-inspect.ts';
 import { FactorSource } from './lib/factor-source.ts';
 import { factorFiles } from './lib/window-store.ts';
 import { FactorWindow, initCalaWasm } from './lib/cala-wasm.ts';
-import { DonatePanel, MyDonationsEntry } from './components/DonatePanel.tsx';
-import { createDonationStore } from './lib/donation-store.ts';
-import type { DonationSource } from './workers/donation-types.ts';
+import { SharePanel, MySharesEntry } from './components/SharePanel.tsx';
+import { createShareStore } from './lib/share-store.ts';
+import type { ShareSource } from './workers/share-types.ts';
 import { errMsg } from './lib/errors.ts';
 
 const App: Component = () => {
@@ -138,7 +139,7 @@ const App: Component = () => {
   // `isAuthCallback()` inspects window.location at mount time; the URL
   // doesn't change within a single component lifetime, so the early
   // return is safe.
-  // A donation sign-in link (its own Supabase project) is confirmed against that project.
+  // A sharing sign-in link (its own Supabase project) is confirmed against that project.
   // eslint-disable-next-line solid/components-return-once
   if (isDonationAuthReturn()) {
     return (
@@ -343,8 +344,10 @@ const App: Component = () => {
   pipeline.setSpeedParam('curve', speed.preset, 'setting');
   pipeline.setSpeedParam('auto_budget', speed.autoBudget, 'setting');
   pipeline.setSpeedParam('mode', speed.mode, 'setting');
-  // Look-back (with its Final settle) is on by default for recordings; `?lookback=0` turns it off.
-  if (flags.lookbackOff) pipeline.setLookback(false);
+  // `?lookback=0` holds `lookback.enabled` off for every start, over the setting: the Look-back
+  // level Off (Discover's look-back reads nothing; the Final settle runs).
+  if (flags.lookbackOff)
+    pipeline.forceLookbackOff('Look-back Off: set by the page address (?lookback=0).');
   if (pageFactors.factors) pipeline.setFactors(true);
   pipeline.setFactorsDefault(pageFactors.factorsDefault);
   pipeline.setCompressAsked(pageFactors.compressAsked);
@@ -816,13 +819,13 @@ const App: Component = () => {
     });
   }
 
-  // ---- Data donation (docs/data-donation.md): only with a donation backend ----
-  const donation = donationEnabled ? createDonationStore() : null;
-  // Follow the donation sign-in from the start (its own project, if configured),
+  // ---- Share data (docs/data-sharing.md): only with a sharing backend ----
+  const share = donationEnabled ? createShareStore() : null;
+  // Follow the sharing sign-in from the start (its own project, if configured),
   // so a sign-in completed in another tab shows up here.
-  if (donation) initDonationAuth();
-  /** The open recording's files, for a donation (null: live, or nothing open). */
-  const [donationSource, setDonationSource] = createSignal<DonationSource | null>(null);
+  if (share) initDonationAuth();
+  /** The open recording's files, for a share (null: live, or nothing open). */
+  const [shareSource, setShareSource] = createSignal<ShareSource | null>(null);
   /** True while the open recording is read from a web host (`UrlFile`s), not local files. */
   const [streamed, setStreamed] = createSignal(false);
   const isStreamed = (entries: readonly { file: unknown }[]) =>
@@ -873,7 +876,7 @@ const App: Component = () => {
         workers: 0,
       });
     }
-    setDonationSource(info ? { entries: candidate.entries } : null);
+    setShareSource(info ? { entries: candidate.entries } : null);
     setStreamed(info !== null && isStreamed(candidate.entries));
   }
 
@@ -935,6 +938,8 @@ const App: Component = () => {
       repeatableRun: pipeline.repeatableRun,
       repeatableLost: pipeline.repeatableLost,
       finalSettleLevel: pipeline.runFinalSettleLevel,
+      lookbackLevel: pipeline.runLookbackLevel,
+      lookbackRate: pipeline.runLookbackRate,
       paceFps: pipeline.paceFps,
       smoothPlayback: pipeline.smoothPlayback,
       motionBackend: pipeline.motionBackend,
@@ -974,7 +979,7 @@ const App: Component = () => {
           jointUpdate: e?.slow_loop.joint_update ?? null,
           jointSign: e?.slow_loop.joint_sign_rule ?? null,
           mergeGuardMinSep: e ? (e.slow_loop.merge_guard_min_sep ?? Infinity) : null,
-          rate: e?.lookback.rate ?? null,
+          rate: e ? lookbackRateUsed(e.lookback.enabled, e.lookback.rate) : null,
           maxFrames: e?.lookback.max_frames ?? null,
         },
         pacer: { PACE_BATCH, PACE_SLACK },
@@ -1051,7 +1056,7 @@ const App: Component = () => {
         inputs,
         `${sessions[0].candidate.name} + ${n - 1} more (${n} sessions)`,
       );
-      setDonationSource(store.info() ? { sessions: inputs } : null);
+      setShareSource(store.info() ? { sessions: inputs } : null);
       setStreamed(store.info() !== null && sessions.some((s) => isStreamed(s.candidate.entries)));
       openedOrThrow();
       void pipeline.start();
@@ -1162,13 +1167,15 @@ const App: Component = () => {
   /** The factors of `r`'s run when this page still holds them, else why not. */
   async function resultFactors(r: ProjectResult): Promise<ResultFactors> {
     const info = compress?.factorInfo() ?? null;
+    const final = compress?.status()?.final === true;
     const why =
       factorsUnavailable({
         compressing: !!compress,
         held: heldFactors,
         result: { run: r.run, session: r.session },
         windows: info?.windows.length ?? 0,
-      }) ?? (compress?.status()?.final ? null : FACTORS_WRITING);
+        final,
+      }) ?? (final ? null : FACTORS_WRITING);
     if (why || !info) return { unavailable: why ?? 'This run kept no factors.' };
     await initCalaWasm();
     const run = pipeline.replayInputs();
@@ -1209,6 +1216,8 @@ const App: Component = () => {
     setBase: (layers) => pipeline.params.setBase(layers),
     version,
   });
+  // A live stream's setup page shows its Look-back default before the stream connects.
+  createEffect(() => pipeline.setStreamOpened(project.opened()?.live !== undefined));
   // ---- View results (docs/projects.md): a saved export, read-only ----
   const [viewing, setViewing] = createSignal<{
     result: LoadedResult;
@@ -1463,7 +1472,9 @@ const App: Component = () => {
         if (!a) return null;
         if (a.flatField !== undefined) pipeline.setFlatEnabled(a.flatField);
         if (a.discover !== undefined) pipeline.setDiscover(a.discover);
-        if (a.lookback !== undefined) pipeline.setLookback(a.lookback);
+        if (a.lookbackLevel !== undefined) pipeline.setLookbackLevel(a.lookbackLevel);
+        else if (a.lookback !== undefined) pipeline.setLookback(a.lookback);
+        if (a.lookbackRate !== undefined) pipeline.setLookbackRate(a.lookbackRate);
         if (a.repeatable !== undefined) pipeline.params.set('/compute/repeatable', a.repeatable);
         if (a.finalSettleLevel !== undefined) pipeline.setFinalSettleLevel(a.finalSettleLevel);
         if (a.paceFps !== undefined) pipeline.setPaceFps(a.paceFps, 'run record');
@@ -1494,7 +1505,7 @@ const App: Component = () => {
   async function connectLive(url: string) {
     pipeline.stop();
     openCandidate = null;
-    setDonationSource(null);
+    setShareSource(null);
     setStreamed(false);
     await store.openLive(url);
     if (store.info()) void pipeline.start();
@@ -1751,12 +1762,12 @@ const App: Component = () => {
               visible={tab.active() === 'run'}
             />
             <SessionRunStatus />
-            {/* Donate data: a recording opened from local files (not a stream or the hosted example), with a community backend. */}
-            <Show when={donation && !lp.info.live && !streamed()}>
-              <DonatePanel
-                donation={donation!}
+            {/* Share data: a recording opened from local files (not a stream or the hosted example), with a community backend. */}
+            <Show when={share && !lp.info.live && !streamed()}>
+              <SharePanel
+                share={share!}
                 info={lp.info}
-                source={donationSource()}
+                source={shareSource()}
                 label={store.label()}
                 version={version}
               />
@@ -1980,8 +1991,8 @@ const App: Component = () => {
                   onOpenLive={(url) => void openLive(url)}
                   liveUrl={liveParam ?? undefined}
                 />
-                <Show when={donation && screen() === 'open'}>
-                  <MyDonationsEntry donation={donation!} />
+                <Show when={share && screen() === 'open'}>
+                  <MySharesEntry share={share!} />
                 </Show>
               </>
             }

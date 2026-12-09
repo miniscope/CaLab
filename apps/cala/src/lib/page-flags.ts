@@ -41,7 +41,10 @@ export interface PageFlags {
   flatFieldOff: boolean;
   /** `?noqc`: no online quality control. */
   noqc: boolean;
-  /** `?lookback=0`: look-back (and its Final settle) off. */
+  /**
+   * `?lookback=0`: `lookback.enabled` held off for every start (`forceLookbackOff`): the Look-back
+   * level Off, so Discover's look-back reads nothing; the Final settle runs.
+   */
   lookbackOff: boolean;
   /** `?debug&cbacklog=GB`: the compress backlog cap, GB (NaN: not set; applied only when > 0). */
   cbacklogGb: number;

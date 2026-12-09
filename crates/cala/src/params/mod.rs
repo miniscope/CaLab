@@ -1411,7 +1411,8 @@ impl Default for Churn {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Lookback {
-    /// Re-read earlier frames for each new cell (a live stream reads them from its factors).
+    /// Re-read earlier frames for each new cell (a live stream reads them from its factors). Off
+    /// reads none, as `rate` 0; the Final settle runs either way.
     #[schemars(
         title = "Look-back",
         extend("x-unit" = "none", "x-level" = "main")

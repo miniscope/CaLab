@@ -941,7 +941,8 @@ fn engine_params_build_the_engines_configs() {
         assert_eq!(e.qc, QcConfig::for_fps(fps), "{fps}");
         assert_eq!(e.solver, SolverConfig::default());
         assert_eq!(e.visit, VisitSchedule::fixed());
-        assert!(e.lookback.is_none());
+        // `lookback.enabled` off: rate 0, the rest as the defaults.
+        assert_eq!(e.lookback.rate, 0.0, "{fps}");
         assert_ne!(e.slow_loop.fingerprint, 0);
     }
     let e = engine_at(&engine_params(), 20.0);
@@ -967,7 +968,7 @@ fn engine_params_build_the_engines_configs() {
             ..MotionConfig::default()
         }
     );
-    let lb = e.lookback.unwrap();
+    let lb = e.lookback;
     let d = LookbackConfig::default();
     assert_eq!(
         (lb.rate, lb.max_frames, lb.order, lb.target),
@@ -992,7 +993,7 @@ fn default_params_are_the_engine_params_plus_the_apps_look_back() {
             ..SlowLoopConfig::default()
         }
     );
-    let lb = e.lookback.unwrap();
+    let lb = e.lookback;
     assert_eq!((lb.rate, lb.max_frames), (1.0, 3000));
 }
 
@@ -1122,9 +1123,12 @@ fn the_fingerprint_follows_the_results_fields_only() {
 // builds, at 20 fps, the configs the engine's own `Default` and `for_fps`
 // give, plus the options of that shape.
 
-/// The layers the app sends: look-back on (the defaults), look-back off,
-/// and a live stream with factors (the Final settle on factors).
+/// The layers the app sends: look-back on (the defaults), the user's
+/// `lookback.enabled` off (as rate 0), no look-back (an Apply run, a source
+/// that cannot be re-read), and a live stream with factors (the Final
+/// settle on factors).
 const APP_LOOKBACK_ON: &str = "{}";
+const APP_LOOKBACK_DISABLED: &str = r#"{"lookback": {"enabled": false, "rate": 2}}"#;
 const APP_LOOKBACK_OFF: &str = r#"{"lookback": {"enabled": false},
     "discover": {"cluster": {"update": "off"}, "merge": {"guard_min_sep_d": null}}}"#;
 const APP_FACTOR_SETTLE: &str = r#"{"lookback": {"enabled": false},
@@ -1141,10 +1145,11 @@ fn the_apps_slow_loop_shapes_build_the_engines_configs() {
     // At 20 fps, where the engine's frame counts and rates are its defaults.
     {
         let fps = 20.0f32;
-        for (layer, update, guard, lookback) in [
-            (APP_LOOKBACK_ON, JointUpdate::All, 0.6, true),
-            (APP_LOOKBACK_OFF, JointUpdate::Off, f32::INFINITY, false),
-            (APP_FACTOR_SETTLE, JointUpdate::Refine, f32::INFINITY, false),
+        for (layer, update, guard, rate) in [
+            (APP_LOOKBACK_ON, JointUpdate::All, 0.6, 1.0),
+            (APP_LOOKBACK_DISABLED, JointUpdate::All, 0.6, 0.0),
+            (APP_LOOKBACK_OFF, JointUpdate::Off, f32::INFINITY, 0.0),
+            (APP_FACTOR_SETTLE, JointUpdate::Refine, f32::INFINITY, 0.0),
         ] {
             let e = engine_at(&app_params(layer), fps);
             assert_eq!(
@@ -1165,8 +1170,11 @@ fn the_apps_slow_loop_shapes_build_the_engines_configs() {
                     ..FlattenConfig::default()
                 }
             );
-            let lb = e.lookback.map(|l| (l.rate, l.max_frames));
-            assert_eq!(lb, lookback.then_some((1.0, 3000)), "{layer}");
+            assert_eq!(
+                (e.lookback.rate, e.lookback.max_frames),
+                (rate, 3000),
+                "{layer}"
+            );
         }
     }
 }

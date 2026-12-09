@@ -10,16 +10,19 @@
  *        [--lookback [--toggle] [--csettle-yield N] [--csrate R] [--csettle-off]
  *        [--pacefps F] [--pace-after S:N] [--lbpool S] [--needfirst]] [--extract]
  *   `--query '&a=b'`: extra URL parameters (e.g. `--query '&visitrate=off'`, the visit rate off).
- *   `--single`: one recording folder (Discover only, no export; `--discover-only`: stop after Discover).
+ *   `--single`: one recording folder (Discover only, no export; `--discover-only`: stop once Discover's
+ *   frames are done, while its Final settle may still run).
  *   `--smooth 0`: smooth playback off (the comparison run). Every run saves the displayed-frame times
  *   and a once-a-second processing readout as `<tag>-display.json`.
- *   Look-back (with its Final settle) is the app's default now and there is no Refine stage, so a run
- *   opens with `?lookback=0` unless `--lookback` is given: plain `--single` measures plain Discover.
- *   `--lookback` (with `--single`): leaves look-back on, and stops once Discover has
- *   settled (the final library); it samples the look-back counters
- *   (`__cala.lookback()`) and fails unless frames were re-read and the
- *   settle pass fed its whole plan (or was stopped). `--toggle`: instead of leaving it on from the start, open with
- *   `?lookback=0`, tick the look-back checkbox once Discover runs and restart it. `--extract`:
+ *   A run opens with `?lookback=0` (the Look-back level Off: Discover re-reads nothing; the look-back
+ *   workers and the Final settle run as at every level) unless `--lookback` is given: plain `--single`
+ *   measures Discover at Off and stops once its Final settle has ended.
+ *   `--lookback` (with `--single`): leaves look-back on and picks the Look-back level Standard on the
+ *   setup page before Run (a recording's default level is Off, which re-reads nothing during
+ *   Discover), and stops once Discover has settled (the final library); it samples the look-back
+ *   counters (`__cala.lookback()`) and fails unless frames were re-read and the
+ *   settle pass fed its whole plan (or was stopped). `--toggle`: first load a config file with
+ *   `lookback.enabled` false (the Look-back level Off), so picking Standard turns it on. `--extract`:
  *   then press Extract once and wait for it.
  *   `--csettle`, `--csettle-yield N`, `--csrate R`, `--csettle-off` and `--needfirst` add
  *   `&csettle`, `&csettle=yieldN`, `&csrate=R`, `&csettle=0` and `&needfirst`: the app records
@@ -483,7 +486,9 @@ const fmt = (r) => {
 };
 
 let t0 = Date.now();
-const pageUrl = `${url}?debug${lookback && !toggle ? '' : '&lookback=0'}${csQuery}`;
+// `?lookback=0` holds the Look-back level at Off for every start (the picker cannot change it), so
+// `--toggle` opens without it and starts from a config file with look-back off instead.
+const pageUrl = `${url}?debug${lookback ? '' : '&lookback=0'}${csQuery}`;
 L(`URL ${pageUrl}`);
 await page.goto(pageUrl);
 const pageHref = await page.evaluate(() => window.location.href);
@@ -727,11 +732,12 @@ const single = args.includes('--single');
 /** Runs the plan writes (one results zip each): 1 for a Joint step, one per session for Separate. */
 let planRuns = 1;
 await page.setInputFiles('[data-testid=folder-input]', data);
-if (single && (settleEngine || paramsOpt)) {
+if (single && (settleEngine || paramsOpt || (lookback && toggle))) {
   // Settings the URL has no flag for (`settle.on_factors.engine`, ...):
   // a config file sets them, as Load config does.
   const params = paramsOpt ? JSON.parse(paramsOpt) : {};
   if (settleEngine) params.settle = { ...params.settle, on_factors: { engine: settleEngine } };
+  if (lookback && toggle) params.lookback = { ...params.lookback, enabled: false };
   const cfg = join(out, `${tag}-config.json`);
   writeFileSync(cfg, JSON.stringify({ params }));
   const sheet = page.getByTestId('setup-settings');
@@ -744,11 +750,15 @@ if (single && (settleEngine || paramsOpt)) {
 }
 if (single) {
   // One recording folder: it opens on its setup page; Run opens the run page and starts.
-  if (lookback && toggle) {
-    // The user's path: tick the checkbox on the setup page before Run.
-    await page.waitForSelector('[data-testid=lookback-toggle]', { timeout: 120000 });
-    await page.check('[data-testid=lookback-toggle]', { timeout: 10000 });
-    L('toggle: look-back ticked on the setup page');
+  if (lookback) {
+    // The user's path: pick the Look-back level Standard on the setup page before Run (over a
+    // recording's default, Off, and with `--toggle` over the config file's look-back off).
+    const standard = page.getByTestId('lookback-level-standard');
+    await standard.click({ timeout: 120000 });
+    await page
+      .locator('[data-testid=lookback-level-standard][aria-checked=true]')
+      .waitFor({ timeout: 10000 });
+    L(`${toggle ? 'toggle: ' : ''}Look-back Standard picked on the setup page`);
   }
   await page.click('[data-testid=run-start]', { timeout: 120000 });
   await page.waitForFunction(() => window.__cala?.pipeline.status() === 'running', null, {
@@ -1203,15 +1213,16 @@ while (!stop) {
     }
     if (r.st?.pst === 'error' || r.st?.extract === 'error') stop = 'error';
   } else if (single && args.includes('--discover-only')) {
-    // Discover only (with `--finish-after S` a short one): stop once it is done.
+    // Discover only (with `--finish-after S` a short one): stop once its frames are done (the Final
+    // settle may still run).
     if (r.st?.pst === 'done') {
       L(`DISCOVER_DONE ${r.t.toFixed(1)}s`);
       stop = 'done';
     }
     if (r.st?.pst === 'error') stop = 'error';
   } else if (single) {
-    // Plain Discover (look-back off): stop once it is done.
-    if (r.st?.pst === 'done') {
+    // Discover at the Look-back level Off: stop once its Final settle has ended.
+    if (r.st?.pst === 'done' && r.st?.final) {
       L(`DISCOVER_DONE ${r.t.toFixed(1)}s`);
       await saveLibrary('live');
       await saveLibrary('final');

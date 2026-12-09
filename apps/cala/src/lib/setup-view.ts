@@ -92,7 +92,7 @@ export function fmtClock(seconds: number): string {
 
 /** Which stages a run started now would have. */
 export interface StagePlan {
-  /** Look-back is on and available: the run has a Final settle. */
+  /** The run has a Final settle (it has look-back, at any Look-back level). */
   finalSettle: boolean;
   /** Extract follows Discover. */
   extract: boolean;

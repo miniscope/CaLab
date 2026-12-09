@@ -28,6 +28,8 @@ All tables share a common set of base columns defined in `000_base_template.sql`
 | `019_schema_fingerprint.sql`               | **Optional.** `schema_fingerprint()`: read-only, admin-only jsonb of booleans for the Admin "Schema status" panel.                                                               |
 | `020_cala_donations.sql`                   | `cala_donations` for raw data donations: owner/admin read, writes only via the `donation` Edge Function.                                                                         |
 | `021_cala_donations_public.sql`            | **Donation project only.** Columns of the removed DANDI route (sharing, subject fields, `published` status, view `cala_donations_public`); unused, every donation is CaLab only. |
+| `022_calab_shares.sql`                     | **Donation project only.** `shares`: uploader / admin read, writes via the `share` Edge Function.                                                                                |
+| `023_share_hardening.sql`                  | **Donation project only.** `shares.objects_purged` (follow-up purge) and `share_create()`: every create limit checked and the row inserted under one lock (service role only).   |
 
 ## Applying migrations
 
@@ -94,10 +96,11 @@ schema may lack, so a missing column degrades a metric to "n/a" instead of faili
 
 ## Edge Functions
 
-CaLab uses two Edge Functions:
+CaLab uses three Edge Functions:
 
 - `geo-session`: server-side GeoIP resolution during analytics session creation.
 - `donation`: the backend for raw data donations from cala (see below).
+- `share`: the backend for CaLab shares (Storage page, cala Share data; see below).
 
 ### Deploying the Edge Function
 
@@ -159,6 +162,54 @@ Bucket setup: a CORS rule allowing `PUT` and `GET` from the app origins (the
 browser uploads straight to R2), and a lifecycle rule that expires objects
 under `pending/` after a few weeks (abandoned uploads). Tests:
 `cd supabase/functions/donation && deno test --allow-env --allow-net index.test.ts`.
+
+### `share` Edge Function
+
+Backend for CaLab shares
+(`docs/superpowers/specs/2026-12-08-calab-data-storage-design.md`; actions and
+shapes in `docs/superpowers/plans/2026-12-08-calab-shares.md`). The only writer
+of `shares` (apply migrations `022` and `023` in the donation project first) and the only
+holder of the R2 keys. Each login has its own storage limit; a share is seen
+by its uploader and admins only. `create` records the sharing terms version
+(`SHARE_TERMS_VERSION` in the function and in `@calab/community`; bump both
+together when the terms change). Same bucket, R2 keys and
+`INGEST_TOKEN` as `donation`; objects go under `shares/<share_id>/`. Deploy
+without gateway JWT verification (the solaris backup job uses
+`x-ingest-token`):
+
+```bash
+supabase functions deploy share --no-verify-jwt --project-ref <your-project-ref>
+supabase secrets set --project-ref <your-project-ref> SHARE_NOTIFY_EMAILS=... SHARE_ADMIN_URL=...
+```
+
+| Secret                                                                                   | Purpose                                                                                                 |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `INGEST_TOKEN` | As for `donation` (already set if `donation` is deployed in the same project).                          |
+| `SHARE_MAX_BYTES`                                                                        | Optional. Per-share limit in bytes (default 500 GiB).                                                   |
+| `SHARE_USER_LIMIT_BYTES`                                                                 | Optional. Storage per user: bytes of their shares not rejected or deleted (default 500 GiB).            |
+| `SHARE_MAX_OPEN_PER_USER`                                                                | Optional. Shares per user that are uploading or awaiting review (default 3).                            |
+| `SHARE_GLOBAL_CAP_BYTES`                                                                 | Optional. Bytes of all shares not rejected or deleted (default 3 TiB).                                  |
+| `SHARE_STALE_HOURS`                                                                      | Optional. An upload without activity for this many hours is deleted, multiparts aborted (default 48).   |
+| `SHARE_UPLOAD_DEADLINE_HOURS`                                                            | Optional. A share still uploading this many hours after create is deleted, active or not (default 168). |
+| `SHARE_MAX_CREATES_PER_DAY`                                                              | Optional. Shares one user may create in 24 h, deleted ones included (default 10).                       |
+| `RESEND_API_KEY`, `SHARE_NOTIFY_EMAILS`                                                  | Optional. Review email to these comma-separated addresses when a share finishes uploading.              |
+| `SHARE_NOTIFY_FROM`, `SHARE_ADMIN_URL`                                                   | Optional. Sender (default `onboarding@resend.dev`) and a review link in the email.                      |
+| `SHARE_EXTRA_ORIGINS`                                                                    | Optional. Comma-separated extra CORS origins (e.g. preview deploys).                                    |
+
+Every file uploads as S3 multipart (64 MiB parts; a small file is one part,
+an empty one is written by the function), with part URLs valid 15 minutes, so
+no URL can store an object once the upload is aborted. Unfinished upload ids
+are kept in `shares.uploads` (file name to upload id) so an upload resumes
+after a reload; `delete`, reject and the stale sweep abort them, plus anything
+ListMultipartUploads still finds under the share's prefix, and delete the
+objects; `ingest_list` repeats that once every URL has expired
+(`objects_purged`). Uploaders can only cancel an unfinished upload; finished
+shares are deleted and downloaded by admins only (downloads are signed as
+`attachment`, `application/octet-stream`). Bucket setup: the
+CORS rule must also allow `PUT` from the app origins and **expose the `ETag`
+header** (the browser reads each part's ETag), and keep a lifecycle rule that
+aborts incomplete multipart uploads after a few days. Tests:
+`cd supabase/functions/share && deno test --allow-env --allow-net index.test.ts`.
 
 ## Admin role setup
 

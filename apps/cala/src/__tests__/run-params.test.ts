@@ -4,8 +4,6 @@
  * the frame worker's resolution, the worker init messages, and the WASM objects built from them.
  */
 import { setExtractAfterDiscover } from '../lib/run-stages.ts';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   MotionCorrector,
@@ -31,24 +29,18 @@ import { buildSlowLoop } from '../lib/slow-runner.ts';
 import { StageChain } from '../lib/stage-chain.ts';
 import type { FastToSlow, SlowInit } from '../workers/slow-types.ts';
 import { blobMovie } from './blob-movie.ts';
-import { acceptingLookbackFeed, paramsStore, testPlan } from './params-fixtures.ts';
+import {
+  acceptingLookbackFeed,
+  paramsStore,
+  recordingGolden,
+  testPlan,
+} from './params-fixtures.ts';
 import { initTestWasm } from './wasm-test.ts';
 import { getAt, schemaFields, setAt, type ParamField } from '@calab/core';
 import { PARAMS_SCHEMA } from '../lib/config-file.ts';
 import { LOOKBACK_OFF_SETS, SET_AT_START, sheetShows } from '../lib/sheet-fields.ts';
 
 beforeAll(initTestWasm);
-
-const golden = (fps: number): unknown =>
-  JSON.parse(
-    readFileSync(
-      resolve(
-        import.meta.dirname,
-        `../../../../crates/cala/tests/golden/engine-view-fps${fps}.json`,
-      ),
-      'utf8',
-    ),
-  );
 
 /** The pipeline options the store's Discover start sends with `options` (its caller's). */
 async function startOptions(
@@ -219,12 +211,12 @@ describe('the params layer of a Discover start', () => {
 
 describe("the app's params resolved", () => {
   it.each([20, 30])(
-    'equal the golden engine view at %i fps with the default settings',
+    'equal the golden engine view at %i fps with the default settings, Look-back Off',
     async (fps) => {
       const o = await startOptions();
       const json = resolveRunParams(o.paramsLayer!, { fps, width: 600, height: 600 });
-      expect(runParams(json).engine).toEqual(golden(fps));
-      expect(JSON.parse(ResolvedParams.fromJson(json).engineJson())).toEqual(golden(fps));
+      expect(runParams(json).engine).toEqual(recordingGolden(fps));
+      expect(JSON.parse(ResolvedParams.fromJson(json).engineJson())).toEqual(recordingGolden(fps));
     },
   );
 
@@ -243,6 +235,52 @@ describe("the app's params resolved", () => {
       expect(e.lookback.enabled).toBe(lookback);
     },
   );
+
+  it('lookback.enabled off runs as rate 0: the slow loop of the level Off, with look-back for its settle', () => {
+    const ctx = { fps: 20, width: 32, height: 32 };
+    const disabled = resolveRunParams(
+      runParamsLayer({
+        lookback: true,
+        lookbackEnabled: false,
+        lookbackRate: 2,
+        factorSettle: false,
+        visitMode: 'fixed',
+        flatField: true,
+      }),
+      ctx,
+    );
+    const off = resolveRunParams(
+      runParamsLayer({
+        lookback: true,
+        lookbackRate: 0,
+        factorSettle: false,
+        visitMode: 'fixed',
+        flatField: true,
+      }),
+      ctx,
+    );
+    // The cluster replay and the merge guard are those of every level, Off included.
+    expect(runParams(disabled).engine.slow_loop).toEqual(runParams(off).engine.slow_loop);
+    expect(runParams(disabled).params.discover).toEqual(runParams(off).params.discover);
+    expect(runParams(disabled).engine.lookback.enabled).toBe(false);
+    // The engine's slow loop has look-back (its held-out record): a frame without its stream index
+    // is refused, and at rate 0 Discover asks for no look-back frame.
+    const n = ctx.width * ctx.height;
+    const loop = new SlowLoop(
+      ctx.width,
+      ctx.height,
+      new Uint8Array(n).fill(1),
+      new Float32Array(n).fill(1),
+      paramsHandle(disabled),
+    );
+    expect(() =>
+      loop.observe(new Float32Array(n), 0, new Float32Array(0), undefined, undefined),
+    ).toThrow(/stream index/);
+    expect(loop.observe(new Float32Array(n), 0, new Float32Array(0), undefined, 0)).toBe(true);
+    loop.lookbackNote(1, 1);
+    expect(loop.lookbackTake(16)).toHaveLength(0);
+    loop.free();
+  });
 
   it('the look-back workers get the run params of a look-back run', async () => {
     const feed = acceptingLookbackFeed();

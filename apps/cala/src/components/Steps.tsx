@@ -69,7 +69,7 @@ export function createSteps(src: () => StepSources): () => StepView[] {
       processed: s.processed(),
       total,
       discoverFps: s.fps(),
-      lookback: s.lookback() && s.lookbackBlocked() === null,
+      lookback: s.lookbackBlocked() === null,
       lookbackRun: s.lookbackRun(),
       settling: lb?.settling === true,
       settleFed: lb?.settle?.fed ?? 0,
