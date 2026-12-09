@@ -867,19 +867,27 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     params: () => {},
     reset: () => {},
   });
-  const make = (f: LookbackFeed, client: ReturnType<typeof manualClient>['client']) =>
-    createPipelineStore(
+  const make = (
+    f: LookbackFeed,
+    client: ReturnType<typeof manualClient>['client'],
+    /** A live stream (on the factor route, so it has look-back); default: a recording. */
+    live = false,
+  ) => {
+    const store = createPipelineStore(
       client,
       {},
       undefined,
       undefined,
       true,
       undefined,
-      {},
+      live ? { identity: () => ({ live: true }) as never } : {},
       undefined,
-      undefined,
+      live ? { reset: () => {}, skip: () => {}, heldBytes: () => 0 } : undefined,
       f,
     );
+    if (live) store.setFactorsDefault(true);
+    return store;
+  };
   const cellsOf = (client: ReturnType<typeof manualClient>['client']) =>
     (client.startPipeline.mock.calls[0] as unknown as [unknown, { lookback?: boolean }])[1];
 
@@ -1008,7 +1016,7 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     const { client } = manualClient();
     await createRoot(async (dispose) => {
       const store = make(feed(), client);
-      expect(store.lookbackLevel()).toBe('standard');
+      expect(store.lookbackLevel()).toBe('off');
       store.setLookbackLevel('thorough');
       await store.start();
       expect(layerOf(client, 0).lookback).toEqual({ enabled: true, rate: 2 });
@@ -1020,6 +1028,121 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
       await store.start();
       expect(layerOf(client, 1).lookback).toEqual({ enabled: true, rate: 0.5 });
       expect(store.runLookbackLevel()).toBe('light');
+      dispose();
+    });
+  });
+
+  it('with no level set, a recording runs Off (its Final settle kept) and a live stream Standard', async () => {
+    for (const live of [false, true]) {
+      const { client } = manualClient();
+      let begun = 0;
+      await createRoot(async (dispose) => {
+        const store = make({ ...feed(), begin: () => (begun++, true) }, client, live);
+        expect(store.lookbackLevel()).toBe(live ? 'standard' : 'off');
+        expect(store.lookbackRateIsSet()).toBe(false);
+        await store.start();
+        // The level resolved at the start reaches the params and the run record's getters.
+        expect(layerOf(client).lookback).toEqual({ enabled: true, rate: live ? 1 : 0 });
+        expect(store.runLookbackLevel()).toBe(live ? 'standard' : 'off');
+        expect(store.runLookbackRate()).toBe(live ? 1 : 0);
+        // The look-back worker begins either way: a recording's for its Final settle only.
+        expect(cellsOf(client).lookback).toBe(true);
+        expect(begun).toBe(1);
+        expect(store.lookbackRun()).toBe(true);
+        // The default is not asked for: no save writes it and the run's request has no rate.
+        expect(store.params.source('/lookback/rate')).toBe('default');
+        expect(store.params.requested()).not.toHaveProperty('lookback');
+        expect(JSON.parse(store.params.saveText()).params).not.toHaveProperty('lookback');
+        expect(store.runRequest()!.sources).not.toHaveProperty('/lookback/rate');
+        dispose();
+      });
+    }
+  });
+
+  it('a level set by the picker, a config file or a project layer wins over the default, in both modes', async () => {
+    const ways: [string, (store: ReturnType<typeof make>, level: 'off' | 'standard') => void][] = [
+      ['picker', (store, level) => store.params.set('/lookback/rate', level === 'off' ? 0 : 1)],
+      [
+        'config file',
+        (store, level) =>
+          store.params.load(
+            readConfig(
+              JSON.stringify({ params: { lookback: { rate: level === 'off' ? 0 : 1 } } }),
+              'a.json',
+            ) as LoadedConfig,
+          ),
+      ],
+      [
+        'project layer',
+        (store, level) =>
+          store.params.setBase([
+            { tag: 'project', layer: { lookback: { rate: level === 'off' ? 0 : 1 } } },
+          ]),
+      ],
+      [
+        'session layer',
+        (store, level) =>
+          store.params.setBase([
+            { tag: 'stream', layer: { lookback: { rate: level === 'off' ? 0 : 1 } } },
+          ]),
+      ],
+      ['run record', (store, level) => store.setLookbackLevel(level)],
+    ];
+    for (const live of [false, true]) {
+      // The level that is not the mode's default: Standard on a recording, Off on a live stream.
+      const level = live ? 'off' : 'standard';
+      for (const [way, setLevel] of ways) {
+        const { client } = manualClient();
+        await createRoot(async (dispose) => {
+          const store = make(feed(), client, live);
+          setLevel(store, level);
+          expect(store.lookbackLevel(), way).toBe(level);
+          await store.start();
+          expect(layerOf(client).lookback, way).toEqual({
+            enabled: true,
+            rate: level === 'off' ? 0 : 1,
+          });
+          expect(store.runLookbackLevel(), way).toBe(level);
+          // A set rate is asked for (Save config writes it), even the engine's default 1.
+          expect(store.params.source('/lookback/rate'), way).not.toBe('default');
+          expect(JSON.parse(store.params.saveText()).params.lookback, way).toEqual({
+            rate: level === 'off' ? 0 : 1,
+          });
+          dispose();
+        });
+      }
+    }
+  });
+
+  it('a level set and then taken away (reset, clear, a layer removed) goes back to the default', () => {
+    const { client } = manualClient();
+    createRoot((dispose) => {
+      const store = make(feed(), client);
+      store.params.set('/lookback/rate', 1);
+      expect(store.lookbackLevel()).toBe('standard');
+      store.params.reset('/lookback/rate');
+      expect(store.lookbackLevel()).toBe('off');
+      expect(store.lookbackRateIsSet()).toBe(false);
+      store.params.load(
+        readConfig(JSON.stringify({ params: { lookback: { rate: 1 } } }), 'a.json') as LoadedConfig,
+      );
+      expect(store.lookbackLevel()).toBe('standard');
+      store.params.clear();
+      expect(store.lookbackLevel()).toBe('off');
+      store.params.setBase([{ tag: 'project', layer: { lookback: { rate: 1 } } }]);
+      expect(store.lookbackLevel()).toBe('standard');
+      expect(store.params.source('/lookback/rate')).toBe('project');
+      store.params.setBase([]);
+      expect(store.lookbackLevel()).toBe('off');
+      expect(store.lookbackRateIsSet()).toBe(false);
+      // Reset over a project layer pins the source kind's default (Off), not the engine's rate.
+      store.params.setBase([{ tag: 'project', layer: { lookback: { rate: 2 } } }]);
+      expect(store.lookbackLevel()).toBe('thorough');
+      store.params.reset('/lookback/rate');
+      expect(store.lookbackLevel()).toBe('off');
+      // An unknown level sets none.
+      store.setLookbackLevel('turbo');
+      expect(store.lookbackRateIsSet()).toBe(false);
       dispose();
     });
   });

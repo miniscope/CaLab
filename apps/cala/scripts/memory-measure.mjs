@@ -15,12 +15,12 @@
  *   and a once-a-second processing readout as `<tag>-display.json`.
  *   Look-back (with its Final settle) is the app's default now and there is no Refine stage, so a run
  *   opens with `?lookback=0` unless `--lookback` is given: plain `--single` measures plain Discover.
- *   `--lookback` (with `--single`): leaves look-back on, and stops once Discover has
- *   settled (the final library); it samples the look-back counters
- *   (`__cala.lookback()`) and fails unless frames were re-read and the
- *   settle pass fed its whole plan (or was stopped). `--toggle`: instead of leaving it on from the start, load a
- *   config file with look-back off (`lookback.enabled` false), then pick the Look-back level Standard on the
- *   setup page before Run. `--extract`:
+ *   `--lookback` (with `--single`): leaves look-back on and picks the Look-back level Standard on the
+ *   setup page before Run (a recording's default level is Off, which re-reads nothing during
+ *   Discover), and stops once Discover has settled (the final library); it samples the look-back
+ *   counters (`__cala.lookback()`) and fails unless frames were re-read and the
+ *   settle pass fed its whole plan (or was stopped). `--toggle`: first load a config file with
+ *   look-back off (`lookback.enabled` false), so picking Standard turns it on. `--extract`:
  *   then press Extract once and wait for it.
  *   `--csettle`, `--csettle-yield N`, `--csrate R`, `--csettle-off` and `--needfirst` add
  *   `&csettle`, `&csettle=yieldN`, `&csrate=R`, `&csettle=0` and `&needfirst`: the app records
@@ -748,15 +748,15 @@ if (single && (settleEngine || paramsOpt || (lookback && toggle))) {
 }
 if (single) {
   // One recording folder: it opens on its setup page; Run opens the run page and starts.
-  if (lookback && toggle) {
-    // The user's path: pick the Look-back level Standard on the setup page before Run (over
-    // the config file's look-back off).
+  if (lookback) {
+    // The user's path: pick the Look-back level Standard on the setup page before Run (over a
+    // recording's default, Off, and with `--toggle` over the config file's look-back off).
     const standard = page.getByTestId('lookback-level-standard');
     await standard.click({ timeout: 120000 });
     await page
       .locator('[data-testid=lookback-level-standard][aria-checked=true]')
       .waitFor({ timeout: 10000 });
-    L('toggle: Look-back Standard picked on the setup page');
+    L(`${toggle ? 'toggle: ' : ''}Look-back Standard picked on the setup page`);
   }
   await page.click('[data-testid=run-start]', { timeout: 120000 });
   await page.waitForFunction(() => window.__cala?.pipeline.status() === 'running', null, {

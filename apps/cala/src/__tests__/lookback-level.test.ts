@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  LOOKBACK_LEVEL_DEFAULT,
   LOOKBACK_LEVELS,
   lookbackLevel,
+  lookbackLevelDefault,
   lookbackLevelLabel,
   lookbackLevelOf,
   lookbackLevelParams,
@@ -11,11 +11,13 @@ import { schemaDefaults } from '../params/schema.ts';
 import { runParamsLayer } from '../lib/run-params.ts';
 
 describe('Look-back levels', () => {
-  it('are Off, Light, Standard and Thorough; Standard is the params default', () => {
+  it('are Off, Light, Standard and Thorough; a recording defaults to Off, a live stream to Standard', () => {
     expect(Object.keys(LOOKBACK_LEVELS)).toEqual(['off', 'light', 'standard', 'thorough']);
-    expect(LOOKBACK_LEVEL_DEFAULT).toBe('standard');
+    expect(lookbackLevelDefault(false)).toBe('off');
+    expect(lookbackLevelDefault(true)).toBe('standard');
+    // The engine's default (what qc_eval runs with) is Standard's rate.
     const d = schemaDefaults().lookback;
-    expect(lookbackLevelOf(d.enabled, d.rate)).toBe(LOOKBACK_LEVEL_DEFAULT);
+    expect(lookbackLevelOf(d.enabled, d.rate)).toBe('standard');
     for (const l of Object.values(LOOKBACK_LEVELS)) expect(l.help.length).toBeGreaterThan(0);
   });
 
@@ -36,11 +38,11 @@ describe('Look-back levels', () => {
     expect(lookbackLevelLabel('light', 0.5)).toBe('Light');
   });
 
-  it('read a setting or a record: anything unknown is the default', () => {
+  it('read a setting or a record: anything unknown is no level', () => {
     expect(lookbackLevel('thorough')).toBe('thorough');
-    expect(lookbackLevel('turbo')).toBe('standard');
-    expect(lookbackLevel(undefined)).toBe('standard');
-    expect(lookbackLevel('toString')).toBe('standard');
+    expect(lookbackLevel('turbo')).toBeNull();
+    expect(lookbackLevel(undefined)).toBeNull();
+    expect(lookbackLevel('toString')).toBeNull();
   });
 
   it("a level's rate reaches the run's params layer", () => {

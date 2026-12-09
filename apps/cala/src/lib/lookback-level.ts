@@ -8,31 +8,35 @@
  * fields, and the level is read back from them (`lookbackLevelOf`). A rate that matches no level,
  * or `lookback.enabled` off, runs as given and reads as `custom`.
  *
- * Standard's rate is the default chosen in tools/cala-eval/results/2026-12-09-lookback-on-factors.md.
+ * With no rate set (by the picker, a config file, a project or session layer, or a run record
+ * applied), the level is the source kind's default (`lookbackLevelDefault`): Off for a recording,
+ * whose Final settle does the same work, and Standard for a live stream, whose footprints are
+ * used before the stream ends. See tools/cala-eval/results/2026-12-09-lookback-on-off.md.
+ * Standard's rate is the one chosen in tools/cala-eval/results/2026-12-09-lookback-on-factors.md;
+ * the schema's `lookback.rate` default is Standard's (the engine's, which `qc_eval` runs with).
  */
-import { schemaDefaults } from '../params/schema.ts';
 
 /** The levels, in the order the picker shows them, with their `lookback.rate`. */
 export const LOOKBACK_LEVELS = {
   off: {
     label: 'Off',
     rate: 0,
-    help: "No look-back during Discover: a cell's footprint is built only from the frames after its birth, until the Final settle.",
+    help: 'No look-back during Discover. Default for recordings: the Final settle does the same work there.',
   },
   light: {
     label: 'Light',
     rate: 0.5,
-    help: "Half Standard's re-reading: about 20 s less Discover per 8 minutes of recording, with the same cells and accuracy.",
+    help: "Half Standard's re-reading, at about half its extra Discover time; final results as Standard's, footprints during Discover slightly less sharp.",
   },
   standard: {
     label: 'Standard',
     rate: 1,
-    help: "When a cell is born, re-reads its past frames and its neighbours', one past frame per new frame (default).",
+    help: 'Default for live streams: re-reads past frames for each new cell, giving sharper footprints and cleaner separation of neighbours before the stream ends; about 10 % more Discover time.',
   },
   thorough: {
     label: 'Thorough',
     rate: 2,
-    help: "Twice Standard's re-reading: about 5–12 % more Discover time; late-born cells get most of their past frames (about 90 % against 70–80 %) and slightly wider footprints.",
+    help: "Twice Standard's re-reading, at about twice its extra Discover time; final results as Standard's, footprints during Discover slightly sharper.",
   },
 } as const;
 
@@ -42,17 +46,16 @@ export type LookbackLevel = keyof typeof LOOKBACK_LEVELS;
 /** A level, or `custom`: a rate no level has, or `lookback.enabled` off. */
 export type LookbackLevelOrCustom = LookbackLevel | 'custom';
 
-/** The level used when none is chosen: the params' defaults. */
-export const LOOKBACK_LEVEL_DEFAULT: LookbackLevel = 'standard';
+/** The level a recording (`stream` false) or a live stream (`stream` true) runs with when none is set. */
+export function lookbackLevelDefault(stream: boolean): LookbackLevel {
+  return stream ? 'standard' : 'off';
+}
 
-/** The params' default look-back rate (Standard's). */
-export const LOOKBACK_RATE_DEFAULT: number = schemaDefaults().lookback.rate;
-
-/** A valid level from a setting or a run record; anything else is the default. */
-export function lookbackLevel(v: unknown): LookbackLevel {
+/** A level from a setting or a run record (null: not a level). */
+export function lookbackLevel(v: unknown): LookbackLevel | null {
   return typeof v === 'string' && Object.prototype.hasOwnProperty.call(LOOKBACK_LEVELS, v)
     ? (v as LookbackLevel)
-    : LOOKBACK_LEVEL_DEFAULT;
+    : null;
 }
 
 /** The level `lookback.enabled` and `lookback.rate` make (`custom`: off, or a rate no level has). */

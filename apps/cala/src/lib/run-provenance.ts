@@ -1067,8 +1067,9 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       // The setting above is on by default; this says whether the run really had look-back
       // (not for a live stream; a Joint run has it).
       lookback_ran: p.lookbackRun ? p.lookbackRun() : p.lookback(),
-      // The level as set at the start, like `lookback` (`lookback_ran` says whether it ran); the
-      // rate is null when `lookback` is off (no look-back and no Final settle).
+      // The level and rate the run started with, like `lookback` (`lookback_ran` says whether it
+      // ran): the ones set, else the source kind's default level; the rate is null when `lookback`
+      // is off (no look-back and no Final settle).
       lookback_level: p.lookbackLevel(),
       lookback_rate: p.lookback() ? p.lookbackRate() : null,
       // The app has no Background settle (Discover's look-back reads the factors); the keys stay
@@ -1279,8 +1280,15 @@ export function curveFromChanges(
 export function settingsFromRecord(rec: unknown): AppliedSettings | null {
   if (!rec || typeof rec !== 'object') return null;
   let r = rec as Record<string, unknown>;
+  /** The run's resolved `lookback.rate`, from a whole run file's config (null: not given). */
+  let resolvedRate: unknown = null;
   // A whole run file (`calab-run.json`, or an export's `meta_json.run`) carries the record inside.
-  if (r.format === 'calab-run') r = (r.record ?? {}) as Record<string, unknown>;
+  if (r.format === 'calab-run') {
+    const resolved = (r.config as { resolved?: { lookback?: { rate?: unknown } } } | undefined)
+      ?.resolved;
+    resolvedRate = resolved?.lookback?.rate ?? null;
+    r = (r.record ?? {}) as Record<string, unknown>;
+  }
   const v = r.record_version;
   if (typeof v !== 'number' || v < 1 || v > RUN_RECORD_VERSION) return null;
   const s = r.settings;
@@ -1315,6 +1323,10 @@ export function settingsFromRecord(rec: unknown): AppliedSettings | null {
   else if (o.lookback_level === 'custom' && finite(o.lookback_rate)) {
     out.lookback = true;
     out.lookbackRate = o.lookback_rate;
+  } else if (o.lookback_level === undefined && o.lookback === true && finite(resolvedRate)) {
+    // A record with no level ran look-back at its params' rate: restored as set, so the source
+    // kind's default does not replace it.
+    out.lookbackRate = resolvedRate;
   }
   // Only a known level is restored (a record from a newer build with another name is left alone).
   if (

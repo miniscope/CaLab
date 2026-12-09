@@ -797,6 +797,43 @@ describe('createParamLayers', () => {
     });
   });
 
+  it('a bound setting with a default of its own is set or unset, whatever its value', () => {
+    createRoot((dispose) => {
+      let rate: number | null = null;
+      let own = 0;
+      const p = createParamLayers({
+        '/lookback/rate': {
+          get: () => rate ?? own,
+          set: (v) => (rate = v as number),
+          own: { default: () => own, isSet: () => rate !== null, unset: () => (rate = null) },
+        },
+      });
+      // Unset: its own default, read as a default and never saved, whatever the schema's is.
+      expect(p.value('/lookback/rate')).toBe(0);
+      expect(p.source('/lookback/rate')).toBe('default');
+      expect(p.requested()).toEqual({});
+      own = 1;
+      expect(p.value('/lookback/rate')).toBe(1);
+      // A project layer at the schema's default value still sets it.
+      p.setBase([{ tag: 'project', layer: { lookback: { rate: 1 } } }]);
+      expect(rate).toBe(1);
+      expect(p.source('/lookback/rate')).toBe('project');
+      p.setBase([]);
+      expect(rate).toBeNull();
+      // Set elsewhere in the app (no layer): asked for, even at its default value.
+      rate = 1;
+      expect(p.source('/lookback/rate')).toBe('ui');
+      expect(p.requested()).toEqual({ lookback: { rate: 1 } });
+      p.reset('/lookback/rate');
+      expect(rate).toBeNull();
+      p.load(loaded('{"params": {"lookback": {"rate": 1}}}', 'f.json'));
+      expect(rate).toBe(1);
+      p.clear();
+      expect(rate).toBeNull();
+      dispose();
+    });
+  });
+
   it('layers the project, the step and the stream under a file and the edits', () => {
     createRoot((dispose) => {
       let on = true;

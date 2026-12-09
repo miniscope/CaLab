@@ -342,6 +342,25 @@ describe('gatherRunRecord', () => {
     expect(ran.settings).toMatchObject({ lookback: true, lookback_ran: true });
   });
 
+  it("records the Look-back level and rate the run resolved, the source kind's default included", () => {
+    // A recording with no level set ran at Off: rate 0, not null (null is `lookback` off).
+    const off = gatherRunRecord({
+      ...gatherSources(),
+      pipeline: { ...gatherSources().pipeline, lookbackLevel: () => 'off', lookbackRate: () => 0 },
+    } as never) as Rec;
+    expect(off.settings).toMatchObject({ lookback: true, lookback_level: 'off', lookback_rate: 0 });
+    const disabled = gatherRunRecord({
+      ...gatherSources(),
+      pipeline: {
+        ...gatherSources().pipeline,
+        lookback: () => false,
+        lookbackLevel: () => 'custom',
+        lookbackRate: () => 0,
+      },
+    } as never) as Rec;
+    expect(disabled.settings).toMatchObject({ lookback_level: 'custom', lookback_rate: null });
+  });
+
   it('a repeatable run records whether it stayed repeatable, and why not', () => {
     const run = (pipe: object, slow: object | null) =>
       gatherRunRecord({
@@ -758,6 +777,21 @@ describe('settingsFromRecord', () => {
       settingsFromRecord(rec),
     );
     expect(settingsFromRecord({ ...rec, record_version: 99 })).toBeNull();
+    // A record with no level (a build before levels) restores the rate its params ran with, as set,
+    // from a whole run file's resolved config; a record alone has no params to read it from.
+    const noLevel = JSON.parse(
+      JSON.stringify(buildRunRecord(input({ settings: { lookback: true } }))),
+    );
+    delete noLevel.settings.lookback_level;
+    delete noLevel.settings.lookback_rate;
+    const runFile = (rate: unknown) => ({
+      format: 'calab-run',
+      config: { resolved: { lookback: { rate } } },
+      record: noLevel,
+    });
+    expect(settingsFromRecord(runFile(1))).toMatchObject({ lookback: true, lookbackRate: 1 });
+    expect(settingsFromRecord(runFile('x'))).not.toHaveProperty('lookbackRate');
+    expect(settingsFromRecord(noLevel)).not.toHaveProperty('lookbackRate');
   });
 
   it('flags a record that ran Refine (a removed stage) without failing', () => {

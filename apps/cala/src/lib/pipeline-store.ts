@@ -61,8 +61,9 @@ import {
   SETTLE,
 } from './settle.ts';
 import {
-  LOOKBACK_RATE_DEFAULT,
+  LOOKBACK_LEVELS,
   lookbackLevel,
+  lookbackLevelDefault,
   lookbackLevelOf,
   lookbackLevelParams,
   type LookbackLevelOrCustom,
@@ -216,8 +217,16 @@ export function createPipelineStore(
    */
   const [lookback, setLookbackSig] = createSignal(true);
   const [lookbackRun, setLookbackRun] = createSignal(false);
-  /** Look-back frames per Discover frame for the next Discover start (`lookback.rate`). */
-  const [lookbackRate, setLookbackRateSig] = createSignal(LOOKBACK_RATE_DEFAULT);
+  /**
+   * Look-back frames per Discover frame set for the next Discover start (`lookback.rate`; null:
+   * none set, the source kind's default level applies).
+   */
+  const [lookbackRateSet, setLookbackRateSig] = createSignal<number | null>(null);
+  /** The open source's default rate: its kind's default level (`lookbackLevelDefault`). */
+  const lookbackRateDefault = (): number =>
+    LOOKBACK_LEVELS[lookbackLevelDefault(flat.identity?.()?.live === true)].rate;
+  /** The rate of the next Discover start: the one set, else the source kind's default. */
+  const lookbackRate = (): number => lookbackRateSet() ?? lookbackRateDefault();
   /**
    * Why look-back is off whatever the setting says (`?lookback=0`; null: nothing forces it). While
    * set, the setting stays Off.
@@ -226,11 +235,9 @@ export function createPipelineStore(
   const setLookback = (on: boolean): void => {
     setLookbackSig(on && lookbackForcedOff() === null);
   };
-  /** A rate the schema allows (`lookback.rate`, in [0, 64]); anything else is the default. */
+  /** Set a rate the schema allows (`lookback.rate`, in [0, 64]); anything else unsets it. */
   const setLookbackRate = (v: unknown): void => {
-    setLookbackRateSig(
-      typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 64 ? v : LOOKBACK_RATE_DEFAULT,
-    );
+    setLookbackRateSig(typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 64 ? v : null);
   };
   /**
    * Repeatable runs come from the run's params (`compute.repeatable`, off by default; the setup
@@ -281,7 +288,15 @@ export function createPipelineStore(
   const params = createParamLayers(
     {
       '/lookback/enabled': { get: () => lookback(), set: (v) => setLookback(v === true) },
-      '/lookback/rate': { get: () => lookbackRate(), set: setLookbackRate },
+      '/lookback/rate': {
+        get: () => lookbackRate(),
+        set: setLookbackRate,
+        own: {
+          default: lookbackRateDefault,
+          isSet: () => lookbackRateSet() !== null,
+          unset: () => setLookbackRateSig(null),
+        },
+      },
       '/settle/final/level': {
         get: () => finalSettleLevelSig(),
         set: (v) => setFinalSettleLevelSig(finalSettleLevel(v)),
@@ -1098,15 +1113,20 @@ export function createPipelineStore(
     setLookback,
     /** Look-back frames per Discover frame for the next Discover start (`lookback.rate`). */
     lookbackRate,
-    /** Set the look-back rate for the next Discover start (out of range: the default). */
+    /** Set the look-back rate for the next Discover start (out of range: none set). */
     setLookbackRate,
+    /** A rate is set (by the picker, a layer or a run record); false: the source kind's default. */
+    lookbackRateIsSet: (): boolean => lookbackRateSet() !== null,
     /** The Look-back level of the setting (`custom`: on at a rate no level has). */
     lookbackLevel: (): LookbackLevelOrCustom => lookbackLevelOf(lookback(), lookbackRate()),
-    /** Set the Look-back level for the next Discover start (an unknown value: the default level). */
+    /**
+     * Set the Look-back level for the next Discover start (look-back on at its rate); an unknown
+     * value sets none, so the source kind's default applies.
+     */
     setLookbackLevel(level: unknown): void {
-      const p = lookbackLevelParams(lookbackLevel(level));
-      setLookback(p.enabled);
-      setLookbackRateSig(p.rate);
+      const l = lookbackLevel(level);
+      setLookback(true);
+      setLookbackRateSig(l === null ? null : lookbackLevelParams(l).rate);
     },
     /** The level the current run started with (the setting before any run); what the run record names. */
     runLookbackLevel: (): LookbackLevelOrCustom =>
