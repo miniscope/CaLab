@@ -18,8 +18,9 @@
  *   `--lookback` (with `--single`): leaves look-back on, and stops once Discover has
  *   settled (the final library); it samples the look-back counters
  *   (`__cala.lookback()`) and fails unless frames were re-read and the
- *   settle pass fed its whole plan (or was stopped). `--toggle`: instead of leaving it on from the start, open with
- *   `?lookback=0`, tick the look-back checkbox once Discover runs and restart it. `--extract`:
+ *   settle pass fed its whole plan (or was stopped). `--toggle`: instead of leaving it on from the start, load a
+ *   config file with look-back off (`lookback.enabled` false), then pick the Look-back level Standard on the
+ *   setup page before Run. `--extract`:
  *   then press Extract once and wait for it.
  *   `--csettle`, `--csettle-yield N`, `--csrate R`, `--csettle-off` and `--needfirst` add
  *   `&csettle`, `&csettle=yieldN`, `&csrate=R`, `&csettle=0` and `&needfirst`: the app records
@@ -483,7 +484,9 @@ const fmt = (r) => {
 };
 
 let t0 = Date.now();
-const pageUrl = `${url}?debug${lookback && !toggle ? '' : '&lookback=0'}${csQuery}`;
+// `?lookback=0` holds look-back off for every start (the picker cannot change it), so `--toggle`
+// opens without it and starts from a config file with look-back off instead.
+const pageUrl = `${url}?debug${lookback ? '' : '&lookback=0'}${csQuery}`;
 L(`URL ${pageUrl}`);
 await page.goto(pageUrl);
 const pageHref = await page.evaluate(() => window.location.href);
@@ -727,11 +730,12 @@ const single = args.includes('--single');
 /** Runs the plan writes (one results zip each): 1 for a Joint step, one per session for Separate. */
 let planRuns = 1;
 await page.setInputFiles('[data-testid=folder-input]', data);
-if (single && (settleEngine || paramsOpt)) {
+if (single && (settleEngine || paramsOpt || (lookback && toggle))) {
   // Settings the URL has no flag for (`settle.on_factors.engine`, ...):
   // a config file sets them, as Load config does.
   const params = paramsOpt ? JSON.parse(paramsOpt) : {};
   if (settleEngine) params.settle = { ...params.settle, on_factors: { engine: settleEngine } };
+  if (lookback && toggle) params.lookback = { ...params.lookback, enabled: false };
   const cfg = join(out, `${tag}-config.json`);
   writeFileSync(cfg, JSON.stringify({ params }));
   const sheet = page.getByTestId('setup-settings');
@@ -745,10 +749,14 @@ if (single && (settleEngine || paramsOpt)) {
 if (single) {
   // One recording folder: it opens on its setup page; Run opens the run page and starts.
   if (lookback && toggle) {
-    // The user's path: tick the checkbox on the setup page before Run.
-    await page.waitForSelector('[data-testid=lookback-toggle]', { timeout: 120000 });
-    await page.check('[data-testid=lookback-toggle]', { timeout: 10000 });
-    L('toggle: look-back ticked on the setup page');
+    // The user's path: pick the Look-back level Standard on the setup page before Run (over
+    // the config file's look-back off).
+    const standard = page.getByTestId('lookback-level-standard');
+    await standard.click({ timeout: 120000 });
+    await page
+      .locator('[data-testid=lookback-level-standard][aria-checked=true]')
+      .waitFor({ timeout: 10000 });
+    L('toggle: Look-back Standard picked on the setup page');
   }
   await page.click('[data-testid=run-start]', { timeout: 120000 });
   await page.waitForFunction(() => window.__cala?.pipeline.status() === 'running', null, {
