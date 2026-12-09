@@ -30,7 +30,12 @@ import { resolveSessions, type LooseActivity, type ResolvedSession } from './res
 import { describeLoose, readActivity, readBehavior, type SessionActivity } from './session-data.ts';
 import type { CabanaSession } from './cabana-folder.ts';
 import { cabanaProject, findFolderSessions } from './cabana-project.ts';
-import { readCabanaActivity, readCabanaBehavior, type SourceFile } from './cabana-folder-data.ts';
+import {
+  readCabanaActivity,
+  readCabanaBehavior,
+  readCabanaConfigs,
+  type SourceFile,
+} from './cabana-folder-data.ts';
 import { prepareBehavior, type PreparedBehavior } from './prepare-behavior.ts';
 import { exampleScenario, type ExampleId, type ExampleScenario } from './examples/scenarios.ts';
 import { generateExample } from './examples/generate.ts';
@@ -292,6 +297,7 @@ createRoot(() => {
           try {
             const l = loose().get(s.session);
             if (s.folder) {
+              sources.push(...(await readCabanaConfigs(p.folder, s.folder)));
               const a = await readCabanaActivity(p.folder, s.folder);
               sources.push(...a.sources);
               neuralFrames = { frames: a.frameNumbers, t_s: Array.from(a.frameTimes) };

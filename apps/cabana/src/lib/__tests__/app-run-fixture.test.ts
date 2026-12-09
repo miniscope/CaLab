@@ -86,6 +86,7 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
     framesMoving: i.pre.info.n_moving,
     fsHz: a.fs,
     links: base.links,
+    files: [],
   };
   const out = new Map<string, Uint8Array>();
   const enc = (t: string) => new TextEncoder().encode(t);

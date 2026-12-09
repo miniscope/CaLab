@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { writeNpy } from '@calab/io';
+import { sha256Hex, writeNpy } from '@calab/io';
 import { MemoryDir, type ProjectFolder } from '@calab/project';
 import { findCabanaSessions, type CabanaSession } from '../cabana-folder.ts';
-import { readCabanaActivity, readCabanaBehavior } from '../cabana-folder-data.ts';
+import {
+  readCabanaActivity,
+  readCabanaBehavior,
+  readCabanaConfigs,
+} from '../cabana-folder-data.ts';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const stamps = (ms: number[]) =>
@@ -119,6 +123,24 @@ describe('reading a CaBaNA session', () => {
     await expect(readCabanaBehavior(folder, session, new Date(0))).rejects.toThrow(
       /counts camera frames/,
     );
+  });
+
+  it('describes the session config for the run record, with a hash that follows its bytes', async () => {
+    const { folder, session } = await tiny();
+    const first = await readCabanaConfigs(folder, session);
+    expect(first).toEqual([
+      {
+        path: 'config.yaml',
+        role: 'cabana-config',
+        bytes: BASE['config.yaml'].byteLength,
+        sha256: await sha256Hex(BASE['config.yaml'].slice().buffer),
+      },
+    ]);
+    const edited = await tiny({
+      'config.yaml': enc(`# edited\n${new TextDecoder().decode(BASE['config.yaml'])}`),
+    });
+    const again = await readCabanaConfigs(edited.folder, edited.session);
+    expect(again[0].sha256).not.toBe(first[0].sha256);
   });
 
   describe('lost position rows (behavior.position.missing_value)', () => {

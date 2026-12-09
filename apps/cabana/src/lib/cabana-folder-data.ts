@@ -174,3 +174,28 @@ export async function readCabanaBehavior(
     warnings: imported.warnings,
   };
 }
+
+/**
+ * The YAML files that chose a session's data and its epoch cleanup: the session config and, in a
+ * project folder, `project.yaml`. Described for the run record; a file that cannot be read is
+ * left out (the session was found from it moments before).
+ */
+export async function readCabanaConfigs(
+  folder: ProjectFolder,
+  s: CabanaSession,
+): Promise<SourceFile[]> {
+  const paths = [
+    s.config,
+    s.project ? (s.id === '.' ? 'project.yaml' : `${s.id}/project.yaml`) : null,
+  ];
+  const out: SourceFile[] = [];
+  for (const path of paths) {
+    if (!path) continue;
+    try {
+      out.push(await describe(path, 'cabana-config', await readBytes(folder, path)));
+    } catch {
+      // Not readable now: the run records the data files it did read.
+    }
+  }
+  return out;
+}

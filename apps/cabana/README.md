@@ -24,7 +24,8 @@ are matched by name as in CaBaNA's GUI. The opened folder and each subfolder can
 Behavior is imported in the page at every open, on the neural clock, with the config's epoch
 cleanup; the config's arena, camera clock and gap limit become the file settings layer. Runs are
 saved in `calab-project/` inside the folder (created at the first save; a zip when read-only), each
-listing the CaBaNA files it read with their SHA-256. CaBaNA's own files are never written. Not read:
+listing the CaBaNA files it read, session config and `project.yaml` included, with the SHA-256 each
+had when the run read it (not when it is saved). CaBaNA's own files are never written. Not read:
 `processing.yaml` and `analysis.yaml`, CaBaNA's `runs/`, denoised and raw alternatives, head
 orientation, `trials.csv`, zones as geometry, `.npz`/`.mat` neural files, and files a project lists
 outside the folder; Data setup says which apply.

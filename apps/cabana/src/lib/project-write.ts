@@ -14,6 +14,7 @@
  * A folder of CaBaNA sessions gets its `calab-project/` at the first write; its sessions are always
  * the ones read from the CaBaNA files (`cabana-project.ts`).
  */
+import type { SourceFile } from './cabana-folder-data.ts';
 import { downloadBlob, zipFiles } from '@calab/io';
 import {
   MemoryDir,
@@ -50,7 +51,6 @@ import {
   isCabanaFolder,
   opened,
   pickDirectory,
-  sourceFiles,
   supportsFolderHandle,
   updateOpened,
 } from './project-store.ts';
@@ -173,6 +173,7 @@ interface WritableRun {
 export async function saveCabanaRun(
   view: WritableRun,
   links: RunLink[],
+  files: readonly SourceFile[],
   artifact: { kind: string; file: string },
   npz: Uint8Array,
 ): Promise<{ run: RunFile; inFolder: boolean }> {
@@ -205,7 +206,7 @@ export async function saveCabanaRun(
       appVersion: import.meta.env.VITE_APP_VERSION || 'dev',
       artifact: artifact.kind,
       path,
-      files: (sourceFiles().get(view.session) ?? []).map((f) => ({
+      files: files.map((f) => ({
         role: f.role,
         stream: null,
         path: f.path,
@@ -234,6 +235,7 @@ export const savePlaceRun = (view: PlaceRunView) =>
   saveCabanaRun(
     view,
     view.inputs.links,
+    view.inputs.files,
     { kind: CABANA_RESULTS, file: CABANA_RESULTS_FILE },
     resultsNpz(view.results, view.cellIds),
   );
@@ -243,6 +245,7 @@ export const saveAurocRun = (view: AurocRunView) =>
   saveCabanaRun(
     view,
     view.inputs.links,
+    view.inputs.files,
     { kind: CABANA_AUROC, file: CABANA_AUROC_FILE },
     aurocNpz(view.results, view.cellIds),
   );
@@ -252,6 +255,7 @@ export const savePethRun = (view: PethRunView) =>
   saveCabanaRun(
     view,
     view.inputs.links,
+    view.inputs.files,
     { kind: CABANA_PETH, file: CABANA_PETH_FILE },
     pethNpz(view.results, view.cellIds),
   );
