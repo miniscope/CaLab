@@ -1165,13 +1165,15 @@ const App: Component = () => {
   /** The factors of `r`'s run when this page still holds them, else why not. */
   async function resultFactors(r: ProjectResult): Promise<ResultFactors> {
     const info = compress?.factorInfo() ?? null;
+    const final = compress?.status()?.final === true;
     const why =
       factorsUnavailable({
         compressing: !!compress,
         held: heldFactors,
         result: { run: r.run, session: r.session },
         windows: info?.windows.length ?? 0,
-      }) ?? (compress?.status()?.final ? null : FACTORS_WRITING);
+        final,
+      }) ?? (final ? null : FACTORS_WRITING);
     if (why || !info) return { unavailable: why ?? 'This run kept no factors.' };
     await initCalaWasm();
     const run = pipeline.replayInputs();
