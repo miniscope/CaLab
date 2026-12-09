@@ -6,10 +6,24 @@
  * value asked for and where it came from.
  */
 import { createSignal, For, Show, type JSX } from 'solid-js';
-import { Badge, formatParam, Icon, ParamForm, RangeBar, type ParamFieldExtras } from '@calab/ui';
+import {
+  Badge,
+  formatParam,
+  Icon,
+  ParamForm,
+  RangeBar,
+  SegmentedControl,
+  type ParamFieldExtras,
+} from '@calab/ui';
 import { getAt, layerEntries, schemaFields, type ParamField } from '@calab/core';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import { FINAL_SETTLE_LEVELS, type FinalSettleLevel } from '../lib/settle.ts';
+import {
+  LOOKBACK_LEVELS,
+  lookbackLevelLabel,
+  lookbackLevelParams,
+  type LookbackLevel,
+} from '../lib/lookback-level.ts';
 import { appliesText, type SettingsContext } from './DiscoverSettings.tsx';
 import {
   isRefusal,
@@ -80,6 +94,10 @@ const whole = (v: number): string => Math.round(v).toString();
 
 const FIELDS = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f]));
 
+const LOOKBACK_ENABLED = '/lookback/enabled';
+const LOOKBACK_RATE = '/lookback/rate';
+const LOOKBACK_LEVEL_KEYS = Object.keys(LOOKBACK_LEVELS) as LookbackLevel[];
+
 /**
  * The fields of one section of the setup page, rendered from the schema. Every field the sheet
  * shows (`sheetShows`) is in exactly one section.
@@ -89,19 +107,56 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
   const params = () => s().params;
   const blocked = () => (props.context === 'setup' ? null : s().lookbackBlocked());
   const lookbackOn = () => s().lookback() && blocked() === null;
+  /** Why the Look-back level cannot be changed (null: it can). */
+  const lookbackFixed = () => s().lookbackForcedOff() ?? blocked();
+  const running = () =>
+    props.context !== 'setup' &&
+    (s().status() === 'running' || s().status() === 'paused' || s().status() === 'starting');
+  /** The run in progress started with another Look-back level than the one chosen now. */
+  const lookbackPending = () =>
+    running() &&
+    (s().runLookbackLevel() !== s().lookbackLevel() ||
+      (s().lookbackLevel() === 'custom' && s().runLookbackRate() !== s().lookbackRate()));
+  /** The Look-back level's field: one level of `LOOKBACK_LEVELS`, written as `enabled` and `rate`. */
+  const lookbackPicker = (f: ParamField): JSX.Element => (
+    <>
+      <span class="param-form__label">{f.title}</span>
+      <SegmentedControl
+        size="sm"
+        aria-label={f.title}
+        testid="lookback-level"
+        value={lookbackOn() ? s().lookbackLevel() : 'off'}
+        options={LOOKBACK_LEVEL_KEYS.map((k) => ({
+          value: k,
+          label: LOOKBACK_LEVELS[k].label,
+          title: LOOKBACK_LEVELS[k].help,
+          disabled: lookbackFixed() !== null,
+          testid: `lookback-level-${k}`,
+        }))}
+        onChange={(k) => {
+          const p = lookbackLevelParams(k as LookbackLevel);
+          params().set(LOOKBACK_ENABLED, p.enabled);
+          if (p.rate !== undefined) params().set(LOOKBACK_RATE, p.rate);
+        }}
+      />
+    </>
+  );
+  /** The level's source: `enabled`'s, or the rate's when only the rate is asked for. */
+  const fieldSource = (ptr: string): ReturnType<PipelineStore['params']['source']> => {
+    const src = params().source(ptr);
+    return ptr === LOOKBACK_ENABLED && src === 'default' ? params().source(LOOKBACK_RATE) : src;
+  };
+  const fieldReset = (ptr: string): void => {
+    params().reset(ptr);
+    if (ptr === LOOKBACK_ENABLED) params().reset(LOOKBACK_RATE);
+  };
   const applies = () => appliesText(props.context);
   const plan = () => params().diameter(props.frameWidth);
   /** The run in progress started with another level than the one chosen now. */
   const pending = () =>
-    props.context !== 'setup' &&
-    s().lookbackRun() &&
-    (s().status() === 'running' || s().status() === 'paused' || s().status() === 'starting') &&
-    s().runFinalSettleLevel() !== s().finalSettleLevel();
+    running() && s().lookbackRun() && s().runFinalSettleLevel() !== s().finalSettleLevel();
 
-  const value = (ptr: string): unknown => {
-    if (ptr === '/lookback/enabled') return lookbackOn();
-    return params().value(ptr);
-  };
+  const value = (ptr: string): unknown => params().value(ptr);
 
   /** The footprint the run uses, shown under the cell body and spread (`diameterPlan`). */
   const footprintNote = (): JSX.Element => {
@@ -141,17 +196,43 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
 
   const extras = (f: ParamField): ParamFieldExtras | undefined => {
     switch (f.pointer) {
-      case '/lookback/enabled':
+      case LOOKBACK_ENABLED:
         return {
-          testid: 'lookback-toggle',
-          disabled: blocked(),
+          disabled: lookbackFixed(),
           note: (
-            <Show when={s().lookback() ? blocked() : null}>
-              {(why) => (
-                <span data-testid="lookback-note">
-                  Look-back off: {why()} Footprints get no refinement after Discover.
-                </span>
-              )}
+            <Show
+              when={s().lookbackForcedOff()}
+              fallback={
+                <Show
+                  when={s().lookback() ? blocked() : null}
+                  fallback={
+                    <>
+                      <span data-testid="lookback-level-help">
+                        {s().lookbackLevel() === 'custom'
+                          ? `${s().lookbackRate()} look-back frames per Discover frame, as asked for (no level has this rate).`
+                          : LOOKBACK_LEVELS[s().lookbackLevel() as LookbackLevel].help}
+                      </span>
+                      <Show when={lookbackPending()}>
+                        {' '}
+                        <span data-testid="lookback-level-pending" title={applies()}>
+                          this run:{' '}
+                          {lookbackLevelLabel(s().runLookbackLevel(), s().runLookbackRate())}
+                          {props.context === 'separate' ? ', next session: ' : ', next start: '}
+                          {lookbackLevelLabel(s().lookbackLevel(), s().lookbackRate())}
+                        </span>
+                      </Show>
+                    </>
+                  }
+                >
+                  {(why) => (
+                    <span data-testid="lookback-note">
+                      Look-back off: {why()} Footprints get no refinement after Discover.
+                    </span>
+                  )}
+                </Show>
+              }
+            >
+              {(why) => <span data-testid="lookback-note">{why()}</span>}
             </Show>
           ),
         };
@@ -223,10 +304,10 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
       schema={PARAMS_SCHEMA}
       level={props.section === 'advanced' ? 'advanced' : 'main'}
       value={value}
-      source={(ptr) => params().source(ptr)}
+      source={fieldSource}
       sourceTitle={sourceTitle}
       onChange={(ptr, v) => params().set(ptr, v)}
-      onReset={(ptr) => params().reset(ptr)}
+      onReset={fieldReset}
       onInvalid={(ptr, m) => props.onInvalid?.(ptr, m)}
       include={(f) =>
         sheetShows(f, lookbackOn()) &&
@@ -236,6 +317,7 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
       groupOrder={GROUP_ORDER}
       flat={props.section === 'run'}
       extras={extras}
+      widgets={{ [LOOKBACK_ENABLED]: lookbackPicker }}
       testid={props.testid}
     />
   );
@@ -791,6 +873,7 @@ export function sourceText(src: string): string {
 /** The fields the summary line names with chips of its own. */
 const SUMMARY_OWN = new Set([
   '/lookback/enabled',
+  '/lookback/rate',
   '/settle/final/level',
   '/stages/extract',
   '/stages/find_new_cells',
@@ -813,6 +896,7 @@ export function SettingsSummary(
 ): JSX.Element {
   const s = () => props.pipeline;
   const lookbackOn = () => s().lookbackRun();
+  const lookbackLevelText = () => lookbackLevelLabel(s().runLookbackLevel(), s().runLookbackRate());
   const level = () =>
     FINAL_SETTLE_LEVELS[s().runFinalSettleLevel() as FinalSettleLevel]?.label ?? '';
   const fields = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f]));
@@ -843,7 +927,7 @@ export function SettingsSummary(
       <summary class="cala-run__summary-line" data-testid="settings-summary">
         <span class="cala-run__summary-name">Settings used</span>
         <Badge tone="neutral" testid="settings-chip-lookback">
-          Look-back {lookbackOn() ? 'on' : 'off'}
+          Look-back {lookbackOn() ? lookbackLevelText() : 'off'}
         </Badge>
         <Show when={lookbackOn()}>
           <Badge tone="neutral">Final settle {level()}</Badge>

@@ -47,6 +47,11 @@ export interface RunParamsSettings {
    */
   lookback: boolean;
   /**
+   * Look-back frames per Discover frame (`lookback.rate`, the Look-back level's; absent: the
+   * base layer's, else the default).
+   */
+  lookbackRate?: number;
+  /**
    * A live stream's Final settle on factors. Without look-back the slow loop runs the cluster
    * replay and merge guard of `settle.on_factors`, which act in refine-scope visits only; with
    * look-back, the options look-back is validated with, as on a recording.
@@ -101,7 +106,10 @@ export function runParamsLayer(s: RunParamsSettings): ParamsLayer {
       ? { update: onFactors.cluster_update, guard: onFactors.guard_min_sep_d ?? null }
       : { update: 'off', guard: null };
   const settings: ParamsLayer = {
-    lookback: { enabled: s.lookback },
+    lookback: {
+      enabled: s.lookback,
+      ...(s.lookbackRate !== undefined ? { rate: s.lookbackRate } : {}),
+    },
     discover: {
       visit: { mode: s.visitMode },
       ...(replay

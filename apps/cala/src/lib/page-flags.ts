@@ -33,7 +33,7 @@ export interface PageFlags {
   flatFieldOff: boolean;
   /** `?noqc`: no online quality control. */
   noqc: boolean;
-  /** `?lookback=0`: look-back (and its Final settle) off. */
+  /** `?lookback=0`: the Look-back level held at Off for every start (`forceLookbackOff`). */
   lookbackOff: boolean;
   /** `?debug&cbacklog=GB`: the compress backlog cap, GB (NaN: not set; applied only when > 0). */
   cbacklogGb: number;

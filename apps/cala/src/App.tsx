@@ -342,8 +342,8 @@ const App: Component = () => {
   pipeline.setSpeedParam('curve', speed.preset, 'setting');
   pipeline.setSpeedParam('auto_budget', speed.autoBudget, 'setting');
   pipeline.setSpeedParam('mode', speed.mode, 'setting');
-  // Look-back (with its Final settle) is on by default for recordings; `?lookback=0` turns it off.
-  if (flags.lookbackOff) pipeline.setLookback(false);
+  // `?lookback=0` holds the Look-back level at Off for every start, over the setting.
+  if (flags.lookbackOff) pipeline.forceLookbackOff('Off: set by the page address (?lookback=0).');
   if (pageFactors.factors) pipeline.setFactors(true);
   pipeline.setFactorsDefault(pageFactors.factorsDefault);
   pipeline.setCompressAsked(pageFactors.compressAsked);
@@ -934,6 +934,8 @@ const App: Component = () => {
       repeatableRun: pipeline.repeatableRun,
       repeatableLost: pipeline.repeatableLost,
       finalSettleLevel: pipeline.runFinalSettleLevel,
+      lookbackLevel: pipeline.runLookbackLevel,
+      lookbackRate: pipeline.runLookbackRate,
       paceFps: pipeline.paceFps,
       smoothPlayback: pipeline.smoothPlayback,
       motionBackend: pipeline.motionBackend,
@@ -1461,7 +1463,9 @@ const App: Component = () => {
         if (!a) return null;
         if (a.flatField !== undefined) pipeline.setFlatEnabled(a.flatField);
         if (a.discover !== undefined) pipeline.setDiscover(a.discover);
-        if (a.lookback !== undefined) pipeline.setLookback(a.lookback);
+        if (a.lookbackLevel !== undefined) pipeline.setLookbackLevel(a.lookbackLevel);
+        else if (a.lookback !== undefined) pipeline.setLookback(a.lookback);
+        if (a.lookbackRate !== undefined) pipeline.setLookbackRate(a.lookbackRate);
         if (a.repeatable !== undefined) pipeline.params.set('/compute/repeatable', a.repeatable);
         if (a.finalSettleLevel !== undefined) pipeline.setFinalSettleLevel(a.finalSettleLevel);
         if (a.paceFps !== undefined) pipeline.setPaceFps(a.paceFps, 'run record');

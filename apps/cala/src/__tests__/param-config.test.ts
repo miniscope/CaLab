@@ -3,6 +3,7 @@
  * Config files (`calab-config`) and the setup page's params: load, validation, unknown keys,
  * save with sources, the bound settings, and the µm cell diameter against the engine's own rule.
  */
+import { LOOKBACK_LEVELS, lookbackLevelParams, type LookbackLevel } from '../lib/lookback-level.ts';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -692,6 +693,19 @@ describe('params ranges', () => {
               expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
               expect(wasmRefusal(layer)).toBeNull();
             }
+    // Every Look-back level's params.
+    for (const level of Object.keys(LOOKBACK_LEVELS) as LookbackLevel[]) {
+      const p = lookbackLevelParams(level);
+      const layer = runParamsLayer({
+        lookback: p.enabled,
+        ...(p.rate !== undefined ? { lookbackRate: p.rate } : {}),
+        factorSettle: false,
+        visitMode: 'fixed',
+        flatField: true,
+      });
+      expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
+      expect(wasmRefusal(layer)).toBeNull();
+    }
   });
 
   it('the engine refuses a derived footprint out of range, as the form does', () => {

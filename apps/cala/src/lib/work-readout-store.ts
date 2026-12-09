@@ -9,7 +9,7 @@ import type { PaceStats } from './frame-pacer.ts';
 import type { StageTimings } from './pipeline-types.ts';
 import type { RunHistory } from './run-history.ts';
 import type { WorkSample } from './run-provenance.ts';
-import { FloorMeter, NEED_RATE, floorText, type FloorDisplay } from './speed-floor.ts';
+import { FloorMeter, floorText, type FloorDisplay } from './speed-floor.ts';
 import { heldMaxFps } from './visit-rate.ts';
 import { SideBusyMeter, type BusySnapshot, type SideSource } from './side-busy.ts';
 import {
@@ -37,6 +37,8 @@ export interface WorkReadoutDeps {
   paceStats: Accessor<PaceStats | null>;
   /** The top speed the visits allow while the visit rate holds the run (null: not held). */
   visitMaxFps: () => number | null;
+  /** Need-driven look-back frames asked per Discover frame in the current run (`lookback.rate`). */
+  needRate: () => number;
 }
 
 /** Work shares, the top-speed estimate and the smart floor of the current run. */
@@ -91,7 +93,7 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
       const floorChanged = floorMeter.push({
         work: st.accounting,
         inNeed: lb?.inNeed ?? 0,
-        needRate: NEED_RATE,
+        needRate: deps.needRate(),
         // What the frame gate is held to (a visit hold paces a Max run too).
         target: gatePace(),
         maxFps: runMaxFps() || null,

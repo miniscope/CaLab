@@ -16,6 +16,7 @@ import { FINAL_SETTLE_LEVEL_DEFAULT } from '../lib/settle.ts';
 import { VISIT_RATE } from '../lib/visit-rate.ts';
 import type { FrameRequest, FrameResponse } from '../workers/frame-types.ts';
 import { testPlan } from './params-fixtures.ts';
+import { readConfig, type LoadedConfig } from '../lib/config-file.ts';
 
 function walk(cursor: PipelineCursor): PipelineStep[] {
   const steps: PipelineStep[] = [];
@@ -991,6 +992,81 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
       store.setLookback(false);
       await store.start();
       expect(cellsOf(off.client).lookback).toBeUndefined();
+      dispose();
+    });
+  });
+
+  /** The params layer the start sent with the frames. */
+  const layerOf = (client: ReturnType<typeof manualClient>['client'], i = 0) =>
+    (
+      client.startPipeline.mock.calls[i] as unknown as [
+        { paramsLayer: { lookback?: { enabled?: boolean; rate?: number } } },
+      ]
+    )[0].paramsLayer;
+
+  it("the Look-back level sets the run's look-back params, from the next start", async () => {
+    const { client } = manualClient();
+    await createRoot(async (dispose) => {
+      const store = make(feed(), client);
+      expect(store.lookbackLevel()).toBe('standard');
+      store.setLookbackLevel('thorough');
+      await store.start();
+      expect(layerOf(client, 0).lookback).toEqual({ enabled: true, rate: 2 });
+      expect(store.runLookbackLevel()).toBe('thorough');
+      expect(store.runLookbackRate()).toBe(2);
+      // A change during the run applies from the next start.
+      store.setLookbackLevel('light');
+      expect(store.runLookbackLevel()).toBe('thorough');
+      await store.start();
+      expect(layerOf(client, 1).lookback).toEqual({ enabled: true, rate: 0.5 });
+      expect(store.runLookbackLevel()).toBe('light');
+      // Off: no look-back; the rate is kept for when it is turned on again.
+      store.setLookbackLevel('off');
+      expect(store.lookback()).toBe(false);
+      await store.start();
+      expect(layerOf(client, 2).lookback).toEqual({ enabled: false, rate: 0.5 });
+      expect(store.runLookbackLevel()).toBe('off');
+      expect(store.lookbackRun()).toBe(false);
+      dispose();
+    });
+  });
+
+  it('a loaded file sets the level through enabled and rate; a rate no level has runs as custom', async () => {
+    const { client } = manualClient();
+    await createRoot(async (dispose) => {
+      const store = make(feed(), client);
+      store.params.load(
+        readConfig(JSON.stringify({ params: { lookback: { rate: 2 } } }), 'a.json') as LoadedConfig,
+      );
+      expect(store.lookbackLevel()).toBe('thorough');
+      store.params.load(
+        readConfig(JSON.stringify({ params: { lookback: { rate: 3 } } }), 'b.json') as LoadedConfig,
+      );
+      expect(store.lookbackLevel()).toBe('custom');
+      await store.start();
+      expect(layerOf(client).lookback).toEqual({ enabled: true, rate: 3 });
+      expect(store.runLookbackLevel()).toBe('custom');
+      // The picker writes a level as the two fields, so Save config carries it.
+      store.params.set('/lookback/enabled', true);
+      store.params.set('/lookback/rate', 0.5);
+      expect(store.lookbackLevel()).toBe('light');
+      expect(JSON.parse(store.params.saveText()).params.lookback).toMatchObject({ rate: 0.5 });
+      dispose();
+    });
+  });
+
+  it('`?lookback=0` holds the level at Off: a setting or a file cannot turn it on', async () => {
+    const { client } = manualClient();
+    await createRoot(async (dispose) => {
+      const store = make(feed(), client);
+      store.forceLookbackOff('Off: set by the page address.');
+      store.setLookbackLevel('thorough');
+      store.params.set('/lookback/enabled', true);
+      expect(store.lookbackLevel()).toBe('off');
+      expect(store.lookbackForcedOff()).toBe('Off: set by the page address.');
+      await store.start();
+      expect(layerOf(client).lookback?.enabled).toBe(false);
+      expect(store.runLookbackLevel()).toBe('off');
       dispose();
     });
   });

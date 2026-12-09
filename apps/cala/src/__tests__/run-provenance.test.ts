@@ -256,6 +256,8 @@ const gatherSources = (): RunRecordSources => ({
     residual: () => false,
     lookback: () => true,
     finalSettleLevel: () => 'standard',
+    lookbackLevel: () => 'thorough',
+    lookbackRate: () => 2,
     paceFps: () => 0,
     smoothPlayback: () => true,
     motionBackend: () => 'wasm-off',
@@ -442,6 +444,8 @@ describe('gatherRunRecord', () => {
       residual_preview: false,
       background_settle: 'off',
       settle_cap: 'off',
+      lookback_level: 'thorough',
+      lookback_rate: 2,
       lookback_pool: { planned_S: 1, started_S: 0, started_at_frame: null },
       final_settle_level: 'standard',
       target_speed_fps: 0,
@@ -733,8 +737,20 @@ describe('settingsFromRecord', () => {
       smoothPlayback: false,
     });
     // A record from a build with another level name restores nothing for it.
-    const odd = buildRunRecord(input({ settings: { final_settle_level: 'turbo' } }));
+    const odd = buildRunRecord(
+      input({ settings: { final_settle_level: 'turbo', lookback_level: 'turbo' } }),
+    );
     expect(settingsFromRecord(JSON.parse(JSON.stringify(odd)))).toEqual({});
+    // A Look-back level is restored as itself; a custom one as look-back on at its rate.
+    const level = (lookback_level: string, lookback_rate: number | null) =>
+      settingsFromRecord(
+        JSON.parse(
+          JSON.stringify(buildRunRecord(input({ settings: { lookback_level, lookback_rate } }))),
+        ),
+      );
+    expect(level('light', 0.5)).toEqual({ lookbackLevel: 'light' });
+    expect(level('off', null)).toEqual({ lookbackLevel: 'off' });
+    expect(level('custom', 3)).toEqual({ lookback: true, lookbackRate: 3 });
     expect(settingsFromRecord(null)).toBeNull();
     expect(settingsFromRecord({ format: 'other' })).toBeNull();
     // A whole run file carries the record inside.

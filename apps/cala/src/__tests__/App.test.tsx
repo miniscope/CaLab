@@ -297,7 +297,17 @@ describe('App', () => {
       'Microscope not identified — assuming Miniscope V4. Change it if this is wrong.',
     );
     expect(root.querySelector('[data-testid="scope-preset"]')).not.toBeNull();
-    expect(main?.querySelector('[data-testid="lookback-toggle"]')).not.toBeNull();
+    // Look-back is a level picker: Off, Light, Standard (the default) and Thorough.
+    const lookback = main?.querySelector('[data-testid="lookback-level"]');
+    expect(
+      Array.from(lookback?.querySelectorAll('[role="radio"]') ?? []).map((b) => b.textContent),
+    ).toEqual(['Off', 'Light', 'Standard', 'Thorough']);
+    expect(lookback?.querySelector('[aria-checked="true"]')?.textContent).toBe('Standard');
+    (main?.querySelector('[data-testid="lookback-level-thorough"]') as HTMLElement).click();
+    expect(lookback?.querySelector('[aria-checked="true"]')?.textContent).toBe('Thorough');
+    expect(main?.querySelector('[data-testid="lookback-level-help"]')?.textContent).toMatch(
+      /^Twice the re-reading of Standard/,
+    );
     expect(main?.querySelector('[data-testid="extract-after-discover"]')).not.toBeNull();
     expect(main?.querySelector('[data-testid="cell-diameter-px"]')).toBeNull();
     expect(
