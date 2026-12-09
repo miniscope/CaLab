@@ -204,6 +204,13 @@ export type FactorSource = {
   factors: { folder: string; windows: CompressedWindow[]; width: number; height: number };
 };
 
+/**
+ * A live stream's Discover with look-back: there is no recording to open. Its look-back reads
+ * the factors the stream compresses (`discover-factors`, worker 0 only); a request the factors
+ * cannot serve fails. `width` x `height`: the stream's frames as the compressor gets them (binned).
+ */
+export type StreamSource = { stream: { width: number; height: number } };
+
 /** Main thread -> look-back worker. */
 export type MainToLookback =
   /** The port to the slow worker (transferred). */
@@ -217,7 +224,8 @@ export type MainToLookback =
    */
   | { type: 'discover-factors'; session: number }
   /**
-   * A Discover run with look-back starts: open the recording. `prune`: a
+   * A Discover run with look-back starts: open the recording (a live stream: nothing to open,
+   * `StreamSource`; the Final settle on a stream's factors: `FactorSource`). `prune`: a
    * settle-pool worker, which serves the current session only, keeps the
    * back states of the newest two sessions only (worker 0 keeps every
    * session's, for the Final settle). `params`: the run's resolved params
@@ -227,7 +235,7 @@ export type MainToLookback =
   | {
       type: 'begin';
       session: number;
-      source: LookbackSource | FactorSource;
+      source: LookbackSource | FactorSource | StreamSource;
       prune?: boolean;
       params?: string;
     }

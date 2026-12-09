@@ -159,6 +159,19 @@ interface Run {
   keeps: Map<number, Uint8Array>;
 }
 
+/**
+ * The frame server of a live stream's Discover (`StreamSource`): it has no recording, so it
+ * serves nothing; Discover's look-back reads the tap (`discover-factors`) instead.
+ */
+export function streamServer(): FrameServer {
+  return {
+    setLibrary() {},
+    serve: () =>
+      Promise.reject(new Error('a live stream has no recording: look-back reads its factors')),
+    dispose() {},
+  };
+}
+
 /** Libraries a run keeps for a Discover server built late (a repeatable request may name an older one). */
 const RUN_LIBS = 8;
 
@@ -475,7 +488,8 @@ export class LookbackService {
       r.opened = { slot: new ServerSlot(o.server), reader: o.reader, pool: o.pool };
       return r.opened;
     });
-    const what = 'factors' in msg.source ? 'factors' : 'recording';
+    const what =
+      'factors' in msg.source ? 'factors' : 'stream' in msg.source ? 'stream' : 'recording';
     r.ready.catch((err: unknown) => {
       if (this.run === r)
         this.deps.postMain({

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FrameServer } from '../lib/factor-reader.ts';
 import type { LookbackPrepared } from '../lib/lookback-reader.ts';
-import { LookbackService, type LookbackReaderLike } from '../lib/lookback-service.ts';
+import { LookbackService, streamServer, type LookbackReaderLike } from '../lib/lookback-service.ts';
 import { StagePool } from '../lib/stage-pool.ts';
 import type { FlatFieldMap } from '../lib/flat-field.ts';
 import type {
@@ -657,17 +657,40 @@ describe('LookbackService: a throw in a handler is reported', () => {
 });
 
 describe("LookbackService: Discover's look-back on factors", () => {
-  /** A recording's run with `discover-factors`; the tap server rebuilds frame f as f + 0.5. */
-  async function tapSetup() {
+  /**
+   * A recording's run (or, with `stream`, a live stream's) with `discover-factors`; the tap
+   * server rebuilds frame f as f + 0.5, the settle's factor server as f + 0.25.
+   */
+  async function tapSetup(stream = false) {
     const rec = fakeReader();
     const toSlow: LookbackToSlow[] = [];
     const pool = new StagePool(3, 4);
     const tapServed: { frames: number[]; at: number | undefined }[] = [];
+    const settleServed: number[][] = [];
     let taps = 0;
     const s: LookbackService = new LookbackService({
-      open: () => Promise.resolve({ server: rec.reader, reader: rec.reader, pool }),
+      open: () =>
+        Promise.resolve(
+          stream
+            ? { server: streamServer(), reader: null, pool }
+            : { server: rec.reader, reader: rec.reader, pool },
+        ),
       factorServer: () => {
-        throw new Error('no settle on factors here');
+        if (!stream) throw new Error('no settle on factors here');
+        return {
+          setLibrary: () => {},
+          async serve(frames, out) {
+            settleServed.push(frames.map((f) => f.frame));
+            frames.forEach((f, i) => (out[i] = f.frame + 0.25));
+            return {
+              version: 0,
+              cells: 0,
+              traces: new Float32Array(0),
+              timing: { readMs: 0, preprocessMs: 0, solveMs: 0, otherMs: 0, waitMs: 0 },
+            };
+          },
+          dispose: () => {},
+        };
       },
       tapServer: (tap) => {
         taps++;
@@ -700,7 +723,11 @@ describe("LookbackService: Discover's look-back on factors", () => {
       },
       postMain: () => {},
     });
-    s.handleMain({ type: 'begin', session: 1, source: { entries: [] } });
+    s.handleMain({
+      type: 'begin',
+      session: 1,
+      source: stream ? { stream: { width: 2, height: 1 } } : { entries: [] },
+    });
     s.handleMain({ type: 'discover-factors', session: 1 });
     await settle();
     let id = 0;
@@ -724,8 +751,33 @@ describe("LookbackService: Discover's look-back on factors", () => {
         quant: 1,
         data: new Int16Array(count * 2),
       });
-    return { s, rec, toSlow, request, tapServed, tapFrames, taps: () => taps };
+    return { s, rec, toSlow, request, tapServed, settleServed, tapFrames, taps: () => taps };
   }
+
+  it('a live stream: Discover reads the tap; a request the factors cannot serve fails (no file); the settle reads the factors after the swap', async () => {
+    const t = await tapSetup(true);
+    t.tapFrames(0, 4);
+    t.request([1, 2], 4);
+    await settle();
+    expect(t.tapServed).toEqual([{ frames: [1, 2], at: 4 }]);
+    expect(t.toSlow[0]).toMatchObject({ type: 'frames', from: { written: 0, open: 2 } });
+    t.s.handleTap({ type: 'gone', session: 1, reason: 'backlog' });
+    t.request([3], 4);
+    await settle();
+    expect(t.toSlow[1]).toMatchObject({ type: 'error', session: 1 });
+    expect(t.toSlow[1].type === 'error' && t.toSlow[1].message).toMatch(/backlog/);
+    expect(t.rec.prepared).toEqual([]);
+    // Discover's end: the slot swaps to the stream's factors for the Final settle.
+    t.s.handleSlow({
+      type: 'factors',
+      session: 1,
+      factors: { folder: 'f', windows: [], width: 2, height: 1 },
+    });
+    t.request([0, 3]);
+    await settle();
+    expect(t.settleServed).toEqual([[0, 3]]);
+    expect(t.toSlow[2]).toMatchObject({ type: 'frames', count: 2 });
+  });
 
   it('serves requests with `at` from the tap once it reaches them, and the Final settle from the recording', async () => {
     const t = await tapSetup();

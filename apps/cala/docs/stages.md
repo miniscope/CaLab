@@ -12,10 +12,10 @@ crosstalk, fewer false cells, the same true cells) than Discover followed by a r
 `tools/cala-eval/results/2026-11-22-settle-size.md`. Run records that list `refine`
 stage runs load, and those runs show as "Refine (removed stage)".
 
-| Stage        | What it does                                                                                                                                                                                                                            | Streaming | Recording                                                     |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------- |
-| **Discover** | Finds cells and builds their footprints from an empty library, with live traces. Every edit is allowed: adds, absorbs, splits, merges, keep tests and deletions. For a recording it runs with look-back and ends with the Final settle. | yes       | yes (first)                                                   |
-| **Extract**  | Solves the final traces of every frame with the footprints frozen.                                                                                                                                                                      | no        | after Discover; once at the end, again if the library changed |
+| Stage        | What it does                                                                                                                                                                                                            | Streaming | Recording                                                     |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------- |
+| **Discover** | Finds cells and builds their footprints from an empty library, with live traces. Every edit is allowed: adds, absorbs, splits, merges, keep tests and deletions. It runs with look-back and ends with the Final settle. | yes       | yes (first)                                                   |
+| **Extract**  | Solves the final traces of every frame with the footprints frozen.                                                                                                                                                      | no        | after Discover; once at the end, again if the library changed |
 
 **How a cell leaves the library.** Only evidence against a cell removes it: its keep
 tests fail (on held-out frames where it fired, a smooth local background explains the
@@ -219,13 +219,13 @@ frame is 0, as it is outside the FOV mask, so no stage meets a missing sample.
   published its final library, which comes after the Final settle
   (`stageAvailability` in `src/lib/run-stages.ts`).
 - One replay runs at a time: no Discover restart while Extract runs.
-- **Look-back and the Final settle** are on by default for recordings (the
+- **Look-back and the Final settle** are on by default (the
   "Look-back refinement" checkbox and the "Final settle" level, Thorough, in
-  the Run tab; `?lookback=0` turns look-back off). They need a recording on
-  disk (one session, or a Joint run of several).
-  Where they cannot run (a live stream) the panel says why, and
-  the footprints get no refinement after Discover.
-- **Look-back reads the factors** on the factor route (a recording's default).
+  the Run tab; `?lookback=0` turns look-back off), for a recording (one
+  session, or a Joint run of several) and for a live stream on factors (the
+  default; with `?factors=0` a stream has neither).
+- **Look-back reads the factors** on the factor route (a recording's default,
+  and every live stream's).
   Look-back is need-driven: about 1 re-read frame per Discover frame
   (`lookback.rate`, an internal param, 0 to 64), within the last 150 s
   (`lookback.horizon_s`).
@@ -239,6 +239,15 @@ frame is 0, as it is outside the FOV mask, so no stage meets a missing sample.
   loop's lag, 2 bytes per pixel per frame. If the factors are given up (a
   compress backlog, the GPU lost), look-back reads the recording from that
   request on and the run record says why (`work.realised.lookback_source`).
+  The open buffer is bounded at `TAP_MAX_WINDOWS` (3) windows of frames: past
+  it (look-back stuck behind a window the compressor does not write, or the
+  slow loop no longer pruning), the tap gives the factors up for look-back
+  with that reason and holds no more frames.
+  A live stream has no file: a request the factors cannot serve fails, and
+  look-back stops for the rest of its Discover (its Final settle still reads
+  the factors, through a server of its own). On a stream look-back runs behind
+  like the rest of the slow loop: a request waits for the compressor in the
+  look-back worker, never in the fast loop, so frame intake is not held.
   Background settle does not run. See
   `tools/cala-eval/results/2026-12-09-lookback-on-factors.md`.
 - **Extract after Discover** (`stages.extract`, on by default for recordings)
@@ -256,8 +265,10 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   file to replay, so the stream's Discover frames are compressed into factors
   (offset grids) as they come in. When the stream ends, the Final settle
   waits for the last factor window and then settles on frames rebuilt from
-  the factors (cell set frozen, the cluster replay on; Discover itself runs
-  as before). Extract follows on the factors themselves: each window is
+  the factors (cell set frozen). With look-back (the default) Discover runs
+  as on a recording, with look-back on the factors as they are compressed,
+  and look-back worker 0 swaps to the factors for the settle. With look-back
+  off, Discover runs without it and the settle turns the cluster replay on. Extract follows on the factors themselves: each window is
   solved from them without rebuilding a frame (the factor extractor), on
   several helper workers at once; a window where a pixel without data lies
   under a cell is solved on rebuilt frames instead. The export keeps the live traces (`traces_live`) beside Extract's when they

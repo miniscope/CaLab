@@ -17,6 +17,11 @@
  *
  * A frame no source can serve (the factors were given up, or a frame never reached the
  * compressor) throws `FactorsUnavailable`; the caller decides what reads it instead.
+ *
+ * The buffer is bounded: past `TAP_MAX_WINDOWS` windows of frames (the slow loop stopped saying
+ * what it has seen, or a request waits on a window the compressor does not write), the tap gives
+ * the factors up (`gone`), drops what it holds and keeps no more. A live stream cannot be slowed
+ * down, so without the bound such a stall would hold every later frame.
  */
 import type { CompressedWindow, CompressToLookback } from '../workers/compress-types.ts';
 
@@ -30,6 +35,15 @@ export class FactorsUnavailable extends Error {
     this.name = 'FactorsUnavailable';
   }
 }
+
+/**
+ * The most frames the tap holds, in windows (the largest closed so far): the open window, one
+ * closed window waiting for its file, and one window of slow-loop lag.
+ */
+export const TAP_MAX_WINDOWS = 3;
+
+/** Why the tap gave the factors up when it passed `TAP_MAX_WINDOWS` (`FactorTap.gone`). */
+export const TAP_FULL_TEXT = `look-back fell more than ${TAP_MAX_WINDOWS} factor windows behind`;
 
 /** Where a frame of a request comes from (`FactorTap.route`). */
 export type TapRoute =
@@ -56,6 +70,8 @@ export class FactorTap {
   private tapped = 0;
   /** Why the factors were given up (null: they were not). */
   gone: string | null = null;
+  /** The largest window closed so far, frames (0: none yet; the buffer's bound counts in it). */
+  private windowMax = 0;
   private stopped = false;
   private waiters: (() => void)[] = [];
 
@@ -68,13 +84,19 @@ export class FactorTap {
           throw new Error(`factor tap: ${msg.data.length} values for ${msg.count} frames`);
         this.px = px;
         this.quant = msg.quant;
-        for (let k = 0; k < msg.count; k++)
-          this.frames.set(msg.start + k, msg.data.subarray(k * px, (k + 1) * px));
+        if (this.gone === null)
+          for (let k = 0; k < msg.count; k++)
+            this.frames.set(msg.start + k, msg.data.subarray(k * px, (k + 1) * px));
         this.tapped = Math.max(this.tapped, msg.start + msg.count);
+        if (this.windowMax > 0 && this.frames.size > TAP_MAX_WINDOWS * this.windowMax) {
+          this.gone = TAP_FULL_TEXT;
+          this.frames.clear();
+        }
         break;
       }
       case 'closed':
         this.closed.push(msg.window);
+        this.windowMax = Math.max(this.windowMax, msg.window.frames);
         break;
       case 'written':
         this.folder = msg.folder;

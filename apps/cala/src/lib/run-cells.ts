@@ -24,10 +24,10 @@ export interface RunCells {
    */
   lookback?: boolean;
   /**
-   * A live stream with `?factors` (never with `lookback`; absent = off): the slow loop is built
-   * with the cluster replay of `settle.on_factors` (`run-params.ts`; visit workers alike) and,
-   * after the last frame, waits for the stream's
-   * factors and settles on them (see `SlowRunner`).
+   * A live stream with `?factors` (absent = off): after the last frame the slow loop waits for the
+   * stream's factors and settles on them (see `SlowRunner`). Without `lookback` the slow loop is
+   * built with the cluster replay of `settle.on_factors` (`run-params.ts`; visit workers alike);
+   * with it, Discover's look-back reads the factors as they are compressed (`lookbackFactors`).
    */
   factorSettle?: boolean;
   /** A recording with `?factors=file` (needs `lookback`): at Discover's end the settle may read the factors (`SlowRunner`). */
@@ -94,19 +94,20 @@ export interface RunCells {
 }
 
 /**
- * The run options with their rules applied: `factorSettle` only without `lookback`;
+ * The run options with their rules applied: `factorSettle` only without `factorFile`;
  * `factorFile`, `lookbackFactors`, `csettle*` and `sessionStarts` only with `lookback`; `settleFraction` only with
  * `lookback` or `factorSettle` and below 1; `csettleYield` and `settleVisitRate` only above 0.
  * Fields that are off or at their default are absent. Idempotent; other keys of `c` are dropped.
  */
 export function normalizeRunCells(c: RunCells): RunCells {
   const lookback = c.lookback === true;
-  const factorSettle = c.factorSettle === true && !lookback;
+  const factorFile = lookback && c.factorFile === true;
+  const factorSettle = c.factorSettle === true && !factorFile;
   const csettle = lookback && c.csettle === true;
   return {
     ...(lookback ? { lookback } : {}),
     ...(factorSettle ? { factorSettle } : {}),
-    ...(lookback && c.factorFile === true ? { factorFile: true } : {}),
+    ...(factorFile ? { factorFile } : {}),
     ...(lookback && c.lookbackFactors === true ? { lookbackFactors: true } : {}),
     ...(csettle ? { csettle } : {}),
     ...(csettle && c.csettleYield !== undefined && c.csettleYield > 0

@@ -22,12 +22,18 @@ describe('normalizeRunCells', () => {
     expect(normalizeRunCells({ ...asked, lookback: true })).toEqual({ lookback: true, ...asked });
   });
 
-  it('settles on factors only without look-back', () => {
+  it("settles on a stream's factors with or without look-back, never on a recording's", () => {
     expect(normalizeRunCells({ factorSettle: true, settleFraction: 0.5 })).toEqual({
       factorSettle: true,
       settleFraction: 0.5,
     });
-    expect(normalizeRunCells({ factorSettle: true, lookback: true })).toEqual({ lookback: true });
+    expect(
+      normalizeRunCells({ factorSettle: true, lookback: true, lookbackFactors: true }),
+    ).toEqual({ lookback: true, factorSettle: true, lookbackFactors: true });
+    expect(normalizeRunCells({ factorSettle: true, lookback: true, factorFile: true })).toEqual({
+      lookback: true,
+      factorFile: true,
+    });
   });
 
   it('drops values at their default or out of range', () => {
@@ -60,7 +66,7 @@ describe('fastLoopOptions', () => {
   it('passes a Discover run its normalized options and the plan boundaries', () => {
     const o = fastLoopOptions(
       SETUP,
-      { session: 2, discover: true, lookback: true, factorSettle: true, forwardBuffers: 3 },
+      { session: 2, discover: true, lookback: true, csettleYield: 4, forwardBuffers: 3 },
       [50],
       true,
     );

@@ -707,7 +707,7 @@ export interface Churn {
  */
 export interface Lookback {
   /**
-   * Re-read earlier frames of the recording for each new cell.
+   * Re-read earlier frames for each new cell (a live stream reads them from its factors).
    */
   enabled: boolean;
   /**
