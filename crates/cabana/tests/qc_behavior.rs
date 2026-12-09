@@ -1,11 +1,18 @@
-//! The annotation checks against CaBaNA: every annotation case and example
-//! session's annotation file in `tests/fixtures/qc_behavior.json` (CaBaNA's GUI
-//! outputs) must give the same verdicts, counts and flags here.
+//! The behavior checks against CaBaNA: every in-scope case and example session
+//! of `tests/fixtures/qc_behavior.json` (CaBaNA's GUI outputs) must give the same
+//! verdicts, counts and flags here. The WASM half is `tests/wasm-qc-behavior.mjs`;
+//! the Python half is `python/tests/test_cabana_qc.py`.
+//!
+//! Left out because they test CaBaNA's file parsing, not a check: the frame-label
+//! cases `duplicateFrames` and `notBinary`, and the marker cases `badRows` and
+//! `noTimeColumn`.
 
 use calab_cabana::qc::behavior::{
     annotation_qc, drop_short_bouts, merge_bouts, pair_check, AnnotationLimits, Epoch, EpochFlag,
     PairKind,
 };
+use calab_cabana::qc::frame_labels::{agreement, join_counts, Agreement};
+use calab_cabana::qc::labels::{label_registry, markers_outside, LabelInput};
 use calab_cabana::qc::Verdict;
 use serde_json::Value;
 
@@ -269,6 +276,223 @@ fn annotations_match_cabana() {
         }
     }
     assert_eq!(n_sessions, 6, "the example sessions' annotation files");
+}
+
+/// The parsed frame labels of a case or session.
+struct FrameLabels {
+    frames: Vec<i64>,
+    binary: Vec<(String, Vec<Option<bool>>)>,
+    categorical: Vec<Vec<Option<String>>>,
+    camera: Vec<i64>,
+}
+
+fn frame_labels_of(d: &Value) -> FrameLabels {
+    let ints = |v: &Value| -> Vec<i64> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_i64().unwrap())
+            .collect()
+    };
+    let binary = d["binary"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| {
+            let values = b[1]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_i64().map(|x| x == 1))
+                .collect();
+            (b[0].as_str().unwrap().to_string(), values)
+        })
+        .collect();
+    let categorical = d["categorical"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            c[1].as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .collect();
+    FrameLabels {
+        frames: ints(&d["frames"]),
+        binary,
+        categorical,
+        camera: ints(&d["cameraFrames"]),
+    }
+}
+
+fn check_frame_labels(name: &str, want: &Value, derived: &Value) {
+    let d = frame_labels_of(derived);
+    let j = join_counts(&d.frames, &d.camera);
+    assert_eq!(
+        j.unscored as u64,
+        want["unscored"].as_u64().unwrap(),
+        "{name}: unscored"
+    );
+    assert_eq!(
+        j.not_in_camera as u64,
+        want["notInCamera"].as_u64().unwrap(),
+        "{name}: not in camera"
+    );
+    let got = agreement(&d.frames, &d.binary, &d.categorical).unwrap();
+    let want = want["agreement"].as_array().unwrap();
+    assert_eq!(got.len(), want.len(), "{name}: agreement labels");
+    for (g, w) in got.iter().zip(want) {
+        assert_eq!(g.label, w["label"].as_str().unwrap(), "{name}");
+        assert_eq!(
+            g.conflicts as u64,
+            w["conflicts"].as_u64().unwrap(),
+            "{name}: {}",
+            g.label
+        );
+        assert_eq!(
+            g.one_source_only as u64,
+            w["oneSourceOnly"].as_u64().unwrap(),
+            "{name}: {}",
+            g.label
+        );
+        let first: Vec<i64> = w["firstFrames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_i64().unwrap())
+            .collect();
+        assert_eq!(g.first_frames, first, "{name}: {}", g.label);
+    }
+}
+
+#[test]
+fn frame_labels_match_cabana() {
+    let f = fixture();
+    let mut n = 0;
+    for (name, c) in f["cases"]["frameLabels"].as_object().unwrap() {
+        if c.get("derived").is_some() {
+            check_frame_labels(name, c, &c["derived"]);
+            n += 1;
+        }
+    }
+    assert_eq!(n, 4, "the cases without parse errors");
+    for (session, s) in f["sessions"].as_object().unwrap() {
+        if let Some(want) = s.get("frameLabels") {
+            check_frame_labels(session, want, &s["derived"]["frameLabels"]);
+            n += 1;
+        }
+    }
+    assert_eq!(n, 5);
+}
+
+fn check_markers(name: &str, want: &Value, markers: &Value, span: &Value) {
+    let markers = markers.as_array().unwrap();
+    let times: Vec<f64> = markers.iter().map(|m| m[1].as_f64().unwrap()).collect();
+    assert_eq!(
+        markers.len() as u64,
+        want["count"].as_u64().unwrap(),
+        "{name}: count"
+    );
+    let outside = markers_outside(&times, span[0].as_f64().unwrap(), span[1].as_f64().unwrap());
+    let got: Vec<(&str, f64)> = outside
+        .iter()
+        .map(|&i| (markers[i][0].as_str().unwrap(), times[i]))
+        .collect();
+    let want: Vec<(&str, f64)> = want["outside"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["label"].as_str().unwrap(), m["timeS"].as_f64().unwrap()))
+        .collect();
+    assert_eq!(got, want, "{name}: outside the recording");
+}
+
+#[test]
+fn markers_match_cabana() {
+    let f = fixture();
+    for name in ["inside", "outside"] {
+        let c = &f["cases"]["markers"][name];
+        check_markers(name, c, &c["derived"]["markers"], &c["derived"]["span"]);
+    }
+    let s = &f["sessions"]["simulated_tone_ttl"];
+    check_markers(
+        "simulated_tone_ttl",
+        &s["markers"],
+        &s["derived"]["markers"],
+        &s["derived"]["span"],
+    );
+}
+
+/// A CaBaNA agreement (camelCase) as the port's.
+fn agreement_of(v: &Value) -> Agreement {
+    Agreement {
+        label: v["label"].as_str().unwrap().to_string(),
+        conflicts: v["conflicts"].as_u64().unwrap() as usize,
+        first_frames: v["firstFrames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_i64().unwrap())
+            .collect(),
+        one_source_only: v["oneSourceOnly"].as_u64().unwrap() as usize,
+    }
+}
+
+#[test]
+fn registry_matches_cabana() {
+    let f = fixture();
+    for (name, c) in f["cases"]["registry"].as_object().unwrap() {
+        let inputs: Vec<LabelInput> = serde_json::from_value(c["input"]["inputs"].clone()).unwrap();
+        let agreements: Vec<Agreement> = c["input"]["agreements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(agreement_of)
+            .collect();
+        let got = label_registry(&inputs, &agreements);
+        let want = c["entries"].as_array().unwrap();
+        assert_eq!(got.len(), want.len(), "{name}");
+        for (g, w) in got.iter().zip(want) {
+            let source = |s| serde_json::to_value(s).unwrap();
+            assert_eq!(g.name, w["name"], "{name}");
+            assert_eq!(source(g.source), w["source"], "{name}");
+            assert_eq!(
+                (g.file.as_str(), g.slot.as_str()),
+                (w["file"].as_str().unwrap(), w["slot"].as_str().unwrap())
+            );
+            assert_eq!(g.count as u64, w["count"].as_u64().unwrap(), "{name}");
+            assert_eq!(
+                g.blocked,
+                w["blocked"].as_bool().unwrap(),
+                "{name}: {}",
+                g.name
+            );
+            // CaBaNA's sentences, rebuilt from the structure
+            let mut problems: Vec<String> = g
+                .duplicate_in
+                .iter()
+                .map(|d| {
+                    let src = source(d.source).as_str().unwrap().replacen('_', " ", 1);
+                    format!(
+                        "Duplicate label: also in {} ({src}). Rename one or unload a file.",
+                        d.file
+                    )
+                })
+                .collect();
+            problems.extend(g.disagreements.iter().map(|d| {
+                let frames: Vec<String> = d.first_frames.iter().map(i64::to_string).collect();
+                format!(
+                    "Binary column and category disagree on {} frame(s), first: {}.",
+                    d.conflicts,
+                    frames.join(", ")
+                )
+            }));
+            assert_eq!(Value::from(problems), w["problems"], "{name}: {}", g.name);
+        }
+    }
 }
 
 #[test]
