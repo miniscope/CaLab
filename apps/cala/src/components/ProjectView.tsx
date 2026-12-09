@@ -246,7 +246,8 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
                 ? 'Writing to the folder was declined'
                 : 'This browser cannot write to the folder'}
               : each run downloads a zip of its run folder. Until then the project file and the run
-              file are saved in browser storage.
+              file are saved in browser storage, and each result is kept there too so View results
+              can open it.
             </span>
           </Show>
         </p>
