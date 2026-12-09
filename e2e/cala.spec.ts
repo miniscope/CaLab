@@ -324,6 +324,7 @@ test('Cala: a target speed chosen on the setup page is what the run starts with'
   writeFileSync(join(folder, '0.avi'), buildAvi({ width: 24, height: 16, frames: 6 }));
   writeFileSync(join(folder, 'metaData.json'), '{"frameRate":"20FPS"}');
   await page.getByTestId('folder-input').setInputFiles(folder);
+  await page.getByTestId('params-advanced').locator('summary').first().click();
   const speed = page.getByTestId('setup-speed');
   await speed.getByRole('radio', { name: 'Fixed' }).click();
   await startRun(page);

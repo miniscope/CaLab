@@ -12,7 +12,7 @@ import type { ParamField } from '@calab/core';
 export const SHEET_OMITS: Record<string, string> = {
   '/settle/background/cap': 'set by the Speed block (Compute)',
   '/compute/': 'the Speed block; Repeatable is rendered under it (`RepeatableField`)',
-  '/input/crop': 'its slot (crop region)',
+  '/input/crop': 'the motion-safe crop is automatic',
   '/input/spatial_binning': 'its field under the footprint gauge (`SpatialBinningField`)',
   '/seed/': 'its slot (footprints of a past run)',
   '/flat_field/enabled': 'decided per device by the flat-field store',

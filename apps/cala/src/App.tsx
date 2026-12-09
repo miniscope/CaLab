@@ -140,8 +140,8 @@ const App: Component = () => {
   // doesn't change within a single component lifetime, so the early
   // return is safe.
   // A sharing sign-in link (its own Supabase project) is confirmed against that project.
-  // eslint-disable-next-line solid/components-return-once
   if (isDonationAuthReturn()) {
+    // eslint-disable-next-line solid/components-return-once
     return (
       <AuthCallback user={donationUser} loading={donationAuthLoading} error={donationAuthError} />
     );

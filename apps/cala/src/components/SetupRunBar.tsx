@@ -87,6 +87,9 @@ export function SetupRunBar(props: SetupRunBarProps): JSX.Element {
       }
       summary={
         <>
+          <span class="cala-mode" data-testid="run-mode">
+            {props.stages.live ? 'Live stream' : 'Recording'}
+          </span>
           <Show when={!props.single}>
             <span class="cala-runbar__fact" data-testid="run-fact-steps">
               <b>{props.scope.steps}</b> {plural(props.scope.steps, 'step')}
@@ -118,13 +121,15 @@ export function SetupRunBar(props: SetupRunBarProps): JSX.Element {
                 </>
               )}
             </For>
-            <Show when={on().length === 1}>
-              <span class="cala-muted">{props.stages.live ? 'live' : 'only'}</span>
+            <Show when={on().length === 1 && !props.stages.live}>
+              <span class="cala-muted">only</span>
             </Show>
           </span>
-          <span class="cala-runbar__fact cala-runbar__fact--extra">
-            Speed <b>{speed()}</b>
-          </span>
+          <Show when={!props.stages.live}>
+            <span class="cala-runbar__fact cala-runbar__fact--extra">
+              Speed <b>{speed()}</b>
+            </span>
+          </Show>
           <span
             class="cala-runbar__fact cala-runbar__fact--extra"
             hidden={props.scope.widths.length > 1}

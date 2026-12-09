@@ -271,6 +271,25 @@ describe('App', () => {
     expect(root.querySelector('[data-testid="frame-readout"]')?.textContent).toContain('26 / 50');
   });
 
+  it('previews live defaults before connecting and keeps explicit levels', async () => {
+    const root = mount();
+    const url = root.querySelector<HTMLInputElement>('[data-testid="live-url"]')!;
+    url.value = 'ws://127.0.0.1:9';
+    url.dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector<HTMLButtonElement>('[data-testid="live-connect"]')!.click();
+    const choice = () =>
+      root.querySelector('[data-testid="lookback-level"] [aria-checked="true"]')?.textContent;
+    await vi.waitFor(() => expect(choice()).toBe('Standard'));
+    expect(root.querySelector('[data-testid="run-mode"]')?.textContent).toBe('Live stream');
+    expect(root.querySelector('[data-testid="extract-after-discover"]')).toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-testid="lookback-level-off"]')!.click();
+    expect(choice()).toBe('Off');
+    expect(root.querySelector('[data-testid="run-fact-stages"]')?.textContent).toContain(
+      'Final settle',
+    );
+    expect(fake.startPipeline).not.toHaveBeenCalled();
+  });
+
   it('shows the settings on the setup page, runs on Run, and shows progress and the history', async () => {
     fake.open.mockResolvedValue(INFO);
     fake.readFrame.mockImplementation(async () => new Uint8Array(12));
@@ -314,7 +333,7 @@ describe('App', () => {
     expect(
       root.querySelector('[data-testid="params-advanced"] [data-testid="cell-diameter-px"]'),
     ).not.toBeNull();
-    // The seed slot holds the seed picker; the crop slot is still empty.
+    // Starting footprints belong to Discover. The automatic crop has no settings.
     expect(root.querySelector<HTMLElement>('[data-testid="prerun-slot-seed"]')?.hidden).toBe(false);
     expect(root.querySelector('[data-testid="seed-picker"]')).not.toBeNull();
     // The picker sits in a settings card (Stages: it sets the cells Discover starts with), not
@@ -328,7 +347,17 @@ describe('App', () => {
     expect(root.querySelector('[data-testid="project-scroll-hint"]')?.textContent).toContain(
       'sideways',
     );
-    expect(root.querySelector<HTMLElement>('[data-testid="prerun-slot-crop"]')?.hidden).toBe(true);
+    expect(root.querySelector('[data-testid="prerun-slot-crop"]')).toBeNull();
+    expect(root.querySelector('[data-testid="source-mode"]')?.textContent).toBe('Recording');
+    expect(
+      root.querySelector('[data-testid="params-settle"] [data-testid="final-settle-level"]'),
+    ).not.toBeNull();
+    expect(root.querySelectorAll('.cala-setup-step')).toHaveLength(3);
+    expect(root.querySelectorAll('.cala-flow-arrow')).toHaveLength(2);
+    expect(root.querySelector('[data-testid="work-per-frame"]')).toBeNull();
+    expect(
+      root.querySelector('[data-testid="params-advanced"] [data-testid="setup-speed"]'),
+    ).not.toBeNull();
     // Repeatable sits under Speed, off by default (the schema's default), with its note.
     const repeatable = root.querySelector<HTMLInputElement>('[data-testid="repeatable-toggle"]');
     expect(repeatable?.checked).toBe(false);
@@ -877,7 +906,7 @@ describe('App: animal project', () => {
     expect(first.querySelector('[data-testid="cell-refine"]')).toBeNull();
     expect(first.querySelector('[data-testid="cell-current"]')!.textContent).toContain('run r2');
     expect(first.querySelector('[data-testid="cell-ids"]')!.textContent).toBe('own');
-    expect(second.querySelector('[data-testid="cell-current"]')!.textContent).toBe('—');
+    expect(second.querySelector('[data-testid="cell-current"]')!.textContent).toBe('Not run');
     expect(root.querySelector('[data-testid="project-warning"]')).toBeNull();
     expect(fake.open).not.toHaveBeenCalled();
     // The same setup page as one recording: the settings, with Save as project defaults.

@@ -1170,6 +1170,15 @@ export function createPipelineStore(
     /** A recording's factor file run compresses on the GPU (the default, `?factors=gpu`). */
     setFactorsGpu,
     setFactorsDefault,
+    /** A live stream started now would run the Final settle and Extract on its factors after the last frame. */
+    livePostProcessing: () =>
+      factorRunPlan({
+        live: true,
+        discover: discover(),
+        factors: factors(),
+        factorsDefault: factorsDefault() && compress !== undefined,
+        compress: compressAsked() && compress !== undefined,
+      }).factorSettle,
     setCompressAsked,
     factorRun,
     factorFileRun,

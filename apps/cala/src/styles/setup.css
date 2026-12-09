@@ -1,0 +1,757 @@
+/* Open and setup screens share a compact masthead. */
+.cala-open .cala-app-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-4);
+  padding: 0 0 var(--space-3);
+  text-align: left;
+}
+.cala-open .app-header__title,
+.cala-open .app-header__version,
+.cala-open .app-header__subtitle {
+  margin: 0;
+}
+.cala-open .cala-theme-menu {
+  margin-left: auto;
+}
+.cala-open .back-to-calab {
+  position: static;
+  margin: 0;
+}
+.cala-open .app-header__subtitle {
+  order: 2;
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+.cala-start.import-container {
+  max-width: 65rem;
+  text-align: left;
+}
+.cala-intro {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-4) 0 var(--space-8);
+}
+.cala-intro h2 {
+  font-size: clamp(2rem, 4vw, 3.2rem);
+  letter-spacing: -0.045em;
+  line-height: 1.05;
+  text-wrap: balance;
+  margin: 0;
+}
+.cala-intro p {
+  color: var(--ink-2);
+  line-height: 1.55;
+  max-width: 49ch;
+  margin: var(--space-4) 0 0;
+}
+.cala-traces {
+  width: 100%;
+  overflow: visible;
+}
+:root:not([data-fun='off']) .cala-signal:hover .cala-signal__cell {
+  fill-opacity: 0.55;
+}
+:root:not([data-fun='off']) .cala-signal:hover .cala-signal__trace {
+  stroke-width: 2.8;
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes cala-draw {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+}
+.cala-sources {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: var(--space-4);
+}
+.cala-start .cala-source,
+.cala-start .cala-live-open {
+  min-width: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-6);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  text-align: left;
+}
+.cala-sources h2 {
+  font-size: var(--font-size-figure);
+  color: var(--ink-1);
+  margin: 0;
+}
+.cala-sources p {
+  margin: 0;
+  line-height: 1.5;
+}
+.cala-start .drop-zone-wrapper {
+  flex: 1;
+  display: grid;
+  margin: 0;
+}
+.cala-start .drop-zone {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  justify-content: center;
+  align-items: center;
+  padding: var(--space-4);
+  margin: 0;
+  background: color-mix(in srgb, var(--stage-discover-tint) 38%, var(--surface));
+  border: 1.5px dashed color-mix(in srgb, var(--stage-discover) 58%, var(--line));
+  border-radius: var(--radius-panel);
+}
+.cala-start .drop-zone:is(:hover, :focus-visible, .drop-zone--active) {
+  background: var(--stage-discover-tint);
+  border-color: var(--stage-discover);
+}
+.cala-start .drop-zone svg {
+  color: var(--stage-discover);
+}
+.cala-start .drop-zone__subtext,
+.cala-start .cala-live-open p,
+.cala-local {
+  color: var(--ink-2);
+  font-size: var(--font-size-md);
+}
+.cala-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: center;
+}
+.cala-file-actions .file-info {
+  margin: 0;
+}
+.cala-start .cala-live-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  align-items: end;
+  font-size: var(--font-size-md);
+}
+.cala-live-open :is(h2, p, a) {
+  grid-column: 1/-1;
+}
+.cala-live-open label {
+  display: grid;
+  gap: var(--space-1);
+  font-weight: var(--font-weight-medium);
+  margin-top: var(--space-2);
+}
+.cala-start .cala-live-open__url {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 36px;
+  padding: var(--space-2);
+  color: var(--ink-1);
+  background: var(--ground);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+}
+.cala-live-open button {
+  min-height: 36px;
+}
+.cala-local {
+  margin: var(--space-4) 0;
+  text-align: center;
+}
+.cala-start .cala-analytics {
+  max-width: none;
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-4);
+  margin-top: var(--space-6);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
+.cala-analytics__tag input {
+  max-width: 22rem;
+}
+.cala-stage-sheet.settings-section {
+  grid-column: 1/-1;
+  border: 0;
+  background: transparent;
+}
+.cala-stage-sheet .settings-section__head {
+  padding: 0;
+  border: 0;
+}
+.cala-stage-sheet .settings-section__title {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.cala-stage-sheet .settings-section__summary {
+  margin-bottom: var(--space-2);
+}
+.cala-stage-sheet .settings-section__body {
+  padding: 0;
+}
+.cala-stages {
+  display: grid;
+  grid-template-columns: minmax(0, 1.22fr) var(--space-8) minmax(0, 1fr) var(--space-8) minmax(
+      0,
+      0.9fr
+    );
+}
+.cala-flow-arrow {
+  width: 20px;
+  place-self: center;
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cala-setup-step {
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  min-width: 0;
+  border: 1px solid var(--line-control);
+  border-top: 3px solid var(--hue);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.cala-setup-step h3 {
+  margin-bottom: var(--space-1);
+}
+.cala-setup-step .param-form {
+  gap: var(--space-1);
+}
+.cala-setup-step .param-form__aside {
+  min-width: 0;
+  margin-left: auto;
+}
+.cala-setup-step .cala-sheet__slot {
+  padding-top: var(--space-1);
+  border: 0;
+}
+.cala-setup-step .cala-sheet__slot-title {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.cala-setup-step .cala-seed {
+  gap: var(--space-1);
+}
+.cala-seed-tip {
+  font-size: var(--font-size-xs);
+  color: var(--ink-2);
+}
+.cala-seed-tip summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.cala-setup-step .cala-seed__row select {
+  flex: 1 1 9rem;
+  max-width: 100%;
+  height: 24px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  color: var(--ink-1);
+  background: var(--surface);
+}
+.cala-optics__preview,
+.cala-optics__fields {
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+  min-width: 0;
+}
+.cala-optics .cala-sheet__slot {
+  border: 0;
+  padding: 0;
+}
+@media (min-width: 900px) {
+  .cala-optics .settings-section__body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: var(--space-6);
+  }
+  .cala-optics__fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+    gap: var(--space-3) var(--space-6);
+  }
+  .cala-optics__fields > .param-form {
+    display: contents;
+  }
+  .cala-optics__fields .param-form__group:last-child {
+    grid-column: 2;
+    grid-row: 1/3;
+  }
+  .cala-optics .param-form__aside {
+    min-width: 0;
+  }
+  .cala-optics .param-form__label {
+    flex-basis: 7em;
+  }
+}
+.cala-setup-step--discover {
+  --hue: var(--stage-discover);
+}
+.cala-setup-step--settle {
+  --hue: var(--stage-settle);
+}
+.cala-setup-step--extract {
+  --hue: var(--stage-extract);
+}
+.cala-setup-step[data-off='true'] {
+  --hue: var(--mark-neutral);
+}
+.cala-setup-step h3 {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  font-size: var(--font-size-title);
+}
+.cala-setup-step h3::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--hue);
+}
+.cala-setup-step > p,
+.cala-help {
+  color: var(--ink-2);
+  font-size: var(--font-size-sm);
+  line-height: 1.45;
+  margin: var(--space-1) 0 var(--space-3);
+}
+.cala-setup-step .param-form__field:not([data-changed]) {
+  padding: 0;
+  border: 0;
+}
+.cala-pass {
+  margin: var(--space-2) 0;
+}
+.cala-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  padding: 2px var(--space-2);
+  color: var(--ink-1);
+  background: var(--inset);
+  white-space: nowrap;
+}
+.cala-source-line {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+}
+.cala-setup__head .cala-sheet__config {
+  flex: 1 1 30rem;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.cala-setup__head .cala-sheet__config-row {
+  flex-wrap: wrap;
+}
+.cala-project .cala-project__card {
+  margin-block: var(--space-3);
+  padding: var(--space-4);
+}
+.cala-project .cala-setup__settings {
+  margin-top: var(--space-4);
+}
+@media (min-width: 850px) {
+  .cala-project .cala-setup__data {
+    grid-template-columns: 205px minmax(0, 1fr);
+  }
+}
+@media (max-width: 849px) {
+  .cala-stages {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cala-flow-arrow {
+    transform: rotate(90deg);
+    margin: 2px;
+  }
+}
+@media (max-width: 760px) {
+  .cala-intro,
+  .cala-sources {
+    grid-template-columns: 1fr;
+  }
+  .cala-traces {
+    max-width: 18rem;
+    justify-self: center;
+  }
+  .cala-intro {
+    gap: var(--space-3);
+    padding-block: var(--space-2) var(--space-4);
+  }
+  .cala-start .cala-source,
+  .cala-start .cala-live-open {
+    padding: var(--space-4);
+  }
+  .cala-open .app-header__version {
+    display: none;
+  }
+}
+
+.cala-setup-step h3 svg {
+  width: 76px;
+  height: 30px;
+  margin-left: auto;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  fill: none;
+  color: var(--hue);
+}
+.cala-setup-step .param-form__label {
+  flex: 0 1 auto;
+}
+.cala-setup-step .param-form__row {
+  justify-content: flex-start;
+}
+.cala-setup-step .cala-no-cells {
+  color: var(--status-warning);
+  background: var(--status-warning-tint);
+  padding: var(--space-2);
+}
+.cala-file-actions button {
+  background: none;
+  border: 0;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--font-size-md);
+  cursor: pointer;
+}
+.cala-file-actions button:hover {
+  text-decoration: underline;
+}
+.cala-start .cala-analytics__tag input {
+  padding: var(--space-2);
+  border: 1px solid var(--line-control);
+  background: var(--surface);
+  color: var(--ink-1);
+  border-radius: var(--radius-control);
+  width: 100%;
+  box-sizing: border-box;
+}
+.cala-start .cala-analytics__hint {
+  font-size: var(--font-size-xs);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-fun='off']) .cala-setup-step:hover h3 svg {
+    transform: scale(1.07);
+  }
+  :root:not([data-fun='off']) .cala-setup-step h3 svg,
+  :root:not([data-fun='off']) .cala-pass .meter__fill {
+    transition:
+      transform 0.2s ease,
+      width 0.2s ease;
+  }
+}
+
+.cala-intro h2 span {
+  white-space: nowrap;
+}
+.cala-source:focus-within,
+.cala-start .cala-live-open:focus-within {
+  border-color: var(--accent);
+}
+.cala-live-open button {
+  padding-inline: var(--space-3);
+}
+.cala-start .cala-live-open label {
+  min-width: 0;
+}
+.cala-start .cala-live-open [type='submit']:enabled {
+  color: var(--surface);
+  background: var(--ink-1);
+}
+@media (max-width: 440px) {
+  .cala-start .cala-live-open {
+    grid-template-columns: 1fr;
+  }
+  .cala-start .cala-live-open label {
+    margin: 0;
+  }
+  .cala-intro h2 {
+    font-size: var(--font-size-hero);
+  }
+}
+@media (min-width: 840px) {
+  .cala-start .cala-analytics {
+    display: grid;
+    grid-template-columns: 1.6fr 1fr;
+    gap: var(--space-2) var(--space-8);
+  }
+  .cala-analytics__text {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .cala-analytics .cala-check {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .cala-analytics__tag {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .cala-analytics__hint {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
+
+.cala-project .cala-results {
+  padding: var(--space-3) var(--space-4);
+  text-align: left;
+}
+.cala-results__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-2);
+}
+.cala-results__head .cala-sessions__title,
+.cala-results__head .cala-project__where {
+  margin: 0;
+}
+.cala-results__head .cala-project__where {
+  margin-left: auto;
+  color: var(--ink-2);
+  font-size: var(--font-size-sm);
+  min-width: 0;
+}
+.cala-results__count {
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+}
+.cala-results .cala-project__scroll {
+  margin: 0;
+}
+.cala-results .cala-project__table {
+  font-size: var(--font-size-md);
+  font-variant-numeric: tabular-nums;
+}
+.cala-results .cala-project__table :is(th, td) {
+  padding: var(--space-2);
+  vertical-align: middle;
+  border-color: var(--line);
+}
+.cala-results .cala-project__table th {
+  font-size: var(--font-size-xs);
+  color: var(--ink-2);
+  background: var(--ground);
+  font-weight: var(--font-weight-medium);
+}
+.cala-results .cala-project__table tr:last-child td {
+  border-bottom: 0;
+}
+.cala-results .cala-project__table td.cala-project__session {
+  font-family: var(--font-body);
+}
+.cala-results .cala-project__session strong {
+  font-weight: var(--font-weight-semibold);
+}
+.cala-results .cala-project__table td:first-child {
+  width: 1.5rem;
+}
+.cala-results .cala-project__table tbody tr:hover:not(.cala-project__row--selected) td {
+  background: var(--ground);
+}
+.cala-results .cala-project__table td.cala-project__wrap {
+  min-width: 9rem;
+}
+.cala-results .cala-project__table .cala-project__details td {
+  padding: var(--space-3);
+}
+.cala-results--single .cala-project__table tr:not(.cala-project__details) > :first-child,
+.cala-results--new .cala-stage-col {
+  display: none;
+}
+.cala-results--single.cala-results--new .cala-project__table thead {
+  display: none;
+}
+.cala-results--single.cala-results--new .cala-project__table td {
+  background: var(--ground);
+}
+.cala-results--single.cala-results--new .cala-project__wrap {
+  text-align: right;
+}
+.cala-results > .cala-sessions__row:last-child {
+  margin: var(--space-2) 0 0;
+}
+.cala-outcome {
+  font-size: var(--font-size-sm);
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+.cala-outcome[data-state='done'] {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--stage-discover-tint);
+  color: var(--ink-1);
+}
+.cala-outcome--extract[data-state='done'] {
+  background: var(--stage-extract-tint);
+}
+.cala-outcome[data-state='done']::before {
+  content: '✓';
+  font-weight: var(--font-weight-semibold);
+}
+.cala-outcome:is([data-state='error'], [data-state='interrupted']) {
+  color: var(--status-critical);
+}
+.cala-outcome[data-state='none'] {
+  color: var(--ink-3);
+}
+@media (max-width: 700px) {
+  .cala-results__head .cala-project__where {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+  .cala-results--single.cala-results--new .cala-project__table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    background: var(--ground);
+  }
+  .cala-results--single.cala-results--new .cala-project__table td.cala-project__session {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .cala-results--single.cala-results--new .cala-project__table td.cala-project__wrap {
+    min-width: 0;
+    margin-left: auto;
+  }
+  .cala-results--single.cala-results--new .cala-project__scrollhint {
+    display: none;
+  }
+}
+.cala-intro h2 span {
+  display: block;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-fun='off']) .cala-signal__trace {
+    stroke-dasharray: 1;
+    animation: cala-draw 0.85s ease-out backwards;
+  }
+  :root:not([data-fun='off']) .cala-signal:nth-last-child(2) .cala-signal__trace {
+    animation-delay: 0.12s;
+  }
+  :root:not([data-fun='off']) .cala-signal:last-child .cala-signal__trace {
+    animation-delay: 0.24s;
+  }
+  :root:not([data-fun='off']) .cala-signal:hover .cala-signal__trace {
+    animation: cala-reveal 0.5s ease-out;
+  }
+  @keyframes cala-reveal {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+}
+
+.cala-results--undated .cala-started {
+  display: none;
+}
+.cala-dataset {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.cala-dataset canvas {
+  width: 40px;
+  height: 30px;
+  object-fit: contain;
+  background: var(--inset);
+  border-radius: var(--radius-control);
+}
+.cala-dataset strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cala-queued,
+.cala-result-empty {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--ink-2);
+}
+.cala-queued {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--ink-1);
+  background: var(--stage-discover-tint);
+}
+.cala-result-empty::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--mark-neutral);
+  border-radius: 50%;
+}
+.cala-result-label {
+  display: inline-flex;
+  flex-direction: column;
+  vertical-align: middle;
+  gap: 2px;
+  margin-right: var(--space-2);
+  font-size: var(--font-size-sm);
+}
+.cala-results .cala-project__results {
+  list-style: none;
+  padding: 0;
+}
+.cala-results .cala-project__results li {
+  padding: var(--space-2);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.cala-results .cala-project__table input[type='checkbox'] {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.cala-results .cala-project__table td:last-child {
+  text-align: right;
+}
+.cala-results--new .cala-project__table tr:not(.cala-project__details) > :last-child {
+  display: none;
+}
+.cala-results--new .cala-project__table tr:not(.cala-project__details) > :nth-last-child(2) {
+  text-align: right;
+}

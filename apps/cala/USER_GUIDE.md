@@ -56,7 +56,7 @@ A **Miniscope recording folder**: a numbered series of `.avi` files, plus the si
   Chrome and Edge the picker asks permission to "view files" in the folder (read-only).
   Firefox and Safari show their own upload-worded confirmation, which is misleading:
   nothing is uploaded.
-- **No recording at hand?** Where the start page shows **Open the example recording**,
+- **No recording at hand?** Where the start page shows **Try example recording**,
   it opens a real UCLA Miniscope V4 recording of mouse hippocampal CA1 (CC0, from
   [Dataverse](https://doi.org/10.25346/S6SGHPCZ)) straight from the web: nothing is
   downloaded first, and frames are fetched as the run reads them. It runs like a folder
@@ -277,6 +277,10 @@ stream's look-back does the same while it streams.
   Miniscope V4 is assumed and the bar says so ("100 µm (assumed V4)"). Only a footprint set in
   pixels without optics leaves the bar in pixels, saying "µm per pixel not set". It is drawn over the image and does not change it.
 
+**Start page.** Open a recording or drop a folder onto **Recording**. For a live
+source, enter its WebSocket URL and choose **Set up stream**. The illustration links
+each cell to its trace when you point at it with Fun touches on.
+
 **Setup page.** Opening a folder (one recording or an animal's sessions) or connecting
 to a live stream does not start a run. It shows the **setup page**, from top to bottom:
 
@@ -286,14 +290,17 @@ to a live stream does not start a run. It shows the **setup page**, from top to 
   frame rate that is not in the files is marked until you set the override, and a
   microscope the recording does not name reads "assumed" (a Miniscope V4). The scale bar
   is in pixels only when the footprint is set in pixels and no optics are set.
-- **Sessions** (one or many) with their results.
-- **Settings**, read when Discover starts, as cards: **Microscope and cell size**, **Stages**,
-  **Speed** (with **Repeatable**) and **Advanced** (folded). A value that is not the default
-  has a rule at its left and a badge with its source (**preset**, **project**, **session**,
-  **step**, **file**, or **set** for a value set on the page; the tooltip gives the detail),
-  and each card counts them.
-- The **Run plan** (several sessions; see
-  [Projects](#projects-one-recording-an-animals-sessions-a-live-stream)).
+- **Results** lists the loaded datasets and where runs will be saved. For several sessions,
+  use the first-frame thumbnails to identify recordings, then add steps to the **Run plan**
+  below the table. Each row shows its step numbers. Adding a step does not start it.
+  Once results are available, **View results** opens the current run and **History** lists earlier runs.
+- **Run settings** groups each choice with its stage. **Discover** sets look-back, new
+  cells and starting footprints. **Final settle** shows the fraction of the pass selected.
+  **Extract** is optional for recordings. A live stream with factors finishes both stages
+  after its last frame. The sticky bar shows the stages that will run.
+- **Microscope and cell size** shows the footprint scale alongside binning and optics.
+  **Advanced** holds detection and merging details, plus Speed and Repeatable for recordings.
+  The camera paces a live stream.
 - **The run bar**, which stays at the bottom of the window however far the page is scrolled:
   what will run (sessions, frames, recording length, the stages in order, the speed, the
   footprint) and **Run** (one session) or **Run plan** (several). When the run cannot start,
@@ -302,10 +309,12 @@ to a live stream does not start a run. It shows the **setup page**, from top to 
   session in the run, or a field holds text that is not a valid value. **Show** scrolls to the
   field to change.
 
-**Run** opens the run page, which starts at once. The **Microscope and cell size** card shows
+**Run** opens the run page, which starts at once. With look-back enabled at a nonzero
+rate, Discover shows the cumulative frames re-read and a sparkline of recent re-reads
+per second (0–500). The **Microscope and cell size** card shows
 the **footprint** the run will use as a figure on its 4 to 64 px range, with how it is found
 (cell body × spread ÷ µm per pixel, a value set in pixels, or the default when the microscope
-is not set); the **Stages** card shows the stages that will run, in order. The settings are
+is not set); the **Processing stages** card shows the stages that will run, in order. The settings are
 grouped:
 
 - **Microscope preset** (above the fields): **Miniscope V4**, **Miniscope V3** or **Miniscope Zero** fills the
@@ -398,7 +407,7 @@ grouped:
   frame's shift and is counted as **held**), preprocessing, the cell finder's thresholds and memory, the look-back
   horizon and the QC pass rule. Each field's **?** explains it and gives its range; a value
   outside the range is refused with a message under the field.
-- **Start from footprints of a past run** (in the **Stages** card): pick a result of the project or an export file,
+- **Start from footprints of a past run** (in the **Processing stages** card): pick a result of the project or an export file,
   which cells (**All**, **Pass QC** or **Listed ids**) and what the run does with them:
   **Refine + find new** (Discover starts with those cells, refines them and finds new ones,
   which get ids above theirs) or **Apply unchanged** (the cells are traced through the
@@ -777,12 +786,12 @@ The project's table:
   **Extract** ran, the **Cell IDs** column, and the **current result**. Rows marked with
   the same letter in **Cell IDs** (and the same coloured edge) share cell ids: they come
   from one Joint run, so cell 7 is the same neuron in each. `own` means a session's ids
-  are its own (a Separate run). **Results** on a row lists every result of that session
+  are its own (a Separate run). **History** on a row lists every result of that session
   with its run, date, cell count and file path.
-- **Run plan.** Tick sessions, then **Run selected jointly** (one Joint run through them: one
+- **Run plan.** Tick sessions, then **Add joint run** (one Joint run through them: one
   library, shared cell ids; Discover runs through all sessions in order, look-back re-reads
   frames of the session it is in, the Final settle at the end covers every session, and
-  Extract solves each session with the final library) or **Run selected separately** (each
+  Extract solves each session with the final library) or **Add separate runs** (each
   its own run). Sessions of a Joint run must have the same size and bit depth. Repeat to
   build a plan, e.g. sessions 1 to 3 chained, 4 and 5 separately, 6 to 8 chained; and
   **Run plan**. The **Settings** above the plan are used by every run in it; choose them
@@ -991,7 +1000,7 @@ npm run sim-stream -- /path/to/recording
 The path can be a Miniscope AVI folder (replays real data as if live) or a
 minisim recording (the sim directory, or its `daq/` folder). The command prints
 a `ws://localhost:8765` address. Paste it into the start page's live-source
-field and press Connect (or open the app with `?live=ws://localhost:8765`).
+field and press **Set up stream**, then **Run** (or open the app with `?live=ws://localhost:8765`).
 
 Useful options: `--fps 30` (default: the rate in the recording's metadata),
 `--loop` (start over at the end, for as long as you like), `--start 2000`

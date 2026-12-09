@@ -21,6 +21,21 @@ import { createDownloadProgress, DownloadStatus } from './DownloadStatus.tsx';
 import { NeuronSketch } from './NeuronSketch.tsx';
 import { FpsOverrideField } from './RunSettings.tsx';
 
+import type { ProbeThumb } from '../lib/probe-thumb.ts';
+
+export function paintThumb(canvas: HTMLCanvasElement, t: ProbeThumb): void {
+  canvas.width = t.width;
+  canvas.height = t.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const rgba = new Uint8ClampedArray(t.width * t.height * 4);
+  for (let i = 0; i < t.gray.length; i++) {
+    rgba[4 * i] = rgba[4 * i + 1] = rgba[4 * i + 2] = t.gray[i];
+    rgba[4 * i + 3] = 255;
+  }
+  ctx.putImageData(new ImageData(rgba, t.width, t.height), 0, 0);
+}
+
 export interface SetupDataProps {
   /** The project's sessions, in table order. */
   sessions: readonly PlannedSession[];
@@ -116,16 +131,7 @@ export function SetupData(props: SetupDataProps): JSX.Element {
   createEffect(() => {
     const t = first()?.thumb;
     if (!t || !canvas) return;
-    canvas.width = t.width;
-    canvas.height = t.height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const rgba = new Uint8ClampedArray(t.width * t.height * 4);
-    for (let i = 0; i < t.gray.length; i++) {
-      rgba[4 * i] = rgba[4 * i + 1] = rgba[4 * i + 2] = t.gray[i];
-      rgba[4 * i + 3] = 255;
-    }
-    ctx.putImageData(new ImageData(rgba, t.width, t.height), 0, 0);
+    paintThumb(canvas, t);
   });
   /** The scale bar and the footprint circle of the pictured session, as shares of its width. */
   const marks = () => {
@@ -219,6 +225,12 @@ export function SetupData(props: SetupDataProps): JSX.Element {
         </Show>
       </figure>
       <div class="cala-setup__facts">
+        <div class="cala-source-line">
+          <span class="cala-mode" data-testid="source-mode">
+            {props.live ? 'Live stream' : 'Recording'}
+          </span>
+          {props.live ? 'Camera paced' : 'Automatic motion crop'}
+        </div>
         <div class="fact-tiles">
           <FactTile
             label="Sessions"

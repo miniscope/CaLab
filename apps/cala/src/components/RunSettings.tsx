@@ -69,6 +69,8 @@ export interface RunSettingsProps {
 export interface SettingsFormProps extends RunSettingsProps {
   /** The fields rendered: a section of the main level (`sectionOfBlock`), or the advanced level. */
   section: SetupSection | 'advanced';
+  /** Only the fields of this stage's card (`/stages/extract` is Extract's); all when unset. */
+  stage?: 'discover' | 'settle' | 'extract';
   /** A field starts or stops holding text that is not a valid value (`ParamForm.onInvalid`). */
   onInvalid?: (pointer: string, message: string | null) => void;
   testid: string;
@@ -315,6 +317,13 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
       onReset={fieldReset}
       onInvalid={(ptr, m) => props.onInvalid?.(ptr, m)}
       include={(f) =>
+        (!props.stage ||
+          props.stage ===
+            (f.pointer === '/stages/extract'
+              ? 'extract'
+              : f.block === 'settle'
+                ? 'settle'
+                : 'discover')) &&
         sheetShows(f, lookbackOn()) &&
         (props.section === 'advanced' || sectionOfBlock(f.block) === props.section)
       }
