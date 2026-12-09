@@ -109,7 +109,7 @@ export function Compute(props: ComputeProps): JSX.Element {
       {/* `?debug`: who is doing what, once a second, as plain text (the worker squares show it as a grid). */}
       <Show when={DEBUG}>
         <pre class="cala-readout cala-run__line" data-testid="work-debug">
-          {workText(s().work(), s().workFastMaxFps(), c().status()?.lookback?.csettle?.governor)}
+          {workText(s().work(), s().workFastMaxFps())}
           {'\n'}
           {s().floorLine() || 'floor: waiting for a status'}
         </pre>

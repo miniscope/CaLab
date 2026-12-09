@@ -67,7 +67,7 @@ describe('stepViews', () => {
     expect(d.fps).toBe(100);
     expect(d.secondsLeft).toBeCloseTo(7.5, 10);
     // The cells waiting are a meter row of their own (one reading), not in the sub-line.
-    expect(d.note).toBe('with look-back and Background settle');
+    expect(d.note).toBe('with look-back');
     expect(s.fps).toBeNull();
     const settle = stepViews({
       ...base,
@@ -106,7 +106,7 @@ describe('stepViews and the visit hold', () => {
       'held at 82 fps to keep refinement',
     );
     expect(stepViews({ ...base, ...run, lookbackRun: true, visitHold: 40 })[0].note).toBe(
-      'with look-back and Background settle; held at 40 fps to keep refinement',
+      'with look-back; held at 40 fps to keep refinement',
     );
     expect(stepViews({ ...base, ...run, visitHold: null })[0].note).toBe('');
     expect(stepViews({ ...base, ...run, live: true, visitHold: 40 })[0].note).toBe('live stream');

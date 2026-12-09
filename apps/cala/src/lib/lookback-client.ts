@@ -92,10 +92,8 @@ export interface LookbackFeed {
   final?(session: number): void;
   /** The run stopped. */
   reset(session: number): void;
-  /** The pacer's target live fps (0: Max) and pause, for the settle governor (`SlowRunner.setPace`). */
+  /** The pacer's target live fps (0: Max) and pause (`SlowRunner.setPace`). */
   pace?(fps: number, paused: boolean): void;
-  /** The settle's cap, re-read frames per live frame (0 = Off; `SlowRunner.setCap`), during a run too. */
-  cap?(cap: number): void;
   /**
    * `session`'s run went below Max: start the settle pool for it (once per
    * run; nothing when the pool size is 0). Returns the pool workers in the run.
@@ -133,7 +131,7 @@ export type LookbackWorkerLike = Pick<
 /** What the look-back client is built from. */
 export interface LookbackClientOptions {
   slow: Pick<SlowClient, 'connectLookback'> &
-    Partial<Pick<SlowClient, 'settlePace' | 'settleCap' | 'settlePool' | 'lookbackFailed'>>;
+    Partial<Pick<SlowClient, 'settlePace' | 'settlePool' | 'lookbackFailed'>>;
   /** The settle pool's size S: look-back workers besides worker 0 (default 0; `settlePoolSize`). */
   pool?: number;
   /** The open recording's files (null: none, or a live source). */
@@ -428,9 +426,6 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
     },
     pace(fps, paused) {
       o.slow.settlePace?.(fps, paused);
-    },
-    cap(cap) {
-      o.slow.settleCap?.(cap);
     },
     startPool(session) {
       const r = run;

@@ -1,8 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import {
-  BG_SETTLE,
-  bgSettleRate,
   movedAgainstNoise,
   noiseMap,
   planFrames,
@@ -164,16 +162,6 @@ describe('settle during Discover settings', () => {
     expect(settlePoolSize(4, 2)).toBe(2);
     expect(settlePoolSize(4, 99)).toBe(SETTLE_POOL.maxWorkers);
     expect(settlePoolSize(18, null)).toBe(1);
-  });
-
-  it('a ceiling is one of the offered values, else the default', () => {
-    expect(BG_SETTLE.rate).toBe(2);
-    expect(bgSettleRate(1)).toBe(1);
-    expect(bgSettleRate('0.5')).toBe(0.5);
-    expect(bgSettleRate(3)).toBe(2);
-    expect(bgSettleRate('')).toBe(2);
-    expect(bgSettleRate(NaN)).toBe(2);
-    expect(bgSettleRate(undefined)).toBe(2);
   });
 });
 

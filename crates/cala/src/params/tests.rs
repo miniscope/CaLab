@@ -1096,7 +1096,7 @@ fn the_fingerprint_follows_the_results_fields_only() {
     let mut c = a.clone();
     c.compute.repeatable = !c.compute.repeatable;
     assert_ne!(fingerprint(&a), fingerprint(&c));
-    // The target speed decides whether Background settle runs.
+    // The target speed decides whether the visit rate holds the speed.
     let mut fixed = a.clone();
     fixed.compute.speed.mode = SpeedMode::Fixed;
     assert_ne!(fingerprint(&a), fingerprint(&fixed));
@@ -1257,13 +1257,6 @@ fn resolve_refuses_values_outside_the_schema_ranges() {
     assert_eq!(
         refused(json!({"compute": {"visit_workers": 65}})).0,
         "/compute/visit_workers"
-    );
-    assert_eq!(
-        refused(json!({"settle": {"background": {"cap": 0.667}}})),
-        (
-            "/settle/background/cap".into(),
-            "must be one of 0, 0.5, 1, 2".into()
-        )
     );
     assert!(
         params_from_layer(&json!({"compute": {"visit_workers": null}}))

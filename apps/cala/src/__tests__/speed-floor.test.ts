@@ -14,16 +14,13 @@ import {
 import { emptyLookbackWork, emptyWork, type WorkStatus } from '../lib/work-meter.ts';
 
 const base: FloorInputs = {
-  cap: 2,
   needRate: 2,
   needActive: 1,
   settleWorkers: 0,
   needFpsPerWorker: 95,
-  settleFpsPerWorker: 95,
   slowLiveMs: 8.4,
   slowVisitMs: 2.5,
   slowNeedMs: 1.45,
-  slowSettleMs: 4.6,
   visitWorkers: 4,
   visitMs: 20,
   maxFps: 300,
@@ -32,67 +29,53 @@ const base: FloorInputs = {
 const samara: FloorInputs = {
   ...base,
   needFpsPerWorker: 150,
-  settleFpsPerWorker: 150,
   slowLiveMs: 5,
   slowVisitMs: 1,
   slowNeedMs: 0.6,
-  slowSettleMs: 1.92,
 };
 const nulls: Partial<FloorInputs> = {
   needFpsPerWorker: null,
-  settleFpsPerWorker: null,
   slowLiveMs: null,
   slowVisitMs: null,
   slowNeedMs: null,
-  slowSettleMs: null,
   visitMs: null,
   maxFps: null,
 };
 
 describe('speedFloor: worked examples', () => {
-  it('workshop, one worker taking turns: look-back, 21', () => {
+  it('workshop, one worker taking turns: look-back, 43', () => {
     const e = speedFloor({ ...base, settleWorkers: 0 });
-    expect(Math.abs(e.fps - 21)).toBeLessThanOrEqual(1);
+    expect(Math.abs(e.fps - 42.75)).toBeLessThanOrEqual(1);
     expect(e.limiting).toBe('look-back');
     expect(e.confidence).toBe('paced');
   });
-  it('workshop, one settle worker: slow worker, 37', () => {
+  it('workshop, one settle worker: the same look-back floor, whatever the pool size', () => {
     const e = speedFloor({ ...base, settleWorkers: 1 });
-    expect(Math.abs(e.fps - 37)).toBeLessThanOrEqual(1);
-    expect(e.limiting).toBe('slow-worker');
+    expect(Math.abs(e.fps - 42.75)).toBeLessThanOrEqual(1);
+    expect(e.limiting).toBe('look-back');
     expect(e.seeAllFps).toBeGreaterThan(55);
   });
-  it('Samara, S = 0: look-back, 34', () => {
+  it('Samara: look-back, 68', () => {
     const e = speedFloor({ ...samara, settleWorkers: 0 });
-    expect(Math.abs(e.fps - 34)).toBeLessThanOrEqual(1);
+    expect(Math.abs(e.fps - 67.5)).toBeLessThanOrEqual(1);
     expect(e.limiting).toBe('look-back');
-    expect(e.terms.slowWorker).toBeCloseTo(77, 0);
-  });
-  it('Samara, S = 1: look-back, 68', () => {
-    const e = speedFloor({ ...samara, settleWorkers: 1 });
-    expect(Math.abs(e.fps - 68)).toBeLessThanOrEqual(1);
-    expect(e.limiting).toBe('look-back');
+    expect(e.terms.slowWorker).toBeCloseTo(118, 0);
+    expect(speedFloor({ ...samara, settleWorkers: 2 }).fps).toBe(e.fps);
   });
 });
 
 describe('speedFloor: properties', () => {
-  it('is monotone: lower cap, more settle workers, faster slow worker never lower the floor', () => {
+  it('is monotone: a lower need rate or a faster slow worker never lowers the floor', () => {
     for (const b of [base, samara]) {
       for (const S of [0, 1, 2]) {
         let prev = -1;
-        for (const cap of [4, 2, 1, 0.5, 0]) {
-          const f = speedFloor({ ...b, settleWorkers: S, cap }).fps;
+        for (const needRate of [4, 2, 1, 0.5]) {
+          const f = speedFloor({ ...b, settleWorkers: S, needRate }).fps;
           expect(f).toBeGreaterThanOrEqual(prev - 1e-9);
           prev = f;
         }
       }
-      let prev = -1;
-      for (const S of [0, 1, 2, 3]) {
-        const f = speedFloor({ ...b, settleWorkers: S }).fps;
-        expect(f).toBeGreaterThanOrEqual(prev - 1e-9);
-        prev = f;
-      }
-      prev = Infinity;
+      let prev = Infinity;
       for (const scale of [0.5, 1, 1.5, 3]) {
         const f = speedFloor({
           ...b,
@@ -100,7 +83,6 @@ describe('speedFloor: properties', () => {
           slowLiveMs: b.slowLiveMs! * scale,
           slowVisitMs: b.slowVisitMs! * scale,
           slowNeedMs: b.slowNeedMs! * scale,
-          slowSettleMs: b.slowSettleMs! * scale,
         }).fps;
         expect(f).toBeLessThanOrEqual(prev + 1e-9);
         prev = f;
@@ -108,16 +90,11 @@ describe('speedFloor: properties', () => {
     }
   });
 
-  it('cap 0 drops the settle terms; with no cell in need as well, the floor is seeAllFps', () => {
-    const e = speedFloor({ ...base, settleWorkers: 1, cap: 0 });
-    expect(e.terms.lookbackSettle).toBeNull();
-    const e0 = speedFloor({ ...base, settleWorkers: 1, cap: 0, needActive: 0 });
-    expect(e0.terms.lookbackNeed).toBeNull();
-    expect(e0.terms.lookbackSettle).toBeNull();
-    expect(e0.fps).toBe(e0.seeAllFps);
-    const e1 = speedFloor({ ...base, settleWorkers: 0, cap: 0, needActive: 0 });
-    expect(e1.fps).toBe(e1.seeAllFps);
-    expect(e1.limiting).toBe('slow-worker');
+  it('with no cell in need the look-back term is dropped and the floor is seeAllFps', () => {
+    const e = speedFloor({ ...base, settleWorkers: 1, needActive: 0 });
+    expect(e.terms.lookbackNeed).toBeNull();
+    expect(e.fps).toBe(e.seeAllFps);
+    expect(e.limiting).toBe('slow-worker');
   });
 
   it('all inputs null gives the prior', () => {
@@ -130,7 +107,7 @@ describe('speedFloor: properties', () => {
   });
 
   it('a missing cost makes a term unknown, not zero', () => {
-    const e = speedFloor({ ...base, settleWorkers: 1, slowSettleMs: null });
+    const e = speedFloor({ ...base, settleWorkers: 1, slowNeedMs: null });
     expect(e.terms.slowWorker).toBeNull();
     expect(e.fps).toBeCloseTo(42.75, 1);
   });
@@ -151,7 +128,6 @@ describe('speedFloor: properties', () => {
     expect(un.terms.slowWorker!).toBeCloseTo(paced.terms.slowWorker! * FLOOR.unpacedFactor, 9);
     expect(un.seeAllFps).toBeCloseTo(paced.seeAllFps * FLOOR.unpacedFactor, 6);
     expect(un.terms.lookbackNeed).toBe(paced.terms.lookbackNeed);
-    expect(un.terms.lookbackSettle).toBe(paced.terms.lookbackSettle);
     expect(un.confidence).toBe('unpaced');
     expect(paced.confidence).toBe('paced');
   });
@@ -184,9 +160,6 @@ function pair(): [WorkStatus, WorkStatus] {
   // Need-driven: 3000 busy ms at 150 frames/s = 450 frames, 1.45 ms each on the slow worker.
   b.lookback.need = { ...emptyLookbackWork(), answers: 30, frames: 450, solveMs: 3000 };
   b.busyMs.need = 450 * 1.45;
-  // Settle: 6000 ms at 150 frames/s = 900 frames, 4.6 ms each on the slow worker.
-  b.lookback.csettle = { ...emptyLookbackWork(), answers: 60, frames: 900, solveMs: 6000 };
-  b.busyMs.csettle = 900 * 4.6;
   b.settleWorkers = 1;
   return [a, b];
 }
@@ -198,12 +171,9 @@ describe('workCapacities', () => {
     expect(c).not.toBeNull();
     expect(c.needFpsPerWorker).toBeGreaterThanOrEqual(140);
     expect(c.needFpsPerWorker).toBeLessThanOrEqual(160);
-    expect(c.settleFpsPerWorker).toBeGreaterThanOrEqual(140);
-    expect(c.settleFpsPerWorker).toBeLessThanOrEqual(160);
     expect(c.slowLiveMs).toBeGreaterThan(10);
     expect(c.slowLiveMs).toBeLessThan(12);
     expect(c.slowNeedMs).toBeCloseTo(1.45, 6);
-    expect(c.slowSettleMs).toBeCloseTo(4.6, 6);
     expect(c.slowVisitMs).toBeCloseTo(1.5, 6);
     expect(c.visitWorkers).toBe(4);
     expect(c.visitMs).toBeCloseTo(16000 / 600, 6);
@@ -223,19 +193,6 @@ describe('workCapacities', () => {
     const [a, b] = pair();
     b.lookback.need.solveMs = 200;
     expect(workCapacities(a, b)!.needFpsPerWorker).toBeNull();
-  });
-
-  it('falls back for the settle figures: prior rate, then the need rate; end duty, then 0.55 x live', () => {
-    const [a, b] = pair();
-    b.lookback.csettle = emptyLookbackWork();
-    b.busyMs.csettle = 0;
-    const c = workCapacities(a, b, { priorSettleFps: 120 })!;
-    expect(c.settleFpsPerWorker).toBe(120);
-    expect(c.slowSettleMs).toBeCloseTo(0.55 * c.slowLiveMs!, 9);
-    expect(workCapacities(a, b)!.settleFpsPerWorker).toBeCloseTo(150, 6);
-    b.lookback.end = { ...emptyLookbackWork(), frames: 100, solveMs: 500 };
-    b.busyMs.end = 460;
-    expect(workCapacities(a, b)!.slowSettleMs).toBeCloseTo(4.6, 6);
   });
 
   it('reports no visit cost when the visit workers were saturated', () => {
@@ -262,12 +219,12 @@ describe('FloorTracker', () => {
     }
     return changes;
   };
-  // Look-back-limited, S = 0: floor = 0.9 x L / 4, so L = floor x 4 / 0.9.
+  // Look-back-limited: floor = 0.9 x L / 2 (need rate 2, one cell group in need), so L = floor x 2 / 0.9.
   const at = (fps: number): FloorInputs => ({
     ...base,
     slowLiveMs: 1,
     slowVisitMs: 0,
-    needFpsPerWorker: (fps * 4) / 0.9,
+    needFpsPerWorker: (fps * 2) / 0.9,
   });
 
   it('snaps down to the ladder', () => {
@@ -350,7 +307,6 @@ describe('FloorMeter and floorText', () => {
       m.push({
         work: w,
         inNeed: 5,
-        cap: 2,
         needRate: 2,
         target: 60,
         maxFps: 300,
@@ -373,13 +329,11 @@ describe('FloorMeter and floorText', () => {
   });
 });
 
-/** One look-back worker (S = 0) doing both kinds: a ten-second pair with chosen busy times. */
+/** One look-back worker (S = 0): a ten-second pair with chosen busy times on need answers. */
 function turnTaking(o: {
   obs: number;
   needBusy: number;
   needFrames: number;
-  settleBusy: number;
-  settleFrames: number;
 }): [WorkStatus, WorkStatus] {
   const a = emptyWork(0);
   a.wallMs = 0;
@@ -396,14 +350,7 @@ function turnTaking(o: {
     frames: o.needFrames,
     solveMs: o.needBusy,
   };
-  b.lookback.csettle = {
-    ...emptyLookbackWork(),
-    answers: 1,
-    frames: o.settleFrames,
-    solveMs: o.settleBusy,
-  };
   b.busyMs.need = 1.45 * o.needFrames;
-  b.busyMs.csettle = 4.6 * o.settleFrames;
   return [a, b];
 }
 
@@ -419,47 +366,24 @@ describe('S = 0 look-back rate when worker 0 gave little need time', () => {
       slowVisitMs: 1,
     });
   };
-  it('paced at 10 fps with cells in need: look-back sets about 21, not the slow worker', () => {
-    // 100 live frames, 300 ms of need work (under 20 % of the span), the rest settle: 95 frames/s.
-    const e = floorOf(
-      turnTaking({
-        obs: 100,
-        needBusy: 300,
-        needFrames: 28.5,
-        settleBusy: 2000,
-        settleFrames: 190,
-      }),
-      1,
-    );
-    expect(e.terms.lookbackNeed).toBeCloseTo(21.4, 0);
-    expect(e.limiting).toBe('look-back');
-    expect(e.fps).toBeLessThan(25);
-  });
-  it('needActive 0.3 at 30 fps: the settle rate stands in below 250 ms of need time', () => {
-    const e = floorOf(
-      turnTaking({ obs: 300, needBusy: 100, needFrames: 9.5, settleBusy: 4000, settleFrames: 380 }),
-      0.3,
-    );
-    expect(e.terms.lookbackNeed).toBeCloseTo((0.9 * 95) / 2.6, 0);
+  it('with cells in need, the need rate of worker 0 sets the look-back term', () => {
+    // 100 live frames, 300 ms of need work: 95 frames/s.
+    const e = floorOf(turnTaking({ obs: 100, needBusy: 300, needFrames: 28.5 }), 1);
+    expect(e.terms.lookbackNeed).toBeCloseTo(42.75, 0);
     expect(e.limiting).toBe('look-back');
   });
-  it('no cells in need: the settle rate still gives the look-back term', () => {
-    const e = floorOf(
-      turnTaking({ obs: 300, needBusy: 0, needFrames: 0, settleBusy: 4000, settleFrames: 380 }),
-      0,
-    );
-    expect(e.terms.lookbackNeed).toBeCloseTo((0.9 * 95) / 2, 0);
+  it('needActive 0.3 scales the look-back term by the share of time cells were in need', () => {
+    const e = floorOf(turnTaking({ obs: 300, needBusy: 300, needFrames: 28.5 }), 0.3);
+    expect(e.terms.lookbackNeed).toBeCloseTo((0.9 * 95) / 0.6, 0);
     expect(e.limiting).toBe('look-back');
   });
-  it('combined frames over combined busy time when neither kind alone is long enough', () => {
-    const [a, b] = turnTaking({
-      obs: 100,
-      needBusy: 150,
-      needFrames: 14,
-      settleBusy: 150,
-      settleFrames: 14,
-    });
-    expect(workCapacities(a, b)!.needFpsPerWorker).toBeCloseTo((28 * 1000) / 300, 6);
+  it('under 250 ms of need time there is no rate, so no look-back term', () => {
+    const e = floorOf(turnTaking({ obs: 300, needBusy: 100, needFrames: 9.5 }), 1);
+    expect(e.terms.lookbackNeed).toBeNull();
+  });
+  it('no cells in need: no look-back term', () => {
+    const e = floorOf(turnTaking({ obs: 300, needBusy: 300, needFrames: 28.5 }), 0);
+    expect(e.terms.lookbackNeed).toBeNull();
   });
 });
 
@@ -485,7 +409,7 @@ describe('floor details', () => {
       ...base,
       slowLiveMs: 1,
       slowVisitMs: 0,
-      needFpsPerWorker: (fps * 4) / 0.9,
+      needFpsPerWorker: (fps * 2) / 0.9,
     });
     tr.update(0, at(30));
     expect(tr.published).toBe(30);
@@ -506,7 +430,6 @@ describe('FloorMeter regimes, throttle, display', () => {
   const feedOf = (w: WorkStatus, over: Partial<Parameters<FloorMeter['push']>[0]> = {}) => ({
     work: w,
     inNeed: 5,
-    cap: 2,
     needRate: 2,
     target: 60,
     maxFps: 300,

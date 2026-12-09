@@ -88,17 +88,14 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
     // Throttled to about 1 Hz inside the meter: no per-batch work for the floor estimate.
     if (floorMeter.due(st.accounting.wallMs)) {
       const lb = st.lookback;
-      const gov = lb?.csettle?.governor;
       const floorChanged = floorMeter.push({
         work: st.accounting,
         inNeed: lb?.inNeed ?? 0,
-        cap: gov?.cap ?? lb?.csettle?.rate ?? 0,
         needRate: NEED_RATE,
         // What the frame gate is held to (a visit hold paces a Max run too).
         target: gatePace(),
         maxFps: runMaxFps() || null,
         paused: untrack(status) === 'paused',
-        governorLimit: gov?.limit,
         haveLibrary: st.version > 0,
         run: st.run,
       });
@@ -115,7 +112,6 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
         const ps = untrack(paceStats);
         const sample: WorkSample = {
           frame: untrack(processed),
-          limit: gov?.limit ?? null,
           maxFps: runMaxFps() || null,
           fastMaxFps: maxFpsEstimator.estimate() || null,
           floor: {
@@ -132,12 +128,9 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
           counters: {
             processed: untrack(processed),
             observed: st.accounting.observedFrames ?? null,
-            settledFrames: st.accounting.lookback.csettle.frames,
             forwardDrops,
             paceLateMs: ps?.lateMs ?? null,
             paceReanchors: ps?.reanchors ?? null,
-            halvings: gov?.halvings ?? null,
-            slowHalvings: gov?.slowHalvings ?? null,
             lookbackSource: st.lookback?.source ?? null,
           },
         };

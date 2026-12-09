@@ -6,12 +6,11 @@
  * - `SpeedCurve` is what the user sets and what the run record keeps: points `{ at, fps }`, `at` the
  *   position in the recording (0 to 1), `fps` a number, `'max'`, or a symbol resolved live:
  *   `'floor'` (the smart floor) and `'seeAll'` (the rate below which the slow loop sees every frame).
- * - `normalizeCurve` merges steps too short for the governor's ramp (an authored curve only; a
+ * - `normalizeCurve` merges paced steps shorter than `MIN_STEP_S` (an authored curve only; a
  *   replayed curve passes through untouched).
  * - `TargetPolicy` is the seam: a policy turns the run's state into a target. `SpeedSchedule` is
  *   one; Auto is another that plugs into the same `SpeedDriver` and the same record fields.
  */
-import { GOVERNOR } from './settle-governor.ts';
 import { snapToLadder } from './speed-floor.ts';
 import { SPEED_SCALE, type CurvePresetId } from './speed-track.ts';
 
@@ -34,25 +33,10 @@ export interface SpeedCurve {
 export const MAX_CURVE_POINTS = 8;
 
 /**
- * A paced step must last at least `baseS` plus `rampFactor` times the Background settle's climb from
- * 0 to its cap (`climbSeconds`), or
- * it is merged into its neighbour. A Max step has no pacer to re-anchor and no governor to climb,
- * so it is exempt.
+ * The shortest a paced step may last, seconds; a shorter one is merged into its neighbour. A Max
+ * step has no pacer to re-anchor, so it is exempt.
  */
-export const MIN_STEP = { baseS: 20, rampFactor: 2 } as const;
-
-/**
- * Seconds the Background settle takes to climb to its cap read at `fps`: `cap x
- * GOVERNOR.rampFrames` live frames.
- */
-export function climbSeconds(fps: number, cap: number): number {
-  return cap > 0 && fps > 0 ? (cap * GOVERNOR.rampFrames) / fps : 0;
-}
-
-/** The shortest a step paced at `fps` may last, seconds. */
-export function minStepSeconds(fps: number, cap: number): number {
-  return MIN_STEP.baseS + MIN_STEP.rampFactor * climbSeconds(fps, cap);
-}
+export const MIN_STEP_S = 20;
 
 // ---- presets ----
 
@@ -138,13 +122,11 @@ export function limitPoints(c: SpeedCurve): SpeedCurve {
   return { points: c.points.slice(0, MAX_CURVE_POINTS) };
 }
 
-// ---- merging steps too short for the ramp ----
+// ---- merging steps too short ----
 
 /** What the plan needs of the run. */
 export interface PlanContext {
   totalFrames: number;
-  /** Background settle's cap, re-read frames per live frame (0: Off). */
-  cap: number;
   floorFps: number;
   seeAllFps: number;
   /** Live estimate of Max, fps; null when not known. */
@@ -175,7 +157,7 @@ function stepSeconds(c: SpeedCurve, i: number, plan: PlanContext): number | null
 }
 
 /**
- * Merge the steps shorter than `minStepSeconds` for their target into a neighbour: a short step is
+ * Merge the paced steps shorter than `MIN_STEP_S` into a neighbour: a short step is
  * dropped and the one before it runs on over it; a short first step is dropped and the next one
  * starts at 0. Repeated until every paced step is long enough (one step is always left). Returns the
  * curve and how many steps were merged.
@@ -189,11 +171,10 @@ export function normalizeCurve(
   for (;;) {
     if (pts.length <= 1) break;
     const c = { points: pts };
-    const st = steps(c, plan);
     let bad = -1;
     for (let i = 0; i < pts.length; i++) {
       const secs = stepSeconds(c, i, plan);
-      if (secs !== null && secs < minStepSeconds(st[i].fps, plan.cap)) {
+      if (secs !== null && secs < MIN_STEP_S) {
         bad = i;
         break;
       }
