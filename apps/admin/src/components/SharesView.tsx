@@ -1,13 +1,12 @@
 // Review of shared data (docs/superpowers/specs/2026-12-08-calab-data-storage-design.md).
 // Rows come straight from `shares` (RLS returns every row to an admin); review
-// and delete go through the `share` edge function.
+// and delete go through the `share` edge function. The header sums storage use:
+// the whole bucket and each uploader (every login has its own 500 GB).
 
 import { type JSX, For, Show, createMemo, createResource, createSignal } from 'solid-js';
 import {
   SHARE_APPS,
-  listLabs,
   listShares,
-  type Lab,
   type Share,
   type ShareApp,
   type ShareStatus,
@@ -17,33 +16,30 @@ import { DonationProjectGate } from './DonationProjectGate.tsx';
 import { ShareDrawer } from './ShareDrawer.tsx';
 import { formatBytes } from '../lib/donations.ts';
 import {
+  BUCKET_CAP_BYTES,
   DEFAULT_SHARE_FILTERS,
   SHARE_STATUS_ORDER,
+  USER_LIMIT_BYTES,
   type ShareFilters,
   countShareStatuses,
   filterShares,
-  labName,
+  percent,
   statusLabel,
+  totalUsage,
   uploaderText,
+  usageByUploader,
 } from '../lib/shares.ts';
 import { FIXTURE_MODE } from '../lib/fixture/flag.ts';
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-interface Loaded {
-  shares: Share[];
-  labs: Lab[];
-}
-
-async function load(): Promise<Loaded> {
+async function load(): Promise<Share[]> {
   // The fixture build has no backend; show an empty table rather than an error.
-  if (FIXTURE_MODE) return { shares: [], labs: [] };
-  const [shares, labs] = await Promise.all([listShares(), listLabs()]);
-  return { shares, labs };
+  if (FIXTURE_MODE) return [];
+  return listShares();
 }
 
-/** `lab` names a share's lab ("Personal" for none). */
-function columns(lab: (id: string | null) => string): Column[] {
+function columns(): Column[] {
   return [
     {
       key: 'created_at',
@@ -53,7 +49,6 @@ function columns(lab: (id: string | null) => string): Column[] {
     { key: 'title', label: 'Title' },
     { key: 'app', label: 'App' },
     { key: 'kinds', label: 'Kinds', format: (r) => (r.kinds as string[]).join(', ') },
-    { key: 'lab_id', label: 'Lab', format: (r) => lab(r.lab_id as string | null) },
     { key: 'user_id', label: 'Uploader', format: (r) => uploaderText(r as Share) },
     {
       key: 'declared_bytes',
@@ -85,8 +80,7 @@ function SharesTable(): JSX.Element {
   const [filters, setFilters] = createSignal<ShareFilters>(DEFAULT_SHARE_FILTERS);
   const [openId, setOpenId] = createSignal<string | null>(null);
 
-  const all = () => data.latest?.shares ?? [];
-  const labs = () => data.latest?.labs ?? [];
+  const all = () => data.latest ?? [];
   const counts = createMemo(() => countShareStatuses(all()));
   // `n_files` lets the Files column sort by number.
   const visible = createMemo(() =>
@@ -96,9 +90,9 @@ function SharesTable(): JSX.Element {
   const open = createMemo(() => all().find((r) => r.id === openId()) ?? null);
   const set = <K extends keyof ShareFilters>(k: K, v: ShareFilters[K]) =>
     setFilters((f) => ({ ...f, [k]: v }));
-  // DataTable calls `format` inside its memos, so the lab names track `labs()`.
-  // eslint-disable-next-line solid/reactivity
-  const cols = columns((id) => labName(labs(), id));
+  const cols = columns();
+  const total = createMemo(() => totalUsage(all()));
+  const uploaders = createMemo(() => usageByUploader(all()));
 
   return (
     <div class="view">
@@ -107,6 +101,27 @@ function SharesTable(): JSX.Element {
         for the solaris backup (the R2 copy stays); reject deletes its files. Newest first; not
         affected by the date or app filters above the other tabs.
       </p>
+      <section class="share-usage" aria-label="Storage use" data-testid="share-usage">
+        <div class="share-usage__total">
+          Storage: <strong>{formatBytes(total())}</strong> of {formatBytes(BUCKET_CAP_BYTES)} (
+          {percent(total(), BUCKET_CAP_BYTES)})
+          <meter min={0} max={BUCKET_CAP_BYTES} value={total()} high={0.8 * BUCKET_CAP_BYTES} />
+        </div>
+        <Show when={uploaders().length > 0}>
+          <ul class="share-usage__list">
+            <For each={uploaders()}>
+              {(u) => (
+                <li>
+                  <span class="share-usage__who">{u.label}</span>{' '}
+                  <span>
+                    {formatBytes(u.used)} of {formatBytes(USER_LIMIT_BYTES)}
+                  </span>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+      </section>
       <div class="filter-bar">
         <label class="filters__field">
           <span>Status</span>
@@ -134,14 +149,6 @@ function SharesTable(): JSX.Element {
             <For each={SHARE_APPS}>{(a) => <option value={a}>{a}</option>}</For>
           </select>
         </label>
-        <label class="filters__field">
-          <span>Lab</span>
-          <select value={filters().lab} onChange={(e) => set('lab', e.currentTarget.value)}>
-            <option value="all">all</option>
-            <option value="personal">Personal</option>
-            <For each={labs()}>{(l) => <option value={l.id}>{l.name}</option>}</For>
-          </select>
-        </label>
         <button class="btn-secondary" disabled={data.loading} onClick={() => void refetch()}>
           {data.loading ? 'Loading...' : 'Reload'}
         </button>
@@ -165,7 +172,6 @@ function SharesTable(): JSX.Element {
         {(s) => (
           <ShareDrawer
             share={s()}
-            labName={labName(labs(), s().lab_id)}
             onClose={() => setOpenId(null)}
             onChanged={() => void refetch()}
           />

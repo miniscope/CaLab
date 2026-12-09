@@ -129,11 +129,12 @@ export {
   SHARE_PROTOCOL_TEXT,
   SHARE_RIGHTS_TEXT,
   SHARE_STATUSES,
+  SHARE_TERMS,
+  SHARE_TERMS_TITLE,
+  SHARE_TERMS_VERSION,
   SHARE_TITLE_MAX,
   SHARE_USE_TEXT,
   ShareApiError,
-  addLabMember,
-  createLab,
   createShare,
   deleteShare,
   finishShare,
@@ -141,13 +142,8 @@ export {
   guessKind,
   kindAccepts,
   kindsFor,
-  listAllLabMembers,
-  listLabMembers,
-  listLabs,
   listShares,
-  removeLabMember,
   reviewShare,
-  setLabLimit,
   shareDownloadUrl,
   shareFileNameError,
   shareFilesError,
@@ -156,9 +152,6 @@ export {
   shareUploadStart,
 } from './share-service.ts';
 export type {
-  Lab,
-  LabMember,
-  LabRole,
   NewShare,
   PartRequest,
   Share,
@@ -175,4 +168,15 @@ export type {
 export { uploadShareFile } from './share-upload.ts';
 export type { FetchFn, UploadShareFileOptions } from './share-upload.ts';
 export { SHA256_SLICE_BYTES, sha256File } from './share-hash.ts';
+export {
+  PROGRESS_THROTTLE_MS,
+  RATE_MIN_SPAN_MS,
+  RATE_WINDOW_MS,
+  createRateTracker,
+  formatEta,
+  formatRate,
+  throttle,
+  transferStatsText,
+} from './transfer-stats.ts';
+export type { RateTracker, Throttled } from './transfer-stats.ts';
 export type { Sha256FileOptions } from './share-hash.ts';

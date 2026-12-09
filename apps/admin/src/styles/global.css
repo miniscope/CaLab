@@ -1185,7 +1185,7 @@ main {
   color: var(--error);
 }
 
-/* Shares and labs */
+/* Shares */
 .share-files {
   margin: 0;
   padding-left: 1.2em;
@@ -1221,19 +1221,42 @@ main {
   border-radius: var(--radius-sm);
 }
 
-.labs-totals {
+.share-usage {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 16px;
+  flex-direction: column;
+  gap: 6px;
   font-size: 0.8rem;
   color: var(--text-secondary);
 }
 
-.labs-totals meter {
+.share-usage__total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+
+.share-usage__total meter {
   width: 160px;
+}
+
+.share-usage__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+
+.share-usage__who {
+  color: var(--text-primary);
 }
 
 .share-files__btns a {
   text-decoration: none;
+}
+
+.share-contact {
+  color: var(--text-secondary);
 }

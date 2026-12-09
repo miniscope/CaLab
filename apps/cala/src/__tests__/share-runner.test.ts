@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { NewShare, ShareLimits } from '@calab/community';
+import { SHARE_TERMS_VERSION, type NewShare, type ShareLimits } from '@calab/community';
 import {
   ShareRunner,
   limitsError,
@@ -89,10 +89,8 @@ function limits(over: Partial<ShareLimits> = {}): ShareLimits {
     max_share_bytes: 500 * GiB,
     open_max: 3,
     open_used: 0,
-    personal: { limit: 500 * GiB, used: 0 },
-    labs: [{ lab_id: 'lab-1', limit: 500 * GiB, used: 0 }],
+    user: { limit: 500 * GiB, used: 0 },
     global_free: 3000 * GiB,
-    lab_limit_default: 500 * GiB,
     global_cap: 3000 * GiB,
     global_used: 0,
     ...over,
@@ -174,12 +172,12 @@ function job(
   };
   return {
     share: {
-      lab_id: null,
       title: 'rec-1',
       notes: 'a note',
       meta,
       rights_attested: true,
       protocol_attested: true,
+      terms_version: SHARE_TERMS_VERSION,
       credit_name: 'Jane Doe',
       credit_lab: 'Doe Lab',
       contact_ok: true,
@@ -249,7 +247,6 @@ describe('ShareRunner', () => {
       { name: 'meta.json', bytes: mj, sha256: `sha-meta.json-${mj}`, kind: 'raw-imaging' },
     ]);
     expect(created).toMatchObject({
-      lab_id: null,
       app: 'cala',
       kinds: ['raw-imaging'],
       title: 'rec-1',
@@ -257,6 +254,7 @@ describe('ShareRunner', () => {
       benchmark_ok: true,
       rights_attested: true,
       protocol_attested: true,
+      terms_version: '2026-12-v1',
       credit_name: 'Jane Doe',
       credit_lab: 'Doe Lab',
       contact_ok: true,
@@ -265,7 +263,6 @@ describe('ShareRunner', () => {
     // Only the fields `create` knows (the edge function rejects any other).
     expect(Object.keys(created).sort()).toEqual(
       [
-        'lab_id',
         'app',
         'kinds',
         'title',
@@ -275,6 +272,7 @@ describe('ShareRunner', () => {
         'benchmark_ok',
         'rights_attested',
         'protocol_attested',
+        'terms_version',
         'credit_name',
         'credit_lab',
         'contact_ok',
@@ -298,14 +296,6 @@ describe('ShareRunner', () => {
     >[];
     expect([...new Set(uploading.map((s) => s.index))]).toEqual([0, 1, 2, 3, 4]);
     expect(uploading.at(-1)!.sentBytes).toBe(200 + ts + mj);
-  });
-
-  it('shares into the chosen lab', async () => {
-    const { api, calls } = fakeApi();
-    const { store } = memStore();
-    const { r } = runner(new FakeWorker([10]), api, store);
-    await r.run(job({ lab_id: 'lab-1' }));
-    expect(calls.created[0]).toMatchObject({ lab_id: 'lab-1', benchmark_ok: true });
   });
 
   it('declares no timestamps.csv when the recording has none', async () => {
@@ -505,26 +495,18 @@ describe('ShareRunner', () => {
 
 describe('limitsError', () => {
   it('passes a share that fits', () => {
-    expect(limitsError(limits(), null, GiB)).toBeNull();
-    expect(limitsError(limits(), 'lab-1', GiB)).toBeNull();
+    expect(limitsError(limits(), GiB)).toBeNull();
   });
 
   it('names the limit that refuses', () => {
-    expect(limitsError(limits(), null, 600 * GiB, true)).toBe(
+    expect(limitsError(limits(), 600 * GiB, true)).toBe(
       'This recording is about 600.0 GB compressed, above the 500.0 GB limit per share.',
     );
-    expect(limitsError(limits({ open_used: 3 }), null, GiB)).toMatch(/Storage page/);
-    expect(
-      limitsError(limits({ personal: { limit: 500 * GiB, used: 499.5 * GiB } }), null, GiB),
-    ).toMatch(/does not fit your personal space: 499\.5 GB of 500\.0 GB used/);
-    expect(
-      limitsError(
-        limits({ labs: [{ lab_id: 'lab-1', limit: 10 * GiB, used: 9.5 * GiB }] }),
-        'lab-1',
-        GiB,
-      ),
-    ).toMatch(/does not fit the lab's space/);
-    expect(limitsError(limits({ global_free: 0.5 * GiB }), null, GiB)).toMatch(
+    expect(limitsError(limits({ open_used: 3 }), GiB)).toMatch(/Storage page/);
+    expect(limitsError(limits({ user: { limit: 500 * GiB, used: 499.5 * GiB } }), GiB)).toMatch(
+      /does not fit your storage: 499\.5 GB of 500\.0 GB used/,
+    );
+    expect(limitsError(limits({ global_free: 0.5 * GiB }), GiB)).toMatch(
       /CaLab storage is nearly full; please contact the CaLab team/,
     );
   });

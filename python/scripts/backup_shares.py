@@ -11,9 +11,9 @@ removal confirmed.
 Per share::
 
     <dest>/.incoming/<id>/          download + verification (never read by anything else)
-    <dest>/<lab_id>/<id>/           verified lab share: the files 0444, folder 0555,
-    <dest>/personal-<user_id>/<id>/ or a personal share (no lab); plus .share.json
-                                    (the ingest_list row: lab name, uploader, files)
+    <dest>/<user_id>/<id>/          verified share, by uploader: the files 0444, folder
+                                    0555, plus .share.json (the ingest_list row:
+                                    uploader, credit, files)
     <dest>/.rejected/<id>/          failed verification: the download, .share.json and
                                     reason.txt; not marked backed up.
                                     Delete the folder to retry on the next run.
@@ -82,7 +82,6 @@ UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 #: 1..200 chars of [A-Za-z0-9._ -], no leading dot (checked separately).
 FILE_NAME = re.compile(r"^[A-Za-z0-9._ -]{1,200}$")
 SHA256_HEX = re.compile(r"^[0-9a-fA-F]{64}$")
-PERSONAL_PREFIX = "personal-"
 
 INCOMING = ".incoming"
 REJECTED = ".rejected"
@@ -227,16 +226,11 @@ def valid_file_name(name: object) -> bool:
 
 
 def owner_folder(row: dict[str, Any]) -> str:
-    """``<lab_id>`` for a lab share, ``personal-<user_id>`` for a personal one."""
-    lab_id = row.get("lab_id")
-    if lab_id is not None:
-        if not isinstance(lab_id, str) or not UUID.match(lab_id):
-            raise VerificationError(f"malformed lab_id {lab_id!r}")
-        return lab_id
+    """``<user_id>``: the uploader's folder."""
     user_id = row.get("user_id")
     if not isinstance(user_id, str) or not UUID.match(user_id):
-        raise VerificationError(f"personal share with malformed user_id {user_id!r}")
-    return PERSONAL_PREFIX + user_id
+        raise VerificationError(f"malformed user_id {user_id!r}")
+    return user_id
 
 
 def expected_files(row: dict[str, Any]) -> list[FileEntry]:
@@ -347,7 +341,7 @@ class Layout:
     def stored_copies(self, share_id: str, owner: str | None) -> list[Path]:
         """Every folder of this share under ``dest``: its owner folder, incoming, rejected.
 
-        With ``owner`` unknown, every lab and personal folder is searched for the id.
+        With ``owner`` unknown, every uploader folder is searched for the id.
         """
         found = [self.incoming(share_id), self.rejected(share_id)]
         if owner is not None:
@@ -360,9 +354,7 @@ class Layout:
 
 
 def is_owner_folder(name: str) -> bool:
-    return bool(UUID.match(name)) or (
-        name.startswith(PERSONAL_PREFIX) and bool(UUID.match(name[len(PERSONAL_PREFIX) :]))
-    )
+    return bool(UUID.match(name))
 
 
 def inside(dest: Path, path: Path) -> bool:

@@ -7,6 +7,10 @@
 // the parts already stored so an upload resumes after a reload. Parts go up a
 // few at a time, each retried with backoff, and the file is read one part
 // slice at a time, never whole.
+//
+// In the browser every PUT goes through XMLHttpRequest, whose upload progress
+// events give byte-level progress (fetch has none for request bodies); fetch
+// is the fallback where XMLHttpRequest is missing, and tests inject either.
 
 import {
   SHARE_MAX_PARTS_PER_CALL,
@@ -20,8 +24,29 @@ import {
 
 export type FetchFn = (input: string, init: RequestInit) => Promise<Response>;
 
+/** The parts of XMLHttpRequest a PUT uses (tests pass a fake). */
+export interface XhrLike {
+  open(method: string, url: string): void;
+  setRequestHeader(name: string, value: string): void;
+  getResponseHeader(name: string): string | null;
+  send(body: Blob): void;
+  abort(): void;
+  readonly status: number;
+  readonly upload: { onprogress: ((e: { loaded: number }) => void) | null };
+  onload: (() => void) | null;
+  onerror: (() => void) | null;
+  ontimeout: (() => void) | null;
+  onabort: (() => void) | null;
+}
+
 export interface UploadShareFileOptions {
-  /** Bytes stored so far (resumed parts count as stored) and the file size. */
+  /**
+   * Bytes sent so far and the file size, called often (no throttling here).
+   * `sentBytes` counts stored parts (resumed ones too) plus the bytes of the
+   * requests in flight, so with XMLHttpRequest it moves byte by byte. It can
+   * go down: a failed attempt takes back the bytes it had sent. It reaches
+   * `totalBytes` once every byte is stored.
+   */
   onProgress?: (sentBytes: number, totalBytes: number) => void;
   /** Aborting stops every request; a multipart upload can be resumed later. */
   signal?: AbortSignal;
@@ -31,8 +56,13 @@ export interface UploadShareFileOptions {
   retries?: number;
   /** First retry delay in ms, doubled each retry (default 1000). */
   backoffMs?: number;
-  /** For tests; defaults to the global fetch. */
+  /**
+   * Send PUTs with this fetch (no byte-level progress: a request counts when
+   * it is done). Default: XMLHttpRequest when available, else the global fetch.
+   */
   fetchFn?: FetchFn;
+  /** For tests: make the XMLHttpRequest of each PUT (ignored when `fetchFn` is given). */
+  xhrFactory?: () => XhrLike;
 }
 
 /** Re-sign a part URL this long before it expires. */
@@ -75,7 +105,7 @@ interface Context {
   concurrency: number;
   retries: number;
   backoffMs: number;
-  fetchFn: FetchFn;
+  put: PutFn;
   onProgress: (sent: number, total: number) => void;
 }
 
@@ -87,7 +117,7 @@ function makeContext(file: Blob & { name: string }, opts: UploadShareFileOptions
     concurrency: Math.max(1, Math.floor(opts.concurrency ?? 4)),
     retries: Math.max(0, Math.floor(opts.retries ?? 4)),
     backoffMs: opts.backoffMs ?? 1000,
-    fetchFn: opts.fetchFn ?? ((input, init) => fetch(input, init)),
+    put: defaultPut(opts),
     onProgress: opts.onProgress ?? (() => {}),
   };
 }
@@ -135,18 +165,135 @@ const retryableCall: RetryCheck = (err) =>
   err instanceof ShareApiError &&
   (err.status === null || err.status >= 500 || err.status === 429 || err.status === 408);
 
+// ---------------------------------------------------------------------------
+// One PUT: XMLHttpRequest (byte progress) or fetch
+// ---------------------------------------------------------------------------
+
+interface PutInit {
+  method: string;
+  headers: Record<string, string>;
+  body: Blob;
+  signal: AbortSignal | undefined;
+  /** Bytes of `body` sent so far (XMLHttpRequest only). */
+  onBytes: (loaded: number) => void;
+}
+
+/** A finished request: its HTTP status and ETag header. Rejects on network errors and aborts. */
+type PutFn = (url: string, init: PutInit) => Promise<{ status: number; etag: string | null }>;
+
+function defaultPut(opts: UploadShareFileOptions): PutFn {
+  if (opts.fetchFn) return fetchPut(opts.fetchFn);
+  if (opts.xhrFactory) return xhrPut(opts.xhrFactory);
+  if (typeof XMLHttpRequest !== 'undefined') {
+    // XhrLike's progress handler takes only {loaded}; a real ProgressEvent has it.
+    return xhrPut(() => new XMLHttpRequest() as unknown as XhrLike);
+  }
+  return fetchPut((input, init) => fetch(input, init));
+}
+
+function fetchPut(fetchFn: FetchFn): PutFn {
+  return async (url, init) => {
+    const res = await fetchFn(url, {
+      method: init.method,
+      headers: init.headers,
+      body: init.body,
+      signal: init.signal,
+    });
+    return { status: res.status, etag: res.headers.get('etag') };
+  };
+}
+
+function xhrPut(makeXhr: () => XhrLike): PutFn {
+  return (url, init) =>
+    new Promise((resolve, reject) => {
+      const { signal } = init;
+      if (signal?.aborted) return reject(abortReason(signal));
+      const xhr = makeXhr();
+      const onAbort = () => xhr.abort();
+      const settle = (fn: () => void) => {
+        signal?.removeEventListener('abort', onAbort);
+        xhr.upload.onprogress = null;
+        fn();
+      };
+      xhr.open(init.method, url);
+      for (const [k, v] of Object.entries(init.headers)) xhr.setRequestHeader(k, v);
+      // Set before send: progress listeners must exist when the upload starts.
+      xhr.upload.onprogress = (e) => init.onBytes(e.loaded);
+      xhr.onload = () =>
+        settle(() => resolve({ status: xhr.status, etag: xhr.getResponseHeader('ETag') }));
+      xhr.onerror = () => settle(() => reject(new TypeError('network error')));
+      xhr.ontimeout = () => settle(() => reject(new TypeError('timed out')));
+      xhr.onabort = () =>
+        settle(() =>
+          reject(signal ? abortReason(signal) : new DOMException('aborted', 'AbortError')),
+        );
+      signal?.addEventListener('abort', onAbort, { once: true });
+      xhr.send(init.body);
+    });
+}
+
+/**
+ * Bytes stored plus the bytes of the requests in flight, reported through
+ * `onProgress`. A request's bytes only grow while it runs; a failed one drops
+ * them again, a finished one moves them to `stored`.
+ */
+class Progress {
+  private stored: number;
+  private readonly inFlight = new Map<number, number>();
+  private last = -1;
+
+  constructor(
+    private readonly ctx: Context,
+    stored: number,
+  ) {
+    this.stored = stored;
+  }
+
+  report(): void {
+    let sent = this.stored;
+    for (const b of this.inFlight.values()) sent += b;
+    sent = Math.min(sent, this.ctx.total);
+    if (sent === this.last) return;
+    this.last = sent;
+    this.ctx.onProgress(sent, this.ctx.total);
+  }
+
+  /** Bytes of request `key` (of `size` bytes) sent so far. */
+  bytes(key: number, loaded: number, size: number): void {
+    const now = Math.min(Math.max(loaded, 0), size);
+    if (now <= (this.inFlight.get(key) ?? 0)) return;
+    this.inFlight.set(key, now);
+    this.report();
+  }
+
+  /** Request `key` failed: take its bytes back. */
+  failed(key: number): void {
+    if (this.inFlight.delete(key)) this.report();
+  }
+
+  /** Request `key` stored its `size` bytes. */
+  done(key: number, size: number): void {
+    this.inFlight.delete(key);
+    this.stored += size;
+    this.report();
+  }
+}
+
 /**
  * Send `body` with a presigned request. `content-length` is signed into the
- * URL but is a forbidden header for `fetch`: the browser sends the body's real
- * length itself, which the signature checks, so it is left out after checking
- * it matches. Returns the response (ok).
+ * URL but is a forbidden header for fetch and XMLHttpRequest: the browser
+ * sends the body's real length itself, which the signature checks, so it is
+ * left out after checking it matches. Returns the ETag (null if unreadable).
+ * The bytes sent go to `progress` under `key`; a failure takes them back.
  */
 async function sendPresigned(
   ctx: Context,
   req: SharePresignedRequest,
   body: Blob,
   signal: AbortSignal | undefined,
-): Promise<Response> {
+  progress: Progress,
+  key: number,
+): Promise<string | null> {
   throwIfAborted(signal);
   const signed = req.headers['content-length'];
   if (signed !== undefined && Number(signed) !== body.size) {
@@ -159,18 +306,27 @@ async function sendPresigned(
   const headers = Object.fromEntries(
     Object.entries(req.headers).filter(([k]) => k.toLowerCase() !== 'content-length'),
   );
-  let res: Response;
+  let res: { status: number; etag: string | null };
   try {
-    res = await ctx.fetchFn(req.url, { method: req.method || 'PUT', headers, body, signal });
+    res = await ctx.put(req.url, {
+      method: req.method || 'PUT',
+      headers,
+      body,
+      signal,
+      onBytes: (loaded) => progress.bytes(key, loaded, body.size),
+    });
   } catch (err) {
+    progress.failed(key);
     if (signal?.aborted) throw abortReason(signal);
     throw new ShareApiError(
       `${ctx.file.name}: upload failed (${err instanceof Error ? err.message : String(err)})`,
     );
   }
-  if (!res.ok)
+  if (res.status < 200 || res.status > 299) {
+    progress.failed(key);
     throw new ShareApiError(`${ctx.file.name}: upload failed (${res.status})`, res.status);
-  return res;
+  }
+  return res.etag;
 }
 
 /** Run `attempt` with up to `ctx.retries` retries, doubling the delay each time. */
@@ -196,12 +352,13 @@ async function withRetry<T>(
 // ---------------------------------------------------------------------------
 
 async function uploadSingle(ctx: Context, request: SharePresignedRequest): Promise<void> {
-  ctx.onProgress(0, ctx.total);
+  const progress = new Progress(ctx, 0);
+  progress.report();
   // The one URL from upload_start is valid for an hour, plenty for ≤ 100 MiB.
   await withRetry(ctx, ctx.signal, retryablePut, () =>
-    sendPresigned(ctx, request, ctx.file, ctx.signal),
+    sendPresigned(ctx, request, ctx.file, ctx.signal, progress, 1),
   );
-  ctx.onProgress(ctx.total, ctx.total);
+  progress.done(1, ctx.total);
 }
 
 // ---------------------------------------------------------------------------
@@ -231,9 +388,10 @@ async function uploadMultipart(
   // Resume: keep what R2 already holds and count it as sent.
   const etags = new Map<number, string>();
   for (const d of start.done) if (d.part >= 1 && d.part <= nParts) etags.set(d.part, d.etag);
-  let sent = 0;
-  for (const part of etags.keys()) sent += partBytes(part);
-  ctx.onProgress(sent, ctx.total);
+  let resumed = 0;
+  for (const part of etags.keys()) resumed += partBytes(part);
+  const progress = new Progress(ctx, resumed);
+  progress.report();
 
   const pending: number[] = [];
   for (let p = 1; p <= nParts; p++) if (!etags.has(p)) pending.push(p);
@@ -289,23 +447,22 @@ async function uploadMultipart(
   const uploadPart = async (part: number): Promise<void> => {
     const from = (part - 1) * partSize;
     const body = ctx.file.slice(from, from + partBytes(part));
-    const res = await withRetry(ctx, inner.signal, retryablePut, async (tryIndex) => {
+    const etag = await withRetry(ctx, inner.signal, retryablePut, async (tryIndex) => {
       // Signing has retries of its own; a signing error ends this part.
       const req = await urlFor(part, tryIndex > 0).catch((err: unknown) => {
         throw typeof err === 'object' && err !== null ? final(err) : err;
       });
-      return sendPresigned(ctx, req, body, inner.signal);
+      return sendPresigned(ctx, req, body, inner.signal, progress, part);
     });
-    const etag = res.headers.get('etag');
     if (!etag) {
+      progress.failed(part);
       throw new ShareApiError(
         `${name}: part ${part} was stored but its ETag is not readable (CORS must expose ETag)`,
       );
     }
     etags.set(part, etag);
     urls.delete(part);
-    sent += partBytes(part);
-    ctx.onProgress(sent, ctx.total);
+    progress.done(part, partBytes(part));
   };
 
   let next = 0;

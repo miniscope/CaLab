@@ -9,8 +9,9 @@ and [open-from-dandi.md](../../../apps/cala/docs/open-from-dandi.md) (Part B).
 One private data service for all CaLab apps: a **Storage** tab at
 `calab.miniscope.org/storage`, visible to anyone. Any signed-in user can
 **share** data with the CaLab team: raw calcium imaging, behavior annotations
-(for CaBaNA), traces and results. Each share belongs to a lab, whose members
-see, download and delete it.
+(for CaBaNA), traces and results. Every login has its own 500 GB of storage;
+a share is seen only by its uploader and the CaLab team. There are no labs or
+shared spaces.
 
 Nothing is public. Files live in Cloudflare R2 (account "CaLab", bucket
 `calab-shared-datasets`) and stay there; after our manual review each share is
@@ -24,48 +25,43 @@ route goes away completely.
 | Name             | "Share data" / "share", never "donate" / "donation".                                                   |
 | Public data      | None. No DANDI, no public view, no browse page.                                                        |
 | Storage tab      | Visible to anyone; uploading needs sign-in.                                                            |
-| Who sees a share | Its uploader, members of its lab, and the CaLab team (admin role). Nobody else.                        |
+| Who sees a share | Its uploader and the CaLab team (admin role). Nobody else.                                             |
 | Where files live | R2 is the primary copy (kept, not transit). solaris holds a reviewed backup.                           |
 | Apps             | App-agnostic. The Storage form asks what is shared (data-type sections), not an app: `app = general`.  |
-| Credit           | Required on every share: your name and your lab (the edge function refuses `create` without them).     |
+| Credit           | Required on every share: your name and your lab (credit text only; the edge function requires both).   |
 | Consent and use  | Two required boxes (authorized to share; animal protocol). Data is used only inside the CaLab team.    |
 | Benchmark use    | No opt-in box: the use disclaimer above the button covers it, so the forms send `benchmark_ok = true`. |
-| Bucket usage     | Admin information (admin Labs view). Users see it only as "nearly full" (under 10 % free, or no room). |
+| Bucket usage     | Admin information (admin Shares view). Users see it only as "nearly full" (under 10 % free, or none).  |
 | Review           | Every share is reviewed by the CaLab team before backup, with the existing notification email.         |
 | Billing          | Separate Cloudflare account "CaLab"; Daniel is Super Administrator and holds the card.                 |
 
-## Users, labs and access
+## Users and access
 
 - **Anyone**: sees the Storage tab, what it is for, the limits and the terms.
-- **Signed-in user** (Supabase magic link, as today): shares data, sees and
-  deletes their own shares.
-- **Lab**: any signed-in user can create a lab (name, PI, institution) and
-  becomes its manager. A user without a lab shares into a personal space with
-  the same limits.
-- **Lab member**: added by the lab's manager by email (they must have signed
-  in once). Sees, downloads and deletes the lab's shares. There is no public
-  list of labs and no self-join, so nobody can add themselves to a lab to read
-  its data.
+- **Signed-in user** (Supabase magic link, as today): has one 500 GB storage
+  of their own; shares data, sees, downloads and deletes their own shares.
+  Nobody else but the CaLab team sees them. There are no labs or shared
+  spaces.
 - **CaLab team**: `app_metadata.role = 'admin'` (as today); sees and reviews
-  everything, can change a lab's limit.
+  everything.
 
 ## Shares
 
 A **share** is one upload: one session's files that belong together, e.g. a
 miniscope recording with its timestamps and the matching DeepLabCut file.
 
-| Field            | Notes                                                                                           |
-| ---------------- | ----------------------------------------------------------------------------------------------- |
-| `lab_id`         | the lab, or null for the uploader's personal space                                              |
-| `app`            | `general` from the Storage page, `cala` from cala's panel (server accepts the old list)         |
-| `kinds`          | one or more of `raw-imaging`, `behavior`, `traces`, `results`, `other`                          |
-| `title`, `notes` | free text                                                                                       |
-| `meta`           | the checked sections (`data_types`) and their fields, see below; at most 16 kB                  |
-| `files`          | `[{name, bytes, sha256, kind}]`                                                                 |
-| `benchmark_ok`   | kept in the table; always true from the forms (covered by the use disclaimer)                   |
-| consent          | `rights_attested` ("I am authorized to share this data") and `protocol_attested`, both required |
-| credit           | `credit_name` and `credit_lab`, required (trimmed, non-empty; 120 / 200 characters)             |
-| `status`         | see below                                                                                       |
+| Field            | Notes                                                                                               |
+| ---------------- | --------------------------------------------------------------------------------------------------- |
+| `app`            | `general` from the Storage page, `cala` from cala's panel (server accepts the old list)             |
+| `kinds`          | one or more of `raw-imaging`, `behavior`, `traces`, `results`, `other`                              |
+| `title`, `notes` | free text                                                                                           |
+| `meta`           | the checked sections (`data_types`) and their fields, see below; at most 16 kB                      |
+| `files`          | `[{name, bytes, sha256, kind}]`                                                                     |
+| `benchmark_ok`   | kept in the table; always true from the forms (covered by the use disclaimer)                       |
+| consent          | `rights_attested` (authorized + agrees to the sharing terms) and `protocol_attested`, both required |
+| credit           | `credit_name` and `credit_lab`, required (trimmed, non-empty; 120 / 200 characters)                 |
+| `terms_version`  | version of the sharing terms agreed to (`2026-12-v1`); `create` refuses any other                   |
+| `status`         | see below                                                                                           |
 
 The Storage form's **What are you sharing?** first lists what CaLab wants most
 (raw imaging as recorded with timestamps; annotated behavior with the task
@@ -73,16 +69,19 @@ details; analyzed data with the tool and settings), then three checkable
 sections, at least one required. Each allows its file kinds (`other` goes with
 any) and reveals its own `meta` fields:
 
-- **Raw imaging** (`raw-imaging`): indicator, species, brain region, scope, fps.
+- **Raw imaging** (`raw-imaging`): required `fps` (number > 0), `indicator`,
+  `species`, `brain_region`, `scope` (the same set as cala's in-app share);
+  optional `pixel_size_um`, `depth_um` (numbers), `preparation`,
+  `expression`, `led_power`, `gain`. A dropped Miniscope `metaData.json`
+  fills in the frame rate (`frameRate`, e.g. `"30FPS"`) unless one is typed.
 - **Behavior** (`behavior`): `task`, `annotation_tool`, `task_details`.
 - **Analyzed data** (`traces`, `results`): `analysis_tool`,
   `analysis_settings`, `deconvolved` (yes/no) and `deconvolution_method`.
 
 Right above the submit button both forms say: the data is used only inside the
-CaLab team to develop and test the CaLab tools, is never published or shared
-outside CaLab, and members of the lab you share into can see that lab's
-shares. The button stays disabled until credit is filled and both boxes are
-ticked.
+CaLab team to develop and test the CaLab tools and is never published or
+shared outside CaLab. The button stays disabled until credit is filled and
+both boxes are ticked.
 
 Accepted files, by extension, checked by the edge function:
 
@@ -102,23 +101,42 @@ Status:
 ```text
 uploading → uploaded (awaiting review) → approved → backed_up
                                        ↘ rejected (files deleted)
-any status → deleted (by uploader, lab manager or admin; files deleted in R2 and on solaris)
+any status → deleted (by uploader or admin; files deleted in R2 and on solaris)
 ```
+
+## Sharing terms
+
+"CaLab Data Sharing Terms (v1)", version `2026-12-v1`. The text lives once in
+`@calab/community` (`SHARE_TERMS`, `SHARE_TERMS_VERSION`); the Storage page
+shows it in full in its Terms section, and both share forms link to it from
+the consent block, whose first box reads "I am authorized to share this data
+and agree to the CaLab Data Sharing Terms (v1)". Each share records
+`terms_version`; the edge function holds the same constant and refuses a
+`create` with another version ("please reload: the sharing terms changed").
+The admin drawer and the notification email show it. Points: you keep
+ownership, CaLab uses the data internally to develop and test its tools; the
+data is never published or shared outside CaLab without permission; you and your lab are credited in every resulting
+paper and release; you can delete a share at any time; you confirm you may
+share the data and the animal work was approved. No public contact link
+(deletion and data requests must not be public); a contact email is added
+later. A new version bumps both constants.
 
 ## Limits
 
-| Limit                            | Default                  | Set by                                |
-| -------------------------------- | ------------------------ | ------------------------------------- |
-| Per share                        | 500 GB (= per lab)       | env `SHARE_MAX_BYTES`                 |
-| Shares awaiting review, per user | 3                        | env `SHARE_MAX_OPEN_PER_USER`         |
-| Per lab (or personal space)      | 500 GB                   | env default; admin can change per lab |
-| Whole bucket                     | 3 TB (about 6 full labs) | env `SHARE_GLOBAL_CAP_BYTES`          |
-| Unfinished upload                | removed after 48 h       | as now                                |
+| Limit                            | Default                   | Set by                        |
+| -------------------------------- | ------------------------- | ----------------------------- |
+| Per share                        | 500 GB (= per user)       | env `SHARE_MAX_BYTES`         |
+| Shares awaiting review, per user | 3                         | env `SHARE_MAX_OPEN_PER_USER` |
+| Per user (all their shares)      | 500 GB                    | env `SHARE_USER_LIMIT_BYTES`  |
+| Whole bucket                     | 3 TB (about 6 full users) | env `SHARE_GLOBAL_CAP_BYTES`  |
+| Unfinished upload                | removed after 48 h        | as now                        |
+
+Users see "Your storage: X of 500 GB" and "Shares awaiting review: n of 3".
 
 Limits are checked before any upload URL is signed, and each signed URL fixes
 its content length, so a client cannot upload more than it declared. A
 Cloudflare budget alert covers the rest (R2 has no hard spend limit). The
-bucket limit is what stops someone from creating many labs to get more space.
+bucket limit is what stops someone from creating many logins to get more space.
 
 ## Upload and download
 
@@ -139,13 +157,14 @@ bucket limit is what stops someone from creating many labs to get more space.
 ## Review and backup
 
 1. Upload finishes → `uploaded`, notification email (as today, now naming the
-   app, kinds, lab and size).
+   uploader email with the contact flag, the app (or for Storage-page shares
+   the task and analysis tool), data types, size and terms version).
 2. Admin panel → **Shares** (replaces Donations): file list, metadata, preview
    where the admin panel can decode it (cala raw chunks; CSV head for behavior
    files), approve or reject.
 3. solaris pulls `approved` shares hourly (outbound only, existing
    `calab-ingest` timer), verifies SHA-256, stores them read-only under
-   `/mnt/data_1/mbrosch/calab_data/<lab>/<share_id>/`, then marks them
+   `/mnt/data_1/mbrosch/calab_data/<user_id>/<share_id>/`, then marks them
    `backed_up`. Unlike today, the R2 copy is **not** deleted.
 4. Deletions: the ingest job also lists `deleted` shares and removes its copy,
    then confirms.
@@ -157,9 +176,9 @@ key.
 
 - **`apps/storage`** (new Solid app, served at `/storage/`, linked from the
   landing page and each app's header): what sharing is, limits and terms;
-  sign in; "My shares"; lab picker and lab management (create lab, add or
-  remove members); share table (title, what was shared: kinds plus task /
-  tool, size, status, uploaded by, date); upload form (what is shared, drag in
+  sign in; "My shares" with "Your storage: X of 500 GB" and "Shares awaiting
+  review: n of 3"; share table (title, what was shared: kinds plus task /
+  tool, size, status, date); upload form (what is shared, drag in
   files, kinds within the checked sections, credit, consent); download and
   delete.
 - **cala**: the Donate panel becomes **Share data** (in-app decode to
@@ -168,8 +187,8 @@ key.
 - **CaBaNA**: the app is still a placeholder, so its data comes in through the
   Storage page (`app = general`, Behavior and Analyzed data sections). An
   in-app button follows when CaBaNA ships.
-- **Admin panel**: Shares view (replaces Donations), Labs view (labs, members,
-  limits, usage).
+- **Admin panel**: Shares view (replaces Donations), with total usage of the
+  3 TB bucket and each uploader's usage of their 500 GB.
 
 ## Admin access for Daniel
 
@@ -187,18 +206,16 @@ key.
 
 New migration `022_calab_shares.sql`:
 
-- `labs (id, name, pi, institution, limit_bytes, created_by, created_at)`
-- `lab_members (lab_id, user_id, role: member | manager)`
 - `shares (...)` as above; existing `cala_donations` rows are copied in as
   `app = cala, kinds = {raw-imaging}`, then `cala_donations` is dropped in a
   later migration.
-- RLS: read own rows and own labs' rows; admin reads all. All writes go
+- RLS: read own rows; admin reads all. All writes go
   through the edge function (service role), as today.
 - Drops from 021: `sharing`, the DANDI subject fields, `dandi_path`,
   `published_at`, the `published` status and the `cala_donations_public` view.
 
 Edge function: `donation` becomes `share`, with the same auth and limit logic,
-plus multipart, lab and download actions. `ingest_published` is removed.
+plus multipart and download actions. `ingest_published` is removed.
 Env names move from `DONATION_*` to `SHARE_*`.
 
 ## Removing the DANDI route
@@ -225,29 +242,29 @@ are negligible at this scale. solaris disk is the other long-term cost.
 
 ## Security
 
-| Risk                    | Mitigation                                                                                          |
-| ----------------------- | --------------------------------------------------------------------------------------------------- |
-| Open, unlimited uploads | Sign-in required; limits per share, user, lab and bucket checked before signing; signed lengths.    |
-| Seeing other labs' data | RLS by lab membership; members only added by the lab manager; downloads only after an access check. |
-| Leaked keys             | R2 keys only in Supabase secrets; token limited to one bucket; solaris has no R2 keys.              |
-| Malicious files         | Extension allow-list; nothing parsed server-side; solaris stores read-only, checks hashes.          |
-| Runaway cost            | Bucket limit, lab limits, Cloudflare budget alert.                                                  |
-| Lost data               | Two copies after review (R2 and solaris).                                                           |
+| Risk                    | Mitigation                                                                                  |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| Open, unlimited uploads | Sign-in required; limits per share, user and bucket checked before signing; signed lengths. |
+| Seeing others' data     | RLS: uploader or admin only; downloads only after the same access check.                    |
+| Leaked keys             | R2 keys only in Supabase secrets; token limited to one bucket; solaris has no R2 keys.      |
+| Malicious files         | Extension allow-list; nothing parsed server-side; solaris stores read-only, checks hashes.  |
+| Runaway cost            | Bucket limit, per-user limits, Cloudflare budget alert.                                     |
+| Lost data               | Two copies after review (R2 and solaris).                                                   |
 
 ## Build order
 
 1. **Remove the DANDI route** (one PR): cala shares go to the CaLab team
    exactly as today.
 2. **Rename donation → share** in UI, code, env and docs, and raise the limits
-   (500 GB per share and per lab, 3 awaiting review, 3 TB bucket).
-3. **Shares and labs in the database + `share` edge function** with multipart
+   (500 GB per share and per user, 3 awaiting review, 3 TB bucket).
+3. **Shares in the database + `share` edge function** with multipart
    upload; cala's Share data moves onto it.
-4. **`apps/storage`** page and the admin Shares and Labs views; deploy the
+4. **`apps/storage`** page and the admin Shares view; deploy the
    admin panel.
 5. **solaris backup** keeps the R2 copy, verifies hashes, handles deletes.
 6. **CaBaNA** in-app upload, once the app ships.
 
 ## Open questions
 
-- What happens to a lab's data when it is deleted or a lab stops using
-  CaLab: kept on solaris, deleted in R2?
+- What happens to a user's data when their account is deleted or they stop
+  using CaLab: kept on solaris, deleted in R2?

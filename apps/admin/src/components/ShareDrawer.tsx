@@ -34,8 +34,6 @@ import { CalarawPreview } from './CalarawPreview.tsx';
 
 interface Props {
   share: Share;
-  /** The share's lab name ("Personal" for none). */
-  labName: string;
   onClose: () => void;
   /** Called after a write so the list reloads. */
   onChanged: () => void;
@@ -50,7 +48,19 @@ const yesNo = (v: boolean) => (v ? 'yes' : 'no');
 // Metadata
 // ---------------------------------------------------------------------------
 
-function fields(s: Share, lab: string): [string, string][] {
+/** The uploader's email as a mailto: link (else their user id), with the contact flag. */
+function Uploader(props: { share: Share }): JSX.Element {
+  return (
+    <span data-testid="share-uploader">
+      <Show when={props.share.uploader_email} fallback={props.share.user_id}>
+        {(email) => <a href={`mailto:${email()}`}>{email()}</a>}
+      </Show>{' '}
+      <span class="share-contact">({props.share.contact_ok ? 'contact OK' : 'no contact'})</span>
+    </span>
+  );
+}
+
+function fields(s: Share): [string, string | JSX.Element][] {
   const meta = Object.entries(s.meta ?? {}).map(([k, v]): [string, string] => [
     k,
     typeof v === 'string' ? v : JSON.stringify(v),
@@ -61,8 +71,8 @@ function fields(s: Share, lab: string): [string, string][] {
     ['Status', statusLabel(s.status)],
     ['App', s.app],
     ['Kinds', s.kinds.join(', ')],
-    ['Lab', s.lab_id ? `${lab} (${s.lab_id})` : lab],
-    ['Uploader', s.user_id],
+    ['Uploader', <Uploader share={s} />],
+    ['User ID', s.user_id],
     ['Created', when(s.created_at)],
     ['Uploaded', when(s.uploaded_at)],
     ['Reviewed', when(s.reviewed_at)],
@@ -72,8 +82,8 @@ function fields(s: Share, lab: string): [string, string][] {
     ['Benchmark OK', yesNo(s.benchmark_ok)],
     ['Rights attested', yesNo(s.rights_attested)],
     ['Protocol attested', yesNo(s.protocol_attested)],
+    ['Terms', orDash(s.terms_version)],
     ['Credit', formatCredit(s) || '-'],
-    ['Contact OK', yesNo(s.contact_ok)],
     ['Notes', orDash(s.notes)],
     ['Review note', orDash(s.review_note)],
     ...meta,
@@ -339,7 +349,7 @@ export function ShareDrawer(props: Props): JSX.Element {
   return (
     <Drawer title={`Share ${props.share.id.slice(0, 8)}`} onClose={() => props.onClose()}>
       <dl class="coldocs">
-        <For each={fields(props.share, props.labName)}>
+        <For each={fields(props.share)}>
           {([k, v]) => (
             <>
               <dt>{k}</dt>

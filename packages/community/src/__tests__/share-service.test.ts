@@ -25,21 +25,14 @@ vi.mock('../donation-auth.ts', () => ({ getDonationSupabase: () => getDonationSu
 
 import {
   ShareApiError,
-  addLabMember,
-  createLab,
   createShare,
   deleteShare,
   finishShare,
   getShareLimits,
   guessKind,
   kindAccepts,
-  listAllLabMembers,
-  listLabMembers,
-  listLabs,
   listShares,
-  removeLabMember,
   reviewShare,
-  setLabLimit,
   shareDownloadUrl,
   shareFileNameError,
   shareFilesError,
@@ -69,10 +62,8 @@ describe('edge function calls', () => {
       max_share_bytes: 1,
       open_max: 3,
       open_used: 0,
-      personal: { limit: 1, used: 0 },
-      labs: [],
+      user: { limit: 1, used: 0 },
       global_free: 1,
-      lab_limit_default: 1,
       global_cap: 2,
       global_used: 1,
     };
@@ -80,29 +71,7 @@ describe('edge function calls', () => {
     expect(await getShareLimits()).toEqual(limits);
     expect(lastBody()).toEqual({ action: 'limits' });
 
-    invoke.mockResolvedValueOnce({ data: { lab_id: 'L' }, error: null });
-    expect(await createLab({ name: 'Lab', pi: 'P' })).toBe('L');
-    expect(lastBody()).toEqual({ action: 'lab_create', name: 'Lab', pi: 'P' });
-
-    invoke.mockResolvedValueOnce({ data: { user_id: 'U' }, error: null });
-    expect(await addLabMember('L', 'a@b.c')).toBe('U');
-    expect(lastBody()).toEqual({ action: 'lab_add_member', lab_id: 'L', email: 'a@b.c' });
-
-    invoke.mockResolvedValueOnce({ data: { user_id: 'U' }, error: null });
-    await addLabMember('L', 'a@b.c', 'manager');
-    expect(lastBody()).toEqual({
-      action: 'lab_add_member',
-      lab_id: 'L',
-      email: 'a@b.c',
-      role: 'manager',
-    });
-
-    invoke.mockResolvedValueOnce({ data: {}, error: null });
-    await removeLabMember('L', 'U');
-    expect(lastBody()).toEqual({ action: 'lab_remove_member', lab_id: 'L', user_id: 'U' });
-
     const share: NewShare = {
-      lab_id: null,
       app: 'cala',
       kinds: ['raw-imaging'],
       title: 't',
@@ -113,6 +82,7 @@ describe('edge function calls', () => {
       credit_name: 'A. Sharer',
       credit_lab: 'Sharer Lab',
       contact_ok: false,
+      terms_version: '2026-12-v1',
     };
     invoke.mockResolvedValueOnce({ data: { share_id: 'S' }, error: null });
     expect(await createShare(share)).toBe('S');
@@ -168,10 +138,6 @@ describe('edge function calls', () => {
     invoke.mockResolvedValueOnce({ data: {}, error: null });
     await reviewShare('S', 'reject');
     expect(lastBody()).toEqual({ action: 'review', share_id: 'S', decision: 'reject', note: null });
-
-    invoke.mockResolvedValueOnce({ data: {}, error: null });
-    await setLabLimit('L', null);
-    expect(lastBody()).toEqual({ action: 'set_lab_limit', lab_id: 'L', limit_bytes: null });
   });
 
   it('refuses more than 100 parts per upload_parts call without calling', async () => {
@@ -181,13 +147,13 @@ describe('edge function calls', () => {
   });
 
   it("turns an HTTP error into a ShareApiError with the function's message and status", async () => {
-    const context = new Response(JSON.stringify({ error: 'no CaLab account for this email yet' }), {
+    const context = new Response(JSON.stringify({ error: 'share not found' }), {
       status: 404,
     });
     invoke.mockResolvedValueOnce({ data: null, error: { message: 'non-2xx', context } });
-    const err = await addLabMember('L', 'x@y.z').catch((e: unknown) => e);
+    const err = await deleteShare('S').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ShareApiError);
-    expect((err as ShareApiError).message).toBe('no CaLab account for this email yet');
+    expect((err as ShareApiError).message).toBe('share not found');
     expect((err as ShareApiError).status).toBe(404);
   });
 
@@ -228,48 +194,9 @@ describe('lists', () => {
     ]);
   });
 
-  it('filters by lab, or to the personal space with null', async () => {
-    await listShares({ lab_id: 'L' });
-    expect(calls).toContainEqual(['eq', ['lab_id', 'L']]);
-    calls.length = 0;
-    await listShares({ lab_id: null });
-    expect(calls).toContainEqual(['is', ['lab_id', null]]);
-    expect(calls.some(([m]) => m === 'eq')).toBe(false);
-  });
-
-  it('lists labs by name and one lab’s members', async () => {
-    await listLabs();
-    expect(calls).toEqual([
-      ['from', ['labs']],
-      ['select', ['*']],
-      ['order', ['name']],
-    ]);
-    calls.length = 0;
-    await listLabMembers('L');
-    expect(calls).toEqual([
-      ['from', ['lab_members']],
-      ['select', ['*']],
-      ['eq', ['lab_id', 'L']],
-      ['order', ['added_at']],
-    ]);
-  });
-
-  it('lists the members of every visible lab in one read, by lab then added_at', async () => {
-    queryResult = { data: [{ lab_id: 'A', user_id: 'u' }], error: null };
-    expect(await listAllLabMembers()).toEqual([{ lab_id: 'A', user_id: 'u' }]);
-    expect(calls).toEqual([
-      ['from', ['lab_members']],
-      ['select', ['*']],
-      ['order', ['lab_id']],
-      ['order', ['added_at']],
-    ]);
-    queryResult = { data: null, error: null };
-    expect(await listAllLabMembers()).toEqual([]);
-  });
-
   it('turns a database error into a ShareApiError', async () => {
     queryResult = { data: null, error: { message: 'boom' } };
-    await expect(listLabs()).rejects.toThrow(ShareApiError);
+    await expect(listShares()).rejects.toThrow(ShareApiError);
   });
 
   it('returns [] for a null result', async () => {

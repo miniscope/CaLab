@@ -37,7 +37,6 @@ const App: Component = () => {
   // Keyed on the user id only: a token refresh hands out a new user object,
   // which must not remount the page (and stop an upload).
   const sharerId = createMemo(() => sharer()?.id ?? null);
-  const isAdmin = () => sharer()?.app_metadata?.role === 'admin';
 
   return (
     <>
@@ -84,7 +83,7 @@ const App: Component = () => {
                 fallback={<p class="storage-muted">Checking your sign-in…</p>}
               >
                 <Show when={sharerId()} keyed fallback={<SignedOut />}>
-                  {(id) => <StorageView userId={id} isAdmin={isAdmin()} />}
+                  {(id) => <StorageView userId={id} />}
                 </Show>
               </Show>
             </Show>

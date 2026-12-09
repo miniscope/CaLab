@@ -19,7 +19,6 @@ import { GeographyView } from './components/GeographyView.tsx';
 import { SubmissionsView } from './components/SubmissionsView.tsx';
 import { DonationsView } from './components/DonationsView.tsx';
 import { SharesView } from './components/SharesView.tsx';
-import { LabsView } from './components/LabsView.tsx';
 import { ExportPanel } from './components/ExportPanel.tsx';
 import { TooltipLayer } from './components/charts/tooltip.tsx';
 import { DataGate } from './components/DataGate.tsx';
@@ -76,7 +75,7 @@ const App: Component = () => {
         <div class="admin-layout">
           <NavBar />
           <div class="admin-content">
-            {/* Shares, labs and donations load on their own and ignore the analytics filters. */}
+            {/* Shares and donations load on their own and ignore the analytics filters. */}
             <Show when={!ownData()}>
               <FilterBar />
             </Show>
@@ -143,9 +142,6 @@ const App: Component = () => {
                   <Switch>
                     <Match when={activeView() === 'shares'}>
                       <SharesView />
-                    </Match>
-                    <Match when={activeView() === 'labs'}>
-                      <LabsView />
                     </Match>
                     <Match when={activeView() === 'donations'}>
                       <DonationsView />

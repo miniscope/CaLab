@@ -12,8 +12,6 @@ import {
 export interface ShareForm {
   /** The share's title; starts as the recording's name. */
   title: string;
-  /** Lab id, or '' for the personal space. */
-  lab_id: string;
   indicator: string;
   species: string;
   brain_region: string;
@@ -39,7 +37,6 @@ export const REVIEW_TEXT =
 export function emptyForm(fps: number | null, title = ''): ShareForm {
   return {
     title: title.slice(0, SHARE_TITLE_MAX),
-    lab_id: '',
     indicator: '',
     species: '',
     brain_region: '',

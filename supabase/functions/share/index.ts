@@ -2,18 +2,15 @@
 //
 // Backend for CaLab shares (docs/superpowers/specs/2026-12-08-calab-data-storage-design.md,
 // contract in docs/superpowers/plans/2026-12-08-calab-shares.md). The only
-// writer of `labs`, `lab_members` and `shares` (migration 022, via the service
-// role) and the only holder of the R2 keys: browsers and solaris only ever see
-// presigned URLs. Files are generic: nothing is decoded on the server.
+// writer of `shares` (migration 022, via the service role) and the only holder
+// of the R2 keys: browsers and solaris only ever see presigned URLs. Files are
+// generic: nothing is decoded on the server.
 //
 // POST JSON {action, ...}. Actions (client: packages/community/src/share-*.ts):
 //
 //   user (real, non-anonymous sign-in)
 //     limits                                   -> usage and limits of the caller and the bucket
-//     lab_create        {name, pi?, institution?}     -> {lab_id}
-//     lab_add_member    {lab_id, email, role?}        -> {user_id}   (lab manager / admin)
-//     lab_remove_member {lab_id, user_id}             -> {}          (lab manager / admin)
-//     create            {lab_id?, app, kinds, title, ..., files} -> {share_id}
+//     create            {app, kinds, title, ..., files} -> {share_id}
 //     upload_start      {share_id, name}              -> single PUT or multipart (resume)
 //     upload_parts      {share_id, name, upload_id, parts}       -> presigned part PUTs
 //     upload_complete   {share_id, name, upload_id, parts}       -> {}
@@ -22,14 +19,15 @@
 //     delete            {share_id}                    -> multiparts aborted, objects deleted
 //   admin (app_metadata.role = 'admin')
 //     review            {share_id, decision, note?}   -> approved / rejected (files deleted)
-//     set_lab_limit     {lab_id, limit_bytes | null}  -> {}
 //   solaris backup (x-ingest-token header, no user JWT)
 //     ingest_list                                     -> approved shares, deleted shares
 //     ingest_download_url {share_id, name}            -> presigned GET (approved only)
 //     ingest_done       {share_id}                    -> approved -> backed_up
 //     ingest_removed    {share_id}                    -> backup_removed
 //
-// Objects: shares/<share_id>/<file name>; the status lives in the row.
+// Objects: shares/<share_id>/<file name>; the status lives in the row. Each
+// login has its own storage (SHARE_USER_LIMIT_BYTES); a share is seen by its
+// uploader and admins only.
 //
 // Multipart uploads: `shares.uploads` maps a file name to its unfinished
 // upload id. upload_start claims it atomically (share_upload_claim), resumes
@@ -52,7 +50,6 @@ export type ShareStatus =
   'uploading' | 'uploaded' | 'approved' | 'rejected' | 'backed_up' | 'deleted';
 export type ShareApp = 'cala' | 'cabana' | 'cadecon' | 'catune' | 'general';
 export type ShareKind = 'raw-imaging' | 'behavior' | 'traces' | 'results' | 'other';
-export type LabRole = 'member' | 'manager';
 
 export interface ShareFile {
   name: string;
@@ -66,7 +63,6 @@ export interface NewShare {
   user_id: string;
   /** The uploader's sign-in email at create time (null if unknown). */
   uploader_email: string | null;
-  lab_id: string | null;
   app: ShareApp;
   kinds: ShareKind[];
   title: string;
@@ -81,6 +77,8 @@ export interface NewShare {
   credit_name: string | null;
   credit_lab: string | null;
   contact_ok: boolean;
+  /** The sharing terms agreed to (SHARE_TERMS_VERSION at create time). */
+  terms_version: string;
   status: ShareStatus;
 }
 
@@ -108,22 +106,6 @@ export interface SharePatch {
   deleted_at?: string;
 }
 
-export interface LabRow {
-  id: string;
-  name: string;
-  pi: string | null;
-  institution: string | null;
-  limit_bytes: number | null;
-  created_by: string | null;
-  created_at: string;
-}
-
-export interface NewLab {
-  name: string;
-  pi: string | null;
-  institution: string | null;
-}
-
 /** Send exactly as given: method, URL and headers. */
 export interface PresignedRequest {
   url: string;
@@ -149,10 +131,15 @@ const GiB = 1024 * MiB;
 const TiB = 1024 * GiB;
 
 export const SHARE_MAX_BYTES = 500 * GiB;
-export const SHARE_LAB_LIMIT_BYTES = 500 * GiB;
+export const SHARE_USER_LIMIT_BYTES = 500 * GiB;
 export const SHARE_MAX_OPEN_PER_USER = 3;
 export const SHARE_GLOBAL_CAP_BYTES = 3 * TiB;
 export const SHARE_STALE_HOURS = 48;
+/**
+ * The sharing terms in force (packages/community SHARE_TERMS_VERSION holds the
+ * same value). `create` refuses any other version, so a stale page reloads.
+ */
+export const SHARE_TERMS_VERSION = '2026-12-v1';
 
 /** Files up to this size are one presigned PUT; larger ones use multipart. */
 export const SINGLE_PUT_MAX_BYTES = 100 * MiB;
@@ -188,7 +175,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256 = /^[0-9a-f]{64}$/i;
 /** 1..200 of [A-Za-z0-9._ -], no leading dot. */
 export const FILE_NAME = /^(?!\.)[A-Za-z0-9._ -]{1,200}$/;
-const EMAIL = /^[^\s@]+@[^\s@]+$/;
 /** ETags and upload ids: printable ASCII. */
 const TOKEN = /^[\x21-\x7e]+$/;
 
@@ -245,10 +231,8 @@ export interface ShareDb {
   releaseUpload(id: string, name: string, uploadId: string): Promise<boolean>;
   /** Shares of the user in OPEN_STATUSES. */
   countOpenByUser(userId: string): Promise<number>;
-  /** declared_bytes of a lab's shares not rejected or deleted. */
-  labUsage(labId: string): Promise<number>;
-  /** declared_bytes of a user's personal shares (no lab) not rejected or deleted. */
-  personalUsage(userId: string): Promise<number>;
+  /** declared_bytes of a user's shares not rejected or deleted. */
+  userUsage(userId: string): Promise<number>;
   /** declared_bytes of every share not rejected or deleted. */
   totalUsage(): Promise<number>;
   /** `uploading` shares last updated before `before` (of one user, or all), oldest first. */
@@ -256,22 +240,6 @@ export interface ShareDb {
   listByStatus(status: ShareStatus): Promise<ShareRow[]>;
   /** `deleted` shares whose solaris copy is not confirmed removed. */
   listDeletedPendingRemoval(): Promise<ShareRow[]>;
-
-  getLab(id: string): Promise<LabRow | null>;
-  labNames(ids: string[]): Promise<Map<string, string>>;
-  /** Create a lab with `userId` as its manager (one transaction). */
-  createLab(lab: NewLab, userId: string, email: string | null): Promise<string>;
-  /** The labs a user belongs to, with their role. */
-  userLabs(userId: string): Promise<{ lab: LabRow; role: LabRole }[]>;
-  memberRole(labId: string, userId: string): Promise<LabRole | null>;
-  /** Insert a member or change their role. */
-  upsertMember(labId: string, userId: string, email: string, role: LabRole): Promise<void>;
-  /** Remove a member unless they are the last manager (atomic). */
-  removeMember(labId: string, userId: string): Promise<'ok' | 'not_member' | 'last_manager'>;
-  /** A signed-in (non-anonymous) user's id by sign-in email. */
-  userIdByEmail(email: string): Promise<string | null>;
-  /** Returns false when there is no such lab. */
-  setLabLimit(labId: string, limitBytes: number | null): Promise<boolean>;
 }
 
 export interface ObjectStore {
@@ -298,7 +266,7 @@ export interface ShareEnv {
   extraOrigins: string[];
   ingestToken: string | null;
   maxBytes: number;
-  labLimitBytes: number;
+  userLimitBytes: number;
   maxOpenPerUser: number;
   globalCapBytes: number;
   /** An upload still `uploading` this many hours after its last activity is deleted. */
@@ -313,7 +281,7 @@ export interface ShareDeps {
   /** Current time, ms since the epoch (tests pin it). Default `Date.now`. */
   now?: () => number;
   /** Tell the CaLab team a share is ready for review (absent: no notification). */
-  notify?: (row: ShareRow, lab: LabRow | null) => Promise<void>;
+  notify?: (row: ShareRow) => Promise<void>;
 }
 
 function positiveIntEnv(v: string | undefined, fallback: number): number {
@@ -333,7 +301,7 @@ export function readEnv(get: (k: string) => string | undefined): ShareEnv {
     // A short token is as good as none: ingest stays disabled.
     ingestToken: token.length >= 32 ? token : null,
     maxBytes: positiveIntEnv(get('SHARE_MAX_BYTES'), SHARE_MAX_BYTES),
-    labLimitBytes: positiveIntEnv(get('SHARE_LAB_LIMIT_BYTES'), SHARE_LAB_LIMIT_BYTES),
+    userLimitBytes: positiveIntEnv(get('SHARE_USER_LIMIT_BYTES'), SHARE_USER_LIMIT_BYTES),
     maxOpenPerUser: positiveIntEnv(get('SHARE_MAX_OPEN_PER_USER'), SHARE_MAX_OPEN_PER_USER),
     globalCapBytes: positiveIntEnv(get('SHARE_GLOBAL_CAP_BYTES'), SHARE_GLOBAL_CAP_BYTES),
     staleUploadHours: positiveIntEnv(get('SHARE_STALE_HOURS'), SHARE_STALE_HOURS),
@@ -347,6 +315,7 @@ export function readEnv(get: (k: string) => string | undefined): ShareEnv {
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://miniscope.github.io',
   'https://calab.miniscope.org',
+  'https://dev.calab.miniscope.org',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
 ];
@@ -539,7 +508,6 @@ export function validateFiles(
 
 const CREATE_KEYS = new Set([
   'action',
-  'lab_id',
   'app',
   'kinds',
   'title',
@@ -552,9 +520,10 @@ const CREATE_KEYS = new Set([
   'credit_name',
   'credit_lab',
   'contact_ok',
+  'terms_version',
 ]);
 
-/** Validate a `create` request (everything but the limits and membership). */
+/** Validate a `create` request (everything but the limits). */
 export function validateCreate(
   body: Body,
   maxBytes: number,
@@ -562,8 +531,6 @@ export function validateCreate(
   for (const key of Object.keys(body)) {
     if (!CREATE_KEYS.has(key)) fail(400, `${key} is not a known field`);
   }
-  const labId =
-    body.lab_id === undefined || body.lab_id === null ? null : uuidField(body, 'lab_id');
   if (typeof body.app !== 'string' || !APPS.includes(body.app as ShareApp)) {
     fail(400, `app must be one of ${APPS.join(', ')}`);
   }
@@ -576,13 +543,24 @@ export function validateCreate(
     if (new TextEncoder().encode(JSON.stringify(meta)).length > MAX_META_BYTES) {
       fail(413, `meta is larger than ${MAX_META_BYTES / KiB} kB`);
     }
+    // The frame rate (required by the forms for raw imaging) must be usable.
+    const fps = meta.fps;
+    if (
+      fps !== undefined &&
+      fps !== null &&
+      !(typeof fps === 'number' && Number.isFinite(fps) && fps > 0)
+    ) {
+      fail(400, 'meta.fps must be a positive number (frames per second)');
+    }
   }
   if (body.rights_attested !== true) fail(400, 'rights_attested must be true');
   if (body.protocol_attested !== true) fail(400, 'protocol_attested must be true');
+  if (body.terms_version !== SHARE_TERMS_VERSION) {
+    fail(400, 'please reload: the sharing terms changed');
+  }
 
   const { files, total } = validateFiles(body.files, kinds, maxBytes);
   return {
-    lab_id: labId,
     app: body.app as ShareApp,
     kinds,
     title: requiredText(body, 'title', 200),
@@ -596,6 +574,7 @@ export function validateCreate(
     credit_name: creditText(body, 'credit_name', 'your name', 120),
     credit_lab: creditText(body, 'credit_lab', 'the name of your lab', 200),
     contact_ok: requiredBool(body, 'contact_ok'),
+    terms_version: SHARE_TERMS_VERSION,
   };
 }
 
@@ -682,9 +661,6 @@ function declaredFile(row: ShareRow, name: unknown): ShareFile {
 
 const USER_ACTIONS = new Set([
   'limits',
-  'lab_create',
-  'lab_add_member',
-  'lab_remove_member',
   'create',
   'upload_start',
   'upload_parts',
@@ -693,7 +669,7 @@ const USER_ACTIONS = new Set([
   'download_url',
   'delete',
 ]);
-const ADMIN_ACTIONS = new Set(['review', 'set_lab_limit']);
+const ADMIN_ACTIONS = new Set(['review']);
 const INGEST_ACTIONS = new Set([
   'ingest_list',
   'ingest_download_url',
@@ -721,20 +697,11 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     return row;
   }
 
-  const labRoleOf = (row: ShareRow, user: ShareUser): Promise<LabRole | null> =>
-    row.lab_id ? db.memberRole(row.lab_id, user.id) : Promise.resolve(null);
-
-  /** Uploader, lab member or admin; others get 404. Returns the caller's lab role. */
-  async function loadVisible(
-    body: Body,
-    user: ShareUser,
-  ): Promise<{ row: ShareRow; role: LabRole | null }> {
+  /** Uploader or admin; others get 404. */
+  async function loadVisible(body: Body, user: ShareUser): Promise<ShareRow> {
     const row = await load(body);
-    const role = await labRoleOf(row, user);
-    if (row.user_id !== user.id && role === null && !user.isAdmin) {
-      return fail(404, 'share not found');
-    }
-    return { row, role };
+    if (row.user_id !== user.id && !user.isAdmin) return fail(404, 'share not found');
+    return row;
   }
 
   function requireStatus(row: ShareRow, allowed: ShareStatus[]): void {
@@ -751,15 +718,6 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     if (!(await db.transition(row.id, from, patch))) {
       fail(409, 'share status changed meanwhile; reload and try again');
     }
-  }
-
-  /** Lab manager or admin of an existing lab; members get 403, others 404. */
-  async function requireLabManager(labId: string, user: ShareUser): Promise<LabRow> {
-    const lab = await db.getLab(labId);
-    const role = lab ? await db.memberRole(labId, user.id) : null;
-    if (!lab || (role === null && !user.isAdmin)) return fail(404, 'lab not found');
-    if (role !== 'manager' && !user.isAdmin) fail(403, 'only a lab manager can change members');
-    return lab;
   }
 
   // ── object cleanup ───────────────────────────────────────────────────────
@@ -807,93 +765,23 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     }
   }
 
-  // ── limits and labs ──────────────────────────────────────────────────────
+  // ── limits ───────────────────────────────────────────────────────────────
 
   async function limits(user: ShareUser): Promise<Body> {
-    const [openUsed, personalUsed, total, memberships] = await Promise.all([
+    const [openUsed, userUsed, total] = await Promise.all([
       db.countOpenByUser(user.id),
-      db.personalUsage(user.id),
+      db.userUsage(user.id),
       db.totalUsage(),
-      db.userLabs(user.id),
     ]);
-    const labs = await Promise.all(
-      memberships.map(async ({ lab }) => ({
-        lab_id: lab.id,
-        limit: lab.limit_bytes ?? env.labLimitBytes,
-        used: await db.labUsage(lab.id),
-      })),
-    );
     return {
       max_share_bytes: env.maxBytes,
       open_max: env.maxOpenPerUser,
       open_used: openUsed,
-      personal: { limit: env.labLimitBytes, used: personalUsed },
-      labs,
+      user: { limit: env.userLimitBytes, used: userUsed },
       global_free: Math.max(0, env.globalCapBytes - total),
-      lab_limit_default: env.labLimitBytes,
       global_cap: env.globalCapBytes,
       global_used: total,
     };
-  }
-
-  async function labCreate(body: Body, user: ShareUser): Promise<Body> {
-    const lab: NewLab = {
-      name: requiredText(body, 'name', 120),
-      pi: optionalText(body, 'pi', 120),
-      institution: optionalText(body, 'institution', 200),
-    };
-    return { lab_id: await db.createLab(lab, user.id, user.email) };
-  }
-
-  async function labAddMember(body: Body, user: ShareUser): Promise<Body> {
-    const labId = uuidField(body, 'lab_id');
-    const rawEmail = body.email;
-    if (
-      typeof rawEmail !== 'string' ||
-      rawEmail.trim().length > 320 ||
-      !EMAIL.test(rawEmail.trim())
-    ) {
-      fail(400, 'email must be an email address');
-    }
-    const email = (rawEmail as string).trim();
-    const role = body.role === undefined || body.role === null ? 'member' : body.role;
-    if (role !== 'member' && role !== 'manager') fail(400, "role must be 'member' or 'manager'");
-    await requireLabManager(labId, user);
-
-    const memberId = await db.userIdByEmail(email);
-    if (!memberId) return fail(404, 'no CaLab account for this email yet');
-    // Adding an existing member can promote them, never demote a manager
-    // (that could leave the lab without one).
-    const current = await db.memberRole(labId, memberId);
-    if (current === null || (current === 'member' && role === 'manager')) {
-      await db.upsertMember(labId, memberId, email, role as LabRole);
-    }
-    return { user_id: memberId };
-  }
-
-  async function labRemoveMember(body: Body, user: ShareUser): Promise<Body> {
-    const labId = uuidField(body, 'lab_id');
-    const memberId = uuidField(body, 'user_id');
-    await requireLabManager(labId, user);
-    const result = await db.removeMember(labId, memberId);
-    if (result === 'not_member') fail(404, 'not a member of this lab');
-    if (result === 'last_manager') {
-      fail(409, 'a lab needs at least one manager; make someone else manager first');
-    }
-    return {};
-  }
-
-  async function setLabLimit(body: Body): Promise<Body> {
-    const labId = uuidField(body, 'lab_id');
-    const limit = body.limit_bytes;
-    if (
-      limit !== null &&
-      (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 0)
-    ) {
-      fail(400, 'limit_bytes must be a non-negative integer or null');
-    }
-    if (!(await db.setLabLimit(labId, limit as number | null))) fail(404, 'lab not found');
-    return {};
   }
 
   // ── create ───────────────────────────────────────────────────────────────
@@ -901,11 +789,6 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
   async function create(body: Body, user: ShareUser): Promise<Body> {
     const share = validateCreate(body, env.maxBytes);
     const total = share.declared_bytes;
-
-    if (share.lab_id !== null) {
-      const role = await db.memberRole(share.lab_id, user.id);
-      if (role === null) fail(404, 'lab not found');
-    }
 
     // Caps. Concurrent creates can overshoot by a request or two: these are
     // abuse and cost bounds, not exact quotas.
@@ -916,24 +799,12 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
         `you already have ${open} share(s) uploading or awaiting review; at most ${env.maxOpenPerUser} at a time`,
       );
     }
-    if (share.lab_id !== null) {
-      const lab = await db.getLab(share.lab_id);
-      const limit = lab?.limit_bytes ?? env.labLimitBytes;
-      const used = await db.labUsage(share.lab_id);
-      if (used + total > limit) {
-        fail(
-          507,
-          `this share (${formatBytes(total)}) does not fit the lab's storage: ${formatBytes(used)} of ${formatBytes(limit)} used`,
-        );
-      }
-    } else {
-      const used = await db.personalUsage(user.id);
-      if (used + total > env.labLimitBytes) {
-        fail(
-          507,
-          `this share (${formatBytes(total)}) does not fit your personal storage: ${formatBytes(used)} of ${formatBytes(env.labLimitBytes)} used`,
-        );
-      }
+    const used = await db.userUsage(user.id);
+    if (used + total > env.userLimitBytes) {
+      fail(
+        507,
+        `this share (${formatBytes(total)}) does not fit your storage: ${formatBytes(used)} of ${formatBytes(env.userLimitBytes)} used`,
+      );
     }
     if ((await db.totalUsage()) + total > env.globalCapBytes) {
       fail(507, 'CaLab storage is full right now; please try again in a few days');
@@ -1129,8 +1000,7 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     // Best effort: a failed notification never fails the share.
     if (deps.notify) {
       try {
-        const lab = row.lab_id ? await db.getLab(row.lab_id) : null;
-        await deps.notify({ ...row, status: 'uploaded', uploaded_at: uploadedAt }, lab);
+        await deps.notify({ ...row, status: 'uploaded', uploaded_at: uploadedAt });
       } catch (e) {
         console.error('share notify failed:', e instanceof Error ? e.message : e);
       }
@@ -1141,7 +1011,7 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
   // ── download and delete ──────────────────────────────────────────────────
 
   async function downloadUrl(body: Body, user: ShareUser): Promise<Body> {
-    const { row } = await loadVisible(body, user);
+    const row = await loadVisible(body, user);
     requireStatus(row, DOWNLOADABLE_STATUSES);
     const file = declaredFile(row, body.name);
     const request = await store.presign('GET', objectKey(row.id, file.name), {
@@ -1151,10 +1021,7 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
   }
 
   async function deleteShare(body: Body, user: ShareUser): Promise<Body> {
-    const { row, role } = await loadVisible(body, user);
-    if (row.user_id !== user.id && role !== 'manager' && !user.isAdmin) {
-      fail(403, 'only the uploader, a lab manager or the CaLab team can delete a share');
-    }
+    const row = await loadVisible(body, user);
     if (row.status !== 'deleted') {
       // Status first, so no presign / review / ingest acts on it meanwhile.
       // solaris only has (or may be fetching) approved and backed-up shares.
@@ -1198,18 +1065,10 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
         db.listByStatus('approved'),
         db.listDeletedPendingRemoval(),
       ]);
-      const labIds = [...new Set(approved.map((r) => r.lab_id).filter((x): x is string => !!x))];
-      const names = await db.labNames(labIds);
       return {
-        approved: approved.map((r) => ({
-          id: r.id,
-          lab_id: r.lab_id,
-          lab_name: r.lab_id ? (names.get(r.lab_id) ?? null) : null,
-          user_id: r.user_id,
-          files: r.files,
-        })),
-        // user_id: a personal share's backup folder is personal-<user_id>.
-        deleted: deleted.map((r) => ({ id: r.id, lab_id: r.lab_id, user_id: r.user_id })),
+        approved: approved.map((r) => ({ id: r.id, user_id: r.user_id, files: r.files })),
+        // user_id: the backup folder is <user_id>/<share_id>.
+        deleted: deleted.map((r) => ({ id: r.id, user_id: r.user_id })),
       };
     }
 
@@ -1282,12 +1141,6 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     switch (action) {
       case 'limits':
         return await limits(user);
-      case 'lab_create':
-        return await labCreate(body, user);
-      case 'lab_add_member':
-        return await labAddMember(body, user);
-      case 'lab_remove_member':
-        return await labRemoveMember(body, user);
       case 'create':
         return await create(body, user);
       case 'upload_start':
@@ -1302,10 +1155,8 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
         return await downloadUrl(body, user);
       case 'delete':
         return await deleteShare(body, user);
-      case 'review':
-        return await review(body);
       default:
-        return await setLabLimit(body);
+        return await review(body);
     }
   }
 
@@ -1338,8 +1189,6 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
 
 export function supabaseDb(client: SupabaseClient): ShareDb {
   const shares = () => client.from('shares');
-  const labs = () => client.from('labs');
-  const members = () => client.from('lab_members');
   const check = <T>(r: { data: T; error: { message: string } | null }): T => {
     if (r.error) throw new Error(r.error.message);
     return r.data;
@@ -1392,10 +1241,7 @@ export function supabaseDb(client: SupabaseClient): ShareDb {
       if (r.error) throw new Error(r.error.message);
       return r.count ?? 0;
     },
-    async labUsage(labId) {
-      return Number((await rpc('share_usage', { p_lab_id: labId })) ?? 0);
-    },
-    async personalUsage(userId) {
+    async userUsage(userId) {
       return Number((await rpc('share_usage_user', { p_user_id: userId })) ?? 0);
     },
     async totalUsage() {
@@ -1419,76 +1265,6 @@ export function supabaseDb(client: SupabaseClient): ShareDb {
           .eq('backup_removed', false)
           .order('deleted_at', { ascending: true }),
       ) as ShareRow[];
-    },
-    async getLab(id) {
-      return check(await labs().select('*').eq('id', id).maybeSingle()) as LabRow | null;
-    },
-    async labNames(ids) {
-      if (ids.length === 0) return new Map();
-      const rows = check(await labs().select('id, name').in('id', ids)) as {
-        id: string;
-        name: string;
-      }[];
-      return new Map(rows.map((r) => [r.id, r.name]));
-    },
-    async createLab(lab, userId, email) {
-      return String(
-        await rpc('share_lab_create', {
-          p_name: lab.name,
-          p_pi: lab.pi,
-          p_institution: lab.institution,
-          p_user_id: userId,
-          p_email: email,
-        }),
-      );
-    },
-    async userLabs(userId) {
-      const ms = check(await members().select('lab_id, role').eq('user_id', userId)) as {
-        lab_id: string;
-        role: LabRole;
-      }[];
-      if (ms.length === 0) return [];
-      const rows = check(
-        await labs()
-          .select('*')
-          .in(
-            'id',
-            ms.map((m) => m.lab_id),
-          ),
-      ) as LabRow[];
-      const byId = new Map(rows.map((l) => [l.id, l]));
-      return ms.flatMap((m) => {
-        const lab = byId.get(m.lab_id);
-        return lab ? [{ lab, role: m.role }] : [];
-      });
-    },
-    async memberRole(labId, userId) {
-      const r = check(
-        await members().select('role').eq('lab_id', labId).eq('user_id', userId).maybeSingle(),
-      ) as { role: LabRole } | null;
-      return r?.role ?? null;
-    },
-    async upsertMember(labId, userId, email, role) {
-      check(
-        await members().upsert(
-          { lab_id: labId, user_id: userId, email, role },
-          { onConflict: 'lab_id,user_id' },
-        ),
-      );
-    },
-    async removeMember(labId, userId) {
-      return (await rpc('share_lab_remove_member', { p_lab_id: labId, p_user_id: userId })) as
-        'ok' | 'not_member' | 'last_manager';
-    },
-    async userIdByEmail(email) {
-      const v = await rpc('user_id_by_email', { p_email: email });
-      return typeof v === 'string' ? v : null;
-    },
-    async setLabLimit(labId, limitBytes) {
-      const rows = check(
-        await labs().update({ limit_bytes: limitBytes }).eq('id', labId).select('id'),
-      );
-      return (rows?.length ?? 0) > 0;
     },
   };
 }
@@ -1776,25 +1552,42 @@ export function readNotifyConfig(get: (k: string) => string | undefined): Notify
   };
 }
 
-/** The email's subject and text for a share ready for review. No uploader email address. */
-export function notificationText(row: ShareRow, lab: LabRow | null, adminUrl: string | null) {
+/** A short text field of `meta`, or null when absent or not text. */
+function metaText(meta: Record<string, unknown>, key: string): string | null {
+  const v = meta?.[key];
+  return typeof v === 'string' && v.trim() !== '' ? v.trim().slice(0, 200) : null;
+}
+
+/**
+ * The email's subject and text for a share ready for review. Shares from the
+ * Storage page (app 'general') show their task and analysis tool instead of
+ * the app.
+ */
+export function notificationText(row: ShareRow, adminUrl: string | null) {
   const size = formatBytes(row.declared_bytes);
-  const subject = `New CaLab share: ${row.title} (${row.app}, ${size})`;
-  const labText = lab
-    ? `${lab.name}${lab.pi ? `, PI ${lab.pi}` : ''}${lab.institution ? `, ${lab.institution}` : ''}`
-    : 'personal space';
+  const types = row.kinds.join(', ');
+  const general = row.app === 'general';
+  const subject = `New CaLab share: ${row.title} (${general ? types : row.app}, ${size})`;
   const lines = [
     'A new share was uploaded and is waiting for review.',
     '',
     `Title:      ${row.title}`,
-    `App:        ${row.app}`,
-    `Kinds:      ${row.kinds.join(', ')}`,
-    `Lab:        ${labText}`,
+    `From:       ${row.uploader_email ?? '-'} (contact OK: ${row.contact_ok ? 'yes' : 'no'})`,
+  ];
+  if (!general) lines.push(`App:        ${row.app}`);
+  lines.push(`Data types: ${types}`);
+  if (general) {
+    const task = metaText(row.meta, 'task');
+    const tool = metaText(row.meta, 'analysis_tool');
+    if (task) lines.push(`Task:       ${task}`);
+    if (tool) lines.push(`Analysis:   ${tool}`);
+  }
+  lines.push(
     `Size:       ${size} in ${row.files.length} file(s)`,
     `Credit:     ${row.credit_name ?? '-'}, ${row.credit_lab ?? '-'}`,
-    `Benchmark:  ${row.benchmark_ok ? 'may be used' : 'no'}`,
+    `Terms:      ${row.terms_version}`,
     `Share:      ${row.id}`,
-  ];
+  );
   if (row.notes) lines.push('', `Notes: ${row.notes}`);
   if (adminUrl) lines.push('', `Review: ${adminUrl}`);
   return { subject, text: lines.join('\n') };
@@ -1804,9 +1597,9 @@ export function notificationText(row: ShareRow, lab: LabRow | null, adminUrl: st
 export function resendNotifier(
   cfg: NotifyConfig,
   fetchFn: typeof fetch = fetch,
-): (row: ShareRow, lab: LabRow | null) => Promise<void> {
-  return async (row, lab) => {
-    const { subject, text } = notificationText(row, lab, cfg.adminUrl);
+): (row: ShareRow) => Promise<void> {
+  return async (row) => {
+    const { subject, text } = notificationText(row, cfg.adminUrl);
     const res = await fetchFn('https://api.resend.com/emails', {
       method: 'POST',
       headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },

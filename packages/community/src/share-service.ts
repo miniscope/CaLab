@@ -2,9 +2,9 @@
 //
 // Every write goes through the `share` edge function (supabase/functions/share),
 // which holds the R2 keys and the service role: the browser never writes
-// `shares`, `labs` or `lab_members` and only ever sees presigned URLs. Lists go
-// straight to the tables; RLS returns what the signed-in user may see (own
-// shares, their labs' shares, or everything for an admin).
+// `shares` and only ever sees presigned URLs. Lists go straight to the table;
+// RLS returns what the signed-in user may see (own shares, or everything for
+// an admin). Every login has its own storage limit (see `getShareLimits`).
 //
 // Shares live in the same Supabase project as donations, so this reuses the
 // donation sign-in and client (donation-auth.ts).
@@ -32,8 +32,6 @@ export type ShareApp = (typeof SHARE_APPS)[number];
 export const SHARE_KINDS = ['raw-imaging', 'behavior', 'traces', 'results', 'other'] as const;
 export type ShareKind = (typeof SHARE_KINDS)[number];
 
-export type LabRole = 'member' | 'manager';
-
 /** One file of a share: its exact size and SHA-256 (lowercase hex). */
 export interface ShareFile {
   name: string;
@@ -48,7 +46,6 @@ export interface Share {
   user_id: string;
   /** The uploader's sign-in email at create time (set by the edge function). */
   uploader_email: string | null;
-  lab_id: string | null;
   app: ShareApp;
   kinds: ShareKind[];
   title: string;
@@ -63,6 +60,8 @@ export interface Share {
   credit_name: string | null;
   credit_lab: string | null;
   contact_ok: boolean;
+  /** The version of the sharing terms the share was made under. */
+  terms_version: string;
   status: ShareStatus;
   review_note: string | null;
   backup_removed: boolean;
@@ -76,8 +75,6 @@ export interface Share {
 
 /** What `create` takes: a new share and the files it will hold. */
 export interface NewShare {
-  /** The lab, or null / left out for the uploader's personal space. */
-  lab_id?: string | null;
   app: ShareApp;
   kinds: ShareKind[];
   title: string;
@@ -93,27 +90,8 @@ export interface NewShare {
   credit_name: string;
   credit_lab: string;
   contact_ok: boolean;
-}
-
-/** A row of `labs`. */
-export interface Lab {
-  id: string;
-  name: string;
-  pi: string | null;
-  institution: string | null;
-  /** Null: the default lab limit (`ShareLimits.labs[].limit` has the value in force). */
-  limit_bytes: number | null;
-  created_by: string;
-  created_at: string;
-}
-
-/** A row of `lab_members`. */
-export interface LabMember {
-  lab_id: string;
-  user_id: string;
-  email: string;
-  role: LabRole;
-  added_at: string;
+  /** The sharing terms agreed to: must be SHARE_TERMS_VERSION. */
+  terms_version: string;
 }
 
 export interface UsageLimit {
@@ -127,11 +105,9 @@ export interface ShareLimits {
   /** Shares `uploading` or `uploaded` allowed at once, and how many are open now. */
   open_max: number;
   open_used: number;
-  personal: UsageLimit;
-  labs: (UsageLimit & { lab_id: string })[];
+  /** The signed-in user's storage (every share not rejected or deleted). */
+  user: UsageLimit;
   global_free: number;
-  /** The lab (and personal-space) limit when no admin override is set. */
-  lab_limit_default: number;
   /** The whole bucket: its cap and the bytes held by every share not rejected or deleted. */
   global_cap: number;
   global_used: number;
@@ -191,13 +167,31 @@ export const SHARE_MAX_FILES = 10000;
 // Consent wording, the same in every share form
 // ---------------------------------------------------------------------------
 
-/** The `rights_attested` checkbox. */
-export const SHARE_RIGHTS_TEXT = 'I am authorized to share this data.';
+/** The `rights_attested` checkbox: authorization plus agreement to the terms. */
+export const SHARE_RIGHTS_TEXT =
+  'I am authorized to share this data and agree to the CaLab Data Sharing Terms (v1).';
 /** The `protocol_attested` checkbox. */
 export const SHARE_PROTOCOL_TEXT = 'The animal work was done under an approved animal protocol.';
 /** How shared data is used; shown right above every share form's submit button. */
 export const SHARE_USE_TEXT =
-  "The data is used only inside the CaLab team, to develop and test the CaLab tools. It is never published or shared with anyone outside CaLab. Members of the lab you share into can see that lab's shares.";
+  'The data is used only inside the CaLab team, to develop and test the CaLab tools. It is never published or shared with anyone outside CaLab.';
+
+// ---------------------------------------------------------------------------
+// Sharing terms (versioned; every share records the version it was made under)
+// ---------------------------------------------------------------------------
+
+/** The terms in force; `create` refuses any other version (the edge function holds the same value). */
+export const SHARE_TERMS_VERSION = '2026-12-v1';
+export const SHARE_TERMS_TITLE = 'CaLab Data Sharing Terms (v1)';
+
+/** The sharing terms, in order (shown as a list). */
+export const SHARE_TERMS: readonly string[] = [
+  'You keep ownership. CaLab may use the data internally to develop and test its tools.',
+  'Your data is never published or shared outside CaLab without your permission.',
+  'If we use your data, you and your lab are credited in every resulting paper and release.',
+  'You can delete your share at any time.',
+  'You confirm you may share the data and the animal work was approved.',
+];
 
 // ---------------------------------------------------------------------------
 // File names and kinds
@@ -273,7 +267,7 @@ export function guessKind(name: string): ShareKind | null {
 /**
  * Why a share's file list would be refused, or null if it is fine. Names are
  * unique case-insensitively (so the files stay distinct on macOS and Windows).
- * The per-share and lab limits come from `getShareLimits`.
+ * The per-share and storage limits come from `getShareLimits`.
  */
 export function shareFilesError(files: readonly ShareFile[]): string | null {
   if (files.length === 0) return 'a share needs at least one file';
@@ -344,35 +338,7 @@ export function getShareLimits(): Promise<ShareLimits> {
   return call<ShareLimits>('limits');
 }
 
-/** Create a lab; the caller becomes its manager. Returns its id. */
-export async function createLab(lab: {
-  name: string;
-  pi?: string | null;
-  institution?: string | null;
-}): Promise<string> {
-  const r = await call<{ lab_id: string }>('lab_create', lab);
-  return r.lab_id;
-}
-
-/**
- * Add a user to a lab by email (lab manager or admin). Returns their user id.
- * Fails with status 404 if nobody has signed in with that email yet.
- */
-export async function addLabMember(labId: string, email: string, role?: LabRole): Promise<string> {
-  const r = await call<{ user_id: string }>('lab_add_member', {
-    lab_id: labId,
-    email,
-    ...(role ? { role } : {}),
-  });
-  return r.user_id;
-}
-
-/** Remove a member from a lab (lab manager or admin); the last manager stays. */
-export async function removeLabMember(labId: string, userId: string): Promise<void> {
-  await call('lab_remove_member', { lab_id: labId, user_id: userId });
-}
-
-/** Register a share; the edge function checks lab membership and every limit. Returns its id. */
+/** Register a share; the edge function checks every limit. Returns its id. */
 export async function createShare(share: NewShare): Promise<string> {
   const r = await call<{ share_id: string }>('create', { ...share });
   return r.share_id;
@@ -430,7 +396,7 @@ export async function shareDownloadUrl(
   return r.request;
 }
 
-/** Delete a share (uploader, lab manager or admin); its files are deleted. */
+/** Delete a share (uploader or admin); its files are deleted. */
 export async function deleteShare(shareId: string): Promise<void> {
   await call('delete', { share_id: shareId });
 }
@@ -444,60 +410,17 @@ export async function reviewShare(
   await call('review', { share_id: shareId, decision, note: note ?? null });
 }
 
-/** Override a lab's byte limit; null returns it to the default. Admin only. */
-export async function setLabLimit(labId: string, limitBytes: number | null): Promise<void> {
-  await call('set_lab_limit', { lab_id: labId, limit_bytes: limitBytes });
-}
-
 // ---------------------------------------------------------------------------
 // Lists (RLS reads)
 // ---------------------------------------------------------------------------
 
-/**
- * Shares the signed-in user may see, newest first. `lab_id`: a lab's shares,
- * null for the personal space only, left out for all of them.
- */
-export async function listShares(filter: { lab_id?: string | null } = {}): Promise<Share[]> {
+/** Shares the signed-in user may see (own shares; every share for an admin), newest first. */
+export async function listShares(): Promise<Share[]> {
   const client = await requireClient();
-  let query = client.from('shares').select('*');
-  if (filter.lab_id === null) query = query.is('lab_id', null);
-  else if (filter.lab_id !== undefined) query = query.eq('lab_id', filter.lab_id);
-  const { data, error } = await query.order('created_at', { ascending: false });
+  const { data, error } = await client
+    .from('shares')
+    .select('*')
+    .order('created_at', { ascending: false });
   if (error) throw new ShareApiError(error.message);
   return (data as Share[]) ?? [];
-}
-
-/** Labs the signed-in user belongs to (every lab for an admin), by name. */
-export async function listLabs(): Promise<Lab[]> {
-  const client = await requireClient();
-  const { data, error } = await client.from('labs').select('*').order('name');
-  if (error) throw new ShareApiError(error.message);
-  return (data as Lab[]) ?? [];
-}
-
-/** Members of one lab, in the order they were added. */
-export async function listLabMembers(labId: string): Promise<LabMember[]> {
-  const client = await requireClient();
-  const { data, error } = await client
-    .from('lab_members')
-    .select('*')
-    .eq('lab_id', labId)
-    .order('added_at');
-  if (error) throw new ShareApiError(error.message);
-  return (data as LabMember[]) ?? [];
-}
-
-/**
- * Members of every lab the signed-in user may see (all labs for an admin),
- * in one read, by lab and then in the order they were added.
- */
-export async function listAllLabMembers(): Promise<LabMember[]> {
-  const client = await requireClient();
-  const { data, error } = await client
-    .from('lab_members')
-    .select('*')
-    .order('lab_id')
-    .order('added_at');
-  if (error) throw new ShareApiError(error.message);
-  return (data as LabMember[]) ?? [];
 }

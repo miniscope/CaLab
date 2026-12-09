@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
-import type { Lab, Share } from '@calab/community';
+import type { Share } from '@calab/community';
 
 const api = vi.hoisted(() => ({
   listShares: vi.fn(),
-  listLabs: vi.fn(),
   reviewShare: vi.fn(),
   deleteShare: vi.fn(),
   shareDownloadUrl: vi.fn(),
@@ -29,7 +28,6 @@ function share(over: Partial<Share>): Share {
     id: 'aaaaaaaa-0000',
     user_id: 'u1111111-0000',
     uploader_email: 'alice@lab.example',
-    lab_id: null,
     app: 'cala',
     kinds: ['raw-imaging'],
     title: 'CA1 session 1',
@@ -40,6 +38,7 @@ function share(over: Partial<Share>): Share {
     benchmark_ok: true,
     rights_attested: true,
     protocol_attested: true,
+    terms_version: '2026-12-v1',
     credit_name: null,
     credit_lab: null,
     contact_ok: true,
@@ -55,16 +54,6 @@ function share(over: Partial<Share>): Share {
     ...over,
   };
 }
-
-const LAB: Lab = {
-  id: 'lab-1',
-  name: 'Golshani lab',
-  pi: 'P. Golshani',
-  institution: 'UCLA',
-  limit_bytes: null,
-  created_by: 'u1',
-  created_at: '2026-12-01T00:00:00Z',
-};
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const buttons = (el: HTMLElement, text: string) =>
@@ -100,14 +89,22 @@ describe('SharesView', () => {
         status: 'uploaded',
         app: 'cabana',
         kinds: ['behavior'],
-        lab_id: 'lab-1',
+        user_id: 'u2222222-0000',
+        uploader_email: 'ada@lab.example',
         credit_name: 'Ada',
         files: [{ name: 'pose_dlc.csv', bytes: 300000, sha256: 'cd', kind: 'behavior' }],
         declared_bytes: 300000,
       }),
       share({ id: 'cccccccc-0000', title: 'Old approved', status: 'approved' }),
+      share({
+        id: 'dddddddd-0000',
+        title: 'Rejected',
+        status: 'rejected',
+        user_id: 'u3333333-0000',
+        uploader_email: 'eve@lab.example',
+        declared_bytes: 10 ** 9,
+      }),
     ]);
-    api.listLabs.mockResolvedValue([LAB]);
     api.reviewShare.mockResolvedValue(undefined);
     el = document.createElement('div');
     document.body.appendChild(el);
@@ -123,29 +120,65 @@ describe('SharesView', () => {
 
   it('renders the columns and shows shares awaiting review by default', () => {
     const headers = Array.from(el.querySelectorAll('thead th')).map((th) => th.textContent ?? '');
-    for (const h of ['Created', 'Title', 'App', 'Kinds', 'Lab', 'Uploader', 'Size', 'Files']) {
+    for (const h of ['Created', 'Title', 'App', 'Kinds', 'Uploader', 'Size', 'Files']) {
       expect(headers.some((x) => x.includes(h))).toBe(true);
     }
+    expect(headers.some((x) => x.includes('Lab'))).toBe(false);
     expect(el.textContent).toContain('CA1 session 1');
     expect(el.textContent).toContain('Open field DLC');
     expect(el.textContent).not.toContain('Old approved');
     expect(el.textContent).toContain('awaiting review');
-    // Lab names: the lab's name, and "Personal" for none.
-    expect(el.textContent).toContain('Golshani lab');
-    expect(el.textContent).toContain('Personal');
     expect(el.textContent).toContain('alice@lab.example');
   });
 
-  it('filters by status, app and lab', async () => {
+  it('sums storage for the bucket and per uploader, leaving out rejected shares', () => {
+    const usage = el.querySelector('[data-testid="share-usage"]')!;
+    expect(usage.textContent).toMatch(/Storage: 297\.0 KB of 3\.0 TB/);
+    const items = Array.from(usage.querySelectorAll('li')).map((li) => li.textContent);
+    expect(items).toEqual([
+      'ada@lab.example 293.0 KB of 500.0 GB',
+      'alice@lab.example 4.0 KB of 500.0 GB',
+    ]);
+    expect(usage.textContent).not.toContain('eve@lab.example');
+  });
+
+  it('filters by status and app', async () => {
     await choose(select(el, 'Status'), 'all');
     expect(el.textContent).toContain('Old approved');
     await choose(select(el, 'App'), 'cabana');
     expect(el.textContent).toContain('Open field DLC');
     expect(el.textContent).not.toContain('CA1 session 1');
-    await choose(select(el, 'App'), 'all');
-    await choose(select(el, 'Lab'), 'personal');
-    expect(el.textContent).not.toContain('Open field DLC');
-    expect(el.textContent).toContain('CA1 session 1');
+    expect(el.querySelector('select[aria-label="Lab"]')).toBeNull();
+    expect(
+      Array.from(el.querySelectorAll('label')).some((l) => l.textContent?.startsWith('Lab')),
+    ).toBe(false);
+  });
+
+  it('links the uploader email with the contact flag, else shows the user id', async () => {
+    await openRow(el, 'CA1 session 1');
+    let uploader = document.querySelector('[data-testid="share-uploader"]')!;
+    const link = uploader.querySelector('a')!;
+    expect(link.getAttribute('href')).toBe('mailto:alice@lab.example');
+    expect(link.textContent).toBe('alice@lab.example');
+    expect(uploader.textContent).toContain('(contact OK)');
+    const terms = Array.from(document.querySelectorAll('.drawer dt')).find(
+      (dt) => dt.textContent === 'Terms',
+    )!;
+    expect(terms.nextElementSibling!.textContent).toBe('2026-12-v1');
+    dispose();
+    el.remove();
+    api.listShares.mockResolvedValue([
+      share({ title: 'No email', uploader_email: null, contact_ok: false }),
+    ]);
+    el = document.createElement('div');
+    document.body.appendChild(el);
+    dispose = render(() => <SharesView />, el);
+    await flush();
+    await openRow(el, 'No email');
+    uploader = Array.from(document.querySelectorAll('[data-testid="share-uploader"]')).at(-1)!;
+    expect(uploader.querySelector('a')).toBeNull();
+    expect(uploader.textContent).toContain('u1111111-0000');
+    expect(uploader.textContent).toContain('(no contact)');
   });
 
   it('approves and rejects with the note through reviewShare', async () => {

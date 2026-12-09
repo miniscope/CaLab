@@ -8,6 +8,7 @@ import {
   formMissing,
   LONG_TEXT_MAX,
   metaOf,
+  rawMissing,
   type FormState,
 } from '../lib/share-form.ts';
 
@@ -16,6 +17,11 @@ function filled(over: Partial<FormState> = {}): FormState {
     ...emptyForm(),
     title: 'Session 1',
     raw: true,
+    fps: '30',
+    indicator: 'GCaMP6f',
+    species: 'mouse',
+    brain_region: 'CA1',
+    scope: 'UCLA Miniscope v4',
     credit_name: 'Jane Doe',
     credit_lab: 'Doe Lab',
     rights_attested: true,
@@ -40,6 +46,33 @@ describe('share form', () => {
       'confirm the animal protocol',
     ]);
     expect(consentReady(emptyForm())).toBe(false);
+  });
+
+  it('starts with the contact box on (optional)', () => {
+    expect(emptyForm().contact_ok).toBe(true);
+    expect(formMissing(filled({ contact_ok: false }))).toEqual([]);
+  });
+
+  it('requires frame rate, indicator, species, brain region and scope for Raw imaging', () => {
+    const bare = filled({ fps: '', indicator: '', species: ' ', brain_region: '', scope: '' });
+    expect(formMissing(bare)).toEqual([
+      'the frame rate',
+      'the indicator',
+      'the species',
+      'the brain region',
+      'the scope',
+    ]);
+    // Not asked when Raw imaging is not checked.
+    expect(formMissing({ ...bare, raw: false, behavior: true })).toEqual([]);
+    expect(rawMissing(filled({ fps: '0' }))).toEqual(['a frame rate above 0 and at most 1000 Hz']);
+    expect(rawMissing(filled({ fps: 'abc' }))).toEqual([
+      'a frame rate above 0 and at most 1000 Hz',
+    ]);
+    expect(rawMissing(filled({ pixel_size_um: '0', depth_um: '-3' }))).toEqual([
+      'a pixel size above 0 and at most 100 µm',
+      'a depth of 0 to 10000 µm',
+    ]);
+    expect(rawMissing(filled({ pixel_size_um: '1.2', depth_um: '0' }))).toEqual([]);
   });
 
   it('needs credit (trimmed) and both confirmations', () => {
@@ -73,8 +106,16 @@ describe('share form', () => {
       raw: true,
       behavior: false,
       analyzed: true,
-      indicator: 'GCaMP6f',
       fps: '30',
+      species: '',
+      brain_region: ' ',
+      scope: '',
+      pixel_size_um: '1.1',
+      depth_um: '250',
+      preparation: 'GRIN lens',
+      expression: '',
+      led_power: ' 12 % ',
+      gain: 'High',
       task: 'open field', // behavior not checked: left out
       analysis_tool: ' CaImAn ',
       analysis_settings: 'K=20',
@@ -85,6 +126,11 @@ describe('share form', () => {
       data_types: ['raw', 'analyzed'],
       indicator: 'GCaMP6f',
       fps: 30,
+      pixel_size_um: 1.1,
+      depth_um: 250,
+      preparation: 'GRIN lens',
+      led_power: '12 %',
+      gain: 'High',
       analysis_tool: 'CaImAn',
       analysis_settings: 'K=20',
       deconvolved: false,
@@ -120,9 +166,8 @@ describe('share form', () => {
   });
 
   it('sends app general, benchmark_ok true and trimmed credit', () => {
-    const d = draftOf(filled({ credit_name: ' Jane Doe ', notes: '  ' }), 'lab-1');
+    const d = draftOf(filled({ credit_name: ' Jane Doe ', notes: '  ' }));
     expect(d).toMatchObject({
-      lab_id: 'lab-1',
       app: 'general',
       title: 'Session 1',
       notes: null,

@@ -9,7 +9,14 @@
 
 import { createSignal } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
-import type { NewShare, ShareFile, ShareKind } from '@calab/community';
+import {
+  createRateTracker,
+  PROGRESS_THROTTLE_MS,
+  throttle,
+  type NewShare,
+  type ShareFile,
+  type ShareKind,
+} from '@calab/community';
 import { api } from './api.ts';
 import { stagedKinds, type IncomingFile, type StagedFile } from './staged.ts';
 
@@ -37,8 +44,6 @@ export interface UploadRecord {
   user_id: string;
   share_id: string;
   title: string;
-  /** "your personal space" or the lab's name. */
-  space: string;
   files: (ShareFile & { path: string; last_modified: number })[];
   /** Names of the files already stored. */
   done: string[];
@@ -111,6 +116,10 @@ export interface UploadJobOptions {
   onFinished?: (shareId: string) => void;
   /** Where the unfinished share is kept (default localStorage). */
   storage?: Storage | null;
+  /** Clock for speed and time left, ms (tests pin it). Default `Date.now`. */
+  now?: () => number;
+  /** Least time between progress updates of the UI, ms (default ~4 per second). */
+  throttleMs?: number;
 }
 
 export type UploadJob = ReturnType<typeof createUploadJob>;
@@ -131,6 +140,59 @@ export function createUploadJob(opts: UploadJobOptions) {
   /** The share's files, under their names in the share, while a job runs. */
   let blobs: File[] = [];
   let controller: AbortController | null = null;
+
+  // Progress arrives per chunk (hashing) or per network event (upload); it is
+  // kept here and reaches the store (and the UI) at most ~4 times a second.
+  const now = opts.now ?? Date.now;
+  const tracker = createRateTracker();
+  const [rate, setRate] = createSignal<number | null>(null);
+  let rawHashed: number[] = [];
+  let rawSent: number[] = [];
+  let measuring: 'hashed' | 'sent' = 'hashed';
+
+  function writeProgress(): void {
+    setFiles(
+      produce((list) => {
+        list.forEach((f, i) => {
+          if (rawHashed[i] !== undefined) f.hashed = rawHashed[i];
+          if (rawSent[i] !== undefined) f.sent = rawSent[i];
+        });
+      }),
+    );
+    const raw = measuring === 'hashed' ? rawHashed : rawSent;
+    tracker.add(
+      now(),
+      raw.reduce((a, b) => a + b, 0),
+    );
+    setRate(tracker.rate());
+  }
+  const progressed = throttle(writeProgress, opts.throttleMs ?? PROGRESS_THROTTLE_MS, now);
+
+  /** Start measuring a new phase (hashing, or an upload run). */
+  function measure(what: 'hashed' | 'sent'): void {
+    progressed.cancel();
+    measuring = what;
+    tracker.reset();
+    setRate(null);
+    rawHashed = files.map((f) => f.hashed);
+    rawSent = files.map((f) => f.sent);
+    tracker.add(
+      now(),
+      (what === 'hashed' ? rawHashed : rawSent).reduce((a, b) => a + b, 0),
+    );
+  }
+
+  /** Write the latest progress now (before a file is marked done, or on stop). */
+  function settleProgress(): void {
+    progressed.cancel();
+    writeProgress();
+  }
+
+  /** Seconds left at the current speed for `remainingBytes`, or null when unknown. */
+  const etaFor = (remainingBytes: number): number | null => {
+    const r = rate();
+    return r === null || r <= 0 ? null : Math.max(0, remainingBytes) / r;
+  };
 
   const setRecord = (r: UploadRecord | null) => {
     writeRecord(storage, r);
@@ -161,6 +223,11 @@ export function createUploadJob(opts: UploadJobOptions) {
   function reset(): void {
     controller?.abort();
     controller = null;
+    progressed.cancel();
+    rawHashed = [];
+    rawSent = [];
+    tracker.reset();
+    setRate(null);
     blobs = [];
     setFiles([]);
     setShareId(null);
@@ -169,7 +236,7 @@ export function createUploadJob(opts: UploadJobOptions) {
   }
 
   /** Hash, create and upload a new share. Resolves when it is done, paused or failed. */
-  async function start(draft: ShareDraft, staged: readonly StagedFile[], space: string) {
+  async function start(draft: ShareDraft, staged: readonly StagedFile[]) {
     if (busy()) return;
     const user = opts.userId();
     if (!user) {
@@ -194,14 +261,20 @@ export function createUploadJob(opts: UploadJobOptions) {
 
     // 1. Hash every file.
     setPhase('hashing');
+    measure('hashed');
     const shareFiles: ShareFile[] = [];
     try {
       for (let i = 0; i < staged.length; i++) {
         setFiles(i, 'state', 'hashing');
         const sha256 = await api.sha256File(staged[i].file, {
           signal,
-          onProgress: (done) => setFiles(i, 'hashed', done),
+          onProgress: (done) => {
+            rawHashed[i] = done;
+            progressed();
+          },
         });
+        rawHashed[i] = staged[i].file.size;
+        settleProgress();
         setFiles(i, { hashed: staged[i].file.size, state: 'waiting' });
         shareFiles.push({
           name: staged[i].name,
@@ -215,6 +288,7 @@ export function createUploadJob(opts: UploadJobOptions) {
       else fail(`Could not read a file: ${errorText(err)}`);
       return;
     }
+    settleProgress();
 
     // 2. Create the share.
     setPhase('creating');
@@ -231,7 +305,6 @@ export function createUploadJob(opts: UploadJobOptions) {
       user_id: user,
       share_id: id,
       title: draft.title,
-      space,
       files: shareFiles.map((f, i) => ({
         ...f,
         path: staged[i].path,
@@ -258,14 +331,21 @@ export function createUploadJob(opts: UploadJobOptions) {
     const signal = controller.signal;
     setError(null);
     setPhase('uploading');
+    measure('sent');
     try {
       for (let i = 0; i < files.length; i++) {
         if (files[i].state === 'done') continue;
+        rawSent[i] = 0;
         setFiles(i, { state: 'uploading', sent: 0 });
         await api.uploadShareFile(id, blobs[i], {
           signal,
-          onProgress: (sent) => setFiles(i, 'sent', sent),
+          onProgress: (sent) => {
+            rawSent[i] = sent;
+            progressed();
+          },
         });
+        rawSent[i] = files[i].bytes;
+        settleProgress();
         setFiles(i, { state: 'done', sent: files[i].bytes });
         const r = record();
         if (r && r.share_id === id) setRecord({ ...r, done: [...r.done, files[i].name] });
@@ -274,6 +354,8 @@ export function createUploadJob(opts: UploadJobOptions) {
       setPhase('finishing');
       await api.finishShare(id);
     } catch (err) {
+      settleProgress();
+      setRate(null);
       if (signal.aborted) {
         setFiles(
           produce((list) => {
@@ -355,6 +437,9 @@ export function createUploadJob(opts: UploadJobOptions) {
     totalBytes,
     hashedFraction,
     sentFraction,
+    /** Bytes per second over the last ~20 s of the running phase, or null (too early). */
+    rate,
+    etaFor,
     start,
     pause,
     resume,

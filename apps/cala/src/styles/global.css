@@ -1568,6 +1568,9 @@
 .cala-share__progress {
   margin: var(--space-sm) 0;
 }
+.cala-share__file-progress {
+  margin-top: var(--space-xs);
+}
 .cala-share__label {
   font-family: var(--font-mono);
 }

@@ -1,7 +1,7 @@
 /**
  * The app's side of sharing a recording (docs/data-sharing.md): one
  * `ShareRunner` at a time over the real worker, the `@calab/community` share
- * client and OPFS, its phase as a signal, the sharer's cala shares, labs and
+ * client and OPFS, its phase as a signal, the sharer's cala shares and
  * limits. Lives as long as the app, so a share keeps running when the panel is
  * hidden or another recording is opened.
  *
@@ -14,16 +14,16 @@ import { errMsg } from './errors.ts';
 import { createSignal } from 'solid-js';
 import { useLeaveGuard } from '@calab/ui';
 import {
+  createRateTracker,
   createShare,
   deleteShare,
   donationUser,
   finishShare,
   getShareLimits,
-  listLabs,
   listShares,
   sha256File,
+  throttle,
   uploadShareFile,
-  type Lab,
   type Share,
   type ShareLimits,
   type ShareStatus,
@@ -51,7 +51,7 @@ export const DELETABLE: ReadonlySet<ShareStatus> = new Set([
   'backed_up',
 ]);
 
-/** The signed-in user's cala shares, newest first (`listShares` also returns lab-mates' shares). */
+/** The signed-in user's cala shares, newest first (`listShares` returns every share for an admin). */
 export function myCalaShares(shares: readonly Share[], userId: string | null): Share[] {
   return shares.filter((s) => s.app === 'cala' && userId !== null && s.user_id === userId);
 }
@@ -86,6 +86,54 @@ function newWorker(): WorkerLike {
   }) as unknown as WorkerLike;
 }
 
+/** Phases that report progress many times a second: throttled, with speed and time left. */
+const STREAMING: ReadonlySet<SharePhase['kind']> = new Set(['encoding', 'hashing', 'uploading']);
+
+/** Bytes done of a hashing or uploading phase (what the speed is measured on). */
+function doneBytes(p: SharePhase): number | null {
+  if (p.kind === 'hashing') return p.doneBytes;
+  if (p.kind === 'uploading') return p.sentBytes;
+  return null;
+}
+
+/**
+ * Feed the runner's phases to `set`, with hashing and upload progress at most
+ * ~4 times a second, and measure their speed (bytes per second, or null too
+ * early) over the last ~20 s of the same phase.
+ */
+export function phaseFeed(
+  set: (p: SharePhase) => void,
+  setRate: (r: number | null) => void,
+  now: () => number = Date.now,
+  throttleMs?: number,
+) {
+  const tracker = createRateTracker();
+  let kind: SharePhase['kind'] | null = null;
+  const progressed = throttle(
+    (p: SharePhase) => {
+      const done = doneBytes(p);
+      if (done !== null) {
+        tracker.add(now(), done);
+        setRate(tracker.rate());
+      }
+      set(p);
+    },
+    throttleMs,
+    now,
+  );
+  return (p: SharePhase): void => {
+    if (p.kind !== kind) {
+      // A new phase shows at once, and its speed starts over.
+      progressed.cancel();
+      kind = p.kind;
+      tracker.reset();
+      setRate(null);
+    }
+    if (STREAMING.has(p.kind)) progressed(p);
+    else set(p);
+  };
+}
+
 const ACTIVE: ReadonlySet<SharePhase['kind']> = new Set([
   'checking',
   'encoding',
@@ -97,10 +145,12 @@ const ACTIVE: ReadonlySet<SharePhase['kind']> = new Set([
 
 export function createShareStore() {
   const [phase, setPhase] = createSignal<SharePhase>({ kind: 'idle' });
+  /** Speed of the running hashing or upload, bytes per second (null: too early, or none). */
+  const [rate, setRate] = createSignal<number | null>(null);
+  const onState = phaseFeed(setPhase, setRate);
   /** The label of the recording being shared (the panel may show another). */
   const [label, setLabel] = createSignal<string | null>(null);
   const [shares, setShares] = createSignal<Share[]>([]);
-  const [labs, setLabs] = createSignal<Lab[]>([]);
   const [limits, setLimits] = createSignal<ShareLimits | null>(null);
   const [listState, setListState] = createSignal<{ loading: boolean; error: string | null }>({
     loading: false,
@@ -113,17 +163,12 @@ export function createShareStore() {
   // Leaving the page drops the share: ask first while one is running.
   useLeaveGuard(active);
 
-  /** Reload the sharer's cala shares, their labs and their limits. */
+  /** Reload the sharer's cala shares and their limits. */
   async function refresh(): Promise<void> {
     setListState({ loading: true, error: null });
     try {
-      const [all, myLabs, myLimits] = await Promise.all([
-        listShares(),
-        listLabs(),
-        getShareLimits(),
-      ]);
+      const [all, myLimits] = await Promise.all([listShares(), getShareLimits()]);
       setShares(myCalaShares(all, donationUser()?.id ?? null));
-      setLabs(myLabs);
       setLimits(myLimits);
       setListState({ loading: false, error: null });
     } catch (err) {
@@ -142,7 +187,7 @@ export function createShareStore() {
       worker: newWorker,
       api,
       store: opfsShareFiles(crypto.randomUUID()),
-      onState: setPhase,
+      onState,
     });
     await runner.run(job);
     void refresh();
@@ -171,10 +216,10 @@ export function createShareStore() {
 
   return {
     phase,
+    rate,
     label,
     active,
     shares,
-    labs,
     limits,
     listState,
     start,

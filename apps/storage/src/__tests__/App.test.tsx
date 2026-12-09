@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
+import { SHARE_TERMS, SHARE_TERMS_TITLE } from '@calab/community';
 import App from '../App.tsx';
-import { auth, flush, GiB, LAB, LIMITS, ME, mocks, resetMocks } from './mock-community.ts';
+import { auth, flush, GiB, LIMITS, ME, mocks, resetMocks } from './mock-community.ts';
 
 vi.mock('@calab/community', async (orig) => ({
   ...(await orig<object>()),
@@ -39,11 +40,16 @@ describe('signed out', () => {
     expect(q('[data-testid="signed-in"]')).toBeNull();
     const text = root.textContent ?? '';
     expect(text).toContain('Nothing is public');
-    expect(text).toContain('500 GB per share');
+    expect(text).toContain('500 GB of storage per account');
+    expect(text).not.toMatch(/personal space|lab manager|members of/i);
     expect(text).not.toContain('3 TB'); // bucket-wide figures are for the CaLab team
-    expect(q('[data-testid="terms"]')!.textContent).toContain(
-      'never published or shared with anyone outside CaLab',
-    );
+    // The sharing terms in full: title and every numbered point; no public contact link.
+    const terms = q('[data-testid="terms"]')!;
+    expect(terms.id).toBe('share-terms');
+    expect(terms.querySelector('h2')!.textContent).toBe(SHARE_TERMS_TITLE);
+    const points = [...terms.querySelectorAll('ol > li')];
+    expect(points.map((p) => p.textContent)).toEqual([...SHARE_TERMS]);
+    expect(terms.querySelector('a')).toBeNull();
     expect(q('[data-testid="kind-list"]')!.textContent).toContain('.avi');
     expect(q('[data-testid="kind-list"]')!.textContent).toContain('timeStamps.csv');
     expect(q('[data-testid="terms"]')).not.toBeNull();
@@ -70,36 +76,35 @@ describe('signed in', () => {
     auth.user = ME;
   });
 
-  it('shows the spaces, usage and the personal shares with readable statuses', async () => {
+  it('shows the usage and the own shares with readable statuses', async () => {
     const root = mount();
     await flush();
     expect(q('[data-testid="signed-in"]')).not.toBeNull();
     expect(q('[data-testid="account"]')!.textContent).toContain(ME.email);
-    expect(q('[data-testid="space-personal"]')!.getAttribute('aria-pressed')).toBe('true');
-    expect(q(`[data-testid="space-${LAB.id}"]`)!.textContent).toBe(LAB.name);
-    expect(q('[data-testid="usage-personal"]')!.textContent).toContain('12.0 GB of 500.0 GB');
-    expect(q(`[data-testid="usage-${LAB.id}"]`)!.textContent).toContain(LAB.name);
+    expect(q('[data-testid="usage-user"]')!.textContent).toContain('Your storage');
+    expect(q('[data-testid="usage-user"]')!.textContent).toContain('12.0 GB of 500.0 GB');
+    expect(q('[data-testid="usage-open"]')!.textContent).toContain('Shares awaiting review');
     expect(q('[data-testid="usage-open"]')!.textContent).toContain('1 of 3');
+    expect(q('[data-testid="privacy-note"]')!.textContent).toBe(
+      'Only you and the CaLab team see your shares.',
+    );
+    expect(q('.storage-usagebar')!.textContent).not.toMatch(/space|\blab/i);
+    expect(q('[data-testid="tab-labs"]')).toBeNull();
+    // The terms are on the signed-in page too, where the form links to them.
+    expect(document.getElementById('share-terms')).not.toBeNull();
     // Bucket-wide usage is admin information: no bar, no free-space figure.
     expect(q('[data-testid="usage-all"]')).toBeNull();
     expect(q('[data-testid="global-low"]')).toBeNull();
     expect(root.textContent).not.toContain('2.00 TB');
-    expect(q('[data-testid="space-help"]')!.textContent).toContain(
-      'Lab: every member of the lab sees and can download them',
-    );
-    expect(mocks.listShares).toHaveBeenCalledWith({ lab_id: null });
-    // Deleted shares are left out.
+    expect(mocks.listShares).toHaveBeenCalledWith();
+    // Deleted shares and other users' shares (an admin's RLS view) are left out.
     expect(qa('[data-testid="share-row"]')).toHaveLength(3);
     expect(qa('[data-testid="share-status"]').map((b) => b.textContent)).toEqual([
       'awaiting review',
       'backed up',
       'rejected',
     ]);
-    expect(qa('[data-testid="share-uploader"]').map((c) => c.textContent)).toEqual([
-      'you',
-      'you',
-      'you',
-    ]);
+    expect(qa('th').map((th) => th.textContent)).not.toContain('Uploaded by');
     // "Shared" says what each share holds (kinds, task / tool), not an app.
     expect(qa('[data-testid="share-summary"]').map((c) => c.textContent)).toEqual([
       'Raw imaging · from cala',
@@ -116,21 +121,6 @@ describe('signed in', () => {
     await flush();
     expect(q('[data-testid="global-low"]')!.textContent).toContain('CaLab storage is nearly full');
     expect(q('[data-testid="global-low"]')!.textContent).not.toMatch(/GB|TB/);
-  });
-
-  it('switches to a lab and names the member who uploaded', async () => {
-    mount();
-    await flush();
-    q<HTMLButtonElement>(`[data-testid="space-${LAB.id}"]`)!.click();
-    await flush();
-    expect(mocks.listShares).toHaveBeenLastCalledWith({ lab_id: LAB.id });
-    expect(mocks.listLabMembers).toHaveBeenCalledWith(LAB.id);
-    expect(qa('[data-testid="share-row"]')).toHaveLength(1);
-    expect(q('[data-testid="share-uploader"]')!.textContent).toBe('other@lab.edu');
-    expect(q('[data-testid="share-status"]')!.textContent).toBe('approved');
-    expect(q('[data-testid="share-summary"]')!.textContent).toBe(
-      'Behavior, Traces · open field · SLEAP',
-    );
   });
 
   it('opens a share to its files and downloads one through a presigned URL', async () => {
@@ -178,7 +168,7 @@ describe('signed in', () => {
     expect(mocks.deleteShare).not.toHaveBeenCalled();
 
     // Confirm, but the server refuses.
-    mocks.deleteShare.mockRejectedValueOnce(new Error('only the uploader or lab manager'));
+    mocks.deleteShare.mockRejectedValueOnce(new Error('only the uploader or the CaLab team'));
     q<HTMLButtonElement>('[data-testid="delete-share"]')!.click();
     await flush(1);
     q<HTMLButtonElement>('[data-testid="confirm-ok"]')!.click();
@@ -194,54 +184,5 @@ describe('signed in', () => {
     await flush();
     expect(mocks.deleteShare).toHaveBeenCalledTimes(2);
     expect(mocks.listShares.mock.calls.length).toBeGreaterThan(listed);
-  });
-
-  it('adds a lab member by email and explains a missing account', async () => {
-    mount();
-    await flush();
-    q<HTMLButtonElement>('[data-testid="tab-labs"]')!.click();
-    await flush();
-    expect(qa('[data-testid="member"]').map((m) => m.textContent)).toEqual([
-      expect.stringContaining('me@lab.edu (you)'),
-      expect.stringContaining('other@lab.edu'),
-    ]);
-    expect(q('[data-testid="labs"]')!.textContent).toContain('must sign in once');
-    const form = q<HTMLFormElement>('[data-testid="add-member"]')!;
-    const email = form.querySelector<HTMLInputElement>('input[type="email"]')!;
-    const role = form.querySelector<HTMLSelectElement>('select')!;
-    email.value = 'new@lab.edu';
-    email.dispatchEvent(new Event('input', { bubbles: true }));
-    role.value = 'manager';
-    role.dispatchEvent(new Event('change', { bubbles: true }));
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await flush();
-    expect(mocks.addLabMember).toHaveBeenCalledWith(LAB.id, 'new@lab.edu', 'manager');
-    expect(mocks.listLabMembers.mock.calls.filter((c) => c[0] === LAB.id).length).toBeGreaterThan(
-      1,
-    );
-
-    mocks.addLabMember.mockRejectedValueOnce(
-      Object.assign(new Error('no CaLab account for this email yet'), { status: 404 }),
-    );
-    email.value = 'stranger@lab.edu';
-    email.dispatchEvent(new Event('input', { bubbles: true }));
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await flush();
-    expect(q('[data-testid="lab-error"]')!.textContent).toContain('sign in once');
-  });
-
-  it('creates a lab', async () => {
-    mocks.createLab.mockResolvedValue('lab-2');
-    mount();
-    await flush();
-    q<HTMLButtonElement>('[data-testid="tab-labs"]')!.click();
-    await flush();
-    const name = q<HTMLInputElement>('[data-testid="lab-name"]')!;
-    name.value = 'New Lab';
-    name.dispatchEvent(new Event('input', { bubbles: true }));
-    name.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await flush();
-    expect(mocks.createLab).toHaveBeenCalledWith({ name: 'New Lab', pi: null, institution: null });
-    expect(mocks.listLabs.mock.calls.length).toBeGreaterThan(1);
   });
 });

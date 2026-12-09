@@ -9,6 +9,7 @@ import {
   SHARE_KINDS,
   SHARE_META_MAX_BYTES,
   SHARE_NOTES_MAX,
+  SHARE_TERMS_VERSION,
   SHARE_TITLE_MAX,
   type ShareKind,
 } from '@calab/community';
@@ -101,6 +102,12 @@ export interface FormState {
   brain_region: string;
   scope: string;
   fps: string;
+  pixel_size_um: string;
+  depth_um: string;
+  preparation: string;
+  expression: string;
+  led_power: string;
+  gain: string;
   // Behavior
   task: string;
   annotation_tool: string;
@@ -130,6 +137,12 @@ export const emptyForm = (): FormState => ({
   brain_region: '',
   scope: '',
   fps: '',
+  pixel_size_um: '',
+  depth_um: '',
+  preparation: '',
+  expression: '',
+  led_power: '',
+  gain: '',
   task: '',
   annotation_tool: '',
   task_details: '',
@@ -141,7 +154,8 @@ export const emptyForm = (): FormState => ({
   credit_lab: '',
   rights_attested: false,
   protocol_attested: false,
-  contact_ok: false,
+  // Optional, on by default: the team can ask about the data.
+  contact_ok: true,
 });
 
 /** The checked sections, in order. */
@@ -170,12 +184,21 @@ export function metaOf(f: FormState): Record<string, unknown> {
     const v = trimmed(value);
     if (v) meta[key] = v;
   };
+  const num = (key: string, value: string) => {
+    if (value.trim() !== '') meta[key] = Number(value);
+  };
   if (f.raw) {
     put('indicator', f.indicator);
     put('species', f.species);
     put('brain_region', f.brain_region);
     put('scope', f.scope);
-    if (f.fps.trim() !== '') meta.fps = Number(f.fps);
+    num('fps', f.fps);
+    num('pixel_size_um', f.pixel_size_um);
+    num('depth_um', f.depth_um);
+    put('preparation', f.preparation);
+    put('expression', f.expression);
+    put('led_power', f.led_power);
+    put('gain', f.gain);
   }
   if (f.behavior) {
     put('task', f.task);
@@ -189,6 +212,33 @@ export function metaOf(f: FormState): Record<string, unknown> {
     if (f.deconvolved === 'yes') put('deconvolution_method', f.deconvolution_method);
   }
   return meta;
+}
+
+/** Optional numbers of Raw imaging: their range, for "Still needed". */
+const inRange = (value: string, min: number, max: number, minOpen = false): boolean => {
+  if (value.trim() === '') return true;
+  const n = Number(value);
+  return Number.isFinite(n) && (minOpen ? n > min : n >= min) && n <= max;
+};
+
+/**
+ * What Raw imaging still needs: frame rate, indicator, species, brain region
+ * and scope are required (the same set as cala's in-app share); pixel size and
+ * depth, when given, must be plausible numbers.
+ */
+export function rawMissing(f: FormState): string[] {
+  const out: string[] = [];
+  if (f.fps.trim() === '') out.push('the frame rate');
+  else if (!inRange(f.fps, 0, 1000, true)) {
+    out.push('a frame rate above 0 and at most 1000 Hz');
+  }
+  if (f.indicator.trim() === '') out.push('the indicator');
+  if (f.species.trim() === '') out.push('the species');
+  if (f.brain_region.trim() === '') out.push('the brain region');
+  if (f.scope.trim() === '') out.push('the scope');
+  if (!inRange(f.pixel_size_um, 0, 100, true)) out.push('a pixel size above 0 and at most 100 µm');
+  if (!inRange(f.depth_um, 0, 10000)) out.push('a depth of 0 to 10000 µm');
+  return out;
 }
 
 /** True once your name, your lab and both confirmations are given (the button needs them). */
@@ -209,9 +259,7 @@ export function formMissing(f: FormState): string[] {
     out.push(`a title of at most ${SHARE_TITLE_MAX} characters`);
   }
   if (checkedSections(f).length === 0) out.push('say what you are sharing');
-  if (f.raw && f.fps.trim() !== '' && !(Number(f.fps) > 0 && Number(f.fps) <= 1000)) {
-    out.push('the frame rate must be a number between 0 and 1000');
-  }
+  if (f.raw) out.push(...rawMissing(f));
   if (f.notes.length > SHARE_NOTES_MAX) out.push(`notes of at most ${SHARE_NOTES_MAX} characters`);
   if (new TextEncoder().encode(JSON.stringify(metaOf(f))).length > SHARE_META_MAX_BYTES) {
     out.push('shorter task details or settings (attach a file instead)');
@@ -230,9 +278,8 @@ export function formMissing(f: FormState): string[] {
 }
 
 /** The share to create (files and kinds come from the staged files). */
-export function draftOf(f: FormState, labId: string | null): ShareDraft {
+export function draftOf(f: FormState): ShareDraft {
   return {
-    lab_id: labId,
     app: 'general',
     title: f.title.trim(),
     notes: trimmed(f.notes),
@@ -244,5 +291,7 @@ export function draftOf(f: FormState, labId: string | null): ShareDraft {
     credit_name: f.credit_name.trim(),
     credit_lab: f.credit_lab.trim(),
     contact_ok: f.contact_ok,
+    // The terms the rights checkbox agrees to (the server refuses any other).
+    terms_version: SHARE_TERMS_VERSION,
   };
 }

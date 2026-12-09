@@ -18,11 +18,10 @@ function filled(over: Partial<ShareForm> = {}): ShareForm {
 }
 
 describe('share form', () => {
-  it('starts with the known frame rate, the recording name as title, personal space', () => {
+  it('starts with the known frame rate and the recording name as title', () => {
     const f = emptyForm(20, 'rec-1');
     expect(f.fps).toBe('20');
     expect(f.title).toBe('rec-1');
-    expect(f.lab_id).toBe('');
     expect('benchmark_ok' in f).toBe(false);
     expect(emptyForm(null).fps).toBe('');
     expect(emptyForm(null, 'x'.repeat(300)).title).toHaveLength(200);
@@ -74,7 +73,7 @@ describe('share form', () => {
   it('says the data stays inside CaLab, is reviewed, and can be deleted', () => {
     expect(SHARE_USE_TEXT).toMatch(/only inside the CaLab team, to develop and test/);
     expect(SHARE_USE_TEXT).toMatch(/never published or shared with anyone outside CaLab/);
-    expect(SHARE_USE_TEXT).toMatch(/Members of the lab you share into/);
+    expect(SHARE_USE_TEXT).not.toMatch(/lab you share into/);
     expect(REVIEW_TEXT).toMatch(/reviews .* backs it up to the lab server/);
     expect(REVIEW_TEXT).toMatch(/delete it at any time/);
     expect(`${SHARE_USE_TEXT} ${REVIEW_TEXT}`).not.toMatch(/donat|DANDI/i);

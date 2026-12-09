@@ -88,15 +88,11 @@ describe('stageFiles', () => {
 });
 
 describe('stagedProblems', () => {
-  const space = (used: number) => ({
-    limits: LIMITS,
-    space: { limit: 500 * GiB, used },
-    spaceName: 'your personal space',
-  });
+  const withUsed = (used: number) => ({ ...LIMITS, user: { limit: 500 * GiB, used } });
 
   it('accepts a good share and lists its kinds', () => {
     const { staged } = stageFiles([], [inc('0.avi', GiB), inc('pose_DLC.csv')]);
-    expect(stagedProblems(staged, space(0))).toEqual([]);
+    expect(stagedProblems(staged, withUsed(0))).toEqual([]);
     expect(stagedKinds(staged)).toEqual(['raw-imaging', 'behavior']);
   });
 
@@ -114,15 +110,16 @@ describe('stagedProblems', () => {
     expect(stagedProblems(staged, null)).toEqual(['the share is empty: every file has 0 bytes']);
   });
 
-  it('checks the share, space, global and open-share limits', () => {
+  it('checks the share, storage, global and open-share limits', () => {
     const { staged } = stageFiles([], [inc('big.tif', 600 * GiB)]);
     const p = stagedProblems(staged, {
-      ...space(450 * GiB),
-      limits: { ...LIMITS, open_used: 3, global_free: 100 * GiB },
+      ...withUsed(450 * GiB),
+      open_used: 3,
+      global_free: 100 * GiB,
     });
     expect(p).toHaveLength(4);
     expect(p[0]).toContain('one share may hold at most 500.0 GB');
-    expect(p[1]).toContain('Not enough room in your personal space: 50.0 GB free');
+    expect(p[1]).toContain('Not enough room in your storage: 50.0 GB free');
     expect(p[2]).toBe('CaLab storage is nearly full; please contact the CaLab team.');
     expect(p[3]).toContain('3 shares uploading or awaiting review');
   });

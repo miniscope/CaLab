@@ -2,21 +2,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Share } from '@calab/community';
 import {
-  DEFAULT_LAB_LIMIT_BYTES,
+  BUCKET_CAP_BYTES,
   DEFAULT_SHARE_FILTERS,
+  USER_LIMIT_BYTES,
   countShareStatuses,
   expectedHeader,
   fetchHead,
   filterShares,
   headLines,
-  labLimit,
-  labName,
-  parseLimitGb,
   percent,
   previewKind,
   statusLabel,
   totalUsage,
-  usageByLab,
+  usageByUploader,
 } from '../lib/shares.ts';
 
 const s = (over: Partial<Share>) => ({ status: 'uploaded', ...over }) as Share;
@@ -24,20 +22,19 @@ const enc = (t: string) => new TextEncoder().encode(t);
 
 describe('filters and labels', () => {
   const rows = [
-    s({ id: 'a', app: 'cala', lab_id: null }),
-    s({ id: 'b', app: 'cabana', lab_id: 'L', status: 'approved' }),
-    s({ id: 'c', app: 'cala', lab_id: 'L' }),
+    s({ id: 'a', app: 'cala' }),
+    s({ id: 'b', app: 'cabana', status: 'approved' }),
+    s({ id: 'c', app: 'cala' }),
   ];
 
   it('defaults to shares awaiting review', () => {
     expect(filterShares(rows, DEFAULT_SHARE_FILTERS).map((r) => r.id)).toEqual(['a', 'c']);
   });
 
-  it('filters by app and by lab, personal meaning no lab', () => {
-    const all = { status: 'all', app: 'all', lab: 'all' } as const;
+  it('filters by app and status', () => {
+    const all = { status: 'all', app: 'all' } as const;
     expect(filterShares(rows, { ...all, app: 'cabana' }).map((r) => r.id)).toEqual(['b']);
-    expect(filterShares(rows, { ...all, lab: 'personal' }).map((r) => r.id)).toEqual(['a']);
-    expect(filterShares(rows, { ...all, lab: 'L' }).map((r) => r.id)).toEqual(['b', 'c']);
+    expect(filterShares(rows, all).map((r) => r.id)).toEqual(['a', 'b', 'c']);
   });
 
   it('counts statuses and labels them', () => {
@@ -45,43 +42,35 @@ describe('filters and labels', () => {
     expect(statusLabel('uploaded')).toBe('awaiting review');
     expect(statusLabel('backed_up')).toBe('backed up');
   });
-
-  it('names labs, Personal for none', () => {
-    expect(labName([{ id: 'L', name: 'Lab L' }], 'L')).toBe('Lab L');
-    expect(labName([], null)).toBe('Personal');
-  });
 });
 
 describe('usage and limits', () => {
   const rows = [
-    s({ lab_id: 'L', declared_bytes: 10 }),
-    s({ lab_id: 'L', declared_bytes: 5, status: 'backed_up' }),
-    s({ lab_id: 'L', declared_bytes: 100, status: 'rejected' }),
-    s({ lab_id: null, declared_bytes: 7, status: 'deleted' }),
-    s({ lab_id: null, declared_bytes: 3 }),
+    s({ user_id: 'u1', uploader_email: 'a@x.org', declared_bytes: 10 }),
+    s({ user_id: 'u1', uploader_email: 'a@x.org', declared_bytes: 5, status: 'backed_up' }),
+    s({ user_id: 'u1', uploader_email: 'a@x.org', declared_bytes: 100, status: 'rejected' }),
+    s({ user_id: 'u2', uploader_email: null, declared_bytes: 7, status: 'deleted' }),
+    s({ user_id: 'u2', uploader_email: null, declared_bytes: 3 }),
+    s({ user_id: 'u3', uploader_email: 'c@x.org', declared_bytes: 9, status: 'rejected' }),
   ];
 
   it('counts every share not rejected or deleted', () => {
-    const u = usageByLab(rows);
-    expect(u.get('L')).toBe(15);
-    expect(u.get(null)).toBe(3);
     expect(totalUsage(rows)).toBe(18);
   });
 
-  it('uses the default limit when a lab has none', () => {
-    expect(labLimit({ limit_bytes: null })).toBe(DEFAULT_LAB_LIMIT_BYTES);
-    expect(labLimit({ limit_bytes: 42 })).toBe(42);
-    expect(percent(5, 100)).toBe('5.0%');
-    expect(percent(50, 100)).toBe('50%');
+  it('sums per uploader, largest first, email or user id as the label', () => {
+    expect(usageByUploader(rows)).toEqual([
+      { user_id: 'u1', label: 'a@x.org', used: 15 },
+      { user_id: 'u2', label: 'u2', used: 3 },
+    ]);
+    expect(usageByUploader([])).toEqual([]);
   });
 
-  it('parses a limit in GB', () => {
-    expect(parseLimitGb('2')).toBe(2 * 1024 ** 3);
-    expect(parseLimitGb(' 0.5 ')).toBe(1024 ** 3 / 2);
-    expect(parseLimitGb('0')).toBeNull();
-    expect(parseLimitGb('-1')).toBeNull();
-    expect(parseLimitGb('1e3')).toBeNull();
-    expect(parseLimitGb('')).toBeNull();
+  it('has the edge function default limits, in binary units', () => {
+    expect(USER_LIMIT_BYTES).toBe(500 * 1024 ** 3);
+    expect(BUCKET_CAP_BYTES).toBe(3 * 1024 ** 4);
+    expect(percent(5, 100)).toBe('5.0%');
+    expect(percent(50, 100)).toBe('50%');
   });
 });
 

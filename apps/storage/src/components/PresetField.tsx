@@ -13,6 +13,8 @@ export interface PresetFieldProps {
   onChange: (value: string) => void;
   /** Longest custom value, characters. */
   max?: number;
+  /** Marked with * and aria-required; the form checks it. */
+  required?: boolean;
 }
 
 export function PresetField(props: PresetFieldProps): JSX.Element {
@@ -23,11 +25,15 @@ export function PresetField(props: PresetFieldProps): JSX.Element {
   const selected = () => (other() ? OTHER : props.value);
   return (
     <label class="storage-field">
-      <span class="storage-field__label">{props.label}</span>
+      <span class="storage-field__label">
+        {props.label}
+        {props.required ? ' *' : ''}
+      </span>
       <span class="storage-field__preset">
         <select
           value={selected()}
           aria-label={props.label}
+          aria-required={props.required ? 'true' : undefined}
           onChange={(e) => {
             const v = e.currentTarget.value;
             setOther(v === OTHER);
@@ -45,6 +51,7 @@ export function PresetField(props: PresetFieldProps): JSX.Element {
             maxLength={props.max ?? 128}
             placeholder="type your own"
             aria-label={`${props.label} (other)`}
+            aria-required={props.required ? 'true' : undefined}
             onInput={(e) => props.onChange(e.currentTarget.value)}
           />
         </Show>

@@ -11,7 +11,6 @@ const TABS: { id: AdminView; label: string }[] = [
   { id: 'usage', label: 'Usage' },
   { id: 'submissions', label: 'Submissions' },
   { id: 'shares', label: 'Shares' },
-  { id: 'labs', label: 'Labs' },
   { id: 'donations', label: 'Legacy donations' },
   { id: 'export', label: 'Export' },
 ];

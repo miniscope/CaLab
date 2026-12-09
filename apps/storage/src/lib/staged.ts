@@ -11,7 +11,6 @@ import {
   shareFilesError,
   type ShareKind,
   type ShareLimits,
-  type UsageLimit,
 } from '@calab/community';
 import { formatBytes, KIND_LABEL } from './format.ts';
 
@@ -161,15 +160,6 @@ export function stagedFileError(s: StagedFile): string | null {
   return null;
 }
 
-/** The limits that apply to a new share in one space (personal or one lab). */
-export interface SpaceLimits {
-  limits: ShareLimits;
-  /** The chosen space's limit and usage. */
-  space: UsageLimit;
-  /** "your personal space" or the lab's name, for messages. */
-  spaceName: string;
-}
-
 /**
  * Every reason the staged share would be refused (empty: it can go). Mirrors
  * the server's checks so a share is not hashed only to be refused; the server
@@ -177,7 +167,7 @@ export interface SpaceLimits {
  */
 export function stagedProblems(
   staged: readonly StagedFile[],
-  limits: SpaceLimits | null,
+  limits: ShareLimits | null,
 ): string[] {
   const problems: string[] = [];
   for (const s of staged) {
@@ -192,16 +182,16 @@ export function stagedProblems(
   }
   if (!limits || staged.length === 0) return problems;
   const total = stagedBytes(staged);
-  const { limits: l, space, spaceName } = limits;
+  const l = limits;
   if (total > l.max_share_bytes) {
     problems.push(
       `This share is ${formatBytes(total)}; one share may hold at most ${formatBytes(l.max_share_bytes)}.`,
     );
   }
-  const free = Math.max(0, space.limit - space.used);
+  const free = Math.max(0, l.user.limit - l.user.used);
   if (total > free) {
     problems.push(
-      `Not enough room in ${spaceName}: ${formatBytes(free)} free, this share is ${formatBytes(total)}.`,
+      `Not enough room in your storage: ${formatBytes(free)} free, this share is ${formatBytes(total)}.`,
     );
   }
   if (total > l.global_free) {

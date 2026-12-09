@@ -27,11 +27,12 @@ describe('NavBar', () => {
     el.remove();
   });
 
-  it('has Shares and Labs tabs and keeps the old donations as Legacy donations', () => {
+  it('has a Shares tab, no Labs tab, and keeps the old donations as Legacy donations', () => {
     document.body.appendChild(el);
     dispose = render(() => <NavBar />, el);
     const labels = Array.from(el.querySelectorAll('button')).map((b) => b.textContent);
-    expect(labels).toEqual(expect.arrayContaining(['Shares', 'Labs', 'Legacy donations']));
+    expect(labels).toEqual(expect.arrayContaining(['Shares', 'Legacy donations']));
+    expect(labels).not.toContain('Labs');
     expect(labels).not.toContain('Donations');
     const legacy = Array.from(el.querySelectorAll('button')).find(
       (b) => b.textContent === 'Legacy donations',
@@ -41,9 +42,9 @@ describe('NavBar', () => {
     expect(legacy.getAttribute('aria-current')).toBe('page');
   });
 
-  it('routes #/shares, #/labs and the old #/donations', () => {
+  it('routes #/shares and the old #/donations, not #/labs', () => {
     expect(parseHash('#/shares').view).toBe('shares');
-    expect(parseHash('#/labs').view).toBe('labs');
+    expect(parseHash('#/labs').view).not.toBe('labs');
     expect(parseHash('#/donations').view).toBe('donations');
   });
 });

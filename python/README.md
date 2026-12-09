@@ -305,8 +305,8 @@ docstring.
 - **Inputs:** the `share` edge function (`ingest_list`, `ingest_download_url`), with
   `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `INGEST_TOKEN` from `~/calab-ingest/ingest.env`
   (the same file as `ingest_donations.py`).
-- **Outputs:** `/mnt/data_1/mbrosch/calab_data/<lab_id or personal-<user_id>>/<share_id>/`
-  (override with `--dest` or `CALAB_SHARES_DEST`): every file checked against its declared
+- **Outputs:** `/mnt/data_1/mbrosch/calab_data/<user_id>/<share_id>/` (by uploader;
+  override with `--dest` or `CALAB_SHARES_DEST`): every file checked against its declared
   size and SHA-256, files `0444`, folder `0555`, plus `.share.json` (the `ingest_list` row).
   The share is then marked `backed_up` (`ingest_done`). A mismatch goes to
   `.rejected/<share_id>/` with `reason.txt` and is not marked; delete that folder to retry.

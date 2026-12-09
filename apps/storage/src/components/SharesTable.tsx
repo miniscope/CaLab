@@ -16,8 +16,6 @@ import type { StorageStore } from '../lib/storage-store.ts';
 
 export interface SharesTableProps {
   store: StorageStore;
-  userId: string;
-  isAdmin: boolean;
   onNewShare: () => void;
 }
 
@@ -32,6 +30,12 @@ const META_LABELS: [string, string][] = [
   ['brain_region', 'Brain region'],
   ['scope', 'Scope'],
   ['fps', 'Frame rate (Hz)'],
+  ['pixel_size_um', 'Pixel size (µm/pixel)'],
+  ['depth_um', 'Imaging depth (µm)'],
+  ['preparation', 'Preparation'],
+  ['expression', 'Expression'],
+  ['led_power', 'LED power'],
+  ['gain', 'Gain'],
   ['task', 'Task'],
   ['annotation_tool', 'Annotation tool'],
   ['task_details', 'Task details'],
@@ -44,15 +48,11 @@ const META_LABELS: [string, string][] = [
 /** A meta value as text (booleans as yes / no). */
 const metaValue = (v: unknown): string => (typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v));
 
-/** The shares of the chosen space; a row opens to its files, downloads and delete. */
+/** The user's shares; a row opens to its files, downloads and delete. */
 export function SharesTable(props: SharesTableProps): JSX.Element {
   const [open, setOpen] = createSignal<string | null>(null);
   // eslint-disable-next-line solid/reactivity -- a store object, fixed for the component's life
   const s = props.store;
-  const myRole = () => s.members().find((m) => m.user_id === props.userId)?.role ?? null;
-  /** Uploader, lab manager or CaLab team; the server checks it again. */
-  const canDelete = (share: Share) =>
-    share.user_id === props.userId || props.isAdmin || (!!share.lab_id && myRole() === 'manager');
 
   return (
     <section class="storage-shares" aria-label="Shares">
@@ -61,7 +61,7 @@ export function SharesTable(props: SharesTableProps): JSX.Element {
         fallback={
           <div class="storage-empty" data-testid="shares-empty">
             <Show when={!s.loading()} fallback={<p class="storage-muted">Loading shares…</p>}>
-              <p>No shares in {s.spaceName()} yet.</p>
+              <p>You have no shares yet.</p>
               <button type="button" class="btn-primary" onClick={() => props.onNewShare()}>
                 New share
               </button>
@@ -78,7 +78,6 @@ export function SharesTable(props: SharesTableProps): JSX.Element {
                 Size
               </th>
               <th scope="col">Status</th>
-              <th scope="col">Uploaded by</th>
               <th scope="col">Date</th>
             </tr>
           </thead>
@@ -117,15 +116,13 @@ export function SharesTable(props: SharesTableProps): JSX.Element {
                           {STATUS_LABEL[share.status] ?? share.status}
                         </Badge>
                       </td>
-                      <td data-testid="share-uploader">{s.uploaderName(share, props.userId)}</td>
                       <td>{formatDate(share.uploaded_at ?? share.created_at)}</td>
                     </tr>
                     <Show when={expanded()}>
                       <tr class="storage-table__details">
-                        <td colSpan={6}>
+                        <td colSpan={5}>
                           <ShareDetails
                             share={share}
-                            canDelete={canDelete(share)}
                             onDeleted={() => {
                               setOpen(null);
                               void s.refreshShares();
@@ -145,11 +142,7 @@ export function SharesTable(props: SharesTableProps): JSX.Element {
   );
 }
 
-function ShareDetails(props: {
-  share: Share;
-  canDelete: boolean;
-  onDeleted: () => void;
-}): JSX.Element {
+function ShareDetails(props: { share: Share; onDeleted: () => void }): JSX.Element {
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal<string | null>(null);
   /** A download link to click when the browser blocked the new tab. */
@@ -285,17 +278,15 @@ function ShareDetails(props: {
         )}
       </Show>
       <div class="storage-details__actions">
-        <Show when={props.canDelete}>
-          <button
-            type="button"
-            class="btn-secondary btn-small storage-danger"
-            disabled={busy() !== null}
-            data-testid="delete-share"
-            onClick={() => void remove()}
-          >
-            {busy() === 'delete' ? 'Deleting…' : 'Delete share'}
-          </button>
-        </Show>
+        <button
+          type="button"
+          class="btn-secondary btn-small storage-danger"
+          disabled={busy() !== null}
+          data-testid="delete-share"
+          onClick={() => void remove()}
+        >
+          {busy() === 'delete' ? 'Deleting…' : 'Delete share'}
+        </button>
       </div>
     </div>
   );

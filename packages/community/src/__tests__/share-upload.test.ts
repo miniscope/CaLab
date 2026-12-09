@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SharePresignedRequest, UploadStart, UploadedPart } from '../share-service.ts';
 
 const shareUploadStart = vi.fn<(shareId: string, name: string) => Promise<UploadStart>>();
@@ -17,7 +17,7 @@ vi.mock('../share-service.ts', async (importOriginal) => ({
 }));
 
 import { ShareApiError } from '../share-service.ts';
-import { uploadShareFile, type FetchFn } from '../share-upload.ts';
+import { uploadShareFile, type FetchFn, type XhrLike } from '../share-upload.ts';
 
 const NAME = 'rec.avi';
 
@@ -373,3 +373,204 @@ function multipart4(size: number): UploadStart {
     done: [],
   };
 }
+
+// ── XMLHttpRequest: byte-level progress ────────────────────────────────────
+
+interface XhrSend {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body: Blob;
+}
+
+/**
+ * A fake XMLHttpRequest. Each send reports progress in `steps` chunks, then
+ * loads with status 200 and an ETag; `fail(url, attempt)` can make an attempt
+ * error out halfway ('error'), answer another status, or load without ETag.
+ */
+function fakeXhr(
+  opts: {
+    steps?: number;
+    fail?: (url: string, attempt: number) => 'error' | 'no-etag' | number | null;
+  } = {},
+) {
+  const sends: XhrSend[] = [];
+  const attempts = new Map<string, number>();
+  const aborted: string[] = [];
+  const steps = opts.steps ?? 4;
+
+  class FakeXhr implements XhrLike {
+    status = 0;
+    upload: XhrLike['upload'] = { onprogress: null };
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    ontimeout: (() => void) | null = null;
+    onabort: (() => void) | null = null;
+    private method = '';
+    private url = '';
+    private headers: Record<string, string> = {};
+    private etag: string | null = null;
+    private done = false;
+
+    open(method: string, url: string) {
+      this.method = method;
+      this.url = url;
+    }
+    setRequestHeader(name: string, value: string) {
+      this.headers[name] = value;
+    }
+    getResponseHeader(name: string) {
+      return name.toLowerCase() === 'etag' ? this.etag : null;
+    }
+    abort() {
+      if (this.done) return;
+      this.done = true;
+      aborted.push(this.url);
+      queueMicrotask(() => this.onabort?.());
+    }
+    send(body: Blob) {
+      const n = (attempts.get(this.url) ?? 0) + 1;
+      attempts.set(this.url, n);
+      sends.push({ method: this.method, url: this.url, headers: this.headers, body });
+      const outcome = opts.fail?.(this.url, n) ?? null;
+      void (async () => {
+        for (let i = 1; i <= steps; i++) {
+          await new Promise((r) => setTimeout(r, 0));
+          if (this.done) return;
+          // Halfway, an 'error' attempt drops the connection.
+          if (outcome === 'error' && i > steps / 2) {
+            this.done = true;
+            this.onerror?.();
+            return;
+          }
+          this.upload.onprogress?.({ loaded: Math.round((body.size * i) / steps) });
+        }
+        await new Promise((r) => setTimeout(r, 0));
+        if (this.done) return;
+        this.done = true;
+        this.status = typeof outcome === 'number' ? outcome : 200;
+        this.etag = outcome === 'no-etag' ? null : `"x-${this.url.split('/').pop()}"`;
+        this.onload?.();
+      })();
+    }
+  }
+  return { FakeXhr, xhrFactory: () => new FakeXhr(), sends, attempts, aborted };
+}
+
+describe('XMLHttpRequest uploads', () => {
+  it('single PUT: byte-level progress, signed headers minus content-length', async () => {
+    const file = makeFile(100);
+    shareUploadStart.mockResolvedValue({ mode: 'single', request: req('https://r2/one', 100) });
+    const x = fakeXhr({ steps: 4 });
+    const progress: [number, number][] = [];
+    await uploadShareFile('S', file, {
+      xhrFactory: x.xhrFactory,
+      onProgress: (s, t) => progress.push([s, t]),
+    });
+    expect(x.sends).toHaveLength(1);
+    expect(x.sends[0].method).toBe('PUT');
+    expect(x.sends[0].headers).toEqual({ 'x-amz-meta-test': '1' });
+    expect(x.sends[0].body.size).toBe(100);
+    expect(progress.map(([s]) => s)).toEqual([0, 25, 50, 75, 100]);
+    expect(progress.every(([, t]) => t === 100)).toBe(true);
+  });
+
+  it('multipart: counts in-flight bytes, takes back a failed attempt, ends at the size', async () => {
+    const size = 40;
+    shareUploadStart.mockResolvedValue(multipart4(size));
+    signParts(size, 4);
+    // The first try of part 2 dies halfway; its retry succeeds.
+    const x = fakeXhr({
+      steps: 4,
+      fail: (url, n) => (url.endsWith('/part-2') && n === 1 ? 'error' : null),
+    });
+    const sent: number[] = [];
+    await uploadShareFile('S', makeFile(size), {
+      xhrFactory: x.xhrFactory,
+      concurrency: 2,
+      backoffMs: 0,
+      onProgress: (s, t) => {
+        expect(t).toBe(size);
+        sent.push(s);
+      },
+    });
+    expect(x.attempts.get('https://r2/part-2')).toBe(2);
+    expect(sent.at(-1)).toBe(size);
+    expect(Math.max(...sent)).toBe(size);
+    // Byte-level: values that are not whole parts show up.
+    expect(sent.some((s) => s % 4 !== 0)).toBe(true);
+    // The failed attempt is taken back once: progress goes down exactly there.
+    const drops = sent.filter((s, i) => i > 0 && s < sent[i - 1]);
+    expect(drops).toHaveLength(1);
+    expect(shareUploadComplete).toHaveBeenCalledWith(
+      'S',
+      NAME,
+      'U',
+      Array.from({ length: 10 }, (_, i) => ({ part: i + 1, etag: `"x-part-${i + 1}"` })),
+    );
+  });
+
+  it('abort calls xhr.abort and rejects with AbortError', async () => {
+    shareUploadStart.mockResolvedValue(multipart4(40));
+    signParts(40, 4);
+    const x = fakeXhr({ steps: 50 });
+    const ac = new AbortController();
+    const p = uploadShareFile('S', makeFile(40), {
+      xhrFactory: x.xhrFactory,
+      signal: ac.signal,
+      onProgress: (s) => {
+        if (s > 0 && !ac.signal.aborted) ac.abort();
+      },
+    });
+    await expect(p).rejects.toMatchObject({ name: 'AbortError' });
+    expect(x.aborted.length).toBeGreaterThan(0);
+    expect(shareUploadComplete).not.toHaveBeenCalled();
+  });
+
+  it('fails clearly without a readable ETag', async () => {
+    shareUploadStart.mockResolvedValue(multipart4(8));
+    signParts(8, 4);
+    const x = fakeXhr({ fail: () => 'no-etag' });
+    await expect(uploadShareFile('S', makeFile(8), { xhrFactory: x.xhrFactory })).rejects.toThrow(
+      /ETag/,
+    );
+    expect(shareUploadComplete).not.toHaveBeenCalled();
+  });
+
+  it('does not retry a permanent HTTP status', async () => {
+    shareUploadStart.mockResolvedValue({ mode: 'single', request: req('https://r2/one', 10) });
+    const x = fakeXhr({ fail: () => 403 });
+    const err = await uploadShareFile('S', makeFile(10), {
+      xhrFactory: x.xhrFactory,
+      retries: 0,
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ShareApiError);
+    expect((err as ShareApiError).status).toBe(403);
+  });
+});
+
+describe('transport choice', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('uses the global XMLHttpRequest when there is one', async () => {
+    shareUploadStart.mockResolvedValue({ mode: 'single', request: req('https://r2/one', 10) });
+    const x = fakeXhr();
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('XMLHttpRequest', x.FakeXhr);
+    vi.stubGlobal('fetch', fetchSpy);
+    await uploadShareFile('S', makeFile(10));
+    expect(x.sends).toHaveLength(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the global fetch without XMLHttpRequest', async () => {
+    shareUploadStart.mockResolvedValue({ mode: 'single', request: req('https://r2/one', 10) });
+    const r2 = fakeR2();
+    vi.stubGlobal('XMLHttpRequest', undefined);
+    vi.stubGlobal('fetch', r2.fetchFn);
+    const progress: number[] = [];
+    await uploadShareFile('S', makeFile(10), { onProgress: (s) => progress.push(s) });
+    expect(r2.puts).toHaveLength(1);
+    expect(progress).toEqual([0, 10]);
+  });
+});

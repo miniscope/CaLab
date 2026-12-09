@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
-import type { Lab, Share, ShareLimits } from '@calab/community';
+import {
+  SHARE_RIGHTS_TEXT,
+  SHARE_TERMS_TITLE,
+  type Share,
+  type ShareLimits,
+} from '@calab/community';
 import { MyShares, ShareFormView, STATUS_LABEL } from '../components/SharePanel.tsx';
 import { myCalaShares, type ShareUiStore } from '../lib/share-store.ts';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
@@ -26,32 +31,19 @@ function limits(over: Partial<ShareLimits> = {}): ShareLimits {
     max_share_bytes: 500 * GiB,
     open_max: 3,
     open_used: 1,
-    personal: { limit: 500 * GiB, used: 2 * GiB },
-    labs: [{ lab_id: 'lab-1', limit: 500 * GiB, used: 0 }],
+    user: { limit: 500 * GiB, used: 2 * GiB },
     global_free: 3000 * GiB,
-    lab_limit_default: 500 * GiB,
     global_cap: 3000 * GiB,
     global_used: 0,
     ...over,
   };
 }
 
-const LAB: Lab = {
-  id: 'lab-1',
-  name: 'Doe Lab',
-  pi: null,
-  institution: null,
-  limit_bytes: null,
-  created_by: 'u1',
-  created_at: '2026-12-01T00:00:00Z',
-};
-
 function row(over: Partial<Share>): Share {
   return {
     id: 's1',
     user_id: 'u1',
     uploader_email: 'jane@example.org',
-    lab_id: null,
     app: 'cala',
     kinds: ['raw-imaging'],
     title: 'rec-1',
@@ -62,6 +54,7 @@ function row(over: Partial<Share>): Share {
     benchmark_ok: false,
     rights_attested: true,
     protocol_attested: true,
+    terms_version: '2026-12-v1',
     credit_name: null,
     credit_lab: null,
     contact_ok: true,
@@ -83,7 +76,7 @@ function store(over: Partial<Record<keyof ShareUiStore, unknown>> = {}): ShareUi
     active: () => false,
     start: vi.fn(),
     phase: () => ({ kind: 'idle' }),
-    labs: () => [LAB],
+    rate: () => null,
     limits: () => limits(),
     shares: () => [],
     listState: () => ({ loading: false, error: null }),
@@ -129,25 +122,26 @@ describe('Share data form', () => {
     expect(host.querySelector('[data-testid="share-benchmark"]')).toBeNull();
     expect(
       host.querySelector('[data-testid="share-rights"]')!.parentElement!.textContent,
-    ).toContain('I am authorized to share this data.');
+    ).toContain(SHARE_RIGHTS_TEXT);
+    expect(SHARE_RIGHTS_TEXT).toMatch(/agree to the CaLab Data Sharing Terms/);
+    const terms = host.querySelector<HTMLAnchorElement>('[data-testid="share-terms-link"]')!;
+    expect(terms.getAttribute('href')).toMatch(/Storage\/#share-terms$/);
+    expect(terms.textContent).toBe(SHARE_TERMS_TITLE);
     const submit = host.querySelector<HTMLButtonElement>('[data-testid="share-submit"]')!;
     expect(submit.disabled).toBe(true);
     expect(host.textContent).not.toMatch(/DANDI|donat/i);
     dispose();
   });
 
-  it('defaults the title to the recording and picks Personal or a lab', () => {
+  it("defaults the title to the recording and shows the user's storage", () => {
     const { host, dispose } = mount();
     const title = host.querySelector<HTMLInputElement>('input[maxlength="200"]')!;
     expect(title.value).toBe('rec-1');
-    const space = host.querySelector<HTMLSelectElement>('[data-testid="share-space"]')!;
-    expect([...space.options].map((o) => [o.value, o.textContent])).toEqual([
-      ['', 'Personal'],
-      ['lab-1', 'Doe Lab'],
-    ]);
-    expect(host.querySelector('[data-testid="share-usage"]')!.textContent).toMatch(
-      /2\.0 GB of 500\.0 GB used.*1 of 3/,
-    );
+    expect(host.querySelector('select[aria-label="Space"]')).toBeNull();
+    const usage = host.querySelector('[data-testid="share-usage"]')!.textContent;
+    expect(usage).toMatch(/Your storage: 2\.0 GB of 500\.0 GB/);
+    expect(usage).toMatch(/Shares awaiting review: 1 of 3/);
+    expect(host.textContent).not.toMatch(/\bspace\b/i);
     dispose();
   });
 
@@ -232,7 +226,7 @@ describe('My shared recordings', () => {
   it("shows only the signed-in user's cala shares", () => {
     const all = [
       row({ id: 'mine' }),
-      row({ id: 'lab-mate', user_id: 'u2' }),
+      row({ id: 'someone-else', user_id: 'u2' }),
       row({ id: 'other-app', app: 'cabana' }),
     ];
     expect(myCalaShares(all, 'u1').map((s) => s.id)).toEqual(['mine']);

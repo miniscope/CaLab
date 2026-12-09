@@ -3,8 +3,6 @@
 // (fixture/flag.ts) swaps in an in-memory backend before the first render.
 
 import {
-  addLabMember,
-  createLab,
   createShare,
   deleteShare,
   donationAuthLoading,
@@ -12,10 +10,7 @@ import {
   donationUser,
   finishShare,
   getShareLimits,
-  listLabMembers,
-  listLabs,
   listShares,
-  removeLabMember,
   sha256File,
   shareDownloadUrl,
   signInForDonation,
@@ -39,12 +34,7 @@ export interface StorageApi {
   signIn: (email: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
   getShareLimits: typeof getShareLimits;
-  listLabs: typeof listLabs;
   listShares: typeof listShares;
-  listLabMembers: typeof listLabMembers;
-  createLab: typeof createLab;
-  addLabMember: typeof addLabMember;
-  removeLabMember: typeof removeLabMember;
   createShare: typeof createShare;
   sha256File: typeof sha256File;
   uploadShareFile: typeof uploadShareFile;
@@ -61,12 +51,7 @@ export const api: StorageApi = {
   signIn: signInForDonation,
   signOut: signOutDonation,
   getShareLimits: (...a) => getShareLimits(...a),
-  listLabs: (...a) => listLabs(...a),
   listShares: (...a) => listShares(...a),
-  listLabMembers: (...a) => listLabMembers(...a),
-  createLab: (...a) => createLab(...a),
-  addLabMember: (...a) => addLabMember(...a),
-  removeLabMember: (...a) => removeLabMember(...a),
   createShare: (...a) => createShare(...a),
   sha256File: (...a) => sha256File(...a),
   uploadShareFile: (...a) => uploadShareFile(...a),

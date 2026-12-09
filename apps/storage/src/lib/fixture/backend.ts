@@ -1,21 +1,18 @@
 // Dev-only fake backend for the Storage page (`?fixture=1`, see flag.ts): a
-// signed-in user, a personal space and one lab with two members, shares in
-// every status, limits with some usage, and an upload that advances on a
+// signed-in user with five shares in every status, limits with some usage, and an upload that advances on a
 // timer (a paused large file resumes where it stopped). Its state is kept in
 // localStorage so a reload can resume an upload; `&reset=1` starts afresh.
 // Only reached through a dynamic import guarded by FIXTURE_MODE, so it is not
 // in production bundles.
 
 import { createSignal } from 'solid-js';
-import type {
-  Lab,
-  LabMember,
-  LabRole,
-  NewShare,
-  Share,
-  ShareLimits,
-  SharePresignedRequest,
-  UploadShareFileOptions,
+import {
+  SHARE_TERMS_VERSION,
+  type NewShare,
+  type Share,
+  type ShareLimits,
+  type SharePresignedRequest,
+  type UploadShareFileOptions,
 } from '@calab/community';
 import { useBackend, type ApiUser } from '../api.ts';
 
@@ -23,24 +20,14 @@ const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;
 const LIMIT = 500 * GiB;
 const GLOBAL_CAP = 3 * 1024 * GiB;
-/** Space taken by labs the fixture user does not see. */
+/** Storage taken by other users' shares (the fixture user does not see them). */
 const OTHERS_USED = 1100 * GiB;
 const OPEN_MAX = 3;
-const STATE_KEY = 'calab-storage-fixture-v2';
+const STATE_KEY = 'calab-storage-fixture-v3';
 
-const ME: ApiUser = { id: 'fixture-me', email: 'you@lab.example', app_metadata: {} };
-const COLLEAGUE = { id: 'fixture-colleague', email: 'colleague@lab.example' };
-/** Addresses that have "signed in once"; any other gets the server's 404 message. */
-const KNOWN_ACCOUNTS: Record<string, string> = {
-  'colleague@lab.example': COLLEAGUE.id,
-  'student@lab.example': 'fixture-student',
-  'pi@lab.example': 'fixture-pi',
-};
-const LAB_ID = 'fixture-lab';
+const ME: ApiUser = { id: 'fixture-me', email: 'you@example.org', app_metadata: {} };
 
 interface State {
-  labs: Lab[];
-  members: LabMember[];
   shares: Share[];
   /** Bytes already stored per `<share id>/<file name>` (a paused upload resumes from here). */
   stored: Record<string, number>;
@@ -62,17 +49,17 @@ function share(
   return {
     id,
     user_id: ME.id,
-    uploader_email: p.user_id === COLLEAGUE.id ? COLLEAGUE.email : ME.email!,
-    lab_id: null,
+    uploader_email: ME.email!,
     notes: null,
     meta: null,
     declared_bytes: declared,
     benchmark_ok: true,
     rights_attested: true,
     protocol_attested: true,
-    credit_name: p.user_id === COLLEAGUE.id ? 'B. Colleague' : 'A. You',
-    credit_lab: 'Miniscope Lab',
+    credit_name: 'A. You',
+    credit_lab: 'Example Imaging Lab',
     contact_ok: true,
+    terms_version: SHARE_TERMS_VERSION,
     review_note: null,
     backup_removed: false,
     created_at: daysAgo(age),
@@ -95,27 +82,6 @@ function seed(): State {
   return {
     nextId: 1,
     stored: {},
-    labs: [
-      {
-        id: LAB_ID,
-        name: 'Miniscope Lab',
-        pi: 'A. Researcher',
-        institution: 'Example University',
-        limit_bytes: null,
-        created_by: ME.id,
-        created_at: daysAgo(60),
-      },
-    ],
-    members: [
-      { lab_id: LAB_ID, user_id: ME.id, email: ME.email!, role: 'manager', added_at: daysAgo(60) },
-      {
-        lab_id: LAB_ID,
-        user_id: COLLEAGUE.id,
-        email: COLLEAGUE.email,
-        role: 'member',
-        added_at: daysAgo(40),
-      },
-    ],
     shares: [
       share(
         'fx-1',
@@ -131,6 +97,11 @@ function seed(): State {
             brain_region: 'CA1',
             scope: 'UCLA Miniscope V4',
             fps: 30,
+            depth_um: 1200,
+            preparation: 'GRIN lens',
+            expression: 'AAV1-Syn-GCaMP6f',
+            led_power: '12 %',
+            gain: 'High',
           },
           files: [
             avi(0, 1003 * MiB),
@@ -167,8 +138,6 @@ function seed(): State {
           app: 'general',
           kinds: ['behavior', 'traces'],
           status: 'backed_up',
-          lab_id: LAB_ID,
-          user_id: COLLEAGUE.id,
           meta: {
             data_types: ['behavior', 'analyzed'],
             task: 'open field',
@@ -204,7 +173,6 @@ function seed(): State {
             deconvolution_method: 'CaDecon',
           },
           status: 'rejected',
-          lab_id: LAB_ID,
           review_note: 'Same files as an earlier share; please delete one of them.',
           files: [{ name: 'results.zip', bytes: 45 * MiB, sha256: hex(7), kind: 'results' }],
         },
@@ -224,34 +192,15 @@ function seed(): State {
             brain_region: 'dorsal striatum',
             scope: 'Inscopix nVista',
             fps: 20,
+            pixel_size_um: 1.2,
+            preparation: 'GRIN lens + prism',
           },
-          lab_id: LAB_ID,
-          user_id: COLLEAGUE.id,
           files: [
             { name: 'striatum_session1.tif', bytes: 12 * GiB, sha256: hex(8), kind: 'raw-imaging' },
             { name: 'protocol.pdf', bytes: 2 * MiB, sha256: hex(9), kind: 'other' },
           ],
         },
         1,
-      ),
-      share(
-        'fx-6',
-        {
-          title: 'mPFC, 4-day series',
-          app: 'cala',
-          kinds: ['raw-imaging'],
-          status: 'uploaded',
-          lab_id: LAB_ID,
-          user_id: COLLEAGUE.id,
-          meta: { indicator: 'jGCaMP8m', species: 'mouse', brain_region: 'mPFC', fps: 20 },
-          files: [0, 1, 2, 3].map((i) => ({
-            name: `day${i + 1}.avi`,
-            bytes: 9.6 * GiB,
-            sha256: hex(20 + i),
-            kind: 'raw-imaging' as const,
-          })),
-        },
-        4,
       ),
     ],
   };
@@ -303,9 +252,6 @@ function used(filter: (s: Share) => boolean): number {
 }
 
 function limits(): ShareLimits {
-  const myLabs = state.labs.filter((l) =>
-    state.members.some((m) => m.lab_id === l.id && m.user_id === ME.id),
-  );
   const total = used(() => true) + OTHERS_USED;
   return {
     max_share_bytes: LIMIT,
@@ -313,21 +259,11 @@ function limits(): ShareLimits {
     open_used: state.shares.filter(
       (s) => s.user_id === ME.id && (s.status === 'uploading' || s.status === 'uploaded'),
     ).length,
-    personal: { limit: LIMIT, used: used((s) => s.lab_id === null && s.user_id === ME.id) },
-    labs: myLabs.map((l) => ({
-      lab_id: l.id,
-      limit: l.limit_bytes ?? LIMIT,
-      used: used((s) => s.lab_id === l.id),
-    })),
+    user: { limit: LIMIT, used: used((s) => s.user_id === ME.id) },
     global_free: Math.max(0, GLOBAL_CAP - total),
-    lab_limit_default: LIMIT,
     global_cap: GLOBAL_CAP,
     global_used: total,
   };
-}
-
-function role(labId: string): LabRole | null {
-  return state.members.find((m) => m.lab_id === labId && m.user_id === ME.id)?.role ?? null;
 }
 
 function findShare(id: string): Share {
@@ -390,86 +326,21 @@ export function installFixtureBackend(): void {
       await rtt();
       return limits();
     },
-    listLabs: async () => {
-      await rtt();
-      return state.labs.filter((l) => role(l.id)).sort((a, b) => a.name.localeCompare(b.name));
-    },
-    listShares: async (filter = {}) => {
+    listShares: async () => {
       await rtt();
       return state.shares
-        .filter((s) =>
-          filter.lab_id === null
-            ? s.lab_id === null && s.user_id === ME.id
-            : filter.lab_id === undefined
-              ? true
-              : s.lab_id === filter.lab_id,
-        )
+        .filter((s) => s.user_id === ME.id)
         .sort((a, b) => b.created_at.localeCompare(a.created_at));
-    },
-    listLabMembers: async (labId) => {
-      await rtt();
-      return state.members.filter((m) => m.lab_id === labId);
-    },
-    createLab: async (lab) => {
-      await rtt();
-      const name = lab.name.trim();
-      if (!name || name.length > 120)
-        throw new FixtureError('lab name must be 1 to 120 characters');
-      const id = `fixture-lab-${state.nextId++}`;
-      const now = new Date().toISOString();
-      state.labs.push({
-        id,
-        name,
-        pi: lab.pi ?? null,
-        institution: lab.institution ?? null,
-        limit_bytes: null,
-        created_by: ME.id,
-        created_at: now,
-      });
-      state.members.push({
-        lab_id: id,
-        user_id: ME.id,
-        email: ME.email!,
-        role: 'manager',
-        added_at: now,
-      });
-      save();
-      return id;
-    },
-    addLabMember: async (labId, email, r) => {
-      await rtt();
-      if (role(labId) !== 'manager')
-        throw new FixtureError('only the lab manager adds members', 403);
-      const userId = KNOWN_ACCOUNTS[email.trim().toLowerCase()];
-      if (!userId) throw new FixtureError('no CaLab account for this email yet', 404);
-      if (state.members.some((m) => m.lab_id === labId && m.user_id === userId)) {
-        throw new FixtureError('already a member of this lab', 409);
-      }
-      state.members.push({
-        lab_id: labId,
-        user_id: userId,
-        email: email.trim().toLowerCase(),
-        role: r ?? 'member',
-        added_at: new Date().toISOString(),
-      });
-      save();
-      return userId;
-    },
-    removeLabMember: async (labId, userId) => {
-      await rtt();
-      if (role(labId) !== 'manager')
-        throw new FixtureError('only the lab manager removes members', 403);
-      const managers = state.members.filter((m) => m.lab_id === labId && m.role === 'manager');
-      if (managers.length === 1 && managers[0].user_id === userId) {
-        throw new FixtureError('a lab needs at least one manager');
-      }
-      state.members = state.members.filter((m) => !(m.lab_id === labId && m.user_id === userId));
-      save();
     },
     createShare: async (s: NewShare) => {
       await rtt();
       if (!s.credit_name?.trim()) {
         throw new FixtureError('credit_name is required: your name, for credit');
+      }
+      if (s.terms_version !== SHARE_TERMS_VERSION) {
+        throw new FixtureError(
+          `terms_version must be ${SHARE_TERMS_VERSION}: please agree to the current sharing terms`,
+        );
       }
       if (!s.credit_lab?.trim()) {
         throw new FixtureError('credit_lab is required: the name of your lab, for credit');
@@ -484,15 +355,12 @@ export function installFixtureBackend(): void {
       }
       if (bytes > l.max_share_bytes)
         throw new FixtureError('this share is larger than the limit', 413);
-      const space = s.lab_id ? l.labs.find((x) => x.lab_id === s.lab_id) : l.personal;
-      if (!space) throw new FixtureError('you are not a member of this lab', 403);
-      if (space.used + bytes > space.limit)
-        throw new FixtureError('not enough room in this space', 413);
+      if (l.user.used + bytes > l.user.limit)
+        throw new FixtureError('this share does not fit your storage', 413);
       const id = `fixture-share-${state.nextId++}`;
       const now = new Date().toISOString();
       state.shares.push({
         ...share(id, { ...s, status: 'uploading', files: s.files }, 0),
-        lab_id: s.lab_id ?? null,
         notes: s.notes ?? null,
         meta: s.meta ?? null,
         credit_name: s.credit_name,
@@ -529,10 +397,7 @@ export function installFixtureBackend(): void {
     deleteShare: async (id) => {
       await rtt();
       const sh = findShare(id);
-      const lab = sh.lab_id ? role(sh.lab_id) : null;
-      if (sh.user_id !== ME.id && lab !== 'manager') {
-        throw new FixtureError('only the uploader or the lab manager can delete this share', 403);
-      }
+      if (sh.user_id !== ME.id) throw new FixtureError('share not found', 404);
       sh.status = 'deleted';
       sh.deleted_at = sh.updated_at = new Date().toISOString();
       save();

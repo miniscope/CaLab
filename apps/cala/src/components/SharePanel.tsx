@@ -1,7 +1,7 @@
 /**
  * "Share data" (docs/data-sharing.md): share the open recording, lossless, with
  * its metadata, through CaLab storage (app `cala`, kind `raw-imaging`), into the
- * sharer's personal space or one of their labs. Collapsed to one button at the
+ * sharer's own storage. Collapsed to one button at the
  * bottom of the Run tab; nothing is encoded or uploaded until the sharer is
  * signed in, has filled the form and ticked both consent boxes.
  *
@@ -31,8 +31,11 @@ import {
   SHARE_NOTES_MAX,
   SHARE_PROTOCOL_TEXT,
   SHARE_RIGHTS_TEXT,
+  SHARE_TERMS_TITLE,
+  SHARE_TERMS_VERSION,
   SHARE_TITLE_MAX,
   SHARE_USE_TEXT,
+  transferStatsText,
 } from '@calab/community';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
 import { PresetField } from './PresetField.tsx';
@@ -100,7 +103,7 @@ function SignIn(props: { prompt: string }): JSX.Element {
 export function SharePanel(props: SharePanelProps): JSX.Element {
   const [open, setOpen] = createSignal(false);
 
-  // Field options, and the sharer's list, labs and limits, once the panel is open and someone is signed in.
+  // Field options, and the sharer's list and limits, once the panel is open and someone is signed in.
   createEffect(
     on([open, signedInUser], ([o, u]) => {
       if (!o) return;
@@ -127,8 +130,7 @@ export function SharePanel(props: SharePanelProps): JSX.Element {
             tests the tools on your recording.
           </li>
           <li>
-            <strong>Private.</strong> Only you, your lab (if you pick one) and the CaLab team see
-            it. It is never published.
+            <strong>Private.</strong> Only you and the CaLab team see it. It is never published.
           </li>
           <li>
             <strong>Credit.</strong> Our own papers acknowledge every lab whose data they use.
@@ -225,16 +227,9 @@ export function ShareFormView(props: SharePanelProps & { onClose: () => void }):
   };
   const estimate = () =>
     estimateShareBytes(props.info.frameCount, props.info.width, props.info.height, bpp() ?? 1);
-  const labId = (): string | null => (form.lab_id === '' ? null : form.lab_id);
-  const space = () => {
-    const l = props.share.limits();
-    if (!l) return null;
-    const id = labId();
-    return id === null ? l.personal : (l.labs.find((x) => x.lab_id === id) ?? null);
-  };
   const limitsBlock = (): string | null => {
     const l = props.share.limits();
-    return l ? limitsError(l, labId(), estimate(), true) : null;
+    return l ? limitsError(l, estimate(), true) : null;
   };
   const fps = () => Number(form.fps);
   const missing = (): string[] => missingFields(form);
@@ -288,12 +283,12 @@ export function ShareFormView(props: SharePanelProps & { onClose: () => void }):
     try {
       const job: ShareJob = {
         share: {
-          lab_id: labId(),
           title: form.title.trim(),
           notes: optional(form.notes),
           meta,
           rights_attested: form.rights_attested,
           protocol_attested: form.protocol_attested,
+          terms_version: SHARE_TERMS_VERSION,
           credit_name: form.credit_name.trim(),
           credit_lab: form.credit_lab.trim(),
           // Signing in with an email already lets the team reach the sharer (no separate opt-in).
@@ -407,36 +402,16 @@ export function ShareFormView(props: SharePanelProps & { onClose: () => void }):
       <fieldset class="cala-share__group">
         <legend>Share</legend>
         {text('title', 'Title', { required: true, max: SHARE_TITLE_MAX })}
-        <label class="cala-share__field">
-          <span>Space</span>
-          <select
-            value={form.lab_id}
-            aria-label="Space"
-            data-testid="share-space"
-            onChange={(e) => setForm('lab_id', e.currentTarget.value)}
-          >
-            <option value="">Personal</option>
-            <For each={props.share.labs()}>
-              {(lab) => <option value={lab.id}>{lab.name}</option>}
-            </For>
-          </select>
-        </label>
         <Show when={props.share.limits()}>
           {(l) => (
             <p class="cala-muted" data-testid="share-usage">
-              <Show when={space()}>
-                {(s) => (
-                  <>
-                    {formatBytes(s().used)} of {formatBytes(s().limit)} used in this space.{' '}
-                  </>
-                )}
-              </Show>
-              Shares uploading or awaiting review: {l().open_used} of {l().open_max}.
+              Your storage: {formatBytes(l().user.used)} of {formatBytes(l().user.limit)}. Shares
+              awaiting review: {l().open_used} of {l().open_max}.
             </p>
           )}
         </Show>
         <p class="cala-muted">
-          Create a lab or add members on the{' '}
+          See and delete your shares on the{' '}
           <a href={storagePageUrl()} target="_blank" rel="noopener">
             Storage page
           </a>
@@ -512,6 +487,18 @@ export function ShareFormView(props: SharePanelProps & { onClose: () => void }):
           />{' '}
           {SHARE_PROTOCOL_TEXT} *
         </label>
+        <p class="cala-muted">
+          Read the full{' '}
+          <a
+            href={`${storagePageUrl()}#share-terms`}
+            target="_blank"
+            rel="noopener"
+            data-testid="share-terms-link"
+          >
+            {SHARE_TERMS_TITLE}
+          </a>{' '}
+          on the Storage page.
+        </p>
       </fieldset>
 
       <Show when={blocked()}>
@@ -570,7 +557,7 @@ function phaseText(p: SharePhase): { text: string; fraction: number | null } {
       };
     case 'hashing':
       return {
-        text: `Checksumming file ${p.index + 1} of ${p.count} (${p.name}): ${formatBytes(p.doneBytes)} of ${formatBytes(p.totalBytes)}`,
+        text: `Checksumming file ${p.index + 1} of ${p.count}`,
         fraction: p.totalBytes > 0 ? p.doneBytes / p.totalBytes : 0,
       };
     case 'creating':
@@ -580,7 +567,7 @@ function phaseText(p: SharePhase): { text: string; fraction: number | null } {
       };
     case 'uploading':
       return {
-        text: `Uploading file ${p.index + 1} of ${p.count} (${p.name}): ${formatBytes(p.sentBytes)} of ${formatBytes(p.totalBytes)}`,
+        text: `Uploading file ${p.index + 1} of ${p.count}`,
         fraction: p.totalBytes > 0 ? p.sentBytes / p.totalBytes : 0,
       };
     case 'finishing':
@@ -590,9 +577,46 @@ function phaseText(p: SharePhase): { text: string; fraction: number | null } {
   }
 }
 
-function ShareProgress(props: { share: ShareUiStore }): JSX.Element {
+/** Bytes, speed and time left of a hashing or uploading phase, in total and for its file. */
+interface Transfer {
+  name: string;
+  done: number;
+  total: number;
+  fileDone: number;
+  fileBytes: number;
+}
+
+function transferOf(p: SharePhase): Transfer | null {
+  if (p.kind === 'hashing')
+    return {
+      name: p.name,
+      done: p.doneBytes,
+      total: p.totalBytes,
+      fileDone: p.fileDone,
+      fileBytes: p.fileBytes,
+    };
+  if (p.kind === 'uploading')
+    return {
+      name: p.name,
+      done: p.sentBytes,
+      total: p.totalBytes,
+      fileDone: p.fileDone,
+      fileBytes: p.fileBytes,
+    };
+  return null;
+}
+
+/** "1.2 GB of 4.0 GB · 4.2 MB/s, about 5 min left". */
+function transferLine(done: number, total: number, rate: number | null): string {
+  const eta = rate !== null && rate > 0 ? Math.max(0, total - done) / rate : null;
+  return `${formatBytes(done)} of ${formatBytes(total)} · ${transferStatsText(rate, eta)}`;
+}
+
+/** The running share: phase, total and per-file progress with speed and time left. */
+export function ShareProgress(props: { share: ShareUiStore }): JSX.Element {
   const d = () => props.share;
   const p = () => d().phase();
+  const transfer = () => transferOf(p());
   return (
     <div class="cala-share__progress" data-testid="share-progress">
       <Show when={d().label()}>
@@ -608,8 +632,22 @@ function ShareProgress(props: { share: ShareUiStore }): JSX.Element {
           state="running"
           label={phaseText(p()).text}
           showPct={phaseText(p()).fraction !== null}
+          phase={transfer() ? transferLine(transfer()!.done, transfer()!.total, d().rate()) : null}
           testid="share-progress-bar"
         />
+        <Show when={transfer()}>
+          {(t) => (
+            <ProgressBar
+              class="cala-share__file-progress"
+              fraction={t().fileBytes > 0 ? t().fileDone / t().fileBytes : 1}
+              state="running"
+              label={<span class="cala-share__label">{t().name}</span>}
+              phase={transferLine(t().fileDone, t().fileBytes, d().rate())}
+              aria-label={`${p().kind === 'hashing' ? 'Checksum of' : 'Upload of'} ${t().name}`}
+              testid="share-file-progress"
+            />
+          )}
+        </Show>
         <p class="cala-share__actions">
           <button
             type="button"

@@ -2,14 +2,14 @@
  * Sharing a recording, end to end (docs/data-sharing.md), without the DOM:
  *
  *   1. limits: `getShareLimits` up front; a recording that cannot fit (per
- *      share, open shares, the chosen space, the bucket) is refused before
+ *      share, open shares, the sharer's storage, the bucket) is refused before
  *      anything is encoded;
  *   2. encode: the share worker turns the recording into CALARAW1 chunks;
  *      each is stored locally (OPFS) before the worker may run further ahead;
  *   3. hash: SHA-256 of every file (`sha256File`);
  *   4. create: with every file's exact size and hash known, register the share
  *      (`createShare`, app `cala`, kind `raw-imaging`; the edge function
- *      checks lab membership and every limit again);
+ *      checks every limit again);
  *   5. upload: each file with `uploadShareFile` (one PUT, or multipart with
  *      resume), in order;
  *   6. finish: the edge function checks the files (`finishShare`); the local
@@ -103,6 +103,9 @@ export type SharePhase =
       /** Bytes hashed so far over every file, of `totalBytes`. */
       doneBytes: number;
       totalBytes: number;
+      /** Bytes hashed so far of this file, of `fileBytes`. */
+      fileDone: number;
+      fileBytes: number;
     }
   | { kind: 'creating'; files: number; bytes: number }
   | {
@@ -112,9 +115,12 @@ export type SharePhase =
       index: number;
       count: number;
       name: string;
-      /** Bytes stored so far over every file, of `totalBytes`. */
+      /** Bytes stored so far over every file, of `totalBytes` (may go down: a part is retried). */
       sentBytes: number;
       totalBytes: number;
+      /** Bytes stored so far of this file, of `fileBytes`. */
+      fileDone: number;
+      fileBytes: number;
     }
   | { kind: 'finishing'; shareId: string }
   | { kind: 'done'; shareId: string; bytes: number }
@@ -144,12 +150,8 @@ export type RecordingMeta = {
 
 /** What `create` gets besides the files; app and kinds are always `cala` / `raw-imaging`. */
 /** `benchmark_ok` is not asked: the use disclaimer covers it, so the runner always sends true. */
-export type ShareRequest = Omit<
-  NewShare,
-  'app' | 'kinds' | 'files' | 'meta' | 'lab_id' | 'benchmark_ok'
-> & {
-  /** The lab, or null for the uploader's personal space. */
-  lab_id: string | null;
+/** `terms_version`: the sharing terms the sharer agreed to with the rights box (`SHARE_TERMS_VERSION`). */
+export type ShareRequest = Omit<NewShare, 'app' | 'kinds' | 'files' | 'meta' | 'benchmark_ok'> & {
   meta: RecordingMeta;
 };
 
@@ -221,12 +223,7 @@ export function checkJob(job: ShareJob): void {
  * Why a share of `bytes` cannot be created now, or null if it fits every limit.
  * `about`: `bytes` is an estimate (the message says "about").
  */
-export function limitsError(
-  limits: ShareLimits,
-  labId: string | null,
-  bytes: number,
-  about = false,
-): string | null {
+export function limitsError(limits: ShareLimits, bytes: number, about = false): string | null {
   const size = `${about ? 'about ' : ''}${formatBytes(bytes)}`;
   if (bytes > limits.max_share_bytes) {
     return `This recording is ${size} compressed, above the ${formatBytes(limits.max_share_bytes)} limit per share.`;
@@ -234,10 +231,9 @@ export function limitsError(
   if (limits.open_used >= limits.open_max) {
     return `You already have ${limits.open_used} shares uploading or awaiting review, the most allowed at a time. Wait for the review, or delete one on the Storage page.`;
   }
-  const space = labId === null ? limits.personal : limits.labs.find((l) => l.lab_id === labId);
-  if (space && space.used + bytes > space.limit) {
-    const where = labId === null ? 'your personal space' : "the lab's space";
-    return `This recording (${size}) does not fit ${where}: ${formatBytes(space.used)} of ${formatBytes(space.limit)} used.`;
+  const { used, limit } = limits.user;
+  if (used + bytes > limit) {
+    return `This recording (${size}) does not fit your storage: ${formatBytes(used)} of ${formatBytes(limit)} used.`;
   }
   if (bytes > limits.global_free) {
     return 'CaLab storage is nearly full; please contact the CaLab team.';
@@ -367,7 +363,7 @@ export class ShareRunner {
       const e = job.encode.expect;
       const bpp = e.bitDepth === 16 ? 2 : 1;
       const estimate = estimateShareBytes(e.frameCount, e.width, e.height, bpp);
-      const refused = limitsError(this.limits, job.share.lab_id, estimate, true);
+      const refused = limitsError(this.limits, estimate, true);
       if (refused) throw new ShareRefused(refused);
       this.stored = await this.encode(job, this.limits);
     } catch (err) {
@@ -584,6 +580,8 @@ export class ShareRunner {
             name: f.name,
             doneBytes: before + done,
             totalBytes,
+            fileDone: done,
+            fileBytes: f.bytes,
           });
         progress(0);
         f.sha256 = await api.sha256File(await this.fileOf(stored, f), {
@@ -599,7 +597,6 @@ export class ShareRunner {
       this.checkCancel();
       const s = job.share;
       this.shareId = await api.createShare({
-        lab_id: s.lab_id,
         app: 'cala',
         kinds: ['raw-imaging'],
         title: s.title.trim(),
@@ -614,6 +611,7 @@ export class ShareRunner {
         benchmark_ok: true,
         rights_attested: s.rights_attested,
         protocol_attested: s.protocol_attested,
+        terms_version: s.terms_version,
         credit_name: s.credit_name.trim(),
         credit_lab: s.credit_lab.trim(),
         contact_ok: s.contact_ok,
@@ -634,6 +632,8 @@ export class ShareRunner {
           name: f.name,
           sentBytes: before + sent,
           totalBytes,
+          fileDone: sent,
+          fileBytes: f.bytes,
         });
       this.checkCancel();
       progress(0);

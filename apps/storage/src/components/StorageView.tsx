@@ -3,22 +3,21 @@ import { showToast, TabStrip, useLeaveGuard } from '@calab/ui';
 import { loadFieldOptions } from '@calab/community';
 import { createStorageStore } from '../lib/storage-store.ts';
 import { createUploadJob } from '../lib/upload-job.ts';
-import { SpaceBar } from './SpaceBar.tsx';
+import { UsageBar } from './UsageBar.tsx';
 import { SharesTable } from './SharesTable.tsx';
 import { NewShare } from './NewShare.tsx';
-import { LabsPanel } from './LabsPanel.tsx';
+import { Terms } from './Terms.tsx';
 
-type TabId = 'shares' | 'new' | 'labs';
+type TabId = 'shares' | 'new';
 
 export interface StorageViewProps {
   userId: string;
-  /** CaLab team (app_metadata.role = admin): sees every lab and may delete any share. */
-  isAdmin: boolean;
 }
 
-/** The signed-in page: the space and its usage, then the shares, a new share, or the labs. */
+/** The signed-in page: the user's usage, then their shares or a new share. */
 export function StorageView(props: StorageViewProps): JSX.Element {
-  const store = createStorageStore();
+  // eslint-disable-next-line solid/reactivity -- keyed on the user id: fixed for the component's life
+  const store = createStorageStore(props.userId);
   const [tab, setTab] = createSignal<TabId>('shares');
   const job = createUploadJob({
     userId: () => props.userId,
@@ -47,9 +46,7 @@ export function StorageView(props: StorageViewProps): JSX.Element {
 
   return (
     <div class="storage-view" data-testid="signed-in">
-      <Show when={tab() !== 'labs'}>
-        <SpaceBar store={store} />
-      </Show>
+      <UsageBar store={store} />
       <Show when={store.error()}>
         {(e) => (
           <p class="storage-error" role="alert" data-testid="store-error">
@@ -65,29 +62,12 @@ export function StorageView(props: StorageViewProps): JSX.Element {
         tabs={[
           { id: 'shares', label: 'Shares', testid: 'tab-shares' },
           { id: 'new', label: newLabel(), testid: 'tab-new' },
-          { id: 'labs', label: 'Labs', testid: 'tab-labs' },
         ]}
       />
       <div class="storage-panel" role="tabpanel">
         <Switch>
           <Match when={tab() === 'shares'}>
-            <SharesTable
-              store={store}
-              userId={props.userId}
-              isAdmin={props.isAdmin}
-              onNewShare={() => setTab('new')}
-            />
-          </Match>
-          <Match when={tab() === 'labs'}>
-            <LabsPanel
-              store={store}
-              userId={props.userId}
-              isAdmin={props.isAdmin}
-              onOpenLab={(id) => {
-                store.setSpace(id);
-                setTab('shares');
-              }}
-            />
+            <SharesTable store={store} onNewShare={() => setTab('new')} />
           </Match>
         </Switch>
         {/* Kept mounted, so a half-filled form survives a look at the other tabs. */}
@@ -95,6 +75,7 @@ export function StorageView(props: StorageViewProps): JSX.Element {
           <NewShare store={store} job={job} onDone={() => setTab('shares')} />
         </div>
       </div>
+      <Terms />
     </div>
   );
 }

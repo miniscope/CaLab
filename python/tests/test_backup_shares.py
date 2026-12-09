@@ -38,8 +38,8 @@ bs = _load_script()
 
 ID_A = "11111111-1111-4111-8111-111111111111"
 ID_B = "22222222-2222-4222-8222-222222222222"
-LAB = "33333333-3333-4333-8333-333333333333"
 USER = "44444444-4444-4444-8444-444444444444"
+OTHER_USER = "33333333-3333-4333-8333-333333333333"
 ENDPOINT = "https://proj.supabase.test/functions/v1/share"
 R2 = "https://r2.test/shares/"
 
@@ -82,15 +82,13 @@ class FakeBackend:
         self.fail_done = False
 
     def add(
-        self, share_id: str, files: dict[str, bytes], lab_id: str | None = LAB, **over: Any
+        self, share_id: str, files: dict[str, bytes], user_id: Any = USER, **over: Any
     ) -> dict[str, Any]:
         for name, data in files.items():
             self.objects[(share_id, name)] = data
         row = {
             "id": share_id,
-            "lab_id": lab_id,
-            "lab_name": "Aharoni lab" if lab_id else None,
-            "user_id": USER,
+            "user_id": user_id,
             "files": [
                 {"name": n, "bytes": len(b), "sha256": sha(b), "kind": "raw-imaging"}
                 for n, b in files.items()
@@ -178,7 +176,7 @@ def reason(dest: Path, share_id: str) -> str:
 
 
 def assert_rejected(backend: FakeBackend, dest: Path, share_id: str) -> None:
-    assert not (dest / LAB / share_id).exists()
+    assert not (dest / USER / share_id).exists()
     assert not (dest / ".incoming" / share_id).exists()
     assert (dest / ".rejected" / share_id / ".share.json").exists()
     assert share_id not in backend.done
@@ -198,7 +196,7 @@ def test_single_file_backed_up_read_only(backend: FakeBackend, dest: Path) -> No
 
     assert run_main(backend, dest) == 0
 
-    final = dest / LAB / ID_A
+    final = dest / USER / ID_A
     assert (final / "session 1.avi").read_bytes() == b"frames" * 1000
     assert json.loads((final / ".share.json").read_text()) == row
     assert mode(final) == 0o555
@@ -221,20 +219,20 @@ def test_multi_file_streams_in_blocks(
 
     assert run_main(backend, dest) == 0
 
-    final = dest / LAB / ID_A
+    final = dest / USER / ID_A
     for name, data in files.items():
         assert (final / name).read_bytes() == data
     assert sorted(n for _, n in backend.downloads) == sorted(files)
     assert backend.done == [ID_A]
 
 
-def test_personal_share_goes_to_personal_folder(backend: FakeBackend, dest: Path) -> None:
-    backend.add(ID_A, {"a.csv": b"1,2\n"}, lab_id=None)
+def test_share_goes_to_its_uploader_folder(backend: FakeBackend, dest: Path) -> None:
+    backend.add(ID_A, {"a.csv": b"1,2\n"}, user_id=OTHER_USER)
 
     assert run_main(backend, dest) == 0
 
-    assert (dest / f"personal-{USER}" / ID_A / "a.csv").read_bytes() == b"1,2\n"
-    assert not (dest / LAB).exists()
+    assert (dest / OTHER_USER / ID_A / "a.csv").read_bytes() == b"1,2\n"
+    assert not (dest / USER).exists()
     assert backend.done == [ID_A]
 
 
@@ -302,8 +300,9 @@ def test_duplicate_names_are_rejected(backend: FakeBackend, dest: Path) -> None:
 @pytest.mark.parametrize(
     ("field", "value", "why"),
     [
-        ("lab_id", "../../etc", "lab_id"),
-        ("lab_id", 5, "lab_id"),
+        ("user_id", "../../etc", "user_id"),
+        ("user_id", 5, "user_id"),
+        ("user_id", None, "user_id"),
         ("files", [], "no files"),
     ],
 )
@@ -320,19 +319,10 @@ def test_bad_row_fields_are_rejected(
     assert backend.done == []
 
 
-def test_personal_share_needs_a_valid_user_id(backend: FakeBackend, dest: Path) -> None:
-    backend.add(ID_A, {"a.txt": b"1"}, lab_id=None, user_id="../root")
-
-    assert run_main(backend, dest) == 1
-
-    assert "user_id" in reason(dest, ID_A)
-    assert backend.downloads == []
-
-
 @pytest.mark.parametrize("bad", ["../x", "not-a-uuid", "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", 42])
 def test_malformed_share_id_is_skipped(backend: FakeBackend, dest: Path, bad: Any) -> None:
     backend.add(bad, {"a.txt": b"1"})
-    backend.deleted.append({"id": bad, "lab_id": None})
+    backend.deleted.append({"id": bad, "user_id": USER})
 
     assert run_main(backend, dest) == 1
 
@@ -359,7 +349,7 @@ def test_rejection_does_not_stop_the_next_share(backend: FakeBackend, dest: Path
     assert run_main(backend, dest) == 1
 
     assert_rejected(backend, dest, ID_A)
-    assert (dest / LAB / ID_B / "b.bin").exists()
+    assert (dest / USER / ID_B / "b.bin").exists()
     assert backend.done == [ID_B]
 
 
@@ -372,7 +362,7 @@ def test_complete_share_on_disk_is_only_marked_done(backend: FakeBackend, dest: 
     backend.add(ID_A, {"a.bin": b"abc", "b.bin": b"defg"})
     backend.fail_done = True
     assert run_main(backend, dest) == 1  # stored, but ingest_done failed
-    assert (dest / LAB / ID_A / "b.bin").exists()
+    assert (dest / USER / ID_A / "b.bin").exists()
     assert backend.done == []
 
     backend.fail_done = False
@@ -385,7 +375,7 @@ def test_complete_share_on_disk_is_only_marked_done(backend: FakeBackend, dest: 
 
 def test_incomplete_share_on_disk_is_not_marked_done(backend: FakeBackend, dest: Path) -> None:
     backend.add(ID_A, {"a.bin": b"abc", "b.bin": b"defg"})
-    final = dest / LAB / ID_A
+    final = dest / USER / ID_A
     final.mkdir(parents=True)
     (final / "a.bin").write_bytes(b"abc")
     (final / "b.bin").write_bytes(b"deXg")  # right size, wrong content
@@ -399,7 +389,7 @@ def test_incomplete_share_on_disk_is_not_marked_done(backend: FakeBackend, dest:
 
 def test_crash_before_chmod_is_locked_down_on_resume(backend: FakeBackend, dest: Path) -> None:
     backend.add(ID_A, {"a.bin": b"abc"})
-    final = dest / LAB / ID_A
+    final = dest / USER / ID_A
     final.mkdir(parents=True)
     (final / "a.bin").write_bytes(b"abc")
 
@@ -416,7 +406,7 @@ def test_network_failure_is_retried_not_rejected(backend: FakeBackend, dest: Pat
 
     assert run_main(backend, dest) == 1
 
-    assert not (dest / LAB / ID_A).exists()
+    assert not (dest / USER / ID_A).exists()
     assert not (dest / ".rejected" / ID_A).exists()
     assert not (dest / ".incoming" / ID_A).exists()
     assert backend.done == []
@@ -433,7 +423,7 @@ def test_leftover_incoming_is_replaced(backend: FakeBackend, dest: Path) -> None
     (stale / "a.bin").write_bytes(b"partial")
 
     assert run_main(backend, dest) == 0
-    assert (dest / LAB / ID_A / "a.bin").read_bytes() == b"abc"
+    assert (dest / USER / ID_A / "a.bin").read_bytes() == b"abc"
 
 
 # ---------------------------------------------------------------------------
@@ -443,59 +433,57 @@ def test_leftover_incoming_is_replaced(backend: FakeBackend, dest: Path) -> None
 
 def test_deleted_share_is_removed_and_confirmed(backend: FakeBackend, dest: Path) -> None:
     backend.add(ID_A, {"a.bin": b"abc"})
-    backend.add(ID_B, {"b.bin": b"def"}, lab_id=None)
+    backend.add(ID_B, {"b.bin": b"def"}, user_id=OTHER_USER)
     assert run_main(backend, dest) == 0
-    assert mode(dest / LAB / ID_A) == 0o555
+    assert mode(dest / USER / ID_A) == 0o555
 
     backend.approved.clear()
     backend.deleted = [
-        {"id": ID_A, "lab_id": LAB, "user_id": USER},
-        {"id": ID_B, "lab_id": None, "user_id": USER},
+        {"id": ID_A, "user_id": USER},
+        {"id": ID_B, "user_id": OTHER_USER},
     ]
     assert run_main(backend, dest) == 0
 
-    assert not (dest / LAB / ID_A).exists()
-    assert not (dest / f"personal-{USER}" / ID_B).exists()
-    assert (dest / LAB).is_dir()  # the lab folder itself stays
+    assert not (dest / USER / ID_A).exists()
+    assert not (dest / OTHER_USER / ID_B).exists()
+    assert (dest / USER).is_dir()  # the uploader folder itself stays
     assert backend.removed == [ID_A, ID_B]
 
 
 def test_deleted_share_goes_straight_to_its_owner_folder(backend: FakeBackend, dest: Path) -> None:
-    other = "66666666-6666-4666-8666-666666666666"
-    for owner in (LAB, f"personal-{USER}", other):
+    for owner in (USER, OTHER_USER):
         (dest / owner / ID_A).mkdir(parents=True)
-    backend.deleted = [{"id": ID_A, "lab_id": None, "user_id": USER}]
+    backend.deleted = [{"id": ID_A, "user_id": USER}]
 
     assert run_main(backend, dest) == 0
 
-    assert not (dest / f"personal-{USER}" / ID_A).exists()
+    assert not (dest / USER / ID_A).exists()
     # Only the owner named by the row is touched, no search across folders.
-    assert (dest / LAB / ID_A).is_dir()
-    assert (dest / other / ID_A).is_dir()
+    assert (dest / OTHER_USER / ID_A).is_dir()
     assert backend.removed == [ID_A]
 
 
 @pytest.mark.parametrize("user_id", [None, "../root"])
-def test_deleted_personal_share_without_user_id_is_searched(
+def test_deleted_share_without_user_id_is_searched(
     backend: FakeBackend, dest: Path, user_id: Any
 ) -> None:
-    backend.add(ID_A, {"a.bin": b"abc"}, lab_id=None)
+    backend.add(ID_A, {"a.bin": b"abc"})
     assert run_main(backend, dest) == 0
-    assert (dest / f"personal-{USER}" / ID_A).is_dir()
+    assert (dest / USER / ID_A).is_dir()
 
     backend.approved.clear()
-    entry: dict[str, Any] = {"id": ID_A, "lab_id": None}
+    entry: dict[str, Any] = {"id": ID_A}
     if user_id is not None:
         entry["user_id"] = user_id
     backend.deleted = [entry]
     assert run_main(backend, dest) == 0
 
-    assert not (dest / f"personal-{USER}" / ID_A).exists()
+    assert not (dest / USER / ID_A).exists()
     assert backend.removed == [ID_A]
 
 
 def test_deleted_share_never_backed_up_is_just_confirmed(backend: FakeBackend, dest: Path) -> None:
-    backend.deleted = [{"id": ID_A, "lab_id": LAB, "user_id": USER}]
+    backend.deleted = [{"id": ID_A, "user_id": USER}]
 
     assert run_main(backend, dest) == 0
 
@@ -510,7 +498,7 @@ def test_deleted_share_also_drops_rejected_copy(backend: FakeBackend, dest: Path
     assert (dest / ".rejected" / ID_A).is_dir()
 
     backend.approved.clear()
-    backend.deleted = [{"id": ID_A, "lab_id": LAB, "user_id": USER}]
+    backend.deleted = [{"id": ID_A, "user_id": USER}]
     assert run_main(backend, dest) == 0
 
     assert not (dest / ".rejected" / ID_A).exists()
@@ -523,19 +511,19 @@ def test_removal_never_follows_a_symlink_out_of_dest(
     outside = tmp_path / "precious"
     outside.mkdir()
     (outside / "keep.txt").write_text("keep")
-    (dest / LAB).mkdir()
-    (dest / LAB / ID_A).symlink_to(outside)
-    backend.deleted = [{"id": ID_A, "lab_id": LAB, "user_id": USER}]
+    (dest / USER).mkdir()
+    (dest / USER / ID_A).symlink_to(outside)
+    backend.deleted = [{"id": ID_A, "user_id": USER}]
 
     assert run_main(backend, dest) == 0
 
     assert (outside / "keep.txt").read_text() == "keep"
-    assert not (dest / LAB / ID_A).is_symlink()
+    assert not (dest / USER / ID_A).is_symlink()
 
 
 def test_inside_guard() -> None:
     root = Path("/srv/data")
-    assert bs.inside(root, root / LAB / ID_A)
+    assert bs.inside(root, root / USER / ID_A)
     assert not bs.inside(root, root)
     assert not bs.inside(root, root / ".." / "etc")
     assert not bs.inside(root, Path("/srv/data2/x"))
@@ -551,18 +539,18 @@ def test_inside_guard() -> None:
 def test_dry_run_writes_nothing(backend: FakeBackend, dest: Path) -> None:
     backend.add(ID_A, {"a.bin": b"abc"})
     backend.add(ID_B, {"b.bin": b"def"})
-    (dest / LAB / ID_B).mkdir(parents=True)  # on disk: dry run must not mark it done
+    (dest / USER / ID_B).mkdir(parents=True)  # on disk: dry run must not mark it done
     gone = "55555555-5555-4555-8555-555555555555"
-    (dest / LAB / gone).mkdir()
-    backend.deleted = [{"id": gone, "lab_id": LAB, "user_id": USER}]
+    (dest / USER / gone).mkdir()
+    backend.deleted = [{"id": gone, "user_id": USER}]
 
     assert run_main(backend, dest, "--dry-run") == 0
 
     assert backend.downloads == []
     assert backend.done == backend.removed == []
     assert [c["action"] for c in backend.calls] == ["ingest_list"]
-    assert sorted(p.name for p in dest.iterdir()) == sorted([LAB, ".backup.lock"])
-    assert sorted(p.name for p in (dest / LAB).iterdir()) == sorted([ID_B, gone])
+    assert sorted(p.name for p in dest.iterdir()) == sorted([USER, ".backup.lock"])
+    assert sorted(p.name for p in (dest / USER).iterdir()) == sorted([ID_B, gone])
 
 
 def test_lock_held_exits_without_calls(backend: FakeBackend, dest: Path) -> None:
@@ -573,7 +561,7 @@ def test_lock_held_exits_without_calls(backend: FakeBackend, dest: Path) -> None
         fcntl.flock(f, fcntl.LOCK_UN)
 
     assert backend.calls == []
-    assert not (dest / LAB).exists()
+    assert not (dest / USER).exists()
 
 
 def test_missing_token_exits_2(

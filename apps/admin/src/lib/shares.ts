@@ -1,8 +1,8 @@
-// Pure helpers for the Shares and Labs views
+// Pure helpers for the Shares view
 // (docs/superpowers/specs/2026-12-08-calab-data-storage-design.md): table
-// filters, status labels, usage per lab, and the text-head preview.
+// filters, status labels, usage per uploader, and the text-head preview.
 
-import type { Lab, PresignedRequest, Share, ShareApp, ShareStatus } from '@calab/community';
+import type { PresignedRequest, Share, ShareApp, ShareStatus } from '@calab/community';
 import type { DeclaredRecording } from './donations.ts';
 
 // ---------------------------------------------------------------------------
@@ -10,11 +10,11 @@ import type { DeclaredRecording } from './donations.ts';
 // ---------------------------------------------------------------------------
 
 const GiB = 1024 ** 3;
-export const BYTES_PER_GB = GiB;
-/** `SHARE_LAB_LIMIT_BYTES` default, in force when `labs.limit_bytes` is null. */
-export const DEFAULT_LAB_LIMIT_BYTES = 500 * GiB;
+const TiB = 1024 * GiB;
+/** `SHARE_USER_LIMIT_BYTES` default: each login's storage. */
+export const USER_LIMIT_BYTES = 500 * GiB;
 /** `SHARE_GLOBAL_CAP_BYTES` default: the whole bucket. */
-export const BUCKET_CAP_BYTES = 3 * 1024 * GiB;
+export const BUCKET_CAP_BYTES = 3 * TiB;
 
 // ---------------------------------------------------------------------------
 // Statuses and filters
@@ -43,24 +43,17 @@ export function statusLabel(s: ShareStatus): string {
   return STATUS_LABELS[s] ?? s;
 }
 
-/** Lab filter: every share, the personal spaces only, or one lab's id. */
-export type LabFilter = 'all' | 'personal' | string;
-
 export interface ShareFilters {
   status: ShareStatus | 'all';
   app: ShareApp | 'all';
-  lab: LabFilter;
 }
 
 /** What the Shares view opens with: what needs a decision. */
-export const DEFAULT_SHARE_FILTERS: ShareFilters = { status: 'uploaded', app: 'all', lab: 'all' };
+export const DEFAULT_SHARE_FILTERS: ShareFilters = { status: 'uploaded', app: 'all' };
 
 export function filterShares(rows: readonly Share[], f: ShareFilters): Share[] {
   return rows.filter(
-    (r) =>
-      (f.status === 'all' || r.status === f.status) &&
-      (f.app === 'all' || r.app === f.app) &&
-      (f.lab === 'all' || (f.lab === 'personal' ? r.lab_id === null : r.lab_id === f.lab)),
+    (r) => (f.status === 'all' || r.status === f.status) && (f.app === 'all' || r.app === f.app),
   );
 }
 
@@ -71,12 +64,6 @@ export function countShareStatuses(rows: readonly Share[]): Record<ShareStatus, 
   >;
   for (const r of rows) if (r.status in counts) counts[r.status] += 1;
   return counts;
-}
-
-/** A share's lab name; "Personal" for the uploader's personal space. */
-export function labName(labs: readonly Pick<Lab, 'id' | 'name'>[], labId: string | null): string {
-  if (labId === null) return 'Personal';
-  return labs.find((l) => l.id === labId)?.name ?? `lab ${labId.slice(0, 8)}`;
 }
 
 /** Who uploaded: their sign-in email, else the credit name, else the start of the user id. */
@@ -104,30 +91,41 @@ export function canDeleteShare(r: Pick<Share, 'status'>): boolean {
 // Usage
 // ---------------------------------------------------------------------------
 
-/** Shares that hold space: every share not rejected or deleted (as the edge function counts). */
-export function holdsSpace(r: Pick<Share, 'status'>): boolean {
+/** Shares that count against storage: every share not rejected or deleted (as the edge function counts). */
+export function holdsStorage(r: Pick<Share, 'status'>): boolean {
   return r.status !== 'rejected' && r.status !== 'deleted';
-}
-
-/** Declared bytes held per lab id; the personal spaces together under `null`. */
-export function usageByLab(rows: readonly Share[]): Map<string | null, number> {
-  const out = new Map<string | null, number>();
-  for (const r of rows) {
-    if (!holdsSpace(r)) continue;
-    out.set(r.lab_id, (out.get(r.lab_id) ?? 0) + (r.declared_bytes ?? 0));
-  }
-  return out;
 }
 
 export function totalUsage(rows: readonly Share[]): number {
   let n = 0;
-  for (const r of rows) if (holdsSpace(r)) n += r.declared_bytes ?? 0;
+  for (const r of rows) if (holdsStorage(r)) n += r.declared_bytes ?? 0;
   return n;
 }
 
-/** The limit in force for a lab. */
-export function labLimit(lab: Pick<Lab, 'limit_bytes'>): number {
-  return lab.limit_bytes ?? DEFAULT_LAB_LIMIT_BYTES;
+/** One uploader's storage use. */
+export interface UploaderUsage {
+  user_id: string;
+  /** Their sign-in email (from the first row that has one), else the user id. */
+  label: string;
+  used: number;
+}
+
+/**
+ * Declared bytes held per uploader (shares not rejected or deleted), largest
+ * first; ties by label. Uploaders with nothing held are left out.
+ */
+export function usageByUploader(rows: readonly Share[]): UploaderUsage[] {
+  const by = new Map<string, UploaderUsage>();
+  for (const r of rows) {
+    if (!holdsStorage(r)) continue;
+    const u = by.get(r.user_id) ?? { user_id: r.user_id, label: '', used: 0 };
+    u.used += r.declared_bytes ?? 0;
+    if (!u.label && r.uploader_email) u.label = r.uploader_email;
+    by.set(r.user_id, u);
+  }
+  return [...by.values()]
+    .map((u) => ({ ...u, label: u.label || u.user_id }))
+    .sort((a, b) => b.used - a.used || a.label.localeCompare(b.label));
 }
 
 /** Used share of a limit as "12%" (one decimal under 10%). */
@@ -135,15 +133,6 @@ export function percent(used: number, limit: number): string {
   if (!(limit > 0)) return '-';
   const p = (100 * used) / limit;
   return p < 10 ? `${p.toFixed(1)}%` : `${Math.round(p)}%`;
-}
-
-/** A limit typed in GB (binary, like formatBytes) as bytes, or null if not a positive number. */
-export function parseLimitGb(text: string): number | null {
-  const t = text.trim();
-  if (!/^\d+(\.\d+)?$/.test(t)) return null;
-  const gb = Number(t);
-  if (!(gb > 0) || !Number.isFinite(gb)) return null;
-  return Math.round(gb * BYTES_PER_GB);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-// Shares and labs live in the donation Supabase project ("Cala"). With a
+// Shares live in the donation Supabase project ("Cala"). With a
 // separate donation project (VITE_DONATION_SUPABASE_*) they need their own
 // sign-in: an admin account of that project, as for Legacy donations.
 
@@ -24,8 +24,8 @@ export function DonationProjectGate(props: {
       fallback={
         <div class="view">
           <p class="note">
-            Shares and labs live in their own Supabase project. Sign in with your admin account of
-            that project.
+            Shares live in their own Supabase project. Sign in with your admin account of that
+            project.
           </p>
           <AuthGate
             user={donationUser}

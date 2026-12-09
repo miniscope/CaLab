@@ -2,15 +2,15 @@
 
 The **Share data** panel (bottom of the Run tab) shares the open recording
 through CaLab storage, compressed without loss, with its metadata. The storage
-service itself (shares, labs, limits, review, backup) is designed in
+service itself (shares, limits, review, backup) is designed in
 [docs/superpowers/specs/2026-12-08-calab-data-storage-design.md](../../../docs/superpowers/specs/2026-12-08-calab-data-storage-design.md);
 this page covers cala's side.
 
-Who sees a share: the sharer, the members of the lab it is shared into (if
-any; otherwise it goes to the sharer's personal space) and the CaLab team.
-Nothing is public. The CaLab team reviews each share, then backs it up to the
-lab server. The sharer can delete it at any time, in cala ("My shared
-recordings") or on the Storage page.
+Who sees a share: the sharer and the CaLab team. Nothing is public. Each
+sign-in has 500 GB of storage; the panel shows how much is used and how many
+shares await review (at most 3 at a time). The CaLab team reviews each share,
+then backs it up to the lab server. The sharer can delete it at any time, in
+cala ("My shared recordings") or on the Storage page.
 
 Required before the button enables: your name and lab (credit; the edge
 function refuses a share without them) and both boxes, "I am authorized to
@@ -22,8 +22,8 @@ benchmark opt-in: cala always sends `benchmark_ok: true`.
 ## Flow
 
 ```text
-form (title, space: Personal or a lab, biology/optics, credit, consent)
-  │ getShareLimits      refuse early: per share, open shares (3), the space, the bucket
+form (title, biology/optics, credit, consent)
+  │ getShareLimits      refuse early: per share, open shares (3), your storage, the bucket
   │ share worker        decode → CALARAW1 → gzip → OPFS (frames-NNNN.calaraw.gz)
   │ sha256File          every file: chunks, timestamps.csv, meta.json
   │ createShare         app 'cala', kinds ['raw-imaging'], files [{name, bytes, sha256, kind}]

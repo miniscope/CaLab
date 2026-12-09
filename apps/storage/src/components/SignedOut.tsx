@@ -12,8 +12,7 @@ export function SignedOut(): JSX.Element {
         <h2 class="storage-card__title">Share data with the CaLab team</h2>
         <p>
           Send your calcium imaging recordings, behavior annotations, traces and results to the
-          CaLab team, privately. Each share belongs to you or to your lab: only you, the members of
-          that lab and the CaLab team can see it. Nothing is public.
+          CaLab team, privately. Only you and the CaLab team see your shares. Nothing is public.
         </p>
         <ol class="storage-steps">
           <li>
@@ -25,7 +24,7 @@ export function SignedOut(): JSX.Element {
           </li>
           <li>
             <strong>Backup.</strong> Approved shares are copied to the lab server. The files stay
-            here too, so you and your lab can still download them.
+            here too, so you can still download them.
           </li>
         </ol>
         <div class="storage-signin">
@@ -42,9 +41,8 @@ export function SignedOut(): JSX.Element {
       <section class="storage-card">
         <h2 class="storage-card__title">Limits</h2>
         <ul class="storage-list">
-          <li>500 GB per share.</li>
-          <li>500 GB per lab, and 500 GB in your personal space.</li>
-          <li>3 shares uploading or awaiting review at a time, per person.</li>
+          <li>500 GB of storage per account; one share may use all of it.</li>
+          <li>3 shares uploading or awaiting review at a time.</li>
           <li>Uploads not finished within 48 hours are removed.</li>
         </ul>
       </section>
@@ -54,10 +52,7 @@ export function SignedOut(): JSX.Element {
         <KindList />
       </section>
 
-      <section class="storage-card">
-        <h2 class="storage-card__title">Terms</h2>
-        <Terms />
-      </section>
+      <Terms />
     </div>
   );
 }

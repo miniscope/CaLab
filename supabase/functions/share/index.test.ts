@@ -3,7 +3,7 @@
  *
  * The handler runs against in-memory fakes of the database and the object
  * store (createHandler deps); the R2 client is checked against a recording
- * fetch. RLS on labs / lab_members / shares is covered by supabase/tests/rls/.
+ * fetch. RLS on shares is covered by supabase/tests/rls/.
  *
  * Run with: deno test --allow-env --allow-net index.test.ts
  */
@@ -21,10 +21,7 @@ import {
   type CompletedPart,
   createHandler,
   fileAllowed,
-  type LabRole,
-  type LabRow,
   MAX_FILE_BYTES,
-  type NewLab,
   type NewShare,
   notificationText,
   type ObjectStore,
@@ -70,12 +67,6 @@ const COUNTED = (s: ShareStatus) => s !== 'rejected' && s !== 'deleted';
 
 class FakeDb implements ShareDb {
   shares = new Map<string, ShareRow>();
-  labs = new Map<string, LabRow>();
-  members = new Map<
-    string,
-    { lab_id: string; user_id: string; email: string | null; role: LabRole }
-  >();
-  emails = new Map<string, string>();
   private seq = 0;
 
   constructor(private clock: Clock) {}
@@ -145,11 +136,8 @@ class FakeDb implements ShareDb {
       .filter((r) => COUNTED(r.status) && pred(r))
       .reduce((s, r) => s + r.declared_bytes, 0);
   }
-  labUsage(labId: string) {
-    return Promise.resolve(this.sum((r) => r.lab_id === labId));
-  }
-  personalUsage(userId: string) {
-    return Promise.resolve(this.sum((r) => r.user_id === userId && r.lab_id === null));
+  userUsage(userId: string) {
+    return Promise.resolve(this.sum((r) => r.user_id === userId));
   }
   totalUsage() {
     return Promise.resolve(this.sum(() => true));
@@ -175,60 +163,6 @@ class FakeDb implements ShareDb {
         .filter((r) => r.status === 'deleted' && !r.backup_removed)
         .map((r) => structuredClone(r)),
     );
-  }
-  getLab(id: string) {
-    const l = this.labs.get(id);
-    return Promise.resolve(l ? { ...l } : null);
-  }
-  labNames(ids: string[]) {
-    return Promise.resolve(
-      new Map(ids.filter((i) => this.labs.has(i)).map((i) => [i, this.labs.get(i)!.name])),
-    );
-  }
-  createLab(lab: NewLab, userId: string, email: string | null) {
-    const id = this.id('1abe1abe');
-    this.labs.set(id, {
-      ...lab,
-      id,
-      limit_bytes: null,
-      created_by: userId,
-      created_at: this.clock.iso(),
-    });
-    this.members.set(`${id}:${userId}`, { lab_id: id, user_id: userId, email, role: 'manager' });
-    return Promise.resolve(id);
-  }
-  userLabs(userId: string) {
-    return Promise.resolve(
-      [...this.members.values()]
-        .filter((m) => m.user_id === userId)
-        .map((m) => ({ lab: { ...this.labs.get(m.lab_id)! }, role: m.role })),
-    );
-  }
-  memberRole(labId: string, userId: string) {
-    return Promise.resolve(this.members.get(`${labId}:${userId}`)?.role ?? null);
-  }
-  upsertMember(labId: string, userId: string, email: string, role: LabRole) {
-    this.members.set(`${labId}:${userId}`, { lab_id: labId, user_id: userId, email, role });
-    return Promise.resolve();
-  }
-  removeMember(labId: string, userId: string) {
-    const m = this.members.get(`${labId}:${userId}`);
-    if (!m) return Promise.resolve('not_member' as const);
-    const managers = [...this.members.values()].filter(
-      (x) => x.lab_id === labId && x.role === 'manager',
-    ).length;
-    if (m.role === 'manager' && managers <= 1) return Promise.resolve('last_manager' as const);
-    this.members.delete(`${labId}:${userId}`);
-    return Promise.resolve('ok' as const);
-  }
-  userIdByEmail(email: string) {
-    return Promise.resolve(this.emails.get(email.trim().toLowerCase()) ?? null);
-  }
-  setLabLimit(labId: string, limitBytes: number | null) {
-    const l = this.labs.get(labId);
-    if (!l) return Promise.resolve(false);
-    l.limit_bytes = limitBytes;
-    return Promise.resolve(true);
   }
 }
 
@@ -355,13 +289,9 @@ const INGEST_TOKEN = 'i'.repeat(40);
 const ALLOWED_ORIGIN = 'http://localhost:5173';
 const SHA = 'ab'.repeat(32);
 
-function setup(
-  envOverrides: Partial<ShareEnv> = {},
-  notify?: (row: ShareRow, lab: LabRow | null) => Promise<void>,
-) {
+function setup(envOverrides: Partial<ShareEnv> = {}, notify?: (row: ShareRow) => Promise<void>) {
   const clock = new Clock();
   const db = new FakeDb(clock);
-  for (const u of [ALICE, BOB, CAROL, ADMIN]) db.emails.set(u.email!, u.id);
   const store = new FakeStore();
   const env: ShareEnv = {
     ...readEnv((k) => (k === 'INGEST_TOKEN' ? INGEST_TOKEN : undefined)),
@@ -446,16 +376,9 @@ function createBody(extra: Record<string, unknown> = {}) {
     credit_name: 'A. Uploader',
     credit_lab: 'Some Lab',
     contact_ok: false,
+    terms_version: '2026-12-v1',
     ...extra,
   };
-}
-
-/** Alice's lab with bob as member; carol outside. */
-async function labWithBob(env: Env): Promise<string> {
-  const lab = (await env.ok({ action: 'lab_create', name: 'Golshani lab' }, { as: 'alice' }))
-    .lab_id as string;
-  await env.ok({ action: 'lab_add_member', lab_id: lab, email: 'bob@lab.org' }, { as: 'alice' });
-  return lab;
 }
 
 async function createShare(env: Env, as = 'alice', extra: Record<string, unknown> = {}) {
@@ -547,9 +470,6 @@ Deno.test('every user action needs a real sign-in: none is 401, anonymous is 403
   const env = setup();
   for (const action of [
     'limits',
-    'lab_create',
-    'lab_add_member',
-    'lab_remove_member',
     'create',
     'upload_start',
     'upload_parts',
@@ -558,7 +478,6 @@ Deno.test('every user action needs a real sign-in: none is 401, anonymous is 403
     'download_url',
     'delete',
     'review',
-    'set_lab_limit',
   ]) {
     assertEquals((await env.call({ action })).status, 401, action);
     const guest = await env.call({ action }, { as: 'guest' });
@@ -568,50 +487,49 @@ Deno.test('every user action needs a real sign-in: none is 401, anonymous is 403
     assertEquals((await env.call({ action }, ingestAs())).status, 401, action);
   }
   assertEquals(env.db.shares.size, 0);
-  assertEquals(env.db.labs.size, 0);
 });
 
-Deno.test('review and set_lab_limit are admin only', async () => {
+Deno.test('the old lab actions are gone', async () => {
+  const env = setup();
+  for (const action of ['lab_create', 'lab_add_member', 'lab_remove_member', 'set_lab_limit']) {
+    const r = await env.call({ action }, { as: 'admin' });
+    assertEquals(r.status, 400, action);
+    assertStringIncludes(r.json.error as string, 'unknown action', action);
+  }
+});
+
+Deno.test('review is admin only', async () => {
   const env = setup();
   const id = await uploaded(env);
-  const lab = await labWithBob(env);
-  for (const body of [
+  const r = await env.call(
     { action: 'review', share_id: id, decision: 'approve' },
-    { action: 'set_lab_limit', lab_id: lab, limit_bytes: 1 },
-  ]) {
-    const r = await env.call(body, { as: 'alice' });
-    assertEquals(r.status, 403);
-    assertEquals(r.json.error, 'admin only');
-  }
+    { as: 'alice' },
+  );
+  assertEquals(r.status, 403);
+  assertEquals(r.json.error, 'admin only');
   assertEquals(env.db.shares.get(id)!.status, 'uploaded');
-  assertEquals(env.db.labs.get(lab)!.limit_bytes, null);
 });
 
 // ── limits ─────────────────────────────────────────────────────────────────
 
-Deno.test('limits reports the caller usage, labs and the free bucket space', async () => {
+Deno.test('limits reports the caller usage and the free bucket space', async () => {
   const env = setup({ globalCapBytes: 1_000_000 });
-  const lab = await labWithBob(env);
-  await createShare(env, 'alice'); // personal, 6534 bytes
-  await createShare(env, 'bob', { lab_id: lab }); // lab
-  env.db.labs.get(lab)!.limit_bytes = 50_000;
+  await createShare(env, 'alice'); // 6534 bytes
+  await createShare(env, 'bob');
 
   const r = await env.ok({ action: 'limits' }, { as: 'alice' });
   assertEquals(r, {
     max_share_bytes: env.env.maxBytes,
     open_max: 3,
     open_used: 1,
-    personal: { limit: env.env.labLimitBytes, used: 6534 },
-    labs: [{ lab_id: lab, limit: 50_000, used: 6534 }],
+    user: { limit: env.env.userLimitBytes, used: 6534 },
     global_free: 1_000_000 - 2 * 6534,
-    lab_limit_default: env.env.labLimitBytes,
     global_cap: 1_000_000,
     global_used: 2 * 6534,
   });
   const carol = await env.ok({ action: 'limits' }, { as: 'carol' });
-  assertEquals(carol.labs, []);
   assertEquals(carol.open_used, 0);
-  assertEquals(carol.personal, { limit: env.env.labLimitBytes, used: 0 });
+  assertEquals(carol.user, { limit: env.env.userLimitBytes, used: 0 });
 });
 
 Deno.test('limits: global_free never goes negative', async () => {
@@ -620,165 +538,6 @@ Deno.test('limits: global_free never goes negative', async () => {
   env.env.globalCapBytes = 1;
   const r = await env.ok({ action: 'limits' }, { as: 'alice' });
   assertEquals([r.global_free, r.global_cap, r.global_used], [0, 1, 6534]);
-});
-
-// ── labs ───────────────────────────────────────────────────────────────────
-
-Deno.test('lab_create makes the caller manager; name is required, lengths bounded', async () => {
-  const env = setup();
-  const r = await env.ok(
-    { action: 'lab_create', name: '  Golshani lab ', pi: 'P. Golshani', institution: 'UCLA' },
-    { as: 'alice' },
-  );
-  const lab = env.db.labs.get(r.lab_id as string)!;
-  assertEquals([lab.name, lab.pi, lab.institution], ['Golshani lab', 'P. Golshani', 'UCLA']);
-  assertEquals(await env.db.memberRole(lab.id, ALICE.id), 'manager');
-  assertEquals(env.db.members.get(`${lab.id}:${ALICE.id}`)!.email, 'alice@lab.org');
-
-  for (const [body, needle] of [
-    [{}, 'name'],
-    [{ name: '   ' }, 'name'],
-    [{ name: 'x'.repeat(121) }, 'name'],
-    [{ name: 'ok', pi: 'x'.repeat(121) }, 'pi'],
-    [{ name: 'ok', institution: 'x'.repeat(201) }, 'institution'],
-    [{ name: 'ok', pi: 5 }, 'pi'],
-  ] as const) {
-    const bad = await env.call({ action: 'lab_create', ...body }, { as: 'alice' });
-    assertEquals(bad.status, 400, JSON.stringify(body));
-    assertStringIncludes(bad.json.error as string, needle);
-  }
-});
-
-Deno.test('lab_add_member: manager or admin only; unknown email is 404', async () => {
-  const env = setup();
-  const lab = await labWithBob(env);
-  assertEquals(await env.db.memberRole(lab, BOB.id), 'member');
-
-  // bob is only a member, carol is outside: the lab is invisible to her.
-  const byMember = await env.call(
-    { action: 'lab_add_member', lab_id: lab, email: 'carol@other.org' },
-    { as: 'bob' },
-  );
-  assertEquals(byMember.status, 403);
-  const byOutsider = await env.call(
-    { action: 'lab_add_member', lab_id: lab, email: 'carol@other.org' },
-    { as: 'carol' },
-  );
-  assertEquals(byOutsider.status, 404);
-  assertEquals(await env.db.memberRole(lab, CAROL.id), null);
-
-  const unknown = await env.call(
-    { action: 'lab_add_member', lab_id: lab, email: 'nobody@lab.org' },
-    { as: 'alice' },
-  );
-  assertEquals(unknown.status, 404);
-  assertEquals(unknown.json.error, 'no CaLab account for this email yet');
-
-  // An admin who is no member may add; email is matched case-insensitively.
-  const r = await env.ok(
-    { action: 'lab_add_member', lab_id: lab, email: ' Carol@Other.org ', role: 'manager' },
-    { as: 'admin' },
-  );
-  assertEquals(r, { user_id: CAROL.id });
-  assertEquals(await env.db.memberRole(lab, CAROL.id), 'manager');
-
-  // Unknown lab, bad input.
-  const missing = '99999999-0000-4000-8000-000000000000';
-  assertEquals(
-    (
-      await env.call(
-        { action: 'lab_add_member', lab_id: missing, email: 'bob@lab.org' },
-        { as: 'admin' },
-      )
-    ).status,
-    404,
-  );
-  for (const body of [
-    { lab_id: 'x', email: 'bob@lab.org' },
-    { lab_id: lab, email: 'not an email' },
-    { lab_id: lab, email: 42 },
-    { lab_id: lab, email: 'bob@lab.org', role: 'owner' },
-  ]) {
-    assertEquals(
-      (await env.call({ action: 'lab_add_member', ...body }, { as: 'alice' })).status,
-      400,
-      JSON.stringify(body),
-    );
-  }
-});
-
-Deno.test('lab_add_member promotes an existing member but never demotes a manager', async () => {
-  const env = setup();
-  const lab = await labWithBob(env);
-  await env.ok(
-    { action: 'lab_add_member', lab_id: lab, email: 'bob@lab.org', role: 'manager' },
-    { as: 'alice' },
-  );
-  assertEquals(await env.db.memberRole(lab, BOB.id), 'manager');
-  await env.ok(
-    { action: 'lab_add_member', lab_id: lab, email: 'alice@lab.org', role: 'member' },
-    { as: 'alice' },
-  );
-  assertEquals(await env.db.memberRole(lab, ALICE.id), 'manager');
-});
-
-Deno.test('lab_remove_member: managers remove members, never the last manager', async () => {
-  const env = setup();
-  const lab = await labWithBob(env);
-  const remove = (user_id: string, as: string) =>
-    env.call({ action: 'lab_remove_member', lab_id: lab, user_id }, { as });
-
-  assertEquals((await remove(ALICE.id, 'bob')).status, 403); // member
-  assertEquals((await remove(BOB.id, 'carol')).status, 404); // outsider
-  const last = await remove(ALICE.id, 'alice');
-  assertEquals(last.status, 409);
-  assertStringIncludes(last.json.error as string, 'at least one manager');
-  assertEquals((await remove(CAROL.id, 'alice')).status, 404); // not a member
-  assertEquals((await remove(BOB.id, 'alice')).status, 200);
-  assertEquals(await env.db.memberRole(lab, BOB.id), null);
-
-  // With a second manager, a manager may leave; admins may remove anyone else.
-  await env.ok(
-    { action: 'lab_add_member', lab_id: lab, email: 'carol@other.org', role: 'manager' },
-    { as: 'alice' },
-  );
-  assertEquals((await remove(ALICE.id, 'alice')).status, 200);
-  assertEquals((await remove(CAROL.id, 'admin')).status, 409); // the last one now
-  assertEquals(
-    (await env.call({ action: 'lab_remove_member', lab_id: lab, user_id: 'x' }, { as: 'admin' }))
-      .status,
-    400,
-  );
-});
-
-Deno.test('set_lab_limit sets and clears the override; validates', async () => {
-  const env = setup();
-  const lab = await labWithBob(env);
-  await env.ok({ action: 'set_lab_limit', lab_id: lab, limit_bytes: 1000 }, { as: 'admin' });
-  assertEquals(env.db.labs.get(lab)!.limit_bytes, 1000);
-  await env.ok({ action: 'set_lab_limit', lab_id: lab, limit_bytes: null }, { as: 'admin' });
-  assertEquals(env.db.labs.get(lab)!.limit_bytes, null);
-  for (const limit of [-1, 1.5, '1000', undefined]) {
-    assertEquals(
-      (
-        await env.call(
-          { action: 'set_lab_limit', lab_id: lab, limit_bytes: limit },
-          { as: 'admin' },
-        )
-      ).status,
-      400,
-      String(limit),
-    );
-  }
-  assertEquals(
-    (
-      await env.call(
-        { action: 'set_lab_limit', lab_id: '99999999-0000-4000-8000-000000000000', limit_bytes: 1 },
-        { as: 'admin' },
-      )
-    ).status,
-    404,
-  );
 });
 
 // ── create ─────────────────────────────────────────────────────────────────
@@ -797,7 +556,7 @@ Deno.test('create stores the row, status uploading, total and normalised fields'
   const row = env.db.shares.get(id)!;
   assertEquals(row.user_id, ALICE.id);
   assertEquals(row.uploader_email, 'alice@lab.org');
-  assertEquals(row.lab_id, null);
+  assert(!('lab_id' in row));
   assertEquals(row.status, 'uploading');
   assertEquals(row.declared_bytes, 5000);
   assertEquals(row.kinds, ['raw-imaging', 'behavior']);
@@ -805,6 +564,7 @@ Deno.test('create stores the row, status uploading, total and normalised fields'
   assertEquals(row.meta, { indicator: 'GCaMP6f', fps: 20 });
   assertEquals([row.benchmark_ok, row.contact_ok], [true, false]);
   assertEquals([row.credit_name, row.credit_lab], ['A. Uploader', 'Some Lab']);
+  assertEquals(row.terms_version, '2026-12-v1');
   assertEquals(row.uploads, {});
 });
 
@@ -823,6 +583,9 @@ Deno.test('create rejects bad fields', async () => {
     [{ title: 'x'.repeat(201) }, 400, 'title'],
     [{ notes: 'x'.repeat(4001) }, 400, 'notes'],
     [{ meta: [1, 2] }, 400, 'meta'],
+    [{ meta: { fps: 0 } }, 400, 'meta.fps'],
+    [{ meta: { fps: -5 } }, 400, 'meta.fps'],
+    [{ meta: { fps: '30FPS' } }, 400, 'meta.fps'],
     [{ meta: { blob: 'x'.repeat(17000) } }, 413, 'meta'],
     [{ benchmark_ok: undefined }, 400, 'benchmark_ok'],
     [{ benchmark_ok: 'yes' }, 400, 'benchmark_ok'],
@@ -837,6 +600,8 @@ Deno.test('create rejects bad fields', async () => {
     [{ credit_name: 7 }, 400, 'credit_name must be text'],
     [{ credit_lab: undefined }, 400, 'credit_lab is required: the name of your lab'],
     [{ credit_lab: '' }, 400, 'credit_lab is required'],
+    [{ terms_version: undefined }, 400, 'sharing terms changed'],
+    [{ terms_version: '2026-01-v0' }, 400, 'please reload: the sharing terms changed'],
     [{ lab_id: 'lab-1' }, 400, 'lab_id'],
     [{ files: [] }, 400, 'files'],
     [{ files: {} }, 400, 'files'],
@@ -939,23 +704,6 @@ Deno.test('create: accepted extensions per kind, case-insensitive', async () => 
   }
 });
 
-Deno.test('create into a lab needs membership; admins are no exception', async () => {
-  const env = setup();
-  const lab = await labWithBob(env);
-  assertEquals((await env.call(createBody({ lab_id: lab }), { as: 'carol' })).status, 404);
-  assertEquals((await env.call(createBody({ lab_id: lab }), { as: 'admin' })).status, 404);
-  assertEquals(
-    (
-      await env.call(createBody({ lab_id: '99999999-0000-4000-8000-000000000000' }), {
-        as: 'alice',
-      })
-    ).status,
-    404,
-  );
-  const id = await createShare(env, 'bob', { lab_id: lab.toUpperCase() });
-  assertEquals(env.db.shares.get(id)!.lab_id, lab);
-});
-
 Deno.test('create enforces the per-share limit', async () => {
   const env = setup({ maxBytes: 6000 });
   const r = await env.call(createBody(), { as: 'alice' }); // 6534 bytes
@@ -980,37 +728,19 @@ Deno.test('create enforces open shares per user (uploading + uploaded)', async (
   assertEquals((await env.call(createBody(), { as: 'alice' })).status, 429);
 });
 
-Deno.test('create enforces the lab limit, incl. the admin override', async () => {
-  const env = setup({ labLimitBytes: 10_000, maxOpenPerUser: 10 });
-  const lab = await labWithBob(env);
-  await createShare(env, 'alice', { lab_id: lab }); // 6534
-  const full = await env.call(createBody({ lab_id: lab }), { as: 'bob' });
+Deno.test('create enforces the per-user storage limit; rejected/deleted do not count', async () => {
+  const env = setup({ userLimitBytes: 10_000, maxOpenPerUser: 10 });
+  const first = await uploaded(env);
+  const full = await env.call(createBody(), { as: 'alice' });
   assertEquals(full.status, 507);
-  assertStringIncludes(full.json.error as string, "lab's storage");
-  // Personal space is separate.
+  assertStringIncludes(full.json.error as string, 'does not fit your storage');
+  // Every user has their own storage.
   await createShare(env, 'bob');
-  // An admin raises the lab's limit.
-  await env.ok({ action: 'set_lab_limit', lab_id: lab, limit_bytes: 20_000 }, { as: 'admin' });
-  await createShare(env, 'bob', { lab_id: lab });
-  // ... or lowers it to 0.
-  await env.ok({ action: 'set_lab_limit', lab_id: lab, limit_bytes: 0 }, { as: 'admin' });
-  assertEquals((await env.call(createBody({ lab_id: lab }), { as: 'bob' })).status, 507);
+  await env.ok({ action: 'review', share_id: first, decision: 'reject' }, { as: 'admin' });
+  const second = await createShare(env);
+  await env.ok({ action: 'delete', share_id: second }, { as: 'alice' });
+  await createShare(env);
 });
-
-Deno.test(
-  'create enforces the personal limit (= lab limit); rejected/deleted do not count',
-  async () => {
-    const env = setup({ labLimitBytes: 10_000, maxOpenPerUser: 10 });
-    const first = await uploaded(env);
-    const full = await env.call(createBody(), { as: 'alice' });
-    assertEquals(full.status, 507);
-    assertStringIncludes(full.json.error as string, 'personal storage');
-    await env.ok({ action: 'review', share_id: first, decision: 'reject' }, { as: 'admin' });
-    const second = await createShare(env);
-    await env.ok({ action: 'delete', share_id: second }, { as: 'alice' });
-    await createShare(env);
-  },
-);
 
 Deno.test('create enforces the global bucket cap', async () => {
   const env = setup({ globalCapBytes: 15_000 });
@@ -1059,8 +789,7 @@ Deno.test(
   'upload actions are for the uploader only, while uploading, declared files only',
   async () => {
     const env = setup();
-    const lab = await labWithBob(env);
-    const id = await createShare(env, 'alice', { lab_id: lab });
+    const id = await createShare(env, 'alice');
     for (const as of ['bob', 'carol', 'admin']) {
       for (const action of ['upload_start', 'upload_parts', 'upload_complete', 'finish']) {
         const r = await env.call({ action, share_id: id, name: '0.avi' }, { as });
@@ -1404,33 +1133,28 @@ Deno.test('finish: missing or wrong-size objects are 422 and leave status upload
   assertEquals(env.db.shares.get(id)!.status, 'uploading');
 });
 
-Deno.test(
-  'finish marks uploaded, notifies once with the lab; a failing mail is harmless',
-  async () => {
-    const sent: [ShareRow, LabRow | null][] = [];
-    const env = setup({}, (row, lab) => {
-      sent.push([row, lab]);
-      return Promise.reject(new Error('mail down'));
-    });
-    const lab = await labWithBob(env);
-    const id = await createShare(env, 'bob', { lab_id: lab });
-    storeAll(env, id);
-    assertEquals(await env.ok({ action: 'finish', share_id: id }, { as: 'bob' }), {
-      status: 'uploaded',
-    });
-    const row = env.db.shares.get(id)!;
-    assertEquals(row.status, 'uploaded');
-    assertEquals(row.uploaded_at, env.clock.iso());
-    assertEquals(sent.length, 1);
-    assertEquals(sent[0][0].status, 'uploaded');
-    assertEquals(sent[0][1]?.name, 'Golshani lab');
-    // The idempotent retry sends no second email.
-    assertEquals(await env.ok({ action: 'finish', share_id: id }, { as: 'bob' }), {
-      status: 'uploaded',
-    });
-    assertEquals(sent.length, 1);
-  },
-);
+Deno.test('finish marks uploaded, notifies once; a failing mail is harmless', async () => {
+  const sent: ShareRow[] = [];
+  const env = setup({}, (row) => {
+    sent.push(row);
+    return Promise.reject(new Error('mail down'));
+  });
+  const id = await createShare(env, 'bob');
+  storeAll(env, id);
+  assertEquals(await env.ok({ action: 'finish', share_id: id }, { as: 'bob' }), {
+    status: 'uploaded',
+  });
+  const row = env.db.shares.get(id)!;
+  assertEquals(row.status, 'uploaded');
+  assertEquals(row.uploaded_at, env.clock.iso());
+  assertEquals(sent.length, 1);
+  assertEquals(sent[0].status, 'uploaded');
+  // The idempotent retry sends no second email.
+  assertEquals(await env.ok({ action: 'finish', share_id: id }, { as: 'bob' }), {
+    status: 'uploaded',
+  });
+  assertEquals(sent.length, 1);
+});
 
 Deno.test('a failed finish check sends no notification', async () => {
   const sent: ShareRow[] = [];
@@ -1445,10 +1169,9 @@ Deno.test('a failed finish check sends no notification', async () => {
 
 // ── download_url ───────────────────────────────────────────────────────────
 
-Deno.test('download_url: uploader, lab members and admin; stored statuses only', async () => {
+Deno.test('download_url: uploader and admin; stored statuses only', async () => {
   const env = setup();
-  const lab = await labWithBob(env);
-  const id = await createShare(env, 'alice', { lab_id: lab });
+  const id = await createShare(env, 'alice');
   const dl = (as: string, name = '0.avi') =>
     env.call({ action: 'download_url', share_id: id, name }, { as });
 
@@ -1456,58 +1179,41 @@ Deno.test('download_url: uploader, lab members and admin; stored statuses only',
   storeAll(env, id);
   await env.ok({ action: 'finish', share_id: id }, { as: 'alice' });
 
-  for (const as of ['alice', 'bob', 'admin']) {
+  for (const as of ['alice', 'admin']) {
     const r = await dl(as);
     assertEquals(r.status, 200, as);
     const req = r.json.request as PresignedRequest;
     assertEquals([req.method, req.expires_in, req.headers], ['GET', 3600, {}]);
   }
   assertEquals(env.store.presigned.at(-1)!.key, `shares/${id}/0.avi`);
+  // Nobody else sees it.
+  assertEquals((await dl('bob')).status, 404);
   assertEquals((await dl('carol')).status, 404);
   assertEquals((await dl('alice', 'nope.avi')).status, 404);
 
   await env.ok({ action: 'review', share_id: id, decision: 'approve' }, { as: 'admin' });
-  assertEquals((await dl('bob')).status, 200);
+  assertEquals((await dl('alice')).status, 200);
   await env.ok({ action: 'ingest_done', share_id: id }, ingestAs());
-  assertEquals((await dl('bob')).status, 200);
+  assertEquals((await dl('alice')).status, 200);
   await env.ok({ action: 'delete', share_id: id }, { as: 'alice' });
   assertEquals((await dl('alice')).status, 409);
 });
 
-Deno.test('download_url: a personal share is visible to its uploader and admin only', async () => {
-  const env = setup();
-  await labWithBob(env);
-  const id = await uploaded(env);
-  assertEquals(
-    (await env.call({ action: 'download_url', share_id: id, name: '0.avi' }, { as: 'bob' })).status,
-    404,
-  );
-  assertEquals(
-    (await env.call({ action: 'download_url', share_id: id, name: '0.avi' }, { as: 'admin' }))
-      .status,
-    200,
-  );
-});
-
 // ── delete ─────────────────────────────────────────────────────────────────
 
-Deno.test('delete: uploader, lab manager or admin; members 403, outsiders 404', async () => {
+Deno.test('delete: uploader or admin; anyone else 404', async () => {
   const env = setup({ maxOpenPerUser: 10 });
-  const lab = await labWithBob(env);
   const del = (id: string, as: string) => env.call({ action: 'delete', share_id: id }, { as });
 
-  const bobs = await uploaded(env, 'bob', { lab_id: lab });
+  const bobs = await uploaded(env, 'bob');
   assertEquals((await del(bobs, 'carol')).status, 404);
-  const alices = await uploaded(env, 'alice', { lab_id: lab });
-  const member = await del(alices, 'bob');
-  assertEquals(member.status, 403);
-  assertEquals(env.db.shares.get(alices)!.status, 'uploaded');
+  assertEquals((await del(bobs, 'alice')).status, 404);
+  assertEquals(env.db.shares.get(bobs)!.status, 'uploaded');
 
-  assertEquals((await del(bobs, 'alice')).status, 200); // alice manages the lab
+  assertEquals((await del(bobs, 'bob')).status, 200);
   assertEquals(env.db.shares.get(bobs)!.status, 'deleted');
+  const alices = await uploaded(env, 'alice');
   assertEquals((await del(alices, 'admin')).status, 200);
-  const own = await uploaded(env, 'bob', { lab_id: lab });
-  assertEquals((await del(own, 'bob')).status, 200);
   assertEquals(env.store.keys(), []);
 });
 
@@ -1651,26 +1357,25 @@ Deno.test('ingest is disabled when INGEST_TOKEN is unset or too short', async ()
 });
 
 Deno.test(
-  'ingest_list: approved shares with lab name, deleted shares pending removal',
+  'ingest_list: approved shares with their uploader, deleted shares pending removal',
   async () => {
     const env = setup({ maxOpenPerUser: 10 });
-    const lab = await labWithBob(env);
-    const inLab = await approved(env, { lab_id: lab });
-    const personal = await approved(env);
+    const alices = await approved(env);
+    const bobs = await uploaded(env, 'bob');
+    await env.ok({ action: 'review', share_id: bobs, decision: 'approve' }, { as: 'admin' });
     await uploaded(env); // awaiting review: not listed
     const gone = await approved(env);
     await env.ok({ action: 'delete', share_id: gone }, { as: 'alice' });
 
     const list = await env.ok({ action: 'ingest_list' }, ingestAs());
     const rows = list.approved as Record<string, unknown>[];
-    assertEquals(rows.map((r) => r.id).sort(), [inLab, personal].sort());
-    const labRow = rows.find((r) => r.id === inLab)!;
-    assertEquals(Object.keys(labRow).sort(), ['files', 'id', 'lab_id', 'lab_name', 'user_id']);
-    assertEquals([labRow.lab_id, labRow.lab_name, labRow.user_id], [lab, 'Golshani lab', ALICE.id]);
-    assertEquals((labRow.files as unknown[]).length, 3);
-    const personalRow = rows.find((r) => r.id === personal)!;
-    assertEquals([personalRow.lab_id, personalRow.lab_name], [null, null]);
-    assertEquals(list.deleted, [{ id: gone, lab_id: null, user_id: ALICE.id }]);
+    assertEquals(rows.map((r) => r.id).sort(), [alices, bobs].sort());
+    const alicesRow = rows.find((r) => r.id === alices)!;
+    assertEquals(Object.keys(alicesRow).sort(), ['files', 'id', 'user_id']);
+    assertEquals(alicesRow.user_id, ALICE.id);
+    assertEquals((alicesRow.files as unknown[]).length, 3);
+    assertEquals(rows.find((r) => r.id === bobs)!.user_id, BOB.id);
+    assertEquals(list.deleted, [{ id: gone, user_id: ALICE.id }]);
   },
 );
 
@@ -1841,7 +1546,7 @@ Deno.test('timingSafeEqual', async () => {
 Deno.test('readEnv: defaults per the plan, SHARE_* overrides, junk ignored', () => {
   const d = readEnv(() => undefined);
   assertEquals(d.maxBytes, 500 * 1024 ** 3);
-  assertEquals(d.labLimitBytes, 500 * 1024 ** 3);
+  assertEquals(d.userLimitBytes, 500 * 1024 ** 3);
   assertEquals(d.maxOpenPerUser, 3);
   assertEquals(d.globalCapBytes, 3 * 1024 ** 4);
   assertEquals(d.staleUploadHours, 48);
@@ -1850,7 +1555,7 @@ Deno.test('readEnv: defaults per the plan, SHARE_* overrides, junk ignored', () 
     (k) =>
       ({
         SHARE_MAX_BYTES: '1000',
-        SHARE_LAB_LIMIT_BYTES: '2000',
+        SHARE_USER_LIMIT_BYTES: '2000',
         SHARE_GLOBAL_CAP_BYTES: 'lots',
         SHARE_MAX_OPEN_PER_USER: '5',
         SHARE_STALE_HOURS: '-1',
@@ -1859,7 +1564,7 @@ Deno.test('readEnv: defaults per the plan, SHARE_* overrides, junk ignored', () 
       })[k],
   );
   assertEquals(env.maxBytes, 1000);
-  assertEquals(env.labLimitBytes, 2000);
+  assertEquals(env.userLimitBytes, 2000);
   assertEquals(env.globalCapBytes, 3 * 1024 ** 4);
   assertEquals(env.maxOpenPerUser, 5);
   assertEquals(env.staleUploadHours, 48);
@@ -1906,25 +1611,44 @@ Deno.test('notification config, text and Resend request', async () => {
   assertEquals(cfg.adminUrl, 'https://admin.test/shares');
 
   const env = setup();
-  const lab = await labWithBob(env);
-  const id = await createShare(env, 'alice', { lab_id: lab });
+  const id = await createShare(env, 'alice');
   const row = env.db.shares.get(id)!;
-  const { subject, text } = notificationText(row, env.db.labs.get(lab)!, cfg.adminUrl);
-  assertStringIncludes(subject, 'New CaLab share: Mouse 7, open field');
-  assertStringIncludes(text, 'Kinds:      raw-imaging, behavior');
-  assertStringIncludes(text, 'Lab:        Golshani lab');
+  const { subject, text } = notificationText(row, cfg.adminUrl);
+  assertStringIncludes(subject, 'New CaLab share: Mouse 7, open field (cala, ');
+  assertStringIncludes(text, 'From:       alice@lab.org (contact OK: no)');
   assertStringIncludes(text, 'App:        cala');
+  assertStringIncludes(text, 'Data types: raw-imaging, behavior');
+  assertStringIncludes(text, 'Credit:     A. Uploader, Some Lab');
+  assertStringIncludes(text, 'Terms:      2026-12-v1');
   assertStringIncludes(text, 'in 3 file(s)');
   assertStringIncludes(text, 'https://admin.test/shares');
-  assertEquals(text.replace('https://admin.test/shares', '').includes('@'), false); // no emails
-  assertStringIncludes(notificationText(row, null, null).text, 'personal space');
+  assertEquals(text.includes('Benchmark'), false);
+  assertEquals(text.includes('Task:'), false);
+  assertEquals(notificationText(row, null).text.includes('Review:'), false);
+
+  // A Storage-page share: task and analysis tool instead of the app.
+  const general = notificationText(
+    {
+      ...row,
+      app: 'general',
+      uploader_email: null,
+      contact_ok: true,
+      meta: { task: 'open field', analysis_tool: 'CaImAn', fps: 20 },
+    },
+    null,
+  );
+  assertStringIncludes(general.subject, '(raw-imaging, behavior, ');
+  assertStringIncludes(general.text, 'From:       - (contact OK: yes)');
+  assertStringIncludes(general.text, 'Task:       open field');
+  assertStringIncludes(general.text, 'Analysis:   CaImAn');
+  assertEquals(general.text.includes('App:'), false);
 
   let seen: { url: string; init: RequestInit } | null = null;
   const notify = resendNotifier(cfg, ((url: string, init: RequestInit) => {
     seen = { url, init };
     return Promise.resolve(new Response('{"id":"x"}', { status: 200 }));
   }) as typeof fetch);
-  await notify(row, null);
+  await notify(row);
   assertEquals(seen!.url, 'https://api.resend.com/emails');
   const body = JSON.parse(seen!.init.body as string);
   assertEquals(body.to, ['a@lab.edu', 'b@lab.edu']);
@@ -1932,7 +1656,7 @@ Deno.test('notification config, text and Resend request', async () => {
 
   const failing = resendNotifier(cfg, (() =>
     Promise.resolve(new Response('bad', { status: 422 }))) as typeof fetch);
-  await assertRejects(() => failing(row, null), Error, 'Resend 422');
+  await assertRejects(() => failing(row), Error, 'Resend 422');
 });
 
 // ── R2 client ──────────────────────────────────────────────────────────────
