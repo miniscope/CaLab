@@ -15,9 +15,8 @@
 //! its result back, and `housekeep` publishes.
 //!
 //! Run stages (`apps/cala/docs/stages.md`): Discover is a run with the
-//! default edit scope from an empty library; a Refine run keeps this loop
-//! (all its state), sets the `refine` scope and is fed the recording again
-//! from frame 0. The same path as qc_eval's `--later-passes refine`.
+//! default edit scope from an empty library; the Final settle keeps this
+//! loop (all its state) and sets the `refine` scope.
 
 use std::sync::Arc;
 
@@ -28,7 +27,6 @@ use super::{
     EditScope, HeldOutRecord, LookBack, LookbackNext, LookbackOutcome, SettleSched, SlowLoop,
     VisitJob, VisitResult, VisitRunner, VisitSchedule, VISIT_HOLD_FLOOR_RATIO,
 };
-use crate::compress::review::footprints_from_wire;
 use crate::js_util::{init_panic_hook, js_err};
 use crate::motion::SessionAlignConfig;
 use crate::params::js::ResolvedParams;
@@ -340,13 +338,49 @@ impl JsSlowLoop {
             .map_err(|e| js_err("setNoise", e))
     }
 
+    /// Replace the FOV mask with keep region `keep` (`width * height`, 1 =
+    /// kept) of version `version` (`KeepRegion.version`), between visits
+    /// (`SlowLoop::set_keep`): footprints are cropped to it, and a cell whose
+    /// centre left it is removed and counted (`cellsDroppedByCrop`). Every
+    /// published library this loop holds for `observe` is replaced by its
+    /// copy cropped to `keep` (`TraceLibrary.cropped`; the empty version 0
+    /// stays), so frames the fast loop and look-back solve with their cropped
+    /// copy find it by version.
+    #[wasm_bindgen(js_name = setKeep)]
+    pub fn set_keep(&mut self, keep: &[u8], version: u32) -> Result<(), JsError> {
+        self.inner
+            .set_keep(keep)
+            .map_err(|e| js_err("setKeep", e))?;
+        let held = self.held_version;
+        // Version 0 (the empty start library) stays: the fast loop sends
+        // frames under it before it holds a library to crop.
+        for lib in self.libs.iter_mut() {
+            if lib.version() == 0 || lib.fov_within(keep) {
+                continue;
+            }
+            let was = lib.version();
+            let c = lib
+                .cropped_for_keep(keep, version)
+                .map_err(|e| js_err("setKeep", e))?;
+            *lib = Arc::new(c);
+            if held == Some(was) {
+                self.held_version = Some(lib.version());
+            }
+        }
+        Ok(())
+    }
+
+    /// Cells removed because their centre left the keep region (`setKeep`).
+    #[wasm_bindgen(getter, js_name = cellsDroppedByCrop)]
+    pub fn cells_dropped_by_crop(&self) -> f64 {
+        self.inner.cells_dropped_by_crop() as f64
+    }
+
     /// Restrict the structural edits from now on: `all` (Discover, the
-    /// default), `refine` (the Refine stage: footprints keep converging,
-    /// the cell set is frozen), `refine-prune` or `refine-merge` (see
-    /// `EditScope`; not used by the app). For a Refine run, call it with
-    /// `refine` after Discover's `finalize`, then feed the recording again
-    /// from frame 0 (`observe` / `step` or visit jobs, as in Discover) and
-    /// `finalize` at its end. Visits handed out from now on carry the scope.
+    /// default), `refine` (the Final settle, and runs that keep their cell
+    /// set: footprints keep converging, the cell set is frozen), `refine-prune` or
+    /// `refine-merge` (see `EditScope`; not used by the app). Visits handed
+    /// out from now on carry the scope.
     #[wasm_bindgen(js_name = setEditScope)]
     pub fn set_edit_scope(&mut self, scope: &str) -> Result<(), JsError> {
         let s = EditScope::from_name(scope)
@@ -861,23 +895,6 @@ impl JsSlowLoop {
         self.inner.reservoir_plan().warning()
     }
 
-    /// Add the candidates of a history review (`HistoryReview.finish`) as
-    /// new cells on probation; one on an existing cell or a recently deleted
-    /// spot is skipped. Returns how many were added; they are published
-    /// with the next commit. Call it while no visit is out (every
-    /// `takeJob` answered by `applyJob`): a visit in flight does not know
-    /// the new cells.
-    #[wasm_bindgen(js_name = addReviewed)]
-    pub fn add_reviewed(&mut self, candidates: &[f32]) -> Result<u32, JsError> {
-        let fps = footprints_from_wire(candidates)
-            .ok_or_else(|| js_err("addReviewed", "malformed candidates"))?;
-        let added = self
-            .inner
-            .add_reviewed(&fps)
-            .map_err(|e| js_err("addReviewed", e))?;
-        Ok(added as u32)
-    }
-
     /// Start from the cells of a past run (`source`): those listed in `keep`
     /// (empty: every cell), moved into this run's frame and added as they
     /// are, ids kept (new cells get ids above them). `moving` holds this
@@ -995,8 +1012,7 @@ impl JsSlowLoop {
     /// Counters: visits, proposals, adds, rejects, merges, merge tests,
     /// refines, commits, deletes, splits, absorbs, then the add
     /// classification: new adds, re-adds, churned adds, churned re-adds,
-    /// established removals (all cumulative; see `ChurnCounts`), then the
-    /// adds that came from the history review.
+    /// established removals (all cumulative; see `ChurnCounts`).
     pub fn stats(&self) -> Vec<f64> {
         let s = self.inner.stats();
         let c = self.inner.churn_counts();
@@ -1017,7 +1033,6 @@ impl JsSlowLoop {
             c.churned,
             c.churned_readd,
             c.established_removals,
-            s.review_adds,
         ]
         .map(|v| v as f64)
         .to_vec()
@@ -1103,6 +1118,13 @@ impl JsVisitWorker {
         self.inner
             .set_noise(noise.to_vec())
             .map_err(|e| js_err("setNoise", e))
+    }
+
+    /// The keep region the slow loop it serves took (`SlowLoop.setKeep`),
+    /// before the next visit.
+    #[wasm_bindgen(js_name = setKeep)]
+    pub fn set_keep(&mut self, keep: &[u8]) -> Result<(), JsError> {
+        self.inner.set_keep(keep).map_err(|e| js_err("setKeep", e))
     }
 
     /// Run one visit (`SlowLoop.takeJob` bytes); returns the result bytes

@@ -5,6 +5,7 @@
  * them through `normalizeRunCells`, so a rule holds the same in each thread and for tests that
  * feed a layer directly.
  */
+import { compressQuant } from './cala-wasm.ts';
 import { runParams } from './run-params.ts';
 import type { CellsSettings } from '../workers/frame-types.ts';
 import type { CompressFeedOptions } from './compress-feed.ts';
@@ -23,14 +24,20 @@ export interface RunCells {
    */
   lookback?: boolean;
   /**
-   * A live stream with `?factors` (never with `lookback`; absent = off): the slow loop is built
-   * with the cluster replay of `settle.on_factors` (`run-params.ts`; visit workers alike) and,
-   * after the last frame, waits for the stream's
-   * factors and settles on them (see `SlowRunner`).
+   * A live stream with `?factors` (absent = off): after the last frame the slow loop waits for the
+   * stream's factors and settles on them (see `SlowRunner`). Without `lookback` the slow loop is
+   * built with the cluster replay of `settle.on_factors` (`run-params.ts`; visit workers alike);
+   * with it, Discover's look-back reads the factors as they are compressed (`lookbackFactors`).
    */
   factorSettle?: boolean;
   /** A recording with `?factors=file` (needs `lookback`): at Discover's end the settle may read the factors (`SlowRunner`). */
   factorFile?: boolean;
+  /**
+   * Discover's look-back reads the factors the run compresses (needs `lookback` and `compress`):
+   * the compress worker taps its frames and windows to look-back worker 0 (`CompressInit.tap`,
+   * `FactorTap`), and look-back requests carry the frames seen (`at`).
+   */
+  lookbackFactors?: boolean;
   /**
    * Background settle (frames only; needs `lookback`; absent = off for the run): the run may
    * settle while Discover runs. It starts the first time the target is below Max with a cap
@@ -87,19 +94,21 @@ export interface RunCells {
 }
 
 /**
- * The run options with their rules applied: `factorSettle` only without `lookback`;
- * `factorFile`, `csettle*` and `sessionStarts` only with `lookback`; `settleFraction` only with
+ * The run options with their rules applied: `factorSettle` only without `factorFile`;
+ * `factorFile`, `lookbackFactors`, `csettle*` and `sessionStarts` only with `lookback`; `settleFraction` only with
  * `lookback` or `factorSettle` and below 1; `csettleYield` and `settleVisitRate` only above 0.
  * Fields that are off or at their default are absent. Idempotent; other keys of `c` are dropped.
  */
 export function normalizeRunCells(c: RunCells): RunCells {
   const lookback = c.lookback === true;
-  const factorSettle = c.factorSettle === true && !lookback;
+  const factorFile = lookback && c.factorFile === true;
+  const factorSettle = c.factorSettle === true && !factorFile;
   const csettle = lookback && c.csettle === true;
   return {
     ...(lookback ? { lookback } : {}),
     ...(factorSettle ? { factorSettle } : {}),
-    ...(lookback && c.factorFile === true ? { factorFile: true } : {}),
+    ...(factorFile ? { factorFile } : {}),
+    ...(lookback && c.lookbackFactors === true ? { lookbackFactors: true } : {}),
     ...(csettle ? { csettle } : {}),
     ...(csettle && c.csettleYield !== undefined && c.csettleYield > 0
       ? { csettleYield: c.csettleYield }
@@ -140,6 +149,7 @@ export function fastLoopOptions(
     residual: cells?.residual ?? false,
     signed: cells?.signed ?? false,
     ...(cells?.library ? { initialLibrary: cells.library } : {}),
+    ...(cells?.library && cells.keep ? { keep: cells.keep } : {}),
     ...(cells && !replay
       ? normalizeRunCells({ ...cells, ...(boundaries ? { sessionStarts: boundaries } : {}) })
       : {}),
@@ -164,6 +174,7 @@ export function compressFeedOptions(
     session: cells.session,
     window: runParams(setup.params).engine.factors.window_frames,
     params: setup.params,
+    quant: compressQuant(setup.bitDepth),
     ...(Number.isFinite(plan.frameCount)
       ? { frameCount: plan.frameCount, sessionStarts: plan.boundaries }
       : {}),
@@ -174,5 +185,6 @@ export function compressFeedOptions(
     ...(cells.compressGpu ? { gpu: true } : {}),
     ...(cells.compressGpuCheck ? { gpuCheck: cells.compressGpuCheck } : {}),
     ...(cells.compressGpuKeepOnWait ? { gpuKeepOnWait: true } : {}),
+    ...(cells.lookback && cells.lookbackFactors ? { tap: true } : {}),
   };
 }

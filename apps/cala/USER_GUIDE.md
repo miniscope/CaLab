@@ -15,8 +15,9 @@ bottom. Developer notes are in [README.md](README.md).
   motion and divides it out.
 - Finds cells while the recording streams by, adds and prunes them as evidence
   accumulates, and extracts a trace for each.
-- On a recording, lets the footprints converge with look-back and a Final settle during
-  Discover, then solves every frame with the final cell set (**Extract**).
+- Lets the footprints converge with look-back and a Final settle during Discover (a
+  live stream re-reads its past frames from the factors it compresses), then solves every
+  frame with the final cell set (**Extract**).
 - Shows quality-control indicators while it runs, and exports the result as NumPy
   `.npz` files.
 
@@ -209,8 +210,9 @@ panel and the export say "the GPU compressor made Discover wait N % of its time;
 streamed recording (the example) keeps its factors however long Discover waits, so its settle does not download
 it again (its Extract does). The export's `compress_wait_s` says how long Discover waited. `?factors=0` turns factors off for streams and
 recordings: Discover only for a stream, and a recording's settle reads the file too.
-`?factors=file` (experimental) compresses a recording's factors on the CPU instead. Look-back and Background settle run
-inside Discover.
+`?factors=file` (experimental) compresses a recording's factors on the CPU instead. Look-back runs inside Discover and
+re-reads frames rebuilt from the factors (the window still open from the compressor's frames), not the file; a live
+stream's look-back does the same while it streams.
 
 **Field of view.**
 
@@ -249,6 +251,12 @@ inside Discover.
   are hidden while Fun touches are off. They change only the overlay colours.
   A cell that left the library (deleted, or merged into another) keeps a dotted orange
   outline for 300 frames, and the legend counts the run's removed and merged cells.
+  Over the motion-corrected views (Motion-corrected, Bg removed, Max so far, and a saved
+  result's Mean and Max) a thin white line bounds the region **always in view**: the pixels
+  that held data in every frame so far after motion correction. cala reads only these;
+  outside the line the frame is 0, so no cell is found there and footprints stop at the line.
+  The region only shrinks, mostly early in a run, and a Joint run's is the part every session
+  shares. The export holds it as `keep_mask`.
   **Residual heat map** lays the per-block residual (noise units, log scale) over the
   image. Click the chip again to fold the card. On a narrow image (a phone-wide
   window) the card starts folded so it does not cover the cells.
@@ -373,10 +381,7 @@ grouped:
   the sample: 24 µm, 15 px on a V4; the template time constant; **Chance-peak probability**,
   default 1e-6: a frame whose correlation peak noise alone could often reach keeps the previous
   frame's shift and is counted as **held**), preprocessing, the cell finder's thresholds and memory, the look-back
-  horizon, the QC pass rule and **History review** (off by default: every 8 factor windows,
-  and once more before the Final settle, the run looks back over the last 10 minutes of its
-  compressed recording for cells Discover missed, which join on probation; it costs about
-  0.4 GB and a short wait before the Final settle, and needs factors). Each field's **?** explains it and gives its range; a value
+  horizon and the QC pass rule. Each field's **?** explains it and gives its range; a value
   outside the range is refused with a message under the field.
 - **Start from footprints of a past run** (in the **Stages** card): pick a result of the project or an export file,
   which cells (**All**, **Pass QC** or **Listed ids**) and what the run does with them:
@@ -400,8 +405,8 @@ grouped:
 
 A setting that is not its default shows where it came from (**set** here, **file**,
 **preset**, or **project**, **step** or **stream** for a value the project gives: see below) and a ↺ to
-return it to its default. Settings set elsewhere in the app (the Background settle
-cap, the flat field, the QC pass/fail export filter) are not repeated on the setup page.
+return it to its default. Settings set elsewhere in the app (the flat field, the QC
+pass/fail export filter) are not repeated on the setup page.
 
 **Settings on the run page.** The run page has no settings to edit: the **Settings** tab
 lists each value the run asked for and where it came from (set on the setup page, a file,
@@ -422,9 +427,8 @@ only some settings: the rest keep their defaults. Load refuses a file with a val
 a setting's range and names it; a key that is not a setting is listed (with the setting it
 probably meant) and kept in the file, but not used. The **Speed** block is part of the
 settings: a file that sets any of its fields sets the block (the fields it leaves out take
-their defaults). A setting the app does not apply (the worker counts, the crop region, non-rigid motion, the
-Export menu's QC filter) is named under the buttons as not used, and the run uses its
-default. **Clear** returns every setting, the Speed block included, to its
+their defaults). A setting the app does not apply (the visit worker count, the crop region,
+non-rigid motion) is named under the buttons as not used, and the run uses its default. **Clear** returns every setting, the Speed block included, to its
 default. An example is in `apps/cala/docs/example-config.json`; every setting, its unit and
 its range are in `crates/cala/schema/cala-params.schema.json`. The export's run record
 holds what was asked for, where each value came from, and the footprint diameter in pixels
@@ -461,9 +465,8 @@ card at the top of the tab; the rail's alert line names it too.
   - Discover: **Visit rate** first (visits per frame on a fixed 0 to 0.5 scale, the target
     tick and its allowed band, 2/3 to 4/3 of the target, shaded; amber with ⚠ and a note
     while the run is held slower than your Speed setting to keep it up), then, with
-    look-back, **Cells waiting for data** (of the cells found), **Look-back re-read**
-    (frames) and **Background settle** (saved frames re-read per live frame, 0 to 2, the
-    tick at the ceiling in force), and **Lag behind reading**: how many frames the cell
+    look-back, **Cells waiting for data** (of the cells found) and **Look-back re-read**
+    (frames), and **Lag behind reading**: how many frames the cell
     model is behind the frames read (fixed 0 to 60 s of recording).
   - Final settle: **Cells still moving** (the tick marks where the footprints count as
     settled), **Footprints settled** and **Visits per frame** (0 to 1; on factors, where
@@ -561,23 +564,21 @@ a row to select the cell; its sort, filter and columns stay while you look at ot
   there can be more workers than threads; the system shares the threads out, and many
   workers wait for work most of the time): one 28 px square per worker (a browser thread),
   grouped as Frame loop, Cell model, Footprint helpers, Look-back and settle, and, when the
-  run compresses its frames or reviews its history, **Compress** (the compress worker and
-  its helpers; their time waiting on the GPU does not count) and **Review** (the history
-  review). Each square fills from the bottom with one colour per job (**Read frames** light
+  run compresses its frames, **Compress** (the compress worker and its helpers; their time
+  waiting on the GPU does not count). Each square fills from the bottom with one colour per job (**Read frames** light
   blue and **Find cells** blue, the Discover colour; **Look-back** teal; **Background
   settle** plum stripes and **Final settle** plum, the Final settle colour; **Compress**
-  olive; **Review** amber; grey is **Idle**), each as tall as that job's share of the last
+  olive; grey is **Idle**), each as tall as that job's share of the last
   second; the figure under the square is how busy the worker was, in percent. The **?**
   beside Workers explains the squares; hover a square for the split. Read frames, Find
-  cells, Look-back and Background settle are the jobs of Discover; while the Final settle
-  runs, all the work of the Discover workers is Final settle. Compress and Review are in
+  cells and Look-back are the jobs of Discover; while the Final settle
+  runs, all the work of the Discover workers is Final settle. Compress is in
   the squares and the rail's CPU figure only; the History and the time strip plot
   Discover's jobs. Extract runs after it and is not in the grid. A browser cannot read the
   whole machine's CPU load or the GPU's utilisation, so these are cala's own workers only.
-- **Background jobs**, one row each when the run has them: **Compress** (windows, workers,
-  fps, windows waiting, and the factor files' size) and **History review** (how often,
-  reviews, cells added). Hover a row for the detail (mean rank, time per frame, the last
-  review's time). A stopped job says why.
+- **Background jobs**, when the run has them: **Compress** (windows, workers, fps, windows
+  waiting, and the factor files' size). Hover the row for the detail (mean rank, time per
+  frame). A stopped job says why.
 - **Time per frame** (folded; open it to see): where the time per frame goes, as rows on
   one fixed log axis in ms (0.01 to 1,000): the pipeline stages (one dot each, the mean per
   frame), then the fast loop, online QC and slow loop over recent batches, each a bar from
@@ -696,15 +697,17 @@ A run has two named stages: **Discover** and **Extract** (see
    to keep refinement up"; a slow or paced run no
    longer over-visits. The same recording then gives about the same cells at any speed
    and on any machine. A live stream cannot slow down, so it keeps only the upper limit.
-3. **The Final settle ends Discover (recordings).** For a recording, Discover runs with
-   **look-back**: it also re-reads earlier frames for each new cell, so footprints
-   converge as it goes, and after the last frame it runs a **Final settle** (Thorough by
-   default; pick Quick, Standard or Thorough under **Final settle**) before it publishes
-   the final library. The stage track shows **Final settle** while that runs, and **Stop Final
-   settle** on the rail keeps what was refined so far. Look-back needs a recording on disk with
-   one session; on a live stream or a Joint run of several sessions
-   it is off and the Run tab says why (the footprints then get no refinement after
-   Discover). Untick **Look-back refinement** or open the page with `?lookback=0` to
+3. **The Final settle ends Discover.** Discover runs with **look-back**: it also
+   re-reads earlier frames for each new cell, so footprints converge as it goes, and
+   after the last frame it runs a **Final settle** (Thorough by default; pick Quick,
+   Standard or Thorough under **Final settle**) before it publishes the final library.
+   The stage track shows **Final settle** while that runs, and **Stop Final settle** on
+   the rail keeps what was refined so far. A live stream has no file to re-read: its
+   look-back reads the factors it compresses while it streams (the window still open from
+   the compressor's frames) and runs behind the stream like the rest of the cell model,
+   so frames are never held for it. If those factors are given up, look-back stops for the
+   rest of the stream and the Run tab says why; with `?factors=0` a stream has no
+   look-back. Untick **Look-back refinement** or open the page with `?lookback=0` to
    turn it off. There is no separate Refine stage any more: look-back and the Final
    settle replaced it.
 4. **Extract extracts traces.** It replays the recording with the final library, using
@@ -790,7 +793,8 @@ The project's table:
   (the frame read again from the recording and preprocessed as the Final settle reads
   the file, on every frame), **Rebuilt** (the frame rebuilt from
   the factors), **Difference** ((raw − rebuilt) / σ with Discover's noise map, fixed
-  ±3σ) and **Leftover** (where the rank cut dropped signal rather than noise, per window
+  ±3σ; the white line over Raw, Rebuilt and Difference is the run's region always in view:
+  Raw shows the whole frame, the run read only the pixels inside) and **Leftover** (where the rank cut dropped signal rather than noise, per window
   or, after **Scan**, over the session: 0 is noise only, orange is structure the cut
   dropped, on ±0.5 to start with; the legend gives the window's minimum, median and 99th
   percentile, and dark grey is no data: a pixel missing in some frame of the window, as at
@@ -983,18 +987,14 @@ never changed. See the README for the protocol and the full option list.
 ## Sharing a recording
 
 The **Run** tab of an opened recording (not a live source) has a **Share recording**
-button, shown when the app is connected to the CaLab community backend. You choose how it is
-shared: **public on DANDI** (CC BY 4.0, citable; after review it appears in the CaLab shared
-recordings collection and under **Browse shared recordings** on the start page, where anyone can
-download it) or **CaLab only** (only the team uses it to develop and benchmark cala). Nothing is
-uploaded until you sign in with your email, fill in the form (indicator, species, brain region,
-scope, and for public recordings subject details) and tick both consent boxes. The raw frames are
+button, shown when the app is connected to the CaLab community backend. A shared recording is
+**CaLab only**: only the CaLab team uses it, to develop and benchmark cala, and the raw data is
+never shared. Nothing is uploaded until you sign in with your email, fill in the form (indicator,
+species, brain region, scope) and tick both consent boxes. The raw frames are
 then compressed without loss in the browser (about 1.65x smaller, up to 10 GB per shared recording) and
 uploaded with `timeStamps.csv` (if the recording has one) and the file names, never folder paths.
 **My shared recordings** lists what you sent, whether it is in the benchmark, and lets you withdraw
-it until the lab has taken it in. After that, contact the CaLab team to have it removed. A
-public recording can be removed until the next version of the DANDI collection is published;
-published versions are permanent.
+it until the lab has taken it in. After that, contact the CaLab team to have it removed.
 
 ## Known limitations
 

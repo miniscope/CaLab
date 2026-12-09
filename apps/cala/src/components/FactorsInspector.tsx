@@ -62,7 +62,7 @@ import {
 import { FALLBACK_PLAYBACK_FPS, startPlayback } from '../lib/viewer-store.ts';
 import { createHeldRange, RangeControl } from './RangeControl.tsx';
 import { Transport } from './Transport.tsx';
-import type { CellGeometry } from '../lib/cell-overlay.ts';
+import { keepOutline, type CellGeometry } from '../lib/cell-overlay.ts';
 import type { DisplayRange } from '../lib/frame-display.ts';
 import { errMsg } from '../lib/errors.ts';
 import { ComponentPanel, unitLimit, type TileComponents } from './FactorComponents.tsx';
@@ -87,6 +87,7 @@ const TINT_ALPHA = 0.85;
 /** The FOV overlay's colours: fixed, like the cell overlay's (they do not follow the theme). */
 const GRID_COLOR = ['rgba(255,255,255,0.75)', 'rgba(255,255,255,0.45)'] as const;
 const CELL_COLOR = 'rgba(255,255,255,0.9)';
+const KEEP_COLOR = 'rgba(255,255,255,0.55)';
 const MISSING_RGBA = [40, 40, 40, 255] as const;
 
 type Mode = 'raw' | 'rebuilt' | 'diff' | 'leftover';
@@ -139,6 +140,11 @@ export interface FactorsInspectorProps {
   range: DisplayRange | null;
   /** Cell outlines, drawn over a clicked tile (null: none). */
   geometry: CellGeometry | null;
+  /**
+   * The run's final keep region (`keep_mask`, 1 = kept; null: none): its outline is drawn over the
+   * frame views. Raw shows the whole frame; the run's stages read only the pixels inside.
+   */
+  keep: Uint8Array | null;
   /** What read the rebuilt frames (Extract and the settle, or neither), for the timeline's caption. */
   rebuiltNote: string;
   /** The recording's frame rate, Hz (NaN: unknown): play's default speed and its real-time multiple. */
@@ -502,6 +508,9 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
     ctx.drawImage(tint, t.x0, t.y0);
   }
 
+  // The keep outline (props are fixed for the inspector's life).
+  // eslint-disable-next-line solid/reactivity
+  const keepLine = props.keep ? keepOutline(props.keep, width, height) : null;
   createEffect(() => {
     theme();
     const ctx = overlay?.getContext('2d');
@@ -535,6 +544,11 @@ function InspectorBody(props: FactorsInspectorProps & { raw: RawChoice }): JSX.E
         if (t.grid === g) ctx.strokeRect(t.x0 + 0.5, t.y0 + 0.5, t.w - 1, t.h - 1);
     }
     ctx.setLineDash([]);
+    const line = mode() === 'leftover' ? null : keepLine;
+    if (line) {
+      ctx.fillStyle = KEEP_COLOR;
+      for (const q of line) ctx.fillRect(q % width, Math.floor(q / width), 1, 1);
+    }
     const p = picked();
     const d = detail();
     const row = d?.rows.find((r) => r.j === chosen());

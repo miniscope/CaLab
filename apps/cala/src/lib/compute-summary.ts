@@ -5,7 +5,6 @@
  */
 import type { BackfillInfo } from './compress-store.ts';
 import type { CompressStatus } from '../workers/compress-types.ts';
-import type { ReviewStatus } from '../workers/review-types.ts';
 
 /** CPU threads (`navigator.hardwareConcurrency`, logical processors) as a whole count; null: not reported. */
 export function cpuThreads(cores: number | undefined): number | null {
@@ -92,36 +91,4 @@ export function compressRow(s: CompressStatus | null, b: BackfillInfo | null = n
     waiting: null,
     detail: `${detail.join(', ')}.`,
   };
-}
-
-/**
- * The History review row: how often it runs, the reviews so far, the cells the slow loop took
- * from them (`added`), and "reviewing" while one runs. `every`: windows between two reviews;
- * `window`: frames per window (`CompressStatus.window`), which turns the period into frames
- * (undefined before the compressor reports it: the period stays in windows).
- */
-export function reviewRow(
-  s: ReviewStatus | null,
-  added: number,
-  every: number,
-  window?: number,
-): JobRow {
-  const often: JobFigure =
-    window !== undefined && window > 0
-      ? { value: `every ${(every * window).toLocaleString('en-US')}`, unit: 'frames' }
-      : { value: `every ${every}`, unit: every === 1 ? 'window' : 'windows' };
-  const figures = [often];
-  if (s && s.reviews > 0) figures.push(count(s.reviews, 'review'));
-  figures.push({
-    value: added.toLocaleString('en-US'),
-    unit: added === 1 ? 'cell added' : 'cells added',
-  });
-  if (s?.running) figures.push({ value: '', unit: 'reviewing' });
-  let detail = 'Cells the slow loop missed, looked for in the compressed history.';
-  if (s && s.reviews > 0) {
-    const found = count(s.candidates, 'candidate');
-    const skipped = s.skipped > 0 ? `; ${s.skipped} skipped while one ran` : '';
-    detail = `${found.value} ${found.unit} found; the last review took ${s.seconds.toFixed(1)} s${skipped}.`;
-  }
-  return { figures, size: null, waiting: null, detail };
 }

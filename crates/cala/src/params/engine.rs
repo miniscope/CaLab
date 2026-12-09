@@ -3,8 +3,8 @@
 //! [`Engine::build`] resolves [`CalaParams`] for a recording and builds
 //! every config the engine reads: preprocessing (with its flattening),
 //! motion, the online flat field, the slow loop and its visit schedule,
-//! look-back, the trace solver, the QC and the history review. Engine code keeps reading those
-//! structs; only their construction lives here.
+//! look-back, the trace solver and the QC. Engine code keeps reading those structs; only their
+//! construction lives here.
 //!
 //! Values the params do not set (the engine's internal constants) come
 //! from each struct's own `Default` or `for_fps`. A value the params set is
@@ -24,7 +24,6 @@ use super::{
     BackgroundModel, CalaParams, ClusterSign, ClusterUpdate, Flicker, Lines, MergeRule, RefineGate,
     SpeedMode,
 };
-use crate::compress::review::ReviewConfig;
 use crate::discover::{
     JointSign, JointUpdate, LookbackConfig, MergeRule as EMergeRule, RefineGate as ERefineGate,
     SlowLoopConfig, VisitSchedule,
@@ -62,8 +61,6 @@ pub struct Engine {
     /// The held-out score (evaluation only): its placebo step is the cell
     /// diameter. The caller sets its seed.
     pub heldout: HeldOutConfig,
-    /// The history review: its distances follow the cell diameter.
-    pub review: ReviewConfig,
     /// Session-level re-registration (multi-session runs).
     pub session_align: SessionAlignConfig,
 }
@@ -115,7 +112,6 @@ impl Engine {
                 tile_px: (scale.px(HELDOUT_TILE_UM).round() as usize).max(1),
                 ..HeldOutConfig::default()
             },
-            review: ReviewConfig::for_cell_diameter(view.slow_loop.cell_diameter_px),
             session_align: session_align(&view, scale),
             fingerprint,
             view,
@@ -236,7 +232,6 @@ fn slow_loop(v: &EngineView, fp: &[u8; 32]) -> SlowLoopConfig {
         ledger_base_rate: s.ledger_base_rate as f32,
         ledger_scale_rate: s.ledger_scale_rate as f32,
         ledger_max_freeze_frames: s.ledger_max_freeze_frames as u32,
-        probation_frames: s.probation_frames,
         probe_gap_frames: s.probe_gap_frames,
         stats_half_life_frames: s.stats_half_life_frames as f32,
         support_alpha: s.support_alpha as f32,
@@ -309,14 +304,12 @@ fn qc(v: &EngineView, fps: f32) -> QcConfig {
 /// no whitespace), over the fields that may change results. Of `compute`
 /// it keeps `repeatable` and the target speed (`speed.mode` and the one field
 /// that mode reads: below Max, Background settle runs and the visit rate
-/// holds the speed). The worker counts are left out (results never depend
-/// on them), and so is the `export` block (what is written, not what is
-/// found). Two runs with the same fingerprint were asked for the same
+/// holds the speed). The visit worker count is left out (results never
+/// depend on it). Two runs with the same fingerprint were asked for the same
 /// results.
 pub fn fingerprint(p: &CalaParams) -> [u8; 32] {
     let mut v = serde_json::to_value(p).expect("params serialise");
     if let Value::Object(m) = &mut v {
-        m.remove("export");
         if let Some(Value::Object(c)) = m.get_mut("compute") {
             c.retain(|k, _| matches!(k.as_str(), "repeatable" | "speed"));
             if let Some(Value::Object(speed)) = c.get_mut("speed") {

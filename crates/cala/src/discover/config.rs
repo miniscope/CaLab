@@ -37,15 +37,16 @@ pub enum RefineGate {
 /// visit re-solves the stored frames' traces with the current footprints
 /// and refits the footprints jointly, and the cluster's members are
 /// proposed and gated together. Cells outside clusters keep the per-cell
-/// running statistics. Off by default; the app turns it on
-/// (`jointUpdate`).
+/// running statistics. Off in [`SlowLoopConfig::default`] (the engine's
+/// own configuration, as in `tools/cala-eval/presets/qc-eval-legacy.json`);
+/// the params default is `All` (`discover.cluster.update`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum JointUpdate {
     /// Per-cell statistics only.
     #[default]
     Off,
-    /// Joint replay in [`EditScope::Refine`] visits (the app's Refine
-    /// stage); the store accumulates only there.
+    /// Joint replay in [`EditScope::Refine`] visits only; the store
+    /// accumulates only there.
     Refine,
     /// Joint replay in every visit (Discover too): the clusters follow the
     /// library's cell set, and a store restarts when its members change (a
@@ -116,7 +117,7 @@ impl EditScope {
     pub fn grows(self) -> bool {
         self == EditScope::All
     }
-    /// Whether cells may be removed by the keep tests and probation.
+    /// Whether cells may be removed by the keep tests.
     pub fn prunes(self) -> bool {
         self != EditScope::Refine
     }
@@ -135,7 +136,7 @@ impl EditScope {
 
     /// The scope's name: `all`, `refine`, `refine-prune` or `refine-merge`
     /// (qc_eval's `--later-passes` values and the app's
-    /// `SlowLoop.setEditScope` argument; the app's Refine stage is `refine`).
+    /// `SlowLoop.setEditScope` argument; the app uses `all` and `refine`).
     pub fn name(self) -> &'static str {
         match self {
             EditScope::All => "all",
@@ -231,11 +232,8 @@ pub struct SlowLoopConfig {
     /// frozen, frames.
     pub ledger_max_freeze_frames: u32,
     /// Transients after birth that move a cell from probation to
-    /// established (with dips below `dip_ratio` of them).
+    /// established (with no more failed than passed probes).
     pub establish_events: u32,
-    /// A cell without a single transient this many frames after its birth
-    /// is deleted: no evidence since its birth.
-    pub probation_frames: u64,
     /// Keep test on probe frames (held-out frames after a cell's birth on
     /// which its fast-loop trace peaks beyond `event_z` σ): a probe passes
     /// when dropping the cell raises that frame's χ² by more than a noise
@@ -391,6 +389,14 @@ pub struct SlowLoopConfig {
     pub fingerprint: u64,
 }
 
+/// The engine's own configuration, not the shipped one: the cluster replay
+/// is off and there is no merge guard (`merge_guard_min_sep` infinite),
+/// where the params default runs both. A run's config comes from its params
+/// (`params::engine`), which set every field the params cover and take the
+/// rest (decision constants such as `keep_z`, `delete_fails`, `noise_corr`)
+/// from here. Tests and examples that build a config by hand run this one;
+/// `tools/cala-eval/presets/qc-eval-legacy.json` turns the cluster replay and
+/// the merge guard off in the params the same way.
 impl Default for SlowLoopConfig {
     fn default() -> SlowLoopConfig {
         SlowLoopConfig {
@@ -421,7 +427,6 @@ impl Default for SlowLoopConfig {
             ledger_scale_rate: 0.01,
             ledger_max_freeze_frames: 100,
             establish_events: 3,
-            probation_frames: 4800,
             keep_z: 2.0,
             delete_fails: 4,
             fail_ratio: 4.0,

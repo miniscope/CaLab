@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { UNBOUNDED } from '../lib/pipeline-plan.ts';
 import { compressFeedOptions, fastLoopOptions, normalizeRunCells } from '../lib/run-cells.ts';
 import { DEFAULT_PARAMS, DEFAULT_RUN } from './params-fixtures.ts';
+import { initTestWasm } from './wasm-test.ts';
 
-const SETUP = { width: 4, height: 3, batchSize: 8, params: DEFAULT_PARAMS };
+beforeAll(initTestWasm);
+
+const SETUP = { width: 4, height: 3, batchSize: 8, params: DEFAULT_PARAMS, bitDepth: 8 };
 
 describe('normalizeRunCells', () => {
   it('keeps look-back options only with look-back', () => {
@@ -19,12 +22,18 @@ describe('normalizeRunCells', () => {
     expect(normalizeRunCells({ ...asked, lookback: true })).toEqual({ lookback: true, ...asked });
   });
 
-  it('settles on factors only without look-back', () => {
+  it("settles on a stream's factors with or without look-back, never on a recording's", () => {
     expect(normalizeRunCells({ factorSettle: true, settleFraction: 0.5 })).toEqual({
       factorSettle: true,
       settleFraction: 0.5,
     });
-    expect(normalizeRunCells({ factorSettle: true, lookback: true })).toEqual({ lookback: true });
+    expect(
+      normalizeRunCells({ factorSettle: true, lookback: true, lookbackFactors: true }),
+    ).toEqual({ lookback: true, factorSettle: true, lookbackFactors: true });
+    expect(normalizeRunCells({ factorSettle: true, lookback: true, factorFile: true })).toEqual({
+      lookback: true,
+      factorFile: true,
+    });
   });
 
   it('drops values at their default or out of range', () => {
@@ -57,7 +66,7 @@ describe('fastLoopOptions', () => {
   it('passes a Discover run its normalized options and the plan boundaries', () => {
     const o = fastLoopOptions(
       SETUP,
-      { session: 2, discover: true, lookback: true, factorSettle: true, forwardBuffers: 3 },
+      { session: 2, discover: true, lookback: true, csettleYield: 4, forwardBuffers: 3 },
       [50],
       true,
     );
@@ -125,6 +134,7 @@ describe('compressFeedOptions', () => {
       session: 1,
       window: DEFAULT_RUN.engine.factors.window_frames,
       params: DEFAULT_PARAMS,
+      quant: 64,
     });
     expect(
       compressFeedOptions(
@@ -146,6 +156,7 @@ describe('compressFeedOptions', () => {
       width: 4,
       window: DEFAULT_RUN.engine.factors.window_frames,
       params: DEFAULT_PARAMS,
+      quant: 64,
       height: 3,
       session: 1,
       tiling: 'offset',
@@ -155,6 +166,15 @@ describe('compressFeedOptions', () => {
       gpu: true,
       gpuCheck: 2,
     });
+  });
+
+  it('quantizes a 16-bit recording on a range that holds its values', () => {
+    const cells = { session: 1, discover: true, compress: true };
+    const STREAM = { frameCount: UNBOUNDED, boundaries: [] };
+    const q = compressFeedOptions(cells, { ...SETUP, bitDepth: 16 }, STREAM).quant!;
+    // Twice the 16-bit full scale fits in the i16 range; 8-bit keeps 1/64 grey level.
+    expect(q).toBe(0.25);
+    expect(32767 / q).toBeGreaterThanOrEqual(2 * 65535 - 2);
   });
 
   it("gives a recording's frame count and session starts, so its windows are cut at them", () => {

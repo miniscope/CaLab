@@ -1,5 +1,6 @@
 //! The native AVI reader of the evaluation programs: one numbered-AVI
-//! recording directory (`0.avi`, `1.avi`, ...) as a single 8-bit frame stream.
+//! recording directory (`0.avi`, `1.avi`, ...) as a single frame stream of
+//! 8-bit samples, read as `f32`.
 
 use calab_cala::avi::{idx1_payload_len, AviHeader};
 use calab_cala::preprocess::Dims;
@@ -124,7 +125,8 @@ impl Recording {
     /// Add `n` synthetic hot pixels to every frame [`Recording::read`]
     /// returns: constant excesses of `level` × 1, 2, 4 and 8 grey levels in
     /// turn, at pixels drawn from a fixed sequence at least 3 px inside the
-    /// frame, with a per-frame dither so the u8 rounding keeps fractions.
+    /// frame, floored to whole grey levels in 0..=255 with a per-frame dither so
+    /// the excesses keep their fractions on average.
     pub fn inject_hot(&mut self, n: usize, level: f32) {
         let (w, h) = (self.dims.width as u64, self.dims.height as u64);
         let mut st = 0x9e37_79b9_7f4a_7c15u64;
@@ -142,7 +144,7 @@ impl Recording {
             .collect();
     }
 
-    fn add_hot(&self, frames: &mut [u8], first: u32) {
+    fn add_hot(&self, frames: &mut [f32], first: u32) {
         for (t, f) in frames.chunks_exact_mut(self.dims.pixels()).enumerate() {
             let mut hsh = (first + t as u32).wrapping_mul(2654435761) | 1;
             for &(i, e) in &self.hot {
@@ -151,7 +153,7 @@ impl Recording {
                 hsh ^= hsh << 5;
                 let dith = (hsh >> 8) as f32 / (1u32 << 24) as f32;
                 let v = &mut f[i as usize];
-                *v = (f32::from(*v) + e + dith).floor().clamp(0.0, 255.0) as u8;
+                *v = (*v + e + dith).floor().clamp(0.0, 255.0);
             }
         }
     }
@@ -170,37 +172,32 @@ impl Recording {
         assert_eq!(info.bit_depth, 8, "this evaluation reads 8-bit video");
     }
 
-    /// Frames `start..start + count` as one buffer (binned by `bin`).
-    pub fn read(&mut self, start: u32, count: u32) -> Vec<u8> {
+    /// Frames `start..start + count` as one buffer of `f32` samples: the
+    /// 8-bit samples as read (exact), or binned by `bin` (block means,
+    /// `preprocess::binning`, the app's arithmetic).
+    pub fn read(&mut self, start: u32, count: u32) -> Vec<f32> {
         let start = start + self.offset;
-        let mut out = Vec::with_capacity(count as usize * self.raw_dims.pixels());
+        let mut raw = Vec::with_capacity(count as usize * self.raw_dims.pixels());
         let mut s = start;
         while s < start + count {
             let k = self.starts.partition_point(|&x| x <= s) - 1;
             let local = s - self.starts[k];
             let n = (self.files[k].header.frame_count() - local).min(start + count - s);
-            self.files[k].read(local, n, &mut out);
+            self.files[k].read(local, n, &mut raw);
             s += n;
         }
-        if self.bin == 1 {
-            if !self.hot.is_empty() {
-                self.add_hot(&mut out, start);
-            }
-            return out;
-        }
-        // The engine's binning (`preprocess::binning`), the app's arithmetic.
-        let mut binned = vec![0u8; count as usize * self.dims.pixels()];
+        let mut out = vec![0f32; count as usize * self.dims.pixels()];
         calab_cala::preprocess::binning::bin_frames(
-            &out,
+            &raw,
             self.raw_dims.width,
             self.raw_dims.height,
             self.bin,
-            &mut binned,
+            &mut out,
         )
         .expect("whole frames bin");
         if !self.hot.is_empty() {
-            self.add_hot(&mut binned, start);
+            self.add_hot(&mut out, start);
         }
-        binned
+        out
     }
 }

@@ -8,6 +8,11 @@
  * compressor's ring is full (`CompressFeed.room`); holding the job holds its
  * pooled buffer, so the stages before this one wait too. See
  * `lib/pipeline-stages.ts`.
+ *
+ * Extract, when a solve worker is linked (`connect-solve`): this worker runs the back half and
+ * the FOV images only and passes every step on to the solve worker, in order, with each batch's
+ * pooled frames; the solve worker solves the traces and answers the main thread, and the frames
+ * come back from it to be freed upstream.
  */
 import { initCalaWasm } from '../lib/cala-wasm.ts';
 import { errMsg } from '../lib/errors.ts';
@@ -21,6 +26,7 @@ import { traceBackend } from '../lib/trace-backend.ts';
 import type { CompressToFast, FastToCompress } from './compress-types.ts';
 import type { FrameRequest, FrameResponse } from './frame-types.ts';
 import type { FastToSlow, SlowToFast } from './slow-types.ts';
+import type { TraceToSolve } from './solve-types.ts';
 import type { StageFree, StageLink, StageMsg } from './stage-types.ts';
 
 const workerScope = globalThis as unknown as {
@@ -31,6 +37,9 @@ const workerScope = globalThis as unknown as {
 let up: MessagePort | null = null;
 let slowPort: MessagePort | null = null;
 let compressPort: MessagePort | null = null;
+let solvePort: MessagePort | null = null;
+/** Epoch of the running Extract whose steps go to the solve worker (-1: steps are answered here). */
+let solveEpoch = -1;
 let stage: BackStage | null = null;
 let queue: Promise<void> = Promise.resolve();
 /** Look-back runs: frames between snapshots of the back half's state (look-back blocks start from the newest). */
@@ -45,6 +54,10 @@ let slowSession = -1;
 function stopStage(): void {
   stage?.dispose();
   stage = null;
+  if (solveEpoch >= 0) {
+    solvePort?.postMessage({ type: 'stop', epoch: solveEpoch } satisfies TraceToSolve);
+    solveEpoch = -1;
+  }
   if (slowSession >= 0) {
     slowPort?.postMessage({ type: 'reset', session: slowSession } satisfies FastToSlow);
     slowSession = -1;
@@ -59,6 +72,15 @@ async function handle(msg: StageMsg): Promise<void> {
       const port = cells?.library ? null : slowPort;
       if (port && !cells?.library && (cells?.discover ?? true)) slowSession = cells?.session ?? 0;
       const options = fastLoopOptions(msg.fast, cells, msg.setup.boundaries, port !== null);
+      const projector = cells?.projection
+        ? new FovProjector(msg.setup.width, msg.setup.height, msg.setup.boundaries ?? [])
+        : null;
+      if (msg.setup.replay && cells?.library && solvePort) {
+        solveEpoch = msg.epoch;
+        solvePort.postMessage({ type: 'start', epoch: msg.epoch, options } satisfies TraceToSolve);
+        stage = new BackStage(msg.setup, null, projector, 0, cells.keep ?? null);
+        break;
+      }
       const fast = new FastLoop(
         options,
         port as { postMessage(m: FastToSlow, t?: Transferable[]): void } | null,
@@ -73,10 +95,9 @@ async function handle(msg: StageMsg): Promise<void> {
       stage = new BackStage(
         msg.setup,
         fast,
-        cells?.projection
-          ? new FovProjector(msg.setup.width, msg.setup.height, msg.setup.boundaries ?? [])
-          : null,
+        projector,
         options.lookback ? LOOKBACK_SNAPSHOT_EVERY : 0,
+        cells?.library ? (cells.keep ?? null) : null,
       );
       break;
     }
@@ -89,7 +110,22 @@ async function handle(msg: StageMsg): Promise<void> {
       }
       const step = stage.handle(msg.job);
       const corrected = msg.job.corrected;
-      workerScope.postMessage({ type: 'pipeline-step', id: msg.id, step }, transferablesOf(step));
+      if (solveEpoch >= 0) {
+        const frames = step.kind === 'batch' ? corrected : undefined;
+        solvePort!.postMessage(
+          {
+            type: 'step',
+            epoch: solveEpoch,
+            id: msg.id,
+            step,
+            ...(frames ? { frames } : {}),
+          } satisfies TraceToSolve,
+          [...transferablesOf(step), ...(frames ? [frames.buffer as ArrayBuffer] : [])],
+        );
+        // The solve worker sends the frames back once solved (relayed upstream as they come).
+        if (frames) break;
+      } else
+        workerScope.postMessage({ type: 'pipeline-step', id: msg.id, step }, transferablesOf(step));
       if (corrected) {
         up?.postMessage({ type: 'free', epoch: msg.epoch, buffer: corrected } satisfies StageFree, [
           corrected.buffer as ArrayBuffer,
@@ -106,7 +142,13 @@ async function handle(msg: StageMsg): Promise<void> {
         ...(projection ? { projection } : {}),
         ...(backState ? { backState } : {}),
       };
-      workerScope.postMessage({ type: 'pipeline-step', id: msg.id, step }, transferablesOf(step));
+      if (solveEpoch >= 0)
+        solvePort!.postMessage(
+          { type: 'step', epoch: solveEpoch, id: msg.id, step } satisfies TraceToSolve,
+          transferablesOf(step),
+        );
+      else
+        workerScope.postMessage({ type: 'pipeline-step', id: msg.id, step }, transferablesOf(step));
       break;
     }
     case 'stop':
@@ -147,6 +189,15 @@ workerScope.onmessage = (e) => {
     // Room in the GPU compressor's ring: recorded at once (a batch may be waiting for it).
     compressPort.onmessage = (ev: MessageEvent<CompressToFast>) =>
       stage?.fast?.compressAnswer(ev.data);
+    workerScope.postMessage({ type: 'ok', id: data.id });
+  } else if (data.type === 'connect-solve') {
+    // Sent between runs (before a pipeline start): used from the next start on.
+    solvePort?.close();
+    solvePort = data.port ?? null;
+    if (solvePort)
+      // Solved batches' frames: free upstream, in the motion worker's pool.
+      solvePort.onmessage = (ev: MessageEvent<StageFree>) =>
+        up?.postMessage(ev.data, [ev.data.buffer.buffer as ArrayBuffer]);
     workerScope.postMessage({ type: 'ok', id: data.id });
   } else if (data.type === 'release-compress') {
     // Stop or a new run: answered at once, not in the queue (a batch may be waiting for the GPU there).

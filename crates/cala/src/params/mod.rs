@@ -46,7 +46,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the [`CalaParams`] layout. A params file of any other
 /// `params_version` is refused: params are never migrated.
-pub const PARAMS_VERSION: u32 = 6;
+pub const PARAMS_VERSION: u32 = 9;
 
 /// The default footprint spread: a footprint appears about 1.6 × as wide
 /// as the cell body (scattering and the optics' blur). A plain physical
@@ -209,9 +209,6 @@ pub struct CalaParams {
     /// Windowed low-rank factors of the preprocessed frames.
     #[schemars(title = "Factors")]
     pub factors: Factors,
-    /// What is written to the export.
-    #[schemars(title = "Export")]
-    pub export: Export,
     /// How much compute the run uses, and whether its results may depend on
     /// it.
     #[schemars(title = "Compute")]
@@ -330,8 +327,7 @@ pub struct Scales {
     pub psf_sigma_um: Option<f64>,
     /// The point-spread σ in pixels of the recording as saved (divided by
     /// `input.spatial_binning`), set directly; overrides `psf_sigma_um` and
-    /// the optics. A params file of layout version 6 or
-    /// older that sets it keeps its value, so it reproduces its runs.
+    /// the optics, which then do not change it.
     /// `null`: `psf_sigma_um` through the optics.
     #[schemars(
         title = "Point-spread σ in pixels",
@@ -929,13 +925,6 @@ pub struct Discover {
         extend("x-unit" = "s", "x-level" = "advanced")
     )]
     pub event_s: f64,
-    /// A cell with no event in this time after its birth is deleted.
-    #[schemars(
-        title = "Probation",
-        range(min = 1.0, max = 36000.0),
-        extend("x-unit" = "s", "x-level" = "advanced")
-    )]
-    pub probation_s: f64,
     /// Half-life of the running footprint statistics.
     #[schemars(
         title = "Footprint statistics half-life",
@@ -1083,7 +1072,6 @@ impl Default for Discover {
             event_z: 4.0,
             min_events: 2,
             event_s: 0.15,
-            probation_s: 240.0,
             stats_half_life_s: 300.0,
             reject_cooldown_s: 20.0,
             event_half_life_s: 100.0,
@@ -1425,10 +1413,10 @@ impl Default for Churn {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Lookback {
-    /// Re-read earlier frames of the recording for each new cell.
+    /// Re-read earlier frames for each new cell (a live stream reads them from its factors).
     #[schemars(
         title = "Look-back",
-        extend("x-unit" = "none", "x-level" = "main", "x-when" = "recording")
+        extend("x-unit" = "none", "x-level" = "main")
     )]
     pub enabled: bool,
     /// How far before a cell's birth its frames are re-read.
@@ -1452,7 +1440,8 @@ impl Default for Lookback {
         Lookback {
             enabled: true,
             horizon_s: 150.0,
-            rate: 2.0,
+            // See tools/cala-eval/results/2026-12-09-lookback-on-factors.md.
+            rate: 1.0,
         }
     }
 }
@@ -1708,9 +1697,6 @@ impl Default for PassRule {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Factors {
-    /// Where factors come from and how they are used.
-    #[schemars(title = "Factors", extend("x-unit" = "none", "x-level" = "advanced"))]
-    pub mode: FactorsMode,
     /// Frames in one factor window: a compute block, so it does not follow
     /// the frame rate.
     #[schemars(
@@ -1719,67 +1705,11 @@ pub struct Factors {
         extend("x-unit" = "frames", "x-level" = "internal")
     )]
     pub window_frames: u32,
-    /// Look back over the last 10 minutes of the compressed recording, every
-    /// 8 factor windows and once more before the Final settle, for cells
-    /// Discover missed; they join on probation. On sims its candidates are
-    /// real cells, but mostly ones Discover finds later anyway. Costs about
-    /// 0.4 GB and a short wait before the Final settle. Needs factors.
-    #[schemars(
-        title = "History review",
-        extend("x-unit" = "none", "x-level" = "advanced")
-    )]
-    pub history_review: bool,
 }
 
 impl Default for Factors {
     fn default() -> Factors {
-        Factors {
-            mode: FactorsMode::Auto,
-            window_frames: 600,
-            history_review: false,
-        }
-    }
-}
-
-/// Where factors come from and how they are used.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FactorsMode {
-    /// The app's choice: factor files on the GPU for a recording, stream
-    /// factors for a live stream.
-    #[schemars(title = "Auto")]
-    Auto,
-    /// No factors.
-    #[schemars(title = "Off")]
-    Off,
-    /// Factors on the CPU, kept in memory.
-    #[schemars(title = "Plain")]
-    Plain,
-    /// Factors on the CPU, kept in files.
-    #[schemars(title = "File")]
-    File,
-    /// Factors on the GPU.
-    #[schemars(title = "GPU")]
-    Gpu,
-}
-
-// ---- export ----
-
-/// What is written to the export.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
-pub struct Export {
-    /// Export only the cells that pass QC.
-    #[schemars(
-        title = "Only cells that pass QC",
-        extend("x-unit" = "none", "x-level" = "main", "x-affects" = "output")
-    )]
-    pub pass_qc_only: bool,
-}
-
-impl Default for Export {
-    fn default() -> Export {
-        Export { pass_qc_only: true }
+        Factors { window_frames: 600 }
     }
 }
 
@@ -1808,14 +1738,6 @@ pub struct Compute {
         extend("x-unit" = "count", "x-level" = "internal", "x-affects" = "compute")
     )]
     pub visit_workers: Option<u32>,
-    /// Settle look-back workers besides the first. `null`: from the
-    /// machine's core count.
-    #[schemars(
-        title = "Settle pool",
-        range(min = 0, max = 4),
-        extend("x-unit" = "count", "x-level" = "internal", "x-affects" = "compute")
-    )]
-    pub settle_pool: Option<u32>,
 }
 
 /// The target processing speed.

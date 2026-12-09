@@ -437,7 +437,7 @@ fn the_psf_sigma_is_micrometres_through_the_optics() {
     hand.scales.psf_sigma_um = None;
     let s = psf(&hand, 752);
     assert_eq!((s.px, s.source), (2.4, resolve::PsfSource::Scaled));
-    // A pixel σ (a version 6 file that set one) is kept whatever the optics.
+    // A pixel σ is kept whatever the optics.
     hand.scales.psf_sigma_px = Some(1.5);
     let s = psf(&hand, 752);
     assert_eq!((s.px, s.um, s.source), (1.5, None, resolve::PsfSource::Px));
@@ -637,7 +637,6 @@ fn durations_and_rates_follow_the_frame_rate() {
         let s = &v.slow_loop;
         assert_eq!(s.event_half_life_frames, at(2000.0), "{fps}");
         assert_eq!(s.reject_cooldown_frames, at(400.0), "{fps}");
-        assert_eq!(s.probation_frames, at(4800.0), "{fps}");
         assert_eq!(s.probe_gap_frames, at(100.0), "{fps}");
         assert_eq!(s.stats_half_life_frames, at(6000.0), "{fps}");
         assert_eq!(s.reservoir_refine_frames, at(2400.0), "{fps}");
@@ -837,7 +836,6 @@ fn defaults_resolve_to_the_engines_values() {
         );
         assert_eq!(sv.reject_cooldown_frames, s.reject_cooldown_frames);
         assert_eq!(sv.event_frames, u64::from(s.event_frames));
-        assert_eq!(sv.probation_frames, s.probation_frames);
         assert_eq!(sv.probe_gap_frames, s.probe_gap_frames);
         assert_eq!(sv.stats_half_life_frames as f32, s.stats_half_life_frames);
         assert_eq!(sv.support_alpha as f32, s.support_alpha);
@@ -995,7 +993,7 @@ fn default_params_are_the_engine_params_plus_the_apps_look_back() {
         }
     );
     let lb = e.lookback.unwrap();
-    assert_eq!((lb.rate, lb.max_frames), (2.0, 3000));
+    assert_eq!((lb.rate, lb.max_frames), (1.0, 3000));
 }
 
 /// The loose-argument entry points keep the ring and the margin at their
@@ -1105,15 +1103,12 @@ fn the_fingerprint_follows_the_results_fields_only() {
     let mut faster = fixed.clone();
     faster.compute.speed.fps += 10.0;
     assert_ne!(fingerprint(&fixed), fingerprint(&faster));
-    // What the chosen mode does not read, the worker counts and the export
-    // block leave it alone.
+    // What the chosen mode does not read and the worker count leave it alone.
     let mut d = a.clone();
     d.compute.speed.fps += 10.0;
     d.compute.speed.curve = SpeedCurve::StepDown;
     d.compute.speed.auto_budget = 2.0;
     d.compute.visit_workers = Some(3);
-    d.compute.settle_pool = Some(1);
-    d.export.pass_qc_only = !d.export.pass_qc_only;
     assert_eq!(fingerprint(&a), fingerprint(&d));
     let mut fixed_other = fixed.clone();
     fixed_other.compute.speed.curve = SpeedCurve::StepDown;
@@ -1171,7 +1166,7 @@ fn the_apps_slow_loop_shapes_build_the_engines_configs() {
                 }
             );
             let lb = e.lookback.map(|l| (l.rate, l.max_frames));
-            assert_eq!(lb, lookback.then_some((2.0, 3000)), "{layer}");
+            assert_eq!(lb, lookback.then_some((1.0, 3000)), "{layer}");
         }
     }
 }

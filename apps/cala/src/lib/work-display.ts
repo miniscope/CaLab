@@ -87,7 +87,6 @@ export function rowLabel(w: WorkerKindShares): string {
   if (w.group === 'slow') return 'cell model';
   if (w.group === 'visit') return n.replace(/^Visit worker /, 'footprint helper ');
   if (w.group === 'compress') return n.replace(/^Compress /, 'compress ');
-  if (w.group === 'review') return 'review';
   if (n.startsWith('Settle worker ')) return n.replace('Settle worker ', 'settle helper ');
   return n.replace('Look-back worker', 'look-back').trim();
 }
@@ -101,9 +100,7 @@ export function rowTitle(w: WorkerKindShares): string {
   if (w.group === 'visit')
     return 'A helper that updates the footprints of cells, in parallel with the cell model.';
   if (w.group === 'compress')
-    return 'Compresses the preprocessed frames into factors, which the settle, the review and Extract read back. Its time waiting on the GPU is not counted.';
-  if (w.group === 'review')
-    return 'The history review: looks for cells the cell model missed in the compressed history.';
+    return 'Compresses the preprocessed frames into factors, which the settle and Extract read back. Its time waiting on the GPU is not counted.';
   if (w.name.startsWith('Settle worker '))
     return 'A helper that runs the Background settle, and the Final settle at the end.';
   return 'Look-back: re-reads earlier frames for each new cell so its footprint and trace are complete.';
@@ -351,7 +348,6 @@ export const GRID_GROUP_LABEL: Record<WorkerKindShares['group'], string> = {
   visit: 'Footprint helpers',
   lookback: 'Look-back and settle',
   compress: 'Compress',
-  review: 'Review',
 };
 
 /**
@@ -396,7 +392,7 @@ export function gridGroups(
   return out;
 }
 
-/** The side kinds (Compress, Review) that have squares in `by`, in legend order. */
+/** The side kinds (Compress) that have squares in `by`, in legend order. */
 export function sideKindsShown(by: WorkByKind | null): SideKind[] {
   return SIDE_KINDS.filter((k) => by?.workers.some((w) => w.group === k) === true);
 }

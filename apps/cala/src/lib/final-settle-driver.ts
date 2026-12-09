@@ -117,8 +117,6 @@ export interface FinalSettleHost {
   /** Frames the slow loop did not take (`observe` returned false). */
   skipped: number;
   scope: EditScopeName;
-  /** History-review candidates waiting for the visits out. */
-  reviewed: Float32Array[];
   /** The Final settle's visit rate, visits per settle frame fed (0: none). */
   readonly settleRate: number;
   readonly parallel: boolean;
@@ -332,8 +330,6 @@ export class FinalSettleDriver {
     const loop = this.r.loop!;
     loop.setEditScope('refine');
     this.r.scope = 'refine';
-    // Review candidates would wait for every visit out; Discover is over.
-    this.r.reviewed = [];
     this.r.bgSettleStop();
     // Requests of Discover's look-back still out are dropped (their late answers are ignored).
     this.r.cancelRequests();

@@ -51,8 +51,26 @@ export const READ_AHEAD_SPANS = 2;
 /** Spans larger than this are not read ahead of the call that needs them, bytes. */
 const MAX_PREFETCH_BYTES = 64 * 1048576;
 
-/** Decoded pixels: one element per pixel, `Uint16Array` for 16-bit video. */
-export type FramePixels = Uint8Array | Uint16Array;
+/** Decoded pixels as recorded, one element per pixel: `Uint16Array` for 16-bit video. */
+export type RecordedPixels = Uint8Array | Uint16Array;
+
+/**
+ * Frames a stage reads: as recorded (`RecordedPixels`), or spatially binned as `Float32Array`
+ * (each pixel its block's mean, `binnedReader`).
+ */
+export type FramePixels = RecordedPixels | Float32Array;
+
+/**
+ * An array of `n` samples of the type a reader with `info` returns: `Float32Array` when its frames
+ * are spatially binned (`info.spatialBinning` > 1), else by `info.bitDepth`.
+ */
+export function newFramePixels(
+  info: { bitDepth: number; spatialBinning?: number },
+  n: number,
+): FramePixels {
+  if ((info.spatialBinning ?? 1) > 1) return new Float32Array(n);
+  return info.bitDepth === 16 ? new Uint16Array(n) : new Uint8Array(n);
+}
 
 /**
  * A selected file (a local `File` or a hosted `UrlFile`) with its path inside
@@ -132,6 +150,11 @@ export interface FrameSourceInfo {
   device?: DeviceIdentity;
   /** Sessions opened as one recording (`openSessions`), in order. Absent for a plain folder. */
   sessions?: SessionSpan[];
+  /**
+   * K of a reader whose frames are binned K × K (`binnedReader`): its frames are `Float32Array`
+   * block means and `width`, `height` the binned size. Absent: the frames as recorded.
+   */
+  spatialBinning?: number;
 }
 
 /** One session of a multi-session run, as handed to `FrameSource.openSessions`. */
@@ -565,6 +588,9 @@ export class FrameSource {
   private readonly ahead = new Map<string, Promise<Uint8Array>>();
   /** End frame of the last `readFrames` call (to spot sequential reading). */
   private lastEnd = -1;
+  /** Start frame of the last `readFrames` call, and its step from the call before (to spot strided reading). */
+  private lastStart = -1;
+  private lastStride = 0;
   readonly info: FrameSourceInfo;
 
   // Explicit fields rather than parameter properties, so the file also runs
@@ -762,7 +788,7 @@ export class FrameSource {
    * and decoded by wasm straight into `out`, with no allocation per frame.
    * idx1 gaps fall back to shorter slices.
    */
-  async readFrames(start: number, count: number, out?: FramePixels): Promise<FramePixels> {
+  async readFrames(start: number, count: number, out?: RecordedPixels): Promise<RecordedPixels> {
     const n = this.info.frameCount;
     if (
       !Number.isInteger(start) ||
@@ -781,13 +807,23 @@ export class FrameSource {
         `out must be a ${sixteen ? 'Uint16Array' : 'Uint8Array'} of ${total} elements.`,
       );
     }
-    const dst: FramePixels = out ?? (sixteen ? new Uint16Array(total) : new Uint8Array(total));
+    const dst: RecordedPixels = out ?? (sixteen ? new Uint16Array(total) : new Uint8Array(total));
     const bytes = new Uint8Array(dst.buffer, dst.byteOffset, dst.byteLength);
     const bytesPerFrame = px * (sixteen ? 2 : 1);
 
     const spans = this.plan(start, count);
-    const sequential = start === this.lastEnd;
+    // Read-ahead for a sequential reader, and for a strided one (a front worker of two in
+    // Extract reads every other batch): the next call is expected at the same step again.
+    const stride = start - this.lastStart;
+    const next =
+      start === this.lastEnd
+        ? start + count
+        : stride > 0 && stride === this.lastStride
+          ? start + stride
+          : null;
     this.lastEnd = start + count;
+    this.lastStride = stride;
+    this.lastStart = start;
     // Up to READ_AHEAD_SPANS reads in flight: this span's, and the next's.
     const reads: (Promise<Uint8Array> | undefined)[] = new Array(spans.length);
     const kick = (i: number): void => {
@@ -800,7 +836,7 @@ export class FrameSource {
     for (let i = 0; i < spans.length; i++) {
       for (let k = 0; k < READ_AHEAD_SPANS; k++) kick(i + k);
       const { avi, run } = spans[i];
-      if (i === 0 && sequential) this.prefetchNext(start + count, count);
+      if (i === 0 && next !== null) this.prefetchNext(next, count);
       try {
         const span = await reads[i]!;
         avi.header.decodeSpanInto(
@@ -817,7 +853,7 @@ export class FrameSource {
   }
 
   /** One frame: `readFrames(index, 1)`. */
-  readFrame(index: number): Promise<FramePixels> {
+  readFrame(index: number): Promise<RecordedPixels> {
     return this.readFrames(index, 1);
   }
 

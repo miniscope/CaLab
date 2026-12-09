@@ -30,8 +30,9 @@
 //!   spatial map, one scalar per frame: the common-mode flicker and gain of
 //!   1-photon data), the global mode plus a few smooth low-rank components
 //!   (local neuropil), or a CNMF-E-style ring estimate around each cell
-//!   ([`BackgroundModel`]). Spatial maps come from the data
-//!   ([`BackgroundLearner`]).
+//!   ([`BackgroundModel`]). Runs use the ring or nothing (`discover.background`
+//!   in the params); the spatial maps, learned from the data
+//!   ([`BackgroundLearner`]), are built by the eval examples and tests.
 //!
 //! # Solve
 //!
@@ -53,8 +54,8 @@
 //! (the slow loop's job), carrying each surviving cell's warm start over by
 //! its id. [`extract_span`] re-runs preprocessing (from a saved
 //! [`crate::preprocess::PreprocessState`] and the motion records) and the
-//! trace solve over a span of raw frames, which is how pass 2 back-propagates
-//! a newer library into earlier frames.
+//! trace solve over a span of raw frames, which back-propagates a newer
+//! library into earlier frames.
 
 mod background;
 mod extract;
@@ -73,8 +74,8 @@ pub(crate) use library::{
     Support,
 };
 pub use library::{
-    moat_geometry, Footprint, IdentityFilter, Library, LibraryBuilder, LibraryConfig, LinearFilter,
-    Window, MIN_SUPPORT_PER_PSF_SIGMA,
+    keep_crop_version, moat_geometry, Footprint, IdentityFilter, Library, LibraryBuilder,
+    LibraryConfig, LinearFilter, Window, MIN_SUPPORT_PER_PSF_SIGMA,
 };
 pub use solver::{FrameTraces, SolverConfig, TraceEngine, TraceState};
 

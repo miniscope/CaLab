@@ -20,7 +20,6 @@ export interface FlatFieldStart {
   fovMask: Uint8Array;
   /** The run's resolved params (`run-params.ts`): the estimator's half-lives and schedule. */
   params: string;
-  sixteen: boolean;
   /** A stored map of this sensor: in force from the first frame, blended into every solve. */
   seed?: FlatFieldMap;
 }
@@ -50,7 +49,6 @@ export interface FlatFieldSink {
 export class FlatFieldRunner {
   private est: FlatFieldEstimator | null = null;
   private session = 0;
-  private sixteen = false;
   private fps = 0;
   private firstFrames = 0;
   private reportedSecond = -1;
@@ -67,7 +65,6 @@ export class FlatFieldRunner {
   start(msg: FlatFieldStart): void {
     this.stop();
     this.session = msg.session;
-    this.sixteen = msg.sixteen;
     const run = runParams(msg.params);
     this.fps = run.engine.fps;
     this.firstFrames = run.engine.flat_field.first_frames;
@@ -94,8 +91,10 @@ export class FlatFieldRunner {
     const est = this.est;
     if (!est || b.session !== this.session) return;
     try {
-      if (this.sixteen) est.pushFrames16(b.raw as Uint16Array, b.count, b.dy, b.dx);
-      else est.pushFrames(b.raw as Uint8Array, b.count, b.dy, b.dx);
+      const raw = b.raw;
+      if (raw instanceof Float32Array) est.pushFramesF32(raw, b.count, b.dy, b.dx);
+      else if (raw instanceof Uint16Array) est.pushFrames16(raw, b.count, b.dy, b.dx);
+      else est.pushFrames(raw, b.count, b.dy, b.dx);
       const second = Math.floor(est.frames / this.fps);
       if (second !== this.reportedSecond) {
         this.reportedSecond = second;

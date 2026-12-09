@@ -42,11 +42,8 @@ export type ParamsLayer = DeepPartial<CalaParams>;
  */
 export const NOT_APPLIED: Record<string, string> = {
   '/compute/visit_workers': 'the visit workers are counted from the machine when the page loads',
-  '/compute/settle_pool': 'the settle pool is sized from the machine when the page loads',
-  '/export/pass_qc_only': 'chosen in the Export menu',
   '/input/crop': 'no crop is applied',
   '/motion/nonrigid': "the app's motion correction is rigid",
-  '/factors/mode': 'the factor run plan (`?factors`) decides it',
 };
 
 /** What a Discover start's settings say about the params. */
@@ -58,8 +55,9 @@ export interface RunParamsSettings {
    */
   lookback: boolean;
   /**
-   * A live stream's Final settle on factors (never with look-back): the slow loop runs the
-   * cluster replay and merge guard of `settle.on_factors`, which act in refine-scope visits only.
+   * A live stream's Final settle on factors. Without look-back the slow loop runs the cluster
+   * replay and merge guard of `settle.on_factors`, which act in refine-scope visits only; with
+   * look-back, the options look-back is validated with, as on a recording.
    */
   factorSettle: boolean;
   /** The Discover visit rate's schedule (`discover.visit.mode`). */
@@ -249,8 +247,7 @@ export interface EngineView {
     on_factors_window_sweeps: number;
   };
   qc: { enabled: boolean; min_snr: number; pair_r: number; motion_r2_flag: number };
-  /** `history_review`: the history review runs (`factors.history_review`). */
-  factors: { window_frames: number; history_review: boolean };
+  factors: { window_frames: number };
 }
 
 /** A run's resolved params: `ResolvedParams.toJson`'s text and what it holds. */

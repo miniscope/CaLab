@@ -4,7 +4,7 @@
  * over the port the main thread connects; published libraries go back over
  * that port, and status plus drawable footprints go to the main thread.
  * With visit workers (one port each), tile visits run there (see
- * `SlowRunner`). Cells a history review found arrive from the main thread.
+ * `SlowRunner`).
  */
 import { initCalaWasm, SeedSource, SlowLoop } from '../lib/cala-wasm.ts';
 import { buildSlowLoop, SlowRunner, type SlowLoopLike } from '../lib/slow-runner.ts';
@@ -71,13 +71,6 @@ function report(session: number, err: unknown): void {
 
 workerScope.onmessage = (e) => {
   const data = e.data;
-  if (data.type === 'reviewed') {
-    const r = runner;
-    queue = queue
-      .then(() => r?.handleReviewed(data))
-      .catch((err: unknown) => report(data.session, err));
-    return;
-  }
   if (data.type === 'lookback-port') {
     const i = data.index ?? 0;
     lookbackPorts[i]?.close();

@@ -34,7 +34,7 @@ test('Cala: a config file sets the cell diameter, and the run carries it', async
     config,
     `// 2 µm per pixel: 24 µm is 12 px, about the size of the movie's cells.
 {
-  "format": "calab-config", "version": 2, "app": "cala", "params_version": 6,
+  "format": "calab-config", "version": 2, "app": "cala", "params_version": 9,
   "params": {
     "optics": { "sensor_pixel_um": 4, "magnification": 2 },
     "scales": { "cell_body_diameter_um": 24, "footprint_spread": 1 },
@@ -107,7 +107,7 @@ test('Cala: a config file sets the Speed block; a field the app does not apply i
     JSON.stringify({
       params: {
         compute: { speed: { mode: 'curve', curve: 'step-down' } },
-        export: { pass_qc_only: false },
+        motion: { nonrigid: { enabled: true } },
       },
     }),
   );
@@ -126,7 +126,7 @@ test('Cala: a config file sets the Speed block; a field the app does not apply i
   await sheet.getByTestId('config-load-input').setInputFiles(config);
   await expect(speed).toHaveAttribute('data-mode', 'curve');
   await expect(sheet.getByTestId('speed-preset')).toHaveValue('step-down');
-  await expect(sheet.getByTestId('config-app-set')).toContainText('/export/pass_qc_only');
+  await expect(sheet.getByTestId('config-app-set')).toContainText('/motion/nonrigid/enabled');
   await expect(sheet.getByTestId('config-app-set')).toContainText('not used');
 });
 

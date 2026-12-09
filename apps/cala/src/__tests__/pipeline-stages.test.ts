@@ -211,6 +211,10 @@ describe('pipeline stages', () => {
       expect(first.session?.noiseRatio).toBeGreaterThan(0.7);
       expect(first.session?.noiseRatio).toBeLessThan(0.9);
       expect(batches.filter((r) => r.session).length).toBe(1);
+      // The session start reports the keep (a Joint run's one keep carries its session).
+      expect(first.keep?.session).toBe(first.session?.index);
+      expect(first.keep?.frame).toBe(boundary);
+      expect(batches.filter((r) => r.keep?.session !== undefined)).toEqual([first]);
     }
     // The slow loop gets frames, with noise maps.
     expect(sent.some((m) => m.type === 'frames')).toBe(true);
@@ -271,10 +275,11 @@ describe('pipeline stages', () => {
     }
 
     const last = batches[batches.length - 1];
-    expect(last.previews.frame).toBe(59);
-    expect(last.previews.raw.width).toBe(48);
-    expect(last.previews.raw.height).toBe(40);
-    for (const img of Object.values(last.previews).filter((v) => typeof v === 'object')) {
+    const previews = last.previews!;
+    expect(previews.frame).toBe(59);
+    expect(previews.raw.width).toBe(48);
+    expect(previews.raw.height).toBe(40);
+    for (const img of Object.values(previews).filter((v) => typeof v === 'object')) {
       expect(img.data.every(Number.isFinite)).toBe(true);
     }
     expect(last.timings.motionMs).toBeGreaterThanOrEqual(0);
@@ -295,19 +300,65 @@ describe('pipeline stages', () => {
       const batches = (await runAll(chain)).filter((r) => r.kind === 'batch');
       chain.dispose();
       for (const b of batches) {
-        const fp = b.previews.frames!;
+        const fp = b.previews!.frames!;
         expect(fp.view).toBe(view);
         expect(fp.first).toBe(b.start);
         expect(fp.count).toBe(b.count);
         expect(fp.data).toHaveLength(b.count * fp.width * fp.height);
         // The last frame of the batch is the batch's own preview of that view.
         expect(Array.from(framePreviewImage(fp, fp.count - 1).data)).toEqual(
-          Array.from(b.previews[view].data),
+          Array.from(b.previews![view].data),
         );
-        expect(transferablesOf(b)).toHaveLength(11);
+        // (The first batch also carries the keep region's mask.)
+        expect(transferablesOf(b)).toHaveLength(b.keep ? 12 : 11);
       }
     },
   );
+
+  it('reports the keep region on the first batch and on each batch that shrinks it', async () => {
+    // Still for 40 frames, then content moved by (+2, -3) px: registration then loses a band.
+    const shifts: [number, number][] = Array.from({ length: 80 }, (_, f) =>
+      f < 40 ? [0, 0] : [2, -3],
+    );
+    const chain = new StageChain(shiftedMovie(shifts), SHIFTED_OPTIONS);
+    const batches = (await runAll(chain)).filter((r) => r.kind === 'batch');
+    chain.dispose();
+
+    const reported = batches.filter((b) => b.keep);
+    // The first batch reports the keep in force; a still stretch adds nothing.
+    expect(reported[0]).toBe(batches[0]);
+    const still = batches.filter((b) => b !== batches[0] && b.start + b.count <= 40);
+    expect(still.length).toBeGreaterThan(0);
+    for (const b of still) expect(b.keep).toBeUndefined();
+    // The jump reports a shrunk keep at a batch that holds frames moved by it.
+    expect(reported.length).toBeGreaterThan(1);
+    const jumped = reported[reported.length - 1];
+    expect(jumped.start + jumped.count).toBeGreaterThan(40);
+    expect(batches.some((b) => b.start > jumped.start)).toBe(true);
+    for (const b of batches.filter((x) => x.start > jumped.start)) {
+      expect(b.keep).toBeUndefined();
+    }
+
+    let prev = reported[0].keep!;
+    expect(prev.fovPx).toBeGreaterThan(0);
+    for (const { keep, start } of reported.slice(1)) {
+      const k = keep!;
+      expect(k.version).toBeGreaterThan(prev.version);
+      expect(k.frame).toBe(start);
+      expect(k.areaPx).toBeLessThan(prev.areaPx);
+      // The keep only shrinks: every kept pixel was kept before.
+      for (let p = 0; p < k.mask.length; p++) if (k.mask[p]) expect(prev.mask[p]).toBe(1);
+      prev = k;
+    }
+    // Area, bounds and mask agree.
+    const last = reported[reported.length - 1].keep!;
+    expect(last.areaPx).toBeLessThan(last.fovPx);
+    expect(last.mask.reduce((n, v) => n + v, 0)).toBe(last.areaPx);
+    // The (+2, -3) jump costs at least its rows and columns on the sides it moved away from.
+    const [top, bottom, left, right] = last.bounds;
+    expect(top + bottom).toBeGreaterThanOrEqual(2);
+    expect(left + right).toBeGreaterThanOrEqual(3);
+  });
 
   it('reports the global flicker it removes', async () => {
     // A 4 % LED gain flicker at 4 Hz (5 frames per period at 20 fps).

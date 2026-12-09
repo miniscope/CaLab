@@ -2,7 +2,7 @@
 // Do not edit: change the Rust structs in crates/cala/src/params and regenerate.
 
 /** The params layout version this file describes. */
-export type CalaParamsVersion = 6;
+export type CalaParamsVersion = 9;
 
 /**
  * All run parameters of cala.
@@ -69,10 +69,6 @@ export interface CalaParams {
    */
   factors: Factors;
   /**
-   * What is written to the export.
-   */
-  export: Export;
-  /**
    * How much compute the run uses, and whether its results may depend on it.
    */
   compute: Compute;
@@ -129,7 +125,7 @@ export interface Scales {
    */
   psf_sigma_um: number | null;
   /**
-   * The point-spread σ in pixels of the recording as saved (divided by `input.spatial_binning`), set directly; overrides `psf_sigma_um` and the optics. A params file of layout version 6 or older that sets it keeps its value, so it reproduces its runs. `null`: `psf_sigma_um` through the optics.
+   * The point-spread σ in pixels of the recording as saved (divided by `input.spatial_binning`), set directly; overrides `psf_sigma_um` and the optics, which then do not change it. `null`: `psf_sigma_um` through the optics.
    * Unit: px.
    */
   psf_sigma_px: number | null;
@@ -449,11 +445,6 @@ export interface Discover {
    */
   event_s: number;
   /**
-   * A cell with no event in this time after its birth is deleted.
-   * Unit: s.
-   */
-  probation_s: number;
-  /**
    * Half-life of the running footprint statistics.
    * Unit: s.
    */
@@ -716,7 +707,7 @@ export interface Churn {
  */
 export interface Lookback {
   /**
-   * Re-read earlier frames of the recording for each new cell.
+   * Re-read earlier frames for each new cell (a live stream reads them from its factors).
    */
   enabled: boolean;
   /**
@@ -865,33 +856,10 @@ export interface PassRule {
  */
 export interface Factors {
   /**
-   * Where factors come from and how they are used.
-   */
-  mode: FactorsMode;
-  /**
    * Frames in one factor window: a compute block, so it does not follow the frame rate.
    * Unit: frames.
    */
   window_frames: number;
-  /**
-   * Look back over the last 10 minutes of the compressed recording, every 8 factor windows and once more before the Final settle, for cells Discover missed; they join on probation. On sims its candidates are real cells, but mostly ones Discover finds later anyway. Costs about 0.4 GB and a short wait before the Final settle. Needs factors.
-   */
-  history_review: boolean;
-}
-
-/**
- * Where factors come from and how they are used.
- */
-export type FactorsMode = 'auto' | 'off' | 'plain' | 'file' | 'gpu';
-
-/**
- * What is written to the export.
- */
-export interface Export {
-  /**
-   * Export only the cells that pass QC.
-   */
-  pass_qc_only: boolean;
 }
 
 /**
@@ -911,11 +879,6 @@ export interface Compute {
    * Unit: count.
    */
   visit_workers: number | null;
-  /**
-   * Settle look-back workers besides the first. `null`: from the machine's core count.
-   * Unit: count.
-   */
-  settle_pool: number | null;
 }
 
 /**

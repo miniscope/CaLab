@@ -1,24 +1,29 @@
 # Run stages: Discover, Extract
 
-A cala run is made of named stages. They replace the older "pass 1 / pass 2".
-The names are the same in the UI, the export metadata (`meta_json.stages`), the
-run's event log and these docs.
+A cala run is made of named stages. The names are the same in the UI, the export
+metadata (`meta_json.stages`), the run's event log and these docs.
 
-There used to be a third stage, **Refine**, which replayed the recording from
-frame 0 so footprints could keep converging. It was removed: Discover for a
-recording now runs with **look-back** (re-reads earlier frames for each new
-cell) and ends with the **Final settle** (Thorough by default), which lets the
-footprints converge with the cell set frozen. Evaluation showed that gives
-better footprints (fewer bites and less crosstalk, fewer false cells, the same
-true cells) than Discover + Refine: `tools/cala-eval/results/2026-11-22-beta-gate.md`
-and `tools/cala-eval/results/2026-11-22-settle-size.md`. Results and run records saved
-before the removal may still list `refine` stage runs; they load, and the
-Refine runs show as "Refine (removed stage)".
+There is no Refine stage that replays the recording from frame 0. Discover for a
+recording runs with **look-back** (re-reads earlier frames for each new cell) and ends
+with the **Final settle** (Thorough by default), which lets the footprints converge
+with the cell set frozen. That gives better footprints (fewer bites and less
+crosstalk, fewer false cells, the same true cells) than Discover followed by a replay:
+`tools/cala-eval/results/2026-11-22-beta-gate.md` and
+`tools/cala-eval/results/2026-11-22-settle-size.md`. Run records that list `refine`
+stage runs load, and those runs show as "Refine (removed stage)".
 
-| Stage        | What it does                                                                                                                                                                                                                            | Streaming | Recording                                                     |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------- |
-| **Discover** | Finds cells and builds their footprints from an empty library, with live traces. Every edit is allowed: adds, absorbs, splits, merges, keep tests and deletions. For a recording it runs with look-back and ends with the Final settle. | yes       | yes (first)                                                   |
-| **Extract**  | Solves the final traces of every frame with the footprints frozen.                                                                                                                                                                      | no        | after Discover; once at the end, again if the library changed |
+| Stage        | What it does                                                                                                                                                                                                            | Streaming | Recording                                                     |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------- |
+| **Discover** | Finds cells and builds their footprints from an empty library, with live traces. Every edit is allowed: adds, absorbs, splits, merges, keep tests and deletions. It runs with look-back and ends with the Final settle. | yes       | yes (first)                                                   |
+| **Extract**  | Solves the final traces of every frame with the footprints frozen.                                                                                                                                                      | no        | after Discover; once at the end, again if the library changed |
+
+**How a cell leaves the library.** Only evidence against a cell removes it: its keep
+tests fail (on held-out frames where it fired, a smooth local background explains the
+light about as well as its footprint does), or a merge test folds it into a neighbour.
+Silence never does: a cell that shows no event for minutes or hours, or through a whole
+session of a Joint run, stays with its footprint and id. The spot of a deleted or
+merged-away cell is marked, so a cell added there again needs new evidence from after
+the removal.
 
 ## Discover's visit rate
 
@@ -72,8 +77,7 @@ block shows the rate in force during Discover as a **Visit rate** gauge (0 to 0.
 the target ticked and its 2/3 to 4/3 band shaded; its tooltip names the schedule, for example
 "Visit rate 0.075 visits/frame (Auto: fewer new cells lately, …)") and says when the hold binds
 (the gauge turns amber, with "Held at N fps to keep refinement up"); the run log gets an entry
-each time the hold or the target moves. Background settle is told the user's target, not the hold, so a held Max
-run does not start it.
+each time the hold or the target moves.
 
 The Speed block's "max" mark is what the run can actually reach: the fast loop's own
 top speed, lowered to what the visits allow once they have held the run back
@@ -98,13 +102,26 @@ behaviour before the fixed rate (no cap, no hold); qc_eval's `--visit-rate auto|
 runs the same schedule (with the cap at the target, as a held Max run sits, unless
 `--visit-cap-ratio` says otherwise) and `--visit-rate R` a bare cap of R.
 
+**Discover's end.** The governor acts on windows of run time, so a recording read in less
+than a window or two (a few hundred frames at Max) ends before it can hold the frame loop,
+and its visits may still be out or not handed out at all. Its end therefore drains the
+visits first (`SlowRunner.end`): it waits for every visit out, applies each round in slot
+order once the whole round is back, and hands out the visits the cap still allows (the
+credit its frames banked, at most 16 frames' worth) until none is due or allowed. Only then
+does it freeze the cell set for the Final settle, wait for factors, or publish the final
+library. The drain waits on visit results, never on a timer. With the cap off
+(`?debug&visitrate=off`) or a frozen cell set (Apply, a seeded run without Find new cells)
+it only waits for the visits out. `qc_eval` makes its visits in place, so it never has one
+out at Discover's end. How many visits a short recording gets before its end still depends
+on how fast the visit workers answer, as do the batches the fast loop drops.
+
 ## Repeatable runs
 
 With **Repeatable** on (`compute.repeatable`, off by default; the setup page's field under
 Speed, a config file or a project layer), a recording's Discover at a target speed is
 repeatable in its timing (`RunCells.repeatable`; never for a live stream;
 `?debug&repeatable=0|1` overrides the params for measurement). The slow
-worker hands out tile visits and look-back requests (need-driven and Background settle)
+worker hands out tile visits and need-driven look-back requests
 only at batch ends, and applies what comes back two batches (16 frames) later, in the order
 it went out (`ApplyBarrier`, `src/lib/apply-barrier.ts`); it waits there for anything late.
 Libraries are published at batch ends only and stamped with that batch's last frame; the
@@ -165,18 +182,74 @@ page offers 2 × 2 only then. A Joint run's sessions share one binning, a
 seed's footprints must be on the run's grid, and flat-field maps are cached
 per processed frame size.
 
+## Keep region
+
+Registration moves the sensor's FOV mask over the tissue, so near its edge a registered pixel
+holds data in some frames and not in others. **Keep** is the set of registered pixels that held
+data in every frame so far, and every stage in tissue coordinates reads only keep: outside it the
+frame is 0, as it is outside the FOV mask, so no stage meets a missing sample.
+
+- **Stage C owns it.** `BackStage` (trace worker) holds the engine's `KeepRegion` and extends it
+  with each batch's shifts before the back half sees the batch. Keep only shrinks (it starts as
+  the unmoved mask and the first shift replaces it). The back half (`Preprocessor.setKeep`)
+  zeroes the frame outside keep before the noise map and the floor see it.
+- **The fast loop** crops its library to keep (`TraceLibrary.cropped`; every worker gives a
+  published library under a keep the same version, `(v & 0xFFFFFFFF) | (k << 32)`), QC takes
+  it, and a `keep` message goes to the slow worker ahead of the batch solved under it.
+- **The slow loop** takes keep between visits (`SlowLoop.setKeep`): footprints are cropped, and a
+  cell whose rounded centre leaves keep is dropped (no tomb; counted as `cells_dropped`). Visit
+  workers and look-back readers get keep too; each look-back request names the keep version it
+  is for, and the reader crops its library to it before solving.
+- **Joint runs**: a session start intersects keep with the new session's first shift (the run's
+  keep only shrinks); the run record lists keep at each session start. Every session's export
+  carries the run's final keep.
+- **Seeded runs and Apply**: the seed's cells are placed first, then cropped to keep like any
+  other; a seed cell whose centre is outside keep is dropped.
+- **Extract** solves every frame under Discover's final keep (`RunRecord.keep`), from frame 0.
+- **Factors** are compressed from the back half's output, so each frame is already 0 outside the
+  keep in force at that frame; the footprints a live stream's Extract on factors solves with are
+  0 outside the final keep.
+- **Seen in**: the run record's `keep` block (run-record.md), the export's `keep_mask` and
+  `meta_json.keep`, the outline on the registered views of the field of view, and over the
+  factors inspector's frame views, whose Raw shows the whole frame.
+
 ## Order
 
 - Extract runs only after Discover has finished and the slow loop has
   published its final library, which comes after the Final settle
   (`stageAvailability` in `src/lib/run-stages.ts`).
 - One replay runs at a time: no Discover restart while Extract runs.
-- **Look-back and the Final settle** are on by default for recordings (the
+- **Look-back and the Final settle** are on by default (the
   "Look-back refinement" checkbox and the "Final settle" level, Thorough, in
-  the Run tab; `?lookback=0` turns look-back off). They need a recording on
-  disk (one session, or a Joint run of several).
-  Where they cannot run (a live stream) the panel says why, and
-  the footprints get no refinement after Discover.
+  the Run tab; `?lookback=0` turns look-back off), for a recording (one
+  session, or a Joint run of several) and for a live stream on factors (the
+  default; with `?factors=0` a stream has neither).
+- **Look-back reads the factors** on the factor route (a recording's default,
+  and every live stream's).
+  Look-back is need-driven: about 1 re-read frame per Discover frame
+  (`lookback.rate`, an internal param, 0 to 64), within the last 150 s
+  (`lookback.horizon_s`).
+  A request carries the stream frames the slow loop had seen when it was taken
+  (`at`); each frame comes from the factors if its window had closed by then,
+  else from the compressor's quantized frames of the open window, which the
+  compress worker taps to look-back worker 0 and keeps until the window is
+  written (`src/lib/factor-tap.ts`). A window closed but not yet written is
+  waited for. The source depends only on frame indices, so a repeatable run
+  stays repeatable. The open buffer holds about one window plus the slow
+  loop's lag, 2 bytes per pixel per frame. If the factors are given up (a
+  compress backlog, the GPU lost), look-back reads the recording from that
+  request on and the run record says why (`work.realised.lookback_source`).
+  The open buffer is bounded at `TAP_MAX_WINDOWS` (3) windows of frames: past
+  it (look-back stuck behind a window the compressor does not write, or the
+  slow loop no longer pruning), the tap gives the factors up for look-back
+  with that reason and holds no more frames.
+  A live stream has no file: a request the factors cannot serve fails, and
+  look-back stops for the rest of its Discover (its Final settle still reads
+  the factors, through a server of its own). On a stream look-back runs behind
+  like the rest of the slow loop: a request waits for the compressor in the
+  look-back worker, never in the fast loop, so frame intake is not held.
+  Background settle does not run. See
+  `tools/cala-eval/results/2026-12-09-lookback-on-factors.md`.
 - **Extract after Discover** (`stages.extract`, on by default for recordings)
   starts Extract when Discover finishes (its Final settle included). Off, the
   run is **Discover only**: it writes the footprints with the traces Discover
@@ -192,8 +265,10 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   file to replay, so the stream's Discover frames are compressed into factors
   (offset grids) as they come in. When the stream ends, the Final settle
   waits for the last factor window and then settles on frames rebuilt from
-  the factors (cell set frozen, the cluster replay on; Discover itself runs
-  as before). Extract follows on the factors themselves: each window is
+  the factors (cell set frozen). With look-back (the default) Discover runs
+  as on a recording, with look-back on the factors as they are compressed,
+  and look-back worker 0 swaps to the factors for the settle. With look-back
+  off, Discover runs without it and the settle turns the cluster replay on. Extract follows on the factors themselves: each window is
   solved from them without rebuilding a frame (the factor extractor), on
   several helper workers at once; a window where a pixel without data lies
   under a cell is solved on rebuilt frames instead. The export keeps the live traces (`traces_live`) beside Extract's when they
@@ -204,8 +279,7 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   library.
 - **`?factors=0` runs a stream on Discover only**:
   no compression, no settle, no Extract (save the stream and load it as a
-  recording to Extract it). With `?compress` it compresses plain tiles, and
-  `?review` reviews the history on them.
+  recording to Extract it). With `?compress` it compresses plain tiles.
 - **A recording settles on factors compressed on the GPU** by
   default (WebGPU; `src/lib/factor-run.ts`): its Final settle reads
   the factors when they are complete, and re-reads the file, saying
@@ -300,12 +374,27 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
 - **Flicker.** Replayed from the record.
 - **Flat field.** Discover's newest map is applied from frame 0. It gets no
   more updates.
+- **Keep region.** Discover's final keep, from frame 0 (see Keep region).
 - **Noise map and preprocessor state.** Rebuilt by the replay from the
   calibrated state.
 - **Not carried over.** The fast loop's trace-solver warm start: the replay
   builds a new engine. QC is not run during Extract; the QC columns of the
   export come from Discover's last snapshot, then are recomputed from the
   extracted traces.
+
+**Where Extract on the file runs.** The frame and motion workers replay the
+front half and the warp as in Discover. The front half of Extract carries
+nothing from frame to frame (the flicker is the recorded one, the flat field
+Discover's last map), so a front helper worker of its own, with its own reader of
+the recording, takes every other batch: it starts from the frame worker's
+calibrated state after calibration and runs the same code, and the frame worker
+keeps the cursor and the per-batch bookkeeping and sends every batch on to the
+motion worker in frame order. The trace worker runs the back half (background,
+noise map) and the FOV images; a solve worker of its own solves the traces,
+batch after batch in frame order with one engine, so the warm start carries from
+batch to batch. The traces are bit for bit those of a single worker. Extract
+makes no preview images (it shows no frames). The solve worker and the front
+helper start with the first Extract and end at the next Discover start.
 
 ## Per-stage readout
 
@@ -348,7 +437,7 @@ compose with the sessions. It is the kind of a plan step, chosen in the project 
   cell ids. The engine runs straight across a boundary, as it did when sessions
   were concatenated by hand.
 - **Look-back in a Joint run.** While Discover runs, look-back (need-driven
-  and the Background settle) re-reads frames of the current session only:
+  only) re-reads frames of the current session only:
   from a session's first frame on, the slow loop never hands out an earlier
   frame (`SlowLoop.setLookbackFloor`), so a frame is never preprocessed across
   a boundary. The Final settle after the last frame samples the whole run (the
@@ -404,8 +493,8 @@ nothing changes, and a one-session run is byte-identical to before.
   - The reference is the previous session's registered frames, not the
     corrector's template, because the template covers only the registration
     region (at most 384 px), too small for a ±40 px search.
-  - Pixels the warp brings in from outside the FOV are missing data, as for
-    the per-frame shifts. The flat-field estimator gets the session's
+  - Pixels the warp brings in from outside the FOV leave keep, as for the
+    per-frame shifts (see Keep region). The flat-field estimator gets the session's
     translation added to each shift, and no frames of a rotated session.
 - **Flicker (stage A).** The flicker reference is re-seated on the new session,
   as at the start of a recording, so a brightness step is not read as flicker

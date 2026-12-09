@@ -138,6 +138,7 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
             paceReanchors: ps?.reanchors ?? null,
             halvings: gov?.halvings ?? null,
             slowHalvings: gov?.slowHalvings ?? null,
+            lookbackSource: st.lookback?.source ?? null,
           },
         };
         for (const cb of workSampleListeners) {
@@ -159,7 +160,7 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
     const stages = stageBusyMeter.take(clock());
     if (stages) rates.fast = { stages };
     const side = sideBusyMeter.take(clock());
-    if (side && side.compress.length + side.review.length > 0) rates.side = side;
+    if (side && side.compress.length > 0) rates.side = side;
     setWork(rates);
     // Likewise "max now": the fast loop is idle after the last frame, so the estimate only decays.
     if (untrack(status) !== 'done') {
@@ -245,7 +246,7 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
       stageBusyMeter.start(clock());
       sideBusyMeter.start(clock());
     },
-    /** A compress or review status's busy snapshot, as it arrives. */
+    /** A compress status's busy snapshot, as it arrives. */
     noteSideBusy(source: SideSource, snap: BusySnapshot): void {
       sideBusyMeter.push(source, snap, clock());
     },

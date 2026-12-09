@@ -18,7 +18,7 @@ import {
   type CalarawFrame,
   type CalarawMeta,
 } from '@calab/io';
-import { MAX_FRAMES_PER_READ, type FramePixels } from './frame-source.ts';
+import { MAX_FRAMES_PER_READ, type RecordedPixels } from './frame-source.ts';
 
 /** What the encoder needs to know about the recording. */
 export interface DonationGeometry {
@@ -31,7 +31,7 @@ export interface DonationGeometry {
 
 /** The part of `FrameSource` the encoder reads through. */
 export interface SequentialReader {
-  readFrames(start: number, count: number): Promise<FramePixels>;
+  readFrames(start: number, count: number): Promise<RecordedPixels>;
 }
 
 /** Thrown out of `encodeRecording` when `cancelled()` turns true. */

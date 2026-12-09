@@ -24,6 +24,8 @@ export interface FastLoopSetup {
   batchSize: number;
   /** The run's resolved params (`run-params.ts`; the slow loop's flattening must match the preprocessing's). */
   params: string;
+  /** The recording's bit depth (8 or 16): the scale the factors quantize the frames at (`compressQuant`). */
+  bitDepth: number;
 }
 
 /** A live source's view of the batch just read (see `lib/live-source.ts`). */
@@ -44,7 +46,7 @@ export interface LiveBatchInfo {
 export interface FrameReader {
   readonly info: Pick<
     FrameSourceInfo,
-    'width' | 'height' | 'bitDepth' | 'frameCount' | 'fps' | 'sessions'
+    'width' | 'height' | 'bitDepth' | 'frameCount' | 'fps' | 'sessions' | 'spatialBinning'
   >;
   readFrames(start: number, count: number, out?: FramePixels): Promise<FramePixels>;
   /**
@@ -81,7 +83,10 @@ export interface StageTimings {
   motionMs: number;
   /** Preview downsampling and bookkeeping. */
   otherMs: number;
-  /** Stage C: the back half of preprocessing and the fast loop (one fused call when there is a library). */
+  /**
+   * Stage C: the back half of preprocessing and the fast loop (one fused call when there is a
+   * library). Extract: the back half in stage C plus the solve in the solve worker.
+   */
   traceMs: number;
 }
 
@@ -142,9 +147,14 @@ export type PipelineStepResult =
       flickerOffset: Float32Array;
       /** ... and relative gain `m_t` (the frame was scaled by `1 + m_t`). */
       flickerGain: Float32Array;
-      previews: BatchPreviews;
+      /** Discover's display images of the batch (absent in Extract, which shows no frames). */
+      previews?: BatchPreviews;
       timings: StageTimings;
-      /** Busy wall time of each pipeline stage (A, B, C) for this batch, ms. */
+      /**
+       * Busy wall time of each pipeline stage for this batch, ms: A, B, C, and in Extract the
+       * solve worker as a fourth and, with a front helper, the helper as a fifth (stage A's
+       * entry is then the frame worker's share of A).
+       */
       stageBusyMs?: number[];
       /** Where motion correction ran for this batch. */
       motionBackend?: MotionBackend;
@@ -165,6 +175,8 @@ export type PipelineStepResult =
       boundaryNull?: number;
       /** Look-back runs: the back half's state after this batch, periodically (`BackStage`). */
       backState?: BackStateSnapshot;
+      /** Discover: the keep region changed at this batch, or a session of a Joint run started. */
+      keep?: KeepChange;
     }
   | {
       kind: 'done';
@@ -173,6 +185,26 @@ export type PipelineStepResult =
       /** Look-back runs: the back half's state after the last batch. */
       backState?: BackStateSnapshot;
     };
+
+/**
+ * Stage C's keep region (`KeepRegion`: the pixels that held data in every frame so far) after a
+ * change, in force from stream frame `frame` (the batch it changed at) on.
+ */
+export interface KeepChange {
+  /** `KeepRegion.version`: changes so far (the first shift and each Joint session start included). */
+  version: number;
+  /** First stream frame processed under it. */
+  frame: number;
+  /** Pixels kept, and pixels of the sensor FOV mask. */
+  areaPx: number;
+  fovPx: number;
+  /** Band lost per side of the processed frame, px: top, bottom, left, right. */
+  bounds: [number, number, number, number];
+  /** 1 = kept, `width * height` (transferred). */
+  mask: Uint8Array;
+  /** A Joint run: this batch starts the session of index `session` (as `SessionStart.index`); the keep is then that session's first. */
+  session?: number;
+}
 
 /** `Preprocessor.state()` of the live back half (stage C) after stream frame `frame`. */
 export interface BackStateSnapshot {
@@ -195,14 +227,12 @@ export function transferablesOf(r: PipelineStepResult): ArrayBuffer[] {
     r.flags,
     r.flickerOffset,
     r.flickerGain,
-    p.raw.data,
-    p.preprocessed.data,
-    p.corrected.data,
-    p.output.data,
-    ...(p.frames ? [p.frames.data] : []),
+    ...(p ? [p.raw.data, p.preprocessed.data, p.corrected.data, p.output.data] : []),
+    ...(p?.frames ? [p.frames.data] : []),
     ...(r.cells ? [r.cells.ids, r.cells.traces] : []),
     ...(r.cells?.signed ? [r.cells.signed] : []),
     ...(r.backState ? [r.backState.state] : []),
+    ...(r.keep ? [r.keep.mask] : []),
   ]
     .map((a) => a.buffer as ArrayBuffer)
     .concat(r.cells?.qc ? qcTransferables(r.cells.qc) : []);

@@ -13,12 +13,7 @@
 //!   --no-pass2        skip re-extraction
 //!   --factors-out DIR compress pass 1's preprocessed frames in 600-frame
 //!                     windows and write every window's factors to
-//!                     `DIR/w<start>.fac` (`CALAFAC2`, v1 still reads), the input of
-//!                     tools/cala-diagnostics/history_wholetest.py
-//!   --history-review N  every N compressed windows (600 frames each), review
-//!                     the history so far ([`calab_cala::compress::review`])
-//!                     and add the cells it shows to the slow loop
-//!                     (`history_review.tsv`: one row per review)
+//!                     `DIR/w<start>.fac` (`CALAFAC2`, v1 still reads)
 //!   --compress-window N[,M...]   after pass 2, compress the frames in
 //!                     windows of N (crate::compress) at three points of the
 //!                     chain (raw, after the front half, the fast loop's
@@ -45,7 +40,7 @@
 //!                     apps/cala/scripts/compress-bench.mjs
 //!   --accept-z Z / --merge-corr R / --frames-per-tile N / --reservoir-max-mb M
 //!                     slow-loop settings
-//!   --probation N / --keep-z Z   slow loop probation and keep test
+//!   --keep-z Z        slow loop keep test
 //!   --joint           add test with the joint neighbour-trace check
 //!   --core-test off / --support-rule basin-skirt   accepted (the only
 //!                     values); any other value, and --basin-trim, panics
@@ -96,7 +91,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use calab_cala::compress::review::{review, KnownCell, ReviewConfig};
 use calab_cala::compress::{quantize, CompressConfig, WindowCompressor, WindowFactors};
 use calab_cala::discover::{CellStatus, DeletedCell, SlowLoop, SlowLoopConfig};
 use calab_cala::motion::{
@@ -723,7 +717,7 @@ fn compress_report(
                     "front" => &src.buf,
                     _ => {
                         for (o, &v) in rawf.iter_mut().zip(f) {
-                            *o = f32::from(v);
+                            *o = v;
                         }
                         &rawf
                     }
@@ -792,53 +786,37 @@ fn compress_report(
     std::fs::write(out_dir.join("compress.tsv"), report).unwrap();
 }
 
-/// The compressed history of pass 1 (`--factors-out`, `--history-review`):
-/// the preprocessed frames compressed window by window. With `dir` every
-/// window's factors (`CALAFAC2`, v1 still reads) are written to `dir/w<start frame>.fac`;
-/// with `keep` they stay in memory for the review.
+/// The compressed history of pass 1 (`--factors-out`): the preprocessed
+/// frames compressed window by window, every window's factors (`CALAFAC2`,
+/// v1 still reads) written to `dir/w<start frame>.fac`.
 struct History {
-    dir: Option<PathBuf>,
-    keep: bool,
+    dir: PathBuf,
     wc: WindowCompressor,
-    windows: Vec<WindowFactors>,
 }
 
 impl History {
-    fn new(dir: Option<&Path>, keep: bool, dims: Dims, threads: usize) -> History {
-        if let Some(d) = dir {
-            std::fs::create_dir_all(d).unwrap();
-        }
+    fn new(dir: &Path, dims: Dims, threads: usize) -> History {
+        std::fs::create_dir_all(dir).unwrap();
         let cfg = CompressConfig {
             window: 600,
             threads,
             ..CompressConfig::default()
         };
         History {
-            dir: dir.map(Path::to_path_buf),
-            keep,
+            dir: dir.to_path_buf(),
             wc: WindowCompressor::new(dims, cfg),
-            windows: Vec::new(),
         }
     }
 
     fn take(&mut self, wf: WindowFactors) {
-        if let Some(d) = &self.dir {
-            let name = format!("w{:07}.fac", wf.start);
-            std::fs::write(d.join(name), wf.to_bytes()).unwrap();
-        }
-        if self.keep {
-            self.windows.push(wf);
-        }
+        let name = format!("w{:07}.fac", wf.start);
+        std::fs::write(self.dir.join(name), wf.to_bytes()).unwrap();
     }
 
-    /// Add a frame; whether it closed a window.
-    fn push(&mut self, frame: &[f32]) -> bool {
-        match self.wc.push(frame) {
-            Some(wf) => {
-                self.take(wf);
-                true
-            }
-            None => false,
+    /// Add a frame.
+    fn push(&mut self, frame: &[f32]) {
+        if let Some(wf) = self.wc.push(frame) {
+            self.take(wf);
         }
     }
 
@@ -943,9 +921,6 @@ fn main() {
         !args.iter().any(|a| a == "--basin-trim"),
         "--basin-trim: not supported"
     );
-    if let Some(v) = arg_value(&args, "--probation") {
-        scfg.probation_frames = v.parse().unwrap();
-    }
     if let Some(v) = arg_value(&args, "--keep-z") {
         scfg.keep_z = v.parse().unwrap();
     }
@@ -1074,23 +1049,9 @@ timings.tsv: zero-based recording frame; ms for preprocessing+motion, spatial di
     let mut yprev = vec![0.0f32; n_px];
     // `--factors-out`: the compressed history of pass 1.
     let factors_out: Option<PathBuf> = arg_value(&args, "--factors-out").map(PathBuf::from);
-    // `--history-review N`: every N windows, review the history so far and
-    // add the cells it shows to the slow loop.
-    let review_every: usize =
-        arg_value(&args, "--history-review").map_or(0, |s| s.parse().unwrap());
-    let review_cfg = ReviewConfig {
-        threads: compress_threads,
-        ..ReviewConfig::for_cell_diameter(f64::from(scfg.cell_diameter_px))
-    };
-    let mut review_log = String::from("frame\twindows\tcells\tcandidates\tadded\tseconds\n");
-    let mut factors = (factors_out.is_some() || review_every > 0).then(|| {
-        History::new(
-            factors_out.as_deref(),
-            review_every > 0,
-            dims,
-            compress_threads,
-        )
-    });
+    let mut factors = factors_out
+        .as_deref()
+        .map(|d| History::new(d, dims, compress_threads));
     let mut s = 0u32;
     let t_all = Instant::now();
     while s < frames {
@@ -1145,7 +1106,9 @@ timings.tsv: zero-based recording frame; ms for preprocessing+motion, spatial di
             }
             // Spatial diagnostics are recorded separately from fast-loop time.
             let t1b = Instant::now();
-            let window_closed = factors.as_mut().is_some_and(|h| h.push(&y));
+            if let Some(h) = factors.as_mut() {
+                h.push(&y);
+            }
             let tr = engine.process(&y).unwrap();
             let t2 = Instant::now();
             t_pre += (t1 - t0).as_secs_f64();
@@ -1168,35 +1131,6 @@ timings.tsv: zero-based recording frame; ms for preprocessing+motion, spatial di
             let mut profile = [0.0f64; 5];
             let mut work_delta = [0u64; 7];
             if let Some(sl) = slow.as_mut() {
-                if let Some(h) = factors.as_ref().filter(|h| {
-                    window_closed && review_every > 0 && h.windows.len() % review_every == 0
-                }) {
-                    let lib = engine.library().clone();
-                    let cells: Vec<KnownCell> = (0..lib.len())
-                        .map(|slot| {
-                            let (pix, val) = lib.unfiltered(slot);
-                            KnownCell { pix, val }
-                        })
-                        .collect();
-                    let t_review = Instant::now();
-                    let found = review(&h.windows, &cells, dims, &review_cfg);
-                    let fps: Vec<Footprint> = found.iter().map(|c| c.footprint.clone()).collect();
-                    let added = sl.add_reviewed(&fps).unwrap();
-                    let secs = t_review.elapsed().as_secs_f64();
-                    println!(
-                        "frame {}: history review of {} windows, {} candidates, {added} added, {secs:.1} s",
-                        t + 1,
-                        h.windows.len(),
-                        found.len()
-                    );
-                    review_log.push_str(&format!(
-                        "{}\t{}\t{}\t{}\t{added}\t{secs:.1}\n",
-                        t + 1,
-                        h.windows.len(),
-                        lib.len(),
-                        found.len()
-                    ));
-                }
                 if t == seed_at as usize && !seed_fps.is_empty() {
                     let kept = sl.seed(&seed_fps).unwrap();
                     println!("frame {t}: seeded {kept} of {} footprints", seed_fps.len());
@@ -1295,9 +1229,6 @@ timings.tsv: zero-based recording frame; ms for preprocessing+motion, spatial di
     }
     if let Some(h) = factors.as_mut() {
         h.finish();
-    }
-    if review_every > 0 {
-        std::fs::write(out_dir.join("history_review.tsv"), &review_log).unwrap();
     }
     let mut sl = slow.expect("slow loop started");
     let finalize_start = Instant::now();

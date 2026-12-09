@@ -22,7 +22,7 @@ import { parseQc } from '../lib/qc.ts';
 import type { FastToSlow, LibraryView, SlowToFast, SlowToMain } from '../workers/slow-types.ts';
 import { lcgClassic } from './blob-movie.ts';
 import { initTestWasm } from './wasm-test.ts';
-import { INIT as BASE_INIT, stubSlowLoop } from './slow-fixtures.ts';
+import { fakeTraceLibrary, INIT as BASE_INIT, stubSlowLoop } from './slow-fixtures.ts';
 import { DEFAULT_PARAMS, DEFAULT_RUN, engineLayer, resolvedParams } from './params-fixtures.ts';
 import { paramsHandle } from '../lib/params-handle.ts';
 
@@ -226,11 +226,7 @@ function fakeBackend() {
   const swaps: number[] = [];
   const lib = (bytes: Uint8Array): TraceLibraryLike => {
     const version = bytes[0];
-    return {
-      version,
-      ids: () => Uint32Array.from(libs.get(version) ?? []),
-      free: () => freed.push(version),
-    };
+    return fakeTraceLibrary(version, libs.get(version) ?? [], () => freed.push(version));
   };
   let ids: number[] = [];
   let last = new Float32Array(0);
@@ -304,6 +300,7 @@ describe('FastLoop online QC', () => {
           return engine.processFrames(f, n);
         },
         setNoise: () => void calls.noise++,
+        setKeep: () => {},
         cellMetrics: () => Float64Array.of(7, 9, 0, 1, 8, 2, 1, 0),
         globalMetrics: () => Float64Array.of(2, 0.5),
         neighbours: (slot) => (slot === 0 ? Float64Array.of(8, 0.3, 0.9) : new Float64Array(0)),
@@ -539,14 +536,17 @@ describe('FastLoop (fast worker side of the hand-off)', () => {
     expect(Array.from(out.ids)).toEqual([12, 13]);
     expect(fake.swaps).toEqual([3, 6]);
     expect(fake.engines()).toBe(1);
-    // The JS handles are freed (the engine keeps its own reference).
-    expect(fake.freed).toEqual([3, 6]);
+    // A replaced library's JS handle is freed; the one in hand is kept (it is cropped when the
+    // keep region shrinks) until the loop is disposed.
+    expect(fake.freed).toEqual([3]);
     // The forwarded batch carries the version and cell count that produced its traces.
     const last = port.of('frames').at(-1)!;
     expect(last).toMatchObject({ version: 6, cells: 2 });
     // An older version arriving late is ignored.
     fl.handleSlow({ type: 'library', session: 5, version: 4, bytes: Uint8Array.of(4) });
     expect(fl.process(frames, 9, 3, calibration).version).toBe(6);
+    fl.dispose();
+    expect(fake.freed).toEqual([3, 6]);
   });
 
   it('enables consolidated gradients only for a frozen-library replay', () => {
@@ -999,6 +999,7 @@ describe('fast and slow loop over the real WASM bindings', () => {
           return {
             processFrames: (e, f, n) => m.processFrames(e as TraceEngine, f, n),
             setNoise: (n) => m.setNoise(n),
+            setKeep: (k) => m.setKeep(k),
             cellMetrics: () => m.cellMetrics(),
             globalMetrics: () => m.globalMetrics(),
             neighbours: (s) => m.neighbours(s),

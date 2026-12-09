@@ -36,10 +36,8 @@ export interface PageFlags {
   gpu: boolean;
   /** `?visits=N`: that many visit workers (null: absent or empty; NaN for a non-number, as given). */
   visits: number | null;
-  /** The factor, compress and review switches (`factorsFromPage`). */
+  /** The factor and compress switches (`factorsFromPage`). */
   factors: PageFactors;
-  /** `?review=N` as given (`reviewEvery` reads it). */
-  review: string | null;
   /** `?debug&lbpool=S`: the settle pool's size (null: from the core count). */
   lbpool: number | null;
   /** `?debug&cpool=D,E[,X]`: the compress pool's widths (null: from the core count). */
@@ -99,7 +97,6 @@ export function parsePageFlags(search: string | URLSearchParams): PageFlags {
     gpu: p.get('gpu') !== '0',
     visits: visits !== null && visits !== '' ? Number(visits) : null,
     factors: factorsFromPage(p),
-    review: p.get('review'),
     lbpool: debug && p.has('lbpool') ? Number(p.get('lbpool')) || 0 : null,
     cpool: debug ? parsePoolOverride(p.get('cpool')) : null,
     flatFieldOff: p.get('flatfield') === '0',
@@ -164,7 +161,6 @@ export const KNOWN_FLAGS = [
   'visits',
   'compress',
   'factors',
-  'review',
   'pass2',
   'live',
   'visitrate',
@@ -181,7 +177,7 @@ const DEFAULT_FACTORS = JSON.stringify(factorsFromPage(new URLSearchParams()));
 /**
  * Whether a flag changes the run, from `parsePageFlags` (the app's own reading): a debug-only flag
  * needs `?debug`, the off switches (`gpu`, `flatfield`, `lookback`) only at `0`, `visitrate` only
- * as `off` or `auto`, `review` needs a compress worker (every page but `factors=0` without `compress`). Background
+ * as `off` or `auto`. Background
  * settle (`csettle`, `csrate`) needs look-back.
  */
 function inEffect(name: string, p: URLSearchParams): boolean {
@@ -232,8 +228,6 @@ function inEffect(name: string, p: URLSearchParams): boolean {
       return f.factors.compressAsked;
     case 'factors':
       return JSON.stringify(f.factors) !== DEFAULT_FACTORS;
-    case 'review':
-      return f.factors.review || f.factors.reviewOff;
     case 'pass2':
       return f.pass2Memory;
     case 'live':

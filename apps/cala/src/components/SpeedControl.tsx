@@ -20,8 +20,6 @@ import {
   achievedSpeed,
   belowFloorNote,
   DONE_TEXT,
-  CAP_CHOICES,
-  capLabel,
   floorWords,
   fpsToPos,
   fpsToStep,
@@ -52,9 +50,6 @@ const TRACK_INSET_PX = 8;
 /** The Curve preview's rows, px: the plot, then the share-of-recording labels. */
 const PREVIEW = { top: 4, bot: 40, axis: 52, height: 56, left: 28, right: 4 } as const;
 
-const NO_BUFFER_REASON =
-  "Background settle on a live stream needs the stream's raw frames on disk, which is not built yet.";
-
 const MODE_LABELS: Record<SpeedMode, string> = {
   max: 'Max',
   fixed: 'Fixed',
@@ -63,7 +58,7 @@ const MODE_LABELS: Record<SpeedMode, string> = {
 };
 const MODE_TITLES: Record<SpeedMode, string> = {
   max: 'No pacing: Discover as fast as the machine goes; all settling is the Final settle after the last frame.',
-  fixed: 'Read the recording at a target speed; the spare time goes to Background settle.',
+  fixed: 'Read the recording at a target speed (no faster than this).',
   curve: 'The target steps down over the recording: fast while cells are found, slower after.',
   auto: 'Pick how much longer than a Max run you will wait; Auto sets the speed so Discover finishes about then, never below the slowest useful speed. The Final settle comes after.',
 };
@@ -182,8 +177,6 @@ export function SpeedControl(props: {
   const running = () => s().status() === 'running' || s().status() === 'paused';
   /** Discover has read its last frame: the block shows the setting for the next run, not a pre-run promise. */
   const done = () => s().status() === 'done';
-  const lookbackOn = () => s().lookback() && s().lookbackBlocked() === null;
-  const cap = () => (s().bgSettleOn() ? s().bgSettleCeiling() : 0);
   /** Frames in the recording (0 when unknown or a stream). */
   const total = () => {
     const n = s().plan()?.frameCount ?? 0;
@@ -250,14 +243,6 @@ export function SpeedControl(props: {
     if (next === null) return;
     e.preventDefault();
     holdDraft(next);
-  }
-  function setCap(v: number): void {
-    if (v === 0) s().setBgSettleOn(false);
-    else {
-      s().setBgSettleCeiling(v);
-      s().setBgSettleOn(true);
-    }
-    save({ cap: v });
   }
 
   const pct = (fps: number) => `${(100 * fpsToPos(fps)).toFixed(2)}%`;
@@ -352,15 +337,6 @@ export function SpeedControl(props: {
     };
   });
 
-  const cappedReason = (): string | null =>
-    props.live
-      ? NO_BUFFER_REASON
-      : pinned() !== null
-        ? `Needs look-back: ${pinned()}`
-        : !s().lookback()
-          ? 'Needs look-back refinement: tick it below.'
-          : null;
-
   // What the run follows: the curve after the minimum-step rule, and a note when steps merged.
   const curveLine = () => {
     const armed = running() ? s().armedCurve() : null;
@@ -376,7 +352,7 @@ export function SpeedControl(props: {
       target: target(),
       floor: floorFps(),
       governor: gov(),
-      settleOn: lookbackOn() && cap() > 0,
+      settleOn: false,
       done: done(),
     });
   const autoLine = () =>
@@ -399,25 +375,6 @@ export function SpeedControl(props: {
 
   // Only at Max (mode 'max'; a curve or Auto run has its own target).
   const repeatLine = () => (mode() === 'max' ? maxRepeatText(target()) : null);
-
-  const capSelect = (cls: string): JSX.Element => (
-    <label class={cls}>
-      <span class={props.live ? 'cala-speed__cap-name--main' : undefined}>Background settle</span>
-      <select
-        class="cala-view-select"
-        data-testid="speed-cap"
-        aria-label="Background settle cap"
-        disabled={cappedReason() !== null}
-        title={cappedReason() ?? 'At most this many saved frames are re-read per live frame.'}
-        value={String(cap())}
-        onChange={(e) => setCap(Number(e.currentTarget.value))}
-      >
-        <For each={CAP_CHOICES}>
-          {(v) => <option value={String(v)}>{capLabel(v, props.live)}</option>}
-        </For>
-      </select>
-    </label>
-  );
 
   return (
     <section
@@ -803,21 +760,8 @@ export function SpeedControl(props: {
             {words().line}
           </span>
         </div>
-        <details class="cala-speed__advanced" data-testid="speed-advanced">
-          <summary>Advanced</summary>
-          {capSelect('cala-speed__cap')}
-        </details>
       </Show>
       <Show when={props.live}>
-        <div class="cala-speed__cap cala-speed__cap--main">
-          {capSelect('cala-speed__cap')}
-          <span class="cala-muted cala-speed__hint">
-            Lower it for closed-loop work: settling keeps footprints moving.
-          </span>
-        </div>
-        <p class="cala-speed__line cala-muted" data-testid="speed-live-reason">
-          {NO_BUFFER_REASON}
-        </p>
         <Show when={s().visitMode() === 'cap-only'}>
           <p
             class="cala-speed__line cala-muted"

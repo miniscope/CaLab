@@ -175,7 +175,7 @@ export function fileBehindText(behind: number, msPerFrame: number, workers = 1):
   return `the compressor was ${behind.toLocaleString('en-US')} frames${s} behind when Discover ended`;
 }
 
-/** What the page's factor, compress and review switches ask for. */
+/** What the page's factor and compress switches ask for. */
 export interface PageFactors {
   /** `?factors` or `?factors=file` (not `?factors=0`). */
   factors: boolean;
@@ -189,21 +189,11 @@ export interface PageFactors {
   compressAsked: boolean;
   /** The page needs the compress worker (every page but `?factors=0` without `?compress`). */
   compressWorker: boolean;
-  /**
-   * `?review` (not `=0`) on a page that compresses (every page but `?factors=0` without
-   * `?compress`): every run reviews its history, whatever its `factors.history_review`.
-   */
-  review: boolean;
-  /** `?review=0` on a page that compresses: no run reviews its history. */
-  reviewOff: boolean;
 }
 
 /**
  * Read the page's switches once. A stream is a factor run and a recording a GPU
- * factor run unless `?factors=0`. The history review (a run's
- * `factors.history_review`, off by default) reads whatever the run compresses
- * (offset grids on the factor routes, plain tiles with `?factors=0&compress`);
- * `?review` turns it on for every run of the page, `?review=0` off.
+ * factor run unless `?factors=0`.
  */
 export function factorsFromPage(p: URLSearchParams): PageFactors {
   const off = p.get('factors') === '0';
@@ -218,8 +208,6 @@ export function factorsFromPage(p: URLSearchParams): PageFactors {
     factorsDefault,
     compressAsked,
     compressWorker,
-    review: compressWorker && p.has('review') && p.get('review') !== '0',
-    reviewOff: compressWorker && p.get('review') === '0',
   };
 }
 

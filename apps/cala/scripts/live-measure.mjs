@@ -125,9 +125,9 @@ const pipelineMetrics = () => {
   };
 };
 
-// A live stream is a factor run by default; `factors=0` (or `compress&review`) turns it off.
+// A live stream is a factor run by default; `factors=0` turns it off.
 const qp = new URLSearchParams(query);
-const factorRun = qp.get('factors') !== '0' && !(qp.has('compress') && qp.has('review'));
+const factorRun = qp.get('factors') !== '0';
 
 /** One timeline sample of the live run (runs in the page). */
 const sample = () => {

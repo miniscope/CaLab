@@ -63,7 +63,6 @@
     "ledger_base_rate": 0.019999999552965164,
     "ledger_scale_rate": 0.009999999776482582,
     "ledger_max_freeze_frames": 100,
-    "probation_frames": 4800,
     "probe_gap_frames": 100,
     "stats_half_life_frames": 6000,
     "support_alpha": 0.05,
@@ -95,7 +94,7 @@
   },
   "lookback": {
     "enabled": true,
-    "rate": 2.0,
+    "rate": 1.0,
     "max_frames": 3000
   },
   "settle": {
@@ -118,8 +117,6 @@
     "motion_r2_flag": 0.2
   },
   "factors": {
-    "mode": "auto",
-    "window_frames": 600,
-    "history_review": false
+    "window_frames": 600
   }
 }

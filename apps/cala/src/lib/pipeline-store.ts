@@ -182,6 +182,8 @@ export function createPipelineStore(
   /** The run's "Max so far" image (`max-so-far.ts`), published at most every `MAX_SHOW_MS`. */
   const maxAcc = new MaxSoFar();
   const [maxSoFar, setMaxSoFar] = createSignal<PreviewImage | null>(null);
+  /** Discover's keep region so far (stage C's last `KeepChange` mask; null: none reported). */
+  const [keepMask, setKeepMask] = createSignal<Uint8Array | null>(null);
   let maxShownAt = -Infinity;
   const showMax = (): void => {
     maxShownAt = clock();
@@ -203,8 +205,9 @@ export function createPipelineStore(
   const [residual, setResidualSignal] = createSignal(false);
   /**
    * Look-back (and its Final settle) on for the next Discover start (the setting), and on in the
-   * current run. On by default for recordings: it is how footprints converge (there is no Refine
-   * stage). A live stream or a source that cannot be re-read has none (`lookbackBlocked`).
+   * current run. On by default: it is how footprints converge (there is no Refine stage). A live
+   * stream has it on the factor route only; a source that cannot be re-read has none
+   * (`lookbackBlocked`).
    */
   const [lookback, setLookback] = createSignal(true);
   const [lookbackRun, setLookbackRun] = createSignal(false);
@@ -326,6 +329,8 @@ export function createPipelineStore(
 
   /** Frames processed this run (the denominator of the per-frame timing means). */
   let framesDone = 0;
+  /** Frames Discover's trace solve met with a non-finite pixel (null: none counted yet). */
+  let framesWithMissing: number | null = null;
   /** Discover's per-frame motion and flicker, kept in full for Extract and the export. */
   let record = new RunRecord();
   /**
@@ -463,6 +468,12 @@ export function createPipelineStore(
           if (step.cells) m.onTraces(step.start, step.count, step.cells.ids, step.cells.traces);
           refreshBoundaryFlags();
         }
+        if (step.keep) {
+          record.noteKeep(step.keep);
+          setKeepMask(step.keep.mask);
+        }
+        if (step.cells?.framesWithMissing !== undefined)
+          framesWithMissing = step.cells.framesWithMissing;
         const wasComplete = record.complete;
         record.push(step.start, step.dy, step.dx, step.flags, step.flickerOffset, step.flickerGain);
         if (lookbackSession) {
@@ -489,8 +500,10 @@ export function createPipelineStore(
         setProcessed(step.start + step.count);
         speed.driveCurve(step.start + step.count);
         const rate = meter.record(clock(), step.count);
-        offerPreviews(step.previews, rate);
-        maxAcc.add(step.previews.output, step.flags[step.count - 1]);
+        if (step.previews) {
+          offerPreviews(step.previews, rate);
+          maxAcc.add(step.previews.output, step.flags[step.count - 1]);
+        }
         if (clock() - maxShownAt >= MAX_SHOW_MS) showMax();
         setFps(rate);
         const t = step.timings;
@@ -661,6 +674,7 @@ export function createPipelineStore(
     setFactorFileRun(false);
     setGpuFactorRun(false);
     record = new RunRecord();
+    framesWithMissing = null;
     backStates = new Map();
     batchSession = 0;
     meter = new ThroughputMeter();
@@ -673,6 +687,7 @@ export function createPipelineStore(
     maxAcc.reset();
     maxShownAt = -Infinity;
     setMaxSoFar(null);
+    setKeepMask(null);
     setFps(0);
     setStageMs(ZERO_TIMINGS);
     busyTotals = [];
@@ -758,10 +773,6 @@ export function createPipelineStore(
       }
       setSeedRun(seedPlan);
       const applyRun = seedPlan?.request.apply === true;
-      // Look-back (on by default for recordings): from this start on, if the recording allows it.
-      // An Apply run changes no cell, so it has none.
-      const lb =
-        lookback() && discover() && !applyRun && lookbackFeed?.begin(session, spatial) === true;
       const rep = repeatableAsked(baseLayer, repeatableDebug) && !live;
       setRepeatableRun(rep);
       const joint = jointOf();
@@ -801,6 +812,16 @@ export function createPipelineStore(
         ? poolForRun(flat.identity?.()?.live === true, compressPool())
         : null;
       setRunPool(pool);
+      // Look-back (on by default): from this start on, if the source allows it. An Apply run
+      // changes no cell, so it has none. A live stream re-reads only the factors it compresses,
+      // so it has look-back on the factor route only (`?factors=0`: none).
+      const streamFactors = runPlan.factorSettle && runPlan.compress !== null;
+      const lb =
+        lookback() &&
+        discover() &&
+        !applyRun &&
+        (!live || streamFactors) &&
+        lookbackFeed?.begin(session, spatial) === true;
       runLevel = lb || runPlan.factorSettle ? finalSettleLevelSig() : FINAL_SETTLE_LEVEL_DEFAULT;
       // The run's params: the settings of this start over the caller's layer. The frame worker
       // resolves them against the recording; every worker is built from the result.
@@ -858,6 +879,11 @@ export function createPipelineStore(
         lookbackFeed!.cap?.(settleCap());
         tellSettlePace();
       }
+      // Discover's look-back reads the factors this run compresses (a recording on the factor
+      // route, or a live stream); without them it reads the file.
+      const lbFactors =
+        lb && (runPlan.factorFile || runPlan.factorSettle) && runPlan.compress !== null;
+      if (lbFactors) lookbackFeed!.discoverFactors?.(session);
       // The slow worker places the seed with the run's first batch (it reads the frames then).
       // Without Find new cells the seed's cell set is frozen (only refined), as for Apply.
       if (seedPlan) seeds!.send(session, { ...seedPlan.wire, frozenSet: !discover() });
@@ -869,8 +895,10 @@ export function createPipelineStore(
           ...(seedPlan ? { seeded: true } : {}),
           ...normalizeRunCells({
             lookback: lb,
-            // Background settle may run whenever look-back does (below Max, `SlowRunner`).
-            csettle: lb,
+            lookbackFactors: lbFactors,
+            // Background settle is off: Discover's look-back on the factors refines footprints
+            // instead (tools/cala-eval/results/2026-12-09-lookback-on-factors.md).
+            csettle: false,
             csettleYield: bgSettle.bgSettleYield(),
             csettleNeedFirst: bgSettle.bgSettleNeedFirst(),
             factorSettle: runPlan.factorSettle,
@@ -1118,10 +1146,10 @@ export function createPipelineStore(
     paceStats: speed.paceStats,
     /**
      * Who is doing what, over the last second or so (the slow, visit and look-back workers, and in
-     * `side` the compress and review workers); null until a second of data.
+     * `side` the compress workers); null until a second of data.
      */
     work: workReadout.work,
-    /** A compress or review status's busy snapshot (`SideBusyMeter`), as it arrives. */
+    /** A compress status's busy snapshot (`SideBusyMeter`), as it arrives. */
     noteSideBusy: workReadout.noteSideBusy,
     /** The open interval's work since the last reading (`WorkReadout.workPeek`; read it, don't track it). */
     workPeek: workReadout.workPeek,
@@ -1219,7 +1247,7 @@ export function createPipelineStore(
     paceFromUrl: speed.paceFromUrl,
     /** The target speed this run is paced at (0: Max, and always 0 for a live stream, which a target does not pace). */
     targetNow: speed.targetNow,
-    /** The settle cap in force for this run (0: Off, and 0 for a live stream, where look-back cannot run). */
+    /** The settle cap in force for this run (0: Off; always 0 for a live stream). */
     capNow: bgSettle.capNow,
     /** Called with the new settle cap, the frame reached and what set it, whenever it changes (the run record's log). */
     onCapChange: bgSettle.onCapChange,
@@ -1269,6 +1297,8 @@ export function createPipelineStore(
     previews,
     /** The brightest each pixel has been in the run's Bg-removed previews (null: none yet). */
     maxSoFar,
+    /** Discover's keep region so far, 1 = kept, `width * height` of the processed frame (null: none yet). */
+    keepMask,
     fps,
     stageMs,
     stageBusy,
@@ -1288,6 +1318,8 @@ export function createPipelineStore(
     flushFlatField,
     /** What Discover recorded per frame (motion shifts and flicker) so far. */
     record: () => record,
+    /** Frames Discover's trace solve met with a non-finite pixel (null: not counted). */
+    framesWithMissing: () => framesWithMissing,
     /**
      * What the newest run leaves for replaying its frames (the factors inspector's Raw view): the
      * current run's, or after `stop` the stopped run's until the next start (null: none).
