@@ -103,6 +103,19 @@ behaviour before the fixed rate (no cap, no hold); qc_eval's `--visit-rate auto|
 runs the same schedule (with the cap at the target, as a held Max run sits, unless
 `--visit-cap-ratio` says otherwise) and `--visit-rate R` a bare cap of R.
 
+**Discover's end.** The governor acts on windows of run time, so a recording read in less
+than a window or two (a few hundred frames at Max) ends before it can hold the frame loop,
+and its visits may still be out or not handed out at all. Its end therefore drains the
+visits first (`SlowRunner.end`): it waits for every visit out, applies each round in slot
+order once the whole round is back, and hands out the visits the cap still allows (the
+credit its frames banked, at most 16 frames' worth) until none is due or allowed. Only then
+does it freeze the cell set for the Final settle, wait for factors, or publish the final
+library. The drain waits on visit results, never on a timer. With the cap off
+(`?debug&visitrate=off`) or a frozen cell set (Apply, a seeded run without Find new cells)
+it only waits for the visits out. `qc_eval` makes its visits in place, so it never has one
+out at Discover's end. How many visits a short recording gets before its end still depends
+on how fast the visit workers answer, as do the batches the fast loop drops.
+
 ## Repeatable runs
 
 With **Repeatable** on (`compute.repeatable`, off by default; the setup page's field under

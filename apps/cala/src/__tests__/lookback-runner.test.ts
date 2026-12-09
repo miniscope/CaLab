@@ -498,6 +498,49 @@ describe('SlowRunner look-back (fake loop)', () => {
     expect(t.loop.step).not.toHaveBeenCalled();
   });
 
+  it("with visit workers: Discover's visits out and its banked credit land before the cell set freezes", () => {
+    const t = setup(0, { visits: 2 });
+    // One visit can go out while the frames come in (the others conflict with it); at the end
+    // the credit the frames banked allows two more.
+    let allowed = 1;
+    t.loop.takeJob = () => (allowed-- > 0 ? Uint8Array.of(0) : undefined);
+    t.loop.applyJob = vi.fn((b: Uint8Array) => void t.calls.push(`apply:${b[0]}`));
+    t.loop.housekeep = () => undefined;
+    // The visit cap is on (rate 0.2): the engine bounds the hand-outs by the credit.
+    t.loop.visitRateStats = () => Float64Array.of(0.2, 3.2, 20, 1, 0, 3);
+    t.r.handle({ ...INIT, lookback: true });
+    t.r.handle(frames(0, 20));
+    const jobs = () => t.toVisit.flat().filter((m) => m.type === 'job').length;
+    expect(jobs()).toBe(1);
+    // The recording ends (the fast loop may say so more than once) before the visit is back:
+    // nothing is frozen or published yet.
+    t.r.handle({ type: 'end', session: 1 });
+    t.r.handle({ type: 'end', session: 1 });
+    t.run();
+    expect(t.calls).not.toContain('scope:refine');
+    expect(finals(t)).toHaveLength(0);
+    expect(jobs()).toBe(1);
+    // Its result comes back: the banked credit goes out, one visit per worker.
+    allowed = 2;
+    const res = (b: number): VisitToOwner => ({
+      type: 'result',
+      session: 1,
+      bytes: Uint8Array.of(b),
+      ms: 1,
+    });
+    t.r.handleVisit(0, res(1));
+    expect(jobs()).toBe(3);
+    expect(t.calls).not.toContain('scope:refine');
+    // Results arriving out of order are applied in slot order, then the settle starts.
+    t.r.handleVisit(1, res(3));
+    expect(t.calls.filter((c) => c.startsWith('apply'))).toEqual(['apply:1']);
+    t.r.handleVisit(0, res(2));
+    expect(t.calls.filter((c) => c.startsWith('apply'))).toEqual(['apply:1', 'apply:2', 'apply:3']);
+    expect(t.calls.indexOf('scope:refine')).toBeGreaterThan(t.calls.indexOf('apply:3'));
+    t.run();
+    expect(finals(t)).toHaveLength(1);
+  });
+
   it('with visit workers: the last round ends at its work cap even when tiles stay due', () => {
     const t = setup(0, { visits: 1 });
     let work = 0;
