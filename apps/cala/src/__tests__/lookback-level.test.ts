@@ -20,18 +20,19 @@ describe('Look-back levels', () => {
   });
 
   it('map to lookback.enabled and lookback.rate, and back', () => {
-    expect(lookbackLevelParams('off')).toEqual({ enabled: false });
+    expect(lookbackLevelParams('off')).toEqual({ enabled: true, rate: 0 });
     expect(lookbackLevelParams('light')).toEqual({ enabled: true, rate: 0.5 });
     expect(lookbackLevelParams('standard')).toEqual({ enabled: true, rate: 1 });
     expect(lookbackLevelParams('thorough')).toEqual({ enabled: true, rate: 2 });
-    for (const k of ['light', 'standard', 'thorough'] as const) {
+    for (const k of ['off', 'light', 'standard', 'thorough'] as const) {
       const p = lookbackLevelParams(k);
-      expect(lookbackLevelOf(p.enabled, p.rate!)).toBe(k);
+      expect(lookbackLevelOf(p.enabled, p.rate)).toBe(k);
     }
-    // Off whatever the rate; on at a rate no level has is custom.
-    expect(lookbackLevelOf(false, 2)).toBe('off');
+    // Look-back disabled (no Final settle either) is no level, nor is a rate no level has.
+    expect(lookbackLevelOf(false, 0)).toBe('custom');
     expect(lookbackLevelOf(true, 3)).toBe('custom');
     expect(lookbackLevelLabel('custom', 3)).toBe('Custom (3×)');
+    expect(lookbackLevelLabel('custom', 1, false)).toBe('Disabled (no Final settle)');
     expect(lookbackLevelLabel('light', 0.5)).toBe('Light');
   });
 

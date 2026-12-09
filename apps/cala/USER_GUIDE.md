@@ -371,11 +371,12 @@ grouped:
   much (about 20 s less Discover per 8 minutes of recording, the same cells and accuracy on
   simulated recordings); **Thorough** twice as much (late-born cells get most of their past
   frames and slightly wider footprints, for about 5–12 % more Discover time); **Off** re-reads
-  nothing, so a footprint is built only from the frames after its cell's birth, and a
-  recording also skips the Final settle. Hover a level for its description; the line under it
-  describes the one picked. It applies to recordings and live streams. A config file that
-  sets another `lookback.rate` runs at that rate (shown as Custom). `?lookback=0` holds it at
-  Off.
+  nothing during Discover, so a footprint is built only from the frames after its cell's birth
+  until the Final settle, which still runs; nothing else changes. Hover a level for its
+  description; the line under it describes the one picked. It applies to recordings and live
+  streams. A config file that sets another `lookback.rate` runs at that rate (shown as
+  Custom). `?lookback=0` turns look-back off altogether, the Final settle too (plain Discover,
+  for measurements), and locks the setting.
 - **Final settle** (Thorough, Standard, Quick), and under **Stages**,
   **Find new cells** (on by default; off, Discover keeps tracking the cells it has but finds
   no new ones; this one applies at once, also during a run) and **Extract after Discover**
@@ -717,8 +718,8 @@ A run has two named stages: **Discover** and **Extract** (see
    the compressor's frames) and runs behind the stream like the rest of the cell model,
    so frames are never held for it. If those factors are given up, look-back stops for the
    rest of the stream and the Run tab says why; with `?factors=0` a stream has no
-   look-back. Pick **Off** under **Look-back** or open the page with `?lookback=0` to
-   turn it off. There is no separate Refine stage any more: look-back and the Final
+   look-back. Pick **Off** under **Look-back** to stop Discover's look-back reads (the
+   Final settle still runs), or open the page with `?lookback=0` to turn off both. There is no separate Refine stage any more: look-back and the Final
    settle replaced it.
 4. **Extract extracts traces.** It replays the recording with the final library, using
    the motion and flicker recorded during Discover, so a cell found late has a trace from

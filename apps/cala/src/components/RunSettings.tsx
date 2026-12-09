@@ -116,7 +116,8 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
   const lookbackPending = () =>
     running() &&
     (s().runLookbackLevel() !== s().lookbackLevel() ||
-      (s().lookbackLevel() === 'custom' && s().runLookbackRate() !== s().lookbackRate()));
+      s().runLookbackRate() !== s().lookbackRate() ||
+      s().runLookbackEnabled() !== s().lookback());
   /** The Look-back level's field: one level of `LOOKBACK_LEVELS`, written as `enabled` and `rate`. */
   const lookbackPicker = (f: ParamField): JSX.Element => (
     <>
@@ -125,7 +126,7 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
         size="sm"
         aria-label={f.title}
         testid="lookback-level"
-        value={lookbackOn() ? s().lookbackLevel() : 'off'}
+        value={s().lookbackLevel()}
         options={LOOKBACK_LEVEL_KEYS.map((k) => ({
           value: k,
           label: LOOKBACK_LEVELS[k].label,
@@ -136,7 +137,7 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
         onChange={(k) => {
           const p = lookbackLevelParams(k as LookbackLevel);
           params().set(LOOKBACK_ENABLED, p.enabled);
-          if (p.rate !== undefined) params().set(LOOKBACK_RATE, p.rate);
+          params().set(LOOKBACK_RATE, p.rate);
         }}
       />
     </>
@@ -212,17 +213,27 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
                   fallback={
                     <>
                       <span data-testid="lookback-level-help">
-                        {s().lookbackLevel() === 'custom'
-                          ? `${s().lookbackRate()} look-back frames per Discover frame, as asked for (no level has this rate).`
-                          : LOOKBACK_LEVELS[s().lookbackLevel() as LookbackLevel].help}
+                        {s().lookbackLevel() !== 'custom'
+                          ? LOOKBACK_LEVELS[s().lookbackLevel() as LookbackLevel].help
+                          : s().lookback()
+                            ? `${s().lookbackRate()} look-back frames per Discover frame, as asked for (no level has this rate).`
+                            : 'No look-back and no Final settle, as asked for (lookback.enabled off).'}
                       </span>
                       <Show when={lookbackPending()}>
                         {' '}
                         <span data-testid="lookback-level-pending" title={applies()}>
                           this run:{' '}
-                          {lookbackLevelLabel(s().runLookbackLevel(), s().runLookbackRate())}
+                          {lookbackLevelLabel(
+                            s().runLookbackLevel(),
+                            s().runLookbackRate(),
+                            s().runLookbackEnabled(),
+                          )}
                           {props.context === 'separate' ? ', next session: ' : ', next start: '}
-                          {lookbackLevelLabel(s().lookbackLevel(), s().lookbackRate())}
+                          {lookbackLevelLabel(
+                            s().lookbackLevel(),
+                            s().lookbackRate(),
+                            s().lookback(),
+                          )}
                         </span>
                       </Show>
                     </>
@@ -900,7 +911,8 @@ export function SettingsSummary(
 ): JSX.Element {
   const s = () => props.pipeline;
   const lookbackOn = () => s().lookbackRun();
-  const lookbackLevelText = () => lookbackLevelLabel(s().runLookbackLevel(), s().runLookbackRate());
+  const lookbackLevelText = () =>
+    lookbackLevelLabel(s().runLookbackLevel(), s().runLookbackRate(), s().runLookbackEnabled());
   const level = () =>
     FINAL_SETTLE_LEVELS[s().runFinalSettleLevel() as FinalSettleLevel]?.label ?? '';
   const fields = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f]));

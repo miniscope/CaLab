@@ -1,20 +1,23 @@
 /**
  * Look-back levels: how much Discover's need-driven look-back re-reads, as a few named choices
- * over the params `lookback.enabled` and `lookback.rate` (look-back frames per Discover frame).
+ * of `lookback.rate` (look-back frames per Discover frame). Every level keeps `lookback.enabled`
+ * on, so Discover's slow-loop options and the Final settle are the same at every level; Off is
+ * rate 0, which only stops Discover's look-back reads. `lookback.enabled` off (a config file, or
+ * `?lookback=0`) is no level: no look-back and no Final settle.
  * The level is not a params field: a config file, a project layer or a run's params carry the two
- * fields, and the level is read back from them (`lookbackLevelOf`). A rate that matches no level
- * (a config file's measurement value) runs as given and reads as `custom`.
+ * fields, and the level is read back from them (`lookbackLevelOf`). A rate that matches no level,
+ * or `lookback.enabled` off, runs as given and reads as `custom`.
  *
  * Standard's rate is the default chosen in tools/cala-eval/results/2026-12-09-lookback-on-factors.md.
  */
 import { schemaDefaults } from '../params/schema.ts';
 
-/** The levels, in the order the picker shows them; `rate` is null for Off. */
+/** The levels, in the order the picker shows them, with their `lookback.rate`. */
 export const LOOKBACK_LEVELS = {
   off: {
     label: 'Off',
-    rate: null,
-    help: "No look-back: a cell's footprint is built only from the frames after its birth. A recording also skips the Final settle.",
+    rate: 0,
+    help: "No look-back during Discover: a cell's footprint is built only from the frames after its birth, until the Final settle.",
   },
   light: {
     label: 'Light',
@@ -36,7 +39,7 @@ export const LOOKBACK_LEVELS = {
 /** A key of `LOOKBACK_LEVELS`. */
 export type LookbackLevel = keyof typeof LOOKBACK_LEVELS;
 
-/** A level, or `custom`: look-back on at a rate no level has. */
+/** A level, or `custom`: a rate no level has, or `lookback.enabled` off. */
 export type LookbackLevelOrCustom = LookbackLevel | 'custom';
 
 /** The level used when none is chosen: the params' defaults. */
@@ -52,21 +55,28 @@ export function lookbackLevel(v: unknown): LookbackLevel {
     : LOOKBACK_LEVEL_DEFAULT;
 }
 
-/** The level `lookback.enabled` and `lookback.rate` make (`custom`: on, at a rate no level has). */
+/** The level `lookback.enabled` and `lookback.rate` make (`custom`: off, or a rate no level has). */
 export function lookbackLevelOf(enabled: boolean, rate: number): LookbackLevelOrCustom {
-  if (!enabled) return 'off';
+  if (!enabled) return 'custom';
   for (const [k, l] of Object.entries(LOOKBACK_LEVELS))
     if (l.rate === rate) return k as LookbackLevel;
   return 'custom';
 }
 
-/** The params a level sets: Off sets only `enabled` (the rate is kept for when it is turned on). */
-export function lookbackLevelParams(level: LookbackLevel): { enabled: boolean; rate?: number } {
-  const rate = LOOKBACK_LEVELS[level].rate;
-  return rate === null ? { enabled: false } : { enabled: true, rate };
+/** The params a level sets: look-back on, at the level's rate. */
+export function lookbackLevelParams(level: LookbackLevel): { enabled: true; rate: number } {
+  return { enabled: true, rate: LOOKBACK_LEVELS[level].rate };
 }
 
-/** A level's or `custom`'s name for the UI (`custom` names its rate). */
-export function lookbackLevelLabel(level: LookbackLevelOrCustom, rate: number): string {
-  return level === 'custom' ? `Custom (${rate}×)` : LOOKBACK_LEVELS[level].label;
+/**
+ * A level's or `custom`'s name for the UI: `custom` names its rate, or says look-back and the
+ * Final settle are off (`enabled` false).
+ */
+export function lookbackLevelLabel(
+  level: LookbackLevelOrCustom,
+  rate: number,
+  enabled = true,
+): string {
+  if (level !== 'custom') return LOOKBACK_LEVELS[level].label;
+  return enabled ? `Custom (${rate}×)` : 'Disabled (no Final settle)';
 }

@@ -221,18 +221,21 @@ frame is 0, as it is outside the FOV mask, so no stage meets a missing sample.
 - One replay runs at a time: no Discover restart while Extract runs.
 - **Look-back and the Final settle** are on by default (the **Look-back**
   level, Standard, and the **Final settle** level, Thorough, on the setup
-  page; `?lookback=0` holds look-back at Off), for a recording (one
-  session, or a Joint run of several) and for a live stream on factors (the
-  default; with `?factors=0` a stream has neither). Off on a recording skips
-  the Final settle too; a live stream on factors still settles on them.
+  page), for a recording (one session, or a Joint run of several) and for a
+  live stream on factors (the default; with `?factors=0` a stream has
+  neither). The Look-back level Off stops only Discover's look-back reads: the
+  slow loop's options and the Final settle are those of every other level.
+  `lookback.enabled` off (a config file, or `?lookback=0`, which holds it)
+  turns off look-back and, on a recording, the Final settle.
 - **Look-back reads the factors** on the factor route (a recording's default,
   and every live stream's).
   Look-back is need-driven: a rate of re-read frames per Discover frame
   (`lookback.rate`, 0 to 64), within the last 150 s (`lookback.horizon_s`).
-  The **Look-back** level sets it (`src/lib/lookback-level.ts`): **Light**
-  0.5, **Standard** 1 (the default), **Thorough** 2, or **Off**
-  (`lookback.enabled` false). A config file or project layer may give another
-  rate; the run uses it and the level reads Custom. Standard's rate is the
+  The **Look-back** level sets it (`src/lib/lookback-level.ts`), always with
+  `lookback.enabled` on: **Off** 0 (the scheduler then hands out no frame),
+  **Light** 0.5, **Standard** 1 (the default), **Thorough** 2. A config file
+  or project layer may give another rate; the run uses it and the level reads
+  Custom. Standard's rate is the
   default chosen in tools/cala-eval/results/2026-12-09-lookback-on-factors.md.
   A request carries the stream frames the slow loop had seen when it was taken
   (`at`); each frame comes from the factors if its window had closed by then,

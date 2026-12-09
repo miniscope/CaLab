@@ -1068,9 +1068,9 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       // (not for a live stream; a Joint run has it).
       lookback_ran: p.lookbackRun ? p.lookbackRun() : p.lookback(),
       // The level as set at the start, like `lookback` (`lookback_ran` says whether it ran); the
-      // rate is null at Off.
+      // rate is null when `lookback` is off (no look-back and no Final settle).
       lookback_level: p.lookbackLevel(),
-      lookback_rate: p.lookbackLevel() === 'off' ? null : p.lookbackRate(),
+      lookback_rate: p.lookback() ? p.lookbackRate() : null,
       // The app has no Background settle (Discover's look-back reads the factors); the keys stay
       // so records compare with older ones, which may say `auto-below-max` and a cap.
       background_settle: 'off',

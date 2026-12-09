@@ -342,8 +342,12 @@ const App: Component = () => {
   pipeline.setSpeedParam('curve', speed.preset, 'setting');
   pipeline.setSpeedParam('auto_budget', speed.autoBudget, 'setting');
   pipeline.setSpeedParam('mode', speed.mode, 'setting');
-  // `?lookback=0` holds the Look-back level at Off for every start, over the setting.
-  if (flags.lookbackOff) pipeline.forceLookbackOff('Off: set by the page address (?lookback=0).');
+  // `?lookback=0` holds look-back (`lookback.enabled`) off for every start, over the setting:
+  // no look-back and no Final settle (plain Discover, `scripts/memory-measure.mjs`).
+  if (flags.lookbackOff)
+    pipeline.forceLookbackOff(
+      'Look-back and the Final settle off: set by the page address (?lookback=0).',
+    );
   if (pageFactors.factors) pipeline.setFactors(true);
   pipeline.setFactorsDefault(pageFactors.factorsDefault);
   pipeline.setCompressAsked(pageFactors.compressAsked);

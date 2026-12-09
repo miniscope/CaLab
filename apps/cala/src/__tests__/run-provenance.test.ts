@@ -749,7 +749,7 @@ describe('settingsFromRecord', () => {
         ),
       );
     expect(level('light', 0.5)).toEqual({ lookbackLevel: 'light' });
-    expect(level('off', null)).toEqual({ lookbackLevel: 'off' });
+    expect(level('off', 0)).toEqual({ lookbackLevel: 'off' });
     expect(level('custom', 3)).toEqual({ lookback: true, lookbackRate: 3 });
     expect(settingsFromRecord(null)).toBeNull();
     expect(settingsFromRecord({ format: 'other' })).toBeNull();

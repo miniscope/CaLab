@@ -321,7 +321,7 @@ export function createPipelineStore(
    * The Look-back level and rate the current run started with, as set (null: no run yet). Like
    * `lookback`, a level that is not Off may still not run (`lookbackRun`).
    */
-  let runLookback: { level: LookbackLevelOrCustom; rate: number } | null = null;
+  let runLookback: { level: LookbackLevelOrCustom; rate: number; enabled: boolean } | null = null;
   /** Session of the current run with look-back (0: none). */
   let lookbackSession = 0;
   /**
@@ -849,7 +849,7 @@ export function createPipelineStore(
         lookbackFeed?.begin(session, spatial) === true;
       runLevel = lb || runPlan.factorSettle ? finalSettleLevelSig() : FINAL_SETTLE_LEVEL_DEFAULT;
       const rate = lookbackRate();
-      runLookback = { level: lookbackLevelOf(lookback(), rate), rate };
+      runLookback = { level: lookbackLevelOf(lookback(), rate), rate, enabled: lookback() };
       // The run's params: the settings of this start over the caller's layer. The frame worker
       // resolves them against the recording; every worker is built from the result.
       const paramsLayer = runParamsLayer({
@@ -1106,13 +1106,15 @@ export function createPipelineStore(
     setLookbackLevel(level: unknown): void {
       const p = lookbackLevelParams(lookbackLevel(level));
       setLookback(p.enabled);
-      if (p.rate !== undefined) setLookbackRateSig(p.rate);
+      setLookbackRateSig(p.rate);
     },
     /** The level the current run started with (the setting before any run); what the run record names. */
     runLookbackLevel: (): LookbackLevelOrCustom =>
       runLookback?.level ?? lookbackLevelOf(lookback(), lookbackRate()),
     /** The rate the current run started with (the setting before any run). */
     runLookbackRate: (): number => runLookback?.rate ?? lookbackRate(),
+    /** `lookback.enabled` as the current run started with it (the setting before any run). */
+    runLookbackEnabled: (): boolean => runLookback?.enabled ?? lookback(),
     /** Why look-back is off whatever the setting says (null: nothing forces it). */
     lookbackForcedOff,
     /** Force look-back off for every start (`?lookback=0`), `why` shown beside the setting. */

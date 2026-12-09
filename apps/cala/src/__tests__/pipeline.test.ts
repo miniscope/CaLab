@@ -1020,13 +1020,29 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
       await store.start();
       expect(layerOf(client, 1).lookback).toEqual({ enabled: true, rate: 0.5 });
       expect(store.runLookbackLevel()).toBe('light');
-      // Off: no look-back; the rate is kept for when it is turned on again.
+      dispose();
+    });
+  });
+
+  it('a recording at Off keeps the look-back worker for its Final settle, at rate 0', async () => {
+    const { client } = manualClient();
+    let begun = 0;
+    await createRoot(async (dispose) => {
+      const store = make({ ...feed(), begin: () => (begun++, true) }, client);
       store.setLookbackLevel('off');
-      expect(store.lookback()).toBe(false);
+      expect(store.lookback()).toBe(true);
+      expect(store.finalSettleLevel()).toBe('thorough');
       await store.start();
-      expect(layerOf(client, 2).lookback).toEqual({ enabled: false, rate: 0.5 });
+      // Look-back on in the params (the slow loop's options and the Final settle as at every
+      // level), with no Discover look-back reads: rate 0 (the engine hands out no frame then).
+      expect(layerOf(client).lookback).toEqual({ enabled: true, rate: 0 });
+      expect(layerOf(client)).toMatchObject({ settle: { final: { level: 'thorough' } } });
+      expect((layerOf(client) as { discover?: object }).discover).not.toHaveProperty('cluster');
+      expect(cellsOf(client).lookback).toBe(true);
+      expect(begun).toBe(1);
+      expect(store.lookbackRun()).toBe(true);
       expect(store.runLookbackLevel()).toBe('off');
-      expect(store.lookbackRun()).toBe(false);
+      expect(store.runFinalSettleLevel()).toBe('thorough');
       dispose();
     });
   });
@@ -1070,18 +1086,20 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     });
   });
 
-  it('`?lookback=0` holds the level at Off: a setting or a file cannot turn it on', async () => {
+  it('`?lookback=0` holds look-back disabled: a setting or a file cannot turn it on', async () => {
     const { client } = manualClient();
     await createRoot(async (dispose) => {
       const store = make(feed(), client);
-      store.forceLookbackOff('Off: set by the page address.');
+      store.forceLookbackOff('Set by the page address.');
       store.setLookbackLevel('thorough');
       store.params.set('/lookback/enabled', true);
-      expect(store.lookbackLevel()).toBe('off');
-      expect(store.lookbackForcedOff()).toBe('Off: set by the page address.');
+      expect(store.lookback()).toBe(false);
+      expect(store.lookbackLevel()).toBe('custom');
+      expect(store.lookbackForcedOff()).toBe('Set by the page address.');
       await store.start();
       expect(layerOf(client).lookback?.enabled).toBe(false);
-      expect(store.runLookbackLevel()).toBe('off');
+      expect(cellsOf(client).lookback).toBeUndefined();
+      expect(store.runLookbackLevel()).toBe('custom');
       dispose();
     });
   });
