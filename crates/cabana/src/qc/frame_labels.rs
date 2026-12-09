@@ -107,6 +107,38 @@ pub fn agreement(
     Ok(out)
 }
 
+/// [`agreement`] from JSON: `binary` is `[["name", [1, 0, null, ...]], ...]`
+/// and `categorical` is `[["a", null, ...], ...]` (one array per column).
+pub fn agreement_from_json(
+    frames: &[i64],
+    binary_json: &str,
+    categorical_json: &str,
+) -> Result<Vec<Agreement>, PreprocessError> {
+    let bad = |what: &str, e: serde_json::Error| PreprocessError::BadParam(format!("{what}: {e}"));
+    let binary: Vec<(String, Vec<Option<u8>>)> =
+        serde_json::from_str(binary_json).map_err(|e| bad("binary columns", e))?;
+    let categorical: Vec<Vec<Option<String>>> =
+        serde_json::from_str(categorical_json).map_err(|e| bad("categorical columns", e))?;
+    let binary = binary
+        .into_iter()
+        .map(|(name, values)| {
+            let values = values
+                .into_iter()
+                .map(|v| match v {
+                    None => Ok(None),
+                    Some(0) => Ok(Some(false)),
+                    Some(1) => Ok(Some(true)),
+                    Some(_) => Err(PreprocessError::BadParam(format!(
+                        "binary column {name}: values must be 0, 1 or null"
+                    ))),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok((name, values))
+        })
+        .collect::<Result<Vec<_>, PreprocessError>>()?;
+    agreement(frames, &binary, &categorical)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

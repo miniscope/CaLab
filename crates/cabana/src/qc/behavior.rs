@@ -11,6 +11,7 @@ use std::cmp::Ordering;
 use serde::{Deserialize, Serialize};
 
 use super::Verdict;
+use crate::preprocess::PreprocessError;
 
 /// An annotation file may have this percent of epochs with an error.
 pub const MAX_ERROR_PCT: f64 = 5.0;
@@ -26,6 +27,7 @@ pub const MIN_EPOCHS_PER_LABEL: usize = 5;
 
 /// The limits of [`annotation_qc`]; the default is CaBaNA's.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AnnotationLimits {
     /// Fail when more than this percent of epochs have an error.
     pub max_error_pct: f64,
@@ -43,6 +45,13 @@ impl Default for AnnotationLimits {
     }
 }
 
+impl AnnotationLimits {
+    /// Limits from JSON, a field left out keeping its default (`{}` for all).
+    pub fn from_json(json: &str) -> Result<Self, PreprocessError> {
+        serde_json::from_str(json).map_err(|e| PreprocessError::BadParam(format!("limits: {e}")))
+    }
+}
+
 /// One annotated epoch, times in seconds on the session clock. A blank time in
 /// the file is read as 0 before it gets here, as CaBaNA does.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -50,6 +59,26 @@ pub struct Epoch {
     pub label: String,
     pub start_s: f64,
     pub stop_s: f64,
+}
+
+/// Epochs from the columns of a table; errors when their lengths differ.
+pub fn epochs_from_columns(
+    labels: &[String],
+    starts_s: &[f64],
+    stops_s: &[f64],
+) -> Result<Vec<Epoch>, PreprocessError> {
+    if starts_s.len() != labels.len() || stops_s.len() != labels.len() {
+        return Err(PreprocessError::LengthMismatch("labels, starts and stops"));
+    }
+    Ok(labels
+        .iter()
+        .zip(starts_s.iter().zip(stops_s))
+        .map(|(label, (&start_s, &stop_s))| Epoch {
+            label: label.clone(),
+            start_s,
+            stop_s,
+        })
+        .collect())
 }
 
 /// What is wrong with a row's start and stop.
@@ -85,10 +114,13 @@ pub struct PairCheck {
     pub verdict: Verdict,
 }
 
+/// A row of an annotation file as written: label, start, stop (`None` for a blank).
+pub type PairRow = (String, Option<f64>, Option<f64>);
+
 /// Rows `(label, start, stop)` where the stop is not after the start or one of
 /// the two is missing. `None` (or a non-finite value) is a blank cell: the
 /// epochs of the same file read it as 0, which is why it is detected here.
-pub fn pair_check(rows: &[(String, Option<f64>, Option<f64>)]) -> PairCheck {
+pub fn pair_check(rows: &[PairRow]) -> PairCheck {
     let finite = |v: Option<f64>| v.filter(|x| x.is_finite());
     let issues: Vec<PairIssue> = rows
         .iter()
@@ -122,6 +154,19 @@ pub fn pair_check(rows: &[(String, Option<f64>, Option<f64>)]) -> PairCheck {
         },
         issues,
     }
+}
+
+/// The rows of [`pair_check`] from table columns where a blank time is NaN.
+pub fn pair_rows(
+    labels: &[String],
+    starts_s: &[f64],
+    stops_s: &[f64],
+) -> Result<Vec<PairRow>, PreprocessError> {
+    let blank_is_none = |v: f64| (!v.is_nan()).then_some(v);
+    Ok(epochs_from_columns(labels, starts_s, stops_s)?
+        .into_iter()
+        .map(|e| (e.label, blank_is_none(e.start_s), blank_is_none(e.stop_s)))
+        .collect())
 }
 
 /// `Math.max` as JavaScript has it: NaN if either is NaN.

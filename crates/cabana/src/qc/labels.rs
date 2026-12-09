@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::frame_labels::Agreement;
+use crate::preprocess::PreprocessError;
 
 /// The indices of the time markers (s) before `start_s` or after `stop_s`
 /// (the neural time span). There is no slack, unlike epochs. CaBaNA keeps
@@ -138,6 +139,21 @@ pub fn label_registry(inputs: &[LabelInput], agreements: &[Agreement]) -> Vec<La
         }
     }
     entries
+}
+
+/// [`label_registry`] from JSON: `inputs` is a list of `{source, file, slot,
+/// labels: [{name, count}]}` and `agreements` the output of
+/// [`super::frame_labels::agreement`].
+pub fn label_registry_from_json(
+    inputs_json: &str,
+    agreements_json: &str,
+) -> Result<Vec<LabelEntry>, PreprocessError> {
+    let bad = |what: &str, e: serde_json::Error| PreprocessError::BadParam(format!("{what}: {e}"));
+    let inputs: Vec<LabelInput> =
+        serde_json::from_str(inputs_json).map_err(|e| bad("label inputs", e))?;
+    let agreements: Vec<Agreement> =
+        serde_json::from_str(agreements_json).map_err(|e| bad("agreements", e))?;
+    Ok(label_registry(&inputs, &agreements))
 }
 
 #[cfg(test)]
